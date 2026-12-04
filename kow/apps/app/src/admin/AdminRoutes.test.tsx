@@ -203,7 +203,7 @@ test('the rail has no gear, and the Library item unfolds its tabs while you are 
 })
 
 test.each([
-  ['/requests', 'Requests', ['All', 'Settings']],
+  ['/requests', 'Requests', ['Settings']],
   ['/releases', 'Releases', ['Profiles', 'Formats', 'Sizes']],
   ['/download', 'Download', ['History', 'Blocklist', 'Indexers', 'Download Clients']],
 ])('the %s item unfolds its pages (and Settings, when it has settings) while you are on it', async (path, name, tabs) => {
@@ -280,21 +280,17 @@ test('choosing a tab in the side rail keeps the page tab strip, so its capsule s
   }
 })
 
-test('at phone width a section with pages has chips for its pages and a gear for its settings; picking a page goes there', async () => {
+test('at phone width a section with one page and settings has a gear for its settings and no page chips', async () => {
   phoneWidth()
   renderAt('/requests')
   const gear = screen.getByRole('button', { name: 'Requests settings' })
   expect(gear).toHaveClass('section-gear')
-  const chips = screen.getByRole('tablist', { name: 'Waiting pages' })
-  expect(within(chips).getAllByRole('tab').map((t) => t.textContent)).toEqual(['Waiting', 'All'])
-  expect(within(chips).getByRole('tab', { name: 'Waiting' })).toHaveAttribute('aria-selected', 'true')
-  fireEvent.click(within(chips).getByRole('tab', { name: 'All' }))
-  await waitFor(() => expect(screen.getByRole('tab', { name: 'All' })).toHaveAttribute('aria-selected', 'true'))
+  expect(screen.queryByRole('tablist')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Requests settings' }))
   await waitFor(() => expect(screen.getByRole('button', { name: 'Requests settings' })).toHaveAttribute('aria-pressed', 'true'))
 })
 
-test('at phone width the page chips and the gear replace the history entry: Back leaves the section', async () => {
+test('at phone width the gear replaces the history entry: Back leaves the section', async () => {
   phoneWidth()
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   let back = () => {}
@@ -310,8 +306,6 @@ test('at phone width the page chips and the gear replace the history entry: Back
       </MemoryRouter>
     </QueryClientProvider>,
   )
-  fireEvent.click(within(screen.getByRole('tablist', { name: 'Waiting pages' })).getByRole('tab', { name: 'All' }))
-  await waitFor(() => expect(screen.getByRole('tab', { name: 'All' })).toHaveAttribute('aria-selected', 'true'))
   fireEvent.click(screen.getByRole('button', { name: 'Requests settings' }))
   await waitFor(() => expect(screen.getByRole('button', { name: 'Requests settings' })).toHaveAttribute('aria-pressed', 'true'))
   act(() => back())

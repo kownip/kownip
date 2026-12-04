@@ -115,10 +115,26 @@ export const setLibraryProfile = (library: string, profile: string | null) =>
     ? request<{ profile_id: string | null }>(`/api/v1/admin/libraries/${id(library)}/quality-profile`, { method: 'PUT', body: { profile_id: profile } })
     : request<undefined>(`/api/v1/admin/libraries/${id(library)}/quality-profile`, { method: 'DELETE' })
 
-export const listRequests = () => request<{ items: TitleRequest[] }>('/api/v1/requests?all=true')
+export type RequestState = TitleRequest['state']
+/** Which requests a list asks for: every user's, in `states` (all states when empty), at most `limit` of them. */
+export type RequestFilter = { states?: readonly RequestState[]; limit?: number }
+/** `total` counts every match and ignores `limit`. Only `pending` alone lists the oldest first; every other filter
+    lists the newest change first. */
+export type RequestPage = { items: TitleRequest[]; total: number }
+export const listRequests = ({ states, limit }: RequestFilter = {}) => {
+  const params = new URLSearchParams({ all: 'true' })
+  if (states?.length) params.set('state', states.join(','))
+  if (limit) params.set('limit', String(limit))
+  return request<RequestPage>(`/api/v1/requests?${params}`)
+}
+export const getRequest = (request_id: string) => request<TitleRequest>(`/api/v1/requests/${id(request_id)}`)
 export type RequestAction = 'approve' | 'decline' | 'search'
-export const actOnRequest = (request_id: string, action: RequestAction) =>
-  request<TitleRequest>(`/api/v1/admin/requests/${id(request_id)}/${action}`, { method: 'POST' })
+/** `reason` goes only with `decline`: moss shows it to the user who asked. */
+export const actOnRequest = (request_id: string, action: RequestAction, reason?: string) =>
+  request<TitleRequest>(`/api/v1/admin/requests/${id(request_id)}/${action}`, {
+    method: 'POST',
+    ...(action === 'decline' && reason ? { body: { reason } } : {}),
+  })
 export const cancelRequest = (request_id: string) =>
   request<TitleRequest>(`/api/v1/requests/${id(request_id)}`, { method: 'DELETE' })
 
@@ -162,7 +178,13 @@ export const useHistory = () =>
     getNextPageParam: (last) => last.next_cursor ?? undefined,
   })
 export const useLibraryProfiles = () => useQuery({ queryKey: keys.libraryProfiles, queryFn: listLibraryProfiles })
-export const useRequests = () => useQuery({ queryKey: keys.requests, queryFn: listRequests, refetchInterval: 30_000 })
+/** Requests are polled: a user can ask at any time, and moss moves them on its own as it searches and imports. */
+export const useRequests = (filter: RequestFilter = {}) =>
+  useQuery({ queryKey: [...keys.requests, filter.states?.join(',') ?? '', filter.limit ?? 0], queryFn: () => listRequests(filter), refetchInterval: 30_000 })
+/** The requests waiting for approval: the Requests page's first section and the rail's badge share this query. */
+export const PENDING_REQUESTS: RequestFilter = { states: ['pending'], limit: 12 }
+export const useRequest = (requestId: string | undefined) =>
+  useQuery({ queryKey: [...keys.requests, 'one', requestId], queryFn: () => getRequest(requestId!), enabled: !!requestId, refetchInterval: 30_000 })
 
 /** A mutation that refreshes the lists named by `refresh` when it succeeds. */
 function useSaving<A, R>(fn: (args: A) => Promise<R>, refresh: string[][]) {
@@ -199,7 +221,7 @@ export const useSearchReleases = () => useMutation({ mutationFn: searchReleases 
 export const useGrab = () => useSaving(createGrab, [keys.grabs])
 export const useDeleteBlocked = () => useSaving(deleteBlocked, [keys.blocklist])
 export const useActOnRequest = () =>
-  useSaving(({ requestId, action }: { requestId: string; action: RequestAction }) => actOnRequest(requestId, action), [keys.requests, keys.grabs])
+  useSaving(({ requestId, action, reason }: { requestId: string; action: RequestAction; reason?: string }) => actOnRequest(requestId, action, reason), [keys.requests, keys.grabs])
 export const useRemoveGrab = () =>
   useSaving(({ grab, blocklist }: { grab: string; blocklist: boolean }) => removeGrab(grab, blocklist), [keys.queue, keys.history, keys.grabs, keys.blocklist, keys.requests])
 export const useRetryGrabImport = () => useSaving(retryGrabImport, [keys.queue, keys.history, keys.grabs])

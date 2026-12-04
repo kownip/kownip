@@ -10,5 +10,7 @@ export function emptyAnswer(url: string): unknown {
   }
   if (url.includes('/api/v1/admin/queue')) return { lanes: [], pending: {}, running: 0 }
   if (url.includes('/api/v1/admin/naming')) return { tokens: { movie_file: [], movie_folder: [], episode_file: [], series_folder: [], season_folder: [] } }
+  // A request list counts every match, past its limit.
+  if (url.includes('/api/v1/requests')) return { items: [], total: 0 }
   return { items: [], dropped: 0 }
 }

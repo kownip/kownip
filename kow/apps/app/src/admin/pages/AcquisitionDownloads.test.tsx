@@ -21,7 +21,7 @@ const NO_DEPENDENTS: Dependents = { files: 0, episodes: 0, movies: 0, open_grabs
 
 /** `dependents`: what `GET .../dependents` answers. `conflict`: the counts of a 409 `client_has_dependents` that a
     DELETE or PUT without `?dependents=` gets. */
-function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: unknown[] = [], extraRequests: Record<string, unknown>[] = [], opts: { dependents?: Dependents; conflict?: Dependents; fastStart?: Record<string, Record<string, unknown>> } = {}) {
+function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: unknown[] = [], extraRequests: Record<string, unknown>[] = [], opts: { dependents?: Dependents; conflict?: Dependents; fastStart?: Record<string, Record<string, unknown>>; requestsOnly?: boolean } = {}) {
   const calls: { method: string; path: string; url: string; body: Record<string, unknown> }[] = []
   let indexers = [{
     id: 'i1', name: 'Feed', kind: 'newznab', protocol: 'usenet', base_url: 'https://feed.example', api_path: '/api', api_key_set: true,
@@ -40,7 +40,9 @@ function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: un
     state: 'pending', reason: null, grab_id: null as string | null, approved_by: null, searched_at: null, created_at: T, updated_at: T,
     job_id: null as string | null, episodes_total: null as number | null, episodes_covered: null as number | null,
   }]
-  if (extraRequests.length) requests = [...requests, ...extraRequests.map((extra) => ({ ...requests[0]!, ...extra }))]
+  // `requestsOnly`: the extra requests in place of r1, each on r1's fields.
+  const extras = extraRequests.map((extra) => ({ ...requests[0]!, ...extra }))
+  requests = opts.requestsOnly ? extras : [...requests, ...extras]
   let blocked = [{ id: 'b1', release_title: 'Bad.Release', info_hash: null, protocol: 'usenet', indexer_id: 'i1', grab_id: 'g0', reason: 'CRC failed', created_at: T }]
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
   const grab = (id: string, title: string, state: string, message: string | null) => ({
@@ -146,10 +148,29 @@ function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: un
     }
     if (path === '/api/v1/admin/blocklist') return json(200, { items: blocked })
     if (path === '/api/v1/admin/blocklist/b1') { blocked = []; return new Response(null, { status: 204 }) }
-    if (path === '/api/v1/requests') return json(200, { items: requests })
-    if (path === '/api/v1/admin/requests/r1/approve') {
-      requests = requests.map((r) => ({ ...r, state: 'grabbed', grab_id: 'g9' }))
-      return json(200, requests[0])
+    // moss filters by `state` (a comma list) and caps the page at `limit`; `total` counts the whole filter. Pending
+    // alone is the oldest first, every other list the newest change first.
+    if (path === '/api/v1/requests') {
+      const query = new URL(url, 'http://moss').searchParams
+      const states = query.get('state')?.split(',')
+      const limit = Number(query.get('limit') ?? Infinity)
+      const oldest = states?.length === 1 && states[0] === 'pending'
+      const matching = requests
+        .filter((r) => !states || states.includes(r.state))
+        .sort((a, b) => (oldest ? a.created_at.localeCompare(b.created_at) : b.updated_at.localeCompare(a.updated_at)))
+      return json(200, { items: matching.slice(0, limit), total: matching.length })
+    }
+    const one = path.match(/^\/api\/v1\/requests\/([^/]+)$/)
+    if (one && method === 'GET') {
+      const found = requests.find((r) => r.id === one[1])
+      return found ? json(200, found) : json(404, { error: { code: 'not_found', message: 'no request' } })
+    }
+    const act = path.match(/^\/api\/v1\/admin\/requests\/([^/]+)\/(approve|decline|search)$/)
+    if (act && method === 'POST') {
+      const [, rid, action] = act
+      const next = action === 'approve' ? { state: 'grabbed', grab_id: 'g9' } : action === 'decline' ? { state: 'declined', reason: body.reason ?? null } : {}
+      requests = requests.map((r) => (r.id === rid ? { ...r, ...next } : r))
+      return json(200, requests.find((r) => r.id === rid))
     }
     return json(404, { error: { code: 'not_found', message: `no route ${method} ${path}` } })
   })
@@ -847,21 +868,236 @@ test('the history loads older downloads on request', async () => {
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Show older downloads' })).toBeNull())
 })
 
-test('approves a waiting request, which then leaves the Waiting tab', async () => {
-  renderPage('/requests')
-  const table = await screen.findByRole('table', { name: 'Waiting requests' })
-  expect(await within(table).findByText('The Movie (2021)')).toBeTruthy()
-  expect(within(table).getByText('Alice')).toBeTruthy()
-  expect(await within(table).findByText('Films')).toBeTruthy()
-  expect(screen.getByText(/^1 request waits for approval\./)).toBeTruthy()
-  expect(screen.queryByRole('tab')).toBeNull()
-  fireEvent.click(within(table).getByRole('button', { name: 'Approve' }))
-  expect(await screen.findByText('No request waits for approval.')).toBeTruthy()
-  expect(sent('POST', '/api/v1/admin/requests/r1/approve')).toHaveLength(1)
-  expect(screen.queryByRole('button', { name: 'All' })).toBeNull()
-  cleanup()
-  renderPage('/requests/all')
-  expect(await screen.findByText('Downloading')).toBeTruthy()
+describe('the Requests page', () => {
+  const at = (minutes: number) => new Date(Date.parse(T) + minutes * 60_000).toISOString()
+  /** One request in each section: r1 (the server's own) waits, r2 and r3 are in progress, r4 was added, r5 declined. */
+  const everySection = [
+    { id: 'r2', title: 'Ashfall', year: 2019, kind: 'episode', season: 1, state: 'wanted', job_id: 'j7', episodes_total: 12, episodes_covered: 6, requested_by: 'Bob', updated_at: at(3) },
+    { id: 'r3', title: 'Long Road', state: 'grabbed', grab_id: 'q1', updated_at: at(2) },
+    { id: 'r4', title: 'Harbor', state: 'available', updated_at: at(1) },
+    { id: 'r5', title: 'Old Film', state: 'declined', reason: 'Not on this server', updated_at: at(1) },
+  ]
+  /** A fresh server with `extra` requests; `only` drops the server's own waiting request r1. */
+  const useServer = (extra: Record<string, unknown>[], only = false) => {
+    cleanup()
+    server = fakeServer([], [], extra, { requestsOnly: only })
+    vi.stubGlobal('fetch', server.fetcher)
+  }
+  const section = (name: string) => screen.findByRole('region', { name })
+  const requestCalls = () => server.calls.filter((c) => c.method === 'GET' && c.path === '/api/v1/requests').map((c) => new URL(c.url, 'http://moss').searchParams)
+
+  test('shows each section with its count from total, one query per section', async () => {
+    useServer(everySection)
+    renderPage('/requests')
+    const waiting = await section('Waiting for approval')
+    expect(within(waiting).getByText('1')).toHaveClass('rq-count')
+    expect(within(waiting).getByRole('heading', { name: 'The Movie' })).toBeTruthy()
+    expect(within(waiting).getByText('2021')).toBeTruthy()
+    expect(within(waiting).getByText(/^Alice asked /)).toBeTruthy()
+
+    const progress = await section('In progress')
+    expect(within(progress).getByText('2')).toHaveClass('rq-count')
+    expect(within(progress).getByText('6 of 12 episodes')).toBeTruthy()
+    expect(within(progress).getByText('2019 · Season 1 · Bob')).toBeTruthy()
+    expect(within(progress).getByText('Not found yet').closest('.kow-pill')).toHaveClass('warning')
+    expect(within(progress).getByText('Downloading').closest('.kow-pill')).toHaveClass('running')
+    expect(within(progress).getByRole('link', { name: 'View job for Ashfall (2019) · season 1' })).toHaveAttribute('href', adminPath('/jobs/j7'))
+    expect(within(progress).getByRole('link', { name: 'View downloads for Long Road (2021)' })).toHaveAttribute('href', adminPath('/download?request=r3'))
+    // A film has no episode bar.
+    expect(within(progress).getAllByText(/episodes$/)).toHaveLength(1)
+
+    const added = await section('Recently added')
+    expect(within(added).getByText('Harbor')).toBeTruthy()
+
+    const closed = await section('Closed')
+    // Folded: the rows are there but closed and inert.
+    const rows = closed.querySelector('.kow-collapse')!
+    expect(rows).not.toHaveAttribute('data-open')
+    expect(rows).toHaveAttribute('inert')
+    fireEvent.click(within(closed).getByRole('button', { name: 'Show closed requests' }))
+    await waitFor(() => expect(rows).toHaveAttribute('data-open'))
+    expect(within(closed).getByText('Old Film (2021)')).toBeTruthy()
+    expect(within(closed).getByText(/^Declined · Not on this server · Alice · /)).toBeTruthy()
+
+    const asked = requestCalls().map((q) => [q.get('state'), q.get('limit'), q.get('all')])
+    expect(asked).toEqual(expect.arrayContaining([
+      ['pending', '12', 'true'], ['wanted,grabbed', '10', 'true'], ['available', '12', 'true'], ['declined,cancelled', '5', 'true'],
+    ]))
+    expect(new Set(asked.map((a) => a[0]))).toEqual(new Set(['pending', 'wanted,grabbed', 'available', 'declined,cancelled']))
+  })
+
+  test('Search now searches a request that was not found yet', async () => {
+    useServer(everySection)
+    renderPage('/requests')
+    const progress = await section('In progress')
+    expect(within(progress).queryByRole('button', { name: /Search now for Long Road/ })).toBeNull()
+    fireEvent.click(within(progress).getByRole('button', { name: 'Search now for Ashfall (2019) · season 1' }))
+    await waitFor(() => expect(sent('POST', '/api/v1/admin/requests/r2/search')).toHaveLength(1))
+    expect(await screen.findByText('Search started.')).toBeTruthy()
+  })
+
+  test('Approve approves the request, which then leaves Waiting', async () => {
+    renderPage('/requests')
+    const waiting = await section('Waiting for approval')
+    fireEvent.click(within(waiting).getByRole('button', { name: 'Approve The Movie (2021)' }))
+    await waitFor(() => expect(sent('POST', '/api/v1/admin/requests/r1/approve')).toHaveLength(1))
+    expect(await screen.findByText('Approved the request.')).toBeTruthy()
+    const progress = await section('In progress')
+    expect(await within(progress).findByText('The Movie')).toBeTruthy()
+    expect(screen.queryByRole('region', { name: 'Waiting for approval' })).toBeNull()
+    expect(screen.getByText('No request waits for approval.')).toBeTruthy()
+  })
+
+  test('Decline asks first and sends the reason; with no reason it sends none', async () => {
+    useServer([{ id: 'r2', title: 'Second' }])
+    renderPage('/requests')
+    const waiting = await section('Waiting for approval')
+    fireEvent.click(within(waiting).getByRole('button', { name: 'Decline The Movie (2021)' }))
+    const dialog = await screen.findByRole('alertdialog', { name: 'Decline the request?' })
+    expect(sent('POST', '/api/v1/admin/requests/r1/decline')).toHaveLength(0)
+    fireEvent.change(within(dialog).getByLabelText('Reason'), { target: { value: 'Not on this server' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Decline' }))
+    await waitFor(() => expect(sent('POST', '/api/v1/admin/requests/r1/decline')).toHaveLength(1))
+    expect(sent('POST', '/api/v1/admin/requests/r1/decline')[0]!.body).toEqual({ reason: 'Not on this server' })
+    expect(await screen.findByText('Declined the request.')).toBeTruthy()
+    await waitFor(() => expect(screen.queryByRole('alertdialog', { name: 'Decline the request?' })).toBeNull())
+
+    fireEvent.click(within(await section('Waiting for approval')).getByRole('button', { name: 'Decline Second (2021)' }))
+    const again = await screen.findByRole('alertdialog', { name: 'Decline the request?' })
+    expect(within(again).getByLabelText('Reason')).toHaveValue('')
+    fireEvent.click(within(again).getByRole('button', { name: 'Decline' }))
+    await waitFor(() => expect(sent('POST', '/api/v1/admin/requests/r2/decline')).toHaveLength(1))
+    expect(sent('POST', '/api/v1/admin/requests/r2/decline')[0]!.body).toEqual({})
+  })
+
+  test('a waiting card shows the backdrop and the logo when moss has them, and the title as text when not', async () => {
+    useServer([{
+      id: 'r2', title: 'Ashfall', poster_url: '/images/requests/r2/poster', backdrop_url: '/images/requests/r2/backdrop', logo_url: '/images/requests/r2/logo',
+    }])
+    renderPage('/requests')
+    const waiting = await section('Waiting for approval')
+    const [plain, rich] = within(waiting).getAllByRole('listitem')
+    // r1 has no art: a plain block and the title as text.
+    expect(plain!.querySelector('.rq-card-art')).toHaveAttribute('data-art', 'none')
+    expect(plain!.querySelector('img')).toBeNull()
+    expect(within(plain!).getByRole('heading', { name: 'The Movie' })).toHaveTextContent('The Movie')
+
+    expect(rich!.querySelector('.rq-card-art')).toHaveAttribute('data-art', 'backdrop')
+    const backdrop = rich!.querySelector('img.rq-card-backdrop')!
+    expect(backdrop.getAttribute('src')).toMatch(/\/images\/requests\/r2\/backdrop\?w=640$/)
+    expect(backdrop.getAttribute('srcset')).toMatch(/backdrop\?w=640 640w, .*backdrop\?w=960 960w$/)
+    expect(backdrop).toHaveAttribute('alt', '')
+    const logo = within(rich!).getByRole('img', { name: 'Ashfall' })
+    expect(logo.getAttribute('src')).toMatch(/\/images\/requests\/r2\/logo\?w=480$/)
+    expect(within(rich!).getByRole('heading', { name: 'Ashfall' })).not.toHaveTextContent('Ashfall')
+  })
+
+  test('an in-progress row shows the poster when moss has one, and the first letter when not', async () => {
+    useServer([
+      { id: 'r2', title: 'Ashfall', state: 'wanted', poster_url: '/images/requests/r2/poster' },
+      { id: 'r3', title: 'harbor', state: 'grabbed', grab_id: 'q1' },
+    ])
+    renderPage('/requests')
+    const progress = await section('In progress')
+    const thumbs = [...progress.querySelectorAll('.rq-thumb')]
+    const byName = (name: string) => thumbs.find((t) => t.closest('li')!.textContent!.includes(name))!
+    expect(byName('Ashfall').querySelector('img')!.getAttribute('src')).toMatch(/\/images\/requests\/r2\/poster\?w=120$/)
+    expect(byName('harbor').querySelector('img')).toBeNull()
+    expect(byName('harbor')).toHaveTextContent('H')
+  })
+
+  test('See all opens the table of the section\'s states, and the chip goes back to the sections', async () => {
+    useServer(everySection)
+    renderPage('/requests')
+    const link = within(await section('In progress')).getByRole('link', { name: 'See all: In progress' })
+    expect(link).toHaveAttribute('href', adminPath('/requests?state=wanted,grabbed'))
+    fireEvent.click(link)
+    const table = await screen.findByRole('table', { name: 'In progress' })
+    expect(await within(table).findByText('Ashfall (2019) · season 1')).toBeTruthy()
+    expect(within(table).getByText('Long Road (2021)')).toBeTruthy()
+    expect(within(table).queryByText('The Movie (2021)')).toBeNull()
+    expect(within(table).queryByText('Harbor (2021)')).toBeNull()
+    // The table asks for every request in those states: no limit.
+    expect(requestCalls().some((q) => q.get('state') === 'wanted,grabbed' && !q.has('limit'))).toBe(true)
+    fireEvent.click(screen.getByRole('link', { name: 'Show all sections' }))
+    expect(await section('Waiting for approval')).toBeTruthy()
+  })
+
+  test('See all for Waiting is the waiting table, oldest first, with Approve and Decline', async () => {
+    useServer([{ id: 'r2', title: 'Newer', created_at: at(5) }])
+    renderPage('/requests?state=pending')
+    const table = await screen.findByRole('table', { name: 'Waiting for approval' })
+    await waitFor(() => expect(within(table).getAllByRole('row')).toHaveLength(3))
+    expect(within(table).getAllByRole('row').slice(1).map((r) => r.textContent)).toEqual([
+      expect.stringContaining('The Movie (2021)'), expect.stringContaining('Newer (2021)'),
+    ])
+    expect(within(table).queryByRole('columnheader', { name: 'State' })).toBeNull()
+    expect(within(table).getAllByRole('button', { name: 'Approve' })).toHaveLength(2)
+    expect(within(table).queryByRole('button', { name: 'Cancel' })).toBeNull()
+  })
+
+  test('a state that moss does not know shows the sections; the old ?tab=all opens the sections', async () => {
+    renderPage('/requests?state=bogus')
+    expect(await section('Waiting for approval')).toBeTruthy()
+    expect(screen.queryByRole('table')).toBeNull()
+    cleanup()
+    renderPage('/requests?tab=all')
+    expect(await section('Waiting for approval')).toBeTruthy()
+    expect(screen.queryByRole('table')).toBeNull()
+  })
+
+  test('with nothing in progress, In progress is one quiet line', async () => {
+    renderPage('/requests')
+    expect(await section('Waiting for approval')).toBeTruthy()
+    expect(screen.queryByRole('region', { name: 'In progress' })).toBeNull()
+    expect(screen.getByText(/^kownip is not searching for or downloading a request\./).closest('.rq-quiet')).toHaveTextContent(/^In progress/)
+    expect(screen.queryByText('All caught up')).toBeNull()
+  })
+
+  test('with nothing waiting and nothing in progress, one "All caught up" panel; the other sections stay', async () => {
+    useServer([{ id: 'r2', title: 'Harbor', state: 'available' }, { id: 'r3', title: 'Old Film', state: 'cancelled' }], true)
+    renderPage('/requests')
+    const done = await section('All caught up')
+    expect(within(done).getByText(/^No request waits for approval, and kownip is not searching/)).toBeTruthy()
+    expect(screen.queryByRole('region', { name: 'Waiting for approval' })).toBeNull()
+    expect(screen.queryByRole('region', { name: 'In progress' })).toBeNull()
+    expect(screen.queryByText('No request waits for approval.')).toBeNull()
+    expect(screen.queryByText(/An approved request shows here/)).toBeNull()
+    expect(await section('Recently added')).toBeTruthy()
+    expect(await section('Closed')).toBeTruthy()
+  })
+
+  test('with no request at all, the page says so and shows no section', async () => {
+    useServer([], true)
+    renderPage('/requests')
+    expect(await screen.findByText('Nobody asked for a title yet.')).toBeTruthy()
+    expect(screen.queryByRole('region')).toBeNull()
+    expect(screen.queryByText('All caught up')).toBeNull()
+  })
+
+  test('nothing waiting while a request is in progress: Waiting is one quiet line', async () => {
+    useServer([{ id: 'r2', title: 'Ashfall', state: 'wanted' }], true)
+    renderPage('/requests')
+    expect(await section('In progress')).toBeTruthy()
+    expect(screen.queryByRole('region', { name: 'Waiting for approval' })).toBeNull()
+    expect(screen.getByText('No request waits for approval.').closest('.rq-quiet')).toHaveTextContent(/^Waiting for approval/)
+    expect(screen.queryByText('All caught up')).toBeNull()
+  })
+
+  test('more waiting requests than the section shows: the count and the rail badge say how many in all', async () => {
+    useServer(Array.from({ length: 13 }, (_, i) => ({ id: `w${i}`, title: `Wait ${i}`, created_at: at(i + 1) })))
+    renderPage('/requests')
+    const waiting = await section('Waiting for approval')
+    expect(within(waiting).getByText('14')).toHaveClass('rq-count')
+    expect(within(waiting).getAllByRole('listitem')).toHaveLength(12)
+    expect(await screen.findByRole('link', { name: 'Requests, 14 waiting' })).toBeTruthy()
+  })
+
+  test('the request settings stay their own page', async () => {
+    renderPage('/requests/settings')
+    expect(await screen.findByRole('switch', { name: 'Requests need approval' })).toBeTruthy()
+    expect(screen.queryByRole('region', { name: 'Waiting for approval' })).toBeNull()
+  })
 })
 
 test('the request settings change approval and a library default profile', async () => {
@@ -1069,7 +1305,7 @@ test('queueStatus: a wait for the Usenet provider says when the engine tries aga
   expect(queueEta(e)).toBe('')
 })
 
-test('the All requests table shows a series request\'s episode count and links to its search job; a film shows no count', async () => {
+test('the requests table shows a series request\'s episode count and links to its search job; a film shows no count', async () => {
   cleanup()
   server = fakeServer([], [], [
     { id: 'r3', state: 'wanted', job_id: 'j1' },
@@ -1079,8 +1315,8 @@ test('the All requests table shows a series request\'s episode count and links t
     },
   ])
   vi.stubGlobal('fetch', server.fetcher)
-  renderPage('/requests/all')
-  const table = await screen.findByRole('table', { name: 'Requests' })
+  renderPage('/requests?state=pending,wanted')
+  const table = await screen.findByRole('table', { name: 'Waiting for approval, Not found yet' })
   expect(await within(table).findByText('6 of 12 episodes')).toBeTruthy()
   expect(within(table).getAllByText(/episodes$/)).toHaveLength(1)
   const link = within(table).getByRole('link', { name: 'View job for Ashfall (2019) · season 1' })
@@ -1174,8 +1410,8 @@ test('the requests table links a request that has a grab to its downloads', asyn
   cleanup()
   server = fakeServer([], [], [{ id: 'r2', title: 'Ashfall', year: 2019, kind: 'episode', season: 1, state: 'grabbed', grab_id: 'q1' }])
   vi.stubGlobal('fetch', server.fetcher)
-  renderPage('/requests/all')
-  const table = await screen.findByRole('table', { name: 'Requests' })
+  renderPage('/requests?state=wanted,grabbed')
+  const table = await screen.findByRole('table', { name: 'In progress' })
   const link = await within(table).findByRole('link', { name: 'View downloads for Ashfall (2019) · season 1' })
   expect(link).toHaveAttribute('href', adminPath('/download?request=r2'))
   expect(within(table).getAllByRole('link', { name: /^View downloads/ })).toHaveLength(1)

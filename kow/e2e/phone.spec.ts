@@ -563,9 +563,74 @@ test('390 px: the episode drawer opens over the title sheet and closes back to i
   await page.context().close()
 })
 
+/** A request as moss lists it, for pages that mock the request lists. */
+function fakeRequest(id: string, over: Record<string, unknown>) {
+  const at = '2026-01-01T00:00:00Z'
+  return {
+    id, user_id: 'u1', requested_by: 'maya', metadata_id: `m-${id}`, title: id, year: 2021, kind: 'movie', library_id: 'l1', profile_id: 'p1',
+    season: null, episodes: [], state: 'pending', reason: null, grab_id: null, approved_by: null, searched_at: null, created_at: at, updated_at: at,
+    options: {}, searching: false, job_id: null, episodes_total: null, episodes_covered: null, next_search_at: null, ...over,
+  }
+}
+
+/** Answer GET /api/v1/requests from `rows` as moss does (filter by `state`, cap at `limit`, count in `total`); other
+    methods are refused so that no test changes a real request. */
+async function mockRequests(page: Page, rows: ReturnType<typeof fakeRequest>[]) {
+  await page.route(/\/api\/v1\/requests(\?|$)/, (route) => {
+    if (route.request().method() !== 'GET') return route.abort()
+    const query = new URL(route.request().url()).searchParams
+    const states = query.get('state')?.split(',')
+    const matching = rows.filter((r) => !states || states.includes(r.state as string))
+    return route.fulfill({ json: { items: matching.slice(0, Number(query.get('limit') ?? Infinity)), total: matching.length } })
+  })
+}
+
+test('390 px: the Requests sections fit the width; an in-progress row has its stage and actions on one line', async ({ browser }) => {
+  const page = await adminPhone(browser)
+  await mockRequests(page, [
+    fakeRequest('Arcane', { kind: 'episode', season: 2, episodes: [1, 2, 3] }),
+    fakeRequest('A Very Long Title For A Small Independent Documentary About Rivers', {}),
+    fakeRequest('Severance', { state: 'wanted', kind: 'episode', season: 2, episodes_total: 10, episodes_covered: 3, job_id: 'j1' }),
+    fakeRequest('Past Lives', { state: 'wanted' }),
+    fakeRequest('Harbor', { state: 'available' }),
+    fakeRequest('Cats', { state: 'declined', reason: 'Not on this server' }),
+  ])
+  await page.goto(appUrl('/admin/requests'))
+  const cards = page.locator('.rq-card')
+  await expect(cards).toHaveCount(2)
+  await noSideways(page)
+  const [first, second] = [(await cards.nth(0).boundingBox())!, (await cards.nth(1).boundingBox())!]
+  expect(second.y, 'one card across').toBeGreaterThan(first.y + first.height - 1)
+  expect(first.width, 'a card takes the width less the gutters').toBeGreaterThan(390 - 2 * 24)
+  const approve = (await cards.nth(0).getByRole('button', { name: /^Approve/ }).boundingBox())!
+  expect(approve.height, 'a tap target').toBeGreaterThanOrEqual(28)
+
+  const row = page.locator('.rq-row', { hasText: 'Past Lives' })
+  const stage = (await row.locator('.rq-row-state').boundingBox())!
+  const search = (await row.getByRole('button', { name: /^Search now/ }).boundingBox())!
+  expect(Math.abs(stage.y + stage.height / 2 - (search.y + search.height / 2)), 'the stage and Search now on one line').toBeLessThanOrEqual(4)
+  expect(search.x + search.width).toBeLessThanOrEqual(390)
+
+  const closed = (await page.locator('.rq-closed-head').boundingBox())!
+  expect(closed.height, 'Closed is one line').toBeLessThanOrEqual(48)
+  await page.screenshot({ path: '/tmp/kow-phone-shots/requests-390.png', fullPage: true })
+  await page.context().close()
+})
+
+test('390 px: with nothing waiting and nothing in progress, Requests shows one "All caught up" panel', async ({ browser }) => {
+  const page = await adminPhone(browser)
+  await mockRequests(page, [fakeRequest('Harbor', { state: 'available' })])
+  await page.goto(appUrl('/admin/requests'))
+  await expect(page.getByRole('region', { name: 'All caught up' })).toBeVisible()
+  await expect(page.locator('.rq-quiet')).toHaveCount(0)
+  await expect(page.getByRole('region', { name: 'Recently added' })).toBeVisible()
+  await noSideways(page)
+  await page.context().close()
+})
+
 test('390 px: Requests with none centres its message in the free space, and the page does not scroll', async ({ browser }) => {
   const page = await adminPhone(browser)
-  await page.route(/\/api\/v1\/requests(\?|$)/, (route) => (route.request().method() === 'GET' ? route.fulfill({ json: { items: [] } }) : route.continue()))
+  await page.route(/\/api\/v1\/requests(\?|$)/, (route) => (route.request().method() === 'GET' ? route.fulfill({ json: { items: [], total: 0 } }) : route.continue()))
   await page.goto(appUrl('/admin/requests'))
   const empty = page.locator('.kow-empty')
   await expect(empty).toBeVisible()

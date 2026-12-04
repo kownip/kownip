@@ -1,0 +1,85 @@
+:where(html[data-app="admin"]) {
+/* The Requests page (Requests.tsx): four sections down the page, each a heading with its count and "See all". Waiting
+   requests are backdrop cards on the `tile` role; in-progress requests are hairline rows on a panel; added requests are a
+   poster strip; closed requests are one folded line on a panel. */
+.requests-page {
+  .rq-sections { display: grid; gap: calc(var(--space-lg) + var(--space-md)); min-width: 0; }
+  .rq-section { display: grid; gap: var(--gap); min-width: 0; }
+
+  .rq-head { display: flex; align-items: baseline; gap: 10px; min-width: 0; }
+  .rq-head h2 { margin: 0; font-size: var(--fs-lg); font-weight: 600; }
+  .rq-count { color: var(--faint); font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
+  .rq-all { margin-left: auto; color: var(--muted); font-size: var(--fs-sm); white-space: nowrap; text-decoration: none; }
+  .rq-all::after { content: ' →'; }
+  .rq-all:hover { color: var(--text); }
+
+  /* An empty section: its name, then one line. */
+  .rq-quiet { margin: 0; color: var(--faint); font-size: var(--fs-sm); }
+  .rq-quiet b { margin-right: 6px; color: var(--muted); font-weight: 600; }
+
+  /* Waiting for approval: as many cards across as fit, one on a phone. */
+  .rq-cards { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: var(--gap); }
+  .rq-card { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
+  .rq-card-art { position: relative; display: flex; align-items: flex-end; aspect-ratio: 16 / 7; padding: 12px 14px; background: var(--surface-base); }
+  .rq-card-backdrop { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
+  /* The scrim keeps the logo or the title readable on a bright backdrop. */
+  .rq-card-art[data-art="backdrop"]::after { content: ''; position: absolute; inset: 0; background: linear-gradient(to top, var(--scrim), transparent 70%); }
+  .rq-card-name {
+    position: relative; z-index: 1; margin: 0; max-width: 100%; color: var(--text);
+    font-size: var(--fs-lg); font-weight: 600; line-height: 1.2; overflow-wrap: anywhere;
+    display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;
+  }
+  .rq-card-logo { display: block; max-width: min(70%, 220px); max-height: 52px; object-fit: contain; object-position: left bottom; }
+  .rq-card-body { display: grid; gap: 2px; padding: 12px 14px 0; min-width: 0; }
+  .rq-card-body p { margin: 0; overflow-wrap: anywhere; }
+  .rq-card-scope { color: var(--text); font-size: var(--fs-sm); }
+  .rq-card-by { color: var(--muted); font-size: var(--fs-sm); }
+  .rq-card-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: auto; padding: 14px; }
+  .rq-card-actions .btn { height: var(--control-height-sm); }
+  .rq-card-sk { aspect-ratio: 16 / 9; border-radius: var(--radius-tile); background: var(--skeleton); }
+
+  /* In progress: poster, name and who asked, the episode bar, the stage, the actions. */
+  .rq-rows { padding: 4px var(--pad); }
+  .rq-row { display: grid; grid-template-columns: 36px minmax(0, 1fr) minmax(140px, 200px) auto auto; align-items: center; gap: 4px var(--gap); }
+  .rq-thumb {
+    display: grid; place-items: center; width: 36px; aspect-ratio: 2 / 3; overflow: hidden; border-radius: 6px;
+    background: var(--surface-base); color: var(--faint); font-size: var(--fs-sm); font-weight: 600;
+  }
+  .rq-thumb img { width: 100%; height: 100%; object-fit: cover; }
+  .rq-row-main { display: grid; min-width: 0; }
+  .rq-row-main b, .rq-closed-rows b { font-weight: 500; overflow-wrap: anywhere; }
+  .rq-row-sub { color: var(--muted); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+  .rq-row-bar { grid-column: 3; min-width: 0; }
+  .rq-row-state { grid-column: 4; }
+  .rq-row-actions { grid-column: 5; justify-content: flex-end; }
+
+  /* Closed: one line that unfolds the newest closed requests. */
+  .rq-closed { padding: 6px var(--pad); }
+  .rq-closed-head { display: flex; align-items: center; gap: var(--gap); min-height: var(--control-height); }
+  .rq-closed-toggle { display: inline-flex; align-items: baseline; gap: 10px; min-width: 0; }
+  .rq-closed-toggle h2 { margin: 0; font-size: var(--fs-md); font-weight: 600; }
+  .rq-closed-rows > li { display: grid; gap: 2px; }
+
+  /* Nothing waits and nothing is in progress. */
+  .rq-caught-up { display: grid; justify-items: center; gap: 8px; padding: calc(var(--pad) * 1.5) var(--pad); text-align: center; }
+  .rq-caught-up h2 { margin: 0; font-size: var(--fs-lg); font-weight: 600; }
+  .rq-caught-up p { margin: 0; max-width: 48ch; color: var(--muted); font-size: var(--fs-sm); }
+  .rq-caught-up-icon { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; background: var(--pill-positive-bg); color: var(--positive); }
+  .rq-caught-up-icon svg { width: 22px; height: 22px; }
+
+  .rq-list { display: grid; gap: var(--gap); }
+}
+
+/* A phone: the in-progress row puts the bar under the name, then the stage and the actions on one line. */
+@media (max-width: 760px) {
+  .requests-page {
+    .rq-cards { grid-template-columns: minmax(0, 1fr); }
+    .rq-rows, .rq-closed { padding-inline: var(--gap); }
+    .rq-row { grid-template-columns: 36px auto minmax(0, 1fr); }
+    .rq-thumb { grid-row: span 2; align-self: start; }
+    .rq-row-main, .rq-row-bar { grid-column: 2 / -1; }
+    .rq-row-state { grid-column: 2; }
+    .rq-row-actions { grid-column: 3; }
+  }
+}
+}

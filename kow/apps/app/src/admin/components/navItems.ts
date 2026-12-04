@@ -1,7 +1,7 @@
 import type { ComponentType } from 'react'
 import {
   AppsIcon, DriveIcon, FolderIcon, JobsIcon, KeyIcon, LinkIcon,
-  BlocklistIcon, CardsIcon, DownloadIcon, HistoryIcon, LibrariesIcon, RequestsIcon, SettingsIcon, LayersIcon, RadarIcon, RosetteIcon, RulerIcon, SearchIcon, ServerIcon, type IconProps,
+  BlocklistIcon, DownloadIcon, HistoryIcon, LibrariesIcon, RequestsIcon, SettingsIcon, LayersIcon, RadarIcon, RosetteIcon, RulerIcon, SearchIcon, ServerIcon, type IconProps,
 } from '@kow/shared'
 
 export { JOBS_PATH, NAV_GROUPS, NAV_GROUP_LABELS, type NavItem } from '../../systemNav'
@@ -52,11 +52,6 @@ export const RELEASE_VIEWS: SettingsTab[] = [
   { id: 'sizes', label: 'Sizes', icon: RulerIcon },
 ]
 
-/** The Requests page's other pages (`/requests/<id>`); the page itself lists the requests that wait. */
-export const REQUEST_VIEWS: SettingsTab[] = [
-  { id: 'all', label: 'All', icon: CardsIcon },
-]
-
 /** The Download page's other pages (`/download/<id>`), in side rail order, under one tab strip. The page itself is
     the queue. */
 export const DOWNLOAD_VIEWS: SettingsTab[] = [
@@ -87,8 +82,7 @@ export const SECTION_PAGES: Record<string, SubPage[]> = {
   [JOBS_PATH]: [{ label: 'Jobs', icon: JobsIcon, to: JOBS_PATH }, { label: 'Jobs settings', icon: SettingsIcon, to: JOBS_SETTINGS, settings: true }],
   [LIBRARY_PATH]: [{ label: 'Libraries', icon: LibrariesIcon, to: LIBRARY_PATH }, { label: 'Library settings', icon: SettingsIcon, to: LIBRARY_SETTINGS, settings: true }],
   [REQUESTS_PATH]: [
-    { label: 'Waiting', icon: RequestsIcon, to: REQUESTS_PATH },
-    ...REQUEST_VIEWS.map((v) => ({ label: v.label, icon: v.icon ?? CardsIcon, to: `${REQUESTS_PATH}/${v.id}` })),
+    { label: 'Requests', icon: RequestsIcon, to: REQUESTS_PATH },
     { label: 'Requests settings', icon: SettingsIcon, to: REQUESTS_SETTINGS, settings: true },
   ],
   [RELEASES_PATH]: [

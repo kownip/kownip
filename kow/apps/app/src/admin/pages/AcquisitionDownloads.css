@@ -155,4 +155,7 @@
   .acq-queue { display: grid; gap: 12px; margin: 0; padding: 0; list-style: none; }
   .acq-queue li { display: grid; gap: 2px; overflow-wrap: anywhere; }
   .acq-queue-line { color: var(--faint); font-size: var(--fs-sm); }
+
+  /* The decline dialog's reason (useRequestActions): a text field, so its hint does not take a checkbox's indent. */
+  .confirm-option .field-hint.rq-decline-hint { padding-left: 0; }
 }

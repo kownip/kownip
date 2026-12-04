@@ -12,8 +12,7 @@ export const PAGE_LEADS = {
   'download.indexers': { description: 'An indexer lists releases. kownip asks every enabled indexer when it searches.', summary: 'The sites that list releases.' },
   'download.clients': { description: 'A download client gets the release that kownip picks. kownip follows the download and adds the files to the library when it is done.', summary: 'The programs that download the releases.' },
   'releases.search': { description: 'Search the indexers yourself. Every release shows if it is accepted and why not. The rules are in Profiles, Formats and Sizes.', summary: 'Search the indexers for releases.' },
-  'requests.waiting': { description: 'Requests that wait for approval. kownip searches for a request when it is approved, and again later while nothing is found.', summary: 'Requests that wait for approval.' },
-  'requests.all': { description: 'Every request and what happened to it.', summary: 'Every request and what happened to it.' },
+  requests: { description: 'The titles that users asked for. kownip searches for a request when it is approved, and again later while nothing is found.', summary: 'The titles that users asked for.' },
   'requests.settings': { description: "Whether a request waits for an administrator, and the quality profile each library's requests use.", summary: 'How requests are approved, and the quality they get.' },
   'releases.profiles': { description: 'A profile says which qualities kownip accepts and when a better file replaces the one you have.', summary: 'Which qualities kownip accepts.' },
   'releases.formats': { description: 'A custom format tests a release name, its size and its other facts. A profile gives each format a score.', summary: 'Tests that score a release by its name and facts.' },
@@ -50,7 +49,7 @@ export function PageLead({ id, description }: { id: PageLeadId; description?: Re
     in PAGE_LEADS would show a title with nothing under it on a phone; a test checks that every route has one. */
 export const ROUTE_LEADS: Record<string, PageLeadId> = {
   '/dashboard': 'dashboard', '/library': 'library', '/library/settings': 'library.settings',
-  '/requests': 'requests.waiting', '/requests/all': 'requests.all', '/requests/settings': 'requests.settings',
+  '/requests': 'requests', '/requests/settings': 'requests.settings',
   '/releases': 'releases.search', '/releases/profiles': 'releases.profiles', '/releases/formats': 'releases.formats', '/releases/sizes': 'releases.sizes',
   '/download': 'download.queue', '/download/history': 'download.history', '/download/blocklist': 'download.blocklist', '/download/indexers': 'download.indexers', '/download/clients': 'download.clients',
   '/users': 'users', '/apps': 'apps', '/apps/keys': 'apps.keys', '/apps/strm': 'apps.strm', '/apps/webdav': 'apps.webdav', '/apps/mount': 'apps.mount', '/playback': 'playback', '/settings': 'settings', '/jobs': 'jobs', '/jobs/settings': 'jobs.settings', '/issues': 'issues', '/logs': 'logs', '/developer': 'developer',
