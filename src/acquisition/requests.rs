@@ -592,13 +592,12 @@ impl Titles for crate::catalog::Store {
             ids.entry(t.provider.clone())
                 .or_insert(t.provider_id.clone());
         }
-        for (provider, external) in &ids {
-            self.set_external_id(owner, &id, provider, external)
-                .await
-                .map_err(|e| e.to_string())?;
-        }
+        let ids: Vec<(&str, &str)> = ids
+            .iter()
+            .map(|(provider, external)| (provider.as_str(), external.as_str()))
+            .collect();
         // Linking applies the open requests' title settings.
-        self.link_metadata(owner, &id, metadata_id)
+        self.link_metadata(owner, &id, metadata_id, &ids)
             .await
             .map_err(|e| e.to_string())?;
         let added = self

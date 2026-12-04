@@ -2,7 +2,6 @@
 //! from them. Port of `internal/catalog` (the store half; metadata and scan come
 //! with their own steps).
 
-pub mod art_migration;
 pub mod browse;
 pub mod collections;
 pub mod file_quality;

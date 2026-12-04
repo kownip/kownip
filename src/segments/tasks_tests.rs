@@ -243,7 +243,6 @@ fn decode_follows_the_transcode_settings() {
         extract::Decode::default()
     );
     assert_eq!(decode_for("none", "", "on"), extract::Decode::default());
-    assert_eq!(decode_for("smart", "", "on"), extract::Decode::default());
     let vaapi = decode_for("vaapi", "/dev/dri/renderD128", "on");
     assert_eq!(vaapi.hwaccel.as_deref(), Some("vaapi"));
     assert_eq!(vaapi.device.as_deref(), Some("/dev/dri/renderD128"));

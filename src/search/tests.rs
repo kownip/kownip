@@ -1007,7 +1007,7 @@ impl Env {
 
     pub(crate) async fn link(&self, owner_kind: &str, owner_id: &str, metadata_id: &str) {
         self.store
-            .link_metadata(owner_kind, owner_id, metadata_id)
+            .link_metadata(owner_kind, owner_id, metadata_id, &[])
             .await
             .expect("link");
     }
@@ -1410,8 +1410,7 @@ async fn title_metadata_store() {
         "row after search result = {got:?}"
     );
 
-    // Backfill links matched movies that carry a provider id; two movies of the
-    // same title share one row.
+    // Two movies of the same title share one row.
     let m1 = e
         .movie(
             &films,
@@ -1426,34 +1425,32 @@ async fn title_metadata_store() {
     let other = e.library("Other", KIND_MOVIES).await;
     let m2 = e.movie(&other, "Heat", 1995, MovieUpdate::default()).await;
     let unmatched = e.unmatched_movie(&films, "Heat", 1996).await;
-    for m in [&m1, &m2, &unmatched] {
-        e.store
-            .set_external_id(OWNER_MOVIE, &m.id, "tmdb", "949")
-            .await
-            .expect("external id");
-    }
-    let n = e
-        .store
-        .backfill_title_metadata("tmdb")
+    e.store
+        .set_external_id(OWNER_MOVIE, &unmatched.id, "tmdb", "949")
         .await
-        .expect("backfill");
-    assert_eq!(n, 2, "backfill");
+        .expect("external id");
+    let row_id = e
+        .title_row(TitleMetadata {
+            title: "Heat".to_string(),
+            provider_id: "949".to_string(),
+            year: 1995,
+            ..TitleMetadata::default()
+        })
+        .await;
+    for m in [&m1, &m2] {
+        e.store
+            .link_metadata(OWNER_MOVIE, &m.id, &row_id, &[("tmdb", "949")])
+            .await
+            .expect("link");
+    }
     let row = e
         .store
         .title_metadata_by_provider("tmdb", "949")
         .await
-        .expect("backfilled row");
+        .expect("title row");
     assert_eq!(row.title, "Heat");
     let links = e.store.title_links(&row.id).await.expect("links");
     assert_eq!(links.len(), 2, "links = {links:?}");
-    assert_eq!(
-        e.store
-            .backfill_title_metadata("tmdb")
-            .await
-            .expect("second backfill"),
-        0,
-        "second backfill"
-    );
     // Linked to visible libraries: shown once per library, never as discovery.
     assert_eq!(
         titles(&e.search(Query::text("heat")).await),

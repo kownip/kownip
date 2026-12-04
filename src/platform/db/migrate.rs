@@ -280,6 +280,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0067_fast_start_result_shape",
         include_str!("../../../migrations/0067_fast_start_result_shape.sql"),
     ),
+    (
+        "0068_drop_one_off_fixups",
+        include_str!("../../../migrations/0068_drop_one_off_fixups.sql"),
+    ),
 ];
 
 const CREATE_MIGRATIONS_TABLE: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (\n\tversion    TEXT PRIMARY KEY,\n\tapplied_at TEXT NOT NULL\n)";

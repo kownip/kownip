@@ -80,30 +80,8 @@ impl Service {
         }
     }
 
-    /// Records the file size of images stored before sizes were recorded,
-    /// so the usage report and the size cap count them. Returns how many.
-    pub async fn backfill_image_sizes(&self) -> Result<usize> {
-        let missing = self.store.images_without_size().await?;
-        let mut filled = 0;
-        for (id, rel) in missing {
-            let Some(path) = safe_rel(&self.data_dir, &rel) else {
-                continue;
-            };
-            let Ok(meta) = tokio::fs::metadata(&path).await else {
-                continue;
-            };
-            let Ok(bytes) = i64::try_from(meta.len()) else {
-                continue;
-            };
-            self.store.set_image_size(&id, bytes).await?;
-            filled += 1;
-        }
-        Ok(filled)
-    }
-
     /// Applies the current retention policy to stored stills.
     pub async fn clean_stills(&self) -> Result<CleanStats> {
-        self.backfill_image_sizes().await?;
         let policy = self.still_policy.load();
         let mut images = self.store.stored_stills().await?;
         let mut stats = CleanStats::default();

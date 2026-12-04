@@ -1,6 +1,6 @@
 //! Step 5's deferred `internal/catalog` tests: the store writes the metadata
-//! and scan packages drive (image replacement, provider data, collections, the
-//! rating backfill) and the removed-file purge.
+//! and scan packages drive (image replacement, provider data, collections,
+//! the metadata link) and the removed-file purge.
 
 use super::*;
 
@@ -200,39 +200,6 @@ async fn collection_overview_is_stored_and_kept() {
         collection.overview, "Gotham's knight.",
         "an update without an overview dropped it"
     );
-}
-
-// --- the rating backfill --------------------------------------------------
-
-#[tokio::test]
-async fn backfill_ratings_sets_missing_scores() {
-    let (store, db) = clock_store().await;
-    super::store::title_world(&store, &db).await;
-    // A catalog from before migration 0010: ratings stored, rating not set.
-    for table in ["movies", "series"] {
-        db.db()
-            .execute(&format!("UPDATE {table} SET rating = NULL"))
-            .await
-            .expect("clear rating");
-    }
-
-    let n = store.backfill_ratings().await.expect("backfill");
-    // Alpha, Bravo and Delta have a rating; Charlie has none.
-    assert_eq!(n, 3, "backfilled rows");
-
-    let rows = store
-        .list_titles(&TitleQuery {
-            scope: super::store::all_scope(),
-            sort: "rating_desc".to_string(),
-            limit: 10,
-            ..TitleQuery::default()
-        })
-        .await
-        .expect("titles");
-    let names = super::store::title_names(&rows);
-    assert_eq!(names, vec!["Delta", "Bravo", "Alpha", "Charlie"]);
-
-    assert_eq!(store.backfill_ratings().await.expect("again"), 0);
 }
 
 // --- purge ----------------------------------------------------------------
@@ -682,7 +649,7 @@ async fn delete_series_removes_everything_under_it() {
     let other_ep = episode(&store, &other_season, 1, "Kept").await;
     let title = cached_title(&store, "1").await;
     store
-        .link_metadata(OWNER_SERIES, &ser.id, &title.id)
+        .link_metadata(OWNER_SERIES, &ser.id, &title.id, &[])
         .await
         .expect("link");
     let gone_file = episode_file(&store, &lib, &ep, "doomed-1.mkv").await;
@@ -797,7 +764,7 @@ async fn delete_series_takes_live_files_and_keeps_shared_title_rows() {
     let title = cached_title(&store, "2").await;
     for id in [&ser.id, &sibling.id] {
         store
-            .link_metadata(OWNER_SERIES, id, &title.id)
+            .link_metadata(OWNER_SERIES, id, &title.id, &[])
             .await
             .expect("link");
     }
@@ -812,7 +779,7 @@ async fn delete_series_takes_live_files_and_keeps_shared_title_rows() {
     let wanted = cached_title(&store, "3").await;
     let lone = series(&store, &lib, "Lone", 2020).await;
     store
-        .link_metadata(OWNER_SERIES, &lone.id, &wanted.id)
+        .link_metadata(OWNER_SERIES, &lone.id, &wanted.id, &[])
         .await
         .expect("link");
     store
@@ -856,4 +823,41 @@ async fn delete_movie_removes_it_with_its_live_file() {
         store.delete_movie(&doomed.id, &[]).await,
         Err(Error::NotFound)
     ));
+}
+
+#[tokio::test]
+async fn link_metadata_stores_the_provider_ids_with_the_link() {
+    let (store, _db) = store().await;
+    let lib = show_library(&store).await;
+    let ser = series(&store, &lib, "Linked", 2020).await;
+    let title = cached_title(&store, "77").await;
+    store
+        .link_metadata(
+            OWNER_SERIES,
+            &ser.id,
+            &title.id,
+            &[("tmdb", "77"), ("imdb", "tt7")],
+        )
+        .await
+        .expect("link");
+    let got = store.get_series(&ser.id).await.expect("series");
+    assert_eq!(got.metadata_id, title.id);
+    let ids = store
+        .external_ids(OWNER_SERIES, &ser.id)
+        .await
+        .expect("ids");
+    assert_eq!(ids.get("tmdb").map(String::as_str), Some("77"));
+    assert_eq!(ids.get("imdb").map(String::as_str), Some("tt7"));
+
+    assert!(matches!(
+        store
+            .link_metadata(OWNER_SERIES, "missing", &title.id, &[("tmdb", "77")])
+            .await,
+        Err(Error::NotFound)
+    ));
+    let none = store
+        .external_ids(OWNER_SERIES, "missing")
+        .await
+        .expect("ids");
+    assert!(none.is_empty(), "no provider id without the link: {none:?}");
 }

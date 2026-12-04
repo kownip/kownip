@@ -2,7 +2,7 @@
 //! interface in `internal/catalog/metadata/store.go`.
 //!
 //! The optional capabilities Go reached with type assertions
-//! (`titleStore`, `staleStore`, the credits backfill) are trait methods that
+//! (`titleStore`, `staleStore`) are trait methods that
 //! return the capability or `None`.
 
 use async_trait::async_trait;
@@ -78,10 +78,6 @@ pub trait Store: Send + Sync {
     async fn list_images(&self, owner_kind: &str, owner_id: &str) -> catalog::Result<Vec<Image>>;
     /// Stored stills with files.
     async fn stored_stills(&self) -> catalog::Result<Vec<Image>>;
-    /// Images with a file but no recorded size: id and file path.
-    async fn images_without_size(&self) -> catalog::Result<Vec<(String, String)>>;
-    /// Records the size of an image's file.
-    async fn set_image_size(&self, id: &str, bytes: i64) -> catalog::Result<()>;
     /// Clears a stored image's file reference.
     async fn evict_image(&self, id: &str) -> catalog::Result<()>;
     /// Deletes images of a kind and returns their paths.
@@ -171,11 +167,6 @@ pub trait Store: Send + Sync {
     fn stale(&self) -> Option<&dyn StaleStore> {
         None
     }
-
-    /// The credits backfill capability.
-    fn credits_backfill(&self) -> Option<&dyn CreditsBackfillStore> {
-        None
-    }
 }
 
 /// The `titles_metadata` part of the catalog (task 13.P1).
@@ -183,12 +174,14 @@ pub trait Store: Send + Sync {
 pub trait TitleStore: Send + Sync {
     /// Inserts or updates a titles_metadata row and fills its id.
     async fn upsert_title_metadata(&self, t: &mut TitleMetadata) -> catalog::Result<()>;
-    /// Points a library item at a titles_metadata row.
+    /// Points a library item at a titles_metadata row and stores `ids`
+    /// (provider, external id) on it in the same transaction.
     async fn link_metadata(
         &self,
         owner_kind: &str,
         owner_id: &str,
         metadata_id: &str,
+        ids: &[(&str, &str)],
     ) -> catalog::Result<()>;
     /// One titles_metadata row.
     async fn get_title_metadata(&self, id: &str) -> catalog::Result<TitleMetadata>;
@@ -221,15 +214,6 @@ pub trait StaleStore: Send + Sync {
     ) -> catalog::Result<catalog::titles_store::DeletedTitles>;
     /// The cached titles no library holds, with their image bytes.
     async fn cache_titles(&self) -> catalog::Result<Vec<catalog::titles_store::CachedTitle>>;
-}
-
-/// The libraries that existed when credits storage was installed.
-#[async_trait]
-pub trait CreditsBackfillStore: Send + Sync {
-    /// The library ids still to enqueue.
-    async fn credits_backfill_libraries(&self) -> catalog::Result<Vec<String>>;
-    /// Records that a library's backfill was enqueued.
-    async fn complete_credits_backfill_enqueue(&self, id: &str) -> catalog::Result<()>;
 }
 
 #[async_trait]
@@ -320,12 +304,6 @@ impl Store for catalog::Store {
 
     async fn stored_stills(&self) -> catalog::Result<Vec<Image>> {
         catalog::Store::stored_stills(self).await
-    }
-    async fn images_without_size(&self) -> catalog::Result<Vec<(String, String)>> {
-        catalog::Store::images_without_size(self).await
-    }
-    async fn set_image_size(&self, id: &str, bytes: i64) -> catalog::Result<()> {
-        catalog::Store::set_image_size(self, id, bytes).await
     }
     async fn evict_image(&self, id: &str) -> catalog::Result<()> {
         catalog::Store::evict_image(self, id).await
@@ -442,10 +420,6 @@ impl Store for catalog::Store {
     fn stale(&self) -> Option<&dyn StaleStore> {
         Some(self)
     }
-
-    fn credits_backfill(&self) -> Option<&dyn CreditsBackfillStore> {
-        Some(self)
-    }
 }
 
 #[async_trait]
@@ -459,8 +433,9 @@ impl TitleStore for catalog::Store {
         owner_kind: &str,
         owner_id: &str,
         metadata_id: &str,
+        ids: &[(&str, &str)],
     ) -> catalog::Result<()> {
-        catalog::Store::link_metadata(self, owner_kind, owner_id, metadata_id).await
+        catalog::Store::link_metadata(self, owner_kind, owner_id, metadata_id, ids).await
     }
 
     async fn get_title_metadata(&self, id: &str) -> catalog::Result<TitleMetadata> {
@@ -500,16 +475,5 @@ impl StaleStore for catalog::Store {
 
     async fn cache_titles(&self) -> catalog::Result<Vec<catalog::titles_store::CachedTitle>> {
         catalog::Store::cache_titles(self).await
-    }
-}
-
-#[async_trait]
-impl CreditsBackfillStore for catalog::Store {
-    async fn credits_backfill_libraries(&self) -> catalog::Result<Vec<String>> {
-        self.credits_backfill_libraries().await
-    }
-
-    async fn complete_credits_backfill_enqueue(&self, id: &str) -> catalog::Result<()> {
-        self.complete_credits_backfill_enqueue(id).await
     }
 }

@@ -276,24 +276,6 @@ impl Store for FakeStore {
                 .collect())
         })
     }
-    async fn images_without_size(&self) -> catalog::Result<Vec<(String, String)>> {
-        self.with(|s| {
-            Ok(s.images
-                .values()
-                .flatten()
-                .filter(|i| i.size_bytes.is_none() && !i.file_path.is_empty())
-                .map(|i| (i.id.clone(), i.file_path.clone()))
-                .collect())
-        })
-    }
-    async fn set_image_size(&self, id: &str, bytes: i64) -> catalog::Result<()> {
-        self.with(|s| {
-            for image in s.images.values_mut().flatten().filter(|i| i.id == id) {
-                image.size_bytes = Some(bytes);
-            }
-        });
-        Ok(())
-    }
     async fn evict_image(&self, id: &str) -> catalog::Result<()> {
         self.with(|s| {
             for image in s.images.values_mut().flatten().filter(|i| i.id == id) {

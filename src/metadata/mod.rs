@@ -53,7 +53,7 @@ pub struct StillPolicy {
     /// Maximum time since last view; zero means unlimited.
     pub max_age: crate::timestamp::Duration,
 }
-pub use store::{CreditsBackfillStore, StaleStore, Store, TitleStore};
+pub use store::{StaleStore, Store, TitleStore};
 pub use tasks::{
     hand_off, register, Counts, Deps, JobEnqueuer, Tasks, TitleRef, DEFAULT_TICK, JOB_KIND,
     KIND_CHANGES, KIND_MOVIE, KIND_SERIES, KIND_TITLE_ART, SYNC_SCOPE,

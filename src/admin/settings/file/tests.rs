@@ -19,7 +19,6 @@ fn text(path: &Path) -> String {
 fn a_missing_file_is_an_empty_store() {
     let dir = tempfile::tempdir().unwrap();
     let store = store(&dir);
-    assert!(!store.existed());
     assert!(store.all().is_empty());
 }
 
@@ -43,7 +42,6 @@ fn values_round_trip_through_the_file() {
     assert!(body.contains("link_ttl = "), "{body}");
 
     let second = store(&dir);
-    assert!(second.existed());
     assert_eq!(second.all(), first.all());
     assert_eq!(second.all()["KOWNIP_JOBS_WORKERS"], "3");
 }
@@ -287,86 +285,4 @@ async fn an_unknown_key_changes_nothing() {
     ]);
     assert!(split.apply(set, vec![]).await.is_err());
     assert!(split.all().await.unwrap().is_empty());
-}
-
-async fn rows(db: &crate::admin::settings::store::Store, pairs: &[(&str, &str)]) {
-    let set: BTreeMap<String, String> = pairs
-        .iter()
-        .map(|(k, v)| (k.to_string(), v.to_string()))
-        .collect();
-    db.apply(&set, &[]).await.unwrap();
-}
-
-#[tokio::test]
-async fn the_first_start_moves_plain_rows_into_the_file_and_keeps_secrets() {
-    use crate::admin::settings::store::Store;
-    let dir = tempfile::tempdir().unwrap();
-    let test_db = crate::platform::db::dbtest::open_test_db().await;
-    let db = Store::new(test_db.db().clone());
-    rows(
-        &db,
-        &[
-            ("MOSS_PLAYBACK_LINK_TTL", "2h0m0s"),
-            ("KOWNIP_JOBS_WORKERS", "3"),
-            ("KOWNIP_METADATA_TMDB_API_KEY", "abc"),
-            ("MOSS_GONE", "x"),
-            ("KOWNIP_SERVER_LOG_LEVEL", "loud"),
-        ],
-    )
-    .await;
-
-    let file = store(&dir);
-    let done = import_database_rows(&file, &db).await.unwrap();
-    assert_eq!(
-        done.moved,
-        vec![
-            "KOWNIP_JOBS_WORKERS".to_string(),
-            "KOWNIP_PLAYBACK_LINK_TTL".to_string()
-        ]
-    );
-    assert_eq!(done.dropped.len(), 2, "{:?}", done.dropped);
-
-    let written = self::store(&dir).all();
-    assert_eq!(written["KOWNIP_PLAYBACK_LINK_TTL"], "2h0m0s");
-    assert_eq!(written["KOWNIP_JOBS_WORKERS"], "3");
-    assert_eq!(written.len(), 2);
-
-    let left = db.all().await.unwrap();
-    assert_eq!(left.len(), 1, "{left:?}");
-    assert_eq!(left["KOWNIP_METADATA_TMDB_API_KEY"], "abc");
-
-    // A second start finds the file and changes nothing.
-    let again = self::store(&dir);
-    assert!(again.existed());
-    let done = import_database_rows(&again, &db).await.unwrap();
-    assert_eq!(done, Imported::default());
-    assert_eq!(self::store(&dir).all(), written);
-}
-
-#[tokio::test]
-async fn rows_left_behind_are_ignored_when_the_file_exists() {
-    use crate::admin::settings::store::Store;
-    let dir = tempfile::tempdir().unwrap();
-    let test_db = crate::platform::db::dbtest::open_test_db().await;
-    let db = Store::new(test_db.db().clone());
-    store(&dir)
-        .apply(&one("KOWNIP_JOBS_WORKERS", "5"), &[])
-        .unwrap();
-    rows(&db, &[("KOWNIP_JOBS_WORKERS", "9")]).await;
-
-    let file = store(&dir);
-    import_database_rows(&file, &db).await.unwrap();
-    assert_eq!(file.all()["KOWNIP_JOBS_WORKERS"], "5");
-    assert_eq!(db.all().await.unwrap().len(), 1);
-}
-
-#[tokio::test]
-async fn an_empty_table_writes_no_file() {
-    use crate::admin::settings::store::Store;
-    let dir = tempfile::tempdir().unwrap();
-    let test_db = crate::platform::db::dbtest::open_test_db().await;
-    let db = Store::new(test_db.db().clone());
-    let file = store(&dir);
-    import_database_rows(&file, &db).await.unwrap();
-    assert!(!file.path().exists());
 }

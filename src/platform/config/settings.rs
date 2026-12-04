@@ -585,12 +585,11 @@ fn registry() -> Vec<Setting> {
             "Hardware encoding",
             "transcode",
             SettingType::Enum,
-            "The GPU backend streams are encoded with; none turns hardware encoding off. The admin portal offers the backends vod's startup probe found usable (nvenc, amf, rkmpp and v4l2m2m are experimental). smart, which picks one by itself, is still accepted. Applies to streams that start afterwards.",
+            "The GPU backend streams are encoded with; none turns hardware encoding off. The admin portal offers the backends vod's startup probe found usable (nvenc, amf, rkmpp and v4l2m2m are experimental). Applies to streams that start afterwards.",
         )
         .default_value("none")
         .options(&[
             "none",
-            "smart",
             "videotoolbox",
             "qsv",
             "vaapi",

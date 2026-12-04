@@ -309,14 +309,6 @@ impl App {
             }
         };
         let settings_db = settings::store::Store::new(database.clone());
-        let imported =
-            match settings::file::import_database_rows(&settings_file, &settings_db).await {
-                Ok(imported) => imported,
-                Err(e) => {
-                    database.close().await;
-                    return Err(e.message().to_string().into());
-                }
-            };
         let settings_store = Arc::new(settings::file::Split::new(
             settings_file,
             Arc::new(settings_db),
@@ -334,18 +326,6 @@ impl App {
             .log
             .clone()
             .unwrap_or_else(|| Arc::new(TracingLog) as Arc<dyn Log>);
-        if !imported.moved.is_empty() {
-            log.info(
-                "settings: moved the stored settings into the settings file",
-                &[("count", imported.moved.len().to_string())],
-            );
-        }
-        for (key, reason) in &imported.dropped {
-            log.warn(
-                "settings: dropped a stored setting",
-                &[("key", key.clone()), ("reason", reason.clone())],
-            );
-        }
         let ignored_work_dir = match ignore_unusable_work_dir(&log, &catalog, &mut stored).await {
             Ok(ignored) => ignored,
             Err(e) => {
@@ -396,43 +376,6 @@ impl App {
         catalog.set_indexer(Some(
             Arc::clone(&search_index) as Arc<dyn crate::catalog::Indexer>
         ));
-        match catalog.backfill_title_metadata("tmdb").await {
-            Ok(n) if n > 0 => log.info(
-                "search: linked titles to title metadata",
-                &[("items", n.to_string())],
-            ),
-            Ok(_) => {}
-            Err(e) => {
-                database.close().await;
-                return Err(e.into());
-            }
-        }
-        match catalog.backfill_ratings().await {
-            Ok(n) if n > 0 => log.info("titles: filled ratings", &[("items", n.to_string())]),
-            Ok(_) => {}
-            Err(e) => {
-                database.close().await;
-                return Err(e.into());
-            }
-        }
-        // Once: title art moves from library rows onto their metadata rows.
-        match catalog.move_title_art_to_metadata(&cfg.data_dir).await {
-            Ok(Some(moved)) => log.info(
-                "images: moved title art to metadata rows",
-                &[
-                    ("relinked_episodes", moved.relinked.to_string()),
-                    ("old_episode_rows", moved.episode_rows_deleted.to_string()),
-                    ("moved", moved.moved.to_string()),
-                    ("duplicates", moved.deduplicated.to_string()),
-                    ("dropped", moved.dropped.to_string()),
-                ],
-            ),
-            Ok(None) => {}
-            Err(e) => {
-                database.close().await;
-                return Err(e.into());
-            }
-        }
         let store = Arc::new(catalog);
 
         // 8. the transcode settings every playback answer is decided by.
@@ -1002,8 +945,7 @@ impl App {
             .await);
         }
 
-        // 22. the timers: the timed metadata refresh, the credits backfill
-        // and the prune.
+        // 22. the timers: the timed metadata refresh and the prune.
         //
         // The refresh's first pass runs here, not in the spawned loop: Go's
         // goroutine runs it while `app.New` is still constructing the server,
@@ -1072,14 +1014,6 @@ impl App {
         if let Some(c) = community {
             let token = background.token();
             background.spawn(async move { c.run_timed(token).await });
-        }
-        if cfg.tmdb_api_key.is_set() {
-            let tasks = Arc::clone(&metadata_tasks);
-            background.spawn(async move {
-                if let Err(e) = tasks.enqueue_credits_backfill().await {
-                    tracing::error!(error = %e, "credits backfill enqueue failed");
-                }
-            });
         }
         let prune_scheduler = Arc::clone(&scheduler);
         let prune_live = Arc::clone(&task_live);

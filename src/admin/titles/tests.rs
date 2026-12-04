@@ -1282,7 +1282,12 @@ async fn a_request_monitors_its_title_once_the_title_arrives() {
 
     // The refresh links the series, then adds the guide rows.
     env.catalog
-        .link_metadata(crate::catalog::OWNER_SERIES, &series.id, &series_meta.id)
+        .link_metadata(
+            crate::catalog::OWNER_SERIES,
+            &series.id,
+            &series_meta.id,
+            &[],
+        )
         .await
         .unwrap();
     let mut s1 = Season {
@@ -1355,7 +1360,7 @@ async fn a_request_monitors_its_title_once_the_title_arrives() {
         .unwrap();
     assert!(!settings.monitored);
     env.catalog
-        .link_metadata(crate::catalog::OWNER_MOVIE, &movie.id, &movie_meta.id)
+        .link_metadata(crate::catalog::OWNER_MOVIE, &movie.id, &movie_meta.id, &[])
         .await
         .unwrap();
     let settings = titles
@@ -1419,7 +1424,7 @@ async fn closed_or_pending_requests_monitor_nothing() {
         };
         env.catalog.create_movie(&mut movie).await.unwrap();
         env.catalog
-            .link_metadata(crate::catalog::OWNER_MOVIE, &movie.id, &meta.id)
+            .link_metadata(crate::catalog::OWNER_MOVIE, &movie.id, &meta.id, &[])
             .await
             .unwrap();
         let settings = titles
