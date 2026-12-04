@@ -143,13 +143,22 @@ fn not_mounted(error: rustix::io::Errno) -> bool {
 /// Runs `fusermount3 -u -z path`; `Ok` also when nothing is mounted there.
 /// The command is killed when the future is dropped (a timeout).
 async fn fusermount_unmount(path: &Path) -> Result<(), String> {
-    let out = tokio::process::Command::new(FUSERMOUNT)
-        .args([OsStr::new("-u"), OsStr::new("-z"), path.as_os_str()])
-        .stdin(std::process::Stdio::null())
-        .kill_on_drop(true)
-        .output()
-        .await
-        .map_err(|e| format!("cannot run {FUSERMOUNT}: {e}"))?;
+    let out = tokio::time::timeout(
+        super::UNMOUNT_COMMAND_TIMEOUT,
+        tokio::process::Command::new(FUSERMOUNT)
+            .args([OsStr::new("-u"), OsStr::new("-z"), path.as_os_str()])
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .map_err(|_| {
+        format!(
+            "{FUSERMOUNT} timed out after {} s",
+            super::UNMOUNT_COMMAND_TIMEOUT.as_secs()
+        )
+    })?
+    .map_err(|e| format!("cannot run {FUSERMOUNT}: {e}"))?;
     if out.status.success() {
         return Ok(());
     }

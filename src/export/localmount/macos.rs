@@ -9,6 +9,7 @@
 
 use std::ffi::c_char;
 use std::path::Path;
+use std::time::Duration;
 
 use async_trait::async_trait;
 
@@ -97,16 +98,21 @@ pub(crate) fn probe_blocking(path: &Path) -> Found {
     Found::Other(format!("{kind} from {from}"))
 }
 
-/// Runs `program` with `args`; `Err` with its message when it fails. The
-/// command is killed when the future is dropped (a timeout).
-async fn run(program: &str, args: &[&str]) -> Result<(), String> {
-    let out = tokio::process::Command::new(program)
-        .args(args)
-        .stdin(std::process::Stdio::null())
-        .kill_on_drop(true)
-        .output()
-        .await
-        .map_err(|e| format!("cannot run {program}: {e}"))?;
+/// Runs `program` with `args` for at most `limit`; `Err` with its message when
+/// it fails or runs out of time. The command is killed when the future is
+/// dropped.
+async fn run(program: &str, args: &[&str], limit: Duration) -> Result<(), String> {
+    let out = tokio::time::timeout(
+        limit,
+        tokio::process::Command::new(program)
+            .args(args)
+            .stdin(std::process::Stdio::null())
+            .kill_on_drop(true)
+            .output(),
+    )
+    .await
+    .map_err(|_| format!("{program} timed out after {} s", limit.as_secs()))?
+    .map_err(|e| format!("cannot run {program}: {e}"))?;
     if out.status.success() {
         return Ok(());
     }
@@ -151,13 +157,18 @@ impl MountBackend for MacOs {
             .ok_or("the NFS export does not listen, so there is nothing to mount")?;
         let options = options(port, self.deadtimeout);
         let path = target.path.to_string_lossy();
-        run(MOUNT_NFS, &["-o", &options, SOURCE, &path]).await
+        run(
+            MOUNT_NFS,
+            &["-o", &options, SOURCE, &path],
+            super::COMMAND_TIMEOUT,
+        )
+        .await
     }
 
     async fn unmount(&self, path: &Path, force: bool) -> Result<(), String> {
         let path = path.to_string_lossy();
         let args: &[&str] = if force { &["-f", &path] } else { &[&path] };
-        match run(UMOUNT, args).await {
+        match run(UMOUNT, args, super::UNMOUNT_COMMAND_TIMEOUT).await {
             Ok(()) => Ok(()),
             // Nothing (left) to unmount.
             Err(why) if why.contains("not currently mounted") => Ok(()),
