@@ -927,78 +927,127 @@ struct TitleIndex {
 
 impl TitleIndex {
     async fn load(db: &Db) -> Result<TitleIndex, Error> {
-        let mut titles = Vec::new();
-        for (kind, table, title_kind) in [
-            (TitleKind::Movie, "movies", TITLE_MOVIE),
-            (TitleKind::Series, "series", TITLE_SERIES),
-        ] {
-            let rows = db
-                .query(&format!(
-                    "SELECT t.id, t.title, t.year, t.metadata_id, m.title AS meta_title, \
-                     m.year AS meta_year, m.provider, m.provider_id \
-                     FROM {table} t LEFT JOIN titles_metadata m ON m.id = t.metadata_id \
-                     WHERE t.monitored = ? ORDER BY t.id"
-                ))
-                .bind(true)
-                .fetch_all(db)
-                .await?;
-            for r in rows {
-                let id: String = r.get("id")?;
-                let metadata_id: Option<String> = r.get("metadata_id")?;
-                let mut c = Candidate {
-                    kind: Some(kind),
-                    id: id.clone(),
-                    ..Candidate::default()
-                };
-                for col in ["title", "meta_title"] {
-                    if let Some(name) = r.get::<Option<String>>(col)? {
-                        let name = normalize(&name);
-                        if !name.is_empty() {
-                            c.names.insert(name);
-                        }
+        let rows = db
+            .query(&format!(
+                "SELECT '{movie}' AS kind, t.id, t.title, t.year, t.metadata_id, \
+                 m.title AS meta_title, m.year AS meta_year, m.provider, m.provider_id \
+                 FROM movies t LEFT JOIN titles_metadata m ON m.id = t.metadata_id \
+                 WHERE t.monitored = ? \
+                 UNION ALL \
+                 SELECT '{series}' AS kind, t.id, t.title, t.year, t.metadata_id, \
+                 m.title AS meta_title, m.year AS meta_year, m.provider, m.provider_id \
+                 FROM series t LEFT JOIN titles_metadata m ON m.id = t.metadata_id \
+                 WHERE t.monitored = ? \
+                 ORDER BY 1, 2",
+                movie = TITLE_MOVIE,
+                series = TITLE_SERIES,
+            ))
+            .bind(true)
+            .bind(true)
+            .fetch_all(db)
+            .await?;
+
+        let mut aliases: HashMap<String, Vec<String>> = HashMap::new();
+        for a in db
+            .query(
+                "SELECT title_id, text FROM title_aliases WHERE title_id IN ( \
+                 SELECT metadata_id FROM movies WHERE monitored = ? AND metadata_id IS NOT NULL \
+                 UNION SELECT metadata_id FROM series WHERE monitored = ? \
+                 AND metadata_id IS NOT NULL)",
+            )
+            .bind(true)
+            .bind(true)
+            .fetch_all(db)
+            .await?
+        {
+            aliases
+                .entry(a.get("title_id")?)
+                .or_default()
+                .push(a.get("text")?);
+        }
+
+        let mut external: HashMap<(String, String), Vec<(String, String)>> = HashMap::new();
+        for e in db
+            .query(&format!(
+                "SELECT owner_kind, owner_id, provider, external_id FROM external_ids \
+                 WHERE (owner_kind = '{movie}' AND owner_id IN ( \
+                   SELECT id FROM movies WHERE monitored = ? \
+                   UNION SELECT metadata_id FROM movies WHERE monitored = ? \
+                   AND metadata_id IS NOT NULL)) \
+                 OR (owner_kind = '{series}' AND owner_id IN ( \
+                   SELECT id FROM series WHERE monitored = ? \
+                   UNION SELECT metadata_id FROM series WHERE monitored = ? \
+                   AND metadata_id IS NOT NULL))",
+                movie = TITLE_MOVIE,
+                series = TITLE_SERIES,
+            ))
+            .bind(true)
+            .bind(true)
+            .bind(true)
+            .bind(true)
+            .fetch_all(db)
+            .await?
+        {
+            external
+                .entry((e.get("owner_kind")?, e.get("owner_id")?))
+                .or_default()
+                .push((e.get("provider")?, e.get("external_id")?));
+        }
+
+        let mut titles = Vec::with_capacity(rows.len());
+        for r in rows {
+            let kind_label: String = r.get("kind")?;
+            let kind = if kind_label == TITLE_MOVIE {
+                TitleKind::Movie
+            } else {
+                TitleKind::Series
+            };
+            let id: String = r.get("id")?;
+            let metadata_id: Option<String> = r.get("metadata_id")?;
+            let metadata_id = metadata_id.filter(|m| !m.is_empty());
+            let mut c = Candidate {
+                kind: Some(kind),
+                id: id.clone(),
+                ..Candidate::default()
+            };
+            for col in ["title", "meta_title"] {
+                if let Some(name) = r.get::<Option<String>>(col)? {
+                    let name = normalize(&name);
+                    if !name.is_empty() {
+                        c.names.insert(name);
                     }
                 }
-                let year: Option<i64> = r.get("year")?;
-                let meta_year: Option<i64> = r.get("meta_year")?;
-                c.year = year
-                    .filter(|y| *y > 0)
-                    .or(meta_year.filter(|y| *y > 0))
-                    .and_then(|y| u16::try_from(y).ok());
-                let provider: Option<String> = r.get("provider")?;
-                let provider_id: Option<String> = r.get("provider_id")?;
-                if let (Some(p), Some(v)) = (provider, provider_id) {
-                    c.set_id(&p, &v);
-                }
-                if let Some(mid) = metadata_id.as_deref().filter(|m| !m.is_empty()) {
-                    for a in db
-                        .query("SELECT text FROM title_aliases WHERE title_id = ?")
-                        .bind(mid)
-                        .fetch_all(db)
-                        .await?
-                    {
-                        let name = normalize(&a.get::<String>("text")?);
-                        if !name.is_empty() {
-                            c.names.insert(name);
-                        }
-                    }
-                }
-                for e in db
-                    .query(
-                        "SELECT provider, external_id FROM external_ids WHERE owner_kind = ? \
-                         AND owner_id IN (?, ?) ORDER BY provider, external_id",
-                    )
-                    .bind(title_kind)
-                    .bind(metadata_id.clone().unwrap_or_default())
-                    .bind(id.clone())
-                    .fetch_all(db)
-                    .await?
-                {
-                    let p: String = e.get("provider")?;
-                    let v: String = e.get("external_id")?;
-                    c.set_id(&p, &v);
-                }
-                titles.push(c);
             }
+            let year: Option<i64> = r.get("year")?;
+            let meta_year: Option<i64> = r.get("meta_year")?;
+            c.year = year
+                .filter(|y| *y > 0)
+                .or(meta_year.filter(|y| *y > 0))
+                .and_then(|y| u16::try_from(y).ok());
+            let provider: Option<String> = r.get("provider")?;
+            let provider_id: Option<String> = r.get("provider_id")?;
+            if let (Some(p), Some(v)) = (provider, provider_id) {
+                c.set_id(&p, &v);
+            }
+            if let Some(names) = metadata_id.as_ref().and_then(|mid| aliases.get(mid)) {
+                for alias in names {
+                    let name = normalize(alias);
+                    if !name.is_empty() {
+                        c.names.insert(name);
+                    }
+                }
+            }
+            let mut ids: Vec<&(String, String)> = Vec::new();
+            for owner in std::iter::once(&id).chain(metadata_id.as_ref()) {
+                if let Some(found) = external.get(&(kind_label.clone(), owner.clone())) {
+                    ids.extend(found);
+                }
+            }
+            ids.sort();
+            for (p, v) in ids {
+                c.set_id(p, v);
+            }
+            titles.push(c);
         }
         Ok(TitleIndex { titles })
     }
@@ -1058,6 +1107,10 @@ impl TitleIndex {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "wanted_index_tests.rs"]
+mod index_tests;
 
 impl Candidate {
     fn set_id(&mut self, provider: &str, value: &str) {
