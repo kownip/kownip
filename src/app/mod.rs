@@ -2105,7 +2105,8 @@ async fn fail_engine(
     message.into()
 }
 
-/// The title sweep: once a minute, then daily, until cancelled.
+/// The title sweep: a minute after start (on an interval schedule), then as
+/// its schedule plans, until cancelled.
 fn start_title_sweep(
     service: Arc<metadata::Service>,
     max_age: Arc<AtomicI64>,
@@ -2115,31 +2116,20 @@ fn start_title_sweep(
     background: &Background,
 ) {
     let token = background.token();
-    background.spawn(async move {
-        // An interval first runs a minute after start; a cron schedule waits
-        // for its first time. After a pass, the schedule decides.
-        let mut first = true;
-        loop {
-            let now = Timestamp::now();
-            let at = if first && schedule.is_interval() {
-                now.add(Duration(crate::timestamp::MINUTE.0))
-            } else {
-                schedule
-                    .next(now)
-                    .unwrap_or(now.add(Duration(crate::timestamp::DAY.0)))
-            };
-            schedules.planned("metadata.sweep", at);
-            let wait = Duration(((at.0 - now.0).max(0)) * 1_000_000);
-            tokio::select! {
-                _ = token.cancelled() => return,
-                _ = schedule.changed() => {
-                    // A new schedule or time zone: plan again, without a pass.
-                    first = false;
-                    continue;
-                }
-                _ = tokio::time::sleep(wait.std()) => {}
-            }
-            first = false;
+    Timer::new(
+        "metadata.sweep",
+        When::Live {
+            live: schedule,
+            fallback: crate::timestamp::DAY.std(),
+        },
+    )
+    .first(First::After(crate::timestamp::MINUTE.std()))
+    .spawn(background, Some(schedules), move |_| {
+        let service = Arc::clone(&service);
+        let max_age = Arc::clone(&max_age);
+        let max_size = Arc::clone(&max_size);
+        let token = token.clone();
+        async move {
             let age = Duration(max_age.load(Ordering::Relaxed));
             let swept = service.sweep_titles(age, &token).await;
             let gigabytes = max_size.load(Ordering::Relaxed);
@@ -2152,7 +2142,6 @@ fn start_title_sweep(
             if let Err(error) = service.clean_stills().await {
                 tracing::warn!(%error, "metadata: still cleanup failed");
             }
-            schedules.ran("metadata.sweep");
             match swept {
                 Ok(result) => {
                     if result.refreshed + result.deleted + result.failed > 0 {
