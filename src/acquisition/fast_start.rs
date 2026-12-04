@@ -198,9 +198,11 @@ impl Queued {
     }
 }
 
-/// How a task ended.
+/// How a task ended. It is the job result (`FastStartJobResult`), so it
+/// serializes as an object: `{"outcome":"full"}`, or
+/// `{"outcome":"filled","bytes":N}`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(tag = "outcome", rename_all = "snake_case")]
 pub enum Outcome {
     /// The file left the catalog.
     Gone,

@@ -188,6 +188,53 @@ async fn person_photos_migration_keeps_rows_and_queues_a_refresh() {
 }
 
 #[tokio::test]
+async fn fast_start_result_migration_clears_old_shapes_only() {
+    let db = open(&Config {
+        db_driver: "sqlite".to_string(),
+        db_dsn: ":memory:".to_string(),
+        ..Config::default()
+    })
+    .await
+    .unwrap();
+
+    create_migrations_table(&db).await.unwrap();
+    for (version, body) in MIGRATIONS {
+        if *version == "0067_fast_start_result_shape" {
+            break;
+        }
+        apply_migration(&db, version, body).await.unwrap();
+    }
+    for query in [
+        "INSERT INTO jobs (id, kind, key, priority, state, result, created_at) \
+         VALUES ('j1', 'fast-start', 'fast-start', 1, 'completed', '\"full\"', 1)",
+        "INSERT INTO jobs (id, kind, key, priority, state, result, created_at) \
+         VALUES ('j2', 'fast-start', 'fast-start', 1, 'completed', '{\"filled\":{\"bytes\":5}}', 2)",
+        "INSERT INTO jobs (id, kind, key, priority, state, result, created_at) \
+         VALUES ('j3', 'usenet-health', 'usenet-health', 1, 'completed', '{\"checked\":1}', 3)",
+    ] {
+        exec(&db, query).await.unwrap_or_else(|e| panic!("{query}: {e}"));
+    }
+
+    db.migrate().await.unwrap();
+
+    assert_eq!(
+        scalar_i64(
+            &db,
+            "SELECT COUNT(*) FROM jobs WHERE kind = 'fast-start' AND result IS NULL"
+        )
+        .await,
+        2,
+        "old fast-start results are cleared"
+    );
+    let kept = db
+        .fetch_one("SELECT result FROM jobs WHERE id = 'j3'")
+        .await
+        .unwrap();
+    assert_eq!(kept.get_index::<String>(0).unwrap(), r#"{"checked":1}"#);
+    assert_eq!(count(&db, "jobs").await, 3, "the jobs stay");
+}
+
+#[tokio::test]
 async fn catalog_schema_sqlite() {
     let db = open(&Config {
         db_driver: "sqlite".to_string(),
