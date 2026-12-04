@@ -5,7 +5,7 @@
 `api/sync.sh`.
 
 - `info.version`: 0.46.0
-- moss commit: `7dc53f726f3b0dff947b435531527aaf9d0be380` (`fix(server): resolve the client address behind a trusted proxy`)
+- moss commit: `fff8fa700c0695e1b49ef479a07bb0bc719921ea` (`fix(passkeys): limit sign-in starts per address and split ceremony stores`)
 - Copied: 2026-12-04, from a clean working tree (no uncommitted changes under `api/`)
 - Method: `api/sync.sh` copies the file and rewrites this record, as leaned in C2 of `DISCUSSION.md`.
 

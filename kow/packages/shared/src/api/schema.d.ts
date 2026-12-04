@@ -5529,8 +5529,9 @@ export interface paths {
          * @description Sign-in uses discoverable credentials only: there is no username, the
          *     authenticator picks the account. Pass `options` to
          *     `navigator.credentials.get()` and send the result to
-         *     `finishPasskeySignIn`. Answers 429 `too_many_attempts` while too many
-         *     sign-ins are in progress.
+         *     `finishPasskeySignIn`. One client address may start 20 sign-ins per
+         *     minute; past that it gets 429 `rate_limited`. While 10,000 sign-ins
+         *     are in progress on the server, a start gets 429 `too_many_attempts`.
          */
         post: operations["startPasskeySignIn"];
         delete?: never;
@@ -19686,7 +19687,21 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            429: components["responses"]["TooManyAttempts"];
+            /**
+             * @description This client address started 20 sign-ins in the last minute
+             *     (`rate_limited`), or too many sign-ins are in progress on the
+             *     server (`too_many_attempts`). Wait `Retry-After` seconds.
+             */
+            429: {
+                headers: {
+                    /** @description Seconds to wait. */
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     finishPasskeySignIn: {
