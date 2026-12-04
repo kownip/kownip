@@ -562,7 +562,8 @@ test('Up and Down move through title page sections and episodes', async () => {
   const card = await waitFor(() => shelf('Just added').getByRole('button', { name: /^Ashfall Tapes/ }))
   fireEvent.click(card)
   const season = await screen.findByRole('group', { name: 'Season' })
-  const chips = within(season).getAllByRole('button')
+  // The season chips themselves, not the info button the chosen one grows.
+  const chips = [...season.querySelectorAll<HTMLElement>('.td-chip')]
   const chip = chips[1]!
   fireEvent.click(chip)
   await waitFor(() => expect(document.querySelector('.td-pick')).not.toBeNull())
@@ -1076,11 +1077,11 @@ test('Up and Down move between the navigation, hero, actions and rows', async ()
   expect(nav).toHaveFocus()
 })
 
-test('ultrawide Home skips the backdrop but keeps its buttons in keyboard navigation', async () => {
+test('desktop Home skips the backdrop but keeps its buttons in keyboard navigation', async () => {
   let wide = true
   const listeners = new Set<() => void>()
   vi.stubGlobal('matchMedia', vi.fn((query: string) => ({
-    get matches() { return query.includes('1921px') && wide },
+    get matches() { return query.includes('761px') && wide },
     media: query,
     addEventListener: (_type: string, listener: () => void) => listeners.add(listener),
     removeEventListener: (_type: string, listener: () => void) => listeners.delete(listener),
@@ -1108,8 +1109,8 @@ test('ultrawide Home skips the backdrop but keeps its buttons in keyboard naviga
   expect(card).toHaveFocus()
 })
 
-test('ultrawide Safari moves focus immediately and delays backdrop changes while navigating cards', async () => {
-  vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query.includes('1921px'), addEventListener: vi.fn(), removeEventListener: vi.fn() })))
+test('desktop Safari moves focus immediately and delays backdrop changes while navigating cards', async () => {
+  vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query.includes('761px'), addEventListener: vi.fn(), removeEventListener: vi.fn() })))
   vi.stubGlobal('CSS', { supports: () => true })
   const shelf = await home()
   await screen.findByRole('region', { name: /Resume.*Ashfall Tapes/i })

@@ -122,7 +122,7 @@ export function Switch({ label, hint, checked, disabled = false, onChange }: { l
   return (
     <button type="button" role="switch" aria-checked={checked} disabled={disabled} className="kow-switch" onClick={() => onChange(!checked)}
       aria-labelledby={hint ? `${id}-label` : undefined} aria-describedby={hint ? `${id}-hint` : undefined}>
-      <span className="kow-switch-track" aria-hidden="true"><span className="kow-switch-thumb" /></span>
+      <span className="kow-switch-track" aria-hidden="true" data-material="edge"><span className="kow-switch-thumb" /></span>
       {hint
         ? <span className="kow-switch-text"><span id={`${id}-label`} className="kow-switch-label">{label}</span><span id={`${id}-hint`} className="kow-switch-hint">{hint}</span></span>
         : <span className="kow-switch-label">{label}</span>}

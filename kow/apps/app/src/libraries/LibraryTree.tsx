@@ -101,7 +101,7 @@ export function LibraryTree() {
     else if (row.bottom > box.bottom) list.scrollTop += row.bottom - box.bottom + 3
   }, [inLibrary, libs.length])
   return (
-    <nav ref={nav} className="rt" aria-label="Libraries">
+    <nav ref={nav} className="rt" aria-label="Libraries" data-own-capsule="">
       <span className="rt-pill" aria-hidden="true" />
       <ul>
         <li>{row(scopePath('pinned'), scope === 'pinned', <><PinIcon /><span className="rt-name">Pinned</span><span className="rt-n">{pinned.length}</span></>)}

@@ -5,7 +5,7 @@
 `api/sync.sh`.
 
 - `info.version`: 0.46.0
-- moss commit: `b1080c77ed795f1883461d506a739204f342178c` (`merge: main into feat/request-art`)
+- moss commit: `ae289e5216737a3b0f7e80d7717fc7a36627a1df` (`merge main into fix/job-results`)
 - Copied: 2026-12-04, from a clean working tree (no uncommitted changes under `api/`)
 - Method: `api/sync.sh` copies the file and rewrites this record, as leaned in C2 of `DISCUSSION.md`.
 

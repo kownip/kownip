@@ -19,11 +19,11 @@ Glass is for the floating chrome layer only. Content is a quiet surface. Never g
 | `toast` | glass | `Toast` |
 | `tip` | glass | Tooltips in `Toolbar`, `Menu` and `Sidebar` |
 | `control` | glass | `Tabs` (the capsule), the title page's download progress button (`.acq-pbtn`). Its lit states — the tab and side rail capsules, lit icon buttons, the header search field and avatar — keep their own state washes, see below |
-| `panel` | content | `Surface` panel, `Panel` |
+| `panel` | content | `Surface` panel, `Panel`. Not lit: the sheen is for the controls inside it |
 | `tile` | content | `Surface` tile, `Tile` |
 | `pending` | content | `Surface` pending, `PendingTile` |
 | `well` | content | Nested rows: list-page stats, failed-file and job lists, `.nest` lists, the title page's download card (`.acq-card`) |
-| `edge` | none | A control that sits on a glass surface and must not add glass of its own: the chevron that unfolds the Metadata Server row. No fill, blur, line or shadow, so it takes no theme tokens; only the lit edge from the sheen |
+| `edge` | none | A control that sits on a glass surface and must not add glass of its own: the chevron that unfolds the Metadata Server row, and the `Switch` track. No fill, blur, line or shadow, so it takes no theme tokens; only the lit edge from the sheen |
 
 `well` is in the contract because it is a distinct darker content material used in several places,
 not a variation of `panel`.
@@ -126,22 +126,23 @@ A theme is token values only. It does not target components.
 
 ## Sheen
 
-The lit edges of every chrome and content role except tip, pending and well (and `edge`, which is only a lit edge) brighten near the
+The lit edges of every chrome and content role except tip, pending, well and panel (and `edge`, which is only a lit edge) brighten near the
 pointer, as if a light followed it. It is part of the recipe: `materials.css` paints a masked 1px ring on `::after`
 from `--sheen-rim` and `--sheen-radius` (tokens in `kow.css`), and `materials/sheen.ts`'s `installSheen()`,
 called once from each app's `main.tsx`, writes `--sheen-x`, `--sheen-y` and `--sheen-o` on each lit element. It
 is deliberately subtle, and a component never writes its own. It only runs for a mouse or trackpad
 (`hover: hover` and `pointer: fine`) and not under `prefers-reduced-motion`, so phones and TVs keep the static
-edge. A phone app can drive the same variables from the gyroscope instead. Large surfaces (tile, panel, sheet) use the stronger `--sheen-*-large` tokens: a thin faint edge vanishes on a big card.
+edge. A phone app can drive the same variables from the gyroscope instead. Large surfaces (tile, sheet) use the stronger `--sheen-*-large` tokens: a thin faint edge vanishes on a big card.
 To make a surface react,
 give it a role; there is nothing else to add.
 
 Under the pointer a clickable item's whole edge lights (`data-sheen-in`, set by `installSheen()`) to the same level as the
 spot's peak; the spot gives way to it so the edge never goes brighter than that. A tile inside a button or link counts
-the whole control, caption included. Things that are not clickable (the hero, panels) only get the spot.
+the whole control, caption included. Things that are not clickable (the hero) only get the spot. A panel gets no sheen at
+all: it only holds controls, and the controls in it (segmented choices, switches) light on their own.
 
 **What the light says.** The shimmer (the spot of light moving along a glass edge) means the component can be
 interacted with. The whole edge lighting (`data-sheen-in`) means it can be clicked. A disabled control is neither,
 so it has no shimmer, no edge highlight and no hover wash: it turns the pointer off and drops the sheen
-(`.kow-segmented[data-disabled]` and `.kow-check` in `Fields.css` are the pattern). Never leave the shimmer on
+(`.kow-segmented[data-disabled]`, `.kow-switch:disabled` and `.kow-check` in `Fields.css` are the pattern). Never leave the shimmer on
 something that does nothing.

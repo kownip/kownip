@@ -20,7 +20,7 @@ export function libraryArrowNavigation(event: KeyboardEvent<HTMLDivElement>) {
   const direction = event.key === 'ArrowLeft' || event.key === 'ArrowUp' ? -1 : 1
   const centerX = (rect.left + rect.right) / 2, centerY = (rect.top + rect.bottom) / 2
   const candidates = Array.from(event.currentTarget.querySelectorAll<HTMLElement>(controls))
-    .filter((el) => el !== current && !el.closest('[hidden], [inert], [aria-hidden="true"], [role="menu"], [role="dialog"], dialog') && el.getClientRects().length > 0)
+    .filter((el) => el !== current && !el.closest('.lp-card-more, [hidden], [inert], [aria-hidden="true"], [role="menu"], [role="dialog"], dialog') && el.getClientRects().length > 0)
     .map((el) => {
       const r = el.getBoundingClientRect()
       const dx = (r.left + r.right) / 2 - centerX, dy = (r.top + r.bottom) / 2 - centerY

@@ -29,6 +29,7 @@ import { heroReadyQuery, prepareHero, type ReadyHero } from './heroReady'
 import { PhoneHero } from './PhoneHero'
 import { useFastStart, warm } from '../fast-start/warm'
 import './HomePage.css'
+import '../phone/backdropScroll.css'
 
 
 const sub = (t: Title) => `${t.year} · ${t.meta}`
@@ -276,9 +277,10 @@ function Billboard({ t, sectionRef, next, previous, onNext, onPrevious, slide, r
     <Hero sectionRef={sectionRef} slide={slide} label={`${r ? 'Resume' : 'Featured'} ${t.title}`} onNext={onNext} nextLabel={next ? `Next: ${next.title}` : undefined} onPrevious={onPrevious} previousLabel={previous ? `Previous: ${previous.title}` : undefined} art={ready.art} hue={t.hue} carouselPrevious={previous && <CarouselPreview t={previous} />} carouselNext={next && <CarouselPreview t={next} />}>
       {!r && <p className="hero-eyebrow">Just added</p>}
       <Link className="hm-hero-title" to={`/title/${t.id}`}><HeroTitle key={logo} title={t.title} src={logo} /></Link>
-      {detail?.tagline && <p className="hero-eyebrow hm-tagline">“{detail.tagline}”</p>}
       <p className="hero-meta">{meta}</p>
       {r && <p className="hm-left"><i className="hm-bar-progress"><i style={{ width: `${r.pos * 100}%` }} /></i>{r.left}</p>}
+      {/* The billboard keeps to the title's one-line tagline (TMDB's short description); the overview is on the title page. */}
+      {detail?.tagline && <p className="hero-lede hm-tagline">{detail.tagline}</p>}
       <HeroActions>
         {t.playable !== false && <HeroButton primary data-hero-play onClick={() => {
           const target = document.activeElement === sectionRef.current ? 'hero' : 'play'
@@ -836,10 +838,13 @@ function Main({ embedded, children }: { embedded?: boolean; children: ReactNode 
   return embedded ? <div className="hm-main">{children}</div> : <main className="hm-main">{children}</main>
 }
 
-function useUltrawideHome(embedded?: boolean) {
-  const [wide, setWide] = useState(() => !embedded && !!window.matchMedia?.('(min-width: 1921px) and (min-aspect-ratio: 16/9)').matches)
+/** Where the hero is the page's backdrop with the first shelf over its foot (the same query is in HomePage.css). */
+const HERO_BACKDROP_QUERY = '(min-width: 761px)'
+
+function useBackdropHero(embedded?: boolean) {
+  const [wide, setWide] = useState(() => !embedded && !!window.matchMedia?.(HERO_BACKDROP_QUERY).matches)
   useEffect(() => {
-    const media = window.matchMedia?.('(min-width: 1921px) and (min-aspect-ratio: 16/9)')
+    const media = window.matchMedia?.(HERO_BACKDROP_QUERY)
     const update = () => setWide(!embedded && !!media?.matches)
     update()
     media?.addEventListener?.('change', update)
@@ -848,10 +853,37 @@ function useUltrawideHome(embedded?: boolean) {
   return wide
 }
 
+/** Where the hero is the backdrop, the first shelf sits over its foot and the hero's text must end above it. The shelf's
+    height depends on the row (posters or wide cards), the card size and the window, so it is measured: `--shelf-h` on
+    the page is the first shelf's height with its bottom margin, kept current as shelves load and resize. */
+function useFirstShelfHeight(page: RefObject<HTMLElement | null>, active: boolean) {
+  useLayoutEffect(() => {
+    const root = page.current
+    if (!active || !root || typeof ResizeObserver === 'undefined') return
+    let shelf: Element | null = null
+    // Its margin counts too: the shelf's bottom margin is the space between it and the hero's bottom edge.
+    const shelves = new ResizeObserver(() => { if (shelf) root.style.setProperty('--shelf-h', `${shelf.getBoundingClientRect().height + parseFloat(getComputedStyle(shelf).marginBottom)}px`) })
+    const find = () => {
+      const first = root.querySelector('.hm-main > .hero + .hm-shelf, .hm-main > [aria-busy] + .hm-shelf, .hm-loading > .hero + .hm-shelf')
+      if (first === shelf) return
+      if (shelf) shelves.unobserve(shelf)
+      shelf = first
+      if (shelf) shelves.observe(shelf)
+      else root.style.removeProperty('--shelf-h')
+    }
+    // The first shelf changes as rows load (Continue watching may arrive after the others): watch main's children.
+    const rows = new MutationObserver(find)
+    const main = root.querySelector('.hm-main')
+    if (main) rows.observe(main, { childList: true })
+    find()
+    return () => { rows.disconnect(); shelves.disconnect(); root.style.removeProperty('--shelf-h') }
+  }, [page, active])
+}
+
 /** The body of a Home-style page: the hero, Continue watching and the shelves, from `data`. `top` is the bar above it
     (the front page's top bar; a library page has none). `hero` turns the billboard off. */
 export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, emptyText = 'Nothing to show yet. Add a library in the admin portal.' }: { chrome: Chrome; data: HomeData; top?: ReactNode; embedded?: boolean; hero?: boolean; emptyText?: string }) {
-  const skipHeroKeyboard = useUltrawideHome(embedded)
+  const skipHeroKeyboard = useBackdropHero(embedded)
   const returning = useRef(returningHero)
   const [size] = useState<CardSize>(readSize) // set from the user settings page once there is one
   const [hovered, setHovered] = useState<Title | undefined>(() => returningHero?.title) // the hero follows the continue-watching card last hovered or focused
@@ -875,6 +907,7 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
     return () => { pending.current++; document.removeEventListener('kow:input-mode', mode) }
   }, [])
   useHomeScopes(page, skipHeroKeyboard)
+  useFirstShelfHeight(page, skipHeroKeyboard)
   const { resuming, resumeReady, resumeSlots, resumeListReady = resumeReady, rows, rowsReady, collections = [], libraryRows = [], deferredRows = [], rowStorageKey = '' } = data
   // A title deleted just now leaves the hero at once, even when the person last pointed at it.
   const featured = !showHero ? undefined : (hovered && !isDropped(hovered.id) ? hovered : undefined) ?? (resumeReady ? resuming[0] ?? (rowsReady ? rows[0]?.items[0] : undefined) : undefined)

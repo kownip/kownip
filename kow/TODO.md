@@ -7,6 +7,10 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 
 - [ ] Mobile view work (scope set with the user as it goes). Gate: tests for changed components, lint and typecheck; check 390px on a real phone and desktop. Branch: feat/mobile-view, worktree: /Users/littlerandom/development/kownip-worktrees/mobile-view/kow
 - [ ] Ask moss for sized images: `srcset`/`sizes` with moss `?w=` (320, 640, 960, 1280, 1920) on sign-in strips, Home hero and shelves, title backdrops, posters and episode stills. Waits for moss "Image sizes" in the pinned spec. Gate: tests that each image picks a `w` for its layout width; check the network panel at 390px and desktop.
+- [ ] Assorted UI fixes and updates, asked by the user one at a time in one session (scope set as it goes). Gate: tests for changed components, lint and typecheck; desktop and 390px check of each change. Branch: feat/ui-polish, worktree: /Users/littlerandom/development/kownip-worktrees/ui-polish/kow
+  - [ ] Episode row actions (title page, selected episode): keep Continue, Restart, Watched, Details and Subtitles on one row. When space runs short, labels collapse to icons in order: Details first, then Subtitles, then Play (Continue).
+  - [ ] Episode row spec line ("1080p · HEVC · … · Transcodes to play") is missing until an episode is played: moss leaves `.kownip-stream` files unprobed until first play (investigating the cause).
+  - [ ] Open question: moss to send quality names on grabs and history (non-admins see keys).
 - [ ] Match the Home and phone navbar logos to the Admin logo. Gate: check the logo color in each navbar stylesheet.
 
 ## Title page

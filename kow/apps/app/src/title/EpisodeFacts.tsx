@@ -1,11 +1,11 @@
-import { useState, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { Avatar, Collapse, FoldToggle, SkeletonBar, getConfig, posterSrc, type components } from '@kow/shared'
 import { episodeCredits, type Person } from './episodeCredits'
 import { clock } from './playback'
 import { needsTranscode } from './specs'
 import './EpisodeFacts.css'
 
-type Episode = components['schemas']['Episode']
+type Credit = components['schemas']['Credit']
 type VideoFile = components['schemas']['VideoFile']
 
 /** A file's facts as label and value rows: container, duration, size, then one row per track. */
@@ -18,18 +18,33 @@ export function fileRows(file: VideoFile): [string, string][] {
   ]
 }
 
-/** The URL of a person's photo, sized for the discs (the largest is 56px, so 320 covers high-density screens). */
+/** The URL of a person's photo, sized for the discs (the largest is 96px, so 320 covers high-density screens). */
 function photoSrc(p: Person): string | undefined {
   const src = posterSrc(p.photo, getConfig().apiBase)
   return src && `${src}?w=320`
 }
 
-/** One row of people that scrolls sideways: a disc with the photo (or initials), the name, then the character. */
+/** One row of people that scrolls sideways: a disc with the photo (or initials), the name, then the character. Its
+    edges fade where more of the row is hidden: the right edge until the end, the left edge once it has scrolled. */
 function Strip({ title, people }: { title: string; people: Person[] }) {
+  const row = useRef<HTMLUListElement>(null)
+  useLayoutEffect(() => {
+    const el = row.current
+    if (!el) return
+    const update = () => {
+      el.toggleAttribute('data-start', el.scrollLeft > 1)
+      el.toggleAttribute('data-more', el.scrollLeft + el.clientWidth < el.scrollWidth - 1)
+    }
+    update()
+    el.addEventListener('scroll', update, { passive: true })
+    const resize = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(update)
+    resize?.observe(el)
+    return () => { el.removeEventListener('scroll', update); resize?.disconnect() }
+  }, [people])
   return (
-    <section className="ef-sec" aria-label={title}>
+    <section className="ef-sec ef-strip-sec" aria-label={title}>
       <h4>{title}</h4>
-      <ul className="ef-strip">
+      <ul ref={row} className="ef-strip">
         {people.map((p) => (
           <li key={p.id}><Avatar name={p.name} src={photoSrc(p)} /><b>{p.name}</b>{p.role && <span>{p.role}</span>}</li>
         ))}
@@ -60,17 +75,20 @@ function PeopleGrid({ people }: { people: Person[] }) {
 }
 
 /** What the episode details show under the overview: who made it, the guest stars (the regulars when there are no
-    guests) in a row, then the rest of the cast, the crew and the file folded, and links out. `episode` is the full
-    episode from moss (undefined for an episode the server does not hold). */
-export function EpisodeFacts({ episode, pending, file, links }: { episode?: Episode; pending: boolean; file?: VideoFile; links: { label: string; href: string }[] }) {
+    guests) in a row, then the rest of the cast, the crew and the file folded, and links out. `credits` holds the cast and
+    crew from moss: the full episode's (undefined for an episode the server does not hold), or the series' for a season.
+    `what` names the thing in the empty and loading text. */
+export function EpisodeFacts({ credits: from, what = 'episode', pending, file, links }: {
+  credits?: { cast?: Credit[]; crew?: Credit[] }; what?: string; pending: boolean; file?: VideoFile; links: { label: string; href: string }[]
+}) {
   if (pending) {
     return (
-      <div className="ef" aria-busy="true" aria-label="Loading episode details">
+      <div className="ef" aria-busy="true" aria-label={`Loading ${what} details`}>
         <SkeletonBar width="60%" /><SkeletonBar width="45%" /><SkeletonBar width="70%" />
       </div>
     )
   }
-  const credits = episodeCredits(episode?.cast, episode?.crew)
+  const credits = episodeCredits(from?.cast, from?.crew)
   const made: [string, string[]][] = ([['Directed by', credits.directors], ['Written by', credits.writers]] as [string, string[]][]).filter(([, names]) => names.length)
   const crewCount = credits.crew.reduce((n, g) => n + g.people.length, 0)
   const strip = credits.guests.length ? { title: 'Guest stars', people: credits.guests } : { title: 'Cast', people: credits.cast }
@@ -80,18 +98,22 @@ export function EpisodeFacts({ episode, pending, file, links }: { episode?: Epis
     <div className="ef">
       {made.length > 0 && <dl className="ef-made">{made.map(([k, names]) => <div key={k}><dt>{k}</dt><dd>{names.join(', ')}</dd></div>)}</dl>}
       {strip.people.length > 0 && <Strip title={strip.title} people={strip.people} />}
-      {episode && empty && <p className="ef-none">No cast or crew is known for this episode.</p>}
+      {from && empty && <p className="ef-none">No cast or crew is known for this {what}.</p>}
       {(castFolded || crewCount > 0 || file) && (
         <div className="ef-folds">
           {castFolded && <Fold title="Cast" summary={String(credits.cast.length)}><PeopleGrid people={credits.cast} /></Fold>}
           {crewCount > 0 && (
             <Fold title="Crew" summary={String(crewCount)}>
-              {credits.crew.map((g) => (
-                <dl key={g.department} className="ef-crew">
-                  <dt>{g.department}</dt>
-                  {g.people.map((p) => <dd key={p.id}><b>{p.name}</b> <span>{p.role}</span></dd>)}
-                </dl>
-              ))}
+              <div className="ef-crew-groups">
+                {credits.crew.map((g) => (
+                  <section key={g.department} className="ef-crew" aria-label={g.department}>
+                    <h5>{g.department}<span>{g.people.length}</span></h5>
+                    <ul>
+                      {g.people.map((p) => <li key={p.id}><b>{p.name}</b><span>{p.role}</span></li>)}
+                    </ul>
+                  </section>
+                ))}
+              </div>
             </Fold>
           )}
           {file && (

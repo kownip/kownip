@@ -1,75 +1,19 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
 import { Link } from 'react-router'
-import { ChevronIcon, Collapse, FoldToggle, Pill, PosterStrip, ServerIcon, Surface, useStored } from '@kow/shared'
+import { ChevronIcon, Collapse, FoldToggle, PosterStrip, useStored } from '@kow/shared'
 import { LibraryActions } from './LibraryActions'
 import { agoText, countText, detailText, titleCount, useRecentTitles, type Group, type Library, type Server } from './model'
 
-export interface ViewProps {
+export interface ShelvesProps {
   groups: Group[]
-  folds: boolean
-  folded: string[]
-  onFold: (serverId: string) => void
   isPinned: (id: string) => boolean
   onPin: (id: string) => void
   onInfo: (lib: Library, server: Server) => void
   serverOf: (lib: Library) => Server
 }
 
-/** A server's heading: foldable when the page lists several servers. */
-function GroupHead({ group, v }: { group: Group; v: ViewProps }) {
-  const s = group.server
-  if (!s) return null
-  const open = !v.folded.includes(s.id)
-  const label = <><ServerIcon /><b>{s.name}</b><span className="lb-host">{s.host}</span>{!s.online && <Pill tone="negative">Offline</Pill>}<span className="lb-n">{group.libs.length}</span></>
-  return v.folds
-    ? <FoldToggle className="lb-head" open={open} label={`${open ? 'Hide' : 'Show'} libraries on ${s.name}`} onToggle={() => v.onFold(s.id)}>{label}</FoldToggle>
-    : <div className="lb-head">{label}</div>
-}
-
-const shown = (group: Group, v: ViewProps) => !group.server || !v.folds || !v.folded.includes(group.server.id)
-
-function Row({ lib, v, selected, onSelect }: { lib: Library; v: ViewProps; selected: boolean; onSelect: () => void }) {
-  return (
-    <li className="lb-row" data-selected={selected || undefined}>
-      <button type="button" className="lb-pick" aria-pressed={selected} onClick={onSelect}><b>{lib.name}</b><span>{countText(lib)}</span></button>
-      <LibraryActions lib={lib} pinned={v.isPinned(lib.id)} onPin={() => v.onPin(lib.id)} onInfo={() => v.onInfo(lib, v.serverOf(lib))} />
-    </li>
-  )
-}
-
-function Preview({ lib, v }: { lib: Library; v: ViewProps }) {
-  const recent = useRecentTitles(lib.id, 8)
-  const ago = agoText(lib.last_scan_at)
-  return (
-    <Surface className="lb-preview">
-      <h2>{lib.name}</h2>
-      <p className="lb-sub">{v.serverOf(lib).name} · {countText(lib)}{ago ? ` · scanned ${ago}` : ''}</p>
-      <div className="lb-cta"><Link className="btn primary" to={`/library/${lib.id}`}>Open library</Link><button type="button" className="btn" onClick={() => v.onInfo(lib, v.serverOf(lib))}>Get info</button></div>
-      {recent.data && recent.data.length > 0 && <PosterStrip label={`Recently added to ${lib.name}`} items={recent.data} focusable />}
-      {recent.isPending && <p className="lb-sub" aria-live="polite">Loading titles…</p>}
-    </Surface>
-  )
-}
-
-/** List and preview: libraries by server on the left, the chosen one on the right. */
-export function SplitView({ v, selected, onSelect }: { v: ViewProps; selected?: Library; onSelect: (id: string) => void }) {
-  return (
-    <div className="lb-split">
-      <div className="lb-list">
-        {v.groups.map((g) => (
-          <Surface key={g.server?.id ?? 'flat'} as="section" className="lb-group">
-            <GroupHead group={g} v={v} />
-            {shown(g, v) && <ul>{g.libs.map((l) => <Row key={l.id} lib={l} v={v} selected={l.id === selected?.id} onSelect={() => onSelect(l.id)} />)}</ul>}
-          </Surface>
-        ))}
-      </div>
-      {selected && <Preview lib={selected} v={v} />}
-    </div>
-  )
-}
-
 /** A library as an accordion: its name, a line of facts and its actions in the header, a strip of recent titles inside. */
-function Shelf({ lib, v, open, onToggle }: { lib: Library; v: ViewProps; open: boolean; onToggle: () => void }) {
+function Shelf({ lib, v, open, onToggle }: { lib: Library; v: ShelvesProps; open: boolean; onToggle: () => void }) {
   const recent = useRecentTitles(lib.id, 12, open) // a folded shelf asks for nothing
   const more = Math.max(0, (titleCount(lib) ?? 0) - (recent.data?.length ?? 0))
   const ago = agoText(lib.last_scan_at)
@@ -102,11 +46,11 @@ function Shelf({ lib, v, open, onToggle }: { lib: Library; v: ViewProps; open: b
   )
 }
 
-/** The libraries of one list as accordions. All start open. */
-function ShelfList({ libs, v }: { libs: Library[]; v: ViewProps }) {
-  const [closed, setClosed] = useState<string[]>([])
-  const toggle = (id: string) => setClosed((c) => (c.includes(id) ? c.filter((x) => x !== id) : [...c, id]))
-  return <div className="lb-shelf-list">{libs.map((l) => <Shelf key={l.id} lib={l} v={v} open={!closed.includes(l.id)} onToggle={() => toggle(l.id)} />)}</div>
+/** The libraries of one list as accordions. All start folded, so the page opens as a list of names. */
+function ShelfList({ libs, v }: { libs: Library[]; v: ShelvesProps }) {
+  const [opened, setOpened] = useState<string[]>([])
+  const toggle = (id: string) => setOpened((o) => (o.includes(id) ? o.filter((x) => x !== id) : [...o, id]))
+  return <div className="lb-shelf-list">{libs.map((l) => <Shelf key={l.id} lib={l} v={v} open={opened.includes(l.id)} onToggle={() => toggle(l.id)} />)}</div>
 }
 
 const PANE = { min: 180, max: 480, start: 240, step: 16 }
@@ -138,9 +82,9 @@ function PaneHandle({ width, onChange }: { width: number; onChange: (w: number) 
   /* eslint-enable jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/no-noninteractive-tabindex */
 }
 
-/** Shelves: servers in a pane on the left, the chosen server's libraries as accordions on the right. A page with no
+/** The libraries page: servers in a pane on the left, the chosen server's libraries as accordions on the right. A page with no
     servers to choose between (a pinned list, a single server) is the accordions alone. */
-export function ShelvesView({ v }: { v: ViewProps }) {
+export function LibraryShelves({ v }: { v: ShelvesProps }) {
   const [pick, setPick] = useState<string>()
   const [width, setWidth] = useStored<number>('kow.libraries.pane', PANE.start)
   const servers = v.groups.filter((g) => g.server)
@@ -165,7 +109,7 @@ export function ShelvesView({ v }: { v: ViewProps }) {
   if (servers.length === 0) return <ShelfList libs={v.groups.flatMap((g) => g.libs)} v={v} />
   const current = servers.find((g) => g.server!.id === pick) ?? servers[0]!
   return (
-    <div ref={split} className="lb-split lb-split--shelves" style={{ '--pane': `${clampPane(width)}px` } as CSSProperties}>
+    <div ref={split} className="lb-split" style={{ '--pane': `${clampPane(width)}px` } as CSSProperties}>
       <nav className="lb-group lb-servers" aria-label="Servers">
         <ul>
           {servers.map((g) => {
@@ -185,29 +129,5 @@ export function ShelvesView({ v }: { v: ViewProps }) {
       <PaneHandle width={clampPane(width)} onChange={setWidth} />
       <ShelfList key={current.server!.id} libs={current.libs} v={v} />
     </div>
-  )
-}
-
-/** Table: every library on a row. Admin columns arrive with the admin slot. */
-export function TableView({ v }: { v: ViewProps }) {
-  const libs = v.groups.filter((g) => shown(g, v)).flatMap((g) => g.libs)
-  return (
-    <Surface className="lb-table-wrap">
-      <table className="lb-table">
-        <thead><tr><th scope="col">Name</th><th scope="col">Server</th><th scope="col">Type</th><th scope="col">Titles</th><th scope="col">Last scan</th><th scope="col"><span className="sr">Actions</span></th></tr></thead>
-        <tbody>
-          {libs.map((l) => (
-            <tr key={l.id}>
-              <th scope="row"><Link to={`/library/${l.id}`}>{l.name}</Link></th>
-              <td>{v.serverOf(l).name}</td>
-              <td>{l.kind === 'movies' ? 'Movies' : 'Shows'}</td>
-              <td>{titleCount(l)?.toLocaleString('en-US') ?? '–'}</td>
-              <td>{agoText(l.last_scan_at) ?? 'Never'}</td>
-              <td><LibraryActions lib={l} pinned={v.isPinned(l.id)} onPin={() => v.onPin(l.id)} onInfo={() => v.onInfo(l, v.serverOf(l))} /></td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </Surface>
   )
 }

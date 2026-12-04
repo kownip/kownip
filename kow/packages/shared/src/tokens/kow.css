@@ -66,6 +66,7 @@
   --sheen-rim-large: rgba(255, 255, 255, 0.45); /* same, on large surfaces (tile, panel, sheet), where a thin faint edge goes unseen */
   --sheen-rim-poster: rgba(255, 255, 255, 0.72); /* a clearer edge against bright poster art */
   --sheen-radius-large: 480px;
+  --sheen-radius-item: 160px;  /* reach on an artwork tile (poster, card, episode still): small, so the spot stays near the pointer */
   --sheen-edge-large: 2px;
   --glass-line: rgba(255, 255, 255, 0.16);
   --grabber: rgba(255, 255, 255, 0.5);  /* a grab pill over content (the title sheet), like the phone's home indicator */

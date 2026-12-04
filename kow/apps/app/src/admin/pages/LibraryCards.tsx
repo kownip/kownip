@@ -7,6 +7,7 @@ import { Progress } from '../components/JobProgress'
 import { LibraryDetails, LibrarySheet } from './LibraryDetails'
 import { Dash, StatusPill } from './LibraryStatus'
 import type { LibraryRow } from './librariesModel'
+import { AppLink, libraryPath } from '../router'
 import './LibraryCards.css'
 
 export interface LibraryCardActions {
@@ -48,6 +49,8 @@ interface CardProps {
 function LibraryCard({ row, counts, jobs, now, open, selecting, selectedIds, onToggle, onSelect, onLongPress, actions, bulk }: CardProps) {
   const { lib, running } = row
   const panelId = useId()
+  const nameId = useId()
+  const factsId = useId()
   // A phone: a compact row; a tap opens the details in a bottom sheet instead of unfolding them.
   const phone = usePhoneLayout()
   const [visited, setVisited] = useState(open)
@@ -86,10 +89,14 @@ function LibraryCard({ row, counts, jobs, now, open, selecting, selectedIds, onT
 
   return (
     <li className="library-card" data-material="panel" data-selected={selected || undefined}>
+      {/* The toggle covers the whole header (its ::after), so a click anywhere on the row unfolds the details; the name
+          (a link to the library, on a wide screen outside select mode) and the menu sit above it. */}
       <div className="library-card-header">
         <button
           type="button"
           className="library-card-toggle"
+          aria-labelledby={nameId}
+          aria-describedby={factsId}
           aria-expanded={phone ? undefined : open}
           aria-controls={phone ? undefined : panelId}
           aria-haspopup={phone ? 'dialog' : undefined}
@@ -139,15 +146,19 @@ function LibraryCard({ row, counts, jobs, now, open, selecting, selectedIds, onT
           }}
         >
           <ChevronIcon className="library-card-chevron" />
-          <span className="library-card-glyph" data-material="well">
-            {movies ? <MovieIcon /> : <SeriesIcon />}
-          </span>
-          <span className="library-card-identity">
-            <span className="nm">{lib.name}</span>
-          </span>
+        </button>
+        <span className="library-card-glyph" data-material="well">
+          {movies ? <MovieIcon /> : <SeriesIcon />}
+        </span>
+        <span className="library-card-identity">
+          {phone || selecting
+            ? <span className="nm" id={nameId}>{lib.name}</span>
+            : <AppLink className="nm" id={nameId} to={libraryPath(lib.id)}>{lib.name}</AppLink>}
+        </span>
+        <span id={factsId} className="library-card-facts">
           <span className="library-card-count">{count === undefined ? <Dash title="Counts are unavailable right now." /> : `${count.toLocaleString('en-GB')} ${unit}`}</span>
           <span className="library-card-state"><StatusPill kind={row.kind} job={running} /></span>
-        </button>
+        </span>
         <Menu
           label={many ? `Actions for ${selectedIds.size} selected libraries` : `Actions for ${lib.name}`}
           triggerClassName="icon-btn row-menu"

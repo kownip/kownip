@@ -5,10 +5,13 @@ import {
   resetQualityLimits, setQualityLimits, setQualityTitle,
   type Quality, type QualityProfileInput, type SizeLimits,
 } from './client'
+import { QUALITIES_KEY } from '../../title/qualityNames'
 
-const QUALITIES = ['quality-list']
+const QUALITIES = QUALITIES_KEY
 const PROFILES = ['quality-profiles']
 
+/** The quality list, under the key the quality names elsewhere read, so a change here renames them too. The portal is
+    admin-only already, so unlike `useQualityList` this does not wait for the signed-in user. */
 export function useQualities() {
   return useQuery({ queryKey: QUALITIES, queryFn: listQualities })
 }

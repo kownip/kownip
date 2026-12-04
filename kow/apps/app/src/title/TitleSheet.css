@@ -1,6 +1,8 @@
 /* The title sheet (TitleSheet.tsx): the page's own layout runs inside the sheet's body, which scrolls. There is no top
    bar and no tab strip to leave room for, so the picture runs to the sheet's top edge. */
-.td-sheet-page .drawer-body { overscroll-behavior: contain; }
+/* The page sets its own gutter and bottom space (as it does full screen), so the sheet's body adds none: a second gutter
+   would inset the picture from the sheet's sides and show the colour wash in the strips beside it. */
+.td-sheet-page .drawer-body { padding: 0; overscroll-behavior: contain; }
 @media (max-width: 760px) {
   .hm.td.td--sheet { min-height: 0; padding-top: 0; padding-bottom: calc(24px + env(safe-area-inset-bottom, 0px)); }
   .hm.td.td--sheet::before { display: none; }

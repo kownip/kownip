@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate as useAppNavigate } from 'react-router'
+import { useNavigate as useAppNavigate, useSearchParams } from 'react-router'
 import { libraryPath } from '../router'
 import type { Library } from '../api/client'
 import {
@@ -110,7 +110,19 @@ export function Libraries() {
     },
   }))
   const [selection, setSelection] = useState<ReadonlySet<string>>(() => new Set())
-  const [editId, setEditId] = useState<string | null>(null)
+  // The edit drawer is in the URL (`?edit=<id>`), so a library's page can link straight to its settings.
+  const [params, setParams] = useSearchParams()
+  const editId = params.get('edit')
+  const setEditId = useCallback(
+    (id: string | null) =>
+      setParams((previous) => {
+        const next = new URLSearchParams(previous)
+        if (id) next.set('edit', id)
+        else next.delete('edit')
+        return next
+      }, { replace: true }),
+    [setParams],
+  )
   const [renameId, setRenameId] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
   const [removeTargets, setRemoveTargets] = useState<string[]>([])
