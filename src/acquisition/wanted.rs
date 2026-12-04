@@ -46,6 +46,7 @@ use crate::platform::db::{self, Db};
 use crate::platform::tasks::{
     self, Job, JobSpec, Kind, NewTask, Priority, Runtime, Scheduler, TaskFailure,
 };
+use crate::platform::timer::{First, Timer, When};
 use crate::release::{Held, Profile, Release};
 use crate::timestamp::{Duration, Timestamp, DAY, HOUR, MINUTE};
 
@@ -1203,38 +1204,41 @@ pub fn start_timers(
     scheduler: Arc<Scheduler>,
     schedules: Arc<crate::admin::schedules::Registry>,
     background: &crate::platform::background::Background,
-) -> tokio::task::JoinHandle<()> {
-    let cancel = background.token();
+) {
     for (_, id, label, every) in TIMERS {
         schedules.register(id, label, &crate::schedule::Schedule::Every(every), true);
     }
-    background.spawn(async move {
-        let timers = TIMERS.map(|(job, id, _, every)| {
-            let scheduler = Arc::clone(&scheduler);
-            let schedules = Arc::clone(&schedules);
-            let cancel = cancel.clone();
-            async move {
-                let now = Timestamp::now();
-                let mut next = match scheduler.store().latest_job(job, job).await {
-                    Ok(Some(last)) => last.created_at.add(every).max(now.add(FIRST_RUN_AFTER)),
-                    _ => now.add(FIRST_RUN_AFTER),
-                };
-                loop {
-                    schedules.planned(id, next);
-                    let wait = Duration((next.0 - Timestamp::now().0).max(0) * 1_000_000);
-                    tokio::select! {
-                        _ = cancel.cancelled() => return,
-                        _ = tokio::time::sleep(wait.std()) => {}
-                    }
-                    match start(&scheduler, job).await {
-                        Ok(Some(_)) => schedules.ran(id),
-                        Ok(None) => tracing::debug!(job, "wanted: the last job still runs"),
-                        Err(e) => tracing::warn!(job, error = %e, "wanted: cannot start the job"),
-                    }
-                    next = Timestamp::now().add(every);
-                }
+    let token = background.token();
+    let background = background.clone();
+    background.clone().spawn(async move {
+        for (job, id, _, every) in TIMERS {
+            let now = Timestamp::now();
+            let first = match scheduler.store().latest_job(job, job).await {
+                Ok(Some(last)) => last.created_at.add(every).max(now.add(FIRST_RUN_AFTER)),
+                _ => now.add(FIRST_RUN_AFTER),
+            };
+            if token.is_cancelled() {
+                return;
             }
-        });
-        futures_util::future::join_all(timers).await;
-    })
+            let scheduler = Arc::clone(&scheduler);
+            let records = Arc::clone(&schedules);
+            let delay = std::time::Duration::from_millis((first.0 - now.0).max(0) as u64);
+            Timer::new(id, When::Every(every.std()))
+                .first(First::After(delay))
+                .run_records_ran()
+                .spawn(&background, Some(Arc::clone(&schedules)), move |_| {
+                    let scheduler = Arc::clone(&scheduler);
+                    let schedules = Arc::clone(&records);
+                    async move {
+                        match start(&scheduler, job).await {
+                            Ok(Some(_)) => schedules.ran(id),
+                            Ok(None) => tracing::debug!(job, "wanted: the last job still runs"),
+                            Err(e) => {
+                                tracing::warn!(job, error = %e, "wanted: cannot start the job")
+                            }
+                        }
+                    }
+                });
+        }
+    });
 }
