@@ -1,5 +1,5 @@
-//! Metadata as scheduler tasks: the `metadata.movie`, `metadata.series` and
-//! `metadata.changes` kinds, the scan's hand-off, and the timed feed refresh.
+//! Metadata as scheduler tasks: the `metadata.movie`, `metadata.series`,
+//! `metadata.title_art` and `metadata.changes` kinds, the scan's hand-off, and the timed feed refresh.
 //! Port of `internal/catalog/metadata/tasks.go`.
 
 use std::sync::Arc;
@@ -24,6 +24,9 @@ pub const JOB_KIND: &str = "metadata";
 pub const KIND_MOVIE: &str = "metadata.movie";
 /// One series with its seasons and episodes; its key is the series id.
 pub const KIND_SERIES: &str = "metadata.series";
+/// The poster, backdrop and logo of a requested title, stored on its
+/// metadata row; its key is the `titles_metadata` id.
+pub const KIND_TITLE_ART: &str = "metadata.title_art";
 /// Reads a provider's changes feed; its key is the provider name.
 pub const KIND_CHANGES: &str = "metadata.changes";
 /// The job key prefix of the timed refresh.
@@ -142,6 +145,31 @@ pub fn register(scheduler: &Arc<Scheduler>, svc: Arc<Service>, deps: Deps) -> Ar
         };
         let _ = scheduler.register(kind);
     }
+    // One attempt: a title whose art cannot be fetched shows none, and the
+    // next request of it (or the library refresh, once it is added) tries
+    // again.
+    let service = Arc::clone(&svc);
+    let _ = scheduler.register(Kind {
+        lanes: vec![tasks::LANE_TMDB.to_string()],
+        timeout: TASK_TIMEOUT,
+        max_attempts: 1,
+        ..Kind::new(KIND_TITLE_ART, move |task, rt| {
+            let service = Arc::clone(&service);
+            Box::pin(async move {
+                let cancel = rt.cancel_token();
+                let stored = super::with_cancel(
+                    cancel.clone(),
+                    super::task_traffic(service.store_title_art(&task.key, &cancel)),
+                )
+                .await;
+                stored.map_err(|e| {
+                    tracing::warn!(title = %task.key, error = %e,
+                        "metadata: cannot store the requested title's art");
+                    TaskFailure::plain(e.to_string())
+                })
+            })
+        })
+    });
     let changes = Arc::clone(&tasks);
     let changes_kind = Kind {
         lanes: vec![tasks::LANE_TMDB.to_string()],
@@ -441,6 +469,19 @@ impl Tasks {
         let (_, error) =
             super::with_cancel(cancel.clone(), self.svc.refresh_series(id, &cancel)).await;
         error.map_or(Ok(()), Err)
+    }
+
+    /// Queues the download of the poster, backdrop and logo of the title row
+    /// `metadata_id` (see [`Service::store_title_art`]). A pending task for
+    /// the same title absorbs the call.
+    pub async fn queue_title_art(&self, metadata_id: &str) -> Result<()> {
+        self.sched
+            .enqueue(
+                Priority::Requested,
+                vec![NewTask::new(KIND_TITLE_ART, metadata_id)],
+            )
+            .await
+            .map_err(tasks_error)
     }
 
     /// Starts the timed refresh for one provider's feed.

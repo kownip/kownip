@@ -4,9 +4,7 @@
 use super::episode_order::GuidePlan;
 use super::merge::{build_episode_update, build_series_update, merge_series_infos};
 use super::service::complete_series;
-use super::titles::{
-    episode_provider_id, first_url, link_title, season_provider_id, series_title, year_of_date,
-};
+use super::titles::{first_url, link_title, season_provider_id, series_title, year_of_date};
 use super::Service;
 use super::{
     EpisodeInfo, Error, LibraryRefreshResult, Outcome, Progress, Provider, Query, Result,
@@ -302,10 +300,14 @@ impl Service {
         {
             return (Some(Outcome::Matched), Some(e));
         }
+        // The art goes on the title's metadata row, shared by every library
+        // that holds the show.
+        let (art_kind, art_id) =
+            catalog::image_owner::art_owner(catalog::OWNER_SERIES, series_id, Some(&series_meta));
         if let Err(e) = self
             .refresh_images_for(
-                catalog::OWNER_SERIES,
-                series_id,
+                art_kind,
+                &art_id,
                 vec![
                     super::images::ImageKinds {
                         kind: catalog::IMAGE_POSTER.to_string(),
@@ -812,10 +814,13 @@ impl Service {
 
     /// Gives a library series a row for every episode the guide lists, with or
     /// without a file (unless the setting is off, then only for episodes with a
-    /// file). A created row, and a row in a season `apply_season` did not
-    /// handle, takes its details and stills from the guide. Then it drops the
-    /// episodes the guide no longer lists and the `metadata` stills older
-    /// refreshes stored for the guide rows.
+    /// file), and links each episode to its guide row. A created row, and a
+    /// row in a season `apply_season` did not handle, takes its details from
+    /// the guide. Every listed episode kept for the library gets its stills,
+    /// stored on its guide row (on the episode row when the series has no
+    /// guide rows), so one title in two libraries downloads them once; the
+    /// series' old per-episode rows nothing links go with their files. Then
+    /// it drops the episodes the guide no longer lists.
     async fn store_library_guide(
         &self,
         series_id: &str,
@@ -825,23 +830,23 @@ impl Service {
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<()> {
         let keep = *self.keep_missing.load();
-        let old = self
-            .store
-            .delete_guide_images(series_id)
-            .await
-            .map_err(|e| Error::Catalog(e).context("metadata: delete guide images"))?;
-        self.remove_image_files(&old);
         let rows = self
             .store
             .ensure_guide_episodes(series_id, seasons, keep)
             .await
             .map_err(|e| Error::Catalog(e).context("metadata: create guide episodes"))?;
+        let catalog::GuideLinks {
+            links,
+            removed_paths,
+        } = self
+            .store
+            .link_guide_episodes(series_id)
+            .await
+            .map_err(|e| Error::Catalog(e).context("metadata: link guide episodes"))?;
+        self.remove_image_files(&removed_paths);
         for row in rows {
             if cancel.is_cancelled() {
                 return Err(Error::Canceled);
-            }
-            if !row.created && handled.contains(&row.season_number) {
-                continue;
             }
             let Some(listed) = seasons
                 .iter()
@@ -850,28 +855,36 @@ impl Service {
             else {
                 continue;
             };
-            let info = EpisodeInfo {
-                number: listed.number,
-                absolute_number: listed.absolute_number,
-                title: listed.title.clone(),
-                overview: listed.overview.clone(),
-                air_date: listed.air_date.clone(),
-                runtime_s: listed.runtime_s,
-                ..EpisodeInfo::default()
-            };
-            let update = build_episode_update(&row.episode, &info);
-            self.store
-                .apply_episode_metadata(&row.episode.id, &update)
-                .await
-                .map_err(|e| {
-                    Error::Catalog(e).context(&format!("metadata: apply episode {}", listed.number))
-                })?;
+            if row.created || !handled.contains(&row.season_number) {
+                let info = EpisodeInfo {
+                    number: listed.number,
+                    absolute_number: listed.absolute_number,
+                    title: listed.title.clone(),
+                    overview: listed.overview.clone(),
+                    air_date: listed.air_date.clone(),
+                    runtime_s: listed.runtime_s,
+                    ..EpisodeInfo::default()
+                };
+                let update = build_episode_update(&row.episode, &info);
+                self.store
+                    .apply_episode_metadata(&row.episode.id, &update)
+                    .await
+                    .map_err(|e| {
+                        Error::Catalog(e)
+                            .context(&format!("metadata: apply episode {}", listed.number))
+                    })?;
+            }
             if !keep && !row.episode.has_file {
                 continue;
             }
-            self.refresh_images_for(
+            let (owner_kind, owner_id) = catalog::image_owner::art_owner(
                 catalog::OWNER_EPISODE,
                 &row.episode.id,
+                links.get(&row.episode.id).map(String::as_str),
+            );
+            self.refresh_images_for(
+                owner_kind,
+                &owner_id,
                 still_kinds(listed.still_url.clone(), listed.large_still_url.clone()),
                 cancel,
             )
@@ -912,13 +925,14 @@ impl Service {
         parent: &TitleParent,
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<()> {
+        let mut season_meta = String::new();
         if !parent.id.is_empty() {
             let title = if season_info.title.is_empty() {
                 format!("Season {}", season.number)
             } else {
                 season_info.title.clone()
             };
-            link_title(
+            season_meta = link_title(
                 self,
                 catalog::OWNER_SEASON,
                 &season.id,
@@ -938,9 +952,12 @@ impl Service {
             )
             .await?;
         }
+        // The poster goes on the season's metadata row when it has one.
+        let (art_kind, art_id) =
+            catalog::image_owner::art_owner(catalog::OWNER_SEASON, &season.id, Some(&season_meta));
         self.refresh_images_for(
-            catalog::OWNER_SEASON,
-            &season.id,
+            art_kind,
+            &art_id,
             vec![super::images::ImageKinds {
                 kind: catalog::IMAGE_POSTER.to_string(),
                 refs: season_info.posters.clone(),
@@ -966,49 +983,6 @@ impl Service {
                     Error::Catalog(e)
                         .context(&format!("metadata: apply episode {}", episode.number))
                 })?;
-            if !parent.id.is_empty() && !provider_episode.title.is_empty() {
-                link_title(
-                    self,
-                    catalog::OWNER_EPISODE,
-                    &episode.id,
-                    TitleMetadata {
-                        kind: catalog::TITLE_EPISODE.to_string(),
-                        provider: parent.provider.clone(),
-                        provider_id: episode_provider_id(
-                            &parent.external_id,
-                            season.number,
-                            provider_episode.number,
-                        ),
-                        parent_id: parent.id.clone(),
-                        title: provider_episode.title.clone(),
-                        overview: provider_episode.overview.clone(),
-                        date: provider_episode.air_date.clone(),
-                        year: year_of_date(&provider_episode.air_date),
-                        runtime_s: provider_episode.runtime_s,
-                        season_number: season.number,
-                        episode_number: provider_episode.number,
-                        poster_url: first_url(&provider_episode.stills),
-                        ..TitleMetadata::default()
-                    },
-                )
-                .await?;
-            }
-            self.refresh_images_for(
-                catalog::OWNER_EPISODE,
-                &episode.id,
-                vec![
-                    super::images::ImageKinds {
-                        kind: catalog::IMAGE_THUMB.to_string(),
-                        refs: provider_episode.stills.clone(),
-                    },
-                    super::images::ImageKinds {
-                        kind: catalog::IMAGE_STILL.to_string(),
-                        refs: provider_episode.large_stills.clone(),
-                    },
-                ],
-                cancel,
-            )
-            .await?;
         }
         Ok(())
     }

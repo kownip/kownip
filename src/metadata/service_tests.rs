@@ -2760,7 +2760,7 @@ async fn refresh_creates_a_row_for_every_listed_episode() {
     for episode in cat.list_seasons(&series.id).await.expect("seasons").iter() {
         for e in cat.list_episodes(&episode.id).await.expect("episodes") {
             let images = cat
-                .list_images(catalog::OWNER_EPISODE, &e.id)
+                .list_art(catalog::OWNER_EPISODE, &e.id)
                 .await
                 .expect("images");
             assert!(
@@ -2771,6 +2771,8 @@ async fn refresh_creates_a_row_for_every_listed_episode() {
             assert!(images.iter().any(|i| i.kind == catalog::IMAGE_STILL));
         }
     }
+    // Every still (a thumb and a still for each of the three episodes) is
+    // owned by the episode's guide row, none by the episode row.
     assert_eq!(
         count_rows(
             &db,
@@ -2778,8 +2780,18 @@ async fn refresh_creates_a_row_for_every_listed_episode() {
             catalog::OWNER_METADATA
         )
         .await,
+        6,
+        "the stills are owned by the guide rows"
+    );
+    assert_eq!(
+        count_rows(
+            &db,
+            "SELECT COUNT(*) AS n FROM images WHERE owner_kind = ?",
+            catalog::OWNER_EPISODE
+        )
+        .await,
         0,
-        "no still is owned by a guide row"
+        "no still is owned by an episode row"
     );
 
     // A second refresh adds no row and downloads nothing.
@@ -2840,11 +2852,14 @@ async fn a_dropped_episode_goes_without_a_file_and_unmatches_with_one() {
     let with_file = cat.find_episode(&s1.id, 3).await.expect("e3");
     catalog::tests::episode_file(&cat, &library, &with_file, "three.mkv").await;
     let gone = cat.find_episode(&s1.id, 2).await.expect("e2");
-    assert!(!cat
-        .list_images(catalog::OWNER_EPISODE, &gone.id)
+    let gone_stills = cat
+        .list_art(catalog::OWNER_EPISODE, &gone.id)
         .await
-        .expect("images")
-        .is_empty());
+        .expect("images");
+    assert!(!gone_stills.is_empty());
+    assert!(gone_stills
+        .iter()
+        .all(|i| i.owner_kind == catalog::OWNER_METADATA));
 
     // The provider now lists only episode 1; season 2 is gone too.
     let (service, _) = rows_service(&cat, rows_provider(&server.url, &[(1, &[1])]), true);
@@ -2857,11 +2872,14 @@ async fn a_dropped_episode_goes_without_a_file_and_unmatches_with_one() {
             (1, 3, true, "unmatched".to_string()),
         ]
     );
-    assert!(cat
-        .list_images(catalog::OWNER_EPISODE, &gone.id)
-        .await
-        .expect("images")
-        .is_empty());
+    // The guide no longer lists it, so its guide row and stills went too.
+    for image in &gone_stills {
+        assert!(cat
+            .list_images(catalog::OWNER_METADATA, &image.owner_id)
+            .await
+            .expect("images")
+            .is_empty());
+    }
     assert!(
         cat.find_season(&series.id, 2).await.is_err(),
         "the emptied season is deleted"

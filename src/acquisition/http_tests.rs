@@ -40,6 +40,8 @@ async fn exec(db: &Db, sql: &str) {
 struct Setup {
     app: axum::Router,
     db: dbtest::TestDb,
+    /// The data directory the request art is served from.
+    data: tempfile::TempDir,
     _fake: FakeHttp,
 }
 
@@ -138,17 +140,33 @@ async fn setup() -> Setup {
         .await
         .unwrap();
     let catalog = Arc::new(crate::catalog::Store::new(d.clone()));
+    let data = tempfile::tempdir().unwrap();
+    let images = Arc::new(crate::catalog::browse::Handler::new(
+        Arc::clone(&catalog),
+        data.path().to_str().unwrap(),
+    ));
     let requests = Arc::new(Requests::from_db(d, catalog));
     let mut mux = api::Mux::new();
-    Handler::new(requests).routes(&mut mux);
+    Handler::new(requests).with_images(images).routes(&mut mux);
     Setup {
         app: mux.router(),
         db,
+        data,
         _fake: fake,
     }
 }
 
 async fn get(app: &axum::Router, uri: &str, user: &str, is_admin: bool) -> (StatusCode, Value) {
+    let (status, bytes) = get_raw(app, uri, user, is_admin).await;
+    (status, serde_json::from_slice(&bytes).unwrap())
+}
+
+async fn get_raw(
+    app: &axum::Router,
+    uri: &str,
+    user: &str,
+    is_admin: bool,
+) -> (StatusCode, axum::body::Bytes) {
     let mut request = Request::builder()
         .method(Method::GET)
         .uri(uri)
@@ -165,8 +183,10 @@ async fn get(app: &axum::Router, uri: &str, user: &str, is_admin: bool) -> (Stat
     );
     let response = app.clone().oneshot(request).await.unwrap();
     let status = response.status();
-    let bytes = response.into_body().collect().await.unwrap().to_bytes();
-    (status, serde_json::from_slice(&bytes).unwrap())
+    (
+        status,
+        response.into_body().collect().await.unwrap().to_bytes(),
+    )
 }
 
 fn request(id: &str, user: &str, metadata_id: &str, season: Option<u32>) -> RequestRecord {
@@ -642,4 +662,176 @@ async fn a_wanted_request_shows_its_reason_and_next_search() {
         req["next_search_at"],
         serde_json::to_value(Timestamp(1_700_000_000_000 + 6 * 3600 * 1000)).unwrap()
     );
+}
+
+// --- request art and the request list -------------------------------------
+
+const POSTER: &[u8] = b"poster-bytes";
+
+/// Stores a poster for `tm-film` on its metadata row, as the art task does.
+async fn store_film_poster(s: &Setup) {
+    let rel = "images/metadata/tm-film/poster.jpg";
+    let path = s.data.path().join(rel);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, POSTER).unwrap();
+    exec(
+        s.db.db(),
+        &format!(
+            "INSERT INTO images (id, owner_kind, owner_id, kind, file_path, source_url, created_at) \
+             VALUES ('img-p', 'metadata', 'tm-film', 'poster', '{rel}', 'https://img/poster.jpg', 0)"
+        ),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn request_art_is_served_to_the_requester_and_administrators() {
+    let s = setup().await;
+    RequestStore::new(s.db.db().clone())
+        .insert(&request("rf", "u-bob", "tm-film", None))
+        .await
+        .unwrap();
+    let uri = "/images/requests/rf/poster";
+    let (status, _) = get_raw(&s.app, uri, "u-bob", false).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "no art stored yet");
+
+    store_film_poster(&s).await;
+    for (user, is_admin) in [("u-bob", false), ("u-admin", true)] {
+        let (status, body) = get_raw(&s.app, uri, user, is_admin).await;
+        assert_eq!(status, StatusCode::OK, "{user}");
+        assert_eq!(&body[..], POSTER, "{user}");
+    }
+    let (status, _) = get_raw(&s.app, uri, "u-eve", false).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "another user's request");
+    let (status, _) = get_raw(&s.app, "/images/requests/nope/poster", "u-admin", true).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "an unknown request");
+    let (status, _) = get_raw(&s.app, "/images/requests/rf/backdrop", "u-bob", false).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "a kind not stored");
+    let (status, _) = get_raw(&s.app, "/images/requests/rf/thumb", "u-bob", false).await;
+    assert_eq!(status, StatusCode::NOT_FOUND, "an unknown kind");
+}
+
+#[tokio::test]
+async fn a_request_shows_its_art_once_stored() {
+    let s = setup().await;
+    RequestStore::new(s.db.db().clone())
+        .insert(&request("rf", "u-bob", "tm-film", None))
+        .await
+        .unwrap();
+    let (status, body) = get(&s.app, "/api/v1/requests/rf", "u-bob", false).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    for field in ["poster_url", "backdrop_url", "logo_url"] {
+        assert!(body.get(field).is_none(), "{field}: {body}");
+    }
+
+    store_film_poster(&s).await;
+    let (_, body) = get(&s.app, "/api/v1/requests/rf", "u-bob", false).await;
+    assert_eq!(body["poster_url"], "/images/requests/rf/poster", "{body}");
+    assert!(body.get("backdrop_url").is_none(), "{body}");
+    let (_, list) = get(&s.app, "/api/v1/requests", "u-bob", false).await;
+    assert_eq!(list["items"][0]["poster_url"], "/images/requests/rf/poster");
+}
+
+/// Five season requests of the show: `(id, user, state, created, updated)`.
+async fn list_fixture(s: &Setup) {
+    let store = RequestStore::new(s.db.db().clone());
+    for (season, (id, user, state, created, updated)) in [
+        ("p-new", "u-bob", "pending", 3, 3),
+        ("p-old", "u-eve", "pending", 1, 9),
+        ("p-mid", "u-bob", "pending", 2, 2),
+        ("w-1", "u-bob", "wanted", 4, 8),
+        ("d-1", "u-eve", "declined", 5, 5),
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        let mut r = request(id, user, "tm-show", Some(season as u32 + 1));
+        r.state = state.into();
+        r.created_at = Timestamp(1_700_000_000_000 + created);
+        r.updated_at = Timestamp(1_700_000_000_000 + updated);
+        store.insert(&r).await.unwrap();
+    }
+}
+
+fn ids(body: &Value) -> Vec<&str> {
+    body["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["id"].as_str().unwrap())
+        .collect()
+}
+
+#[tokio::test]
+async fn the_request_list_filters_by_state_and_counts_the_total() {
+    let s = setup().await;
+    list_fixture(&s).await;
+
+    // Pending alone is the oldest first.
+    let (status, body) = get(
+        &s.app,
+        "/api/v1/requests?all=true&state=pending",
+        "u-admin",
+        true,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(ids(&body), vec!["p-old", "p-mid", "p-new"]);
+    assert_eq!(body["total"], 3);
+
+    // Any other filter is the last changed first.
+    let (_, body) = get(&s.app, "/api/v1/requests?all=true", "u-admin", true).await;
+    assert_eq!(ids(&body), vec!["p-old", "w-1", "d-1", "p-new", "p-mid"]);
+    assert_eq!(body["total"], 5);
+    let (_, body) = get(
+        &s.app,
+        "/api/v1/requests?all=true&state=wanted,declined&state=pending",
+        "u-admin",
+        true,
+    )
+    .await;
+    assert_eq!(ids(&body), vec!["p-old", "w-1", "d-1", "p-new", "p-mid"]);
+
+    // The limit cuts the page, not the total.
+    let (_, body) = get(
+        &s.app,
+        "/api/v1/requests?all=true&state=pending&limit=2",
+        "u-admin",
+        true,
+    )
+    .await;
+    assert_eq!(ids(&body), vec!["p-old", "p-mid"]);
+    assert_eq!(body["total"], 3);
+
+    // Without `all`, an administrator sees their own requests, as a user does.
+    let (_, body) = get(&s.app, "/api/v1/requests?state=pending", "u-bob", false).await;
+    assert_eq!(ids(&body), vec!["p-mid", "p-new"]);
+    assert_eq!(body["total"], 2);
+    let (_, body) = get(&s.app, "/api/v1/requests?state=pending", "u-admin", true).await;
+    assert_eq!(body["total"], 0);
+}
+
+#[tokio::test]
+async fn the_request_list_refuses_a_bad_state_or_limit() {
+    let s = setup().await;
+    let (status, body) = get(
+        &s.app,
+        "/api/v1/requests?state=pending,lost",
+        "u-bob",
+        false,
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    assert_eq!(body["error"]["code"], "invalid_state", "{body}");
+    for limit in ["0", "-1", "lots"] {
+        let (status, body) = get(
+            &s.app,
+            &format!("/api/v1/requests?limit={limit}"),
+            "u-bob",
+            false,
+        )
+        .await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{limit}: {body}");
+        assert_eq!(body["error"]["code"], "invalid_limit", "{limit}: {body}");
+    }
 }

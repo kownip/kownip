@@ -170,22 +170,25 @@ pub(super) fn redact(raw: &str) -> String {
 }
 
 /// Pairs an image kind with the candidate refs to choose from.
+#[derive(Clone)]
 pub(super) struct ImageKinds {
     pub kind: String,
     pub refs: Vec<ImageRef>,
 }
 
 impl Service {
-    /// Downloads the best poster, backdrop and logo of a movie.
+    /// Downloads the best poster, backdrop and logo of a movie onto its art
+    /// owner (see [`catalog::image_owner::art_owner`]).
     pub(super) async fn refresh_images(
         &self,
-        movie_id: &str,
+        owner_kind: &str,
+        owner_id: &str,
         m: &MovieInfo,
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<()> {
         self.refresh_images_for(
-            catalog::OWNER_MOVIE,
-            movie_id,
+            owner_kind,
+            owner_id,
             vec![
                 ImageKinds {
                     kind: catalog::IMAGE_POSTER.to_string(),

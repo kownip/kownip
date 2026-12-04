@@ -684,6 +684,10 @@ impl Index {
         if owners.is_empty() {
             return Ok(());
         }
+        // Title art is stored on the metadata row a movie, series or episode
+        // links (see `catalog::image_owner`); look those rows up too.
+        let metadata = self.art_metadata_ids(hits).await?;
+        owners.extend(metadata.values().cloned());
         let mut args: Vec<Value> = owners.iter().map(Value::from).collect();
         args.push(Value::from(catalog::IMAGE_POSTER));
         args.push(Value::from(catalog::IMAGE_THUMB));
@@ -708,29 +712,87 @@ impl Index {
             let kind: String = row.get_index(2)?;
             have.insert((owner_kind, owner_id, kind));
         }
+        let has = |owner_kind: &str, id: &str, image_kind: &str| {
+            have.contains(&(
+                owner_kind.to_string(),
+                id.to_string(),
+                image_kind.to_string(),
+            )) || metadata.get(id).is_some_and(|meta| {
+                have.contains(&(
+                    catalog::OWNER_METADATA.to_string(),
+                    meta.clone(),
+                    image_kind.to_string(),
+                ))
+            })
+        };
         for h in hits.iter_mut() {
             let kind = h.kind.as_str();
             if kind == KIND_MOVIE || kind == KIND_SERIES {
-                h.poster = have.contains(&(
-                    h.kind.clone(),
-                    h.id.clone(),
-                    catalog::IMAGE_POSTER.to_string(),
-                ));
+                h.poster = has(&h.kind, &h.id, catalog::IMAGE_POSTER);
             } else if kind == KIND_EPISODE {
-                h.poster = have.contains(&(
-                    h.kind.clone(),
-                    h.id.clone(),
-                    catalog::IMAGE_THUMB.to_string(),
-                ));
-                h.parent_art = !h.poster
-                    && have.contains(&(
-                        KIND_SERIES.to_string(),
-                        h.parent_id.clone(),
-                        catalog::IMAGE_POSTER.to_string(),
-                    ));
+                h.poster = has(&h.kind, &h.id, catalog::IMAGE_THUMB);
+                h.parent_art = !h.poster && has(KIND_SERIES, &h.parent_id, catalog::IMAGE_POSTER);
             }
         }
         Ok(())
+    }
+
+    /// The `metadata_id` of each movie, series or episode row the hits name
+    /// (an episode hit's series too) that has one, by row id. Only the
+    /// tables of the kinds present are read.
+    async fn art_metadata_ids(
+        &self,
+        hits: &[Hit],
+    ) -> Result<std::collections::HashMap<String, String>> {
+        let mut by_table: [(&str, Vec<String>); 3] = [
+            ("movies", Vec::new()),
+            ("series", Vec::new()),
+            ("episodes", Vec::new()),
+        ];
+        for h in hits {
+            match h.kind.as_str() {
+                KIND_MOVIE => by_table[0].1.push(h.id.clone()),
+                KIND_SERIES => by_table[1].1.push(h.id.clone()),
+                KIND_EPISODE => {
+                    by_table[2].1.push(h.id.clone());
+                    if !h.parent_id.is_empty() {
+                        by_table[1].1.push(h.parent_id.clone());
+                    }
+                }
+                _ => {}
+            }
+        }
+        let parts: Vec<&(&str, Vec<String>)> =
+            by_table.iter().filter(|(_, ids)| !ids.is_empty()).collect();
+        let mut out = std::collections::HashMap::new();
+        if parts.is_empty() {
+            return Ok(out);
+        }
+        let query = parts
+            .iter()
+            .map(|(table, ids)| {
+                format!(
+                    "SELECT id, metadata_id FROM {table} \
+                     WHERE id IN ({}) AND metadata_id IS NOT NULL",
+                    placeholders(ids.len())
+                )
+            })
+            .collect::<Vec<_>>()
+            .join(" UNION ALL ");
+        let mut builder = self.db().query(&query);
+        for (_, ids) in &parts {
+            for id in ids {
+                builder = builder.bind(id.clone());
+            }
+        }
+        let rows = builder
+            .fetch_all(self.db())
+            .await
+            .map_err(|e| super::context("images", e))?;
+        for row in &rows {
+            out.insert(row.get_index::<String>(0)?, row.get_index::<String>(1)?);
+        }
+        Ok(out)
     }
 }
 

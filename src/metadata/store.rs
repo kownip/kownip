@@ -129,9 +129,10 @@ pub trait Store: Send + Sync {
     ) -> catalog::Result<catalog::Regrouped>;
     /// The series' episode order (`seasons` or `absolute`).
     async fn episode_order(&self, series_id: &str) -> catalog::Result<String>;
-    /// Deletes the `metadata` images of a library series' guide rows; returns
-    /// their files.
-    async fn delete_guide_images(&self, series_id: &str) -> catalog::Result<Vec<String>>;
+    /// Links each episode of a library series to its stored guide row
+    /// and deletes its old per-episode rows nothing links (see
+    /// [`catalog::Store::link_guide_episodes`]).
+    async fn link_guide_episodes(&self, series_id: &str) -> catalog::Result<catalog::GuideLinks>;
     /// Deletes the episodes that have no file in matched series; returns the
     /// image files of the deleted rows.
     async fn delete_episodes_without_files(&self) -> catalog::Result<Vec<String>>;
@@ -383,8 +384,8 @@ impl Store for catalog::Store {
         catalog::Store::episode_order(self, series_id).await
     }
 
-    async fn delete_guide_images(&self, series_id: &str) -> catalog::Result<Vec<String>> {
-        catalog::Store::delete_guide_images(self, series_id).await
+    async fn link_guide_episodes(&self, series_id: &str) -> catalog::Result<catalog::GuideLinks> {
+        catalog::Store::link_guide_episodes(self, series_id).await
     }
 
     async fn delete_episodes_without_files(&self) -> catalog::Result<Vec<String>> {

@@ -6,8 +6,11 @@
 //! - `GET /api/v1/requests/options?metadata_id=`: what the caller may pick
 //!   when requesting a title, with the defaults.
 //! - `GET /api/v1/requests`: my requests (`?all=true`: everyone's, for an
-//!   administrator).
+//!   administrator; `?state=` a comma list of states; `?limit=`).
 //! - `GET /api/v1/requests/{id}`, `DELETE /api/v1/requests/{id}` (cancel).
+//! - `GET /images/requests/{id}/{poster|backdrop|logo}`: the requested
+//!   title's art (`?w=` a width variant), to the requester and
+//!   administrators, like the request itself.
 //! - `GET /api/v1/titles/{id}/acquisition`: the open requests and downloads
 //!   of a title (see [`Handler::title_acquisition`]).
 //!
@@ -28,9 +31,9 @@ use super::grab::{protocol_key, state as grab_state, GrabRecord};
 use super::import::Target;
 use super::redownload::researching;
 use super::requests::{
-    is_searching, state as req_state, Actor, Coverage, NewRequest, RequestError, RequestRecord,
-    Requests, TitleOptions, MINIMUM_AVAILABILITY, MONITOR_NEW_SEASONS, MONITOR_VALUES,
-    RESEARCH_AFTER, SERIES_TYPES,
+    is_searching, state as req_state, Actor, Coverage, ListFilter, NewRequest, RequestError,
+    RequestRecord, Requests, TitleOptions, MINIMUM_AVAILABILITY, MONITOR_NEW_SEASONS,
+    MONITOR_VALUES, RESEARCH_AFTER, SERIES_TYPES,
 };
 use crate::accounts::permissions::{self, REQUEST_ADVANCED};
 use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid};
@@ -156,6 +159,14 @@ struct RequestView<'a> {
     episodes_covered: Option<u32>,
     /// When the sweep searches a `wanted` request again; `None` otherwise.
     next_search_at: Option<Timestamp>,
+    /// The request image routes of the title's stored art; absent until
+    /// the image is downloaded.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    poster_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    backdrop_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    logo_url: Option<String>,
 }
 
 /// Names to show with requests: titles by metadata id, users by id, and
@@ -165,10 +176,19 @@ struct Names {
     titles: std::collections::HashMap<String, (String, Option<u16>)>,
     users: std::collections::HashMap<String, String>,
     coverage: std::collections::HashMap<String, Coverage>,
+    /// The art kinds stored for each title, by metadata id.
+    art: std::collections::HashMap<String, Vec<String>>,
 }
 
 fn view<'a>(r: &'a RequestRecord, names: &Names) -> RequestView<'a> {
     let title = names.titles.get(&r.metadata_id);
+    let art = |kind: &str| {
+        names
+            .art
+            .get(&r.metadata_id)
+            .is_some_and(|kinds| kinds.iter().any(|k| k == kind))
+            .then(|| format!("/images/requests/{}/{kind}", r.id))
+    };
     RequestView {
         id: &r.id,
         user_id: &r.user_id,
@@ -194,6 +214,9 @@ fn view<'a>(r: &'a RequestRecord, names: &Names) -> RequestView<'a> {
         episodes_total: names.coverage.get(&r.id).map(|c| c.total),
         episodes_covered: names.coverage.get(&r.id).map(|c| c.covered),
         next_search_at: next_search_at(r),
+        poster_url: art(crate::catalog::IMAGE_POSTER),
+        backdrop_url: art(crate::catalog::IMAGE_BACKDROP),
+        logo_url: art(crate::catalog::IMAGE_LOGO),
     }
 }
 
@@ -443,6 +466,8 @@ pub struct Handler {
     requests: Arc<Requests>,
     permissions: Option<permissions::Store>,
     client_http: reqwest::Client,
+    /// Serves the requested titles' art; `None` registers no image routes.
+    images: Option<Arc<crate::catalog::browse::Handler>>,
 }
 
 impl Handler {
@@ -453,7 +478,14 @@ impl Handler {
             requests,
             permissions: None,
             client_http: crate::download::http_client(),
+            images: None,
         }
+    }
+
+    /// Serves the request image routes from the images `images` reads.
+    pub fn with_images(mut self, images: Arc<crate::catalog::browse::Handler>) -> Handler {
+        self.images = Some(images);
+        self
     }
 
     /// Asks the download clients with `http` (tests use a fake).
@@ -494,6 +526,11 @@ impl Handler {
                 .await
                 .map_err(Failure::internal)?,
             coverage: self.coverage(records).await,
+            art: self
+                .requests
+                .title_art(&ids)
+                .await
+                .map_err(|e| Failure::Internal(e.into()))?,
         })
     }
 
@@ -555,6 +592,51 @@ impl Handler {
             Level::Admin,
             search
         );
+        // Under /images with the other art (cached and sized the same way),
+        // but served here: who may see it is the request's rule, which this
+        // handler owns.
+        if let Some(images) = handler.images.clone() {
+            for (pattern, kind) in [
+                (
+                    "GET /images/requests/{id}/poster",
+                    crate::catalog::IMAGE_POSTER,
+                ),
+                (
+                    "GET /images/requests/{id}/backdrop",
+                    crate::catalog::IMAGE_BACKDROP,
+                ),
+                ("GET /images/requests/{id}/logo", crate::catalog::IMAGE_LOGO),
+            ] {
+                let h = Arc::clone(&handler);
+                let images = Arc::clone(&images);
+                add(mux, pattern, Level::User, move |request| {
+                    let h = Arc::clone(&h);
+                    let images = Arc::clone(&images);
+                    async move { api::finish(h.image(request, &images, kind).await) }
+                });
+            }
+        }
+    }
+
+    /// GET `/images/requests/{id}/{kind}`: the art of the request's title.
+    /// A request the caller may not see is not found, as on
+    /// `GET /api/v1/requests/{id}`.
+    async fn image(
+        &self,
+        request: Request,
+        images: &crate::catalog::browse::Handler,
+        kind: &'static str,
+    ) -> Result<Response, Failure> {
+        let actor = actor(&request);
+        let id = id_param(&request);
+        let r = self
+            .requests
+            .get_for(&actor, &id)
+            .await
+            .map_err(map_error(&id))?;
+        images
+            .serve_metadata_art(request, &r.metadata_id, kind)
+            .await
     }
 
     async fn create(&self, request: Request) -> Result<Response, Failure> {
@@ -694,26 +776,70 @@ impl Handler {
         Ok(api::write_json(StatusCode::OK, &options))
     }
 
+    /// GET `/api/v1/requests`: the caller's requests, or everyone's for an
+    /// administrator with `all=true`. `state` (a comma list, repeatable)
+    /// keeps those states; `limit` caps the items, and `total` counts them
+    /// before the cap. Exactly `state=pending` (the approval queue) comes
+    /// oldest first; anything else most recently changed first.
     async fn list(&self, request: Request) -> Result<Response, Failure> {
         let actor = actor(&request);
-        let all = request
-            .uri()
-            .query()
-            .is_some_and(|q| q.split('&').any(|p| p == "all=true"));
+        let query = api::Query::parse(request.uri().query().unwrap_or_default())?;
+        let all = query.get("all") == Some("true");
+        let mut states: Vec<&str> = Vec::new();
+        for raw in query.all("state") {
+            for s in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+                let Some(known) = req_state::ALL.iter().find(|k| **k == s) else {
+                    return Err(Invalid::new("state", Expected::OneOf, Got::Unknown)
+                        .allowed(req_state::ALL)
+                        .error(
+                            ErrorCode::InvalidState,
+                            format!("state must be one of {}", req_state::ALL.join(", ")),
+                        )
+                        .into());
+                };
+                if !states.contains(known) {
+                    states.push(known);
+                }
+            }
+        }
+        let limit = match query.get("limit").filter(|l| !l.is_empty()) {
+            None => None,
+            Some(raw) => match raw.parse::<u32>() {
+                Ok(n) if n >= 1 => Some(n),
+                _ => {
+                    return Err(
+                        Invalid::new("limit", Expected::Integer, Got::of_integer(raw))
+                            .min(1)
+                            .error(
+                                ErrorCode::InvalidLimit,
+                                "limit must be a whole number from 1",
+                            )
+                            .into(),
+                    );
+                }
+            },
+        };
         let user = if all && actor.is_admin {
             None
         } else {
             Some(actor.id.as_str())
         };
-        let records = self
+        let listed = self
             .requests
             .store()
-            .list(user)
+            .list(&ListFilter {
+                user_id: user,
+                states: &states,
+                limit,
+            })
             .await
             .map_err(Failure::internal)?;
-        let names = self.names(&records).await?;
-        let items: Vec<RequestView> = records.iter().map(|r| view(r, &names)).collect();
-        Ok(api::write_json(StatusCode::OK, &json!({ "items": items })))
+        let names = self.names(&listed.items).await?;
+        let items: Vec<RequestView> = listed.items.iter().map(|r| view(r, &names)).collect();
+        Ok(api::write_json(
+            StatusCode::OK,
+            &json!({ "items": items, "total": listed.total }),
+        ))
     }
 
     async fn get(&self, request: Request) -> Result<Response, Failure> {

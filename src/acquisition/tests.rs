@@ -2189,8 +2189,8 @@ mod request_flow {
     use crate::acquisition::import::{Libraries, LibraryRoot};
     use crate::acquisition::poll::GrabEvents;
     use crate::acquisition::requests::{
-        state, Actor, NewRequest, RequestError, RequestStore, Requests, SeasonFacts, TitleDetails,
-        TitleFacts, TitleOptions, Titles,
+        state, Actor, NewRequest, RequestError, RequestStore, Requests, SeasonFacts, TitleArt,
+        TitleDetails, TitleFacts, TitleOptions, Titles,
     };
     use crate::admin::acquisition::model::ClientSettings;
     use async_trait::async_trait;
@@ -2743,6 +2743,57 @@ mod request_flow {
         r.requests.imported(&grab.id).await;
         let got = r.requests.get_for(&ADMIN, &req.id).await.unwrap();
         assert_eq!(got.state, state::AVAILABLE);
+    }
+
+    /// Records the titles whose art is queued; `fail` refuses each.
+    #[derive(Default)]
+    struct RecordedArt {
+        queued: Mutex<Vec<String>>,
+        fail: bool,
+    }
+
+    #[async_trait]
+    impl TitleArt for RecordedArt {
+        async fn queue(&self, metadata_id: &str) -> Result<(), String> {
+            self.queued.lock().unwrap().push(metadata_id.into());
+            if self.fail {
+                return Err("queue closed".into());
+            }
+            Ok(())
+        }
+    }
+
+    fn with_art(mut r: R, art: &Arc<RecordedArt>) -> R {
+        let Ok(requests) = Arc::try_unwrap(r.requests) else {
+            panic!("the requests are shared");
+        };
+        r.requests = Arc::new(requests.with_title_art(Arc::clone(art) as Arc<dyn TitleArt>));
+        r
+    }
+
+    #[tokio::test]
+    async fn a_request_queues_its_titles_art() {
+        let art = Arc::new(RecordedArt::default());
+        let r = with_art(setup(profile_json()).await, &art);
+        let pending = r.requests.create(&user("alice"), film()).await.unwrap();
+        assert_eq!(pending.state, state::PENDING);
+        assert_eq!(*art.queued.lock().unwrap(), vec!["t_movie".to_string()]);
+
+        // A request that is refused queues nothing.
+        r.requests.create(&ADMIN, film()).await.unwrap_err();
+        assert_eq!(*art.queued.lock().unwrap(), vec!["t_movie".to_string()]);
+    }
+
+    #[tokio::test]
+    async fn a_request_is_made_when_its_art_cannot_be_queued() {
+        let art = Arc::new(RecordedArt {
+            fail: true,
+            ..RecordedArt::default()
+        });
+        let r = with_art(setup(profile_json()).await, &art);
+        let req = r.requests.create(&ADMIN, film()).await.unwrap();
+        assert_eq!(req.state, state::GRABBED, "{:?}", req.reason);
+        assert_eq!(*art.queued.lock().unwrap(), vec!["t_movie".to_string()]);
     }
 
     #[tokio::test]
@@ -3660,7 +3711,14 @@ mod request_flow {
             matches!(err, RequestError::Invalid("client_id", _)),
             "{err:?}"
         );
-        assert!(r.requests.store().list(None).await.unwrap().is_empty());
+        assert!(r
+            .requests
+            .store()
+            .list(&Default::default())
+            .await
+            .unwrap()
+            .items
+            .is_empty());
 
         // The request's own tag lets it, and the grab goes there.
         let req = r
