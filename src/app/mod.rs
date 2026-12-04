@@ -29,6 +29,7 @@ use crate::platform::logging::{self, Level};
 use crate::platform::metrics::Registry;
 use crate::platform::secrets::Secret;
 use crate::platform::tasks::{self, Scheduler};
+use crate::platform::timer::{First, Timer, When};
 use crate::playback::{activity, admission, mediabytes, progress, selection, sessions, signedlink};
 use crate::scan;
 use crate::search::{self, online::OnlinePolicy};
@@ -2270,29 +2271,30 @@ fn start_snapshots(
     schedules: Arc<crate::admin::schedules::Registry>,
     background: &Background,
 ) {
-    let token = background.token();
-    background.spawn(async move {
-        let mut next = Timestamp::now().add(Duration(10 * crate::timestamp::MINUTE.0));
-        loop {
-            schedules.planned(SNAPSHOT_TIMER, next);
-            let wait = Duration((next.0 - Timestamp::now().0).max(0) * 1_000_000);
-            tokio::select! {
-                _ = token.cancelled() => return,
-                _ = tokio::time::sleep(wait.std()) => {}
-            }
-            match db::backup::snapshot(&database, &dir, db::backup::LABEL_DAILY, Timestamp::now())
+    Timer::new(SNAPSHOT_TIMER, When::Every(crate::timestamp::DAY.std()))
+        .first(First::After(10 * crate::timestamp::MINUTE.std()))
+        .spawn(background, Some(schedules), move |_| {
+            let database = database.clone();
+            let dir = dir.clone();
+            async move {
+                match db::backup::snapshot(
+                    &database,
+                    &dir,
+                    db::backup::LABEL_DAILY,
+                    Timestamp::now(),
+                )
                 .await
-            {
-                Ok(path) => tracing::info!(path = %path.display(), "db: wrote the daily snapshot"),
-                Err(e) => tracing::warn!(error = %e, "db: the daily snapshot failed"),
+                {
+                    Ok(path) => {
+                        tracing::info!(path = %path.display(), "db: wrote the daily snapshot")
+                    }
+                    Err(e) => tracing::warn!(error = %e, "db: the daily snapshot failed"),
+                }
+                if let Err(e) = db::backup::prune(&dir, db::backup::KEEP) {
+                    tracing::warn!(error = %e, "db: cannot prune old snapshots");
+                }
             }
-            if let Err(e) = db::backup::prune(&dir, db::backup::KEEP) {
-                tracing::warn!(error = %e, "db: cannot prune old snapshots");
-            }
-            schedules.ran(SNAPSHOT_TIMER);
-            next = Timestamp::now().add(Duration(crate::timestamp::DAY.0));
-        }
-    });
+        });
 }
 
 /// A signing key for this run: 32 random bytes in hex. It is kept nowhere, so
