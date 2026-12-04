@@ -1301,7 +1301,12 @@ export interface paths {
         };
         /**
          * My requests
-         * @description The caller's requests, newest first. An administrator may pass `all=true` for everyone's.
+         * @description The caller's requests. An administrator may pass `all=true` for
+         *     everyone's; it combines with `state`. With `state` exactly `pending`
+         *     (the approval queue) the oldest request comes first, by
+         *     `created_at`; any other filter, or none, lists the most recently
+         *     changed first, by `updated_at`. `total` counts the requests the
+         *     filter picks before `limit`.
          */
         get: operations["listRequests"];
         put?: never;
@@ -4925,6 +4930,123 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/images/requests/{id}/poster": {
+        parameters: {
+            query?: {
+                /**
+                 * @description The width in pixels the client wants; the height keeps the aspect
+                 *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+                 *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+                 *     above 1920, or no `w`, serves the stored image. The server never
+                 *     upscales: when the snapped width is not smaller than the stored
+                 *     image's width, the stored image is served as it is. A copy is a JPEG
+                 *     (quality 82), or a PNG when the stored image has an alpha channel.
+                 *     The ETag differs per width. A `w` that is not a positive integer is
+                 *     `400 invalid_width`.
+                 */
+                w?: components["parameters"]["ImageWidth"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Requested title poster
+         * @description The art of a request's title, as `TitleRequest.poster_url`,
+         *     `backdrop_url` and `logo_url` list it. moss downloads it when the
+         *     request is made, so a title in no library shows art too. The
+         *     requester and administrators may read it, as for `getRequest`; any
+         *     other user gets 404. 404 when the image is not stored.
+         */
+        get: operations["getRequestPoster"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/images/requests/{id}/backdrop": {
+        parameters: {
+            query?: {
+                /**
+                 * @description The width in pixels the client wants; the height keeps the aspect
+                 *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+                 *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+                 *     above 1920, or no `w`, serves the stored image. The server never
+                 *     upscales: when the snapped width is not smaller than the stored
+                 *     image's width, the stored image is served as it is. A copy is a JPEG
+                 *     (quality 82), or a PNG when the stored image has an alpha channel.
+                 *     The ETag differs per width. A `w` that is not a positive integer is
+                 *     `400 invalid_width`.
+                 */
+                w?: components["parameters"]["ImageWidth"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Requested title backdrop
+         * @description The art of a request's title, as `TitleRequest.poster_url`,
+         *     `backdrop_url` and `logo_url` list it. moss downloads it when the
+         *     request is made, so a title in no library shows art too. The
+         *     requester and administrators may read it, as for `getRequest`; any
+         *     other user gets 404. 404 when the image is not stored.
+         */
+        get: operations["getRequestBackdrop"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/images/requests/{id}/logo": {
+        parameters: {
+            query?: {
+                /**
+                 * @description The width in pixels the client wants; the height keeps the aspect
+                 *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+                 *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+                 *     above 1920, or no `w`, serves the stored image. The server never
+                 *     upscales: when the snapped width is not smaller than the stored
+                 *     image's width, the stored image is served as it is. A copy is a JPEG
+                 *     (quality 82), or a PNG when the stored image has an alpha channel.
+                 *     The ETag differs per width. A `w` that is not a positive integer is
+                 *     `400 invalid_width`.
+                 */
+                w?: components["parameters"]["ImageWidth"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Requested title logo
+         * @description The art of a request's title, as `TitleRequest.poster_url`,
+         *     `backdrop_url` and `logo_url` list it. moss downloads it when the
+         *     request is made, so a title in no library shows art too. The
+         *     requester and administrators may read it, as for `getRequest`; any
+         *     other user gets 404. 404 when the image is not stored.
+         */
+        get: operations["getRequestLogo"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/images/signin/{slot}": {
         parameters: {
             query?: {
@@ -7737,17 +7859,27 @@ export interface components {
              *     `title-search` and `title-move` (one title); `request-search`
              *     (one request: what the request asks for, made by the requester);
              *     `wanted-missing`, `wanted-cutoff` and `rss-sync` (the timed Wanted
-             *     searches). `progress` and `result` follow the kind.
+             *     searches); `fast-start` (fetching the start of Usenet streams
+             *     ahead); `usenet-health` (checking that the articles of Usenet
+             *     streams are still there); `download-client-redownload` (removing
+             *     the files of a deleted or changed download client and searching
+             *     again); `export_strm` (a pass of the `.strm` export);
+             *     `segments`, `segments.now` and `segments.community` (intro and
+             *     credits detection). `progress` and `result` follow the kind.
              * @enum {string}
              */
-            kind: "scan" | "metadata" | "reindex" | "title-search" | "title-move" | "request-search" | "wanted-missing" | "wanted-cutoff" | "rss-sync";
+            kind: "scan" | "metadata" | "reindex" | "title-search" | "title-move" | "request-search" | "wanted-missing" | "wanted-cutoff" | "rss-sync" | "fast-start" | "usenet-health" | "download-client-redownload" | "export_strm" | "segments" | "segments.now" | "segments.community";
             /**
              * @description What the job runs on: the library id for `scan` and `metadata`
              *     (`changes:<provider>` for the timed metadata refresh), `search` for
              *     `reindex`, `series:<id>` or `movie:<id>` for `title-search` and
-             *     `title-move`, the request id for `request-search`, and the kind
-             *     itself for `wanted-missing`,
-             *     `wanted-cutoff` and `rss-sync`.
+             *     `title-move`, the request id for `request-search`, the kind
+             *     itself for `wanted-missing`, `wanted-cutoff`, `rss-sync`,
+             *     `fast-start`, `usenet-health` and `export_strm`,
+             *     `<client id>:<id>` for `download-client-redownload`, the library
+             *     id for `segments`, `series:<id>`, `season:<id>`, `movie:<id>` or
+             *     `file:<id>` for `segments.now`, and `community` for
+             *     `segments.community`.
              */
             key: string;
             /**
@@ -7794,15 +7926,27 @@ export interface components {
             finished_at?: string;
             tasks: components["schemas"]["JobTasks"];
             /** @description Latest snapshot. Omitted until the job reports. */
-            progress?: components["schemas"]["ScanProgress"] | components["schemas"]["MetadataProgress"] | components["schemas"]["TitleSearchJobResult"] | components["schemas"]["TitleMoveJobResult"] | components["schemas"]["WantedJobResult"] | components["schemas"]["RssSyncJobResult"];
+            progress?: components["schemas"]["ScanProgress"] | components["schemas"]["MetadataProgress"] | components["schemas"]["TitleSearchJobResult"] | components["schemas"]["TitleMoveJobResult"] | components["schemas"]["WantedJobResult"] | components["schemas"]["RssSyncJobResult"] | components["schemas"]["UsenetHealthJobResult"] | components["schemas"]["DownloadClientRedownloadJobResult"];
             /**
-             * @description Kept even when the job failed. A `title-search` or
-             *     `request-search` job's result is a `TitleSearchJobResult`; a `title-move` job's is a
-             *     `TitleMoveJobResult`; a `wanted-missing` or `wanted-cutoff` job's
-             *     is a `WantedJobResult`; an `rss-sync` job's is an
-             *     `RssSyncJobResult`.
+             * @description Kept even when the job failed. Always a JSON object; its schema
+             *     follows `kind`:
+             *
+             *     - `scan`: `ScanResult`.
+             *     - `metadata`: `MetadataResult`.
+             *     - `reindex`: `MetadataProgress` (index entries written of total).
+             *     - `title-search` and `request-search`: `TitleSearchJobResult`.
+             *     - `title-move`: `TitleMoveJobResult`.
+             *     - `wanted-missing` and `wanted-cutoff`: `WantedJobResult`.
+             *     - `rss-sync`: `RssSyncJobResult`.
+             *     - `fast-start`: `FastStartJobResult` (how the last file's fetch
+             *       ended).
+             *     - `usenet-health`: `UsenetHealthJobResult`.
+             *     - `download-client-redownload`:
+             *       `DownloadClientRedownloadJobResult`.
+             *     - `export_strm`: `StrmExportJobResult`.
+             *     - `segments`, `segments.now` and `segments.community`: no result.
              */
-            result?: components["schemas"]["ScanResult"] | components["schemas"]["MetadataResult"] | components["schemas"]["MetadataProgress"] | components["schemas"]["TitleSearchJobResult"] | components["schemas"]["TitleMoveJobResult"] | components["schemas"]["WantedJobResult"] | components["schemas"]["RssSyncJobResult"];
+            result?: components["schemas"]["ScanResult"] | components["schemas"]["MetadataResult"] | components["schemas"]["MetadataProgress"] | components["schemas"]["TitleSearchJobResult"] | components["schemas"]["TitleMoveJobResult"] | components["schemas"]["WantedJobResult"] | components["schemas"]["RssSyncJobResult"] | components["schemas"]["FastStartJobResult"] | components["schemas"]["UsenetHealthJobResult"] | components["schemas"]["DownloadClientRedownloadJobResult"] | components["schemas"]["StrmExportJobResult"];
             /** @description Things the job noticed that did not stop it. Omitted when none. */
             warnings?: string[];
             /** @description Set when `state` is `failed`. */
@@ -10389,6 +10533,90 @@ export interface components {
                 error?: string;
             }[];
         };
+        /**
+         * @description The `result` of a `fast-start` job: how the fetch of its last file
+         *     ended. Each task fetches the start of one Usenet stream ahead and
+         *     replaces the result.
+         */
+        FastStartJobResult: {
+            /**
+             * @description `gone`: the file left the catalog. `not_usenet`: not a Usenet
+             *     stream file. `no_provider`: no enabled Usenet client. `off`: fast
+             *     start, or the switch for the reason it was queued, is off.
+             *     `poisoned`: the store marked the file poisoned. `full`: everything
+             *     in scope was already stored. `no_room`: the budget had no room.
+             *     `filled`: read and stored `bytes`. `cancelled`: stopped.
+             *     `in_progress`: a fetch of the same file was already running.
+             * @enum {string}
+             */
+            outcome: "gone" | "not_usenet" | "no_provider" | "off" | "poisoned" | "full" | "no_room" | "filled" | "cancelled" | "in_progress";
+            /**
+             * Format: int64
+             * @description Bytes read and stored. Only with `outcome` `filled`.
+             */
+            bytes?: number;
+        };
+        /**
+         * @description The `result` (and `progress`) of a `usenet-health` job: the Usenet
+         *     stream files it checked, one at a time, until its time was up,
+         *     nothing was due, or a stream opened.
+         */
+        UsenetHealthJobResult: {
+            /** @description Files checked. */
+            checked: number;
+            /** @description Of those */
+            healthy: number;
+            /** @description Of those */
+            missing: number;
+            /** @description Of those */
+            inconclusive: number;
+            /** @description Files due but not checked (time up */
+            left: number;
+            /** @description An open stream stopped the job. */
+            yielded: boolean;
+        };
+        /**
+         * @description The `result` (and `progress`) of a `download-client-redownload` job:
+         *     the catalog files of a deleted or changed download client's gone
+         *     source, removed, and their titles searched again.
+         */
+        DownloadClientRedownloadJobResult: {
+            /** @description Files on the gone source when the job started. */
+            files: number;
+            /** @description Files removed from the catalog. */
+            removed: number;
+            /** @description Files that could not be removed; they stay. */
+            failed: number;
+            /** @description Monitored titles searched again. */
+            searched: number;
+        };
+        /**
+         * @description The `result` of an `export_strm` job: how its last pass of the
+         *     `.strm` export went. `GET /api/v1/admin/schedules` shows the same
+         *     pass as the `export.strm` timer's status.
+         */
+        StrmExportJobResult: {
+            /**
+             * @description `ok`: the folder is up to date. `error`: nothing, or not
+             *     everything, was written (the job fails). `off`: the export is off.
+             * @enum {string}
+             */
+            state: "ok" | "error" | "off";
+            /** @description What happened */
+            message: string;
+            /**
+             * Format: int64
+             * @description Files written (new or changed).
+             */
+            written: number;
+            /**
+             * Format: int64
+             * @description Stale `.strm` files removed.
+             */
+            removed: number;
+            /** @description The files that could not be written or removed, with why. */
+            errors: string[];
+        };
         /** @description The optional body of `searchEpisodeReleases` and `searchMovieReleases`. */
         TitleReleaseSearchInput: {
             /**
@@ -10983,6 +11211,27 @@ export interface components {
              *     time (the sweep runs every 15 minutes).
              */
             next_search_at: string | null;
+            /**
+             * @description The request image route of the title's poster (backdrop, logo),
+             *     such as `/images/requests/{id}/poster`. Absent until moss has
+             *     downloaded the image (it does when the request is made), and when
+             *     the provider has none. Never a provider URL.
+             */
+            poster_url?: string;
+            /**
+             * @description The request image route of the title's poster (backdrop, logo),
+             *     such as `/images/requests/{id}/poster`. Absent until moss has
+             *     downloaded the image (it does when the request is made), and when
+             *     the provider has none. Never a provider URL.
+             */
+            backdrop_url?: string;
+            /**
+             * @description The request image route of the title's poster (backdrop, logo),
+             *     such as `/images/requests/{id}/poster`. Absent until moss has
+             *     downloaded the image (it does when the request is made), and when
+             *     the provider has none. Never a provider URL.
+             */
+            logo_url?: string;
         };
         QualityProfile: components["schemas"]["QualityProfileInput"] & {
             id: string;
@@ -13729,6 +13978,13 @@ export interface operations {
         parameters: {
             query?: {
                 all?: boolean;
+                /**
+                 * @description Only requests in these states: a comma list, and the parameter
+                 *     may repeat. An unknown state is 400 `invalid_state`.
+                 */
+                state?: string;
+                /** @description At most this many items; none lists every request the filter picks. Below 1 or not a number is 400 `invalid_limit`. */
+                limit?: number;
             };
             header?: never;
             path?: never;
@@ -13744,7 +14000,18 @@ export interface operations {
                 content: {
                     "application/json": {
                         items: components["schemas"]["TitleRequest"][];
+                        /** @description How many requests the filter picks, before `limit`. */
+                        total: number;
                     };
+                };
+            };
+            /** @description `invalid_state` or `invalid_limit`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             401: components["responses"]["Unauthenticated"];
@@ -18361,6 +18628,96 @@ export interface operations {
         };
     };
     getPersonProfile: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The width in pixels the client wants; the height keeps the aspect
+                 *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+                 *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+                 *     above 1920, or no `w`, serves the stored image. The server never
+                 *     upscales: when the snapped width is not smaller than the stored
+                 *     image's width, the stored image is served as it is. A copy is a JPEG
+                 *     (quality 82), or a PNG when the stored image has an alpha channel.
+                 *     The ETag differs per width. A `w` that is not a positive integer is
+                 *     `400 invalid_width`.
+                 */
+                w?: components["parameters"]["ImageWidth"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Image"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getRequestPoster: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The width in pixels the client wants; the height keeps the aspect
+                 *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+                 *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+                 *     above 1920, or no `w`, serves the stored image. The server never
+                 *     upscales: when the snapped width is not smaller than the stored
+                 *     image's width, the stored image is served as it is. A copy is a JPEG
+                 *     (quality 82), or a PNG when the stored image has an alpha channel.
+                 *     The ETag differs per width. A `w` that is not a positive integer is
+                 *     `400 invalid_width`.
+                 */
+                w?: components["parameters"]["ImageWidth"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Image"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getRequestBackdrop: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The width in pixels the client wants; the height keeps the aspect
+                 *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+                 *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+                 *     above 1920, or no `w`, serves the stored image. The server never
+                 *     upscales: when the snapped width is not smaller than the stored
+                 *     image's width, the stored image is served as it is. A copy is a JPEG
+                 *     (quality 82), or a PNG when the stored image has an alpha channel.
+                 *     The ETag differs per width. A `w` that is not a positive integer is
+                 *     `400 invalid_width`.
+                 */
+                w?: components["parameters"]["ImageWidth"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Image"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getRequestLogo: {
         parameters: {
             query?: {
                 /**

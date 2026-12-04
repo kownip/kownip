@@ -5,8 +5,8 @@
 `api/sync.sh`.
 
 - `info.version`: 0.46.0
-- moss commit: `76ee9afd4c9450b8e65200eecbd9db62b49eb70a` (`merge main into feat/episode-sorts`)
-- Copied: 2026-12-03, from a clean working tree (no uncommitted changes under `api/`)
+- moss commit: `ae289e5216737a3b0f7e80d7717fc7a36627a1df` (`merge main into fix/job-results`)
+- Copied: 2026-12-04, from a clean working tree (no uncommitted changes under `api/`)
 - Method: `api/sync.sh` copies the file and rewrites this record, as leaned in C2 of `DISCUSSION.md`.
 
 To refresh: run `api/sync.sh`, then `npm run gen:api` in `web/`, check the

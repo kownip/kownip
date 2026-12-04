@@ -2288,7 +2288,13 @@ paths:
     get:
       operationId: listRequests
       summary: My requests
-      description: The caller's requests, newest first. An administrator may pass `all=true` for everyone's.
+      description: |
+        The caller's requests. An administrator may pass `all=true` for
+        everyone's; it combines with `state`. With `state` exactly `pending`
+        (the approval queue) the oldest request comes first, by
+        `created_at`; any other filter, or none, lists the most recently
+        changed first, by `updated_at`. `total` counts the requests the
+        filter picks before `limit`.
       tags: [user]
       security:
         - bearerAuth: []
@@ -2298,6 +2304,18 @@ paths:
           in: query
           required: false
           schema: { type: boolean }
+        - name: state
+          in: query
+          required: false
+          description: |
+            Only requests in these states: a comma list, and the parameter
+            may repeat. An unknown state is 400 `invalid_state`.
+          schema: { type: string, example: "pending,wanted" }
+        - name: limit
+          in: query
+          required: false
+          description: At most this many items; none lists every request the filter picks. Below 1 or not a number is 400 `invalid_limit`.
+          schema: { type: integer, minimum: 1 }
       responses:
         "200":
           description: The requests.
@@ -2305,11 +2323,19 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [items]
+                required: [items, total]
                 properties:
                   items:
                     type: array
                     items: { $ref: "#/components/schemas/TitleRequest" }
+                  total:
+                    type: integer
+                    description: How many requests the filter picks, before `limit`.
+        "400":
+          description: "`invalid_state` or `invalid_limit`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "401":
           $ref: "#/components/responses/Unauthenticated"
   /api/v1/requests/options:
@@ -7396,6 +7422,62 @@ paths:
         "200": { $ref: "#/components/responses/Image" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /images/requests/{id}/poster:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ImageWidth"
+    get:
+      operationId: getRequestPoster
+      summary: Requested title poster
+      description: &requestImage |
+        The art of a request's title, as `TitleRequest.poster_url`,
+        `backdrop_url` and `logo_url` list it. moss downloads it when the
+        request is made, so a title in no library shows art too. The
+        requester and administrators may read it, as for `getRequest`; any
+        other user gets 404. 404 when the image is not stored.
+      tags: [user, admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "200": { $ref: "#/components/responses/Image" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /images/requests/{id}/backdrop:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ImageWidth"
+    get:
+      operationId: getRequestBackdrop
+      summary: Requested title backdrop
+      description: *requestImage
+      tags: [user, admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "200": { $ref: "#/components/responses/Image" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /images/requests/{id}/logo:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ImageWidth"
+    get:
+      operationId: getRequestLogo
+      summary: Requested title logo
+      description: *requestImage
+      tags: [user, admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "200": { $ref: "#/components/responses/Image" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /images/signin/{slot}:
     parameters:
       - name: slot
@@ -11921,17 +12003,27 @@ components:
             `title-search` and `title-move` (one title); `request-search`
             (one request: what the request asks for, made by the requester);
             `wanted-missing`, `wanted-cutoff` and `rss-sync` (the timed Wanted
-            searches). `progress` and `result` follow the kind.
-          enum: [scan, metadata, reindex, title-search, title-move, request-search, wanted-missing, wanted-cutoff, rss-sync]
+            searches); `fast-start` (fetching the start of Usenet streams
+            ahead); `usenet-health` (checking that the articles of Usenet
+            streams are still there); `download-client-redownload` (removing
+            the files of a deleted or changed download client and searching
+            again); `export_strm` (a pass of the `.strm` export);
+            `segments`, `segments.now` and `segments.community` (intro and
+            credits detection). `progress` and `result` follow the kind.
+          enum: [scan, metadata, reindex, title-search, title-move, request-search, wanted-missing, wanted-cutoff, rss-sync, fast-start, usenet-health, download-client-redownload, export_strm, segments, segments.now, segments.community]
         key:
           type: string
           description: |
             What the job runs on: the library id for `scan` and `metadata`
             (`changes:<provider>` for the timed metadata refresh), `search` for
             `reindex`, `series:<id>` or `movie:<id>` for `title-search` and
-            `title-move`, the request id for `request-search`, and the kind
-            itself for `wanted-missing`,
-            `wanted-cutoff` and `rss-sync`.
+            `title-move`, the request id for `request-search`, the kind
+            itself for `wanted-missing`, `wanted-cutoff`, `rss-sync`,
+            `fast-start`, `usenet-health` and `export_strm`,
+            `<client id>:<id>` for `download-client-redownload`, the library
+            id for `segments`, `series:<id>`, `season:<id>`, `movie:<id>` or
+            `file:<id>` for `segments.now`, and `community` for
+            `segments.community`.
         subject:
           type: [string, "null"]
           description: |
@@ -11984,13 +12076,27 @@ components:
             - $ref: "#/components/schemas/TitleMoveJobResult"
             - $ref: "#/components/schemas/WantedJobResult"
             - $ref: "#/components/schemas/RssSyncJobResult"
+            - $ref: "#/components/schemas/UsenetHealthJobResult"
+            - $ref: "#/components/schemas/DownloadClientRedownloadJobResult"
         result:
           description: |
-            Kept even when the job failed. A `title-search` or
-            `request-search` job's result is a `TitleSearchJobResult`; a `title-move` job's is a
-            `TitleMoveJobResult`; a `wanted-missing` or `wanted-cutoff` job's
-            is a `WantedJobResult`; an `rss-sync` job's is an
-            `RssSyncJobResult`.
+            Kept even when the job failed. Always a JSON object; its schema
+            follows `kind`:
+
+            - `scan`: `ScanResult`.
+            - `metadata`: `MetadataResult`.
+            - `reindex`: `MetadataProgress` (index entries written of total).
+            - `title-search` and `request-search`: `TitleSearchJobResult`.
+            - `title-move`: `TitleMoveJobResult`.
+            - `wanted-missing` and `wanted-cutoff`: `WantedJobResult`.
+            - `rss-sync`: `RssSyncJobResult`.
+            - `fast-start`: `FastStartJobResult` (how the last file's fetch
+              ended).
+            - `usenet-health`: `UsenetHealthJobResult`.
+            - `download-client-redownload`:
+              `DownloadClientRedownloadJobResult`.
+            - `export_strm`: `StrmExportJobResult`.
+            - `segments`, `segments.now` and `segments.community`: no result.
           oneOf:
             - $ref: "#/components/schemas/ScanResult"
             - $ref: "#/components/schemas/MetadataResult"
@@ -11999,6 +12105,10 @@ components:
             - $ref: "#/components/schemas/TitleMoveJobResult"
             - $ref: "#/components/schemas/WantedJobResult"
             - $ref: "#/components/schemas/RssSyncJobResult"
+            - $ref: "#/components/schemas/FastStartJobResult"
+            - $ref: "#/components/schemas/UsenetHealthJobResult"
+            - $ref: "#/components/schemas/DownloadClientRedownloadJobResult"
+            - $ref: "#/components/schemas/StrmExportJobResult"
         warnings:
           type: array
           items: { type: string }
@@ -14833,6 +14943,76 @@ components:
               to: { type: string, description: Relative to the new library root. }
               result: { type: string, enum: [moved, unchanged, failed, not_moved] }
               error: { type: string, description: Why it failed. }
+    FastStartJobResult:
+      type: object
+      description: |
+        The `result` of a `fast-start` job: how the fetch of its last file
+        ended. Each task fetches the start of one Usenet stream ahead and
+        replaces the result.
+      required: [outcome]
+      properties:
+        outcome:
+          type: string
+          enum: [gone, not_usenet, no_provider, off, poisoned, full, no_room, filled, cancelled, in_progress]
+          description: |
+            `gone`: the file left the catalog. `not_usenet`: not a Usenet
+            stream file. `no_provider`: no enabled Usenet client. `off`: fast
+            start, or the switch for the reason it was queued, is off.
+            `poisoned`: the store marked the file poisoned. `full`: everything
+            in scope was already stored. `no_room`: the budget had no room.
+            `filled`: read and stored `bytes`. `cancelled`: stopped.
+            `in_progress`: a fetch of the same file was already running.
+        bytes:
+          type: integer
+          format: int64
+          description: Bytes read and stored. Only with `outcome` `filled`.
+    UsenetHealthJobResult:
+      type: object
+      description: |
+        The `result` (and `progress`) of a `usenet-health` job: the Usenet
+        stream files it checked, one at a time, until its time was up,
+        nothing was due, or a stream opened.
+      required: [checked, healthy, missing, inconclusive, left, yielded]
+      properties:
+        checked: { type: integer, description: Files checked. }
+        healthy: { type: integer, description: Of those, files whose articles are all there. }
+        missing: { type: integer, description: Of those, files with articles gone (suspect or unhealthy). }
+        inconclusive: { type: integer, description: Of those, files the check could not decide. }
+        left: { type: integer, description: Files due but not checked (time up, or a stream opened). }
+        yielded: { type: boolean, description: An open stream stopped the job. }
+    DownloadClientRedownloadJobResult:
+      type: object
+      description: |
+        The `result` (and `progress`) of a `download-client-redownload` job:
+        the catalog files of a deleted or changed download client's gone
+        source, removed, and their titles searched again.
+      required: [files, removed, failed, searched]
+      properties:
+        files: { type: integer, description: Files on the gone source when the job started. }
+        removed: { type: integer, description: Files removed from the catalog. }
+        failed: { type: integer, description: Files that could not be removed; they stay. }
+        searched: { type: integer, description: Monitored titles searched again. }
+    StrmExportJobResult:
+      type: object
+      description: |
+        The `result` of an `export_strm` job: how its last pass of the
+        `.strm` export went. `GET /api/v1/admin/schedules` shows the same
+        pass as the `export.strm` timer's status.
+      required: [state, message, written, removed, errors]
+      properties:
+        state:
+          type: string
+          enum: [ok, error, off]
+          description: |
+            `ok`: the folder is up to date. `error`: nothing, or not
+            everything, was written (the job fails). `off`: the export is off.
+        message: { type: string, description: What happened, for people. }
+        written: { type: integer, format: int64, description: Files written (new or changed). }
+        removed: { type: integer, format: int64, description: Stale `.strm` files removed. }
+        errors:
+          type: array
+          items: { type: string }
+          description: The files that could not be written or removed, with why.
     TitleReleaseSearchInput:
       type: object
       additionalProperties: false
@@ -15471,6 +15651,15 @@ components:
             request never searched: from when it was made or approved). Null
             for other states. The search runs at the next sweep after this
             time (the sweep runs every 15 minutes).
+        poster_url: &requestArt
+          type: string
+          description: |
+            The request image route of the title's poster (backdrop, logo),
+            such as `/images/requests/{id}/poster`. Absent until moss has
+            downloaded the image (it does when the request is made), and when
+            the provider has none. Never a provider URL.
+        backdrop_url: *requestArt
+        logo_url: *requestArt
     QualityProfile:
       allOf:
         - $ref: "#/components/schemas/QualityProfileInput"
