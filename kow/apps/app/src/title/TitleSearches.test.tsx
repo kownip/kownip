@@ -104,10 +104,11 @@ beforeEach(() => {
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
-/** Opens the nine-dot row and chooses its search, which asks first. */
+/** Opens More and chooses its search (Search Monitored or Search Movie), which asks first. */
 async function chooseSearch(label: string) {
-  fireEvent.click(await screen.findByRole('button', { name: 'Title actions' }))
-  fireEvent.click(within(screen.getByRole('toolbar', { name: 'Title actions' })).getByRole('button', { name: label }))
+  fireEvent.click(await screen.findByRole('button', { name: 'More actions' }))
+  const menu = await screen.findByRole('menu', { name: 'More actions' })
+  fireEvent.click(await within(menu).findByRole('menuitem', { name: label }))
   return screen.findByRole('alertdialog', { name: label })
 }
 
@@ -166,7 +167,7 @@ test('no quality profile: the search says to add one', async () => {
   await waitFor(() => expect(toastText()).toBe('Add a quality profile first.'))
 })
 
-/* ---- an episode's Automatic Search ---- */
+/* ---- an episode's Search ---- */
 
 const openRowMenu = async (title: string) => {
   fireEvent.click(await screen.findByRole('button', { name: `Actions for ${title}` }))
@@ -174,38 +175,58 @@ const openRowMenu = async (title: string) => {
 }
 
 test.each([
-  ['grabbed', { outcome: 'grabbed', grab: { release_title: 'Ashfall.S01E02.1080p' }, reasons: [], releases_found: 4, indexers_asked: 2 }, 'Grabbed Ashfall.S01E02.1080p'],
   ['nothing_accepted', { outcome: 'nothing_accepted', reasons: [{ code: 'quality_not_allowed', text: 'Quality not wanted', count: 6 }, { code: 'blocklisted', text: 'Blocklisted', count: 2 }], releases_found: 8, indexers_asked: 2 }, 'Nothing accepted: Quality not wanted (6), Blocklisted (2)'],
   ['no_results', { outcome: 'no_results', reasons: [], releases_found: 0, indexers_asked: 2 }, 'No releases found'],
-])('Automatic Search on an episode not held: %s', async (_, answer, said) => {
+])('Search on an episode not held that grabs nothing: %s', async (_, answer, said) => {
   const moss = server(true, { 'POST /api/v1/admin/episodes/e2/search': [200, answer] })
   mount(series)
   const menu = await openRowMenu('Second')
-  fireEvent.click(within(menu).getByRole('menuitem', { name: 'Automatic Search' }))
+  fireEvent.click(within(menu).getByRole('menuitem', { name: 'Search' }))
   await waitFor(() => expect(toastText()).toBe(said))
   expect(moss.posts()).toEqual([{ method: 'POST', path: '/api/v1/admin/episodes/e2/search', body: undefined }])
 })
 
-test('an owned episode has both searches at the end of its menu', async () => {
+test('Search on an episode not held: the row says Searching while moss searches; a grab shows no toast', async () => {
+  let answer!: (r: Response) => void
+  const moss = server(true)
+  const base = vi.mocked(fetch).getMockImplementation()!
+  vi.mocked(fetch).mockImplementation(async (url, init) => {
+    if (String(url).startsWith('/api/v1/admin/episodes/e2/search')) {
+      moss.calls.push({ method: 'POST', path: '/api/v1/admin/episodes/e2/search', body: undefined })
+      return new Promise<Response>((resolve) => { answer = resolve })
+    }
+    return base(url as string, init)
+  })
+  mount(series)
+  const menu = await openRowMenu('Second')
+  fireEvent.click(within(menu).getByRole('menuitem', { name: 'Search' }))
+  const row = document.querySelector('[data-ep="1-2"]')!
+  expect(await within(row as HTMLElement).findByRole('status')).toHaveTextContent('Searching')
+  expect(toastText()).toBeFalsy()
+  answer(json([200, { outcome: 'grabbed', grab: { release_title: 'Ashfall.S01E02.1080p' }, reasons: [], releases_found: 4, indexers_asked: 2 }]))
+  await waitFor(() => expect(within(row as HTMLElement).queryByRole('status')).not.toBeInTheDocument())
+  expect(toastText()).toBeFalsy()
+})
+
+test('an owned episode has both searches in its menu, above Details and Download', async () => {
   server(true)
   mount(series)
   const menu = await openRowMenu('Pilot')
   const labels = within(menu).getAllByRole('menuitem').map((m) => m.textContent?.trim())
-  expect(labels.slice(-2)).toEqual(['Automatic Search', 'Manual Search…'])
+  const at = labels.indexOf('Search')
+  expect(labels.slice(at, at + 2)).toEqual(['Search', 'Manual Search…'])
+  expect(labels.indexOf('Details…')).toBeGreaterThan(at + 1)
 })
 
-test('a film has both searches in More actions; its Automatic Search runs the movie job', async () => {
-  const moss = server(true, {
-    'POST /api/v1/admin/movies/m1/search': [202, { ...job('queued'), promoted: false }],
-    'GET /api/v1/jobs/j1': [200, job('completed', { wanted: 1, searched: 1, grabbed: 0, nothing_found: 1, failed: 0, searches: [] })],
-  })
+test('a film has its searches at the top of More: Search Movie, then Manual Search', async () => {
+  server(true)
   mount(movie)
-  await screen.findByRole('button', { name: 'Title actions' })
-  fireEvent.click(screen.getByRole('button', { name: 'More actions' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'More actions' }))
   const menu = await screen.findByRole('menu', { name: 'More actions' })
-  fireEvent.click(within(menu).getByRole('menuitem', { name: 'Automatic Search' }))
-  await waitFor(() => expect(toastText()).toBe('Search done: nothing found'))
-  expect(moss.posts()[0]?.path).toBe('/api/v1/admin/movies/m1/search')
+  await within(menu).findByRole('menuitem', { name: 'Search Movie' })
+  const labels = within(menu).getAllByRole('menuitem').map((m) => m.textContent?.trim())
+  expect(labels.slice(0, 2)).toEqual(['Search Movie', 'Manual Search…'])
+  expect(labels).not.toContain('Search')
 })
 
 const phoneWidth = () => vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query.includes('max-width'), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
@@ -218,10 +239,10 @@ test('phone: a film\u2019s More menu has one automatic search (Search Movie), th
   const menu = await screen.findByRole('menu', { name: 'More actions' })
   const labels = within(menu).getAllByRole('menuitem').map((m) => m.textContent?.trim())
   expect(labels.filter((l) => /Search/.test(l ?? ''))).toEqual(['Search Movie', 'Manual Search…'])
-  expect(labels).not.toContain('Automatic Search')
+  expect(labels).not.toContain('Search')
 })
 
-test('phone: the episode sheet\u2019s round Automatic shows Searching… until moss answers, then the toast says the result', async () => {
+test('phone: the episode sheet\u2019s Search shows Searching… until moss answers, then the toast says the result', async () => {
   phoneWidth()
   let answer!: (r: Response) => void
   const moss = server(true)
@@ -236,25 +257,28 @@ test('phone: the episode sheet\u2019s round Automatic shows Searching… until m
   mount(series)
   fireEvent.click(await screen.findByRole('button', { name: /Second/ }))
   const sheet = await screen.findByRole('dialog', { name: 'S1 · E2' })
-  fireEvent.click(within(sheet).getByRole('button', { name: 'Automatic Search' }))
+  fireEvent.click(within(sheet).getByRole('button', { name: 'Search' }))
   const busy = await within(sheet).findByRole('button', { name: 'Searching' })
   expect(busy).toBeDisabled()
-  expect(toastText()).toBe('Searching for S1 E2…')
   fireEvent.click(busy)
   expect(moss.posts()).toHaveLength(1)
   answer(json([200, { outcome: 'no_results', reasons: [], releases_found: 0, indexers_asked: 2 }]))
   await waitFor(() => expect(toastText()).toBe('No releases found'))
-  expect(within(sheet).getByRole('button', { name: 'Automatic Search' })).toBeEnabled()
+  expect(within(sheet).getByRole('button', { name: 'Search' })).toBeEnabled()
 })
 
-test('a viewer sees no search anywhere: no nine-dot row, no episode searches, no film searches', async () => {
+test('a viewer sees no search anywhere: no title searches, no episode searches, no film searches', async () => {
   server(false)
   mount(series)
   const menu = await openRowMenu('Pilot')
   expect(within(menu).queryByRole('menuitem', { name: /Search/ })).toBeNull()
   // An episode not held has no menu at all.
   expect(screen.queryByRole('button', { name: 'Actions for Second' })).toBeNull()
-  expect(screen.queryByRole('button', { name: 'Title actions' })).toBeNull()
+  fireEvent.keyDown(menu, { key: 'Escape' })
+  await waitFor(() => expect(screen.queryByRole('menu')).toBeNull())
+  fireEvent.click(screen.getByRole('button', { name: 'More actions' }))
+  const seriesMore = await screen.findByRole('menu', { name: 'More actions' })
+  expect(within(seriesMore).queryByRole('menuitem', { name: /Search/ })).toBeNull()
   cleanup()
   server(false)
   mount(movie)

@@ -14,6 +14,10 @@
 .td-tagline { margin: 0; color: var(--muted); font-style: italic; }
 .td-facts > * + *::before { content: '·'; margin-right: 12px; color: var(--faint); }
 .td-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0; color: var(--muted); font-size: var(--fs-sm); }
+/* One line of short facts (year, age rating, score, seasons or runtime, status), then the genres on a line of their own,
+   cut with an ellipsis: the line never wraps to leave one fact alone below the rest. */
+.td-genre { flex: 1 0 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.td-facts > .td-genre::before { content: none; }
 .td-rated { padding: 1px 6px; border: 1px solid var(--rule); border-radius: var(--radius-item); color: var(--text); font-size: var(--fs-xs); }
 .td .hero { height: auto; min-height: calc(clamp(572px, 70.4vh, 792px) + var(--lede-extra-height, 0px)); }
 .td-lede .hero-lede { --lede-lines: 3; display: block; -webkit-line-clamp: unset; line-clamp: unset; max-height: calc(var(--lh-base) * var(--lede-lines)); transition: max-height var(--dur-slow) var(--ease-in-out); }
@@ -40,8 +44,17 @@
 .td-hero-summary-heading { display: flex; align-items: center; gap: var(--gap); }
 .td-hero-summary .td-hero-toggle { grid-column: 2; }
 .td-hero-summary .td-back-icon { flex: none; justify-content: center; width: 44px; height: 44px; padding: 0; }
+/* Back lines up with the top bar's left edge (out past the row inset), and the title keeps its place, so it has room to breathe. */
+.td-hero-summary .td-back-icon { margin-inline: calc(-1 * var(--td-row-inset)) var(--td-row-inset); }
+/* The collapsed header's More menu, at the right: the same entries as the hero's More, and the same rounded square
+   (the hero's 13px corner on a 48px button, scaled to 44px). */
+.td-hero-summary-more { grid-column: 3; justify-self: end; }
+.td-hero-summary .btn.td-hero-summary-more-btn { justify-content: center; width: 44px; height: 44px; padding: 0; border-radius: 12px; }
+.td-hero-summary-more-btn svg { width: var(--icon); height: var(--icon); }
 .td-hero-summary-copy { min-width: 0; }
-.td-hero-summary h1 { margin: 0 0 4px; font-size: var(--fs-title); line-height: 1.25; overflow-wrap: anywhere; }
+.td-hero-summary h1 { margin: 0 0 4px; font-size: var(--fs-title); line-height: 1.25; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
+/* useTwoLineTitle measures the title unclamped while it fits it. */
+.td-hero-summary h1[data-fitting] { display: block; -webkit-line-clamp: unset; line-clamp: unset; }
 .td-hero-summary .td-facts { column-gap: 8px; }
 .td-hero-summary .td-facts > * + *::before { margin-inline-end: 8px; }
 
@@ -81,6 +94,7 @@
 .quiet:not(:hover):not(:focus-visible:where([data-input-mode="keyboard"] *)):not([aria-expanded='true']):not([aria-pressed='true']) { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; border-color: transparent; box-shadow: none; }
 .td-ibtn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 40px; height: 40px; padding: 0; color: var(--muted); font: inherit; }
 .td-ibtn svg { width: 20px; height: 20px; }
+.td-ibtn:disabled { opacity: 0.5; cursor: default; }
 /* On (watched): the glass stays after the pointer leaves, lit a little brighter than a hover. */
 .td-ibtn[aria-pressed='true'] { color: var(--accent); background-image: linear-gradient(color-mix(in srgb, var(--text) 14%, transparent), color-mix(in srgb, var(--text) 14%, transparent)); }
 .td-subs { padding: 0 12px 0 10px; }
@@ -113,8 +127,29 @@ html:has(.td:not([data-hero-collapsed]):not(.td--phone) .td-list) { scroll-snap-
 .td-lhead { padding-inline: var(--td-inset); display: flex; align-items: center; justify-content: space-between; gap: 16px; margin-bottom: 18px; }
 .td-chips { display: flex; flex: 1 1 0; min-width: 0; gap: 24px; padding: 16px; margin: -16px; overflow-x: auto; scrollbar-width: none; }
 .td-chip { flex: none; height: 38px; padding: 0 18px; white-space: nowrap; border: 1px solid transparent; color: var(--muted); font: inherit; font-size: var(--fs-base); }
-.td-chip[aria-pressed='true'] { background: var(--text); color: var(--ground); border-color: var(--text); }
+/* The chosen chip's fill is its slot's ::before. On a new pick the old fill collapses to its middle, then the new one
+   grows out from its middle (the delay on the way in). clip-path keeps the round ends while it grows. The chip itself
+   stays clear so the fill shows through, and its text turns dark as the fill arrives. */
+.td-chip-slot { position: relative; display: flex; flex: none; isolation: isolate; }
+.td-chip-slot::before { content: ''; position: absolute; inset: 0; z-index: -1; border-radius: 999px; background: var(--text); pointer-events: none;
+  clip-path: inset(0 50% round 999px); transition: clip-path 0.16s cubic-bezier(0.4, 0, 1, 1); }
+.td-chip-slot[data-on]::before { clip-path: inset(0 0 round 999px); transition: clip-path 0.26s cubic-bezier(0.2, 0.8, 0.2, 1) 0.12s; }
+.td-chip { transition: color 0.16s ease, padding 0.28s cubic-bezier(0.2, 0.8, 0.2, 1); }
+.td-chip[aria-pressed='true'] { transition: color 0.2s ease 0.14s, padding 0.28s cubic-bezier(0.2, 0.8, 0.2, 1) 0.12s; }
+.td-chip[aria-pressed='true'] { background: transparent; backdrop-filter: none; color: var(--ground); border-color: transparent; padding-right: 6px; }
+/* The chosen chip grows an info button at its end, inside the pill. Other chips hold it at zero width. */
+.td-chip-info { display: grid; place-items: center; width: 0; margin: 0; padding: 0; overflow: hidden; border: 0; border-radius: 999px; background: none; color: var(--ground); opacity: 0; cursor: pointer;
+  transition: width 0.28s cubic-bezier(0.2, 0.8, 0.2, 1), margin 0.28s cubic-bezier(0.2, 0.8, 0.2, 1), opacity 0.2s ease; }
+.td-chip-info svg { width: 18px; height: 18px; flex: none; }
+.td-chip-slot[data-on] .td-chip-info { width: 26px; margin-right: 8px; opacity: 1; }
+.td-chip-slot[data-on] .td-chip-info:hover { opacity: 0.7; }
+/* The button clips its overflow, so the ring sits inside it and pulses inward. */
+.td-chip-info:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--ground); --focus-ring-rest: -2px; --focus-ring-start: -6px; }
+@media (prefers-reduced-motion: reduce) { .td-chip, .td-chip[aria-pressed='true'], .td-chip-info, .td-chip-slot::before, .td-chip-slot[data-on]::before { transition: none; } }
 .td-count { flex: none; color: var(--muted); font-size: var(--fs-sm); }
+/* Beside the count, the strip keeps its gap on the right (no bleed there) and fades out over its last 48px, so a chip
+   cut off by the scroll fades away before the count instead of running into it. */
+.td:not(.td--phone) .td-chips { margin-right: 0; -webkit-mask-image: linear-gradient(90deg, #000 calc(100% - 48px), transparent); mask-image: linear-gradient(90deg, #000 calc(100% - 48px), transparent); }
 
 /* With the overview folded, the episode list takes the remaining viewport and scrolls independently. */
 html:has(.td[data-hero-collapsed]) { overflow: hidden; }
@@ -126,7 +161,7 @@ html:has(.td[data-hero-collapsed]) body { min-height: 0; }
 .td[data-hero-collapsed] .td-scroll { flex: 1; min-height: 0; max-height: none; overscroll-behavior-y: contain; }
 
 /* ---- the scroller: fades before its top and its bottom edge ---- */
-.td-scroll { position: relative; --ft: 0px; --fb: 0px; list-style: none; margin: 0; padding: 16px var(--td-row-inset); scroll-padding: 16px; max-height: max(320px, calc(100dvh - var(--header-h) - var(--gap) * 2 - var(--chips-h) - var(--pad))); overflow-y: auto; overflow-anchor: none; scrollbar-width: none;
+.td-scroll { position: relative; --ft: 0px; --fb: 0px; list-style: none; margin: 0; padding: 16px var(--td-row-inset); scroll-padding-block: calc(var(--ft) + 16px) calc(var(--fb) + 16px); max-height: max(320px, calc(100dvh - var(--header-h) - var(--gap) * 2 - var(--chips-h) - var(--pad))); overflow-y: auto; overflow-anchor: none; scrollbar-width: none;
   -webkit-mask-image: linear-gradient(180deg, #000 0, #000 calc(100% - var(--fb)), transparent 100%);
   mask-image: linear-gradient(180deg, #000 0, #000 calc(100% - var(--fb)), transparent 100%);
   transition: --ft var(--dur-fast) var(--ease-out), --fb var(--dur-fast) var(--ease-out); }
@@ -135,13 +170,11 @@ html:has(.td[data-hero-collapsed]) body { min-height: 0; }
 .td-scroll[data-season-transition="backward"] { --season-slide-from: -12px; }
 @keyframes td-season-in { from { opacity: 0; transform: translateX(var(--season-slide-from, 12px)); } }
 @media (prefers-reduced-motion: reduce) { .td-scroll[data-season-transition] { animation: none; } }
-/* Keep the complete focus ring visible at the faded edges while using the keyboard. */
-.td-scroll:has(:focus-visible:where([data-input-mode="keyboard"] *)) { -webkit-mask-image: none; mask-image: none; }
+/* The fades stay on while using the keyboard: the scroll padding includes them, so a focused row (and its ring) is kept
+   clear of them by scrollIntoView and by followFocused in TitleDetail.tsx. */
 .td-scroll[data-top] { --ft: 72px;
   -webkit-mask-image: linear-gradient(180deg, transparent 0, rgba(0, 0, 0, 0.1) calc(var(--ft) * 0.25), rgba(0, 0, 0, 0.4) calc(var(--ft) * 0.55), rgba(0, 0, 0, 0.75) calc(var(--ft) * 0.8), #000 var(--ft), #000 calc(100% - var(--fb)), transparent 100%);
   mask-image: linear-gradient(180deg, transparent 0, rgba(0, 0, 0, 0.1) calc(var(--ft) * 0.25), rgba(0, 0, 0, 0.4) calc(var(--ft) * 0.55), rgba(0, 0, 0, 0.75) calc(var(--ft) * 0.8), #000 var(--ft), #000 calc(100% - var(--fb)), transparent 100%); }
-/* The focus ring must also stay visible when the scroller is away from its top. */
-.td-scroll[data-top]:has(:focus-visible:where([data-input-mode="keyboard"] *)) { -webkit-mask-image: none; mask-image: none; }
 .td-scroll[data-end] { --fb: 14px; }
 
 /* ---- an episode row; the selected one opens to hold more ---- */
@@ -165,6 +198,8 @@ html:has(.td[data-hero-collapsed]) body { min-height: 0; }
 /* The thumbnail plays, whether or not the row is selected: the tile material's shimmer on hover, and a glass disc. */
 .td-th { position: relative; z-index: 1; display: block; align-self: start; width: 100%; aspect-ratio: 16 / 9; padding: 0; border: 0; overflow: hidden; cursor: pointer; }
 .td-ep.is-watched .td-th { opacity: 0.5; }
+/* The episode number on the still: shown where the row has no number column (narrow widths), styled as the phone rows' badge. */
+.td-th-n { display: none; position: absolute; top: 6px; left: 6px; z-index: 1; padding: 0 6px; border-radius: var(--radius-control); background: var(--scrim); color: var(--text); font-size: var(--fs-2xs); font-weight: 700; line-height: 16px; font-variant-numeric: tabular-nums; }
 .td-prog { position: absolute; left: 0; right: 0; bottom: 0; z-index: 1; display: block; height: 3px; background: rgba(255, 255, 255, 0.25); }
 .td-prog i { display: block; height: 100%; background: var(--accent); }
 .td-disc { position: absolute; left: 50%; top: 50%; z-index: 1; display: grid; place-items: center; width: 52px; height: 52px; margin: -26px 0 0 -26px; padding: 0; border: 0; border-radius: 50%; color: var(--text); cursor: pointer; opacity: 0; scale: 0.92; transition: opacity var(--dur-fast) var(--ease-soft), scale var(--dur-base) var(--ease-out), background-color var(--dur-fast) var(--ease-soft); }
@@ -197,6 +232,17 @@ html:has(.td[data-hero-collapsed]) body { min-height: 0; }
 .td-foot { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; margin-top: 2px; padding-top: 6px; border-top: 1px solid var(--surface-line); }
 .td-foot .td-specs { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .td-end { margin-left: auto; }
+/* A wide row keeps its actions on one line: useFoldedLabels folds the labels into icons, Details first, then
+   Subtitles, then Play (its time left goes with its word). The phone layout below hides them its own way. */
+@media (min-width: 821px) {
+  .td-ep .td-acts { flex-wrap: nowrap; min-width: 0; }
+  .td-acts:is([data-fold="1"], [data-fold="2"], [data-fold="3"]) .td-details { padding: 0; }
+  .td-acts:is([data-fold="1"], [data-fold="2"], [data-fold="3"]) .td-details span { display: none; }
+  .td-acts:is([data-fold="2"], [data-fold="3"]) .td-subs { padding: 0; }
+  .td-acts:is([data-fold="2"], [data-fold="3"]) .td-subs span { display: none; }
+  .td-acts[data-fold="3"] .td-primary { width: 44px; padding-inline: 0; justify-content: center; }
+  .td-acts[data-fold="3"] .td-primary :is(.td-plbl, .td-left) { display: none; }
+}
 .td-m { color: var(--muted); font-size: var(--fs-sm); white-space: nowrap; text-align: right; }
 .td-m em { display: block; font-style: normal; color: var(--accent); }
 .td-kebab { position: relative; z-index: 1; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; color: var(--muted); }
@@ -252,9 +298,6 @@ html:has(.td[data-hero-collapsed]) body { min-height: 0; }
   .td .hero-copy h1 { height: 84px; }
   .td .hero-copy h1 .hero-logo { height: 80px; }
   .td-crumb, .td-tagline, .td-status { display: none; }
-  /* One line of facts (year, rating, seasons, score), then the genres on a line of their own, cut with an ellipsis. */
-  .td-genre { order: 1; flex: 1 0 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .td-facts > .td-genre::before { content: none; }
   .td-lede .hero-lede { --lede-lines: 2; }
   .td-lede[data-open] .hero-lede { max-height: var(--lede-full-height); }
   /* Play takes the space left on the row; My list, watched and more sit to its right as icons. A movie's selectors wrap below. */
@@ -285,6 +328,7 @@ html:has(.td[data-hero-collapsed]) body { min-height: 0; }
   .btn.primary.td-primary { padding-inline: 16px; }
   .td-primary .td-left { padding-left: 8px; }
   .td-n, .td-m { display: none; }
+  .td-th-n { display: block; }
 }
 @media (prefers-reduced-motion: reduce) { .td-ep .td-more-in { transition: none; } }
 
@@ -296,23 +340,66 @@ html:has(.td[data-hero-collapsed]) body { min-height: 0; }
 .td-pep.is-unmonitored.is-missing { --miss-dim: 0.35; }
 
 /* The episode details (EpisodeDetails, a modal Drawer in the middle of the window). */
-.td-details-panel { --modal-w: 1040px; }
+/* It grows with the window (most of a desktop screen's width), from 1040px up to a ceiling for very wide screens. */
+.td-details-panel { --modal-w: clamp(1040px, 86vw, 1600px); }
 .td-step svg { width: 18px; height: 18px; }
 .td-step-back svg { rotate: 180deg; }
 .td-step:disabled { opacity: 0.35; cursor: default; }
 /* The hero: the still from edge to edge under the header, faded out at the bottom, the title and actions on it. */
-.td-details-panel { --ef-bleed: 24px; }
-.td-hero { position: relative; display: flex; align-items: flex-end; min-height: 260px; aspect-ratio: 2.4 / 1; max-height: 50vh; margin: -8px -24px 0; }
-.td-hero-img { position: absolute; inset: 0; border-radius: 0; background-size: cover !important; background-position: center 30% !important; -webkit-mask-image: linear-gradient(#000 40%, transparent); mask-image: linear-gradient(#000 40%, transparent); }
-.td-hero-img::after { content: ''; position: absolute; inset: 0; background: linear-gradient(transparent 40%, var(--scrim)); }
-.td-hero-txt { position: relative; min-width: 0; padding: 0 24px 4px; }
+/* --td-hero-h is substituted where it is used (inside the body, the size container), so its cqi is the body's width. */
+.td-details-panel { --td-pad: 28px; --ef-bleed: var(--td-pad); --td-hero-h: clamp(320px, calc((100cqi + 2 * var(--td-pad)) / 2.2), 56vh); }
+/* The episode's still fills the top of the modal edge to edge, under the floating header (as the phone sheet does), and
+   fades into the panel; the episode's name and its actions sit on it, sized like a smaller Home hero. */
+/* Its height follows the width at 2.2:1, capped at 56vh. Not `aspect-ratio`: with an auto width the browser carries the
+   max-height through the ratio into a max-width, and in a short window the hero stops short of the panel's right edge. */
+.td-details-panel .drawer-body { container-type: inline-size; }
+.td-hero { --hero-btn-h: 48px; --hero-radius: 13px; position: relative; overflow: clip; display: flex; align-items: flex-end; height: var(--td-hero-h); margin: 0 calc(-1 * var(--td-pad)) 8px; }
+/* As on the phone: the still lags the scroll and dims (phone/backdropScroll.css, on the compositor, where the browser runs
+   scroll-driven animations; elsewhere it stays put). The modal's body is the scroller. */
+.td-hero-img { --bd-h: 420px; }
+/* In the details modals the lag and dim end after the first 180px of scroll, so opening a fold lower down (which can move
+   the scroll position) never touches the hero. */
+.td-details-panel .td-hero-img { --bd-h: 180px; }
+@supports (animation-timeline: scroll()) {
+  .td-hero-img { will-change: transform, opacity; animation: bd-lag linear both, bd-dim linear both; animation-timeline: scroll(nearest), scroll(nearest); animation-range: 0 var(--bd-h), 0 calc(var(--bd-h) / 2); }
+}
+/* The fade and the shade belong to the hero's box, which stays put; only the still inside it moves. Were they on the still,
+   they would slide down with it and the hero's bottom edge would cut the still where it is still solid. */
+.td-hero-art { position: absolute; inset: 0; -webkit-mask-image: linear-gradient(#000 45%, transparent); mask-image: linear-gradient(#000 45%, transparent); }
+.td-hero-art::after { content: ''; position: absolute; inset: 0; background: linear-gradient(color-mix(in srgb, var(--ground) 35%, transparent), transparent 30%, transparent 45%, var(--scrim)); }
+.td-hero-img { position: absolute; inset: 0; background-size: cover !important; background-position: center 30% !important; }
+/* A season poster (portrait) in the wide hero: its upper part, where the key art is (the title lettering is lower down). */
+.td-hero-img[data-poster] { background-position: center 18% !important; }
+.td-hero-txt { position: relative; min-width: 0; padding: 0 var(--td-pad) 4px; text-shadow: 0 1px 12px color-mix(in srgb, var(--ground) 60%, transparent); }
+.td-hero-place { margin: 0 0 6px; color: var(--meta); font-size: var(--fs-sm); font-weight: 600; letter-spacing: 0.02em; }
 .td-hero-title { margin: 0; font-size: var(--fs-title); font-weight: 650; line-height: 1.2; }
-.td-hero-meta { margin: 4px 0 0; color: var(--meta); font-size: var(--fs-sm); }
-.td-hero-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin-top: 14px; }
-.td-hero-watched { gap: 8px; }
-.td-hero-watched svg { width: 18px; height: 18px; }
-.td-hero-watched[aria-pressed='true'] { color: var(--accent); }
+.td-hero-meta { margin: 6px 0 0; color: var(--meta); font-size: var(--fs-sm); }
+.td-hero-acts { margin-top: 18px; text-shadow: none; }
+.td-hero-acts .hero-btn[aria-pressed='true'] { color: var(--accent); }
+.td-hero-acts .td-left { margin-left: 2px; font-weight: 500; opacity: 0.75; }
 .td-details-d { margin: 16px 0 0; color: var(--meta); font-size: var(--fs-sm); line-height: 1.5; }
+
+/* The season details, marked apart from the episode details: the panel takes the colour of the season's poster
+   (--season-tint, set once the poster has loaded) from the top, fading out lower down, and a large faint season number
+   rises out of the poster's fade at the right. The number lies under the hero (the picture covers its top, and the hero's
+   clip would cut it off were it inside), so it shows where the picture fades into the panel. The colour is mixed into the ground, so it stays dark in the dark theme and light in the light. */
+.td-season { position: relative; isolation: isolate; }
+.td-season::before {
+  content: ''; position: absolute; z-index: -1; inset: 0 calc(-1 * var(--td-pad)) auto; height: min(1000px, 100%); pointer-events: none;
+  background: linear-gradient(color-mix(in oklab, var(--season-tint, var(--ground)) 50%, var(--ground)), color-mix(in oklab, var(--season-tint, var(--ground)) 34%, transparent) 60%, transparent);
+  opacity: 0;
+}
+.td-season[style]::before { opacity: 1; }
+@media (prefers-reduced-motion: no-preference) { .td-season::before { transition: opacity var(--dur-slow) var(--ease-soft); } }
+.td-season-num {
+  position: absolute; z-index: -1; top: calc(var(--td-hero-h) - 0.5em); right: -0.04em; pointer-events: none;
+  font-size: clamp(150px, 40cqi, 300px); font-weight: 800; line-height: 1; letter-spacing: -0.06em; font-variant-numeric: tabular-nums;
+  color: color-mix(in srgb, var(--text) 15%, transparent);
+}
+.td-season-progress { display: grid; gap: 8px; margin: 18px 0 0; }
+.td-season-bar { height: 6px; overflow: hidden; border-radius: 3px; background: color-mix(in srgb, var(--text) 16%, transparent); }
+.td-season-bar i { display: block; height: 100%; border-radius: inherit; background: var(--text); }
+.td-season-progress p { margin: 0; color: var(--meta); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 
 
 /* The poster row starts on the same left edge as the text above it. */
@@ -473,3 +560,5 @@ html:has(.td[data-hero-collapsed]) body { min-height: 0; }
 .td-sheet-d[data-open] span { display: block; }
 .td-sheet-d:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 4px; border-radius: var(--radius-item); }
 /* Round actions: Watched, Subtitles, More; one look (the disc), one component. */
+/* The modal's body padding narrows on a phone-width window (Drawer.css); the hero's bleed follows it. */
+@media (max-width: 520px) { .td-details-panel { --td-pad: 20px; } }

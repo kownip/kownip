@@ -157,8 +157,9 @@ button.hm-hit:hover, button.hm-hit:focus-visible:where([data-input-mode="keyboar
   .hm .hm-main .hero-fill > .hero-blur { display: none; }
   .hm .hm-main .hero-fill > .hero-wide-blur { display: block; inset: -80px; filter: blur(80px); }
 }
-/* On wide screens the first shelf sits over a full-height backdrop. */
-@media (min-width: 1921px) and (min-aspect-ratio: 16/9) {
+/* Above the phone layout the hero is no card: its art is the page's backdrop, full height, with the first shelf over its
+   foot. (The query is HERO_BACKDROP_QUERY in HomePage.tsx too.) */
+@media (min-width: 761px) {
   .hm:not(.hm--embedded) .hm-main, .hm:not(.hm--embedded) .hm-loading { display: grid; }
   .hm:not(.hm--embedded) .hm-main > .hero,
   .hm:not(.hm--embedded) .hm-main > [aria-busy],
@@ -168,7 +169,8 @@ button.hm-hit:hover, button.hm-hit:focus-visible:where([data-input-mode="keyboar
   .hm:not(.hm--embedded) .hm-loading > .hero + .hm-shelf { grid-row: 1; grid-column: 1; align-self: end; position: relative; z-index: 2; }
   .hm:not(.hm--embedded) .hm-main > .hero,
   .hm:not(.hm--embedded) .hm-main > [aria-busy] > .hero {
-    --hero-copy-top: 40px;
+    /* The text starts below the Previous chevron, which sits at the top: room for the chevron and its gap above the art. */
+    --hero-copy-pad: calc(var(--gap) + var(--hero-btn-h) + var(--hero-arrow-gap));
     --hero-copy-left: calc(var(--hero-inset) + 32px);
     height: calc(100vh - var(--header-h) - var(--gap) * 2);
     min-height: 620px; margin: 0 calc(-1 * var(--pad)); border-radius: 0;
@@ -179,23 +181,27 @@ button.hm-hit:hover, button.hm-hit:focus-visible:where([data-input-mode="keyboar
   .hm:not(.hm--embedded) .hm-main .hero-next::before { display: none; }
   .hm:not(.hm--embedded) .hm-main .hm-shelf { position: relative; z-index: 2; }
   .hm:not(.hm--embedded) .hm-main .hero-copy {
-    padding-top: var(--hero-copy-top);
     padding-left: var(--hero-copy-left);
-    padding-bottom: calc(330px * var(--cs) + 2 * var(--gap));
+    padding-bottom: calc(var(--shelf-h, 330px * var(--cs)) + 2 * var(--gap));
   }
   /* Reserve space below the Previous arrow when the copy grows. */
   .hm:not(.hm--embedded) .hm-main > .hero:has(> .hero-previous) {
-    min-height: max(620px, calc(var(--foot) - var(--hero-copy-top) + var(--hero-btn-h) + 2.5 * var(--gap)));
+    min-height: max(620px, calc(var(--foot) - var(--hero-copy-pad) + var(--hero-btn-h) + 2.5 * var(--gap)));
   }
-  .hm:not(.hm--embedded) .hm-main .hero-previous .hero-next-disc {
-    position: absolute;
-    left: var(--hero-copy-left);
-    top: var(--gap);
-  }
-  .hm:not(.hm--embedded) .hm-main .hero-picture { left: auto; right: 0; margin: 0; background-position: center !important; mask-image: linear-gradient(90deg, transparent, #000 35%); }
+  .hm:not(.hm--embedded) .hm-main .hero-previous { padding-left: var(--hero-copy-left); }
+  /* The sharp art keeps to the right side, under two thirds of the width, and fades in from its left edge; the text side
+     has only the soft blur. */
+  .hm:not(.hm--embedded) .hm-main .hero-picture { left: auto; right: 0; max-width: 66%; margin: 0; background-position: right center !important; -webkit-mask-image: linear-gradient(90deg, transparent, #000 40%); mask-image: linear-gradient(90deg, transparent, #000 40%); }
   .hm:not(.hm--embedded) .hm-main .hero-fill > .hero-blur { display: none; }
   .hm:not(.hm--embedded) .hm-main .hero-wide-blur { display: block; inset: -80px; background-position: center; background-size: 100% 100%; background-repeat: no-repeat; filter: blur(80px); }
-  .hm:not(.hm--embedded) .hm-main .hero-fill { bottom: -30vh; pointer-events: none; mask-image: linear-gradient(#000 50%, transparent 100%); }
+  /* The art stays inside the hero and starts fading out near the top of the first shelf, gone by the shelf's middle. */
+  .hm:not(.hm--embedded) .hm-main .hero-fill {
+    --fade-from: calc(100% - var(--shelf-h, 330px) - 4 * var(--gap));
+    --fade-to: calc(100% - var(--shelf-h, 330px) * 0.45);
+    pointer-events: none;
+    -webkit-mask-image: linear-gradient(#000 var(--fade-from), transparent var(--fade-to));
+    mask-image: linear-gradient(#000 var(--fade-from), transparent var(--fade-to));
+  }
   /* The oversized blurred backdrop is costly to zoom and blur again on each hover. */
   .hm:not(.hm--embedded) .hm-main .hero .hero-fill.hero-sliding { animation: none; }
   .hm:not(.hm--embedded) .hm-main .hero-outgoing { display: block; position: absolute; inset: 0; pointer-events: none; animation: hero-in var(--dur-base) var(--ease-soft) reverse forwards; }
@@ -208,6 +214,23 @@ button.hm-hit:hover, button.hm-hit:focus-visible:where([data-input-mode="keyboar
     .hm:not(.hm--embedded) .hm-main .hero-fill > .hero-picture { display: none; }
     .hm:not(.hm--embedded) .hm-main .hero-safari-layer { display: block; position: absolute; inset: 0; }
     .hm:not(.hm--embedded) .hm-main .hero-safari-layer.is-entering { animation: hero-in var(--dur-base) var(--ease-soft); }
+  }
+}
+/* The backdrop scrolls as the details modal's hero does (phone/backdropScroll.css): it lags the page and dims, and both
+   end after a fixed --bd-h of scroll, so further down the page it simply scrolls with the rest. The art layers carry it
+   (.hero-art, the leaves), since every layer above them has an animation of its own: the fill's slide and fade-in, the
+   outgoing art's fade-out, Safari's entering layer. Replacing one of those would leave the previous title's art on
+   screen. The fill's translate is the carousel drag. */
+@media (min-width: 761px) {
+  @supports (animation-timeline: scroll()) {
+    .hm:not(.hm--embedded) .hm-main > .hero .hero-fill .hero-art,
+    .hm:not(.hm--embedded) .hm-main > [aria-busy] > .hero .hero-fill .hero-art {
+      --bd-h: 480px;
+      will-change: transform, opacity;
+      animation: bd-lag linear both, bd-dim linear both;
+      animation-timeline: scroll(root), scroll(root);
+      animation-range: 0 var(--bd-h), 0 calc(var(--bd-h) / 2);
+    }
   }
 }
 @media (prefers-reduced-motion: reduce) { .hm .hm-main .hero-outgoing { display: none; } }
@@ -258,7 +281,9 @@ button.hm-hit:hover, button.hm-hit:focus-visible:where([data-input-mode="keyboar
 .hm-art:has(> .hm-image[data-ready='loaded']) > .hm-image-loading { animation: hm-skeleton-out var(--dur-slow) var(--ease-soft) forwards; }
 @keyframes hm-image-in { from { opacity: 0; scale: 1.04; } }
 @keyframes hm-skeleton-out { to { opacity: 0; } }
-:root[data-sheen] .hm-card .hm-art[data-material="tile"]::after { --sheen-light: var(--sheen-rim-poster); }
+/* Posters keep the clear poster edge under the pointer, but the spot that spreads onto the cards beside it is fainter and
+   shorter than a large tile's, so a row of posters does not light up around the one pointed at. */
+:root[data-sheen] .hm-card .hm-art[data-material="tile"]::after { --sheen-light: var(--sheen-rim-poster); --sheen-m1: 28%; --sheen-m2: 7%; }
 :root[data-sheen] .hm-disc[data-material="control"]::after { --sheen-light: var(--sheen-rim-poster); --sheen-edge: var(--sheen-edge-large); }
 :root[data-sheen] .hm-disc:not(:hover)::after,
 :root[data-sheen] .hm-card:has(.hm-disc:hover) .hm-art[data-material="tile"]::after,

@@ -108,29 +108,60 @@ test('a series: the host sends the hero episode, and an episode row sends its ow
   expect(play).not.toHaveBeenCalled()
 })
 
-/* ---- the nine-dot admin actions ---- */
+/* ---- the admin actions in More ---- */
 
 const signedInAs = (is_admin: boolean) => vi.stubGlobal('fetch', vi.fn(async (url: string) => String(url).endsWith('/auth/me')
   ? new Response(JSON.stringify({ id: 'u1', username: 'ada', display_name: 'Ada', is_admin }), { status: 200 })
   : new Response(JSON.stringify({ error: { code: 'not_found', message: 'no' } }), { status: 404 })))
 
-test('an administrator gets the nine-dot button right before More actions, for a film and a series', async () => {
+/** Opens the More menu (the hero's, or the collapsed header's) and returns it. */
+const openDesktopMore = async () => {
+  fireEvent.click(await screen.findByRole('button', { name: 'More actions' }))
+  return screen.findByRole('menu', { name: 'More actions' })
+}
+const itemLabels = (menu: HTMLElement) => within(menu).getAllByRole('menuitem').map((item) => item.textContent?.trim())
+
+test('an administrator finds the title actions at the top of the hero More menu, for a film and a series', async () => {
   signedInAs(true)
   mount(movie, null)
-  const nine = await screen.findByRole('button', { name: 'Title actions' })
-  const nextTo = (el: HTMLElement) => el.closest('.ta')?.nextElementSibling as HTMLElement
-  expect(nextTo(nine)).toContainElement(screen.getByRole('button', { name: 'More actions' }))
+  await waitFor(() => expect(fetch).toHaveBeenCalled())
+  let menu = await openDesktopMore()
+  await waitFor(() => expect(itemLabels(menu).slice(0, 7)).toEqual(['Search Movie', 'Manual Search…', 'Manage Files', 'History', 'Monitoring', 'Edit', 'Delete']))
+  expect(screen.queryByRole('button', { name: 'Title actions' })).toBeNull()
   cleanup()
   mount(series, null)
-  expect(nextTo(await screen.findByRole('button', { name: 'Title actions' }))).toContainElement(screen.getByRole('button', { name: 'More actions' }))
+  menu = await openDesktopMore()
+  await waitFor(() => expect(itemLabels(menu).slice(0, 6)).toEqual(['Search Monitored', 'Manage Episodes', 'History', 'Series Monitoring', 'Edit', 'Delete']))
+  fireEvent.click(within(menu).getByRole('menuitem', { name: 'Search Monitored' }))
+  expect(await screen.findByRole('alertdialog', { name: 'Search Monitored' })).toHaveTextContent('Search for all the episodes that are monitored?')
 })
 
-test('a viewer gets no nine-dot button on the title page', async () => {
+test('the collapsed header has a More menu on the right with the same entries as the hero', async () => {
+  signedInAs(true)
+  mount(series, null)
+  await waitFor(() => expect(fetch).toHaveBeenCalled())
+  const hero = await openDesktopMore()
+  await waitFor(() => expect(itemLabels(hero)).toContain('Delete'))
+  const expected = itemLabels(hero)
+  fireEvent.keyDown(hero, { key: 'Escape' })
+  await waitFor(() => expect(screen.queryByRole('menu', { name: 'More actions' })).toBeNull())
+  fireEvent.click(screen.getByRole('button', { name: 'Collapse hero' }))
+  const header = await waitFor(() => { const el = document.querySelector<HTMLElement>('.td-hero-summary'); expect(el).not.toBeNull(); return el! })
+  fireEvent.click(within(header).getByRole('button', { name: 'More actions' }))
+  const menu = await screen.findByRole('menu', { name: 'More actions' })
+  expect(itemLabels(menu)).toEqual(expected)
+  fireEvent.click(within(menu).getByRole('menuitem', { name: 'History' }))
+  expect(await screen.findByRole('dialog', { name: 'History' })).toBeInTheDocument()
+})
+
+test('a viewer gets no title actions in More', async () => {
   signedInAs(false)
   mount(movie, null)
   await screen.findByRole('button', { name: /^Play/ })
   await waitFor(() => expect(fetch).toHaveBeenCalled())
-  expect(screen.queryByRole('button', { name: 'Title actions' })).toBeNull()
+  const menu = await openDesktopMore()
+  expect(itemLabels(menu)).not.toContain('Manage Files')
+  expect(itemLabels(menu)).not.toContain('Search Movie')
 })
 
 /* ---- phone width (760px and below) ---- */
@@ -177,6 +208,20 @@ test('phone: a season chip swaps the episodes in place', async () => {
   fireEvent.click(screen.getByRole('button', { name: /^Season 2\b/ }))
   await screen.findByRole('button', { name: /Return/ })
   expect(screen.queryByRole('button', { name: /Pilot/ })).toBeNull()
+})
+
+test('phone: tapping the chosen season chip again opens the season details', async () => {
+  phoneWidth()
+  vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
+  mount(twoSeasons, null)
+  await screen.findByRole('button', { name: /Pilot/ })
+  // A chip that is not chosen only chooses its season.
+  fireEvent.click(screen.getByRole('button', { name: /^Season 2\b/ }))
+  await screen.findByRole('button', { name: /Return/ })
+  expect(screen.queryByRole('dialog')).toBeNull()
+  // The chosen one opens its details.
+  fireEvent.click(screen.getByRole('button', { name: /^Season 2\b/ }))
+  expect(await screen.findByRole('dialog', { name: 'Ashfall · Season 2' })).toBeInTheDocument()
 })
 
 test('phone: a row opens the episode sheet; Play plays that episode and closes it; Close closes it', async () => {
@@ -298,7 +343,7 @@ test('wide: Details opens the panel with the credits; Next steps to the next epi
   mount(twoSeasons, null)
   fireEvent.click(await screen.findByRole('button', { name: 'Details for Pilot' }))
   expect(screen.queryByRole('button', { name: /description/ })).toBeNull()
-  const panel = await screen.findByRole('dialog', { name: 'S1 · E1' })
+  const panel = await screen.findByRole('dialog', { name: 'S1 · E1 · Pilot' })
   expect(within(panel).getByText('It starts.')).toBeInTheDocument()
   await waitFor(() => expect(within(panel).getByText('Directed by').nextElementSibling).toHaveTextContent('Dee Rector'))
   expect(within(panel).getByText('Written by').nextElementSibling).toHaveTextContent('Wren Writer')
@@ -307,7 +352,7 @@ test('wide: Details opens the panel with the credits; Next steps to the next epi
   expect(within(panel).getByRole('link', { name: 'IMDb' })).toHaveAttribute('href', 'https://www.imdb.com/title/tt123/')
   expect(within(panel).getByRole('button', { name: 'Previous episode' })).toBeDisabled()
   fireEvent.click(within(panel).getByRole('button', { name: 'Next episode' }))
-  const next = await screen.findByRole('dialog', { name: 'S1 · E2' })
+  const next = await screen.findByRole('dialog', { name: 'S1 · E2 · Second' })
   await waitFor(() => expect(within(next).getByText('No cast or crew is known for this episode.')).toBeInTheDocument())
   expect(within(next).getByRole('button', { name: 'Next episode' })).toBeDisabled()
 })
@@ -327,7 +372,7 @@ test('wide: a missing episode fetches its full details, shows the air date and N
   fireEvent.click(row.querySelector('.td-pick')!)
   expect(within(row).getAllByText('Not downloaded')).toHaveLength(1)
   fireEvent.click(within(row).getByRole('button', { name: 'Details for Lost' }))
-  const panel = await screen.findByRole('dialog', { name: 'S1 · E9' })
+  const panel = await screen.findByRole('dialog', { name: 'S1 · E9 · Lost' })
   expect(loadEpisode).toHaveBeenCalledWith('e9')
   await waitFor(() => expect(within(panel).getByText('Directed by').nextElementSibling).toHaveTextContent('Dee Rector'))
   expect(within(within(panel).getByRole('region', { name: 'Guest stars' })).getByText('Gus Guest')).toBeInTheDocument()
@@ -341,7 +386,7 @@ test('wide: the episode menu opens the details too', async () => {
   mount(twoSeasons, null)
   fireEvent.click(await screen.findByRole('button', { name: 'Actions for Second' }))
   fireEvent.click(await screen.findByRole('menuitem', { name: /^Details/ }))
-  expect(await screen.findByRole('dialog', { name: 'S1 · E2' })).toBeInTheDocument()
+  expect(await screen.findByRole('dialog', { name: 'S1 · E2 · Second' })).toBeInTheDocument()
 })
 
 /* ---- monitoring on the title page (administrators): dimmed rows, no toggles ---- */
@@ -385,7 +430,7 @@ function monitoringServer({ is_admin = true, fail = false, series = true } = {})
 
 const ROW: Record<string, string> = { Pilot: 'e1', Second: 'e2' }
 const rowOf = (title: string) => document.querySelector(`[data-ep="${ROW[title]}"]`)!
-/** The name of a monitoring toggle, and not of the Monitoring action in the nine-dot row. */
+/** The name of a monitoring toggle, and not of the Monitoring action in More. */
 const TOGGLE = /^Monitor (episode|season|specials)/
 
 test('monitoring: an administrator sees no monitor toggles on the title page; an unmonitored episode is dimmed', async () => {
@@ -427,13 +472,14 @@ test('monitoring: a viewer sees no toggles and nothing is asked of the admin rou
 })
 
 test('monitoring: a film gets no toggles', async () => {
-  monitoringServer()
+  const server = monitoringServer()
   mount(movie, null)
-  await screen.findByRole('button', { name: 'Title actions' })
+  await waitFor(() => expect(server.calls.some((c) => c.path.endsWith('/auth/me'))).toBe(true))
+  expect(itemLabels(await openDesktopMore())).toContain('Monitoring')
   expect(screen.queryByRole('button', { name: TOGGLE })).toBeNull()
 })
 
-/* ---- the nine-dot actions in the phone's More menu ---- */
+/* ---- the title actions in the phone's More menu ---- */
 
 const openMore = async () => {
   fireEvent.click(within(screen.getByRole('group', { name: 'Title actions' })).getByRole('button', { name: 'More' }))
@@ -441,16 +487,16 @@ const openMore = async () => {
 }
 const menuLabels = (menu: HTMLElement) => within(menu).getAllByRole('menuitem').map((item) => item.textContent?.trim())
 
-test('phone: an administrator finds the title actions at the end of More, in the nine-dot order', async () => {
+test('phone: an administrator finds the title actions at the top of More, in their groups, then the general items', async () => {
   phoneWidth()
   signedInAs(true)
   vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
   mount(twoSeasons, null)
   await waitFor(() => expect(fetch).toHaveBeenCalled())
   let menu = await openMore()
-  await waitFor(() => expect(menuLabels(menu)).toEqual(['Mark all watched', 'Refresh metadata', 'Search Monitored', 'Manage Episodes', 'History', 'Series Monitoring', 'Edit', 'Delete']))
+  await waitFor(() => expect(menuLabels(menu)).toEqual(['Search Monitored', 'Manage Episodes', 'History', 'Series Monitoring', 'Edit', 'Delete', 'Mark all watched', 'Refresh metadata']))
   expect(menu.querySelectorAll('[role="separator"]').length).toBeGreaterThanOrEqual(3)
-  // A click opens the same dialog as on the desktop nine-dot row.
+  // A click opens the same dialog as on the desktop.
   fireEvent.click(within(menu).getByRole('menuitem', { name: 'History' }))
   const history = await screen.findByRole('dialog', { name: 'History' })
   expect(history.querySelector('.drawer')).toHaveClass('drawer-bottom')
@@ -467,7 +513,7 @@ test('phone: a film gets the film actions in More', async () => {
   mount(movie, null)
   await waitFor(() => expect(fetch).toHaveBeenCalled())
   const menu = await openMore()
-  await waitFor(() => expect(menuLabels(menu).slice(-7)).toEqual(['Search Movie', 'Manual Search…', 'Manage Files', 'History', 'Monitoring', 'Edit', 'Delete']))
+  await waitFor(() => expect(menuLabels(menu).slice(0, 7)).toEqual(['Search Movie', 'Manual Search…', 'Manage Files', 'History', 'Monitoring', 'Edit', 'Delete']))
   fireEvent.click(within(menu).getByRole('menuitem', { name: 'Search Movie' }))
   expect(await screen.findByRole('alertdialog', { name: 'Search Movie' })).toHaveTextContent('Search for this movie?')
 })
@@ -599,4 +645,11 @@ test('the collapsed header shows the library link before the year', async () => 
   const link = await screen.findByRole('link', { name: 'Films' })
   expect(link.getAttribute('href')).toBe('/library/l1')
   expect(link.closest('.td-facts')?.textContent).toMatch(/^Films/)
+})
+
+test('the episode menu ends with Details and Download, below the searches', () => {
+  const entries = episodeMenu({ watched: false, playFromStart: vi.fn(), toggleWatched: vi.fn(), onDetails: vi.fn(), download: vi.fn(),
+    searches: [{ label: 'Search', onSelect: vi.fn() }, { label: 'Manual Search…', onSelect: vi.fn() }] })
+  expect(entries.map((e) => (e === 'separator' ? '—' : 'label' in e ? e.label : '?'))).toEqual(
+    ['Play from beginning', 'Mark watched', '—', 'Search', 'Manual Search…', '—', 'Details…', 'Download'])
 })

@@ -27,31 +27,31 @@ interface Section {
 const SECTIONS: Section[] = [
   {
     key: 'general', label: 'General', icon: <GearIcon />, body: () => <General />,
-    lead: 'Everyday behaviour on this device: keyboard tips, swipe actions and more.', summary: 'Everyday behaviour on this device.',
+    lead: 'Everyday behaviour on this device: whether keyboard tips appear, and what a short or long swipe on a list row does.', summary: 'Everyday behaviour on this device.',
   },
   {
     key: 'layout', label: 'Layout', icon: <LayoutIcon />, body: () => <Layout />,
-    lead: 'Where things sit on each page: Home, a library and a title.', summary: 'Where things sit on each page.',
+    lead: 'Where things sit on each page: the rows on Home, how a library shows posters and collections, and how a title page is laid out.', summary: 'Where things sit on each page.',
   },
   {
     key: 'appearance', label: 'Appearance', icon: <AppearanceIcon />, body: () => <Appearance />,
-    lead: 'How kownip looks on this device: colors, text and effects.', summary: 'How kownip looks on this device.',
+    lead: 'How kownip looks on this device: color scheme and theme, surface style, poster size, and glass and transparency effects.', summary: 'How kownip looks on this device.',
   },
   {
     key: 'player', label: 'Player', icon: <PlayIcon />, body: () => <Player />,
-    lead: 'How the player looks and behaves: video, audio and subtitles.', summary: 'How the player looks and behaves.',
+    lead: 'How the player looks and behaves: the picture, which audio and subtitle languages it picks, and how subtitles look.', summary: 'How the player looks and behaves.',
   },
   {
     key: 'lounge', label: 'Lounge Rooms', short: 'Lounge', icon: <LoungeIcon />, body: () => <Lounge />,
-    lead: 'Watch titles in sync with other people. Saved on this device, for your account only.', summary: 'Watch titles in sync with other people.',
+    lead: 'Watch titles in sync with other people. Turn rooms on and choose which bar they sit in. Saved on this device, for you.', summary: 'Watch titles in sync with other people.',
   },
   {
     key: 'shortcuts', label: 'Shortcuts and Pins', short: 'Pins', icon: <LibrariesIcon />, narrow: true, body: () => <Shortcuts />,
-    lead: 'Shortcuts and pins put the libraries and pages you use most one tap away.', summary: 'Your pinned libraries and pages.',
+    lead: 'Shortcuts and pins put the libraries and pages you use most one tap away. Pinned shortcuts sit in the bar on Home.', summary: 'Your pinned libraries and pages.',
   },
   {
     key: 'security', label: 'Sign-in & security', short: 'Security', icon: <LockIcon />, narrow: true, body: () => <Security />,
-    lead: 'Your password, passkeys and the apps signed in to your account.', summary: 'Password, passkeys and signed-in apps.',
+    lead: 'Keep your account safe: change your password, add or remove passkeys, and sign out apps and devices you no longer use.', summary: 'Password, passkeys and signed-in apps.',
   },
 ]
 

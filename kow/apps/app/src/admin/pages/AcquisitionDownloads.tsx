@@ -17,6 +17,7 @@ import { IndexerModal } from '../components/IndexerModal'
 import { AddCard, SettingsCard } from '../components/SettingsCard'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
 import { episodesLine, PROVIDER_WAIT_STEP } from '../../title/acquisition'
+import { useQualityName } from '../../title/qualityNames'
 import { DOWNLOAD_PATH, requestDownloadsPath } from '../components/navItems'
 import { byName, gigabytes } from './acquisitionModel'
 import { settingsKey } from './settingsModel'
@@ -275,6 +276,7 @@ type SearchColumn = 'title' | 'indexer' | 'quality' | 'size' | 'age' | 'peers' |
 
 /** Search every indexer enabled for interactive search, see each release with its verdict, and grab one. */
 export function SearchPanel() {
+  const qualityName = useQualityName()
   const toast = useToast()
   const showError = useErrorToast()
   const profilesQ = useQualityProfiles()
@@ -329,7 +331,7 @@ export function SearchPanel() {
   const columns: DataTableColumn<FoundRelease, SearchColumn>[] = [
     { id: 'title', header: 'Release', render: (r) => r.title, sortValue: (r) => r.title, defaultWidth: 420 },
     { id: 'indexer', header: 'Indexer', render: (r) => r.indexer_name, sortValue: (r) => r.indexer_name },
-    { id: 'quality', header: 'Quality', render: (r) => r.quality, sortValue: (r) => r.quality },
+    { id: 'quality', header: 'Quality', render: (r) => qualityName(r.quality), sortValue: (r) => r.quality },
     { id: 'size', header: 'Size', numeric: true, render: (r) => bytes(r.size), sortValue: (r) => r.size ?? 0 },
     { id: 'age', header: 'Age', numeric: true, render: (r) => (r.age_minutes != null ? `${Math.round(r.age_minutes / 1440)} d` : ''), sortValue: (r) => r.age_minutes ?? 0 },
     { id: 'peers', header: 'Seeders', numeric: true, render: (r) => (r.seeders != null ? String(r.seeders) : ''), sortValue: (r) => r.seeders ?? -1 },
@@ -731,8 +733,10 @@ function EpisodeCell({ target }: { target: Grab['target'] }) {
   )
 }
 
-const QualityCell = ({ quality }: { quality: string | null }) =>
-  quality ? <span className="pill neutral"><span className="pill-label">{quality}</span></span> : null
+function QualityCell({ quality }: { quality: string | null }) {
+  const qualityName = useQualityName()
+  return quality ? <span className="pill neutral"><span className="pill-label">{qualityName(quality)}</span></span> : null
+}
 
 /** `+1200`, `-50`, `0`. */
 const signed = (n: number) => (n > 0 ? `+${n}` : String(n))

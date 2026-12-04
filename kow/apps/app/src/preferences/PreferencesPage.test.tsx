@@ -182,7 +182,7 @@ test('General: the swipe actions show their defaults and a choice is saved on th
   renderAt('/preferences/general')
   expect(screen.getByRole('heading', { name: 'Swipe actions' })).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Short swipe right: Play or resume' })).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Long swipe left: Automatic Search (administrators)' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Long swipe left: Search (administrators)' })).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Short swipe left: Mark watched or unwatched' }))
   fireEvent.click(await screen.findByRole('menuitemradio', { name: 'Nothing' }))
   await waitFor(() => expect(JSON.parse(localStorage.getItem('kow-swipe-actions')!)['left-short']).toBe('none'))

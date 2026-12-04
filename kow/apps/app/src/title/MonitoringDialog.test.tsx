@@ -1,5 +1,5 @@
 // The Monitoring dialog: the preset, the series, season and episode request bodies, Cancel and Escape, and the drawer
-// at phone width. Plus the nine-dot entry that opens it on the title page.
+// at phone width. Plus the More entry that opens it on the title page.
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import type { ReactNode } from 'react'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
@@ -201,7 +201,7 @@ test('a film: one switch, saved through its settings', async () => {
   expect(moss.writes()).toEqual([{ method: 'PATCH', path: '/api/v1/admin/movies/m1/settings', body: { monitored: false } }])
 })
 
-test('on the title page the nine-dot Series Monitoring opens the dialog; Cancel discards the changes', async () => {
+test('on the title page Series Monitoring in More opens the dialog; Cancel discards the changes', async () => {
   server()
   const session: LoungeSession = { entered: null, enter: vi.fn(), claim: vi.fn(), exit: vi.fn(), farewell: null, clearFarewell: vi.fn() }
   const series = { kind: 'series', series: { id: 's1', library_id: 'l1', title: 'Ashfall', year: 2024, genres: [], seasons: [{ id: 'se1', number: 1 }], ratings: [] } } as unknown as LoadedTitle
@@ -211,8 +211,8 @@ test('on the title page the nine-dot Series Monitoring opens the dialog; Cancel 
     </PlayContext.Provider></SessionContext.Provider>,
   )
   const open = async () => {
-    fireEvent.click((await screen.findAllByRole('button', { name: 'Title actions' }))[0]!)
-    fireEvent.click(await screen.findByRole('button', { name: 'Series Monitoring' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'More actions' }))
+    fireEvent.click(await within(await screen.findByRole('menu', { name: 'More actions' })).findByRole('menuitem', { name: 'Series Monitoring' }))
     return screen.findByRole('dialog', { name: 'Series Monitoring' })
   }
   await open()

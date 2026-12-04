@@ -218,6 +218,7 @@ test('a requester sees the progress, not a button, and only Cancel request for t
 })
 
 test('season chips count the held episodes (not the unaired one) and check a complete season', async () => {
+  localStorage.setItem('kownip.title.overview.u1', 'on')
   server(true, downloading)
   mount()
   const one = await screen.findByRole('button', { name: 'Season 1, 1 of 3' })
@@ -232,13 +233,18 @@ test('season chips count the held episodes (not the unaired one) and check a com
 test('Download overview: More turns the strip on, the setting is kept per user, and × hides it', async () => {
   server(true, downloading)
   mount()
-  await screen.findByRole('button', { name: 'Season 1, 1 of 3' })
+  // Off: the chips carry no counts, bars or checks.
+  const chip = await screen.findByRole('button', { name: 'Season 1' })
+  expect(chip).not.toHaveTextContent('1/3')
+  expect(chip.querySelector('.acq-chipbar')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Season 2' }).querySelector('.acq-count')).not.toBeInTheDocument()
   expect(screen.queryByRole('region', { name: 'Download overview' })).not.toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'More actions' }))
   const entry = screen.getByRole('menuitemcheckbox', { name: 'Download overview' })
   expect(entry).toHaveAttribute('aria-checked', 'false')
   fireEvent.click(entry)
   const strip = await screen.findByRole('region', { name: 'Download overview' })
+  expect(screen.getByRole('button', { name: 'Season 1, 1 of 3' })).toHaveTextContent('1/3')
   expect(strip).toHaveTextContent('Season 1 · 1 of 3 in the library · 1 on the way')
   expect([...strip.querySelectorAll('.acq-seg')].map((s) => s.getAttribute('data-state'))).toEqual(['owned', 'downloading', 'none', 'none'])
   expect(localStorage.getItem('kownip.title.overview.u1')).toBe('on')
@@ -251,7 +257,7 @@ test('the setting belongs to the user: another user on the device does not see t
   localStorage.setItem('kownip.title.overview.u2', 'on')
   server(true, downloading)
   mount()
-  await screen.findByRole('button', { name: 'Season 1, 1 of 3' })
+  await screen.findByRole('button', { name: 'Season 1' })
   expect(screen.queryByRole('region', { name: 'Download overview' })).not.toBeInTheDocument()
 })
 

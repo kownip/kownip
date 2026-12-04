@@ -174,7 +174,7 @@
    a 0 or 1 to --sheen-o. The edge is the element's own 1px ring, masked out of a soft spot of light, so
    it brightens only where the pointer is near. Without the flag nothing here paints. */
 :where([data-material="bar"], [data-material="side-rail"], [data-material="menu"], [data-material="sheet"], [data-material="toast"], [data-material="control"], [data-material="panel"], [data-material="tile"], [data-material="edge"]) { position: relative; }
-:root[data-sheen] :is([data-material="bar"], [data-material="side-rail"], [data-material="menu"], [data-material="sheet"], [data-material="toast"], [data-material="control"], [data-material="panel"], [data-material="tile"], [data-material="edge"])::after {
+:root[data-sheen] :is([data-material="bar"], [data-material="side-rail"], [data-material="menu"], [data-material="sheet"], [data-material="toast"], [data-material="control"], [data-material="tile"], [data-material="edge"])::after {
   content: "";
   position: absolute;
   inset: 0;
@@ -198,9 +198,12 @@
 @property --sheen-base { syntax: '<number>'; inherits: false; initial-value: 0; }
 :root[data-sheen] [data-sheen-in]::after { --sheen-base: 1; }
 /* Large surfaces get a stronger, wider, slightly thicker edge: the same light is lost on a big card. */
-:root[data-sheen] :is([data-material="tile"], [data-material="panel"], [data-material="sheet"])::after {
+:root[data-sheen] :is([data-material="tile"], [data-material="sheet"])::after {
   --sheen-light: var(--sheen-rim-large);
   --sheen-reach: var(--sheen-radius-large);
   --sheen-edge: var(--sheen-edge-large);
   --sheen-m1: 45%; --sheen-m2: 14%; --sheen-end: 100%; /* a gentler, longer fade than the linear one small surfaces keep */
 }
+/* Most tiles are artwork the size of a poster or a card, where the large reach floods the whole edge: they reach as far
+   as an item does. A tile that is really large (the hero, Hero.css) takes the large reach back. */
+:root[data-sheen] [data-material="tile"]::after { --sheen-reach: var(--sheen-radius-item); }

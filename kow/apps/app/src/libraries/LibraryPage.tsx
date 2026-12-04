@@ -1,8 +1,10 @@
 import { useMemo, useState, type CSSProperties } from 'react'
 import { Link, Navigate, useParams, useSearchParams } from 'react-router'
-import { useInfiniteQuery, useQuery } from '@tanstack/react-query'
-import { CheckIcon, Drawer, ErrorPanel, SlidersIcon, Select, SkeletonBar, Surface, getConfig, listAllTitles, posterSrc, request, type MenuEntry, type TitleListItem, type TitleSort, type components } from '@kow/shared'
+import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
+import { CheckIcon, DotsIcon, Drawer, Menu, ErrorPanel, SlidersIcon, Select, SkeletonBar, Surface, getConfig, listAllTitles, posterSrc, request, type MenuEntry, type TitleListItem, type TitleSort, type components } from '@kow/shared'
 import { AppShell } from '../AppShell'
+import { loadTitle } from '../title/prefetch'
+import { useTitleMore } from '../title/titleMore'
 import { LibraryActions } from './LibraryActions'
 import { LibraryInfo } from './LibraryInfo'
 import { agoText, countText, scopePath, useLibraryList, usePins, useServers, type Library } from './model'
@@ -30,18 +32,45 @@ const letterOf = (title: string) => (/[a-z]/i.test(title.charAt(0)) ? title.char
 function TitleCard({ t }: { t: TitleListItem }) {
   const art = t.poster_url ? posterSrc(t.poster_url, getConfig().apiBase) : undefined
   const style = art ? { backgroundImage: `url("${art}")`, backgroundSize: 'cover' } : undefined
+  // The full title loads when the pointer or focus reaches the card, so its ⋯ menu is complete by the time it opens.
+  const [wanted, setWanted] = useState(false)
+  const want = () => setWanted(true)
   return (
-    <Link to={`/title/${t.id}`} state={t.kind === 'series' ? { collapseHero: true } : undefined} className="lp-card" data-letter={letterOf(t.title)}>
-      <span className="lp-art" data-material="tile" style={{ ...tint(t.title), ...style }}>
-        {t.available === false && <span className="poster-flag">Requested</span>}
-        {!art && <span className="lp-ph"><b>{t.title}</b>{t.year ? <small>{t.year}</small> : null}</span>}
-      </span>
-      <span className="lp-cap">
-        <span className="lp-name">{t.title}</span>
-        {t.year ? <span className="lp-year">{t.year}</span> : null}
-      </span>
-    </Link>
+    <div className="lp-item" onPointerEnter={want} onFocus={want}>
+      <Link to={`/title/${t.id}`} state={t.kind === 'series' ? { collapseHero: true } : undefined} className="lp-card" data-letter={letterOf(t.title)}>
+        <span className="lp-art" data-material="tile" style={{ ...tint(t.title), ...style }}>
+          {t.available === false && <span className="poster-flag">Requested</span>}
+          {!art && <span className="lp-ph"><b>{t.title}</b>{t.year ? <small>{t.year}</small> : null}</span>}
+        </span>
+        <span className="lp-cap">
+          <span className="lp-name">{t.title}</span>
+          {t.year ? <span className="lp-year">{t.year}</span> : null}
+        </span>
+      </Link>
+      <TitleCardMore t={t} load={wanted} onOpen={want} />
+    </div>
   )
+}
+
+/** The card's ⋯ menu: the same entries as the title page's More (titleMore.tsx). It sits over the poster's bottom
+    right corner, outside the card's link, and shows on hover and keyboard focus. */
+function TitleCardMore({ t, load, onOpen }: { t: TitleListItem; load: boolean; onOpen: () => void }) {
+  const queryClient = useQueryClient()
+  const title = useQuery({ queryKey: ['title', t.id], queryFn: () => loadTitle(t.id), enabled: load, retry: false })
+  const { more, dialogs } = useTitleMore({
+    kind: t.kind, id: t.id, name: t.title, title: title.data,
+    onDeleted: () => void queryClient.invalidateQueries({ queryKey: ['library-all'] }),
+  })
+  // The dialogs sit outside the overlay, which lets clicks through (pointer-events: none) and would pass that on.
+  return (<>
+    <div className="lp-card-more">
+      <Menu label={`${t.title} actions`} triggerLabel={`More actions for ${t.title}`} triggerClassName="lp-card-more-btn" triggerMaterial="control" alignStart={false} items={more}
+        onOpenChange={(open) => { if (open) onOpen() }}>
+        <DotsIcon />
+      </Menu>
+    </div>
+    {dialogs}
+  </>)
 }
 
 /** One choice in the phone's sort sheet: a row with a check on the chosen one. */
@@ -102,14 +131,12 @@ function Titles({ lib, collections, params, setParams }: { lib: Library; collect
     <>
       {phone ? (
         <div className="lp-tools lp-tools--phone" role="toolbar" aria-label="Sort and filter">
-          <span className="lp-count" aria-live="polite">{query.isPending ? '' : `${shown.length.toLocaleString('en-US')}${query.hasNextPage ? '+' : ''} ${lib.kind === 'movies' ? 'movies' : 'series'}`}</span>
           <span className="lp-grow" />
           <button type="button" className="lp-chip" aria-haspopup="dialog" onClick={() => setSheet(true)}>
             <SlidersIcon /><span>{filtered ? `${sortLabel} · ${filtered}` : sortLabel}</span>
           </button>
         </div>
       ) : <div className="lp-tools" role="toolbar" aria-label="Sort and filter">
-        <span className="lp-count" aria-live="polite">{query.isPending ? '' : `${shown.length.toLocaleString('en-US')}${query.hasNextPage ? '+' : ''} ${lib.kind === 'movies' ? 'movies' : 'series'}`}</span>
         <Select name="Genre" value={genre || 'All genres'} items={genreItems} navigateOnArrows />
         {collections.length > 0 && <Select name="Collection" value={collections.find((c) => c.id === collection)?.name ?? 'All'} items={collectionItems} navigateOnArrows />}
         <span className="lp-grow" />
@@ -170,7 +197,7 @@ export function LibraryPage() {
             <h1>{lib?.name ?? 'Library'}</h1>
             {lib && <p className="lp-lead">{countText(lib)}{ago ? ` · scanned ${ago}` : ''}</p>}
           </div>
-          {lib && <LibraryActions lib={lib} pinned={isPinned(lib.id)} onPin={() => toggle(lib.id)} onInfo={() => setInfo(true)} />}
+          {lib && <LibraryActions manage lib={lib} pinned={isPinned(lib.id)} onPin={() => toggle(lib.id)} onInfo={() => setInfo(true)} />}
         </header>
         {lib && <Titles lib={lib} collections={collections.data?.items ?? []} params={params} setParams={setParams} />}
         {info && lib && <LibraryInfo lib={lib} server={server} onClose={() => setInfo(false)} />}

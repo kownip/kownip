@@ -89,7 +89,13 @@
    which runs to the sheet's top edge. The whole body drags the sheet down while it is scrolled to the top. */
 .drawer-head--float { position: absolute; z-index: 2; top: 10px; left: 10px; touch-action: none; }
 .drawer .drawer-float-x[data-material] { margin: 0; border-radius: var(--radius-control); color: var(--text); }
-.drawer-float .drawer-body { padding: 0; }
+/* Float: the body starts at the panel's top edge (the content runs under the floating buttons); each variant keeps its own
+   side and bottom padding, so content can bleed to the edges with a negative margin of that padding. */
+.drawer-float .drawer-body { padding-top: 0; }
+/* A side or modal panel's floating head: its actions and the X in a row over the top right of the content. The body
+   keeps its side padding; the picture at its top bleeds past it. */
+.drawer-head--float-end { left: auto; right: 14px; top: 14px; display: flex; align-items: center; gap: 8px; }
+.drawer-head--float-end .icon-btn { margin: 0; }
 .drawer-float { overflow: hidden; }
 /* Its grab bar floats over the top of the content, a pill like the phone's home indicator. No hairline on its top
    edge: the pill and the rounded corners mark the sheet. */

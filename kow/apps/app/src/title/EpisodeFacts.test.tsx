@@ -6,7 +6,7 @@ const credit = (name: string, extra: object) => ({ provider: 'tmdb', provider_id
 
 test("cast discs show moss's photo at the disc size, and the initials without one", () => {
   const episode = { id: 'e1', cast: [credit('Ana Lead', { profile_url: '/images/people/p1/profile' }), credit('Bo Plain', { order: 1 })], crew: [] }
-  render(<EpisodeFacts episode={episode as never} pending={false} links={[]} />)
+  render(<EpisodeFacts credits={episode as never} pending={false} links={[]} />)
   const strip = screen.getByRole('region', { name: 'Cast' })
   const [ana, bo] = within(strip).getAllByRole('listitem')
   expect(ana!.querySelector('img')).toHaveAttribute('src', '/images/people/p1/profile?w=320')

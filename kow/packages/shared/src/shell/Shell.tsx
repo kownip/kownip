@@ -357,7 +357,8 @@ function SideRail({ groups, exit, primary, morePath, open, onToggle }: Pick<Shel
         .filter((el) => el.offsetWidth > 0 && !el.closest('.side-rail-sub[data-folded], .kow-collapse:not([data-open])'))
       const current = visible.find((el) => el.closest('.side-rail-sub')) ?? visible[0]
       if (current) bar.toggleAttribute('data-sub', !!current.closest('.side-rail-sub'))
-      if (!current) {
+      // A list that draws its own capsule (marked data-own-capsule, as the library tree is) shows the selection itself.
+      if (!current || current.closest('[data-own-capsule]')) {
         bar.style.setProperty('--pill-on', '0')
         return
       }

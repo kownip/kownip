@@ -15,6 +15,9 @@ export const canRerun = (row: JobRow): boolean =>
 export const KIND_WORD: Record<Job['kind'], string> = {
   scan: 'Scan', metadata: 'Metadata', reindex: 'Search reindex', 'title-search': 'Title search', 'title-move': 'Title move',
   'request-search': 'Request search', 'wanted-missing': 'Missing search', 'wanted-cutoff': 'Cutoff search', 'rss-sync': 'RSS sync',
+  'fast-start': 'Fast start', 'usenet-health': 'Usenet health check', 'download-client-redownload': 'Client redownload',
+  export_strm: '.strm export', segments: 'Intro and credits detection', 'segments.now': 'Intro and credits detection (now)',
+  'segments.community': 'Community segments',
 }
 
 /** Every state a job presents as. */
@@ -68,6 +71,13 @@ export const FILTER_LABEL: Record<JobFilter, string> = {
   'wanted-missing': 'Missing searches',
   'wanted-cutoff': 'Cutoff searches',
   'rss-sync': 'RSS syncs',
+  'fast-start': 'Fast starts',
+  'usenet-health': 'Usenet health checks',
+  'download-client-redownload': 'Client redownloads',
+  export_strm: '.strm exports',
+  segments: 'Intro and credits detection',
+  'segments.now': 'Intro and credits detection (now)',
+  'segments.community': 'Community segments',
   running: 'Running',
   queued: 'Queued',
   paused: 'Paused',

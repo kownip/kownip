@@ -5,19 +5,12 @@
 .lb-scope { display: none; }
 .lb-lead, .lb-sub, .lb-note { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
 .lb-skeleton { display: grid; gap: 16px; padding: 20px; }
-.lb-head { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 12px; font-size: var(--fs-sm); min-width: 0; }
-.lb-head svg { width: 16px; height: 16px; flex: none; }
-.lb-head > svg:not(:first-child) { color: var(--muted); }
-.lb-head b { font-weight: 500; }
-.lb-host { color: var(--muted); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
-.lb-n { margin-left: auto; color: var(--muted); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 
-.lb-split { display: grid; grid-template-columns: minmax(260px, 360px) minmax(0, 1fr); gap: var(--gap); align-items: start; }
-.lb-split--shelves { grid-template-columns: var(--pane) 12px minmax(0, 1fr); gap: 0; }
+.lb-split { display: grid; grid-template-columns: var(--pane) 12px minmax(0, 1fr); gap: 0; align-items: start; }
 @media (min-width: 861px) {
-  .lb-split--shelves { height: var(--split-h, 70vh); align-items: stretch; }
-  .lb-split--shelves > .lb-group { align-self: start; max-height: 100%; overflow-y: auto; }
-  .lb-split--shelves > .lb-shelf-list { height: 100%; overflow-y: auto; padding-right: 4px; scrollbar-width: thin; }
+  .lb-split { height: var(--split-h, 70vh); align-items: stretch; }
+  .lb-split > .lb-group { align-self: start; max-height: 100%; overflow-y: auto; }
+  .lb-split > .lb-shelf-list { height: 100%; overflow-y: auto; padding-right: 4px; scrollbar-width: thin; }
 }
 .lb-handle { position: relative; cursor: col-resize; touch-action: none; border-radius: 6px; }
 /* A grip that is always there: a short vertical pill, brighter when it is hovered, dragged or focused. */
@@ -27,7 +20,6 @@
 /* The server list is plain rows, not a glass pane: the chosen row's fill is the only glass, the same as a hovered shelf. */
 .lb-servers { padding: 0; }
 .lb-servers .lb-row[data-selected] { background: var(--glass-row-hover); }
-.lb-list { display: grid; gap: var(--gap); }
 .lb-group { padding: 4px; }
 .lb-group ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
 .lb-row { display: flex; align-items: center; border-radius: var(--radius-item); transition: background-color var(--dur-fast) var(--ease-soft); }
@@ -38,12 +30,16 @@
 .lb-actions { display: flex; align-items: center; flex: none; }
 .lb-open { height: 32px; margin-right: 6px; padding: 0 10px 0 14px; gap: 2px; border-radius: 999px; font-size: var(--fs-sm); font-weight: 500; text-decoration: none; }
 .lb-open svg { width: 16px; height: 16px; }
+/* The press: Open squeezes quickly while held and springs back on release, its chevron leaning forward (hover too). */
+.lb-open { transition: background-color var(--dur-fast) var(--ease-soft), scale var(--dur-slow) var(--ease-elastic); }
+.lb-open svg { transition: translate var(--dur-slow) var(--ease-elastic); }
+.lb-open:hover svg { translate: 2px 0; }
+.lb-open:active { transform: none; scale: 0.93; transition: background-color var(--dur-fast) var(--ease-soft), scale var(--dur-fast) var(--ease-out); }
+.lb-open:active svg { translate: 4px 0; transition: translate var(--dur-fast) var(--ease-out); }
+@media (prefers-reduced-motion: reduce) { .lb-open, .lb-open svg, .lb-open:active, .lb-open:active svg { transition: none; } .lb-open:active { scale: none; } .lb-open:hover svg, .lb-open:active svg { translate: none; } }
 .lb-actions .icon-btn { width: 32px; height: 32px; margin: 0; }
 .lb-actions .icon-btn[aria-pressed="true"] { color: var(--text); }
 .lb-actions .icon-btn[aria-pressed="true"] svg { fill: currentColor; }
-.lb-preview { padding: 20px; display: grid; gap: 12px; min-width: 0; }
-.lb-preview h2 { margin: 0; font-size: var(--fs-xl, 22px); font-weight: 600; }
-.lb-cta { display: flex; gap: 8px; flex-wrap: wrap; }
 
 .lb-shelf-list { display: grid; gap: 6px; min-width: 0; align-content: start; }
 /* The whole section lights while the header is hovered (it folds the shelf), not over the name link or the buttons, and not for the posters inside it; the divider sits in the gap below it. */
@@ -74,25 +70,17 @@
 .lb-end:hover { color: var(--text); }
 .lb-end:focus-visible:where([data-input-mode="keyboard"] *) { outline: 2px solid var(--text); --focus-ring-rest: 4px; }
 
-.lb-table-wrap { overflow-x: auto; }
-.lb-table { width: 100%; border-collapse: collapse; font-size: var(--fs-sm); }
-.lb-table th, .lb-table td { padding: 10px 14px; text-align: left; white-space: nowrap; }
-.lb-table thead th { color: var(--muted); font-weight: 500; font-size: var(--fs-xs); }
-.lb-table tbody tr + tr > * { border-top: 1px solid var(--glass-line); }
-.lb-table tbody th a { color: var(--text); text-decoration: none; font-weight: 500; }
-.lb-table td:last-child { text-align: right; }
-
 .lb-facts { margin: 0; display: grid; gap: 12px; }
 .lb-facts div { display: grid; gap: 2px; }
 .lb-facts dt { color: var(--muted); font-size: var(--fs-xs); }
 .lb-facts dd { margin: 0; }
 
 @media (max-width: 860px) {
-  .lb-split, .lb-split--shelves { grid-template-columns: minmax(0, 1fr); gap: var(--gap); }
+  .lb-split { grid-template-columns: minmax(0, 1fr); gap: var(--gap); }
   .lb-handle { display: none; }
   .lb-scope { display: block; }
 }
 
-/* A different scope or view fades in rather than swapping. */
+/* A different scope fades in rather than swapping. */
 .lb-body { animation: page-in var(--dur-base) var(--ease-out); }
 @media (prefers-reduced-motion: reduce) { .lb-body { animation: none; } }
