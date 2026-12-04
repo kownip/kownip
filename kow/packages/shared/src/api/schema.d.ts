@@ -3598,6 +3598,8 @@ export interface paths {
          *     narrowed by a flat AND of the filter parameters. Access is applied in
          *     the query before the page is cut, so a page never holds a title the
          *     user may not see. A `library_id` the user may not see matches nothing.
+         *     Only titles with a live video file are listed, unless `requested` is
+         *     true: then monitored titles with no file yet are listed too.
          *     Each entry carries `kind` (`movie` or `series`) and `library_id`.
          *     Paging is by cursor only: `has_more` says whether another page exists,
          *     and there is no total. Sorts are `added_desc` (the default),
@@ -3746,7 +3748,9 @@ export interface paths {
          *     page never mixes the two. Each entry carries `kind` (`movie` or
          *     `series`); fetch the full record with `getMovie` or `getSeries`.
          *     Episodes are not titles; reach them through `getSeries` and
-         *     `listEpisodes`. The default sort is `title`; `added_desc`,
+         *     `listEpisodes`. A monitored title with no file yet (for example a request
+         *     that is still downloading) is listed too, with `available: false`.
+         *     The default sort is `title`; `added_desc`,
          *     `release_desc` and `rating_desc` order by the same keys as the
          *     cross-library list.
          *     Responses carry an `ETag` and `Cache-Control: private, no-cache`. The
@@ -8658,6 +8662,8 @@ export interface components {
             genres: string[];
             poster_url?: string;
             playable: boolean;
+            /** @description True when the title has a live video file. A library's list also holds monitored titles with no file yet (for example a request that is still downloading); those have false. */
+            available?: boolean;
             /** Format: date-time */
             added_at: string;
         };
@@ -8764,6 +8770,8 @@ export interface components {
             genres: components["schemas"]["StringList"];
             poster_url?: string;
             playable: boolean;
+            /** @description True when the title has a live video file. A library's list also holds monitored titles with no file yet (for example a request that is still downloading); those have false. */
+            available?: boolean;
             /** Format: date-time */
             added_at: string;
         };
@@ -11847,6 +11855,8 @@ export interface components {
         FilterYear: number;
         /** @description Only movies in this collection. Series never match. */
         FilterCollectionId: string;
+        /** @description Also list monitored titles that have no video file yet, such as a request that is still downloading; their `available` is false. A library page sets it; Home rows leave it off. */
+        FilterRequested: boolean;
     };
     requestBodies: never;
     headers: {
@@ -16915,6 +16925,8 @@ export interface operations {
                 year?: components["parameters"]["FilterYear"];
                 /** @description Only movies in this collection. Series never match. */
                 collection_id?: components["parameters"]["FilterCollectionId"];
+                /** @description Also list monitored titles that have no video file yet, such as a request that is still downloading; their `available` is false. A library page sets it; Home rows leave it off. */
+                requested?: components["parameters"]["FilterRequested"];
             };
             header?: never;
             path?: never;
