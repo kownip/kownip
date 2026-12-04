@@ -17,3 +17,4 @@ pub mod secrets;
 pub mod tasks;
 #[cfg(test)]
 pub mod testlog;
+pub mod timer;

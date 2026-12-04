@@ -1,0 +1,239 @@
+//! One loop for every timer (optimizations M-P1-3): plan the next run, show
+//! it on the Schedules page, wait for that time, a wake or a schedule change,
+//! run, record the run. The run is a closure, so a timer whose work becomes a
+//! scheduler task kind later (M-X1) changes only its body: it enqueues the
+//! task instead of doing the work inline.
+
+use std::future::Future;
+use std::sync::Arc;
+use std::time::Duration;
+
+use tokio::sync::Notify;
+use tokio::task::JoinHandle;
+use tokio::time::{sleep_until, Instant};
+use tokio_util::sync::CancellationToken;
+
+use crate::admin::schedules::Registry;
+use crate::platform::background::Background;
+use crate::schedule::Live;
+use crate::timestamp::Timestamp;
+
+/// When the first run comes.
+#[derive(Clone, Copy, Debug)]
+pub enum First {
+    /// At once, when the timer starts.
+    Now,
+    /// This long after the start when the timer runs on an interval. On a
+    /// cron schedule the first run waits for the first planned time. A
+    /// schedule change drops the delay.
+    After(Duration),
+    /// At the first planned time.
+    Planned,
+}
+
+/// What plans each run after the first.
+#[derive(Clone)]
+pub enum When {
+    /// This long after the last run ended.
+    Every(Duration),
+    /// The schedule's next time after the last run ended, or `fallback`
+    /// after it when the schedule plans none. A change to the schedule (or
+    /// to the server time zone) plans again without a run.
+    Live { live: Arc<Live>, fallback: Duration },
+    /// The next multiple of this period on the wall clock.
+    Aligned(Duration),
+}
+
+/// A timer: what plans its runs and what else starts one.
+#[derive(Clone)]
+pub struct Timer {
+    id: &'static str,
+    first: First,
+    when: When,
+    wake: Option<Arc<Notify>>,
+    debounce: Option<(Duration, Duration)>,
+    record_ran: bool,
+    now: Arc<dyn Fn() -> Timestamp + Send + Sync>,
+}
+
+impl Timer {
+    /// A timer that the Schedules page shows as `id` (`""`: not shown),
+    /// planned by `when`, first run at the first planned time.
+    pub fn new(id: &'static str, when: When) -> Timer {
+        Timer {
+            id,
+            first: First::Planned,
+            when,
+            wake: None,
+            debounce: None,
+            record_ran: true,
+            now: Arc::new(Timestamp::now),
+        }
+    }
+
+    /// Replaces the wall clock (tests).
+    pub fn with_clock(mut self, now: Arc<dyn Fn() -> Timestamp + Send + Sync>) -> Timer {
+        self.now = now;
+        self
+    }
+
+    /// Sets when the first run comes.
+    pub fn first(mut self, first: First) -> Timer {
+        self.first = first;
+        self
+    }
+
+    /// Runs early when `wake` is notified. A wake during a run gives one
+    /// more run after it (use `Notify::notify_one`).
+    pub fn wake(mut self, wake: Arc<Notify>) -> Timer {
+        self.wake = Some(wake);
+        self
+    }
+
+    /// Waits after a wake until no wake came for `quiet`, but no longer
+    /// than `cap` after the first one. Wakes in that wait are one run.
+    pub fn debounce(mut self, quiet: Duration, cap: Duration) -> Timer {
+        self.debounce = Some((quiet, cap));
+        self
+    }
+
+    /// The run records its own runs on the Schedules page (it decides which
+    /// count); the timer only records the planned times.
+    pub fn run_records_ran(mut self) -> Timer {
+        self.record_ran = false;
+        self
+    }
+
+    /// Runs the timer on `background` until it is cancelled. `run` gets the
+    /// planned time of the run (the wake time for a woken run).
+    pub fn spawn<F, Fut>(
+        self,
+        background: &Background,
+        schedules: Option<Arc<Registry>>,
+        run: F,
+    ) -> JoinHandle<()>
+    where
+        F: FnMut(Timestamp) -> Fut + Send + 'static,
+        Fut: Future<Output = ()> + Send + 'static,
+    {
+        background.spawn(self.run(schedules, background.token(), run))
+    }
+
+    /// The timer loop, for a caller that tracks its own tasks. Returns when
+    /// `cancel` fires; a run in progress finishes first.
+    pub async fn run<F, Fut>(
+        self,
+        schedules: Option<Arc<Registry>>,
+        cancel: CancellationToken,
+        mut run: F,
+    ) where
+        F: FnMut(Timestamp) -> Fut,
+        Fut: Future<Output = ()>,
+    {
+        let schedules = schedules.filter(|_| !self.id.is_empty());
+        let mut first = Some(self.first);
+        loop {
+            let now = (self.now)();
+            let fire = match self.plan(first.take(), now) {
+                None => now,
+                Some(at) => {
+                    if let Some(schedules) = &schedules {
+                        schedules.planned(self.id, at);
+                    }
+                    let deadline = Instant::now() + millis(at.0.saturating_sub(now.0));
+                    tokio::select! {
+                        _ = cancel.cancelled() => return,
+                        _ = self.changed() => continue,
+                        _ = self.woken() => {
+                            if !self.settle(&cancel).await {
+                                return;
+                            }
+                            (self.now)()
+                        }
+                        _ = sleep_until(deadline) => at,
+                    }
+                }
+            };
+            if cancel.is_cancelled() {
+                return;
+            }
+            run(fire).await;
+            if self.record_ran {
+                if let Some(schedules) = &schedules {
+                    schedules.ran(self.id);
+                }
+            }
+        }
+    }
+
+    /// The next run's time, or `None` to run at once.
+    fn plan(&self, first: Option<First>, now: Timestamp) -> Option<Timestamp> {
+        match first {
+            Some(First::Now) => None,
+            Some(First::After(delay)) if self.on_interval() => Some(after(now, delay)),
+            _ => Some(self.next(now)),
+        }
+    }
+
+    fn on_interval(&self) -> bool {
+        match &self.when {
+            When::Every(_) | When::Aligned(_) => true,
+            When::Live { live, .. } => live.is_interval(),
+        }
+    }
+
+    fn next(&self, now: Timestamp) -> Timestamp {
+        match &self.when {
+            When::Every(every) => after(now, *every),
+            When::Live { live, fallback } => {
+                live.next(now).unwrap_or_else(|| after(now, *fallback))
+            }
+            When::Aligned(period) => {
+                let period = (period.as_millis() as i64).max(1);
+                Timestamp((now.0.div_euclid(period) + 1) * period)
+            }
+        }
+    }
+
+    async fn changed(&self) {
+        match &self.when {
+            When::Live { live, .. } => live.changed().await,
+            _ => std::future::pending().await,
+        }
+    }
+
+    async fn woken(&self) {
+        match &self.wake {
+            Some(wake) => wake.notified().await,
+            None => std::future::pending().await,
+        }
+    }
+
+    /// The debounce after a wake. False when `cancel` fired in it.
+    async fn settle(&self, cancel: &CancellationToken) -> bool {
+        let (Some((quiet, cap)), Some(wake)) = (self.debounce, &self.wake) else {
+            return true;
+        };
+        let started = Instant::now();
+        let cap = started + cap;
+        let mut until = (started + quiet).min(cap);
+        loop {
+            tokio::select! {
+                _ = cancel.cancelled() => return false,
+                _ = wake.notified() => until = (Instant::now() + quiet).min(cap),
+                _ = sleep_until(until) => return true,
+            }
+        }
+    }
+}
+
+fn after(now: Timestamp, d: Duration) -> Timestamp {
+    Timestamp(now.0.saturating_add(d.as_millis() as i64))
+}
+
+fn millis(ms: i64) -> Duration {
+    Duration::from_millis(ms.max(0) as u64)
+}
+
+#[cfg(test)]
+mod tests;
