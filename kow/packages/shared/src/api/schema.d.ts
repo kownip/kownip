@@ -3603,7 +3603,8 @@ export interface paths {
          *     Each entry carries `kind` (`movie` or `series`) and `library_id`.
          *     Paging is by cursor only: `has_more` says whether another page exists,
          *     and there is no total. Sorts are `added_desc` (the default),
-         *     `release_desc`, `rating_desc` and `title`. There is no free-form query;
+         *     `release_desc`, `rating_desc`, `episode_added_desc`,
+         *     `episode_aired_desc` and `title`. There is no free-form query;
          *     `q` is accepted only on a library's list.
          *     Responses carry an `ETag` and `Cache-Control: private, no-cache`. The
          *     client revalidates every time (`If-None-Match`), so a delete or an
@@ -3750,9 +3751,9 @@ export interface paths {
          *     Episodes are not titles; reach them through `getSeries` and
          *     `listEpisodes`. A monitored title with no file yet (for example a request
          *     that is still downloading) is listed too, with `available: false`.
-         *     The default sort is `title`; `added_desc`,
-         *     `release_desc` and `rating_desc` order by the same keys as the
-         *     cross-library list.
+         *     The default sort is `title`; `added_desc`, `release_desc`, `rating_desc`,
+         *     `episode_added_desc` and `episode_aired_desc` order by the same keys as
+         *     the cross-library list.
          *     Responses carry an `ETag` and `Cache-Control: private, no-cache`. The
          *     client revalidates every time (`If-None-Match`), so a delete or an
          *     import shows at once. A request whose `If-None-Match` matches the
@@ -11835,11 +11836,19 @@ export interface components {
         /**
          * @description The order of the page. `added_desc` (newest added first), `release_desc`
          *     (newest release first; titles with no date last), `rating_desc` (best
-         *     first; titles with no rating last) or `title` (sort title, A to Z). Each
-         *     is a total order ending in the id, so cursors stay valid. A cursor made
-         *     for one sort does not work with another.
+         *     first; titles with no rating last), `episode_added_desc`,
+         *     `episode_aired_desc` or `title` (sort title, A to Z).
+         *     `episode_added_desc` puts the series with the newest added episode
+         *     first. An episode counts from the time its first file arrived, so a
+         *     replaced or upgraded file does not move the series up. A movie counts
+         *     from the time its first file arrived.
+         *     `episode_aired_desc` puts the series with the latest aired episode
+         *     first. A movie uses its release date. Titles with no date are last.
+         *     Both sorts count only episodes that have a file. Each sort is a total
+         *     order ending in the id, so cursors stay valid. A cursor made for one
+         *     sort does not work with another.
          */
-        TitleSort: "added_desc" | "release_desc" | "rating_desc" | "title";
+        TitleSort: "added_desc" | "release_desc" | "rating_desc" | "episode_added_desc" | "episode_aired_desc" | "title";
         /** @description Only movies or only series. */
         FilterKind: "movie" | "series";
         /**
@@ -16905,9 +16914,17 @@ export interface operations {
                 /**
                  * @description The order of the page. `added_desc` (newest added first), `release_desc`
                  *     (newest release first; titles with no date last), `rating_desc` (best
-                 *     first; titles with no rating last) or `title` (sort title, A to Z). Each
-                 *     is a total order ending in the id, so cursors stay valid. A cursor made
-                 *     for one sort does not work with another.
+                 *     first; titles with no rating last), `episode_added_desc`,
+                 *     `episode_aired_desc` or `title` (sort title, A to Z).
+                 *     `episode_added_desc` puts the series with the newest added episode
+                 *     first. An episode counts from the time its first file arrived, so a
+                 *     replaced or upgraded file does not move the series up. A movie counts
+                 *     from the time its first file arrived.
+                 *     `episode_aired_desc` puts the series with the latest aired episode
+                 *     first. A movie uses its release date. Titles with no date are last.
+                 *     Both sorts count only episodes that have a file. Each sort is a total
+                 *     order ending in the id, so cursors stay valid. A cursor made for one
+                 *     sort does not work with another.
                  */
                 sort?: components["parameters"]["TitleSort"];
                 /** @description Only movies or only series. */
@@ -17099,9 +17116,17 @@ export interface operations {
                 /**
                  * @description The order of the page. `added_desc` (newest added first), `release_desc`
                  *     (newest release first; titles with no date last), `rating_desc` (best
-                 *     first; titles with no rating last) or `title` (sort title, A to Z). Each
-                 *     is a total order ending in the id, so cursors stay valid. A cursor made
-                 *     for one sort does not work with another.
+                 *     first; titles with no rating last), `episode_added_desc`,
+                 *     `episode_aired_desc` or `title` (sort title, A to Z).
+                 *     `episode_added_desc` puts the series with the newest added episode
+                 *     first. An episode counts from the time its first file arrived, so a
+                 *     replaced or upgraded file does not move the series up. A movie counts
+                 *     from the time its first file arrived.
+                 *     `episode_aired_desc` puts the series with the latest aired episode
+                 *     first. A movie uses its release date. Titles with no date are last.
+                 *     Both sorts count only episodes that have a file. Each sort is a total
+                 *     order ending in the id, so cursors stay valid. A cursor made for one
+                 *     sort does not work with another.
                  */
                 sort?: components["parameters"]["TitleSort"];
                 /** @description Only movies or only series. */
@@ -17161,9 +17186,17 @@ export interface operations {
                 /**
                  * @description The order of the page. `added_desc` (newest added first), `release_desc`
                  *     (newest release first; titles with no date last), `rating_desc` (best
-                 *     first; titles with no rating last) or `title` (sort title, A to Z). Each
-                 *     is a total order ending in the id, so cursors stay valid. A cursor made
-                 *     for one sort does not work with another.
+                 *     first; titles with no rating last), `episode_added_desc`,
+                 *     `episode_aired_desc` or `title` (sort title, A to Z).
+                 *     `episode_added_desc` puts the series with the newest added episode
+                 *     first. An episode counts from the time its first file arrived, so a
+                 *     replaced or upgraded file does not move the series up. A movie counts
+                 *     from the time its first file arrived.
+                 *     `episode_aired_desc` puts the series with the latest aired episode
+                 *     first. A movie uses its release date. Titles with no date are last.
+                 *     Both sorts count only episodes that have a file. Each sort is a total
+                 *     order ending in the id, so cursors stay valid. A cursor made for one
+                 *     sort does not work with another.
                  */
                 sort?: components["parameters"]["TitleSort"];
             };

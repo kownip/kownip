@@ -5,7 +5,7 @@
 `api/sync.sh`.
 
 - `info.version`: 0.46.0
-- moss commit: `81c3a4390b265382e0a99fa5345d9ba242f4cc7e` (`feat(catalog): list requested titles in their library before a file exists`)
+- moss commit: `76ee9afd4c9450b8e65200eecbd9db62b49eb70a` (`merge main into feat/episode-sorts`)
 - Copied: 2026-12-03, from a clean working tree (no uncommitted changes under `api/`)
 - Method: `api/sync.sh` copies the file and rewrites this record, as leaned in C2 of `DISCUSSION.md`.
 

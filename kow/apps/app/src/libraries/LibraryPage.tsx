@@ -12,12 +12,16 @@ import './LibraryPage.css'
 
 type Collection = components['schemas']['Collection']
 
-const SORTS: { id: TitleSort; label: string }[] = [
+/** The sort choices. `shows` marks a choice that only a shows library offers. */
+const SORTS: { id: TitleSort; label: string; shows?: true }[] = [
   { id: 'title', label: 'Title A–Z' },
   { id: 'release_desc', label: 'Release year' },
   { id: 'added_desc', label: 'Date added' },
+  { id: 'episode_added_desc', label: 'Latest episode added', shows: true },
+  { id: 'episode_aired_desc', label: 'Latest episode aired', shows: true },
   { id: 'rating_desc', label: 'Rating' },
 ]
+const sortsFor = (kind: Library['kind']) => (kind === 'shows' ? SORTS : SORTS.filter((s) => !s.shows))
 const hueOf = (text: string) => [...text].reduce((h, ch) => (h * 31 + ch.charCodeAt(0)) % 360, 0)
 const tint = (text: string, shift = 0) => ({ '--h': (hueOf(text) + shift) % 360 }) as CSSProperties
 const letterOf = (title: string) => (/[a-z]/i.test(title.charAt(0)) ? title.charAt(0).toUpperCase() : '#')
@@ -61,7 +65,8 @@ function SheetChoices({ label, items }: { label: string; items: MenuEntry[] }) {
 
 /** Every title of the library, sorted and narrowed by genre or collection, a page at a time. */
 function Titles({ lib, collections, params, setParams }: { lib: Library; collections: Collection[]; params: URLSearchParams; setParams: (next: URLSearchParams) => void }) {
-  const sort = SORTS.find((s) => s.id === params.get('sort'))?.id ?? 'title'
+  const options = sortsFor(lib.kind)
+  const sort = options.find((s) => s.id === params.get('sort'))?.id ?? 'title'
   const genre = params.get('genre') ?? ''
   const collection = params.get('collection') ?? ''
   const [find, setFind] = useState('')
@@ -86,12 +91,12 @@ function Titles({ lib, collections, params, setParams }: { lib: Library; collect
     else next.delete(key)
     setParams(next)
   }
-  const sorts: MenuEntry[] = SORTS.map((s) => ({ label: s.label, checked: s.id === sort, onSelect: () => set('sort', s.id === 'title' ? '' : s.id) }))
+  const sorts: MenuEntry[] = options.map((s) => ({ label: s.label, checked: s.id === sort, onSelect: () => set('sort', s.id === 'title' ? '' : s.id) }))
   const genreItems: MenuEntry[] = [{ label: 'All genres', checked: !genre, onSelect: () => set('genre', '') }, ...genres.map((g) => ({ label: g, checked: g === genre, onSelect: () => set('genre', g) }))]
   const collectionItems: MenuEntry[] = [{ label: 'All', checked: !collection, onSelect: () => set('collection', '') }, ...collections.map((c) => ({ label: c.name, checked: c.id === collection, onSelect: () => set('collection', c.id) }))]
   const letters = new Set(shown.map((t) => letterOf(t.title)))
   const jump = (letter: string) => document.querySelector(`.lp-grid [data-letter="${letter}"]`)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
-  const sortLabel = SORTS.find((s) => s.id === sort)!.label
+  const sortLabel = options.find((s) => s.id === sort)!.label
   const filtered = [genre, collections.find((c) => c.id === collection)?.name].filter(Boolean).join(' · ')
   return (
     <>
@@ -109,7 +114,7 @@ function Titles({ lib, collections, params, setParams }: { lib: Library; collect
         {collections.length > 0 && <Select name="Collection" value={collections.find((c) => c.id === collection)?.name ?? 'All'} items={collectionItems} navigateOnArrows />}
         <span className="lp-grow" />
         <label className="lp-find"><span className="sr">Find in {lib.name}</span><input type="search" placeholder={`Find in ${lib.name}`} value={find} onChange={(e) => setFind(e.target.value)} /></label>
-        <Select name="Sort by" value={SORTS.find((s) => s.id === sort)!.label} items={sorts} navigateOnArrows />
+        <Select name="Sort by" value={sortLabel} items={sorts} navigateOnArrows />
       </div>}
       {sheet && (
         <Drawer variant="bottom" title="Sort and filter" onClose={() => setSheet(false)} className="lp-sheet">
