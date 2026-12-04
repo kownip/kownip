@@ -68,8 +68,32 @@ pub struct SeedRules {
 pub struct TorrentEngine {
     session: Arc<Session>,
     options: EngineOptions,
-    /// When each torrent was first seen finished.
-    finished_at: std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>,
+    finished_at: FinishedAt,
+}
+
+/// When each torrent was first seen seeding, by info hash. An entry lasts
+/// while the torrent seeds without a break.
+#[derive(Default)]
+struct FinishedAt(std::sync::Mutex<std::collections::HashMap<String, std::time::Instant>>);
+
+impl FinishedAt {
+    fn mark(&self, hash: &str, now: std::time::Instant) -> std::time::Instant {
+        *self
+            .0
+            .lock()
+            .expect("finished_at")
+            .entry(hash.to_string())
+            .or_insert(now)
+    }
+
+    fn forget(&self, hash: &str) {
+        self.0.lock().expect("finished_at").remove(hash);
+    }
+
+    #[cfg(test)]
+    fn len(&self) -> usize {
+        self.0.lock().expect("finished_at").len()
+    }
 }
 
 static OPTIONS: OnceLock<EngineOptions> = OnceLock::new();
@@ -165,7 +189,7 @@ impl TorrentEngine {
         Ok(Arc::new(TorrentEngine {
             session,
             options,
-            finished_at: std::sync::Mutex::default(),
+            finished_at: FinishedAt::default(),
         }))
     }
 
@@ -282,13 +306,13 @@ impl TorrentEngine {
                 let live_seed =
                     !on_demand && stats.finished && matches!(stats.state, TorrentStatsState::Live);
                 let mut seeding = live_seed;
+                if !live_seed {
+                    self.finished_at.forget(&hex(handle));
+                }
                 if live_seed {
-                    let since = *self
+                    let since = self
                         .finished_at
-                        .lock()
-                        .expect("finished_at")
-                        .entry(hex(handle))
-                        .or_insert_with(std::time::Instant::now);
+                        .mark(&hex(handle), std::time::Instant::now());
                     let ratio = stats.uploaded_bytes as f64 / stats.total_bytes.max(1) as f64;
                     let ratio_met = rules.ratio.is_some_and(|r| ratio >= r);
                     let time_met = rules
@@ -352,10 +376,13 @@ impl TorrentEngine {
         let Some(handle) = self.handle(hash) else {
             return Ok(());
         };
+        let hash = hex(&handle);
         self.session
             .delete(handle.id().into(), delete_files)
             .await
-            .map_err(err)
+            .map_err(err)?;
+        self.finished_at.forget(&hash);
+        Ok(())
     }
 
     /// A seekable reader over one file, fetching pieces as it is read.
@@ -480,5 +507,33 @@ impl DownloadClient for BuiltinTorrent {
             )));
         }
         engine.resume(id).await
+    }
+}
+
+#[cfg(test)]
+mod finished_at_tests {
+    use std::time::{Duration, Instant};
+
+    use super::FinishedAt;
+
+    #[test]
+    fn a_torrent_keeps_its_first_seen_time_while_it_seeds() {
+        let map = FinishedAt::default();
+        let start = Instant::now();
+        assert_eq!(map.mark("aa", start), start);
+        assert_eq!(map.mark("aa", start + Duration::from_secs(60)), start);
+    }
+
+    #[test]
+    fn a_forgotten_torrent_starts_its_count_again() {
+        let map = FinishedAt::default();
+        let start = Instant::now();
+        map.mark("aa", start);
+        map.mark("bb", start);
+        map.forget("aa");
+        assert_eq!(map.len(), 1);
+        let later = start + Duration::from_secs(3600);
+        assert_eq!(map.mark("aa", later), later);
+        assert_eq!(map.mark("bb", later), start);
     }
 }
