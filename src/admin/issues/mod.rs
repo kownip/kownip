@@ -8,8 +8,7 @@ pub mod http;
 #[cfg(test)]
 mod tests;
 
-use std::collections::{HashMap, VecDeque};
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -18,6 +17,7 @@ use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid};
 use crate::platform::db::{Db, Row};
 use crate::platform::identity::User;
 use crate::platform::logs::read;
+use crate::platform::ratelimit::{self, SlidingWindow};
 use crate::timestamp::{Timestamp, DAY, HOUR};
 
 /// The longest note.
@@ -31,6 +31,8 @@ pub const MAX_ISSUES: i64 = 500;
 pub const RATE_LIMIT: usize = 10;
 /// The rate limit window.
 pub const RATE_WINDOW_MS: i64 = HOUR.0 / 1_000_000;
+/// The most users the rate limit tracks at once.
+const RATE_MAX_USERS: usize = 10_000;
 /// How long a resolved issue is kept.
 pub const RESOLVED_MAX_AGE_MS: i64 = 30 * DAY.0 / 1_000_000;
 /// The longest value of a `client` field.
@@ -388,7 +390,7 @@ pub struct Service {
     store: Store,
     diagnostics: Arc<Diagnostics>,
     /// Send times per user, for the rate limit.
-    sends: Mutex<HashMap<String, VecDeque<i64>>>,
+    sends: SlidingWindow<String>,
 }
 
 impl Service {
@@ -397,7 +399,10 @@ impl Service {
         Service {
             store,
             diagnostics,
-            sends: Mutex::new(HashMap::new()),
+            sends: SlidingWindow::new(
+                std::time::Duration::from_millis(RATE_WINDOW_MS as u64),
+                RATE_MAX_USERS,
+            ),
         }
     }
 
@@ -407,19 +412,10 @@ impl Service {
     }
 
     /// Counts a send for `user`, or answers how many seconds to wait.
-    fn take_send(&self, user: &str, now_ms: i64) -> Result<(), i64> {
-        let mut sends = self.sends.lock().unwrap_or_else(|e| e.into_inner());
-        let times = sends.entry(user.to_string()).or_default();
-        while times.front().is_some_and(|t| *t <= now_ms - RATE_WINDOW_MS) {
-            times.pop_front();
-        }
-        if times.len() >= RATE_LIMIT {
-            let oldest = times.front().copied().unwrap_or(now_ms);
-            let wait_ms = oldest + RATE_WINDOW_MS - now_ms;
-            return Err((wait_ms + 999).max(1000) / 1000);
-        }
-        times.push_back(now_ms);
-        Ok(())
+    fn take_send(&self, user: &str) -> Result<(), i64> {
+        self.sends
+            .take(&user.to_string(), RATE_LIMIT)
+            .map_err(ratelimit::retry_after_secs)
     }
 
     /// Sends an issue for `body.request_id` as `user`.
@@ -465,7 +461,7 @@ impl Service {
         }
 
         let now = Timestamp::now();
-        if let Err(wait) = self.take_send(&user.id, now.0) {
+        if let Err(wait) = self.take_send(&user.id) {
             return Err(api::error(
                 ErrorCode::RateLimited,
                 "too many issues sent; wait before sending another",

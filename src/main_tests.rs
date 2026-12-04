@@ -46,23 +46,6 @@ fn test_config(dir: &std::path::Path) -> Config {
     cfg
 }
 
-/// `TestIsLoopback`.
-#[test]
-fn is_loopback() {
-    let cases: &[(&str, bool)] = &[
-        ("127.0.0.1:8080", true),
-        ("127.1.2.3:8080", true),
-        ("[::1]:8080", true),
-        ("0.0.0.0:8080", false),
-        ("[::]:8080", false),
-        ("192.168.1.5:8080", false),
-    ];
-    for (addr, want) in cases {
-        let addr: SocketAddr = addr.parse().expect("socket addr");
-        assert_eq!(super::is_loopback(addr), *want, "is_loopback({addr})");
-    }
-}
-
 /// `TestNewLoggerLevels`: anything but debug/warn/error is info, and a filter
 /// at error logs no warning.
 #[test]

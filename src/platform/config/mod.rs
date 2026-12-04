@@ -172,7 +172,7 @@ fn executable(path: &Path) -> bool {
 /// The process configuration.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Config {
-    /// KOWNIP_SERVER_HTTP_ADDR, "127.0.0.1:8080": loopback only until accounts exist.
+    /// KOWNIP_SERVER_HTTP_ADDR, "127.0.0.1:8080".
     pub http_addr: String,
     /// KOWNIP_SERVER_DATA_DIR, "data".
     pub data_dir: String,
@@ -348,6 +348,13 @@ pub struct Config {
     pub server_name: String,
     /// KOWNIP_SERVER_PUBLIC_URL, writable, read at start; empty for none.
     pub public_url: String,
+    /// KOWNIP_SERVER_TRUSTED_PROXIES, writable: the reverse proxies whose
+    /// `X-Forwarded-For` is read, in canonical text.
+    pub trusted_proxies: String,
+    /// KOWNIP_METRICS_TOKEN or KOWNIP_METRICS_TOKEN_FILE, writable: the bearer
+    /// token a scraper on another computer sends to read `/metrics`. Empty
+    /// means none.
+    pub metrics_token: Secret,
     /// KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE, writable, default manual.
     pub library_scan_schedule: String,
     /// KOWNIP_MEDIA_DIR, writable; where the admin folder browser opens.
@@ -472,6 +479,8 @@ impl Default for Config {
             resume_max_percent: 0,
             server_name: String::new(),
             public_url: String::new(),
+            trusted_proxies: String::new(),
+            metrics_token: Secret::default(),
             library_scan_schedule: String::new(),
             media_dir: String::new(),
             metadata_language: String::new(),
@@ -541,6 +550,11 @@ pub fn load_with(env: &dyn Env) -> Result<Config, Error> {
         public_url: env_str(env, "KOWNIP_SERVER_PUBLIC_URL", "")
             .trim()
             .to_string(),
+        trusted_proxies: env_str(
+            env,
+            "KOWNIP_SERVER_TRUSTED_PROXIES",
+            crate::platform::http::client_addr::DEFAULT_TRUSTED_PROXIES,
+        ),
         library_scan_schedule: env_str(env, "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE", "manual"),
         media_dir: env_str(env, "KOWNIP_MEDIA_DIR", "").trim().to_string(),
         metadata_changes_schedule: env_str(env, "KOWNIP_METADATA_CHANGES_SCHEDULE", ""),
@@ -587,6 +601,7 @@ pub fn load_with(env: &dyn Env) -> Result<Config, Error> {
     }
     cfg.tmdb_api_key = tmdb_secret(env)?;
     cfg.tvdb_api_key = tvdb_secret(env)?;
+    cfg.metrics_token = secret_env(env, "KOWNIP_METRICS_TOKEN")?;
 
     if cfg.db_dsn.is_empty() && cfg.db_driver == "sqlite" {
         cfg.db_dsn = Path::new(&cfg.data_dir)
@@ -1024,6 +1039,11 @@ impl Config {
                 )));
             }
         }
+        if let Err(e) = crate::platform::http::client_addr::parse_list(&self.trusted_proxies) {
+            errs.push(Error::msg(format!(
+                "config: KOWNIP_SERVER_TRUSTED_PROXIES: {e}"
+            )));
+        }
         if !self.web_dir.is_empty() {
             if let Err(e) = check_web_dir(&self.web_dir) {
                 errs.push(e);
@@ -1353,6 +1373,7 @@ pub fn secret_value(cfg: &Config, key: &str) -> Secret {
     match key {
         "KOWNIP_METADATA_TMDB_API_KEY" => cfg.tmdb_api_key.clone(),
         "KOWNIP_METADATA_TVDB_API_KEY" => cfg.tvdb_api_key.clone(),
+        "KOWNIP_METRICS_TOKEN" => cfg.metrics_token.clone(),
         _ => Secret::default(),
     }
 }
@@ -1361,6 +1382,7 @@ pub(crate) fn secret_configured(cfg: &Config, key: &str) -> bool {
     match key {
         "KOWNIP_METADATA_TMDB_API_KEY" => cfg.tmdb_api_key.is_set(),
         "KOWNIP_METADATA_TVDB_API_KEY" => cfg.tvdb_api_key.is_set(),
+        "KOWNIP_METRICS_TOKEN" => cfg.metrics_token.is_set(),
         _ => false,
     }
 }
@@ -1517,6 +1539,7 @@ pub(crate) fn config_value(cfg: &Config, key: &str) -> SettingValue {
         "KOWNIP_PLAYBACK_RESUME_MAX_PERCENT" => SettingValue::Integer(cfg.resume_max_percent),
         "KOWNIP_SERVER_NAME" => SettingValue::Text(cfg.server_name.clone()),
         "KOWNIP_SERVER_PUBLIC_URL" => SettingValue::Text(cfg.public_url.clone()),
+        "KOWNIP_SERVER_TRUSTED_PROXIES" => SettingValue::Text(cfg.trusted_proxies.clone()),
         "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE" => {
             SettingValue::Text(cfg.library_scan_schedule.clone())
         }

@@ -237,9 +237,7 @@ fn save_checkpoint(rt: &Runtime, state: &WalkState) {
 }
 
 fn new_scan_id() -> String {
-    let mut bytes = [0u8; 16];
-    let _ = getrandom::getrandom(&mut bytes);
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    crate::platform::random::hex(16)
 }
 
 struct Walker<'a> {

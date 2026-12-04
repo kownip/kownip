@@ -178,15 +178,14 @@ async fn import_preview_errors() {
 }
 
 #[tokio::test]
-async fn import_preview_refuses_remote() {
-    // The harness has no peer information, so the request is not loopback; a
-    // loopback peer is the case every other test covers.
+async fn import_preview_refuses_a_non_admin() {
     let env = env().await;
     let reply = env
-        .call_remote(
+        .call(
             Method::GET,
             "/api/v1/libraries/import/preview?path=/",
-            Some("root"),
+            Some("viewer"),
+            false,
             None,
         )
         .await;
@@ -196,7 +195,7 @@ async fn import_preview_refuses_remote() {
         "{}",
         String::from_utf8_lossy(&reply.body)
     );
-    assert_eq!(error_code(&reply), "loopback_only");
+    assert_eq!(error_code(&reply), "forbidden");
 }
 
 #[tokio::test]

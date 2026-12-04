@@ -146,14 +146,6 @@ pub struct View {
     pub bitrate_bps: Option<i64>,
 }
 
-/// The registry's failure to make an id.
-#[derive(Debug, thiserror::Error)]
-pub enum Error {
-    /// The random source failed.
-    #[error("sessions: id: {0}")]
-    Random(String),
-}
-
 /// Holds the sessions. It is safe for concurrent use.
 pub struct Registry {
     idle: i64,
@@ -181,19 +173,17 @@ impl Registry {
 
     /// Opens a session at `now` and returns its id. The caller sets every field
     /// but the id and the times; `last_seen_at` and `started_at` are set here.
-    pub fn start(&self, mut session: Session, now: Timestamp) -> Result<String, Error> {
-        let mut raw = [0u8; 16];
-        getrandom::getrandom(&mut raw).map_err(|e| Error::Random(e.to_string()))?;
+    pub fn start(&self, mut session: Session, now: Timestamp) -> String {
         // The registry's key is the id: it is built once, and `snapshot` fills
         // the listed copy from it (profile P5).
-        let id = hex::encode(raw);
+        let id = crate::platform::random::hex(16);
         session.started_at = now;
         session.last_seen_at = now;
 
         let mut inner = self.inner.lock().expect("sessions: lock");
         sweep(&mut inner, now);
         inner.sessions.insert(id.clone(), session);
-        Ok(id)
+        id
     }
 
     /// Records a request for the session at `now`. It reports false when the

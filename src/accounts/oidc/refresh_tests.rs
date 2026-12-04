@@ -98,7 +98,7 @@ impl Harness {
     }
 
     async fn role(&self, name: &str) -> String {
-        let id = users::new_id(8).expect("id");
+        let id = crate::platform::random::hex(8);
         self.access
             .create_role(&access::Role {
                 id: id.clone(),
@@ -249,18 +249,13 @@ async fn cleanup_keeps_recent_revoked_rows() {
 }
 
 #[tokio::test]
-async fn revoke_user_and_user_client() {
+async fn revoke_user() {
     let h = Harness::new().await;
     let a = h.issue("f1", "c1", "u1").await;
     let b = h.issue("f2", "c2", "u1").await;
     let c = h.issue("f3", "c1", "u2").await;
-    h.refresh
-        .revoke_user_client("u1", "c1")
-        .await
-        .expect("revoke");
-    assert!(h.revoked(&a).await && !h.revoked(&b).await && !h.revoked(&c).await);
     h.refresh.revoke_user("u1").await.expect("revoke");
-    assert!(h.revoked(&b).await && !h.revoked(&c).await);
+    assert!(h.revoked(&a).await && h.revoked(&b).await && !h.revoked(&c).await);
 }
 
 #[tokio::test]

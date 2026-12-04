@@ -2088,6 +2088,7 @@ async fn insert_job_records_the_request_id() {
     let ids = RequestId {
         id: "req-42".to_string(),
         client: None,
+        addr: None,
     };
     let inside = scope(ids, f.job(scan("lib1", Priority::Normal), vec![probe("a")])).await;
     let outside = f

@@ -13,7 +13,9 @@ use super::{add, invalid_string, login_response, path_param, Deps, Level};
 use crate::accounts::passkeys::{self, Info};
 use crate::accounts::{auth, users};
 use crate::platform::api::{self, Failure};
+use crate::platform::http::client_addr;
 use crate::platform::identity;
+use crate::platform::ratelimit;
 use crate::timestamp::{Timestamp, MINUTE};
 
 /// What the passkey routes need.
@@ -178,6 +180,11 @@ fn failure(e: passkeys::Error, passkey_id: &str) -> Response {
                 "too many passkey sign-ins in progress; try again later",
             ))
         }
+        passkeys::Error::RateLimited(wait) => api::error(
+            api::ErrorCode::RateLimited,
+            "too many passkey sign-ins from this address; try again later",
+        )
+        .with_retry_after(ratelimit::retry_after_secs(wait)),
         passkeys::Error::Exists => api::error(
             api::ErrorCode::PasskeyExists,
             "the passkey is already registered",
@@ -258,8 +265,9 @@ async fn register_finish(ctx: &Ctx, request: Request) -> Response {
     }
 }
 
-async fn login_start(ctx: &Ctx, _request: Request) -> Response {
-    ceremony_response(ctx.passkeys.start_login().await)
+async fn login_start(ctx: &Ctx, request: Request) -> Response {
+    let client = client_addr::client_addr(&request);
+    ceremony_response(ctx.passkeys.start_login(client).await)
 }
 
 async fn login_finish(ctx: &Ctx, request: Request) -> Response {

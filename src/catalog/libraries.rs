@@ -966,13 +966,6 @@ impl Handler {
     /// a media root) and, for a media root, each subfolder with a guess at its
     /// kind. It writes nothing.
     pub async fn import_preview(&self, request: Request) -> R<Response> {
-        if !crate::admin::peer::request_is_loopback(&request) {
-            return Err(api::error(
-                api::ErrorCode::LoopbackOnly,
-                "the folder import is available only from a loopback address until accounts exist",
-            )
-            .into());
-        }
         let values = api::Query::parse(request.uri().query().unwrap_or_default())?;
         let p = values.get("path").unwrap_or_default();
         if p.is_empty() {

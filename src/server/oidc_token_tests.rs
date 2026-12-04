@@ -685,6 +685,30 @@ async fn refreshing_for_an_unavailable_user_revokes_the_family() {
 }
 
 #[tokio::test]
+async fn changing_the_password_ends_every_apps_refresh_token() {
+    let f = fixture().await;
+    f.server
+        .users
+        .on_sessions_revoked(Arc::new(f.provider.refresh().clone()));
+    let first = f.confidential_tokens("openid").await;
+    let refresh = first["refresh_token"].as_str().unwrap();
+    let changed = f
+        .server
+        .call(
+            Method::POST,
+            "/api/v1/auth/password",
+            Some(r#"{"current_password":"correct horse battery","new_password":"a brand new horse staple"}"#),
+            Some(&f.bearer),
+            None,
+        )
+        .await;
+    assert_eq!(changed.status, 204);
+    let response = f.refresh_grant(refresh, "").await;
+    assert_eq!(response.status, 400);
+    assert_eq!(response.json()["error"], "invalid_grant");
+}
+
+#[tokio::test]
 async fn revoking_the_refresh_token_ends_the_family() {
     let f = fixture().await;
     let tokens = f.confidential_tokens("openid").await;

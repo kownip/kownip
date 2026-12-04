@@ -46,6 +46,9 @@ const ALL_ENV: &[&str] = &[
     "KOWNIP_PLAYBACK_RESUME_MAX_PERCENT",
     "KOWNIP_SERVER_NAME",
     "KOWNIP_SERVER_PUBLIC_URL",
+    "KOWNIP_SERVER_TRUSTED_PROXIES",
+    "KOWNIP_METRICS_TOKEN",
+    "KOWNIP_METRICS_TOKEN_FILE",
     "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE",
     "KOWNIP_METADATA_LANGUAGE",
     "KOWNIP_METADATA_COUNTRY",
@@ -145,6 +148,7 @@ fn defaults() -> Config {
         audio_use_default_track: true,
         resume_max_percent: 90,
         server_name: String::new(),
+        trusted_proxies: crate::platform::http::client_addr::DEFAULT_TRUSTED_PROXIES.into(),
         library_scan_schedule: "manual".into(),
         metadata_language: "en-US".into(),
         metadata_country: "US".into(),
@@ -840,6 +844,47 @@ fn public_url_loads_and_validates() {
     let cfg = load(&[]).unwrap();
     assert_eq!(cfg.public_url, "");
     assert!(cfg.public_url().is_none());
+}
+
+#[test]
+fn trusted_proxies_load_and_validate() {
+    let home = TempDir::new().unwrap();
+    let load = |vars: &[(&str, &str)]| load_with(&test_env(vars, home.path()));
+
+    let cfg = load(&[]).unwrap();
+    assert_eq!(cfg.trusted_proxies, "127.0.0.0/8, ::1");
+    cfg.validate().expect("valid default list");
+
+    let cfg = load(&[("KOWNIP_SERVER_TRUSTED_PROXIES", "10.0.3.100, 127.0.0.1")]).unwrap();
+    cfg.validate().expect("valid list");
+
+    let cfg = load(&[("KOWNIP_SERVER_TRUSTED_PROXIES", "traefik.local")]).unwrap();
+    let err = cfg.validate().unwrap_err().to_string();
+    assert!(err.contains("KOWNIP_SERVER_TRUSTED_PROXIES"), "{err}");
+}
+
+#[test]
+fn metrics_token_loads_from_the_variable_or_its_file() {
+    let home = TempDir::new().unwrap();
+    let load = |vars: &[(&str, &str)]| load_with(&test_env(vars, home.path()));
+
+    assert!(!load(&[]).unwrap().metrics_token.is_set());
+    let cfg = load(&[("KOWNIP_METRICS_TOKEN", "scrape-token")]).unwrap();
+    assert_eq!(cfg.metrics_token.reveal(), "scrape-token");
+
+    let file = home.path().join("metrics-token");
+    std::fs::write(&file, "from-file\n").unwrap();
+    let path = file.to_str().unwrap();
+    let cfg = load(&[("KOWNIP_METRICS_TOKEN_FILE", path)]).unwrap();
+    assert_eq!(cfg.metrics_token.reveal(), "from-file");
+
+    let err = load(&[
+        ("KOWNIP_METRICS_TOKEN", "scrape-token"),
+        ("KOWNIP_METRICS_TOKEN_FILE", path),
+    ])
+    .unwrap_err()
+    .to_string();
+    assert!(err.contains("KOWNIP_METRICS_TOKEN"), "{err}");
 }
 
 #[test]

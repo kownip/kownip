@@ -235,7 +235,6 @@ async fn end_session_inner(
                 "too many sign-out requests; try again later",
             ))
         }
-        Err(e) => return Err(Failure::internal(e)),
     };
     Ok(see_other(&format!("{issuer}/app/#/logout/{id}")))
 }

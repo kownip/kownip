@@ -135,6 +135,7 @@ fn request_rows_take_ids_from_the_span_and_the_task_local() {
             let ids = RequestId {
                 id: "req-1".to_string(),
                 client: Some("client-1".to_string()),
+                addr: None,
             };
             requestid::scope(ids.clone(), async {
                 let span = tracing::info_span!(

@@ -542,20 +542,25 @@ async fn login_address_cap_spans_usernames() {
 }
 
 #[tokio::test]
-async fn login_from_loopback_keys_by_username() {
+async fn login_from_loopback_is_limited_like_any_address() {
     let h = Harness::new(ten_hours(), thirty_hours()).await;
     h.create_user("alice", false).await;
-    for peer in ["127.0.0.1", "::1", "::ffff:127.0.0.1", "127.0.0.2", "::1"] {
-        let _ = h.service.login_from("alice", "wrong", ip(peer)).await;
-        let _ = h.service.login_from("alice", "wrong", ip(peer)).await;
+    for _ in 0..10 {
+        let _ = h
+            .service
+            .login_from("alice", "wrong", ip("127.0.0.1"))
+            .await;
     }
-    // Ten failures from loopback forms count as one username, as with no
-    // address, and no address limit is kept for them.
     assert!(matches!(
-        h.service.login("alice", TEST_PASSWORD).await,
+        h.service
+            .login_from("alice", TEST_PASSWORD, ip("127.0.0.1"))
+            .await,
         Err(Error::TooManyAttempts(_))
     ));
-    assert!(h.service.addresses.blocked("127.0.0.1").is_none());
+    h.service
+        .login_from("alice", TEST_PASSWORD, ip("198.51.100.4"))
+        .await
+        .expect("another address");
 }
 
 #[test]
@@ -584,5 +589,46 @@ fn old_failures_are_forgotten() {
     assert!(
         limiter.blocked("alice").is_none(),
         "a failure an hour after the last starts a new count"
+    );
+}
+
+#[test]
+fn a_full_limiter_prunes_without_deadlock() {
+    let now = Timestamp(1_000_000_000);
+    let limiter = Arc::new(Limiter::new(Arc::new(move || now)));
+    let (done, finished) = std::sync::mpsc::channel();
+    let worker = Arc::clone(&limiter);
+    std::thread::spawn(move || {
+        for n in 0..MAX_ENTRIES + 5 {
+            worker.fail(&format!("user{n}@203.0.113.9"));
+        }
+        let _ = done.send(());
+    });
+    finished
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("fail returned");
+    assert!(limiter.entries().len() <= MAX_ENTRIES);
+}
+
+#[test]
+fn a_full_limiter_keeps_locked_entries() {
+    let at = Arc::new(Mutex::new(Timestamp(1_000_000_000)));
+    let read = Arc::clone(&at);
+    let limiter = Limiter::new(Arc::new(move || *read.lock().expect("clock")));
+    for _ in 0..FREE_FAILURES {
+        limiter.fail("victim@203.0.113.9");
+    }
+    assert!(limiter.blocked("victim@203.0.113.9").is_some());
+    for n in 0..MAX_ENTRIES + 5 {
+        {
+            let mut clock = at.lock().expect("clock");
+            *clock = clock.add(Duration(1_000_000));
+        }
+        limiter.fail(&format!("user{n}@198.51.100.4"));
+    }
+    assert!(limiter.entries().len() <= MAX_ENTRIES);
+    assert!(
+        limiter.blocked("victim@203.0.113.9").is_some(),
+        "a locked entry is not dropped to make room"
     );
 }

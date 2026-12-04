@@ -20,6 +20,7 @@ use super::{fold, Handler, Index, KIND_MOVIE, KIND_SERIES, MAX_QUERY_LEN};
 use crate::catalog::{self, Store, TitleMetadata};
 use crate::platform::api::{self, Failure, Query as QueryString};
 use crate::platform::identity;
+use crate::platform::ratelimit::{self, SlidingWindow};
 use crate::timestamp::Timestamp;
 
 /// A provider that searches one remote metadata source. `kind` is
@@ -185,8 +186,12 @@ struct Cached {
 #[derive(Debug, Default)]
 struct State {
     cache: HashMap<String, Cached>,
-    sent: HashMap<String, Vec<Timestamp>>,
 }
+
+/// The window of the per-user limit, [`OnlinePolicy::per_minute`].
+const SENT_WINDOW: std::time::Duration = std::time::Duration::from_secs(60);
+/// The most users the per-user limit tracks at once.
+const SENT_MAX_USERS: usize = 10_000;
 
 /// The status error of a provider that has no credentials.
 const NOT_CONFIGURED: &str = "not configured";
@@ -250,8 +255,10 @@ pub struct Online {
     store: Arc<dyn OnlineStore>,
     providers: Vec<Arc<dyn OnlineProvider>>,
     policy: Box<dyn Fn() -> OnlinePolicy + Send + Sync>,
-    now: Box<dyn Fn() -> Timestamp + Send + Sync>,
+    now: ratelimit::Clock,
     state: Mutex<State>,
+    /// Searches that reached a provider, per user.
+    sent: SlidingWindow<String>,
 }
 
 impl std::fmt::Debug for Online {
@@ -276,13 +283,16 @@ impl Online {
             store,
             providers,
             policy: policy.unwrap_or_else(|| Box::new(|| DEFAULT_ONLINE_POLICY)),
-            now: Box::new(Timestamp::now),
+            now: Arc::new(Timestamp::now),
             state: Mutex::new(State::default()),
+            sent: SlidingWindow::new(SENT_WINDOW, SENT_MAX_USERS),
         }
     }
 
     /// Replaces the clock, for tests.
     pub fn with_clock(mut self, now: Box<dyn Fn() -> Timestamp + Send + Sync>) -> Online {
+        let now: ratelimit::Clock = Arc::from(now);
+        self.sent = SlidingWindow::with_clock(SENT_WINDOW, SENT_MAX_USERS, Arc::clone(&now));
         self.now = now;
         self
     }
@@ -380,25 +390,14 @@ impl Online {
                 }
             }
             if misses > 0 && policy.per_minute > 0 {
-                let mut recent: Vec<Timestamp> = state
-                    .sent
-                    .get(&user.id)
-                    .map(|sent| {
-                        sent.iter()
-                            .filter(|t| now.0 - t.0 < 60_000)
-                            .copied()
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                if recent.len() as i64 >= policy.per_minute {
-                    let wait = 60_000 - (now.0 - recent[0].0);
+                let limit = usize::try_from(policy.per_minute).unwrap_or(usize::MAX);
+                if let Err(wait) = self.sent.take(&user.id, limit) {
+                    let wait = i64::try_from(wait.as_millis()).unwrap_or(i64::MAX);
                     return OnlineAnswer {
                         error: Some(OnlineError::RateLimited(wait)),
                         ..OnlineAnswer::default()
                     };
                 }
-                recent.push(now);
-                state.sent.insert(user.id.clone(), recent);
             }
         }
 

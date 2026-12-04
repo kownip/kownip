@@ -267,6 +267,93 @@ async fn verify() {
         .expect("new password");
 }
 
+#[derive(Default)]
+struct Revoked {
+    users: std::sync::Mutex<Vec<String>>,
+    fail: bool,
+}
+
+#[async_trait::async_trait]
+impl SessionsRevoked for Revoked {
+    async fn sessions_revoked(&self, user_id: &str) -> Result<()> {
+        self.users.lock().unwrap().push(user_id.to_string());
+        if self.fail {
+            return Err(Error::Message("revoke app tokens".to_string()));
+        }
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn revoking_every_session_runs_the_revoked_hooks() {
+    let db = dbtest::open_test_db().await;
+    let service = Service::new(Store::new(db.db().clone()));
+    let hook = std::sync::Arc::new(Revoked::default());
+    service.on_sessions_revoked(hook.clone());
+    let alice = create_user(&service, "alice").await;
+    let kept = service
+        .create_session(&alice.id, HOUR)
+        .await
+        .expect("session");
+
+    service
+        .change_password(&alice.id, "another long password", &kept.session.id)
+        .await
+        .expect("change");
+    service
+        .revoke_user_sessions(&alice.id)
+        .await
+        .expect("revoke");
+    let reset = Update {
+        password: Some("a third long password".to_string()),
+        ..Update::default()
+    };
+    service.update(&alice.id, reset).await.expect("reset");
+    let renamed = Update {
+        display_name: Some("Alice".to_string()),
+        ..Update::default()
+    };
+    service.update(&alice.id, renamed).await.expect("rename");
+    assert_eq!(*hook.users.lock().unwrap(), vec![alice.id.clone(); 3]);
+
+    let failing = std::sync::Arc::new(Revoked {
+        fail: true,
+        ..Revoked::default()
+    });
+    service.on_sessions_revoked(failing);
+    assert!(service.revoke_user_sessions(&alice.id).await.is_err());
+}
+
+#[tokio::test]
+async fn the_session_cache_drops_stale_entries() {
+    let db = dbtest::open_test_db().await;
+    let current = std::sync::Arc::new(std::sync::Mutex::new(Timestamp(1_772_600_767_000)));
+    let clock_now = std::sync::Arc::clone(&current);
+    let clock: Clock = std::sync::Arc::new(move || *clock_now.lock().expect("clock"));
+    let service = Service::with_clock(Store::new(db.db().clone()), clock);
+    let alice = create_user(&service, "alice").await;
+    let mut tokens = Vec::with_capacity(1_101);
+    for _ in 0..1_101 {
+        let issued = service
+            .create_session(&alice.id, HOUR)
+            .await
+            .expect("session");
+        tokens.push(issued.token);
+    }
+    for (n, token) in tokens.iter().enumerate() {
+        if n == 1_000 {
+            let mut now = current.lock().expect("clock");
+            *now = Timestamp(now.0 + 31_000);
+        }
+        service.lookup_session(token).await.expect("lookup");
+    }
+    assert!(
+        service.cached_sessions() < 200,
+        "{} sessions cached",
+        service.cached_sessions()
+    );
+}
+
 #[tokio::test]
 async fn session_lifecycle() {
     let db = dbtest::open_test_db().await;
@@ -601,7 +688,7 @@ async fn counts_and_helpers() {
     let db = dbtest::open_test_db().await;
     let store = Store::new(db.db().clone());
     let mut user = User {
-        id: new_id(USER_ID_BYTES).expect("id"),
+        id: crate::platform::random::hex(USER_ID_BYTES),
         username: "carol".to_string(),
         display_name: "Carol".to_string(),
         is_admin: true,
@@ -620,7 +707,7 @@ async fn counts_and_helpers() {
     ));
     // A session's last_seen is reported per user.
     let session = AuthSession {
-        id: new_id(16).expect("id"),
+        id: crate::platform::random::hex(16),
         user_id: user.id.clone(),
         created_at: Timestamp(1_000),
         last_seen_at: Timestamp(2_000),

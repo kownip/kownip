@@ -336,8 +336,7 @@ fn key_of(row: &Row) -> Result<AccessKey, db::Error> {
 
 /// A new secret: `ksk_` + base64url (no padding) of 32 random bytes.
 fn new_secret() -> Secret {
-    let mut bytes = [0u8; 32];
-    getrandom::getrandom(&mut bytes).expect("system random source");
+    let bytes = crate::platform::random::bytes::<32>();
     Secret::new(format!("{SECRET_PREFIX}{}", URL_SAFE_NO_PAD.encode(bytes)))
 }
 

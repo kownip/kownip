@@ -7,6 +7,7 @@
 //! code.
 
 pub mod http;
+pub mod scrape;
 
 pub use http::RoutePattern;
 

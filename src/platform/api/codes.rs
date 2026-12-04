@@ -124,7 +124,6 @@ codes! {
     FilesNotWritable = "files_not_writable", FORBIDDEN, "The server cannot write to the library folder.";
     Forbidden = "forbidden", FORBIDDEN, "The operation needs an administrator.";
     ForbiddenOrigin = "forbidden_origin", FORBIDDEN, "The page origin may not open a Lounge Room socket.";
-    LoopbackOnly = "loopback_only", FORBIDDEN, "The operation is open only from a loopback address.";
     MissingPermission = "missing_permission", FORBIDDEN, "The user lacks a permission the request needs; `details.permission` names it.";
     OnlineSearchDisabled = "online_search_disabled", FORBIDDEN, "Online search is turned off for users.";
     PasswordSigninOff = "password_signin_off", FORBIDDEN, "Password sign-in is off. Sign in with a passkey or a one-time code.";

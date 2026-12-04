@@ -20,28 +20,26 @@ fn secs(n: i64) -> Duration {
 }
 
 fn start_at(registry: &Registry, now: Timestamp, mode: &str) -> String {
-    registry
-        .start(
-            Session {
-                user: User {
-                    id: "local".to_string(),
-                    name: "local".to_string(),
-                },
-                item: Item {
-                    id: "movie-1".to_string(),
-                    kind: "movie".to_string(),
-                    title: "Alien".to_string(),
-                    year: 1979,
-                    ..Item::default()
-                },
-                file_id: "file-1".to_string(),
-                mode: mode.to_string(),
-                expires_at: now.add(secs(3600)),
-                ..Session::default()
+    registry.start(
+        Session {
+            user: User {
+                id: "local".to_string(),
+                name: "local".to_string(),
             },
-            now,
-        )
-        .expect("start")
+            item: Item {
+                id: "movie-1".to_string(),
+                kind: "movie".to_string(),
+                title: "Alien".to_string(),
+                year: 1979,
+                ..Item::default()
+            },
+            file_id: "file-1".to_string(),
+            mode: mode.to_string(),
+            expires_at: now.add(secs(3600)),
+            ..Session::default()
+        },
+        now,
+    )
 }
 
 #[test]
@@ -286,34 +284,32 @@ fn bitrate_keeps_bounded_window() {
 #[test]
 fn start_keeps_facts() {
     let registry = new_registry();
-    let id = registry
-        .start(
-            Session {
-                mode: "transcode".to_string(),
-                protocol: "hls".to_string(),
-                packager: "fmp4".to_string(),
-                duration_ms: 5_400_000,
-                video: Some(Video {
-                    codec: "hevc".to_string(),
-                    width: 3840,
-                    height: 2160,
-                }),
-                audio: Some(Audio {
-                    codec: "aac".to_string(),
-                    channels: 6,
-                    language: "eng".to_string(),
-                }),
-                output: Some(Output {
-                    video_codec: "h264".to_string(),
-                    max_height: 720,
-                    bitrate_bps: 4_000_000,
-                }),
-                expires_at: t0().add(secs(3600)),
-                ..Session::default()
-            },
-            t0(),
-        )
-        .expect("start");
+    let id = registry.start(
+        Session {
+            mode: "transcode".to_string(),
+            protocol: "hls".to_string(),
+            packager: "fmp4".to_string(),
+            duration_ms: 5_400_000,
+            video: Some(Video {
+                codec: "hevc".to_string(),
+                width: 3840,
+                height: 2160,
+            }),
+            audio: Some(Audio {
+                codec: "aac".to_string(),
+                channels: 6,
+                language: "eng".to_string(),
+            }),
+            output: Some(Output {
+                video_codec: "h264".to_string(),
+                max_height: 720,
+                bitrate_bps: 4_000_000,
+            }),
+            expires_at: t0().add(secs(3600)),
+            ..Session::default()
+        },
+        t0(),
+    );
     let got = &registry.snapshot(t0())[0].session;
     assert_eq!(got.id, id);
     assert_eq!(got.protocol, "hls");

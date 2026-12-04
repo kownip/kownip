@@ -142,19 +142,17 @@ impl Service {
 
     /// [`Service::login`] from the client address `peer`.
     ///
-    /// From a non-loopback address, failures count against the username on that
+    /// With a known address, failures count against the username on that
     /// address, so a stranger cannot lock an account for everyone, and against
     /// the address across all usernames, so one client cannot try many names.
-    /// From a loopback address or an unknown one, failures count against the
-    /// username alone: behind a reverse proxy on the same host every client
-    /// looks like loopback, and one shared address must not lock everyone out.
+    /// With no known address, failures count against the username alone.
     pub async fn login_from(
         &self,
         username: &str,
         password: &str,
         peer: Option<std::net::IpAddr>,
     ) -> Result<LoginResult> {
-        let address = peer.filter(|ip| !is_loopback_ip(*ip)).map(address_key);
+        let address = peer.map(address_key);
         let account = match &address {
             Some(address) => format!("{username}@{address}"),
             None => username.to_string(),
@@ -316,7 +314,7 @@ const BASE_LOCK_MS: i64 = MINUTE.0 / 1_000_000;
 /// The cap on the doubling.
 const MAX_LOCK_MS: i64 = 15 * MINUTE.0 / 1_000_000;
 /// The bound on the memory the limiter may use.
-const MAX_ENTRIES: usize = 10_000;
+pub(crate) const MAX_ENTRIES: usize = 10_000;
 /// How long an idle entry is kept before it is pruned. A new failure after
 /// this long, with no lock in force, starts the count again.
 const STALE_AFTER_MS: i64 = 60 * MINUTE.0 / 1_000_000;
@@ -387,15 +385,22 @@ impl Limiter {
             entry.locked_until = Timestamp(now.0 + lock_for(entry.failures - self.free_failures));
         }
         if entries.len() > MAX_ENTRIES {
-            let entries = std::mem::take(&mut *entries);
-            let mut kept: std::collections::HashMap<String, Entry> = entries
-                .into_iter()
-                .filter(|(_, e)| {
-                    !(now.since_ms(e.last_fail) > STALE_AFTER_MS && now >= e.locked_until)
-                })
-                .collect();
-            kept.shrink_to_fit();
-            *self.entries() = kept;
+            entries.retain(|_, e| {
+                !(now.since_ms(e.last_fail) > STALE_AFTER_MS && now >= e.locked_until)
+            });
+            if entries.len() > MAX_ENTRIES {
+                let mut by_age: Vec<(String, Timestamp)> = entries
+                    .iter()
+                    .filter(|(_, e)| now >= e.locked_until)
+                    .map(|(k, e)| (k.clone(), e.last_fail))
+                    .collect();
+                by_age.sort_by_key(|(_, at)| *at);
+                let excess = entries.len() - MAX_ENTRIES;
+                for (key, _) in by_age.into_iter().take(excess) {
+                    entries.remove(&key);
+                }
+            }
+            entries.shrink_to(MAX_ENTRIES);
         }
     }
 
@@ -405,20 +410,10 @@ impl Limiter {
     }
 }
 
-/// Whether `ip` is a loopback address, an IPv4-mapped one included.
-fn is_loopback_ip(ip: std::net::IpAddr) -> bool {
-    match ip {
-        std::net::IpAddr::V4(v4) => v4.is_loopback(),
-        std::net::IpAddr::V6(v6) => v6
-            .to_ipv4_mapped()
-            .map_or(v6.is_loopback(), |v4| v4.is_loopback()),
-    }
-}
-
 /// The limiter key of a client address. An IPv6 client is keyed by its /64,
 /// the block one host is normally given, so it cannot step around the limit by
 /// changing the low bits.
-fn address_key(ip: std::net::IpAddr) -> String {
+pub(crate) fn address_key(ip: std::net::IpAddr) -> String {
     match ip {
         std::net::IpAddr::V4(v4) => v4.to_string(),
         std::net::IpAddr::V6(v6) => match v6.to_ipv4_mapped() {

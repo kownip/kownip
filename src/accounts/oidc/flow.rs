@@ -295,11 +295,8 @@ struct Interaction {
 const INTERACTION_COLUMNS: &str = "client_id, redirect_uri, scope, state, nonce, code_challenge, \
      response_mode, force_login, force_consent, created_at";
 
-fn random_b64(n: usize) -> Result<String, db::Error> {
-    let mut bytes = vec![0u8; n];
-    getrandom::getrandom(&mut bytes)
-        .map_err(|e| db::Error::Message(format!("read random: {e}")))?;
-    Ok(URL_SAFE_NO_PAD.encode(bytes))
+fn random_b64<const N: usize>() -> String {
+    URL_SAFE_NO_PAD.encode(crate::platform::random::bytes::<N>())
 }
 
 /// Whether `stored` names every scope in `wanted` (both space separated).
@@ -532,7 +529,7 @@ impl Flow {
                 return Ok(Outcome::Code(code));
             }
         }
-        let id = users::new_id(16).map_err(|e| db::Error::Message(e.to_string()))?;
+        let id = crate::platform::random::hex(16);
         self.db
             .query(
                 "INSERT INTO oidc_interactions (id, client_id, redirect_uri, scope, state, nonce, \
@@ -611,9 +608,9 @@ impl Flow {
         code_challenge: Option<&str>,
         auth_time: Timestamp,
     ) -> Result<String, db::Error> {
-        let code = random_b64(32)?;
+        let code = random_b64::<32>();
         let now = (self.now)().0;
-        let family_id = random_b64(16)?;
+        let family_id = random_b64::<16>();
         self.db
             .query(
                 "INSERT INTO oidc_auth_codes (code_hash, client_id, user_id, redirect_uri, scope, \

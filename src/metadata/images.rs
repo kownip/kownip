@@ -489,9 +489,7 @@ impl Service {
 }
 
 fn random_suffix() -> String {
-    let mut bytes = [0u8; 8];
-    let _ = getrandom::getrandom(&mut bytes);
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    crate::platform::random::hex(8)
 }
 
 #[cfg(unix)]

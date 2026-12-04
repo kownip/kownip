@@ -355,6 +355,7 @@ async fn error_body_carries_the_request_id() {
     let ids = requestid::RequestId {
         id: "0123abcd".to_string(),
         client: None,
+        addr: None,
     };
     for failure in [
         Failure::Api(bad_request(ErrorCode::InvalidName, "x")),

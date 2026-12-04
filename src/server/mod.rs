@@ -32,7 +32,9 @@ use crate::platform::api::requestid::RequestId;
 use crate::platform::api::{self, Failure};
 use crate::platform::config::publicurl::Features;
 use crate::platform::db::Db;
+use crate::platform::http::client_addr::{self, TrustedProxies};
 use crate::platform::identity;
+use crate::platform::metrics::scrape::ScrapeAccess;
 use crate::platform::metrics::Registry;
 use crate::timestamp::Timestamp;
 
@@ -115,6 +117,10 @@ pub struct Deps {
     pub metadata_providers: MetadataProvidersFn,
     /// The metrics registry `/metrics` renders.
     pub metrics: Arc<Registry>,
+    /// The live trusted proxy list the client address resolver reads.
+    pub trusted_proxies: Arc<TrustedProxies>,
+    /// Who may read `/metrics`.
+    pub scrape_access: Arc<ScrapeAccess>,
     /// The dashboard's process memory figures; `None` reports none.
     pub memory: Option<Arc<dyn crate::admin::dashboard::MemoryStats>>,
     /// The settings service; when set, `GET` and `PATCH
@@ -228,6 +234,7 @@ impl RequestLog for TracingRequestLog {
             tracing::warn!(
                 request_id = %ids.id,
                 client_request_id = ids.client.as_deref(),
+                client_addr = ids.addr.map(tracing::field::display),
                 method = %method,
                 path = %path,
                 status = status,
@@ -240,6 +247,7 @@ impl RequestLog for TracingRequestLog {
             tracing::debug!(
                 request_id = %ids.id,
                 client_request_id = ids.client.as_deref(),
+                client_addr = ids.addr.map(tracing::field::display),
                 method = %method,
                 path = %path,
                 status = status,
@@ -255,6 +263,7 @@ impl RequestLog for TracingRequestLog {
         tracing::error!(
             request_id = %ids.id,
             client_request_id = ids.client.as_deref(),
+            client_addr = ids.addr.map(tracing::field::display),
             method = %method,
             path = %path,
             panic = %panic,
@@ -265,6 +274,7 @@ impl RequestLog for TracingRequestLog {
     fn internal_error(&self, ids: &RequestId, method: &str, path: &str, cause: &str) {
         tracing::error!(
             request_id = %ids.id,
+            client_addr = ids.addr.map(tracing::field::display),
             method = %method,
             path = %path,
             error = %cause,
@@ -286,7 +296,8 @@ impl RequestLog for TracingRequestLog {
 /// How much access a route needs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Level {
-    /// No session check: the health check, the sign-in endpoints, `/metrics`.
+    /// No session check: the health check and the sign-in endpoints.
+    /// `/metrics` checks its own rule in its handler.
     Public,
     /// A signed-in user.
     User,
@@ -299,6 +310,7 @@ pub struct Server {
     mux: api::Mux,
     auth: Arc<auth::Service>,
     metrics: Arc<Registry>,
+    trusted_proxies: Arc<TrustedProxies>,
     signin: Arc<crate::accounts::signin::SignIn>,
 }
 
@@ -381,9 +393,20 @@ impl Server {
             },
         );
         let registry = Arc::clone(&deps.metrics);
-        add(&mut mux, "GET /metrics", Level::Public, move |_request| {
+        let scrape = Arc::clone(&deps.scrape_access);
+        add(&mut mux, "GET /metrics", Level::Public, move |request| {
             let registry = Arc::clone(&registry);
+            let is_admin =
+                identity::user_from(request.extensions()).is_some_and(|user| user.is_admin);
+            let allowed = scrape.allows(
+                is_admin,
+                client_addr::client_addr(&request),
+                request.headers(),
+            );
             async move {
+                if !allowed {
+                    return api::write_error(api::no_endpoint().into());
+                }
                 let mut response = Response::new(Body::from(registry.render()));
                 response.headers_mut().insert(
                     header::CONTENT_TYPE,
@@ -611,6 +634,7 @@ impl Server {
         if let Some(settings) = deps.settings.clone() {
             crate::admin::settings::http::Handler::new(settings)
                 .with_passkeys(Arc::clone(&deps.passkeys))
+                .with_proxies(Arc::clone(&deps.trusted_proxies))
                 .routes(&mut mux);
         }
         if let Some(history) = deps.metrics_history.clone() {
@@ -781,6 +805,7 @@ impl Server {
             mux,
             auth,
             metrics: deps.metrics,
+            trusted_proxies: deps.trusted_proxies,
             signin,
         }
     }
@@ -801,11 +826,12 @@ impl Server {
         let state = AuthState {
             auth: Arc::clone(&self.auth),
         };
-        // `.layer` wraps inside-out, so the last one is outermost. The request
-        // id is outermost, so the metrics, the recoverer, the access log and
-        // the gate all run inside it and see the id. Then Go's order: metrics,
-        // so a panic answered with a 500 is counted; the recoverer; the access
-        // log; the gate.
+        // `.layer` wraps inside-out, so the last one is outermost. The client
+        // address is outermost, so every layer and handler can read it. The
+        // request id is next, so the metrics, the recoverer, the access log
+        // and the gate all run inside it and see the id. Then Go's order:
+        // metrics, so a panic answered with a 500 is counted; the recoverer;
+        // the access log; the gate.
         self.mux
             .router()
             .layer(axum::middleware::from_fn_with_state(state, authenticate))
@@ -822,6 +848,10 @@ impl Server {
                 crate::platform::metrics::http::track,
             ))
             .layer(axum::middleware::from_fn(api::requestid::assign))
+            .layer(axum::middleware::from_fn_with_state(
+                self.trusted_proxies,
+                client_addr::assign,
+            ))
     }
 }
 
@@ -1241,6 +1271,8 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
             })
         },
         metrics: Arc::clone(&app.metrics),
+        trusted_proxies: Arc::clone(&app.trusted_proxies),
+        scrape_access: Arc::clone(&app.scrape_access),
         memory: Some(Arc::clone(&app.memory)),
         settings: Some(Arc::clone(&app.settings)),
         metrics_history: Some(Arc::clone(&app.history)),
@@ -1712,7 +1744,7 @@ fn login_response(result: auth::LoginResult) -> LoginResponse {
 }
 
 async fn login(service: &auth::Service, request: Request) -> Response {
-    let peer = crate::admin::peer::peer_addr(&request).map(|addr| addr.ip());
+    let peer = client_addr::client_addr(&request);
     let body: LoginRequest = match api::decode_json(request).await {
         Ok(body) => body,
         Err(failure) => return api::write_error(failure),

@@ -63,8 +63,7 @@ pub fn access_token(
     ttl_s: i64,
     now_s: i64,
 ) -> Result<String, Unspecified> {
-    let mut id = [0u8; 16];
-    getrandom::getrandom(&mut id).map_err(|_| Unspecified)?;
+    let id = crate::platform::random::bytes::<16>();
     let claims = json!({
         "iss": issuer,
         "sub": user_id,

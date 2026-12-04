@@ -582,49 +582,6 @@ impl Env {
         }
     }
 
-    /// A request from a remote peer, for the loopback-only endpoints.
-    pub(crate) async fn call_remote(
-        &self,
-        method: Method,
-        target: &str,
-        user: Option<&str>,
-        body: Option<serde_json::Value>,
-    ) -> Reply {
-        let text = body.map(|value| value.to_string());
-        let mut request = Request::builder()
-            .method(method)
-            .uri(target)
-            .header("X-User", user.unwrap_or_default())
-            .header("X-Admin", "1")
-            .body(Body::from(text.unwrap_or_default()))
-            .expect("request");
-        request
-            .extensions_mut()
-            .insert(axum::extract::connect_info::ConnectInfo(
-                "203.0.113.9:1234".parse::<std::net::SocketAddr>().unwrap(),
-            ));
-        let response = self
-            .router
-            .clone()
-            .oneshot(request)
-            .await
-            .expect("response");
-        let status = response.status().as_u16();
-        let headers = response.headers().clone();
-        let body = response
-            .into_body()
-            .collect()
-            .await
-            .expect("body")
-            .to_bytes()
-            .to_vec();
-        Reply {
-            status,
-            headers,
-            body,
-        }
-    }
-
     /// A GET as the harness's signed-in user. The routes are `Level::User`, so
     /// every request the Go tests sent without an `X-User` still needs an
     /// identity here; `call` with `user: None` is the unauthenticated case.

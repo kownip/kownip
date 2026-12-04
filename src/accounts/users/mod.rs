@@ -13,6 +13,7 @@ use thiserror::Error;
 
 use crate::platform::db::{self, Db};
 use crate::platform::identity::SessionEnd;
+use crate::platform::random;
 use crate::timestamp::Timestamp;
 
 // --- model -------------------------------------------------------------
@@ -236,8 +237,7 @@ async fn verify_password_off_runtime(hash: String, password: &str) -> bool {
 
 /// Returns a PHC-formatted argon2id hash of `password`.
 pub fn hash_password(password: &str) -> Result<String> {
-    let mut salt = [0u8; ARGON_SALT_LEN];
-    getrandom::getrandom(&mut salt).map_err(|e| Error::Message(format!("read salt: {e}")))?;
+    let salt = random::bytes::<ARGON_SALT_LEN>();
     let key = argon_key(
         password.as_bytes(),
         &salt,
@@ -829,6 +829,8 @@ fn is_unique_violation(err: &db::Error) -> bool {
 /// returns evicts the entry at once, so on this instance the bound only covers
 /// writes made by another process.
 const SESSION_CACHE_TTL_MS: i64 = 30_000;
+/// Past this many cached sessions, an insert first drops the stale ones.
+const SESSION_CACHE_PRUNE_AT: usize = 1024;
 
 const USER_ID_BYTES: usize = 16;
 const SESSION_ID_BYTES: usize = 16;
@@ -851,6 +853,18 @@ pub struct Service {
     cache: Mutex<HashMap<String, CachedSession>>,
     /// Told whenever sessions end, for connections that outlive a request.
     ended: tokio::sync::broadcast::Sender<SessionEnd>,
+    /// Run whenever every session of a user is revoked.
+    revoked: std::sync::RwLock<Vec<std::sync::Arc<dyn SessionsRevoked>>>,
+}
+
+/// Work that must be done before a revocation of every session of a user
+/// reports success: a password change or reset, sign out everywhere, a
+/// disabled or demoted user. Other sign-ins the user holds (the refresh
+/// tokens of other apps) end with the sessions.
+#[async_trait::async_trait]
+pub trait SessionsRevoked: Send + Sync {
+    /// Every session of `user_id` was revoked.
+    async fn sessions_revoked(&self, user_id: &str) -> Result<()>;
 }
 
 #[derive(Clone)]
@@ -876,7 +890,29 @@ impl Service {
             admin_mu: tokio::sync::Mutex::new(()),
             cache: Mutex::new(HashMap::new()),
             ended: tokio::sync::broadcast::channel(256).0,
+            revoked: std::sync::RwLock::new(Vec::new()),
         }
+    }
+
+    /// Runs `hook` after every revocation of all of a user's sessions; its
+    /// error is the revocation's error.
+    pub fn on_sessions_revoked(&self, hook: std::sync::Arc<dyn SessionsRevoked>) {
+        self.revoked
+            .write()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(hook);
+    }
+
+    async fn sessions_revoked(&self, user_id: &str) -> Result<()> {
+        let hooks = self
+            .revoked
+            .read()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone();
+        for hook in hooks {
+            hook.sessions_revoked(user_id).await?;
+        }
+        Ok(())
     }
 
     /// Reports every session that ends from now on (sign-out, revocation, a
@@ -900,6 +936,11 @@ impl Service {
     /// The store, for callers that need a read the service does not offer.
     pub fn store(&self) -> &Store {
         &self.store
+    }
+
+    #[cfg(test)]
+    fn cached_sessions(&self) -> usize {
+        self.cache().len()
     }
 
     fn cache(&self) -> MutexGuard<'_, HashMap<String, CachedSession>> {
@@ -939,7 +980,7 @@ impl Service {
             validate_display_name(display_name)?;
         }
         let hash = hash_password_off_runtime(password).await?;
-        let id = new_id(USER_ID_BYTES)?;
+        let id = random::hex(USER_ID_BYTES);
         let display_name = if display_name.is_empty() {
             username.to_string()
         } else {
@@ -1074,6 +1115,7 @@ impl Service {
                 user_id: id.to_string(),
                 keep: None,
             });
+            self.sessions_revoked(id).await?;
         }
         self.store.user_by_id(id).await
     }
@@ -1098,7 +1140,8 @@ impl Service {
             user_id: id.to_string(),
             keep: Some(keep_session_id.to_string()),
         });
-        result
+        result?;
+        self.sessions_revoked(id).await
     }
 
     /// Validates `password` and replaces the stored hash of `id`.
@@ -1178,11 +1221,8 @@ impl Service {
         user_id: &str,
         ttl: crate::timestamp::Duration,
     ) -> Result<NewSession> {
-        let mut raw = [0u8; TOKEN_BYTES];
-        getrandom::getrandom(&mut raw)
-            .map_err(|e| Error::Message(format!("read session token: {e}")))?;
-        let token = URL_SAFE_NO_PAD.encode(raw);
-        let id = new_id(SESSION_ID_BYTES)?;
+        let token = URL_SAFE_NO_PAD.encode(random::bytes::<TOKEN_BYTES>());
+        let id = random::hex(SESSION_ID_BYTES);
         let now = (self.now)();
         let session = AuthSession {
             id,
@@ -1225,7 +1265,11 @@ impl Service {
             self.evict_token(&hash);
             return Err(Error::NotFound);
         }
-        self.cache().insert(
+        let mut cache = self.cache();
+        if cache.len() > SESSION_CACHE_PRUNE_AT {
+            cache.retain(|_, hit| now.since_ms(hit.cached_at) < SESSION_CACHE_TTL_MS);
+        }
+        cache.insert(
             hash,
             CachedSession {
                 session: session.clone(),
@@ -1265,7 +1309,8 @@ impl Service {
             user_id: user_id.to_string(),
             keep: None,
         });
-        result
+        result?;
+        self.sessions_revoked(user_id).await
     }
 
     /// Records activity on session `id`.
@@ -1321,13 +1366,6 @@ pub fn hash_token(token: &str) -> String {
     use sha2::Digest as _;
     let sum = sha2::Sha256::digest(token.as_bytes());
     hex::encode(sum)
-}
-
-/// `n` random bytes as hex.
-pub fn new_id(n: usize) -> Result<String> {
-    let mut bytes = vec![0u8; n];
-    getrandom::getrandom(&mut bytes).map_err(|e| Error::Message(format!("read id: {e}")))?;
-    Ok(hex::encode(bytes))
 }
 
 #[cfg(test)]

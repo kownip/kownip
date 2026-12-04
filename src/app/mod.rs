@@ -26,7 +26,9 @@ use crate::metadata;
 use crate::metadata::tmdb;
 use crate::platform::config::{self, Config, SettingValue};
 use crate::platform::db::{self, Db};
+use crate::platform::http::client_addr::{self, TrustedProxies};
 use crate::platform::logging::{self, Level};
+use crate::platform::metrics::scrape::ScrapeAccess;
 use crate::platform::metrics::Registry;
 use crate::platform::secrets::Secret;
 use crate::platform::tasks::{self, Scheduler};
@@ -236,6 +238,10 @@ pub struct App {
     pub owns_engine: bool,
     /// The live server name (`KOWNIP_SERVER_NAME`).
     server_name: Arc<Live<String>>,
+    /// The live trusted proxy list (`KOWNIP_SERVER_TRUSTED_PROXIES`).
+    pub trusted_proxies: Arc<TrustedProxies>,
+    /// Who may read `/metrics`, with the live `KOWNIP_METRICS_TOKEN`.
+    pub scrape_access: Arc<ScrapeAccess>,
     /// The live new-library scan schedule: an interval, cron text or `manual`.
     library_scan_schedule: Arc<Live<String>>,
     /// How long a link issued now stays valid, in nanoseconds.
@@ -292,6 +298,10 @@ impl App {
         }
         // 4. accounts, access and the catalog.
         let user_service = Arc::new(users::Service::new(users::Store::new(database.clone())));
+        user_service.on_sessions_revoked(Arc::new(crate::accounts::oidc::refresh::Refresh::new(
+            database.clone(),
+            Arc::new(Timestamp::now),
+        )));
         let access_service = Arc::new(access::Service::new(
             access::Store::new(database.clone()),
             Arc::clone(&user_service),
@@ -1211,6 +1221,8 @@ impl App {
         // (the resume thresholds are made with download ahead).
         let playback_defaults = Arc::new(selection::DefaultsHolder::new(selection_defaults(&cfg)));
         let server_name = Arc::new(Live::new(cfg.server_name.clone()));
+        let trusted_proxies = Arc::new(TrustedProxies::from_text(&cfg.trusted_proxies));
+        let scrape_access = Arc::new(ScrapeAccess::new(cfg.metrics_token.clone()));
         let signin = Arc::new(
             crate::accounts::signin::SignIn::open(
                 database.clone(),
@@ -1242,6 +1254,8 @@ impl App {
             thresholds: Arc::clone(&thresholds),
             defaults: Arc::clone(&playback_defaults),
             server_name: Arc::clone(&server_name),
+            trusted_proxies: Arc::clone(&trusted_proxies),
+            scrape_access: Arc::clone(&scrape_access),
             signin: Arc::clone(&signin),
             library_scan_schedule: Arc::clone(&library_scan_schedule),
             zone: Arc::clone(&server_zone),
@@ -1381,6 +1395,8 @@ impl App {
             log_handle,
             owns_engine,
             server_name,
+            trusted_proxies,
+            scrape_access,
             library_scan_schedule,
             playback_ttl,
             search_policy,
@@ -1698,6 +1714,8 @@ struct SettingsApplier {
     thresholds: Arc<progress::Thresholds>,
     defaults: Arc<selection::DefaultsHolder>,
     server_name: Arc<Live<String>>,
+    trusted_proxies: Arc<TrustedProxies>,
+    scrape_access: Arc<ScrapeAccess>,
     library_scan_schedule: Arc<Live<String>>,
     zone: Arc<crate::schedule::ServerZone>,
     changes: Arc<metadata::Tasks>,
@@ -1761,10 +1779,11 @@ impl Applier for SettingsApplier {
         }
     }
 
-    fn set_metadata_secret(&self, key: &str, secret: &Secret) {
+    fn set_secret(&self, key: &str, secret: &Secret) {
         match key {
             "KOWNIP_METADATA_TMDB_API_KEY" => self.tmdb.set_api_key(secret.clone()),
             "KOWNIP_METADATA_TVDB_API_KEY" => self.tvdb.set_api_key(secret.clone()),
+            "KOWNIP_METRICS_TOKEN" => self.scrape_access.set_token(secret.clone()),
             _ => {}
         }
     }
@@ -1824,6 +1843,9 @@ impl Applier for SettingsApplier {
     fn set_server_setting(&self, key: &str, value: &SettingValue) {
         match key {
             "KOWNIP_SERVER_NAME" => self.server_name.store(value.text().to_string()),
+            "KOWNIP_SERVER_TRUSTED_PROXIES" => self
+                .trusted_proxies
+                .set(client_addr::parse_list(value.text()).unwrap_or_default()),
             "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE" => {
                 self.library_scan_schedule.store(value.text().to_string())
             }
@@ -2276,9 +2298,7 @@ fn start_snapshots(
 /// A signing key for this run: 32 random bytes in hex. It is kept nowhere, so
 /// links issued before a restart stop verifying.
 fn generate_signing_key() -> Secret {
-    let mut key = [0u8; 32];
-    getrandom::getrandom(&mut key).expect("system random source");
-    Secret::new(hex::encode(key))
+    Secret::new(crate::platform::random::hex(32))
 }
 
 /// The credits model of `KOWNIP_SEGMENTS_CREDITS_MODEL` (kownip/moss#8):

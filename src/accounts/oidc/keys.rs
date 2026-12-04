@@ -212,7 +212,7 @@ async fn generate(db: &Db, dir: &Path, now: &users::Clock) -> Result<Fresh, KeyE
         .await
         .map_err(|e| KeyError::Crypto(format!("generate key: {e}")))?
         .map_err(|e| KeyError::Crypto(format!("generate key: {e}")))?;
-    let kid = users::new_id(8).map_err(|e| KeyError::Crypto(e.to_string()))?;
+    let kid = crate::platform::random::hex(8);
     let jwk = PublicJwk::of(&kid, &key);
     let path = key_path(dir, &kid);
     {

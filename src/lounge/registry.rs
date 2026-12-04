@@ -16,6 +16,7 @@ use super::metrics::Metrics;
 use super::names;
 use super::room::{Event, ListEntry, Room, RoomInit, SavedMember, Settings, UserId, ROOM_IDLE_END};
 use super::store::{RoomStore, StoreError};
+use crate::platform::random;
 use crate::timestamp::Timestamp;
 
 /// Characters of a join code.
@@ -69,26 +70,8 @@ pub struct Registry {
     shared: Arc<Shared>,
 }
 
-fn random_bytes<const N: usize>() -> [u8; N] {
-    let mut bytes = [0u8; N];
-    let _ = getrandom::getrandom(&mut bytes);
-    bytes
-}
-
-/// A random UUID version 4.
-fn new_id() -> String {
-    let mut b = random_bytes::<16>();
-    b[6] = (b[6] & 0x0f) | 0x40;
-    b[8] = (b[8] & 0x3f) | 0x80;
-    format!(
-        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
-        b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13],
-        b[14], b[15]
-    )
-}
-
 fn new_code() -> String {
-    random_bytes::<CODE_LEN>()
+    random::bytes::<CODE_LEN>()
         .iter()
         .map(|b| CODE_ALPHABET[usize::from(b & 31)] as char)
         .collect()
@@ -245,7 +228,7 @@ impl Registry {
                     .map(|h| h.snapshot_now().name)
                     .collect();
                 names::generate(&|n| taken.iter().any(|t| t == n), &mut |n| {
-                    usize::from(u16::from_le_bytes(random_bytes::<2>())) % n
+                    usize::from(u16::from_le_bytes(random::bytes::<2>())) % n
                 })
             }
         };
@@ -262,7 +245,7 @@ impl Registry {
         let room = Room::new(
             now,
             RoomInit {
-                id: new_id(),
+                id: random::uuid_v4(),
                 code,
                 host: host.clone(),
                 item_id: file.as_ref().map(|f| f.item_id.clone()),

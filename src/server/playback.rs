@@ -52,7 +52,7 @@ impl start::Sessions for StartSessions {
         session.video = opened.video.as_ref().map(session_video);
         session.audio = opened.audio.as_ref().map(session_audio);
         session.output = opened.output.as_ref().map(session_output);
-        self.registry.start(session, now).map_err(|e| e.to_string())
+        Ok(self.registry.start(session, now))
     }
 }
 
