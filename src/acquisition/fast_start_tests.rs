@@ -553,5 +553,22 @@ async fn the_sweep_keeps_live_layouts_and_skips_on_an_error() {
     assert_eq!(store.keys(), vec![live]);
 }
 
+/// The job result is an object tagged by `outcome`, never a bare string.
+#[test]
+fn outcomes_serialize_as_tagged_objects() {
+    assert_eq!(
+        serde_json::to_value(Outcome::Full).unwrap(),
+        serde_json::json!({"outcome": "full"})
+    );
+    assert_eq!(
+        serde_json::to_value(Outcome::Filled { bytes: 5 }).unwrap(),
+        serde_json::json!({"outcome": "filled", "bytes": 5})
+    );
+    assert_eq!(
+        serde_json::to_value(Outcome::NotUsenet).unwrap(),
+        serde_json::json!({"outcome": "not_usenet"})
+    );
+}
+
 #[path = "fast_start_http_tests.rs"]
 mod routes;

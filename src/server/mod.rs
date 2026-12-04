@@ -2104,6 +2104,8 @@ mod app_tests_online;
 #[cfg(test)]
 mod app_tests_strm;
 #[cfg(test)]
+mod job_result_spec_tests;
+#[cfg(test)]
 mod login_codes_tests;
 #[cfg(test)]
 mod oidc_flow_tests;
