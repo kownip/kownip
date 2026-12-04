@@ -542,20 +542,25 @@ async fn login_address_cap_spans_usernames() {
 }
 
 #[tokio::test]
-async fn login_from_loopback_keys_by_username() {
+async fn login_from_loopback_is_limited_like_any_address() {
     let h = Harness::new(ten_hours(), thirty_hours()).await;
     h.create_user("alice", false).await;
-    for peer in ["127.0.0.1", "::1", "::ffff:127.0.0.1", "127.0.0.2", "::1"] {
-        let _ = h.service.login_from("alice", "wrong", ip(peer)).await;
-        let _ = h.service.login_from("alice", "wrong", ip(peer)).await;
+    for _ in 0..10 {
+        let _ = h
+            .service
+            .login_from("alice", "wrong", ip("127.0.0.1"))
+            .await;
     }
-    // Ten failures from loopback forms count as one username, as with no
-    // address, and no address limit is kept for them.
     assert!(matches!(
-        h.service.login("alice", TEST_PASSWORD).await,
+        h.service
+            .login_from("alice", TEST_PASSWORD, ip("127.0.0.1"))
+            .await,
         Err(Error::TooManyAttempts(_))
     ));
-    assert!(h.service.addresses.blocked("127.0.0.1").is_none());
+    h.service
+        .login_from("alice", TEST_PASSWORD, ip("198.51.100.4"))
+        .await
+        .expect("another address");
 }
 
 #[test]

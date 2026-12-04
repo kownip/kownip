@@ -45,6 +45,7 @@ fn log_requests(dir: &Path, requests: &[(&str, &str)]) -> Arc<dyn Handle> {
                 let ids = RequestId {
                     id: (*request).to_string(),
                     client: None,
+                    addr: None,
                 };
                 requestid::scope(ids.clone(), async {
                     let span = tracing::info_span!(

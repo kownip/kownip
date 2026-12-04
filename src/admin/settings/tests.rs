@@ -1,12 +1,10 @@
 //! The Go tests of `internal/admin/settings`, ported.
 
 use std::collections::{BTreeMap, HashMap};
-use std::net::SocketAddr;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
-use axum::extract::connect_info::ConnectInfo;
 use http::{Method, Request, StatusCode};
 use http_body_util::BodyExt as _;
 use serde_json::value::RawValue;
@@ -713,18 +711,12 @@ fn new_test_handler() -> (Handler, Arc<FakeStore>, Arc<FakeApplier>) {
     (Handler::new(svc), store, applier)
 }
 
-fn request(method: Method, uri: &str, body: Option<&str>, peer: Option<&str>) -> Request<Body> {
-    let mut request = Request::builder()
+fn request(method: Method, uri: &str, body: Option<&str>) -> Request<Body> {
+    Request::builder()
         .method(method)
         .uri(uri)
         .body(Body::from(body.unwrap_or_default().to_string()))
-        .unwrap();
-    if let Some(peer) = peer {
-        request
-            .extensions_mut()
-            .insert(ConnectInfo(peer.parse::<SocketAddr>().unwrap()));
-    }
-    request
+        .unwrap()
 }
 
 async fn body_json(response: axum::response::Response) -> Value {
@@ -783,7 +775,7 @@ async fn work_dir_is_writable_in_list() {
     let (handler, _, _) = new_test_handler();
     let items = config_items(
         handler
-            .get(request(Method::GET, "/api/v1/admin/config", None, None))
+            .get(request(Method::GET, "/api/v1/admin/config", None))
             .await,
     )
     .await;
@@ -1249,11 +1241,11 @@ async fn get_config_lists_every_setting() {
     let (handler, _, _) = new_test_handler();
     let items = config_items(
         handler
-            .get(request(Method::GET, "/api/v1/admin/config", None, None))
+            .get(request(Method::GET, "/api/v1/admin/config", None))
             .await,
     )
     .await;
-    assert_eq!(items.len(), 91, "got {} settings", items.len());
+    assert_eq!(items.len(), 92, "got {} settings", items.len());
     for key in [
         "KOWNIP_EXPORT_NFS_ENABLED",
         "KOWNIP_EXPORT_NFS_PORT",
@@ -1329,46 +1321,67 @@ async fn get_config_lists_every_setting() {
 }
 
 #[tokio::test]
-async fn patch_config_from_non_loopback_is_forbidden() {
+async fn get_config_reports_the_last_untrusted_forwarder() {
+    use crate::platform::http::client_addr::{TrustedProxies, DEFAULT_TRUSTED_PROXIES};
+    let (handler, _, _) = new_test_handler();
+    let proxies = Arc::new(TrustedProxies::from_text(DEFAULT_TRUSTED_PROXIES));
+    let handler = handler.with_proxies(Arc::clone(&proxies));
+    let body = body_json(
+        handler
+            .get(request(Method::GET, "/api/v1/admin/config", None))
+            .await,
+    )
+    .await;
+    assert!(body.get("untrusted_proxy").is_none(), "{body}");
+
+    let mut headers = http::HeaderMap::new();
+    headers.insert("x-forwarded-for", "198.51.100.1".parse().unwrap());
+    proxies.resolve("10.0.3.100".parse().unwrap(), &headers);
+    let body = body_json(
+        handler
+            .get(request(Method::GET, "/api/v1/admin/config", None))
+            .await,
+    )
+    .await;
+    assert_eq!(body["untrusted_proxy"], json!("10.0.3.100"));
+}
+
+#[tokio::test]
+async fn patch_config_refuses_a_non_admin() {
+    use tower::ServiceExt as _;
     let (handler, store, applier) = new_test_handler();
-    let response = handler
-        .patch(request(
-            Method::PATCH,
-            "/api/v1/admin/config",
-            Some(r#"{"KOWNIP_TRANSCODE_MAX_STREAMS":3}"#),
-            Some("203.0.113.9:1234"),
-        ))
-        .await;
+    let mut mux = crate::platform::api::Mux::new();
+    handler.routes(&mut mux);
+    let mut request = request(
+        Method::PATCH,
+        "/api/v1/admin/config",
+        Some(r#"{"KOWNIP_TRANSCODE_MAX_STREAMS":3}"#),
+    );
+    crate::platform::identity::with_user(
+        request.extensions_mut(),
+        crate::platform::identity::User {
+            id: "u1".to_string(),
+            username: "viewer".to_string(),
+            display_name: "Viewer".to_string(),
+            is_admin: false,
+        },
+    );
+    let response = mux.router().oneshot(request).await.unwrap();
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     let body = body_json(response).await;
-    assert_eq!(body["error"]["code"], json!("loopback_only"));
+    assert_eq!(body["error"]["code"], json!("forbidden"));
     assert_eq!(store.applied(), 0);
     assert!(applier.applied().is_empty());
 }
 
 #[tokio::test]
-async fn get_config_from_non_loopback_is_open() {
-    let (handler, _, _) = new_test_handler();
-    let response = handler
-        .get(request(
-            Method::GET,
-            "/api/v1/admin/config",
-            None,
-            Some("203.0.113.9:1234"),
-        ))
-        .await;
-    assert_eq!(response.status(), StatusCode::OK);
-}
-
-#[tokio::test]
-async fn patch_config_from_loopback_applies() {
+async fn patch_config_applies() {
     let (handler, store, applier) = new_test_handler();
     let response = handler
         .patch(request(
             Method::PATCH,
             "/api/v1/admin/config",
             Some(r#"{"KOWNIP_TRANSCODE_MAX_STREAMS":4,"KOWNIP_SERVER_LOG_LEVEL":null}"#),
-            Some("127.0.0.1:5555"),
         ))
         .await;
     let items = config_items(response).await;
@@ -1387,7 +1400,6 @@ async fn patch_config_rejects_invalid_json() {
             Method::PATCH,
             "/api/v1/admin/config",
             Some(r#"{"KOWNIP_TRANSCODE_MAX_STREAMS":"#),
-            Some("127.0.0.1:5555"),
         ))
         .await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
@@ -1405,7 +1417,7 @@ async fn list_reports_a_store_failure_as_internal() {
     ));
     let handler = Handler::new(svc);
     let response = handler
-        .get(request(Method::GET, "/api/v1/admin/config", None, None))
+        .get(request(Method::GET, "/api/v1/admin/config", None))
         .await;
     assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
 }
@@ -1424,7 +1436,6 @@ async fn a_patched_secret_is_stored_and_never_returned() {
             Some(&format!(
                 r#"{{"KOWNIP_METADATA_TMDB_API_KEY":"  {SECRET}  "}}"#
             )),
-            Some("127.0.0.1:5555"),
         ))
         .await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -1447,7 +1458,7 @@ async fn a_patched_secret_is_stored_and_never_returned() {
     );
 
     let response = handler
-        .get(request(Method::GET, "/api/v1/admin/config", None, None))
+        .get(request(Method::GET, "/api/v1/admin/config", None))
         .await;
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
     assert!(

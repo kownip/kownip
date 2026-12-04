@@ -491,6 +491,15 @@ fn registry() -> Vec<Setting> {
         .writable()
         .default_value(""),
         setting(
+            "admin.settings.server.trusted_proxies",
+            "Trusted proxies",
+            "server",
+            SettingType::Str,
+            "IP addresses or ranges (CIDR), one per line. The default trusts this computer (127.0.0.1 and ::1).",
+        )
+        .default_value(crate::platform::http::client_addr::DEFAULT_TRUSTED_PROXIES)
+        .writable(),
+        setting(
             "admin.settings.server.timezone",
             "Server time zone",
             "server",
@@ -1237,6 +1246,13 @@ impl Setting {
                     .map(|u| SettingValue::Text(u.as_str()))
                     .map_err(|e| Error::msg(format!("KOWNIP_SERVER_PUBLIC_URL {e}")))
             }
+            SettingType::Str if self.key == "KOWNIP_SERVER_TRUSTED_PROXIES" => {
+                crate::platform::http::client_addr::parse_list(raw)
+                    .map(|nets| {
+                        SettingValue::Text(crate::platform::http::client_addr::format_list(&nets))
+                    })
+                    .map_err(|e| Error::msg(format!("KOWNIP_SERVER_TRUSTED_PROXIES: {e}")))
+            }
             SettingType::Str if self.key == "KOWNIP_EXPORT_STRM_BASE_URL" => {
                 if raw.trim().is_empty() {
                     return Ok(SettingValue::Text(String::new()));
@@ -1508,6 +1524,7 @@ pub(super) fn apply_value(cfg: &mut Config, key: &str, v: &SettingValue) {
         }
         "KOWNIP_SERVER_NAME" => cfg.server_name = text.to_string(),
         "KOWNIP_SERVER_PUBLIC_URL" => cfg.public_url = text.to_string(),
+        "KOWNIP_SERVER_TRUSTED_PROXIES" => cfg.trusted_proxies = text.to_string(),
         "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE" => cfg.library_scan_schedule = text.to_string(),
         "KOWNIP_MEDIA_DIR" => cfg.media_dir = text.to_string(),
         "KOWNIP_EXPORT_STRM_ENABLED" => cfg.export_strm_enabled = text == "true",
@@ -1702,6 +1719,7 @@ mod tests {
             "KOWNIP_PLAYBACK_RESUME_MAX_PERCENT",
             "KOWNIP_SERVER_NAME",
             "KOWNIP_SERVER_PUBLIC_URL",
+            "KOWNIP_SERVER_TRUSTED_PROXIES",
             "KOWNIP_SERVER_TIMEZONE",
             "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE",
             "KOWNIP_MEDIA_DIR",
@@ -1805,6 +1823,7 @@ mod tests {
             "KOWNIP_METADATA_TMDB_TASK_SHARE",
             "KOWNIP_METADATA_TMDB_API_KEY",
             "KOWNIP_METADATA_TVDB_API_KEY",
+            "KOWNIP_SERVER_TRUSTED_PROXIES",
             "KOWNIP_EXPORT_STRM_ENABLED",
             "KOWNIP_EXPORT_STRM_DIR",
             "KOWNIP_EXPORT_STRM_KEY",
@@ -1835,6 +1854,17 @@ mod tests {
                 Some(SettingValue::Text(String::new())),
             ),
             ("KOWNIP_SERVER_PUBLIC_URL", "ftp://x", None),
+            (
+                "KOWNIP_SERVER_TRUSTED_PROXIES",
+                "10.0.3.100\n127.0.0.0/8,::1",
+                Some(SettingValue::Text("10.0.3.100, 127.0.0.0/8, ::1".into())),
+            ),
+            (
+                "KOWNIP_SERVER_TRUSTED_PROXIES",
+                "",
+                Some(SettingValue::Text(String::new())),
+            ),
+            ("KOWNIP_SERVER_TRUSTED_PROXIES", "proxy.local", None),
             (
                 "KOWNIP_JOBS_DISK_SLOTS",
                 "8",

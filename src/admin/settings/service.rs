@@ -492,6 +492,7 @@ impl Service {
             | "KOWNIP_ACCOUNTS_SIGNIN_METHODS"
             | "KOWNIP_SIGNIN_ARTWORK" => applier.set_signin_setting(r.key(), &r.value),
             "KOWNIP_SERVER_NAME"
+            | "KOWNIP_SERVER_TRUSTED_PROXIES"
             | "KOWNIP_SERVER_TIMEZONE"
             | "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE" => {
                 applier.set_server_setting(r.key(), &r.value)

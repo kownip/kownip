@@ -142,19 +142,17 @@ impl Service {
 
     /// [`Service::login`] from the client address `peer`.
     ///
-    /// From a non-loopback address, failures count against the username on that
+    /// With a known address, failures count against the username on that
     /// address, so a stranger cannot lock an account for everyone, and against
     /// the address across all usernames, so one client cannot try many names.
-    /// From a loopback address or an unknown one, failures count against the
-    /// username alone: behind a reverse proxy on the same host every client
-    /// looks like loopback, and one shared address must not lock everyone out.
+    /// With no known address, failures count against the username alone.
     pub async fn login_from(
         &self,
         username: &str,
         password: &str,
         peer: Option<std::net::IpAddr>,
     ) -> Result<LoginResult> {
-        let address = peer.filter(|ip| !is_loopback_ip(*ip)).map(address_key);
+        let address = peer.map(address_key);
         let account = match &address {
             Some(address) => format!("{username}@{address}"),
             None => username.to_string(),
@@ -402,16 +400,6 @@ impl Limiter {
     /// Forgets the failures of `username`, so a success starts it clean.
     pub fn reset(&self, username: &str) {
         self.entries().remove(&username.to_lowercase());
-    }
-}
-
-/// Whether `ip` is a loopback address, an IPv4-mapped one included.
-fn is_loopback_ip(ip: std::net::IpAddr) -> bool {
-    match ip {
-        std::net::IpAddr::V4(v4) => v4.is_loopback(),
-        std::net::IpAddr::V6(v6) => v6
-            .to_ipv4_mapped()
-            .map_or(v6.is_loopback(), |v4| v4.is_loopback()),
     }
 }
 

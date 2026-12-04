@@ -1,6 +1,5 @@
 //! Command moss runs the media server. Port of `cmd/moss`.
 
-use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
 use moss::admin::dashboard::{Memory, MemoryStats};
@@ -189,13 +188,6 @@ async fn serve_on(
             .map_err(|e| format!("listen {}: {e}", cfg.http_addr))?,
     };
     let local = listener.local_addr().map_err(|e| e.to_string())?;
-    if !is_loopback(local) {
-        note(
-            "listening on a non-loopback address: anyone who can reach it can read and add \
-             libraries and stream their files (no authentication is configured)",
-            true,
-        );
-    }
 
     let server = moss::server::from_app(&app).await;
     let signin = server.signin();
@@ -259,7 +251,7 @@ async fn accept_loop(
         let service = service_fn(move |mut request: hyper::Request<hyper::body::Incoming>| {
             let router = router.clone();
             async move {
-                // The loopback-only handlers read the real peer address.
+                // The client address resolver reads the socket peer.
                 request
                     .extensions_mut()
                     .insert(axum::extract::connect_info::ConnectInfo(peer));
@@ -312,13 +304,6 @@ async fn wait_for_signal() {
     {
         let _ = tokio::signal::ctrl_c().await;
     }
-}
-
-/// Whether a host:port address only accepts local clients, as Go's
-/// `isLoopback` for `net.Listen`'s address.
-fn is_loopback(addr: SocketAddr) -> bool {
-    let ip: IpAddr = addr.ip();
-    moss::admin::peer::is_loopback(Some(SocketAddr::new(ip, 0)))
 }
 
 /// The dashboard's process memory: jemalloc's allocated and resident bytes.

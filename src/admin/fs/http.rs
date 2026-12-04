@@ -7,8 +7,7 @@ use axum::response::Response;
 use http::StatusCode;
 use serde::Serialize;
 
-use crate::admin::peer;
-use crate::platform::api::{self, Failure, Query};
+use crate::platform::api::{self, Query};
 use crate::server::{add, Level};
 
 use super::service::{Listing, Service, MAX_ENTRIES};
@@ -44,14 +43,6 @@ impl Handler {
     }
 
     pub(crate) async fn list(&self, request: Request) -> Response {
-        // A directory listing is served only to the machine running moss, like
-        // settings writes. It names host directories.
-        if !peer::request_is_loopback(&request) {
-            return api::write_error(Failure::Api(api::error(
-                api::ErrorCode::LoopbackOnly,
-                "the directory browser is available only from a loopback address until accounts exist",
-            )));
-        }
         let values = match Query::parse(request.uri().query().unwrap_or_default()) {
             Ok(values) => values,
             Err(failure) => return api::write_error(failure),

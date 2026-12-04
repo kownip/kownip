@@ -3041,6 +3041,7 @@ dependencies = [
  "infinidysk-stream",
  "infinidysk-testkit",
  "infinidysk-vfs",
+ "ipnet",
  "itoa",
  "librqbit",
  "md-5",

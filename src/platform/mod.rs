@@ -6,6 +6,7 @@ pub mod api;
 pub mod config;
 pub mod db;
 pub mod hooks;
+pub mod http;
 pub mod identity;
 pub mod languagecode;
 pub mod logging;

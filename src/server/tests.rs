@@ -644,6 +644,11 @@ async fn test_deps() -> DepsFixture {
         ))),
         version: "test".to_string(),
         metrics: Arc::new(Registry::new()),
+        trusted_proxies: Arc::new(
+            crate::platform::http::client_addr::TrustedProxies::from_text(
+                crate::platform::http::client_addr::DEFAULT_TRUSTED_PROXIES,
+            ),
+        ),
     };
     DepsFixture {
         deps,
@@ -791,6 +796,11 @@ fn test_server_logging_to(
         issues: None,
         version: "test".to_string(),
         metrics: Arc::new(Registry::new()),
+        trusted_proxies: Arc::new(
+            crate::platform::http::client_addr::TrustedProxies::from_text(
+                crate::platform::http::client_addr::DEFAULT_TRUSTED_PROXIES,
+            ),
+        ),
     };
     let _ = access_service;
     TestServer {
@@ -851,6 +861,32 @@ impl TestServer {
         let request = builder
             .body(Body::from(body.unwrap_or_default().to_string()))
             .expect("request");
+        self.send(request).await
+    }
+
+    /// Sends `request` as a connection from `peer` would, with
+    /// `X-Forwarded-For: forwarded_for` when it is set.
+    pub(crate) async fn send_from(
+        &self,
+        peer: &str,
+        forwarded_for: Option<&str>,
+        mut request: Request<Body>,
+    ) -> TestResponse {
+        request
+            .extensions_mut()
+            .insert(axum::extract::connect_info::ConnectInfo(
+                peer.parse::<std::net::SocketAddr>().expect("peer"),
+            ));
+        if let Some(chain) = forwarded_for {
+            request.headers_mut().insert(
+                "x-forwarded-for",
+                http::HeaderValue::from_str(chain).expect("header"),
+            );
+        }
+        self.send(request).await
+    }
+
+    pub(crate) async fn send(&self, request: Request<Body>) -> TestResponse {
         let response = self
             .router
             .clone()
@@ -1043,6 +1079,66 @@ async fn login_failures_are_identical_and_limited() {
     assert_eq!(limited.status, 429);
     assert_eq!(limited.error_code(), "too_many_attempts");
     assert_eq!(limited.header(header::RETRY_AFTER), "60");
+}
+
+fn login_request(username: &str, password: &str) -> Request<Body> {
+    Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/auth/login")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(format!(
+            r#"{{"username":"{username}","password":"{password}"}}"#
+        )))
+        .expect("request")
+}
+
+#[tokio::test]
+async fn clients_behind_one_trusted_proxy_have_their_own_address_limit() {
+    let server = test_server(false).await;
+    server.create_user("alice", false).await;
+    for n in 0..30 {
+        let response = server
+            .send_from(
+                "127.0.0.1:40000",
+                Some("203.0.113.9"),
+                login_request(&format!("guess{n}"), "wrong password"),
+            )
+            .await;
+        assert_eq!(response.status, 401, "guess {n}");
+    }
+    let limited = server
+        .send_from(
+            "127.0.0.1:40000",
+            Some("203.0.113.9"),
+            login_request("alice", "correct horse battery"),
+        )
+        .await;
+    assert_eq!(limited.status, 429);
+    assert_eq!(limited.error_code(), "too_many_attempts");
+    let other = server
+        .send_from(
+            "127.0.0.1:40000",
+            Some("198.51.100.4"),
+            login_request("alice", "correct horse battery"),
+        )
+        .await;
+    assert_eq!(
+        other.status,
+        200,
+        "{}",
+        String::from_utf8_lossy(&other.body)
+    );
+    let spoofed = server
+        .send_from(
+            "203.0.113.9:5555",
+            Some("192.0.2.1"),
+            login_request("alice", "correct horse battery"),
+        )
+        .await;
+    assert_eq!(
+        spoofed.status, 429,
+        "a direct client cannot pick its address"
+    );
 }
 
 #[tokio::test]

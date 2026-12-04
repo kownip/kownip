@@ -1,10 +1,8 @@
 //! The Go tests of `internal/admin/fs`, ported.
 
-use std::net::SocketAddr;
 use std::path::Path;
 
 use axum::body::Body;
-use axum::extract::connect_info::ConnectInfo;
 use http::{Method, Request, StatusCode};
 use http_body_util::BodyExt as _;
 use serde_json::Value;
@@ -276,22 +274,16 @@ fn esc(path: &str) -> String {
     percent_encoding::utf8_percent_encode(path, percent_encoding::NON_ALPHANUMERIC).to_string()
 }
 
-fn request(query: &str, peer: Option<&str>) -> Request<Body> {
-    let mut request = Request::builder()
+fn request(query: &str) -> Request<Body> {
+    Request::builder()
         .method(Method::GET)
         .uri(format!("/api/v1/admin/fs{query}"))
         .body(Body::empty())
-        .unwrap();
-    request.extensions_mut().insert(ConnectInfo(
-        peer.unwrap_or("127.0.0.1:5555")
-            .parse::<SocketAddr>()
-            .unwrap(),
-    ));
-    request
+        .unwrap()
 }
 
-async fn get(handler: &Handler, query: &str, peer: Option<&str>) -> (StatusCode, Value, Vec<u8>) {
-    let response = handler.list(request(query, peer)).await;
+async fn get(handler: &Handler, query: &str) -> (StatusCode, Value, Vec<u8>) {
+    let response = handler.list(request(query)).await;
     let status = response.status();
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
     let value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
@@ -300,7 +292,7 @@ async fn get(handler: &Handler, query: &str, peer: Option<&str>) -> (StatusCode,
 
 #[tokio::test]
 async fn http_defaults_to_root() {
-    let (status, body, _) = get(&Handler::new(), "", None).await;
+    let (status, body, _) = get(&Handler::new(), "").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["path"], "/");
     assert!(body["parent"].is_null());
@@ -311,12 +303,7 @@ async fn http_defaults_to_root() {
 #[tokio::test]
 async fn http_shape() {
     let root = tree();
-    let (status, _, raw) = get(
-        &Handler::new(),
-        &format!("?path={}", esc(&root.join("a"))),
-        None,
-    )
-    .await;
+    let (status, _, raw) = get(&Handler::new(), &format!("?path={}", esc(&root.join("a")))).await;
     assert_eq!(status, StatusCode::OK);
     let want = format!(
         r#"{{"path":"{}","parent":"{}","entries":[{{"name":"nested","path":"{}"}}],"truncated":false}}"#,
@@ -330,12 +317,7 @@ async fn http_shape() {
 #[tokio::test]
 async fn http_empty_entries_is_array() {
     let root = tree();
-    let (_, body, raw) = get(
-        &Handler::new(),
-        &format!("?path={}", esc(&root.join("b"))),
-        None,
-    )
-    .await;
+    let (_, body, raw) = get(&Handler::new(), &format!("?path={}", esc(&root.join("b")))).await;
     assert!(
         body["entries"].is_array(),
         "entries = null in {}",
@@ -379,7 +361,7 @@ async fn http_errors() {
         ),
     ];
     for (name, path, want_status, code) in cases {
-        let (status, body, _) = get(&Handler::new(), &format!("?path={}", esc(path)), None).await;
+        let (status, body, _) = get(&Handler::new(), &format!("?path={}", esc(path))).await;
         assert_eq!(status, *want_status, "{name}");
         assert_eq!(body["error"]["code"], *code, "{name}");
     }
@@ -390,7 +372,7 @@ async fn http_errors() {
         (String::new(), "absolute_path", "missing"),
         (root.join("file.txt"), "directory", "invalid"),
     ] {
-        let (_, body, _) = get(&Handler::new(), &format!("?path={}", esc(&path)), None).await;
+        let (_, body, _) = get(&Handler::new(), &format!("?path={}", esc(&path))).await;
         assert_eq!(
             body["error"]["details"],
             serde_json::json!({"field": "path", "expected": expected, "got_kind": got}),
@@ -400,25 +382,25 @@ async fn http_errors() {
 }
 
 #[tokio::test]
-async fn http_loopback_only() {
-    let (status, body, _) = get(&Handler::new(), "", Some("203.0.113.9:1234")).await;
-    assert_eq!(status, StatusCode::FORBIDDEN);
-    assert_eq!(body["error"]["code"], "loopback_only");
-}
-
-#[test]
-fn peer_loopback() {
-    use crate::admin::peer::host_is_loopback;
-    for (addr, want) in [
-        ("127.0.0.1", true),
-        ("::1", true),
-        ("localhost", true),
-        ("203.0.113.9", false),
-        ("10.0.0.2", false),
-        ("not-an-address", false),
-    ] {
-        assert_eq!(host_is_loopback(addr), want, "{addr}");
-    }
+async fn http_refuses_a_non_admin() {
+    use tower::ServiceExt as _;
+    let mut mux = crate::platform::api::Mux::new();
+    Handler::new().routes(&mut mux);
+    let mut request = request("");
+    crate::platform::identity::with_user(
+        request.extensions_mut(),
+        crate::platform::identity::User {
+            id: "u1".to_string(),
+            username: "viewer".to_string(),
+            display_name: "Viewer".to_string(),
+            is_admin: false,
+        },
+    );
+    let response = mux.router().oneshot(request).await.unwrap();
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let body: Value = serde_json::from_slice(&bytes).unwrap();
+    assert_eq!(body["error"]["code"], "forbidden");
 }
 
 /// A `Listing` is comparable, so the value shape can be asserted directly.

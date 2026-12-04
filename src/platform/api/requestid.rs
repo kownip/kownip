@@ -26,6 +26,9 @@ pub struct RequestId {
     pub id: String,
     /// The `X-Request-Id` the client sent, cleaned. Log only.
     pub client: Option<String>,
+    /// The client address
+    /// ([`crate::platform::http::client_addr::client_addr`]). Log only.
+    pub addr: Option<std::net::IpAddr>,
 }
 
 /// The ids of the current request, if this task serves one.
@@ -83,6 +86,7 @@ pub async fn assign(request: Request, next: Next) -> Response {
     let ids = RequestId {
         id: new_id(),
         client: request.headers().get(&HEADER).and_then(clean_client_id),
+        addr: crate::platform::http::client_addr::client_addr(&request),
     };
     let header = HeaderValue::from_str(&ids.id).ok();
     // The request span carries the ids into every event of the request,

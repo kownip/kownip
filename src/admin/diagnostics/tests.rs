@@ -48,6 +48,7 @@ fn log_requests(dir: &Path) -> Arc<dyn Handle> {
             let ids = RequestId {
                 id: "req-1".to_string(),
                 client: None,
+                addr: None,
             };
             requestid::scope(ids.clone(), async {
                 let span = tracing::info_span!(
@@ -81,6 +82,7 @@ fn log_requests(dir: &Path) -> Arc<dyn Handle> {
                 RequestId {
                     id: "req-2".to_string(),
                     client: None,
+                    addr: None,
                 },
                 async { tracing::warn!(target: "moss::server", "other request") },
             )

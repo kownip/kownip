@@ -11,11 +11,11 @@ use serde_json::Value;
 
 use crate::platform::api::{self, Failure};
 use crate::platform::config::{Resolved, SettingType, SettingValue, Source};
+use crate::platform::http::client_addr::TrustedProxies;
 use crate::platform::identity;
 use crate::server::{add, Level};
 
 use super::service::Service;
-use crate::admin::peer;
 
 const SIGNIN_METHODS_KEY: &str = "KOWNIP_ACCOUNTS_SIGNIN_METHODS";
 
@@ -23,6 +23,7 @@ const SIGNIN_METHODS_KEY: &str = "KOWNIP_ACCOUNTS_SIGNIN_METHODS";
 pub struct Handler {
     svc: Arc<Service>,
     passkeys: Option<Arc<crate::accounts::passkeys::Service>>,
+    proxies: Option<Arc<TrustedProxies>>,
 }
 
 impl Handler {
@@ -31,6 +32,24 @@ impl Handler {
         Handler {
             svc,
             passkeys: None,
+            proxies: None,
+        }
+    }
+
+    /// Reports the last untrusted address that sent `X-Forwarded-For`.
+    pub fn with_proxies(mut self, proxies: Arc<TrustedProxies>) -> Handler {
+        self.proxies = Some(proxies);
+        self
+    }
+
+    fn to_json(&self, resolved: &[Resolved]) -> ConfigJson {
+        ConfigJson {
+            items: resolved.iter().map(item_json).collect(),
+            untrusted_proxy: self
+                .proxies
+                .as_ref()
+                .and_then(|proxies| proxies.untrusted_forwarder())
+                .map(|ip| ip.to_string()),
         }
     }
 
@@ -102,20 +121,12 @@ impl Handler {
 
     pub(crate) async fn get(&self, _request: Request) -> Response {
         match self.svc.get().await {
-            Ok(resolved) => api::write_json(StatusCode::OK, &to_json(&resolved)),
+            Ok(resolved) => api::write_json(StatusCode::OK, &self.to_json(&resolved)),
             Err(failure) => api::write_error(failure),
         }
     }
 
     pub(crate) async fn patch(&self, request: Request) -> Response {
-        // A settings write is accepted only from the machine running moss. GET
-        // is open, like the rest of the read API.
-        if !peer::request_is_loopback(&request) {
-            return api::write_error(Failure::Api(api::error(
-                api::ErrorCode::LoopbackOnly,
-                "settings can be changed only from a loopback address until accounts exist",
-            )));
-        }
         let caller = identity::user_from(request.extensions()).map(|u| u.id.clone());
         let patch: std::collections::BTreeMap<String, Box<serde_json::value::RawValue>> =
             match api::decode_json(request).await {
@@ -126,7 +137,7 @@ impl Handler {
             return api::write_error(failure);
         }
         match self.svc.patch(patch).await {
-            Ok(resolved) => api::write_json(StatusCode::OK, &to_json(&resolved)),
+            Ok(resolved) => api::write_json(StatusCode::OK, &self.to_json(&resolved)),
             Err(failure) => api::write_error(failure),
         }
     }
@@ -164,11 +175,8 @@ struct SettingJson {
 #[derive(Serialize)]
 struct ConfigJson {
     items: Vec<SettingJson>,
-}
-
-fn to_json(resolved: &[Resolved]) -> ConfigJson {
-    let items = resolved.iter().map(item_json).collect();
-    ConfigJson { items }
+    #[serde(skip_serializing_if = "Option::is_none")]
+    untrusted_proxy: Option<String>,
 }
 
 fn item_json(r: &Resolved) -> SettingJson {
