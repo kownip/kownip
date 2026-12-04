@@ -100,3 +100,14 @@ and the dashboard poll-interval guidance (`API.md`).
 `DESIGN.md` 193-223: light mode, monospace, gradient button, indigo accent, tools to avoid; the `DESIGN.md` rename.
 `DISCUSSION.md` topics still `open` (A5, A7, B1-B3, B6, C2, C3, D1, D3, E2, E3, F1, F2, G1-G13 parked, H4, H5);
 several are stale against the code (stack decided, `web/` gone, viewing client built).
+
+## Flaky tests in the full kow run
+
+`npm test` (all workspaces, parallel) sometimes fails tests that pass when their file runs alone. Seen on 2026-12-03:
+`Apps.test.tsx` (a confidential app shows its secret once), `Jobs.test.tsx` (empty list), `Login.test.tsx` (signing in
+opens the page that was asked for) in one run; 43 tests in `PlayerHost`, `Libraries`, `Naming`, `SchedulerPages` and
+`HomePage` in another. A second full run passed each time. The cause is not known yet; likely a wait or timeout that
+holds on an idle machine but not under the full parallel load. Find the cause per test (do not raise timeouts or add
+retries to hide it).
+
+Gate: the full `npm test` passes five runs in a row on a loaded machine; each fix names its cause.

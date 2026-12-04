@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { useTitleSnap } from './useTitleSnap'
-import { useNavigate, useSearchParams } from 'react-router'
+import { Link, useNavigate, useSearchParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AddIcon, AudioIcon, BackIcon, CheckIcon, ChevronIcon, DisclosureChevronIcon, DotsIcon, Drawer, Hero, HeroActions, HeroButton, HeroDivider, HeroIconButton, HeroTitle, HeroMenu, HeroSelector, DownloadIcon, InfoIcon, Menu, PlayIcon, RefreshIcon, SearchIcon, SkeletonBar, SubtitlesIcon, UserIcon,
@@ -988,6 +988,12 @@ function CompactTitleHeader({ children, action, trailing }: { children: ReactNod
   )
 }
 
+/** The library's name, linking to its page when known and the title is real; plain text otherwise. */
+function LibraryLink({ info, library, fallback }: { info: Movie | Series; library?: string; fallback?: string }) {
+  if (library && !isDemo(info.id)) return <Link className="td-crumb-link" to={`/library/${encodeURIComponent(info.library_id)}`}>{library}</Link>
+  return <>{library ?? fallback}</>
+}
+
 function TitleHero({ info, kind, library, picture, collapsed, onToggle, onSearchMonitored, wanted, openAction, children }: {
   info: Movie | Series; kind: 'movie' | 'series'; library?: string; picture?: string
   collapsed: boolean; onToggle: (animate: boolean) => void; children: (toggle: ReactNode) => ReactNode
@@ -1047,7 +1053,7 @@ function TitleHero({ info, kind, library, picture, collapsed, onToggle, onSearch
   if (collapsed) return (
     <CompactTitleHeader action={toggle} trailing={<TitleActions kind={kind} mode="compact" onSearchMonitored={onSearchMonitored} wanted={wanted} open={openAction} />}>
       <h1>{info.title}</h1>
-      <p className="td-facts">{info.year ? <span>{info.year}</span> : null}<span>{seasons}</span></p>
+      <p className="td-facts">{library ? <span><LibraryLink info={info} library={library} /></span> : null}{info.year ? <span>{info.year}</span> : null}<span>{seasons}</span></p>
     </CompactTitleHeader>
   )
   const facts: Array<[ReactNode, string?]> = [
@@ -1064,7 +1070,7 @@ function TitleHero({ info, kind, library, picture, collapsed, onToggle, onSearch
       stop={cut || open ? { label: 'Summary', expanded: open, onToggle: () => setOpen((o) => !o) } : undefined}
       top={<>
         <button type="button" className="td-back quiet" data-material="control" onClick={() => closeTitle(navigate)}><BackIcon />Back</button>
-        <span className="td-crumb">{library ?? (kind === 'series' ? 'Series' : 'Movies')} › {info.title}</span>
+        <span className="td-crumb"><LibraryLink info={info} library={library} fallback={kind === 'series' ? 'Series' : 'Movies'} /> › {info.title}</span>
       </>}
     >
       <HeroTitle key={logo} title={info.title} src={logo} />
