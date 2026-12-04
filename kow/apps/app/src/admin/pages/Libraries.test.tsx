@@ -286,7 +286,7 @@ test('changes in expanded details save and the row actions target that library',
   expect(screen.getByTestId('where')).toHaveTextContent('/library/a')
 })
 
-test('the edit drawer holds only the editable form, with no details, counts, jobs or remove section', async () => {
+test('the edit modal holds only the editable form, with no details, counts, jobs or remove section', async () => {
   standard()
   renderLibraries()
   await screen.findByText('Films')
@@ -296,8 +296,11 @@ test('the edit drawer holds only the editable form, with no details, counts, job
   const dialog = await screen.findByRole('dialog', { name: 'Edit Films' })
   expect(within(dialog).getByLabelText('Name')).toHaveValue('Films')
   expect(within(dialog).getByRole('button', { name: 'Scan schedule: Every 6 hours' })).toBeInTheDocument()
-  expect(within(dialog).getByLabelText('Kind')).toHaveAttribute('readonly')
-  expect(within(dialog).getByLabelText('Root path')).toHaveAttribute('readonly')
+  // Kind and root path are read-only facts, not fields.
+  const location = within(dialog).getByLabelText('Fixed at creation')
+  expect(within(location).getByText('Kind').nextElementSibling).toHaveTextContent('Movies')
+  expect(within(location).getByText('Root path').nextElementSibling).toHaveTextContent('/media/a')
+  expect(within(dialog).queryByRole('textbox', { name: /Kind|Root path/ })).toBeNull()
   expect(within(dialog).getByText(/kownip fixes the kind and root path at creation/)).toBeInTheDocument()
   expect(within(dialog).getByRole('button', { name: 'Save' })).toBeInTheDocument()
 
@@ -308,7 +311,10 @@ test('the edit drawer holds only the editable form, with no details, counts, job
   expect(within(dialog).queryByRole('heading', { name: 'Remove' })).toBeNull()
   expect(within(dialog).queryByText('Last scan')).toBeNull()
   expect(within(dialog).queryByRole('button', { name: 'Remove library' })).toBeNull()
-  expect(dialog.querySelectorAll('.drawer-section')).toHaveLength(1)
+  // A centred modal with two groups: what can change, then where the library is.
+  expect(dialog.querySelector('.drawer-modal')).not.toBeNull()
+  expect(within(dialog).getAllByRole('group').map((g) => g.querySelector('legend')?.textContent)).toEqual(['General', 'Options', 'Location'])
+  expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeInTheDocument()
 })
 
 test('pointer and keyboard clicks toggle one expanded library at a time', async () => {
@@ -1204,8 +1210,11 @@ test('the edit form PATCHes the name and interval and leaves kind and root path 
   fireEvent.click(screen.getByRole('menuitem', { name: 'Edit library' }))
   const dialog = await screen.findByRole('dialog', { name: 'Edit Films' })
 
-  expect(within(dialog).getByLabelText('Kind')).toHaveAttribute('readonly')
-  expect(within(dialog).getByLabelText('Root path')).toHaveAttribute('readonly')
+  // Kind and root path are read-only facts, not fields.
+  const location = within(dialog).getByLabelText('Fixed at creation')
+  expect(within(location).getByText('Kind').nextElementSibling).toHaveTextContent('Movies')
+  expect(within(location).getByText('Root path').nextElementSibling).toHaveTextContent('/media/a')
+  expect(within(dialog).queryByRole('textbox', { name: /Kind|Root path/ })).toBeNull()
   fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'Films renamed' } })
   fireEvent.click(within(dialog).getByRole('button', { name: 'Scan schedule: Every 6 hours' }))
   fireEvent.click(screen.getByRole('menuitemradio', { name: 'Every day at midnight' }))
@@ -1214,11 +1223,41 @@ test('the edit form PATCHes the name and interval and leaves kind and root path 
   await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(true))
   expect(patched).toBe(true)
   expect(await screen.findByText('Library saved.')).toBeInTheDocument()
+  // A saved edit closes the modal.
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Edit Films' })).toBeNull())
   // The PATCH is one body with every editable field, leaving a library's auto_metadata untouched.
   const patch = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === 'PATCH')
   expect(JSON.parse(String(patch?.[1]?.body))).toEqual({
     name: 'Films renamed', scan_schedule: '@daily', auto_metadata: true,
   })
+})
+
+test('Cancel closes the edit modal without a save', async () => {
+  standard()
+  renderLibraries()
+  await screen.findByText('Films')
+  fireEvent.click(screen.getByRole('button', { name: 'Actions for Films' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Edit library' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Edit Films' })
+  fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'Not saved' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(false)
+})
+
+test('an empty name shows its error under the Name field and sends nothing', async () => {
+  standard()
+  renderLibraries()
+  await screen.findByText('Films')
+  fireEvent.click(screen.getByRole('button', { name: 'Actions for Films' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Edit library' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Edit Films' })
+  const name = within(dialog).getByLabelText('Name')
+  fireEvent.change(name, { target: { value: '  ' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+  expect(await within(dialog).findByText('Give the library a name.')).toBeInTheDocument()
+  expect(name).toHaveAttribute('aria-invalid', 'true')
+  expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(false)
 })
 
 const metadataSwitch = (dialog: HTMLElement) => within(dialog).getByRole('switch', { name: 'Automatically look up metadata' })

@@ -43,7 +43,7 @@ import { CreateLibraryWizard } from './CreateLibraryWizard'
 import { LibrarySettingsToggle } from '../components/LibrarySettingsToggle'
 import { SectionGear } from '../components/SectionNav'
 import { LIBRARY_PATH } from '../components/navItems'
-import { LibraryEditDrawer } from './LiveLibraryDrawer'
+import { LibraryEditModal } from './LibraryEditModal'
 import { LibraryCards } from './LibraryCards'
 import { RenameDialog } from '../components/RenameDialog'
 import {
@@ -537,7 +537,7 @@ export function Libraries() {
         </>
       )}
 
-      {editing && <LibraryEditDrawer library={editing} onClose={() => setEditId(null)} />}
+      {editing && <LibraryEditModal library={editing} onClose={() => setEditId(null)} />}
       {renaming && (
         <RenameDialog
           key={renaming.id}
