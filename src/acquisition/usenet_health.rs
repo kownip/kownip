@@ -1401,7 +1401,7 @@ mod claim_tests {
     #[tokio::test(start_paused = true)]
     async fn a_waiting_check_claims_the_file_once_the_holder_releases_it() {
         let claims: Arc<Claims> = Arc::default();
-        let held = Checking::claim(&claims, "f").ok().expect("free");
+        let held = Checking::claim(&claims, "f").expect("free");
         let waiting = Arc::clone(&claims);
         let waiter = tokio::spawn(async move { Checking::wait(&waiting, "f", CLAIM_WAIT).await });
         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
@@ -1419,7 +1419,7 @@ mod claim_tests {
     #[tokio::test(start_paused = true)]
     async fn a_waiting_check_gives_up_when_the_claim_is_never_released() {
         let claims: Arc<Claims> = Arc::default();
-        let _held = Checking::claim(&claims, "f").ok().expect("free");
+        let _held = Checking::claim(&claims, "f").expect("free");
         let started = tokio::time::Instant::now();
         assert!(Checking::wait(&claims, "f", CLAIM_WAIT).await.is_none());
         assert_eq!(started.elapsed(), CLAIM_WAIT);
@@ -1428,7 +1428,7 @@ mod claim_tests {
     #[test]
     fn two_claim_sets_do_not_share_claims() {
         let (a, b): (Arc<Claims>, Arc<Claims>) = (Arc::default(), Arc::default());
-        let _held = Checking::claim(&a, "f").ok().expect("free");
+        let _held = Checking::claim(&a, "f").expect("free");
         assert!(Checking::claim(&a, "f").is_err());
         assert!(
             Checking::claim(&b, "f").is_ok(),
