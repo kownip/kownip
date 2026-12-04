@@ -79,7 +79,6 @@ export function AdminPages() {
         <Route path="apps/webdav" element={<OtherApps view="webdav" />} />
         <Route path="apps/mount" element={<OtherApps view="mount" />} />
         <Route path="requests" element={<Requests />} />
-        <Route path="requests/all" element={<Requests view="all" />} />
         <Route path="requests/settings" element={<RequestSettings />} />
         <Route path="releases" element={<Releases />} />
         <Route path="releases/profiles" element={<ReleaseRules area="profiles" />} />

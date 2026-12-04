@@ -6,8 +6,8 @@ import { AddIcon, ApiError, ConfirmDialog, DownloadIcon, Drawer, ErrorPanel, Inf
 import { AppLink, Link } from '../router'
 import {
   canResume, clientEngineName, indexerPause, kindInfo, useActOnRequest, useHistory, useLibraryProfiles, usePauseGrab, useQueue, useRemoveGrab, useResumeGrab, useRetryGrabImport, useSetLibraryProfile, useBlocklist, useCancelRequest, useClientItems, useClients, useDeleteBlocked, useFastStart, useDeleteMapping,
-  useGrab, useGrabById, useIndexers, useRequestGrabs, useMappings, useRequests, useResumeIndexer, useSaveMapping, useSearchReleases,
-  type DownloadClient, type FoundRelease, type Grab, type Indexer, type QueueEntry, type ReleaseSearchInput, type RequestAction, type TitleRequest,
+  useGrab, useGrabById, useIndexers, useRequestGrabs, useMappings, useRequest, useRequests, useResumeIndexer, useSaveMapping, useSearchReleases,
+  type DownloadClient, type FoundRelease, type Grab, type Indexer, type QueueEntry, type ReleaseSearchInput, type RequestAction, type RequestState, type TitleRequest,
 } from '../api/acquisition'
 import { useLibraries, usePatchSettings, useSettings } from '../api/hooks'
 import { useQualityProfiles } from '../api/quality'
@@ -936,7 +936,7 @@ export function GrabsPanel({ request, grab }: { request?: string; grab?: string 
   const grabQ = useGrabById(request ? undefined : grab)
   const requestId = request ?? grabQ.data?.request_id ?? undefined
   const grabsQ = useRequestGrabs(requestId)
-  const requestsQ = useRequests()
+  const requestQ = useRequest(requestId)
   const queueQ = useQueue()
   const prefs = useTablePrefs(QUEUE_TABLE, [])
   const removal = useQueueRemove()
@@ -944,7 +944,7 @@ export function GrabsPanel({ request, grab }: { request?: string; grab?: string 
   const error = requestId ? grabsQ.error : grabQ.error
   const items: Grab[] = requestId ? grabsQ.data?.items ?? [] : grabQ.data ? [grabQ.data] : []
   const live = (g: Grab) => queueQ.data?.items.find((e) => e.id === g.id)
-  const req = requestId ? requestsQ.data?.items.find((r) => r.id === requestId) : undefined
+  const req = requestQ.data
   const heading = requestId
     ? `Downloads for ${req ? requestTitle(req) : 'one request'}`
     : `Download: ${grabQ.data?.release_title ?? 'one grab'}`
@@ -1171,41 +1171,83 @@ export function requestTitle(r: TitleRequest): string {
   return `${name}${season}${r.episodes.length ? ` · episodes ${r.episodes.join(', ')}` : ''}`
 }
 
-/** The requests. `waiting` lists those that wait for approval, with Approve and Decline; `all` lists every request,
-    with its state, Search now and Cancel. */
-export function RequestsPanel({ view }: { view: 'waiting' | 'all' }) {
+/** A request's actions with their toasts: Approve, Search now, and Decline, which first asks for an optional reason
+    (moss shows it to the user who asked). Render `dialog` once in the page. `busy` is the request whose action runs. */
+export function useRequestActions() {
   const toast = useToast()
   const showError = useErrorToast()
-  const requestsQ = useRequests()
-  const librariesQ = useLibraries()
   const act = useActOnRequest()
-  const cancel = useCancelRequest()
-  const prefs = useTablePrefs(view === 'waiting' ? WAITING_TABLE : REQUESTS_TABLE, [])
-  const [cancelling, setCancelling] = useState<TitleRequest>()
-  const all = requestsQ.data?.items ?? []
-  const items = view === 'waiting' ? all.filter((r) => r.state === 'pending') : all
-  const libraryName = (id: string) => librariesQ.data?.items.find((l) => l.id === id)?.name ?? ''
-
-  const run = (r: TitleRequest, action: RequestAction) =>
+  const [declining, setDeclining] = useState<TitleRequest>()
+  const [reason, setReason] = useState('')
+  const run = (r: TitleRequest, action: RequestAction, why?: string) =>
     act.mutate(
-      { requestId: r.id, action },
+      { requestId: r.id, action, reason: why },
       {
-        onSuccess: () => toast({ approve: 'Approved the request.', decline: 'Declined the request.', search: 'Search started.' }[action]),
-        onError: (e) => showError(e, "Couldn't change the request"),
+        onSuccess: () => {
+          if (action === 'decline') setDeclining(undefined)
+          toast({ approve: 'Approved the request.', decline: 'Declined the request.', search: 'Search started.' }[action])
+        },
+        onError: (e) => {
+          if (action === 'decline') setDeclining(undefined)
+          showError(e, "Couldn't change the request")
+        },
       },
     )
+  const dialog = declining && (
+    <ConfirmDialog
+      tone="danger"
+      layer="page"
+      title="Decline the request?"
+      confirmLabel="Decline"
+      pendingLabel="Declining…"
+      pending={act.isPending}
+      onConfirm={() => run(declining, 'decline', reason.trim() || undefined)}
+      onCancel={() => setDeclining(undefined)}
+    >
+      <p>{requestTitle(declining)}</p>
+      <div className="confirm-option">
+        <label htmlFor="rq-decline-reason">Reason</label>
+        <TextInput id="rq-decline-reason" value={reason} maxLength={500} aria-describedby="rq-decline-hint" onChange={(e) => setReason(e.target.value)} />
+        <span className="field-hint rq-decline-hint" id="rq-decline-hint">Optional. The user who asked sees it.</span>
+      </div>
+    </ConfirmDialog>
+  )
+  return {
+    approve: (r: TitleRequest) => run(r, 'approve'),
+    decline: (r: TitleRequest) => { setReason(''); setDeclining(r) },
+    search: (r: TitleRequest) => run(r, 'search'),
+    busy: act.isPending ? act.variables?.requestId : undefined,
+    dialog,
+  }
+}
+
+/** Every request in `states` (all of them, not a page), as a table with each request's actions. The Requests page's
+    "See all" opens it. The approval queue alone (`pending`) lists the oldest first and leaves out the state and result
+    columns; any other list shows them, with Search now and Cancel. */
+export function RequestsPanel({ states, label }: { states: readonly RequestState[]; label: string }) {
+  const toast = useToast()
+  const showError = useErrorToast()
+  const requestsQ = useRequests({ states })
+  const librariesQ = useLibraries()
+  const actions = useRequestActions()
+  const cancel = useCancelRequest()
+  const waiting = states.length === 1 && states[0] === 'pending'
+  const prefs = useTablePrefs(waiting ? WAITING_TABLE : REQUESTS_TABLE, [])
+  const [cancelling, setCancelling] = useState<TitleRequest>()
+  const items = requestsQ.data?.items ?? []
+  const libraryName = (id: string) => librariesQ.data?.items.find((l) => l.id === id)?.name ?? ''
 
   const columns: DataTableColumn<TitleRequest, RequestColumn>[] = [
     { id: 'what', header: 'Title', render: requestTitle, sortValue: requestTitle, defaultWidth: 320 },
     { id: 'by', header: 'Requested by', render: (r) => r.requested_by ?? '', sortValue: (r) => r.requested_by ?? '' },
     { id: 'library', header: 'Library', render: (r) => libraryName(r.library_id), sortValue: (r) => libraryName(r.library_id) },
-    ...(view === 'all'
-      ? [
+    ...(waiting
+      ? []
+      : [
           { id: 'state', header: 'State', render: requestLabel, sortValue: requestLabel },
           { id: 'episodes', header: 'Episodes', render: (r: TitleRequest) => episodesLine(r), sortValue: (r: TitleRequest) => r.episodes_total ?? -1 },
           { id: 'reason', header: 'Last result', render: (r: TitleRequest) => r.reason ?? '', defaultWidth: 280 },
-        ] satisfies DataTableColumn<TitleRequest, RequestColumn>[]
-      : []),
+        ] satisfies DataTableColumn<TitleRequest, RequestColumn>[]),
     { id: 'when', header: 'Asked', render: (r) => when(r.created_at), sortValue: (r) => r.created_at },
     {
       id: 'actions',
@@ -1213,10 +1255,10 @@ export function RequestsPanel({ view }: { view: 'waiting' | 'all' }) {
       headerHidden: true,
       render: (r) => (
         <span className="acq-row-actions">
-          {r.state === 'pending' && <button type="button" className="btn text" onClick={() => run(r, 'approve')}>Approve</button>}
-          {r.state === 'pending' && <button type="button" className="btn text" onClick={() => run(r, 'decline')}>Decline</button>}
-          {view === 'all' && r.state === 'wanted' && <button type="button" className="btn text" onClick={() => run(r, 'search')}>Search now</button>}
-          {view === 'all' && (r.state === 'pending' || r.state === 'wanted' || r.state === 'grabbed') && (
+          {r.state === 'pending' && <button type="button" className="btn text" onClick={() => actions.approve(r)}>Approve</button>}
+          {r.state === 'pending' && <button type="button" className="btn text" onClick={() => actions.decline(r)}>Decline</button>}
+          {r.state === 'wanted' && <button type="button" className="btn text" onClick={() => actions.search(r)}>Search now</button>}
+          {!waiting && (r.state === 'pending' || r.state === 'wanted' || r.state === 'grabbed') && (
             <button type="button" className="btn text" onClick={() => setCancelling(r)}>Cancel</button>
           )}
           {r.job_id && <Link className="btn text" to={`/jobs/${encodeURIComponent(r.job_id)}`} aria-label={`View job for ${requestTitle(r)}`}>View job</Link>}
@@ -1230,19 +1272,20 @@ export function RequestsPanel({ view }: { view: 'waiting' | 'all' }) {
   return (
     <div className="acq-requests">
       {items.length === 0 && !requestsQ.isPending ? (
-        <EmptyState className="acq-empty">{view === 'waiting' ? 'No request waits for approval.' : 'Nobody asked for a title yet.'}</EmptyState>
+        <EmptyState className="acq-empty">{waiting ? 'No request waits for approval.' : 'No request is in this list.'}</EmptyState>
       ) : (
         <DataTable
           rows={items}
           columns={columns}
           rowKey={(r) => r.id}
-          label={view === 'waiting' ? 'Waiting requests' : 'Requests'}
+          label={label}
           prefs={prefs}
           pageSize={25}
           loading={requestsQ.isPending}
-          initialSort={{ id: 'when', dir: view === 'waiting' ? 'asc' : 'desc' }}
+          initialSort={{ id: 'when', dir: waiting ? 'asc' : 'desc' }}
         />
       )}
+      {actions.dialog}
       {cancelling && (
         <ConfirmDialog
           tone="danger"

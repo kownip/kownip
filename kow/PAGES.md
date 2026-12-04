@@ -125,8 +125,8 @@ title row, as Library does (`components/SettingsToggle.tsx`; the button is lit o
 Releases and Download have no settings view yet.
 While you are on one of these pages (or Library), a list unfolds under its side rail item
 (`components/SettingsNav.tsx`): first the page's other pages, then Settings when the page has one. The side rail
-item itself opens the page (Waiting; the search; the queue). Every item has an icon, sized from the label's text (0.95em; the chevron 0.85em): the other pages
-(`HistoryIcon`, `BlocklistIcon`, `CardsIcon`, Profiles `LayersIcon`, Formats `RosetteIcon`, Sizes `RulerIcon`, Indexers
+item itself opens the page (the request sections; the search; the queue). Every item has an icon, sized from the label's text (0.95em; the chevron 0.85em): the other pages
+(`HistoryIcon`, `BlocklistIcon`, Profiles `LayersIcon`, Formats `RosetteIcon`, Sizes `RulerIcon`, Indexers
 `RadarIcon`, Download Clients `ServerIcon`), Settings (`SlidersIcon`, its chevron at the end) and each settings tab
 (General `SettingsIcon`, Metadata `MetadataIcon`, Naming `PencilIcon`). No two icons in the side rail are the same or look alike. The settings tabs line up under Settings' label. While its tabs are unfolded, Settings takes the current page's colour (`--accent`). Settings
 opens the settings view, and its tabs unfold under it (a chevron turns down, `Collapse`) while the view is open; a page
@@ -137,11 +137,17 @@ under the title (`SectionNav`) lists every page of the section.
 The panels are in `pages/AcquisitionDownloads.tsx`. The old `/acquisition?area=…` links open the page that has the tab
 now, and the old `/releases/settings/<tab>` and `/download/settings/<tab>` links open the matching page.
 
-- **Requests** (`pages/Requests.tsx`, `/requests`): the requests that wait for approval, with Approve and Decline;
-  the lead says how many. **All** (`/requests/all`) lists every request, its state, the last search result, Search now
-  and Cancel. A row shows the title and year, who asked and the library. The side rail shows the waiting count as a
-  badge. Settings (`/requests/settings`, no tabs): the "Requests need approval" switch (the server setting
-  `KOWNIP_ACQUISITION_REQUIRE_APPROVAL`, kept off the Settings page) and a default quality profile for each library.
+- **Requests** (`pages/Requests.tsx`, `/requests`): four sections, each a heading with its count (the list's
+  `total`) and **See all**; one query per section, refetched every 30 s. **Waiting for approval**: backdrop cards (logo
+  or title on the art, scope, who asked) with Approve and Decline (a dialog with an optional reason the user sees).
+  **In progress** (`wanted`, `grabbed`): rows with the poster, an episode `ProgressBar`, the stage, Search now,
+  Downloads and Job. **Recently added**: a `PosterStrip`. **Closed** (declined, cancelled): one line that unfolds the
+  newest. An empty In progress (or Waiting) is one quiet line; with both empty, one "All caught up" panel takes their
+  place; with no request at all, the page's empty state. See all opens the full table for those states at
+  `/requests?state=…` (the chip × goes back); the old `?tab=all` opens the sections. The side rail shows the waiting
+  count as a badge (the same query as Waiting). Settings (`/requests/settings`, no tabs): the "Requests need approval"
+  switch (the server setting `KOWNIP_ACQUISITION_REQUIRE_APPROVAL`, kept off the Settings page) and a default quality
+  profile for each library.
 - **Releases** (`pages/Releases.tsx`, `/releases`): the release search. Every release shows its rank or why it was
   refused, and Grab sends it to a client. **Profiles**, **Formats** and **Sizes** (`pages/ReleaseSettings.tsx`,
   `ReleaseRules`, `/releases/profiles|formats|sizes`) are the rules moss uses to pick a release (below), under one tab

@@ -1,7 +1,7 @@
 import { useEffect, useMemo, type ReactNode } from 'react'
 import { useNavigate as useAppNavigate } from 'react-router'
 import { AccountMenu, NavIcon, PhoneTopBar, Shell, usePhoneLayout, ToastProvider, originLabel, originPath, originTarget, goToOrigin, slideTo, type ShellItem } from '@kow/shared'
-import { useRequests } from '../api/acquisition'
+import { PENDING_REQUESTS, useRequests } from '../api/acquisition'
 import { useIssueSummary } from '../api/diagnostics'
 import { useNavPrimary } from '../hooks/useNavPrimary'
 import { adminPath, useLocation, useNavigate } from '../router'
@@ -11,14 +11,14 @@ import { PhoneBarButtons, PhoneTabs } from '../../phone/PhoneChrome'
 import { LibrarySettingsNav } from './LibrarySettingsNav'
 import { SettingsNav } from './SettingsNav'
 import {
-  APPS_PATH, APPS_VIEWS, DOWNLOAD_PATH, DOWNLOAD_VIEWS, JOBS_PATH, JOBS_SETTINGS, REQUEST_VIEWS, LIBRARY_PATH, LIBRARY_SETTINGS, MORE_PATH, NAV_GROUPS, RELEASE_VIEWS, RELEASES_PATH,
+  APPS_PATH, APPS_VIEWS, DOWNLOAD_PATH, DOWNLOAD_VIEWS, JOBS_PATH, JOBS_SETTINGS, LIBRARY_PATH, LIBRARY_SETTINGS, MORE_PATH, NAV_GROUPS, RELEASE_VIEWS, RELEASES_PATH,
   REQUESTS_PATH, REQUESTS_SETTINGS, SECTION_PAGES,
 } from './navItems'
 
 /** The pages that list their other pages and settings under them in the side rail. */
 const SUB_NAVS: { page: string; sub: () => ReactNode }[] = [
   { page: LIBRARY_PATH, sub: () => <LibrarySettingsNav /> },
-  { page: REQUESTS_PATH, sub: () => <SettingsNav page={REQUESTS_PATH} views={REQUEST_VIEWS} settings={REQUESTS_SETTINGS} /> },
+  { page: REQUESTS_PATH, sub: () => <SettingsNav page={REQUESTS_PATH} settings={REQUESTS_SETTINGS} /> },
   { page: RELEASES_PATH, sub: () => <SettingsNav page={RELEASES_PATH} views={RELEASE_VIEWS} /> },
   { page: DOWNLOAD_PATH, sub: () => <SettingsNav page={DOWNLOAD_PATH} views={DOWNLOAD_VIEWS} /> },
   { page: APPS_PATH, sub: () => <SettingsNav page={APPS_PATH} views={APPS_VIEWS} /> },
@@ -75,8 +75,8 @@ function Frame() {
   const { refetch: refetchIssues } = issues
   useEffect(() => { void refetchIssues() }, [pathname, refetchIssues])
   const openIssues = issues.data?.open ?? 0
-  // Requests that wait for approval; the list is asked for every 30 seconds.
-  const waitingRequests = (useRequests().data?.items ?? []).filter((r) => r.state === 'pending').length
+  // How many requests wait for approval: the Requests page's first section shares this query, asked for every 30 seconds.
+  const waitingRequests = useRequests(PENDING_REQUESTS).data?.total ?? 0
   const groups = useMemo(() => groupsFor(section, openIssues, waitingRequests), [section, openIssues, waitingRequests])
   const adminPrimary = useMemo(() => new Set([...navPrimary].map(adminPath)), [navPrimary])
   // At 760px and below the portal wears the app's phone chrome: the top bar and the app's tab strip (Home, Library),
