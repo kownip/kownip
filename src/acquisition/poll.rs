@@ -20,7 +20,6 @@ use std::collections::BTreeMap;
 use std::sync::{Arc, RwLock};
 use std::time::{Duration, Instant};
 
-use futures_util::FutureExt;
 use tokio::sync::Notify;
 
 use super::blocklist::Blocklist;
@@ -31,6 +30,7 @@ use crate::admin::acquisition::store::{Error as StoreError, Store as ClientStore
 use crate::download::{
     self, map_path, DownloadItem, ItemStatus, OnImportFailure, RemotePathMapping,
 };
+use crate::platform::timer::{First, Timer, When};
 use crate::timestamp::Timestamp;
 
 /// Passes without the grab in its client before it is lost.
@@ -198,30 +198,21 @@ impl Poller {
                     tracing::error!(error = %e, "downloads: cannot reset unfinished imports")
                 }
             }
-            let notify = Arc::clone(&self.waker.0);
-            let mut tick = tokio::time::interval(POLL_EVERY);
-            tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-            loop {
-                tokio::select! {
-                    _ = cancel.cancelled() => return,
-                    _ = tick.tick() => {}
-                    _ = notify.notified() => {
-                        tokio::select! {
-                            _ = cancel.cancelled() => return,
-                            _ = tokio::time::sleep(WAKE_DEBOUNCE) => {}
+            let wake = Arc::clone(&self.waker.0);
+            Timer::new("", When::Every(POLL_EVERY))
+                .first(First::Now)
+                .wake(wake)
+                .debounce(WAKE_DEBOUNCE, WAKE_DEBOUNCE)
+                .run(None, cancel, move |_| {
+                    let poller = Arc::clone(&self);
+                    async move {
+                        let report = poller.poll_once().await;
+                        if !report.client_errors.is_empty() {
+                            tracing::warn!(errors = ?report.client_errors, "downloads: some clients could not be read");
                         }
-                        // Wakes in the debounce are this pass; wakes during
-                        // the pass store a permit for the next one.
-                        let _ = notify.notified().now_or_never();
                     }
-                }
-                let report = self.poll_once().await;
-                // The timer counts from the last pass.
-                tick.reset();
-                if !report.client_errors.is_empty() {
-                    tracing::warn!(errors = ?report.client_errors, "downloads: some clients could not be read");
-                }
-            }
+                })
+                .await;
         })
     }
 
