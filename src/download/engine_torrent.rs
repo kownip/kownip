@@ -186,6 +186,9 @@ impl TorrentEngine {
 
     /// Adds a torrent and returns its info hash. In on-demand mode nothing
     /// is fetched until a file is read.
+    ///
+    /// librqbit resolves a magnet link's metadata from peers before it adds
+    /// the torrent, so [`Self::files`] knows the files once this returns.
     pub async fn add(
         &self,
         source: &GrabSource,
@@ -220,25 +223,6 @@ impl TorrentEngine {
     /// The files of a torrent whose metadata is known.
     pub fn files(&self, hash: &str) -> Option<Vec<TorrentFile>> {
         files_of(&*self.handle(hash)?)
-    }
-
-    /// Waits until the torrent's metadata is known (a magnet link has to
-    /// ask peers first).
-    pub async fn wait_metadata(
-        &self,
-        hash: &str,
-        timeout: Duration,
-    ) -> Result<Vec<TorrentFile>, Error> {
-        let deadline = tokio::time::Instant::now() + timeout;
-        loop {
-            if let Some(files) = self.files(hash) {
-                return Ok(files);
-            }
-            if tokio::time::Instant::now() >= deadline {
-                return Err(err("no metadata yet"));
-            }
-            tokio::time::sleep(Duration::from_millis(200)).await;
-        }
     }
 
     /// Every torrent, as client items (seeding on).
