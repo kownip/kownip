@@ -2,10 +2,6 @@
 //! task with the scheduler's additions, the lane table, the running tasks and
 //! the history pruner. Port of `internal/platform/tasks/observe.go`.
 
-use std::sync::Arc;
-
-use tokio_util::sync::CancellationToken;
-
 use crate::timestamp::{Duration, Timestamp, HOUR};
 
 use super::{
@@ -168,56 +164,23 @@ impl Scheduler {
         out
     }
 
-    /// How often [`Scheduler::run_prune`] prunes by default.
+    /// How often the history prune runs when its schedule plans no time.
     pub const PRUNE_EVERY: Duration = Duration(HOUR.0);
 
-    /// Prunes finished jobs, tasks and log lines by the policy, once now and
-    /// then on `schedule`, until `cancel` ends. `planned` hears of each next
-    /// pass. The policy is read at each pass, so a settings change applies at
-    /// the next one; a new schedule plans the wait again without a pass.
-    pub async fn run_prune<F, P>(
-        self: Arc<Self>,
-        cancel: CancellationToken,
-        schedule: Arc<crate::schedule::Live>,
-        planned: P,
-        policy: F,
-    ) where
-        F: Fn() -> super::PrunePolicy + Send + Sync,
-        P: Fn(Timestamp) + Send + Sync,
-    {
-        loop {
-            match self.store().prune(policy()).await {
-                Ok(result) if result.jobs + result.tasks + result.logs > 0 => {
-                    tracing::info!(
-                        jobs = result.jobs,
-                        tasks = result.tasks,
-                        log_lines = result.logs,
-                        "tasks: pruned history"
-                    );
-                }
-                Ok(_) => {}
-                Err(e) => {
-                    if cancel.is_cancelled() {
-                        return;
-                    }
-                    tracing::warn!(error = %e, "tasks: prune failed");
-                }
+    /// Prunes finished jobs, tasks and log lines by `policy` once. The app's
+    /// `tasks.prune` timer calls it, reading the policy at each pass.
+    pub async fn prune_history(&self, policy: super::PrunePolicy) {
+        match self.store().prune(policy).await {
+            Ok(result) if result.jobs + result.tasks + result.logs > 0 => {
+                tracing::info!(
+                    jobs = result.jobs,
+                    tasks = result.tasks,
+                    log_lines = result.logs,
+                    "tasks: pruned history"
+                );
             }
-            // Wait for the next pass; a changed schedule plans the wait again.
-            loop {
-                let now = self.clock().now();
-                let at = schedule.next(now).unwrap_or(now.add(Self::PRUNE_EVERY));
-                planned(at);
-                let wake = std::sync::Arc::new(tokio::sync::Notify::new());
-                let notify = std::sync::Arc::clone(&wake);
-                let stop = self.clock().at(at, Box::new(move || notify.notify_one()));
-                let notified = wake.notified();
-                tokio::select! {
-                    _ = cancel.cancelled() => { stop.stop(); return; }
-                    _ = notified => break,
-                    _ = schedule.changed() => { stop.stop(); }
-                }
-            }
+            Ok(_) => {}
+            Err(e) => tracing::warn!(error = %e, "tasks: prune failed"),
         }
     }
 

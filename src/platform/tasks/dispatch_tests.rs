@@ -228,7 +228,6 @@ struct Harness {
     log: LogCapture,
     _log_guard: tracing::subscriber::DefaultGuard,
     runs: Mutex<Vec<(CancellationToken, JoinHandle<()>)>>,
-    prunes: Mutex<Vec<CancellationToken>>,
     _guard: dbtest::TestDb,
 }
 
@@ -290,7 +289,6 @@ impl Harness {
             log,
             _log_guard: log_guard,
             runs: Mutex::new(Vec::new()),
-            prunes: Mutex::new(Vec::new()),
             _guard: guard,
         }
     }
@@ -329,32 +327,6 @@ impl Harness {
         }
     }
 
-    fn run_prune(&self, policy: impl Fn() -> PrunePolicy + Send + Sync + 'static) {
-        let schedule = crate::schedule::Live::new(
-            crate::schedule::Schedule::Every(Scheduler::PRUNE_EVERY),
-            Arc::new(crate::schedule::ServerZone::default()),
-        );
-        self.run_prune_on(schedule, |_| {}, policy);
-    }
-
-    fn run_prune_on(
-        &self,
-        schedule: Arc<crate::schedule::Live>,
-        planned: impl Fn(Timestamp) + Send + Sync + 'static,
-        policy: impl Fn() -> PrunePolicy + Send + Sync + 'static,
-    ) {
-        let cancel = CancellationToken::new();
-        tokio::spawn(Arc::clone(&self.scheduler).run_prune(
-            cancel.clone(),
-            schedule,
-            planned,
-            policy,
-        ));
-        if let Ok(mut prunes) = self.prunes.lock() {
-            prunes.push(cancel);
-        }
-    }
-
     /// A second scheduler over the same store and clock (a restart).
     fn new_scheduler(&self, kinds: Vec<Kind>) -> Arc<Scheduler> {
         let sizes = Arc::clone(&self.sizes);
@@ -376,11 +348,6 @@ impl Harness {
 
     async fn stop(&self) {
         self.scheduler.close().await;
-        if let Ok(mut prunes) = self.prunes.lock() {
-            for token in prunes.drain(..) {
-                token.cancel();
-            }
-        }
         let runs: Vec<(CancellationToken, JoinHandle<()>)> = match self.runs.lock() {
             Ok(mut runs) => runs.drain(..).collect(),
             Err(_) => Vec::new(),
@@ -477,23 +444,6 @@ impl Harness {
             assert!(Instant::now() < deadline, "timed out waiting for {what}");
             tokio::time::sleep(StdDuration::from_millis(1)).await;
         }
-    }
-
-    /// Waits until the fake clock has at least `n` timers armed.
-    ///
-    /// A loop arms its next timer only after its pass is fully done, so a test
-    /// that advances the clock the moment the pass's writes become visible can
-    /// move time past the not-yet-armed due time and then wait forever. On a
-    /// slower driver (Postgres) that window is wide enough to lose the race.
-    /// Waiting for the arm is what Go's fake clock tests get by the pass being
-    /// fast; here it is an explicit event.
-    async fn wait_armed(&self, what: &str, n: usize) {
-        let clock = Arc::clone(&self.clock);
-        self.wait_for(what, move || {
-            let clock = Arc::clone(&clock);
-            async move { clock.armed() >= n }
-        })
-        .await;
     }
 
     async fn wait_task<F>(&self, what: &str, kind: &str, key: &str, cond: F) -> Task
@@ -3404,7 +3354,7 @@ async fn describe_reports_attempt_budget_and_aging() {
 }
 
 #[tokio::test]
-async fn run_prune_applies_the_policy_now_and_every_hour() {
+async fn prune_history_applies_the_policy_it_is_given() {
     let h = Harness::new(
         LaneSizes::default(),
         vec![quick_kind("q", Arc::new(Recorder::default()), &[])],
@@ -3417,118 +3367,13 @@ async fn run_prune_applies_the_policy_now_and_every_hour() {
         h.scheduler.cancel_job(&job.id).await.expect("cancel");
         h.advance(SECOND);
     }
-    let keep = Arc::new(AtomicI64::new(2));
-    let policy = {
-        let keep = Arc::clone(&keep);
-        move || PrunePolicy {
-            keep_jobs: keep.load(Ordering::SeqCst),
-            ..PrunePolicy::default()
-        }
+    let keep = |n| PrunePolicy {
+        keep_jobs: n,
+        ..PrunePolicy::default()
     };
-    h.run_prune(policy);
-
-    let store = Arc::clone(&h.store);
-    h.wait_for("the first pass to keep two jobs", move || {
-        let store = Arc::clone(&store);
-        async move {
-            store
-                .list_jobs(&[])
-                .await
-                .map(|jobs| jobs.len() == 2)
-                .unwrap_or(false)
-        }
-    })
-    .await;
-
-    keep.store(1, Ordering::SeqCst); // a settings change applies at the next pass
-                                     // The pass arms its hourly timer only once it is done; advance after that
-                                     // so the one advance cannot fall short of the due time.
-    h.wait_armed("the prune loop to arm its hourly timer", 1)
-        .await;
-    h.advance(Duration(Scheduler::PRUNE_EVERY.0 + SECOND.0));
-    let store = Arc::clone(&h.store);
-    h.wait_for("the hourly pass to keep one job", move || {
-        let store = Arc::clone(&store);
-        async move {
-            store
-                .list_jobs(&[])
-                .await
-                .map(|jobs| jobs.len() == 1)
-                .unwrap_or(false)
-        }
-    })
-    .await;
-    h.stop().await;
-}
-
-#[tokio::test]
-async fn run_prune_plans_again_when_its_schedule_changes_and_runs_no_pass() {
-    let h = Harness::new(
-        LaneSizes::default(),
-        vec![quick_kind("q", Arc::new(Recorder::default()), &[])],
-    )
-    .await;
-    for key in ["a", "b", "c"] {
-        let job = h
-            .start_job("j", key, Priority::Normal, vec![nt("q", key)])
-            .await;
-        h.scheduler.cancel_job(&job.id).await.expect("cancel");
-        h.advance(SECOND);
-    }
-    let keep = Arc::new(AtomicI64::new(2));
-    let plans: Arc<Mutex<Vec<Timestamp>>> = Arc::new(Mutex::new(Vec::new()));
-    let schedule = crate::schedule::Live::new(
-        crate::schedule::Schedule::Every(Scheduler::PRUNE_EVERY),
-        Arc::new(crate::schedule::ServerZone::default()),
-    );
-    {
-        let keep = Arc::clone(&keep);
-        let plans = Arc::clone(&plans);
-        h.run_prune_on(
-            Arc::clone(&schedule),
-            move |at| plans.lock().expect("plans").push(at),
-            move || PrunePolicy {
-                keep_jobs: keep.load(Ordering::SeqCst),
-                ..PrunePolicy::default()
-            },
-        );
-    }
-    h.wait_armed("the prune loop to arm its hourly timer", 1)
-        .await;
-    let first = plans.lock().expect("plans")[0];
-
-    // A new schedule plans the wait again and prunes nothing: the policy now
-    // keeps one job, but no pass has run to apply it.
-    keep.store(1, Ordering::SeqCst);
-    let every = Duration(10 * MINUTE.0);
-    schedule.set(crate::schedule::Schedule::Every(every));
-    let seen = Arc::clone(&plans);
-    h.wait_for("the wait to be planned again", move || {
-        let seen = Arc::clone(&seen);
-        async move { seen.lock().expect("plans").len() >= 2 }
-    })
-    .await;
-    let second = plans.lock().expect("plans")[1];
-    assert!(
-        second.0 < first.0,
-        "the shorter interval plans an earlier pass"
-    );
+    h.scheduler.prune_history(keep(2)).await;
     assert_eq!(h.store.list_jobs(&[]).await.expect("jobs").len(), 2);
-
-    // The new time is the one that runs the pass.
-    h.wait_armed("the prune loop to arm its new timer", 1).await;
-    h.advance(Duration(every.0 + SECOND.0));
-    let store = Arc::clone(&h.store);
-    h.wait_for("the pass at the new time", move || {
-        let store = Arc::clone(&store);
-        async move {
-            store
-                .list_jobs(&[])
-                .await
-                .map(|jobs| jobs.len() == 1)
-                .unwrap_or(false)
-        }
-    })
-    .await;
+    h.scheduler.prune_history(keep(1)).await;
+    assert_eq!(h.store.list_jobs(&[]).await.expect("jobs").len(), 1);
     h.stop().await;
 }

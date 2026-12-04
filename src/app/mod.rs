@@ -1059,23 +1059,18 @@ impl App {
         }
         let prune_scheduler = Arc::clone(&scheduler);
         let prune_live = Arc::clone(&task_live);
-        let prune_run_token = background.token();
-        let prune_schedules = Arc::clone(&schedules);
-        let prune_plan_schedules = Arc::clone(&schedules);
-        let prune_timer = Arc::clone(&prune_live_schedule);
-        background.spawn(async move {
-            prune_scheduler
-                .run_prune(
-                    prune_run_token,
-                    prune_timer,
-                    move |at| prune_plan_schedules.planned("tasks.prune", at),
-                    move || {
-                        // The policy is read at the start of every pass.
-                        prune_schedules.ran("tasks.prune");
-                        prune_live.prune_policy()
-                    },
-                )
-                .await;
+        Timer::new(
+            "tasks.prune",
+            When::Live {
+                live: Arc::clone(&prune_live_schedule),
+                fallback: Scheduler::PRUNE_EVERY.std(),
+            },
+        )
+        .first(First::Now)
+        .spawn(&background, Some(Arc::clone(&schedules)), move |_| {
+            let scheduler = Arc::clone(&prune_scheduler);
+            let policy = prune_live.prune_policy();
+            async move { scheduler.prune_history(policy).await }
         });
 
         // 23. the scan starter and timer.
