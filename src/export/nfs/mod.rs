@@ -27,6 +27,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use nfsserve::tcp::NFSTcpListener;
 use tokio::sync::watch;
+use tokio_util::sync::CancellationToken;
 
 use crate::admin::schedules::{ListenerStatus, Registry};
 use crate::admin::settings::service::BoxFuture;
@@ -37,6 +38,7 @@ use crate::export::localmount::{self, MountBackend, Needs, Supervisor, Target};
 use crate::platform::config::{Config, Resolved, SettingValue};
 use crate::platform::hooks::Hook;
 use crate::platform::identity;
+use crate::platform::timer::{First, Timer, When};
 use crate::playback::mediabytes::Counter;
 use crate::storage::stream::Opener;
 
@@ -315,13 +317,12 @@ impl Nfs {
                 let schedules = self.schedules.get().cloned();
                 let sweep = fs.clone();
                 let task = tokio::spawn(async move {
-                    let idle = async {
-                        let mut every = tokio::time::interval(IDLE_SWEEP);
-                        loop {
-                            every.tick().await;
+                    let idle = Timer::new("", When::Every(IDLE_SWEEP))
+                        .first(First::Now)
+                        .run(None, CancellationToken::new(), move |_| {
                             sweep.close_idle(std::time::Instant::now());
-                        }
-                    };
+                            std::future::ready(())
+                        });
                     let ended = tokio::select! {
                         ended = listener.handle_until(stopped) => ended,
                         () = idle => Ok(()),
