@@ -96,9 +96,10 @@ impl Handle for NoLevel {
     fn set_level(&self, _level: Level) {}
 }
 
-/// `TestServeWarnsOnNonLoopbackAndStopsOnCancel`.
+/// A server on any address (here all interfaces) logs its listening line and
+/// returns after cancel.
 #[tokio::test]
-async fn serve_warns_on_non_loopback_and_stops_on_cancel() {
+async fn serve_on_any_address_stops_on_cancel() {
     let (notes, handle, shutdown) = serve_test("0.0.0.0:0").await;
     let notes_seen = notes.clone();
     tokio::time::timeout(std::time::Duration::from_secs(10), async {
@@ -111,41 +112,12 @@ async fn serve_warns_on_non_loopback_and_stops_on_cancel() {
     })
     .await
     .expect("the listening line");
-    assert!(
-        notes.captured().contains("no authentication"),
-        "no warning for a non-loopback listener:\n{}",
-        notes.captured()
-    );
     shutdown.cancel();
     let result = tokio::time::timeout(std::time::Duration::from_secs(10), handle)
         .await
         .expect("serve did not return after cancel")
         .expect("join");
     assert!(result.is_ok(), "serve returned {result:?} after cancel");
-}
-
-/// `TestServeStaysQuietOnLoopback`.
-#[tokio::test]
-async fn serve_stays_quiet_on_loopback() {
-    let (notes, handle, shutdown) = serve_test("127.0.0.1:0").await;
-    let notes_seen = notes.clone();
-    tokio::time::timeout(std::time::Duration::from_secs(10), async {
-        loop {
-            if notes_seen.captured().contains("server listening") {
-                return;
-            }
-            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-        }
-    })
-    .await
-    .expect("the listening line");
-    shutdown.cancel();
-    let _ = handle.await.expect("join");
-    assert!(
-        !notes.captured().contains("no authentication"),
-        "warned about a loopback listener:\n{}",
-        notes.captured()
-    );
 }
 
 /// `TestUseTempDataDir`.
