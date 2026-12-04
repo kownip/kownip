@@ -2294,9 +2294,7 @@ fn start_snapshots(
 /// A signing key for this run: 32 random bytes in hex. It is kept nowhere, so
 /// links issued before a restart stop verifying.
 fn generate_signing_key() -> Secret {
-    let mut key = [0u8; 32];
-    getrandom::getrandom(&mut key).expect("system random source");
-    Secret::new(hex::encode(key))
+    Secret::new(crate::platform::random::hex(32))
 }
 
 /// The credits model of `KOWNIP_SEGMENTS_CREDITS_MODEL` (kownip/moss#8):

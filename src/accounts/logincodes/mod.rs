@@ -84,11 +84,8 @@ impl Service {
         }
         self.users.by_id(user_id).await?;
 
-        let mut bytes = [0u8; 32];
-        getrandom::getrandom(&mut bytes)
-            .map_err(|e| users::Error::Message(format!("read code: {e}")))?;
-        let code = URL_SAFE_NO_PAD.encode(bytes);
-        let id = users::new_id(16)?;
+        let code = URL_SAFE_NO_PAD.encode(crate::platform::random::bytes::<32>());
+        let id = crate::platform::random::hex(16);
         let now = (self.now)();
         let expires_at = now.add(MINUTE * ttl);
         let cutoff = now.sub(KEEP_ROWS).0;

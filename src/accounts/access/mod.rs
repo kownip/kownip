@@ -510,7 +510,7 @@ impl Service {
     /// Creates a role named `name`.
     pub async fn create_role(&self, name: &str) -> Result<Role> {
         validate_name(name)?;
-        let id = users::new_id(16)?;
+        let id = crate::platform::random::hex(16);
         let role = Role {
             id,
             name: name.to_string(),

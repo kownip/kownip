@@ -323,13 +323,10 @@ fn is_loopback(url: &url::Url) -> bool {
 }
 
 /// A new secret: 32 random bytes as base64url without padding.
-fn new_secret(now: Timestamp) -> Result<NewSecret, ClientError> {
-    let mut bytes = [0u8; 32];
-    getrandom::getrandom(&mut bytes)
-        .map_err(|e| db::Error::Message(format!("read secret: {e}")))?;
-    let secret = URL_SAFE_NO_PAD.encode(bytes);
-    let id = users::new_id(16)?;
-    Ok(NewSecret {
+fn new_secret(now: Timestamp) -> NewSecret {
+    let secret = URL_SAFE_NO_PAD.encode(crate::platform::random::bytes::<32>());
+    let id = crate::platform::random::hex(16);
+    NewSecret {
         info: SecretInfo {
             id,
             prefix: secret.chars().take(4).collect(),
@@ -337,7 +334,7 @@ fn new_secret(now: Timestamp) -> Result<NewSecret, ClientError> {
             last_used_at: None,
         },
         secret,
-    })
+    }
 }
 
 /// Stores clients, their secrets and their roles.
@@ -427,12 +424,12 @@ impl Clients {
     /// returned here once.
     pub async fn create(&self, input: Input) -> Result<(Client, Option<NewSecret>), ClientError> {
         let n = validate(&input, &self.known_roles().await?)?;
-        let id = users::new_id(16)?;
+        let id = crate::platform::random::hex(16);
         let now = (self.now)();
         let secret = if n.is_public {
             None
         } else {
-            Some(new_secret(now)?)
+            Some(new_secret(now))
         };
         let mut tx = self.db.begin().await?;
         tx.execute(
@@ -591,7 +588,7 @@ impl Clients {
         if self.list_secrets(id).await?.len() >= MAX_SECRETS {
             return Err(ClientError::TooManySecrets);
         }
-        let secret = new_secret((self.now)())?;
+        let secret = new_secret((self.now)());
         let mut tx = self.db.begin().await?;
         insert_secret(&mut tx, id, &secret).await?;
         tx.commit().await?;

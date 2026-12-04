@@ -55,7 +55,7 @@ pub fn new_id() -> String {
         .unwrap_or(0);
     let mut bytes = [0u8; 16];
     bytes[..6].copy_from_slice(&millis.to_be_bytes()[2..]);
-    let _ = getrandom::getrandom(&mut bytes[6..]);
+    bytes[6..].copy_from_slice(&crate::platform::random::bytes::<10>());
     hex::encode(bytes)
 }
 

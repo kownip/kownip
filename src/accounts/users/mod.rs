@@ -13,6 +13,7 @@ use thiserror::Error;
 
 use crate::platform::db::{self, Db};
 use crate::platform::identity::SessionEnd;
+use crate::platform::random;
 use crate::timestamp::Timestamp;
 
 // --- model -------------------------------------------------------------
@@ -236,8 +237,7 @@ async fn verify_password_off_runtime(hash: String, password: &str) -> bool {
 
 /// Returns a PHC-formatted argon2id hash of `password`.
 pub fn hash_password(password: &str) -> Result<String> {
-    let mut salt = [0u8; ARGON_SALT_LEN];
-    getrandom::getrandom(&mut salt).map_err(|e| Error::Message(format!("read salt: {e}")))?;
+    let salt = random::bytes::<ARGON_SALT_LEN>();
     let key = argon_key(
         password.as_bytes(),
         &salt,
@@ -946,7 +946,7 @@ impl Service {
             validate_display_name(display_name)?;
         }
         let hash = hash_password_off_runtime(password).await?;
-        let id = new_id(USER_ID_BYTES)?;
+        let id = random::hex(USER_ID_BYTES);
         let display_name = if display_name.is_empty() {
             username.to_string()
         } else {
@@ -1185,11 +1185,8 @@ impl Service {
         user_id: &str,
         ttl: crate::timestamp::Duration,
     ) -> Result<NewSession> {
-        let mut raw = [0u8; TOKEN_BYTES];
-        getrandom::getrandom(&mut raw)
-            .map_err(|e| Error::Message(format!("read session token: {e}")))?;
-        let token = URL_SAFE_NO_PAD.encode(raw);
-        let id = new_id(SESSION_ID_BYTES)?;
+        let token = URL_SAFE_NO_PAD.encode(random::bytes::<TOKEN_BYTES>());
+        let id = random::hex(SESSION_ID_BYTES);
         let now = (self.now)();
         let session = AuthSession {
             id,
@@ -1332,13 +1329,6 @@ pub fn hash_token(token: &str) -> String {
     use sha2::Digest as _;
     let sum = sha2::Sha256::digest(token.as_bytes());
     hex::encode(sum)
-}
-
-/// `n` random bytes as hex.
-pub fn new_id(n: usize) -> Result<String> {
-    let mut bytes = vec![0u8; n];
-    getrandom::getrandom(&mut bytes).map_err(|e| Error::Message(format!("read id: {e}")))?;
-    Ok(hex::encode(bytes))
 }
 
 #[cfg(test)]

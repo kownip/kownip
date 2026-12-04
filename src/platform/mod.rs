@@ -12,6 +12,7 @@ pub mod languagecode;
 pub mod logging;
 pub mod logs;
 pub mod metrics;
+pub mod random;
 pub mod ratelimit;
 pub mod registry;
 pub mod secrets;

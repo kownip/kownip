@@ -98,7 +98,7 @@ impl Harness {
     }
 
     async fn role(&self, name: &str) -> String {
-        let id = users::new_id(8).expect("id");
+        let id = crate::platform::random::hex(8);
         self.access
             .create_role(&access::Role {
                 id: id.clone(),

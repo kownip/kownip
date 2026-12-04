@@ -631,7 +631,7 @@ async fn counts_and_helpers() {
     let db = dbtest::open_test_db().await;
     let store = Store::new(db.db().clone());
     let mut user = User {
-        id: new_id(USER_ID_BYTES).expect("id"),
+        id: crate::platform::random::hex(USER_ID_BYTES),
         username: "carol".to_string(),
         display_name: "Carol".to_string(),
         is_admin: true,
@@ -650,7 +650,7 @@ async fn counts_and_helpers() {
     ));
     // A session's last_seen is reported per user.
     let session = AuthSession {
-        id: new_id(16).expect("id"),
+        id: crate::platform::random::hex(16),
         user_id: user.id.clone(),
         created_at: Timestamp(1_000),
         last_seen_at: Timestamp(2_000),

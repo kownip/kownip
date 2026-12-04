@@ -33,9 +33,6 @@ pub enum LogoutError {
     /// The table is full.
     #[error("too many pending logouts")]
     Full,
-    /// No random bytes.
-    #[error("read random: {0}")]
-    Random(String),
 }
 
 /// The pending logouts.
@@ -59,9 +56,7 @@ impl Logouts {
 
     /// Stores `pending` and returns its id. Fails when the table is full.
     pub fn create(&self, pending: Pending) -> Result<String, LogoutError> {
-        let mut bytes = [0u8; 32];
-        getrandom::getrandom(&mut bytes).map_err(|e| LogoutError::Random(e.to_string()))?;
-        let id = URL_SAFE_NO_PAD.encode(bytes);
+        let id = URL_SAFE_NO_PAD.encode(crate::platform::random::bytes::<32>());
         let now = (self.now)().0;
         let mut table = self.table();
         if table.len() >= MAX_PENDING {

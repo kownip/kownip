@@ -19,6 +19,7 @@ use webauthn_rs_proto::ResidentKeyRequirement;
 use super::{auth, users};
 use crate::platform::config::publicurl::PublicUrl;
 use crate::platform::db::{self, Db, Row};
+use crate::platform::random;
 use crate::platform::ratelimit::SlidingWindow;
 use crate::timestamp::Timestamp;
 
@@ -127,7 +128,7 @@ impl<T> Ceremonies<T> {
         if map.len() >= MAX_CEREMONIES {
             return Err(Error::Busy);
         }
-        let id = users::new_id(16)?;
+        let id = random::hex(16);
         map.insert(
             id.clone(),
             Ceremony {
@@ -265,7 +266,7 @@ impl Service {
             .map_err(rejected)?;
         let credential_id = URL_SAFE_NO_PAD.encode(passkey.cred_id().as_ref() as &[u8]);
         let json = serde_json::to_string(&passkey).map_err(rejected)?;
-        let id = users::new_id(16)?;
+        let id = random::hex(16);
         let created_at = self.now_ms();
         let result = self
             .db

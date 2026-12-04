@@ -114,10 +114,7 @@ pub fn schedule(posted_at: i64, now: i64) -> i64 {
 }
 
 fn random_u64() -> u64 {
-    let mut b = [0u8; 8];
-    // The OS source does not fail on supported systems; 0 is a fine pick.
-    let _ = getrandom::getrandom(&mut b);
-    u64::from_le_bytes(b)
+    u64::from_le_bytes(crate::platform::random::bytes())
 }
 
 /// A file's health, as the admin files listing shows it.

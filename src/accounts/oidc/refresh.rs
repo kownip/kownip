@@ -102,15 +102,12 @@ fn scan(row: &Row) -> Result<Info, db::Error> {
     })
 }
 
-fn new_token() -> Result<String, db::Error> {
-    let mut bytes = [0u8; 32];
-    getrandom::getrandom(&mut bytes)
-        .map_err(|e| db::Error::Message(format!("read random: {e}")))?;
-    Ok(URL_SAFE_NO_PAD.encode(bytes))
+fn new_token() -> String {
+    URL_SAFE_NO_PAD.encode(crate::platform::random::bytes::<32>())
 }
 
-fn new_id() -> Result<String, db::Error> {
-    users::new_id(16).map_err(|e| db::Error::Message(e.to_string()))
+fn new_id() -> String {
+    crate::platform::random::hex(16)
 }
 
 /// How a token row stands at a given time.
@@ -139,12 +136,12 @@ impl Refresh {
         auth_time_ms: i64,
         ttl_s: i64,
     ) -> Result<Option<String>, db::Error> {
-        let token = new_token()?;
+        let token = new_token();
         let now = (self.now)().0;
         let inserted = self
             .db
             .query(INSERT_UNLESS_REVOKED)
-            .bind(new_id()?)
+            .bind(new_id())
             .bind(users::hash_token(&token))
             .bind(family_id.to_string())
             .bind(client_id.to_string())
@@ -222,7 +219,7 @@ impl Refresh {
         for _ in 0..3 {
             let now = (self.now)().0;
             let standing = self.standing(&info, now).await?;
-            let next = new_token()?;
+            let next = new_token();
             let mut tx = self.db.begin().await?;
             if let Standing::First = standing {
                 let claimed = tx
@@ -247,7 +244,7 @@ impl Refresh {
             let inserted = tx
                 .execute(
                     tx.query(INSERT_UNLESS_REVOKED)
-                        .bind(new_id()?)
+                        .bind(new_id())
                         .bind(users::hash_token(&next))
                         .bind(info.family_id.clone())
                         .bind(info.client_id.clone())
