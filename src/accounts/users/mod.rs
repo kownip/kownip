@@ -829,6 +829,8 @@ fn is_unique_violation(err: &db::Error) -> bool {
 /// returns evicts the entry at once, so on this instance the bound only covers
 /// writes made by another process.
 const SESSION_CACHE_TTL_MS: i64 = 30_000;
+/// Past this many cached sessions, an insert first drops the stale ones.
+const SESSION_CACHE_PRUNE_AT: usize = 1024;
 
 const USER_ID_BYTES: usize = 16;
 const SESSION_ID_BYTES: usize = 16;
@@ -900,6 +902,11 @@ impl Service {
     /// The store, for callers that need a read the service does not offer.
     pub fn store(&self) -> &Store {
         &self.store
+    }
+
+    #[cfg(test)]
+    fn cached_sessions(&self) -> usize {
+        self.cache().len()
     }
 
     fn cache(&self) -> MutexGuard<'_, HashMap<String, CachedSession>> {
@@ -1225,7 +1232,11 @@ impl Service {
             self.evict_token(&hash);
             return Err(Error::NotFound);
         }
-        self.cache().insert(
+        let mut cache = self.cache();
+        if cache.len() > SESSION_CACHE_PRUNE_AT {
+            cache.retain(|_, hit| now.since_ms(hit.cached_at) < SESSION_CACHE_TTL_MS);
+        }
+        cache.insert(
             hash,
             CachedSession {
                 session: session.clone(),

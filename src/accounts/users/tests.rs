@@ -268,6 +268,36 @@ async fn verify() {
 }
 
 #[tokio::test]
+async fn the_session_cache_drops_stale_entries() {
+    let db = dbtest::open_test_db().await;
+    let current = std::sync::Arc::new(std::sync::Mutex::new(Timestamp(1_772_600_767_000)));
+    let clock_now = std::sync::Arc::clone(&current);
+    let clock: Clock = std::sync::Arc::new(move || *clock_now.lock().expect("clock"));
+    let service = Service::with_clock(Store::new(db.db().clone()), clock);
+    let alice = create_user(&service, "alice").await;
+    let mut tokens = Vec::with_capacity(1_101);
+    for _ in 0..1_101 {
+        let issued = service
+            .create_session(&alice.id, HOUR)
+            .await
+            .expect("session");
+        tokens.push(issued.token);
+    }
+    for (n, token) in tokens.iter().enumerate() {
+        if n == 1_000 {
+            let mut now = current.lock().expect("clock");
+            *now = Timestamp(now.0 + 31_000);
+        }
+        service.lookup_session(token).await.expect("lookup");
+    }
+    assert!(
+        service.cached_sessions() < 200,
+        "{} sessions cached",
+        service.cached_sessions()
+    );
+}
+
+#[tokio::test]
 async fn session_lifecycle() {
     let db = dbtest::open_test_db().await;
     let now = Timestamp(1_772_600_767_000); // 2026-03-04T05:06:07Z
