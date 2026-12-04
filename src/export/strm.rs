@@ -15,7 +15,6 @@
 //! rename or move, a key revoke, or an export setting change.
 
 use std::collections::BTreeMap;
-use std::future::Future;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -23,7 +22,6 @@ use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 use tokio::sync::Notify;
-use tokio_util::sync::CancellationToken;
 
 use crate::admin::schedules::{Registry, RunStatus};
 use crate::admin::settings::workdir::{canonical_dir, contains, resolve_dir, LibraryRoots};
@@ -32,7 +30,8 @@ use crate::platform::db::Db;
 use crate::platform::hooks::Hook;
 use crate::platform::identity;
 use crate::platform::tasks::{self, Job, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure};
-use crate::timestamp::{Timestamp, HOUR};
+use crate::platform::timer::{First, Timer, When};
+use crate::timestamp::HOUR;
 
 use super::keys::{Credential, Keys};
 use super::tree::Entry;
@@ -828,12 +827,12 @@ pub fn register(scheduler: &Arc<Scheduler>, export: &Arc<Export>) -> tasks::Resu
 
 /// Starts the timer: a pass at start, every [`EVERY`], and after each wake
 /// ([`DEBOUNCE`] of quiet, at most [`DEBOUNCE_MAX`] after the first wake).
-/// Stops when `cancel` fires.
+/// Runs on `background` until it is cancelled.
 pub fn start_timer(
     export: Arc<Export>,
     scheduler: Arc<Scheduler>,
     schedules: Arc<Registry>,
-    cancel: CancellationToken,
+    background: &crate::platform::background::Background,
 ) -> tokio::task::JoinHandle<()> {
     schedules.register(
         SCHEDULE_ID,
@@ -842,54 +841,26 @@ pub fn start_timer(
         true,
     );
     export.set_schedules(Arc::clone(&schedules));
-    let wake = export.wake_signal();
-    tokio::spawn(timer(wake, EVERY.std(), cancel, move || {
+    pass_timer(export.wake_signal()).spawn(background, Some(schedules), move |_| {
         let export = Arc::clone(&export);
         let scheduler = Arc::clone(&scheduler);
-        let schedules = Arc::clone(&schedules);
         async move {
             export.tick(&scheduler).await;
-            schedules.planned(SCHEDULE_ID, Timestamp::now().add(EVERY));
         }
-    }))
+    })
 }
 
-/// Runs `run` at once, then after each `every` and after each burst of
-/// wakes on `wake`: [`DEBOUNCE`] after the last wake, but no later than
-/// [`DEBOUNCE_MAX`] after the first. A wake during a run is kept and gives
-/// one more run. Returns when `cancel` fires.
-pub(crate) async fn timer<F, Fut>(
-    wake: Arc<Notify>,
-    every: std::time::Duration,
-    cancel: CancellationToken,
-    mut run: F,
-) where
-    F: FnMut() -> Fut,
-    Fut: Future<Output = ()>,
-{
-    use tokio::time::{sleep_until, Instant};
-    run().await;
-    let mut next = Instant::now() + every;
-    loop {
-        tokio::select! {
-            _ = cancel.cancelled() => return,
-            _ = wake.notified() => {
-                let first = Instant::now();
-                let cap = first + DEBOUNCE_MAX;
-                let mut quiet = first + DEBOUNCE;
-                loop {
-                    tokio::select! {
-                        _ = cancel.cancelled() => return,
-                        _ = wake.notified() => quiet = (Instant::now() + DEBOUNCE).min(cap),
-                        _ = sleep_until(quiet) => break,
-                    }
-                }
-            }
-            _ = sleep_until(next) => {}
-        }
-        run().await;
-        next = Instant::now() + every;
-    }
+/// The pass timer: a pass at once, then [`EVERY`] after each pass ends, and
+/// after each burst of wakes on `wake` ([`DEBOUNCE`] after the last wake, at
+/// most [`DEBOUNCE_MAX`] after the first). A wake during a pass gives one more
+/// pass. The pass records its own runs (a pass while the export is off is not
+/// a run).
+pub(crate) fn pass_timer(wake: Arc<Notify>) -> Timer {
+    Timer::new(SCHEDULE_ID, When::Every(EVERY.std()))
+        .first(First::Now)
+        .wake(wake)
+        .debounce(DEBOUNCE, DEBOUNCE_MAX)
+        .run_records_ran()
 }
 
 #[cfg(test)]

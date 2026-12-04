@@ -11,14 +11,19 @@
 //! about tenfold, so the read, not the decode, sets the pace. Hardware decode
 //! is optional ([`Decode::hwaccel`]); frames come back to system memory for
 //! the software scaler, and a failed hardware run is retried in software.
+//!
+//! ffmpeg runs as a tokio child process: a pass that is canceled (the task
+//! was preempted, paused or stopped) or runs past its timeout kills ffmpeg
+//! at once, and so does dropping the pass.
 
 use std::path::Path;
-use std::process::{Command, Stdio};
+use std::process::Stdio;
+use std::sync::Arc;
 use std::time::Duration;
 
-use wait_timeout::ChildExt;
-
 use rusty_chromaprint::{Configuration, Fingerprinter};
+use tokio::process::Command;
+use tokio_util::sync::CancellationToken;
 
 use super::score::{FrameScorer, StatsFrame};
 use super::{
@@ -37,6 +42,10 @@ pub enum Error {
     Ffmpeg(String),
     #[error("extract: {0}")]
     Io(#[from] std::io::Error),
+    #[error("extract: {0}")]
+    Join(#[from] tokio::task::JoinError),
+    #[error("extract: canceled")]
+    Canceled,
 }
 
 /// The fixed part of the time one ffmpeg pass may take.
@@ -51,22 +60,33 @@ fn timeout_for(windows: &[Window]) -> Duration {
     TIMEOUT_BASE + Duration::from_millis(total_ms) * TIMEOUT_PER_WINDOW_SECOND
 }
 
-/// Runs `cmd` for at most `timeout`. A child still running then is killed and
-/// reaped, and the error says so. Its stderr goes to `stderr_file`.
-fn run_bounded(mut cmd: Command, timeout: Duration, stderr_file: &Path) -> Result<(), Error> {
+/// Runs `cmd` for at most `timeout`, or until `cancel` fires. A child still
+/// running then is killed and reaped, and the error says which. Its stderr
+/// goes to `stderr_file`.
+async fn run_bounded(
+    mut cmd: Command,
+    timeout: Duration,
+    stderr_file: &Path,
+    cancel: &CancellationToken,
+) -> Result<(), Error> {
     cmd.stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(std::fs::File::create(stderr_file)?);
+        .stderr(std::fs::File::create(stderr_file)?)
+        .kill_on_drop(true);
     let mut child = cmd.spawn()?;
-    let status = match child.wait_timeout(timeout)? {
-        Some(status) => status,
-        None => {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(Error::Ffmpeg(format!(
-                "timed out after {} s",
-                timeout.as_secs()
-            )));
+    let stopped = tokio::select! {
+        status = child.wait() => Ok(status?),
+        () = cancel.cancelled() => Err(Error::Canceled),
+        () = tokio::time::sleep(timeout) => Err(Error::Ffmpeg(format!(
+            "timed out after {} s",
+            timeout.as_secs()
+        ))),
+    };
+    let status = match stopped {
+        Ok(status) => status,
+        Err(e) => {
+            child.kill().await?;
+            return Err(e);
         }
     };
     if status.success() {
@@ -110,17 +130,21 @@ impl Decode {
 }
 
 /// Reads `windows` of the file at `path` with the ffmpeg binary `ffmpeg`.
-/// A hardware decode that fails is retried in software. Blocking: run it on
-/// a blocking thread. An ffmpeg that runs past [`timeout_for`] is killed and
-/// the pass fails with [`Error::Ffmpeg`].
-pub fn extract(
+/// A hardware decode that fails is retried in software. An ffmpeg that runs
+/// past [`timeout_for`] is killed and the pass fails with [`Error::Ffmpeg`];
+/// one still running when `cancel` fires is killed and the pass fails with
+/// [`Error::Canceled`]. The features are computed on a blocking thread.
+pub async fn extract(
     ffmpeg: &Path,
     path: &Path,
     windows: &[Window],
     decode: &Decode,
-    scorer: Option<&dyn FrameScorer>,
+    scorer: Option<Arc<dyn FrameScorer>>,
+    cancel: &CancellationToken,
 ) -> Result<Vec<Features>, Error> {
-    extract_with_subs(ffmpeg, path, windows, decode, scorer, None).map(|(f, _)| f)
+    extract_with_subs(ffmpeg, path, windows, decode, scorer, None, cancel)
+        .await
+        .map(|(f, _)| f)
 }
 
 /// Dialogue cues as `(start_ms, end_ms)`.
@@ -130,35 +154,37 @@ pub type Cues = Vec<(i64, i64)>;
 /// (ffmpeg's `s:N`, [`super::subs::pick_track`]) inside the windows. The
 /// cues are `None` when no track was asked for or reading it failed (the
 /// windows are then read without it).
-pub fn extract_with_subs(
+pub async fn extract_with_subs(
     ffmpeg: &Path,
     path: &Path,
     windows: &[Window],
     decode: &Decode,
-    scorer: Option<&dyn FrameScorer>,
+    scorer: Option<Arc<dyn FrameScorer>>,
     subs: Option<usize>,
+    cancel: &CancellationToken,
 ) -> Result<(Vec<Features>, Option<Cues>), Error> {
     let dir = std::env::temp_dir().join(format!("moss-segments-{}", crate::catalog::new_id()));
     std::fs::create_dir_all(&dir)?;
+    let pass = |decode: &Decode, subs: Option<usize>| Pass {
+        ffmpeg,
+        path,
+        windows,
+        decode: decode.clone(),
+        scorer: scorer.clone(),
+        subs,
+        dir: &dir,
+    };
     let mut subs = subs;
-    let mut result = run(ffmpeg, path, windows, decode, scorer, subs, &dir);
+    let mut result = pass(decode, subs).run(cancel).await;
     if let (Err(Error::Ffmpeg(e)), Some(_)) = (&result, subs) {
         tracing::debug!(error = %e, path = %path.display(), "segments: subtitle read failed, retrying without");
         subs = None;
-        result = run(ffmpeg, path, windows, decode, scorer, None, &dir);
+        result = pass(decode, None).run(cancel).await;
     }
     if let (Err(Error::Ffmpeg(e)), true) = (&result, decode.is_hardware()) {
         tracing::warn!(error = %e, path = %path.display(), "segments: hardware decode failed, retrying in software");
         subs = None;
-        result = run(
-            ffmpeg,
-            path,
-            windows,
-            &Decode::default(),
-            scorer,
-            None,
-            &dir,
-        );
+        result = pass(&Decode::default(), None).run(cancel).await;
     }
     let cues = match (&result, subs) {
         (Ok(_), Some(_)) => {
@@ -179,50 +205,87 @@ pub fn extract_with_subs(
     result.map(|f| (f, cues))
 }
 
-fn run(
-    ffmpeg: &Path,
-    path: &Path,
-    windows: &[Window],
-    decode: &Decode,
-    scorer: Option<&dyn FrameScorer>,
+/// One ffmpeg pass over a file's windows.
+struct Pass<'a> {
+    ffmpeg: &'a Path,
+    path: &'a Path,
+    windows: &'a [Window],
+    decode: Decode,
+    scorer: Option<Arc<dyn FrameScorer>>,
     subs: Option<usize>,
-    dir: &Path,
-) -> Result<Vec<Features>, Error> {
-    let secs = |ms: i64| format!("{:.3}", ms as f64 / 1000.0);
-    let mut cmd = Command::new(ffmpeg);
-    cmd.args(["-nostdin", "-hide_banner", "-loglevel", "error", "-y"]);
-    for w in windows {
-        cmd.args(decode.input_args());
-        cmd.args(["-ss", &secs(w.start_ms), "-t", &secs(w.len_ms), "-i"]);
-        cmd.arg(path);
+    dir: &'a Path,
+}
+
+impl Pass<'_> {
+    async fn run(self, cancel: &CancellationToken) -> Result<Vec<Features>, Error> {
+        run_bounded(
+            self.command(),
+            timeout_for(self.windows),
+            &self.dir.join("ffmpeg.err"),
+            cancel,
+        )
+        .await?;
+        let windows = self.windows.to_vec();
+        let dir = self.dir.to_path_buf();
+        let scorer = self.scorer;
+        tokio::task::spawn_blocking(move || read_features(&windows, &dir, scorer.as_deref()))
+            .await?
     }
-    // One decode per window, split into the hash thumbnail and the bigger
-    // frame the dark share is measured on.
-    let graph: Vec<String> = (0..windows.len())
-        .map(|n| {
-            format!(
-                "[{n}:v:0]fps={FPS},split=2[a{n}][b{n}];\
+
+    fn command(&self) -> Command {
+        let Pass {
+            ffmpeg,
+            path,
+            windows,
+            decode,
+            subs,
+            dir,
+            ..
+        } = self;
+        let secs = |ms: i64| format!("{:.3}", ms as f64 / 1000.0);
+        let mut cmd = Command::new(ffmpeg);
+        cmd.args(["-nostdin", "-hide_banner", "-loglevel", "error", "-y"]);
+        for w in windows.iter() {
+            cmd.args(decode.input_args());
+            cmd.args(["-ss", &secs(w.start_ms), "-t", &secs(w.len_ms), "-i"]);
+            cmd.arg(path);
+        }
+        // One decode per window, split into the hash thumbnail and the bigger
+        // frame the dark share is measured on.
+        let graph: Vec<String> = (0..windows.len())
+            .map(|n| {
+                format!(
+                    "[{n}:v:0]fps={FPS},split=2[a{n}][b{n}];\
                  [a{n}]scale={THUMB_W}:{THUMB_H}:flags=area,format=gray[t{n}];\
                  [b{n}]scale={STATS_W}:{STATS_H}:flags=area,format=gray[s{n}]"
-            )
-        })
-        .collect();
-    cmd.args(["-filter_complex", &graph.join(";")]);
-    for (n, _) in windows.iter().enumerate() {
-        cmd.args(["-map", &format!("{n}:a:0"), "-ac", "1", "-ar"]);
-        cmd.arg(SAMPLE_RATE.to_string());
-        cmd.args(["-f", "s16le"]);
-        cmd.arg(dir.join(format!("{n}.pcm")));
-        cmd.args(["-map", &format!("[t{n}]"), "-f", "rawvideo"]);
-        cmd.arg(dir.join(format!("{n}.gray")));
-        cmd.args(["-map", &format!("[s{n}]"), "-f", "rawvideo"]);
-        cmd.arg(dir.join(format!("{n}.stats")));
-        if let Some(k) = subs {
-            cmd.args(["-map", &format!("{n}:s:{k}"), "-c:s", "srt", "-f", "srt"]);
-            cmd.arg(dir.join(format!("{n}.srt")));
+                )
+            })
+            .collect();
+        cmd.args(["-filter_complex", &graph.join(";")]);
+        for (n, _) in windows.iter().enumerate() {
+            cmd.args(["-map", &format!("{n}:a:0"), "-ac", "1", "-ar"]);
+            cmd.arg(SAMPLE_RATE.to_string());
+            cmd.args(["-f", "s16le"]);
+            cmd.arg(dir.join(format!("{n}.pcm")));
+            cmd.args(["-map", &format!("[t{n}]"), "-f", "rawvideo"]);
+            cmd.arg(dir.join(format!("{n}.gray")));
+            cmd.args(["-map", &format!("[s{n}]"), "-f", "rawvideo"]);
+            cmd.arg(dir.join(format!("{n}.stats")));
+            if let Some(k) = subs {
+                cmd.args(["-map", &format!("{n}:s:{k}"), "-c:s", "srt", "-f", "srt"]);
+                cmd.arg(dir.join(format!("{n}.srt")));
+            }
         }
+        cmd
     }
-    run_bounded(cmd, timeout_for(windows), &dir.join("ffmpeg.err"))?;
+}
+
+/// The features of `windows` from the files a pass wrote to `dir`.
+fn read_features(
+    windows: &[Window],
+    dir: &Path,
+    scorer: Option<&dyn FrameScorer>,
+) -> Result<Vec<Features>, Error> {
     windows
         .iter()
         .enumerate()
@@ -374,42 +437,88 @@ mod timeout_tests {
         assert_eq!(timeout_for(&[]), Duration::from_secs(60));
     }
 
-    #[test]
-    fn a_stalled_ffmpeg_is_killed_and_reported() {
-        let dir = tempfile::tempdir().unwrap();
-        let pid_file = dir.path().join("pid");
-        let fake = script(
-            dir.path(),
-            &format!("echo $$ > {}\nexec sleep 30", pid_file.display()),
-        );
-        let started = std::time::Instant::now();
-        let err = run_bounded(
-            Command::new(&fake),
-            Duration::from_secs(1),
-            &dir.path().join("err"),
-        )
-        .unwrap_err();
-        assert!(started.elapsed() < Duration::from_secs(10));
-        assert_eq!(err.to_string(), "ffmpeg: timed out after 1 s");
-        let pid = std::fs::read_to_string(&pid_file).unwrap();
-        let alive = Command::new("kill")
-            .args(["-0", pid.trim()])
+    fn alive(pid: &str) -> bool {
+        std::process::Command::new("kill")
+            .args(["-0", pid])
             .stderr(Stdio::null())
             .status()
             .unwrap()
-            .success();
-        assert!(!alive, "ffmpeg {} still runs", pid.trim());
+            .success()
     }
 
-    #[test]
-    fn a_failing_ffmpeg_reports_its_stderr() {
+    /// A fake ffmpeg that writes its pid to the fifo `pid_fifo` and sleeps.
+    fn sleeper(dir: &Path, pid_fifo: &Path) -> std::path::PathBuf {
+        let made = std::process::Command::new("mkfifo")
+            .arg(pid_fifo)
+            .status()
+            .unwrap();
+        assert!(made.success());
+        script(
+            dir,
+            &format!("echo $$ > {}\nexec sleep 30", pid_fifo.display()),
+        )
+    }
+
+    async fn pid_of(pid_fifo: &Path) -> String {
+        let pid = tokio::fs::read_to_string(pid_fifo).await.unwrap();
+        pid.trim().to_string()
+    }
+
+    #[tokio::test]
+    async fn a_stalled_ffmpeg_is_killed_and_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_fifo = dir.path().join("pid");
+        let fake = sleeper(dir.path(), &pid_fifo);
+        let started = std::time::Instant::now();
+        let (err_file, cancel) = (dir.path().join("err"), CancellationToken::new());
+        let pass = run_bounded(
+            Command::new(&fake),
+            Duration::from_secs(1),
+            &err_file,
+            &cancel,
+        );
+        let (err, pid) = tokio::join!(pass, pid_of(&pid_fifo));
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert_eq!(err.unwrap_err().to_string(), "ffmpeg: timed out after 1 s");
+        assert!(!alive(&pid), "ffmpeg {pid} still runs");
+    }
+
+    #[tokio::test]
+    async fn a_canceled_pass_kills_ffmpeg_at_once() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_fifo = dir.path().join("pid");
+        let fake = sleeper(dir.path(), &pid_fifo);
+        let cancel = CancellationToken::new();
+        let ws = [Window {
+            kind: WindowKind::Intro,
+            start_ms: 0,
+            len_ms: 10_000,
+        }];
+        let decode = Decode::default();
+        let pass = extract(&fake, Path::new("in.mkv"), &ws, &decode, None, &cancel);
+        let watch = async {
+            let pid = pid_of(&pid_fifo).await;
+            assert!(alive(&pid));
+            cancel.cancel();
+            (pid, std::time::Instant::now())
+        };
+        let (got, (pid, canceled)) = tokio::join!(pass, watch);
+        assert!(matches!(got, Err(Error::Canceled)), "{got:?}");
+        assert!(canceled.elapsed() < Duration::from_secs(5));
+        assert!(!alive(&pid), "ffmpeg {pid} still runs");
+    }
+
+    #[tokio::test]
+    async fn a_failing_ffmpeg_reports_its_stderr() {
         let dir = tempfile::tempdir().unwrap();
         let fake = script(dir.path(), "echo 'bad input' >&2\nexit 3");
         let err = run_bounded(
             Command::new(&fake),
             Duration::from_secs(10),
             &dir.path().join("err"),
+            &CancellationToken::new(),
         )
+        .await
         .unwrap_err();
         assert_eq!(err.to_string(), "ffmpeg: bad input");
     }

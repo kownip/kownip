@@ -376,6 +376,7 @@ mod grabs {
     struct G {
         grabber: Grabber,
         grabs: GrabStore,
+        waker: crate::acquisition::poll::PollWaker,
         fake: FakeHttp,
         _db: dbtest::TestDb,
     }
@@ -393,9 +394,11 @@ mod grabs {
                 .unwrap();
         }
         let grabs = GrabStore::new(db.db().clone());
+        let waker = crate::acquisition::poll::PollWaker::default();
         G {
-            grabber: Grabber::new(store, grabs.clone()),
+            grabber: Grabber::new(store, grabs.clone(), waker.clone()),
             grabs,
+            waker,
             fake,
             _db: db,
         }
@@ -416,6 +419,18 @@ mod grabs {
             quality: Some("webdl-1080p".into()),
             target: None,
         }
+    }
+
+    #[tokio::test]
+    async fn a_grab_wakes_only_its_own_poller() {
+        let g = setup(&[client("SAB", "sabnzbd", 0, 1, true)]).await;
+        let other = setup(&[client("SAB", "sabnzbd", 0, 1, true)]).await;
+        g.grabber
+            .grab(&request(&g, Protocol::Usenet, Some("/get/nzb")))
+            .await
+            .unwrap();
+        assert!(g.waker.take_wake(), "the grab wakes its poller");
+        assert!(!other.waker.take_wake(), "another service's poller sleeps");
     }
 
     #[tokio::test]
@@ -1599,6 +1614,7 @@ mod imports {
             clients,
             blocklist.clone(),
             i.importer.clone(),
+            crate::acquisition::poll::PollWaker::default(),
         );
 
         let report = poller.poll_once().await;
@@ -1725,6 +1741,7 @@ mod imports {
             clients,
             blocklist.clone(),
             i.importer.clone(),
+            crate::acquisition::poll::PollWaker::default(),
         );
         let first = poller.poll_once().await;
         let second = poller.poll_once().await;
@@ -1828,10 +1845,11 @@ mod imports {
             IndexerStore::new(i.db.db().clone()),
             Blocklist::new(i.db.db().clone()),
             i.importer.clone(),
+            crate::acquisition::poll::PollWaker::default(),
         ));
         let waker = poller.waker();
-        let cancel = tokio_util::sync::CancellationToken::new();
-        let task = Arc::clone(&poller).start(cancel.clone());
+        let background = crate::platform::background::Background::new();
+        let task = Arc::clone(&poller).start(&background);
         // Let the first (immediate) pass run on an empty store.
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         // A grab with no client: the next pass loses it.
@@ -1852,7 +1870,7 @@ mod imports {
             );
             tokio::time::sleep(std::time::Duration::from_millis(25)).await;
         }
-        cancel.cancel();
+        background.cancel();
         task.await.unwrap();
     }
 
@@ -1964,6 +1982,7 @@ mod imports {
             clients,
             Blocklist::new(i.db.db().clone()),
             importer,
+            crate::acquisition::poll::PollWaker::default(),
         );
         let report = poller.poll_once().await;
         assert_eq!(report.imported, 1, "{report:?}");
@@ -2691,7 +2710,12 @@ mod request_flow {
                 quality,
                 crate::indexer::client::http_client(),
             ),
-            Grabber::new(clients, grabs.clone()),
+            Grabber::new(
+                clients,
+                grabs.clone(),
+                crate::acquisition::poll::PollWaker::default(),
+            ),
+            crate::platform::background::Background::new(),
         );
         if let Some(details) = details {
             requests = requests.with_title_details(details);
@@ -2971,13 +2995,22 @@ mod request_flow {
 
     /// The requests being searched each time the indexer was asked.
     static SEEN_SEARCHING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    /// The service whose searches the spy reads.
+    static SPIED: Mutex<Option<std::sync::Weak<Requests>>> = Mutex::new(None);
 
     fn spying(seen: &Seen) -> crate::mock::http::Reply {
         if matches!(seen.q("t"), "movie" | "search" | "tvsearch") {
-            SEEN_SEARCHING
+            let spied = SPIED
                 .lock()
                 .unwrap()
-                .extend(crate::acquisition::requests::searching_ids());
+                .as_ref()
+                .and_then(std::sync::Weak::upgrade);
+            if let Some(requests) = spied {
+                SEEN_SEARCHING
+                    .lock()
+                    .unwrap()
+                    .extend(requests.searching_ids());
+            }
         }
         responder(seen)
     }
@@ -2986,7 +3019,6 @@ mod request_flow {
     /// also when the search found nothing to grab.
     #[tokio::test]
     async fn a_request_is_searching_only_while_searched() {
-        use crate::acquisition::requests::is_searching;
         let r = setup_with(
             serde_json::json!({
                 "name": "UHD",
@@ -2999,13 +3031,17 @@ mod request_flow {
             None,
         )
         .await;
+        *SPIED.lock().unwrap() = Some(Arc::downgrade(&r.requests));
         let req = r.requests.create(&ADMIN, film()).await.unwrap();
         assert_eq!(req.reason.as_deref(), Some("no release was accepted"));
         assert!(
             SEEN_SEARCHING.lock().unwrap().contains(&req.id),
             "searching during create"
         );
-        assert!(!is_searching(&req.id), "not after a failed search");
+        assert!(
+            !r.requests.is_searching(&req.id),
+            "not after a failed search"
+        );
 
         SEEN_SEARCHING.lock().unwrap().retain(|id| id != &req.id);
         r.requests.search_now(&req.id).await.unwrap();
@@ -3013,14 +3049,32 @@ mod request_flow {
             SEEN_SEARCHING.lock().unwrap().contains(&req.id),
             "searching during search_now"
         );
-        assert!(!is_searching(&req.id));
+        assert!(!r.requests.is_searching(&req.id));
 
         // The guard counts: an overlapping search keeps the flag.
-        let outer = crate::acquisition::requests::Searching::mark([req.id.clone()]);
+        let outer = r.requests.mark_searching([req.id.clone()]);
         r.requests.search_now(&req.id).await.unwrap();
-        assert!(is_searching(&req.id), "still held by the outer search");
+        assert!(
+            r.requests.is_searching(&req.id),
+            "still held by the outer search"
+        );
         drop(outer);
-        assert!(!is_searching(&req.id));
+        assert!(!r.requests.is_searching(&req.id));
+    }
+
+    /// Two request services in one process keep their searches apart.
+    #[tokio::test]
+    async fn two_request_services_do_not_share_searches() {
+        let a = setup_with(profile_json(), responder, None).await;
+        let b = setup_with(profile_json(), responder, None).await;
+        let held = a.requests.mark_searching(["shared-id"]);
+        assert!(a.requests.is_searching("shared-id"));
+        assert!(
+            !b.requests.is_searching("shared-id"),
+            "the other service's search"
+        );
+        drop(held);
+        assert!(!a.requests.is_searching("shared-id"));
     }
 
     fn search_hit() -> NewRequest {
@@ -4324,7 +4378,12 @@ mod request_settings {
                 quality,
                 crate::indexer::client::http_client(),
             ),
-            Grabber::new(clients.clone(), GrabStore::new(db.db().clone())),
+            Grabber::new(
+                clients.clone(),
+                GrabStore::new(db.db().clone()),
+                crate::acquisition::poll::PollWaker::default(),
+            ),
+            crate::platform::background::Background::new(),
         )
         .with_library_defaults(clients.clone());
         let user = Actor {

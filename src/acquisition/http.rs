@@ -31,9 +31,9 @@ use super::grab::{protocol_key, state as grab_state, GrabRecord};
 use super::import::Target;
 use super::redownload::researching;
 use super::requests::{
-    is_searching, state as req_state, Actor, Coverage, ListFilter, NewRequest, RequestError,
-    RequestRecord, Requests, TitleOptions, MINIMUM_AVAILABILITY, MONITOR_NEW_SEASONS,
-    MONITOR_VALUES, RESEARCH_AFTER, SERIES_TYPES,
+    state as req_state, Actor, Coverage, ListFilter, NewRequest, RequestError, RequestRecord,
+    Requests, TitleOptions, MINIMUM_AVAILABILITY, MONITOR_NEW_SEASONS, MONITOR_VALUES,
+    RESEARCH_AFTER, SERIES_TYPES,
 };
 use crate::accounts::permissions::{self, REQUEST_ADVANCED};
 use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid};
@@ -180,7 +180,7 @@ struct Names {
     art: std::collections::HashMap<String, Vec<String>>,
 }
 
-fn view<'a>(r: &'a RequestRecord, names: &Names) -> RequestView<'a> {
+fn view<'a>(r: &'a RequestRecord, names: &Names, searching: bool) -> RequestView<'a> {
     let title = names.titles.get(&r.metadata_id);
     let art = |kind: &str| {
         names
@@ -209,7 +209,7 @@ fn view<'a>(r: &'a RequestRecord, names: &Names) -> RequestView<'a> {
         created_at: r.created_at,
         updated_at: r.updated_at,
         options: &r.options,
-        searching: is_searching(&r.id),
+        searching,
         job_id: r.job_id.as_deref(),
         episodes_total: names.coverage.get(&r.id).map(|c| c.total),
         episodes_covered: names.coverage.get(&r.id).map(|c| c.covered),
@@ -552,7 +552,10 @@ impl Handler {
     /// One request as the routes show it.
     async fn one(&self, status: StatusCode, r: &RequestRecord) -> Result<Response, Failure> {
         let names = self.names(std::slice::from_ref(r)).await?;
-        Ok(api::write_json(status, &view(r, &names)))
+        Ok(api::write_json(
+            status,
+            &view(r, &names, self.requests.is_searching(&r.id)),
+        ))
     }
 
     /// Registers the routes on `mux`.
@@ -739,9 +742,14 @@ impl Handler {
         let records = &made.records;
         let names = self.names(records).await?;
         let first = &records[0];
-        let mut out = serde_json::to_value(view(first, &names)).map_err(Failure::internal)?;
+        let mut out =
+            serde_json::to_value(view(first, &names, self.requests.is_searching(&first.id)))
+                .map_err(Failure::internal)?;
         if records.len() > 1 {
-            let also: Vec<RequestView> = records[1..].iter().map(|r| view(r, &names)).collect();
+            let also: Vec<RequestView> = records[1..]
+                .iter()
+                .map(|r| view(r, &names, self.requests.is_searching(&r.id)))
+                .collect();
             out["also_created"] = serde_json::to_value(also).map_err(Failure::internal)?;
         }
         out["title_id"] = json!(made.title_id);
@@ -835,7 +843,11 @@ impl Handler {
             .await
             .map_err(Failure::internal)?;
         let names = self.names(&listed.items).await?;
-        let items: Vec<RequestView> = listed.items.iter().map(|r| view(r, &names)).collect();
+        let items: Vec<RequestView> = listed
+            .items
+            .iter()
+            .map(|r| view(r, &names, self.requests.is_searching(&r.id)))
+            .collect();
         Ok(api::write_json(
             StatusCode::OK,
             &json!({ "items": items, "total": listed.total }),
@@ -873,7 +885,8 @@ impl Handler {
             .await
             .map_err(map_error(&id))?;
         let names = self.names(std::slice::from_ref(&r)).await?;
-        let mut out = serde_json::to_value(view(&r, &names)).map_err(Failure::internal)?;
+        let mut out = serde_json::to_value(view(&r, &names, self.requests.is_searching(&r.id)))
+            .map_err(Failure::internal)?;
         out["title_id"] = json!(title_id);
         out["searching"] = json!(task.is_some());
         Ok(api::write_json(StatusCode::OK, &out))
@@ -1181,7 +1194,7 @@ impl Handler {
                     mine: r.user_id == actor.id,
                     created_at: r.created_at,
                     searched_at: r.searched_at,
-                    searching: is_searching(&r.id),
+                    searching: self.requests.is_searching(&r.id),
                     reason: r.reason.as_deref(),
                     next_search_at: next_search_at(r),
                     job_id: r.job_id.as_deref(),

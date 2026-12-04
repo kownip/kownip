@@ -145,7 +145,12 @@ async fn setup() -> Setup {
         Arc::clone(&catalog),
         data.path().to_str().unwrap(),
     ));
-    let requests = Arc::new(Requests::from_db(d, catalog));
+    let requests = Arc::new(Requests::from_db(
+        d,
+        catalog,
+        crate::platform::background::Background::new(),
+        crate::acquisition::poll::PollWaker::default(),
+    ));
     let mut mux = api::Mux::new();
     Handler::new(requests).with_images(images).routes(&mut mux);
     Setup {

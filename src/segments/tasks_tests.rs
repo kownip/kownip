@@ -79,8 +79,8 @@ fn cache_stores_by_content_key_and_remembers_failures() {
 
 /// A second pass over a file whose features are stored does not read it:
 /// the ffmpeg path is bogus and no error comes back.
-#[test]
-fn ensure_features_reads_a_file_once() {
+#[tokio::test]
+async fn ensure_features_reads_a_file_once() {
     let ffmpeg = std::path::Path::new("ffmpeg");
     let ok = std::process::Command::new(ffmpeg)
         .arg("-version")
@@ -117,10 +117,19 @@ fn ensure_features_reads_a_file_once() {
         zone: Arc::new(ServerZone::new(chrono_tz::UTC)),
     };
     let key = content_key(7, 40_000);
-    assert!(tasks::ensure_features(&cfg, &path, &key, 40_000, None).expect("first"));
+    let cancel = tokio_util::sync::CancellationToken::new();
+    assert!(
+        tasks::ensure_features(&cfg, &path, &key, 40_000, None, &cancel)
+            .await
+            .expect("first")
+    );
     assert!(cfg.cache.load(&key).is_some());
     cfg.ffmpeg = "/nonexistent/ffmpeg".into();
-    assert!(!tasks::ensure_features(&cfg, &path, &key, 40_000, None).expect("second"));
+    assert!(
+        !tasks::ensure_features(&cfg, &path, &key, 40_000, None, &cancel)
+            .await
+            .expect("second")
+    );
 }
 
 // ---- governor ----
@@ -156,7 +165,10 @@ fn governor_closes_only_the_segments_lane() {
         Governor::new(
             QuietHours::parse("01:00-05:00").unwrap(),
             Arc::new(ServerZone::default()),
-            Arc::new(move || busy.load(std::sync::atomic::Ordering::Relaxed)),
+            Arc::new(move || {
+                busy.load(std::sync::atomic::Ordering::Relaxed)
+                    .then_some(Timestamp(i64::MAX))
+            }),
         )
         .with_clock(Arc::new(move || {
             Timestamp(now.load(std::sync::atomic::Ordering::Relaxed))
@@ -193,13 +205,53 @@ fn governor_closes_only_the_segments_lane() {
 }
 
 #[test]
+fn governor_plans_its_next_change() {
+    use sched::Governor as _;
+    let busy_until = Arc::new(std::sync::atomic::AtomicI64::new(0));
+    let gov = {
+        let busy_until = Arc::clone(&busy_until);
+        Governor::new(
+            QuietHours::parse("01:00-05:00").unwrap(),
+            Arc::new(ServerZone::default()),
+            Arc::new(move || {
+                let at = busy_until.load(std::sync::atomic::Ordering::Relaxed);
+                (at > 0).then_some(Timestamp(at))
+            }),
+        )
+    };
+    let hour = |h: i64| Timestamp(h * 3_600_000);
+    assert_eq!(
+        gov.next_change(hour(2)),
+        Some(hour(5)),
+        "the quiet hours end"
+    );
+    assert_eq!(
+        gov.next_change(hour(12)),
+        Some(hour(25)),
+        "they start the next day"
+    );
+    busy_until.store(hour(13).0, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(
+        gov.next_change(hour(12)),
+        Some(hour(13)),
+        "playback ends first"
+    );
+    gov.set_quiet(None);
+    busy_until.store(0, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(
+        gov.next_change(hour(12)),
+        None,
+        "nothing changes on the clock"
+    );
+}
+
+#[test]
 fn decode_follows_the_transcode_settings() {
     assert_eq!(
         decode_for("vaapi", "/dev/dri/renderD128", "off"),
         extract::Decode::default()
     );
     assert_eq!(decode_for("none", "", "on"), extract::Decode::default());
-    assert_eq!(decode_for("smart", "", "on"), extract::Decode::default());
     let vaapi = decode_for("vaapi", "/dev/dri/renderD128", "on");
     assert_eq!(vaapi.hwaccel.as_deref(), Some("vaapi"));
     assert_eq!(vaapi.device.as_deref(), Some("/dev/dri/renderD128"));
@@ -573,7 +625,7 @@ async fn job_compares_a_stored_season_and_resolves_it() {
     assert_eq!(off.tasks_total, 1, "{off:?}");
 
     // The scan hand-off: a scan that finishes after the first look plans the
-    // library once.
+    // library once (the scanner's after-scan hook runs it).
     let latest = |sched: Arc<Scheduler>| async move {
         sched
             .store()
@@ -589,21 +641,10 @@ async fn job_compares_a_stored_season_and_resolves_it() {
         Some(off.id.clone()),
         "first look only records"
     );
-    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    scheduler
-        .start_job(
-            &sched::JobSpec {
-                kind: crate::scan::JOB_KIND.to_string(),
-                key: "lib".to_string(),
-                subject: None,
-                priority: Priority::Normal,
-                created_by: String::new(),
-                params: None,
-            },
-            vec![],
-        )
+    crate::catalog::Store::new(db.db().clone())
+        .touch_scan("lib", Timestamp::now())
         .await
-        .expect("scan job");
+        .expect("a scan finishes");
     t.after_scans(&mut seen).await.unwrap();
     let planned = latest(Arc::clone(&scheduler)).await.expect("plan");
     assert_ne!(planned, off.id, "a finished scan starts a plan");

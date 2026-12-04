@@ -1,6 +1,7 @@
 //! The writer thread: scrubs each row once, writes it to `logs.db` in
 //! batches and to `moss.log`, runs the purge and reports drops.
 
+use std::sync::atomic::AtomicUsize;
 use std::sync::atomic::Ordering;
 use std::sync::mpsc::{Receiver, RecvTimeoutError};
 use std::sync::Arc;
@@ -48,13 +49,15 @@ impl Writer {
         }
     }
 
-    /// Runs until [`Msg::Stop`] or until every sender is gone.
-    pub(super) fn run(mut self, rx: Receiver<Msg>) {
+    /// Runs until [`Msg::Stop`] or until every sender is gone. `queued`
+    /// counts the rows sent and not yet taken.
+    pub(super) fn run(mut self, rx: Receiver<Msg>, queued: Arc<AtomicUsize>) {
         let mut deadline = Instant::now() + BATCH_WAIT;
         loop {
             let wait = deadline.saturating_duration_since(Instant::now());
             match rx.recv_timeout(wait) {
                 Ok(Msg::Row(row)) => {
+                    queued.fetch_sub(1, Ordering::AcqRel);
                     self.batch.push(*row);
                     if self.batch.len() >= BATCH_ROWS {
                         self.write_batch();

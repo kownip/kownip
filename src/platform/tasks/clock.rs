@@ -198,11 +198,6 @@ impl FakeClock {
         }
     }
 
-    /// How many timers are armed.
-    pub fn armed(&self) -> usize {
-        self.inner.lock().map(|i| i.timers.len()).unwrap_or(0)
-    }
-
     /// Whether a timer is armed for exactly `when`, as the metadata tests waited
     /// for `RunTimed`'s timer.
     pub fn armed_at(&self, when: Timestamp) -> bool {

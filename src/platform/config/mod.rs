@@ -217,7 +217,7 @@ pub struct Config {
     pub transcode_cache_bytes: i64,
     /// KOWNIP_TRANSCODE_MAX_CONCURRENT. Zero means unlimited.
     pub transcode_max_concurrent: i64,
-    /// KOWNIP_TRANSCODE_HWACCEL: "none" (default), "smart" or one backend name.
+    /// KOWNIP_TRANSCODE_HWACCEL: "none" (default) or one backend name.
     pub hw_accel: String,
     /// KOWNIP_TRANSCODE_HWACCEL_DEVICE.
     pub hw_accel_device: String,

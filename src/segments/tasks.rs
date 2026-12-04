@@ -34,10 +34,11 @@
 //! changed since its last detection. A model with a new id reads every movie
 //! again.
 //!
-//! [`Tasks::run_timed`] starts a plan for every shows and movies library on a schedule
-//! and wakes the scheduler each minute, so a lane the governor reopens is
-//! used. A finished library scan starts that library's plan too
-//! ([`Tasks::start_library`]).
+//! [`Tasks::start_timed`] starts a plan for every shows and movies library on
+//! a schedule, and a library's plan when its scan finishes (the scanner's
+//! after-scan hook, [`Tasks::start_library`]). The [`Governor`] tells the
+//! scheduler when the lane reopens: the quiet hours' edges and the end of
+//! playback are planned dispatch rounds, and the last viewer leaving wakes it.
 //!
 //! "Detect now" ([`Tasks::detect_now`]) is a `segments.now` job (key: the
 //! target) with one `segments.plan_now` task: it reads the target's seasons
@@ -63,7 +64,8 @@ use crate::platform::db::Db;
 use crate::platform::tasks::{
     self, JobSpec, Kind, NewTask, Priority, Runtime, Scheduler, Task, TaskFailure,
 };
-use crate::schedule::{Schedule, ServerZone};
+use crate::platform::timer::{First, Timer, When};
+use crate::schedule::ServerZone;
 use crate::timestamp::{Duration, Timestamp, MINUTE};
 
 /// The library's detection job; its key is the library id.
@@ -91,8 +93,6 @@ pub const KIND_COMPARE_MOVIE: &str = "segments.compare_movie";
 pub const EXTRACT_TIMEOUT: Duration = Duration(15 * MINUTE.0);
 /// A compare that runs longer is stopped.
 pub const COMPARE_TIMEOUT: Duration = Duration(10 * MINUTE.0);
-/// How often the scheduler is woken to look at the segments lane again.
-pub const WAKE_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 /// The default plan schedule.
 pub const DEFAULT_SCHEDULE: &str = "6h0m0s";
 
@@ -779,66 +779,62 @@ impl Tasks {
         Ok(libs.len())
     }
 
-    /// Plans every shows library on `schedule` (in `zone`), first right away,
-    /// and wakes the scheduler every [`WAKE_EVERY`] so the segments lane is
-    /// looked at again when the governor reopens it. Returns when `cancel`
-    /// fires.
-    pub async fn run_timed(
+    /// Plans every shows and movies library at once and then on `schedule`
+    /// (every 6 hours when it plans none), on the Schedules page as
+    /// `segments.detect`. A library whose scan finished is planned when
+    /// `scanned` is notified (the scanner's after-scan hook). Runs on
+    /// `background` until it is cancelled.
+    pub fn start_timed(
         self: Arc<Self>,
-        schedule: Schedule,
-        zone: Arc<ServerZone>,
-        cancel: CancellationToken,
+        schedule: Arc<crate::schedule::Live>,
+        scanned: Arc<tokio::sync::Notify>,
+        schedules: Arc<crate::admin::schedules::Registry>,
+        background: &crate::platform::background::Background,
     ) {
-        let mut next = Timestamp::now();
-        let mut scans = HashMap::new();
-        let mut wake = tokio::time::interval(WAKE_EVERY);
-        wake.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        loop {
-            tokio::select! {
-                _ = cancel.cancelled() => return,
-                _ = wake.tick() => {}
+        let scans = Arc::new(tokio::sync::Mutex::new(HashMap::new()));
+        let timed = Arc::clone(&self);
+        let seen = Arc::clone(&scans);
+        Timer::new(
+            "segments.detect",
+            When::Live {
+                live: schedule,
+                fallback: Duration(6 * crate::timestamp::HOUR.0).std(),
+            },
+        )
+        .first(First::Now)
+        .spawn(background, Some(schedules), move |_| {
+            let tasks = Arc::clone(&timed);
+            let seen = Arc::clone(&seen);
+            async move {
+                let mut scans = seen.lock().await;
+                if let Ok(finished) = tasks.finished_scans().await {
+                    *scans = finished;
+                }
+                if let Err(e) = tasks.start_all(Priority::Background).await {
+                    tracing::warn!(error = %e, "segments: plan pass");
+                }
             }
-            self.sched.wake();
-            let now = Timestamp::now();
-            if now.0 < next.0 {
-                if let Err(e) = self.after_scans(&mut scans).await {
+        });
+        let cancel = background.token();
+        background.spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = cancel.cancelled() => return,
+                    _ = scanned.notified() => {}
+                }
+                if let Err(e) = self.after_scans(&mut *scans.lock().await).await {
                     tracing::warn!(error = %e, "segments: scan hand-off");
                 }
-                continue;
             }
-            // A full pass covers every scan finished so far.
-            if let Ok(seen) = self.finished_scans().await {
-                scans = seen;
-            }
-            if let Err(e) = self.start_all(Priority::Background).await {
-                tracing::warn!(error = %e, "segments: plan pass");
-            }
-            next = schedule
-                .next_after(now, zone.get())
-                .unwrap_or(Timestamp(now.0 + 6 * crate::timestamp::HOUR.0));
-        }
+        });
     }
 
-    /// When each shows and movies library's latest scan job finished (0
-    /// while it runs or when it never ran).
+    /// When each shows and movies library's latest scan finished (0 when it
+    /// never did). A scan sets it before the after-scan hook fires.
     async fn finished_scans(&self) -> Result<HashMap<String, i64>, String> {
-        let libs = store::segment_libraries(&self.db)
+        store::segment_library_scans(&self.db)
             .await
-            .map_err(|e| format!("segments: {e}"))?;
-        let mut out = HashMap::new();
-        for (id, _) in libs {
-            let job = self
-                .sched
-                .store()
-                .latest_job(crate::scan::JOB_KIND, &id)
-                .await
-                .map_err(|e| format!("segments: scan of {id}: {e}"))?;
-            let at = job
-                .filter(|j| j.state == tasks::JobState::Completed)
-                .map_or(0, |j| j.finished_at.0);
-            out.insert(id, at);
-        }
-        Ok(out)
+            .map_err(|e| format!("segments: {e}"))
     }
 
     /// The scan hand-off: plans each library whose scan finished since
@@ -1242,21 +1238,15 @@ impl Tasks {
                 .map_err(failure("segments: extract"))?
                 .and_then(|m| detect::subs::pick_track(&m))
         };
-        let cfg = self.cfg.clone();
         let path = PathBuf::from(&info.path);
-        let k = key.clone();
-        let (movie, late) = (payload.movie, payload.late);
-        let got = tokio::task::spawn_blocking(move || {
-            if movie {
-                ensure_movie_features(&cfg, &path, &k, duration, subs)
-            } else if late {
-                ensure_late_features(&cfg, &path, &k, duration)
-            } else {
-                ensure_features(&cfg, &path, &k, duration, subs)
-            }
-        })
-        .await
-        .map_err(|e| TaskFailure::plain(format!("segments: extract: {e}")))?;
+        let cancel = rt.cancel_token();
+        let got = if payload.movie {
+            ensure_movie_features(&self.cfg, &path, &key, duration, subs, &cancel).await
+        } else if payload.late {
+            ensure_late_features(&self.cfg, &path, &key, duration, &cancel).await
+        } else {
+            ensure_features(&self.cfg, &path, &key, duration, subs, &cancel).await
+        };
         if !payload.library_id.is_empty() && matches!(got, Ok(true)) {
             scope::add_bytes_read(&self.db, &payload.library_id, &day, payload.bytes)
                 .await
@@ -1499,13 +1489,14 @@ pub fn decode_for(hwaccel: &str, device: &str, hw_decode: &str) -> extract::Deco
 /// Reads one file's windows and stores the features, unless features for
 /// `content_key` are stored already, with the dialogue cues of subtitle
 /// track `subs` ([`detect::subs`]). Returns whether it read the file.
-/// Blocking.
-pub fn ensure_features(
+/// `cancel` stops the read ([`extract::extract`]).
+pub async fn ensure_features(
     cfg: &Config,
     path: &std::path::Path,
     content_key: &str,
     duration_ms: i64,
     subs: Option<usize>,
+    cancel: &CancellationToken,
 ) -> Result<bool, extract::Error> {
     if cfg.cache.has(content_key) {
         return Ok(false);
@@ -1516,9 +1507,11 @@ pub fn ensure_features(
         path,
         &ws,
         &cfg.decode,
-        cfg.scorer.as_deref(),
+        cfg.scorer.clone(),
         subs,
-    )?;
+        cancel,
+    )
+    .await?;
     if let Some(cues) = cues {
         cfg.cache.save_cues(content_key, &cues)?;
     }
@@ -1538,23 +1531,32 @@ pub fn ensure_features(
 
 /// Reads one movie file's end window, scored by [`Config::scorer`], and
 /// stores the features under `key` ([`movie_key`]), unless they are stored
-/// already. Returns whether it read the file. Blocking.
-pub fn ensure_movie_features(
+/// already. Returns whether it read the file. `cancel` stops the read.
+pub async fn ensure_movie_features(
     cfg: &Config,
     path: &std::path::Path,
     key: &str,
     duration_ms: i64,
     subs: Option<usize>,
+    cancel: &CancellationToken,
 ) -> Result<bool, extract::Error> {
     if cfg.cache.has(key) {
         return Ok(false);
     }
-    let Some(scorer) = cfg.scorer.as_deref() else {
+    let Some(scorer) = cfg.scorer.clone() else {
         return Ok(false);
     };
     let w = detect::movie_window(duration_ms);
-    let (mut got, cues) =
-        extract::extract_with_subs(&cfg.ffmpeg, path, &[w], &cfg.decode, Some(scorer), subs)?;
+    let (mut got, cues) = extract::extract_with_subs(
+        &cfg.ffmpeg,
+        path,
+        &[w],
+        &cfg.decode,
+        Some(scorer),
+        subs,
+        cancel,
+    )
+    .await?;
     if let Some(cues) = cues {
         cfg.cache.save_cues(key, &cues)?;
     }
@@ -1568,12 +1570,14 @@ pub fn ensure_movie_features(
 
 /// Reads one file's late intro window ([`detect::late_window`]) and stores
 /// it under `key` ([`late_key`]), unless it is stored already or the file
-/// has no room for one. Returns whether it read the file. Blocking.
-pub fn ensure_late_features(
+/// has no room for one. Returns whether it read the file. `cancel` stops
+/// the read.
+pub async fn ensure_late_features(
     cfg: &Config,
     path: &std::path::Path,
     key: &str,
     duration_ms: i64,
+    cancel: &CancellationToken,
 ) -> Result<bool, extract::Error> {
     if cfg.cache.has(key) {
         return Ok(false);
@@ -1581,7 +1585,7 @@ pub fn ensure_late_features(
     let Some(w) = detect::late_window(duration_ms) else {
         return Ok(false);
     };
-    let mut got = extract::extract(&cfg.ffmpeg, path, &[w], &cfg.decode, None)?;
+    let mut got = extract::extract(&cfg.ffmpeg, path, &[w], &cfg.decode, None, cancel).await?;
     let Some(late) = got.pop() else {
         return Err(extract::Error::Ffmpeg("no windows read".to_string()));
     };

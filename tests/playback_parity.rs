@@ -123,6 +123,7 @@ async fn playback_answers_match_go() {
     let scanner = Arc::new(Scanner::new(
         Arc::clone(&store),
         Arc::clone(&adapter) as Arc<dyn vodengine::Engine>,
+        moss::platform::background::Background::new(),
     ));
     let scheduler = Arc::new(Scheduler::new(
         Arc::new(tasks::Store::new(database.clone())),

@@ -91,9 +91,8 @@ async fn a_second_engine_downloads_and_streams_from_the_first() {
         .unwrap();
     let h = streamer.add(&source, "kownip", true).await.unwrap();
     let files = streamer
-        .wait_metadata(&h, Duration::from_secs(30))
-        .await
-        .unwrap();
+        .files(&h)
+        .expect("an added torrent has its metadata");
     assert_eq!(files.len(), 1);
     assert_eq!(files[0].path, "movie.mkv");
     assert_eq!(files[0].size, data.len() as u64);

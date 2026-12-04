@@ -290,6 +290,7 @@ impl Fixture {
             Arc::clone(&self.counter),
             Some(Arc::clone(&self.source) as Arc<dyn Opener>),
             settings,
+            crate::platform::background::Background::new(),
         )
     }
 
@@ -1696,6 +1697,7 @@ async fn a_real_mount_lists_reads_refuses_and_is_fast() {
             key: key.id.clone(),
             mount_path: String::new(),
         },
+        crate::platform::background::Background::new(),
     ));
     nfs.apply().await;
     assert!(nfs.status().listening, "{:?}", nfs.status());

@@ -489,32 +489,6 @@ impl Store {
             .collect()
     }
 
-    /// Images with a stored file but no recorded size (stored before sizes
-    /// were recorded): id and file path.
-    pub async fn images_without_size(&self) -> Result<Vec<(String, String)>> {
-        let rows =
-            self.db
-                .query(&self.q(
-                    "SELECT id, file_path FROM images WHERE size_bytes IS NULL AND file_path <> ''",
-                ))
-                .fetch_all(&self.db)
-                .await?;
-        rows.iter()
-            .map(|row| Ok((row.get("id")?, row.get("file_path")?)))
-            .collect()
-    }
-
-    /// Records the size of an image's file.
-    pub async fn set_image_size(&self, id: &str, bytes: i64) -> Result<()> {
-        self.db
-            .query(&self.q("UPDATE images SET size_bytes = ? WHERE id = ?"))
-            .bind(bytes)
-            .bind(id.to_string())
-            .execute(&self.db)
-            .await?;
-        Ok(())
-    }
-
     /// Clears the stored file while retaining its source.
     pub async fn evict_image(&self, id: &str) -> Result<()> {
         self.db
@@ -1609,32 +1583,7 @@ fn expect_one(affected: u64, what: &str) -> Result<()> {
     Ok(())
 }
 
-impl Store {
-    /// The libraries that existed when credits storage was installed and whose
-    /// backfill has not been enqueued yet.
-    pub async fn credits_backfill_libraries(&self) -> Result<Vec<String>> {
-        let rows = self
-            .db
-            .query("SELECT library_id FROM credits_backfill_pending ORDER BY library_id")
-            .fetch_all(&self.db)
-            .await?;
-        let mut out = Vec::with_capacity(rows.len());
-        for row in &rows {
-            out.push(row.get("library_id")?);
-        }
-        Ok(out)
-    }
-
-    /// Records that a library's credits backfill was enqueued.
-    pub async fn complete_credits_backfill_enqueue(&self, id: &str) -> Result<()> {
-        self.db
-            .query(&self.q("DELETE FROM credits_backfill_pending WHERE library_id = ?"))
-            .bind(id.to_string())
-            .execute(&self.db)
-            .await?;
-        Ok(())
-    }
-}
+impl Store {}
 
 /// One season or episode row of a guide, before it is stored.
 struct GuideRow {

@@ -557,7 +557,7 @@ async fn title_lists_expose_metadata_id_within_library_access() {
             .expect("title metadata");
         env.app
             .store
-            .link_metadata(owner, &item, &metadata.id)
+            .link_metadata(owner, &item, &metadata.id, &[])
             .await
             .expect("link");
         let token = env.token.clone();

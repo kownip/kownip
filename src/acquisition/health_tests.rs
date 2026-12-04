@@ -208,7 +208,11 @@ async fn setup(edit: impl FnOnce(&mut IndexerSettings)) -> Setup {
             quality,
             crate::indexer::client::http_client(),
         ),
-        grabber: Grabber::new(store.clone(), GrabStore::new(db.db().clone())),
+        grabber: Grabber::new(
+            store.clone(),
+            GrabStore::new(db.db().clone()),
+            crate::acquisition::poll::PollWaker::default(),
+        ),
         health: Health::new(db.db().clone()),
         indexer,
         store,

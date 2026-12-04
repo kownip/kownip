@@ -14,7 +14,7 @@ use md5::{Digest as _, Md5};
 use tokio::io::AsyncReadExt as _;
 
 use super::*;
-use crate::acquisition::usenet_health::{seed, state, UsenetHealth};
+use crate::acquisition::usenet_health::{state, UsenetHealth};
 use crate::acquisition::usenet_release::UsenetReleases;
 use crate::admin::acquisition::model::ClientSettings;
 use crate::admin::acquisition::store::Store as ClientStore;
@@ -439,8 +439,13 @@ async fn env(setup: Setup<'_>) -> Env {
         .await
         .unwrap();
 
-    let health = UsenetHealth::new(db.db().clone(), Arc::clone(&catalog), None);
-    seed(db.db(), Timestamp::now().0).await.unwrap();
+    let health = UsenetHealth::new(
+        db.db().clone(),
+        Arc::clone(&catalog),
+        None,
+        &crate::platform::background::Background::new(),
+    );
+    health.seed(Timestamp::now().0).await.unwrap();
     db.db()
         .query("UPDATE usenet_health SET state = 'suspect', misses = 1 WHERE file_id = ?")
         .bind(file.id.as_str())
@@ -529,9 +534,12 @@ impl Env {
     async fn check_and_wait(&self) -> Option<String> {
         let h = self.health.check(&self.file_id).await.unwrap().unwrap();
         assert_eq!(h.state, state::REPAIRING);
-        tokio::time::timeout(StdDuration::from_secs(120), wait(&self.file_id))
-            .await
-            .expect("the repair ends");
+        tokio::time::timeout(
+            StdDuration::from_secs(120),
+            self.health.repairs().wait(&self.file_id),
+        )
+        .await
+        .expect("the repair ends");
         let state = self.state().await;
         if state.as_deref() == Some(state::REPAIRING) {
             let error: Option<String> = self
@@ -593,10 +601,15 @@ async fn two_missing_articles_are_repaired_and_read_byte_exact_also_after_a_rest
         "the read after a restart differs"
     );
     engine_usenet::forget_patches(&e.job);
-    let health = UsenetHealth::new(e.db.db().clone(), Arc::clone(&e.catalog), None);
+    let health = UsenetHealth::new(
+        e.db.db().clone(),
+        Arc::clone(&e.catalog),
+        None,
+        &crate::platform::background::Background::new(),
+    );
     let h = health.check(&e.file_id).await.unwrap().unwrap();
     assert_eq!(h.state, state::REPAIRED);
-    assert!(!pending(&e.file_id));
+    assert!(!e.health.repairs().pending(&e.file_id));
     assert_eq!(e.events(event::HEALTH_CHECK_REPAIRED).await.len(), 1);
     assert_eq!(e.patch_rows().await, 2);
 }
@@ -639,7 +652,7 @@ async fn an_unreachable_provider_keeps_the_repair_for_later() {
     let _serial = SERIAL.lock().await;
     let e = env(Setup::new("rp4")).await;
     // Hold the repair, then point the client at a closed port.
-    let held = RUN.lock().await;
+    let held = e.health.repairs().run.lock().await;
     let h = e.health.check(&e.file_id).await.unwrap().unwrap();
     assert_eq!(h.state, state::REPAIRING);
     let mut moved = e.settings.clone();
@@ -649,9 +662,12 @@ async fn an_unreachable_provider_keeps_the_repair_for_later() {
         .await
         .unwrap();
     drop(held);
-    tokio::time::timeout(StdDuration::from_secs(120), wait(&e.file_id))
-        .await
-        .expect("the repair ends");
+    tokio::time::timeout(
+        StdDuration::from_secs(120),
+        e.health.repairs().wait(&e.file_id),
+    )
+    .await
+    .expect("the repair ends");
     assert_eq!(e.state().await.as_deref(), Some(state::REPAIRING));
     let row =
         e.db.db()
@@ -678,7 +694,7 @@ async fn repair_off_runs_the_action() {
     })
     .await;
     assert_eq!(e.health.check(&e.file_id).await.unwrap(), None);
-    assert!(!pending(&e.file_id));
+    assert!(!e.health.repairs().pending(&e.file_id));
     assert!(e.removed().await);
     assert_eq!(e.events(event::HEALTH_CHECK_FAILED).await.len(), 1);
 }
@@ -706,13 +722,16 @@ async fn a_repair_waits_while_a_stream_is_open() {
     let h = e.health.check(&e.file_id).await.unwrap().unwrap();
     assert_eq!(h.state, state::REPAIRING);
     tokio::time::sleep(StdDuration::from_millis(1500)).await;
-    assert!(pending(&e.file_id));
+    assert!(e.health.repairs().pending(&e.file_id));
     assert_eq!(e.state().await.as_deref(), Some(state::REPAIRING));
     assert!(!e.patch_dir().exists());
     drop(open);
-    tokio::time::timeout(StdDuration::from_secs(120), wait(&e.file_id))
-        .await
-        .expect("the repair ends");
+    tokio::time::timeout(
+        StdDuration::from_secs(120),
+        e.health.repairs().wait(&e.file_id),
+    )
+    .await
+    .expect("the repair ends");
     assert_eq!(e.state().await.as_deref(), Some(state::REPAIRED));
 }
 
@@ -730,8 +749,33 @@ async fn patches_go_with_the_file() {
         .execute(e.db.db())
         .await
         .unwrap();
-    seed(e.db.db(), Timestamp::now().0).await.unwrap();
+    e.health.seed(Timestamp::now().0).await.unwrap();
     assert_eq!(e.patch_rows().await, 0);
     assert!(!e.patch_dir().exists());
     assert!(!engine_usenet::patched(&e.video[GONE[0]]));
+}
+
+#[tokio::test]
+async fn two_repair_queues_do_not_share_state() {
+    let background = crate::platform::background::Background::new();
+    let a = Arc::new(Repairs::new(background.clone()));
+    let b = Arc::new(Repairs::new(background.clone()));
+    let (go, hold) = tokio::sync::oneshot::channel::<()>();
+    assert!(a.spawn("f", move |_| async move {
+        let _ = hold.await;
+    }));
+    assert!(a.pending("f"));
+    assert!(!b.pending("f"), "the other service's queue");
+    let (ran, done) = tokio::sync::oneshot::channel::<()>();
+    assert!(b.spawn("f", move |_| async move {
+        let _ = ran.send(());
+    }));
+    tokio::time::timeout(StdDuration::from_secs(5), done)
+        .await
+        .expect("the other service's repair does not wait for this one")
+        .unwrap();
+    let _ = go.send(());
+    a.wait("f").await;
+    assert!(!a.pending("f"));
+    background.close(StdDuration::from_secs(5)).await;
 }

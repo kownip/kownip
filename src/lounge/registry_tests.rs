@@ -3,6 +3,8 @@
 
 use std::time::Duration;
 
+use tokio::time::Instant;
+
 use super::*;
 use crate::lounge::actor::{ConnectRequest, Connection, JoinError, JoinOutcome, ServerEvent};
 use crate::lounge::deps::fake::FakeDeps;

@@ -558,6 +558,8 @@ impl GrabStore {
 pub struct Grabber {
     clients: ClientStore,
     grabs: GrabStore,
+    /// Wakes the download poller after a grab.
+    waker: super::poll::PollWaker,
     health: Health,
     client_http: reqwest::Client,
     fetch_http: reqwest::Client,
@@ -600,11 +602,12 @@ fn file_name(title: &str, ext: &str) -> String {
 
 impl Grabber {
     /// A grabber over the client store and the grab store.
-    pub fn new(clients: ClientStore, grabs: GrabStore) -> Grabber {
+    pub fn new(clients: ClientStore, grabs: GrabStore, waker: super::poll::PollWaker) -> Grabber {
         Grabber {
             health: Health::new(clients.db()),
             clients,
             grabs,
+            waker,
             client_http: download::http_client(),
             fetch_http: fetch_client(),
         }
@@ -1037,7 +1040,7 @@ impl Grabber {
         let indexer_name = indexer.as_ref().map(|i| i.row.settings.name.as_str());
         crate::catalog::history::grabbed(self.grabs.db(), &record, indexer_name, manual).await;
         // Follow the new grab now rather than at the poller's next tick.
-        super::poll::wake();
+        self.waker.wake();
         Ok(record)
     }
 }

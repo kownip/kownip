@@ -540,7 +540,7 @@ pub struct TitleSearch {
 impl TitleSearch {
     /// A title search over `db` with the real indexer and client HTTP
     /// clients.
-    pub fn from_db(db: Db) -> TitleSearch {
+    pub fn from_db(db: Db, waker: super::poll::PollWaker) -> TitleSearch {
         let acquisition = AcquisitionStore::new(db.clone());
         let quality = QualityStore::new(db.clone());
         TitleSearch {
@@ -549,7 +549,11 @@ impl TitleSearch {
                 quality.clone(),
                 crate::indexer::client::http_client(),
             ),
-            grabber: Grabber::new(acquisition.clone(), super::grab::GrabStore::new(db.clone())),
+            grabber: Grabber::new(
+                acquisition.clone(),
+                super::grab::GrabStore::new(db.clone()),
+                waker,
+            ),
             defaults: acquisition,
             quality,
             db,

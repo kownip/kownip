@@ -637,9 +637,20 @@ async fn test_deps() -> DepsFixture {
             )),
             Arc::clone(&scheduler_holder),
         ))),
+        poll_waker: crate::acquisition::poll::PollWaker::default(),
+        usenet_health: Some(Arc::new(
+            crate::acquisition::usenet_health::UsenetHealth::new(
+                db.db().clone(),
+                Arc::clone(&store),
+                None,
+                &crate::platform::background::Background::new(),
+            ),
+        )),
         requests: Some(Arc::new(crate::acquisition::requests::Requests::from_db(
             db.db().clone(),
             Arc::clone(&store),
+            crate::platform::background::Background::new(),
+            crate::acquisition::poll::PollWaker::default(),
         ))),
         issues: Some(Arc::new(crate::admin::issues::Service::new(
             crate::admin::issues::Store::new(db.db().clone()),
@@ -799,6 +810,8 @@ fn test_server_logging_to(
         download_clients_changed: None,
         fast_start: None,
         requests: None,
+        usenet_health: None,
+        poll_waker: crate::acquisition::poll::PollWaker::default(),
         issues: None,
         version: "test".to_string(),
         metrics: Arc::new(Registry::new()),

@@ -95,17 +95,14 @@ impl Timer {
         }
     }
 
-    /// Runs the timer in its own task. The returned [`Handle`] stops it and
-    /// waits for it to exit, as Go's returned stop func does.
-    pub fn start(self: &Arc<Self>, cancel: CancellationToken) -> Handle {
+    /// Runs the timer on `background` until it is cancelled.
+    pub fn start(
+        self: &Arc<Self>,
+        background: &crate::platform::background::Background,
+    ) -> tokio::task::JoinHandle<()> {
         let timer = Arc::clone(self);
-        let token = cancel.child_token();
-        let running = token.clone();
-        let handle = tokio::spawn(async move { timer.run(running).await });
-        Handle {
-            cancel: token,
-            handle,
-        }
+        let token = background.token();
+        background.spawn(async move { timer.run(token).await })
     }
 
     /// Checks every library once; Go's `scanDue`, which its tests called.
@@ -153,20 +150,6 @@ impl Timer {
                 attempted.insert(lib.id.clone(), now);
             }
         }
-    }
-}
-
-/// A running timer: cancel it, then wait for it to exit.
-pub struct Handle {
-    cancel: CancellationToken,
-    handle: tokio::task::JoinHandle<()>,
-}
-
-impl Handle {
-    /// Stops the timer and waits for its task to end.
-    pub async fn stop(self) {
-        self.cancel.cancel();
-        let _ = self.handle.await;
     }
 }
 

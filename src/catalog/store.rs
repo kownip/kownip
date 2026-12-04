@@ -2446,49 +2446,7 @@ pub(crate) fn list_json(list: &[String]) -> db::Value {
     }
 }
 
-impl Store {
-    /// Fills `rating` for rows written before the column existed (migration 0010
-    /// added it). Port of Go's `BackfillRatings`; a catalog migration helper with
-    /// no route. Returns how many rows were set.
-    pub async fn backfill_ratings(&self) -> Result<i64> {
-        let mut n = 0i64;
-        for table in ["movies", "series"] {
-            let rows = self
-                .db
-                .query(&format!(
-                    "SELECT id, ratings FROM {table} WHERE rating IS NULL AND ratings IS NOT NULL"
-                ))
-                .fetch_all(self.db())
-                .await
-                .map_err(|e| Error::Message(format!("catalog: backfill ratings: {e}")))?;
-            let mut todo: Vec<(String, db::Value)> = Vec::new();
-            for row in rows {
-                let id: String = row
-                    .get("id")
-                    .map_err(|e| Error::Message(format!("catalog: backfill ratings: {e}")))?;
-                let raw: String = row
-                    .get("ratings")
-                    .map_err(|e| Error::Message(format!("catalog: backfill ratings: {e}")))?;
-                let score = rating_score(&raw);
-                if matches!(score, db::Value::NullF64) {
-                    continue;
-                }
-                todo.push((id, score));
-            }
-            for (id, score) in todo {
-                self.db()
-                    .query(&format!("UPDATE {table} SET rating = ? WHERE id = ?"))
-                    .bind(score)
-                    .bind(&id)
-                    .execute(self.db())
-                    .await
-                    .map_err(|e| Error::Message(format!("catalog: backfill ratings: {e}")))?;
-                n += 1;
-            }
-        }
-        Ok(n)
-    }
-}
+impl Store {}
 
 /// The number a title sorts by: the TMDB value when the list has one, else the
 /// first value.

@@ -108,7 +108,7 @@ async fn logo_migration_preserves_images() {
 }
 
 #[tokio::test]
-async fn person_photos_migration_keeps_rows_and_queues_a_refresh() {
+async fn person_photos_migration_keeps_rows() {
     let db = open(&Config {
         db_driver: "sqlite".to_string(),
         db_dsn: ":memory:".to_string(),
@@ -157,10 +157,11 @@ async fn person_photos_migration_keeps_rows_and_queues_a_refresh() {
     assert_eq!(image.get_index::<i64>(4).unwrap(), 5);
     assert_eq!(image.get_index::<i64>(5).unwrap(), 6);
     assert_eq!(image.get_index::<i64>(6).unwrap(), 7);
-    assert_eq!(
-        count(&db, "credits_backfill_pending").await,
-        2,
-        "every library is queued once"
+    assert!(
+        exec(&db, "SELECT 1 FROM credits_backfill_pending")
+            .await
+            .is_err(),
+        "the credits backfill queue is dropped (0068)"
     );
     exec(
         &db,
@@ -664,4 +665,40 @@ async fn plan_lists_pending_migrations() {
     let behind = super::plan(&db).await.unwrap();
     assert_eq!(behind.applied, MIGRATIONS.len() - 1);
     assert_eq!(behind.pending, vec![last]);
+}
+
+#[tokio::test]
+async fn one_off_fixups_migration_drops_their_leftovers() {
+    let db = open(&Config {
+        db_driver: "sqlite".to_string(),
+        db_dsn: ":memory:".to_string(),
+        ..Config::default()
+    })
+    .await
+    .unwrap();
+    create_migrations_table(&db).await.unwrap();
+    for (version, body) in MIGRATIONS {
+        if *version == "0068_drop_one_off_fixups" {
+            break;
+        }
+        apply_migration(&db, version, body).await.unwrap();
+    }
+    for query in [
+        "INSERT INTO settings (key, value, updated_at) VALUES ('migration.title_art_on_metadata', '1', 1)",
+        "INSERT INTO settings (key, value, updated_at) VALUES ('KOWNIP_SERVER_NAME', 'home', 1)",
+    ] {
+        exec(&db, query).await.unwrap_or_else(|e| panic!("{query}: {e}"));
+    }
+    db.migrate().await.unwrap();
+    assert!(exec(&db, "SELECT 1 FROM credits_backfill_pending")
+        .await
+        .is_err());
+    let n = scalar_i64(
+        &db,
+        "SELECT COUNT(*) FROM settings WHERE key = 'migration.title_art_on_metadata'",
+    )
+    .await;
+    assert_eq!(n, 0, "the art move marker is gone");
+    let n = scalar_i64(&db, "SELECT COUNT(*) FROM settings").await;
+    assert_eq!(n, 1, "other settings stay");
 }

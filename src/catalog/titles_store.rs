@@ -325,12 +325,15 @@ impl Store {
     }
 
     /// Points a movie, series, season or episode at a titles_metadata row
-    /// (empty unlinks it).
+    /// (empty unlinks it) and stores `ids` (provider, external id) on the
+    /// item in the same transaction, so a provider id is never stored on an
+    /// item without its link.
     pub async fn link_metadata(
         &self,
         owner_kind: &str,
         owner_id: &str,
         metadata_id: &str,
+        ids: &[(&str, &str)],
     ) -> Result<()> {
         let table = match owner_kind {
             OWNER_MOVIE => "movies",
@@ -369,6 +372,19 @@ impl Store {
             .bind(owner_id.to_string())
             .execute_tx(&mut tx)
             .await?;
+        for (provider, external_id) in ids {
+            tx.query(&self.q(
+                "INSERT INTO external_ids (owner_kind, owner_id, provider, external_id) \
+                 VALUES (?, ?, ?, ?) \
+                 ON CONFLICT (owner_kind, owner_id, provider) DO UPDATE SET external_id = excluded.external_id",
+            ))
+            .bind(owner_kind)
+            .bind(owner_id.to_string())
+            .bind(*provider)
+            .bind(external_id.to_string())
+            .execute_tx(&mut tx)
+            .await?;
+        }
         // A request made before the title was in the library monitors it
         // now.
         if !metadata_id.is_empty() && matches!(owner_kind, OWNER_MOVIE | OWNER_SERIES) {
@@ -386,94 +402,6 @@ impl Store {
         self.reindex(&mut tx, &refs).await?;
         tx.commit().await?;
         Ok(())
-    }
-
-    /// Creates titles_metadata rows for matched movies and series that have a
-    /// provider id but no link yet, and links them. Returns how many it linked.
-    pub async fn backfill_title_metadata(&self, provider: &str) -> Result<i64> {
-        let mut linked = 0;
-        for kind in [OWNER_MOVIE, OWNER_SERIES] {
-            let table = if kind == OWNER_MOVIE {
-                "movies"
-            } else {
-                "series"
-            };
-            let rows = self
-                .db
-                .query(&self.q(&format!(
-                    "SELECT i.id, x.external_id FROM {table} i \
-                     JOIN external_ids x ON x.owner_kind = ? AND x.owner_id = i.id AND x.provider = ? \
-                     WHERE i.metadata_id IS NULL AND i.match_status <> ?"
-                )))
-                .bind(kind)
-                .bind(provider)
-                .bind(MATCH_UNMATCHED)
-                .fetch_all(&self.db)
-                .await?;
-            let mut todo = Vec::with_capacity(rows.len());
-            for row in &rows {
-                todo.push((row.get::<String>("id")?, row.get::<String>("external_id")?));
-            }
-            for (id, external) in todo {
-                let mut t = TitleMetadata {
-                    kind: kind.to_string(),
-                    provider: provider.to_string(),
-                    provider_id: external.clone(),
-                    detailed: true,
-                    ..TitleMetadata::default()
-                };
-                if kind == OWNER_MOVIE {
-                    let m = self.get_movie(&id).await?;
-                    t.title = m.title;
-                    t.original_title = m.original_title;
-                    t.original_language = m.original_language;
-                    t.year = m.year;
-                    t.date = m.release_date;
-                    t.runtime_s = m.runtime_s;
-                    t.status = m.status;
-                    t.overview = m.overview;
-                    t.tagline = m.tagline;
-                    t.homepage = m.homepage;
-                    t.content_rating = m.content_rating;
-                    t.adult = m.adult;
-                    t.genres = m.genres;
-                    t.keywords = m.keywords;
-                    t.production_companies = m.production_companies;
-                    t.production_countries = m.production_countries;
-                    t.spoken_languages = m.spoken_languages;
-                    t.collection_name = m.collection_name;
-                } else {
-                    let series = self.get_series(&id).await?;
-                    t.title = series.title;
-                    t.original_title = series.original_title;
-                    t.original_language = series.original_language;
-                    t.year = series.year;
-                    t.date = series.first_air_date;
-                    t.status = series.status;
-                    t.overview = series.overview;
-                    t.tagline = series.tagline;
-                    t.homepage = series.homepage;
-                    t.content_rating = series.content_rating;
-                    t.adult = series.adult;
-                    t.genres = series.genres;
-                    t.keywords = series.keywords;
-                    t.production_companies = series.production_companies;
-                    t.production_countries = series.production_countries;
-                    t.spoken_languages = series.spoken_languages;
-                    t.networks = series.networks;
-                }
-                // An existing row (the same title in another library) is kept
-                // as it is; only a missing one is created from this item.
-                match self.title_metadata_by_provider(provider, &external).await {
-                    Ok(existing) => t.id = existing.id,
-                    Err(Error::NotFound) => self.upsert_title_metadata(&mut t).await?,
-                    Err(e) => return Err(e),
-                }
-                self.link_metadata(kind, &id, &t.id).await?;
-                linked += 1;
-            }
-        }
-        Ok(linked)
     }
 
     /// Splits the movie and series titles_metadata rows fetched before the

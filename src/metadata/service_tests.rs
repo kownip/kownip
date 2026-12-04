@@ -2271,7 +2271,10 @@ async fn still_downloads_coalesce_and_preserve_last_view() {
         );
     });
     let service = Arc::new(new_svc(Arc::clone(&store), vec![]));
-    let fetcher = StillDownloads::new(Arc::clone(&service));
+    let fetcher = StillDownloads::new(
+        Arc::clone(&service),
+        crate::platform::background::Background::new(),
+    );
     for _ in 0..5 {
         fetcher.fetch(catalog::OWNER_EPISODE, "episode1");
     }
@@ -2324,7 +2327,8 @@ async fn still_downloads_respect_off_policy() {
             },
         ))),
     );
-    StillDownloads::new(service).fetch(catalog::OWNER_EPISODE, "episode1");
+    StillDownloads::new(service, crate::platform::background::Background::new())
+        .fetch(catalog::OWNER_EPISODE, "episode1");
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     assert_eq!(server.hits(), 0);
     assert!(store
@@ -2526,54 +2530,6 @@ async fn series_refresh_defers_or_disables_stills() {
             .exists());
     }
     assert_eq!(server.hits(), 0);
-}
-
-#[tokio::test]
-async fn still_cleanup_backfills_missing_sizes() {
-    let store = Arc::new(FakeStore::default());
-    let live = Arc::new(crate::app::Live::new(StillPolicy {
-        max_bytes: 15,
-        ..Default::default()
-    }));
-    let service = new_svc(Arc::clone(&store), vec![]).with_still_policy(Arc::clone(&live));
-    // Stored before sizes were recorded: no size_bytes on either row.
-    for (id, viewed) in [("old", Some(Timestamp(1))), ("new", Some(Timestamp(2)))] {
-        let path = format!("{id}.jpg");
-        std::fs::write(
-            std::path::Path::new(&service.data_dir).join(&path),
-            b"1234567890",
-        )
-        .unwrap();
-        store.with(|s| {
-            s.images.insert(
-                id.into(),
-                vec![catalog::Image {
-                    id: id.into(),
-                    owner_id: id.into(),
-                    kind: catalog::IMAGE_STILL.into(),
-                    file_path: path,
-                    created_at: Timestamp(1),
-                    last_viewed_at: viewed,
-                    ..Default::default()
-                }],
-            );
-        });
-    }
-    assert_eq!(
-        service.clean_stills().await.unwrap(),
-        CleanStats {
-            evicted: 1,
-            freed_bytes: 10
-        }
-    );
-    assert!(!std::path::Path::new(&service.data_dir)
-        .join("old.jpg")
-        .exists());
-    let kept = store
-        .list_images(catalog::OWNER_EPISODE, "new")
-        .await
-        .unwrap();
-    assert_eq!(kept[0].size_bytes, Some(10));
 }
 
 // --- episode rows for every listed episode --------------------------------
@@ -3007,9 +2963,8 @@ async fn cache_size_cap_deletes_the_least_recently_used_titles() {
     std::fs::create_dir_all(data_dir.join("images")).expect("images dir");
 
     // A cached title with one guide row and one 100 byte still. `viewed` is
-    // the still's last view; `size` is what the row records (None: not yet
-    // recorded, so the cap must read the file).
-    let add = |name: &'static str, viewed: i64, size: Option<i64>| {
+    // the still's last view; `size` is what the row records.
+    let add = |name: &'static str, viewed: i64, size: i64| {
         let cat = Arc::clone(&cat);
         let data_dir = data_dir.clone();
         let db = db.db().clone();
@@ -3051,11 +3006,11 @@ async fn cache_size_cap_deletes_the_least_recently_used_titles() {
             title
         }
     };
-    let old = add("old", 10, Some(100)).await;
-    let recent = add("recent", 30, None).await;
-    let middle = add("middle", 20, Some(100)).await;
+    let old = add("old", 10, 100).await;
+    let recent = add("recent", 30, 100).await;
+    let middle = add("middle", 20, 100).await;
     // A title a library holds is never deleted, whatever it costs.
-    let held = add("held", 1, Some(100)).await;
+    let held = add("held", 1, 100).await;
     let mut library = catalog::Library {
         name: "Shows".into(),
         kind: catalog::KIND_SHOWS.into(),
@@ -3070,7 +3025,7 @@ async fn cache_size_cap_deletes_the_least_recently_used_titles() {
         ..catalog::Series::default()
     };
     cat.create_series(&mut ser).await.expect("series");
-    cat.link_metadata(catalog::OWNER_SERIES, &ser.id, &held.id)
+    cat.link_metadata(catalog::OWNER_SERIES, &ser.id, &held.id, &[])
         .await
         .expect("link");
 

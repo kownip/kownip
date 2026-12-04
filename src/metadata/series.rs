@@ -225,6 +225,14 @@ impl Service {
                 );
             }
         }
+        // The linked title's own id is stored with the link.
+        let title = matches.first().map(|(_, first)| series_title(first));
+        let with_link = |info: &SeriesInfo| {
+            self.store.titles().is_some()
+                && title.as_ref().is_some_and(|t| {
+                    info.provider == t.provider && info.external_id == t.provider_id
+                })
+        };
         for info in &infos {
             if let Some(credits) = &info.credits {
                 if let Err(e) = self
@@ -240,23 +248,25 @@ impl Service {
                     return (Some(Outcome::Matched), Some(e));
                 }
             }
-            if let Err(e) = self
-                .store
-                .set_external_id(
-                    catalog::OWNER_SERIES,
-                    series_id,
-                    &info.provider,
-                    &info.external_id,
-                )
-                .await
-            {
-                return (
-                    Some(Outcome::Matched),
-                    Some(
-                        Error::Catalog(e)
-                            .context(&format!("metadata: set external id {}", info.provider)),
-                    ),
-                );
+            if !with_link(info) {
+                if let Err(e) = self
+                    .store
+                    .set_external_id(
+                        catalog::OWNER_SERIES,
+                        series_id,
+                        &info.provider,
+                        &info.external_id,
+                    )
+                    .await
+                {
+                    return (
+                        Some(Outcome::Matched),
+                        Some(
+                            Error::Catalog(e)
+                                .context(&format!("metadata: set external id {}", info.provider)),
+                        ),
+                    );
+                }
             }
             if !info.raw.is_empty() {
                 if let Err(e) = self
@@ -277,14 +287,13 @@ impl Service {
             }
         }
 
-        let Some((provider, first)) = matches.first() else {
+        let (Some((provider, first)), Some(title)) = (matches.first(), title) else {
             return (Some(Outcome::Matched), None);
         };
-        let series_meta =
-            match link_title(self, catalog::OWNER_SERIES, series_id, series_title(first)).await {
-                Ok(series_meta) => series_meta,
-                Err(e) => return (Some(Outcome::Matched), Some(e)),
-            };
+        let series_meta = match link_title(self, catalog::OWNER_SERIES, series_id, title).await {
+            Ok(series_meta) => series_meta,
+            Err(e) => return (Some(Outcome::Matched), Some(e)),
+        };
         // The guide row keeps the other providers' ids too, so a request for
         // the show can search by its TVDB or IMDb id.
         super::titles::keep_title_ids(self, catalog::OWNER_SERIES, &series_meta, &merged.other_ids)

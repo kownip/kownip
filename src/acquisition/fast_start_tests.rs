@@ -483,7 +483,7 @@ async fn a_task_waits_while_a_stream_is_open() {
 async fn a_saved_position_queues_the_next_episode() {
     let e = env("wak", FastStartFields::default()).await;
     let s = scheduler(e.db.db(), &e.fast);
-    let cancel = CancellationToken::new();
+    let background = crate::platform::background::Background::new();
     let timer = start_timer(
         Arc::clone(&e.fast),
         Arc::clone(&s),
@@ -494,7 +494,7 @@ async fn a_saved_position_queues_the_next_episode() {
             debounce: StdDuration::from_millis(50),
             sweep_every: StdDuration::from_secs(3600),
         },
-        cancel.clone(),
+        &background,
     );
     e.watch("episode", &e.ep1).await;
     let deadline = tokio::time::Instant::now() + StdDuration::from_secs(10);
@@ -508,7 +508,7 @@ async fn a_saved_position_queues_the_next_episode() {
         assert!(tokio::time::Instant::now() < deadline, "{pending:?}");
         tokio::time::sleep(StdDuration::from_millis(20)).await;
     }
-    cancel.cancel();
+    background.cancel();
     timer.await.unwrap();
 }
 

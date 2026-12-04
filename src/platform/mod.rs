@@ -3,6 +3,7 @@
 //! Each module names the Go package it replaces.
 
 pub mod api;
+pub mod background;
 pub mod config;
 pub mod db;
 pub mod hooks;
@@ -19,3 +20,4 @@ pub mod secrets;
 pub mod tasks;
 #[cfg(test)]
 pub mod testlog;
+pub mod timer;

@@ -3,7 +3,6 @@
 //! globally.
 
 use std::path::Path;
-use std::sync::mpsc;
 use std::sync::Arc;
 
 use tracing::Instrument as _;
@@ -11,6 +10,7 @@ use tracing_subscriber::layer::SubscriberExt as _;
 
 use super::*;
 use crate::platform::api::requestid::{self, RequestId};
+use std::time::Instant;
 
 const SECRET: &str = "s3cr3tVALUE42";
 
@@ -258,7 +258,7 @@ fn writes_in_batches_and_flushes_on_shutdown() {
 
 #[test]
 fn a_full_channel_drops_and_counts_without_waiting() {
-    let (tx, _rx) = mpsc::sync_channel(2);
+    let (tx, _rx, _queued) = super::Feed::new(2);
     let stats = Arc::new(Stats::default());
     let subscriber =
         tracing_subscriber::Registry::default().with(StoreLayer::new(tx, Arc::clone(&stats)));

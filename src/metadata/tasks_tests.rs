@@ -117,7 +117,7 @@ impl ChangesProvider for FakeFeed {
 }
 
 struct Tfx {
-    db: dbtest::TestDb,
+    _db: dbtest::TestDb,
     fc: Arc<FakeClock>,
     cat: Arc<catalog::Store>,
     sched: Arc<Scheduler>,
@@ -229,7 +229,7 @@ impl Tfx {
             let _ = running.run(token).await;
         });
         Tfx {
-            db,
+            _db: db,
             fc,
             cat,
             sched,
@@ -519,32 +519,6 @@ async fn full_refresh_seeds_one_task_per_non_manual_title() {
     for fetch in f.prov.fetches() {
         assert_eq!(fetch, "603");
     }
-    f.stop().await;
-}
-
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn credits_backfill_queues_once() {
-    let f = Tfx::new().await;
-    f.movie("the matrix", catalog::MATCH_UNMATCHED).await;
-    f.movie("manual", catalog::MATCH_MANUAL).await;
-    f.db.db()
-        .query("INSERT INTO credits_backfill_pending (library_id) VALUES (?)")
-        .bind(&f.lib.id)
-        .execute(f.db.db())
-        .await
-        .expect("pending");
-    f.m.enqueue_credits_backfill().await.expect("backfill");
-    f.m.enqueue_credits_backfill()
-        .await
-        .expect("backfill again");
-    let jobs = f.sched.store().list_jobs(&[]).await.expect("jobs");
-    assert_eq!(jobs.len(), 1, "{jobs:?}");
-    assert_eq!(jobs[0].key, format!("credits-backfill:{}", f.lib.id));
-    assert_eq!(jobs[0].tasks_total, 1);
-    let job = f.done(&jobs[0].id).await;
-    assert_eq!(job.state, JobState::Completed);
-    let pending = f.cat.credits_backfill_libraries().await.expect("pending");
-    assert!(pending.is_empty(), "{pending:?}");
     f.stop().await;
 }
 

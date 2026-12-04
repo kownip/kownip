@@ -200,7 +200,10 @@ async fn env() -> Env {
             ..Options::default()
         },
     ));
-    let search = Arc::new(TitleSearch::from_db(db.db().clone()));
+    let search = Arc::new(TitleSearch::from_db(
+        db.db().clone(),
+        crate::acquisition::poll::PollWaker::default(),
+    ));
     let wanted = Arc::new(Wanted::new(Arc::clone(&search)));
     wanted::register(&scheduler, &wanted).unwrap();
     Env {
@@ -1496,7 +1499,12 @@ async fn request_env(
         &[&series.id],
     )
     .await;
-    let requests = Requests::from_db(env.db.db().clone(), Arc::clone(&env.catalog));
+    let requests = Requests::from_db(
+        env.db.db().clone(),
+        Arc::clone(&env.catalog),
+        crate::platform::background::Background::new(),
+        crate::acquisition::poll::PollWaker::default(),
+    );
     (shows, eps, requests)
 }
 
@@ -1753,9 +1761,8 @@ async fn a_request_search_runs_as_a_request_search_job() {
     let mut env = env().await;
     let (shows, _, requests) = request_env(&mut env).await;
     env.list(&SINGLES);
-    let slot = super::requests::register(&env.scheduler).unwrap();
-    let requests = Arc::new(requests.with_jobs(Arc::clone(&env.scheduler), Arc::clone(&slot)));
-    let _ = slot.set(Arc::downgrade(&requests));
+    let requests = Arc::new(requests.with_jobs(Arc::clone(&env.scheduler)));
+    requests.register_jobs().unwrap();
     let token = tokio_util::sync::CancellationToken::new();
     let run = {
         let scheduler = Arc::clone(&env.scheduler);
@@ -1776,7 +1783,7 @@ async fn a_request_search_runs_as_a_request_search_job() {
     assert_eq!(job.subject.as_deref(), Some("Show · Season 1"));
     let result: Value = serde_json::from_str(job.result.as_ref().unwrap().get()).unwrap();
     assert_eq!(result["grabbed"], 3, "{result}");
-    assert!(!super::requests::is_searching(&r.id));
+    assert!(!requests.is_searching(&r.id));
 }
 
 #[tokio::test]
@@ -1788,10 +1795,14 @@ async fn a_film_request_job_is_named_by_the_film_and_its_year() {
         &[],
     )
     .await;
-    let requests = Requests::from_db(env.db.db().clone(), Arc::clone(&env.catalog));
-    let slot = super::requests::register(&env.scheduler).unwrap();
-    let requests = Arc::new(requests.with_jobs(Arc::clone(&env.scheduler), Arc::clone(&slot)));
-    let _ = slot.set(Arc::downgrade(&requests));
+    let requests = Requests::from_db(
+        env.db.db().clone(),
+        Arc::clone(&env.catalog),
+        crate::platform::background::Background::new(),
+        crate::acquisition::poll::PollWaker::default(),
+    );
+    let requests = Arc::new(requests.with_jobs(Arc::clone(&env.scheduler)));
+    requests.register_jobs().unwrap();
     let r = RequestRecord {
         id: request_id(),
         user_id: "u1".into(),
@@ -1894,9 +1905,8 @@ async fn searches_asked_for_at_once_share_one_job() {
     let mut env = env().await;
     let (shows, _, requests) = request_env(&mut env).await;
     env.list(&SINGLES);
-    let slot = super::requests::register(&env.scheduler).unwrap();
-    let requests = Arc::new(requests.with_jobs(Arc::clone(&env.scheduler), Arc::clone(&slot)));
-    let _ = slot.set(Arc::downgrade(&requests));
+    let requests = Arc::new(requests.with_jobs(Arc::clone(&env.scheduler)));
+    requests.register_jobs().unwrap();
     let token = tokio_util::sync::CancellationToken::new();
     let run = {
         let scheduler = Arc::clone(&env.scheduler);

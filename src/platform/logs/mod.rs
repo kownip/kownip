@@ -26,10 +26,10 @@ mod writer;
 mod tests;
 
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, Ordering};
-use std::sync::mpsc::{self, SyncSender, TrySendError};
+use std::sync::atomic::{AtomicBool, AtomicI64, AtomicU64, AtomicUsize, Ordering};
+use std::sync::mpsc;
 use std::sync::{Arc, Mutex, OnceLock};
-use std::time::{Duration as StdDuration, Instant};
+use std::time::Duration as StdDuration;
 
 use tracing_subscriber::filter::{LevelFilter, Targets};
 use tracing_subscriber::layer::{Layer, SubscriberExt as _};
@@ -238,6 +238,49 @@ pub struct Stats {
     pub last_purge: Mutex<Option<(i64, PurgeReport)>>,
 }
 
+/// The writer's channel. Rows count against a bound and are dropped when it
+/// is reached, so logging never waits; control messages always go through,
+/// behind the rows sent before them.
+#[derive(Clone)]
+pub(crate) struct Feed {
+    tx: mpsc::Sender<Msg>,
+    queued: Arc<AtomicUsize>,
+    rows: usize,
+}
+
+impl Feed {
+    /// A feed that holds at most `rows` rows, and its receiving end.
+    pub(crate) fn new(rows: usize) -> (Feed, mpsc::Receiver<Msg>, Arc<AtomicUsize>) {
+        let (tx, rx) = mpsc::channel();
+        let queued = Arc::new(AtomicUsize::new(0));
+        let feed = Feed {
+            tx,
+            queued: Arc::clone(&queued),
+            rows: rows.max(1),
+        };
+        (feed, rx, queued)
+    }
+
+    /// Sends a row; false when it was dropped (the feed is full or the
+    /// writer is gone).
+    pub(crate) fn row(&self, row: LogRow) -> bool {
+        if self.queued.fetch_add(1, Ordering::AcqRel) >= self.rows {
+            self.queued.fetch_sub(1, Ordering::AcqRel);
+            return false;
+        }
+        if self.tx.send(Msg::Row(Box::new(row))).is_err() {
+            self.queued.fetch_sub(1, Ordering::AcqRel);
+            return false;
+        }
+        true
+    }
+
+    /// Sends a control message; an error when the writer is gone.
+    fn control(&self, msg: Msg) -> Result<(), ()> {
+        self.tx.send(msg).map_err(|_| ())
+    }
+}
+
 /// What the admin API shows about the stored log.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Status {
@@ -394,7 +437,7 @@ impl Control {
 /// The settings service's handle on the pipeline.
 pub struct Levels {
     control: Arc<Control>,
-    tx: Option<SyncSender<Msg>>,
+    tx: Option<Feed>,
     retention: Arc<Retention>,
     stats: Arc<Stats>,
     db_path: Option<PathBuf>,
@@ -447,7 +490,7 @@ impl Handle for Levels {
     fn purge(&self) -> Option<PurgeReport> {
         let tx = self.tx.as_ref()?;
         let (answer, wait) = mpsc::channel();
-        send_control(tx, Msg::Purge(answer), StdDuration::from_secs(5)).ok()?;
+        tx.control(Msg::Purge(answer)).ok()?;
         let report = wait.recv_timeout(StdDuration::from_secs(300)).ok()?;
         *self
             .stats
@@ -488,7 +531,7 @@ impl Handle for Levels {
 /// Owns the writer thread. [`Guard::shutdown`] (or drop) writes what is
 /// pending and joins the thread.
 pub struct Guard {
-    tx: Option<SyncSender<Msg>>,
+    tx: Option<Feed>,
     join: Option<std::thread::JoinHandle<()>>,
 }
 
@@ -507,7 +550,7 @@ impl Guard {
 
     fn stop(&mut self) {
         if let Some(tx) = self.tx.take() {
-            let _ = send_control(&tx, Msg::Stop, StdDuration::from_secs(5));
+            let _ = tx.control(Msg::Stop);
         }
         if let Some(join) = self.join.take() {
             let _ = join.join();
@@ -536,7 +579,7 @@ pub struct Logging<S> {
 }
 
 /// The installed pipeline's global sender, for [`flush`] from the panic hook.
-static GLOBAL: OnceLock<SyncSender<Msg>> = OnceLock::new();
+static GLOBAL: OnceLock<Feed> = OnceLock::new();
 
 /// The writer thread's name; [`flush`] never waits on itself.
 const WRITER_THREAD: &str = "moss-logs";
@@ -584,7 +627,7 @@ pub fn build(opts: Options) -> Logging<impl tracing::Subscriber + Send + Sync + 
     let mut guard = None;
     let control = if database.is_some() || file.is_some() {
         let (store_filter, store_handle) = reload::Layer::new(store_targets(opts.level));
-        let (tx, rx) = mpsc::sync_channel(opts.channel_rows.max(1));
+        let (tx, rx, queued) = Feed::new(opts.channel_rows);
         layers.push(
             StoreLayer::new(tx.clone(), Arc::clone(&stats))
                 .with_filter(store_filter)
@@ -609,7 +652,7 @@ pub fn build(opts: Options) -> Logging<impl tracing::Subscriber + Send + Sync + 
         );
         let join = std::thread::Builder::new()
             .name(WRITER_THREAD.to_string())
-            .spawn(move || writer.run(rx));
+            .spawn(move || writer.run(rx, queued));
         match join {
             Ok(join) => {
                 guard = Some(Guard {
@@ -682,30 +725,10 @@ pub fn flush() {
     }
 }
 
-fn flush_via(tx: &SyncSender<Msg>, wait: StdDuration) {
+fn flush_via(tx: &Feed, wait: StdDuration) {
     let (answer, done) = mpsc::channel();
-    if send_control(tx, Msg::Flush(answer), wait).is_ok() {
+    if tx.control(Msg::Flush(answer)).is_ok() {
         let _ = done.recv_timeout(wait);
-    }
-}
-
-/// Sends a control message, retrying while the channel is full until `wait`
-/// has passed.
-fn send_control(tx: &SyncSender<Msg>, msg: Msg, wait: StdDuration) -> Result<(), ()> {
-    let deadline = Instant::now() + wait;
-    let mut msg = msg;
-    loop {
-        match tx.try_send(msg) {
-            Ok(()) => return Ok(()),
-            Err(TrySendError::Disconnected(_)) => return Err(()),
-            Err(TrySendError::Full(back)) => {
-                if Instant::now() >= deadline {
-                    return Err(());
-                }
-                msg = back;
-                std::thread::sleep(StdDuration::from_millis(2));
-            }
-        }
     }
 }
 

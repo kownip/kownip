@@ -10,7 +10,6 @@
 //! a file, raw SQL for rows a later step writes, and an in-process HTTP harness
 //! that drives the axum router the way `httptest` drove Go's mux.
 
-mod art_migration;
 mod browse;
 mod collections;
 mod import;

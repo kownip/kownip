@@ -166,11 +166,11 @@ type Outcome = Result<VideoFile, ProbeError>;
 /// to reach the file's source ([`ProbeError::Unavailable`]) is not: the file
 /// plays as soon as the source is back. A failure
 /// of the scan's own probe task is not: the task has its own back-off.
-#[derive(Default)]
 pub(crate) struct Flights {
     running: Mutex<HashMap<String, Flight>>,
     next: AtomicU64,
     failed: Mutex<HashMap<String, (tokio::time::Instant, ProbeError)>>,
+    background: crate::platform::background::Background,
 }
 
 struct Flight {
@@ -184,6 +184,15 @@ struct Flight {
 }
 
 impl Flights {
+    pub(crate) fn new(background: crate::platform::background::Background) -> Flights {
+        Flights {
+            running: Mutex::default(),
+            next: AtomicU64::default(),
+            failed: Mutex::default(),
+            background,
+        }
+    }
+
     /// Waits for the probe under `key`, starting it with `start` if none
     /// runs. Returns early with an error when `cancel` fires or the returned
     /// future is dropped; the probe is cancelled when no caller is left.
@@ -216,7 +225,7 @@ impl Flights {
                 let finished = key.clone();
                 let keep = Arc::new(AtomicBool::new(remember));
                 let keep_failure = Arc::clone(&keep);
-                tokio::spawn(async move {
+                self.background.spawn(async move {
                     let result = tokio::select! {
                         result = work => result,
                         _ = stop.cancelled() => Err(cancelled()),
@@ -269,7 +278,7 @@ impl Flights {
             (flight.seq, flight.outcome.clone())
         };
         let flights = Arc::clone(self);
-        tokio::spawn(async move {
+        self.background.spawn(async move {
             let _leave = Leave {
                 flights: &flights,
                 key: &key,

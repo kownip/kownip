@@ -2451,7 +2451,7 @@ async fn series_episodes_merge_the_guide() {
         .await
         .expect("title");
     env.store
-        .link_metadata(OWNER_SERIES, &series.id, &title.id)
+        .link_metadata(OWNER_SERIES, &series.id, &title.id, &[])
         .await
         .expect("link");
     env.store
@@ -2774,7 +2774,7 @@ async fn title_links_leave_out_episodes_without_a_file() {
             .await
             .expect("title");
         env.store
-            .link_metadata(OWNER_EPISODE, &episode.id, &title.id)
+            .link_metadata(OWNER_EPISODE, &episode.id, &title.id, &[])
             .await
             .expect("link");
         let links = env.store.title_links(&title.id).await.expect("links");

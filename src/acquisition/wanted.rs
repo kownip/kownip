@@ -32,7 +32,6 @@ use std::sync::Arc;
 
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
-use tokio_util::sync::CancellationToken;
 
 use super::grab::{GrabRecord, GrabStore};
 use super::search::{Recent, Searcher};
@@ -47,6 +46,7 @@ use crate::platform::db::{self, Db};
 use crate::platform::tasks::{
     self, Job, JobSpec, Kind, NewTask, Priority, Runtime, Scheduler, TaskFailure,
 };
+use crate::platform::timer::{First, Timer, When};
 use crate::release::{Held, Profile, Release};
 use crate::timestamp::{Duration, Timestamp, DAY, HOUR, MINUTE};
 
@@ -1127,12 +1127,24 @@ impl Candidate {
 
 // --- the jobs ----------------------------------------------------------------
 
-fn warner(rt: &Runtime) -> impl Fn(String) + Send + Sync {
-    let rt = rt.clone();
-    move |message: String| {
-        let rt = rt.clone();
-        tokio::spawn(async move { rt.warn(&message).await });
-    }
+/// Runs `work` with a warning callback whose messages become job warnings
+/// as they come; every one is written before this returns.
+async fn with_warnings<T, F, Fut>(rt: &Runtime, work: F) -> T
+where
+    F: FnOnce(Box<dyn Fn(String) + Send + Sync>) -> Fut,
+    Fut: std::future::Future<Output = T>,
+{
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let warn: Box<dyn Fn(String) + Send + Sync> = Box::new(move |message| {
+        let _ = tx.send(message);
+    });
+    let write = async {
+        while let Some(message) = rx.recv().await {
+            rt.warn(&message).await;
+        }
+    };
+    let (out, ()) = tokio::join!(work(warn), write);
+    out
 }
 
 /// Adds the three task kinds to `scheduler`. One attempt only: a retry
@@ -1151,7 +1163,6 @@ pub fn register(scheduler: &Arc<Scheduler>, wanted: &Arc<Wanted>) -> tasks::Resu
             ..Kind::new(name, move |_task, rt| {
                 let wanted = Arc::clone(&wanted);
                 Box::pin(async move {
-                    let warn = warner(&rt);
                     let fail = |e: Error| TaskFailure::plain(e.to_string());
                     match mode {
                         Some(mode) => {
@@ -1159,7 +1170,11 @@ pub fn register(scheduler: &Arc<Scheduler>, wanted: &Arc<Wanted>) -> tasks::Resu
                                 let rt = rt.clone();
                                 move |r: &WantedResult| rt.report(tasks::to_raw(r))
                             };
-                            let result = wanted.search(mode, &report, &warn).await.map_err(fail)?;
+                            let result = with_warnings(&rt, |warn| async move {
+                                wanted.search(mode, &report, &*warn).await
+                            })
+                            .await
+                            .map_err(fail)?;
                             rt.report(tasks::to_raw(&result));
                             rt.set_result(|_| tasks::to_raw(&result)).await;
                         }
@@ -1168,7 +1183,11 @@ pub fn register(scheduler: &Arc<Scheduler>, wanted: &Arc<Wanted>) -> tasks::Resu
                                 let rt = rt.clone();
                                 move |r: &RssResult| rt.report(tasks::to_raw(r))
                             };
-                            let result = wanted.rss(&report, &warn).await.map_err(fail)?;
+                            let result = with_warnings(&rt, |warn| async move {
+                                wanted.rss(&report, &*warn).await
+                            })
+                            .await
+                            .map_err(fail)?;
                             rt.report(tasks::to_raw(&result));
                             rt.set_result(|_| tasks::to_raw(&result)).await;
                         }
@@ -1232,43 +1251,47 @@ pub const TIMERS: [(&str, &str, &str, Duration); 3] = [
 
 /// Starts the three timers: each starts its job every interval (the first
 /// one an interval after the last job of the kind was created, else after
-/// [`FIRST_RUN_AFTER`]), and records its passes in `schedules`. Stops when
-/// `cancel` fires.
+/// [`FIRST_RUN_AFTER`]), and records its passes in `schedules`. Runs on
+/// `background` until it is cancelled.
 pub fn start_timers(
     scheduler: Arc<Scheduler>,
     schedules: Arc<crate::admin::schedules::Registry>,
-    cancel: CancellationToken,
-) -> tokio::task::JoinHandle<()> {
+    background: &crate::platform::background::Background,
+) {
     for (_, id, label, every) in TIMERS {
         schedules.register(id, label, &crate::schedule::Schedule::Every(every), true);
     }
-    tokio::spawn(async move {
-        let timers = TIMERS.map(|(job, id, _, every)| {
-            let scheduler = Arc::clone(&scheduler);
-            let schedules = Arc::clone(&schedules);
-            let cancel = cancel.clone();
-            async move {
-                let now = Timestamp::now();
-                let mut next = match scheduler.store().latest_job(job, job).await {
-                    Ok(Some(last)) => last.created_at.add(every).max(now.add(FIRST_RUN_AFTER)),
-                    _ => now.add(FIRST_RUN_AFTER),
-                };
-                loop {
-                    schedules.planned(id, next);
-                    let wait = Duration((next.0 - Timestamp::now().0).max(0) * 1_000_000);
-                    tokio::select! {
-                        _ = cancel.cancelled() => return,
-                        _ = tokio::time::sleep(wait.std()) => {}
-                    }
-                    match start(&scheduler, job).await {
-                        Ok(Some(_)) => schedules.ran(id),
-                        Ok(None) => tracing::debug!(job, "wanted: the last job still runs"),
-                        Err(e) => tracing::warn!(job, error = %e, "wanted: cannot start the job"),
-                    }
-                    next = Timestamp::now().add(every);
-                }
+    let token = background.token();
+    let background = background.clone();
+    background.clone().spawn(async move {
+        for (job, id, _, every) in TIMERS {
+            let now = Timestamp::now();
+            let first = match scheduler.store().latest_job(job, job).await {
+                Ok(Some(last)) => last.created_at.add(every).max(now.add(FIRST_RUN_AFTER)),
+                _ => now.add(FIRST_RUN_AFTER),
+            };
+            if token.is_cancelled() {
+                return;
             }
-        });
-        futures_util::future::join_all(timers).await;
-    })
+            let scheduler = Arc::clone(&scheduler);
+            let records = Arc::clone(&schedules);
+            let delay = std::time::Duration::from_millis((first.0 - now.0).max(0) as u64);
+            Timer::new(id, When::Every(every.std()))
+                .first(First::After(delay))
+                .run_records_ran()
+                .spawn(&background, Some(Arc::clone(&schedules)), move |_| {
+                    let scheduler = Arc::clone(&scheduler);
+                    let schedules = Arc::clone(&records);
+                    async move {
+                        match start(&scheduler, job).await {
+                            Ok(Some(_)) => schedules.ran(id),
+                            Ok(None) => tracing::debug!(job, "wanted: the last job still runs"),
+                            Err(e) => {
+                                tracing::warn!(job, error = %e, "wanted: cannot start the job")
+                            }
+                        }
+                    }
+                });
+        }
+    });
 }

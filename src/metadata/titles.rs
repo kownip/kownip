@@ -164,8 +164,17 @@ pub(super) async fn link_title(
         .upsert_title_metadata(&mut t)
         .await
         .map_err(|e| Error::Catalog(e).context("metadata: store title metadata"))?;
+    let ids: &[(&str, &str)] = if matches!(
+        owner_kind,
+        crate::catalog::OWNER_MOVIE | crate::catalog::OWNER_SERIES
+    ) && !t.provider_id.is_empty()
+    {
+        &[(t.provider.as_str(), t.provider_id.as_str())]
+    } else {
+        &[]
+    };
     titles
-        .link_metadata(owner_kind, owner_id, &t.id)
+        .link_metadata(owner_kind, owner_id, &t.id, ids)
         .await
         .map_err(|e| Error::Catalog(e).context("metadata: link title metadata"))?;
     Ok(t.id)
@@ -326,7 +335,6 @@ impl Service {
         if max_bytes <= 0 {
             return Ok(0);
         }
-        self.backfill_image_sizes().await?;
         let mut titles = stale.cache_titles().await.map_err(Error::Catalog)?;
         let mut total: i64 = titles.iter().map(|t| t.bytes).sum();
         if total <= max_bytes {

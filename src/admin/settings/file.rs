@@ -36,19 +36,17 @@ pub struct FileStore {
     path: PathBuf,
     /// Held across a whole save, so two saves cannot interleave.
     state: Mutex<BTreeMap<String, String>>,
-    existed: bool,
 }
 
 impl FileStore {
-    /// Reads `path`. A missing file is an empty store, and [`FileStore::existed`]
-    /// says so. A key moss does not know, a secret, a setting only the
+    /// Reads `path`. A missing file is an empty store. A key moss does not know, a secret, a setting only the
     /// environment may set, or a value of the wrong type or range is an error
     /// that names the key.
     pub fn open(path: impl Into<PathBuf>) -> Result<FileStore, Error> {
         let path = path.into();
-        let (values, existed) = match std::fs::read_to_string(&path) {
-            Ok(text) => (parse(&text, &path)?, true),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (BTreeMap::new(), false),
+        let values = match std::fs::read_to_string(&path) {
+            Ok(text) => parse(&text, &path)?,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
             Err(e) => {
                 return Err(Error::new(format!(
                     "settings file {}: read: {e}",
@@ -59,13 +57,7 @@ impl FileStore {
         Ok(FileStore {
             path,
             state: Mutex::new(values),
-            existed,
         })
-    }
-
-    /// Whether the file was there when moss started.
-    pub fn existed(&self) -> bool {
-        self.existed
     }
 
     /// The file's path.
@@ -237,165 +229,6 @@ fn write_atomic(path: &Path, text: &str) -> Result<(), Error> {
         let _ = std::fs::remove_file(&tmp);
     }
     result
-}
-
-/// The environment names the settings table used before the `KOWNIP_*` rename,
-/// with the names that replace them.
-const LEGACY_KEYS: &[(&str, &str)] = &[
-    ("MOSS_HTTP_ADDR", "KOWNIP_SERVER_HTTP_ADDR"),
-    ("MOSS_DATA_DIR", "KOWNIP_SERVER_DATA_DIR"),
-    ("MOSS_WEB_DIR", "KOWNIP_SERVER_WEB_DIR"),
-    ("MOSS_DB_DRIVER", "KOWNIP_SERVER_DB_DRIVER"),
-    ("MOSS_DB_DSN", "KOWNIP_SERVER_DB_DSN"),
-    ("MOSS_LOG_LEVEL", "KOWNIP_SERVER_LOG_LEVEL"),
-    (
-        "MOSS_SEGMENT_DURATION_MS",
-        "KOWNIP_TRANSCODE_SEGMENT_DURATION_MS",
-    ),
-    ("MOSS_PLAYBACK_LINK_TTL", "KOWNIP_PLAYBACK_LINK_TTL"),
-    (
-        "MOSS_SUBTITLE_DEFAULT_LANGUAGE",
-        "KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_LANGUAGE",
-    ),
-    (
-        "MOSS_SUBTITLE_DEFAULT_MODE",
-        "KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_MODE",
-    ),
-    (
-        "MOSS_AUDIO_DEFAULT_LANGUAGE",
-        "KOWNIP_PLAYBACK_AUDIO_DEFAULT_LANGUAGE",
-    ),
-    (
-        "MOSS_AUDIO_USE_DEFAULT_TRACK",
-        "KOWNIP_PLAYBACK_AUDIO_USE_DEFAULT_TRACK",
-    ),
-    (
-        "MOSS_RESUME_MIN_PERCENT",
-        "KOWNIP_PLAYBACK_RESUME_MIN_PERCENT",
-    ),
-    (
-        "MOSS_RESUME_MAX_PERCENT",
-        "KOWNIP_PLAYBACK_RESUME_MAX_PERCENT",
-    ),
-    ("MOSS_SERVER_NAME", "KOWNIP_SERVER_NAME"),
-    (
-        "MOSS_LIBRARY_SCAN_INTERVAL",
-        "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE",
-    ),
-    ("MOSS_METADATA_LANGUAGE", "KOWNIP_METADATA_LANGUAGE"),
-    ("MOSS_METADATA_COUNTRY", "KOWNIP_METADATA_COUNTRY"),
-    ("MOSS_FFMPEG_PATH", "KOWNIP_TRANSCODE_FFMPEG_PATH"),
-    ("MOSS_TRANSCODE_WORK_DIR", "KOWNIP_TRANSCODE_WORK_DIR"),
-    ("MOSS_TRANSCODE_CACHE_BYTES", "KOWNIP_TRANSCODE_CACHE_BYTES"),
-    (
-        "MOSS_TRANSCODE_MAX_CONCURRENT",
-        "KOWNIP_TRANSCODE_MAX_CONCURRENT",
-    ),
-    ("MOSS_HWACCEL", "KOWNIP_TRANSCODE_HWACCEL"),
-    ("MOSS_HWACCEL_DEVICE", "KOWNIP_TRANSCODE_HWACCEL_DEVICE"),
-    ("MOSS_HWACCEL_DECODE", "KOWNIP_TRANSCODE_HWACCEL_DECODE"),
-    (
-        "MOSS_HWACCEL_MAX_SESSIONS",
-        "KOWNIP_TRANSCODE_HWACCEL_MAX_SESSIONS",
-    ),
-    ("MOSS_HWACCEL_PREFER", "KOWNIP_TRANSCODE_HWACCEL_PREFER"),
-    ("MOSS_TRANSCODE_MAX_STREAMS", "KOWNIP_TRANSCODE_MAX_STREAMS"),
-    ("MOSS_TASK_WORKERS", "KOWNIP_JOBS_WORKERS"),
-    ("MOSS_TASK_DISK_SLOTS", "KOWNIP_JOBS_DISK_SLOTS"),
-    ("MOSS_TASK_CPU_SLOTS", "KOWNIP_JOBS_CPU_SLOTS"),
-    ("MOSS_TASK_TMDB_SLOTS", "KOWNIP_JOBS_TMDB_SLOTS"),
-    ("MOSS_TASK_AGE_AFTER", "KOWNIP_JOBS_AGE_AFTER"),
-    ("MOSS_JOB_KEEP", "KOWNIP_JOBS_KEEP"),
-    ("MOSS_JOB_MAX_AGE", "KOWNIP_JOBS_MAX_AGE"),
-    ("MOSS_JOB_LOG_MAX_AGE", "KOWNIP_JOBS_LOG_MAX_AGE"),
-    ("MOSS_TMDB_RATE", "KOWNIP_METADATA_TMDB_RATE"),
-    ("MOSS_TMDB_BURST", "KOWNIP_METADATA_TMDB_BURST"),
-    ("MOSS_TMDB_TASK_SHARE", "KOWNIP_METADATA_TMDB_TASK_SHARE"),
-    ("MOSS_SESSION_TTL", "KOWNIP_ACCOUNTS_SESSION_TTL"),
-    ("MOSS_SESSION_MAX_AGE", "KOWNIP_ACCOUNTS_SESSION_MAX_AGE"),
-    ("MOSS_COOKIE_SECURE", "KOWNIP_ACCOUNTS_COOKIE_SECURE"),
-    ("MOSS_TMDB_API_KEY", "KOWNIP_METADATA_TMDB_API_KEY"),
-    (
-        "MOSS_SEARCH_ONLINE_FOR_USERS",
-        "KOWNIP_SEARCH_ONLINE_FOR_USERS",
-    ),
-    (
-        "MOSS_SEARCH_ONLINE_PER_MINUTE",
-        "KOWNIP_SEARCH_ONLINE_PER_MINUTE",
-    ),
-    (
-        "MOSS_SEARCH_METADATA_MAX_AGE",
-        "KOWNIP_SEARCH_METADATA_MAX_AGE",
-    ),
-    (
-        "MOSS_SEARCH_ALIAS_LANGUAGES",
-        "KOWNIP_SEARCH_ALIAS_LANGUAGES",
-    ),
-    (
-        "MOSS_SEARCH_ALIAS_COUNTRIES",
-        "KOWNIP_SEARCH_ALIAS_COUNTRIES",
-    ),
-];
-
-/// What [`import_database_rows`] did with the rows it found.
-#[derive(Debug, Default, PartialEq, Eq)]
-pub struct Imported {
-    /// The settings now in the file.
-    pub moved: Vec<String>,
-    /// Rows that were dropped, each with the reason.
-    pub dropped: Vec<(String, String)>,
-}
-
-/// The first start after the settings file was introduced: moves every
-/// non-secret row of the settings table into the file, then deletes those rows.
-/// Secret rows stay. A row that no longer names a writable setting, or whose
-/// value no longer passes its rule, is dropped and reported. Does nothing when
-/// the file already existed at start or the table holds no such row.
-pub async fn import_database_rows(
-    file: &FileStore,
-    db: &super::store::Store,
-) -> Result<Imported, Error> {
-    let mut done = Imported::default();
-    if file.existed() {
-        return Ok(done);
-    }
-    let mut set = BTreeMap::new();
-    let mut delete = Vec::new();
-    for (old, value) in db.all().await? {
-        let key = LEGACY_KEYS
-            .iter()
-            .find(|(legacy, _)| *legacy == old)
-            .map_or(old.as_str(), |(_, new)| *new);
-        let Some(setting) = config::lookup_setting(key) else {
-            delete.push(old.clone());
-            done.dropped.push((old, "not a setting".to_string()));
-            continue;
-        };
-        if setting.setting_type == SettingType::Secret {
-            continue;
-        }
-        delete.push(old.clone());
-        if !setting.writable {
-            done.dropped
-                .push((old, "not a writable setting".to_string()));
-            continue;
-        }
-        match setting.parse(&value) {
-            Ok(parsed) => {
-                set.insert(setting.key.clone(), setting.format(&parsed));
-                done.moved.push(setting.key);
-            }
-            Err(e) => done.dropped.push((old, e.message().to_string())),
-        }
-    }
-    if delete.is_empty() {
-        return Ok(done);
-    }
-    // The file first: a crash between the two steps leaves rows that the next
-    // start ignores, because the file now exists.
-    file.apply(&set, &[])?;
-    db.apply(&BTreeMap::new(), &delete).await?;
-    Ok(done)
 }
 
 /// The persistence the service uses: non-secret values go to the settings

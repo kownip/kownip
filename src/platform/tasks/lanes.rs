@@ -66,6 +66,15 @@ impl LaneSizes {
 pub trait Governor: Send + Sync {
     /// The slots `lane` may use now.
     fn capacity(&self, lane: &str, configured: i64) -> i64;
+
+    /// The next time after `now` an answer may change without an event (a
+    /// window that opens on the clock); the dispatcher runs a round then. A
+    /// change that comes from an event wakes the scheduler instead
+    /// ([`Options::wake`](super::Options::wake)). `None`: no such time.
+    fn next_change(&self, now: crate::timestamp::Timestamp) -> Option<crate::timestamp::Timestamp> {
+        let _ = now;
+        None
+    }
 }
 
 /// The stub governor: it returns the configured size.

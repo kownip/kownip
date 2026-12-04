@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::value::RawValue;
 use serde_json::{json, Value};
+use tokio_util::sync::CancellationToken;
 
 use crate::admin::settings::store::Store as SettingsStore;
 use crate::catalog;
@@ -837,6 +838,79 @@ async fn new_starts_metadata_and_reindex_on_the_scheduler() {
     }
 }
 
+/// A `request-search` task left pending by the last run runs as soon as
+/// the scheduler starts, and finds the request service: the scheduler
+/// starts only after every service its kinds need exists.
+#[tokio::test]
+async fn a_request_search_left_pending_runs_at_start() {
+    use crate::acquisition::requests::{JOB_KIND, KIND_RUN};
+    let base = tempfile::tempdir().expect("temp dir");
+    let data_dir = base.path().join("data");
+    std::fs::create_dir_all(&data_dir).expect("data dir");
+    let cfg = test_config(&data_dir);
+    let job_id = {
+        let database = db::open(&cfg).await.expect("open");
+        db::migrate(&database).await.expect("migrate");
+        let earlier = Arc::new(Scheduler::new(
+            Arc::new(tasks::Store::new(database.clone())),
+            tasks::Options::default(),
+        ));
+        earlier
+            .register(tasks::Kind::new(KIND_RUN, |_task, _rt| {
+                Box::pin(async { Ok(()) })
+            }))
+            .expect("register");
+        let payload = json!({ "request_id": "missing-request" });
+        let (job, _) = earlier
+            .start_job(
+                &tasks::JobSpec {
+                    kind: JOB_KIND.to_string(),
+                    key: "missing-request".to_string(),
+                    subject: None,
+                    priority: Priority::Requested,
+                    created_by: String::new(),
+                    params: Some(payload.clone()),
+                },
+                vec![NewTask {
+                    payload: Some(payload),
+                    ..NewTask::new(KIND_RUN, "missing-request")
+                }],
+            )
+            .await
+            .expect("start job");
+        database.close().await;
+        job.id
+    };
+    let app = App::new(
+        cfg,
+        Deps {
+            engine: Some(fake_engine()),
+            log: Some(Arc::new(TestLog::default()) as Arc<dyn Log>),
+            ..Deps::default()
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("app: {e}"));
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    let job = loop {
+        let job = app.tasks.store().get_job(&job_id).await.expect("job");
+        if matches!(
+            job.state,
+            JobState::Completed | JobState::Failed | JobState::Canceled
+        ) {
+            break job;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the request search is {}",
+            job.state.as_str()
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    };
+    assert_eq!(job.state, JobState::Completed, "{job:?}");
+    app.close().await.expect("close");
+}
+
 // --- live settings plumbing --------------------------------------------
 
 /// A patch reaches each applier group: the log level, the link TTL, the
@@ -1217,4 +1291,86 @@ async fn a_fresh_or_current_database_writes_no_snapshot() {
     migrate_with_snapshot(&cfg, &database).await.unwrap();
     database.close().await;
     assert!(snapshot_names(data.path()).is_empty());
+}
+
+/// A log handle with a debug window, as the stored log has.
+#[derive(Default)]
+struct Window(Mutex<Option<Timestamp>>);
+
+impl logging::Handle for Window {
+    fn set_level(&self, _level: Level) {}
+
+    fn set_logs_setting(&self, key: &str, value: &SettingValue) {
+        if key == config::LOGS_DEBUG_UNTIL {
+            *self.0.lock().unwrap() = Timestamp::parse_rfc3339(value.text());
+        }
+    }
+
+    fn debug_until(&self) -> Option<Timestamp> {
+        *self.0.lock().unwrap()
+    }
+}
+
+struct WindowApplier {
+    handle: Arc<Window>,
+    changed: Arc<tokio::sync::Notify>,
+}
+
+impl crate::admin::settings::service::Applier for WindowApplier {
+    fn set_logs_setting(&self, key: &str, value: &SettingValue) {
+        logging::Handle::set_logs_setting(&*self.handle, key, value);
+        if key == config::LOGS_DEBUG_UNTIL {
+            self.changed.notify_one();
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_debug_window_setting_is_cleared_when_the_window_ends() {
+    let base = tempfile::tempdir().expect("temp dir");
+    let cfg = test_config(base.path());
+    let database = db::open(&cfg).await.expect("open");
+    db::migrate(&database).await.expect("migrate");
+    let handle = Arc::new(Window::default());
+    let changed = Arc::new(tokio::sync::Notify::new());
+    let settings = Arc::new(Settings::new(
+        cfg,
+        Arc::new(SettingsStore::new(database.clone())),
+        Some(Arc::new(WindowApplier {
+            handle: Arc::clone(&handle),
+            changed: Arc::clone(&changed),
+        })),
+        crate::admin::settings::service::Options::default(),
+    ));
+    let token = CancellationToken::new();
+    let clearing = tokio::spawn(clear_debug_window(
+        Arc::clone(&handle) as Arc<dyn logging::Handle>,
+        Arc::clone(&settings),
+        changed,
+        token.clone(),
+    ));
+    let until = Timestamp(Timestamp::now().0 / 1000 * 1000 + 2000);
+    let value = serde_json::to_string(&until.rfc3339()).unwrap();
+    settings
+        .patch(BTreeMap::from([(
+            config::LOGS_DEBUG_UNTIL.to_string(),
+            RawValue::from_string(value).unwrap(),
+        )]))
+        .await
+        .expect("set the window");
+    assert_eq!(logging::Handle::debug_until(&*handle), Some(until));
+    let cleared = tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while logging::Handle::debug_until(&*handle).is_some() {
+            tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        }
+        Timestamp::now()
+    })
+    .await
+    .expect("the window is cleared");
+    assert!(
+        cleared.0 >= until.0,
+        "cleared at the end of the window, not before"
+    );
+    token.cancel();
+    clearing.await.unwrap();
 }
