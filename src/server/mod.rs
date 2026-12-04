@@ -161,6 +161,9 @@ pub struct Deps {
     pub attributions: Vec<String>,
     /// Title requests (`/api/v1/requests`, `/api/v1/admin/requests/...`).
     pub requests: Option<Arc<crate::acquisition::requests::Requests>>,
+    /// The Usenet health checks the check-now route runs (the app's, so a
+    /// check by hand and the job share one set of claims and repairs).
+    pub usenet_health: Option<Arc<crate::acquisition::usenet_health::UsenetHealth>>,
     /// Called after a download client is created or updated; the app makes
     /// the scanner forget remembered probe failures.
     pub download_clients_changed: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -666,20 +669,10 @@ impl Server {
             if let Some(metadata) = deps.metadata.clone() {
                 titles = titles.with_regroup(metadata);
             }
+            if let Some(health) = deps.usenet_health.clone() {
+                titles = titles.with_health(health);
+            }
             if let Some(catalog) = deps.catalog.clone() {
-                // The `usenet-health` job kind is registered in `app`; this
-                // serves the check-now route over the same tables.
-                let research = Arc::new(crate::acquisition::titles::TitleSearch::from_db(
-                    deps.db.clone(),
-                ));
-                titles = titles.with_health(Arc::new(
-                    crate::acquisition::usenet_health::UsenetHealth::new(
-                        deps.db.clone(),
-                        Arc::clone(&catalog),
-                        deps.libraries_invalidator.clone(),
-                    )
-                    .with_research(research),
-                ));
                 titles = titles.with_catalog(catalog);
             }
             if let Some(requests) = deps.requests.clone() {
@@ -1268,6 +1261,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         ))),
         diagnostics: Some(diagnostics),
         requests: Some(Arc::clone(&app.requests)),
+        usenet_health: Some(Arc::clone(&app.usenet_health)),
         fast_start: Some(Arc::new(crate::acquisition::fast_start_http::Handler::new(
             Arc::clone(&app.fast_start),
             Arc::clone(&app.tasks),

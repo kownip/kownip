@@ -20,7 +20,7 @@
 //! and the repair starts over (it keeps no partial state).
 
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use futures_util::StreamExt as _;
@@ -31,6 +31,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::usenet_health::{error_text, segment_ids};
 use crate::download::engine_usenet::{self, Par2Volume, Patch, UsenetRelease};
+use crate::platform::background::Background;
 use crate::platform::db::{self, Db};
 use crate::timestamp::Timestamp;
 
@@ -853,63 +854,74 @@ pub async fn drop_orphans(db: &Db) -> Result<usize, db::Error> {
 
 // ---- one repair at a time ----
 
-/// Held by the running repair.
-static RUN: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-/// Files with a repair queued or running.
-static PENDING: Mutex<Option<HashSet<String>>> = Mutex::new(None);
-/// Fires at shutdown.
-static SHUTDOWN: OnceLock<CancellationToken> = OnceLock::new();
-
-/// Cancels repairs when `cancel` fires; the app calls it at start.
-pub fn configure(cancel: CancellationToken) {
-    let _ = SHUTDOWN.set(cancel);
+/// The repair queue of one health service: repairs run one at a time, on its
+/// background work, and stop when that work is cancelled.
+pub struct Repairs {
+    run: tokio::sync::Mutex<()>,
+    pending: Mutex<HashSet<String>>,
+    released: tokio::sync::Notify,
+    background: Background,
 }
 
-fn shutdown() -> CancellationToken {
-    SHUTDOWN.get().cloned().unwrap_or_default()
-}
-
-/// Whether a repair of `file` is queued or running.
-pub fn pending(file: &str) -> bool {
-    PENDING
-        .lock()
-        .expect("pending")
-        .as_ref()
-        .is_some_and(|s| s.contains(file))
-}
-
-/// Queues `job` for `file` unless one is queued or running; repairs run
-/// one at a time. Returns whether it queued.
-pub fn spawn<F>(file: &str, job: impl FnOnce(CancellationToken) -> F + Send + 'static) -> bool
-where
-    F: std::future::Future<Output = ()> + Send + 'static,
-{
-    let fresh = PENDING
-        .lock()
-        .expect("pending")
-        .get_or_insert_with(HashSet::new)
-        .insert(file.to_string());
-    if !fresh {
-        return false;
+impl Repairs {
+    /// An empty queue whose repairs run on `background`.
+    pub fn new(background: Background) -> Repairs {
+        Repairs {
+            run: tokio::sync::Mutex::new(()),
+            pending: Mutex::new(HashSet::new()),
+            released: tokio::sync::Notify::new(),
+            background,
+        }
     }
-    let file = file.to_string();
-    tokio::spawn(async move {
-        {
-            let _one = RUN.lock().await;
-            job(shutdown()).await;
-        }
-        if let Some(set) = PENDING.lock().expect("pending").as_mut() {
-            set.remove(&file);
-        }
-    });
-    true
-}
 
-/// Waits until no repair of `file` is queued or running (tests).
-#[cfg(test)]
-pub(crate) async fn wait(file: &str) {
-    while pending(file) {
-        tokio::time::sleep(Duration::from_millis(20)).await;
+    fn pending_set(&self) -> std::sync::MutexGuard<'_, HashSet<String>> {
+        self.pending.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Whether a repair of `file` is queued or running.
+    pub fn pending(&self, file: &str) -> bool {
+        self.pending_set().contains(file)
+    }
+
+    /// Queues `job` for `file` unless one is queued or running. Returns
+    /// whether it queued.
+    pub fn spawn<F>(
+        self: &Arc<Self>,
+        file: &str,
+        job: impl FnOnce(CancellationToken) -> F + Send + 'static,
+    ) -> bool
+    where
+        F: std::future::Future<Output = ()> + Send + 'static,
+    {
+        if !self.pending_set().insert(file.to_string()) {
+            return false;
+        }
+        let file = file.to_string();
+        let repairs = Arc::clone(self);
+        let cancel = self.background.token();
+        self.background.spawn(async move {
+            {
+                let _one = repairs.run.lock().await;
+                job(cancel).await;
+            }
+            repairs.pending_set().remove(&file);
+            repairs.released.notify_waiters();
+        });
+        true
+    }
+
+    /// Waits until no repair of `file` is queued or running (tests).
+    #[cfg(test)]
+    pub(crate) async fn wait(&self, file: &str) {
+        loop {
+            let released = self.released.notified();
+            tokio::pin!(released);
+            released.as_mut().enable();
+            if !self.pending(file) {
+                return;
+            }
+            released.await;
+        }
     }
 }
 

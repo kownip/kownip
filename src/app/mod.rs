@@ -255,6 +255,8 @@ pub struct App {
     pub memory: Arc<dyn crate::admin::dashboard::MemoryStats>,
     /// Title requests: search, grab and follow (docs/downloaders.md).
     pub requests: Arc<crate::acquisition::requests::Requests>,
+    /// The Usenet stream health checks (the job and the check-now route).
+    pub usenet_health: Arc<crate::acquisition::usenet_health::UsenetHealth>,
     /// The timers, loops and one-off tasks the services run in the
     /// background; [`App::close`] stops them and waits for them.
     background: Background,
@@ -879,6 +881,7 @@ impl App {
                 Some(Arc::new(crate::server::EngineInvalidator {
                     engine: Arc::clone(&engine),
                 })),
+                &background,
             )
             .with_research(Arc::clone(&title_search) as _),
         );
@@ -1187,11 +1190,10 @@ impl App {
             Arc::clone(&schedules),
             &background,
         );
-        crate::acquisition::usenet_repair::configure(background.token());
         crate::acquisition::usenet_health::start_timer(
             Arc::clone(&scheduler),
             Arc::clone(&schedules),
-            database.clone(),
+            Arc::clone(&usenet_health),
             health_wake,
             &background,
         );
@@ -1485,6 +1487,7 @@ impl App {
                 .clone()
                 .unwrap_or_else(|| Arc::new(crate::admin::dashboard::NoMemory)),
             requests,
+            usenet_health: Arc::clone(&usenet_health),
             export_strm,
             webdav,
             nfs,

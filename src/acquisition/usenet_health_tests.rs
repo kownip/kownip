@@ -306,8 +306,13 @@ async fn env(setup: Setup<'_>) -> Env {
 
     let searches = Arc::new(Searches::default());
     let health = Arc::new(
-        UsenetHealth::new(db.db().clone(), Arc::clone(&catalog), None)
-            .with_research(Arc::clone(&searches) as Arc<dyn Research>),
+        UsenetHealth::new(
+            db.db().clone(),
+            Arc::clone(&catalog),
+            None,
+            &crate::platform::background::Background::new(),
+        )
+        .with_research(Arc::clone(&searches) as Arc<dyn Research>),
     );
     Env {
         db,
@@ -414,7 +419,7 @@ async fn seeding_counts_a_full_import_check_as_the_first_health_check() {
         ..Setup::new("sf")
     })
     .await;
-    assert_eq!(seed(e.db.db(), now()).await.unwrap(), 1);
+    assert_eq!(e.health.seed(now()).await.unwrap(), 1);
     let row = e.row().await.unwrap();
     let imported: i64 =
         e.db.db()
@@ -432,7 +437,7 @@ async fn seeding_counts_a_full_import_check_as_the_first_health_check() {
     assert!(row.next_check_at >= imported + 81 * DAY, "{row:?}");
     assert!(row.next_check_at <= imported + 99 * DAY, "{row:?}");
     // Seeding again adds nothing.
-    assert_eq!(seed(e.db.db(), now()).await.unwrap(), 0);
+    assert_eq!(e.health.seed(now()).await.unwrap(), 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -443,7 +448,7 @@ async fn seeding_makes_a_file_without_a_full_check_due_now() {
     })
     .await;
     let at = now();
-    seed(e.db.db(), at).await.unwrap();
+    e.health.seed(at).await.unwrap();
     let row = e.row().await.unwrap();
     assert_eq!(row.state, state::UNKNOWN);
     assert_eq!(row.last_check_at, None);
@@ -457,13 +462,13 @@ async fn seeding_makes_a_file_without_a_full_check_due_now() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn seeding_drops_the_row_of_a_file_that_left_the_catalog() {
     let e = env(Setup::new("sd")).await;
-    seed(e.db.db(), now()).await.unwrap();
+    e.health.seed(now()).await.unwrap();
     assert!(e.row().await.is_some());
     e.catalog
         .mark_file_removed(&e.file_id, Timestamp::now())
         .await
         .unwrap();
-    seed(e.db.db(), now()).await.unwrap();
+    e.health.seed(now()).await.unwrap();
     assert!(e.row().await.is_none());
 }
 
@@ -472,7 +477,7 @@ async fn seeding_drops_the_row_of_a_file_that_left_the_catalog() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_check_with_every_article_present_is_healthy() {
     let e = env(Setup::new("ch")).await;
-    seed(e.db.db(), now()).await.unwrap();
+    e.health.seed(now()).await.unwrap();
     e.set("misses = 1, state = 'suspect'").await;
     let at = now();
     let h = e.health.check(&e.file_id).await.unwrap().unwrap();
@@ -490,7 +495,7 @@ async fn one_miss_makes_the_file_suspect_without_an_action() {
         ..Setup::new("c1")
     })
     .await;
-    seed(e.db.db(), now()).await.unwrap();
+    e.health.seed(now()).await.unwrap();
     let at = now();
     let h = e.health.check(&e.file_id).await.unwrap().unwrap();
     assert_eq!(h.state, state::SUSPECT);
@@ -514,7 +519,7 @@ async fn two_misses(prefix: &str, action: OnUnhealthy) -> Env {
         ..Setup::new(prefix)
     })
     .await;
-    seed(e.db.db(), now()).await.unwrap();
+    e.health.seed(now()).await.unwrap();
     let first = e.health.check(&e.file_id).await.unwrap().unwrap();
     assert_eq!(first.state, state::SUSPECT);
     e.health.check(&e.file_id).await.unwrap();
@@ -558,7 +563,7 @@ async fn research_does_not_search_an_unmonitored_film() {
         .execute(e.db.db())
         .await
         .unwrap();
-    seed(e.db.db(), now()).await.unwrap();
+    e.health.seed(now()).await.unwrap();
     e.health.check(&e.file_id).await.unwrap();
     e.health.check(&e.file_id).await.unwrap();
     assert!(e.removed().await);
@@ -643,7 +648,7 @@ async fn a_connection_error_is_inconclusive_and_never_acts() {
         ..Setup::new("ce")
     })
     .await;
-    seed(e.db.db(), now()).await.unwrap();
+    e.health.seed(now()).await.unwrap();
     // One miss already: a failed check must not count as the second.
     e.set("state = 'suspect', misses = 1").await;
     let at = now();
@@ -677,7 +682,7 @@ async fn a_check_keeps_at_most_ten_requests_in_flight() {
         ..Setup::new("cf")
     })
     .await;
-    seed(e.db.db(), now()).await.unwrap();
+    e.health.seed(now()).await.unwrap();
     let h = e.health.check(&e.file_id).await.unwrap().unwrap();
     assert_eq!(h.state, state::HEALTHY);
     let peak = proxy.peak.load(std::sync::atomic::Ordering::SeqCst);
@@ -691,9 +696,14 @@ async fn a_check_keeps_at_most_ten_requests_in_flight() {
         ..Setup::new("cf")
     })
     .await;
-    let health =
-        UsenetHealth::new(wide.db.db().clone(), Arc::clone(&wide.catalog), None).with_in_flight(60);
-    seed(wide.db.db(), now()).await.unwrap();
+    let health = UsenetHealth::new(
+        wide.db.db().clone(),
+        Arc::clone(&wide.catalog),
+        None,
+        &crate::platform::background::Background::new(),
+    )
+    .with_in_flight(60);
+    health.seed(now()).await.unwrap();
     health.check(&wide.file_id).await.unwrap();
     let peak = proxy.peak.load(std::sync::atomic::Ordering::SeqCst);
     assert!(peak > MAX_IN_FLIGHT, "peak {peak}");
@@ -705,7 +715,7 @@ async fn a_check_keeps_at_most_ten_requests_in_flight() {
 async fn the_job_does_not_start_a_file_while_a_stream_is_open() {
     let _signals = SIGNALS.lock().await;
     let e = env(Setup::new("cy")).await;
-    seed(e.db.db(), now()).await.unwrap();
+    e.health.seed(now()).await.unwrap();
     let open = Activity::start();
     let result = e.health.tick(BUDGET, &|_| {}).await.unwrap();
     assert!(result.yielded, "{result:?}");
@@ -740,7 +750,7 @@ async fn a_streaming_miss_makes_the_file_due_and_keeps_its_state() {
         ..Setup::new("cs")
     })
     .await;
-    seed(e.db.db(), now()).await.unwrap();
+    e.health.seed(now()).await.unwrap();
     assert!(e.row().await.unwrap().next_check_at > now() + DAY);
 
     let engine = engine_usenet::engine(&e.server).await.unwrap();
@@ -860,7 +870,7 @@ async fn the_files_listing_shows_health_and_null_for_other_files() {
         .save_video_file(&mut plain, &mut [])
         .await
         .unwrap();
-    seed(e.db.db(), now()).await.unwrap();
+    e.health.seed(now()).await.unwrap();
 
     let app = router(&e);
     let (status, body) = call(

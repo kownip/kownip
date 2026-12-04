@@ -242,6 +242,7 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
         download_clients_changed: None,
         fast_start: None,
         requests: None,
+        usenet_health: None,
         issues: None,
         version: "test".to_string(),
         metrics: Arc::new(Registry::new()),

@@ -361,7 +361,15 @@ async fn the_health_seed_seeds_stream_sources_too() {
     let a = env
         .file(OWNER_MOVIE, "m1", "a", Some(torrent_marker("a.mkv")))
         .await;
-    super::usenet_health::seed(env.db.db(), NOW).await.unwrap();
+    super::usenet_health::UsenetHealth::new(
+        env.db.db().clone(),
+        Arc::new(crate::catalog::Store::new(env.db.db().clone())),
+        None,
+        &crate::platform::background::Background::new(),
+    )
+    .seed(NOW)
+    .await
+    .unwrap();
     assert_eq!(
         env.sources().await,
         vec![(a, "torrent".into(), HASH.into())]

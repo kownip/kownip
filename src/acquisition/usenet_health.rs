@@ -163,25 +163,6 @@ pub async fn health_of(db: &Db, ids: &[String]) -> Result<HashMap<String, Health
     Ok(out)
 }
 
-/// Marker paths read once and found not to be Usenet (torrent markers).
-static NOT_USENET: Mutex<Option<HashSet<String>>> = Mutex::new(None);
-
-fn not_usenet(id: &str) -> bool {
-    NOT_USENET
-        .lock()
-        .expect("not usenet")
-        .as_ref()
-        .is_some_and(|s| s.contains(id))
-}
-
-fn mark_not_usenet(id: &str) {
-    NOT_USENET
-        .lock()
-        .expect("not usenet")
-        .get_or_insert_with(HashSet::new)
-        .insert(id.to_string());
-}
-
 /// Reads the marker at `rel` below `root`.
 pub(crate) async fn read_marker(root: &str, rel: &str) -> Result<Marker, String> {
     let text = tokio::fs::read_to_string(std::path::Path::new(root).join(rel))
@@ -193,7 +174,7 @@ pub(crate) async fn read_marker(root: &str, rel: &str) -> Result<Marker, String>
 /// Gives each live Usenet marker file without a row one, and drops the rows
 /// of files that left the catalog; then seeds `stream_sources` the same way.
 /// Returns how many `usenet_health` rows it added.
-pub async fn seed(db: &Db, now: i64) -> Result<usize, db::Error> {
+async fn seed(db: &Db, not_usenet: &Mutex<HashSet<String>>, now: i64) -> Result<usize, db::Error> {
     db.query(
         "DELETE FROM usenet_health WHERE file_id NOT IN \
          (SELECT id FROM video_files WHERE removed_at IS NULL)",
@@ -214,7 +195,7 @@ pub async fn seed(db: &Db, now: i64) -> Result<usize, db::Error> {
     let mut added = 0;
     for row in rows {
         let id: String = row.get("id")?;
-        if not_usenet(&id) {
+        if lock(not_usenet).contains(&id) {
             continue;
         }
         let rel: String = row.get("rel_path")?;
@@ -223,7 +204,7 @@ pub async fn seed(db: &Db, now: i64) -> Result<usize, db::Error> {
         let (layout, job) = match read_marker(&root, &rel).await {
             Ok(Marker::Usenet { layout, job, .. }) => (layout, job),
             Ok(Marker::Torrent { .. }) => {
-                mark_not_usenet(&id);
+                lock(not_usenet).insert(id);
                 continue;
             }
             Err(e) => {
@@ -509,29 +490,30 @@ const CLAIM_WAIT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Files being checked now (by the job or by hand), each with the signal
 /// its release sends.
-static CHECKING: std::sync::LazyLock<Mutex<HashMap<String, Arc<Notify>>>> =
-    std::sync::LazyLock::new(Mutex::default);
+type Claims = Mutex<HashMap<String, Arc<Notify>>>;
 
-fn checking() -> std::sync::MutexGuard<'static, HashMap<String, Arc<Notify>>> {
-    CHECKING
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
 struct Checking {
+    claims: Arc<Claims>,
     id: String,
     released: Arc<Notify>,
 }
 
 impl Checking {
     /// Claims file `id`, or returns the signal of the claim that holds it.
-    fn claim(id: &str) -> Result<Checking, Arc<Notify>> {
-        match checking().entry(id.to_string()) {
+    fn claim(claims: &Arc<Claims>, id: &str) -> Result<Checking, Arc<Notify>> {
+        match lock(claims).entry(id.to_string()) {
             std::collections::hash_map::Entry::Occupied(held) => Err(Arc::clone(held.get())),
             std::collections::hash_map::Entry::Vacant(free) => {
                 let released = Arc::new(Notify::new());
                 free.insert(Arc::clone(&released));
                 Ok(Checking {
+                    claims: Arc::clone(claims),
                     id: id.to_string(),
                     released,
                 })
@@ -541,17 +523,17 @@ impl Checking {
 
     /// Claims file `id`, waiting up to `max` for the claims that hold it.
     /// `None` when it is still held then.
-    async fn wait(id: &str, max: std::time::Duration) -> Option<Checking> {
+    async fn wait(claims: &Arc<Claims>, id: &str, max: std::time::Duration) -> Option<Checking> {
         let deadline = tokio::time::Instant::now() + max;
         loop {
-            let holder = match Checking::claim(id) {
+            let holder = match Checking::claim(claims, id) {
                 Ok(claim) => return Some(claim),
                 Err(holder) => holder,
             };
             let released = holder.notified();
             tokio::pin!(released);
             released.as_mut().enable();
-            let still_held = checking()
+            let still_held = lock(claims)
                 .get(id)
                 .is_some_and(|current| Arc::ptr_eq(current, &holder));
             if !still_held {
@@ -566,7 +548,7 @@ impl Checking {
 
 impl Drop for Checking {
     fn drop(&mut self) {
-        checking().remove(&self.id);
+        lock(&self.claims).remove(&self.id);
         self.released.notify_waiters();
     }
 }
@@ -610,6 +592,12 @@ pub struct UsenetHealth {
     invalidator: Option<Arc<dyn Invalidator>>,
     research: Option<Arc<dyn Research>>,
     in_flight: usize,
+    /// The files being checked now.
+    claims: Arc<Claims>,
+    /// Marker paths read once and found not to be Usenet (torrent markers).
+    not_usenet: Arc<Mutex<HashSet<String>>>,
+    /// The PAR2 repairs, one at a time.
+    repairs: Arc<super::usenet_repair::Repairs>,
 }
 
 impl UsenetHealth {
@@ -618,6 +606,7 @@ impl UsenetHealth {
         db: Db,
         catalog: Arc<crate::catalog::Store>,
         invalidator: Option<Arc<dyn Invalidator>>,
+        background: &crate::platform::background::Background,
     ) -> UsenetHealth {
         UsenetHealth {
             db,
@@ -625,7 +614,17 @@ impl UsenetHealth {
             invalidator,
             research: None,
             in_flight: MAX_IN_FLIGHT,
+            claims: Arc::default(),
+            not_usenet: Arc::default(),
+            repairs: Arc::new(super::usenet_repair::Repairs::new(background.clone())),
         }
+    }
+
+    /// Gives each live Usenet marker file without a health row one, drops
+    /// the rows of files that left the catalog and seeds `stream_sources`;
+    /// returns how many health rows it added.
+    pub async fn seed(&self, now: i64) -> Result<usize, db::Error> {
+        seed(&self.db, &self.not_usenet, now).await
     }
 
     /// Searches again with `research` after a `research` removal.
@@ -650,7 +649,7 @@ impl UsenetHealth {
         let started = Instant::now();
         let now = Timestamp::now().0;
         drain_misses(&self.db, now).await?;
-        seed(&self.db, now).await?;
+        self.seed(now).await?;
         let ids = due(&self.db, now, 1000).await?;
         let mut result = TickResult::default();
         for (i, id) in ids.iter().enumerate() {
@@ -686,7 +685,7 @@ impl UsenetHealth {
     /// Checks file `id` now, by hand: seeds it first when it has no row.
     /// Misses follow the same two-in-a-row rule as the job.
     pub async fn check_now(&self, id: &str) -> Result<Option<Health>, CheckError> {
-        seed(&self.db, Timestamp::now().0).await?;
+        self.seed(Timestamp::now().0).await?;
         self.check(id).await
     }
 
@@ -699,7 +698,7 @@ impl UsenetHealth {
     /// [`check`](Self::check); a second miss may start a PAR2 repair when
     /// `allow_repair`.
     async fn check_with(&self, id: &str, allow_repair: bool) -> Result<Option<Health>, CheckError> {
-        let _claim = Checking::claim(id).map_err(|_| CheckError::Busy)?;
+        let _claim = Checking::claim(&self.claims, id).map_err(|_| CheckError::Busy)?;
         self.check_claimed(id, allow_repair).await
     }
 
@@ -712,7 +711,7 @@ impl UsenetHealth {
     ) -> Result<Option<Health>, CheckError> {
         let target = self.target(id).await?.ok_or(CheckError::NotFound)?;
         // A queued repair checks again itself (`allow_repair` off).
-        if allow_repair && super::usenet_repair::pending(id) {
+        if allow_repair && self.repairs.pending(id) {
             return self.current(id).await;
         }
         let marker = match read_marker(&target.root_path, &target.rel_path).await {
@@ -796,7 +795,7 @@ impl UsenetHealth {
                         .await?;
                     let health = self.clone();
                     let file = id.to_string();
-                    super::usenet_repair::spawn(id, move |cancel| async move {
+                    self.repairs.spawn(id, move |cancel| async move {
                         if let Err(e) = health.run_repair(&file, n as i64, &cancel).await {
                             tracing::warn!(file = %file, error = %e, "usenet repair failed");
                         }
@@ -911,7 +910,7 @@ impl UsenetHealth {
             (Outcome::Repaired(patches), _, job) => {
                 repair::save_patches(&self.db, &job, &patches).await?;
                 // The check that queued the repair may still hold its claim.
-                let health = match Checking::wait(id, CLAIM_WAIT).await {
+                let health = match Checking::wait(&self.claims, id, CLAIM_WAIT).await {
                     Some(_claim) => self.check_claimed(id, false).await,
                     None => Err(CheckError::Busy),
                 };
@@ -1331,7 +1330,7 @@ pub async fn start(scheduler: &Arc<Scheduler>) -> tasks::Result<bool> {
 pub fn start_timer(
     scheduler: Arc<Scheduler>,
     schedules: Arc<crate::admin::schedules::Registry>,
-    db: Db,
+    health: Arc<UsenetHealth>,
     wake: Arc<Notify>,
     background: &crate::platform::background::Background,
 ) -> tokio::task::JoinHandle<()> {
@@ -1343,7 +1342,7 @@ pub fn start_timer(
         true,
     );
     background.spawn(async move {
-        if let Err(e) = seed(&db, Timestamp::now().0).await {
+        if let Err(e) = health.seed(Timestamp::now().0).await {
             tracing::warn!(error = %e, "usenet health: cannot seed");
         }
         let mut next = Timestamp::now().add(EVERY);
@@ -1353,7 +1352,7 @@ pub fn start_timer(
             tokio::select! {
                 _ = cancel.cancelled() => return,
                 _ = wake.notified() => {
-                    if let Err(e) = seed(&db, Timestamp::now().0).await {
+                    if let Err(e) = health.seed(Timestamp::now().0).await {
                         tracing::warn!(error = %e, "usenet health: cannot seed");
                     }
                     continue;
@@ -1363,9 +1362,9 @@ pub fn start_timer(
             next = Timestamp::now().add(EVERY);
             let now = Timestamp::now().0;
             let ready = async {
-                drain_misses(&db, now).await?;
-                seed(&db, now).await?;
-                Ok::<_, db::Error>(!due(&db, now, 1).await?.is_empty())
+                drain_misses(health.db(), now).await?;
+                health.seed(now).await?;
+                Ok::<_, db::Error>(!due(health.db(), now, 1).await?.is_empty())
             }
             .await;
             match ready {
@@ -1383,6 +1382,11 @@ pub fn start_timer(
 
 #[cfg(test)]
 impl UsenetHealth {
+    /// The repair queue.
+    pub(crate) fn repairs(&self) -> &Arc<super::usenet_repair::Repairs> {
+        &self.repairs
+    }
+
     /// Sets the requests in flight per check (tests).
     pub(crate) fn with_in_flight(mut self, n: usize) -> UsenetHealth {
         self.in_flight = n;
@@ -1396,8 +1400,10 @@ mod claim_tests {
 
     #[tokio::test(start_paused = true)]
     async fn a_waiting_check_claims_the_file_once_the_holder_releases_it() {
-        let held = Checking::claim("claim-release").ok().expect("free");
-        let waiter = tokio::spawn(async { Checking::wait("claim-release", CLAIM_WAIT).await });
+        let claims: Arc<Claims> = Arc::default();
+        let held = Checking::claim(&claims, "f").ok().expect("free");
+        let waiting = Arc::clone(&claims);
+        let waiter = tokio::spawn(async move { Checking::wait(&waiting, "f", CLAIM_WAIT).await });
         tokio::time::sleep(std::time::Duration::from_secs(5)).await;
         assert!(!waiter.is_finished());
         drop(held);
@@ -1405,16 +1411,28 @@ mod claim_tests {
             .await
             .expect("waiter")
             .expect("claimed after the release");
-        assert!(Checking::claim("claim-release").is_err());
+        assert!(Checking::claim(&claims, "f").is_err());
         drop(claim);
-        assert!(Checking::claim("claim-release").is_ok());
+        assert!(Checking::claim(&claims, "f").is_ok());
     }
 
     #[tokio::test(start_paused = true)]
     async fn a_waiting_check_gives_up_when_the_claim_is_never_released() {
-        let _held = Checking::claim("claim-stuck").ok().expect("free");
+        let claims: Arc<Claims> = Arc::default();
+        let _held = Checking::claim(&claims, "f").ok().expect("free");
         let started = tokio::time::Instant::now();
-        assert!(Checking::wait("claim-stuck", CLAIM_WAIT).await.is_none());
+        assert!(Checking::wait(&claims, "f", CLAIM_WAIT).await.is_none());
         assert_eq!(started.elapsed(), CLAIM_WAIT);
+    }
+
+    #[test]
+    fn two_claim_sets_do_not_share_claims() {
+        let (a, b): (Arc<Claims>, Arc<Claims>) = (Arc::default(), Arc::default());
+        let _held = Checking::claim(&a, "f").ok().expect("free");
+        assert!(Checking::claim(&a, "f").is_err());
+        assert!(
+            Checking::claim(&b, "f").is_ok(),
+            "the other service's claim"
+        );
     }
 }
