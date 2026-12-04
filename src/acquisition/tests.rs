@@ -2972,13 +2972,22 @@ mod request_flow {
 
     /// The requests being searched each time the indexer was asked.
     static SEEN_SEARCHING: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    /// The service whose searches the spy reads.
+    static SPIED: Mutex<Option<std::sync::Weak<Requests>>> = Mutex::new(None);
 
     fn spying(seen: &Seen) -> crate::mock::http::Reply {
         if matches!(seen.q("t"), "movie" | "search" | "tvsearch") {
-            SEEN_SEARCHING
+            let spied = SPIED
                 .lock()
                 .unwrap()
-                .extend(crate::acquisition::requests::searching_ids());
+                .as_ref()
+                .and_then(std::sync::Weak::upgrade);
+            if let Some(requests) = spied {
+                SEEN_SEARCHING
+                    .lock()
+                    .unwrap()
+                    .extend(requests.searching_ids());
+            }
         }
         responder(seen)
     }
@@ -2987,7 +2996,6 @@ mod request_flow {
     /// also when the search found nothing to grab.
     #[tokio::test]
     async fn a_request_is_searching_only_while_searched() {
-        use crate::acquisition::requests::is_searching;
         let r = setup_with(
             serde_json::json!({
                 "name": "UHD",
@@ -3000,13 +3008,17 @@ mod request_flow {
             None,
         )
         .await;
+        *SPIED.lock().unwrap() = Some(Arc::downgrade(&r.requests));
         let req = r.requests.create(&ADMIN, film()).await.unwrap();
         assert_eq!(req.reason.as_deref(), Some("no release was accepted"));
         assert!(
             SEEN_SEARCHING.lock().unwrap().contains(&req.id),
             "searching during create"
         );
-        assert!(!is_searching(&req.id), "not after a failed search");
+        assert!(
+            !r.requests.is_searching(&req.id),
+            "not after a failed search"
+        );
 
         SEEN_SEARCHING.lock().unwrap().retain(|id| id != &req.id);
         r.requests.search_now(&req.id).await.unwrap();
@@ -3014,14 +3026,32 @@ mod request_flow {
             SEEN_SEARCHING.lock().unwrap().contains(&req.id),
             "searching during search_now"
         );
-        assert!(!is_searching(&req.id));
+        assert!(!r.requests.is_searching(&req.id));
 
         // The guard counts: an overlapping search keeps the flag.
-        let outer = crate::acquisition::requests::Searching::mark([req.id.clone()]);
+        let outer = r.requests.mark_searching([req.id.clone()]);
         r.requests.search_now(&req.id).await.unwrap();
-        assert!(is_searching(&req.id), "still held by the outer search");
+        assert!(
+            r.requests.is_searching(&req.id),
+            "still held by the outer search"
+        );
         drop(outer);
-        assert!(!is_searching(&req.id));
+        assert!(!r.requests.is_searching(&req.id));
+    }
+
+    /// Two request services in one process keep their searches apart.
+    #[tokio::test]
+    async fn two_request_services_do_not_share_searches() {
+        let a = setup_with(profile_json(), responder, None).await;
+        let b = setup_with(profile_json(), responder, None).await;
+        let held = a.requests.mark_searching(["shared-id"]);
+        assert!(a.requests.is_searching("shared-id"));
+        assert!(
+            !b.requests.is_searching("shared-id"),
+            "the other service's search"
+        );
+        drop(held);
+        assert!(!a.requests.is_searching("shared-id"));
     }
 
     fn search_hit() -> NewRequest {

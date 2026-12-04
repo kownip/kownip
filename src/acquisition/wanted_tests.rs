@@ -1779,7 +1779,7 @@ async fn a_request_search_runs_as_a_request_search_job() {
     assert_eq!(job.subject.as_deref(), Some("Show · Season 1"));
     let result: Value = serde_json::from_str(job.result.as_ref().unwrap().get()).unwrap();
     assert_eq!(result["grabbed"], 3, "{result}");
-    assert!(!super::requests::is_searching(&r.id));
+    assert!(!requests.is_searching(&r.id));
 }
 
 #[tokio::test]
