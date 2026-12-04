@@ -7,6 +7,7 @@
 //! (`scripts/check-usenet-boundary.sh`).
 
 pub mod nntp;
+pub mod nzb;
 #[cfg(test)]
 mod testkit;
 pub mod yenc;
