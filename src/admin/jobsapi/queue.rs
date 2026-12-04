@@ -230,11 +230,12 @@ impl Handler {
             Err(failure) => return api::finish(Err(failure)),
         };
         let recent = self.scheduler().recent(&filter);
-        let mut subscription = self.scheduler().subscribe(filter);
+        let (mut subscription, cancel) = self.scheduler().subscribe_cancellable(filter);
         let heartbeat = self.heartbeat;
         let stream = async move {
             let (tx, rx) = tokio::sync::mpsc::channel::<Result<Vec<u8>, std::io::Error>>(16);
             tokio::spawn(async move {
+                async {
                 for event in recent {
                     let mut bytes = Vec::new();
                     super::logs::write_event(
@@ -271,6 +272,9 @@ impl Handler {
                         }
                     }
                 }
+                }
+                .await;
+                cancel();
             });
             let mut rx = rx;
             let stream = futures_util::stream::poll_fn(move |cx| {

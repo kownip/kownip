@@ -172,12 +172,15 @@ impl LogHub {
                 recent.drain(..drop);
             }
         }
-        for sub in inner.subs.values() {
-            if sub.filter.matches(&e) {
-                // A full channel drops the line, like Go's non-blocking send.
-                let _ = sub.tx.try_send(e.clone());
+        inner.subs.retain(|_, sub| {
+            if !sub.filter.matches(&e) {
+                return !sub.tx.is_closed();
             }
-        }
+            !matches!(
+                sub.tx.try_send(e.clone()),
+                Err(mpsc::error::TrySendError::Closed(_))
+            )
+        });
         if store && !e.job_id.is_empty() {
             let pending = inner.pending.entry(e.job_id.clone()).or_default();
             pending.push(e.line.clone());
@@ -214,21 +217,10 @@ impl LogHub {
         }
     }
 
-    /// Streams live lines matching `filter`. Lines are dropped for a subscriber
-    /// that does not keep up. Dropping the receiver stops the subscription.
-    pub fn subscribe(&self, filter: LogFilter) -> mpsc::Receiver<LogEvent> {
-        let (tx, rx) = mpsc::channel(SUBSCRIBER_BUFFER);
-        if let Ok(mut inner) = self.inner.lock() {
-            let id = inner.next_sub;
-            inner.next_sub += 1;
-            inner.subs.insert(id, Subscriber { filter, tx });
-        }
-        rx
-    }
-
     /// Streams live lines matching `filter` and returns the cancel that ends the
     /// subscription, closing the channel — Go's `Scheduler.Subscribe`. Calling
-    /// the cancel more than once is harmless.
+    /// the cancel more than once is harmless. A subscriber whose receiver is
+    /// dropped is removed on the next published line.
     pub fn subscribe_cancellable(
         self: &Arc<Self>,
         filter: LogFilter,
@@ -255,13 +247,6 @@ impl LogHub {
         (rx, cancel)
     }
 
-    /// Removes subscribers whose receiver is gone.
-    pub fn reap(&self) {
-        if let Ok(mut inner) = self.inner.lock() {
-            inner.subs.retain(|_, sub| !sub.tx.is_closed());
-        }
-    }
-
     /// The last lines of the running tasks, oldest first per task, matching
     /// `filter`.
     pub fn recent(&self, filter: &LogFilter) -> Vec<LogEvent> {
@@ -277,5 +262,64 @@ impl LogHub {
             }
         }
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn line(message: &str) -> LogEvent {
+        LogEvent {
+            line: LogLine {
+                message: message.to_string(),
+                ..LogLine::default()
+            },
+            task_id: "t1".to_string(),
+            ..LogEvent::default()
+        }
+    }
+
+    fn subscriber_count(hub: &LogHub) -> usize {
+        hub.inner.lock().expect("hub lock").subs.len()
+    }
+
+    #[test]
+    fn publish_removes_subscribers_whose_receiver_is_gone() {
+        let hub = Arc::new(LogHub::new(10));
+        let (rx, _cancel) = hub.subscribe_cancellable(LogFilter::default());
+        let (_kept, _cancel_kept) = hub.subscribe_cancellable(LogFilter::default());
+        assert_eq!(subscriber_count(&hub), 2);
+        drop(rx);
+        hub.publish(line("one"), false);
+        assert_eq!(subscriber_count(&hub), 1);
+    }
+
+    #[test]
+    fn publish_removes_closed_subscribers_the_filter_skips() {
+        let hub = Arc::new(LogHub::new(10));
+        let filter = LogFilter {
+            task_id: "other".to_string(),
+            ..LogFilter::default()
+        };
+        let (rx, _cancel) = hub.subscribe_cancellable(filter);
+        drop(rx);
+        hub.publish(line("one"), false);
+        assert_eq!(subscriber_count(&hub), 0);
+    }
+
+    #[test]
+    fn a_full_channel_drops_the_line_and_keeps_the_subscriber() {
+        let hub = Arc::new(LogHub::new(10));
+        let (mut rx, _cancel) = hub.subscribe_cancellable(LogFilter::default());
+        for i in 0..SUBSCRIBER_BUFFER + 5 {
+            hub.publish(line(&format!("line {i}")), false);
+        }
+        assert_eq!(subscriber_count(&hub), 1);
+        let mut got = 0;
+        while rx.try_recv().is_ok() {
+            got += 1;
+        }
+        assert_eq!(got, SUBSCRIBER_BUFFER);
     }
 }
