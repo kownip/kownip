@@ -2112,8 +2112,8 @@ async fn insert_job_records_the_request_id() {
 /// The live log stream gets scrubbed lines too, not only the stored log.
 #[test]
 fn live_log_stream_scrubs_secrets() {
-    let hub = super::logs::LogHub::new(10);
-    let mut rx = hub.subscribe(LogFilter::default());
+    let hub = Arc::new(super::logs::LogHub::new(10));
+    let (mut rx, _cancel) = hub.subscribe_cancellable(LogFilter::default());
     hub.publish(
         LogEvent {
             line: LogLine {

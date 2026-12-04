@@ -13,7 +13,10 @@
 //! the software scaler, and a failed hardware run is retried in software.
 
 use std::path::Path;
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+use wait_timeout::ChildExt;
 
 use rusty_chromaprint::{Configuration, Fingerprinter};
 
@@ -34,6 +37,48 @@ pub enum Error {
     Ffmpeg(String),
     #[error("extract: {0}")]
     Io(#[from] std::io::Error),
+}
+
+/// The fixed part of the time one ffmpeg pass may take.
+const TIMEOUT_BASE: Duration = Duration::from_secs(60);
+/// Extra time per second of window read: a slow network or FUSE mount reads
+/// well below real time.
+const TIMEOUT_PER_WINDOW_SECOND: u32 = 4;
+
+/// How long one pass over `windows` may run before ffmpeg is killed.
+fn timeout_for(windows: &[Window]) -> Duration {
+    let total_ms: u64 = windows.iter().map(|w| w.len_ms.max(0) as u64).sum();
+    TIMEOUT_BASE + Duration::from_millis(total_ms) * TIMEOUT_PER_WINDOW_SECOND
+}
+
+/// Runs `cmd` for at most `timeout`. A child still running then is killed and
+/// reaped, and the error says so. Its stderr goes to `stderr_file`.
+fn run_bounded(mut cmd: Command, timeout: Duration, stderr_file: &Path) -> Result<(), Error> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(std::fs::File::create(stderr_file)?);
+    let mut child = cmd.spawn()?;
+    let status = match child.wait_timeout(timeout)? {
+        Some(status) => status,
+        None => {
+            let _ = child.kill();
+            let _ = child.wait();
+            return Err(Error::Ffmpeg(format!(
+                "timed out after {} s",
+                timeout.as_secs()
+            )));
+        }
+    };
+    if status.success() {
+        return Ok(());
+    }
+    let msg = std::fs::read_to_string(stderr_file).unwrap_or_default();
+    let msg = msg.trim();
+    Err(Error::Ffmpeg(if msg.is_empty() {
+        format!("exit {status}")
+    } else {
+        msg.lines().take(5).collect::<Vec<_>>().join("; ")
+    }))
 }
 
 /// How video is decoded.
@@ -66,7 +111,8 @@ impl Decode {
 
 /// Reads `windows` of the file at `path` with the ffmpeg binary `ffmpeg`.
 /// A hardware decode that fails is retried in software. Blocking: run it on
-/// a blocking thread.
+/// a blocking thread. An ffmpeg that runs past [`timeout_for`] is killed and
+/// the pass fails with [`Error::Ffmpeg`].
 pub fn extract(
     ffmpeg: &Path,
     path: &Path,
@@ -176,16 +222,7 @@ fn run(
             cmd.arg(dir.join(format!("{n}.srt")));
         }
     }
-    let out = cmd.output()?;
-    if !out.status.success() {
-        let msg = String::from_utf8_lossy(&out.stderr);
-        let msg = msg.trim();
-        return Err(Error::Ffmpeg(if msg.is_empty() {
-            format!("exit {}", out.status)
-        } else {
-            msg.lines().take(5).collect::<Vec<_>>().join("; ")
-        }));
-    }
+    run_bounded(cmd, timeout_for(windows), &dir.join("ffmpeg.err"))?;
     windows
         .iter()
         .enumerate()
@@ -303,5 +340,77 @@ fn frame(px: &[u8], big: Option<&[u8]>) -> Frame {
             (n * 255 / b.len().max(1)) as u8
         }),
         score: 0,
+    }
+}
+
+#[cfg(all(test, unix))]
+mod timeout_tests {
+    use super::*;
+    use crate::segments::detect::WindowKind;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn script(dir: &Path, body: &str) -> std::path::PathBuf {
+        let path = dir.join("fake-ffmpeg");
+        std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    #[test]
+    fn the_timeout_is_sixty_seconds_plus_four_times_the_windows() {
+        let ws = [
+            Window {
+                kind: WindowKind::Intro,
+                start_ms: 0,
+                len_ms: 10_000,
+            },
+            Window {
+                kind: WindowKind::End,
+                start_ms: 50_000,
+                len_ms: 5_000,
+            },
+        ];
+        assert_eq!(timeout_for(&ws), Duration::from_secs(60 + 4 * 15));
+        assert_eq!(timeout_for(&[]), Duration::from_secs(60));
+    }
+
+    #[test]
+    fn a_stalled_ffmpeg_is_killed_and_reported() {
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("pid");
+        let fake = script(
+            dir.path(),
+            &format!("echo $$ > {}\nexec sleep 30", pid_file.display()),
+        );
+        let started = std::time::Instant::now();
+        let err = run_bounded(
+            Command::new(&fake),
+            Duration::from_secs(1),
+            &dir.path().join("err"),
+        )
+        .unwrap_err();
+        assert!(started.elapsed() < Duration::from_secs(10));
+        assert_eq!(err.to_string(), "ffmpeg: timed out after 1 s");
+        let pid = std::fs::read_to_string(&pid_file).unwrap();
+        let alive = Command::new("kill")
+            .args(["-0", pid.trim()])
+            .stderr(Stdio::null())
+            .status()
+            .unwrap()
+            .success();
+        assert!(!alive, "ffmpeg {} still runs", pid.trim());
+    }
+
+    #[test]
+    fn a_failing_ffmpeg_reports_its_stderr() {
+        let dir = tempfile::tempdir().unwrap();
+        let fake = script(dir.path(), "echo 'bad input' >&2\nexit 3");
+        let err = run_bounded(
+            Command::new(&fake),
+            Duration::from_secs(10),
+            &dir.path().join("err"),
+        )
+        .unwrap_err();
+        assert_eq!(err.to_string(), "ffmpeg: bad input");
     }
 }

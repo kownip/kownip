@@ -64,6 +64,8 @@ pub const CHECK_EVERY: Duration = Duration::from_secs(10);
 pub const CHECK_TIMEOUT: Duration = Duration::from_secs(5);
 /// How long a mount or unmount command may run before it is killed.
 pub const COMMAND_TIMEOUT: Duration = Duration::from_secs(30);
+/// How long `fusermount` or `umount` may run before it is killed.
+pub const UNMOUNT_COMMAND_TIMEOUT: Duration = Duration::from_secs(10);
 /// The first wait before a failed mount is tried again.
 pub const BACKOFF_MIN: Duration = Duration::from_secs(1);
 /// The longest wait between tries.

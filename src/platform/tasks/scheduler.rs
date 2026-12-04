@@ -894,11 +894,6 @@ impl Scheduler {
         self.logs.publish(event, store);
     }
 
-    /// Streams live task log lines matching `filter`.
-    pub fn subscribe(&self, filter: LogFilter) -> tokio::sync::mpsc::Receiver<LogEvent> {
-        self.logs.subscribe(filter)
-    }
-
     /// Streams live task log lines and returns the cancel that closes the
     /// channel, like Go's `Subscribe`.
     pub fn subscribe_cancellable(
