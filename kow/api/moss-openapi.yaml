@@ -2288,7 +2288,13 @@ paths:
     get:
       operationId: listRequests
       summary: My requests
-      description: The caller's requests, newest first. An administrator may pass `all=true` for everyone's.
+      description: |
+        The caller's requests. An administrator may pass `all=true` for
+        everyone's; it combines with `state`. With `state` exactly `pending`
+        (the approval queue) the oldest request comes first, by
+        `created_at`; any other filter, or none, lists the most recently
+        changed first, by `updated_at`. `total` counts the requests the
+        filter picks before `limit`.
       tags: [user]
       security:
         - bearerAuth: []
@@ -2298,6 +2304,18 @@ paths:
           in: query
           required: false
           schema: { type: boolean }
+        - name: state
+          in: query
+          required: false
+          description: |
+            Only requests in these states: a comma list, and the parameter
+            may repeat. An unknown state is 400 `invalid_state`.
+          schema: { type: string, example: "pending,wanted" }
+        - name: limit
+          in: query
+          required: false
+          description: At most this many items; none lists every request the filter picks. Below 1 or not a number is 400 `invalid_limit`.
+          schema: { type: integer, minimum: 1 }
       responses:
         "200":
           description: The requests.
@@ -2305,11 +2323,19 @@ paths:
             application/json:
               schema:
                 type: object
-                required: [items]
+                required: [items, total]
                 properties:
                   items:
                     type: array
                     items: { $ref: "#/components/schemas/TitleRequest" }
+                  total:
+                    type: integer
+                    description: How many requests the filter picks, before `limit`.
+        "400":
+          description: "`invalid_state` or `invalid_limit`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "401":
           $ref: "#/components/responses/Unauthenticated"
   /api/v1/requests/options:
@@ -7393,6 +7419,62 @@ paths:
       responses:
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "200": { $ref: "#/components/responses/Image" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /images/requests/{id}/poster:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ImageWidth"
+    get:
+      operationId: getRequestPoster
+      summary: Requested title poster
+      description: &requestImage |
+        The art of a request's title, as `TitleRequest.poster_url`,
+        `backdrop_url` and `logo_url` list it. moss downloads it when the
+        request is made, so a title in no library shows art too. The
+        requester and administrators may read it, as for `getRequest`; any
+        other user gets 404. 404 when the image is not stored.
+      tags: [user, admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "200": { $ref: "#/components/responses/Image" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /images/requests/{id}/backdrop:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ImageWidth"
+    get:
+      operationId: getRequestBackdrop
+      summary: Requested title backdrop
+      description: *requestImage
+      tags: [user, admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "200": { $ref: "#/components/responses/Image" }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /images/requests/{id}/logo:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - $ref: "#/components/parameters/ImageWidth"
+    get:
+      operationId: getRequestLogo
+      summary: Requested title logo
+      description: *requestImage
+      tags: [user, admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401": { $ref: "#/components/responses/Unauthenticated" }
         "200": { $ref: "#/components/responses/Image" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
@@ -15471,6 +15553,15 @@ components:
             request never searched: from when it was made or approved). Null
             for other states. The search runs at the next sweep after this
             time (the sweep runs every 15 minutes).
+        poster_url: &requestArt
+          type: string
+          description: |
+            The request image route of the title's poster (backdrop, logo),
+            such as `/images/requests/{id}/poster`. Absent until moss has
+            downloaded the image (it does when the request is made), and when
+            the provider has none. Never a provider URL.
+        backdrop_url: *requestArt
+        logo_url: *requestArt
     QualityProfile:
       allOf:
         - $ref: "#/components/schemas/QualityProfileInput"

@@ -1301,7 +1301,12 @@ export interface paths {
         };
         /**
          * My requests
-         * @description The caller's requests, newest first. An administrator may pass `all=true` for everyone's.
+         * @description The caller's requests. An administrator may pass `all=true` for
+         *     everyone's; it combines with `state`. With `state` exactly `pending`
+         *     (the approval queue) the oldest request comes first, by
+         *     `created_at`; any other filter, or none, lists the most recently
+         *     changed first, by `updated_at`. `total` counts the requests the
+         *     filter picks before `limit`.
          */
         get: operations["listRequests"];
         put?: never;
@@ -4917,6 +4922,123 @@ export interface paths {
          *     Any signed-in user can read it. 404 when moss has no photo of the person.
          */
         get: operations["getPersonProfile"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/images/requests/{id}/poster": {
+        parameters: {
+            query?: {
+                /**
+                 * @description The width in pixels the client wants; the height keeps the aspect
+                 *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+                 *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+                 *     above 1920, or no `w`, serves the stored image. The server never
+                 *     upscales: when the snapped width is not smaller than the stored
+                 *     image's width, the stored image is served as it is. A copy is a JPEG
+                 *     (quality 82), or a PNG when the stored image has an alpha channel.
+                 *     The ETag differs per width. A `w` that is not a positive integer is
+                 *     `400 invalid_width`.
+                 */
+                w?: components["parameters"]["ImageWidth"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Requested title poster
+         * @description The art of a request's title, as `TitleRequest.poster_url`,
+         *     `backdrop_url` and `logo_url` list it. moss downloads it when the
+         *     request is made, so a title in no library shows art too. The
+         *     requester and administrators may read it, as for `getRequest`; any
+         *     other user gets 404. 404 when the image is not stored.
+         */
+        get: operations["getRequestPoster"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/images/requests/{id}/backdrop": {
+        parameters: {
+            query?: {
+                /**
+                 * @description The width in pixels the client wants; the height keeps the aspect
+                 *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+                 *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+                 *     above 1920, or no `w`, serves the stored image. The server never
+                 *     upscales: when the snapped width is not smaller than the stored
+                 *     image's width, the stored image is served as it is. A copy is a JPEG
+                 *     (quality 82), or a PNG when the stored image has an alpha channel.
+                 *     The ETag differs per width. A `w` that is not a positive integer is
+                 *     `400 invalid_width`.
+                 */
+                w?: components["parameters"]["ImageWidth"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Requested title backdrop
+         * @description The art of a request's title, as `TitleRequest.poster_url`,
+         *     `backdrop_url` and `logo_url` list it. moss downloads it when the
+         *     request is made, so a title in no library shows art too. The
+         *     requester and administrators may read it, as for `getRequest`; any
+         *     other user gets 404. 404 when the image is not stored.
+         */
+        get: operations["getRequestBackdrop"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/images/requests/{id}/logo": {
+        parameters: {
+            query?: {
+                /**
+                 * @description The width in pixels the client wants; the height keeps the aspect
+                 *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+                 *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+                 *     above 1920, or no `w`, serves the stored image. The server never
+                 *     upscales: when the snapped width is not smaller than the stored
+                 *     image's width, the stored image is served as it is. A copy is a JPEG
+                 *     (quality 82), or a PNG when the stored image has an alpha channel.
+                 *     The ETag differs per width. A `w` that is not a positive integer is
+                 *     `400 invalid_width`.
+                 */
+                w?: components["parameters"]["ImageWidth"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Requested title logo
+         * @description The art of a request's title, as `TitleRequest.poster_url`,
+         *     `backdrop_url` and `logo_url` list it. moss downloads it when the
+         *     request is made, so a title in no library shows art too. The
+         *     requester and administrators may read it, as for `getRequest`; any
+         *     other user gets 404. 404 when the image is not stored.
+         */
+        get: operations["getRequestLogo"];
         put?: never;
         post?: never;
         delete?: never;
@@ -10983,6 +11105,27 @@ export interface components {
              *     time (the sweep runs every 15 minutes).
              */
             next_search_at: string | null;
+            /**
+             * @description The request image route of the title's poster (backdrop, logo),
+             *     such as `/images/requests/{id}/poster`. Absent until moss has
+             *     downloaded the image (it does when the request is made), and when
+             *     the provider has none. Never a provider URL.
+             */
+            poster_url?: string;
+            /**
+             * @description The request image route of the title's poster (backdrop, logo),
+             *     such as `/images/requests/{id}/poster`. Absent until moss has
+             *     downloaded the image (it does when the request is made), and when
+             *     the provider has none. Never a provider URL.
+             */
+            backdrop_url?: string;
+            /**
+             * @description The request image route of the title's poster (backdrop, logo),
+             *     such as `/images/requests/{id}/poster`. Absent until moss has
+             *     downloaded the image (it does when the request is made), and when
+             *     the provider has none. Never a provider URL.
+             */
+            logo_url?: string;
         };
         QualityProfile: components["schemas"]["QualityProfileInput"] & {
             id: string;
@@ -13729,6 +13872,13 @@ export interface operations {
         parameters: {
             query?: {
                 all?: boolean;
+                /**
+                 * @description Only requests in these states: a comma list, and the parameter
+                 *     may repeat. An unknown state is 400 `invalid_state`.
+                 */
+                state?: string;
+                /** @description At most this many items; none lists every request the filter picks. Below 1 or not a number is 400 `invalid_limit`. */
+                limit?: number;
             };
             header?: never;
             path?: never;
@@ -13744,7 +13894,18 @@ export interface operations {
                 content: {
                     "application/json": {
                         items: components["schemas"]["TitleRequest"][];
+                        /** @description How many requests the filter picks, before `limit`. */
+                        total: number;
                     };
+                };
+            };
+            /** @description `invalid_state` or `invalid_limit`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             401: components["responses"]["Unauthenticated"];
@@ -18361,6 +18522,96 @@ export interface operations {
         };
     };
     getPersonProfile: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The width in pixels the client wants; the height keeps the aspect
+                 *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+                 *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+                 *     above 1920, or no `w`, serves the stored image. The server never
+                 *     upscales: when the snapped width is not smaller than the stored
+                 *     image's width, the stored image is served as it is. A copy is a JPEG
+                 *     (quality 82), or a PNG when the stored image has an alpha channel.
+                 *     The ETag differs per width. A `w` that is not a positive integer is
+                 *     `400 invalid_width`.
+                 */
+                w?: components["parameters"]["ImageWidth"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Image"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getRequestPoster: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The width in pixels the client wants; the height keeps the aspect
+                 *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+                 *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+                 *     above 1920, or no `w`, serves the stored image. The server never
+                 *     upscales: when the snapped width is not smaller than the stored
+                 *     image's width, the stored image is served as it is. A copy is a JPEG
+                 *     (quality 82), or a PNG when the stored image has an alpha channel.
+                 *     The ETag differs per width. A `w` that is not a positive integer is
+                 *     `400 invalid_width`.
+                 */
+                w?: components["parameters"]["ImageWidth"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Image"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getRequestBackdrop: {
+        parameters: {
+            query?: {
+                /**
+                 * @description The width in pixels the client wants; the height keeps the aspect
+                 *     ratio. It snaps up to the smallest of 320, 640, 960, 1280 and 1920
+                 *     that is at least `w` (`w=1` gives 320, `w=700` gives 960). A `w`
+                 *     above 1920, or no `w`, serves the stored image. The server never
+                 *     upscales: when the snapped width is not smaller than the stored
+                 *     image's width, the stored image is served as it is. A copy is a JPEG
+                 *     (quality 82), or a PNG when the stored image has an alpha channel.
+                 *     The ETag differs per width. A `w` that is not a positive integer is
+                 *     `400 invalid_width`.
+                 */
+                w?: components["parameters"]["ImageWidth"];
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Image"];
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getRequestLogo: {
         parameters: {
             query?: {
                 /**
