@@ -3,11 +3,9 @@
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
-use std::time::Duration as StdDuration;
 
-use tokio_util::sync::CancellationToken;
-
-use super::{tick_of, CpuSource, Ring, Sample, INTERVAL};
+use super::{CpuSource, Ring, Sample, INTERVAL};
+use crate::platform::timer::{Timer, When};
 use crate::timestamp::{Duration, Timestamp};
 
 /// The shortest gap a sample may follow. A reading closer than this to the
@@ -81,24 +79,21 @@ impl Sampler {
         background: &crate::platform::background::Background,
     ) -> tokio::task::JoinHandle<()> {
         let this = Arc::clone(self);
+        let clock = {
+            let this = Arc::clone(self);
+            Arc::new(move || this.now()) as Arc<dyn Fn() -> Timestamp + Send + Sync>
+        };
         let token = background.token();
         background.spawn(async move {
             this.baseline();
-            this.run(token).await;
+            Timer::new("", When::Aligned(INTERVAL.std()))
+                .with_clock(clock)
+                .run(None, token, move |at| {
+                    this.sample(at);
+                    std::future::ready(())
+                })
+                .await;
         })
-    }
-
-    async fn run(self: Arc<Self>, token: CancellationToken) {
-        loop {
-            let now = self.now();
-            let next = tick_of(now) * (INTERVAL.0 / 1_000_000) + INTERVAL.0 / 1_000_000;
-            let wait_ms = (next - now.0).max(0) as u64;
-            tokio::select! {
-                _ = token.cancelled() => return,
-                _ = tokio::time::sleep(StdDuration::from_millis(wait_ms)) => {}
-            }
-            self.sample(Timestamp(next));
-        }
     }
 
     /// Records the readings a first sample is differenced from. A failed read
