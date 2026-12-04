@@ -17,13 +17,16 @@ export interface TitleQuery {
   sort?: TitleSort
   /** A flat AND of these, as on a shortcut. */
   filter?: ShortcutFilter
+  /** Also list monitored titles that have no file yet (`available` is false on them). A library page sets it; Home leaves it off. */
+  requested?: boolean
 }
 
-function queryString({ limit, cursor, sort, filter }: TitleQuery): string {
+function queryString({ limit, cursor, sort, filter, requested }: TitleQuery): string {
   const params = new URLSearchParams()
   if (limit) params.set('limit', String(limit))
   if (cursor) params.set('cursor', cursor)
   if (sort) params.set('sort', sort)
+  if (requested) params.set('requested', 'true')
   if (filter?.kind) params.set('kind', filter.kind)
   for (const id of filter?.library_id ?? []) params.append('library_id', id)
   if (filter?.tag) params.set('tag', filter.tag)

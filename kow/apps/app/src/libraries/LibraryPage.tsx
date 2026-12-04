@@ -29,6 +29,7 @@ function TitleCard({ t }: { t: TitleListItem }) {
   return (
     <Link to={`/title/${t.id}`} state={t.kind === 'series' ? { collapseHero: true } : undefined} className="lp-card" data-letter={letterOf(t.title)}>
       <span className="lp-art" data-material="tile" style={{ ...tint(t.title), ...style }}>
+        {t.available === false && <span className="poster-flag">Requested</span>}
         {!art && <span className="lp-ph"><b>{t.title}</b>{t.year ? <small>{t.year}</small> : null}</span>}
       </span>
       <span className="lp-cap">
@@ -69,13 +70,13 @@ function Titles({ lib, collections, params, setParams }: { lib: Library; collect
   const query = useInfiniteQuery({
     queryKey: ['library-all', lib.id, sort, genre, collection],
     initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam }) => listAllTitles({ limit: 50, sort, cursor: pageParam, filter: { library_id: [lib.id], genre: genre || undefined, collection_id: collection || undefined } }),
+    queryFn: ({ pageParam }) => listAllTitles({ limit: 50, sort, cursor: pageParam, requested: true, filter: { library_id: [lib.id], genre: genre || undefined, collection_id: collection || undefined } }),
     getNextPageParam: (page) => page.next_cursor ?? undefined,
     staleTime: 60_000,
   })
   const loaded = useMemo(() => query.data?.pages.flatMap((p) => p.items) ?? [], [query.data])
   // moss has no list of a library's genres, so the menu offers those on the first page of its titles.
-  const seen = useQuery({ queryKey: ['library-genres', lib.id], staleTime: 60_000, queryFn: () => listAllTitles({ limit: 50, filter: { library_id: [lib.id] } }) })
+  const seen = useQuery({ queryKey: ['library-genres', lib.id], staleTime: 60_000, queryFn: () => listAllTitles({ limit: 50, requested: true, filter: { library_id: [lib.id] } }) })
   const genres = useMemo(() => [...new Set((seen.data?.items ?? []).flatMap((t) => t.genres))].sort(), [seen.data])
   const needle = find.trim().toLowerCase()
   const shown = needle ? loaded.filter((t) => t.title.toLowerCase().includes(needle)) : loaded
