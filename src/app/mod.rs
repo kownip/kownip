@@ -813,22 +813,6 @@ impl App {
             )
             .await);
         }
-        // Request searches run as `request-search` jobs; the handler finds
-        // the request service in the slot once it is built (23b).
-        let request_jobs = match crate::acquisition::requests::register(&scheduler) {
-            Ok(slot) => slot,
-            Err(e) => {
-                return Err(fail_engine(
-                    e.to_string(),
-                    &engine,
-                    owns_engine,
-                    &recorder,
-                    &database,
-                    &background,
-                )
-                .await);
-            }
-        };
         if let Err(e) = crate::acquisition::wanted::register(
             &scheduler,
             &Arc::new(crate::acquisition::wanted::Wanted::new(Arc::clone(
@@ -1000,17 +984,6 @@ impl App {
             .await);
         }
 
-        // 21. start the scheduler.
-        {
-            let token = background.token();
-            let scheduler = Arc::clone(&scheduler);
-            background.spawn(async move {
-                if let Err(e) = scheduler.run(token).await {
-                    tracing::error!(error = %e, "tasks: scheduler stopped");
-                }
-            });
-        }
-
         // 22. the timers: the timed metadata refresh, the credits backfill
         // and the prune.
         //
@@ -1130,9 +1103,19 @@ impl App {
                 Arc::clone(&metadata_tasks) as Arc<dyn crate::acquisition::requests::TitleArt>
             )
             .with_access(Arc::clone(&access_service) as Arc<dyn crate::platform::identity::Access>)
-            .with_jobs(Arc::clone(&scheduler), Arc::clone(&request_jobs)),
+            .with_jobs(Arc::clone(&scheduler)),
         );
-        let _ = request_jobs.set(Arc::downgrade(&requests));
+        if let Err(e) = requests.register_jobs() {
+            return Err(fail_engine(
+                e.to_string(),
+                &engine,
+                owns_engine,
+                &recorder,
+                &database,
+                &background,
+            )
+            .await);
+        }
         requests.set_approval(!cfg.acquisition_approval_off);
         // The built-in torrent engine starts on first use; on-demand files
         // read through it.
@@ -1422,6 +1405,18 @@ impl App {
                 .await);
             }
         };
+        // 32. start the scheduler, last: every task kind is registered and
+        // every service a handler uses exists, so a task resumed from the
+        // database finds them.
+        {
+            let token = background.token();
+            let scheduler = Arc::clone(&scheduler);
+            background.spawn(async move {
+                if let Err(e) = scheduler.run(token).await {
+                    tracing::error!(error = %e, "tasks: scheduler stopped");
+                }
+            });
+        }
         let app = Arc::new(App {
             config: cfg,
             log,

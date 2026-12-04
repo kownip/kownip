@@ -96,61 +96,10 @@ impl Drop for JobDone {
     }
 }
 
-/// Where the [`KIND_RUN`] handler finds the request service, set once the
-/// service is built (see [`register`]).
-pub type JobSlot = Arc<std::sync::OnceLock<std::sync::Weak<Requests>>>;
-
 /// The payload of a [`KIND_RUN`] task.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 struct JobPayload {
     request_id: String,
-}
-
-/// Adds the [`KIND_RUN`] kind to `scheduler` and returns the slot to put
-/// the request service in once it is built. One attempt only: a retry
-/// would grab again what the first run grabbed. Call it before the
-/// scheduler runs.
-pub fn register(scheduler: &Arc<Scheduler>) -> tasks::Result<JobSlot> {
-    let slot: JobSlot = Arc::default();
-    let me = Arc::clone(&slot);
-    scheduler.register(Kind {
-        max_attempts: 1,
-        no_progress: NO_PROGRESS,
-        ..Kind::new(KIND_RUN, move |task, rt| {
-            let me = Arc::clone(&me);
-            Box::pin(async move {
-                let payload: JobPayload = task
-                    .payload
-                    .clone()
-                    .and_then(|p| serde_json::from_value(p).ok())
-                    .ok_or_else(|| TaskFailure::plain("request search: the task has no request"))?;
-                // A task resumed at start may run before the service is in
-                // the slot: wait for it a little.
-                let mut requests = None;
-                for _ in 0..300 {
-                    requests = me.get().and_then(std::sync::Weak::upgrade);
-                    if requests.is_some() || me.get().is_some() {
-                        break;
-                    }
-                    tokio::time::sleep(Duration::from_millis(100)).await;
-                }
-                let requests = requests
-                    .ok_or_else(|| TaskFailure::plain("request search: requests are not running"))?;
-                if let Err(e) = requests.store.set_job(&payload.request_id, &task.job_id).await {
-                    tracing::warn!(request = %payload.request_id, error = %e, "requests: cannot save the job");
-                }
-                let report = {
-                    let rt = rt.clone();
-                    move |r: &JobResult| rt.report(tasks::to_raw(r))
-                };
-                let result = requests.job(&payload.request_id, &report).await;
-                rt.report(tasks::to_raw(&result));
-                rt.set_result(|_| tasks::to_raw(&result)).await;
-                Ok(())
-            })
-        })
-    })?;
-    Ok(slot)
 }
 
 /// Requests being searched in this process now, by id, with how many
@@ -1960,7 +1909,7 @@ pub struct Requests {
     /// Which libraries a user may see; `None` lets everyone see all.
     access: Option<Arc<dyn crate::platform::identity::Access>>,
     /// Runs searches as `request-search` jobs; `None` searches inline.
-    jobs: Option<(Arc<Scheduler>, JobSlot)>,
+    jobs: Option<Arc<Scheduler>>,
     /// Where the follow-up steps and queued searches run.
     background: crate::platform::background::Background,
 }
@@ -1994,12 +1943,54 @@ impl Requests {
         }
     }
 
-    /// Runs searches as `request-search` jobs on `scheduler`, whose
-    /// [`KIND_RUN`] kind [`register`] added and returned `slot` for. Put the
-    /// service in `slot` once it is in an `Arc`.
-    pub fn with_jobs(mut self, scheduler: Arc<Scheduler>, slot: JobSlot) -> Requests {
-        self.jobs = Some((scheduler, slot));
+    /// Runs searches as `request-search` jobs on `scheduler`. Call
+    /// [`Self::register_jobs`] once the service is in an `Arc`, before the
+    /// scheduler runs.
+    pub fn with_jobs(mut self, scheduler: Arc<Scheduler>) -> Requests {
+        self.jobs = Some(scheduler);
         self
+    }
+
+    /// Adds the [`KIND_RUN`] kind to the scheduler of [`Self::with_jobs`].
+    /// One attempt only: a retry would grab again what the first run
+    /// grabbed. The scheduler refuses it once it runs.
+    pub fn register_jobs(self: &Arc<Self>) -> tasks::Result<()> {
+        let Some(scheduler) = &self.jobs else {
+            return Err(tasks::Error::message(
+                "requests: no scheduler to run jobs on",
+            ));
+        };
+        let me = Arc::downgrade(self);
+        scheduler.register(Kind {
+            max_attempts: 1,
+            no_progress: NO_PROGRESS,
+            ..Kind::new(KIND_RUN, move |task, rt| {
+                let me = me.clone();
+                Box::pin(async move {
+                    let payload: JobPayload = task
+                        .payload
+                        .clone()
+                        .and_then(|p| serde_json::from_value(p).ok())
+                        .ok_or_else(|| {
+                            TaskFailure::plain("request search: the task has no request")
+                        })?;
+                    let requests = me.upgrade().ok_or_else(|| {
+                        TaskFailure::plain("request search: requests are not running")
+                    })?;
+                    if let Err(e) = requests.store.set_job(&payload.request_id, &task.job_id).await {
+                        tracing::warn!(request = %payload.request_id, error = %e, "requests: cannot save the job");
+                    }
+                    let report = {
+                        let rt = rt.clone();
+                        move |r: &JobResult| rt.report(tasks::to_raw(r))
+                    };
+                    let result = requests.job(&payload.request_id, &report).await;
+                    rt.report(tasks::to_raw(&result));
+                    rt.set_result(|_| tasks::to_raw(&result)).await;
+                    Ok(())
+                })
+            })
+        })
     }
 
     /// Limits the libraries a user who is not an administrator may request
@@ -3226,37 +3217,12 @@ impl Requests {
     /// Without jobs it searches inline. Failures are kept on the request as
     /// its reason.
     pub async fn run_search(&self, r: RequestRecord) -> RequestRecord {
-        let Some((scheduler, _)) = self.jobs.clone() else {
+        let Some(scheduler) = self.jobs.clone() else {
             return self.search_inline(r, &|_| {}).await.0;
         };
         let (tx, rx) = tokio::sync::oneshot::channel();
-        let own = {
-            let mut map = jobs();
-            match map.get_mut(&r.id) {
-                Some(state) => {
-                    if state.started {
-                        state.rerun = true;
-                    }
-                    state.waiters.push(tx);
-                    false
-                }
-                None => {
-                    map.insert(
-                        r.id.clone(),
-                        JobState {
-                            waiters: vec![tx],
-                            ..JobState::default()
-                        },
-                    );
-                    true
-                }
-            }
-        };
-        if let Err(e) = self.start_job(&scheduler, &r, own).await {
+        if let Err(e) = self.begin_search(&scheduler, &r, Some(tx)).await {
             tracing::warn!(request = %r.id, error = %e, "requests: cannot start the search job; searching inline");
-            if own {
-                jobs().remove(&r.id);
-            }
             return self.search_inline(r, &|_| {}).await.0;
         }
         let stop = self.background.token();
@@ -3279,24 +3245,55 @@ impl Requests {
         }
     }
 
-    /// Searches `r` without waiting: as a job when the service has jobs,
-    /// else inline.
+    /// Searches `r` without waiting for the search: starts (or joins) its
+    /// job when the service has jobs, else searches inline.
     async fn queue_search(&self, r: RequestRecord) {
-        let me = self
-            .jobs
-            .as_ref()
-            .and_then(|(_, slot)| slot.get())
-            .and_then(std::sync::Weak::upgrade);
-        match me {
-            Some(me) => {
-                self.background.spawn(async move {
-                    me.run_search(r).await;
-                });
-            }
-            None => {
-                self.search_inline(r, &|_| {}).await;
-            }
+        let Some(scheduler) = self.jobs.clone() else {
+            self.search_inline(r, &|_| {}).await;
+            return;
+        };
+        if let Err(e) = self.begin_search(&scheduler, &r, None).await {
+            tracing::warn!(request = %r.id, error = %e, "requests: cannot start the search job; searching inline");
+            self.search_inline(r, &|_| {}).await;
         }
+    }
+
+    /// Starts or joins the search job of `r` (see [`Self::run_search`]);
+    /// `waiter` is answered when the job ends. On an error nothing of this
+    /// call is left in the request's [`JobState`].
+    async fn begin_search(
+        &self,
+        scheduler: &Arc<Scheduler>,
+        r: &RequestRecord,
+        waiter: Option<tokio::sync::oneshot::Sender<()>>,
+    ) -> tasks::Result<()> {
+        let own = {
+            let mut map = jobs();
+            match map.get_mut(&r.id) {
+                Some(state) => {
+                    if state.started {
+                        state.rerun = true;
+                    }
+                    state.waiters.extend(waiter);
+                    false
+                }
+                None => {
+                    map.insert(
+                        r.id.clone(),
+                        JobState {
+                            waiters: waiter.into_iter().collect(),
+                            ..JobState::default()
+                        },
+                    );
+                    true
+                }
+            }
+        };
+        let started = self.start_job(scheduler, r, own).await;
+        if started.is_err() && own {
+            jobs().remove(&r.id);
+        }
+        started
     }
 
     /// Starts (or raises) the job of `r`. `own`: this call made the
