@@ -185,6 +185,7 @@ async fn env() -> Env {
             redownload_failed: None,
             repair: None,
             tags: Vec::new(),
+            fast_start: Default::default(),
         },
         &Secret::new("k"),
         Timestamp::now(),
@@ -2235,6 +2236,13 @@ async fn a_grab_follows_its_episode_when_the_order_switches_and_imports_onto_the
     assert_eq!(target["season"], 2, "{target}");
     assert_eq!(target["episodes"][0]["number"], 1, "{target}");
     assert_eq!(target["episodes"][0]["alt"], json!([1, 3]), "{target}");
+    // The grab still names the same rows.
+    assert_eq!(target["title_id"], series.id.as_str(), "{target}");
+    assert_eq!(
+        target["episodes"][0]["id"],
+        eps["1.3"].id.as_str(),
+        "{target}"
+    );
     // The moved row is still in flight, not wanted again.
     env.exec("UPDATE episodes SET searched_at = NULL", &[])
         .await;

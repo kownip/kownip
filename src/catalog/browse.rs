@@ -256,6 +256,7 @@ impl Handler {
                     filter: TitleFilter {
                         kind: kind.to_string(),
                         library_ids: vec![library_id.clone()],
+                        include_wanted: true,
                         ..TitleFilter::default()
                     },
                     sort: lq.sort.as_str().to_string(),
@@ -1065,15 +1066,15 @@ impl Handler {
             .await
     }
 
-    /// Serves the backdrop of `(owner_kind, id)` with no access check. Only
+    /// Serves the poster of `(owner_kind, id)` with no access check. Only
     /// for the sign-in artwork, which moss picked itself.
-    pub async fn serve_backdrop_unchecked(
+    pub async fn serve_poster_unchecked(
         &self,
         request: Request,
         owner_kind: &'static str,
         id: &str,
     ) -> R<Response> {
-        self.serve_image_of(request, owner_kind, id, IMAGE_BACKDROP)
+        self.serve_image_of(request, owner_kind, id, IMAGE_POSTER)
             .await
     }
 
@@ -1418,6 +1419,7 @@ struct ListItem {
     #[serde(skip_serializing_if = "String::is_empty")]
     poster_url: String,
     playable: bool,
+    available: bool,
     added_at: Timestamp,
 }
 
@@ -1436,6 +1438,7 @@ struct SeriesListItem {
     #[serde(skip_serializing_if = "String::is_empty")]
     poster_url: String,
     playable: bool,
+    available: bool,
     added_at: Timestamp,
 }
 
@@ -1861,6 +1864,7 @@ fn list_item(listing: &MovieListing) -> ListItem {
             String::new()
         },
         playable: listing.playable,
+        available: listing.available,
         added_at: movie.added_at,
     }
 }
@@ -1882,6 +1886,7 @@ fn series_list_item(listing: &SeriesListing) -> SeriesListItem {
             String::new()
         },
         playable: listing.playable,
+        available: listing.available,
         added_at: series.added_at,
     }
 }
@@ -2009,10 +2014,18 @@ fn parse_list_query(raw: &str, default_sort: TitleSort) -> R<ListQuery> {
         if !value.is_empty() {
             sort = parse_title_sort(value).ok_or_else(|| {
                 api::Invalid::new("sort", api::Expected::OneOf, api::Got::Unknown)
-                    .allowed(["added_desc", "release_desc", "rating_desc", "title"])
+                    .allowed([
+                        "added_desc",
+                        "release_desc",
+                        "rating_desc",
+                        "episode_added_desc",
+                        "episode_aired_desc",
+                        "title",
+                    ])
                     .error(
                         api::ErrorCode::InvalidSort,
-                        "sort must be added_desc, release_desc, rating_desc or title",
+                        "sort must be added_desc, release_desc, rating_desc, \
+                         episode_added_desc, episode_aired_desc or title",
                     )
             })?;
         }
@@ -2118,6 +2131,21 @@ fn parse_title_filter(raw: &str) -> R<TitleFilter> {
         }
     }
     filter.library_ids = libraries;
+    match query.get("requested").unwrap_or("") {
+        "" | "false" => {}
+        "true" => filter.include_wanted = true,
+        _ => {
+            return Err(
+                api::Invalid::new("requested", api::Expected::OneOf, api::Got::Unknown)
+                    .allowed(["true", "false"])
+                    .error(
+                        api::ErrorCode::InvalidQuery,
+                        "requested must be true or false",
+                    )
+                    .into(),
+            );
+        }
+    }
     if let Some(raw_year) = query.get("year") {
         if !raw_year.is_empty() {
             match raw_year.parse::<i64>() {

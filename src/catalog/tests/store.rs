@@ -2173,12 +2173,155 @@ async fn title_list_sorts_across_libraries() {
     }
 }
 
+/// An episode of `season` with an air date (empty for none).
+async fn dated_episode(store: &Store, season: &Season, number: i64, air_date: &str) -> Episode {
+    let mut episode = Episode {
+        season_id: season.id.clone(),
+        series_id: season.series_id.clone(),
+        number,
+        title: format!("Episode {number}"),
+        air_date: air_date.to_string(),
+        ..Episode::default()
+    };
+    store.save_episode(&mut episode).await.expect("episode");
+    episode
+}
+
+/// Every title of `sort`, one page of one row at a time.
+async fn titles_paged_one_by_one(store: &Store, sort: &str) -> Vec<String> {
+    let mut got = Vec::new();
+    let mut after = None;
+    for _ in 0..20 {
+        let page = store
+            .list_titles(&TitleQuery {
+                scope: all_scope(),
+                sort: sort.to_string(),
+                after: after.clone(),
+                limit: 1,
+                ..TitleQuery::default()
+            })
+            .await
+            .expect("page");
+        let Some(last) = page.last() else {
+            return got;
+        };
+        after = Some(TitleCursor {
+            sort: sort.to_string(),
+            key: last.key.clone(),
+            id: last.id().to_string(),
+        });
+        got.extend(title_names(&page));
+    }
+    panic!("{sort}: pagination did not terminate");
+}
+
+/// The episode sorts count only episodes with a live file. An episode arrives
+/// with its first file, removed files included, so an upgrade does not move
+/// its series up. A movie in the same list sorts by its first file and its
+/// release date.
+#[tokio::test]
+async fn title_list_episode_sorts() {
+    let (store, db) = clock_store().await;
+    let films = library_named(&store, "Films", KIND_MOVIES).await;
+    let shows = library_named(&store, "Shows", KIND_SHOWS).await;
+    let new_series = |title: &'static str| {
+        let (store, shows) = (Arc::clone(&store), shows.clone());
+        async move {
+            let series = series(&store, &shows, title, 2000).await;
+            let season = season(&store, &series, 1).await;
+            (series, season)
+        }
+    };
+    let (_, a_season) = new_series("Alpha").await;
+    let (_, b_season) = new_series("Bravo").await;
+    let (_, c_season) = new_series("Charlie").await;
+    let (delta, d_season) = new_series("Delta").await;
+    let mike = movie(&store, &films, "Mike", 2020).await;
+    set_movie_fields(&db, &mike.id, "2020-06-01", None, &[], true).await;
+    // Delta's own first air date is the newest; the episode sorts ignore it.
+    set_series_fields(&db, &delta.id, "2025-01-01", None, &[], true).await;
+
+    let a1 = dated_episode(&store, &a_season, 1, "2020-01-01").await;
+    let a2 = dated_episode(&store, &a_season, 2, "2020-02-01").await;
+    // Aired later, but has no file.
+    dated_episode(&store, &a_season, 3, "2030-01-01").await;
+    let b1 = dated_episode(&store, &b_season, 1, "2021-05-01").await;
+    let b2 = dated_episode(&store, &b_season, 2, "2031-01-01").await;
+    let c1 = dated_episode(&store, &c_season, 1, "2019-06-01").await;
+    let d1 = dated_episode(&store, &d_season, 1, "").await;
+
+    // Files arrive in this order; the clock ticks on every write.
+    let ep_file = |episode: &Episode, rel: &str| {
+        let (store, shows, id, rel) = (
+            Arc::clone(&store),
+            shows.clone(),
+            episode.id.clone(),
+            rel.to_string(),
+        );
+        async move { file_of(&store, OWNER_EPISODE, &id, &shows, &rel, true).await }
+    };
+    ep_file(&d1, "d1.mkv").await;
+    let c_original = ep_file(&c1, "c1-720p.mkv").await;
+    ep_file(&a1, "a1.mkv").await;
+    probed_file(&store, &films, &mike, "mike.mkv").await;
+    ep_file(&b1, "b1.mkv").await;
+    ep_file(&a2, "a2.mkv").await;
+    // Charlie's episode is upgraded after everything else: the new file is the
+    // newest row, and the original is removed.
+    ep_file(&c1, "c1-1080p.mkv").await;
+    store
+        .mark_file_removed(&c_original.id, Timestamp(1))
+        .await
+        .expect("remove original");
+    // Bravo's second episode had a file, the newest of all, but lost it.
+    let b2_file = ep_file(&b2, "b2.mkv").await;
+    store
+        .mark_file_removed(&b2_file.id, Timestamp(1))
+        .await
+        .expect("remove b2");
+
+    let cases = [
+        (
+            "episode_added_desc",
+            vec!["Alpha", "Bravo", "Mike", "Charlie", "Delta"],
+        ),
+        (
+            "episode_aired_desc",
+            vec!["Bravo", "Mike", "Alpha", "Charlie", "Delta"],
+        ),
+    ];
+    for (sort, want) in cases {
+        let rows = store
+            .list_titles(&TitleQuery {
+                scope: all_scope(),
+                sort: sort.to_string(),
+                limit: 10,
+                ..TitleQuery::default()
+            })
+            .await
+            .expect("titles");
+        assert_eq!(title_names(&rows), want, "{sort}");
+        assert_eq!(
+            titles_paged_one_by_one(&store, sort).await,
+            want,
+            "{sort} paged"
+        );
+    }
+}
+
 #[tokio::test]
 async fn title_list_pages_by_key_without_repeats() {
     let (store, db) = clock_store().await;
     title_world(&store, &db).await;
 
-    for sort in ["added_desc", "release_desc", "rating_desc", "title"] {
+    for sort in [
+        "added_desc",
+        "release_desc",
+        "rating_desc",
+        "episode_added_desc",
+        "episode_aired_desc",
+        "title",
+    ] {
         let full = store
             .list_titles(&TitleQuery {
                 scope: all_scope(),
@@ -2430,6 +2573,18 @@ async fn title_list_rejects_bad_cursors() {
             "added_desc",
             "soon",
         ),
+        (
+            "cursor from the other episode sort",
+            "episode_added_desc",
+            "episode_aired_desc",
+            "2020-01-01",
+        ),
+        (
+            "episode added key is not an integer",
+            "episode_added_desc",
+            "episode_added_desc",
+            "soon",
+        ),
     ];
     for (name, sort, cursor_sort, key) in cases {
         let result = store
@@ -2503,6 +2658,9 @@ async fn title_list_plans_use_indexes() {
             },
         ),
     ];
+    // The episode sorts are left out: their keys are aggregates over a
+    // title's episodes and files, which no index on the title table can hold,
+    // so those sorts order the matching titles in memory by design.
     for sort in ["added_desc", "release_desc", "rating_desc", "title"] {
         for kind in [TITLE_MOVIE, TITLE_SERIES] {
             for library in ["", "lib"] {

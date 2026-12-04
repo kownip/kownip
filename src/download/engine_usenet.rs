@@ -58,6 +58,16 @@ const BUDGET_BYTES: usize = 256 * 1024 * 1024;
 /// How far a reader fetches ahead.
 const READ_AHEAD: u64 = 32 * 1024 * 1024;
 
+/// Memory for decoded articles shared by every reader of the engine. vod reads a file
+/// through many readers that re-read the same clusters (one per rendition and
+/// segment build); with the cache each article is fetched from the provider once,
+/// and readers that want an article already in flight join that fetch.
+const SEGMENT_CACHE_BYTES: u64 = 256 * 1024 * 1024;
+
+/// How long a provider connection may idle before it closes, down to the
+/// kept-open ones (`fast_start.idle_connections`), which get a keepalive instead.
+pub const IDLE_TIMEOUT: Duration = Duration::from_secs(60);
+
 /// A provider.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Server {
@@ -73,12 +83,32 @@ pub struct Server {
     pub password: String,
     /// Connections to open.
     pub connections: usize,
+    /// Fast start and download ahead.
+    pub fast_start: super::fast_start::Settings,
+}
+
+/// The key of the provider at `host`, `port` for `username` (never holds
+/// the password).
+pub fn provider_key(host: &str, port: u16, username: &str) -> String {
+    format!("{host}:{port}:{username}")
 }
 
 impl Server {
     /// A stable key for the provider (never holds the password).
     pub fn key(&self) -> String {
-        format!("{}:{}:{}", self.host, self.port, self.username)
+        provider_key(&self.host, self.port, &self.username)
+    }
+
+    /// Whether `other` is the same provider account with the same
+    /// connections, kept-open ones included (other settings may differ).
+    fn same_provider(&self, other: &Server) -> bool {
+        self.host == other.host
+            && self.port == other.port
+            && self.tls == other.tls
+            && self.username == other.username
+            && self.password == other.password
+            && self.connections == other.connections
+            && self.fast_start.idle_connections == other.fast_start.idle_connections
     }
 
     /// The provider of a `usenet` client's connection.
@@ -100,6 +130,7 @@ impl Server {
             connections: connection
                 .connections
                 .map_or(DEFAULT_CONNECTIONS, |n| n as usize),
+            fast_start: connection.fast_start,
         }
     }
 }
@@ -359,14 +390,26 @@ pub struct UsenetEngine {
     /// The waits between tries when the providers are unavailable
     /// ([`PROVIDER_RETRY_DELAYS`]; tests shorten them).
     retry_delays: Mutex<Vec<Duration>>,
-    /// Cancelled by [`stop`]: the job tasks end where they are (nothing is
-    /// saved, so the jobs stay as they were on disk).
+    /// Cancelled by [`stop`] and on drop: the job tasks end where they are
+    /// (nothing is saved, so the jobs stay as they were on disk), and so
+    /// does the warm loop.
     stopped: tokio_util::sync::CancellationToken,
+    /// [`IDLE_TIMEOUT`]; tests shorten it.
+    idle_timeout: Duration,
+    /// Wakes the warm loop after [`apply`](Self::apply) replaced the pool.
+    rewarm: Arc<tokio::sync::Notify>,
+    /// The fast start store; `None` when its folder could not be opened.
+    fast_start: Option<Arc<super::fast_start::Store>>,
+    /// One download ahead fill at a time, whatever lane started it.
+    fill_gate: super::fast_start::Gate,
 }
 
 /// Usenet readers open for playback, plus downloads running. The health
 /// check does not start a file while it is above 0.
 static OPEN: AtomicUsize = AtomicUsize::new(0);
+
+/// Notified when [`OPEN`] drops to 0.
+static IDLE: tokio::sync::Notify = tokio::sync::Notify::const_new();
 
 /// Layout keys ([`crate::storage::stream::layout_key`]) of files a reader
 /// zero-filled an article for, since the health check last took them.
@@ -385,13 +428,29 @@ impl Activity {
 
 impl Drop for Activity {
     fn drop(&mut self) {
-        OPEN.fetch_sub(1, Ordering::SeqCst);
+        if OPEN.fetch_sub(1, Ordering::SeqCst) == 1 {
+            IDLE.notify_waiters();
+        }
     }
 }
 
 /// Whether a Usenet stream is open or a download runs.
 pub fn busy() -> bool {
     OPEN.load(Ordering::SeqCst) > 0
+}
+
+/// Returns once no Usenet stream is open and no download runs.
+pub async fn wait_idle() {
+    loop {
+        let idle = IDLE.notified();
+        tokio::pin!(idle);
+        // Registered before the check, so a drop to 0 in between wakes it.
+        idle.as_mut().enable();
+        if !busy() {
+            return;
+        }
+        idle.await;
+    }
 }
 
 /// Notes that a read zero-filled an article of the file with layout key
@@ -682,6 +741,16 @@ pub async fn engine(server: &Server) -> Result<Arc<UsenetEngine>, Error> {
     Ok(e)
 }
 
+/// The engines that run now.
+pub async fn all_running() -> Vec<Arc<UsenetEngine>> {
+    ENGINES
+        .lock()
+        .await
+        .as_ref()
+        .map(|map| map.values().cloned().collect())
+        .unwrap_or_default()
+}
+
 /// The running engine that has job `id`, if any.
 pub async fn with_job(id: &str) -> Option<Arc<UsenetEngine>> {
     let engines = ENGINES.lock().await;
@@ -702,6 +771,11 @@ pub async fn running(key: &str) -> Option<Arc<UsenetEngine>> {
     ENGINES.lock().await.as_ref()?.get(key).cloned()
 }
 
+/// Where the engines write, once the app set it ([`configure`]).
+pub fn folder() -> Option<&'static Path> {
+    FOLDER.get().map(PathBuf::as_path)
+}
+
 /// Whether the app set the engines up ([`configure`]); without it no
 /// Usenet file can be read.
 pub fn configured() -> bool {
@@ -710,21 +784,92 @@ pub fn configured() -> bool {
 
 /// Stops the engine for the provider `key`, when it runs: it leaves the
 /// engine list, its job tasks end where they are, and its connections
-/// close once the reads in flight finish. Its saved jobs stay on disk. The
-/// app calls it when no download client uses the provider any more. True
-/// when an engine was running.
+/// close once the reads in flight finish. Its saved jobs stay on disk; its
+/// fast start store is deleted. The app calls it when no download client
+/// uses the provider any more. True when an engine was running.
 pub async fn stop(key: &str) -> bool {
-    let engine = match ENGINES.lock().await.as_mut() {
-        Some(map) => map.remove(key),
-        None => None,
-    };
+    // Held until the store is gone, so no new engine opens it meanwhile.
+    let mut engines = ENGINES.lock().await;
+    let engine = engines.as_mut().and_then(|map| map.remove(key));
     let Some(engine) = engine else {
+        if let Some(folder) = FOLDER.get() {
+            let dir = super::fast_start::store_dir(folder, key);
+            remove_store_dir(dir).await;
+        }
         return false;
     };
-    engine.stopped.cancel();
-    engine.client.replace([]);
+    engine.halt();
+    match engine.fast_start() {
+        // The writer deletes it; it ends with the store.
+        Some(store) => {
+            let _ = store.remove().await;
+        }
+        None => remove_store_dir(super::fast_start::store_dir(&engine.folder, key)).await,
+    }
+    drop(engines);
     tracing::info!("usenet engine: stopped, no download client uses the provider any more");
     true
+}
+
+async fn remove_store_dir(dir: PathBuf) {
+    let done = tokio::task::spawn_blocking(move || match std::fs::remove_dir_all(&dir) {
+        Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    })
+    .await;
+    match done {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => {
+            tracing::warn!(error = %e, "fast start: the store folder could not be deleted")
+        }
+        Err(e) => {
+            tracing::warn!(error = %e, "fast start: deleting the store folder did not finish")
+        }
+    }
+}
+
+/// The fast start store of the provider `key` (`settings` are its client's):
+/// what it holds, and whether its engine runs. Without a running engine the
+/// store is read from disk, without opening it; the read counters are then
+/// 0. `None` when the engines are not configured.
+pub async fn fast_start_stats(
+    key: &str,
+    settings: super::fast_start::Settings,
+) -> Option<(super::fast_start::Stats, bool)> {
+    let engines = ENGINES.lock().await;
+    if let Some(engine) = engines.as_ref().and_then(|map| map.get(key)) {
+        let stats = engine.fast_start().map(|s| s.stats()).unwrap_or_default();
+        return Some((stats, true));
+    }
+    let dir = super::fast_start::store_dir(FOLDER.get()?, key);
+    // Under the lock: no engine opens the store during the read.
+    let stats = tokio::task::spawn_blocking(move || super::fast_start::disk_stats(&dir, &settings))
+        .await
+        .unwrap_or_default();
+    drop(engines);
+    Some((stats, false))
+}
+
+/// Empties the fast start store of the provider `key`. A running engine's
+/// store drops its entries at once (streams reading one read from the
+/// provider instead); otherwise the folder's files are deleted.
+pub async fn clear_fast_start(key: &str) -> Result<(), Error> {
+    let engines = ENGINES.lock().await;
+    if let Some(engine) = engines.as_ref().and_then(|map| map.get(key)) {
+        if let Some(store) = engine.fast_start() {
+            store.clear();
+        }
+        return Ok(());
+    }
+    let Some(folder) = FOLDER.get() else {
+        return Ok(());
+    };
+    let dir = super::fast_start::store_dir(folder, key);
+    let done = tokio::task::spawn_blocking(move || super::fast_start::clear_dir(&dir))
+        .await
+        .map_err(err)?;
+    drop(engines);
+    done.map_err(err)
 }
 
 fn err(e: impl std::fmt::Display) -> Error {
@@ -752,11 +897,12 @@ pub(crate) fn safe(part: &str) -> String {
 /// A new NNTP client for `server`, apart from the engines (the
 /// `usenet-check` command uses it). It opens at most `server.connections`.
 pub fn client_for(server: &Server) -> Result<Client, Error> {
-    Ok(Client::new([provider(server)?]))
+    Ok(Client::new([provider(server, IDLE_TIMEOUT)?]))
 }
 
-/// The provider `server` describes: its endpoint and a connection pool.
-fn provider(server: &Server) -> Result<Provider, Error> {
+/// The provider `server` describes: its endpoint and a connection pool
+/// whose idle connections close after `idle_timeout`.
+fn provider(server: &Server, idle_timeout: Duration) -> Result<Provider, Error> {
     let credentials = (!server.username.is_empty()).then(|| Credentials {
         username: server.username.clone(),
         password: server.password.clone(),
@@ -780,8 +926,10 @@ fn provider(server: &Server) -> Result<Provider, Error> {
         PoolConfig {
             max_connections: connections,
             pipeline_depth: 4,
-            idle_timeout: Duration::from_secs(60),
-            min_connections: 0,
+            idle_timeout,
+            // Kept-open connections are part of `max_connections`, never
+            // added on top.
+            min_connections: (server.fast_start.idle_connections as usize).min(connections),
         },
         Downloads::new(connections * 4),
     )
@@ -795,11 +943,38 @@ fn provider(server: &Server) -> Result<Provider, Error> {
     })
 }
 
+impl Drop for UsenetEngine {
+    /// Ends the warm loop, so it does not keep the client and its
+    /// connections alive.
+    fn drop(&mut self) {
+        self.stopped.cancel();
+    }
+}
+
 impl UsenetEngine {
     /// Starts an engine for `server`, writing under `folder`.
     pub async fn start(server: &Server, folder: PathBuf) -> Result<Arc<UsenetEngine>, Error> {
-        let client = Arc::new(Client::new([provider(server)?]));
+        Self::start_with(server, folder, IDLE_TIMEOUT).await
+    }
+
+    /// [`start`](Self::start) with idle connections closing after
+    /// `idle_timeout` (tests shorten it).
+    pub(crate) async fn start_with(
+        server: &Server,
+        folder: PathBuf,
+        idle_timeout: Duration,
+    ) -> Result<Arc<UsenetEngine>, Error> {
+        let client = Arc::new(Client::new([provider(server, idle_timeout)?]));
         client.set_repairs(repair_lookup());
+        let cache = Arc::new(infinidysk_stream::Cache::new(true, SEGMENT_CACHE_BYTES));
+        // A reader dropped mid-window leaves replies the connection drains anyway; keep
+        // them, since seeks and the next segment build often come back to those bytes.
+        let sink_cache = Arc::clone(&cache);
+        client.set_sink(Box::new(move |id, workload, body, drained| {
+            if drained && workload == infinidysk_nntp::Workload::Stream {
+                sink_cache.insert(id, body.data.clone());
+            }
+        }));
         load_all_patches();
         // The reader needs InfiniDysk's database handle; nothing is stored
         // in it, so an in-memory one does.
@@ -812,7 +987,25 @@ impl UsenetEngine {
             infinidysk_stream::Budget::new(BUDGET_BYTES),
             READ_AHEAD,
             "/",
-        );
+        )
+        .with_cache(Arc::clone(&cache));
+        let dir = super::fast_start::store_dir(&folder, &server.key());
+        let settings = server.fast_start;
+        let fast_start = match tokio::task::spawn_blocking(move || {
+            super::fast_start::Store::open(dir, settings)
+        })
+        .await
+        {
+            Ok(Ok(store)) => Some(store),
+            Ok(Err(e)) => {
+                tracing::warn!(error = %e, "fast start: the store could not be opened; streams read from the provider only");
+                None
+            }
+            Err(e) => {
+                tracing::warn!(error = %e, "fast start: opening the store did not finish; streams read from the provider only");
+                None
+            }
+        };
         let engine = Arc::new(UsenetEngine {
             key: server.key(),
             client,
@@ -822,22 +1015,91 @@ impl UsenetEngine {
             applied: Mutex::new(server.clone()),
             retry_delays: Mutex::new(PROVIDER_RETRY_DELAYS.to_vec()),
             stopped: tokio_util::sync::CancellationToken::new(),
+            idle_timeout,
+            rewarm: Arc::new(tokio::sync::Notify::new()),
+            fast_start,
+            fill_gate: super::fast_start::Gate::default(),
         });
+        engine.spawn_warm();
         engine.resume();
         Ok(engine)
     }
 
+    /// Ends the job tasks and the warm loop, and drops the pool, so its
+    /// connections close once the reads in flight finish.
+    pub(crate) fn halt(&self) {
+        self.stopped.cancel();
+        self.client.replace([]);
+    }
+
+    /// Keeps the pool's kept-open connections open: tops it up at once,
+    /// every half idle timeout, and after [`apply`](Self::apply) replaced
+    /// it. Holds no engine reference, so dropping the engine (which
+    /// cancels `stopped`) ends it; so does [`stop`]. With no kept-open
+    /// connections `warm` opens nothing.
+    fn spawn_warm(&self) {
+        let client = Arc::clone(&self.client);
+        let rewarm = Arc::clone(&self.rewarm);
+        let period = self.idle_timeout / 2;
+        let stopped = self.stopped.clone();
+        tokio::spawn(async move {
+            stopped
+                .run_until_cancelled(async move {
+                    let mut ticks = tokio::time::interval(period);
+                    ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+                    loop {
+                        tokio::select! {
+                            _ = ticks.tick() => {}
+                            () = rewarm.notified() => {}
+                        }
+                        client.warm().await;
+                    }
+                })
+                .await;
+        });
+    }
+
     /// Switches new requests to `server`'s settings when they changed. The
     /// key (host, port, user name) is the same; reads in flight finish on
-    /// the old pool.
+    /// the old pool. The provider pool is replaced only when a provider
+    /// setting changed; fast start settings apply at once.
     pub fn apply(&self, server: &Server) -> Result<(), Error> {
         let mut applied = self.applied.lock().expect("applied");
         if *applied == *server {
             return Ok(());
         }
-        self.client.replace([provider(server)?]);
+        if !applied.same_provider(server) {
+            self.client.replace([provider(server, self.idle_timeout)?]);
+            self.rewarm.notify_one();
+        }
+        if let Some(store) = &self.fast_start {
+            store.set_settings(server.fast_start);
+        }
         *applied = server.clone();
         Ok(())
+    }
+
+    /// The fast start store, when it opened.
+    pub fn fast_start(&self) -> Option<&Arc<super::fast_start::Store>> {
+        self.fast_start.as_ref()
+    }
+
+    /// Download ahead: fills the fast start store with the head and tail of
+    /// the file in `blob` (a stream blob), `connections` articles at a time.
+    /// Not counted as streaming ([`busy`]): it is background work. One fill
+    /// runs at a time ([`Gate`](super::fast_start::Gate)).
+    pub async fn prefetch(
+        &self,
+        blob: &str,
+        connections: usize,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<super::fast_start::Filled, Error> {
+        let Some(store) = &self.fast_start else {
+            return Ok(super::fast_start::Filled::Off);
+        };
+        self.fill_gate
+            .fill(store, &self.vfs, blob, connections, cancel)
+            .await
     }
 
     /// Sets the waits between tries when the providers are unavailable
@@ -1384,27 +1646,46 @@ impl UsenetEngine {
     /// in flight within the shared budget, prewarm and hedging. `name`
     /// picks the filler for a missing article (TS null packets for `.ts`).
     ///
-    /// The reader counts as activity ([`busy`]) while open. A zero-filled
-    /// article notes the file for the health check ([`note_miss`]); only a
-    /// plain layout reports it (InfiniDysk keeps the reader of an archive
-    /// member private).
+    /// The reader counts as activity ([`busy`]) while open; with fast start
+    /// on, from its first read the store cannot serve. Fast start serves
+    /// the file's stored head and tail from disk and stores what the
+    /// provider returns there ([`super::fast_start`]). A zero-filled article
+    /// notes the file for the health check ([`note_miss`]) and drops it from
+    /// the store, for plain, archive and encrypted layouts alike.
     pub fn open_blob(&self, blob: &str, name: &str) -> Result<Pin<Box<dyn Stream>>, Error> {
         let raw = base64::engine::general_purpose::STANDARD
             .decode(blob)
             .map_err(err)?;
         let meta = infinidysk_core::blob::decode_meta(&raw).map_err(err)?;
-        let reader = match self.vfs.open_meta_stream(&meta, name).map_err(err)? {
-            infinidysk_vfs::Reader::Segments(r) => {
-                let key = crate::storage::stream::layout_key(blob);
-                let report: infinidysk_stream::Report = Arc::new(move |_, _| note_miss(&key));
-                infinidysk_vfs::Reader::Segments(r.with_report(report))
+        let key = crate::storage::stream::layout_key(blob);
+        let store = self.fast_start.as_ref().filter(|s| s.enabled()).cloned();
+        let report_key = key.clone();
+        let report_store = store.clone();
+        // A zero-filled article must not stay in the store.
+        let report: infinidysk_stream::Report = Arc::new(move |_, _| {
+            note_miss(&report_key);
+            if let Some(store) = &report_store {
+                store.poison(&report_key);
             }
-            other => other,
+        });
+        let reader = self
+            .vfs
+            .open_meta_stream(&meta, name)
+            .map_err(err)?
+            .with_report(report);
+        let Some(store) = store else {
+            return Ok(Box::pin(Counted {
+                inner: Box::pin(reader),
+                _activity: Activity::start(),
+            }));
         };
-        Ok(Box::pin(Counted {
-            inner: Box::pin(reader),
-            _activity: Activity::start(),
-        }))
+        Ok(Box::pin(super::fast_start::FastStart::new(
+            store,
+            key,
+            meta.size(),
+            Box::pin(reader),
+            Box::new(|| Box::new(Activity::start())),
+        )))
     }
 
     /// [`open_blob`](Self::open_blob) for a stream marker of job `job`:
@@ -1461,13 +1742,20 @@ impl DownloadClient for BuiltinUsenet {
         let engine = engine(&Server::of(&self.connection)).await?;
         // A connection and a login prove the provider works.
         engine.client.warm().await;
+        // On demand writes nothing to disk, so there is no folder to
+        // report. Otherwise the engine owns the folder and creates it, so
+        // the check shows a real disk or permission problem, not a folder
+        // no download has written to yet.
+        let output_dirs = if self.connection.on_demand {
+            Vec::new()
+        } else {
+            let folder = engine.folder().join(safe(self.connection.category()));
+            let _ = tokio::fs::create_dir_all(&folder).await;
+            vec![folder.display().to_string()]
+        };
         Ok(ClientStatus {
             version: "infinidysk".into(),
-            output_dirs: vec![engine
-                .folder()
-                .join(safe(self.connection.category()))
-                .display()
-                .to_string()],
+            output_dirs,
         })
     }
 

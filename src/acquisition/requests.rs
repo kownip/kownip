@@ -3781,6 +3781,7 @@ impl Requests {
                     folder: r.options.folder.clone(),
                     tags: r.options.tags.clone(),
                     client_id: r.options.client_id.clone(),
+                    title_id: None,
                 },
             )
         } else {
@@ -3812,11 +3813,13 @@ impl Requests {
                             title: String::new(),
                             absolute: None,
                             alt: None,
+                            id: None,
                         })
                         .collect(),
                     folder: r.options.folder.clone(),
                     tags: r.options.tags.clone(),
                     client_id: r.options.client_id.clone(),
+                    title_id: None,
                 },
             )
         };

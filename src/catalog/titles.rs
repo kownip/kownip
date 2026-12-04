@@ -70,11 +70,13 @@ impl Store {
                     movie: MovieListing {
                         movie: scan_movie_public(row)?,
                         playable: row.get("playable")?,
+                        available: row.get("available")?,
                         has_poster: row.get("has_poster")?,
                     },
                     series: SeriesListing {
                         series: Series::default(),
                         playable: false,
+                        available: false,
                         has_poster: false,
                     },
                     key,
@@ -86,11 +88,13 @@ impl Store {
                     movie: MovieListing {
                         movie: Movie::default(),
                         playable: false,
+                        available: false,
                         has_poster: false,
                     },
                     series: SeriesListing {
                         series: scan_series_public(row)?,
                         playable: row.get("playable")?,
+                        available: row.get("available")?,
                         has_poster: row.get("has_poster")?,
                     },
                     key,
@@ -125,6 +129,12 @@ impl Store {
         };
         let mut query = String::new();
         let mut args: Vec<db::Value> = Vec::new();
+        // A library's own list also holds monitored titles with no file yet.
+        let wanted = if q.filter.include_wanted {
+            format!(" OR {owner_table}.monitored")
+        } else {
+            String::new()
+        };
         match branch.kind.as_str() {
             TITLE_MOVIE => {
                 let has_poster = super::image_owner::has_image_sql("movies");
@@ -132,12 +142,15 @@ impl Store {
                     "SELECT {columns}, \
                      EXISTS (SELECT 1 FROM video_files f \
                          WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL AND f.probed_at IS NOT NULL) AS playable, \
+                     EXISTS (SELECT 1 FROM video_files f \
+                         WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL) AS available, \
                      {has_poster} AS has_poster, \
                      {key} AS sort_key \
                      FROM movies \
-                     WHERE EXISTS (SELECT 1 FROM video_files f \
-                         WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL)"
+                     WHERE (EXISTS (SELECT 1 FROM video_files f \
+                         WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL){wanted})"
                 ));
+                args.push(OWNER_MOVIE.into());
                 args.push(OWNER_MOVIE.into());
                 args.extend(super::image_owner::has_image_args(
                     OWNER_MOVIE,
@@ -161,15 +174,21 @@ impl Store {
                            AND EXISTS (SELECT 1 FROM video_files f \
                                WHERE f.owner_kind = ? AND f.owner_id = e.id \
                                  AND f.removed_at IS NULL AND f.probed_at IS NOT NULL)) AS playable, \
-                     {has_poster} AS has_poster, \
-                     {key} AS sort_key \
-                     FROM series \
-                     WHERE EXISTS (SELECT 1 FROM episodes e \
+                     EXISTS (SELECT 1 FROM episodes e \
                          WHERE e.series_id = series.id \
                            AND EXISTS (SELECT 1 FROM video_files f \
                                WHERE f.owner_kind = ? AND f.owner_id = e.id \
-                                 AND f.removed_at IS NULL))"
+                                 AND f.removed_at IS NULL)) AS available, \
+                     {has_poster} AS has_poster, \
+                     {key} AS sort_key \
+                     FROM series \
+                     WHERE (EXISTS (SELECT 1 FROM episodes e \
+                         WHERE e.series_id = series.id \
+                           AND EXISTS (SELECT 1 FROM video_files f \
+                               WHERE f.owner_kind = ? AND f.owner_id = e.id \
+                                 AND f.removed_at IS NULL)){wanted})"
                 ));
+                args.push(OWNER_EPISODE.into());
                 args.push(OWNER_EPISODE.into());
                 args.extend(super::image_owner::has_image_args(
                     OWNER_SERIES,

@@ -616,6 +616,8 @@ impl Store {
             "SELECT {MOVIE_SELECT_COLS}, \
              EXISTS (SELECT 1 FROM video_files f \
                  WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL AND f.probed_at IS NOT NULL) AS playable, \
+             EXISTS (SELECT 1 FROM video_files f \
+                 WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL) AS available, \
              {} AS has_poster \
              FROM movies \
              WHERE library_id = ? \
@@ -623,7 +625,7 @@ impl Store {
                  WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL)",
             super::image_owner::has_image_sql("movies"),
         );
-        let mut args: Vec<db::Value> = vec![OWNER_MOVIE.into()];
+        let mut args: Vec<db::Value> = vec![OWNER_MOVIE.into(), OWNER_MOVIE.into()];
         args.extend(super::image_owner::has_image_args(
             OWNER_MOVIE,
             IMAGE_POSTER,
@@ -654,6 +656,7 @@ impl Store {
             out.push(MovieListing {
                 movie: scan_movie(row)?,
                 playable: row.get("playable")?,
+                available: row.get("available")?,
                 has_poster: row.get("has_poster")?,
             });
         }
@@ -850,6 +853,11 @@ impl Store {
                    AND EXISTS (SELECT 1 FROM video_files f \
                        WHERE f.owner_kind = ? AND f.owner_id = e.id \
                          AND f.removed_at IS NULL AND f.probed_at IS NOT NULL)) AS playable, \
+             EXISTS (SELECT 1 FROM episodes e \
+                 WHERE e.series_id = series.id \
+                   AND EXISTS (SELECT 1 FROM video_files f \
+                       WHERE f.owner_kind = ? AND f.owner_id = e.id \
+                         AND f.removed_at IS NULL)) AS available, \
              {} AS has_poster \
              FROM series \
              WHERE library_id = ? \
@@ -860,7 +868,7 @@ impl Store {
                          AND f.removed_at IS NULL))",
             super::image_owner::has_image_sql("series"),
         );
-        let mut args: Vec<db::Value> = vec![OWNER_EPISODE.into()];
+        let mut args: Vec<db::Value> = vec![OWNER_EPISODE.into(), OWNER_EPISODE.into()];
         args.extend(super::image_owner::has_image_args(
             OWNER_SERIES,
             IMAGE_POSTER,
@@ -891,6 +899,7 @@ impl Store {
             out.push(SeriesListing {
                 series: scan_series(row)?,
                 playable: row.get("playable")?,
+                available: row.get("available")?,
                 has_poster: row.get("has_poster")?,
             });
         }
@@ -1603,23 +1612,23 @@ impl Store {
 
     // --- images, external ids and credits ------------------------------
 
-    /// Up to `limit` movies and series that have a backdrop, in random order,
+    /// Up to `limit` movies and series that have a poster, in random order,
     /// as `(owner_kind, owner_id)`.
-    pub async fn random_backdrop_owners(&self, limit: i64) -> Result<Vec<(String, String)>> {
+    pub async fn random_poster_owners(&self, limit: i64) -> Result<Vec<(String, String)>> {
         let mut db = DbRef::Db(&self.db);
-        let has_backdrop = |alias| super::image_owner::has_image_sql(alias);
+        let has_poster = |alias| super::image_owner::has_image_sql(alias);
         let mut query = db.query(&format!(
             "SELECT owner_kind, owner_id FROM ( \
                SELECT ? AS owner_kind, m.id AS owner_id FROM movies m WHERE {} \
                UNION ALL \
                SELECT ? AS owner_kind, s.id AS owner_id FROM series s WHERE {}) art \
              ORDER BY RANDOM() LIMIT ?",
-            has_backdrop("m"),
-            has_backdrop("s"),
+            has_poster("m"),
+            has_poster("s"),
         ));
         for owner_kind in [OWNER_MOVIE, OWNER_SERIES] {
             query = query.bind(owner_kind);
-            for value in super::image_owner::has_image_args(owner_kind, IMAGE_BACKDROP) {
+            for value in super::image_owner::has_image_args(owner_kind, IMAGE_POSTER) {
                 query = query.bind(value);
             }
         }
@@ -2539,7 +2548,7 @@ fn file_owner_refs(owner_kind: &str, owner_id: &str) -> Vec<IndexRef> {
 const LIBRARY_COUNTS_SQL: &str = "SELECT l.id, \
     (SELECT COUNT(*) FROM movies m WHERE m.library_id = l.id) AS movies, \
     (SELECT COUNT(*) FROM series sr WHERE sr.library_id = l.id \
-        AND EXISTS (SELECT 1 FROM episodes e WHERE e.series_id = sr.id AND e.has_file)) AS series, \
+        AND (EXISTS (SELECT 1 FROM episodes e WHERE e.series_id = sr.id AND e.has_file) OR sr.monitored)) AS series, \
     (SELECT COUNT(*) FROM seasons se JOIN series sr ON sr.id = se.series_id \
         WHERE sr.library_id = l.id \
         AND EXISTS (SELECT 1 FROM episodes e WHERE e.season_id = se.id AND e.has_file)) AS seasons, \

@@ -40,8 +40,15 @@ const NESTED_HAS_PROBED_FILE: &str = "EXISTS (SELECT 1 FROM episodes e WHERE e.s
 /// The nested live-file rule production must write.
 const NESTED_HAS_FILE: &str = "EXISTS (SELECT 1 FROM episodes e WHERE e.series_id = series.id AND EXISTS (SELECT 1 FROM video_files f WHERE f.owner_kind = ? AND f.owner_id = e.id AND f.removed_at IS NULL))";
 
-/// The four sorts a title list accepts.
-const SORTS: [&str; 4] = ["added_desc", "release_desc", "rating_desc", "title"];
+/// The sorts a title list accepts.
+const SORTS: [&str; 6] = [
+    "added_desc",
+    "release_desc",
+    "rating_desc",
+    "episode_added_desc",
+    "episode_aired_desc",
+    "title",
+];
 
 /// Rewrites O30's nested text back to Go's join-shaped text, requiring that the
 /// production query still holds the nested form.
@@ -131,7 +138,7 @@ fn cursor_key(sort: &str, row: &db::Row) -> String {
     match sort {
         // SQLite hands a COALESCE of an integer and a real back as either; the
         // cursor only has to parse, so a missing value is the sort's default.
-        "added_desc" => row.get::<i64>("sort_key").unwrap_or(0).to_string(),
+        "added_desc" | "episode_added_desc" => row.get::<i64>("sort_key").unwrap_or(0).to_string(),
         "rating_desc" => format!("{}", row.get::<f64>("sort_key").unwrap_or(-1.0)),
         _ => row.get::<String>("sort_key").expect("sort_key"),
     }

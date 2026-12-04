@@ -120,6 +120,7 @@ fn settings(name: &str, kind: &str, host: &str, username: &str) -> ClientSetting
         redownload_failed: None,
         repair: None,
         tags: Vec::new(),
+        fast_start: Default::default(),
     }
 }
 
@@ -503,6 +504,8 @@ async fn the_only_torrent_client_takes_every_torrent_file() {
 
 fn grab(id: &str, client: &str, state: &str) -> GrabRecord {
     GrabRecord {
+        custom_formats: Vec::new(),
+        languages: Vec::new(),
         id: id.into(),
         client_id: Some(client.into()),
         client_name: "A".into(),

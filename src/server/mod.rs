@@ -164,6 +164,9 @@ pub struct Deps {
     /// Called after a download client is created or updated; the app makes
     /// the scanner forget remembered probe failures.
     pub download_clients_changed: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// The download ahead user routes (`/api/v1/fast-start`,
+    /// `/api/v1/items/{id}/warm`).
+    pub fast_start: Option<Arc<crate::acquisition::fast_start_http::Handler>>,
 }
 
 /// The process log the request middleware writes through. Go logged both
@@ -354,7 +357,7 @@ impl Server {
                     let art = Arc::clone(&art);
                     let browse = Arc::clone(&browse);
                     let artwork = signin.artwork();
-                    async move { signin_backdrop(&art, &browse, artwork, request).await }
+                    async move { signin_poster(&art, &browse, artwork, request).await }
                 },
             );
         }
@@ -592,6 +595,9 @@ impl Server {
         }
         if let Some(progress) = deps.progress.clone() {
             progress.routes(&mut mux);
+        }
+        if let Some(fast_start) = deps.fast_start.clone() {
+            fast_start.routes(&mut mux);
         }
         if let Some(activity) = deps.activity.clone() {
             activity.routes(&mut mux);
@@ -1262,6 +1268,10 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         ))),
         diagnostics: Some(diagnostics),
         requests: Some(Arc::clone(&app.requests)),
+        fast_start: Some(Arc::new(crate::acquisition::fast_start_http::Handler::new(
+            Arc::clone(&app.fast_start),
+            Arc::clone(&app.tasks),
+        ))),
         segments: Some(Arc::new(crate::segments::http::Handler::new(
             app.db.clone(),
             app.segments.clone(),
@@ -1544,10 +1554,10 @@ struct SigninInfoBody {
     methods: Vec<&'static str>,
     artwork: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    backdrops: Option<Vec<String>>,
+    posters: Option<Vec<String>>,
 }
 
-/// What the sign-in page offers and shows. Backdrops fall back to the forest
+/// What the sign-in page offers and shows. Posters fall back to the forest
 /// photo when the libraries hold too few.
 async fn signin_info(
     signin: &crate::accounts::signin::SignIn,
@@ -1555,18 +1565,18 @@ async fn signin_info(
 ) -> SigninInfoBody {
     use crate::platform::config::SigninArtwork;
     let mut artwork = SigninArtwork::Forest;
-    let mut backdrops = None;
-    if let (SigninArtwork::Backdrops, Some(art)) = (signin.artwork(), art) {
+    let mut posters = None;
+    if let (SigninArtwork::Posters, Some(art)) = (signin.artwork(), art) {
         let pick = art.pick().await;
         if pick.usable() {
-            artwork = SigninArtwork::Backdrops;
-            backdrops = Some(pick.paths());
+            artwork = SigninArtwork::Posters;
+            posters = Some(pick.paths());
         }
     }
     SigninInfoBody {
         methods: signin.methods(),
         artwork: artwork.as_str(),
-        backdrops,
+        posters,
     }
 }
 
@@ -1590,10 +1600,10 @@ fn server_info(
     )
 }
 
-/// `GET /images/signin/{slot}`: one backdrop of the sign-in pick. 404 unless
-/// the setting is backdrops and the pick is usable, so no other artwork is
+/// `GET /images/signin/{slot}`: one poster of the sign-in pick. 404 unless
+/// the setting is posters and the pick is usable, so no other artwork is
 /// public.
-async fn signin_backdrop(
+async fn signin_poster(
     art: &crate::catalog::signin_art::SigninArt,
     browse: &crate::catalog::browse::Handler,
     artwork: crate::platform::config::SigninArtwork,
@@ -1601,7 +1611,7 @@ async fn signin_backdrop(
 ) -> Response {
     let not_found =
         || api::write_error(api::error(api::ErrorCode::NotFound, "no such sign-in image").into());
-    if artwork != crate::platform::config::SigninArtwork::Backdrops {
+    if artwork != crate::platform::config::SigninArtwork::Posters {
         return not_found();
     }
     let Ok(slot) = request
@@ -1626,7 +1636,7 @@ async fn signin_backdrop(
         "series" => crate::catalog::OWNER_SERIES,
         _ => return not_found(),
     };
-    match browse.serve_backdrop_unchecked(request, kind, id).await {
+    match browse.serve_poster_unchecked(request, kind, id).await {
         Ok(response) => response,
         Err(failure) => api::write_error(failure),
     }

@@ -360,6 +360,8 @@ async fn routes() {
         "PUT /api/v1/items/{id}/progress",
         "GET /api/v1/items/{id}/progress",
         "DELETE /api/v1/items/{id}/progress",
+        "POST /api/v1/items/{id}/warm",
+        "GET /api/v1/fast-start",
         "GET /api/v1/continue-watching",
         "GET /api/v1/me/preferences/{key}",
         "PUT /api/v1/me/preferences/{key}",
@@ -499,6 +501,8 @@ async fn routes() {
         "DELETE /api/v1/admin/download-clients/{id}",
         "GET /api/v1/admin/download-clients/{id}/dependents",
         "GET /api/v1/admin/download-clients/{id}/items",
+        "GET /api/v1/admin/download-clients/{id}/fast-start",
+        "DELETE /api/v1/admin/download-clients/{id}/fast-start",
         "POST /api/v1/admin/download-client-tests",
         "GET /api/v1/admin/remote-path-mappings",
         "POST /api/v1/admin/remote-path-mappings",
@@ -657,7 +661,7 @@ async fn server_info_needs_no_sign_in() {
     assert_eq!(str_at(&body, &["spec_version"]), SPEC_VERSION);
     assert_eq!(body["signin"]["methods"], json!(["password"]));
     assert_eq!(body["signin"]["artwork"], "forest");
-    assert!(body["signin"].get("backdrops").is_none());
+    assert!(body["signin"].get("posters").is_none());
     assert_eq!(body["oidc_provider"], false);
     assert_eq!(
         body["attributions"],
@@ -765,9 +769,9 @@ async fn passkey_only_needs_a_passkey_of_your_own() {
     assert_eq!(status, 200, "{body}");
 }
 
-/// The sign-in backdrops are public only while the setting asks for them.
+/// The sign-in posters are public only while the setting asks for them.
 #[tokio::test]
-async fn signin_backdrops_follow_the_setting() {
+async fn signin_posters_follow_the_setting() {
     let env = new_env().await;
     let (status, body, _) = env
         .call_with(None, Method::GET, "/images/signin/0", None)
@@ -778,11 +782,11 @@ async fn signin_backdrops_follow_the_setting() {
         .call(
             Method::PATCH,
             "/api/v1/admin/config",
-            Some(json!({"KOWNIP_SIGNIN_ARTWORK": "backdrops"})),
+            Some(json!({"KOWNIP_SIGNIN_ARTWORK": "posters"})),
         )
         .await;
     assert_eq!(status, 200, "{body}");
-    // An empty library has no backdrops: the page shows the forest photo.
+    // An empty library has no posters: the page shows the forest photo.
     let (_, body, _) = env
         .call_with(None, Method::GET, "/api/v1/server", None)
         .await;
@@ -797,9 +801,9 @@ async fn signin_backdrops_follow_the_setting() {
     assert_eq!(status, 404);
 }
 
-/// `?w=` resizes a sign-in backdrop too, and the setting still gates it.
+/// `?w=` resizes a sign-in poster too, and the setting still gates it.
 #[tokio::test]
-async fn signin_backdrops_take_a_width() {
+async fn signin_posters_take_a_width() {
     let env = new_env().await;
     let library_id = env.create_library("Films", "movies").await;
     let library = env
@@ -808,10 +812,10 @@ async fn signin_backdrops_take_a_width() {
         .get_library(&library_id)
         .await
         .expect("library");
-    let rel = "images/signin/backdrop.jpg";
+    let rel = "images/signin/poster.jpg";
     let path = std::path::Path::new(&env.app.config.data_dir).join(rel);
     std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
-    std::fs::write(&path, crate::catalog::image_sizes::tests::jpeg(1600, 900)).expect("write");
+    std::fs::write(&path, crate::catalog::image_sizes::tests::jpeg(1000, 1500)).expect("write");
     for n in 0..3 {
         let movie =
             crate::catalog::tests::movie(&env.app.store, &library, &format!("Film {n}"), 2000 + n)
@@ -819,7 +823,7 @@ async fn signin_backdrops_take_a_width() {
         let image = crate::catalog::Image {
             owner_kind: crate::catalog::OWNER_MOVIE.to_string(),
             owner_id: movie.id.clone(),
-            kind: crate::catalog::IMAGE_BACKDROP.to_string(),
+            kind: crate::catalog::IMAGE_POSTER.to_string(),
             file_path: rel.to_string(),
             ..crate::catalog::Image::default()
         };
@@ -828,7 +832,7 @@ async fn signin_backdrops_take_a_width() {
             .replace_images(
                 crate::catalog::OWNER_MOVIE,
                 &movie.id,
-                crate::catalog::IMAGE_BACKDROP,
+                crate::catalog::IMAGE_POSTER,
                 &[image],
             )
             .await
@@ -845,7 +849,7 @@ async fn signin_backdrops_take_a_width() {
         .call(
             Method::PATCH,
             "/api/v1/admin/config",
-            Some(json!({"KOWNIP_SIGNIN_ARTWORK": "backdrops"})),
+            Some(json!({"KOWNIP_SIGNIN_ARTWORK": "posters"})),
         )
         .await;
     assert_eq!(status, 200, "{body}");

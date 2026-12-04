@@ -71,6 +71,7 @@ fn client(name: &str, port: u16) -> ClientSettings {
         redownload_failed: None,
         repair: None,
         tags: Vec::new(),
+        fast_start: Default::default(),
     }
 }
 
@@ -214,6 +215,8 @@ fn request(id: &str, user: &str, metadata_id: &str, season: Option<u32>) -> Requ
 
 fn grab(id: &str, client: &str, item: &str, target: Value) -> GrabRecord {
     GrabRecord {
+        custom_formats: Vec::new(),
+        languages: Vec::new(),
         id: id.into(),
         client_id: Some(client.into()),
         client_name: if client == "c1" { "SAB" } else { "Down" }.into(),

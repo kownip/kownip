@@ -170,6 +170,22 @@ impl Store {
             .map_err(|e| Error::Message(format!("tasks: active job: {e}")))
     }
 
+    /// Whether a task of (kind, key) is pending or running, so enqueueing
+    /// it again would add nothing.
+    pub async fn live_task(&self, kind: &str, key: &str) -> Result<bool> {
+        let row = self
+            .db
+            .query(&format!(
+                "SELECT 1 FROM tasks WHERE kind = ? AND key = ? AND state IN {LIVE_TASK_SQL} LIMIT 1"
+            ))
+            .bind(kind)
+            .bind(key)
+            .fetch_optional(self.db())
+            .await
+            .map_err(|e| Error::Message(format!("tasks: live task: {e}")))?;
+        Ok(row.is_some())
+    }
+
     /// The newest job of a kind and key, active or finished.
     pub async fn latest_job(&self, kind: &str, key: &str) -> Result<Option<Job>> {
         let row = self

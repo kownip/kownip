@@ -15,12 +15,17 @@
 //!   clients.
 //! - [`titles`]: search a film or episode of the library and grab the best
 //!   release (title page searches and the `title-search` job).
+//! - [`fast_start`]: download ahead of the files users will likely play
+//!   next (the `fast-start` job); [`fast_start_http`] serves the warm
+//!   requests kow sends on hover and title open.
 //! - [`wanted`]: the timed `wanted-missing`, `wanted-cutoff` and `rss-sync`
 //!   jobs.
 
 pub mod activity;
 pub mod blocklist;
 pub mod client_redownload;
+pub mod fast_start;
+pub mod fast_start_http;
 pub mod grab;
 mod grab_regroup;
 pub mod health;
@@ -41,6 +46,8 @@ pub mod wanted;
 
 #[cfg(test)]
 mod client_dependents_tests;
+#[cfg(test)]
+mod fast_start_tests;
 #[cfg(test)]
 mod health_tests;
 #[cfg(test)]

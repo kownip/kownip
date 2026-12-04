@@ -170,7 +170,14 @@ async fn title_series_branch_agrees_with_go_on_the_edge_rows() {
     let library = show_library(&store).await;
     let world = edge_world(&store, &library).await;
 
-    for sort in ["added_desc", "release_desc", "rating_desc", "title"] {
+    for sort in [
+        "added_desc",
+        "release_desc",
+        "rating_desc",
+        "episode_added_desc",
+        "episode_aired_desc",
+        "title",
+    ] {
         let (new_sql, args) = store
             .title_branch_sql_for_test(&series_query(sort, &library), TITLE_SERIES, &library.id)
             .expect("sql");

@@ -624,6 +624,16 @@ async fn test_deps() -> DepsFixture {
             None,
         ))),
         download_clients_changed: None,
+        fast_start: Some(Arc::new(crate::acquisition::fast_start_http::Handler::new(
+            Arc::new(crate::acquisition::fast_start::FastStart::new(
+                db.db().clone(),
+                Arc::clone(&progress_store),
+                Arc::clone(&store),
+                Some(Arc::clone(&access_trait)),
+                Arc::clone(&thresholds),
+            )),
+            Arc::clone(&scheduler_holder),
+        ))),
         requests: Some(Arc::new(crate::acquisition::requests::Requests::from_db(
             db.db().clone(),
             Arc::clone(&store),
@@ -776,6 +786,7 @@ fn test_server_logging_to(
         segments: None,
         attributions: Vec::new(),
         download_clients_changed: None,
+        fast_start: None,
         requests: None,
         issues: None,
         version: "test".to_string(),

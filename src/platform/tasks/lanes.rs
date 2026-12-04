@@ -18,6 +18,12 @@ pub const SEGMENTS_LANE_SIZE: i64 = 1;
 /// new files and "detect now"). Fixed size [`SEGMENTS_LANE_SIZE`]; the
 /// governor closes it only while streams transcode.
 pub const LANE_SEGMENTS_NOW: &str = "segments_now";
+/// Usenet download ahead (`fast_start.prefetch`): one file at a time, so it
+/// stays inside its connection share. Fixed size 1.
+pub const LANE_PREFETCH: &str = "prefetch";
+/// Download ahead a user asked for by pointing at a title
+/// (`fast_start.warm`): does not wait for idle streams. Fixed size 1.
+pub const LANE_PREFETCH_NOW: &str = "prefetch_now";
 
 /// The configured lane sizes; 0 means auto.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -34,8 +40,10 @@ pub struct LaneSizes {
 
 impl LaneSizes {
     /// Applies the defaults for `procs` (`runtime.GOMAXPROCS`): workers
-    /// `max(4, procs)`, disk 4, cpu `max(1, procs/2)`, tmdb 1, and segments and
-    /// segments_now [`SEGMENTS_LANE_SIZE`] (not configurable). A lane absent
+    /// `max(4, procs)`, disk 4, cpu `max(1, procs/2)`, tmdb 1, segments and
+    /// segments_now [`SEGMENTS_LANE_SIZE`], prefetch and prefetch_now 1 (not
+    /// configurable).
+    /// A lane absent
     /// from the result (a kind's private lane) is unlimited.
     pub fn resolve(&self, procs: i64) -> std::collections::BTreeMap<String, i64> {
         let or = |v: i64, auto: i64| if v > 0 { v } else { auto };
@@ -46,6 +54,8 @@ impl LaneSizes {
         out.insert(LANE_TMDB.to_string(), or(self.tmdb, 1));
         out.insert(LANE_SEGMENTS.to_string(), SEGMENTS_LANE_SIZE);
         out.insert(LANE_SEGMENTS_NOW.to_string(), SEGMENTS_LANE_SIZE);
+        out.insert(LANE_PREFETCH.to_string(), 1);
+        out.insert(LANE_PREFETCH_NOW.to_string(), 1);
         out
     }
 }

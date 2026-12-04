@@ -134,7 +134,10 @@ async fn write(db: &Db, entries: &[Entry]) {
 /// The library rows a grab target names: the film, or the series with one
 /// row per listed episode found (one row without an episode for a whole
 /// season, or when none of the listed episodes is in the library yet).
-/// Empty when the title is not in the target's library.
+/// The row the target's `title_id` names wins when it is of the target's
+/// kind and in its library; else the provider ids find the title (a title
+/// not in the library when the grab started). Empty when the title is not
+/// in the target's library.
 pub async fn targets(db: &Db, target: &Json) -> Result<Vec<TitleRef>, db::Error> {
     let (Some(kind), Some(library_id)) = (
         target.get("kind").and_then(Json::as_str),
@@ -153,7 +156,23 @@ pub async fn targets(db: &Db, target: &Json) -> Result<Vec<TitleRef>, db::Error>
         _ => None,
     };
     let mut ids = Vec::new();
+    if let Some(id) = text("title_id") {
+        let row = db
+            .query(&format!(
+                "SELECT id FROM {table} WHERE id = ? AND library_id = ?"
+            ))
+            .bind(id)
+            .bind(library_id)
+            .fetch_optional(db)
+            .await?;
+        if let Some(row) = row {
+            ids.push(row.get::<String>("id")?);
+        }
+    }
     for provider in ["tmdb", "tvdb", "imdb"] {
+        if !ids.is_empty() {
+            break;
+        }
         let Some(value) = text(&format!("{provider}_id")) else {
             continue;
         };
@@ -179,9 +198,6 @@ pub async fn targets(db: &Db, target: &Json) -> Result<Vec<TitleRef>, db::Error>
             .await?;
         for row in &rows {
             ids.push(row.get::<String>("id")?);
-        }
-        if !ids.is_empty() {
-            break;
         }
     }
     if title_kind == TITLE_MOVIE {

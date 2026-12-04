@@ -162,6 +162,7 @@ fn client(name: &str, port: u16, priority: u8, enabled: bool) -> ClientSettings 
         redownload_failed: None,
         repair: None,
         tags: Vec::new(),
+        fast_start: Default::default(),
     }
 }
 
@@ -243,6 +244,8 @@ fn grab_request_n(s: &Setup, n: u32) -> GrabRequest {
 
 fn grab_request(s: &Setup) -> GrabRequest {
     GrabRequest {
+        custom_formats: Vec::new(),
+        languages: Vec::new(),
         indexer_id: Some("i1".into()),
         title: BEST.into(),
         guid: BEST.into(),

@@ -82,12 +82,15 @@ fn settings() -> ClientSettings {
         redownload_failed: None,
         repair: None,
         tags: Vec::new(),
+        fast_start: Default::default(),
     }
 }
 
 fn grab(id: &str, title: &str) -> GrabRecord {
     let now = Timestamp::now();
     GrabRecord {
+        custom_formats: Vec::new(),
+        languages: Vec::new(),
         id: id.into(),
         client_id: None,
         client_name: "Built-in".into(),

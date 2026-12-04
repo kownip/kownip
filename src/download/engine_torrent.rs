@@ -406,12 +406,20 @@ impl DownloadClient for BuiltinTorrent {
 
     async fn test(&self) -> Result<ClientStatus, Error> {
         let engine = self.engine().await?;
+        // On demand writes nothing to disk, so there is no folder to
+        // report. Otherwise the engine owns the folder and creates it, so
+        // the check shows a real disk or permission problem, not a folder
+        // no download has written to yet.
+        let output_dirs = if self.on_demand() {
+            Vec::new()
+        } else {
+            let folder = engine.category_folder(self.connection.category());
+            let _ = tokio::fs::create_dir_all(&folder).await;
+            vec![folder.display().to_string()]
+        };
         Ok(ClientStatus {
             version: "librqbit 9".into(),
-            output_dirs: vec![engine
-                .category_folder(self.connection.category())
-                .display()
-                .to_string()],
+            output_dirs,
         })
     }
 

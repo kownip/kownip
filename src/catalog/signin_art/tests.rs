@@ -12,33 +12,33 @@ fn clock() -> (Clock, Arc<StdMutex<Instant>>) {
 }
 
 #[tokio::test]
-async fn picks_at_most_five_titles_with_a_backdrop() {
+async fn picks_at_most_five_titles_with_a_poster() {
     let (store, db) = store().await;
     let films = library(&store).await;
     let shows = show_library(&store).await;
     for n in 0..5 {
         let m = movie(&store, &films, &format!("Film {n}"), 2000 + n).await;
-        insert_image(&db, OWNER_MOVIE, &m.id, IMAGE_BACKDROP, "images/b.jpg").await;
+        insert_image(&db, OWNER_MOVIE, &m.id, IMAGE_POSTER, "images/p.jpg").await;
     }
     for n in 0..2 {
         let s = series(&store, &shows, &format!("Show {n}"), 2010 + n).await;
-        insert_image(&db, OWNER_SERIES, &s.id, IMAGE_BACKDROP, "images/b.jpg").await;
+        insert_image(&db, OWNER_SERIES, &s.id, IMAGE_POSTER, "images/p.jpg").await;
     }
-    // A poster alone is not a backdrop.
-    let poster_only = movie(&store, &films, "Poster only", 1999).await;
+    // A backdrop alone is not a poster.
+    let backdrop_only = movie(&store, &films, "Backdrop only", 1999).await;
     insert_image(
         &db,
         OWNER_MOVIE,
-        &poster_only.id,
-        IMAGE_POSTER,
-        "images/p.jpg",
+        &backdrop_only.id,
+        IMAGE_BACKDROP,
+        "images/b.jpg",
     )
     .await;
 
     let pick = SigninArt::new(Arc::clone(&store)).pick().await;
     assert_eq!(pick.owners.len(), MAX);
     assert!(pick.usable());
-    assert!(pick.owners.iter().all(|(_, id)| *id != poster_only.id));
+    assert!(pick.owners.iter().all(|(_, id)| *id != backdrop_only.id));
     assert_eq!(
         pick.paths()[0],
         format!("/images/signin/0?v={}", pick.version)
@@ -46,12 +46,12 @@ async fn picks_at_most_five_titles_with_a_backdrop() {
 }
 
 #[tokio::test]
-async fn fewer_than_three_backdrops_is_not_usable() {
+async fn fewer_than_three_posters_is_not_usable() {
     let (store, db) = store().await;
     let films = library(&store).await;
     for n in 0..2 {
         let m = movie(&store, &films, &format!("Film {n}"), 2000 + n).await;
-        insert_image(&db, OWNER_MOVIE, &m.id, IMAGE_BACKDROP, "images/b.jpg").await;
+        insert_image(&db, OWNER_MOVIE, &m.id, IMAGE_POSTER, "images/p.jpg").await;
     }
     let pick = SigninArt::new(Arc::clone(&store)).pick().await;
     assert_eq!(pick.owners.len(), 2);
@@ -64,7 +64,7 @@ async fn a_pick_lasts_an_hour() {
     let films = library(&store).await;
     for n in 0..3 {
         let m = movie(&store, &films, &format!("Film {n}"), 2000 + n).await;
-        insert_image(&db, OWNER_MOVIE, &m.id, IMAGE_BACKDROP, "images/b.jpg").await;
+        insert_image(&db, OWNER_MOVIE, &m.id, IMAGE_POSTER, "images/p.jpg").await;
     }
     let (now, at) = clock();
     let art = SigninArt::with_clock(Arc::clone(&store), now);
@@ -72,7 +72,7 @@ async fn a_pick_lasts_an_hour() {
 
     // A new title inside the hour does not change the pick.
     let m = movie(&store, &films, "Late", 2020).await;
-    insert_image(&db, OWNER_MOVIE, &m.id, IMAGE_BACKDROP, "images/b.jpg").await;
+    insert_image(&db, OWNER_MOVIE, &m.id, IMAGE_POSTER, "images/p.jpg").await;
     *at.lock().expect("clock") += KEEP - Duration::from_secs(1);
     assert_eq!(art.pick().await, first);
 
