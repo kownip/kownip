@@ -2,9 +2,8 @@
 //! whether to warm, `POST /api/v1/items/{id}/warm` queues the file Play would
 //! start (a `fast_start.warm` task) and answers at once.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::Request;
 use axum::response::Response;
@@ -13,10 +12,13 @@ use http::StatusCode;
 use super::fast_start::{FastStart, Reason, WarmError};
 use crate::platform::api::{self, Failure};
 use crate::platform::identity;
+use crate::platform::ratelimit::{self, SlidingWindow};
 use crate::platform::tasks::Scheduler;
 
 /// The rate limit window.
 const WINDOW: Duration = Duration::from_secs(60);
+/// The most (user, client) pairs the rate limit tracks at once.
+const MAX_LIMITED: usize = 10_000;
 
 /// A failure the routes report only through the log.
 #[derive(Debug, thiserror::Error)]
@@ -27,38 +29,12 @@ fn internal(e: impl ToString) -> Failure {
     Failure::internal(FastStartError(e.to_string()))
 }
 
-/// Requests per (user, client) in the last [`WINDOW`].
-#[derive(Default)]
-struct Limiter {
-    hits: Mutex<HashMap<(String, String), Vec<Instant>>>,
-}
-
-impl Limiter {
-    /// Counts a request, or returns the seconds until one is allowed.
-    fn take(&self, user: &str, client: &str, per_minute: u32, now: Instant) -> Result<(), u64> {
-        let mut hits = self.hits.lock().expect("lock");
-        hits.retain(|_, list| {
-            list.retain(|t| now.duration_since(*t) < WINDOW);
-            !list.is_empty()
-        });
-        let list = hits
-            .entry((user.to_string(), client.to_string()))
-            .or_default();
-        if list.len() >= per_minute as usize {
-            // The list is in time order; the oldest leaves the window first.
-            let wait = WINDOW.saturating_sub(now.duration_since(list[0]));
-            return Err(wait.as_secs_f64().ceil().max(1.0) as u64);
-        }
-        list.push(now);
-        Ok(())
-    }
-}
-
 /// Serves the download ahead user routes.
 pub struct Handler {
     fast: Arc<FastStart>,
     scheduler: Arc<Scheduler>,
-    limiter: Limiter,
+    /// Requests per (user, client) in the last [`WINDOW`].
+    limiter: SlidingWindow<(String, String)>,
 }
 
 impl Handler {
@@ -66,7 +42,7 @@ impl Handler {
         Handler {
             fast,
             scheduler,
-            limiter: Limiter::default(),
+            limiter: SlidingWindow::new(WINDOW, MAX_LIMITED),
         }
     }
 
@@ -119,15 +95,13 @@ impl Handler {
             return Ok(accepted());
         }
         let user_id = user.map(|u| u.id.as_str()).unwrap_or_default();
-        if let Err(wait) =
-            self.limiter
-                .take(user_id, &target.client, target.per_minute, Instant::now())
-        {
+        let key = (user_id.to_string(), target.client.clone());
+        if let Err(wait) = self.limiter.take(&key, target.per_minute as usize) {
             return Err(api::error(
                 api::ErrorCode::RateLimited,
                 "too many warm requests, try again later",
             )
-            .with_retry_after(wait as i64)
+            .with_retry_after(ratelimit::retry_after_secs(wait))
             .into());
         }
         self.fast
@@ -175,18 +149,34 @@ mod tests {
 
     #[test]
     fn the_limiter_counts_per_user_and_client_and_slides() {
-        let l = Limiter::default();
-        let t0 = Instant::now();
-        assert!(l.take("u", "c", 2, t0).is_ok());
-        assert!(l.take("u", "c", 2, t0 + Duration::from_secs(10)).is_ok());
-        assert_eq!(l.take("u", "c", 2, t0 + Duration::from_secs(20)), Err(40));
+        use crate::timestamp::Timestamp;
+        let at = Arc::new(std::sync::Mutex::new(Timestamp(1_000_000)));
+        let read = Arc::clone(&at);
+        let l: SlidingWindow<(String, String)> =
+            SlidingWindow::with_clock(WINDOW, MAX_LIMITED, Arc::new(move || *read.lock().unwrap()));
+        let set = |secs: i64| *at.lock().unwrap() = Timestamp(1_000_000 + secs * 1_000);
+        let key = |user: &str, client: &str| (user.to_string(), client.to_string());
+        let take = |user: &str, client: &str, limit: usize| {
+            l.take(&key(user, client), limit)
+                .map_err(ratelimit::retry_after_secs)
+        };
+        assert!(take("u", "c", 2).is_ok());
+        set(10);
+        assert!(take("u", "c", 2).is_ok());
+        set(20);
+        assert_eq!(take("u", "c", 2), Err(40));
         // Another user or client has its own window.
-        assert!(l.take("v", "c", 2, t0 + Duration::from_secs(20)).is_ok());
-        assert!(l.take("u", "d", 2, t0 + Duration::from_secs(20)).is_ok());
+        assert!(take("v", "c", 2).is_ok());
+        assert!(take("u", "d", 2).is_ok());
         // The first request leaves the window after a minute.
-        assert!(l.take("u", "c", 2, t0 + Duration::from_secs(61)).is_ok());
-        // Empty windows are pruned.
-        assert!(l.take("x", "c", 1, t0 + Duration::from_secs(200)).is_ok());
-        assert_eq!(l.hits.lock().unwrap().len(), 1);
+        set(61);
+        assert!(take("u", "c", 2).is_ok());
+        // An empty window is removed when it is touched.
+        set(200);
+        l.check(&key("v", "c"), 2).unwrap();
+        l.check(&key("u", "d"), 2).unwrap();
+        l.check(&key("u", "c"), 2).unwrap();
+        assert!(take("x", "c", 1).is_ok());
+        assert_eq!(l.keys(), 1);
     }
 }
