@@ -188,6 +188,7 @@ async fn titles_sort_and_filter_errors() {
         ("/api/v1/titles?limit=0", "invalid_limit"),
         ("/api/v1/titles?cursor=%%%", "invalid_query_string"),
         ("/api/v1/titles?cursor=bogus", "invalid_cursor"),
+        ("/api/v1/titles?requested=bogus", "invalid_query"),
     ];
     for (target, code) in cases {
         let reply = env.get(target).await;
@@ -3204,6 +3205,105 @@ async fn list_titles_follows_library_kind() {
         assert_eq!(items[0]["kind"], kind);
         assert_eq!(items[0]["title"], want);
     }
+}
+
+#[tokio::test]
+async fn library_list_holds_monitored_titles_without_a_file() {
+    let env = env().await;
+    let movies = films(&env.store).await;
+    let shows = shows(&env.store).await;
+    let heat = super::movie(&env.store, &movies, "Heat", 0).await;
+    super::file(&env.store, &movies, &heat, "heat.mkv").await;
+    let wanted_movie = super::movie(&env.store, &movies, "Wanted Movie", 0).await;
+    let wanted_series = super::series(&env.store, &shows, "Wanted Show", 0).await;
+    super::series(&env.store, &shows, "Idle Show", 0).await;
+    playable_series(&env.store, &shows, "Dark").await;
+    env.db
+        .query("UPDATE movies SET monitored = TRUE WHERE id = ?")
+        .bind(wanted_movie.id.clone())
+        .execute(env.db.db())
+        .await
+        .expect("monitor movie");
+    env.db
+        .query("UPDATE series SET monitored = TRUE WHERE id = ?")
+        .bind(wanted_series.id.clone())
+        .execute(env.db.db())
+        .await
+        .expect("monitor series");
+
+    for (library, want) in [
+        (&movies, vec![("Heat", true), ("Wanted Movie", false)]),
+        (&shows, vec![("Dark", true), ("Wanted Show", false)]),
+    ] {
+        let reply = env
+            .get(&format!(
+                "/api/v1/libraries/{}/titles?sort=title",
+                library.id
+            ))
+            .await;
+        assert_eq!(reply.status, 200, "{}", reply.text());
+        let items = reply.json()["items"].clone();
+        let got: Vec<(String, bool)> = items
+            .as_array()
+            .expect("items")
+            .iter()
+            .map(|i| {
+                (
+                    i["title"].as_str().unwrap().to_string(),
+                    i["available"].as_bool().unwrap(),
+                )
+            })
+            .collect();
+        let want: Vec<(String, bool)> = want.into_iter().map(|(t, a)| (t.to_string(), a)).collect();
+        assert_eq!(got, want, "{}", reply.text());
+    }
+
+    // The cross-library list stays files-only.
+    let reply = env.get("/api/v1/titles").await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    let mut titles = reply.titles();
+    titles.sort();
+    assert_eq!(titles, vec!["Dark", "Heat"]);
+
+    // `requested=true` opts a library page in on the cross-library route.
+    for (library, want) in [
+        (&movies, vec![("Heat", true), ("Wanted Movie", false)]),
+        (&shows, vec![("Dark", true), ("Wanted Show", false)]),
+    ] {
+        let reply = env
+            .get(&format!(
+                "/api/v1/titles?library_id={}&requested=true&sort=title",
+                library.id
+            ))
+            .await;
+        assert_eq!(reply.status, 200, "{}", reply.text());
+        let got: Vec<(String, bool)> = reply.json()["items"]
+            .as_array()
+            .expect("items")
+            .iter()
+            .map(|i| {
+                (
+                    i["title"].as_str().unwrap().to_string(),
+                    i["available"].as_bool().unwrap(),
+                )
+            })
+            .collect();
+        let want: Vec<(String, bool)> = want.into_iter().map(|(t, a)| (t.to_string(), a)).collect();
+        assert_eq!(got, want, "{}", reply.text());
+        // Without the flag, the same library lists only titles with a file.
+        let reply = env
+            .get(&format!("/api/v1/titles?library_id={}", library.id))
+            .await;
+        assert_eq!(reply.titles().len(), 1, "{}", reply.text());
+    }
+
+    // The library's series count includes the monitored series without a file.
+    let counts = env
+        .store
+        .library_counts_for(&shows.id)
+        .await
+        .expect("counts");
+    assert_eq!(counts.series, 2);
 }
 
 #[tokio::test]

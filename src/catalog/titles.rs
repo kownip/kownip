@@ -70,11 +70,13 @@ impl Store {
                     movie: MovieListing {
                         movie: scan_movie_public(row)?,
                         playable: row.get("playable")?,
+                        available: row.get("available")?,
                         has_poster: row.get("has_poster")?,
                     },
                     series: SeriesListing {
                         series: Series::default(),
                         playable: false,
+                        available: false,
                         has_poster: false,
                     },
                     key,
@@ -86,11 +88,13 @@ impl Store {
                     movie: MovieListing {
                         movie: Movie::default(),
                         playable: false,
+                        available: false,
                         has_poster: false,
                     },
                     series: SeriesListing {
                         series: scan_series_public(row)?,
                         playable: row.get("playable")?,
+                        available: row.get("available")?,
                         has_poster: row.get("has_poster")?,
                     },
                     key,
@@ -125,20 +129,29 @@ impl Store {
         };
         let mut query = String::new();
         let mut args: Vec<db::Value> = Vec::new();
+        // A library's own list also holds monitored titles with no file yet.
+        let wanted = if q.filter.include_wanted {
+            format!(" OR {owner_table}.monitored")
+        } else {
+            String::new()
+        };
         match branch.kind.as_str() {
             TITLE_MOVIE => {
                 query.push_str(&format!(
                     "SELECT {columns}, \
                      EXISTS (SELECT 1 FROM video_files f \
                          WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL AND f.probed_at IS NOT NULL) AS playable, \
+                     EXISTS (SELECT 1 FROM video_files f \
+                         WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL) AS available, \
                      EXISTS (SELECT 1 FROM images i \
                          WHERE i.owner_kind = ? AND i.owner_id = movies.id AND i.kind = ?) AS has_poster, \
                      {key} AS sort_key \
                      FROM movies \
-                     WHERE EXISTS (SELECT 1 FROM video_files f \
-                         WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL)"
+                     WHERE (EXISTS (SELECT 1 FROM video_files f \
+                         WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL){wanted})"
                 ));
                 args.extend([
+                    OWNER_MOVIE.into(),
                     OWNER_MOVIE.into(),
                     OWNER_MOVIE.into(),
                     IMAGE_POSTER.into(),
@@ -160,17 +173,23 @@ impl Store {
                            AND EXISTS (SELECT 1 FROM video_files f \
                                WHERE f.owner_kind = ? AND f.owner_id = e.id \
                                  AND f.removed_at IS NULL AND f.probed_at IS NOT NULL)) AS playable, \
+                     EXISTS (SELECT 1 FROM episodes e \
+                         WHERE e.series_id = series.id \
+                           AND EXISTS (SELECT 1 FROM video_files f \
+                               WHERE f.owner_kind = ? AND f.owner_id = e.id \
+                                 AND f.removed_at IS NULL)) AS available, \
                      EXISTS (SELECT 1 FROM images i \
                          WHERE i.owner_kind = ? AND i.owner_id = series.id AND i.kind = ?) AS has_poster, \
                      {key} AS sort_key \
                      FROM series \
-                     WHERE EXISTS (SELECT 1 FROM episodes e \
+                     WHERE (EXISTS (SELECT 1 FROM episodes e \
                          WHERE e.series_id = series.id \
                            AND EXISTS (SELECT 1 FROM video_files f \
                                WHERE f.owner_kind = ? AND f.owner_id = e.id \
-                                 AND f.removed_at IS NULL))"
+                                 AND f.removed_at IS NULL)){wanted})"
                 ));
                 args.extend([
+                    OWNER_EPISODE.into(),
                     OWNER_EPISODE.into(),
                     OWNER_SERIES.into(),
                     IMAGE_POSTER.into(),
