@@ -591,3 +591,44 @@ fn old_failures_are_forgotten() {
         "a failure an hour after the last starts a new count"
     );
 }
+
+#[test]
+fn a_full_limiter_prunes_without_deadlock() {
+    let now = Timestamp(1_000_000_000);
+    let limiter = Arc::new(Limiter::new(Arc::new(move || now)));
+    let (done, finished) = std::sync::mpsc::channel();
+    let worker = Arc::clone(&limiter);
+    std::thread::spawn(move || {
+        for n in 0..MAX_ENTRIES + 5 {
+            worker.fail(&format!("user{n}@203.0.113.9"));
+        }
+        let _ = done.send(());
+    });
+    finished
+        .recv_timeout(std::time::Duration::from_secs(5))
+        .expect("fail returned");
+    assert!(limiter.entries().len() <= MAX_ENTRIES);
+}
+
+#[test]
+fn a_full_limiter_keeps_locked_entries() {
+    let at = Arc::new(Mutex::new(Timestamp(1_000_000_000)));
+    let read = Arc::clone(&at);
+    let limiter = Limiter::new(Arc::new(move || *read.lock().expect("clock")));
+    for _ in 0..FREE_FAILURES {
+        limiter.fail("victim@203.0.113.9");
+    }
+    assert!(limiter.blocked("victim@203.0.113.9").is_some());
+    for n in 0..MAX_ENTRIES + 5 {
+        {
+            let mut clock = at.lock().expect("clock");
+            *clock = clock.add(Duration(1_000_000));
+        }
+        limiter.fail(&format!("user{n}@198.51.100.4"));
+    }
+    assert!(limiter.entries().len() <= MAX_ENTRIES);
+    assert!(
+        limiter.blocked("victim@203.0.113.9").is_some(),
+        "a locked entry is not dropped to make room"
+    );
+}

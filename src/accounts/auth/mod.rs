@@ -314,7 +314,7 @@ const BASE_LOCK_MS: i64 = MINUTE.0 / 1_000_000;
 /// The cap on the doubling.
 const MAX_LOCK_MS: i64 = 15 * MINUTE.0 / 1_000_000;
 /// The bound on the memory the limiter may use.
-const MAX_ENTRIES: usize = 10_000;
+pub(crate) const MAX_ENTRIES: usize = 10_000;
 /// How long an idle entry is kept before it is pruned. A new failure after
 /// this long, with no lock in force, starts the count again.
 const STALE_AFTER_MS: i64 = 60 * MINUTE.0 / 1_000_000;
@@ -385,15 +385,22 @@ impl Limiter {
             entry.locked_until = Timestamp(now.0 + lock_for(entry.failures - self.free_failures));
         }
         if entries.len() > MAX_ENTRIES {
-            let entries = std::mem::take(&mut *entries);
-            let mut kept: std::collections::HashMap<String, Entry> = entries
-                .into_iter()
-                .filter(|(_, e)| {
-                    !(now.since_ms(e.last_fail) > STALE_AFTER_MS && now >= e.locked_until)
-                })
-                .collect();
-            kept.shrink_to_fit();
-            *self.entries() = kept;
+            entries.retain(|_, e| {
+                !(now.since_ms(e.last_fail) > STALE_AFTER_MS && now >= e.locked_until)
+            });
+            if entries.len() > MAX_ENTRIES {
+                let mut by_age: Vec<(String, Timestamp)> = entries
+                    .iter()
+                    .filter(|(_, e)| now >= e.locked_until)
+                    .map(|(k, e)| (k.clone(), e.last_fail))
+                    .collect();
+                by_age.sort_by_key(|(_, at)| *at);
+                let excess = entries.len() - MAX_ENTRIES;
+                for (key, _) in by_age.into_iter().take(excess) {
+                    entries.remove(&key);
+                }
+            }
+            entries.shrink_to(MAX_ENTRIES);
         }
     }
 
