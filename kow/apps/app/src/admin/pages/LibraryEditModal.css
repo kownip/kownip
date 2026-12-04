@@ -1,0 +1,5 @@
+:where(html[data-app="admin"]) {
+  /* The Edit library dialog: a centred form panel. The fields are laid out by ModalForm.css. */
+  .library-edit-modal { --modal-w: var(--modal-w-form); }
+  .library-edit-modal .drawer-foot { flex-wrap: wrap; }
+}

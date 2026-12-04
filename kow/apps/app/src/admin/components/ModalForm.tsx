@@ -66,6 +66,26 @@ export function ToggleRow({ label, hint, checked, disabled, onChange }: { label:
   return <div className="mform-toggle"><Switch label={label} hint={hint} checked={checked} disabled={disabled} onChange={onChange} /></div>
 }
 
+/** Values that cannot change here, as one inset list like ToggleList: each row is its name and the value. Spans
+    every column. */
+export function FactList({ label, children }: { label: string; children: ReactNode }) {
+  return <dl className="mform-facts mform-wide" aria-label={label}>{children}</dl>
+}
+
+/** `path`: the value is a file path, set in the monospace font, that wraps only after a slash. */
+export function FactRow({ term, path, children }: { term: string; path?: boolean; children: ReactNode }) {
+  return (
+    <div className="mform-fact">
+      <dt>{term}</dt>
+      <dd data-path={path || undefined}>{path && typeof children === 'string' ? breakAfterSlashes(children) : children}</dd>
+    </div>
+  )
+}
+
+function breakAfterSlashes(path: string): ReactNode[] {
+  return path.split(/(?<=\/)/).flatMap((part, i) => (i ? [<wbr key={i} />, part] : [part]))
+}
+
 /** A short status line: a test result, a pause, a refusal with no field. In a dialog footer it takes a whole row
     above the buttons. A negative notice is an alert; the others are status. */
 export function FormNotice({ tone, children }: { tone: 'positive' | 'negative' | 'warning'; children: ReactNode }) {

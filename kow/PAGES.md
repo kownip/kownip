@@ -586,10 +586,12 @@ tooltip shows while it is narrow (persisted as `kow.rail`).
   most people leave alone, and a grid of `columns` (2 by default) that drops to one column when the group is under
   480px wide (a container query). `Field` puts the label above the control and ties the hint and error to it
   (`aria-describedby`, `aria-invalid`); `wide` spans every column. `ToggleList` and `ToggleRow` are on/off settings as one
-  inset list (`Switch` with its `hint`). `FormNotice` is a status line (positive, negative, warning); in the footer it
+  inset list (`Switch` with its `hint`). `FactList` and `FactRow` show values that cannot change in the dialog (a kind or
+  root path fixed at creation) as the same inset list, a `dl` with the name before each value. Use them in place of a
+  read-only input. `path` sets a file path in the monospace font, and it wraps only after a slash. `FormNotice` is a status line (positive, negative, warning); in the footer it
   takes a row above the buttons. A `FormRow` with `stacked` (label above) fits in a group and gets the same field box;
   `wide` spans every column.
-- Drawers and confirmations: `Drawer` (`variant="modal"` makes it a wide centred dialog; `description` is a line under the `h1` title; `footer` pins buttons under the body; `back` puts a back arrow before the title in place of the close button). Admin forms use the centred dialog, not the side drawer, on the Requests, Releases and Download pages, `ConfirmDialog` (page- or drawer-level; `tone="danger"` for a destructive confirm).
+- Drawers and confirmations: `Drawer` (`variant="modal"` makes it a wide centred dialog; `description` is a line under the `h1` title; `footer` pins buttons under the body; `back` puts a back arrow before the title in place of the close button). Admin forms use the centred dialog, not the side drawer, on the Requests, Releases, Download and Libraries (Edit library) pages, `ConfirmDialog` (page- or drawer-level; `tone="danger"` for a destructive confirm).
 - A list page's root takes `list-page`; its shared rules (states, banner, drawer facts and
   stats, pills, progress cells) live in `components/ListPage.css`, so a new page imports
   nothing from `Libraries.css`.
@@ -672,7 +674,7 @@ in the list) opens by itself; a room entered by itself never opens one. Invite l
 in it: when the page loads or the user signs in and `/lounges/current` names a room, the page enters it by itself
 (`LoungeRoot`), connected as not watching, with no Resume step. Such a room drives no player and opens none: the join
 notice asks, and a player already open stays the person's own until they join (Join, Open player, or a Play of the
-room's title). After Leave or End the page does not enter that room again by itself. Notices name who paused, resumed or skipped (`changed_by`), and stay silent for your own change. The library edit drawer has the switch "Allow sharing in Lounge Rooms" (`lounge_sharing`, sent only when changed).
+room's title). After Leave or End the page does not enter that room again by itself. Notices name who paused, resumed or skipped (`changed_by`), and stay silent for your own change. The Edit library dialog has the switch "Allow sharing in Lounge Rooms" (`lounge_sharing`, sent only when changed).
 
 ## Phone layout (760px and below)
 
