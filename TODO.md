@@ -157,25 +157,19 @@ Design: `docs/usenet-engine.md` (research: `docs/usenet-engine-research.md`; bot
 needs). Base: InfiniDysk's engine crates copied into `src/usenet/`, credited per section 9 of the design. One item at a
 time, after the current title-management and kow work. Each step keeps moss working.
 
-- [ ] **U2. Core: nntp, yenc, nzb.** Copy and adapt InfiniDysk's pool (provider config from moss, a `Metrics` trait,
-  primary/backup providers, next provider on 430), a pure-Rust SIMD yEnc (kernels ported from usenet-rs), NZB parse with
-  repost merge, `LICENSES/infinidysk-MIT.txt`, `LICENSES/usenet-rs-MIT.txt` and a header in every copied file. Gate:
-  the pool tests ported (pipelining, adaptive limit on 502, breaker, hedge); yEnc fuzzed against `yencoding` plus golden
-  vectors captured from rapidyenc; a `src/usenet/` boundary script; `make check`.
-- [ ] **U3. Reader and archive.** `layout` (versioned serde), `reader` with a public constructor and `ReaderOpts`
-  presets (playback, probe, download), `archive` with `MemberReader`, blocking `read_at` with a cancel token. Gate: the
-  stream and archive tests ported; a playback read keeps more than 2 articles in flight; the probe window is non-zero;
-  a stored RAR and a split 7z member read byte-exact through a fake server; `make check`. Speed targets: design section 11.
 - [ ] **U4. Planner and switch-over.** `plan` (PAR2 names with the 95-100 % size guard, name scoring, layouts,
-  members, sample STAT) returning `ImportPlan`; new marker layout format; `engine_usenet.rs` and `storage/stream.rs` on
+  members, sample STAT) returning `ImportPlan`; new marker layout format, with no `server` key (markers name no
+  provider; reads go to the provider pool; design section 1, decided 2026-12-03); `engine_usenet.rs` and `storage/stream.rs` on
   the new code; remove the InfiniDysk dependencies, the Cargo `[patch]` and the in-memory DB. Gate: planner tests on
-  obfuscated, PAR2-named, RAR, 7z and plain NZBs; an on-demand grab end to end on the fake server; the Night of the
-  Living Dead REMUX plays live; on starr one reader does at least 61 MB/s and a seek gets its first byte in under 0.3 s (nzbdav's numbers, design section 11); `cargo tree` shows no infinidysk; `make check`.
+  obfuscated, PAR2-named, RAR, 7z and plain NZBs; an on-demand grab end to end on the fake server; a marker imported through one provider plays after
+  that client is replaced by another provider; the Night of the
+  Living Dead REMUX plays live; on starr one reader does at least 61 MB/s and a seek gets its first byte in under 0.3 s (nzbdav's numbers, design section 11); `cargo tree` shows no infinidysk; `make check`. Also: one `UsenetRuntime` that owns the engine's process-wide state (optimizations.md M-P1-5 group 1, moved here: the new engine gets it from the start; tune the reader preset windows on starr; the probe preset stays strict, and the derived AES key is stored as is (decided 2026-12-04).
 - [ ] **U5. Download mode.** Strict wide-window fetch to disk, PAR2 verify and repair (par2-rs), extraction (stored
   copy, rars, sevenz-rust2, external unrar fallback), keep-it from on-demand. Gate: download, repair and extract tests
   with missing blocks; a download uses more than 2 connections; on starr at least 95 MB/s on the baseline release (design section 11, SABnzbd did 105); `make check`.
 - [ ] **U6. Health checks on the new engine.** Port V2's checker call to `usenet::health`; the job, table and actions
-  stay. Gate: V2's tests pass on the new engine; `make check`.
+  stay. The checker reports step changes as events (a `watch` channel), with no sampling; the per-step timing line
+  in the check log stays (replaces `StepClock`'s 100 ms poll; optimizations.md M-P2-6). Gate: V2's tests pass on the new engine; `make check`.
 - [ ] **U7. WebDAV export.** Read-only `/dav/` (one server with X3: access-key auth, the shared byte server), Range 206, HEAD, PROPFIND depth 0/1, NZB upload; off
   by default. Gate: PROPFIND and Range tests (206, HEAD, bad ranges), auth, a 7z member byte-exact; `make check`.
 - [ ] **U8. SABnzbd API.** nzbdav's modes over moss's queue and history (version, status, get_cats, get_config,
@@ -272,3 +266,39 @@ because each provider must know the callback address before sign-in.
   against a mock that acts like Apple for each of these points. Mark it
   experimental in the UI until someone with an Apple developer account signs in
   with it.
+
+## Optimization report items (agreed 2026-12-04)
+
+Source: `optimizations.md` in this repo (local file; each item's section is the spec). Each item also gets its
+entry in `kownip/docs/` (README section "Recording decisions, changes and verifications"). One commit per item on
+the branch; merge into `main` only when the user asks.
+
+- [ ] **Follow-ups decided 2026-12-04 (after the merge of the four optimization branches).** Gate per line; `make check`.
+  - [ ] `users::set_disabled` also revokes the user's OIDC refresh tokens (run the `SessionsRevoked` hooks), like the
+    admin PATCH does. Gate: a test that disables through `set_disabled` and the refresh grant fails. (Opus)
+  - [ ] SQL identifiers as enums (M-P3-7): `UserFlag`, `TitleTable` and the rest replace `&str` table/column
+    parameters; reuse `kind.table()`. Same branch as the line above. Gate: no `&str` identifier reaches a `format!`
+    SQL string; SQL text unchanged; `make check`. (Opus)
+  - [ ] Port the Linux localmount idle sweep to `platform::timer` (skipped in M-P1-3: it does not compile on macOS).
+    Gate: `cargo check --features fuse` and its tests in the local `rust:1.100.0-slim-bookworm` Docker image.
+  - [ ] `usenet::nntp`: health requests get a reserved share of 1-2 connections, so they cannot starve behind a long
+    download queue (strict lanes stay for the rest). Gate: a pool test where health completes while downloads saturate.
+  - [ ] `usenet::nntp`: a TLS handshake test with a test-only `rcgen` certificate. Gate: the test passes.
+  - [ ] Run the x86_64 yEnc SIMD tests (SSE2, AVX2) on an x86 host (starr, in a Rust container, no providers) before U4.
+    Gate: the yEnc fuzz and golden tests pass there.
+- [ ] **One calendar and HTTP-date implementation on `chrono`** (M-P3-4, Sonnet; after the 2026-12-04 merge). Gate: the
+  five copies and two formatters replaced by `Timestamp` methods; a table test with the edge dates keeps the output bytes;
+  `make check`.
+- [ ] **One lock policy: `parking_lot`** (M-P3-3, Sonnet). The last moss cleanup: start after every branch above is
+  merged (M-C2, M-C3, M-P3-2 included). One module per commit. Gate: no `std::sync::Mutex`/`RwLock` outside
+  `tokio::sync`, no poison helpers, `clippy::await_holding_lock` on; `make check`.
+- [ ] **Test-only production functions** (M-C3 groups 1-3, Opus; with M-C2 after the three batches merge). Gate: per
+  `optimizations.md` M-C3; each missing wire-up reported; no lost coverage; `make check`.
+- [ ] **Remove the lint suppressions that hide problems** (M-P3-2, Sonnet; with M-C2 after the three batches merge).
+  Gate: each allow in the M-P3-2 table gone; `make check` (clippy `-D warnings`).
+- [ ] **Delete unused pub items; turn on `unreachable_pub`** (M-C2, Sonnet). Start only after fix/security-hardening,
+  refactor/background-runtime and fix/moss-small-fixes are merged (it touches files all three edit). Gate: the 24 items
+  and their orphaned helpers gone; `unreachable_pub` warns on nothing; `make check`.
+- [ ] **Drop the prefix indexes on movies and series** (M-P2-5; a separate agent started by the user claims it with
+  its branch and worktree). Gate: SQLite and Postgres query plans before and after, no plan worse; `cargo test
+  platform::db` and `catalog::`; `make check` before merge.
