@@ -332,9 +332,12 @@ paths:
         from the new directory's filesystem at the next start, and finished
         segments already cached stay in the old folder.
 
-        Until accounts exist, this operation is accepted only from a loopback
-        address; any other peer gets `403 loopback_only`. The restriction goes
-        away when `adminToken` is enforced.
+        `KOWNIP_SERVER_TRUSTED_PROXIES` lists the reverse proxies whose
+        `X-Forwarded-For` header kownip reads: IP addresses or CIDR ranges,
+        separated by commas, spaces or new lines. It is stored as one line with
+        each entry once, a range cut to its network address
+        (`10.0.3.7/24` becomes `10.0.3.0/24`), joined with `, `. Empty trusts
+        no proxy. A change applies to the next request.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -3946,10 +3949,8 @@ paths:
         cap exists in the listing; the total is not counted. To narrow the
         listing, request a child's `path`. There is no name filter yet.
 
-        The operation exposes the host's directory names, so it is
-        loopback-only (`403 loopback_only`) until accounts exist, like
-        `patchConfig`, but unlike `patchConfig` the read is gated too: GET is
-        refused from a remote address as well.
+        The operation exposes the host's directory names, so it needs an
+        administrator.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -3978,7 +3979,7 @@ paths:
         "403":
           description: |
             `permission_denied` when the directory cannot be read, or
-            `loopback_only` when the request comes from a non-loopback address.
+            `forbidden` when the caller is not an administrator.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -4984,8 +4985,8 @@ paths:
         subfolders look like libraries, so one odd folder does not turn the
         whole root into a single `library`.
 
-        Like `listDirectories`, it names host directories, so it is
-        loopback-only (`403 loopback_only`) until accounts exist.
+        Like `listDirectories`, it names host directories, so it needs an
+        administrator.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -5014,7 +5015,7 @@ paths:
         "403":
           description: |
             `permission_denied` when the folder cannot be read, or
-            `loopback_only` when the request comes from a non-loopback address.
+            `forbidden` when the caller is not an administrator.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -10413,10 +10414,8 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
     Forbidden:
       description: |
-        The caller is not allowed to do this. Codes seen: `forbidden` (the
-        operation needs an administrator) and `loopback_only` (a config write
-        or a directory listing from a non-loopback address; this stays as a
-        second lock on top of the administrator check).
+        The caller is not allowed to do this (`forbidden`: the operation needs
+        an administrator).
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -11275,7 +11274,6 @@ components:
         - `files_not_writable` (403): The server cannot write to the library folder.
         - `forbidden` (403): The operation needs an administrator.
         - `forbidden_origin` (403): The page origin may not open a Lounge Room socket.
-        - `loopback_only` (403): The operation is open only from a loopback address.
         - `missing_permission` (403): The user lacks a permission the request needs; `details.permission` names it.
         - `online_search_disabled` (403): Online search is turned off for users.
         - `password_signin_off` (403): Password sign-in is off. Sign in with a passkey or a one-time code.
@@ -11426,7 +11424,6 @@ components:
         - files_not_writable
         - forbidden
         - forbidden_origin
-        - loopback_only
         - missing_permission
         - online_search_disabled
         - password_signin_off
@@ -12281,6 +12278,15 @@ components:
         items:
           type: array
           items: { $ref: "#/components/schemas/ConfigSetting" }
+        untrusted_proxy:
+          type: string
+          description: |
+            The last address that sent an `X-Forwarded-For` header but is not
+            in `KOWNIP_SERVER_TRUSTED_PROXIES`, so kownip ignored the header and
+            took that address as the client. Kept in memory: only the last one,
+            since start. Absent when there is none, or when the list now trusts
+            it. If it is your reverse proxy, add it to the list.
+          examples: ["10.0.3.100"]
     ConfigSetting:
       type: object
       description: One setting.
@@ -12526,6 +12532,17 @@ components:
         KOWNIP_SERVER_NAME:
           type: [string, "null"]
           description: The name of this server, shown on the admin dashboard. Empty for none.
+        KOWNIP_SERVER_TRUSTED_PROXIES:
+          type: [string, "null"]
+          description: |
+            The reverse proxies whose `X-Forwarded-For` header kownip reads:
+            IP addresses or CIDR ranges, separated by commas, spaces or new
+            lines. Empty trusts no proxy. Default `127.0.0.0/8, ::1`. A request
+            from a listed address takes its client address from the header
+            (the first entry from the right that is not a listed proxy); a
+            request from any other address keeps its own address and the header
+            is ignored. A value that is not an address or a range is
+            `400 invalid_value`.
         KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE:
           type: [string, "null"]
           description: The scan schedule a new library gets when its create request leaves `scan_schedule` and `scan_interval_s` out, as an interval, a cron schedule or `manual`. Existing libraries keep theirs.

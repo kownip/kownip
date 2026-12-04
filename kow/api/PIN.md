@@ -5,7 +5,7 @@
 `api/sync.sh`.
 
 - `info.version`: 0.46.0
-- moss commit: `ae289e5216737a3b0f7e80d7717fc7a36627a1df` (`merge main into fix/job-results`)
+- moss commit: `7dc53f726f3b0dff947b435531527aaf9d0be380` (`fix(server): resolve the client address behind a trusted proxy`)
 - Copied: 2026-12-04, from a clean working tree (no uncommitted changes under `api/`)
 - Method: `api/sync.sh` copies the file and rewrites this record, as leaned in C2 of `DISCUSSION.md`.
 

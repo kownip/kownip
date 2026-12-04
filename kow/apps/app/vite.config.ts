@@ -25,18 +25,19 @@ export default defineConfig({
     proxy: target
       ? {
           // ws: the lounge socket lives under /api. changeOrigin stays off so the Host header is
-          // the dev origin: moss matches the socket Origin on host and port.
-          '/api': { target, ws: true },
-          '/healthz': target,
-          '/images': target,
-          '/video': target,
+          // the dev origin: moss matches the socket Origin on host and port. xfwd sends
+          // X-Forwarded-For, so moss sees the visitor's address and not this server's.
+          '/api': { target, ws: true, xfwd: true },
+          '/healthz': { target, xfwd: true },
+          '/images': { target, xfwd: true },
+          '/video': { target, xfwd: true },
           // Other apps read the library: /x serves the .strm export's streams, /dav the WebDAV
           // view of the library.
-          '/x': target,
-          '/dav': target,
+          '/x': { target, xfwd: true },
+          '/dav': { target, xfwd: true },
           // The OIDC provider: discovery, keys, authorize, token and the rest.
-          '/.well-known': target,
-          '/oidc': target,
+          '/.well-known': { target, xfwd: true },
+          '/oidc': { target, xfwd: true },
         }
       : undefined,
   },

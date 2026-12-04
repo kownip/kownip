@@ -78,7 +78,11 @@ export interface ServerSetting {
   /** moss's own judgement; every item carries it since spec 0.28.0. settingsModel.ts is the fallback for an older moss. */
   advanced?: boolean
 }
-export interface ServerSettings { items: ServerSetting[] }
+export interface ServerSettings {
+  items: ServerSetting[]
+  /** The last address that sent X-Forwarded-For but is not a trusted proxy. */
+  untrusted_proxy?: string
+}
 /** Keys to change; `null` resets a key to its environment value or default. */
 export type SettingsPatch = Record<string, SettingValue | null>
 

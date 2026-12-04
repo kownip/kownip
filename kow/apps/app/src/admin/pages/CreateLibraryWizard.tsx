@@ -34,8 +34,6 @@ function messageFor(error: unknown): string {
         return 'Pick Movies or Series.'
       case 'invalid_items':
         return 'Pick between 1 and 200 folders.'
-      case 'loopback_only':
-        return 'Looking inside folders works only from the machine running Kownip until accounts exist.'
       case 'permission_denied':
         return 'Kownip cannot read that folder.'
       case 'path_not_found':
