@@ -724,6 +724,7 @@ impl Fixture {
         let mut scanner = Scanner::new(
             Arc::clone(&store),
             Arc::clone(&engine) as Arc<dyn vodengine::Engine>,
+            crate::platform::background::Background::new(),
         );
         scanner.set_clock(Some(Arc::new(move || {
             clock_read.lock().map(|c| *c).unwrap_or_default()
@@ -2706,12 +2707,14 @@ async fn timer_start_stops() {
     timer.now = Arc::new(move || now);
     timer.tick = Duration(MILLISECOND.0);
 
-    let stop = Arc::new(timer).start(CancellationToken::new());
+    let background = crate::platform::background::Background::new();
+    let task = Arc::new(timer).start(&background);
     tokio::time::timeout(WAIT, receiver.recv())
         .await
         .expect("timer did not start a scan")
         .expect("started id");
-    stop.stop().await;
+    background.cancel();
+    task.await.expect("the timer ends");
 
     let before = starter.ids().len();
     tokio::time::sleep(StdDuration::from_millis(20)).await;
@@ -3372,7 +3375,11 @@ async fn slow_marker(f: &Fixture) -> (Arc<Scanner>, catalog::VideoFile, Arc<Atom
         ..vodengine::adapter::EngineOptions::default()
     })
     .expect("engine");
-    let scanner = Arc::new(Scanner::new(Arc::clone(&f.store), Arc::new(engine)));
+    let scanner = Arc::new(Scanner::new(
+        Arc::clone(&f.store),
+        Arc::new(engine),
+        crate::platform::background::Background::new(),
+    ));
     (scanner, file, read)
 }
 

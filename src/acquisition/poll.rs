@@ -22,7 +22,6 @@ use std::time::{Duration, Instant};
 
 use futures_util::FutureExt;
 use tokio::sync::Notify;
-use tokio_util::sync::CancellationToken;
 
 use super::blocklist::Blocklist;
 use super::grab::{state, GrabRecord, GrabStore};
@@ -183,9 +182,13 @@ impl Poller {
 
     /// Puts grabs left `importing` by an earlier stop back to `completed`,
     /// then runs a pass every [`POLL_EVERY`], and [`WAKE_DEBOUNCE`] after a
-    /// wake, until `cancel`.
-    pub fn start(self: Arc<Self>, cancel: CancellationToken) -> tokio::task::JoinHandle<()> {
-        tokio::spawn(async move {
+    /// wake, on `background` until it is cancelled.
+    pub fn start(
+        self: Arc<Self>,
+        background: &crate::platform::background::Background,
+    ) -> tokio::task::JoinHandle<()> {
+        let cancel = background.token();
+        background.spawn(async move {
             match self.grabs.reset_importing(Timestamp::now()).await {
                 Ok(0) => {}
                 Ok(n) => {

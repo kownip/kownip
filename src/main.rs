@@ -4,7 +4,7 @@ use std::net::{IpAddr, SocketAddr};
 use std::sync::Arc;
 
 use moss::admin::dashboard::{Memory, MemoryStats};
-use moss::app::{App, Deps};
+use moss::app::{App, Deps, SHUTDOWN_GRACE};
 use moss::platform::config::{self, Config};
 use moss::platform::logging::Handle;
 use moss::platform::logs;
@@ -18,10 +18,6 @@ mod tests;
 
 #[global_allocator]
 static ALLOC: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
-
-/// How long a graceful shutdown may take before the remaining connections are
-/// force-closed. Go's `serve` used 15 seconds.
-const SHUTDOWN_GRACE: std::time::Duration = std::time::Duration::from_secs(15);
 
 /// Go's `ReadHeaderTimeout`.
 const HEADER_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);

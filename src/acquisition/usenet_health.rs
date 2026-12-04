@@ -1275,21 +1275,22 @@ pub async fn start(scheduler: &Arc<Scheduler>) -> tasks::Result<bool> {
 
 /// The timer: seeds at start and when `wake` fires (after a scan); every
 /// [`EVERY`] takes the playback misses, seeds, and starts the job when a
-/// file is due. Stops when `cancel` fires.
+/// file is due. Runs on `background` until it is cancelled.
 pub fn start_timer(
     scheduler: Arc<Scheduler>,
     schedules: Arc<crate::admin::schedules::Registry>,
     db: Db,
     wake: Arc<Notify>,
-    cancel: CancellationToken,
+    background: &crate::platform::background::Background,
 ) -> tokio::task::JoinHandle<()> {
+    let cancel = background.token();
     schedules.register(
         SCHEDULE_ID,
         "Usenet health check",
         &crate::schedule::Schedule::Every(EVERY),
         true,
     );
-    tokio::spawn(async move {
+    background.spawn(async move {
         if let Err(e) = seed(&db, Timestamp::now().0).await {
             tracing::warn!(error = %e, "usenet health: cannot seed");
         }

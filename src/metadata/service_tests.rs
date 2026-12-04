@@ -2271,7 +2271,10 @@ async fn still_downloads_coalesce_and_preserve_last_view() {
         );
     });
     let service = Arc::new(new_svc(Arc::clone(&store), vec![]));
-    let fetcher = StillDownloads::new(Arc::clone(&service));
+    let fetcher = StillDownloads::new(
+        Arc::clone(&service),
+        crate::platform::background::Background::new(),
+    );
     for _ in 0..5 {
         fetcher.fetch(catalog::OWNER_EPISODE, "episode1");
     }
@@ -2324,7 +2327,8 @@ async fn still_downloads_respect_off_policy() {
             },
         ))),
     );
-    StillDownloads::new(service).fetch(catalog::OWNER_EPISODE, "episode1");
+    StillDownloads::new(service, crate::platform::background::Background::new())
+        .fetch(catalog::OWNER_EPISODE, "episode1");
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     assert_eq!(server.hits(), 0);
     assert!(store

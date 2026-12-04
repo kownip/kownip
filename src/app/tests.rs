@@ -7,6 +7,7 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::value::RawValue;
 use serde_json::{json, Value};
+use tokio_util::sync::CancellationToken;
 
 use crate::admin::settings::store::Store as SettingsStore;
 use crate::catalog;

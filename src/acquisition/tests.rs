@@ -1830,8 +1830,8 @@ mod imports {
             i.importer.clone(),
         ));
         let waker = poller.waker();
-        let cancel = tokio_util::sync::CancellationToken::new();
-        let task = Arc::clone(&poller).start(cancel.clone());
+        let background = crate::platform::background::Background::new();
+        let task = Arc::clone(&poller).start(&background);
         // Let the first (immediate) pass run on an empty store.
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         // A grab with no client: the next pass loses it.
@@ -1852,7 +1852,7 @@ mod imports {
             );
             tokio::time::sleep(std::time::Duration::from_millis(25)).await;
         }
-        cancel.cancel();
+        background.cancel();
         task.await.unwrap();
     }
 
@@ -2692,6 +2692,7 @@ mod request_flow {
                 crate::indexer::client::http_client(),
             ),
             Grabber::new(clients, grabs.clone()),
+            crate::platform::background::Background::new(),
         );
         if let Some(details) = details {
             requests = requests.with_title_details(details);
@@ -4325,6 +4326,7 @@ mod request_settings {
                 crate::indexer::client::http_client(),
             ),
             Grabber::new(clients.clone(), GrabStore::new(db.db().clone())),
+            crate::platform::background::Background::new(),
         )
         .with_library_defaults(clients.clone());
         let user = Actor {

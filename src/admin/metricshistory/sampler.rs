@@ -75,19 +75,17 @@ impl Sampler {
     }
 
     /// Takes the baseline reading, then samples on every interval boundary
-    /// until the returned handle is stopped, which waits for the loop to exit.
-    pub fn start(self: &Arc<Self>) -> Stop {
-        let token = CancellationToken::new();
+    /// on `background` until it is cancelled.
+    pub fn start(
+        self: &Arc<Self>,
+        background: &crate::platform::background::Background,
+    ) -> tokio::task::JoinHandle<()> {
         let this = Arc::clone(self);
-        let loop_token = token.clone();
-        let task = tokio::spawn(async move {
+        let token = background.token();
+        background.spawn(async move {
             this.baseline();
-            this.run(loop_token).await;
-        });
-        Stop {
-            token,
-            task: Mutex::new(Some(task)),
-        }
+            this.run(token).await;
+        })
     }
 
     async fn run(self: Arc<Self>, token: CancellationToken) {
@@ -223,22 +221,5 @@ impl Sampler {
         }
         let busy = 100.0 * (1.0 - (idle_delta as f64 / total_delta as f64));
         Some(busy.clamp(0.0, 100.0))
-    }
-}
-
-/// Stops a started sampler. Calling [`Stop::stop`] again is a no-op.
-pub struct Stop {
-    token: CancellationToken,
-    task: Mutex<Option<tokio::task::JoinHandle<()>>>,
-}
-
-impl Stop {
-    /// Cancels the loop and waits for it to exit.
-    pub async fn stop(&self) {
-        self.token.cancel();
-        let task = self.task.lock().expect("metricshistory: stop lock").take();
-        if let Some(task) = task {
-            let _ = task.await;
-        }
     }
 }

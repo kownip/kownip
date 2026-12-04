@@ -166,6 +166,7 @@ fn export(db: &Db, key: &str, mount: &Path, logged: bool) -> Arc<Nfs> {
             key: key.to_string(),
             mount_path: mount.to_string_lossy().into_owned(),
         },
+        crate::platform::background::Background::new(),
     );
     if !logged {
         return Arc::new(nfs);

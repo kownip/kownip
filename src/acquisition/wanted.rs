@@ -32,7 +32,6 @@ use std::sync::Arc;
 
 use chrono::NaiveDate;
 use serde::{Deserialize, Serialize};
-use tokio_util::sync::CancellationToken;
 
 use super::grab::{GrabRecord, GrabStore};
 use super::search::{Recent, Searcher};
@@ -1074,12 +1073,24 @@ impl Candidate {
 
 // --- the jobs ----------------------------------------------------------------
 
-fn warner(rt: &Runtime) -> impl Fn(String) + Send + Sync {
-    let rt = rt.clone();
-    move |message: String| {
-        let rt = rt.clone();
-        tokio::spawn(async move { rt.warn(&message).await });
-    }
+/// Runs `work` with a warning callback whose messages become job warnings
+/// as they come; every one is written before this returns.
+async fn with_warnings<T, F, Fut>(rt: &Runtime, work: F) -> T
+where
+    F: FnOnce(Box<dyn Fn(String) + Send + Sync>) -> Fut,
+    Fut: std::future::Future<Output = T>,
+{
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<String>();
+    let warn: Box<dyn Fn(String) + Send + Sync> = Box::new(move |message| {
+        let _ = tx.send(message);
+    });
+    let write = async {
+        while let Some(message) = rx.recv().await {
+            rt.warn(&message).await;
+        }
+    };
+    let (out, ()) = tokio::join!(work(warn), write);
+    out
 }
 
 /// Adds the three task kinds to `scheduler`. One attempt only: a retry
@@ -1098,7 +1109,6 @@ pub fn register(scheduler: &Arc<Scheduler>, wanted: &Arc<Wanted>) -> tasks::Resu
             ..Kind::new(name, move |_task, rt| {
                 let wanted = Arc::clone(&wanted);
                 Box::pin(async move {
-                    let warn = warner(&rt);
                     let fail = |e: Error| TaskFailure::plain(e.to_string());
                     match mode {
                         Some(mode) => {
@@ -1106,7 +1116,11 @@ pub fn register(scheduler: &Arc<Scheduler>, wanted: &Arc<Wanted>) -> tasks::Resu
                                 let rt = rt.clone();
                                 move |r: &WantedResult| rt.report(tasks::to_raw(r))
                             };
-                            let result = wanted.search(mode, &report, &warn).await.map_err(fail)?;
+                            let result = with_warnings(&rt, |warn| async move {
+                                wanted.search(mode, &report, &*warn).await
+                            })
+                            .await
+                            .map_err(fail)?;
                             rt.report(tasks::to_raw(&result));
                             rt.set_result(|_| tasks::to_raw(&result)).await;
                         }
@@ -1115,7 +1129,11 @@ pub fn register(scheduler: &Arc<Scheduler>, wanted: &Arc<Wanted>) -> tasks::Resu
                                 let rt = rt.clone();
                                 move |r: &RssResult| rt.report(tasks::to_raw(r))
                             };
-                            let result = wanted.rss(&report, &warn).await.map_err(fail)?;
+                            let result = with_warnings(&rt, |warn| async move {
+                                wanted.rss(&report, &*warn).await
+                            })
+                            .await
+                            .map_err(fail)?;
                             rt.report(tasks::to_raw(&result));
                             rt.set_result(|_| tasks::to_raw(&result)).await;
                         }
@@ -1179,17 +1197,18 @@ pub const TIMERS: [(&str, &str, &str, Duration); 3] = [
 
 /// Starts the three timers: each starts its job every interval (the first
 /// one an interval after the last job of the kind was created, else after
-/// [`FIRST_RUN_AFTER`]), and records its passes in `schedules`. Stops when
-/// `cancel` fires.
+/// [`FIRST_RUN_AFTER`]), and records its passes in `schedules`. Runs on
+/// `background` until it is cancelled.
 pub fn start_timers(
     scheduler: Arc<Scheduler>,
     schedules: Arc<crate::admin::schedules::Registry>,
-    cancel: CancellationToken,
+    background: &crate::platform::background::Background,
 ) -> tokio::task::JoinHandle<()> {
+    let cancel = background.token();
     for (_, id, label, every) in TIMERS {
         schedules.register(id, label, &crate::schedule::Schedule::Every(every), true);
     }
-    tokio::spawn(async move {
+    background.spawn(async move {
         let timers = TIMERS.map(|(job, id, _, every)| {
             let scheduler = Arc::clone(&scheduler);
             let schedules = Arc::clone(&schedules);

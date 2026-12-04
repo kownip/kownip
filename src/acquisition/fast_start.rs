@@ -720,15 +720,16 @@ async fn running_stores() -> Vec<Arc<FastStore>> {
 
 /// The timer: queues every [`Timing::every`] and [`Timing::debounce`] after
 /// the last `saved` wake; sweeps orphans with the first timed pass and then
-/// every [`Timing::sweep_every`]. Stops when `cancel` fires.
+/// every [`Timing::sweep_every`]. Runs on `background` until it is cancelled.
 pub fn start_timer(
     fast: Arc<FastStart>,
     scheduler: Arc<Scheduler>,
     schedules: Arc<crate::admin::schedules::Registry>,
     saved: Arc<Notify>,
     timing: Timing,
-    cancel: CancellationToken,
+    background: &crate::platform::background::Background,
 ) -> tokio::task::JoinHandle<()> {
+    let cancel = background.token();
     let every = Duration(timing.every.as_nanos() as i64);
     schedules.register(
         SCHEDULE_ID,
@@ -736,7 +737,7 @@ pub fn start_timer(
         &crate::schedule::Schedule::Every(every),
         true,
     );
-    tokio::spawn(async move {
+    background.spawn(async move {
         let mut next = tokio::time::Instant::now() + timing.every;
         let mut quiet: Option<tokio::time::Instant> = None;
         let mut swept: Option<tokio::time::Instant> = None;

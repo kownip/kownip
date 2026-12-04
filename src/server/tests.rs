@@ -637,6 +637,7 @@ async fn test_deps() -> DepsFixture {
         requests: Some(Arc::new(crate::acquisition::requests::Requests::from_db(
             db.db().clone(),
             Arc::clone(&store),
+            crate::platform::background::Background::new(),
         ))),
         issues: Some(Arc::new(crate::admin::issues::Service::new(
             crate::admin::issues::Store::new(db.db().clone()),

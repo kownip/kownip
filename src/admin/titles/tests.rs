@@ -1218,7 +1218,11 @@ async fn a_request_monitors_its_title_once_the_title_arrives() {
         .upsert_title_metadata(&mut movie_meta)
         .await
         .unwrap();
-    let requests = Requests::from_db(env.db.db().clone(), Arc::clone(&env.catalog));
+    let requests = Requests::from_db(
+        env.db.db().clone(),
+        Arc::clone(&env.catalog),
+        crate::platform::background::Background::new(),
+    );
     let admin = Actor {
         id: "u1".into(),
         is_admin: true,
@@ -1374,7 +1378,11 @@ async fn closed_or_pending_requests_monitor_nothing() {
         ..crate::catalog::TitleMetadata::default()
     };
     env.catalog.upsert_title_metadata(&mut meta).await.unwrap();
-    let requests = Requests::from_db(env.db.db().clone(), Arc::clone(&env.catalog));
+    let requests = Requests::from_db(
+        env.db.db().clone(),
+        Arc::clone(&env.catalog),
+        crate::platform::background::Background::new(),
+    );
     let r = requests
         .create(
             &Actor {
@@ -1466,7 +1474,11 @@ async fn an_approved_request_monitors_what_it_asks_for() {
     };
     env.catalog.create_movie(&mut movie).await.unwrap();
     let movie_meta = link_metadata(&env, "movies", &movie.id, "movie", "2").await;
-    let requests = Requests::from_db(env.db.db().clone(), Arc::clone(&env.catalog));
+    let requests = Requests::from_db(
+        env.db.db().clone(),
+        Arc::clone(&env.catalog),
+        crate::platform::background::Background::new(),
+    );
     let user = Actor {
         id: "u2".into(),
         is_admin: false,
@@ -1599,6 +1611,7 @@ async fn requested_show(env: &Env) -> (Show, String, crate::acquisition::request
     let requests = crate::acquisition::requests::Requests::from_db(
         env.db.db().clone(),
         Arc::clone(&env.catalog),
+        crate::platform::background::Background::new(),
     );
     (show, meta, requests)
 }
@@ -1859,7 +1872,11 @@ async fn a_film_requests_options_are_written_to_the_title() {
     };
     env.catalog.create_movie(&mut movie).await.unwrap();
     let meta = link_metadata(&env, "movies", &movie.id, "movie", "2").await;
-    let requests = Requests::from_db(env.db.db().clone(), Arc::clone(&env.catalog));
+    let requests = Requests::from_db(
+        env.db.db().clone(),
+        Arc::clone(&env.catalog),
+        crate::platform::background::Background::new(),
+    );
     requests
         .create(
             &T8_ADMIN,

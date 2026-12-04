@@ -76,7 +76,11 @@ async fn scan_rows_match_go() {
     let engine = vodengine::adapter::engine_over_source(source).expect("vod engine");
     let adapter: Arc<dyn vodengine::Engine> = Arc::new(vodengine::adapter::VodAdapter::new(engine));
 
-    let scanner = Arc::new(Scanner::new(Arc::clone(&store), adapter));
+    let scanner = Arc::new(Scanner::new(
+        Arc::clone(&store),
+        adapter,
+        moss::platform::background::Background::new(),
+    ));
     let scheduler = Arc::new(Scheduler::new(
         Arc::new(tasks::Store::new(database.clone())),
         Options::default(),

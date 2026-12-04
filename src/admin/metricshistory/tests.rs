@@ -372,7 +372,7 @@ fn sampler_without_stream_source_leaves_counts_nil() {
 }
 
 #[tokio::test]
-async fn sampler_start_stop_is_idempotent() {
+async fn sampler_stops_when_its_background_is_cancelled() {
     let cpu = Arc::new(FakeCpu::with_procs(
         [(1, Duration::ZERO)].into_iter().collect(),
     ));
@@ -381,9 +381,10 @@ async fn sampler_start_stop_is_idempotent() {
         cpu,
         Arc::new(FakeBytes::new(0)),
     ));
-    let stop = sampler.start();
-    stop.stop().await;
-    stop.stop().await;
+    let background = crate::platform::background::Background::new();
+    let task = sampler.start(&background);
+    background.cancel();
+    task.await.expect("the sampler ends");
 }
 
 // --- the HTTP handler -------------------------------------------------

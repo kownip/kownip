@@ -1496,7 +1496,11 @@ async fn request_env(
         &[&series.id],
     )
     .await;
-    let requests = Requests::from_db(env.db.db().clone(), Arc::clone(&env.catalog));
+    let requests = Requests::from_db(
+        env.db.db().clone(),
+        Arc::clone(&env.catalog),
+        crate::platform::background::Background::new(),
+    );
     (shows, eps, requests)
 }
 
@@ -1788,7 +1792,11 @@ async fn a_film_request_job_is_named_by_the_film_and_its_year() {
         &[],
     )
     .await;
-    let requests = Requests::from_db(env.db.db().clone(), Arc::clone(&env.catalog));
+    let requests = Requests::from_db(
+        env.db.db().clone(),
+        Arc::clone(&env.catalog),
+        crate::platform::background::Background::new(),
+    );
     let slot = super::requests::register(&env.scheduler).unwrap();
     let requests = Arc::new(requests.with_jobs(Arc::clone(&env.scheduler), Arc::clone(&slot)));
     let _ = slot.set(Arc::downgrade(&requests));

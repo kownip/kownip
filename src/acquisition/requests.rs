@@ -1961,6 +1961,8 @@ pub struct Requests {
     access: Option<Arc<dyn crate::platform::identity::Access>>,
     /// Runs searches as `request-search` jobs; `None` searches inline.
     jobs: Option<(Arc<Scheduler>, JobSlot)>,
+    /// Where the follow-up steps and queued searches run.
+    background: crate::platform::background::Background,
 }
 
 impl Requests {
@@ -1972,6 +1974,7 @@ impl Requests {
         quality: QualityStore,
         searcher: Searcher,
         grabber: Grabber,
+        background: crate::platform::background::Background,
     ) -> Requests {
         Requests {
             store,
@@ -1987,6 +1990,7 @@ impl Requests {
             detailed: std::sync::Mutex::new(std::collections::HashSet::new()),
             access: None,
             jobs: None,
+            background,
         }
     }
 
@@ -2033,8 +2037,13 @@ impl Requests {
     }
 
     /// The service over one database and the catalog, with the real
-    /// indexer and client HTTP clients.
-    pub fn from_db(db: Db, catalog: Arc<crate::catalog::Store>) -> Requests {
+    /// indexer and client HTTP clients. Its background work runs on
+    /// `background`.
+    pub fn from_db(
+        db: Db,
+        catalog: Arc<crate::catalog::Store>,
+        background: crate::platform::background::Background,
+    ) -> Requests {
         let clients = crate::admin::acquisition::store::Store::new(db.clone());
         let quality = QualityStore::new(db.clone());
         Requests::new(
@@ -2048,6 +2057,7 @@ impl Requests {
                 crate::indexer::client::http_client(),
             ),
             Grabber::new(clients.clone(), super::grab::GrabStore::new(db)),
+            background,
         )
         .with_library_defaults(clients)
     }
@@ -2293,7 +2303,7 @@ impl Requests {
         // request already shows it as searched.
         let marked = Searching::mark(ids.iter().cloned());
         let this = Arc::clone(self);
-        Some(tokio::spawn(async move {
+        Some(self.background.spawn(async move {
             let _marked = marked;
             this.follow_up(&ids, title_added, false).await;
         }))
@@ -3249,8 +3259,15 @@ impl Requests {
             }
             return self.search_inline(r, &|_| {}).await.0;
         }
-        if tokio::time::timeout(JOB_WAIT, rx).await.is_err() {
-            tracing::warn!(request = %r.id, "requests: the search job did not end in time");
+        let stop = self.background.token();
+        let ended = tokio::select! {
+            ended = tokio::time::timeout(JOB_WAIT, rx) => ended.is_ok(),
+            () = stop.cancelled() => false,
+        };
+        if !ended {
+            if !stop.is_cancelled() {
+                tracing::warn!(request = %r.id, "requests: the search job did not end in time");
+            }
             let mut map = jobs();
             if map.get(&r.id).is_some_and(|s| !s.started) {
                 map.remove(&r.id);
@@ -3272,7 +3289,7 @@ impl Requests {
             .and_then(std::sync::Weak::upgrade);
         match me {
             Some(me) => {
-                tokio::spawn(async move {
+                self.background.spawn(async move {
                     me.run_search(r).await;
                 });
             }
@@ -3893,9 +3910,13 @@ impl Requests {
             .filter(|r| r.options.search || r.searched_at.is_some() || r.updated_at < before)
             .collect();
         let n = due.len();
+        let stop = self.background.token();
         // Each request shows as searched while the sweep is on it (marked
         // by `follow_up` and `run_search`), not while it waits its turn.
         for r in due {
+            if stop.is_cancelled() {
+                break;
+            }
             if Self::unsplit(&r) {
                 self.follow_up(std::slice::from_ref(&r.id), false, false)
                     .await;
@@ -3906,9 +3927,12 @@ impl Requests {
         n
     }
 
-    /// Runs the sweep every [`SWEEP_EVERY`] until `cancel`.
-    pub fn start_sweep(self: Arc<Self>, cancel: CancellationToken) -> tokio::task::JoinHandle<()> {
-        tokio::spawn(async move {
+    /// Runs the sweep every [`SWEEP_EVERY`] until the service's background
+    /// work is cancelled.
+    pub fn start_sweep(self: Arc<Self>) -> tokio::task::JoinHandle<()> {
+        let cancel = self.background.token();
+        let background = self.background.clone();
+        background.spawn(async move {
             let mut tick = tokio::time::interval(SWEEP_EVERY);
             tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
             loop {

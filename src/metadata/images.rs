@@ -515,14 +515,20 @@ async fn set_mode_644(_path: &std::path::Path) -> std::result::Result<(), String
 pub struct StillDownloads {
     service: std::sync::Arc<Service>,
     busy: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<(String, String)>>>,
+    background: crate::platform::background::Background,
 }
 
 impl StillDownloads {
-    /// Creates a downloader for the metadata service.
-    pub fn new(service: std::sync::Arc<Service>) -> Self {
+    /// Creates a downloader for the metadata service; downloads run on
+    /// `background`.
+    pub fn new(
+        service: std::sync::Arc<Service>,
+        background: crate::platform::background::Background,
+    ) -> Self {
         Self {
             service,
             busy: Default::default(),
+            background,
         }
     }
 }
@@ -543,7 +549,7 @@ impl catalog::StillFetcher for StillDownloads {
         }
         let service = self.service.clone();
         let busy = self.busy.clone();
-        tokio::spawn(async move {
+        self.background.spawn(async move {
             struct Guard(
                 std::sync::Arc<std::sync::Mutex<std::collections::HashSet<(String, String)>>>,
                 (String, String),

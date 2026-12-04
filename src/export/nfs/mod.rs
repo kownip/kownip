@@ -135,6 +135,9 @@ pub struct Nfs {
     /// The listener; held while it is started or stopped, so changes apply
     /// one at a time in order.
     running: tokio::sync::Mutex<Option<Running>>,
+    /// Set by [`Nfs::close`] under the `running` lock: a setting change
+    /// applied after it starts nothing.
+    closed: std::sync::atomic::AtomicBool,
     status: Arc<Mutex<ListenerStatus>>,
     schedules: OnceLock<Arc<Registry>>,
     /// The library mount.
@@ -143,19 +146,22 @@ pub struct Nfs {
     /// stay out of.
     roots: Option<Arc<dyn LibraryRoots>>,
     data_dir: String,
+    background: crate::platform::background::Background,
 }
 
 impl Nfs {
     /// The export over the catalog `store` with `settings`; nothing listens
     /// until [`Nfs::apply`]. `access` limits what the key's user sees
     /// (`None`: every library); `opener` opens on-demand files (`None`: the
-    /// process's opener); read bytes are counted by `counter`.
+    /// process's opener); read bytes are counted by `counter`. Setting
+    /// changes apply on `background`.
     pub fn new(
         store: Arc<Store>,
         access: Option<Arc<dyn identity::Access>>,
         counter: Arc<Counter>,
         opener: Option<Arc<dyn Opener>>,
         settings: Settings,
+        background: crate::platform::background::Background,
     ) -> Nfs {
         let keys = Keys::new(store.db().clone());
         let shared = Arc::new(Shared::new(store, access, counter, opener, &settings.key));
@@ -169,11 +175,13 @@ impl Nfs {
             })),
             settings: Mutex::new(settings),
             running: tokio::sync::Mutex::new(None),
+            closed: std::sync::atomic::AtomicBool::new(false),
             shared,
             schedules: OnceLock::new(),
             mount,
             roots: None,
             data_dir: String::new(),
+            background,
         }
     }
 
@@ -243,7 +251,7 @@ impl Nfs {
             self.shared.set_key(&settings.key);
         }
         let nfs = Arc::clone(self);
-        tokio::spawn(async move { nfs.apply().await });
+        self.background.spawn(async move { nfs.apply().await });
     }
 
     /// Something the export shows changed (the tree, library access, a
@@ -270,6 +278,9 @@ impl Nfs {
     pub async fn apply(&self) {
         let needs = self.mount.backend().needs();
         let mut running = self.running.lock().await;
+        if self.closed.load(std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
         let settings = self.settings();
         let want = settings.enabled.then_some(settings.port);
         let listening = running.as_ref().map(|r| r.port);
@@ -356,6 +367,7 @@ impl Nfs {
     /// waits for it.
     pub async fn close(&self) {
         let mut running = self.running.lock().await;
+        self.closed.store(true, std::sync::atomic::Ordering::SeqCst);
         self.mount.set(None).await;
         if let Some(old) = running.take() {
             stop(old).await;

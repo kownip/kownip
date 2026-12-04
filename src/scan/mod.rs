@@ -31,7 +31,7 @@ pub use tasks::{
     failed_probes, job_result, register, start_job, FailedProbe, Starter, JOB_KIND, KIND_PROBE,
     KIND_WALK,
 };
-pub use timer::{Handle as TimerHandle, LibraryLister, TimedStarter, Timer, DEFAULT_TICK};
+pub use timer::{LibraryLister, TimedStarter, Timer, DEFAULT_TICK};
 
 /// How long a removed file is kept before the scan deletes its row.
 pub const DEFAULT_PURGE_GRACE: Duration = Duration(30 * 24 * crate::timestamp::HOUR.0);
@@ -77,8 +77,13 @@ impl std::fmt::Debug for Scanner {
 }
 
 impl Scanner {
-    /// A scanner over `store` and the probe engine.
-    pub fn new(store: Arc<Store>, engine: Arc<dyn crate::vodengine::Engine>) -> Scanner {
+    /// A scanner over `store` and the probe engine; probes run on
+    /// `background`.
+    pub fn new(
+        store: Arc<Store>,
+        engine: Arc<dyn crate::vodengine::Engine>,
+        background: crate::platform::background::Background,
+    ) -> Scanner {
         Scanner {
             store,
             engine,
@@ -87,7 +92,7 @@ impl Scanner {
             after_dir: None,
             lounges: std::sync::OnceLock::new(),
             after_scan: crate::platform::hooks::Hooks::new(),
-            flights: Arc::default(),
+            flights: Arc::new(probe::Flights::new(background)),
         }
     }
 

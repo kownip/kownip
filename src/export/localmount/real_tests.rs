@@ -143,6 +143,7 @@ fn export(db: &Db, port: u16, key: &str, mount: &Path, backend: Arc<dyn MountBac
             key: key.to_string(),
             mount_path: mount.to_string_lossy().into_owned(),
         },
+        crate::platform::background::Background::new(),
     );
     Arc::new(nfs.with_mount(Supervisor::new(backend)))
 }

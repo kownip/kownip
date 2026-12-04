@@ -828,12 +828,12 @@ pub fn register(scheduler: &Arc<Scheduler>, export: &Arc<Export>) -> tasks::Resu
 
 /// Starts the timer: a pass at start, every [`EVERY`], and after each wake
 /// ([`DEBOUNCE`] of quiet, at most [`DEBOUNCE_MAX`] after the first wake).
-/// Stops when `cancel` fires.
+/// Runs on `background` until it is cancelled.
 pub fn start_timer(
     export: Arc<Export>,
     scheduler: Arc<Scheduler>,
     schedules: Arc<Registry>,
-    cancel: CancellationToken,
+    background: &crate::platform::background::Background,
 ) -> tokio::task::JoinHandle<()> {
     schedules.register(
         SCHEDULE_ID,
@@ -843,7 +843,7 @@ pub fn start_timer(
     );
     export.set_schedules(Arc::clone(&schedules));
     let wake = export.wake_signal();
-    tokio::spawn(timer(wake, EVERY.std(), cancel, move || {
+    background.spawn(timer(wake, EVERY.std(), background.token(), move || {
         let export = Arc::clone(&export);
         let scheduler = Arc::clone(&scheduler);
         let schedules = Arc::clone(&schedules);
