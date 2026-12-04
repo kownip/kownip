@@ -85,7 +85,7 @@ chrono-tz = "0.10.4"
 chrono = "0.4.45"
 iana-time-zone = "0.1.65"
 roxmltree = "0.21.2"
-sha1 = "0.10"
+sha1 = { version = "0.10", features = ["compress"] }
 librqbit = { version = "9.1.0", default-features = false, features = ["rust-tls"] }
 
 # The built-in Usenet engine (src/download/engine_usenet.rs): InfiniDysk's crates
@@ -100,6 +100,18 @@ infinidysk-vfs = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa
 rusty-chromaprint = "0.3"
 tower-http = { version = "0.6", default-features = false, features = ["fs"] }
 
+# The in-house Usenet engine (src/usenet/, docs/usenet-engine.md).
+aes = "0.9"
+bytes = "1.12"
+crc32fast = "1.5"
+lzma-rs = { version = "0.3", default-features = false }
+quick_cache = { version = "0.7", default-features = false }
+quick-xml = "0.42"
+rustls = "0.23"
+socket2 = "0.6"
+tokio-rustls = "0.26"
+webpki-roots = "1"
+
 [target.'cfg(target_os = "linux")'.dependencies]
 fuser = { version = "0.19", optional = true }
 rustix = { version = "1", features = ["mount"] }
@@ -110,6 +122,8 @@ tokio = { version = "1", features = ["test-util"] }
 tempfile = "3"
 # The test PAR2 encoder (src/acquisition/usenet_repair_tests.rs).
 md-5 = "0.11"
+# The yEnc decoder's differential oracle (src/usenet/yenc/tests.rs).
+yencoding = "0.3"
 webauthn-authenticator-rs = { version = "0.6.2", default-features = false, features = ["softpasskey"] }
 tokio-tungstenite = "0.29"
 openidconnect = { version = "4", default-features = false }

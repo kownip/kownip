@@ -13,3 +13,4 @@ check:
 	cargo test --locked
 	bash scripts/check-vod-boundary.sh
 	bash scripts/check-mock-boundary.sh
+	bash scripts/check-usenet-boundary.sh
