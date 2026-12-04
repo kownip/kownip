@@ -10,6 +10,8 @@ use super::*;
 use crate::admin::settings::workdir::BoxFuture;
 use crate::catalog::{self, Store};
 use crate::platform::db::dbtest::TestDb;
+use crate::timestamp::Timestamp;
+use tokio_util::sync::CancellationToken;
 
 /// Library roots from a list a test may change.
 struct Roots(std::sync::Mutex<Vec<String>>);
@@ -712,24 +714,21 @@ async fn turning_it_on_needs_a_folder_a_key_and_a_base_url() {
 
 // --- the timer ------------------------------------------------------------
 
-/// Runs [`timer`] with a run counter; returns the counter, the wake and the
-/// cancel token.
+/// Runs [`pass_timer`] with a run counter; returns the counter, the wake and
+/// the cancel token.
 fn counted_timer() -> (Arc<AtomicU64>, Arc<Notify>, CancellationToken) {
     let runs = Arc::new(AtomicU64::new(0));
     let wake = Arc::new(Notify::new());
     let cancel = CancellationToken::new();
     let counter = Arc::clone(&runs);
-    tokio::spawn(timer(
-        Arc::clone(&wake),
-        EVERY.std(),
-        cancel.clone(),
-        move || {
+    tokio::spawn(
+        pass_timer(Arc::clone(&wake)).run(None, cancel.clone(), move |_| {
             let counter = Arc::clone(&counter);
             async move {
                 counter.fetch_add(1, Ordering::SeqCst);
             }
-        },
-    ));
+        }),
+    );
     (runs, wake, cancel)
 }
 
