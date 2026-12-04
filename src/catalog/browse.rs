@@ -1993,10 +1993,18 @@ fn parse_list_query(raw: &str, default_sort: TitleSort) -> R<ListQuery> {
         if !value.is_empty() {
             sort = parse_title_sort(value).ok_or_else(|| {
                 api::Invalid::new("sort", api::Expected::OneOf, api::Got::Unknown)
-                    .allowed(["added_desc", "release_desc", "rating_desc", "title"])
+                    .allowed([
+                        "added_desc",
+                        "release_desc",
+                        "rating_desc",
+                        "episode_added_desc",
+                        "episode_aired_desc",
+                        "title",
+                    ])
                     .error(
                         api::ErrorCode::InvalidSort,
-                        "sort must be added_desc, release_desc, rating_desc or title",
+                        "sort must be added_desc, release_desc, rating_desc, \
+                         episode_added_desc, episode_aired_desc or title",
                     )
             })?;
         }

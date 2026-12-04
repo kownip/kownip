@@ -145,6 +145,36 @@ async fn titles_pages_with_has_more() {
     assert!(reply.json()["next_cursor"].is_null());
 }
 
+/// Both episode sorts are accepted on both lists, and their cursors page.
+#[tokio::test]
+async fn titles_accept_the_episode_sorts() {
+    let env = env().await;
+    let (_, _, shows) = seed_titles(&env).await;
+
+    let reply = env
+        .get("/api/v1/titles?limit=2&sort=episode_added_desc")
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(reply.titles(), vec!["Delta", "Charlie"]);
+    let cursor = reply.next_cursor().expect("cursor");
+    let reply = env
+        .get(&format!(
+            "/api/v1/titles?limit=2&sort=episode_added_desc&cursor={cursor}"
+        ))
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(reply.titles(), vec!["Bravo", "Alpha"]);
+
+    let reply = env
+        .get(&format!(
+            "/api/v1/libraries/{}/titles?sort=episode_aired_desc",
+            shows.id
+        ))
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(reply.titles(), vec!["Delta"]);
+}
+
 #[tokio::test]
 async fn titles_sort_and_filter_errors() {
     let env = env().await;
