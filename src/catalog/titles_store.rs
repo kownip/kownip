@@ -518,8 +518,9 @@ impl Store {
     }
 
     /// The cached titles no library holds and no request wants, with the
-    /// bytes of their stored guide images and when each was last used (the
-    /// later of its fetch and the last view of one of its images).
+    /// bytes of their stored images (the title row's own art and its child
+    /// rows' images: season posters, guide stills) and when each was last
+    /// used (the later of its fetch and the last view of one of its images).
     pub async fn cache_titles(&self) -> Result<Vec<CachedTitle>> {
         let free = "t.kind IN (?, ?) AND t.parent_id IS NULL AND t.wanted = ? \
              AND NOT EXISTS (SELECT 1 FROM movies m WHERE m.metadata_id = t.id) \
@@ -549,19 +550,30 @@ impl Store {
         let rows = self
             .db
             .query(&self.q(&format!(
-                "SELECT g.parent_id AS title_id, i.size_bytes, i.last_viewed_at \
+                "SELECT g.id AS row_id, g.parent_id, i.size_bytes, i.last_viewed_at \
                  FROM images i JOIN titles_metadata g ON g.id = i.owner_id \
-                 WHERE i.owner_kind = ? AND g.parent_id IN \
-                 (SELECT t.id FROM titles_metadata t WHERE {free})"
+                 WHERE i.owner_kind = ? AND (g.id IN \
+                 (SELECT t.id FROM titles_metadata t WHERE {free}) OR g.parent_id IN \
+                 (SELECT t.id FROM titles_metadata t WHERE {free}))"
             )))
             .bind(OWNER_METADATA)
+            .bind(TITLE_MOVIE)
+            .bind(TITLE_SERIES)
+            .bind(false)
             .bind(TITLE_MOVIE)
             .bind(TITLE_SERIES)
             .bind(false)
             .fetch_all(&self.db)
             .await?;
         for row in &rows {
-            let id: String = row.get("title_id")?;
+            // A free title row has no parent; an image on it counts for it,
+            // an image on a child row for the child's parent.
+            let own: String = row.get("row_id")?;
+            let id = if titles.contains_key(&own) {
+                own
+            } else {
+                row.get::<Option<String>>("parent_id")?.unwrap_or_default()
+            };
             let Some(title) = titles.get_mut(&id) else {
                 continue;
             };
@@ -590,22 +602,24 @@ impl Store {
     }
 
     /// Deletes titles_metadata rows that no library item links to and nobody
-    /// wants, with their
-    /// index entries. Returns how many it deleted and the files of the guide
-    /// images that went with them, for the caller to remove.
+    /// wants, with their index entries. Returns how many it deleted and the
+    /// files of the images that went with them (the row's own art and its
+    /// child rows' images), for the caller to remove.
     pub async fn delete_title_metadata(&self, ids: &[String]) -> Result<DeletedTitles> {
         let mut out = DeletedTitles::default();
         for id in ids {
             let mut tx = self.db.begin().await?;
-            // The images of its guide episodes go with it.
-            let owners = "owner_kind = ? AND owner_id IN \
-                 (SELECT id FROM titles_metadata WHERE parent_id = ? \
-                  AND NOT EXISTS (SELECT 1 FROM movies WHERE metadata_id = ?) \
-                  AND NOT EXISTS (SELECT 1 FROM series WHERE metadata_id = ?)) \
+            // Its own art and the images of its child rows (season
+            // posters, guide stills) go with it.
+            let owners = "owner_kind = ? AND (owner_id = ? OR owner_id IN \
+                 (SELECT id FROM titles_metadata WHERE parent_id = ?)) \
+                 AND NOT EXISTS (SELECT 1 FROM movies WHERE metadata_id = ?) \
+                 AND NOT EXISTS (SELECT 1 FROM series WHERE metadata_id = ?) \
                  AND NOT EXISTS (SELECT 1 FROM titles_metadata w WHERE w.id = ? AND w.wanted = ?)";
             let rows = tx
                 .query(&self.q(&format!("SELECT file_path FROM images WHERE {owners}")))
                 .bind(OWNER_METADATA)
+                .bind(id.clone())
                 .bind(id.clone())
                 .bind(id.clone())
                 .bind(id.clone())
@@ -620,6 +634,7 @@ impl Store {
             }
             tx.query(&self.q(&format!("DELETE FROM images WHERE {owners}")))
                 .bind(OWNER_METADATA)
+                .bind(id.clone())
                 .bind(id.clone())
                 .bind(id.clone())
                 .bind(id.clone())

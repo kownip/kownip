@@ -230,6 +230,8 @@ pub mod state {
     pub const DECLINED: &str = "declined";
     /// Cancelled by the requester or an administrator.
     pub const CANCELLED: &str = "cancelled";
+    /// Every state, in the order a request moves through them.
+    pub const ALL: [&str; 6] = [PENDING, WANTED, GRABBED, AVAILABLE, DECLINED, CANCELLED];
 }
 
 /// The `monitor` values of a series request. Each picks episodes with the
@@ -419,6 +421,14 @@ pub trait Titles: Send + Sync {
         _series_type: &str,
     ) -> Result<(), String> {
         Ok(())
+    }
+    /// The request art kinds (poster, backdrop, logo) stored for each of
+    /// the titles `ids`, read at once. A title with none is absent.
+    async fn stored_art(
+        &self,
+        _ids: &[&str],
+    ) -> Result<std::collections::HashMap<String, Vec<String>>, String> {
+        Ok(std::collections::HashMap::new())
     }
 }
 
@@ -672,7 +682,23 @@ impl Titles for crate::catalog::Store {
             .map(|_| ())
             .map_err(|e| e.to_string())
     }
+
+    async fn stored_art(
+        &self,
+        ids: &[&str],
+    ) -> Result<std::collections::HashMap<String, Vec<String>>, String> {
+        self.metadata_image_kinds(ids, &REQUEST_ART)
+            .await
+            .map_err(|e| e.to_string())
+    }
 }
+
+/// The image kinds a request shows, as its image route names them.
+pub const REQUEST_ART: [&str; 3] = [
+    crate::catalog::IMAGE_POSTER,
+    crate::catalog::IMAGE_BACKDROP,
+    crate::catalog::IMAGE_LOGO,
+];
 
 /// Fetches a title's full details from its metadata provider.
 #[async_trait]
@@ -719,6 +745,22 @@ impl TitleDetails for crate::metadata::Service {
             Some(e) => Err(e.to_string()),
             None => Ok(()),
         }
+    }
+}
+
+/// Fetches the art of a requested title in the background.
+#[async_trait]
+pub trait TitleArt: Send + Sync {
+    /// Queues the download of the poster, backdrop and logo of the
+    /// titles_metadata row `id` onto that row. Returns once the work is
+    /// queued, not done.
+    async fn queue(&self, id: &str) -> Result<(), String>;
+}
+
+#[async_trait]
+impl TitleArt for crate::metadata::Tasks {
+    async fn queue(&self, id: &str) -> Result<(), String> {
+        self.queue_title_art(id).await.map_err(|e| e.to_string())
     }
 }
 
@@ -900,21 +942,59 @@ impl RequestStore {
         row.as_ref().map(scan).transpose()
     }
 
-    /// The requests of `user_id` (every request when `None`), newest first.
-    pub async fn list(&self, user_id: Option<&str>) -> Result<Vec<RequestRecord>, db::Error> {
-        let rows = match user_id {
-            Some(user) => {
-                let sql = format!(
-                    "SELECT {COLUMNS} FROM requests WHERE user_id = ? ORDER BY created_at DESC, id"
-                );
-                self.db.query(&sql).bind(user).fetch_all(&self.db).await?
-            }
-            None => {
-                let sql = format!("SELECT {COLUMNS} FROM requests ORDER BY created_at DESC, id");
-                self.db.query(&sql).fetch_all(&self.db).await?
-            }
+    /// The requests `filter` picks, with how many there are before its
+    /// limit. Only pending requests (the approval queue) come oldest first,
+    /// by creation; any other pick comes most recently changed first.
+    pub async fn list(&self, filter: &ListFilter<'_>) -> Result<Listed, db::Error> {
+        let mut conds: Vec<String> = Vec::new();
+        if filter.user_id.is_some() {
+            conds.push("user_id = ?".into());
+        }
+        if !filter.states.is_empty() {
+            conds.push(format!(
+                "state IN ({})",
+                vec!["?"; filter.states.len()].join(", ")
+            ));
+        }
+        let clause = if conds.is_empty() {
+            String::new()
+        } else {
+            format!(" WHERE {}", conds.join(" AND "))
         };
-        rows.iter().map(scan).collect()
+        let order = if filter.states == [state::PENDING] {
+            "created_at, id"
+        } else {
+            "updated_at DESC, id"
+        };
+        let limit = if filter.limit.is_some() {
+            " LIMIT ?"
+        } else {
+            ""
+        };
+        let bind = |sql: &str| {
+            let mut q = self.db.query(sql);
+            if let Some(user) = filter.user_id {
+                q = q.bind(user.to_string());
+            }
+            for s in filter.states {
+                q = q.bind(s.to_string());
+            }
+            q
+        };
+        let count = bind(&format!("SELECT COUNT(*) AS n FROM requests{clause}"))
+            .fetch_one(&self.db)
+            .await?;
+        let total: i64 = count.get("n")?;
+        let sql = format!("SELECT {COLUMNS} FROM requests{clause} ORDER BY {order}{limit}");
+        let mut q = bind(&sql);
+        if let Some(limit) = filter.limit {
+            q = q.bind(i64::from(limit));
+        }
+        let rows = q.fetch_all(&self.db).await?;
+        Ok(Listed {
+            items: rows.iter().map(scan).collect::<Result<_, _>>()?,
+            total,
+        })
     }
 
     /// The open requests (pending, wanted, grabbed) for the title
@@ -1839,6 +1919,26 @@ fn search_note(result: &JobResult) -> Option<String> {
     })
 }
 
+/// Which requests [`RequestStore::list`] reads.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct ListFilter<'a> {
+    /// Only this user's; `None` reads everyone's.
+    pub user_id: Option<&'a str>,
+    /// Only requests in these states (see [`state`]); empty reads all.
+    pub states: &'a [&'a str],
+    /// At most this many.
+    pub limit: Option<u32>,
+}
+
+/// What [`RequestStore::list`] read.
+#[derive(Debug)]
+pub struct Listed {
+    /// The requests, at most the filter's limit.
+    pub items: Vec<RequestRecord>,
+    /// How many requests the filter picks, before its limit.
+    pub total: i64,
+}
+
 /// Runs requests.
 pub struct Requests {
     store: RequestStore,
@@ -1853,6 +1953,8 @@ pub struct Requests {
     defaults: Option<crate::admin::acquisition::store::Store>,
     /// Fetches the details of a title only seen in a search.
     details: Option<Arc<dyn TitleDetails>>,
+    /// Fetches a requested title's art, so the request shows it.
+    art: Option<Arc<dyn TitleArt>>,
     /// The titles whose details were fetched, so each is fetched once.
     detailed: std::sync::Mutex<std::collections::HashSet<String>>,
     /// Which libraries a user may see; `None` lets everyone see all.
@@ -1881,6 +1983,7 @@ impl Requests {
             grabber,
             defaults: None,
             details: None,
+            art: None,
             detailed: std::sync::Mutex::new(std::collections::HashSet::new()),
             access: None,
             jobs: None,
@@ -1911,6 +2014,12 @@ impl Requests {
     /// when the row lacks them.
     pub fn with_title_details(mut self, details: Arc<dyn TitleDetails>) -> Requests {
         self.details = Some(details);
+        self
+    }
+
+    /// Queues the download of a title's art on `art` when it is requested.
+    pub fn with_title_art(mut self, art: Arc<dyn TitleArt>) -> Requests {
+        self.art = Some(art);
         self
     }
 
@@ -1952,6 +2061,18 @@ impl Requests {
 
     fn approval(&self) -> bool {
         self.approval.load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    /// The request art kinds (see [`REQUEST_ART`]) stored for each of the
+    /// titles `ids`, in one read.
+    pub async fn title_art(
+        &self,
+        ids: &[&str],
+    ) -> Result<std::collections::HashMap<String, Vec<String>>, String> {
+        let mut ids = ids.to_vec();
+        ids.sort_unstable();
+        ids.dedup();
+        self.titles.stored_art(&ids).await
     }
 
     /// The store, for the routes.
@@ -2466,6 +2587,14 @@ impl Requests {
         }
         if let Err(e) = self.titles.set_wanted(&new.metadata_id, true).await {
             tracing::warn!(title = %new.metadata_id, error = %e, "requests: cannot mark the title wanted");
+        }
+        // The art goes on the metadata row, which the library row (if any)
+        // shares: a title already in a library has it, and the task then
+        // asks no provider.
+        if let Some(art) = &self.art {
+            if let Err(e) = art.queue(&new.metadata_id).await {
+                tracing::warn!(title = %new.metadata_id, error = %e, "requests: cannot queue the title's art");
+            }
         }
         let mut title_id = in_library.map(|t| t.id);
         let mut title_added = false;

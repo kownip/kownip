@@ -277,7 +277,7 @@ impl Service {
             }
         }
 
-        match super::titles::link_title(
+        let meta = match super::titles::link_title(
             self,
             catalog::OWNER_MOVIE,
             movie_id,
@@ -285,13 +285,18 @@ impl Service {
         )
         .await
         {
-            Ok(meta) => {
-                super::titles::keep_title_ids(self, catalog::OWNER_MOVIE, &meta, &merged.other_ids)
-                    .await
-            }
+            Ok(meta) => meta,
             Err(e) => return (Some(Outcome::Matched), Some(e)),
-        }
-        if let Err(e) = self.refresh_images(movie_id, &merged, cancel).await {
+        };
+        super::titles::keep_title_ids(self, catalog::OWNER_MOVIE, &meta, &merged.other_ids).await;
+        // The art goes on the title's metadata row, shared by every library
+        // that holds the film.
+        let (owner_kind, owner_id) =
+            catalog::image_owner::art_owner(catalog::OWNER_MOVIE, movie_id, Some(&meta));
+        if let Err(e) = self
+            .refresh_images(owner_kind, &owner_id, &merged, cancel)
+            .await
+        {
             return (Some(Outcome::Matched), Some(e));
         }
         // Downloads fail quietly on cancel; surface it so callers stop.
