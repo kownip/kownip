@@ -11,7 +11,6 @@
 use std::collections::BTreeMap;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, Mutex};
-use std::time::Duration as StdDuration;
 
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
@@ -187,6 +186,9 @@ pub(super) struct JobBuf {
     pub(super) id: String,
     flush: tokio::sync::Mutex<()>,
     state: Mutex<JobBufState>,
+    /// Told once the job's last running task has ended and the buffer is
+    /// flushed.
+    released: Notify,
 }
 
 #[derive(Default)]
@@ -206,6 +208,7 @@ impl JobBuf {
             id: id.to_string(),
             flush: tokio::sync::Mutex::new(()),
             state: Mutex::new(JobBufState::default()),
+            released: Notify::new(),
         }
     }
 }
@@ -960,26 +963,19 @@ impl Scheduler {
             self.wait_idle().await;
             return;
         }
-        {
-            if let Ok(mut inner) = self.inner.lock() {
-                inner.closing = true;
-            }
-        }
+        self.inner_even_poisoned().closing = true;
         self.loop_stop.cancel();
-        while self.loop_running.load(Ordering::SeqCst) {
+        loop {
             let done = self.loop_done.notified();
-            tokio::select! {
-                _ = done => {}
-                _ = tokio::time::sleep(StdDuration::from_millis(1)) => {}
-            }
+            tokio::pin!(done);
+            done.as_mut().enable();
             if !self.loop_running.load(Ordering::SeqCst) {
                 break;
             }
+            done.await;
         }
-        if let Ok(inner) = self.inner.lock() {
-            for run in inner.running.values() {
-                run.cancel_with(Cause::Shutdown);
-            }
+        for run in self.inner_even_poisoned().running.values() {
+            run.cancel_with(Cause::Shutdown);
         }
         self.wait_idle().await;
         self.flush_stop.cancel();
@@ -992,19 +988,22 @@ impl Scheduler {
 
     async fn wait_idle(self: &Arc<Self>) {
         loop {
-            let running = match self.inner.lock() {
-                Ok(inner) => inner.running.len(),
-                Err(_) => 0,
-            };
-            if running == 0 {
+            let idle = self.idle.notified();
+            tokio::pin!(idle);
+            idle.as_mut().enable();
+            if self.inner_even_poisoned().running.is_empty() {
                 return;
             }
-            let idle = self.idle.notified();
-            tokio::select! {
-                _ = idle => {}
-                _ = tokio::time::sleep(StdDuration::from_millis(5)) => {}
-            }
+            idle.await;
         }
+    }
+
+    /// The scheduler state, also after a holder panicked: shutdown must
+    /// still see the running tasks.
+    fn inner_even_poisoned(&self) -> std::sync::MutexGuard<'_, Inner> {
+        self.inner
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
     // --- workers -------------------------------------------------------
@@ -1446,6 +1445,32 @@ impl Scheduler {
             buffer
         };
         self.flush_job(&buffer).await;
+        buffer.released.notify_waiters();
+    }
+
+    /// Returns once no task of job `id` runs: at once when none runs now,
+    /// else when the last running one has ended and its outcome is stored.
+    pub async fn until_job_idle(&self, id: &str) {
+        let buffer = match self.jobs.lock() {
+            Ok(jobs) => jobs.get(id).cloned(),
+            Err(poisoned) => poisoned.into_inner().get(id).cloned(),
+        };
+        let Some(buffer) = buffer else {
+            return;
+        };
+        let released = buffer.released.notified();
+        tokio::pin!(released);
+        released.as_mut().enable();
+        let held = match self.jobs.lock() {
+            Ok(jobs) => jobs.get(id).is_some_and(|b| Arc::ptr_eq(b, &buffer)),
+            Err(poisoned) => poisoned
+                .into_inner()
+                .get(id)
+                .is_some_and(|b| Arc::ptr_eq(b, &buffer)),
+        };
+        if held {
+            released.await;
+        }
     }
 
     async fn flush_job(self: &Arc<Self>, buffer: &Arc<JobBuf>) {
