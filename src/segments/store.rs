@@ -543,6 +543,25 @@ pub async fn segment_libraries(db: &Db) -> Result<Vec<(String, String)>> {
         .collect()
 }
 
+/// Each shows and movies library with the time its latest scan finished
+/// (0: never).
+pub async fn segment_library_scans(db: &Db) -> Result<std::collections::HashMap<String, i64>> {
+    let rows = db
+        .query("SELECT id, last_scan_at FROM libraries WHERE kind IN (?, ?)")
+        .bind(crate::catalog::KIND_SHOWS)
+        .bind(crate::catalog::KIND_MOVIES)
+        .fetch_all(db)
+        .await?;
+    rows.iter()
+        .map(|r| {
+            Ok((
+                r.get("id")?,
+                r.get::<Option<i64>>("last_scan_at")?.unwrap_or(0),
+            ))
+        })
+        .collect()
+}
+
 /// A library's kind, if it exists.
 pub async fn library_kind(db: &Db, library_id: &str) -> Result<Option<String>> {
     let row = db

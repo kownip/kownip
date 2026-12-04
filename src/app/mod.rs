@@ -485,10 +485,16 @@ impl App {
         }));
         let sampler = Arc::new(sampler);
 
-        // 13. the admission limiter.
+        // 13. the admission limiter. The last viewer leaving wakes the
+        // scheduler: the segments lane governor opens.
+        let dispatch_wake = Arc::new(tokio::sync::Notify::new());
         let limit = Arc::new(
             admission::Limiter::new(cfg.transcode_max_streams, cfg.transcode_max_concurrent, ttl)
-                .with_on_reject(Arc::clone(&transcode.rejected)),
+                .with_on_reject(Arc::clone(&transcode.rejected))
+                .with_on_idle({
+                    let wake = Arc::clone(&dispatch_wake);
+                    Arc::new(move || wake.notify_one())
+                }),
         );
 
         // 14. the activity recorder, with the transcode chain: activity, then
@@ -692,7 +698,7 @@ impl App {
             Arc::clone(&server_zone),
             {
                 let limit = Arc::clone(&limit);
-                Arc::new(move || limit.active() > 0)
+                Arc::new(move || limit.busy_until())
             },
         ));
         let scheduler = Arc::new(Scheduler::new(
@@ -703,6 +709,7 @@ impl App {
                 age_after: Some(age_after),
                 on_start: Some(task_hooks.on_start),
                 on_finish: Some(task_hooks.on_finish),
+                wake: Some(Arc::clone(&dispatch_wake)),
                 ..tasks::Options::default()
             },
         ));
@@ -1041,9 +1048,17 @@ impl App {
                 &schedule,
                 true,
             );
-            let zone = Arc::clone(&server_zone);
-            let token = background.token();
-            background.spawn(async move { t.run_timed(schedule, zone, token).await });
+            let scanned = Arc::new(tokio::sync::Notify::new());
+            {
+                let scanned = Arc::clone(&scanned);
+                scanner.add_after_scan(Arc::new(move || scanned.notify_one()));
+            }
+            t.start_timed(
+                crate::schedule::Live::new(schedule, Arc::clone(&server_zone)),
+                scanned,
+                Arc::clone(&schedules),
+                &background,
+            );
         }
         if let Some(c) = community {
             let token = background.token();
@@ -1305,6 +1320,7 @@ impl App {
             signin: Arc::clone(&signin),
             library_scan_schedule: Arc::clone(&library_scan_schedule),
             zone: Arc::clone(&server_zone),
+            dispatch_wake: Arc::clone(&dispatch_wake),
             changes: Arc::clone(&metadata_tasks),
             metadata_service: Arc::clone(&service),
             sweep: Arc::clone(&sweep_live),
@@ -1718,6 +1734,8 @@ struct SettingsApplier {
     server_name: Arc<Live<String>>,
     library_scan_schedule: Arc<Live<String>>,
     zone: Arc<crate::schedule::ServerZone>,
+    /// The scheduler's dispatch wake: a new time zone moves the quiet hours.
+    dispatch_wake: Arc<tokio::sync::Notify>,
     changes: Arc<metadata::Tasks>,
     metadata_service: Arc<metadata::Service>,
     /// The title sweep's schedule.
@@ -1854,6 +1872,7 @@ impl Applier for SettingsApplier {
                 self.changes.zone_changed();
                 self.sweep.zone_changed();
                 self.prune.zone_changed();
+                self.dispatch_wake.notify_one();
             }
             _ => {}
         }

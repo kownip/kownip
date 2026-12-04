@@ -795,6 +795,52 @@ async fn governor_sets_capacity() {
     h.stop().await;
 }
 
+/// Closes the disk lane until `opens`, a time on the harness clock.
+struct ClockGovernor {
+    clock: std::sync::OnceLock<Arc<FakeClock>>,
+    opens: Timestamp,
+}
+
+impl Governor for ClockGovernor {
+    fn capacity(&self, lane: &str, configured: i64) -> i64 {
+        let now = self.clock.get().map_or(0, |clock| clock.current().0);
+        if lane == LANE_DISK && now < self.opens.0 {
+            0
+        } else {
+            configured
+        }
+    }
+
+    fn next_change(&self, now: Timestamp) -> Option<Timestamp> {
+        (now.0 < self.opens.0).then_some(self.opens)
+    }
+}
+
+#[tokio::test]
+async fn a_lane_that_opens_on_the_clock_runs_its_tasks_without_a_wake() {
+    let g = Gate::new();
+    let mut kind = owned_kind("d", g.handler());
+    kind.lanes = vec![LANE_DISK.to_string()];
+    let gov = Arc::new(ClockGovernor {
+        clock: std::sync::OnceLock::new(),
+        opens: Timestamp(1_700_000_000_000 + MINUTE.0 / 1_000_000),
+    });
+    let h = Harness::with_governor(
+        LaneSizes::default(),
+        vec![kind],
+        Some(Arc::clone(&gov) as Arc<dyn Governor>),
+    )
+    .await;
+    let _ = gov.clock.set(Arc::clone(&h.clock));
+    h.run();
+    h.enqueue(Priority::Normal, vec![nt("d", "1")]).await;
+    g.expect_quiet().await;
+    h.advance(MINUTE);
+    g.expect_start(&["1"]).await;
+    g.release();
+    h.stop().await;
+}
+
 /// A handler that always fails and records when it ran and at what priority.
 struct Flaky {
     calls: Mutex<Vec<(Timestamp, Priority)>>,

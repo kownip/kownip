@@ -156,7 +156,10 @@ fn governor_closes_only_the_segments_lane() {
         Governor::new(
             QuietHours::parse("01:00-05:00").unwrap(),
             Arc::new(ServerZone::default()),
-            Arc::new(move || busy.load(std::sync::atomic::Ordering::Relaxed)),
+            Arc::new(move || {
+                busy.load(std::sync::atomic::Ordering::Relaxed)
+                    .then_some(Timestamp(i64::MAX))
+            }),
         )
         .with_clock(Arc::new(move || {
             Timestamp(now.load(std::sync::atomic::Ordering::Relaxed))
@@ -190,6 +193,47 @@ fn governor_closes_only_the_segments_lane() {
     gov.set_quiet(None);
     at(12);
     assert_eq!(gov.capacity(sched::LANE_SEGMENTS, 1), 1, "no quiet hours");
+}
+
+#[test]
+fn governor_plans_its_next_change() {
+    use sched::Governor as _;
+    let busy_until = Arc::new(std::sync::atomic::AtomicI64::new(0));
+    let gov = {
+        let busy_until = Arc::clone(&busy_until);
+        Governor::new(
+            QuietHours::parse("01:00-05:00").unwrap(),
+            Arc::new(ServerZone::default()),
+            Arc::new(move || {
+                let at = busy_until.load(std::sync::atomic::Ordering::Relaxed);
+                (at > 0).then_some(Timestamp(at))
+            }),
+        )
+    };
+    let hour = |h: i64| Timestamp(h * 3_600_000);
+    assert_eq!(
+        gov.next_change(hour(2)),
+        Some(hour(5)),
+        "the quiet hours end"
+    );
+    assert_eq!(
+        gov.next_change(hour(12)),
+        Some(hour(25)),
+        "they start the next day"
+    );
+    busy_until.store(hour(13).0, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(
+        gov.next_change(hour(12)),
+        Some(hour(13)),
+        "playback ends first"
+    );
+    gov.set_quiet(None);
+    busy_until.store(0, std::sync::atomic::Ordering::Relaxed);
+    assert_eq!(
+        gov.next_change(hour(12)),
+        None,
+        "nothing changes on the clock"
+    );
 }
 
 #[test]
@@ -573,7 +617,7 @@ async fn job_compares_a_stored_season_and_resolves_it() {
     assert_eq!(off.tasks_total, 1, "{off:?}");
 
     // The scan hand-off: a scan that finishes after the first look plans the
-    // library once.
+    // library once (the scanner's after-scan hook runs it).
     let latest = |sched: Arc<Scheduler>| async move {
         sched
             .store()
@@ -589,21 +633,10 @@ async fn job_compares_a_stored_season_and_resolves_it() {
         Some(off.id.clone()),
         "first look only records"
     );
-    tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-    scheduler
-        .start_job(
-            &sched::JobSpec {
-                kind: crate::scan::JOB_KIND.to_string(),
-                key: "lib".to_string(),
-                subject: None,
-                priority: Priority::Normal,
-                created_by: String::new(),
-                params: None,
-            },
-            vec![],
-        )
+    crate::catalog::Store::new(db.db().clone())
+        .touch_scan("lib", Timestamp::now())
         .await
-        .expect("scan job");
+        .expect("a scan finishes");
     t.after_scans(&mut seen).await.unwrap();
     let planned = latest(Arc::clone(&scheduler)).await.expect("plan");
     assert_ne!(planned, off.id, "a finished scan starts a plan");

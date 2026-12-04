@@ -69,6 +69,10 @@ pub struct Options {
     pub on_finish: Option<FinishHook>,
     /// `runtime.GOMAXPROCS`; zero means the machine's parallelism.
     pub procs: i64,
+    /// The dispatcher's wake, shared with code that changes what the
+    /// governor answers (`notify_one` runs a dispatch round). `None`: a wake
+    /// of its own.
+    pub wake: Option<Arc<Notify>>,
 }
 
 impl std::fmt::Debug for Options {
@@ -330,7 +334,7 @@ impl Scheduler {
             }),
             jobs: Mutex::new(BTreeMap::new()),
             logs: Arc::new(LogHub::new(usize::try_from(log_entries).unwrap_or(500))),
-            wake: Arc::new(Notify::new()),
+            wake: options.wake.unwrap_or_default(),
             idle: Notify::new(),
             loop_stop: CancellationToken::new(),
             flush_stop: CancellationToken::new(),
@@ -611,6 +615,9 @@ impl Scheduler {
         }
         if let Some(retry) = inner.next_retry {
             consider(retry);
+        }
+        if let Some(change) = self.gov.next_change(now).filter(|at| at.0 > now.0) {
+            consider(change);
         }
         next
     }

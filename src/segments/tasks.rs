@@ -34,10 +34,11 @@
 //! changed since its last detection. A model with a new id reads every movie
 //! again.
 //!
-//! [`Tasks::run_timed`] starts a plan for every shows and movies library on a schedule
-//! and wakes the scheduler each minute, so a lane the governor reopens is
-//! used. A finished library scan starts that library's plan too
-//! ([`Tasks::start_library`]).
+//! [`Tasks::start_timed`] starts a plan for every shows and movies library on
+//! a schedule, and a library's plan when its scan finishes (the scanner's
+//! after-scan hook, [`Tasks::start_library`]). The [`Governor`] tells the
+//! scheduler when the lane reopens: the quiet hours' edges and the end of
+//! playback are planned dispatch rounds, and the last viewer leaving wakes it.
 //!
 //! "Detect now" ([`Tasks::detect_now`]) is a `segments.now` job (key: the
 //! target) with one `segments.plan_now` task: it reads the target's seasons
@@ -52,7 +53,6 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 use sha2::Digest as _;
-use tokio_util::sync::CancellationToken;
 
 use super::cache::FeatureCache;
 use super::detect::{self, extract, FileFeatures};
@@ -63,7 +63,8 @@ use crate::platform::db::Db;
 use crate::platform::tasks::{
     self, JobSpec, Kind, NewTask, Priority, Runtime, Scheduler, Task, TaskFailure,
 };
-use crate::schedule::{Schedule, ServerZone};
+use crate::platform::timer::{First, Timer, When};
+use crate::schedule::ServerZone;
 use crate::timestamp::{Duration, Timestamp, MINUTE};
 
 /// The library's detection job; its key is the library id.
@@ -91,8 +92,6 @@ pub const KIND_COMPARE_MOVIE: &str = "segments.compare_movie";
 pub const EXTRACT_TIMEOUT: Duration = Duration(15 * MINUTE.0);
 /// A compare that runs longer is stopped.
 pub const COMPARE_TIMEOUT: Duration = Duration(10 * MINUTE.0);
-/// How often the scheduler is woken to look at the segments lane again.
-pub const WAKE_EVERY: std::time::Duration = std::time::Duration::from_secs(60);
 /// The default plan schedule.
 pub const DEFAULT_SCHEDULE: &str = "6h0m0s";
 
@@ -779,66 +778,62 @@ impl Tasks {
         Ok(libs.len())
     }
 
-    /// Plans every shows library on `schedule` (in `zone`), first right away,
-    /// and wakes the scheduler every [`WAKE_EVERY`] so the segments lane is
-    /// looked at again when the governor reopens it. Returns when `cancel`
-    /// fires.
-    pub async fn run_timed(
+    /// Plans every shows and movies library at once and then on `schedule`
+    /// (every 6 hours when it plans none), on the Schedules page as
+    /// `segments.detect`. A library whose scan finished is planned when
+    /// `scanned` is notified (the scanner's after-scan hook). Runs on
+    /// `background` until it is cancelled.
+    pub fn start_timed(
         self: Arc<Self>,
-        schedule: Schedule,
-        zone: Arc<ServerZone>,
-        cancel: CancellationToken,
+        schedule: Arc<crate::schedule::Live>,
+        scanned: Arc<tokio::sync::Notify>,
+        schedules: Arc<crate::admin::schedules::Registry>,
+        background: &crate::platform::background::Background,
     ) {
-        let mut next = Timestamp::now();
-        let mut scans = HashMap::new();
-        let mut wake = tokio::time::interval(WAKE_EVERY);
-        wake.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
-        loop {
-            tokio::select! {
-                _ = cancel.cancelled() => return,
-                _ = wake.tick() => {}
+        let scans = Arc::new(tokio::sync::Mutex::new(HashMap::new()));
+        let timed = Arc::clone(&self);
+        let seen = Arc::clone(&scans);
+        Timer::new(
+            "segments.detect",
+            When::Live {
+                live: schedule,
+                fallback: Duration(6 * crate::timestamp::HOUR.0).std(),
+            },
+        )
+        .first(First::Now)
+        .spawn(background, Some(schedules), move |_| {
+            let tasks = Arc::clone(&timed);
+            let seen = Arc::clone(&seen);
+            async move {
+                let mut scans = seen.lock().await;
+                if let Ok(finished) = tasks.finished_scans().await {
+                    *scans = finished;
+                }
+                if let Err(e) = tasks.start_all(Priority::Background).await {
+                    tracing::warn!(error = %e, "segments: plan pass");
+                }
             }
-            self.sched.wake();
-            let now = Timestamp::now();
-            if now.0 < next.0 {
-                if let Err(e) = self.after_scans(&mut scans).await {
+        });
+        let cancel = background.token();
+        background.spawn(async move {
+            loop {
+                tokio::select! {
+                    _ = cancel.cancelled() => return,
+                    _ = scanned.notified() => {}
+                }
+                if let Err(e) = self.after_scans(&mut *scans.lock().await).await {
                     tracing::warn!(error = %e, "segments: scan hand-off");
                 }
-                continue;
             }
-            // A full pass covers every scan finished so far.
-            if let Ok(seen) = self.finished_scans().await {
-                scans = seen;
-            }
-            if let Err(e) = self.start_all(Priority::Background).await {
-                tracing::warn!(error = %e, "segments: plan pass");
-            }
-            next = schedule
-                .next_after(now, zone.get())
-                .unwrap_or(Timestamp(now.0 + 6 * crate::timestamp::HOUR.0));
-        }
+        });
     }
 
-    /// When each shows and movies library's latest scan job finished (0
-    /// while it runs or when it never ran).
+    /// When each shows and movies library's latest scan finished (0 when it
+    /// never did). A scan sets it before the after-scan hook fires.
     async fn finished_scans(&self) -> Result<HashMap<String, i64>, String> {
-        let libs = store::segment_libraries(&self.db)
+        store::segment_library_scans(&self.db)
             .await
-            .map_err(|e| format!("segments: {e}"))?;
-        let mut out = HashMap::new();
-        for (id, _) in libs {
-            let job = self
-                .sched
-                .store()
-                .latest_job(crate::scan::JOB_KIND, &id)
-                .await
-                .map_err(|e| format!("segments: scan of {id}: {e}"))?;
-            let at = job
-                .filter(|j| j.state == tasks::JobState::Completed)
-                .map_or(0, |j| j.finished_at.0);
-            out.insert(id, at);
-        }
-        Ok(out)
+            .map_err(|e| format!("segments: {e}"))
     }
 
     /// The scan hand-off: plans each library whose scan finished since

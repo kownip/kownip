@@ -209,3 +209,43 @@ fn caps_can_change_live() {
     limiter.set_max_streams(0);
     assert!(limiter.admit("c", None).1);
 }
+
+#[test]
+fn busy_until_is_the_latest_slot_expiry() {
+    let (limiter, clock) = new_limiter(0, 0, 100);
+    assert_eq!(limiter.busy_until(), None);
+    let first = clock.now();
+    assert!(limiter.admit("a", Some(&spec(720))).1);
+    clock.add(30);
+    assert!(limiter.admit("b", Some(&spec(720))).1);
+    assert_eq!(limiter.busy_until(), Some(Timestamp(first.0 + 130_000)));
+    clock.add(100);
+    assert_eq!(limiter.busy_until(), None, "every slot expired");
+}
+
+#[test]
+fn on_idle_runs_when_an_end_releases_the_last_slot() {
+    let idle = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (limiter, _) = new_limiter(0, 0, 3600);
+    let limiter = {
+        let idle = Arc::clone(&idle);
+        limiter.with_on_idle(Arc::new(move || {
+            idle.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        }))
+    };
+    let count = || idle.load(std::sync::atomic::Ordering::SeqCst);
+    let (a, b) = (spec(720), spec(480));
+    assert!(limiter.admit("a", Some(&a)).1);
+    assert!(limiter.admit("b", Some(&b)).1);
+    limiter.observe(&event("start", "a", &a, "", 1));
+    limiter.observe(&event("start", "b", &b, "", 2));
+    limiter.observe(&event("end", "a", &a, "seek", 1));
+    assert_eq!(count(), 0, "a transient end keeps the slot");
+    limiter.observe(&event("start", "a", &a, "", 2));
+    limiter.observe(&event("end", "a", &a, "idle", 1));
+    assert_eq!(count(), 0, "another viewer still holds a slot");
+    limiter.observe(&event("end", "b", &b, "finished", 0));
+    assert_eq!(count(), 1, "the last slot is released");
+    limiter.observe(&event("end", "b", &b, "finished", 0));
+    assert_eq!(count(), 1, "nothing left to release");
+}

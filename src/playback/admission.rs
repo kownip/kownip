@@ -35,6 +35,7 @@ pub type Decision = (Duration, bool);
 /// safe for concurrent use.
 pub struct Limiter {
     on_reject: Option<Arc<dyn Fn() + Send + Sync>>,
+    on_idle: Option<Arc<dyn Fn() + Send + Sync>>,
     now: Arc<dyn Fn() -> Timestamp + Send + Sync>,
     inner: Mutex<Inner>,
 }
@@ -68,6 +69,7 @@ impl Limiter {
     pub fn new(max_streams: i64, vod_max: i64, ttl: Duration) -> Limiter {
         Limiter {
             on_reject: None,
+            on_idle: None,
             now: Arc::new(Timestamp::now),
             inner: Mutex::new(Inner {
                 max_streams,
@@ -84,6 +86,13 @@ impl Limiter {
     /// request. The application uses it to count rejections in its metrics.
     pub fn with_on_reject(mut self, callback: Arc<dyn Fn() + Send + Sync>) -> Limiter {
         self.on_reject = Some(callback);
+        self
+    }
+
+    /// Installs a callback that runs when an end event releases the last
+    /// viewer slot (the limiter goes idle before the slots' expiry).
+    pub fn with_on_idle(mut self, callback: Arc<dyn Fn() + Send + Sync>) -> Limiter {
+        self.on_idle = Some(callback);
         self
     }
 
@@ -141,21 +150,44 @@ impl Limiter {
         inner.viewers.len()
     }
 
+    /// When the viewer slots held now expire, the latest a busy limiter
+    /// stays busy without an end event; `None` when no slot is held.
+    pub fn busy_until(&self) -> Option<Timestamp> {
+        let now = (self.now)();
+        let mut inner = self.inner.lock().expect("admission: lock");
+        inner.expire(now);
+        inner
+            .viewers
+            .iter()
+            .map(|viewer| viewer.expires)
+            .max_by_key(|at| at.0)
+    }
+
     /// Updates the limiter from a vod transcode event. Every event carries the
     /// live run count, and an end event releases the viewers of that stream.
     pub fn observe(&self, event: &TranscodeEvent) {
+        if self.release(event) {
+            if let Some(on_idle) = &self.on_idle {
+                on_idle();
+            }
+        }
+    }
+
+    /// Applies `event`; true when it released the last viewer slot.
+    fn release(&self, event: &TranscodeEvent) -> bool {
         let key = stream_key(&crate::vodengine::id_text(&event.id), Some(&event.spec));
         let mut inner = self.inner.lock().expect("admission: lock");
         inner.running = event.running;
         match event.kind.as_str() {
             "start" => {
                 *inner.active.entry(key).or_insert(0) += 1;
+                false
             }
             "end" => {
                 let runs = inner.active.get(&key).copied().unwrap_or(0);
                 if runs > 1 {
                     inner.active.insert(key, runs - 1);
-                    return;
+                    return false;
                 }
                 inner.active.remove(&key);
                 // Only a run that stopped for good frees its viewers. seek,
@@ -165,10 +197,13 @@ impl Limiter {
                     event.reason.as_str(),
                     "idle" | "finished" | "closed" | "evicted"
                 ) {
+                    let held = inner.viewers.len();
                     inner.viewers.retain(|viewer| viewer.key != key);
+                    return held > 0 && inner.viewers.is_empty();
                 }
+                false
             }
-            _ => {}
+            _ => false,
         }
     }
 }
