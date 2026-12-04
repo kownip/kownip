@@ -587,3 +587,16 @@ test('a demo title asks nothing', async () => {
   expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith('/api/v1/fast-start'))).toBe(false)
   expect(warms).toEqual([])
 })
+
+test('the breadcrumb library name links to the library page', async () => {
+  mount(movie, null)
+  const link = await screen.findByRole('link', { name: 'Films' })
+  expect(link.getAttribute('href')).toBe('/library/l1')
+})
+
+test('the collapsed header shows the library link before the year', async () => {
+  mount(series, null, vi.fn(), { startCollapsed: true })
+  const link = await screen.findByRole('link', { name: 'Films' })
+  expect(link.getAttribute('href')).toBe('/library/l1')
+  expect(link.closest('.td-facts')?.textContent).toMatch(/^Films/)
+})
