@@ -104,7 +104,17 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Prometheus metrics */
+        /**
+         * Prometheus metrics
+         * @description A request may read the metrics when one of these is true: the caller
+         *     is a signed-in administrator (`bearerAuth` or `cookieAuth`); it sends
+         *     `Authorization: Bearer <KOWNIP_METRICS_TOKEN>` (`metricsToken`); or its
+         *     client address is loopback (a Prometheus on this computer needs no
+         *     setup). Behind a trusted proxy the client address is the one the proxy
+         *     reports (see `KOWNIP_SERVER_TRUSTED_PROXIES`), so a visitor through the
+         *     proxy is not loopback. Any other request gets the same 404 as a path
+         *     no route serves.
+         */
         get: operations["getMetrics"];
         put?: never;
         post?: never;
@@ -168,7 +178,8 @@ export interface paths {
          *
          *     Secrets are never returned: their rows have `type: secret`, no
          *     `value`, and `set` says whether one is configured. The metadata API keys
-         *     (`KOWNIP_METADATA_TMDB_API_KEY`, `KOWNIP_METADATA_TVDB_API_KEY`) are writable secrets: send a
+         *     (`KOWNIP_METADATA_TMDB_API_KEY`, `KOWNIP_METADATA_TVDB_API_KEY`) and the
+         *     metrics token (`KOWNIP_METRICS_TOKEN`) are writable secrets: send a
          *     string to store one (it applies at once, and is never shown again) or
          *     `null` to remove it, which falls back to the environment, a key file or
          *     the key built into the server. The `_FILE` forms of the secrets and the settings the API
@@ -8329,6 +8340,12 @@ export interface components {
              *     `400 invalid_value`.
              */
             KOWNIP_SERVER_TRUSTED_PROXIES?: string | null;
+            /**
+             * @description The bearer token a monitor on another computer sends to read
+             *     `/metrics`. `null` removes it; then only administrators and this
+             *     computer may read `/metrics`. Applies at once. Never returned.
+             */
+            KOWNIP_METRICS_TOKEN?: string | null;
             /** @description The scan schedule a new library gets when its create request leaves `scan_schedule` and `scan_interval_s` out, as an interval, a cron schedule or `manual`. Existing libraries keep theirs. */
             KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE?: string | null;
             /**
@@ -12265,6 +12282,15 @@ export interface operations {
                      *     kownip_http_requests_in_flight 1
                      */
                     "text/plain": string;
+                };
+            };
+            /** @description The caller may not read the metrics (`not_found`, as for an unknown path). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
         };

@@ -282,6 +282,27 @@ test('trusted proxies have their own Proxy section, one address on each line', a
   expect(within(server).queryByText('Trusted Proxies')).toBeNull()
 })
 
+test('the metrics token is a write-only secret in the Server section', async () => {
+  localStorage.setItem('kow.settings.advanced', '1')
+  const help = 'A Prometheus server on another computer sends this token to read /metrics. Leave empty to allow only admins and this computer.'
+  items.push(setting({ key: 'KOWNIP_METRICS_TOKEN', type: 'secret', set: false, description: help }))
+  let patched: unknown
+  mount((_url, init) => {
+    if (init?.method === 'PATCH') patched = JSON.parse(String(init.body))
+    return json({ items })
+  })
+  const server = (await screen.findByRole('heading', { name: 'Server' })).closest('section')!
+  expect(within(server).getByText('Metrics Token')).toBeTruthy()
+  expect(within(server).getByText(help)).toBeTruthy()
+  expect(within(server).getByText('Not set')).toBeTruthy()
+  fireEvent.click(within(server).getByRole('button', { name: 'Add token' }))
+  const field = within(server).getByPlaceholderText('Paste your token') as HTMLInputElement
+  expect(field.type).toBe('password')
+  fireEvent.change(field, { target: { value: ' scrape-token ' } })
+  fireEvent.click(within(server).getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(patched).toEqual({ KOWNIP_METRICS_TOKEN: 'scrape-token' }))
+})
+
 test('an unchanged proxy list is not sent', async () => {
   items.push(proxies())
   const fetches = vi.fn()

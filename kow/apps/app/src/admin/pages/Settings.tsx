@@ -178,13 +178,14 @@ function SettingRow({ setting, advanced, showKey, saving, saved, error, onSave, 
   const [picking, setPicking] = useState(false)
   const own = provided && (setting.source === 'stored' || picking)
   const state = secretState(setting)
+  const noun = key.endsWith('_TOKEN') ? 'token' : 'key'
   const [secret, setSecret] = useState('')
   const secretField = useRef<HTMLInputElement>(null)
   // Opening the field puts the cursor in it, once.
   useEffect(() => { if (entering) secretField.current?.focus() }, [entering])
   const sendSecret = () => {
     const value = secret.trim()
-    if (!value) { onInvalid(setting.key, 'Paste the key first.'); return }
+    if (!value) { onInvalid(setting.key, `Paste the ${noun} first.`); return }
     onSave(setting.key, value)
     setSecret('')
     setEntering(false)
@@ -207,7 +208,7 @@ function SettingRow({ setting, advanced, showKey, saving, saved, error, onSave, 
         autoComplete="off"
         spellCheck={false}
         ref={secretField}
-        placeholder="Paste your key"
+        placeholder={`Paste your ${noun}`}
         value={secret}
         disabled={saving}
         onChange={(e) => setSecret(e.target.value)}
@@ -235,7 +236,7 @@ function SettingRow({ setting, advanced, showKey, saving, saved, error, onSave, 
     control = entering ? secretForm : (
       <>
         <span className={`pill ${state.tone}`} title={state.title}>{state.label}</span>
-        <button type="button" className="btn" disabled={saving} onClick={() => setEntering(true)}>{setting.set ? 'Replace' : 'Add key'}</button>
+        <button type="button" className="btn" disabled={saving} onClick={() => setEntering(true)}>{setting.set ? 'Replace' : `Add ${noun}`}</button>
       </>
     )
   } else if (setting.type === 'secret') {
@@ -667,7 +668,7 @@ function SettingsPage({ title, areas, library = false, titleAction }: {
           </SettingsSection>
         )}
         {open.id === 'general' && open.rows.some((r) => !isStartup(r) && !isProxy(r)) && (
-          <SettingsSection title="Server" about="The server's name, address, and where kownip keeps its data.">
+          <SettingsSection title="Server" about="The server's name, address, where kownip keeps its data, and who may read its metrics.">
             {rowsPanel(open.rows.filter((r) => !isStartup(r) && !isProxy(r)))}
           </SettingsSection>
         )}

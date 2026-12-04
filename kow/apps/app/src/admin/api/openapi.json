@@ -4,7 +4,7 @@
     "title": "kownip API",
     "version": "0.46.0",
     "summary": "HTTP API of the kownip media server.",
-    "description": "Hand-written contract for kownip. It documents what the code does today,\nplus operations marked `x-status: proposed` that are specified but not\nbuilt. A test (`internal/server/openapi_test.go`) fails when the registered\nroutes and this file disagree. See `docs/api.md`.\n\n**Surfaces.** Every operation carries the tag `admin`, `user`, or both.\n`admin` is for the admin portal. `user` is for the `nip-*`\nplayback clients. An operation tagged only `user` must never be needed by\nan admin tool, and a user token must never be accepted by an operation\ntagged only `admin`.\n\n**Auth.** Every operation needs a signed-in user (`bearerAuth` or\n`cookieAuth`) and answers 401 `unauthenticated` without one, except those\nmarked `security: []`: the health check, the server information\n(`/api/v1/server`), `login`, `logout`, the setup operations, the signed\n`/video/` link, the `/x/` per-file URLs (an access key and a mac) and the\n`/dav/` WebDAV share (HTTP Basic with an access key). `/metrics` keeps its own\n`adminToken`, which is not enforced yet. Operations tagged only `admin`\nalso need an administrator and answer 403 `forbidden` otherwise.\n\n**Conventions.** Everything under `/api/v1/` is JSON. Errors use the\n`Error` body; clients branch on `error.code`, never on `message`. The\ncodes are the `ErrorCode` enum. Every response except `/video/` and `/x/` media\ncarries an `X-Request-Id` header (`components.headers.XRequestId`), and\nan error body repeats it as `error.request_id`. A wrong method under\n`/api/` is a JSON 404 `not_found`, not a 405. Lists\nare `{\"items\": [...]}` and are `[]`, never `null`. Pagination is cursor\nbased. Ids are opaque UUID strings. Within v1 only additive changes are\nmade, except the ones the changelog below lists.\n\n**Changelog.**\n\n- 0.34.0: the job routes are served by the persistent task scheduler\n  (breaking inside v1; the admin portal is the only consumer of them). Jobs and their\n  logs now survive a restart, so the \"held in memory only\" rule and the\n  client rule to drop cached jobs when `server.started_at` changes are\n  gone. `Job` gains `priority`, `tasks` counters, `created_by` and\n  `warnings`. The start routes (`startScan`, `startMetadataRefresh`,\n  `reindexSearch`) answer 202 with the job plus `promoted`, and no longer\n  answer 409 `already_running`: a start while a job of the same kind and\n  key is active joins it and raises it. Scan `progress` is now the walk\n  (`phase`, `found`, `dir`); probing progress is the job's `tasks`\n  counters. Stored job log entries are kept by count and age (see the\n  jobs settings). New operations: `promoteJob`, `listJobTasks`, `getTask`,\n  `retryTask`, `getQueue`, `streamQueueLogs`, `refreshTitleMetadata` and\n  `listLibraryFiles`. `Library` gains `auto_metadata`. New settings:\n  the four task lane sizes, task aging, job and log retention, and the\n  TMDB rate, burst and share. `KOWNIP_JOBS_CONCURRENCY` and\n  `KOWNIP_JOBS_LOG_ENTRIES` are gone.\n\n**Root documents.** `/openapi.yaml` and `/openapi.json` serve this spec\nitself, the same content in two formats, at the root and not under\n`/api/v1/`. They are admin-only (`admin` tag): a signed-in administrator\nneeds one, and a non-administrator gets 403 `forbidden`. `info.version`\nin the served copy is the version of the running build.\n\n**Web app.** When `KOWNIP_SERVER_WEB_DIR` is set, `/app/` serves that directory\n(the web app bundle), `/` redirects to `/app/`, and `/admin` and `/admin/`\nredirect to `/app/#/admin/`. Those are browser pages, not operations, so\nthey are not listed here. Without `KOWNIP_SERVER_WEB_DIR` none of them exist.\n",
+    "description": "Hand-written contract for kownip. It documents what the code does today,\nplus operations marked `x-status: proposed` that are specified but not\nbuilt. A test (`internal/server/openapi_test.go`) fails when the registered\nroutes and this file disagree. See `docs/api.md`.\n\n**Surfaces.** Every operation carries the tag `admin`, `user`, or both.\n`admin` is for the admin portal. `user` is for the `nip-*`\nplayback clients. An operation tagged only `user` must never be needed by\nan admin tool, and a user token must never be accepted by an operation\ntagged only `admin`.\n\n**Auth.** Every operation needs a signed-in user (`bearerAuth` or\n`cookieAuth`) and answers 401 `unauthenticated` without one, except those\nmarked `security: []`: the health check, the server information\n(`/api/v1/server`), `login`, `logout`, the setup operations, the signed\n`/video/` link, the `/x/` per-file URLs (an access key and a mac) and the\n`/dav/` WebDAV share (HTTP Basic with an access key). `/metrics` has its own\nrule (see `getMetrics`). Operations tagged only `admin`\nalso need an administrator and answer 403 `forbidden` otherwise.\n\n**Conventions.** Everything under `/api/v1/` is JSON. Errors use the\n`Error` body; clients branch on `error.code`, never on `message`. The\ncodes are the `ErrorCode` enum. Every response except `/video/` and `/x/` media\ncarries an `X-Request-Id` header (`components.headers.XRequestId`), and\nan error body repeats it as `error.request_id`. A wrong method under\n`/api/` is a JSON 404 `not_found`, not a 405. Lists\nare `{\"items\": [...]}` and are `[]`, never `null`. Pagination is cursor\nbased. Ids are opaque UUID strings. Within v1 only additive changes are\nmade, except the ones the changelog below lists.\n\n**Changelog.**\n\n- 0.34.0: the job routes are served by the persistent task scheduler\n  (breaking inside v1; the admin portal is the only consumer of them). Jobs and their\n  logs now survive a restart, so the \"held in memory only\" rule and the\n  client rule to drop cached jobs when `server.started_at` changes are\n  gone. `Job` gains `priority`, `tasks` counters, `created_by` and\n  `warnings`. The start routes (`startScan`, `startMetadataRefresh`,\n  `reindexSearch`) answer 202 with the job plus `promoted`, and no longer\n  answer 409 `already_running`: a start while a job of the same kind and\n  key is active joins it and raises it. Scan `progress` is now the walk\n  (`phase`, `found`, `dir`); probing progress is the job's `tasks`\n  counters. Stored job log entries are kept by count and age (see the\n  jobs settings). New operations: `promoteJob`, `listJobTasks`, `getTask`,\n  `retryTask`, `getQueue`, `streamQueueLogs`, `refreshTitleMetadata` and\n  `listLibraryFiles`. `Library` gains `auto_metadata`. New settings:\n  the four task lane sizes, task aging, job and log retention, and the\n  TMDB rate, burst and share. `KOWNIP_JOBS_CONCURRENCY` and\n  `KOWNIP_JOBS_LOG_ENTRIES` are gone.\n\n**Root documents.** `/openapi.yaml` and `/openapi.json` serve this spec\nitself, the same content in two formats, at the root and not under\n`/api/v1/`. They are admin-only (`admin` tag): a signed-in administrator\nneeds one, and a non-administrator gets 403 `forbidden`. `info.version`\nin the served copy is the version of the running build.\n\n**Web app.** When `KOWNIP_SERVER_WEB_DIR` is set, `/app/` serves that directory\n(the web app bundle), `/` redirects to `/app/`, and `/admin` and `/admin/`\nredirect to `/app/#/admin/`. Those are browser pages, not operations, so\nthey are not listed here. Without `KOWNIP_SERVER_WEB_DIR` none of them exist.\n",
     "license": {
       "name": "Unlicensed (placeholder)"
     }
@@ -43,7 +43,7 @@
     },
     {
       "name": "ops",
-      "description": "Grouping for monitors, not a surface: the `admin` and `user` rule above\ndoes not apply to it. It marks the endpoints a monitor calls without a\nuser session: `/healthz`, which needs no credentials, and `/metrics`,\nwhich needs the `adminToken` (not enforced yet).\n"
+      "description": "Grouping for monitors, not a surface: the `admin` and `user` rule above\ndoes not apply to it. It marks the endpoints a monitor calls without a\nuser session: `/healthz`, which needs no credentials, and `/metrics`,\nwhich an administrator, the `metricsToken` or this computer may read.\n"
     }
   ],
   "security": [
@@ -191,14 +191,22 @@
       "get": {
         "operationId": "getMetrics",
         "summary": "Prometheus metrics",
+        "description": "A request may read the metrics when one of these is true: the caller\nis a signed-in administrator (`bearerAuth` or `cookieAuth`); it sends\n`Authorization: Bearer <KOWNIP_METRICS_TOKEN>` (`metricsToken`); or its\nclient address is loopback (a Prometheus on this computer needs no\nsetup). Behind a trusted proxy the client address is the one the proxy\nreports (see `KOWNIP_SERVER_TRUSTED_PROXIES`), so a visitor through the\nproxy is not loopback. Any other request gets the same 404 as a path\nno route serves.\n",
         "tags": [
           "admin",
           "ops"
         ],
         "security": [
           {
-            "adminToken": []
-          }
+            "metricsToken": []
+          },
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          },
+          {}
         ],
         "responses": {
           "200": {
@@ -209,6 +217,16 @@
                   "type": "string"
                 },
                 "example": "# HELP kownip_http_requests_in_flight HTTP requests being served.\n# TYPE kownip_http_requests_in_flight gauge\nkownip_http_requests_in_flight 1\n"
+              }
+            }
+          },
+          "404": {
+            "description": "The caller may not read the metrics (`not_found`, as for an unknown path).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
               }
             }
           }
@@ -282,7 +300,7 @@
       "get": {
         "operationId": "getConfig",
         "summary": "Read the server settings",
-        "description": "Every setting kownip reads from its environment, with the value in effect,\nwhere that value came from, and whether it can be changed over the API.\nThe admin portal renders its settings screen from this list, so a setting added to\nkownip shows up here without a release of the admin portal.\n\n`source` says which layer won: `file` (set through `patchConfig` and\nkept in the settings file), `stored` (a secret set through\n`patchConfig` and kept in the database), `env` (a `KOWNIP_*` variable)\nor `default`. A `file` or `stored` value beats the environment, and\nthe environment beats the default.\n\nSecrets are never returned: their rows have `type: secret`, no\n`value`, and `set` says whether one is configured. The metadata API keys\n(`KOWNIP_METADATA_TMDB_API_KEY`, `KOWNIP_METADATA_TVDB_API_KEY`) are writable secrets: send a\nstring to store one (it applies at once, and is never shown again) or\n`null` to remove it, which falls back to the environment, a key file or\nthe key built into the server. The `_FILE` forms of the secrets and the settings the API\ncannot change (`KOWNIP_SERVER_DATA_DIR`, the database, the listen address,\n`KOWNIP_SERVER_CONFIG`) are listed with `writable: false`. kownip makes its own\nplayback signing key at every start; it is not a setting.\n\n`KOWNIP_METADATA_PROVIDER` picks the metadata server: `tmdb`, `tvdb`, or\n`hybrid` (movies from TMDB, series from TVDB). A server with no key is\nskipped, never replaced by the other one.\n",
+        "description": "Every setting kownip reads from its environment, with the value in effect,\nwhere that value came from, and whether it can be changed over the API.\nThe admin portal renders its settings screen from this list, so a setting added to\nkownip shows up here without a release of the admin portal.\n\n`source` says which layer won: `file` (set through `patchConfig` and\nkept in the settings file), `stored` (a secret set through\n`patchConfig` and kept in the database), `env` (a `KOWNIP_*` variable)\nor `default`. A `file` or `stored` value beats the environment, and\nthe environment beats the default.\n\nSecrets are never returned: their rows have `type: secret`, no\n`value`, and `set` says whether one is configured. The metadata API keys\n(`KOWNIP_METADATA_TMDB_API_KEY`, `KOWNIP_METADATA_TVDB_API_KEY`) and the\nmetrics token (`KOWNIP_METRICS_TOKEN`) are writable secrets: send a\nstring to store one (it applies at once, and is never shown again) or\n`null` to remove it, which falls back to the environment, a key file or\nthe key built into the server. The `_FILE` forms of the secrets and the settings the API\ncannot change (`KOWNIP_SERVER_DATA_DIR`, the database, the listen address,\n`KOWNIP_SERVER_CONFIG`) are listed with `writable: false`. kownip makes its own\nplayback signing key at every start; it is not a setting.\n\n`KOWNIP_METADATA_PROVIDER` picks the metadata server: `tmdb`, `tvdb`, or\n`hybrid` (movies from TMDB, series from TVDB). A server with no key is\nskipped, never replaced by the other one.\n",
         "tags": [
           "admin"
         ],
@@ -16055,10 +16073,10 @@
   },
   "components": {
     "securitySchemes": {
-      "adminToken": {
+      "metricsToken": {
         "type": "http",
         "scheme": "bearer",
-        "description": "Placeholder for `/metrics`, not enforced. Intended: a scrape credential\nfor monitors.\n"
+        "description": "`KOWNIP_METRICS_TOKEN`, sent as `Authorization: Bearer <token>`. Only\n`/metrics` reads it, for a monitor on another computer. Empty (the\ndefault) turns it off.\n"
       },
       "bearerAuth": {
         "type": "http",
@@ -20694,6 +20712,14 @@
               "null"
             ],
             "description": "The reverse proxies whose `X-Forwarded-For` header kownip reads:\nIP addresses or CIDR ranges, separated by commas, spaces or new\nlines. Empty trusts no proxy. Default `127.0.0.0/8, ::1`. A request\nfrom a listed address takes its client address from the header\n(the first entry from the right that is not a listed proxy); a\nrequest from any other address keeps its own address and the header\nis ignored. A value that is not an address or a range is\n`400 invalid_value`.\n"
+          },
+          "KOWNIP_METRICS_TOKEN": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 512,
+            "description": "The bearer token a monitor on another computer sends to read\n`/metrics`. `null` removes it; then only administrators and this\ncomputer may read `/metrics`. Applies at once. Never returned.\n"
           },
           "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE": {
             "type": [

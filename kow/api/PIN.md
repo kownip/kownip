@@ -5,7 +5,7 @@
 `api/sync.sh`.
 
 - `info.version`: 0.46.0
-- moss commit: `fff8fa700c0695e1b49ef479a07bb0bc719921ea` (`fix(passkeys): limit sign-in starts per address and split ceremony stores`)
+- moss commit: `3fca9301190ed7434dfc10db012b6305f1d78cb3` (`fix(metrics): serve /metrics only to admins, the metrics token or loopback`)
 - Copied: 2026-12-04, from a clean working tree (no uncommitted changes under `api/`)
 - Method: `api/sync.sh` copies the file and rewrites this record, as leaned in C2 of `DISCUSSION.md`.
 

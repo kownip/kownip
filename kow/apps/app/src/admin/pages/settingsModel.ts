@@ -68,7 +68,7 @@ export function areaOf(setting: Pick<ServerSetting, 'key'>): SettingArea {
   if (name.startsWith('EXPORT_WEBDAV_')) return 'webdav'
   if (name.startsWith('EXPORT_STRM_')) return 'strm'
   if (name.startsWith('EXPORT_NFS_') || name.startsWith('EXPORT_MOUNT_')) return 'mount'
-  if (/^(PLAYBACK_SIGNING_|ACCOUNTS_COOKIE_|ACCOUNTS_SETUP_)/.test(name)) return 'general'
+  if (/^(PLAYBACK_SIGNING_|ACCOUNTS_COOKIE_|ACCOUNTS_SETUP_)/.test(name) || name === 'METRICS_TOKEN') return 'general'
   if (/^(TRANSCODE_MAX_STREAMS|TRANSCODE_WORK_DIR)$/.test(name) || /^(PLAYBACK_|ACCOUNTS_SESSION_)/.test(name)) return 'playback'
   if (/^METADATA_TMDB_(RATE|BURST|TASK_SHARE)$/.test(name) || name.startsWith('JOBS_')) return 'tasks'
   if (/^(METADATA_|SEARCH_)/.test(name)) return 'metadata'
