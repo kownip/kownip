@@ -3013,6 +3013,7 @@ dependencies = [
 name = "moss"
 version = "0.1.0"
 dependencies = [
+ "aes",
  "argon2",
  "async-trait",
  "aws-lc-rs",
@@ -3045,6 +3046,7 @@ dependencies = [
  "infinidysk-vfs",
  "itoa",
  "librqbit",
+ "lzma-rs",
  "md-5",
  "moss",
  "nfsserve",
@@ -3052,6 +3054,7 @@ dependencies = [
  "percent-encoding",
  "postgres",
  "quick-xml 0.42.0",
+ "quick_cache",
  "regex",
  "reqwest 0.12.28",
  "roxmltree",

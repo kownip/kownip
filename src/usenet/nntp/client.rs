@@ -380,15 +380,42 @@ impl Client {
             .await
     }
 
-    /// A playback body racing a slow fetch of the same article: waits for an idle
-    /// connection rather than pipeline behind another request.
-    pub async fn hedge(&self, message_id: &str, opts: BodyOpts) -> Result<Body, Error> {
+    /// A body racing a slow fetch of the same article: waits for an idle connection
+    /// rather than pipeline behind another request.
+    pub async fn hedge(
+        &self,
+        message_id: &str,
+        workload: Workload,
+        opts: BodyOpts,
+    ) -> Result<Body, Error> {
         if let Some(body) = self.repaired(message_id, opts.begin).await? {
             return Ok(body);
         }
+        self.provider_hedge(message_id, workload, opts).await
+    }
+
+    /// [`body`](Self::body) from providers only, for a caller that asked
+    /// [`repaired`](Self::repaired) itself.
+    pub(crate) async fn provider_body_with(
+        &self,
+        message_id: &str,
+        workload: Workload,
+        opts: BodyOpts,
+    ) -> Result<Body, Error> {
+        self.provider_body(message_id, Self::tag(workload, opts))
+            .await
+    }
+
+    /// [`hedge`](Self::hedge) from providers only.
+    pub(crate) async fn provider_hedge(
+        &self,
+        message_id: &str,
+        workload: Workload,
+        opts: BodyOpts,
+    ) -> Result<Body, Error> {
         let tag = Tag {
             fresh: true,
-            ..Self::tag(Workload::Stream, opts)
+            ..Self::tag(workload, opts)
         };
         self.provider_body(message_id, tag).await
     }

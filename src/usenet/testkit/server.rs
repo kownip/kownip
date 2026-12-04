@@ -64,6 +64,7 @@ pub(crate) struct LoopbackServer {
     peak: Arc<AtomicUsize>,
     bodies: Arc<AtomicUsize>,
     stats: Arc<AtomicUsize>,
+    peak_serving: Arc<AtomicUsize>,
 }
 
 /// Per message-id: BODY replies still to stall, for how long, and how many were.
@@ -84,6 +85,8 @@ struct Acceptor {
     peak: Arc<AtomicUsize>,
     bodies: Arc<AtomicUsize>,
     stats: Arc<AtomicUsize>,
+    serving: Arc<AtomicUsize>,
+    peak_serving: Arc<AtomicUsize>,
     stalls: Stalls,
     holds: Holds,
 }
@@ -103,6 +106,8 @@ impl Acceptor {
                     rejected: now > self.behavior.max_connections,
                     bodies: Arc::clone(&self.bodies),
                     stats: Arc::clone(&self.stats),
+                    serving: Arc::clone(&self.serving),
+                    peak_serving: Arc::clone(&self.peak_serving),
                     stalls: Arc::clone(&self.stalls),
                     holds: Arc::clone(&self.holds),
                 };
@@ -178,6 +183,19 @@ impl LoopbackServer {
         Self::start_with(articles, behavior).await
     }
 
+    /// Like [`start_stalling`](Self::start_stalling), but sends half the body first.
+    pub(crate) async fn start_stalling_midway(
+        articles: impl IntoIterator<Item = Article>,
+        nth: usize,
+        delay: Duration,
+    ) -> io::Result<Self> {
+        let behavior = Behavior {
+            stall: Some((nth, delay, true)),
+            ..Behavior::default()
+        };
+        Self::start_with(articles, behavior).await
+    }
+
     /// Like [`start_stalling`](Self::start_stalling), but connections beyond
     /// `max_connections` open at once are accepted and never greeted.
     pub(crate) async fn start_hanging(
@@ -214,6 +232,8 @@ impl LoopbackServer {
             peak: Arc::default(),
             bodies: Arc::default(),
             stats: Arc::default(),
+            serving: Arc::default(),
+            peak_serving: Arc::default(),
             stalls: Arc::default(),
             holds: Arc::default(),
         };
@@ -224,8 +244,14 @@ impl LoopbackServer {
             peak: Arc::clone(&acceptor.peak),
             bodies: Arc::clone(&acceptor.bodies),
             stats: Arc::clone(&acceptor.stats),
+            peak_serving: Arc::clone(&acceptor.peak_serving),
             acceptor,
         })
+    }
+
+    /// Most BODY replies that were being served at the same time, across connections.
+    pub(crate) fn peak_bodies_in_flight(&self) -> usize {
+        self.peak_serving.load(Ordering::SeqCst)
     }
 
     /// Stops listening, so new connects are refused; open connections keep serving.
@@ -287,6 +313,26 @@ impl LoopbackServer {
         (arrival, release)
     }
 
+    /// Holds the next `times` BODY replies for `message_id` for `delay` each.
+    pub(crate) fn stall_article(&self, message_id: &str, times: usize, delay: Duration) {
+        self.acceptor
+            .stalls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(message_id.to_owned(), (times, delay, 0));
+    }
+
+    /// BODY replies for `message_id` stalled so far by [`stall_article`](Self::stall_article).
+    #[must_use]
+    pub(crate) fn stalled(&self, message_id: &str) -> usize {
+        self.acceptor
+            .stalls
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(message_id)
+            .map_or(0, |&(_, _, stalled)| stalled)
+    }
+
     #[must_use]
     pub(crate) const fn addr(&self) -> SocketAddr {
         self.addr
@@ -323,6 +369,8 @@ struct Limit {
     rejected: bool,
     bodies: Arc<AtomicUsize>,
     stats: Arc<AtomicUsize>,
+    serving: Arc<AtomicUsize>,
+    peak_serving: Arc<AtomicUsize>,
     stalls: Stalls,
     holds: Holds,
 }
@@ -364,6 +412,9 @@ async fn serve<S: AsyncRead + AsyncWrite>(
             "BODY" => {
                 remaining -= 1;
                 let nth = limit.bodies.fetch_add(1, Ordering::SeqCst);
+                let now = limit.serving.fetch_add(1, Ordering::SeqCst) + 1;
+                limit.peak_serving.fetch_max(now, Ordering::SeqCst);
+                let _serving = Serving(&limit.serving);
                 let stall = limit
                     .behavior
                     .stall
@@ -457,4 +508,13 @@ async fn serve<S: AsyncRead + AsyncWrite>(
         write.flush().await?;
     }
     write.flush().await
+}
+
+/// Counts a BODY reply being served until dropped.
+struct Serving<'a>(&'a AtomicUsize);
+
+impl Drop for Serving<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }

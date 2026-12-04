@@ -6,8 +6,11 @@
 //! are in `LICENSES/`. Other modules use only what this module re-exports
 //! (`scripts/check-usenet-boundary.sh`).
 
+pub mod archive;
+pub mod layout;
 pub mod nntp;
 pub mod nzb;
+pub mod reader;
 #[cfg(test)]
 mod testkit;
 pub mod yenc;

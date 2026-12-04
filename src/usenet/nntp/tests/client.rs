@@ -121,7 +121,10 @@ async fn repaired_bodies_and_stat_use_no_provider_or_request_slot() {
         .await
         .unwrap();
     assert_eq!(got.data.as_ref(), b"repaired");
-    let got = client.hedge("repair@loopback", at(100)).await.unwrap();
+    let got = client
+        .hedge("repair@loopback", Workload::Stream, at(100))
+        .await
+        .unwrap();
     assert_eq!(got.data.as_ref(), b"repaired");
     client
         .stat("repair@loopback", Workload::Health)
@@ -1150,7 +1153,11 @@ async fn a_hedge_waits_for_an_idle_connection_instead_of_pipelining() {
 
     let started = Instant::now();
     client
-        .hedge(&small.articles[0].message_id, BodyOpts::default())
+        .hedge(
+            &small.articles[0].message_id,
+            Workload::Stream,
+            BodyOpts::default(),
+        )
         .await
         .unwrap();
     assert!(
