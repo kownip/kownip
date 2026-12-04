@@ -15,7 +15,7 @@ export const SWIPE_ACTION_NAMES: Record<SwipeAction, string> = {
   play: 'Play or resume',
   restart: 'Play from beginning',
   watched: 'Mark watched or unwatched',
-  search: 'Automatic Search (administrators)',
+  search: 'Search (administrators)',
 }
 
 export const DEFAULT_SWIPES: SwipeSettings = { 'right-short': 'play', 'right-long': 'restart', 'left-short': 'watched', 'left-long': 'search' }

@@ -39,13 +39,16 @@
 
 .kow-switch { display: inline-flex; align-items: center; gap: 10px; height: var(--control-height); padding: 0 4px; border: 0; background: none; color: var(--muted); font: inherit; text-align: start; font-size: var(--fs-sm); font-weight: 500; cursor: pointer; }
 .kow-switch:hover:not(:disabled) { color: var(--text); }
-.kow-switch-track { position: relative; flex: none; width: 36px; height: 20px; border-radius: 999px; background: var(--well); box-shadow: inset 0 0 0 1px var(--control); transition: background-color var(--dur-fast) var(--ease-soft); }
+/* The track carries the lit edge (an `edge` role): the switch shimmers near the pointer, and its whole edge lights while
+   the pointer is on the switch or its label. A disabled switch drops it. */
+.kow-switch .kow-switch-track { position: relative; flex: none; width: 36px; height: 20px; border-radius: 999px; background: var(--well); box-shadow: inset 0 0 0 1px var(--control); transition: background-color var(--dur-fast) var(--ease-soft); }
 .kow-switch-thumb { position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 999px; background: var(--muted); transition: translate var(--dur-fast) var(--ease-soft), background-color var(--dur-fast) var(--ease-soft); }
 .kow-switch[aria-checked='true'] .kow-switch-track { background: var(--accent); }
 .kow-switch[aria-checked='true'] .kow-switch-thumb { translate: 16px 0; background: var(--ground); }
 .kow-switch:focus-visible:where([data-input-mode="keyboard"] *) { outline: 0; }
 .kow-switch:focus-visible:where([data-input-mode="keyboard"] *) .kow-switch-track { box-shadow: 0 0 0 2px var(--text); }
 .kow-switch:disabled { opacity: 0.5; cursor: default; }
+:root[data-sheen] .kow-switch:disabled .kow-switch-track[data-material]::after { display: none; }
 .kow-switch-text { display: grid; gap: 2px; min-width: 0; text-align: left; }
 .kow-switch-hint { color: var(--faint); font-size: var(--fs-xs); font-weight: 400; line-height: 18px; }
 @media (prefers-reduced-motion: reduce) { .kow-switch-track, .kow-switch-thumb { transition: none; } }

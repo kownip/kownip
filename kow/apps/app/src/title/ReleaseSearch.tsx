@@ -7,6 +7,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, CheckIcon, ConfirmDialog, Drawer, ErrorIcon, RefreshIcon, Segmented, useErrorToast, usePhoneLayout, useToast } from '@kow/shared'
 import { sendGrab, type FoundRelease, type GrabTarget, type ReleaseSearchResult } from './searches'
 import { refreshAcquisition } from './acquisition'
+import { useQualityName } from './qualityNames'
 import './ReleaseSearch.css'
 
 type SortKey = 'verdict' | 'source' | 'title' | 'quality' | 'languages' | 'score' | 'size' | 'age' | 'peers'
@@ -119,6 +120,7 @@ interface ReleaseSearchProps {
 }
 
 export function ReleaseSearch({ what, queryKey, load, target, onClose }: ReleaseSearchProps) {
+  const qualityName = useQualityName()
   // The next run skips moss's cache: Search again and Try again set this, the first open does not.
   const refreshNext = useRef(false)
   useEscapeClosesPopover()
@@ -257,7 +259,7 @@ export function ReleaseSearch({ what, queryKey, load, target, onClose }: Release
                         </td>
                         <td className="rs-source"><span>{protocolName(r.protocol)}</span><span className="rs-dim">{r.indexer_name}</span></td>
                         <td className="rs-title">{r.info_url ? <a href={r.info_url} target="_blank" rel="noreferrer noopener">{r.title}</a> : r.title}</td>
-                        <td>{r.quality}</td>
+                        <td>{qualityName(r.quality)}</td>
                         <td>{languageList(r) || '—'}</td>
                         <td className="rs-num">
                           <button type="button" className="rs-cf" popoverTarget={cfPop} style={cfAnchor}

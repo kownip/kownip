@@ -1,5 +1,5 @@
 // The title page's searches, for an administrator: Search Monitored (a series) and Search Movie start a moss job and
-// follow it in a toast; an episode's Automatic Search waits for its answer; Manual Search lists releases to grab
+// follow it in a toast; an episode's Search waits for its answer; Manual Search lists releases to grab
 // (ReleaseSearch.tsx). See moss/docs/title-management.md, section 6.
 import { useCallback, useEffect, useRef } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -98,7 +98,7 @@ export function useTitleSearch() {
   }, [toast, showError, client])
 }
 
-/** The toast for an episode's Automatic Search. */
+/** The toast for an episode's Search. */
 export function episodeOutcome(result: EpisodeSearchResult): string {
   switch (result.outcome) {
     case 'grabbed': return `Grabbed ${result.grab?.release_title ?? 'a release'}`
@@ -111,16 +111,17 @@ export function episodeOutcome(result: EpisodeSearchResult): string {
   }
 }
 
-/** An episode's Automatic Search: moss searches and grabs the best release, and answers when it is done. */
+/** An episode's Search: moss searches and grabs the best release, and answers when it is done. */
 export function useEpisodeSearch() {
   const toast = useToast()
   const showError = useErrorToast()
   const client = useQueryClient()
   return useCallback(async (episodeId: string, label: string) => {
-    toast(`Searching for ${label}…`, { sticky: true })
+    // While it runs, the episode's row says Searching (TitleDetail). A grab shows on the row as its download, so only a
+    // search that grabbed nothing says why in a toast.
     try {
       const result = await request<EpisodeSearchResult>(`${ADMIN}/episodes/${at(episodeId)}/search`, { method: 'POST', timeoutMs: SEARCH_TIMEOUT_MS })
-      toast(episodeOutcome(result))
+      if (result.outcome !== 'grabbed') toast(episodeOutcome(result))
     } catch (err) {
       if (isNoProfile(err)) toast(NO_PROFILE)
       else showError(err, `Couldn't search for ${label}`)

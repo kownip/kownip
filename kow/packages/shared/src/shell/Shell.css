@@ -25,7 +25,8 @@
 /* boxless: items sit on the backdrop; the current page and the hovered item get a small glass box */
 .side-rail { grid-row: 2; grid-column: 1; position: relative; z-index: 2; min-width: 0; margin: 8px 0 0; padding: 12px 0 0; border-right: 1px solid var(--mat-side-rail-line); }
 .side-rail-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; width: 100%; }
-.side-rail-list li.gap { height: 1px; width: 20px; margin: 10px auto; background: var(--glass-line); }
+/* flex: none: once the list overflows and scrolls, flex items shrink, and an empty divider would shrink to nothing. */
+.side-rail-list li.gap { flex: none; height: 1px; width: 20px; margin: 10px auto; background: var(--glass-line); }
 .side-rail-list a { position: relative; display: grid; place-items: center; height: 44px; margin: 0 12px 0 var(--pad); border: 1px solid transparent; border-radius: var(--radius-chrome); color: var(--muted); transition: color var(--dur-fast) var(--ease-soft), background-color var(--dur-fast) var(--ease-soft), scale var(--dur-slow) var(--ease-elastic); }
 .side-rail-list a:hover { color: var(--text); background: var(--mat-chrome-live, var(--mat-control-fill)) var(--mat-chrome-solid, var(--mat-control-fallback)); -webkit-backdrop-filter: var(--mat-chrome-live, var(--mat-control-blur)) var(--mat-chrome-solid, none); backdrop-filter: var(--mat-chrome-live, var(--mat-control-blur)) var(--mat-chrome-solid, none); border-color: var(--mat-control-line); box-shadow: inset 0 1px 0 var(--mat-control-edge); } /* material-allow: control's lit state, MATERIALS.md keeps it with the component */
 /* Press the glass in, then let it spring back on release. Scrubbing owns scale while dragging. */

@@ -2,8 +2,9 @@
     It does nothing without a mouse or trackpad (phones and TVs) and under reduced motion; a phone
     app could feed the same two variables from the gyroscope instead. See MATERIALS.md, "Sheen". */
 
-/** The roles that are lit. Tip, pending and well have no edge to light. `edge` has nothing but the lit edge. */
-const LIT = ['bar', 'side-rail', 'menu', 'sheet', 'toast', 'control', 'panel', 'tile', 'edge']
+/** The roles that are lit. Tip, pending and well have no edge to light. `edge` has nothing but the lit edge. A panel is
+    not lit: it only holds things, and the light means something can be used (the controls in it light on their own). */
+const LIT = ['bar', 'side-rail', 'menu', 'sheet', 'toast', 'control', 'tile', 'edge']
 const SELECTOR = LIT.map((role) => `[data-material="${role}"]`).join(',')
 /** An element farther than this from the pointer (px) is switched off, so most edges cost nothing. */
 const REACH = 520

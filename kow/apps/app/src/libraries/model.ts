@@ -16,8 +16,6 @@ export interface Server {
 
 /** What the page shows: every library grouped by server, only the pinned ones, or one server's. */
 export type Scope = 'all' | 'pinned' | (string & {})
-export const VIEWS = ['split', 'shelves', 'table'] as const
-export type ViewId = (typeof VIEWS)[number]
 
 /** One list of libraries under a server's heading. The group of a single-server or pinned page has no server. */
 export interface Group {
@@ -51,11 +49,11 @@ export const scopePath = (scope: Scope) => (scope === 'all' ? '/library' : `/lib
 export const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name)
 
 /** The page's title and its groups for a scope. An unknown scope is "all". */
-export function scopeGroups(scope: Scope, servers: Server[], libs: Library[], pins: string[]): { title: string; groups: Group[]; folds: boolean } {
+export function scopeGroups(scope: Scope, servers: Server[], libs: Library[], pins: string[]): { title: string; groups: Group[] } {
   const server = servers.find((s) => s.id === scope)
-  if (scope === 'pinned') return { title: 'Pinned', groups: [{ libs: libs.filter((l) => pins.includes(l.id)).sort(byName) }], folds: false }
-  if (server) return { title: server.name, groups: [{ libs: libs.filter(() => serverOf() === server.id).sort(byName) }], folds: false }
-  return { title: 'All libraries', groups: servers.map((s) => ({ server: s, libs: libs.filter(() => serverOf() === s.id).sort(byName) })), folds: servers.length > 1 }
+  if (scope === 'pinned') return { title: 'Pinned', groups: [{ libs: libs.filter((l) => pins.includes(l.id)).sort(byName) }] }
+  if (server) return { title: server.name, groups: [{ libs: libs.filter(() => serverOf() === server.id).sort(byName) }] }
+  return { title: 'All libraries', groups: servers.map((s) => ({ server: s, libs: libs.filter(() => serverOf() === s.id).sort(byName) })) }
 }
 
 /** What a library counts: movies, or series for a shows library. */

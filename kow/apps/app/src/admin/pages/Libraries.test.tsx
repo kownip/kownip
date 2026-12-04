@@ -90,7 +90,10 @@ const failedScan = scanJob('b', {
 })
 
 const libraryList = () => screen.getByRole('list', { name: 'Libraries' })
-const rowOf = (name: string) => within(libraryList()).getByText(name, { selector: '.nm' }).closest('button')!
+/** A library's toggle: the button that unfolds its details (or selects it in select mode). */
+const rowOf = (name: string) => within(libraryList()).getByRole('button', { name })
+/** A library's header row: the toggle, the type icon, the name, the count and the state. */
+const cardOf = (name: string) => rowOf(name).closest<HTMLElement>('.library-card-header')!
 const selectedIds = () =>
   within(libraryList()).getAllByRole('listitem')
     .filter((card) => card.hasAttribute('data-selected'))
@@ -121,6 +124,15 @@ function standard() {
   })
 }
 
+test("a library's name links to its page, except in select mode, where a click selects the row", async () => {
+  standard()
+  renderLibraries()
+  await screen.findByText('Films')
+  expect(within(cardOf('Films')).getByRole('link', { name: 'Films' })).toHaveAttribute('href', expect.stringMatching(/\/library\/a$/))
+  enterSelectMode()
+  expect(within(cardOf('Films')).queryByRole('link', { name: 'Films' })).toBeNull()
+})
+
 test('library cards show the kind icon, path, count, and scan state in name order', async () => {
   standard()
   renderLibraries()
@@ -128,13 +140,13 @@ test('library cards show the kind icon, path, count, and scan state in name orde
 
   const names = within(libraryList()).getAllByRole('listitem').map((item) => item.querySelector('.nm')?.textContent)
   expect(names).toEqual(['Films', 'Home videos', 'Series'])
-  const films = rowOf('Films')
+  const films = cardOf('Films')
   expect(films.querySelector('.library-card-glyph svg')).toBeInTheDocument()
   expect(within(films).queryByText('/media/a')).toBeNull()
   expect(within(films).getByText('1,284 movies')).toBeInTheDocument()
   expect(within(films).getByText('Scanned')).toBeInTheDocument()
-  expect(within(rowOf('Series')).getByText('142 shows')).toBeInTheDocument()
-  expect(within(rowOf('Home videos')).getByText('Not scanned yet')).toBeInTheDocument()
+  expect(within(cardOf('Series')).getByText('142 shows')).toBeInTheDocument()
+  expect(within(cardOf('Home videos')).getByText('Not scanned yet')).toBeInTheDocument()
   expect(screen.queryByRole('table', { name: 'Libraries' })).toBeNull()
 })
 
@@ -153,8 +165,8 @@ test('a scanned library with clean counts is Healthy, and one with open items st
   renderLibraries()
   await screen.findByText('Films')
 
-  await waitFor(() => expect(within(rowOf('Films')).getByText('Healthy')).toBeInTheDocument())
-  expect(within(rowOf('Series')).getByText('Scanned')).toBeInTheDocument()
+  await waitFor(() => expect(within(cardOf('Films')).getByText('Healthy')).toBeInTheDocument())
+  expect(within(cardOf('Series')).getByText('Scanned')).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Filter libraries' }))
   expect(screen.getByRole('menuitemradio', { name: /^Healthy \(1\)/ })).toBeInTheDocument()
   expect(screen.getByRole('menuitemradio', { name: /^Scanned \(1\)/ })).toBeInTheDocument()

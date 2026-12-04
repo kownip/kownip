@@ -9,6 +9,7 @@ import {
   type MenuEntry,
 } from '@kow/shared'
 import { ActionRow, LabelledAction, LabelledMenu } from './LabelledActions'
+import { useQualityName } from './qualityNames'
 import {
   activityLabel, ago, barMode, detailLine, downloadedLine, episodesLine, etaLine, laneText, notFoundLine, percent, requestedLine, scopeLine, speedLine, duration, until,
   type AcquisitionActions, type EpisodeActivity,
@@ -62,8 +63,43 @@ const fillOf = (a: EpisodeActivity) => {
 }
 
 /** A 4px bar: white to the progress, hatched while moss works with no end to show. */
-function Bar({ a, className = 'acq-bar' }: { a: EpisodeActivity; className?: string }) {
-  return <i className={className} data-kind={a.kind} data-bar={barMode(a)} aria-hidden="true"><i style={{ width: `${fillOf(a) * 100}%` }} /></i>
+function Bar({ a, className }: { a: EpisodeActivity; className?: string }) {
+  return <BarMark kind={a.kind} mode={barMode(a)} fill={fillOf(a)} className={className} />
+}
+
+function BarMark({ kind, mode, fill, className = 'acq-bar' }: { kind: string; mode: string; fill: number; className?: string }) {
+  return <i className={className} data-kind={kind} data-bar={mode} aria-hidden="true"><i style={{ width: `${fill * 100}%` }} /></i>
+}
+
+/* ---- an episode's Search while it runs ---- */
+
+/* An administrator's Search for one episode runs in the request: moss answers when it has searched (and grabbed). Until
+   then the row shows it as moss's own searching stage looks, a turning arc and a hatched bar. */
+
+/** The lane of a row whose Search runs. */
+export function SearchingLane() {
+  return (
+    <span className="acq-lane" data-kind="searching" role="status">
+      <span className="acq-lane-top"><Spinner /><b>Searching</b></span>
+      <BarMark kind="searching" mode="indeterminate" fill={1} />
+      <span className="acq-sub">Searching indexers…</span>
+    </span>
+  )
+}
+
+/** A phone row's status line while its Search runs. */
+export function SearchingPhoneStatus() {
+  return (
+    <span className="acq-pstatus" data-kind="searching" role="status">
+      <span className="acq-pstatus-t">Searching</span>
+      <BarMark kind="searching" mode="indeterminate" fill={1} className="acq-pbar" />
+    </span>
+  )
+}
+
+/** The turning arc on a phone row's still while its Search runs. */
+export function SearchingStillRing() {
+  return <span className="acq-still" aria-hidden="true"><Spinner /></span>
 }
 
 /* ---- the row's lane ---- */
@@ -241,6 +277,7 @@ export function FilmAcquisitionCard({ a }: { a: EpisodeActivity }) {
 /** The facts of a request or download, in a well under the selected row: the release and where it comes from, then
     small labelled cells. The percent is on the button only. `header` names it on an owned row ("Upgrading 42%"). */
 export function AcquisitionCard({ a, header, compact }: { a: EpisodeActivity; header?: string; compact?: boolean }) {
+  const qualityName = useQualityName()
   const req = a.request
   const cls = `acq-card${compact ? ' is-compact' : ''}`
   if (!a.grab && a.kind === 'searching') {
@@ -294,7 +331,7 @@ export function AcquisitionCard({ a, header, compact }: { a: EpisodeActivity; he
       <dl className="acq-cells">
         <Cell label="Downloaded">{downloadedLine(a)}</Cell>
         <Cell label="Speed">{a.kind === 'downloading' ? speedLine(a) : '—'}</Cell>
-        <Cell label="Quality">{grab?.quality ?? '—'}</Cell>
+        <Cell label="Quality">{qualityName(grab?.quality) || '—'}</Cell>
         <Cell label="Requested">{requestedLine(a)}</Cell>
       </dl>
     </div>

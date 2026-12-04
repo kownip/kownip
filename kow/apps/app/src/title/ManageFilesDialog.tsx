@@ -6,9 +6,10 @@ import { useId, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, Checkbox, ConfirmDialog, Pill, Select, TextInput, type PillTone } from '@kow/shared'
 import { TitleDialog } from './TitleDialog'
+import { useQualityList } from './qualityNames'
 import { agoText } from '../libraries/model'
 import {
-  checkFileHealth, deleteFiles, episodeCode, filesKey, formatSize, loadFiles, loadQualities, refusalText, updateFile,
+  checkFileHealth, deleteFiles, episodeCode, filesKey, formatSize, loadFiles, refusalText, updateFile,
   type DeleteFilesResult, type FileHealth, type TitleFile, type TitleRef,
 } from './titleAdmin'
 
@@ -58,7 +59,7 @@ export function filePatch(file: TitleFile, draft: { quality: string; languages: 
 
 function FileEditor({ file, onDone }: { file: TitleFile; onDone: (saved: boolean) => void }) {
   const uid = useId()
-  const qualities = useQuery({ queryKey: ['qualities'], queryFn: loadQualities, retry: false, staleTime: 60_000 })
+  const qualities = useQualityList()
   const [draft, setDraft] = useState({ quality: file.quality?.key ?? '', languages: file.languages.join(', '), release_group: file.release_group ?? '' })
   const [saving, setSaving] = useState(false)
   const [refusal, setRefusal] = useState<string | null>(null)
