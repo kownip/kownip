@@ -130,7 +130,7 @@ test('library cards show the kind icon, path, count, and scan state in name orde
   expect(names).toEqual(['Films', 'Home videos', 'Series'])
   const films = rowOf('Films')
   expect(films.querySelector('.library-card-glyph svg')).toBeInTheDocument()
-  expect(within(films).getByText('/media/a')).toBeInTheDocument()
+  expect(within(films).queryByText('/media/a')).toBeNull()
   expect(within(films).getByText('1,284 movies')).toBeInTheDocument()
   expect(within(films).getByText('Scanned')).toBeInTheDocument()
   expect(within(rowOf('Series')).getByText('142 shows')).toBeInTheDocument()

@@ -144,7 +144,6 @@ function LibraryCard({ row, counts, jobs, now, open, selecting, selectedIds, onT
           </span>
           <span className="library-card-identity">
             <span className="nm">{lib.name}</span>
-            <span className="library-card-path mono" title={lib.root_path}>{lib.root_path}</span>
           </span>
           <span className="library-card-count">{count === undefined ? <Dash title="Counts are unavailable right now." /> : `${count.toLocaleString('en-GB')} ${unit}`}</span>
           <span className="library-card-state"><StatusPill kind={row.kind} job={running} /></span>
