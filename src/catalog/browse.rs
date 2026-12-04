@@ -256,6 +256,7 @@ impl Handler {
                     filter: TitleFilter {
                         kind: kind.to_string(),
                         library_ids: vec![library_id.clone()],
+                        include_wanted: true,
                         ..TitleFilter::default()
                     },
                     sort: lq.sort.as_str().to_string(),
@@ -1402,6 +1403,7 @@ struct ListItem {
     #[serde(skip_serializing_if = "String::is_empty")]
     poster_url: String,
     playable: bool,
+    available: bool,
     added_at: Timestamp,
 }
 
@@ -1420,6 +1422,7 @@ struct SeriesListItem {
     #[serde(skip_serializing_if = "String::is_empty")]
     poster_url: String,
     playable: bool,
+    available: bool,
     added_at: Timestamp,
 }
 
@@ -1845,6 +1848,7 @@ fn list_item(listing: &MovieListing) -> ListItem {
             String::new()
         },
         playable: listing.playable,
+        available: listing.available,
         added_at: movie.added_at,
     }
 }
@@ -1866,6 +1870,7 @@ fn series_list_item(listing: &SeriesListing) -> SeriesListItem {
             String::new()
         },
         playable: listing.playable,
+        available: listing.available,
         added_at: series.added_at,
     }
 }
@@ -2102,6 +2107,21 @@ fn parse_title_filter(raw: &str) -> R<TitleFilter> {
         }
     }
     filter.library_ids = libraries;
+    match query.get("requested").unwrap_or("") {
+        "" | "false" => {}
+        "true" => filter.include_wanted = true,
+        _ => {
+            return Err(
+                api::Invalid::new("requested", api::Expected::OneOf, api::Got::Unknown)
+                    .allowed(["true", "false"])
+                    .error(
+                        api::ErrorCode::InvalidQuery,
+                        "requested must be true or false",
+                    )
+                    .into(),
+            );
+        }
+    }
     if let Some(raw_year) = query.get("year") {
         if !raw_year.is_empty() {
             match raw_year.parse::<i64>() {

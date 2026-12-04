@@ -616,6 +616,8 @@ impl Store {
             "SELECT {MOVIE_SELECT_COLS}, \
              EXISTS (SELECT 1 FROM video_files f \
                  WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL AND f.probed_at IS NOT NULL) AS playable, \
+             EXISTS (SELECT 1 FROM video_files f \
+                 WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL) AS available, \
              EXISTS (SELECT 1 FROM images i \
                  WHERE i.owner_kind = ? AND i.owner_id = movies.id AND i.kind = ?) AS has_poster \
              FROM movies \
@@ -624,6 +626,7 @@ impl Store {
                  WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL)"
         );
         let mut args: Vec<db::Value> = vec![
+            OWNER_MOVIE.into(),
             OWNER_MOVIE.into(),
             OWNER_MOVIE.into(),
             IMAGE_POSTER.into(),
@@ -655,6 +658,7 @@ impl Store {
             out.push(MovieListing {
                 movie: scan_movie(row)?,
                 playable: row.get("playable")?,
+                available: row.get("available")?,
                 has_poster: row.get("has_poster")?,
             });
         }
@@ -851,6 +855,11 @@ impl Store {
                    AND EXISTS (SELECT 1 FROM video_files f \
                        WHERE f.owner_kind = ? AND f.owner_id = e.id \
                          AND f.removed_at IS NULL AND f.probed_at IS NOT NULL)) AS playable, \
+             EXISTS (SELECT 1 FROM episodes e \
+                 WHERE e.series_id = series.id \
+                   AND EXISTS (SELECT 1 FROM video_files f \
+                       WHERE f.owner_kind = ? AND f.owner_id = e.id \
+                         AND f.removed_at IS NULL)) AS available, \
              EXISTS (SELECT 1 FROM images i \
                  WHERE i.owner_kind = ? AND i.owner_id = series.id AND i.kind = ?) AS has_poster \
              FROM series \
@@ -862,6 +871,7 @@ impl Store {
                          AND f.removed_at IS NULL))"
         );
         let mut args: Vec<db::Value> = vec![
+            OWNER_EPISODE.into(),
             OWNER_EPISODE.into(),
             OWNER_SERIES.into(),
             IMAGE_POSTER.into(),
@@ -893,6 +903,7 @@ impl Store {
             out.push(SeriesListing {
                 series: scan_series(row)?,
                 playable: row.get("playable")?,
+                available: row.get("available")?,
                 has_poster: row.get("has_poster")?,
             });
         }
@@ -2442,7 +2453,7 @@ fn file_owner_refs(owner_kind: &str, owner_id: &str) -> Vec<IndexRef> {
 const LIBRARY_COUNTS_SQL: &str = "SELECT l.id, \
     (SELECT COUNT(*) FROM movies m WHERE m.library_id = l.id) AS movies, \
     (SELECT COUNT(*) FROM series sr WHERE sr.library_id = l.id \
-        AND EXISTS (SELECT 1 FROM episodes e WHERE e.series_id = sr.id AND e.has_file)) AS series, \
+        AND (EXISTS (SELECT 1 FROM episodes e WHERE e.series_id = sr.id AND e.has_file) OR sr.monitored)) AS series, \
     (SELECT COUNT(*) FROM seasons se JOIN series sr ON sr.id = se.series_id \
         WHERE sr.library_id = l.id \
         AND EXISTS (SELECT 1 FROM episodes e WHERE e.season_id = se.id AND e.has_file)) AS seasons, \

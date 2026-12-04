@@ -237,6 +237,8 @@ pub struct MovieListing {
     pub movie: Movie,
     /// At least one live file has been probed.
     pub playable: bool,
+    /// At least one live file exists (a monitored title may have none yet).
+    pub available: bool,
     /// A poster image record exists.
     pub has_poster: bool,
 }
@@ -307,6 +309,8 @@ pub struct SeriesListing {
     pub series: Series,
     /// At least one live episode file has been probed.
     pub playable: bool,
+    /// At least one live file exists (a monitored title may have none yet).
+    pub available: bool,
     /// A poster image record exists.
     pub has_poster: bool,
 }
@@ -940,6 +944,8 @@ pub struct TitleFilter {
     pub year: i64,
     /// A movie's collection; series never match.
     pub collection_id: String,
+    /// Also list titles with no live file while they are monitored (a library's own list; a request makes the row and monitors it).
+    pub include_wanted: bool,
 }
 
 /// The libraries a caller may see.
