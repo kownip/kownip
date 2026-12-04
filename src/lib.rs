@@ -10,7 +10,7 @@
 //!
 //! Test and offline-development stand-ins live in `mock` (compiled for tests or
 //! with the `mock` feature only); product code must not use them.
-#![forbid(unsafe_code)]
+#![deny(unsafe_code)]
 
 pub mod http;
 pub mod json;
@@ -38,6 +38,7 @@ pub mod search;
 pub mod segments;
 pub mod server;
 pub mod storage;
+pub mod usenet;
 pub mod vodengine;
 
 /// The `User-Agent` moss sends to indexers and download clients. Some

@@ -3018,8 +3018,10 @@ dependencies = [
  "aws-lc-rs",
  "axum",
  "base64 0.22.1",
+ "bytes",
  "chrono",
  "chrono-tz",
+ "crc32fast",
  "croner",
  "flate2",
  "fuser",
@@ -3049,11 +3051,13 @@ dependencies = [
  "openidconnect",
  "percent-encoding",
  "postgres",
+ "quick-xml 0.42.0",
  "regex",
  "reqwest 0.12.28",
  "roxmltree",
  "rusqlite",
  "rustix",
+ "rustls",
  "rusty-chromaprint",
  "serde",
  "serde_ignored",
@@ -3061,6 +3065,7 @@ dependencies = [
  "serde_yaml",
  "sha1 0.10.7",
  "sha2 0.10.9",
+ "socket2",
  "sqlx",
  "subtle",
  "sysinfo",
@@ -3069,6 +3074,7 @@ dependencies = [
  "tikv-jemalloc-ctl",
  "tikv-jemallocator",
  "tokio",
+ "tokio-rustls",
  "tokio-tungstenite",
  "tokio-util",
  "toml",
@@ -3081,6 +3087,8 @@ dependencies = [
  "webauthn-authenticator-rs",
  "webauthn-rs",
  "webauthn-rs-proto",
+ "webpki-roots",
+ "yencoding",
 ]
 
 [[package]]
@@ -6593,6 +6601,15 @@ checksum = "b5f6765e852b9b4dc8e2a76843e4d64d1cea8e79bcde0b6901aea8e7c7f08282"
 dependencies = [
  "bit-vec",
  "time",
+]
+
+[[package]]
+name = "yencoding"
+version = "0.3.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1d85ed2e6f421b579ad8cd549a6348a6bdedba07185a883abbe7121b007ac284"
+dependencies = [
+ "crc32fast",
 ]
 
 [[package]]
