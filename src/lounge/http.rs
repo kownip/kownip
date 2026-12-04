@@ -1,9 +1,9 @@
 //! The Lounge Rooms HTTP API (plan 3.5, 3.9 and 3.10): create, list, current,
 //! lookup by code and the admin list. The socket lives in [`super::socket`].
 
-use std::collections::{BTreeMap, HashMap};
-use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant};
+use std::collections::BTreeMap;
+use std::sync::Arc;
+use std::time::Duration;
 
 use axum::extract::Request;
 use axum::response::Response;
@@ -18,6 +18,7 @@ use crate::accounts::{access, users};
 use crate::catalog;
 use crate::platform::api::{self, Failure};
 use crate::platform::identity::{self, User};
+use crate::platform::ratelimit::SlidingWindow;
 use crate::playback::start::Items;
 use crate::server::{add, Level};
 
@@ -25,6 +26,8 @@ use crate::server::{add, Level};
 pub const CODE_ATTEMPTS: usize = 5;
 /// The window of the wrong-code limit.
 pub const CODE_WINDOW: Duration = Duration::from_secs(60);
+/// The most users the wrong-code limit tracks at once.
+const CODE_MAX_USERS: usize = 10_000;
 
 /// What the lounge routes read from the rest of moss.
 pub struct Handler {
@@ -32,7 +35,7 @@ pub struct Handler {
     store: Arc<catalog::Store>,
     pub(super) users: Arc<users::Service>,
     access: Arc<access::Service>,
-    misses: Mutex<HashMap<String, Vec<Instant>>>,
+    misses: SlidingWindow<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -181,7 +184,7 @@ impl Handler {
             store,
             users,
             access,
-            misses: Mutex::new(HashMap::new()),
+            misses: SlidingWindow::new(CODE_WINDOW, CODE_MAX_USERS),
         }
     }
 
@@ -455,20 +458,14 @@ impl Handler {
 
     /// Whether `user` used up their wrong codes for the window.
     pub(crate) fn code_limited(&self, user_id: &str) -> bool {
-        let now = Instant::now();
-        let mut misses = self.misses.lock().expect("lock");
-        let list = misses.entry(user_id.to_string()).or_default();
-        list.retain(|t| now.duration_since(*t) < CODE_WINDOW);
-        list.len() >= CODE_ATTEMPTS
+        self.misses
+            .check(&user_id.to_string(), CODE_ATTEMPTS)
+            .is_err()
     }
 
     /// Counts a wrong code against `user`.
     pub(crate) fn code_missed(&self, user_id: &str) {
-        let mut misses = self.misses.lock().expect("lock");
-        misses
-            .entry(user_id.to_string())
-            .or_default()
-            .push(Instant::now());
+        self.misses.record(&user_id.to_string());
     }
 
     pub(crate) fn rate_limited() -> Failure {
