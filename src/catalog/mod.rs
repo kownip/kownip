@@ -666,6 +666,8 @@ pub(crate) enum TitleSort {
     ReleaseDesc,
     RatingDesc,
     Title,
+    EpisodeAddedDesc,
+    EpisodeAiredDesc,
 }
 
 impl TitleSort {
@@ -675,6 +677,8 @@ impl TitleSort {
             "release_desc" => Some(TitleSort::ReleaseDesc),
             "rating_desc" => Some(TitleSort::RatingDesc),
             "title" => Some(TitleSort::Title),
+            "episode_added_desc" => Some(TitleSort::EpisodeAddedDesc),
+            "episode_aired_desc" => Some(TitleSort::EpisodeAiredDesc),
             _ => None,
         }
     }
@@ -685,6 +689,8 @@ impl TitleSort {
             TitleSort::ReleaseDesc => "release_desc",
             TitleSort::RatingDesc => "rating_desc",
             TitleSort::Title => "title",
+            TitleSort::EpisodeAddedDesc => "episode_added_desc",
+            TitleSort::EpisodeAiredDesc => "episode_aired_desc",
         }
     }
 
@@ -1042,6 +1048,34 @@ pub(crate) fn title_sort_key(sort: TitleSort, kind: &str) -> String {
                 "COALESCE(release_date, '')".to_string()
             }
         }
+        // An episode arrives with its first file. Every file counts, removed
+        // ones too, so a quality upgrade that replaces the file keeps the
+        // first arrival. Only episodes with a live file count. The owner kinds
+        // are literals, not bind parameters, because the key text appears
+        // three times in the query (select, cursor and order).
+        TitleSort::EpisodeAddedDesc => {
+            if kind == TITLE_SERIES {
+                format!(
+                    "COALESCE((SELECT MAX((SELECT MIN(f.added_at) FROM video_files f \
+                     WHERE f.owner_kind = '{OWNER_EPISODE}' AND f.owner_id = e.id)) \
+                     FROM episodes e WHERE e.series_id = series.id AND e.has_file = TRUE), 0)"
+                )
+            } else {
+                format!(
+                    "COALESCE((SELECT MIN(f.added_at) FROM video_files f \
+                     WHERE f.owner_kind = '{OWNER_MOVIE}' AND f.owner_id = movies.id), 0)"
+                )
+            }
+        }
+        TitleSort::EpisodeAiredDesc => {
+            if kind == TITLE_SERIES {
+                "COALESCE((SELECT MAX(e.air_date) FROM episodes e \
+                 WHERE e.series_id = series.id AND e.has_file = TRUE), '')"
+                    .to_string()
+            } else {
+                "COALESCE(release_date, '')".to_string()
+            }
+        }
     }
 }
 
@@ -1059,7 +1093,9 @@ pub(crate) fn sort_is_desc(sort: TitleSort) -> bool {
 
 pub(crate) fn parse_title_key(sort: TitleSort, text: &str) -> Option<TitleKey> {
     match sort {
-        TitleSort::AddedDesc => text.parse::<i64>().ok().map(TitleKey::Int),
+        TitleSort::AddedDesc | TitleSort::EpisodeAddedDesc => {
+            text.parse::<i64>().ok().map(TitleKey::Int)
+        }
         TitleSort::RatingDesc => text.parse::<f64>().ok().map(TitleKey::Float),
         _ => Some(TitleKey::Text(text.to_string())),
     }
@@ -1079,7 +1115,9 @@ pub(crate) fn normalize_title_key(
     column: &str,
 ) -> Result<TitleKey> {
     Ok(match sort {
-        TitleSort::AddedDesc => TitleKey::Int(row.get::<i64>(column).unwrap_or(0)),
+        TitleSort::AddedDesc | TitleSort::EpisodeAddedDesc => {
+            TitleKey::Int(row.get::<i64>(column).unwrap_or(0))
+        }
         TitleSort::RatingDesc => {
             // SQLite returns a COALESCE of an integer and a real as either.
             row.get::<f64>(column)
