@@ -5464,7 +5464,9 @@ export interface paths {
         /**
          * Change your own password
          * @description Needs the current password. Ends every other session of the caller
-         *     and keeps the one that made the request. A wrong current password
+         *     and keeps the one that made the request, and revokes every refresh
+         *     token other apps hold for the caller (OpenID Connect), so those apps
+         *     must sign in again. A wrong current password
          *     counts toward the same limiter as `login` (429 `too_many_attempts`).
          */
         post: operations["changePassword"];
@@ -5772,8 +5774,10 @@ export interface paths {
         head?: never;
         /**
          * Update a user
-         * @description Any subset of the fields. Disabling a user or resetting the password
-         *     ends all of that user's sessions. A change that would leave no
+         * @description Any subset of the fields. Disabling a user, resetting the password or
+         *     demoting an administrator ends all of that user's sessions and revokes
+         *     every refresh token other apps hold for them (OpenID Connect). A
+         *     change that would leave no
          *     enabled administrator (demoting or disabling the last one, yourself
          *     included) answers 409 `last_admin`.
          */

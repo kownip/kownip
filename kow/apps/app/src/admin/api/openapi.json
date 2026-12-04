@@ -12614,7 +12614,7 @@
       "post": {
         "operationId": "changePassword",
         "summary": "Change your own password",
-        "description": "Needs the current password. Ends every other session of the caller\nand keeps the one that made the request. A wrong current password\ncounts toward the same limiter as `login` (429 `too_many_attempts`).\n",
+        "description": "Needs the current password. Ends every other session of the caller\nand keeps the one that made the request, and revokes every refresh\ntoken other apps hold for the caller (OpenID Connect), so those apps\nmust sign in again. A wrong current password\ncounts toward the same limiter as `login` (429 `too_many_attempts`).\n",
         "tags": [
           "admin",
           "user"
@@ -13773,7 +13773,7 @@
       "patch": {
         "operationId": "updateUser",
         "summary": "Update a user",
-        "description": "Any subset of the fields. Disabling a user or resetting the password\nends all of that user's sessions. A change that would leave no\nenabled administrator (demoting or disabling the last one, yourself\nincluded) answers 409 `last_admin`.\n",
+        "description": "Any subset of the fields. Disabling a user, resetting the password or\ndemoting an administrator ends all of that user's sessions and revokes\nevery refresh token other apps hold for them (OpenID Connect). A\nchange that would leave no\nenabled administrator (demoting or disabling the last one, yourself\nincluded) answers 409 `last_admin`.\n",
         "tags": [
           "admin"
         ],
