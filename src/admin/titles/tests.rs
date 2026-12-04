@@ -1676,7 +1676,12 @@ async fn a_series_requests_options_are_written_to_the_title() {
     );
     // The settings are written once: a later change by an administrator
     // stays.
-    let stored = requests.store().list(None).await.unwrap();
+    let stored = requests
+        .store()
+        .list(&Default::default())
+        .await
+        .unwrap()
+        .items;
     assert!(stored.iter().any(|r| r.options.applied), "{stored:?}");
     let (status, _) = call(
         &env.app,

@@ -1248,13 +1248,23 @@ async fn metadata_refresh_links_titles() {
         .title_metadata_by_provider("tmdb", "1396")
         .await
         .expect("series row");
+    // The episode links its row in the series' guide.
+    let link: String =
+        e.db.query("SELECT metadata_id FROM episodes WHERE id = ?")
+            .bind(episode.id.clone())
+            .fetch_one(e.db.db())
+            .await
+            .expect("episode")
+            .get("metadata_id")
+            .expect("episode link");
     let episode_row = e
         .store
-        .title_metadata_by_provider("tmdb", "1396/s1e2")
+        .get_title_metadata(&link)
         .await
         .expect("episode row");
     assert!(
         episode_row.kind == crate::catalog::TITLE_EPISODE
+            && episode_row.provider == "tmdb:guide"
             && episode_row.parent_id == series_row.id
             && episode_row.title == "Cat's in the Bag..."
             && episode_row.season_number == 1

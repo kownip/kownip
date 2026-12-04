@@ -1037,12 +1037,13 @@ impl Handler {
         };
         self.guard_owner(None, user.as_ref(), OWNER_SERIES, &id, "image")
             .await?;
-        // An episode with a row of its own serves its own stills.
+        // An episode with a row of its own serves its art: its guide row's
+        // stills when linked, else its own.
         if let Ok(season_row) = self.store.find_season(&id, season).await {
             if let Ok(episode) = self.store.find_episode(&season_row.id, number).await {
                 let own = self
                     .store
-                    .list_images(OWNER_EPISODE, &episode.id)
+                    .list_art(OWNER_EPISODE, &episode.id)
                     .await
                     .map_err(Failure::internal)?;
                 if !own.is_empty() {
@@ -1076,6 +1077,20 @@ impl Handler {
             .await
     }
 
+    /// Serves the `image_kind` image stored on the titles_metadata row
+    /// `metadata_id` (owner kind `metadata`), with `?w=` variants. No access
+    /// check: the caller decides who may see the row's art (the request
+    /// image route lets the requester and administrators see it).
+    pub async fn serve_metadata_art(
+        &self,
+        request: Request,
+        metadata_id: &str,
+        image_kind: &'static str,
+    ) -> R<Response> {
+        self.serve_image_of(request, OWNER_METADATA, metadata_id, image_kind)
+            .await
+    }
+
     async fn serve_image_of(
         &self,
         request: Request,
@@ -1086,9 +1101,10 @@ impl Handler {
         let width = super::image_sizes::requested_width(
             Query::parse(request.uri().query().unwrap_or(""))?.get("w"),
         )?;
+        // A library row's art may be stored on its metadata row.
         let images = self
             .store
-            .list_images(owner_kind, id)
+            .list_art(owner_kind, id)
             .await
             .map_err(Failure::internal)?;
         let Some(image) = images.iter().find(|i| i.kind == image_kind) else {
@@ -1116,7 +1132,7 @@ impl Handler {
             Some(found) => (image, found),
             None if image_kind == super::IMAGE_STILL => {
                 if let Some(fetcher) = &self.still_fetcher {
-                    fetcher.fetch(owner_kind, id);
+                    fetcher.fetch(&image.owner_kind, &image.owner_id);
                 }
                 let thumb = images
                     .iter()
@@ -1179,7 +1195,7 @@ impl Handler {
         let mut logo = String::new();
         let images = self
             .store
-            .list_images_on(db, OWNER_MOVIE, id)
+            .list_art_on(db, OWNER_MOVIE, id)
             .await
             .map_err(Failure::internal)?;
         for image in images {
@@ -1203,7 +1219,7 @@ impl Handler {
     ) -> R<String> {
         let images = self
             .store
-            .list_images_on(db, owner_kind, owner_id)
+            .list_art_on(db, owner_kind, owner_id)
             .await
             .map_err(Failure::internal)?;
         if images.iter().any(|i| i.kind == kind) {

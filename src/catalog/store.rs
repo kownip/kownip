@@ -616,20 +616,19 @@ impl Store {
             "SELECT {MOVIE_SELECT_COLS}, \
              EXISTS (SELECT 1 FROM video_files f \
                  WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL AND f.probed_at IS NOT NULL) AS playable, \
-             EXISTS (SELECT 1 FROM images i \
-                 WHERE i.owner_kind = ? AND i.owner_id = movies.id AND i.kind = ?) AS has_poster \
+             {} AS has_poster \
              FROM movies \
              WHERE library_id = ? \
                AND EXISTS (SELECT 1 FROM video_files f \
-                 WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL)"
+                 WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL)",
+            super::image_owner::has_image_sql("movies"),
         );
-        let mut args: Vec<db::Value> = vec![
-            OWNER_MOVIE.into(),
-            OWNER_MOVIE.into(),
-            IMAGE_POSTER.into(),
-            q.library_id.clone().into(),
-            OWNER_MOVIE.into(),
-        ];
+        let mut args: Vec<db::Value> = vec![OWNER_MOVIE.into()];
+        args.extend(super::image_owner::has_image_args(
+            OWNER_MOVIE,
+            IMAGE_POSTER,
+        ));
+        args.extend([q.library_id.clone().into(), OWNER_MOVIE.into()]);
         if !q.search.is_empty() {
             let (clause, clause_args) = self.title_search(OWNER_MOVIE, &q.library_id, &q.search);
             query.push_str(" AND ");
@@ -851,23 +850,22 @@ impl Store {
                    AND EXISTS (SELECT 1 FROM video_files f \
                        WHERE f.owner_kind = ? AND f.owner_id = e.id \
                          AND f.removed_at IS NULL AND f.probed_at IS NOT NULL)) AS playable, \
-             EXISTS (SELECT 1 FROM images i \
-                 WHERE i.owner_kind = ? AND i.owner_id = series.id AND i.kind = ?) AS has_poster \
+             {} AS has_poster \
              FROM series \
              WHERE library_id = ? \
                AND EXISTS (SELECT 1 FROM episodes e \
                  WHERE e.series_id = series.id \
                    AND EXISTS (SELECT 1 FROM video_files f \
                        WHERE f.owner_kind = ? AND f.owner_id = e.id \
-                         AND f.removed_at IS NULL))"
+                         AND f.removed_at IS NULL))",
+            super::image_owner::has_image_sql("series"),
         );
-        let mut args: Vec<db::Value> = vec![
-            OWNER_EPISODE.into(),
-            OWNER_SERIES.into(),
-            IMAGE_POSTER.into(),
-            q.library_id.clone().into(),
-            OWNER_EPISODE.into(),
-        ];
+        let mut args: Vec<db::Value> = vec![OWNER_EPISODE.into()];
+        args.extend(super::image_owner::has_image_args(
+            OWNER_SERIES,
+            IMAGE_POSTER,
+        ));
+        args.extend([q.library_id.clone().into(), OWNER_EPISODE.into()]);
         if !q.search.is_empty() {
             let (clause, clause_args) = self.title_search(OWNER_SERIES, &q.library_id, &q.search);
             query.push_str(" AND ");
@@ -1609,20 +1607,61 @@ impl Store {
     /// as `(owner_kind, owner_id)`.
     pub async fn random_backdrop_owners(&self, limit: i64) -> Result<Vec<(String, String)>> {
         let mut db = DbRef::Db(&self.db);
-        let rows = db
-            .query(
-                "SELECT i.owner_kind, i.owner_id FROM images i \
-                 WHERE i.kind = 'backdrop' AND ( \
-                   (i.owner_kind = 'movie' AND EXISTS (SELECT 1 FROM movies m WHERE m.id = i.owner_id)) \
-                   OR (i.owner_kind = 'series' AND EXISTS (SELECT 1 FROM series s WHERE s.id = i.owner_id))) \
-                 ORDER BY RANDOM() LIMIT ?",
-            )
-            .bind(limit)
-            .fetch_all_on(&mut db)
-            .await?;
+        let has_backdrop = |alias| super::image_owner::has_image_sql(alias);
+        let mut query = db.query(&format!(
+            "SELECT owner_kind, owner_id FROM ( \
+               SELECT ? AS owner_kind, m.id AS owner_id FROM movies m WHERE {} \
+               UNION ALL \
+               SELECT ? AS owner_kind, s.id AS owner_id FROM series s WHERE {}) art \
+             ORDER BY RANDOM() LIMIT ?",
+            has_backdrop("m"),
+            has_backdrop("s"),
+        ));
+        for owner_kind in [OWNER_MOVIE, OWNER_SERIES] {
+            query = query.bind(owner_kind);
+            for value in super::image_owner::has_image_args(owner_kind, IMAGE_BACKDROP) {
+                query = query.bind(value);
+            }
+        }
+        let rows = query.bind(limit).fetch_all_on(&mut db).await?;
         let mut out = Vec::with_capacity(rows.len());
         for row in &rows {
             out.push((row.get("owner_kind")?, row.get("owner_id")?));
+        }
+        Ok(out)
+    }
+
+    /// The image kinds stored on each of the titles_metadata rows `ids`
+    /// (owner kind `metadata`), among `kinds`, in one query. A row with
+    /// none is absent from the map.
+    pub async fn metadata_image_kinds(
+        &self,
+        ids: &[&str],
+        kinds: &[&str],
+    ) -> Result<std::collections::HashMap<String, Vec<String>>> {
+        let mut out: std::collections::HashMap<String, Vec<String>> =
+            std::collections::HashMap::new();
+        if ids.is_empty() || kinds.is_empty() {
+            return Ok(out);
+        }
+        let sql = format!(
+            "SELECT DISTINCT owner_id, kind FROM images WHERE owner_kind = ? \
+             AND owner_id IN ({}) AND kind IN ({}) AND file_path != '' \
+             ORDER BY owner_id, kind",
+            placeholders(ids.len()),
+            placeholders(kinds.len())
+        );
+        let mut q = self.db.query(&sql).bind(OWNER_METADATA);
+        for id in ids {
+            q = q.bind(id.to_string());
+        }
+        for kind in kinds {
+            q = q.bind(kind.to_string());
+        }
+        for row in q.fetch_all(&self.db).await? {
+            out.entry(row.get("owner_id")?)
+                .or_default()
+                .push(row.get("kind")?);
         }
         Ok(out)
     }
@@ -1662,6 +1701,64 @@ impl Store {
                 last_viewed_at: row.get::<Option<i64>>("last_viewed_at")?.map(Timestamp),
                 size_bytes: row.get("size_bytes")?,
             });
+        }
+        Ok(out)
+    }
+
+    /// The art of the library row `(owner_kind, row_id)`: for each image kind,
+    /// the images of its metadata row when that has one, else the row's own
+    /// (see [`super::image_owner`]). Other owners list their own images.
+    /// Ordered by kind, creation time, id.
+    pub async fn list_art(&self, owner_kind: &str, row_id: &str) -> Result<Vec<Image>> {
+        let mut db = DbRef::Db(&self.db);
+        self.list_art_on(&mut db, owner_kind, row_id).await
+    }
+
+    /// As [`Self::list_art`], on one held connection.
+    pub(crate) async fn list_art_on(
+        &self,
+        db: &mut DbRef<'_>,
+        owner_kind: &str,
+        row_id: &str,
+    ) -> Result<Vec<Image>> {
+        let Some(table) = super::image_owner::row_table(owner_kind) else {
+            return self.list_images_on(db, owner_kind, row_id).await;
+        };
+        let rows = db
+            .query(&format!(
+                "SELECT id, owner_kind, owner_id, kind, file_path, source_url, created_at, last_viewed_at, size_bytes \
+                 FROM images WHERE (owner_kind = ? AND owner_id = (SELECT metadata_id FROM {table} WHERE id = ?)) \
+                 OR (owner_kind = ? AND owner_id = ?) \
+                 ORDER BY kind, CASE WHEN owner_kind = ? THEN 0 ELSE 1 END, created_at, id"
+            ))
+            .bind(OWNER_METADATA)
+            .bind(row_id.to_string())
+            .bind(owner_kind.to_string())
+            .bind(row_id.to_string())
+            .bind(OWNER_METADATA)
+            .fetch_all_on(db)
+            .await?;
+        let mut out: Vec<Image> = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let image = Image {
+                id: row.get("id")?,
+                owner_kind: row.get("owner_kind")?,
+                owner_id: row.get("owner_id")?,
+                kind: row.get("kind")?,
+                file_path: row.get("file_path")?,
+                source_url: row.get::<Option<String>>("source_url")?.unwrap_or_default(),
+                created_at: Timestamp(row.get("created_at")?),
+                last_viewed_at: row.get::<Option<i64>>("last_viewed_at")?.map(Timestamp),
+                size_bytes: row.get("size_bytes")?,
+            };
+            // Rows come metadata owner first within a kind; the row's own
+            // images of a kind its metadata row has are shadowed.
+            let shadowed = out
+                .iter()
+                .any(|kept| kept.kind == image.kind && kept.owner_kind != image.owner_kind);
+            if !shadowed {
+                out.push(image);
+            }
         }
         Ok(out)
     }

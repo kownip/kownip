@@ -2,12 +2,14 @@
 //! from them. Port of `internal/catalog` (the store half; metadata and scan come
 //! with their own steps).
 
+pub mod art_migration;
 pub mod browse;
 pub mod collections;
 pub mod file_quality;
 pub mod folderimport;
 mod guide_rows;
 pub mod history;
+pub mod image_owner;
 pub mod image_sizes;
 pub mod libraries;
 pub mod metadata_store;
@@ -30,7 +32,8 @@ use crate::platform::db;
 use crate::timestamp::Timestamp;
 
 pub use guide_rows::{
-    at_place, EpisodeMove, EpisodePlace, GuideEpisodeRow, Regroup, RegroupHook, Regrouped,
+    at_place, EpisodeMove, EpisodePlace, GuideEpisodeRow, GuideLinks, Regroup, RegroupHook,
+    Regrouped,
 };
 pub use store::*;
 pub use title_delete::{DeletedTitle, TitleFile, TitleFiles};

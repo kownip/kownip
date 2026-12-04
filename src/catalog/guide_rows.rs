@@ -1,10 +1,30 @@
 //! Episode rows for the episodes a provider guide lists, with or without a
 //! file, and the cleanup when the guide or a setting drops them.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use super::*;
 use crate::platform::db;
+
+/// What [`Store::link_guide_episodes`] did.
+#[derive(Debug, Clone, Default)]
+pub struct GuideLinks {
+    /// Each linked episode's guide row id, by episode id.
+    pub links: BTreeMap<String, String>,
+    /// The image files of the old episode rows it deleted.
+    pub removed_paths: Vec<String>,
+}
+
+/// What [`Store::delete_unlinked_episode_rows_tx`] deleted.
+#[derive(Debug, Default)]
+pub(crate) struct UnlinkedEpisodeRows {
+    /// Episode rows deleted.
+    pub(crate) rows: i64,
+    /// Image rows deleted with them.
+    pub(crate) images: i64,
+    /// The files of those images.
+    pub(crate) paths: Vec<String>,
+}
 
 /// An episode row the guide lists.
 #[derive(Debug, Clone)]
@@ -603,33 +623,142 @@ impl Store {
         Ok(paths)
     }
 
-    /// Deletes the `metadata` images of the guide rows under a library
-    /// series' title row, rows and all. A library series keeps its stills on
-    /// its episode rows. Returns the image files, for the caller to remove.
-    pub async fn delete_guide_images(&self, series_id: &str) -> Result<Vec<String>> {
+    /// Links each episode of a library series to its row in the series'
+    /// stored guide: the guide episode row (namespace `<provider>:guide`,
+    /// under the series' title row) with the same season and episode number.
+    /// The episode's stills live on that row (see [`super::image_owner`]),
+    /// so the same episode in two libraries shares one file. An episode the
+    /// guide does not list, and every episode of a series with no title row,
+    /// is unlinked. Writes only the links that change.
+    ///
+    /// Then it deletes the series' old per-episode rows (episode rows under
+    /// the series' title row outside the guide namespace) that no episode
+    /// links any more, with their images.
+    pub async fn link_guide_episodes(&self, series_id: &str) -> Result<GuideLinks> {
         let mut tx = self.db.begin().await?;
-        let owners = "owner_kind = ? AND owner_id IN (SELECT g.id FROM titles_metadata g \
-             JOIN series s ON s.metadata_id = g.parent_id \
-             WHERE s.id = ? AND g.provider LIKE '%:guide')";
-        let rows = tx
-            .query(&self.q(&format!("SELECT file_path FROM images WHERE {owners}")))
-            .bind(OWNER_METADATA)
-            .bind(series_id.to_string())
-            .fetch_all_tx(&mut tx)
-            .await?;
-        let mut paths = Vec::new();
-        for row in &rows {
-            paths.push(row.get::<String>("file_path")?);
-        }
-        if !paths.is_empty() {
-            tx.query(&self.q(&format!("DELETE FROM images WHERE {owners}")))
-                .bind(OWNER_METADATA)
-                .bind(series_id.to_string())
-                .execute_tx(&mut tx)
-                .await?;
-        }
+        let links = self.link_guide_episodes_tx(&mut tx, series_id).await?;
+        let removed_paths = self
+            .delete_unlinked_episode_rows_tx(&mut tx, Some(series_id))
+            .await?
+            .paths;
         tx.commit().await?;
-        Ok(paths)
+        Ok(GuideLinks {
+            links,
+            removed_paths,
+        })
+    }
+
+    /// Deletes the episode rows outside a guide namespace (the per-episode
+    /// rows library episodes linked before they linked guide rows) that no
+    /// episode links, with their images: those under the title row of
+    /// `series_id` (directly or under one of its season rows), or every such
+    /// row when `series_id` is `None`.
+    pub(crate) async fn delete_unlinked_episode_rows_tx(
+        &self,
+        tx: &mut db::Tx,
+        series_id: Option<&str>,
+    ) -> Result<UnlinkedEpisodeRows> {
+        let mut sql = String::from(
+            "SELECT t.id FROM titles_metadata t \
+             WHERE t.kind = ? AND t.provider NOT LIKE '%:guide' \
+             AND NOT EXISTS (SELECT 1 FROM episodes e WHERE e.metadata_id = t.id)",
+        );
+        if series_id.is_some() {
+            sql.push_str(
+                " AND (t.parent_id = (SELECT metadata_id FROM series WHERE id = ?) \
+                 OR t.parent_id IN (SELECT p.id FROM titles_metadata p \
+                 WHERE p.parent_id = (SELECT metadata_id FROM series WHERE id = ?)))",
+            );
+        }
+        let mut query = tx.query(&sql).bind(TITLE_EPISODE);
+        if let Some(series_id) = series_id {
+            query = query
+                .bind(series_id.to_string())
+                .bind(series_id.to_string());
+        }
+        let rows = query.fetch_all_tx(tx).await?;
+        let mut out = UnlinkedEpisodeRows::default();
+        for row in &rows {
+            let id: String = row.get("id")?;
+            let images = tx
+                .query("SELECT file_path FROM images WHERE owner_kind = ? AND owner_id = ?")
+                .bind(OWNER_METADATA)
+                .bind(id.clone())
+                .fetch_all_tx(tx)
+                .await?;
+            out.images += images.len() as i64;
+            for image in &images {
+                let path: String = image.get("file_path")?;
+                if !path.is_empty() {
+                    out.paths.push(path);
+                }
+            }
+            tx.query("DELETE FROM images WHERE owner_kind = ? AND owner_id = ?")
+                .bind(OWNER_METADATA)
+                .bind(id.clone())
+                .execute_tx(tx)
+                .await?;
+            tx.query("DELETE FROM titles_metadata WHERE id = ?")
+                .bind(id)
+                .execute_tx(tx)
+                .await?;
+            out.rows += 1;
+        }
+        Ok(out)
+    }
+
+    /// [`Self::link_guide_episodes`] in a held transaction.
+    pub(crate) async fn link_guide_episodes_tx(
+        &self,
+        tx: &mut db::Tx,
+        series_id: &str,
+    ) -> Result<BTreeMap<String, String>> {
+        let guide_rows = tx
+            .query(&self.q(
+                "SELECT g.id, g.season_number, g.episode_number FROM titles_metadata g \
+                 JOIN series s ON s.metadata_id = g.parent_id \
+                 WHERE s.id = ? AND g.provider LIKE '%:guide' AND g.kind = ?",
+            ))
+            .bind(series_id.to_string())
+            .bind(TITLE_EPISODE)
+            .fetch_all_tx(tx)
+            .await?;
+        let mut guide: BTreeMap<(i64, i64), String> = BTreeMap::new();
+        for row in &guide_rows {
+            let (Some(season), Some(number)) = (
+                row.get::<Option<i64>>("season_number")?,
+                row.get::<Option<i64>>("episode_number")?,
+            ) else {
+                continue;
+            };
+            guide.insert((season, number), row.get("id")?);
+        }
+        let episodes = tx
+            .query(&self.q(
+                "SELECT e.id, e.number, e.metadata_id, se.number AS season_number \
+                 FROM episodes e JOIN seasons se ON se.id = e.season_id WHERE e.series_id = ?",
+            ))
+            .bind(series_id.to_string())
+            .fetch_all_tx(tx)
+            .await?;
+        let mut links = BTreeMap::new();
+        for row in &episodes {
+            let id: String = row.get("id")?;
+            let at: (i64, i64) = (row.get("season_number")?, row.get("number")?);
+            let want = guide.get(&at).cloned();
+            let have: Option<String> = row.get("metadata_id")?;
+            if have != want {
+                tx.query(&self.q("UPDATE episodes SET metadata_id = ? WHERE id = ?"))
+                    .bind(want.clone())
+                    .bind(id.clone())
+                    .execute_tx(tx)
+                    .await?;
+            }
+            if let Some(want) = want {
+                links.insert(id, want);
+            }
+        }
+        Ok(links)
     }
 
     /// Deletes the episodes `ids` and what hangs on them, then the seasons in
@@ -655,28 +784,12 @@ impl Store {
             }
             self.delete_owner_images(tx, OWNER_EPISODE, id, &mut paths)
                 .await?;
-            let link = tx
-                .query(&self.q("SELECT metadata_id FROM episodes WHERE id = ?"))
-                .bind(id.clone())
-                .fetch_optional_tx(tx)
-                .await?
-                .map(|r| r.get::<Option<String>>("metadata_id"))
-                .transpose()?
-                .flatten();
+            // The episode's guide row (and its stills) belongs to the
+            // series' guide and stays.
             tx.query(&self.q("DELETE FROM episodes WHERE id = ?"))
                 .bind(id.clone())
                 .execute_tx(tx)
                 .await?;
-            if let Some(link) = link {
-                tx.query(&self.q(
-                    "DELETE FROM titles_metadata WHERE id = ? AND provider NOT LIKE '%:guide' \
-                     AND NOT EXISTS (SELECT 1 FROM episodes WHERE metadata_id = ?)",
-                ))
-                .bind(link.clone())
-                .bind(link)
-                .execute_tx(tx)
-                .await?;
-            }
         }
         for season in seasons {
             let empty: i64 = tx

@@ -639,9 +639,15 @@ impl Server {
             None => acquisition.routes(&mut mux),
         }
         if let Some(requests) = deps.requests.clone() {
-            crate::acquisition::http::Handler::new(requests)
-                .with_permissions(crate::accounts::permissions::Store::new(deps.db.clone()))
-                .routes(&mut mux);
+            let mut handler = crate::acquisition::http::Handler::new(requests)
+                .with_permissions(crate::accounts::permissions::Store::new(deps.db.clone()));
+            if let Some(store) = deps.catalog.clone() {
+                handler = handler.with_images(Arc::new(crate::catalog::browse::Handler::new(
+                    store,
+                    &deps.data_dir,
+                )));
+            }
+            handler.routes(&mut mux);
         }
         {
             let mut titles = crate::admin::titles::Handler::new(

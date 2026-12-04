@@ -340,13 +340,39 @@ impl Store for FakeStore {
         Ok(catalog::GuideStored::default())
     }
 
+    /// Finds the stored rows of the episodes the guide lists. The fake does
+    /// not create rows: tests seed the episodes they need.
     async fn ensure_guide_episodes(
         &self,
-        _series_id: &str,
-        _seasons: &[catalog::GuideSeason],
+        series_id: &str,
+        seasons: &[catalog::GuideSeason],
         _create: bool,
     ) -> catalog::Result<Vec<catalog::GuideEpisodeRow>> {
-        Ok(Vec::new())
+        self.with(|state| {
+            let mut rows = Vec::new();
+            for listed in seasons {
+                let Some(season) = state
+                    .seasons
+                    .get(series_id)
+                    .and_then(|all| all.iter().find(|s| s.number == listed.number))
+                else {
+                    continue;
+                };
+                let stored = state.episodes.get(&season.id);
+                for episode in &listed.episodes {
+                    if let Some(row) =
+                        stored.and_then(|all| all.iter().find(|e| e.number == episode.number))
+                    {
+                        rows.push(catalog::GuideEpisodeRow {
+                            episode: row.clone(),
+                            season_number: listed.number,
+                            created: false,
+                        });
+                    }
+                }
+            }
+            Ok(rows)
+        })
     }
 
     async fn drop_unlisted_episodes(
@@ -370,8 +396,8 @@ impl Store for FakeStore {
         Ok("seasons".to_string())
     }
 
-    async fn delete_guide_images(&self, _series_id: &str) -> catalog::Result<Vec<String>> {
-        Ok(Vec::new())
+    async fn link_guide_episodes(&self, _series_id: &str) -> catalog::Result<catalog::GuideLinks> {
+        Ok(catalog::GuideLinks::default())
     }
 
     async fn delete_episodes_without_files(&self) -> catalog::Result<Vec<String>> {

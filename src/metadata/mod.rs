@@ -56,7 +56,7 @@ pub struct StillPolicy {
 pub use store::{CreditsBackfillStore, StaleStore, Store, TitleStore};
 pub use tasks::{
     hand_off, register, Counts, Deps, JobEnqueuer, Tasks, TitleRef, DEFAULT_TICK, JOB_KIND,
-    KIND_CHANGES, KIND_MOVIE, KIND_SERIES, SYNC_SCOPE,
+    KIND_CHANGES, KIND_MOVIE, KIND_SERIES, KIND_TITLE_ART, SYNC_SCOPE,
 };
 pub use titles::{SweepResult, MAX_TITLE_AGE};
 

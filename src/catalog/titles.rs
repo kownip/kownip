@@ -127,23 +127,23 @@ impl Store {
         let mut args: Vec<db::Value> = Vec::new();
         match branch.kind.as_str() {
             TITLE_MOVIE => {
+                let has_poster = super::image_owner::has_image_sql("movies");
                 query.push_str(&format!(
                     "SELECT {columns}, \
                      EXISTS (SELECT 1 FROM video_files f \
                          WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL AND f.probed_at IS NOT NULL) AS playable, \
-                     EXISTS (SELECT 1 FROM images i \
-                         WHERE i.owner_kind = ? AND i.owner_id = movies.id AND i.kind = ?) AS has_poster, \
+                     {has_poster} AS has_poster, \
                      {key} AS sort_key \
                      FROM movies \
                      WHERE EXISTS (SELECT 1 FROM video_files f \
                          WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL)"
                 ));
-                args.extend([
-                    OWNER_MOVIE.into(),
-                    OWNER_MOVIE.into(),
-                    IMAGE_POSTER.into(),
-                    OWNER_MOVIE.into(),
-                ]);
+                args.push(OWNER_MOVIE.into());
+                args.extend(super::image_owner::has_image_args(
+                    OWNER_MOVIE,
+                    IMAGE_POSTER,
+                ));
+                args.push(OWNER_MOVIE.into());
             }
             _ => {
                 // Go's join-shaped form (`JOIN video_files f ON f.owner_id =
@@ -153,6 +153,7 @@ impl Store {
                 // same question in the order the indexes answer it: the series'
                 // episodes from `episodes_series (series_id, number)`, then each
                 // of their files with both columns bound.
+                let has_poster = super::image_owner::has_image_sql("series");
                 query.push_str(&format!(
                     "SELECT {columns}, \
                      EXISTS (SELECT 1 FROM episodes e \
@@ -160,8 +161,7 @@ impl Store {
                            AND EXISTS (SELECT 1 FROM video_files f \
                                WHERE f.owner_kind = ? AND f.owner_id = e.id \
                                  AND f.removed_at IS NULL AND f.probed_at IS NOT NULL)) AS playable, \
-                     EXISTS (SELECT 1 FROM images i \
-                         WHERE i.owner_kind = ? AND i.owner_id = series.id AND i.kind = ?) AS has_poster, \
+                     {has_poster} AS has_poster, \
                      {key} AS sort_key \
                      FROM series \
                      WHERE EXISTS (SELECT 1 FROM episodes e \
@@ -170,12 +170,12 @@ impl Store {
                                WHERE f.owner_kind = ? AND f.owner_id = e.id \
                                  AND f.removed_at IS NULL))"
                 ));
-                args.extend([
-                    OWNER_EPISODE.into(),
-                    OWNER_SERIES.into(),
-                    IMAGE_POSTER.into(),
-                    OWNER_EPISODE.into(),
-                ]);
+                args.push(OWNER_EPISODE.into());
+                args.extend(super::image_owner::has_image_args(
+                    OWNER_SERIES,
+                    IMAGE_POSTER,
+                ));
+                args.push(OWNER_EPISODE.into());
             }
         }
         let mut add = |clause: String, clause_args: Vec<db::Value>| {

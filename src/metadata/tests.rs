@@ -731,12 +731,25 @@ async fn refresh_series_end_to_end() {
         .expect("season title");
     assert_eq!(season_title.kind, catalog::TITLE_SEASON);
     assert_eq!(season_title.parent_id, titles.id);
+    // The episode links its row in the series' guide.
+    let link: String = fixture
+        .db
+        .db()
+        .query("SELECT metadata_id FROM episodes WHERE id = ?")
+        .bind(episode.id.clone())
+        .fetch_one(fixture.db.db())
+        .await
+        .expect("episode row")
+        .get("metadata_id")
+        .expect("episode link");
     let episode_title = fixture
         .store
-        .title_metadata_by_provider("fake", "1396/s1e1")
+        .get_title_metadata(&link)
         .await
         .expect("episode title");
     assert_eq!(episode_title.kind, catalog::TITLE_EPISODE);
+    assert_eq!(episode_title.provider, "fake:guide");
+    assert_eq!(episode_title.parent_id, titles.id);
     assert_eq!(episode_title.title, "Pilot");
     let _ = fixture.db;
 }

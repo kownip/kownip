@@ -2,8 +2,11 @@
 //! description of a title, and the cache sweep. Port of
 //! `internal/catalog/metadata/titles.go`.
 
-use super::{Alias, Error, MovieInfo, Result, SeriesInfo, Service};
-use crate::catalog::{TitleAlias, TitleMetadata};
+use super::images::ImageKinds;
+use super::{Alias, Error, ImageRef, MovieInfo, Result, SeriesInfo, Service};
+use crate::catalog::{
+    TitleAlias, TitleMetadata, IMAGE_BACKDROP, IMAGE_LOGO, IMAGE_POSTER, OWNER_METADATA,
+};
 use crate::timestamp::{Duration, DAY};
 
 /// How long moss keeps provider data in `titles_metadata`: TMDB's terms forbid
@@ -19,6 +22,15 @@ pub struct SweepResult {
     pub deleted: i64,
     /// Refreshes that failed; their rows are retried on the next sweep.
     pub failed: i64,
+}
+
+/// What the provider says about one title row: its description, ids and
+/// art candidates.
+struct Described {
+    owner_kind: &'static str,
+    title: TitleMetadata,
+    ids: std::collections::BTreeMap<String, String>,
+    images: Vec<ImageKinds>,
 }
 
 /// The `titles_metadata` part of the catalog, when it has one.
@@ -99,17 +111,10 @@ pub(super) fn series_title(info: &SeriesInfo) -> TitleMetadata {
     }
 }
 
-/// Season and episode rows are keyed under their series, since providers
-/// number them within it.
+/// Season rows are keyed under their series, since providers number them
+/// within it. Episodes link to the series' guide rows instead.
 pub(super) fn season_provider_id(series_external_id: &str, season: i64) -> String {
     format!("{series_external_id}/s{season}")
-}
-
-pub(super) fn episode_provider_id(series_external_id: &str, season: i64, episode: i64) -> String {
-    format!(
-        "{}e{episode}",
-        season_provider_id(series_external_id, season)
-    )
 }
 
 /// The year at the start of an ISO date; 0 when absent or malformed.
@@ -173,28 +178,98 @@ impl Service {
     /// a request can search indexers by IMDb or TVDB id and knows the
     /// runtime. The row keeps its id. Images and credits are not fetched.
     pub async fn fetch_title_details(&self, meta_id: &str) -> Result<()> {
-        let Some(titles) = self.store.titles() else {
-            return Err(Error::message("metadata: no title store"));
-        };
+        let titles = self.title_store()?;
         let row = titles
             .get_title_metadata(meta_id)
             .await
             .map_err(|e| Error::Catalog(e).context("metadata: get title metadata"))?;
+        let fetched = self.describe(&row).await?;
+        self.store_details(&row, fetched).await
+    }
+
+    /// Downloads the poster, backdrop and logo of the title row `meta_id`
+    /// onto the row itself (owner kind `metadata`), for a title that is
+    /// requested but in no library yet. Only the kinds the row has no image
+    /// of are downloaded, so art a library refresh already chose is kept;
+    /// when all three are stored the provider is not asked. A row that is
+    /// not detailed yet is stored detailed from the same answer. A download
+    /// that fails is logged and leaves that kind absent.
+    pub async fn store_title_art(
+        &self,
+        meta_id: &str,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<()> {
+        let titles = self.title_store()?;
+        let row = titles
+            .get_title_metadata(meta_id)
+            .await
+            .map_err(|e| Error::Catalog(e).context("metadata: get title metadata"))?;
+        let stored = self
+            .store
+            .list_images(OWNER_METADATA, meta_id)
+            .await
+            .map_err(|e| Error::Catalog(e).context("metadata: list images"))?;
+        let missing: Vec<&str> = [IMAGE_POSTER, IMAGE_BACKDROP, IMAGE_LOGO]
+            .into_iter()
+            .filter(|kind| !stored.iter().any(|image| image.kind == *kind))
+            .collect();
+        if missing.is_empty() {
+            return Ok(());
+        }
+        let fetched = self.describe(&row).await?;
+        let kinds: Vec<ImageKinds> = fetched
+            .images
+            .iter()
+            .filter(|kind| missing.contains(&kind.kind.as_str()))
+            .cloned()
+            .collect();
+        if !row.detailed {
+            self.store_details(&row, fetched).await?;
+        }
+        self.refresh_images_for(OWNER_METADATA, meta_id, kinds, cancel)
+            .await
+    }
+
+    fn title_store(&self) -> Result<&dyn super::store::TitleStore> {
+        self.store
+            .titles()
+            .ok_or_else(|| Error::message("metadata: no title store"))
+    }
+
+    /// Asks the row's provider for the film or series `row` names.
+    async fn describe(&self, row: &TitleMetadata) -> Result<Described> {
         let provider = self
             .providers
             .iter()
             .find(|p| p.name() == row.provider)
             .ok_or_else(|| Error::message(format!("metadata: no provider {:?}", row.provider)))?;
         let ctx = |e: Error| e.context(&format!("metadata: {}", row.provider));
-        let (owner_kind, mut t, mut ids) = match row.kind.as_str() {
+        let art = |posters: &[ImageRef], backdrops: &[ImageRef], logos: &[ImageRef]| {
+            vec![
+                ImageKinds {
+                    kind: IMAGE_POSTER.to_string(),
+                    refs: posters.to_vec(),
+                },
+                ImageKinds {
+                    kind: IMAGE_BACKDROP.to_string(),
+                    refs: backdrops.to_vec(),
+                },
+                ImageKinds {
+                    kind: IMAGE_LOGO.to_string(),
+                    refs: logos.to_vec(),
+                },
+            ]
+        };
+        match row.kind.as_str() {
             crate::catalog::TITLE_MOVIE => {
                 let info = provider.movie(&row.provider_id).await.map_err(ctx)?;
                 let info = super::service::complete(info, provider.as_ref(), &row.provider_id);
-                (
-                    crate::catalog::OWNER_MOVIE,
-                    movie_title(&info),
-                    info.other_ids,
-                )
+                Ok(Described {
+                    owner_kind: crate::catalog::OWNER_MOVIE,
+                    title: movie_title(&info),
+                    images: art(&info.posters, &info.backdrops, &info.logos),
+                    ids: info.other_ids,
+                })
             }
             crate::catalog::TITLE_SERIES => {
                 let series = provider.as_series().ok_or_else(|| {
@@ -203,18 +278,29 @@ impl Service {
                 let info = series.series(&row.provider_id).await.map_err(ctx)?;
                 let info =
                     super::service::complete_series(info, provider.as_ref(), &row.provider_id);
-                (
-                    crate::catalog::OWNER_SERIES,
-                    series_title(&info),
-                    info.other_ids,
-                )
+                Ok(Described {
+                    owner_kind: crate::catalog::OWNER_SERIES,
+                    title: series_title(&info),
+                    images: art(&info.posters, &info.backdrops, &info.logos),
+                    ids: info.other_ids,
+                })
             }
-            other => {
-                return Err(Error::message(format!(
-                    "metadata: no details to fetch for a {other}"
-                )))
-            }
-        };
+            other => Err(Error::message(format!(
+                "metadata: no details to fetch for a {other}"
+            ))),
+        }
+    }
+
+    /// Stores `fetched` as the detailed description of `row`, in place, and
+    /// the title's ids under it.
+    async fn store_details(&self, row: &TitleMetadata, fetched: Described) -> Result<()> {
+        let titles = self.title_store()?;
+        let Described {
+            owner_kind,
+            title: mut t,
+            mut ids,
+            ..
+        } = fetched;
         // The row's own key, so the upsert updates it in place.
         t.provider = row.provider.clone();
         t.provider_id = row.provider_id.clone();

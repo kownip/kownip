@@ -389,7 +389,7 @@ fn warnings(job: &Job) -> Vec<String> {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn kinds_are_registered() {
     let f = Tfx::new().await;
-    for kind in [KIND_MOVIE, KIND_SERIES, KIND_CHANGES] {
+    for kind in [KIND_MOVIE, KIND_SERIES, KIND_TITLE_ART, KIND_CHANGES] {
         f.sched
             .enqueue(
                 Priority::Idle,
@@ -1317,5 +1317,35 @@ async fn run_timed_stops_with_context() {
         .await
         .expect("RunTimed did not stop")
         .expect("join");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn queued_title_art_runs_on_the_requested_title() {
+    let f = Tfx::new().await;
+    let mut hit = catalog::TitleMetadata {
+        kind: catalog::TITLE_MOVIE.into(),
+        provider: "tmdb".into(),
+        provider_id: "603".into(),
+        title: "The Matrix".into(),
+        year: 1999,
+        ..catalog::TitleMetadata::default()
+    };
+    f.cat.upsert_title_metadata(&mut hit).await.expect("hit");
+    assert!(!hit.detailed);
+
+    f.m.queue_title_art(&hit.id).await.expect("queue");
+    wait_async("the art task to fill the title", || async {
+        f.cat
+            .get_title_metadata(&hit.id)
+            .await
+            .is_ok_and(|t| t.detailed)
+    })
+    .await;
+    assert_eq!(
+        f.prov.fetches(),
+        vec!["603".to_string()],
+        "one details call"
+    );
     f.stop().await;
 }

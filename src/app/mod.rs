@@ -412,6 +412,24 @@ impl App {
                 return Err(e.into());
             }
         }
+        // Once: title art moves from library rows onto their metadata rows.
+        match catalog.move_title_art_to_metadata(&cfg.data_dir).await {
+            Ok(Some(moved)) => log.info(
+                "images: moved title art to metadata rows",
+                &[
+                    ("relinked_episodes", moved.relinked.to_string()),
+                    ("old_episode_rows", moved.episode_rows_deleted.to_string()),
+                    ("moved", moved.moved.to_string()),
+                    ("duplicates", moved.deduplicated.to_string()),
+                    ("dropped", moved.dropped.to_string()),
+                ],
+            ),
+            Ok(None) => {}
+            Err(e) => {
+                database.close().await;
+                return Err(e.into());
+            }
+        }
         let store = Arc::new(catalog);
 
         // 8. the transcode settings every playback answer is decided by.
@@ -998,6 +1016,9 @@ impl App {
             crate::acquisition::requests::Requests::from_db(database.clone(), Arc::clone(&store))
                 .with_title_details(
                     Arc::clone(&service) as Arc<dyn crate::acquisition::requests::TitleDetails>
+                )
+                .with_title_art(
+                    Arc::clone(&metadata_tasks) as Arc<dyn crate::acquisition::requests::TitleArt>
                 )
                 .with_access(
                     Arc::clone(&access_service) as Arc<dyn crate::platform::identity::Access>
