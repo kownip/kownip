@@ -2,7 +2,6 @@
 
 use std::fmt::Write as _;
 use std::sync::atomic::Ordering;
-use std::sync::mpsc::SyncSender;
 use std::sync::Arc;
 
 use tracing::field::{Field, Visit};
@@ -11,18 +10,18 @@ use tracing::{Event, Subscriber};
 use tracing_subscriber::layer::{Context, Layer};
 use tracing_subscriber::registry::LookupSpan;
 
-use super::{default_priority, level_number, LogRow, Msg, Stats};
+use super::{default_priority, level_number, Feed, LogRow, Stats};
 use crate::platform::api::requestid;
 
-/// Sends each event it sees to the writer. It never blocks: a full channel
+/// Sends each event it sees to the writer. It never blocks: a full feed
 /// drops the row and counts it in [`Stats::dropped`].
 pub struct StoreLayer {
-    tx: SyncSender<Msg>,
+    tx: Feed,
     stats: Arc<Stats>,
 }
 
 impl StoreLayer {
-    pub(crate) fn new(tx: SyncSender<Msg>, stats: Arc<Stats>) -> StoreLayer {
+    pub(crate) fn new(tx: Feed, stats: Arc<Stats>) -> StoreLayer {
         StoreLayer { tx, stats }
     }
 }
@@ -188,7 +187,7 @@ where
             }
         }
 
-        if self.tx.try_send(Msg::Row(Box::new(row))).is_err() {
+        if !self.tx.row(row) {
             self.stats.dropped.fetch_add(1, Ordering::Relaxed);
         }
     }
