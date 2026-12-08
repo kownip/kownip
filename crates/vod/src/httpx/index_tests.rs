@@ -396,6 +396,50 @@ fn close_waits_for_pending_index_write_and_obeys_deadline() {
     assert!(!engine.close(None));
 }
 
+/// The load hook reports the save, and `close` returns only after both.
+#[test]
+fn close_finishes_the_save_and_its_load_hook() {
+    let Some(corpus) = std::env::var_os("VOD_TEST_CORPUS") else {
+        return;
+    };
+    let mut engine = Engine::new(
+        Arc::new(crate::source::DirSource::new(
+            corpus.to_string_lossy().into_owned(),
+        )),
+        4000,
+    )
+    .unwrap();
+    let store = Arc::new(
+        crate::indexstore::Store::new(Arc::new(
+            crate::database::Database::sqlite_memory().unwrap(),
+        ))
+        .unwrap(),
+    );
+    engine.set_index_store(store.clone());
+    let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = events.clone();
+    engine.set_load_hook(Arc::new(move |event| {
+        seen.lock().unwrap().push(event.clone());
+    }));
+    let ctx = crate::context::Context::background();
+    for name in ["avc_aac.mkv", "avc_flac.mkv"] {
+        drop(engine.load_asset(&ctx, name).unwrap());
+    }
+    assert!(!engine.close(None));
+
+    let events = events.lock().unwrap();
+    assert_eq!(events.len(), 2);
+    for (event, name) in events.iter().zip(["avc_aac.mkv", "avc_flac.mkv"]) {
+        assert_eq!(event.id, Id::from(name));
+        assert_eq!(event.source, "parse");
+        assert!(event.index_saved, "{name}");
+        assert!(
+            store.get(&event.id, &event.version).unwrap().is_some(),
+            "{name}"
+        );
+    }
+}
+
 fn sample_index_asset() -> Asset {
     Asset {
         id: "a.mkv".into(),

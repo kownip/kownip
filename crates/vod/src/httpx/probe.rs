@@ -319,7 +319,10 @@ impl Engine {
             head.truncate(n);
         }
         let cached = HeadCachedFile::new(&context_file, &head);
-        let (asset, _outcome) = self.load_indexed(ctx, &cached, id, &version)?;
+        let (asset, outcome) = self.load_indexed(ctx, &cached, id, &version)?;
+        if let Some(job) = outcome.save {
+            self.index_writer.submit(job);
+        }
         if let Some(ctx_err) = ctx.err() {
             return Err(ctx_err);
         }

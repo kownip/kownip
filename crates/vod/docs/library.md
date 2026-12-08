@@ -181,6 +181,12 @@ Events carry no URLs, tokens or storage identifiers. Hooks run synchronously and
 outside every engine lock; a panic is recovered, logged through `Logger`, and
 never fails the request.
 
+All index saves of an engine run on one thread, and the `OnLoad` of a load that
+saved an index runs there too, right after the save. It must return quickly and
+must not call the engine: a load or `Close` from there can wait for that same
+thread. `Close` returns after the accepted saves and their hooks have finished,
+or at its timeout.
+
 ## Logging
 
 vod logs through `Options.Logger` and respects its handler's level; there is no

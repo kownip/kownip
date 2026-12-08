@@ -458,6 +458,9 @@ pub type Authorizer =
 #[derive(Clone, Default)]
 pub struct Hooks {
     pub on_request: Option<Arc<dyn Fn(&RequestEvent) + Send + Sync>>,
+    /// For a load that saves an index this runs on the engine's one index
+    /// writer thread. It must return quickly and must not call the engine: a
+    /// load from here can wait for this same thread, and so does `close`.
     pub on_load: Option<Arc<dyn Fn(&LoadEvent) + Send + Sync>>,
     pub on_transcode: Option<Arc<dyn Fn(&TranscodeEvent) + Send + Sync>>,
 }

@@ -1,4 +1,5 @@
 //! Shared asset loading and source revalidation for HTTP requests.
+use super::indexwriter::{IndexWriter, Pending, SaveJob};
 use super::{
     Asset, AssetLease, AuthorizerRequest, CacheEntry, LoadEvent, MetadataCache, ReadCounters,
 };
@@ -95,38 +96,11 @@ pub type RequestHook = Arc<dyn Fn(&super::RequestEvent) + Send + Sync>;
 /// The load hook the engine fires once per memory miss.
 pub type LoadHook = Arc<dyn Fn(&LoadEvent) + Send + Sync>;
 
-/// One queued index write, shared by every load that rode the cold parse.
-pub(super) struct SaveState {
-    done: Mutex<bool>,
-    ok: Mutex<bool>,
-    cv: Condvar,
-}
-impl SaveState {
-    fn new() -> Self {
-        Self {
-            done: Mutex::new(false),
-            ok: Mutex::new(false),
-            cv: Condvar::new(),
-        }
-    }
-    pub(super) fn finish(&self, ok: bool) {
-        *self.ok.lock().unwrap() = ok;
-        *self.done.lock().unwrap() = true;
-        self.cv.notify_all();
-    }
-    fn wait(&self) -> bool {
-        let mut done = self.done.lock().unwrap();
-        while !*done {
-            done = self.cv.wait(done).unwrap();
-        }
-        *self.ok.lock().unwrap()
-    }
-}
-
 /// The parse outcome a LoadEvent reports.
 pub(super) struct LoadOutcome {
     pub source: &'static str,
-    pub save: Option<Arc<SaveState>>,
+    /// The index to save. Whoever takes the outcome submits it.
+    pub save: Option<SaveJob>,
 }
 
 /// counts every ReadAt the parse path makes, for the load event.
@@ -217,7 +191,8 @@ pub struct Engine {
     index_hits: AtomicU64,
     index_misses: AtomicU64,
     index_parses: AtomicU64,
-    index_writes: Arc<(Mutex<usize>, Condvar)>,
+    index_writes: Pending,
+    pub(super) index_writer: IndexWriter,
     pub(crate) transcode: Option<super::TranscodeRuntime>,
     load_hook: Option<LoadHook>,
     pub(crate) authorizer: Option<AuthorizerFn>,
@@ -239,6 +214,7 @@ impl Engine {
             ..Default::default()
         };
         conf.init_config()?;
+        let index_writes = Pending::default();
         Ok(Self {
             source,
             segment_conf: conf,
@@ -256,7 +232,8 @@ impl Engine {
             index_hits: AtomicU64::new(0),
             index_misses: AtomicU64::new(0),
             index_parses: AtomicU64::new(0),
-            index_writes: Arc::new((Mutex::new(0), Condvar::new())),
+            index_writer: IndexWriter::new(index_writes.clone()),
+            index_writes,
             transcode: None,
             load_hook: None,
             authorizer: None,
@@ -425,9 +402,14 @@ impl Engine {
         // do NOT each get a full timeout. Do not "fix" this into a second
         // `now+d` without a Go oracle — it would double the close budget.
         let deadline = timeout.and_then(|d| Instant::now().checked_add(d));
-        if self.cache.close(timeout) || !self.wait_index_writes(deadline) {
+        if self.cache.close(timeout) {
             return Some(CloseError::TimedOut);
         }
+        self.index_writer.stop();
+        if !self.wait_index_writes(deadline) {
+            return Some(CloseError::TimedOut);
+        }
+        self.index_writer.join();
         transcode_err.map(CloseError::Transcode)
     }
 
@@ -612,24 +594,28 @@ impl Engine {
             }
         };
         let stats = counted.stats();
-        let entry = self
-            .cache
-            .insert(
-                CacheEntry {
-                    asset,
-                    file,
-                    version: version.clone(),
-                    cancel,
-                },
-                Instant::now(),
-            )
-            .ok_or_else(|| super::unavailable("engine is closed"))?;
+        let inserted = self.cache.insert(
+            CacheEntry {
+                asset,
+                file,
+                version: version.clone(),
+                cancel,
+            },
+            Instant::now(),
+        );
+        let Some(entry) = inserted else {
+            if let Some(job) = outcome.save {
+                self.index_writer.submit(job);
+            }
+            return Err(super::unavailable("engine is closed"));
+        };
         self.emit_load(id, &version, Some(outcome), stats, started, None);
         Ok(entry)
     }
-    /// emit_load reports one memory-cache miss to the load hook. A cold parse
-    /// that queued an index write fires only after that write finished; every
-    /// other load fires immediately.
+    /// emit_load queues the index write of a cold parse and reports the
+    /// memory-cache miss to the load hook. The hook of a load with an index
+    /// write runs on the index writer thread after that write; every other load
+    /// fires immediately.
     fn emit_load(
         &self,
         id: &Id,
@@ -639,28 +625,35 @@ impl Engine {
         started: Instant,
         err: Option<Error>,
     ) {
+        let (source, save) = match outcome {
+            Some(outcome) => (outcome.source, outcome.save),
+            None => ("parse", None),
+        };
         let Some(hook) = self.load_hook.clone() else {
+            if let Some(job) = save {
+                self.index_writer.submit(job);
+            }
             return;
         };
         let (calls, bytes) = stats;
-        let event = LoadEvent {
+        let mut event = LoadEvent {
             id: id.clone(),
             version: version.to_string(),
-            source: outcome.as_ref().map_or("parse", |o| o.source).to_string(),
+            source: source.to_string(),
             index_saved: false,
             read_at_calls: calls,
             bytes_read: bytes,
             duration: started.elapsed(),
             err,
         };
-        match outcome.and_then(|o| o.save) {
+        match save {
             None => hook(&event),
-            Some(save) => {
-                std::thread::spawn(move || {
-                    let mut event = event;
-                    event.index_saved = save.wait();
+            Some(mut job) => {
+                job.then = Some(Box::new(move |saved| {
+                    event.index_saved = saved;
                     hook(&event);
-                });
+                }));
+                self.index_writer.submit(job);
             }
         }
     }
@@ -740,34 +733,13 @@ impl Engine {
             if asset.format == crate::media::FormatId::MKV {
                 match super::encode_index(&asset) {
                     Ok(blob) => {
-                        let store = store.clone();
-                        let id = id.clone();
-                        let version = version.to_string();
-                        let pending = self.index_writes.clone();
-                        let state = Arc::new(SaveState::new());
-                        save = Some(state.clone());
-                        let logger = self.logger.clone();
-                        *pending.0.lock().unwrap() += 1;
-                        std::thread::spawn(move || {
-                            let ok = match store.put(&id, &version, "matroska", &blob) {
-                                Ok(()) => true,
-                                Err(error) => {
-                                    logger.warn(
-                                        "vod: index write failed",
-                                        &format!(
-                                            "{} {}",
-                                            attr_bytes("id", id.as_bytes()),
-                                            attr("err", error.message())
-                                        ),
-                                    );
-                                    false
-                                }
-                            };
-                            state.finish(ok);
-                            let (lock, cv) = &*pending;
-                            let mut count = lock.lock().unwrap();
-                            *count -= 1;
-                            cv.notify_all();
+                        save = Some(SaveJob {
+                            store: store.clone(),
+                            id: id.clone(),
+                            version: version.to_string(),
+                            blob,
+                            logger: self.logger.clone(),
+                            then: None,
                         });
                     }
                     Err(error) => {

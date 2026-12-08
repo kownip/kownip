@@ -32,6 +32,7 @@ pub use cache::*;
 
 mod engine;
 pub use engine::*;
+mod indexwriter;
 
 mod bodies;
 pub use bodies::*;
