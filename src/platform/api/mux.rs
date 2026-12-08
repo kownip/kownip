@@ -56,18 +56,19 @@ impl Mux {
         T: 'static,
     {
         let target = Target::parse(pattern);
-        let endpoint = target.endpoint(handler);
+        let endpoint = target.endpoint((), handler);
         self.register(pattern, &target, "own", endpoint)
     }
 
     /// Registers `handler` for `pattern` behind `gate`, the layer that enforces
     /// the access level named `level`. The gate runs before anything reads the
-    /// path parameters.
-    pub fn handle_gated<L, H, T>(
+    /// path parameters. The handler reads `state` with `State`.
+    pub fn handle_gated<L, S, H, T>(
         &mut self,
         pattern: &str,
         level: &'static str,
         gate: L,
+        state: S,
         handler: H,
     ) -> &mut Mux
     where
@@ -78,11 +79,12 @@ impl Mux {
             + Sync
             + 'static,
         <L::Service as Service<Request>>::Future: Send + 'static,
-        H: Handler<T, ()>,
+        S: Clone + Send + Sync + 'static,
+        H: Handler<T, S>,
         T: 'static,
     {
         let target = Target::parse(pattern);
-        let endpoint = target.layer(target.endpoint(handler), gate);
+        let endpoint = target.layer(target.endpoint(state, handler), gate);
         self.register(pattern, &target, level, endpoint)
     }
 
@@ -177,15 +179,17 @@ impl<'a> Target<'a> {
         self.path.ends_with('/') && self.path != "/"
     }
 
-    fn endpoint<H, T>(&self, handler: H) -> MethodRouter
+    fn endpoint<S, H, T>(&self, state: S, handler: H) -> MethodRouter
     where
-        H: Handler<T, ()>,
+        S: Clone + Send + Sync + 'static,
+        H: Handler<T, S>,
         T: 'static,
     {
         let endpoint = match self.method {
             Some(filter) => on(filter, handler),
             None => any(handler),
-        };
+        }
+        .with_state(state);
         if self.subtree() {
             // The rest of the path is not a parameter; the handler parses it.
             return endpoint;

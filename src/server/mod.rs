@@ -1462,7 +1462,36 @@ where
     Fut: std::future::Future<Output = Response> + Send + 'static,
 {
     let gate = axum::middleware::from_fn_with_state(level, require);
-    mux.handle_gated(pattern, level.name(), gate, handler);
+    mux.handle_gated(pattern, level.name(), gate, (), handler);
+}
+
+/// Registers routes whose handlers share `state`.
+pub(crate) fn routes<S>(mux: &mut api::Mux, state: S) -> Routes<'_, S> {
+    Routes { mux, state }
+}
+
+/// Registers the routes of one feature. See [`routes`].
+pub(crate) struct Routes<'a, S> {
+    mux: &'a mut api::Mux,
+    state: S,
+}
+
+impl<S> Routes<'_, S>
+where
+    S: Clone + Send + Sync + 'static,
+{
+    /// Registers `handler` for `pattern`, gated at `level`. The handler takes
+    /// axum extractors and reads the shared state with `State`.
+    pub(crate) fn add<H, T>(&mut self, pattern: &str, level: Level, handler: H) -> &mut Self
+    where
+        H: axum::handler::Handler<T, S>,
+        T: 'static,
+    {
+        let gate = axum::middleware::from_fn_with_state(level, require);
+        self.mux
+            .handle_gated(pattern, level.name(), gate, self.state.clone(), handler);
+        self
+    }
 }
 
 /// Answers 401 or 403 unless the request carries the identity `level` needs.

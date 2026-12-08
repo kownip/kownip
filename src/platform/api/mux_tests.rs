@@ -186,7 +186,7 @@ async fn a_parameter_that_is_not_utf8_names_nothing() {
     let mut m = Mux::new();
     m.handle("GET /e/{id}", echo)
         .handle("GET /api/e/{id}", echo)
-        .handle_gated("GET /gated/{id}", "user", from_fn(refuse), echo);
+        .handle_gated("GET /gated/{id}", "user", from_fn(refuse), (), echo);
     let answer = call(&m, "GET", "/e/%ff").await;
     assert_eq!(answer.status, StatusCode::NOT_FOUND);
     assert_eq!(answer.body, "404 page not found\n");
@@ -214,8 +214,8 @@ async fn a_subtree_handler_sees_the_path_as_sent() {
 fn routes_are_listed_once_with_their_level() {
     let mut m = Mux::new();
     m.handle("/tree/", echo)
-        .handle_gated("POST /b", "admin", from_fn(refuse), echo)
-        .handle_gated("GET /a", "user", from_fn(refuse), echo);
+        .handle_gated("POST /b", "admin", from_fn(refuse), (), echo)
+        .handle_gated("GET /a", "user", from_fn(refuse), (), echo);
     assert_eq!(m.routes(), ["/tree/", "GET /a", "POST /b"]);
     assert_eq!(
         m.routes_with_levels(),
