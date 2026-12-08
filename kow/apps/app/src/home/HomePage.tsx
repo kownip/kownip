@@ -194,7 +194,6 @@ function DeferredShelfContent({ row, storageKey, visibleRef }: { row: DeferredRo
     initialDataUpdatedAt: cached?.updated,
     staleTime: 60_000,
     gcTime: 5 * 60_000,
-    retry: 3,
   })
   return result.data ? result.data.length > 0 && <Shelf name={row.name} items={result.data} all={row.to} /> : result.isError
     ? <section className="hm-shelf"><h2>{row.name}</h2><p>Couldn’t load this row. <button type="button" className="btn" onClick={() => void result.refetch()}>Retry</button></p></section>

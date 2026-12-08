@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, useLocation } from 'react-router'
-import { AuthProvider, installInputModality } from '@kow/shared'
+import { AuthProvider, createQueryClient, installInputModality } from '@kow/shared'
 import { AppRoutes } from '../App'
 import { deleteTitleNow } from '../title/dropTitle'
 import { PlayerProvider } from '../player/PlayerHost'
@@ -195,7 +195,10 @@ test('fetches a library shelf near the viewport, unloads it, and restores cached
   expect(calls()).toHaveLength(1)
 })
 
-test('a failed shelf stays usable and can be retried after its automatic attempts', async () => {
+test.each([
+  [503, 3, 'a failed shelf stays usable and can be retried after its automatic attempts'],
+  [404, 1, 'a shelf whose list is missing is asked for once'],
+])('%i: %s', async (status, expectedAttempts) => {
   const observers: Array<{ callback: IntersectionObserverCallback; targets: Set<Element> }> = []
   class Observer {
     callback: IntersectionObserverCallback
@@ -207,6 +210,8 @@ test('a failed shelf stays usable and can be retried after its automatic attempt
   }
   vi.stubGlobal('IntersectionObserver', Observer)
   await home()
+  // The app's own retry policy, which the test client turns off.
+  lastClient.setDefaultOptions({ queries: { retry: createQueryClient().getDefaultOptions().queries?.retry } })
   const slot = await waitFor(() => {
     const el = document.querySelector('[data-row-key="library:l1"]')
     expect(el).toBeInTheDocument()
@@ -218,7 +223,7 @@ test('a failed shelf stays usable and can be retried after its automatic attempt
   vi.mocked(fetch).mockImplementation((...args) => {
     if (String(args[0]).includes('/api/v1/libraries/l1/titles')) {
       attempts++
-      if (fail) return Promise.resolve(new Response('{}', { status: 503 }))
+      if (fail) return Promise.resolve(new Response('{}', { status }))
     }
     return original(...args)
   })
@@ -227,7 +232,7 @@ test('a failed shelf stays usable and can be retried after its automatic attempt
   })
   expect(slot.querySelector('[aria-busy="true"]')).toBeInTheDocument()
   const retry = await within(slot as HTMLElement).findByRole('button', { name: 'Retry' }, { timeout: 10_000 })
-  expect(attempts).toBe(4)
+  expect(attempts).toBe(expectedAttempts)
   fail = false
   fireEvent.click(retry)
   expect(await within(slot as HTMLElement).findByRole('button', { name: /^Ashfall Tapes/ })).toBeInTheDocument()
