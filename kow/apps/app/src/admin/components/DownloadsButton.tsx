@@ -4,14 +4,14 @@
 // way to the full page.
 import { useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { ChevronIcon, DotsIcon, DownloadIcon, Drawer, Menu, TrashIcon } from '@kow/shared'
-import { useQueue } from '../api/acquisition'
+import { useDownloadQueue } from '../api/acquisition'
 import { progress, providerWait, queueEta, queueStatus, useQueueRemove } from '../pages/AcquisitionDownloads'
 import { DOWNLOAD_PATH } from './navItems'
 import { useQualityName } from '../../title/qualityNames'
 import { useNavigate } from '../router'
 import './DownloadsButton.css'
 
-type Entry = NonNullable<ReturnType<typeof useQueue>['data']>['items'][number]
+type Entry = NonNullable<ReturnType<typeof useDownloadQueue>['data']>['items'][number]
 
 /** A download that needs a look: the client reports a failure or a warning, or kownip cannot reach the client. */
 export const needsLook = (e: Entry) => e.live?.status === 'failed' || e.live?.status === 'warning' || !!e.client_error
@@ -66,7 +66,7 @@ function QueueRow({ e, onRemove }: { e: Entry; onRemove: () => void }) {
 }
 
 export function DownloadsButton() {
-  const queueQ = useQueue()
+  const queueQ = useDownloadQueue()
   const navigate = useNavigate()
   const removal = useQueueRemove()
   const [open, setOpen] = useState(false)

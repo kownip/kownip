@@ -548,7 +548,7 @@ export function useRetryTask() {
 }
 
 /** The scheduler's lanes and queue depth, polled. */
-export function useQueue(enabled = true) {
+export function useSchedulerQueue(enabled = true) {
   const refresh = useRefreshInterval()
   return useQuery({ queryKey: ['queue'], queryFn: getQueue, refetchInterval: refresh, enabled })
 }

@@ -146,7 +146,7 @@ const keys = {
   grabs: ['grabs'],
   blocklist: ['blocklist'],
   requests: ['title-requests'],
-  queue: ['download-queue'],
+  downloadQueue: ['download-queue'],
   history: ['download-history'],
   libraryProfiles: ['library-profiles'],
 }
@@ -170,7 +170,7 @@ export const useGrabById = (grab: string | undefined) =>
   useQuery({ queryKey: [...keys.grabs, 'one', grab], queryFn: () => getGrab(grab!), enabled: !!grab, refetchInterval: 30_000 })
 export const useBlocklist = () => useQuery({ queryKey: keys.blocklist, queryFn: listBlocklist })
 /** The queue, read live from the clients; polled while shown. */
-export const useQueue = () => useQuery({ queryKey: keys.queue, queryFn: listQueue, refetchInterval: 10_000 })
+export const useDownloadQueue = () => useQuery({ queryKey: keys.downloadQueue, queryFn: listQueue, refetchInterval: 10_000 })
 export const useHistory = () =>
   useInfiniteQuery({
     queryKey: keys.history,
@@ -230,10 +230,10 @@ export const useDeleteBlocked = () => useSaving(deleteBlocked, [keys.blocklist])
 export const useActOnRequest = () =>
   useSaving(({ requestId, action, reason }: { requestId: string; action: RequestAction; reason?: string }) => actOnRequest(requestId, action, reason), [keys.requests, keys.grabs], downloadsChanged)
 export const useRemoveGrab = () =>
-  useSaving(({ grab, blocklist }: { grab: string; blocklist: boolean }) => removeGrab(grab, blocklist), [keys.queue, keys.history, keys.grabs, keys.blocklist, keys.requests], downloadsChanged)
-export const useRetryGrabImport = () => useSaving(retryGrabImport, [keys.queue, keys.history, keys.grabs], downloadsChanged)
-export const usePauseGrab = () => useSaving(pauseGrab, [keys.queue, keys.history, keys.grabs], downloadsChanged)
-export const useResumeGrab = () => useSaving(resumeGrab, [keys.queue, keys.history, keys.grabs], downloadsChanged)
+  useSaving(({ grab, blocklist }: { grab: string; blocklist: boolean }) => removeGrab(grab, blocklist), [keys.downloadQueue, keys.history, keys.grabs, keys.blocklist, keys.requests], downloadsChanged)
+export const useRetryGrabImport = () => useSaving(retryGrabImport, [keys.downloadQueue, keys.history, keys.grabs], downloadsChanged)
+export const usePauseGrab = () => useSaving(pauseGrab, [keys.downloadQueue, keys.history, keys.grabs], downloadsChanged)
+export const useResumeGrab = () => useSaving(resumeGrab, [keys.downloadQueue, keys.history, keys.grabs], downloadsChanged)
 export const useSetLibraryProfile = () =>
   useSaving(({ library, profile }: { library: string; profile: string | null }) => setLibraryProfile(library, profile), [keys.libraryProfiles], (client) => markOld(client, ['request-options']))
 export const useCancelRequest = () => useSaving(cancelRequest, [keys.requests], downloadsChanged)

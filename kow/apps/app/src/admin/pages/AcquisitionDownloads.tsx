@@ -5,7 +5,7 @@ import { useState, type FormEvent, type ReactNode } from 'react'
 import { AddIcon, ApiError, ConfirmDialog, DownloadIcon, Drawer, ErrorPanel, InfoIcon, PauseIcon, PlayIcon, SearchIcon, Segmented, Select, SkeletonBar, Surface, Switch, TextInput, TrashIcon, useErrorToast, useToast, EmptyState } from '@kow/shared'
 import { AppLink, Link } from '../router'
 import {
-  canResume, clientEngineName, indexerPause, kindInfo, useActOnRequest, useHistory, useLibraryProfiles, usePauseGrab, useQueue, useRemoveGrab, useResumeGrab, useRetryGrabImport, useSetLibraryProfile, useBlocklist, useCancelRequest, useClientItems, useClients, useDeleteBlocked, useFastStart, useDeleteMapping,
+  canResume, clientEngineName, indexerPause, kindInfo, useActOnRequest, useHistory, useLibraryProfiles, usePauseGrab, useDownloadQueue, useRemoveGrab, useResumeGrab, useRetryGrabImport, useSetLibraryProfile, useBlocklist, useCancelRequest, useClientItems, useClients, useDeleteBlocked, useFastStart, useDeleteMapping,
   useGrab, useGrabById, useIndexers, useRequestGrabs, useMappings, useRequest, useRequests, useResumeIndexer, useSaveMapping, useSearchReleases,
   type DownloadClient, type FoundRelease, type Grab, type Indexer, type QueueEntry, type ReleaseSearchInput, type RequestAction, type RequestState, type TitleRequest,
 } from '../api/acquisition'
@@ -855,7 +855,7 @@ type QueueColumn = 'title' | 'episode' | 'quality' | 'formats' | 'status' | 'act
 
 /** The open downloads, with what each client says now, and a summary line over them. */
 export function QueuePanel() {
-  const queueQ = useQueue()
+  const queueQ = useDownloadQueue()
   const prefs = useTablePrefs(QUEUE_TABLE, [])
   const removal = useQueueRemove()
   const items = queueQ.data?.items ?? []
@@ -941,7 +941,7 @@ export function GrabsPanel({ request, grab }: { request?: string; grab?: string 
   const requestId = request ?? grabQ.data?.request_id ?? undefined
   const grabsQ = useRequestGrabs(requestId)
   const requestQ = useRequest(requestId)
-  const queueQ = useQueue()
+  const queueQ = useDownloadQueue()
   const prefs = useTablePrefs(QUEUE_TABLE, [])
   const removal = useQueueRemove()
   const pending = requestId ? grabsQ.isPending : grabQ.isPending
