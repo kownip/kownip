@@ -43,23 +43,31 @@ export interface HomeRow {
   to?: string
 }
 
-/** moss `GET /api/v1/rows/{id}`; a row that fails or is empty is left out, so Home never shows an empty shelf. */
-export function useHomeRows(storageKey: string): { rows: HomeRow[]; ready: boolean } {
-  const results = HOME_ROWS.map((row) => {
-    const cached = readCachedRow(storageKey, `fixed:${row.id}`)
-    // eslint-disable-next-line react-hooks/rules-of-hooks -- HOME_ROWS is a constant, so the hook count never changes
-    return useQuery({ queryKey: ['row', row.id], queryFn: async () => {
-      const items = (await getRow(row.id, { limit: ROW_LIMIT }, 'low')).items.map(toCard)
-      cacheRow(storageKey, `fixed:${row.id}`, items.slice(0, 8))
-      return items
-    // The persisted first-page snapshot has fewer items than the full row; refresh it in the background.
-    }, initialData: cached?.items, initialDataUpdatedAt: 0, staleTime: 60_000 })
-  })
-  const rows = HOME_ROWS.flatMap((row, i) => {
+const combineRows = (results: { data: Title[] | undefined; isPending: boolean }[]): { rows: HomeRow[]; ready: boolean } => ({
+  rows: HOME_ROWS.flatMap((row, i) => {
     const items = results[i]?.data ?? []
     return items.length ? [{ ...row, items }] : []
+  }),
+  ready: results.every((result) => !result.isPending),
+})
+
+/** moss `GET /api/v1/rows/{id}`; a row that fails or is empty is left out, so Home never shows an empty shelf. */
+export function useHomeRows(storageKey: string): { rows: HomeRow[]; ready: boolean } {
+  return useQueries({
+    queries: HOME_ROWS.map((row) => ({
+      queryKey: ['row', row.id],
+      queryFn: async () => {
+        const items = (await getRow(row.id, { limit: ROW_LIMIT }, 'low')).items.map(toCard)
+        cacheRow(storageKey, `fixed:${row.id}`, items.slice(0, 8))
+        return items
+      },
+      // The persisted first-page snapshot has fewer items than the full row; refresh it in the background.
+      initialData: () => readCachedRow(storageKey, `fixed:${row.id}`)?.items,
+      initialDataUpdatedAt: 0,
+      staleTime: 60_000,
+    })),
+    combine: combineRows,
   })
-  return { rows, ready: results.every((result) => !result.isPending) }
 }
 
 type Library = components['schemas']['Library']
