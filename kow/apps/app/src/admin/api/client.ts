@@ -106,7 +106,6 @@ export const previewLibraryImport = (path: string) =>
 export const importLibraries = (input: LibraryImport) =>
   request<LibraryImportResults>('/api/v1/libraries/import', { method: 'POST', body: input })
 export const listJobs = () => request<JobList>('/api/v1/jobs')
-export const getJob = (id: string) => request<Job>(`/api/v1/jobs/${encodeURIComponent(id)}`)
 export const scanLibrary = (id: string) =>
   request<JobStarted>(`/api/v1/libraries/${encodeURIComponent(id)}/scan`, { method: 'POST' })
 export const refreshLibraryMetadata = (id: string) =>

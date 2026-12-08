@@ -1,14 +1,11 @@
 import { queryOptions, skipToken } from '@tanstack/react-query'
-import { dashboardKeys, jobKeys, jobTaskKeys, jobsKeys, queueKeys, scanKeys } from '@kow/shared'
-import { getJob, getLatestScan, getQueue, getTask, listJobTasks, listJobs, type TaskState } from '../client'
+import { dashboardKeys, jobTaskKeys, jobsKeys, queueKeys, scanKeys } from '@kow/shared'
+import { getLatestScan, getQueue, getTask, listJobTasks, listJobs, type TaskState } from '../client'
 import { getDashboard } from '../dashboard'
 
 /* An id of `undefined` gives a query that does not run. Each hook adds its own `refetchInterval`. */
 
 export const jobsQuery = () => queryOptions({ queryKey: jobsKeys.all, queryFn: listJobs })
-
-export const jobQuery = (id: string | undefined) =>
-  queryOptions({ queryKey: jobKeys.one(id), queryFn: id === undefined ? skipToken : () => getJob(id) })
 
 export const jobTasksQuery = (jobId: string | undefined, state: TaskState) =>
   queryOptions({ queryKey: jobTaskKeys.list(jobId, state), queryFn: jobId === undefined ? skipToken : () => listJobTasks(jobId, state) })

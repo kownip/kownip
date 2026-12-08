@@ -1,9 +1,9 @@
 // The title page's searches, for an administrator: Search Monitored (a series) and Search Movie start a moss job and
 // follow it in a toast; an episode's Search waits for its answer; Manual Search lists releases to grab
 // (ReleaseSearch.tsx). See moss/docs/title-management.md, section 6.
-import { useCallback, useEffect, useRef } from 'react'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ApiError, request, useAuth, useErrorToast, useToast, type components } from '@kow/shared'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import { ApiError, jobQuery, pollActiveJob, request, useAuth, useErrorToast, useToast, type components } from '@kow/shared'
 import { seriesEpisodesQuery } from './queries'
 import { isWanted, monitoringQuery } from './Monitoring'
 import { refreshAcquisition } from './acquisition'
@@ -34,7 +34,6 @@ export const NO_PROFILE = 'Add a quality profile first.'
 export const isNoProfile = (err: unknown) => err instanceof ApiError && err.code === 'no_profile'
 
 const ENDED = new Set<Job['state']>(['completed', 'failed', 'canceled'])
-const sleep = (ms: number) => new Promise((done) => setTimeout(done, ms))
 
 /** True when a job's result is a title search's (the only one with `searches`). */
 const isTitleSearchResult = (r: Job['result']): r is TitleSearchJobResult => !!r && 'searches' in r
@@ -57,21 +56,61 @@ export function jobOutcome(job: Job, kind: 'series' | 'movie'): string {
   return `Search done: ${parts.join(', ')}`
 }
 
-/** Starts Search Monitored (a series) or Search Movie, then follows the job in a toast that stays until it ends. */
+type Followed = { id: string; kind: 'series' | 'movie' }
+const combineFollowed = (results: { data: Job | undefined; isError: boolean; error: Error | null }[]) =>
+  results.map((r) => ({ job: r.data, failed: r.isError ? r.error : undefined }))
+const CONTINUES = 'The search continues. Its job is in the admin portal under Jobs.'
+
+/** Starts Search Monitored (a series) or Search Movie, then follows the job in a toast that stays until it ends.
+    The follow is the shared job query, so a short network drop does not end it: a failed read is retried first. */
 export function useTitleSearch() {
   const toast = useToast()
   const showError = useErrorToast()
   const client = useQueryClient()
+  const [followed, setFollowed] = useState<Followed[]>([])
+  const announced = useRef(new Set<string>())
   const live = useRef(true)
+  const running = useRef(false)
+
+  const finish = useCallback((job: Job, kind: Followed['kind']) => {
+    toast(jobOutcome(job, kind))
+    void refreshAcquisition(client)
+  }, [toast, client])
+
+  const jobs = useQueries({
+    queries: followed.map(({ id }) => ({ ...jobQuery(id), refetchInterval: pollActiveJob(searchTiming.pollMs) })),
+    combine: combineFollowed,
+  })
+
+  useEffect(() => {
+    const done = new Set<string>()
+    followed.forEach(({ id, kind }, i) => {
+      const { job, failed } = jobs[i] ?? {}
+      if (announced.current.has(id)) return
+      if (job && ENDED.has(job.state)) finish(job, kind)
+      else if (failed) showError(failed, "Couldn't read the search's progress")
+      else return
+      announced.current.add(id)
+      done.add(id)
+    })
+    if (done.size) setFollowed((all) => all.filter((f) => !done.has(f.id)))
+  }, [followed, jobs, finish, showError])
+
+  useEffect(() => { running.current = followed.length > 0 }, [followed])
+
   useEffect(() => {
     live.current = true
-    return () => { live.current = false }
-  }, [])
-  return useCallback(async (kind: 'series' | 'movie', id: string) => {
-    let job: Job
+    return () => {
+      live.current = false
+      // React StrictMode runs this cleanup and then the effect again at once: only a hook that stays closed says so.
+      queueMicrotask(() => { if (!live.current && running.current) toast(CONTINUES) })
+    }
+  }, [toast])
+
+  return useCallback(async (kind: Followed['kind'], id: string) => {
+    let started: JobStarted
     try {
-      const started = await request<JobStarted>(`${ADMIN}/${kind === 'series' ? 'series' : 'movies'}/${at(id)}/search`, { method: 'POST' })
-      job = started
+      started = await request<JobStarted>(`${ADMIN}/${kind === 'series' ? 'series' : 'movies'}/${at(id)}/search`, { method: 'POST' })
       toast(started.promoted
         ? 'A search for this title is already running. Waiting for it to end…'
         : kind === 'series' ? 'Searching for the monitored episodes…' : 'Searching for the movie…', { sticky: true })
@@ -81,22 +120,10 @@ export function useTitleSearch() {
       return
     }
     jobsChanged(client)
-    while (!ENDED.has(job.state)) {
-      await sleep(searchTiming.pollMs)
-      if (!live.current) {
-        toast('The search continues. Its job is in the admin portal under Jobs.')
-        return
-      }
-      try {
-        job = await request<Job>(`/api/v1/jobs/${at(job.id)}`)
-      } catch (err) {
-        showError(err, "Couldn't read the search's progress")
-        return
-      }
-    }
-    toast(jobOutcome(job, kind))
-    void refreshAcquisition(client)
-  }, [toast, showError, client])
+    if (ENDED.has(started.state)) return finish(started, kind)
+    if (!live.current) return toast(CONTINUES)
+    setFollowed((all) => all.some((f) => f.id === started.id) ? all : [...all, { id: started.id, kind }])
+  }, [toast, showError, client, finish])
 }
 
 /** The toast for an episode's Search. */

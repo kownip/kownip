@@ -1,8 +1,8 @@
 import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
-import { useToast, ApiError, describeError, dashboardKeys, jobKeys, jobTaskKeys, jobsKeys, librariesQuery, libraryKeys, queueKeys, scanKeys, serverInfoKeys, titleMetadataKeys, titleMetadataQuery } from '@kow/shared'
+import { useToast, ApiError, describeError, dashboardKeys, jobKeys, jobTaskKeys, jobsKeys, librariesQuery, libraryKeys, useJob as useSharedJob, queueKeys, scanKeys, serverInfoKeys, titleMetadataKeys, titleMetadataQuery } from '@kow/shared'
 import { type Job, type Library, type LibraryFileState, type LibraryFiles, type JobStarted, type TaskState, type Title, type TitlesPage, cancelJob, listLibraryFiles, promoteJob, refreshTitleMetadata, reindexSearch, retryTask, createLibrary, deleteLibrary, getJobLogs, getSettings, getTranscodeHardware, importLibraries, listDirectories, previewLibraryImport, listTitles, patchSettings, refreshLibraryMetadata, scanLibrary, updateLibrary } from './client'
-import { dashboardQuery, jobQuery, jobTasksQuery, jobsQuery, latestScanQuery, schedulerQueueQuery, taskKeys, taskQuery } from './queries/jobs'
+import { dashboardQuery, jobTasksQuery, jobsQuery, latestScanQuery, schedulerQueueQuery, taskKeys, taskQuery } from './queries/jobs'
 import { useRefreshInterval } from '../prefs'
 import { jobsChanged, librariesChanged } from '../../changed'
 
@@ -85,17 +85,10 @@ export function useJobs() {
   return useQuery({ ...jobsQuery(), refetchInterval: refresh })
 }
 
-/** One job by id, polled while it is queued, running or paused and left alone once it ends. */
+/** One job by id, polled at the refresh interval while it is active and left alone once it ends. */
 export function useJob(jobId: string | undefined) {
-  const refresh = useRefreshInterval()
-  return useQuery({
-    ...jobQuery(jobId),
-    refetchInterval: (query) => (isActiveState(query.state.data?.state) ? refresh : false),
-  })
+  return useSharedJob(jobId, useRefreshInterval())
 }
-
-/** A job that is still going to change: queued, running or paused. */
-export const isActiveState = (state: string | undefined) => state === 'queued' || state === 'running' || state === 'paused'
 
 /** One job's log. It refetches while the job runs, and once more when it stops, so the last lines land. */
 export function useJobLogs(jobId: string | undefined, running: boolean) {

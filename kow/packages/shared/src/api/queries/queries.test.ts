@@ -2,7 +2,7 @@ import { skipToken } from '@tanstack/react-query'
 import { expect, test } from 'vitest'
 import { titleMetadataKeys, titleMetadataQuery } from './metadata'
 import { issueKeys, issueSummaryKeys, issuesKeys } from './issues'
-import { dashboardKeys, jobKeys, jobTaskKeys, jobsKeys, queueKeys, scanKeys } from './jobs'
+import { dashboardKeys, isActiveState, jobKeys, jobQuery, pollActiveJob, jobTaskKeys, jobsKeys, queueKeys, scanKeys } from './jobs'
 import { serverInfoKeys, serverInfoQuery } from './serverInfo'
 import { librariesQuery, libraryKeys } from './libraries'
 
@@ -43,4 +43,19 @@ test('issue keys', () => {
   expect(issueKeys.all).toEqual(['issue'])
   expect(issueKeys.one('i1')).toEqual(['issue', 'i1'])
   expect(issueSummaryKeys.all).toEqual(['issue-summary'])
+})
+
+test('job query', () => {
+  expect(jobQuery('j1').queryKey).toEqual(['job', 'j1'])
+  expect(jobQuery(undefined).queryFn).toBe(skipToken)
+})
+
+test('a job is polled while it can still change', () => {
+  const poll = pollActiveJob(2_000)
+  const at = (state?: string) => poll({ state: { data: state ? { state } as never : undefined } })
+  expect(['queued', 'running', 'paused'].map(at)).toEqual([2_000, 2_000, 2_000])
+  expect(['completed', 'failed', 'canceled'].map(at)).toEqual([false, false, false])
+  expect(at(undefined)).toBe(false)
+  expect(pollActiveJob(false)({ state: { data: { state: 'running' } as never } })).toBe(false)
+  expect(isActiveState('paused')).toBe(true)
 })
