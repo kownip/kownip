@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
-import { useToast, ApiError, describeError, dashboardKeys, jobKeys, jobTaskKeys, jobsKeys, librariesQuery, libraryKeys, useJob as useSharedJob, queueKeys, scanKeys, serverInfoKeys, titleMetadataKeys, titleMetadataQuery } from '@kow/shared'
-import { type Job, type Library, type LibraryFileState, type LibraryFiles, type JobStarted, type TaskState, type Title, type TitlesPage, cancelJob, listLibraryFiles, promoteJob, refreshTitleMetadata, reindexSearch, retryTask, createLibrary, deleteLibrary, getJobLogs, getSettings, getTranscodeHardware, importLibraries, listDirectories, previewLibraryImport, listTitles, patchSettings, refreshLibraryMetadata, scanLibrary, updateLibrary } from './client'
+import { useToast, ApiError, describeError, POLL, pollWhile, dashboardKeys, jobKeys, jobTaskKeys, jobsKeys, librariesQuery, libraryKeys, useJob as useSharedJob, queueKeys, scanKeys, serverInfoKeys, titleMetadataKeys, titleMetadataQuery } from '@kow/shared'
+import { type Job, type Library, type LibraryFileState, type LibraryFiles, type JobStarted, type TaskState, type Title, type TitlesPage, cancelJob, listLibraryFiles, promoteJob, refreshTitleMetadata, reindexSearch, retryTask, createLibrary, deleteLibrary, getJobLogs, getSettings, getTranscodeHardware, type TranscodeHardware, importLibraries, listDirectories, previewLibraryImport, listTitles, patchSettings, refreshLibraryMetadata, scanLibrary, updateLibrary } from './client'
 import { dashboardQuery, jobTasksQuery, jobsQuery, latestScanQuery, schedulerQueueQuery, taskKeys, taskQuery } from './queries/jobs'
 import { useRefreshInterval } from '../prefs'
 import { jobsChanged, librariesChanged } from '../../changed'
@@ -98,7 +98,7 @@ export function useJobLogs(jobId: string | undefined, running: boolean) {
     staleTime: 0,
     queryFn: () => getJobLogs(jobId ?? ''),
     enabled: jobId !== undefined,
-    refetchInterval: running ? 2000 : false,
+    refetchInterval: running ? POLL.live : false,
   })
 }
 
@@ -458,7 +458,7 @@ export function useTranscodeHardware(enabled = true, watching = false) {
     queryKey: ['transcode-hardware'],
     queryFn: getTranscodeHardware,
     enabled,
-    refetchInterval: (q) => (watching || (q.state.data?.enabled && q.state.data.backends.length === 0) ? 3000 : false),
+    refetchInterval: pollWhile<TranscodeHardware>((d) => watching || !!(d?.enabled && d.backends.length === 0), POLL.live, false),
   })
 }
 

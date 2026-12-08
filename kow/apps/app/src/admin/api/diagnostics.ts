@@ -1,7 +1,7 @@
 /* The server log, its files and the issues users send. Admin only. */
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
-import { errorFromResponse, fetchOrNetworkError, getConfig, issueKeys, issueSummaryKeys, issuesKeys, request, requestInfo, type components } from '@kow/shared'
+import { errorFromResponse, fetchOrNetworkError, getConfig, issueKeys, issueSummaryKeys, issuesKeys, POLL, request, requestInfo, type components } from '@kow/shared'
 import { issueQuery, issueSummaryQuery, issuesQuery } from './queries/issues'
 
 export type LogRow = components['schemas']['LogRow']
@@ -57,7 +57,7 @@ export function useLogs(filter: LogFilter) {
     queryFn: () => request<LogPage>(`/api/v1/admin/logs?${logQuery(filter, cursor, LOG_PAGE_SIZE, new Date())}`),
     placeholderData: keepPreviousData,
     // Only the newest page changes; older pages stay as they were.
-    refetchInterval: first ? 10_000 : false,
+    refetchInterval: first ? POLL.active : false,
   })
   const next = query.data?.next_cursor ?? undefined
   return {
@@ -74,7 +74,7 @@ export function useLogStatus() {
   return useQuery({
     queryKey: ['log-status'],
     queryFn: () => request<LogStatus>('/api/v1/admin/logs/status'),
-    refetchInterval: 30_000,
+    refetchInterval: POLL.slow,
   })
 }
 
@@ -117,7 +117,7 @@ export function useLogFile(name: string | undefined, tail: number) {
 
 /** The issue counts for the side rail badge: asked about every minute while the portal is open. */
 export function useIssueSummary() {
-  return useQuery({ ...issueSummaryQuery(), refetchInterval: 60_000 })
+  return useQuery({ ...issueSummaryQuery(), refetchInterval: POLL.idle })
 }
 
 /** The issue list. It has no timer of its own: it refetches when the badge's counts change. */

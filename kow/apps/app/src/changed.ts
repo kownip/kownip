@@ -14,12 +14,35 @@ export function markOld(client: QueryClient, ...keys: QueryKey[]): void {
 export const jobsChanged = (client: QueryClient) =>
   markOld(client, jobsKeys.all, jobKeys.all, jobTaskKeys.all, queueKeys.all, scanKeys.all, dashboardKeys.all)
 
+/** How long the download queue stays at its busy rate after something here may have started a grab. */
+const WATCH_MS = 5 * 60_000
+let watchUntil = 0
+let searching = 0
+
+/** True while a grab may be on its way from something done in this browser. The download queue then polls at its busy
+    rate even when it is empty, so the badge shows a new grab within one busy interval. */
+export const expectingDownloads = () => searching > 0 || Date.now() < watchUntil
+
+/** A search job that can grab is followed: the queue stays at the busy rate until the returned function is called. */
+export function followSearch(): () => void {
+  searching++
+  return () => { searching-- }
+}
+
+/** Something here may have started a grab (a grab, an approved request, a search): read the queue now, and keep reading
+    it at the busy rate for a while. Moss cannot say when a search finds a release, so the queue is asked. */
+export function expectDownloads(client: QueryClient): void {
+  watchUntil = Date.now() + WATCH_MS
+  void client.invalidateQueries({ queryKey: ['download-queue'] }, { cancelRefetch: false })
+}
+
 /** A request or a download was made, approved, searched, paused, removed or imported. The viewer's pages and the admin
     portal show the same ones. Most of these start a job too. */
 export function downloadsChanged(client: QueryClient): void {
   markOld(client, ['title-acquisition'], ['title-history'], ['my-requests'], titleMetadataKeys.all, ['request-options'],
-    ['title-requests'], ['grabs'], ['download-queue'], ['download-history'], ['client-items'], ['blocklist'])
+    ['title-requests'], ['grabs'], ['download-history'], ['client-items'], ['blocklist'])
   jobsChanged(client)
+  expectDownloads(client)
 }
 
 /** A title's files were added, changed, renamed or deleted. Its history lists that, and its settings hold its folder. */

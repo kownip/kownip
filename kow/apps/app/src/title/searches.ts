@@ -3,11 +3,11 @@
 // (ReleaseSearch.tsx). See moss/docs/title-management.md, section 6.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ApiError, jobQuery, pollActiveJob, request, useAuth, useErrorToast, useToast, type components } from '@kow/shared'
+import { ApiError, POLL, jobQuery, pollActiveJob, request, useAuth, useErrorToast, useToast, type components } from '@kow/shared'
 import { seriesEpisodesQuery } from './queries'
 import { isWanted, monitoringQuery } from './Monitoring'
 import { refreshAcquisition } from './acquisition'
-import { jobsChanged } from '../changed'
+import { expectDownloads, followSearch, jobsChanged } from '../changed'
 
 type Job = components['schemas']['Job']
 type JobStarted = components['schemas']['JobStarted']
@@ -27,7 +27,7 @@ const at = (id: string) => encodeURIComponent(id)
 const SEARCH_TIMEOUT_MS = 180_000
 
 /** How often a running search job is read. Tests make it short. */
-export const searchTiming = { pollMs: 1500 }
+export const searchTiming: { pollMs: number } = { pollMs: POLL.live }
 
 /** The message for 409 `no_profile`: moss needs a quality profile to judge releases. */
 export const NO_PROFILE = 'Add a quality profile first.'
@@ -96,7 +96,9 @@ export function useTitleSearch() {
     if (done.size) setFollowed((all) => all.filter((f) => !done.has(f.id)))
   }, [followed, jobs, finish, showError])
 
-  useEffect(() => { running.current = followed.length > 0 }, [followed])
+  const following = followed.length > 0
+  useEffect(() => { running.current = following }, [following])
+  useEffect(() => (following ? followSearch() : undefined), [following])
 
   useEffect(() => {
     live.current = true
@@ -120,6 +122,7 @@ export function useTitleSearch() {
       return
     }
     jobsChanged(client)
+    expectDownloads(client)
     if (ENDED.has(started.state)) return finish(started, kind)
     if (!live.current) return toast(CONTINUES)
     setFollowed((all) => all.some((f) => f.id === started.id) ? all : [...all, { id: started.id, kind }])

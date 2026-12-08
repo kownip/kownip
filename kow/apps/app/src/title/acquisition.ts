@@ -3,7 +3,7 @@
 // AcquisitionStatus.tsx.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { ApiError, clearStored, defineKeys, defineTextKey, request, useAuth, useErrorToast, useStored, useToast, writeStored, type components } from '@kow/shared'
+import { ApiError, POLL, clearStored, defineKeys, defineTextKey, request, useAuth, useErrorToast, useStored, useToast, writeStored, type components } from '@kow/shared'
 import { APP_KEYS } from '../storageKeys'
 import { downloadsChanged, titleFilesChanged } from '../changed'
 import { continueKeys, seriesEpisodesKeys, seriesProgressKeys, titleKeys } from './queries'
@@ -29,7 +29,7 @@ export const acquisitionKey = (titleId: string) => ['title-acquisition', titleId
 export const ACQUISITION_KEY = ['title-acquisition'] as const
 
 /** How often the list is read while something is on the way. Tests make it short. */
-export const acquisitionTiming = { pollMs: 5000 }
+export const acquisitionTiming: { pollMs: number } = { pollMs: POLL.watch }
 
 export const loadTitleAcquisition = (titleId: string) => request<TitleAcquisitionList>(`/api/v1/titles/${at(titleId)}/acquisition`)
 

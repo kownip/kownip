@@ -1,7 +1,7 @@
 /* Other apps read the library: access keys (`/api/v1/admin/access-keys`), the last pass and rebuild of the .strm
    export, and the state of the NFS export and the library mount (entries of `/api/v1/admin/schedules`). A new key's secret is never kept in a query: the create call returns it once to the caller. */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { request, type components } from '@kow/shared'
+import { POLL, pollWhile, request, type components } from '@kow/shared'
 import { jobsChanged } from '../../changed'
 import { accessKeyKeys, accessKeysQuery, scheduleKeys, schedulesQuery } from './queries/otherApps'
 
@@ -51,7 +51,7 @@ export function useSchedule(id: string) {
   return useQuery({
     ...schedulesQuery(),
     select: (items) => items.find((s) => s.id === id),
-    refetchInterval: (query) => (query.state.data?.some((s) => s.mount?.state === 'mounting') ? 2000 : 10_000),
+    refetchInterval: pollWhile<Schedule[]>((items) => !!items?.some((s) => s.mount?.state === 'mounting'), POLL.live, POLL.active),
   })
 }
 

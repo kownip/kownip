@@ -1,8 +1,8 @@
 /* Indexers, download clients, remote path mappings, release search, grabs, the blocklist and requests
    (moss `docs/downloaders.md`). Types come from the pinned spec. */
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { downloadsChanged, markOld, titleFilesChanged } from '../../changed'
-import { request, type components } from '@kow/shared'
+import { downloadsChanged, expectingDownloads, markOld, titleFilesChanged } from '../../changed'
+import { POLL, pollWhile, request, type components } from '@kow/shared'
 
 type S = components['schemas']
 export type Indexer = S['Indexer']
@@ -158,19 +158,37 @@ export const useMappings = () => useQuery({ queryKey: keys.mappings, queryFn: li
 const fastStartKey = (client: string | undefined) => [...keys.clients, 'fast-start', client]
 export const useFastStart = (client: string | undefined) =>
   useQuery({ queryKey: fastStartKey(client), queryFn: () => getFastStart(client!), enabled: !!client })
-/** The client's items, read live from the client; polled while shown. */
+/** The client's items, read live from the client; every 10 seconds while one downloads or is checked, else every minute. */
 export const useClientItems = (client: string | undefined) =>
-  useQuery({ queryKey: ['client-items', client], queryFn: () => listClientItems(client!), enabled: !!client, refetchInterval: 10_000 })
-/** The newest grabs; moss polls the clients every minute, so this follows at the same pace. */
-/** One request's grabs; moss polls the clients every minute, so this follows at the same pace. */
+  useQuery({
+    queryKey: ['client-items', client],
+    queryFn: () => listClientItems(client!),
+    enabled: !!client,
+    refetchInterval: pollWhile<{ items: DownloadItem[] }>((d) => !!d?.items.some((i) => i.status === 'downloading' || i.status === 'checking')),
+  })
+/** A grab that can still change on its own: moss follows it in the client and imports it. */
+const OPEN_GRAB = new Set<Grab['state']>(['grabbed', 'downloading', 'completed', 'importing'])
+/** One request's grabs; moss polls the clients every minute, so this follows at half that pace while one is open. */
 export const useRequestGrabs = (requestId: string | undefined) =>
-  useQuery({ queryKey: [...keys.grabs, 'request', requestId], queryFn: () => listRequestGrabs(requestId!), enabled: !!requestId, refetchInterval: 30_000 })
+  useQuery({
+    queryKey: [...keys.grabs, 'request', requestId],
+    queryFn: () => listRequestGrabs(requestId!),
+    enabled: !!requestId,
+    refetchInterval: pollWhile<{ items: Grab[] }>((d) => !!d?.items.some((g) => OPEN_GRAB.has(g.state)), POLL.slow),
+  })
 /** One grab, read again at the same pace. */
 export const useGrabById = (grab: string | undefined) =>
-  useQuery({ queryKey: [...keys.grabs, 'one', grab], queryFn: () => getGrab(grab!), enabled: !!grab, refetchInterval: 30_000 })
+  useQuery({
+    queryKey: [...keys.grabs, 'one', grab],
+    queryFn: () => getGrab(grab!),
+    enabled: !!grab,
+    refetchInterval: pollWhile<Grab>((g) => !!g && OPEN_GRAB.has(g.state), POLL.slow),
+  })
 export const useBlocklist = () => useQuery({ queryKey: keys.blocklist, queryFn: listBlocklist })
-/** The queue, read live from the clients; polled while shown. */
-export const useDownloadQueue = () => useQuery({ queryKey: keys.downloadQueue, queryFn: listQueue, refetchInterval: 10_000 })
+/** The queue, read live from the clients. Every 10 seconds while it has an entry or a grab may be on its way (see
+    `expectingDownloads`), else every minute. */
+export const downloadQueueInterval = pollWhile<{ items: QueueEntry[] }>((d) => !!d?.items.length || expectingDownloads())
+export const useDownloadQueue = () => useQuery({ queryKey: keys.downloadQueue, queryFn: listQueue, refetchInterval: downloadQueueInterval })
 export const useHistory = () =>
   useInfiniteQuery({
     queryKey: keys.history,
@@ -179,13 +197,25 @@ export const useHistory = () =>
     getNextPageParam: (last) => last.next_cursor ?? undefined,
   })
 export const useLibraryProfiles = () => useQuery({ queryKey: keys.libraryProfiles, queryFn: listLibraryProfiles })
-/** Requests are polled: a user can ask at any time, and moss moves them on its own as it searches and imports. */
+/** A request that moves on its own: moss searches for it or downloads it. */
+const requestBusy = (r: TitleRequest) => r.searching || r.state === 'grabbed'
+/** Requests are polled: a user can ask at any time, and moss moves them on its own as it searches and imports. Every 10
+    seconds while one is searching or downloading, else every minute. */
 export const useRequests = (filter: RequestFilter = {}) =>
-  useQuery({ queryKey: [...keys.requests, filter.states?.join(',') ?? '', filter.limit ?? 0], queryFn: () => listRequests(filter), refetchInterval: 30_000 })
+  useQuery({
+    queryKey: [...keys.requests, filter.states?.join(',') ?? '', filter.limit ?? 0],
+    queryFn: () => listRequests(filter),
+    refetchInterval: pollWhile<RequestPage>((d) => !!d?.items.some(requestBusy)),
+  })
 /** The requests waiting for approval: the Requests page's first section and the rail's badge share this query. */
 export const PENDING_REQUESTS: RequestFilter = { states: ['pending'], limit: 12 }
 export const useRequest = (requestId: string | undefined) =>
-  useQuery({ queryKey: [...keys.requests, 'one', requestId], queryFn: () => getRequest(requestId!), enabled: !!requestId, refetchInterval: 30_000 })
+  useQuery({
+    queryKey: [...keys.requests, 'one', requestId],
+    queryFn: () => getRequest(requestId!),
+    enabled: !!requestId,
+    refetchInterval: pollWhile<TitleRequest>((r) => !!r && requestBusy(r)),
+  })
 
 /** A mutation that refreshes the lists named by `refresh` when it succeeds. `changed` marks what other screens show. */
 function useSaving<A, R>(fn: (args: A) => Promise<R>, refresh: string[][], changed?: (client: QueryClient) => void) {
