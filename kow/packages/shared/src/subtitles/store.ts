@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { defineKey, readStored, writeStored } from '../storage'
+import { STORAGE_KEYS } from '../storageKeys'
 import { DEFAULT_SUBTITLE_STYLE, normalizeOverrides, resolveStyle, type SubtitleOverrides, type SubtitleStyle } from './style'
 
 /** What is stored: the preset and overrides of the account default, and an optional layer for this device. */
@@ -32,22 +34,15 @@ export function normalizeLayers(raw: unknown): SubtitleStyleLayers {
   }
 }
 
-export const SUBTITLE_STYLE_KEY = 'kow-subtitle-style'
+export const SUBTITLE_STYLE = defineKey<SubtitleStyleLayers>(STORAGE_KEYS.subtitleStyle, EMPTY_LAYERS, normalizeLayers)
 
 /**
  * needs moss: the account layer becomes a per-user preference (request 19) and the device layer a
  * per-device override. Until then both are kept in this browser; only this object changes.
  */
 export const localSubtitleStyleStore: SubtitleStyleStore = {
-  get() {
-    try {
-      const v = typeof localStorage === 'undefined' ? null : localStorage.getItem(SUBTITLE_STYLE_KEY)
-      return v ? normalizeLayers(JSON.parse(v)) : EMPTY_LAYERS
-    } catch { return EMPTY_LAYERS } // blocked storage or broken JSON keeps the defaults
-  },
-  put(layers) {
-    try { localStorage.setItem(SUBTITLE_STYLE_KEY, JSON.stringify(layers)) } catch { /* blocked storage: the change lasts this visit */ }
-  },
+  get: () => readStored(SUBTITLE_STYLE),
+  put: (layers) => writeStored(SUBTITLE_STYLE, layers),
 }
 
 /** The presets by id. Presets are designed later (plan part 8); until then only the default exists. */

@@ -1,5 +1,7 @@
 import { request } from './request'
 import type { components, operations } from './schema'
+import { clearStored, defineKey, readStored, writeStored } from '../storage'
+import { STORAGE_KEYS } from '../storageKeys'
 
 /* moss search (spec 0.27.0, moss docs/search.md); the shapes come from the pinned spec. */
 
@@ -99,28 +101,22 @@ export const adminSearch = (q: string, limit = 5) =>
   request<{ items: AdminSearchHit[] }>(`/api/v1/admin/search?${new URLSearchParams({ q, limit: String(limit) })}`)
 
 /** Recent searches stay in this browser (moss decision Q24): newest first, de-duplicated, capped. */
-const RECENT_KEY = 'kow.recentSearches'
 export const RECENT_MAX = 8
+const RECENT = defineKey<string[]>(STORAGE_KEYS.recentSearches, [], (raw) =>
+  Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string').slice(0, RECENT_MAX) : undefined)
 
-export function recentSearches(): string[] {
-  try {
-    const raw: unknown = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]')
-    return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string').slice(0, RECENT_MAX) : []
-  } catch {
-    return []
-  }
-}
+export const recentSearches = (): string[] => readStored(RECENT)
 
 export function rememberSearch(q: string): string[] {
   const query = q.trim()
   if (!query) return recentSearches()
   const next = [query, ...recentSearches().filter((r) => r.toLowerCase() !== query.toLowerCase())].slice(0, RECENT_MAX)
-  localStorage.setItem(RECENT_KEY, JSON.stringify(next))
+  writeStored(RECENT, next)
   return next
 }
 
 export function clearRecentSearches() {
-  localStorage.removeItem(RECENT_KEY)
+  clearStored(RECENT)
 }
 
 /** Where each user setting is edited: the preferences section, its tab and the row to highlight. */

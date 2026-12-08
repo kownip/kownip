@@ -1,0 +1,15 @@
+import { defineKey } from '@kow/shared'
+
+/** The viewer's localStorage keys, as they have always been written (a saved setting survives only if its key string
+    and its shape stay as they are). The shared package's keys are in `@kow/shared` (`STORAGE_KEYS`), the portal's in
+    `admin/storageKeys.ts`. */
+
+/** Library ids pinned to Browse. */
+export const PINS = defineKey<string[]>('kow.pins', [], (raw) =>
+  Array.isArray(raw) ? raw.filter((id): id is string => typeof id === 'string') : undefined)
+
+/** How the search results show: a list or cards. */
+export const SEARCH_VIEW = defineKey<'list' | 'cards'>('kow.search.view', 'list', (raw) => (raw === 'list' || raw === 'cards' ? raw : undefined))
+
+/** The width of the libraries page's server pane, in px. */
+export const LIBRARIES_PANE = defineKey<number>('kow.libraries.pane', 240, (raw) => (typeof raw === 'number' && Number.isFinite(raw) ? raw : undefined))

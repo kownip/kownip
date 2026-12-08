@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
 import { Link } from 'react-router'
 import { ChevronIcon, Collapse, FoldToggle, PosterStrip, useStored } from '@kow/shared'
+import { LIBRARIES_PANE } from '../storageKeys'
 import { LibraryActions } from './LibraryActions'
 import { agoText, countText, detailText, titleCount, useRecentTitles, type Group, type Library, type Server } from './model'
 
@@ -53,7 +54,7 @@ function ShelfList({ libs, v }: { libs: Library[]; v: ShelvesProps }) {
   return <div className="lb-shelf-list">{libs.map((l) => <Shelf key={l.id} lib={l} v={v} open={opened.includes(l.id)} onToggle={() => toggle(l.id)} />)}</div>
 }
 
-const PANE = { min: 180, max: 480, start: 240, step: 16 }
+const PANE = { min: 180, max: 480, start: LIBRARIES_PANE.initial, step: 16 }
 const clampPane = (w: number) => Math.min(PANE.max, Math.max(PANE.min, Math.round(w)))
 
 /** The drag handle between the server pane and the shelves: pointer drag, or the arrow keys when focused. */
@@ -86,7 +87,7 @@ function PaneHandle({ width, onChange }: { width: number; onChange: (w: number) 
     servers to choose between (a pinned list, a single server) is the accordions alone. */
 export function LibraryShelves({ v }: { v: ShelvesProps }) {
   const [pick, setPick] = useState<string>()
-  const [width, setWidth] = useStored<number>('kow.libraries.pane', PANE.start)
+  const [width, setWidth] = useStored(LIBRARIES_PANE)
   const servers = v.groups.filter((g) => g.server)
   const split = useRef<HTMLDivElement>(null)
   // The split fills what is left of the canvas below it, so the pane and the shelves each scroll inside it. Measured

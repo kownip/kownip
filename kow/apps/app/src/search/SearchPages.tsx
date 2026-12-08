@@ -10,6 +10,7 @@ import { useLibraries } from '../home/useHomeRows'
 import { AppShell } from '../AppShell'
 import { RequestActions, RequestCard } from './RequestCard'
 import { searchKeys } from './queries'
+import { SEARCH_VIEW } from '../storageKeys'
 import { PHONE_QUERY, usePhoneLayout } from '../phone/PhoneChrome'
 import './SearchPages.css'
 
@@ -98,7 +99,7 @@ export function SearchPage() {
   const [draft, setDraft] = useState(q)
   // Open at the start when a filter is set, but not on a phone, where Advanced is a sheet the gear opens.
   const [advanced, setAdvanced] = useState(() => (kinds.length > 0 || !!libraryId || !!year) && !window.matchMedia?.(PHONE_QUERY).matches)
-  const [storedView, setView] = useStored<ResultView>('kow.search.view', 'list')
+  const [storedView, setView] = useStored(SEARCH_VIEW)
   // A phone always shows the list; the saved choice stays for a wider screen.
   const phone = usePhoneLayout()
   const view: ResultView = !phone && storedView === 'cards' ? 'cards' : 'list'

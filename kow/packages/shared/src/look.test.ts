@@ -1,10 +1,12 @@
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import { act, cleanup, renderHook } from '@testing-library/react'
-import { DEFAULT_LOOK, LOOK_KEY, applyLook, readLook, reloadLook, setLook, useLook } from './look'
+import { DEFAULT_LOOK, applyLook, getLook as readLook, setLook, useLook } from './look'
+import { STORAGE_KEYS } from './storageKeys'
+
+const LOOK_KEY = STORAGE_KEYS.look
 
 beforeEach(() => {
   localStorage.clear()
-  reloadLook()
 })
 
 afterEach(cleanup)

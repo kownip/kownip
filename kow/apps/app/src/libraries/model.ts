@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import { getConfig, librariesQuery, request, serverInfoQuery, useStored, type components, type PosterItem, type TitlePage } from '@kow/shared'
 import { useLibraries } from '../home/useHomeRows'
+import { PINS } from '../storageKeys'
 
 export type Library = components['schemas']['Library']
 
@@ -35,7 +36,7 @@ export function useServers(): Server[] {
 
 /** Library ids pinned to Browse, kept in this browser. moss has no key for them yet (`MOSS-REQUESTS.md`). */
 export function usePins() {
-  const [pins, setPins] = useStored<string[]>('kow.pins', [])
+  const [pins, setPins] = useStored(PINS)
   return {
     pins,
     isPinned: (id: string) => pins.includes(id),
