@@ -3,7 +3,7 @@
 import { useId, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Checkbox, ChevronIcon, Select, Switch, request, useErrorToast, type components, type operations } from '@kow/shared'
-import { ADMIN, loadSeriesMonitoring, monitoringKey } from './Monitoring'
+import { ADMIN, monitoringKey, monitoringQuery } from './Monitoring'
 import { seriesEpisodesQuery } from './queries'
 import { TitleDialog } from './TitleDialog'
 import { markOld } from '../changed'
@@ -102,7 +102,7 @@ function Footer({ saving, canSave, onCancel, onSave }: { saving: boolean; canSav
 export function SeriesMonitoringDialog({ series, onClose }: { series: { id: string; title: string }; onClose: () => void }) {
   const client = useQueryClient()
   const showError = useErrorToast()
-  const flags = useQuery({ queryKey: monitoringKey(series.id), queryFn: () => loadSeriesMonitoring(series.id) })
+  const flags = useQuery(monitoringQuery(series.id))
   const guide = useQuery(seriesEpisodesQuery(series.id))
   const [edits, setEdits] = useState<SeriesMonitoring | null>(null)
   const [preset, setPreset] = useState<{ value: Preset; base: SeriesMonitoring } | null>(null)

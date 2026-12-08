@@ -293,7 +293,7 @@ function useEpisodeSubtitle(ep: OwnedEpisode, on: boolean) {
     const choice = subtitleChoices(file).find((c) => c.number === n)
     const pick: SubtitlePick = n === undefined ? { off: true } : choice?.picture ? { burn: n } : { track: n }
     void client.cancelQueries({ queryKey: itemSubtitleKeys.one(ep.id) })
-    client.setQueryData(['item-subtitle', ep.id], { pick, fileId: file?.id })
+    client.setQueryData(itemSubtitleKeys.one(ep.id), { pick, fileId: file?.id })
     void saveSubtitle(ep.id, pick, file?.id).catch(() => { toast("Couldn't save subtitle choice"); void client.invalidateQueries({ queryKey: itemSubtitleKeys.one(ep.id) }) })
   }
   return { choices: subtitleChoices(file), subtitle, selectSubtitle }
