@@ -805,11 +805,13 @@ impl Server {
         webapp::mount(&mut mux, &deps.web_dir);
 
         // Anything else under /api/ is a JSON 404, never an HTML page. The
-        // pattern takes every method, so a wrong method under /api/ is this
-        // JSON 404 too, never the router's plain-text 405.
-        add(&mut mux, "/api/", Level::Public, |_request| async move {
-            api::finish(Err(Failure::Api(api::no_endpoint())))
-        });
+        // mux answers a wrong method under /api/ the same way.
+        add(
+            &mut mux,
+            api::mux::API_PREFIX,
+            Level::Public,
+            |_request| async move { api::finish(Err(Failure::Api(api::no_endpoint()))) },
+        );
 
         Server {
             mux,
@@ -1459,21 +1461,12 @@ where
     F: Fn(Request) -> Fut + Clone + Send + Sync + 'static,
     Fut: std::future::Future<Output = Response> + Send + 'static,
 {
-    let router = axum::routing::Router::new()
-        .fallback(handler)
-        .layer(axum::middleware::from_fn_with_state(level, require));
-    mux.handle_router(pattern, router);
-    mux.set_level(pattern, level.name());
+    let gate = axum::middleware::from_fn_with_state(level, require);
+    mux.handle_gated(pattern, level.name(), gate, handler);
 }
 
 /// Answers 401 or 403 unless the request carries the identity `level` needs.
 async fn require(State(level): State<Level>, request: Request, next: Next) -> Response {
-    // The pattern is shared with the mux, so holding it costs a reference
-    // count, not a copy (profile P6).
-    let pattern = request
-        .extensions()
-        .get::<crate::platform::metrics::RoutePattern>()
-        .cloned();
     let user = identity::user_from(request.extensions());
     let failure = match level {
         Level::Public => None,
@@ -1499,14 +1492,10 @@ async fn require(State(level): State<Level>, request: Request, next: Next) -> Re
             Some(_) => None,
         },
     };
-    if let Some(failure) = failure {
-        let mut response = api::write_error(failure);
-        if let Some(pattern) = pattern {
-            response.extensions_mut().insert(pattern);
-        }
-        return response;
+    match failure {
+        Some(failure) => api::write_error(failure),
+        None => next.run(request).await,
     }
-    next.run(request).await
 }
 
 #[derive(Clone)]
@@ -2177,6 +2166,8 @@ mod oidc_token_tests;
 mod passkeys_tests;
 #[cfg(test)]
 mod route_table_tests;
+#[cfg(test)]
+mod routing_tests;
 #[cfg(test)]
 mod search_tests;
 

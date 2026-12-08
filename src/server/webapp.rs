@@ -36,7 +36,7 @@ pub fn mount(mux: &mut api::Mux, dir: &str) {
     add(mux, "GET /app", Level::Public, |_request| async move {
         redirect(StatusCode::PERMANENT_REDIRECT, "/app/")
     });
-    add(mux, "GET /{$}", Level::Public, |_request| async move {
+    add(mux, "GET /", Level::Public, |_request| async move {
         redirect(StatusCode::FOUND, "/app/")
     });
     add(mux, "GET /admin", Level::Public, |_request| async move {

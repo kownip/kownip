@@ -72,11 +72,10 @@ impl VideoMount {
     /// the signed link is `/video/`'s authority.
     pub fn routes(self: &Arc<Self>, mux: &mut crate::platform::api::Mux) {
         let mount = Arc::clone(self);
-        let router = axum::routing::Router::new().fallback(move |request: Request| {
+        mux.handle("/video/", move |request: Request| {
             let mount = Arc::clone(&mount);
             async move { mount.handle(request).await }
         });
-        mux.handle_router("/video/", router);
     }
 
     /// Serves one `/video/` request.

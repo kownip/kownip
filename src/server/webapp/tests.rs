@@ -303,7 +303,7 @@ fn web_app_routes_are_registered() {
     webapp::mount(&mut mux, "/srv/web");
     let routes = mux.routes();
     for want in [
-        "GET /{$}",
+        "GET /",
         "GET /admin",
         "GET /admin/",
         "GET /app",

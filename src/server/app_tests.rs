@@ -321,6 +321,7 @@ async fn routes() {
         "/api/",
         "/video/",
         "/x/",
+        "/dav",
         "/dav/",
         "GET /healthz",
         "GET /metrics",
@@ -623,6 +624,7 @@ async fn routes_stay_inside_reserved_prefixes() {
             path.starts_with("/api/")
                 || path.starts_with("/video/")
                 || path.starts_with("/x/")
+                || path == "/dav"
                 || path.starts_with("/dav/")
                 || path.starts_with("/images/")
                 || path.starts_with("/.well-known/")

@@ -119,7 +119,8 @@ fn status_label(status: StatusCode) -> Cow<'static, str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::http::{Mux, PathParams};
+    use crate::http::PathParams;
+    use crate::platform::api::Mux;
     use axum::body::Body;
     use axum::middleware as axum_middleware;
     use axum::routing::get;

@@ -4,8 +4,8 @@
 //! Each line is `METHOD pattern level`. `METHOD` is `ANY` for a pattern with no
 //! method. `level` is `public`, `user` or `admin`, or `own` for a mount that
 //! checks its own credential and sits outside the session gate (`/video/`,
-//! `/x/`, `/dav/`). Everything the HTTP listener serves goes through this one
-//! registry. Not in it: the NFS export (its own TCP service) and the metrics
+//! `/x/`, `/dav/` and the redirect to it). Everything the HTTP listener serves
+//! goes through this one registry. Not in it: the NFS export (its own TCP service) and the metrics
 //! listener, which is `GET /metrics` here.
 //!
 //! After a deliberate route change, rewrite the file and review the diff:

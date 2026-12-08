@@ -92,11 +92,10 @@ impl Exports {
     /// access-key admin routes.
     pub fn routes(self: &Arc<Self>, mux: &mut api::Mux) {
         let exports = Arc::clone(self);
-        let router = axum::routing::Router::new().fallback(move |request: Request| {
+        mux.handle(URL_PREFIX, move |request: Request| {
             let exports = Arc::clone(&exports);
             async move { exports.handle(request).await }
         });
-        mux.handle_router(URL_PREFIX, router);
         let library = dav::library::Library::new(
             Arc::clone(&self.store),
             self.access.clone(),

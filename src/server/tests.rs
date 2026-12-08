@@ -33,6 +33,8 @@ pub(crate) const TEST_METRICS_TOKEN: &str = "test-metrics-token";
 const SPEC_ROUTES: &[(&str, &str)] = &[
     ("/video/", "GET /video/{token}/{path}"),
     ("/x/", "GET /x/{key}/{mac}/{file}/{name}"),
+    // The redirect to the mount.
+    ("/dav", "GET /dav/library/{path}"),
     ("/dav/", "GET /dav/library/{path}"),
 ];
 
@@ -1937,6 +1939,7 @@ async fn routes_stay_inside_reserved_prefixes() {
             path.starts_with("/api/")
                 || path.starts_with("/video/")
                 || path.starts_with("/x/")
+                || path == "/dav"
                 || path.starts_with("/dav/")
                 || path.starts_with("/images/")
                 || path == "/healthz"

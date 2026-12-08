@@ -358,12 +358,14 @@ impl Harness {
     /// package test did, so the request reaches the endpoint.
     pub(crate) fn anonymous(handler: Arc<Handler>) -> Harness {
         let route = handler;
-        let router = axum::routing::Router::new().fallback(move |request: Request| {
-            let handler = Arc::clone(&route);
-            async move { api::finish(handler.start(request).await) }
-        });
         let mut mux = api::Mux::new();
-        mux.handle_router("POST /api/v1/items/{id}/playback", router);
+        mux.handle(
+            "POST /api/v1/items/{id}/playback",
+            move |request: Request| {
+                let handler = Arc::clone(&route);
+                async move { api::finish(handler.start(request).await) }
+            },
+        );
         Harness {
             router: mux.router(),
             signed_in: false,
