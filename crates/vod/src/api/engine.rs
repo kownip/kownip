@@ -347,7 +347,6 @@ impl Handler {
 /// source Files it holds, and the HTTP handler.
 pub struct Engine {
     engine: Arc<httpx::Engine>,
-    logger: Option<session::Logger>,
     close_timeout: Duration,
     transcode_on: bool,
     ffmpeg: Option<ffargs::Info>,
@@ -621,7 +620,7 @@ pub fn new(opts: Options) -> Result<Engine> {
             &opts.transcode,
             opts.index_db.as_ref(),
             dialect,
-            logger.clone(),
+            logger,
             hooks.on_transcode.clone(),
             &mut ffmpeg_info,
         )?;
@@ -637,7 +636,6 @@ pub fn new(opts: Options) -> Result<Engine> {
     };
     Ok(Engine {
         engine: Arc::new(engine),
-        logger,
         close_timeout,
         transcode_on: transcode_caps.is_some(),
         ffmpeg: ffmpeg_info,

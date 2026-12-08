@@ -50,14 +50,12 @@ struct LevelInfo {
 
 pub(crate) struct HuffmanEncoder {
     pub codes: Vec<HCode>,
-    bit_count: [i32; MAX_BITS_LIMIT + 1],
 }
 
 impl HuffmanEncoder {
     pub fn new(size: usize) -> Self {
         Self {
             codes: vec![HCode::default(); size],
-            bit_count: [0; MAX_BITS_LIMIT + 1],
         }
     }
 

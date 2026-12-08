@@ -90,7 +90,6 @@ enum OnceState {
 pub struct Server {
     addr: SocketAddr,
     state: Arc<State>,
-    logger: crate::transcode::log::Logger,
     stop: Mutex<Option<tokio::sync::oneshot::Sender<()>>>,
     join: Mutex<Option<std::thread::JoinHandle<()>>>,
 }
@@ -165,7 +164,6 @@ impl Server {
         });
         let (stop_tx, stop_rx) = tokio::sync::oneshot::channel();
         let accept_state = state.clone();
-        let serve_logger = logger.clone();
         let serve_addr = addr;
         let join = std::thread::spawn(move || {
             let rt = tokio::runtime::Builder::new_current_thread()
@@ -176,7 +174,7 @@ impl Server {
                 let listener = match tokio::net::TcpListener::from_std(listener) {
                     Ok(l) => l,
                     Err(error) => {
-                        serve_logger.error(
+                        logger.error(
                             "loopback: serve",
                             &crate::transcode::log::attr("err", &error.to_string()),
                         );
@@ -197,7 +195,7 @@ impl Server {
                                 Ok(v) => v,
                                 Err(error) => {
                                     let Some(next) =
-                                        accept_error(backoff, &error, serve_addr, &serve_logger)
+                                        accept_error(backoff, &error, serve_addr, &logger)
                                     else {
                                         break;
                                     };
@@ -222,7 +220,6 @@ impl Server {
         Ok(Server {
             addr,
             state,
-            logger,
             stop: Mutex::new(Some(stop_tx)),
             join: Mutex::new(Some(join)),
         })
