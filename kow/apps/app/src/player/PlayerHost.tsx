@@ -31,6 +31,7 @@ import { RoomClock } from '../lounge/RoomClock'
 import { canControl, findMe, sameId } from '../lounge/roster'
 import { MemberStrip, PlayerLounge } from '../lounge/PlayerLounge'
 import { useRoomPresence } from '../lounge/presence'
+import { progressKeys, seriesProgressKeys } from '../title/queries'
 import './PlayerHost.css'
 
 const IDLE_MS = 3000
@@ -538,8 +539,8 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     const el = video.current
     if (!el || lounge?.passOnly || !el.duration || !el.currentTime) return
     void saveProgress(session.id, Math.round(el.currentTime * 1000), Math.round(el.duration * 1000)).then(() => {
-      void queryClient.invalidateQueries({ queryKey: ['progress', session.id] })
-      void queryClient.invalidateQueries({ queryKey: ['series-progress'] })
+      void queryClient.invalidateQueries({ queryKey: progressKeys.item(session.id) })
+      void queryClient.invalidateQueries({ queryKey: seriesProgressKeys.all })
       watchChanged(queryClient)
     }).catch(() => {})
   }, [session.id, queryClient, lounge?.passOnly])

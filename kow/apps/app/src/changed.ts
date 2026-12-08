@@ -4,6 +4,7 @@
    The code that makes a change still invalidates what is on show. */
 import type { QueryClient, QueryKey } from '@tanstack/react-query'
 import { libraryKeys } from '@kow/shared'
+import { continueKeys, episodeKeys, seriesEpisodesKeys, titleKeys } from './title/queries'
 
 export function markOld(client: QueryClient, ...keys: QueryKey[]): void {
   for (const queryKey of keys) void client.invalidateQueries({ queryKey, refetchType: 'none' })
@@ -23,7 +24,7 @@ export function downloadsChanged(client: QueryClient): void {
 
 /** A title's files were added, changed, renamed or deleted. Its history lists that, and its settings hold its folder. */
 export const titleFilesChanged = (client: QueryClient) =>
-  markOld(client, ['title'], ['title-files'], ['title-history'], ['series-episodes'], ['episode'], ['series-languages'],
+  markOld(client, titleKeys.all, ['title-files'], ['title-history'], seriesEpisodesKeys.all, episodeKeys.all, ['series-languages'],
     ['series-settings'], ['movie-settings'], ['library-files'], ['library-titles'], ['dashboard'])
 
 /** A library was added, changed or removed. Users have access to it, and a request can go into it. */
@@ -32,4 +33,4 @@ export const librariesChanged = (client: QueryClient) =>
 
 /** Watch progress was saved or cleared. The season list opens at the season of Continue watching, so a page on show
     keeps its place. */
-export const watchChanged = (client: QueryClient) => markOld(client, ['continue-watching'])
+export const watchChanged = (client: QueryClient) => markOld(client, continueKeys.all)

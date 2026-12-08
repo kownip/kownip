@@ -15,10 +15,11 @@ import { SetItemAnswers, useRoomPlay } from '../lounge/roomPlay'
 import { TITLE_ART, arrivedByCard, closeTitle, titlePeek, toggleTitleHero } from './transition'
 import { useInTitleSheet } from './TitleSheet'
 import { ActionRow, LabelledAction, LabelledMenu, PlayLeft, PlayRow, PlaySide } from './LabelledActions'
-import { loadContinue, loadEpisode, loadLibrary, loadMore, loadSeriesEpisodes, loadSeriesProgress } from './api'
+import { loadLibrary, loadMore } from './api'
+import { episodeQuery, progressKeys, progressQuery, seriesEpisodesQuery, seriesProgressKeys, seriesProgressQuery, seriesResumeQuery } from './queries'
 import { useFastStart, warm } from '../fast-start/warm'
 import { usePosterTint } from './posterTint'
-import { clock, isPartial, loadProgress, loadSubtitle, saveSubtitle, resumeAt, setWatched, type Progress, type SubtitlePick } from './playback'
+import { clock, isPartial, loadSubtitle, saveSubtitle, resumeAt, setWatched, type Progress, type SubtitlePick } from './playback'
 import { audioChoices, needsTranscode, specLine, subtitleChoices, videoLabel, type SubtitleChoice } from './specs'
 import { SeriesLanguages } from './SeriesLanguages'
 import { mainFile, useDownload, useTitleMore } from './titleMore'
@@ -70,12 +71,12 @@ const minutes = (s?: number) => (s ? `${Math.round(s / 60)} min` : '')
 const airDate = (d?: string) => (d ? new Date(d).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: d.length === 10 ? 'UTC' : undefined }) : '')
 
 function useProgress(id: string | undefined) {
-  return useQuery({ queryKey: ['progress', id], queryFn: () => loadProgress(id!), enabled: !!id })
+  return useQuery(progressQuery(id))
 }
 
 /** The episode's files, for the playback line and the subtitle choices. Only fetched when `on`. */
 function useEpisode(id: string | undefined, on = true) {
-  return useQuery({ queryKey: ['episode', id], queryFn: () => loadEpisode(id!), enabled: on && !!id })
+  return useQuery({ ...episodeQuery(id), enabled: on })
 }
 
 
@@ -103,7 +104,7 @@ function useWatchedToggle() {
   return (itemId: string, progress: Progress | null | undefined, durationMs: number, seriesId?: string) => {
     setWatched(itemId, !progress?.watched, durationMs)
       .then(() => { watchChanged(client) })
-      .then(() => Promise.all([client.invalidateQueries({ queryKey: ['progress', itemId] }), ...(seriesId ? [client.invalidateQueries({ queryKey: ['series-progress', seriesId] })] : [])]))
+      .then(() => Promise.all([client.invalidateQueries({ queryKey: progressKeys.item(itemId) }), ...(seriesId ? [client.invalidateQueries({ queryKey: seriesProgressKeys.series(seriesId) })] : [])]))
       .catch((err: unknown) => showError(err, "Couldn't save the watched state"))
   }
 }
@@ -858,7 +859,7 @@ function SeasonList({ series, progress, progressPending, play, onCurrent, focus,
   /** The Download overview strip under the chips: shown or not, and the switch (its × turns it off). */
   overview?: { shown: boolean; setShown: (on: boolean) => void }
 }) {
-  const guide = useQuery({ queryKey: ['series-episodes', series.id], queryFn: () => loadSeriesEpisodes(series.id) })
+  const guide = useQuery(seriesEpisodesQuery(series.id))
   const { state: auth } = useAuth()
   const admin = auth.status === 'signedIn' && auth.user.is_admin
   const acquisition = useTitleAcquisition(series.id)
@@ -882,10 +883,7 @@ function SeasonList({ series, progress, progressPending, play, onCurrent, focus,
     monitoring.on ? { unmonitored: !monitoring.wanted(e.season_number, e.number) } : undefined
   // Until the guide arrives the chips come from the seasons the series itself lists; specials go last, as moss orders them.
   const seasons: Season[] = guide.data?.seasons ?? series.seasons.toSorted((a, b) => (a.number || Infinity) - (b.number || Infinity))
-  const resume = useQuery({
-    queryKey: ['continue-watching', series.id],
-    queryFn: () => loadContinue(),
-  })
+  const resume = useQuery(seriesResumeQuery(series.id))
   const numberOf = (seasonId: string | undefined) => series.seasons.find((s) => s.id === seasonId)?.number
   const resumeSeason = numberOf(resume.data?.items.find((i) => i.next_episode?.series_id === series.id)?.next_episode?.season_id)
   const [chosen, setChosen] = useState<number | undefined>(() => returningEpisode?.seriesId === series.id ? returningEpisode.season : undefined)
@@ -1466,7 +1464,7 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
   const onCurrent = useCallback((ep: OwnedEpisode, season: Season) => setHero((h) => h ?? { ep, season }), [])
   const itemId = title.kind === 'movie' ? title.movie.id : hero?.ep.id
   const movieProgress = useProgress(title.kind === 'movie' ? itemId : undefined).data
-  const seriesProgress = useQuery({ queryKey: ['series-progress', title.kind === 'series' ? title.series.id : undefined], queryFn: () => loadSeriesProgress(info.id), enabled: title.kind === 'series' })
+  const seriesProgress = useQuery(seriesProgressQuery(title.kind === 'series' ? title.series.id : undefined))
   const progressById = new Map(seriesProgress.data?.items.map((entry) => [entry.episode_id, entry]) ?? [])
   const progress = title.kind === 'movie' ? movieProgress : itemId ? progressById.get(itemId) : undefined
   const movieFile = title.kind === 'movie' ? mainFile(title.movie.files) : undefined

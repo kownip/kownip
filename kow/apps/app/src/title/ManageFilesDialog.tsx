@@ -7,6 +7,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, Checkbox, ConfirmDialog, Pill, Select, TextInput, type PillTone } from '@kow/shared'
 import { TitleDialog } from './TitleDialog'
 import { useQualityList } from './qualityNames'
+import { seriesEpisodesKeys, titleKeys } from './queries'
 import { agoText } from '../libraries/model'
 import { titleFilesChanged } from '../changed'
 import {
@@ -124,8 +125,8 @@ export function ManageFilesDialog({ title, onClose }: { title: TitleRef; onClose
   const refresh = () => {
     titleFilesChanged(client)
     void client.invalidateQueries({ queryKey: key })
-    void client.invalidateQueries({ queryKey: ['title', title.id] })
-    if (title.kind === 'series') void client.invalidateQueries({ queryKey: ['series-episodes', title.id] })
+    void client.invalidateQueries({ queryKey: titleKeys.one(title.id) })
+    if (title.kind === 'series') void client.invalidateQueries({ queryKey: seriesEpisodesKeys.series(title.id) })
   }
 
   const note = (fileId: string, text?: string) => setCheckNotes((m) => {

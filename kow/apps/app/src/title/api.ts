@@ -1,5 +1,8 @@
-import { getConfig, posterSrc, request, type components } from '@kow/shared'
+import { ApiError, getConfig, posterSrc, request, type components } from '@kow/shared'
+import type { LoadedTitle } from './TitleDetail'
 
+type Movie = components['schemas']['Movie']
+type Series = components['schemas']['Series']
 type Episode = components['schemas']['Episode']
 type VideoFile = components['schemas']['VideoFile']
 type SeriesEpisodes = { seasons: components['schemas']['SeriesSeasonItem'][]; items: components['schemas']['SeriesEpisodeItem'][] }
@@ -7,6 +10,16 @@ type Library = components['schemas']['Library']
 type ContinueItem = components['schemas']['ContinueItem']
 
 /* The title page's reads, all from moss. */
+
+/** A title id is a movie or a series; moss answers 404 for the other kind. */
+export async function loadTitle(id: string): Promise<LoadedTitle> {
+  try {
+    return { kind: 'movie', movie: await request<Movie>(`/api/v1/movies/${encodeURIComponent(id)}`) }
+  } catch (err) {
+    if (!(err instanceof ApiError) || err.status !== 404) throw err
+    return { kind: 'series', series: await request<Series>(`/api/v1/series/${encodeURIComponent(id)}`) }
+  }
+}
 
 export const loadEpisode = (id: string): Promise<Episode> => request<Episode>(`/api/v1/episodes/${encodeURIComponent(id)}`)
 

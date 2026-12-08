@@ -4,7 +4,7 @@ import { useId, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { Checkbox, ChevronIcon, Select, Switch, request, useErrorToast, type components, type operations } from '@kow/shared'
 import { ADMIN, loadSeriesMonitoring, monitoringKey } from './Monitoring'
-import { loadSeriesEpisodes } from './api'
+import { seriesEpisodesQuery } from './queries'
 import { TitleDialog } from './TitleDialog'
 import { markOld } from '../changed'
 import './MonitoringDialog.css'
@@ -103,7 +103,7 @@ export function SeriesMonitoringDialog({ series, onClose }: { series: { id: stri
   const client = useQueryClient()
   const showError = useErrorToast()
   const flags = useQuery({ queryKey: monitoringKey(series.id), queryFn: () => loadSeriesMonitoring(series.id) })
-  const guide = useQuery({ queryKey: ['series-episodes', series.id], queryFn: () => loadSeriesEpisodes(series.id) })
+  const guide = useQuery(seriesEpisodesQuery(series.id))
   const [edits, setEdits] = useState<SeriesMonitoring | null>(null)
   const [preset, setPreset] = useState<{ value: Preset; base: SeriesMonitoring } | null>(null)
   const [open, setOpen] = useState<ReadonlySet<number>>(new Set())

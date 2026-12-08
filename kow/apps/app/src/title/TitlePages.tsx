@@ -4,8 +4,8 @@ import { useQuery } from '@tanstack/react-query'
 import { Menu, describeError, PlayIcon, getConfig, request, type components } from '@kow/shared'
 import { Frame } from '../search/SearchPages'
 import { TitleDetail, TitleLoading } from './TitleDetail'
-import { PROFILE, clock, loadProgress, resumeAt } from './playback'
-import { loadTitle } from './prefetch'
+import { PROFILE, clock, resumeAt } from './playback'
+import { progressQuery, titleQuery } from './queries'
 import './TitlePages.css'
 
 export { resumeAt }
@@ -14,7 +14,7 @@ export { resumeAt }
     from Beginning" in its menu; "Play" otherwise. It starts playback in a native video element, which plays
     moss's HLS stream where the browser supports it. */
 export function PlayButton({ itemId, label }: { itemId: string; label: string }) {
-  const progress = useQuery({ queryKey: ['progress', itemId], queryFn: () => loadProgress(itemId) })
+  const progress = useQuery(progressQuery(itemId))
   const [stream, setStream] = useState<{ url: string; from: number }>()
   const [problem, setProblem] = useState<string>()
   const video = useRef<HTMLVideoElement>(null)
@@ -67,7 +67,7 @@ export function TitlePage() {
   const { id = '' } = useParams()
   const arrival = useLocation().state as { collapseHero?: boolean } | null
   const startCollapsed = arrival?.collapseHero === true
-  const res = useQuery({ queryKey: ['title', id], queryFn: () => loadTitle(id) })
+  const res = useQuery(titleQuery(id))
   if (res.data) return <TitleDetail key={id} title={res.data} startCollapsed={startCollapsed && res.data.kind === 'series'} />
   if (!res.isError) return <TitleLoading id={id} collapsed={startCollapsed} />
   return (

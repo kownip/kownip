@@ -7,6 +7,7 @@ import { ConfirmDialog, Select, Switch, TextInput, useToast } from '@kow/shared'
 import { TitleDialog } from './TitleDialog'
 import { TagField } from './TagField'
 import { monitoringKey } from './Monitoring'
+import { continueKeys, seriesEpisodesKeys, seriesProgressKeys, titleKeys } from './queries'
 import { refreshAcquisition } from './acquisition'
 import { jobsChanged, markOld } from '../changed'
 import {
@@ -76,7 +77,7 @@ const choose = <T extends string>(options: Array<{ value: T; label: string }>, v
 
 /** Loads the seasons, episodes, progress, monitoring and requests of series `id` again. */
 function reloadSeasons(client: QueryClient, id: string) {
-  for (const key of [['title', id], ['series-episodes', id], ['series-progress', id], ['continue-watching', id], monitoringKey(id)]) {
+  for (const key of [titleKeys.one(id), seriesEpisodesKeys.series(id), seriesProgressKeys.series(id), continueKeys.series(id), monitoringKey(id)]) {
     void client.invalidateQueries({ queryKey: key })
   }
   void refreshAcquisition(client)

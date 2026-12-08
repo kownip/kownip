@@ -5,6 +5,7 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { ApiError, request, useAuth, useErrorToast, useToast, type components } from '@kow/shared'
 import { downloadsChanged, titleFilesChanged } from '../changed'
+import { continueKeys, seriesEpisodesKeys, seriesProgressKeys, titleKeys } from './queries'
 
 type Schemas = components['schemas']
 /** What the download client says about a grab now. `checking`: the built-in Usenet engine checks the release
@@ -411,10 +412,10 @@ export function useImportRefresh(titleId: string, data: TitleAcquisitionList | u
       added.set(titleId, set)
       bump((n) => n + 1)
     }
-    void client.invalidateQueries({ queryKey: ['series-episodes', titleId] })
-    void client.invalidateQueries({ queryKey: ['series-progress', titleId] })
-    void client.invalidateQueries({ queryKey: ['continue-watching', titleId] })
-    void client.invalidateQueries({ queryKey: ['title', titleId] })
+    void client.invalidateQueries({ queryKey: seriesEpisodesKeys.series(titleId) })
+    void client.invalidateQueries({ queryKey: seriesProgressKeys.series(titleId) })
+    void client.invalidateQueries({ queryKey: continueKeys.series(titleId) })
+    void client.invalidateQueries({ queryKey: titleKeys.one(titleId) })
   }, [client, data, titleId])
   return useCallback((season: number | null, number: number | null) => {
     const set = added.get(titleId)

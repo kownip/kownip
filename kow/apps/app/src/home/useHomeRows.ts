@@ -2,6 +2,7 @@ import { useQueries, useQuery } from '@tanstack/react-query'
 import { ApiError, getRow, librariesQuery, request, type components, type TitleListItem, type TitlePage } from '@kow/shared'
 import type { Title } from './model'
 import { cacheRow, readCachedRow } from './deferredRows'
+import { continueKeys } from '../title/queries'
 
 /** The moss rows Home shows, in order: the row id is the endpoint's, the name is what the shelf says. */
 export const HOME_ROWS = [
@@ -120,7 +121,7 @@ async function resumeCard(c: ContinueItem, priority: RequestPriority): Promise<T
 /** The list determines row existence; each entry resolves independently and keeps its original position. */
 export function useContinueWatching(): { items: Title[]; slots: { id: string; title?: Title; pending: boolean }[]; ready: boolean; listReady: boolean } {
   const list = useQuery({
-    queryKey: ['continue-watching'],
+    queryKey: continueKeys.all,
     queryFn: () => request<{ items: ContinueItem[] }>('/api/v1/continue-watching?limit=10', { priority: 'high' }),
   })
   const entries = list.data?.items ?? []

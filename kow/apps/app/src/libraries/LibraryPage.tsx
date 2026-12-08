@@ -3,7 +3,7 @@ import { Link, Navigate, useParams, useSearchParams } from 'react-router'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import { CheckIcon, DotsIcon, Drawer, Menu, ErrorPanel, SlidersIcon, Select, SkeletonBar, Surface, getConfig, listAllTitles, posterSrc, request, type MenuEntry, type TitleListItem, type TitleSort, type components } from '@kow/shared'
 import { AppShell } from '../AppShell'
-import { loadTitle } from '../title/prefetch'
+import { titleQuery } from '../title/queries'
 import { useTitleMore } from '../title/titleMore'
 import { LibraryActions } from './LibraryActions'
 import { LibraryInfo } from './LibraryInfo'
@@ -56,7 +56,7 @@ function TitleCard({ t }: { t: TitleListItem }) {
     right corner, outside the card's link, and shows on hover and keyboard focus. */
 function TitleCardMore({ t, load, onOpen }: { t: TitleListItem; load: boolean; onOpen: () => void }) {
   const queryClient = useQueryClient()
-  const title = useQuery({ queryKey: ['title', t.id], queryFn: () => loadTitle(t.id), enabled: load })
+  const title = useQuery({ ...titleQuery(t.id), enabled: load })
   const { more, dialogs } = useTitleMore({
     kind: t.kind, id: t.id, name: t.title, title: title.data,
     onDeleted: () => void queryClient.invalidateQueries({ queryKey: ['library-all'] }),

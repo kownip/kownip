@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, request, useAuth, useErrorToast, useToast, type components } from '@kow/shared'
-import { loadSeriesEpisodes } from './api'
+import { seriesEpisodesQuery } from './queries'
 import { isWanted, loadSeriesMonitoring, monitoringKey } from './Monitoring'
 import { refreshAcquisition } from './acquisition'
 import { jobsChanged } from '../changed'
@@ -210,7 +210,7 @@ export function movieTarget(movie: Movie): GrabTarget {
 export function useWantedCount(seriesId: string | undefined): number | undefined {
   const { state } = useAuth()
   const on = !!seriesId && state.status === 'signedIn' && state.user.is_admin
-  const guide = useQuery({ queryKey: ['series-episodes', seriesId], queryFn: () => loadSeriesEpisodes(seriesId!), enabled: on })
+  const guide = useQuery({ ...seriesEpisodesQuery(seriesId), enabled: on })
   const flags = useQuery({ queryKey: monitoringKey(seriesId ?? ''), queryFn: () => loadSeriesMonitoring(seriesId!), enabled: on })
   if (!on || !guide.data || !flags.data) return undefined
   const data = flags.data
