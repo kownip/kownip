@@ -10,13 +10,14 @@
 //! Unix every signal goes to the group. Windows has no equivalent here, so Stop
 //! there kills the leader only.
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use rustix::event::{poll, PollFd, PollFlags, Timespec};
 use rustix::io::ioctl_fionbio;
 use rustix::process::{kill_process_group, Pid, Signal};
 
@@ -180,13 +181,19 @@ fn supervise_child(
     program: String,
     started: mpsc::SyncSender<Result<Arc<Inner>>>,
 ) {
-    let mut child = match cmd
-        .spawn()
-        .map_err(|e| Error::new(format!("proc: start {}: {}", program, e)))
-    {
+    let start_error = |e: std::io::Error| Error::new(format!("proc: start {}: {}", program, e));
+    // The pipe that tells the stderr reader that the leader has exited.
+    let (wake_r, mut wake_w) = match std::io::pipe() {
+        Ok(pipe) => pipe,
+        Err(err) => {
+            let _ = started.send(Err(start_error(err)));
+            return;
+        }
+    };
+    let mut child = match cmd.spawn() {
         Ok(child) => child,
         Err(err) => {
-            let _ = started.send(Err(err));
+            let _ = started.send(Err(start_error(err)));
             return;
         }
     };
@@ -201,17 +208,20 @@ fn supervise_child(
         paused: Mutex::new(false),
         exited: AtomicBool::new(false),
         finished: tokio_util::sync::CancellationToken::new(),
+        #[cfg(test)]
+        reader_turns: std::sync::atomic::AtomicUsize::new(0),
     });
 
-    let reader_done = Arc::new(AtomicBool::new(false));
+    let reader_done = Arc::new((Mutex::new(stderr.is_none()), Condvar::new()));
     if let Some(stderr) = stderr {
         let inner_reader = inner.clone();
         let reader_done_thread = reader_done.clone();
         std::thread::spawn(move || {
-            read_stderr(stderr, inner_reader, reader_done_thread);
+            read_stderr(stderr, wake_r, &inner_reader);
+            let (done, cv) = &*reader_done_thread;
+            *done.lock().unwrap() = true;
+            cv.notify_all();
         });
-    } else {
-        reader_done.store(true, Ordering::SeqCst);
     }
 
     if started.send(Ok(inner.clone())).is_err() {
@@ -227,11 +237,20 @@ fn supervise_child(
     *inner.err.lock().unwrap() = err;
     inner.exited.store(true, Ordering::SeqCst);
     inner.finished.cancel();
-    // cmd.WaitDelay: keep copying stderr for at most waitDelay after
-    // the leader exits.
-    let deadline = Instant::now() + WAIT_DELAY;
-    while !reader_done.load(Ordering::SeqCst) && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(5));
+    // cmd.WaitDelay: the reader keeps copying stderr for at most waitDelay
+    // after the leader exits. It owns that deadline; the longer timeout here is
+    // only a backstop. The write fails when the reader has already seen the end
+    // of stderr and is gone, and then there is nobody to wake.
+    let _ = wake_w.write_all(&[0]);
+    {
+        let (reader_done, cv) = &*reader_done;
+        let _ = cv
+            .wait_timeout_while(
+                reader_done.lock().unwrap(),
+                WAIT_DELAY + Duration::from_millis(100),
+                |done| !*done,
+            )
+            .unwrap();
     }
     let mut done = inner.done.lock().unwrap();
     *done = true;
@@ -276,6 +295,9 @@ struct Inner {
     paused: Mutex<bool>,
     exited: AtomicBool,
     finished: tokio_util::sync::CancellationToken,
+    /// How often the stderr reader woke up.
+    #[cfg(test)]
+    reader_turns: std::sync::atomic::AtomicUsize,
 }
 
 struct RealProcess {
@@ -409,14 +431,55 @@ impl RealProcess {
     }
 }
 
-/// Reads the child's stderr into the bounded tail. The pipe is switched to
-/// non-blocking so that the reader can give up after waitDelay even when a
-/// grandchild still holds the write end, which mirrors cmd.WaitDelay closing
-/// the parent's pipe.
-fn read_stderr(mut stderr: std::process::ChildStderr, inner: Arc<Inner>, done: Arc<AtomicBool>) {
+/// Reads the child's stderr into the bounded tail until the end of the pipe. A
+/// grandchild can hold the write end after the leader has exited, so the reader
+/// gives up waitDelay after `wake` reports the exit, which mirrors cmd.WaitDelay
+/// closing the parent's pipe. Both pipes are closed when this returns.
+fn read_stderr(
+    mut stderr: std::process::ChildStderr,
+    wake: std::io::PipeReader,
+    inner: &Arc<Inner>,
+) {
     let _ = ioctl_fionbio(&stderr, true);
     let mut buf = [0u8; 8192];
+    let mut give_up: Option<Instant> = None;
     loop {
+        #[cfg(test)]
+        inner.reader_turns.fetch_add(1, Ordering::SeqCst);
+        let ready = match give_up {
+            None => {
+                let mut fds = [
+                    PollFd::new(&stderr, PollFlags::IN),
+                    PollFd::new(&wake, PollFlags::IN),
+                ];
+                let polled = poll(&mut fds, None);
+                let woken = !fds[1].revents().is_empty();
+                let readable = !fds[0].revents().is_empty();
+                if polled.is_ok() && woken {
+                    give_up = Some(Instant::now() + WAIT_DELAY);
+                }
+                polled.map(|_| readable)
+            }
+            Some(at) => {
+                let left = at.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    break;
+                }
+                let timeout = Timespec {
+                    tv_sec: left.as_secs() as _,
+                    tv_nsec: left.subsec_nanos() as _,
+                };
+                let mut fds = [PollFd::new(&stderr, PollFlags::IN)];
+                poll(&mut fds, Some(&timeout)).map(|n| n > 0)
+            }
+        };
+        match ready {
+            Ok(true) => {}
+            Ok(false) | Err(rustix::io::Errno::INTR) => continue,
+            Err(_) => break,
+        }
+        // One read per turn: a grandchild that never stops writing must not
+        // keep the loop away from the exit notice and the deadline.
         match stderr.read(&mut buf) {
             Ok(0) => break,
             Ok(n) => {
@@ -430,17 +493,14 @@ fn read_stderr(mut stderr: std::process::ChildStderr, inner: Arc<Inner>, done: A
                     *tail = keep;
                 }
             }
-            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                if inner.exited.load(Ordering::SeqCst) {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+                ) => {}
             Err(_) => break,
         }
     }
-    done.store(true, Ordering::SeqCst);
 }
 
 // ---------------------------------------------------------------------------
@@ -509,6 +569,14 @@ mod tests {
                 .to_string(),
             "grandchild" => "sleep 1000 & echo $! > \"$1\"; while :; do sleep 1; done".to_string(),
             "sleep" => "while :; do sleep 1; done".to_string(),
+            "silent" => "sleep 1".to_string(),
+            // The leader exits at once. The grandchild keeps writing to stderr
+            // and reports when that fails, which is when the reader closed it.
+            "orphan-writer" => "(trap '' PIPE; i=0; while [ $i -lt 400 ]; do \
+                 echo orphan >&2 || { echo closed > \"$1\"; exit; }; i=$((i+1)); sleep 0.05; \
+                 done) & echo leader >&2; exit 0"
+                .to_string(),
+            "orphan-silent" => "sleep 1000 & echo $! > \"$1\"; echo leader >&2; exit 0".to_string(),
             _ => panic!("unknown helper mode {}", mode),
         };
         let mut argv = vec![
@@ -740,6 +808,76 @@ mod tests {
             Duration::from_secs(5),
             &format!("grandchild {} to die", gpid),
             || !alive(gpid),
+        );
+    }
+
+    #[test]
+    fn test_stderr_reader_sleeps_while_child_is_silent() {
+        let _slot = crate::test_support::child_slot();
+        let inner = start_inner_argv(&helper_argv("silent", &[]));
+        let process = RealProcess {
+            inner: inner.clone(),
+        };
+        assert!(process.wait().is_none());
+        let turns = inner.reader_turns.load(Ordering::SeqCst);
+        assert!(
+            turns <= 5,
+            "the stderr reader woke {} times for a child that wrote nothing",
+            turns
+        );
+    }
+
+    #[test]
+    fn test_orphan_holding_stderr_ends_after_wait_delay() {
+        let _slot = crate::test_support::child_slot();
+        let dir = tempfile::tempdir().unwrap();
+        let pid_file = dir.path().join("pid");
+        let start = Instant::now();
+        let inner = start_inner_argv(&helper_argv("orphan-silent", &[pid_file.to_str().unwrap()]));
+        let process = RealProcess {
+            inner: inner.clone(),
+        };
+        assert!(process.wait().is_none());
+        let took = start.elapsed();
+        let orphan: i32 = std::fs::read_to_string(&pid_file)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let _ = rustix::process::kill_process(Pid::from_raw(orphan).unwrap(), Signal::KILL);
+        assert!(
+            took >= WAIT_DELAY && took < WAIT_DELAY + Duration::from_secs(2),
+            "Wait took {:?}, want about {:?}",
+            took,
+            WAIT_DELAY
+        );
+        assert!(
+            process.stderr_tail().ends_with("leader\n"),
+            "StderrTail = {:?}",
+            process.stderr_tail()
+        );
+        let turns = inner.reader_turns.load(Ordering::SeqCst);
+        assert!(turns <= 5, "the stderr reader woke {} times", turns);
+    }
+
+    #[test]
+    fn test_reader_closes_stderr_when_it_gives_up() {
+        let _slot = crate::test_support::child_slot();
+        let dir = tempfile::tempdir().unwrap();
+        let closed = dir.path().join("closed");
+        let inner = start_inner_argv(&helper_argv("orphan-writer", &[closed.to_str().unwrap()]));
+        let weak = Arc::downgrade(&inner);
+        let process = RealProcess { inner };
+        assert!(process.wait().is_none());
+        assert!(process.stderr_tail().contains("leader\n"));
+        wait_for(Duration::from_secs(10), "stderr to be closed", || {
+            closed.exists()
+        });
+        drop(process);
+        wait_for(
+            Duration::from_secs(10),
+            "the reader thread to release inner",
+            || weak.upgrade().is_none(),
         );
     }
 

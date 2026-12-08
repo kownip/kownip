@@ -54,7 +54,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["raw_value"] }
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["fs", "process", "thread"] }
+rustix = { version = "1", features = ["event", "fs", "process", "thread"] }
 libc = { version = "0.2", optional = true }
 
 [target.'cfg(not(target_env = "msvc"))'.dependencies]
