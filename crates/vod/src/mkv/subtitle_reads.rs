@@ -148,7 +148,7 @@ fn fresh(base: &dyn media::BaseMetadata) -> Result<BaseMetadata, Error> {
         t.subtitle_blocks.clear();
         t.subtitle_payloads = None;
     }
-    md.max_frame_count = 1 << 20;
+    md.max_frame_count = media::DEFAULT_MAX_FRAME_COUNT;
     md.parse_frames = true;
     Ok(md)
 }

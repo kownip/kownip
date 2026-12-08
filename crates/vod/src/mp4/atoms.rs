@@ -107,11 +107,6 @@ macro_rules! bad_data {
     };
 }
 
-/// bounds every frame-table allocation loop, mirroring
-/// media_parse_params_t.max_frame_count. The reference's own STTS test trips at
-/// ~1M ("initial alloc size 1000001 exceeds the max frame count").
-pub const MAX_FRAME_COUNT_DEFAULT: u32 = 1_000_000;
-
 pub fn be32(b: &[u8]) -> u32 {
     u32::from_be_bytes([b[0], b[1], b[2], b[3]])
 }

@@ -276,7 +276,7 @@ impl Demuxer {
             t.frames.clear();
             t.subtitle_blocks.clear();
         }
-        md.max_frame_count = 1 << 20;
+        md.max_frame_count = media::DEFAULT_MAX_FRAME_COUNT;
         md.parse_frames = true;
         let req = frames::get_read_frames_request(&md, start, end)?;
         if !req.has_frames || req.offset >= file_size {

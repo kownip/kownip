@@ -283,7 +283,8 @@ impl<'b> Cursor<'b> {
         }
         let spec = spec.unwrap();
         let max_size: u64 = match typ {
-            Type::Uint | Type::Float => MAX_UINT_SIZE,
+            Type::Uint => MAX_UINT_SIZE,
+            Type::Float => MAX_FLOAT_SIZE,
             Type::String => MAX_STRING_SIZE,
             Type::Binary => MAX_BINARY_SIZE,
             _ => 0,

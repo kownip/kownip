@@ -142,11 +142,8 @@ pub fn track_mask_set_bit(m: &mut TrackMask, bit: u32) {
 
 // Limit constants. Sources cited so drift is detectable by re-reading the C.
 pub const MAX_TRACK_COUNT: usize = 64; // vod/media_format.h:32
-pub const MAX_TRACK_INDEX: usize = 2; // MAX_TRACK_INDEX_LEN
 pub const MAX_FRAME_SIZE: u32 = 10 * 1024 * 1024; // vod/media_format.h:24
 pub const MAX_DURATION_SEC: u32 = 1_000_000; // vod/media_format.h:35
-pub const MAX_CLIP_DURATION: u32 = 90_000_000; // 25h  (vod/media_format.h:36)
-pub const MAX_SEQUENCE_DURATION: u32 = 864_000_000; // 10d  (vod/media_format.h:37)
 
 pub const MIN_SEGMENT_DURATION: u32 = 500; // vod/segmenter.h:11
 pub const MAX_SEGMENT_DURATION: u32 = 600_000; // vod/segmenter.h:12
@@ -155,11 +152,6 @@ pub const HLS_TIMESCALE: u32 = 90_000; // vod/hls/hls_muxer.h:13
 pub const DASH_TIMESCALE: u32 = 90_000; // vod/dash/dash_packager.h:10
 
 pub const MAX_MOOV_START_READS: usize = 4; // vod/mp4/mp4_format.c:6
-
-/// VOD_BUFFER_PADDING_SIZE with FFmpeg: 32 bytes (vod/common.h:122,
-/// AV_INPUT_BUFFER_PADDING_SIZE). Parsers may read past the end of a frame into
-/// this slack.
-pub const BUFFER_PADDING_SIZE: usize = 32;
 
 // Parse flags: vod/media_format.h:46-74. Values are the wire contract for the
 // request descriptors; the encrypted request variants differ only in these.

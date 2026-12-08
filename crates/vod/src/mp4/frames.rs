@@ -1111,7 +1111,7 @@ fn read_frames_impl(
     });
     let mut fc = FramesCtx {
         max_frame_count: if p.max_frame_count == 0 {
-            1_000_000
+            media::DEFAULT_MAX_FRAME_COUNT
         } else {
             p.max_frame_count
         },
@@ -1319,7 +1319,7 @@ pub fn parse_file(data: &[u8], mut opts: ParseOptions) -> Result<media::TrackArr
         opts.codecs_mask = u64::MAX;
     }
     if opts.max_frame_count == 0 {
-        opts.max_frame_count = 1_000_000;
+        opts.max_frame_count = media::DEFAULT_MAX_FRAME_COUNT;
     }
     if opts.max_frames_size == 0 {
         opts.max_frames_size = 1 << 60;

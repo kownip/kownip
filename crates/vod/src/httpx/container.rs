@@ -135,7 +135,7 @@ pub fn load_container_tracks(
     let demuxer: &dyn Demuxer = if is_mkv { &mkv } else { &mp4 };
     let params = media::ParseParams {
         clip_to: media::UNBOUNDED_CLIP_TO,
-        max_frame_count: 1 << 20,
+        max_frame_count: media::DEFAULT_MAX_FRAME_COUNT,
         max_frames_size: 1 << 60,
         parse_type: parse_flags(ignore_edit_list)
             | media::PARSE_FLAG_FRAMES_ALL

@@ -136,6 +136,37 @@ fn frame_count_limit() {
     assert!(total < media::DEFAULT_MAX_FRAME_COUNT);
 }
 #[test]
+fn default_frame_count_limit() {
+    for (count, ok) in [
+        (media::DEFAULT_MAX_FRAME_COUNT, true),
+        (media::DEFAULT_MAX_FRAME_COUNT + 1, false),
+    ] {
+        let mut data = fixture();
+        let stbl = [*b"mdia", *b"minf", *b"stbl"];
+        let mut put = |name: &[u8; 4], offset: usize, values: &[u32]| {
+            let a = first_track_atom(&data, &[stbl[0], stbl[1], stbl[2], *name]);
+            let start = a.start + a.hdr_size + offset;
+            for (i, v) in values.iter().enumerate() {
+                data[start + 4 * i..start + 4 * i + 4].copy_from_slice(&v.to_be_bytes());
+            }
+        };
+        put(b"stts", 4, &[1, count, 512]);
+        put(b"stsz", 4, &[1, count]);
+        put(b"stsc", 4, &[1, 1, count, 1]);
+        match parse_file(&data, ParseOptions::default()) {
+            Ok(tracks) => {
+                assert!(ok, "{count} frames");
+                assert_eq!(tracks.tracks[0].frame_count, count);
+            }
+            Err(e) => {
+                assert!(!ok, "{count} frames: {e}");
+                assert!(e.is(&ERR_BAD_DATA));
+                assert!(e.to_string().contains("max frame count"), "{e}");
+            }
+        }
+    }
+}
+#[test]
 fn frames_size_limit() {
     let data = fixture();
     assert!(parse_file(

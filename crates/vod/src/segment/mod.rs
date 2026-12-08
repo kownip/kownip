@@ -7,7 +7,6 @@ sentinel!(pub ERR_FALLBACK_ESTIMATE, "segment: falls back to estimate");
 pub const INVALID_SEGMENT_COUNT: u32 = u32::MAX;
 pub const INVALID_CLIP_INDEX: u32 = u32::MAX;
 pub const MAX_SEGMENT_COUNT: u32 = 100000;
-pub const MAX_CLIPS_PER_REQUEST: usize = 16;
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CountPolicy {
     #[default]
