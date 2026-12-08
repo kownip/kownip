@@ -1,6 +1,7 @@
 import { skipToken } from '@tanstack/react-query'
 import { expect, test } from 'vitest'
 import { titleMetadataKeys, titleMetadataQuery } from './metadata'
+import { dashboardKeys, jobKeys, jobTaskKeys, jobsKeys, queueKeys, scanKeys } from './jobs'
 import { serverInfoKeys, serverInfoQuery } from './serverInfo'
 import { librariesQuery, libraryKeys } from './libraries'
 
@@ -21,4 +22,16 @@ test('server info key', () => {
   expect(serverInfoKeys.all).toEqual(['server-info'])
   expect(serverInfoQuery().queryKey).toBe(serverInfoKeys.all)
   expect(serverInfoQuery().staleTime).toBe(300_000)
+})
+
+test('job keys', () => {
+  expect(jobsKeys.all).toEqual(['jobs'])
+  expect(jobKeys.all).toEqual(['job'])
+  expect(jobKeys.one('j1')).toEqual(['job', 'j1'])
+  expect(jobTaskKeys.all).toEqual(['job-tasks'])
+  expect(jobTaskKeys.list('j1', 'failed')).toEqual(['job-tasks', 'j1', 'failed'])
+  expect(scanKeys.all).toEqual(['scan'])
+  expect(scanKeys.library('l1')).toEqual(['scan', 'l1'])
+  expect(queueKeys.all).toEqual(['queue'])
+  expect(dashboardKeys.all).toEqual(['dashboard'])
 })

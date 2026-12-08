@@ -1,8 +1,8 @@
 import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
-import { useToast, ApiError, describeError, librariesQuery, libraryKeys, serverInfoKeys, titleMetadataKeys, titleMetadataQuery } from '@kow/shared'
-import { type Job, type Library, type LibraryFileState, type LibraryFiles, type JobStarted, type TaskState, type Title, type TitlesPage, cancelJob, getQueue, getTask, listJobTasks, listLibraryFiles, promoteJob, refreshTitleMetadata, reindexSearch, retryTask, createLibrary, deleteLibrary, getJob, getJobLogs, getLatestScan, getSettings, getTranscodeHardware, importLibraries, listDirectories, listJobs, previewLibraryImport, listTitles, patchSettings, refreshLibraryMetadata, scanLibrary, updateLibrary } from './client'
-import { getDashboard } from './dashboard'
+import { useToast, ApiError, describeError, dashboardKeys, jobKeys, jobTaskKeys, jobsKeys, librariesQuery, libraryKeys, queueKeys, scanKeys, serverInfoKeys, titleMetadataKeys, titleMetadataQuery } from '@kow/shared'
+import { type Job, type Library, type LibraryFileState, type LibraryFiles, type JobStarted, type TaskState, type Title, type TitlesPage, cancelJob, listLibraryFiles, promoteJob, refreshTitleMetadata, reindexSearch, retryTask, createLibrary, deleteLibrary, getJobLogs, getSettings, getTranscodeHardware, importLibraries, listDirectories, previewLibraryImport, listTitles, patchSettings, refreshLibraryMetadata, scanLibrary, updateLibrary } from './client'
+import { dashboardQuery, jobQuery, jobTasksQuery, jobsQuery, latestScanQuery, schedulerQueueQuery, taskKeys, taskQuery } from './queries/jobs'
 import { useRefreshInterval } from '../prefs'
 import { jobsChanged, librariesChanged } from '../../changed'
 
@@ -82,16 +82,14 @@ export function useLibraryTitles(library: Library | undefined, q: string, pageSi
 
 export function useJobs() {
   const refresh = useRefreshInterval()
-  return useQuery({ queryKey: ['jobs'], queryFn: listJobs, refetchInterval: refresh })
+  return useQuery({ ...jobsQuery(), refetchInterval: refresh })
 }
 
 /** One job by id, polled while it is queued, running or paused and left alone once it ends. */
 export function useJob(jobId: string | undefined) {
   const refresh = useRefreshInterval()
   return useQuery({
-    queryKey: ['job', jobId],
-    queryFn: () => getJob(jobId ?? ''),
-    enabled: jobId !== undefined,
+    ...jobQuery(jobId),
     refetchInterval: (query) => (isActiveState(query.state.data?.state) ? refresh : false),
   })
 }
@@ -118,8 +116,7 @@ export function useLatestScans(libraryIds: string[]) {
   const queryClient = useQueryClient()
   const scans = useQueries({
     queries: libraryIds.map((id) => ({
-      queryKey: ['scan', id],
-      queryFn: () => getLatestScan(id),
+      ...latestScanQuery(id),
       refetchInterval: refresh,
     })),
   })
@@ -142,7 +139,7 @@ export function useCreateLibrary() {
     onSuccess: () => {
       librariesChanged(queryClient)
       void queryClient.invalidateQueries({ queryKey: libraryKeys.all })
-      void queryClient.invalidateQueries({ queryKey: ['dashboard'] })
+      void queryClient.invalidateQueries({ queryKey: dashboardKeys.all })
     },
   })
 }
@@ -155,7 +152,7 @@ export function useImportLibraries() {
     onSuccess: () => {
       librariesChanged(queryClient)
       void queryClient.invalidateQueries({ queryKey: libraryKeys.all })
-      void queryClient.invalidateQueries({ queryKey: ['dashboard'] })
+      void queryClient.invalidateQueries({ queryKey: dashboardKeys.all })
     },
   })
 }
@@ -175,7 +172,7 @@ export function useDetectFolder() {
 
 export function useDashboard() {
   const refresh = useRefreshInterval()
-  return useQuery({ queryKey: ['dashboard'], queryFn: getDashboard, refetchInterval: refresh })
+  return useQuery({ ...dashboardQuery(), refetchInterval: refresh })
 }
 
 type MutationOp = 'scan' | 'metadata' | 'cancel' | 'update' | 'delete' | 'promote' | 'retry' | 'title'
@@ -222,8 +219,8 @@ export function mutationMessage(error: unknown, op: MutationOp): string {
 /** Libraries and jobs change with every mutation; the per-library latest scan changes with most. */
 function invalidateLibraryData(queryClient: QueryClient, libraryId: string) {
   jobsChanged(queryClient)
-  void queryClient.invalidateQueries({ queryKey: ['jobs'] })
-  void queryClient.invalidateQueries({ queryKey: ['scan', libraryId] })
+  void queryClient.invalidateQueries({ queryKey: jobsKeys.all })
+  void queryClient.invalidateQueries({ queryKey: scanKeys.library(libraryId) })
   return queryClient.invalidateQueries({ queryKey: libraryKeys.all })
 }
 
@@ -257,8 +254,8 @@ export function useScanAllLibraries() {
       toast(moved > 0 ? `Scanning all libraries. ${moved} already running, moved to the front.` : 'Scanning all libraries.')
       jobsChanged(queryClient)
       void queryClient.invalidateQueries({ queryKey: libraryKeys.all })
-      void queryClient.invalidateQueries({ queryKey: ['jobs'] })
-      for (const id of libraryIds) void queryClient.invalidateQueries({ queryKey: ['scan', id] })
+      void queryClient.invalidateQueries({ queryKey: jobsKeys.all })
+      for (const id of libraryIds) void queryClient.invalidateQueries({ queryKey: scanKeys.library(id) })
     },
     onError: (error) => toast(mutationMessage(error, 'scan')),
   })
@@ -287,7 +284,7 @@ export function useRerunJob() {
       job.kind === 'scan' ? scanLibrary(job.key) : job.kind === 'metadata' ? refreshLibraryMetadata(job.key) : reindexSearch(),
     onSuccess: (started, job) => {
       toast(startedToast(job.kind === 'scan' ? 'Scan started.' : job.kind === 'metadata' ? 'Metadata refresh started.' : 'Search reindex started.', started))
-      if (job.kind === 'reindex') void queryClient.invalidateQueries({ queryKey: ['jobs'] })
+      if (job.kind === 'reindex') void queryClient.invalidateQueries({ queryKey: jobsKeys.all })
       else invalidateLibraryData(queryClient, job.key)
     },
     onError: (error) => toast(mutationMessage(error, 'scan')),
@@ -388,9 +385,9 @@ async function bulkAll(ids: string[], call: (id: string) => Promise<unknown>): P
 function invalidateBatch(queryClient: QueryClient, ids: string[]) {
   jobsChanged(queryClient)
   void queryClient.invalidateQueries({ queryKey: libraryKeys.all })
-  void queryClient.invalidateQueries({ queryKey: ['jobs'] })
-  void queryClient.invalidateQueries({ queryKey: ['dashboard'] })
-  for (const id of ids) void queryClient.invalidateQueries({ queryKey: ['scan', id] })
+  void queryClient.invalidateQueries({ queryKey: jobsKeys.all })
+  void queryClient.invalidateQueries({ queryKey: dashboardKeys.all })
+  for (const id of ids) void queryClient.invalidateQueries({ queryKey: scanKeys.library(id) })
 }
 
 /** A batch summary: what happened, then the count and reason of anything that did not. */
@@ -493,9 +490,7 @@ export function usePatchSettings() {
 export function useJobTasks(jobId: string | undefined, active: boolean, state: TaskState = 'failed') {
   const refresh = useRefreshInterval()
   return useQuery({
-    queryKey: ['job-tasks', jobId, state],
-    queryFn: () => listJobTasks(jobId ?? '', state),
-    enabled: jobId !== undefined,
+    ...jobTasksQuery(jobId, state),
     refetchInterval: active ? refresh : false,
   })
 }
@@ -504,9 +499,7 @@ export function useJobTasks(jobId: string | undefined, active: boolean, state: T
 export function useTask(taskId: string | undefined) {
   const refresh = useRefreshInterval()
   return useQuery({
-    queryKey: ['task', taskId],
-    queryFn: () => getTask(taskId ?? ''),
-    enabled: taskId !== undefined,
+    ...taskQuery(taskId),
     refetchInterval: (query) => (query.state.data && query.state.data.state !== 'failed' ? refresh : false),
   })
 }
@@ -520,9 +513,9 @@ export function usePromoteJob() {
     onSuccess: (job) => {
       toast('Moved to the front.')
       jobsChanged(queryClient)
-      void queryClient.setQueryData(['job', job.id], job)
-      void queryClient.invalidateQueries({ queryKey: ['jobs'] })
-      void queryClient.invalidateQueries({ queryKey: ['queue'] })
+      void queryClient.setQueryData(jobKeys.one(job.id), job)
+      void queryClient.invalidateQueries({ queryKey: jobsKeys.all })
+      void queryClient.invalidateQueries({ queryKey: queueKeys.all })
     },
     onError: (error) => toast(mutationMessage(error, 'promote')),
   })
@@ -537,11 +530,11 @@ export function useRetryTask() {
     onSuccess: (task) => {
       toast('Task queued again.')
       jobsChanged(queryClient)
-      void queryClient.invalidateQueries({ queryKey: ['job-tasks'] })
-      void queryClient.invalidateQueries({ queryKey: ['task', task.id] })
+      void queryClient.invalidateQueries({ queryKey: jobTaskKeys.all })
+      void queryClient.invalidateQueries({ queryKey: taskKeys.one(task.id) })
       void queryClient.invalidateQueries({ queryKey: ['library-files'] })
-      void queryClient.invalidateQueries({ queryKey: ['job'] })
-      void queryClient.invalidateQueries({ queryKey: ['queue'] })
+      void queryClient.invalidateQueries({ queryKey: jobKeys.all })
+      void queryClient.invalidateQueries({ queryKey: queueKeys.all })
     },
     onError: (error) => toast(mutationMessage(error, 'retry')),
   })
@@ -550,7 +543,7 @@ export function useRetryTask() {
 /** The scheduler's lanes and queue depth, polled. */
 export function useSchedulerQueue(enabled = true) {
   const refresh = useRefreshInterval()
-  return useQuery({ queryKey: ['queue'], queryFn: getQueue, refetchInterval: refresh, enabled })
+  return useQuery({ ...schedulerQueueQuery(), refetchInterval: refresh, enabled })
 }
 
 /** A library's files with no probe result, one page at a time; `more` appends the next page. */
@@ -604,7 +597,7 @@ export function useRefreshTitle() {
     mutationFn: refreshTitleMetadata,
     onSuccess: ({ queued }, id) => {
       toast(queued === 1 ? 'Refresh queued.' : `Refresh queued for ${queued} titles.`)
-      void queryClient.invalidateQueries({ queryKey: ['queue'] })
+      void queryClient.invalidateQueries({ queryKey: queueKeys.all })
       void queryClient.invalidateQueries({ queryKey: titleMetadataKeys.one(id) })
     },
     onError: (error) => toast(mutationMessage(error, 'title')),

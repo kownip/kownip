@@ -3,7 +3,7 @@
    change and marks the answers that depend on it. It sends no request: a screen reads the answer again when it opens.
    The code that makes a change still invalidates what is on show. */
 import type { QueryClient, QueryKey } from '@tanstack/react-query'
-import { libraryKeys, titleMetadataKeys } from '@kow/shared'
+import { dashboardKeys, jobKeys, jobsKeys, jobTaskKeys, libraryKeys, queueKeys, scanKeys, titleMetadataKeys } from '@kow/shared'
 import { continueKeys, episodeKeys, seriesEpisodesKeys, titleKeys } from './title/queries'
 
 export function markOld(client: QueryClient, ...keys: QueryKey[]): void {
@@ -12,7 +12,7 @@ export function markOld(client: QueryClient, ...keys: QueryKey[]): void {
 
 /** A job started, ended or moved in the queue. */
 export const jobsChanged = (client: QueryClient) =>
-  markOld(client, ['jobs'], ['job'], ['job-tasks'], ['queue'], ['scan'], ['dashboard'])
+  markOld(client, jobsKeys.all, jobKeys.all, jobTaskKeys.all, queueKeys.all, scanKeys.all, dashboardKeys.all)
 
 /** A request or a download was made, approved, searched, paused, removed or imported. The viewer's pages and the admin
     portal show the same ones. Most of these start a job too. */
@@ -25,11 +25,11 @@ export function downloadsChanged(client: QueryClient): void {
 /** A title's files were added, changed, renamed or deleted. Its history lists that, and its settings hold its folder. */
 export const titleFilesChanged = (client: QueryClient) =>
   markOld(client, titleKeys.all, ['title-files'], ['title-history'], seriesEpisodesKeys.all, episodeKeys.all, ['series-languages'],
-    ['series-settings'], ['movie-settings'], ['library-files'], ['library-titles'], ['dashboard'])
+    ['series-settings'], ['movie-settings'], ['library-files'], ['library-titles'], dashboardKeys.all)
 
 /** A library was added, changed or removed. Users have access to it, and a request can go into it. */
 export const librariesChanged = (client: QueryClient) =>
-  markOld(client, libraryKeys.all, ['library'], ['directory'], ['library-profiles'], ['request-options'], ['dashboard'])
+  markOld(client, libraryKeys.all, ['library'], ['directory'], ['library-profiles'], ['request-options'], dashboardKeys.all)
 
 /** Watch progress was saved or cleared. The season list opens at the season of Continue watching, so a page on show
     keeps its place. */
