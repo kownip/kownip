@@ -372,7 +372,7 @@ pub(crate) struct DepsFixture {
     pub(crate) users: Arc<users::Service>,
 }
 
-async fn test_deps() -> DepsFixture {
+pub(crate) async fn test_deps() -> DepsFixture {
     let db = dbtest::open_test_db().await;
     let users = Arc::new(users::Service::new(users::Store::new(db.db().clone())));
     let access_service = Arc::new(access::Service::new(

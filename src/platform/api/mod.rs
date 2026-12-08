@@ -383,6 +383,8 @@ where
 pub struct Mux {
     inner: crate::http::Mux,
     patterns: Vec<String>,
+    /// The access level each gated pattern was registered at, by pattern.
+    levels: std::collections::HashMap<String, &'static str>,
 }
 
 impl Mux {
@@ -391,6 +393,7 @@ impl Mux {
         Mux {
             inner: crate::http::Mux::new(),
             patterns: Vec::new(),
+            levels: std::collections::HashMap::new(),
         }
     }
 
@@ -418,6 +421,26 @@ impl Mux {
         let mut out = self.patterns.clone();
         out.sort();
         out
+    }
+
+    /// Records the access level `pattern` is gated at. It is a record for
+    /// [`routes_with_levels`](Self::routes_with_levels) only and changes no
+    /// request.
+    pub fn set_level(&mut self, pattern: &str, level: &'static str) {
+        self.levels.insert(pattern.to_string(), level);
+    }
+
+    /// The registered patterns, sorted, each with the level it was registered
+    /// at. A pattern registered with no level (a mount that checks its own
+    /// credential, such as `/video/`) reads `own`.
+    pub fn routes_with_levels(&self) -> Vec<(String, &'static str)> {
+        self.routes()
+            .into_iter()
+            .map(|pattern| {
+                let level = self.levels.get(&pattern).copied().unwrap_or("own");
+                (pattern, level)
+            })
+            .collect()
     }
 
     /// The axum router to serve.

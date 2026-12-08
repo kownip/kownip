@@ -310,6 +310,17 @@ pub enum Level {
     Admin,
 }
 
+impl Level {
+    /// The level's name in the route table dump.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Level::Public => "public",
+            Level::User => "user",
+            Level::Admin => "admin",
+        }
+    }
+}
+
 /// The HTTP server's route table and the pieces that run before it.
 pub struct Server {
     mux: api::Mux,
@@ -813,6 +824,13 @@ impl Server {
     /// them.
     pub fn routes(&self) -> Vec<String> {
         self.mux.routes()
+    }
+
+    /// Every registered pattern with its access level, sorted. See
+    /// [`api::Mux::routes_with_levels`].
+    #[cfg(test)]
+    pub(crate) fn routes_with_levels(&self) -> Vec<(String, &'static str)> {
+        self.mux.routes_with_levels()
     }
 
     /// The axum router to serve.
@@ -1445,6 +1463,7 @@ where
         .fallback(handler)
         .layer(axum::middleware::from_fn_with_state(level, require));
     mux.handle_router(pattern, router);
+    mux.set_level(pattern, level.name());
 }
 
 /// Answers 401 or 403 unless the request carries the identity `level` needs.
@@ -2156,6 +2175,8 @@ mod oidc_tests;
 mod oidc_token_tests;
 #[cfg(test)]
 mod passkeys_tests;
+#[cfg(test)]
+mod route_table_tests;
 #[cfg(test)]
 mod search_tests;
 
