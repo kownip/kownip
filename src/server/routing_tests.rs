@@ -100,7 +100,8 @@ async fn table(env: &Env) -> Vec<(String, &'static str, String, String)> {
 }
 
 /// Every route is reached by a path of its own pattern, and its answer has its
-/// label, also when the access level refuses the request.
+/// label, also when the access level refuses the request. A request without a
+/// session gets the same 401 everywhere.
 #[tokio::test]
 async fn every_route_is_reached_and_labelled() {
     let (env, _web) = full_env().await;
@@ -125,6 +126,12 @@ async fn every_route_is_reached_and_labelled() {
                 );
                 if matches!(level, "user" | "admin") {
                     assert_eq!(anonymous.status, 401, "{method} {path}");
+                    let refusal = r#""code":"unauthenticated","message":"sign in required""#;
+                    assert!(
+                        *method == "HEAD" || anonymous.body.contains(refusal),
+                        "{method} {path}: {}",
+                        anonymous.body
+                    );
                 }
                 if level == "admin" {
                     let refused = send(&env, method, path, Some(&viewer)).await;
