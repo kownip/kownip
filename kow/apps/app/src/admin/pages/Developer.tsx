@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import { DownloadIcon, describeError, PageHeader, Segmented, SettingsArea, SettingsGroup, SettingsRow, SettingsSection, SettingsTabs, useQueryTabs } from '@kow/shared'
+import { copyText, DownloadIcon, describeError, getConfig, PageHeader, Segmented, SettingsArea, SettingsGroup, SettingsRow, SettingsSection, SettingsTabs, useQueryTabs, useToast } from '@kow/shared'
 import { useLogStatus } from '../api/diagnostics'
 import { usePatchSettings, useSettings } from '../api/hooks'
 import { Link } from '../router'
@@ -13,14 +13,20 @@ function Row({ name, desc, meta, children }: { name: string; desc: string; meta?
   return <SettingsRow name={name} desc={desc} meta={meta && <code>{meta}</code>}>{children}</SettingsRow>
 }
 
-/** moss serves its own OpenAPI document, so KOW only links to it. The endpoint does not exist yet, so the buttons wait. */
+/** moss serves its own OpenAPI document (admin sign-in required), so KOW only links to it. The links use `apiBase`
+    as requests do. The `download` attribute does nothing when moss is on another origin: the browser then opens the file. */
 function ApiRows() {
+  const toast = useToast()
+  const links = { yaml: `${getConfig().apiBase}/openapi.yaml`, json: `${getConfig().apiBase}/openapi.json` }
+  const copy = async () => {
+    const ok = await copyText(new URL(links.yaml, window.location.href).href)
+    toast(ok ? 'Link copied' : "Can't copy on this page.")
+  }
   return (
     <Row name="OpenAPI specification" desc="Download the spec to generate a client or import it into another tool." meta="GET /openapi.yaml · /openapi.json">
-      <span className="dev-needs">Needs kownip <code>/openapi.yaml</code></span>
-      <button type="button" className="btn" disabled><DownloadIcon /> YAML</button>
-      <button type="button" className="btn" disabled><DownloadIcon /> JSON</button>
-      <button type="button" className="btn text" disabled>Copy link</button>
+      <a className="btn" href={links.yaml} download><DownloadIcon /> YAML</a>
+      <a className="btn" href={links.json} download><DownloadIcon /> JSON</a>
+      <button type="button" className="btn text" onClick={() => void copy()}>Copy link</button>
     </Row>
   )
 }
