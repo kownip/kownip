@@ -15,7 +15,6 @@ export function useFastStart(on = true): FastStartClient | undefined {
     queryFn: () => request<FastStartClient>('/api/v1/fast-start', { priority: 'low' }),
     enabled: on,
     staleTime: 10 * 60_000,
-    retry: false,
   })
   // A disabled query still returns a cached answer.
   return on ? data : undefined

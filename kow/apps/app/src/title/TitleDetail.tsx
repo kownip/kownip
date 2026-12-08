@@ -30,6 +30,7 @@ import { activityLabel, episodeActivity, useAcquisitionActions, useImportRefresh
 import { ChipCount, FilmAcquisition, FilmAcquisitionCard, OverviewStrip, PhoneStatus, RowAcquisition, SearchingLane, SearchingPhoneStatus, SearchingStillRing, SheetAcquisition, StatusLane, StillRing, AcquisitionCard, segmentLabel, segmentState, showsStillRing, type SeasonCount } from './AcquisitionStatus'
 import { EpisodeFacts } from './EpisodeFacts'
 import { usePhoneLayout } from '../phone/PhoneChrome'
+import { watchChanged } from '../changed'
 import { useBackdropScroll } from '../phone/backdropScroll'
 import { SwipeRow, type SwipeChoice, type SwipeChoices } from './SwipeRow'
 import { useSwipes, type SwipeAction, type SwipeSlot } from './swipeActions'
@@ -71,12 +72,12 @@ const minutes = (s?: number) => (s ? `${Math.round(s / 60)} min` : '')
 const airDate = (d?: string) => (d ? new Date(d).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: d.length === 10 ? 'UTC' : undefined }) : '')
 
 function useProgress(id: string | undefined) {
-  return useQuery({ queryKey: ['progress', id], queryFn: () => loadProgress(id!), enabled: !!id, retry: false })
+  return useQuery({ queryKey: ['progress', id], queryFn: () => loadProgress(id!), enabled: !!id })
 }
 
 /** The episode's files, for the playback line and the subtitle choices. Only fetched when `on`. */
 function useEpisode(id: string | undefined, on = true) {
-  return useQuery({ queryKey: ['episode', id], queryFn: () => loadEpisode(id!), enabled: on && !!id, retry: false })
+  return useQuery({ queryKey: ['episode', id], queryFn: () => loadEpisode(id!), enabled: on && !!id })
 }
 
 
@@ -104,6 +105,7 @@ function useWatchedToggle() {
   const showError = useErrorToast()
   return (itemId: string, progress: Progress | null | undefined, durationMs: number, seriesId?: string) => {
     setWatched(itemId, !progress?.watched, durationMs)
+      .then(() => { watchChanged(client) })
       .then(() => Promise.all([client.invalidateQueries({ queryKey: ['progress', itemId] }), ...(seriesId ? [client.invalidateQueries({ queryKey: ['series-progress', seriesId] })] : [])]))
       .catch((err: unknown) => (err instanceof DemoError ? toast(err.message) : showError(err, "Couldn't save the watched state")))
   }
@@ -286,7 +288,7 @@ function useEpisodeSubtitle(ep: OwnedEpisode, on: boolean) {
   const toast = useToast()
   const client = useQueryClient()
   const file = mainFile(ep.files)
-  const saved = useQuery({ queryKey: ['item-subtitle', ep.id], queryFn: () => loadSubtitle(ep.id), enabled: on, retry: false })
+  const saved = useQuery({ queryKey: ['item-subtitle', ep.id], queryFn: () => loadSubtitle(ep.id), enabled: on })
   const savedPick = saved.data && ('off' in saved.data.pick || saved.data.fileId === file?.id) ? saved.data.pick : undefined
   const subtitle = savedPick && ('track' in savedPick ? savedPick.track : 'burn' in savedPick ? savedPick.burn : undefined)
   const selectSubtitle = (n: number | undefined) => {
@@ -294,7 +296,7 @@ function useEpisodeSubtitle(ep: OwnedEpisode, on: boolean) {
     const pick: SubtitlePick = n === undefined ? { off: true } : choice?.picture ? { burn: n } : { track: n }
     void client.cancelQueries({ queryKey: ['item-subtitle', ep.id] })
     client.setQueryData(['item-subtitle', ep.id], { pick, fileId: file?.id })
-    void saveSubtitle(ep.id, pick, file?.id).catch(() => toast("Couldn't save subtitle choice"))
+    void saveSubtitle(ep.id, pick, file?.id).catch(() => { toast("Couldn't save subtitle choice"); void client.invalidateQueries({ queryKey: ['item-subtitle', ep.id] }) })
   }
   return { choices: subtitleChoices(file), subtitle, selectSubtitle }
 }
@@ -859,7 +861,7 @@ function SeasonList({ series, progress, progressPending, play, onCurrent, focus,
   /** The Download overview strip under the chips: shown or not, and the switch (its × turns it off). */
   overview?: { shown: boolean; setShown: (on: boolean) => void }
 }) {
-  const guide = useQuery({ queryKey: ['series-episodes', series.id], retry: false, queryFn: () => loadSeriesEpisodes(series.id) })
+  const guide = useQuery({ queryKey: ['series-episodes', series.id], queryFn: () => loadSeriesEpisodes(series.id) })
   const { state: auth } = useAuth()
   const admin = auth.status === 'signedIn' && auth.user.is_admin
   const acquisition = useTitleAcquisition(series.id)
@@ -884,7 +886,7 @@ function SeasonList({ series, progress, progressPending, play, onCurrent, focus,
   // Until the guide arrives the chips come from the seasons the series itself lists; specials go last, as moss orders them.
   const seasons: Season[] = guide.data?.seasons ?? series.seasons.toSorted((a, b) => (a.number || Infinity) - (b.number || Infinity))
   const resume = useQuery({
-    queryKey: ['continue-watching', series.id], retry: false,
+    queryKey: ['continue-watching', series.id],
     queryFn: () => loadContinue(series.id),
   })
   const numberOf = (seasonId: string | undefined) => series.seasons.find((s) => s.id === seasonId)?.number
@@ -1131,7 +1133,7 @@ function MoreTitles({ libraryId, selfId, library }: { libraryId: string; selfId:
   const start = useRoomPlay()
   const toast = useToast()
   const showError = useErrorToast()
-  const more = useQuery({ queryKey: ['more-titles', libraryId], queryFn: () => loadMore(libraryId, isDemo(selfId)), retry: false })
+  const more = useQuery({ queryKey: ['more-titles', libraryId], queryFn: () => loadMore(libraryId, isDemo(selfId)) })
   const items = (more.data ?? []).filter((t) => t.id !== selfId).slice(0, 20)
   if (!items.length) return null
   return (
@@ -1445,7 +1447,7 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
   // Start at the top unless an expanded series needs to reveal a specific episode.
   const inSheet = useInTitleSheet()
   useLayoutEffect(() => { if (!reveal && !inSheet) window.scrollTo(0, 0) }, [info.id, reveal, inSheet])
-  const lib = useQuery({ queryKey: ['library', info.library_id], queryFn: () => loadLibrary(info.library_id, isDemo(info.id)), retry: false })
+  const lib = useQuery({ queryKey: ['library', info.library_id], queryFn: () => loadLibrary(info.library_id, isDemo(info.id)) })
   // Download ahead: opening the page warms the file Play would start.
   const warmOnOpen = useFastStart(!isDemo(info.id))?.title_open
   useEffect(() => { if (warmOnOpen) warm(info.id, 'title_open') }, [info.id, warmOnOpen])
@@ -1468,7 +1470,7 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
   const onCurrent = useCallback((ep: OwnedEpisode, season: Season) => setHero((h) => h ?? { ep, season }), [])
   const itemId = title.kind === 'movie' ? title.movie.id : hero?.ep.id
   const movieProgress = useProgress(title.kind === 'movie' ? itemId : undefined).data
-  const seriesProgress = useQuery({ queryKey: ['series-progress', title.kind === 'series' ? title.series.id : undefined], queryFn: () => loadSeriesProgress(info.id), enabled: title.kind === 'series', retry: false })
+  const seriesProgress = useQuery({ queryKey: ['series-progress', title.kind === 'series' ? title.series.id : undefined], queryFn: () => loadSeriesProgress(info.id), enabled: title.kind === 'series' })
   const progressById = new Map(seriesProgress.data?.items.map((entry) => [entry.episode_id, entry]) ?? [])
   const progress = title.kind === 'movie' ? movieProgress : itemId ? progressById.get(itemId) : undefined
   const movieFile = title.kind === 'movie' ? mainFile(title.movie.files) : undefined

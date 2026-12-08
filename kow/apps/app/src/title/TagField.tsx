@@ -23,7 +23,7 @@ export function TagField({ label, value, onChange, text, onText, error, known: g
 }) {
   const uid = useId()
   const [problem, setProblem] = useState<string | null>(null)
-  const inUse = useQuery({ queryKey: TAGS_KEY, queryFn: loadTags, retry: false, staleTime: 30_000, enabled: !given })
+  const inUse = useQuery({ queryKey: TAGS_KEY, queryFn: loadTags, enabled: !given })
   const typed = normalizeTag(text)
   const suggestions = (given ?? inUse.data?.items.map((t) => t.name) ?? [])
     .filter((name) => !value.includes(name) && name.includes(typed))

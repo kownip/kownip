@@ -15,7 +15,7 @@ export { resumeAt }
     from Beginning" in its menu; "Play" otherwise. It starts playback in a native video element, which plays
     moss's HLS stream where the browser supports it. */
 export function PlayButton({ itemId, label }: { itemId: string; label: string }) {
-  const progress = useQuery({ queryKey: ['progress', itemId], queryFn: () => loadProgress(itemId), retry: false })
+  const progress = useQuery({ queryKey: ['progress', itemId], queryFn: () => loadProgress(itemId) })
   const [stream, setStream] = useState<{ url: string; from: number }>()
   const [problem, setProblem] = useState<string>()
   const video = useRef<HTMLVideoElement>(null)
@@ -68,7 +68,7 @@ export function TitlePage() {
   const { id = '' } = useParams()
   const arrival = useLocation().state as { collapseHero?: boolean } | null
   const startCollapsed = arrival?.collapseHero === true
-  const res = useQuery({ queryKey: ['title', id], queryFn: () => loadTitle(id), initialData: demoTitle(id), retry: false })
+  const res = useQuery({ queryKey: ['title', id], queryFn: () => loadTitle(id), initialData: demoTitle(id) })
   if (res.data) return <TitleDetail key={id} title={res.data} startCollapsed={startCollapsed && res.data.kind === 'series'} />
   if (!res.isError) return <TitleLoading id={id} collapsed={startCollapsed} />
   return (

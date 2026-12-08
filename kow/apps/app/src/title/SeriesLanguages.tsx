@@ -23,8 +23,8 @@ async function load(id: string): Promise<SeriesLanguagesDoc> {
 export function SeriesLanguages({ id }: { id: string }) {
   const client = useQueryClient()
   const toast = useToast()
-  const doc = useQuery({ queryKey: key(id), queryFn: () => load(id), retry: false, staleTime: Infinity })
-  const inventory = useQuery({ queryKey: ['series-languages', id], retry: false, queryFn: async () => {
+  const doc = useQuery({ queryKey: key(id), queryFn: () => load(id), staleTime: Infinity })
+  const inventory = useQuery({ queryKey: ['series-languages', id], queryFn: async () => {
     if (isDemo(id)) return { audio: demoFile.tracks.filter((t) => t.type === 'audio' && t.language).map((t) => t.language!), subtitle: demoFile.tracks.filter((t) => t.type === 'subtitle' && t.language).map((t) => t.language!) }
     return request<{ audio: string[]; subtitle: string[] }>(`/api/v1/series/${encodeURIComponent(id)}/languages`)
   } })

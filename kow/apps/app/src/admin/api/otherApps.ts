@@ -2,6 +2,7 @@
    export, and the state of the NFS export and the library mount (entries of `/api/v1/admin/schedules`). A new key's secret is never kept in a query: the create call returns it once to the caller. */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { request, type components } from '@kow/shared'
+import { jobsChanged } from '../../changed'
 
 export type AccessKey = components['schemas']['AccessKey']
 export type AccessKeyCreated = components['schemas']['AccessKeyCreated']
@@ -64,6 +65,9 @@ export function useRebuildStrm() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: () => request<JobStarted>('/api/v1/admin/exports/strm/rebuild', { method: 'POST' }),
-    onSettled: () => void queryClient.invalidateQueries({ queryKey: ['schedules'] }),
+    onSettled: () => {
+      jobsChanged(queryClient)
+      void queryClient.invalidateQueries({ queryKey: ['schedules'] })
+    },
   })
 }

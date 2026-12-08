@@ -6,6 +6,7 @@ import { Checkbox, ChevronIcon, Select, Switch, request, useErrorToast, type com
 import { ADMIN, loadSeriesMonitoring, monitoringKey } from './Monitoring'
 import { loadSeriesEpisodes } from './api'
 import { TitleDialog } from './TitleDialog'
+import { markOld } from '../changed'
 import './MonitoringDialog.css'
 
 type SeriesMonitoring = components['schemas']['SeriesMonitoring']
@@ -101,8 +102,8 @@ function Footer({ saving, canSave, onCancel, onSave }: { saving: boolean; canSav
 export function SeriesMonitoringDialog({ series, onClose }: { series: { id: string; title: string }; onClose: () => void }) {
   const client = useQueryClient()
   const showError = useErrorToast()
-  const flags = useQuery({ queryKey: monitoringKey(series.id), queryFn: () => loadSeriesMonitoring(series.id), retry: false })
-  const guide = useQuery({ queryKey: ['series-episodes', series.id], queryFn: () => loadSeriesEpisodes(series.id), retry: false })
+  const flags = useQuery({ queryKey: monitoringKey(series.id), queryFn: () => loadSeriesMonitoring(series.id) })
+  const guide = useQuery({ queryKey: ['series-episodes', series.id], queryFn: () => loadSeriesEpisodes(series.id) })
   const [edits, setEdits] = useState<SeriesMonitoring | null>(null)
   const [preset, setPreset] = useState<{ value: Preset; base: SeriesMonitoring } | null>(null)
   const [open, setOpen] = useState<ReadonlySet<number>>(new Set())
@@ -135,10 +136,14 @@ export function SeriesMonitoringDialog({ series, onClose }: { series: { id: stri
       if (changes.series !== undefined) await request(`${ADMIN}/series/${id(series.id)}/settings`, { method: 'PATCH', body: { monitored: changes.series } })
       for (const s of changes.seasons) await request(`${ADMIN}/seasons/${id(s.id)}`, { method: 'PATCH', body: { monitored: s.monitored } })
       for (const call of changes.episodes) await request(`${ADMIN}/episodes/monitored`, { method: 'PUT', body: call })
+      // The Edit dialog shows the series' own flag.
+      markOld(client, ['series-settings', series.id])
       await client.invalidateQueries({ queryKey: monitoringKey(series.id) })
       onClose()
     } catch (err) {
       showError(err, "Couldn't save the monitoring")
+      // Some of the calls can be through.
+      markOld(client, ['series-settings', series.id])
       void client.invalidateQueries({ queryKey: monitoringKey(series.id) })
       setSaving(false)
     }
@@ -215,7 +220,7 @@ export function MovieMonitoringDialog({ movie, onClose }: { movie: { id: string;
   const client = useQueryClient()
   const showError = useErrorToast()
   const key = movieSettingsKey(movie.id)
-  const settings = useQuery({ queryKey: key, queryFn: () => request<MovieSettings>(`${ADMIN}/movies/${id(movie.id)}/settings`), retry: false })
+  const settings = useQuery({ queryKey: key, queryFn: () => request<MovieSettings>(`${ADMIN}/movies/${id(movie.id)}/settings`) })
   const [edited, setEdited] = useState<boolean | null>(null)
   const [saving, setSaving] = useState(false)
   const held = settings.data?.monitored

@@ -1,5 +1,6 @@
 /* Hooks for the file naming settings and a library's rename. */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { titleFilesChanged } from '../../changed'
 import { applyRename, getNaming, previewRename, setNaming, testNaming, type NamingConfig } from './client'
 
 const NAMING = ['naming']
@@ -30,6 +31,9 @@ export function useApplyRename() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: ({ libraryId, planId }: { libraryId: string; planId: string }) => applyRename(libraryId, planId),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: ['libraries'] }),
+    onSuccess: () => {
+      titleFilesChanged(queryClient)
+      return queryClient.invalidateQueries({ queryKey: ['libraries'] })
+    },
   })
 }

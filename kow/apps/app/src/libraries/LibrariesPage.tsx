@@ -1,7 +1,9 @@
 import { useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { Navigate, useNavigate, useSearchParams } from 'react-router'
 import { EmptyState, DotsIcon, ErrorPanel, Menu, Select, SkeletonBar, Surface, request, useAuth, useToast, type MenuEntry } from '@kow/shared'
 import { AppShell } from '../AppShell'
+import { jobsChanged } from '../changed'
 import { LibraryShelves, type ShelvesProps } from './LibraryShelves'
 import { LibraryInfo } from './LibraryInfo'
 import { scopeGroups, scopePath, useLibraryList, usePins, useServers, type Library, type Server } from './model'
@@ -17,6 +19,7 @@ export function LibrariesPage() {
   const list = useLibraryList()
   const { state } = useAuth()
   const toast = useToast()
+  const queryClient = useQueryClient()
   const [working, setWorking] = useState(false)
   const servers = useServers()
   const phone = usePhoneLayout()
@@ -43,6 +46,7 @@ export function LibrariesPage() {
     const failed = results.filter((result) => result.status === 'rejected').length
     toast(failed ? `Couldn't start ${action === 'scan' ? 'scans' : 'metadata refresh'} for ${failed} of ${libs.length} libraries.` : action === 'scan' ? 'Scanning all libraries.' : 'Refreshing metadata for all libraries.')
     setWorking(false)
+    jobsChanged(queryClient)
     void list.refetch()
   }
   const body = list.isError ? <ErrorPanel error={list.error} title="Couldn't load the libraries" onRetry={() => void list.refetch()} />

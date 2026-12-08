@@ -129,13 +129,13 @@ async function resumeCard(c: ContinueItem, priority: RequestPriority): Promise<T
 /** The list determines row existence; each entry resolves independently and keeps its original position. */
 export function useContinueWatching(): { items: Title[]; slots: { id: string; title?: Title; pending: boolean }[]; ready: boolean; listReady: boolean } {
   const list = useQuery({
-    queryKey: ['continue-watching'], staleTime: 30_000,
+    queryKey: ['continue-watching'],
     queryFn: () => request<{ items: ContinueItem[] }>('/api/v1/continue-watching?limit=10', { priority: 'high' }),
   })
   const entries = list.data?.items ?? []
   const results = useQueries({ queries: entries.map((entry, index) => ({
     queryKey: ['continue-watching-card', entry.item_id, entry.position_ms, entry.duration_ms],
-    queryFn: () => resumeCard(entry, index === 0 ? 'high' : 'auto'), staleTime: 30_000,
+    queryFn: () => resumeCard(entry, index === 0 ? 'high' : 'auto'),
   })) })
   const slots = entries.map((entry, index) => ({ id: entry.item_id, title: results[index]?.data, pending: results[index]?.isPending ?? true }))
   const items = slots.flatMap((slot) => slot.title ? [slot.title] : [])

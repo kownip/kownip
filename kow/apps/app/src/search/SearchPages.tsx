@@ -121,8 +121,6 @@ export function SearchPage() {
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next_cursor ?? undefined,
     enabled: q !== '',
-    retry: false,
-    staleTime: 30_000,
   })
   const onlineKinds = kinds.filter((k) => ONLINE_KINDS.includes(k)) as ('movie' | 'series')[]
   const searchProviders = !libraryId && (kinds.length === 0 || onlineKinds.length > 0)
@@ -130,7 +128,6 @@ export function SearchPage() {
     queryKey: ['search-online', q, onlineKinds.join(','), year],
     queryFn: () => searchOnline({ q, kinds: onlineKinds, year }),
     enabled: q !== '' && searchProviders,
-    retry: false,
     staleTime: 5 * 60_000,
   })
   // moss stored what the providers returned, so cached type-ahead answers are out of date.
@@ -236,7 +233,7 @@ export function SearchPage() {
 /** `#/discover/:id`: a title no library the user can see holds, as its provider describes it. */
 export function DiscoverPage() {
   const { id = '' } = useParams()
-  const res = useQuery({ queryKey: ['title-metadata', id], queryFn: () => getTitleMetadata(id), retry: false })
+  const res = useQuery({ queryKey: ['title-metadata', id], queryFn: () => getTitleMetadata(id) })
   const t = res.data
   const poster = posterSrc(t?.poster_url, getConfig().apiBase)
   return (

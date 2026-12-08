@@ -2,9 +2,10 @@
    roles and access separately, so `loadDirectory` joins them into the shape the Users page draws: each user
    with their role ids and the libraries granted to them directly. That costs one request per user and per
    library on every refresh, which suits a home server; a server-side join is requested in MOSS-REQUESTS.md. */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useAuth, request, type components } from '@kow/shared'
 import { listLibraries } from './client'
+import { markOld } from '../../changed'
 
 type AdminUser = components['schemas']['AdminUser']
 type UserRoles = components['schemas']['UserRoles']
@@ -101,8 +102,11 @@ export function useMe(): { id: string | undefined } {
   return { id: state.status === 'signedIn' ? state.user.id : undefined }
 }
 
-const invalidate = (client: ReturnType<typeof useQueryClient>) =>
-  Promise.all([client.invalidateQueries({ queryKey: ['directory'] }), client.invalidateQueries({ queryKey: ['users'] })])
+function invalidate(client: QueryClient) {
+  // The apps pages list users and roles, and an access key names its user.
+  markOld(client, ['oidc'], ['access-keys'])
+  return Promise.all([client.invalidateQueries({ queryKey: ['directory'] }), client.invalidateQueries({ queryKey: ['users'] })])
+}
 
 /* Users and roles are two views of one load, so they share a query and the page never draws one without the other.
    No timer: they change only when an admin edits them, and each edit refetches. */

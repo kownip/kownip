@@ -1,6 +1,7 @@
 /* Apps that sign in through this server (`/api/v1/admin/oidc/*`): the clients, their secrets, a claims preview and
    the signing key. Secrets are never kept in a query: the create calls return them once to the caller. */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { markOld } from '../../changed'
 import { ApiError, request, useServerInfo, type components } from '@kow/shared'
 
 export type OIDCClient = components['schemas']['OIDCClient']
@@ -37,7 +38,6 @@ export function useOidcClients(enabled: boolean) {
     queryKey: ['oidc', 'clients'],
     queryFn: () => request<{ items: OIDCClient[] }>(CLIENTS).then((r) => r.items),
     enabled,
-    retry: false,
   })
 }
 
@@ -48,7 +48,11 @@ export function useSaveClient() {
       id
         ? request<OIDCClient>(`${CLIENTS}/${encodeURIComponent(id)}`, { method: 'PUT', body: input }).then((c) => ({ client: c, secret: null as string | null }))
         : request<{ client: OIDCClient; secret: string | null }>(CLIENTS, { method: 'POST', body: input }),
-    onSuccess: () => client.invalidateQueries({ queryKey: ['oidc', 'clients'] }),
+    onSuccess: () => {
+      // The preview shows what the saved client gives an app.
+      markOld(client, ['oidc', 'preview'])
+      return client.invalidateQueries({ queryKey: ['oidc', 'clients'] })
+    },
   })
 }
 
@@ -65,7 +69,6 @@ export function useClientSecrets(id: string, enabled: boolean) {
     queryKey: ['oidc', 'secrets', id],
     queryFn: () => request<{ items: OIDCClientSecret[] }>(`${CLIENTS}/${encodeURIComponent(id)}/secrets`).then((r) => r.items),
     enabled,
-    retry: false,
   })
 }
 
@@ -90,7 +93,6 @@ export function useClaimsPreview(id: string, userId: string | undefined) {
     queryKey: ['oidc', 'preview', id, userId],
     queryFn: () => request<ClaimsPreview>(`${CLIENTS}/${encodeURIComponent(id)}/preview/${encodeURIComponent(userId ?? '')}`),
     enabled: !!userId,
-    retry: false,
   })
 }
 
@@ -117,7 +119,6 @@ export function useDiscovery(enabled: boolean) {
     queryKey: ['oidc', 'discovery'],
     queryFn: () => request<{ issuer: string }>('/.well-known/openid-configuration'),
     enabled,
-    retry: false,
     staleTime: 300_000,
   })
 }

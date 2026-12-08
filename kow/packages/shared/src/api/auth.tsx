@@ -114,6 +114,7 @@ export const useAuth = () => useContext(AuthContext)
 
 /** Whether the server has no accounts yet. Settles false on any error, so a broken check never traps the login page. */
 export function useNeedsSetup(): { loading: boolean; needsSetup: boolean } {
+  // No retry, even when the server does not answer: the sign-in form waits for this query.
   const query = useQuery({ queryKey: ['auth', 'setup'], queryFn: getSetup, retry: false, staleTime: 0, gcTime: 0 })
   return { loading: query.isPending, needsSetup: query.data?.needs_setup === true }
 }

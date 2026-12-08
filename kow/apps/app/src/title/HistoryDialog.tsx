@@ -4,6 +4,7 @@ import { useState } from 'react'
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query'
 import { ConfirmDialog } from '@kow/shared'
 import { TitleDialog } from './TitleDialog'
+import { refreshAcquisition } from './acquisition'
 import { useQualityName } from './qualityNames'
 import { episodeCode, historyKey, loadHistory, markFailed, refusalText, type HistoryEntry, type TitleRef } from './titleAdmin'
 
@@ -35,7 +36,6 @@ export function HistoryDialog({ title, onClose }: { title: TitleRef; onClose: ()
     queryFn: ({ pageParam }) => loadHistory(title, pageParam),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (page) => page.next_cursor ?? undefined,
-    retry: false,
   })
   const [asking, setAsking] = useState<HistoryEntry | null>(null)
   const [pending, setPending] = useState(false)
@@ -47,6 +47,7 @@ export function HistoryDialog({ title, onClose }: { title: TitleRef; onClose: ()
       await markFailed(entry.id)
       setAsking(null)
       setRefusal(null)
+      void refreshAcquisition(client)
       await client.invalidateQueries({ queryKey: key })
     } catch (err) {
       setAsking(null)

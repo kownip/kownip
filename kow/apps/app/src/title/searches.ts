@@ -8,6 +8,7 @@ import { loadSeriesEpisodes } from './api'
 import { isDemo } from './demo'
 import { isWanted, loadSeriesMonitoring, monitoringKey } from './Monitoring'
 import { refreshAcquisition } from './acquisition'
+import { jobsChanged } from '../changed'
 
 type Job = components['schemas']['Job']
 type JobStarted = components['schemas']['JobStarted']
@@ -80,6 +81,7 @@ export function useTitleSearch() {
       else showError(err, "Couldn't start the search")
       return
     }
+    jobsChanged(client)
     while (!ENDED.has(job.state)) {
       await sleep(searchTiming.pollMs)
       if (!live.current) {
@@ -209,8 +211,8 @@ export function movieTarget(movie: Movie): GrabTarget {
 export function useWantedCount(seriesId: string | undefined): number | undefined {
   const { state } = useAuth()
   const on = !!seriesId && state.status === 'signedIn' && state.user.is_admin && !isDemo(seriesId)
-  const guide = useQuery({ queryKey: ['series-episodes', seriesId], retry: false, queryFn: () => loadSeriesEpisodes(seriesId!), enabled: on })
-  const flags = useQuery({ queryKey: monitoringKey(seriesId ?? ''), retry: false, queryFn: () => loadSeriesMonitoring(seriesId!), enabled: on })
+  const guide = useQuery({ queryKey: ['series-episodes', seriesId], queryFn: () => loadSeriesEpisodes(seriesId!), enabled: on })
+  const flags = useQuery({ queryKey: monitoringKey(seriesId ?? ''), queryFn: () => loadSeriesMonitoring(seriesId!), enabled: on })
   if (!on || !guide.data || !flags.data) return undefined
   const data = flags.data
   return guide.data.items.filter((e) => e.availability === 'missing' && isWanted(data, e.season_number, e.number)).length

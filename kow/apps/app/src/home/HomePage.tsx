@@ -350,7 +350,7 @@ function Finder({ close }: { close: () => void }) {
   const system = useAdminSearch(q, admin)
   const pages = SETTINGS.filter((s) => needle && s.toLowerCase().includes(needle))
   // A query with a dot is the settings form (`playback.`, `user.`): moss lists the areas and keys it may search.
-  const areas = useQuery({ queryKey: ['setting-areas'], queryFn: listSettingAreas, enabled: needle.includes('.'), staleTime: 5 * 60_000, retry: false })
+  const areas = useQuery({ queryKey: ['setting-areas'], queryFn: listSettingAreas, enabled: needle.includes('.'), staleTime: 5 * 60_000 })
   const suggestions = settingSuggestions(areas.data?.items ?? [], q)
   const [recents, setRecents] = useState(recentSearches)
   // The search page: with a query it opens on it, without one it opens empty.

@@ -14,7 +14,7 @@ import './RequestDialog.css'
 /** The caller's open request for the title, the quick request (only `metadata_id`), and whether any request for the
     title is in flight (from this component or another one). */
 function useRequestFlow(metadataId: string) {
-  const mine = useQuery({ queryKey: MY_REQUESTS_KEY, queryFn: loadMyRequests, retry: false, staleTime: 30_000 })
+  const mine = useQuery({ queryKey: MY_REQUESTS_KEY, queryFn: loadMyRequests })
   const quick = useCreateRequest(metadataId)
   const inFlight = useRequestInFlight(metadataId)
   return { open: openRequest(mine.data?.items, metadataId), loading: mine.isPending, quick, inFlight }
@@ -28,7 +28,7 @@ export function formatRuntime(seconds: number | undefined): string | undefined {
 }
 
 export function RequestCard({ hit, onClose }: { hit: SearchHit; onClose: () => void }) {
-  const meta = useQuery({ queryKey: ['title-metadata', hit.id], queryFn: () => getTitleMetadata(hit.id), retry: false })
+  const meta = useQuery({ queryKey: ['title-metadata', hit.id], queryFn: () => getTitleMetadata(hit.id) })
   const flow = useRequestFlow(hit.id)
   const [granular, setGranular] = useState(false)
   const t = meta.data

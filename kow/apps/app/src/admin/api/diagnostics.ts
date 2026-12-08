@@ -77,9 +77,12 @@ export function useLogStatus() {
   })
 }
 
+/** The server writes to its log files all the time, and no action here tells when: opening the list, or a file, reads it
+    as it is then. */
 export function useLogFiles() {
   return useQuery({
     queryKey: ['log-files'],
+    staleTime: 0,
     queryFn: () => request<components['schemas']['LogFileList']>('/api/v1/admin/logs/files'),
   })
 }
@@ -105,6 +108,7 @@ export async function getLogFile(name: string, tail?: number): Promise<string> {
 export function useLogFile(name: string | undefined, tail: number) {
   return useQuery({
     queryKey: ['log-file', name, tail],
+    staleTime: 0,
     queryFn: () => getLogFile(name ?? '', tail),
     enabled: name !== undefined,
   })

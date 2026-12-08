@@ -56,7 +56,7 @@ function TitleCard({ t }: { t: TitleListItem }) {
     right corner, outside the card's link, and shows on hover and keyboard focus. */
 function TitleCardMore({ t, load, onOpen }: { t: TitleListItem; load: boolean; onOpen: () => void }) {
   const queryClient = useQueryClient()
-  const title = useQuery({ queryKey: ['title', t.id], queryFn: () => loadTitle(t.id), enabled: load, retry: false })
+  const title = useQuery({ queryKey: ['title', t.id], queryFn: () => loadTitle(t.id), enabled: load })
   const { more, dialogs } = useTitleMore({
     kind: t.kind, id: t.id, name: t.title, title: title.data,
     onDeleted: () => void queryClient.invalidateQueries({ queryKey: ['library-all'] }),

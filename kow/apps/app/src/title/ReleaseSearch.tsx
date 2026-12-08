@@ -124,6 +124,7 @@ export function ReleaseSearch({ what, queryKey, load, target, onClose }: Release
   // The next run skips moss's cache: Search again and Try again set this, the first open does not.
   const refreshNext = useRef(false)
   useEscapeClosesPopover()
+  // No retry, even when the server does not answer: each search asks every indexer, and indexers limit the requests.
   const search = useQuery({
     queryKey: ['release-search', ...queryKey], retry: false, staleTime: Infinity, gcTime: 0, refetchOnWindowFocus: false,
     queryFn: () => {

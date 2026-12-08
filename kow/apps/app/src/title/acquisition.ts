@@ -4,6 +4,7 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { ApiError, request, useAuth, useErrorToast, useToast, type components } from '@kow/shared'
+import { downloadsChanged, titleFilesChanged } from '../changed'
 import { isDemo } from './demo'
 
 type Schemas = components['schemas']
@@ -42,14 +43,16 @@ export function useTitleAcquisition(titleId: string | undefined) {
     queryKey: acquisitionKey(titleId ?? ''),
     queryFn: () => loadTitleAcquisition(titleId!),
     enabled: on,
-    retry: false,
     refetchOnWindowFocus: true,
     refetchInterval: (query) => pollInterval(query.state.data),
   })
 }
 
 /** After an action that can start or end a download somewhere. */
-export const refreshAcquisition = (client: QueryClient) => client.invalidateQueries({ queryKey: ACQUISITION_KEY })
+export function refreshAcquisition(client: QueryClient) {
+  downloadsChanged(client)
+  return client.invalidateQueries({ queryKey: ACQUISITION_KEY })
+}
 
 /* ---- one episode's status ---- */
 
@@ -397,6 +400,7 @@ export function useImportRefresh(titleId: string, data: TitleAcquisitionList | u
     const gone = [...seen.current].filter(([id]) => !now.has(id))
     seen.current = now
     if (!gone.length) return
+    titleFilesChanged(client)
     // A failed grab that moss searched again for is gone without an import.
     const imported = gone.filter(([id, item]) => !canceled.has(id) && !item.grab?.researching)
     if (imported.length) {

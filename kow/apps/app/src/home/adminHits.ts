@@ -43,7 +43,6 @@ export function useAdminSearch(query: string, enabled: boolean): { hits: AdminSe
     enabled: enabled && debounced !== '',
     placeholderData: keepPreviousData,
     staleTime: 15_000,
-    retry: false,
   })
   return { hits: enabled && q && res.data ? res.data.items : [], failed: enabled && res.isError }
 }

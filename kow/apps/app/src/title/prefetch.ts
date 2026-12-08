@@ -22,7 +22,7 @@ export async function loadTitle(id: string): Promise<LoadedTitle> {
     page's hero, and a page that fills in during the morph (words, then a picture, as the answers arrive) flickers.
     Never rejects: a title that cannot load is the page's own error to show. */
 export async function prefetchTitle(client: QueryClient, id: string): Promise<void> {
-  await client.prefetchQuery({ queryKey: ['title', id], queryFn: () => loadTitle(id), retry: false })
+  await client.prefetchQuery({ queryKey: ['title', id], queryFn: () => loadTitle(id) })
   const t = client.getQueryData<LoadedTitle>(['title', id])
   if (!t || t.art) return // an invented title's picture is a gradient, which has nothing to load
   const info = t.kind === 'movie' ? t.movie : t.series

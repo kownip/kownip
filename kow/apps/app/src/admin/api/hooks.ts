@@ -4,6 +4,7 @@ import { useToast, ApiError, describeError } from '@kow/shared'
 import { type Job, type Library, type LibraryFileState, type LibraryFiles, type JobStarted, type TaskState, type Title, type TitlesPage, cancelJob, getQueue, getTask, getTitleMetadata, listJobTasks, listLibraryFiles, promoteJob, refreshTitleMetadata, reindexSearch, retryTask, createLibrary, deleteLibrary, getJob, getJobLogs, getLatestScan, getSettings, getTranscodeHardware, importLibraries, listDirectories, listJobs, previewLibraryImport, listTitles, listLibraries, patchSettings, refreshLibraryMetadata, scanLibrary, updateLibrary } from './client'
 import { getDashboard } from './dashboard'
 import { useRefreshInterval } from '../prefs'
+import { jobsChanged, librariesChanged } from '../../changed'
 
 /** The libraries. No timer: they change when an admin edits them, and when a scan ends (see `useLatestScans`). */
 export function useLibraries() {
@@ -102,6 +103,8 @@ export const isActiveState = (state: string | undefined) => state === 'queued' |
 export function useJobLogs(jobId: string | undefined, running: boolean) {
   return useQuery({
     queryKey: ['job-logs', jobId, running],
+    // A job that runs again can stop within the fresh time of the log it left: always read the log when the key changes.
+    staleTime: 0,
     queryFn: () => getJobLogs(jobId ?? ''),
     enabled: jobId !== undefined,
     refetchInterval: running ? 2000 : false,
@@ -137,6 +140,7 @@ export function useCreateLibrary() {
   return useMutation({
     mutationFn: createLibrary,
     onSuccess: () => {
+      librariesChanged(queryClient)
       void queryClient.invalidateQueries({ queryKey: ['libraries'] })
       void queryClient.invalidateQueries({ queryKey: ['dashboard'] })
     },
@@ -149,15 +153,17 @@ export function useImportLibraries() {
   return useMutation({
     mutationFn: importLibraries,
     onSuccess: () => {
+      librariesChanged(queryClient)
       void queryClient.invalidateQueries({ queryKey: ['libraries'] })
       void queryClient.invalidateQueries({ queryKey: ['dashboard'] })
     },
   })
 }
 
-/** One host folder's subdirectories, for the folder picker. */
+/** One host folder's subdirectories, for the folder picker. Always read again: the person makes a missing folder outside
+    kow, then opens the picker to find it. */
 export function useDirectories(path: string | undefined) {
-  return useQuery({ queryKey: ['directories', path ?? '/'], queryFn: () => listDirectories(path) })
+  return useQuery({ queryKey: ['directories', path ?? '/'], queryFn: () => listDirectories(path), staleTime: 0 })
 }
 
 /** Looks inside a folder and says what it is: one library, or a media root of libraries. Cached per folder. */
@@ -215,6 +221,7 @@ export function mutationMessage(error: unknown, op: MutationOp): string {
 
 /** Libraries and jobs change with every mutation; the per-library latest scan changes with most. */
 function invalidateLibraryData(queryClient: QueryClient, libraryId: string) {
+  jobsChanged(queryClient)
   void queryClient.invalidateQueries({ queryKey: ['jobs'] })
   void queryClient.invalidateQueries({ queryKey: ['scan', libraryId] })
   return queryClient.invalidateQueries({ queryKey: ['libraries'] })
@@ -248,6 +255,7 @@ export function useScanAllLibraries() {
     onSuccess: (jobs, libraryIds) => {
       const moved = jobs.filter((j) => j.promoted).length
       toast(moved > 0 ? `Scanning all libraries. ${moved} already running, moved to the front.` : 'Scanning all libraries.')
+      jobsChanged(queryClient)
       void queryClient.invalidateQueries({ queryKey: ['libraries'] })
       void queryClient.invalidateQueries({ queryKey: ['jobs'] })
       for (const id of libraryIds) void queryClient.invalidateQueries({ queryKey: ['scan', id] })
@@ -326,6 +334,7 @@ export function useUpdateLibrary() {
       updateLibrary(id, patch),
     onSuccess: (library) => {
       toast('Library saved.')
+      librariesChanged(queryClient)
       return invalidateLibraryData(queryClient, library.id)
     },
     onError: (error) => toast(mutationMessage(error, 'update')),
@@ -339,6 +348,7 @@ export function useDeleteLibrary() {
     mutationFn: ({ id, deleteFiles }: { id: string; deleteFiles?: boolean }) => deleteLibrary(id, deleteFiles),
     onSuccess: (_result, { id: libraryId }) => {
       toast('Library removed.')
+      librariesChanged(queryClient)
       invalidateLibraryData(queryClient, libraryId)
     },
     onError: (error) => toast(mutationMessage(error, 'delete')),
@@ -376,6 +386,7 @@ async function bulkAll(ids: string[], call: (id: string) => Promise<unknown>): P
 
 /** One invalidation per batch, not one per library: libraries, jobs and the dashboard once, scans per id. */
 function invalidateBatch(queryClient: QueryClient, ids: string[]) {
+  jobsChanged(queryClient)
   void queryClient.invalidateQueries({ queryKey: ['libraries'] })
   void queryClient.invalidateQueries({ queryKey: ['jobs'] })
   void queryClient.invalidateQueries({ queryKey: ['dashboard'] })
@@ -440,6 +451,7 @@ export function useDeleteLibraries() {
       bulkAll(ids, (id) => deleteLibrary(id, deleteFiles)),
     onSuccess: (outcome, { ids }) => {
       toast(batchToast(outcome, 'delete'))
+      librariesChanged(queryClient)
       invalidateBatch(queryClient, ids)
     },
   })
@@ -466,6 +478,8 @@ export function usePatchSettings() {
   return useMutation({
     mutationFn: patchSettings,
     onSuccess: (settings, patch) => {
+      // Most of what the server answers can depend on a setting, so each screen reads its answers again when it opens.
+      void queryClient.invalidateQueries({ refetchType: 'none' })
       queryClient.setQueryData(['settings'], settings)
       // A hardware setting changes which encoder new streams get, and a new device is probed again.
       if (Object.keys(patch).some((k) => /^(KOWNIP_TRANSCODE_|MOSS_)HWACCEL/.test(k))) void queryClient.invalidateQueries({ queryKey: ['transcode-hardware'] })
@@ -493,7 +507,6 @@ export function useTask(taskId: string | undefined) {
     queryKey: ['task', taskId],
     queryFn: () => getTask(taskId ?? ''),
     enabled: taskId !== undefined,
-    retry: false,
     refetchInterval: (query) => (query.state.data && query.state.data.state !== 'failed' ? refresh : false),
   })
 }
@@ -506,6 +519,7 @@ export function usePromoteJob() {
     mutationFn: promoteJob,
     onSuccess: (job) => {
       toast('Moved to the front.')
+      jobsChanged(queryClient)
       void queryClient.setQueryData(['job', job.id], job)
       void queryClient.invalidateQueries({ queryKey: ['jobs'] })
       void queryClient.invalidateQueries({ queryKey: ['queue'] })
@@ -522,6 +536,7 @@ export function useRetryTask() {
     mutationFn: retryTask,
     onSuccess: (task) => {
       toast('Task queued again.')
+      jobsChanged(queryClient)
       void queryClient.invalidateQueries({ queryKey: ['job-tasks'] })
       void queryClient.invalidateQueries({ queryKey: ['task', task.id] })
       void queryClient.invalidateQueries({ queryKey: ['library-files'] })
@@ -578,7 +593,7 @@ export function useLibraryFiles(libraryId: string | undefined, state: LibraryFil
 
 /** One title's stored provider record. */
 export function useTitleMetadata(id: string | undefined) {
-  return useQuery({ queryKey: ['title-metadata', id], queryFn: () => getTitleMetadata(id ?? ''), enabled: id !== undefined, retry: false })
+  return useQuery({ queryKey: ['title-metadata', id], queryFn: () => getTitleMetadata(id ?? ''), enabled: id !== undefined })
 }
 
 /** Refresh one title now: moss queues a task per movie or series that uses the record. */

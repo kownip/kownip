@@ -32,7 +32,6 @@ export function useCatalogSearch(query: string): CatalogSearch {
     queryFn: () => searchCatalog({ q: debounced, limit: LIMIT }),
     enabled: debounced !== '',
     placeholderData: keepPreviousData,
-    staleTime: 30_000,
   })
   const items = q && res.data ? res.data.items : []
   return {

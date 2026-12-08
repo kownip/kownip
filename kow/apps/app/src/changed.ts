@@ -1,0 +1,34 @@
+/* What a change makes old on other screens. An answer is fresh for 30 seconds (`createQueryClient`), so a screen that
+   opens right after a change made elsewhere would show the answer from before it. Each function here names one kind of
+   change and marks the answers that depend on it. It sends no request: a screen reads the answer again when it opens.
+   The code that makes a change still invalidates what is on show. */
+import type { QueryClient, QueryKey } from '@tanstack/react-query'
+
+export function markOld(client: QueryClient, ...keys: QueryKey[]): void {
+  for (const queryKey of keys) void client.invalidateQueries({ queryKey, refetchType: 'none' })
+}
+
+/** A job started, ended or moved in the queue. */
+export const jobsChanged = (client: QueryClient) =>
+  markOld(client, ['jobs'], ['job'], ['job-tasks'], ['queue'], ['scan'], ['dashboard'])
+
+/** A request or a download was made, approved, searched, paused, removed or imported. The viewer's pages and the admin
+    portal show the same ones. Most of these start a job too. */
+export function downloadsChanged(client: QueryClient): void {
+  markOld(client, ['title-acquisition'], ['title-history'], ['my-requests'], ['title-metadata'], ['request-options'],
+    ['title-requests'], ['grabs'], ['download-queue'], ['download-history'], ['client-items'], ['blocklist'])
+  jobsChanged(client)
+}
+
+/** A title's files were added, changed, renamed or deleted. Its history lists that, and its settings hold its folder. */
+export const titleFilesChanged = (client: QueryClient) =>
+  markOld(client, ['title'], ['title-files'], ['title-history'], ['series-episodes'], ['episode'], ['series-languages'],
+    ['series-settings'], ['movie-settings'], ['library-files'], ['library-titles'], ['dashboard'])
+
+/** A library was added, changed or removed. Users have access to it, and a request can go into it. */
+export const librariesChanged = (client: QueryClient) =>
+  markOld(client, ['libraries'], ['library'], ['directory'], ['library-profiles'], ['request-options'], ['dashboard'])
+
+/** Watch progress was saved or cleared. The season list opens at the season of Continue watching, so a page on show
+    keeps its place. */
+export const watchChanged = (client: QueryClient) => markOld(client, ['continue-watching'])

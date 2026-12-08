@@ -11,6 +11,7 @@ import { audioChoices, subtitleChoices } from '../title/specs'
 
 import { OpenItemContext, PlayContext, PlayLoadingContext, useRawPlay, type PlayFn } from './context'
 import { findNext } from './upNext'
+import { watchChanged } from '../changed'
 import { UpNextPrompt } from './UpNextPrompt'
 import { clampBox, heightOf, sizeIndex, sizes, type Box } from './mini'
 import { luminance, scrimFor } from './scrim'
@@ -74,7 +75,8 @@ const DEMO_SUBTITLE: ShownSubtitle = {
 
 interface Session { id: string; title: string; sub: string; start: number; subtitle?: SubtitlePick }
 
-/** The item's files and kind: the menus read the files, an error message reads the kind. */
+/** The item's files and kind: the menus read the files, an error message reads the kind. No retry, even when the server
+    does not answer: the stream waits for this query to end, and it starts without the files. */
 const filesQuery = (id: string) => queryOptions({ queryKey: ['files', id], queryFn: () => loadFiles(id), retry: false, staleTime: Infinity })
 
 /** A round glass button: its own pane floating over the picture, never inside another glass. */
@@ -342,7 +344,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const solo = !(driven && lounge?.room)
   const [ended, setEnded] = useState(false)
   const [nextDeclined, setNextDeclined] = useState(false)
-  const nextUp = useQuery({ queryKey: ['next-episode', session.id], queryFn: () => findNext(session.id), enabled: !demo && solo, retry: false, staleTime: 60_000 })
+  const nextUp = useQuery({ queryKey: ['next-episode', session.id], queryFn: () => findNext(session.id), enabled: !demo && solo, staleTime: 60_000 })
   const playNext = () => { const n = nextUp.data; if (n) { save(); playTitle({ id: n.id, title: n.title, sub: n.sub }) } }
   const [fetched, setFetched] = useState<{ url: string }>()
   const src = demo ? './demo/sample.webm' : fetched?.url
@@ -409,6 +411,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const sub = demo ? (activeSub ? DEMO_SUBTITLE : null) : subtitle
   const files = useQuery(filesQuery(session.id))
   const choices = subtitleChoices(files.data?.files.find((f) => f.playable) ?? files.data?.files[0])
+  // No retry, as for the files: the stream waits for both, and it starts without a saved choice.
   const savedSubtitle = useQuery({ queryKey: ['item-subtitle', session.id], queryFn: () => loadSubtitle(session.id), enabled: !demo, retry: false })
   const savedAudio = useQuery({ queryKey: ['item-audio', session.id], queryFn: () => loadItemAudio(session.id), enabled: !demo, retry: false })
   const [initialPick, setInitialPick] = useState(false)
@@ -553,6 +556,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     void saveProgress(session.id, Math.round(el.currentTime * 1000), Math.round(el.duration * 1000)).then(() => {
       void queryClient.invalidateQueries({ queryKey: ['progress', session.id] })
       void queryClient.invalidateQueries({ queryKey: ['series-progress'] })
+      watchChanged(queryClient)
     }).catch(() => {})
   }, [session.id, demo, queryClient, lounge?.passOnly])
 
@@ -717,13 +721,13 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   }
   const pickAudio = (a: { number: number; language: string }) => {
     if (a.number === activeAudio && audioPick === a.language) return
-    void saveItemAudio(session.id, a.language).catch(() => setToast("Couldn't save audio choice"))
+    void saveItemAudio(session.id, a.language).then(() => queryClient.invalidateQueries({ queryKey: ['item-audio', session.id] })).catch(() => setToast("Couldn't save audio choice"))
     wantAudio.current = a.number
     setAudioPick(a.language)
   }
   const useDefaultAudio = () => {
     setAudioPick(undefined)
-    void clearItemAudio(session.id).catch(() => setToast("Couldn't save audio choice"))
+    void clearItemAudio(session.id).then(() => queryClient.invalidateQueries({ queryKey: ['item-audio', session.id] })).catch(() => setToast("Couldn't save audio choice"))
   }
   const useDefaultSubtitle = () => {
     setPick(undefined)

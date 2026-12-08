@@ -8,6 +8,7 @@ import { ApiError, Checkbox, ConfirmDialog, Pill, Select, TextInput, type PillTo
 import { TitleDialog } from './TitleDialog'
 import { useQualityList } from './qualityNames'
 import { agoText } from '../libraries/model'
+import { titleFilesChanged } from '../changed'
 import {
   checkFileHealth, deleteFiles, episodeCode, filesKey, formatSize, loadFiles, refusalText, updateFile,
   type DeleteFilesResult, type FileHealth, type TitleFile, type TitleRef,
@@ -107,7 +108,7 @@ function FileEditor({ file, onDone }: { file: TitleFile; onDone: (saved: boolean
 export function ManageFilesDialog({ title, onClose }: { title: TitleRef; onClose: () => void }) {
   const client = useQueryClient()
   const key = filesKey(title)
-  const files = useQuery({ queryKey: key, queryFn: () => loadFiles(title), retry: false })
+  const files = useQuery({ queryKey: key, queryFn: () => loadFiles(title) })
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set())
   const [editing, setEditing] = useState<string | null>(null)
   const [asking, setAsking] = useState(false)
@@ -121,6 +122,7 @@ export function ManageFilesDialog({ title, onClose }: { title: TitleRef; onClose
 
   const toggle = (id: string, on: boolean) => setChosen((s) => { const next = new Set(s); if (on) next.add(id); else next.delete(id); return next })
   const refresh = () => {
+    titleFilesChanged(client)
     void client.invalidateQueries({ queryKey: key })
     void client.invalidateQueries({ queryKey: ['title', title.id] })
     if (title.kind === 'series') void client.invalidateQueries({ queryKey: ['series-episodes', title.id] })

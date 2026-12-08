@@ -135,13 +135,17 @@ export interface SavedSubtitle { pick: SubtitlePick; fileId?: string }
 type ItemChoices = { version: number; pick?: SubtitlePick; fileId?: string; audioLanguage?: string; [key: string]: unknown }
 const subtitleKey = (itemId: string) => `item-subtitle-${itemId}`
 const subtitleWrites = new Map<string, Promise<unknown>>()
+/** Rejects when the read fails, so a failure is not kept as "no saved choice". */
 async function readItemChoices(itemId: string): Promise<ItemChoices | undefined> {
   if (isDemo(itemId)) return undefined
+  await subtitleWrites.get(itemId)?.catch(() => {})
   try {
-    await subtitleWrites.get(itemId)?.catch(() => {})
     const res = await request<{ value: ItemChoices }>(`/api/v1/me/preferences/${encodeURIComponent(subtitleKey(itemId))}`)
     return res.value?.version === 1 ? res.value : undefined
-  } catch { return undefined }
+  } catch (err) {
+    if (err && typeof err === 'object' && 'status' in err && err.status === 404) return undefined
+    throw err
+  }
 }
 /** The saved subtitle choice, or `null` when there is none: react-query does not accept `undefined` as data. */
 export async function loadSubtitle(itemId: string): Promise<SavedSubtitle | null> {

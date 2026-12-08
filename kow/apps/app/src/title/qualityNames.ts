@@ -11,7 +11,7 @@ export const QUALITIES_KEY = ['qualities'] as const
 export function useQualityList() {
   const { state: auth } = useAuth()
   const admin = auth.status === 'signedIn' && auth.user.is_admin
-  return useQuery({ queryKey: QUALITIES_KEY, queryFn: loadQualities, retry: false, staleTime: 60_000, enabled: admin })
+  return useQuery({ queryKey: QUALITIES_KEY, queryFn: loadQualities, staleTime: 60_000, enabled: admin })
 }
 
 /** A function from a quality key to its display name. It returns the key while the list loads, and for a user who is not an admin. */

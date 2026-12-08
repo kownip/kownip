@@ -33,7 +33,7 @@ export function RequestDialog({ metadataId, title, onClose, onDone }: {
   /** After moss took the request. */
   onDone?: (created: TitleRequestCreated) => void
 }) {
-  const options = useQuery({ queryKey: optionsKey(metadataId), queryFn: () => loadRequestOptions(metadataId), retry: false })
+  const options = useQuery({ queryKey: optionsKey(metadataId), queryFn: () => loadRequestOptions(metadataId) })
   const create = useCreateRequest(metadataId)
   // A request for this title from any component (the card, the Discover row) blocks this one too.
   const sending = useRequestInFlight(metadataId)

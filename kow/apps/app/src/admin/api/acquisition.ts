@@ -1,6 +1,7 @@
 /* Indexers, download clients, remote path mappings, release search, grabs, the blocklist and requests
    (moss `docs/downloaders.md`). Types come from the pinned spec. */
-import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { downloadsChanged, markOld, titleFilesChanged } from '../../changed'
 import { request, type components } from '@kow/shared'
 
 type S = components['schemas']
@@ -186,14 +187,20 @@ export const PENDING_REQUESTS: RequestFilter = { states: ['pending'], limit: 12 
 export const useRequest = (requestId: string | undefined) =>
   useQuery({ queryKey: [...keys.requests, 'one', requestId], queryFn: () => getRequest(requestId!), enabled: !!requestId, refetchInterval: 30_000 })
 
-/** A mutation that refreshes the lists named by `refresh` when it succeeds. */
-function useSaving<A, R>(fn: (args: A) => Promise<R>, refresh: string[][]) {
+/** A mutation that refreshes the lists named by `refresh` when it succeeds. `changed` marks what other screens show. */
+function useSaving<A, R>(fn: (args: A) => Promise<R>, refresh: string[][], changed?: (client: QueryClient) => void) {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: fn,
-    onSuccess: () => Promise.all(refresh.map((key) => queryClient.invalidateQueries({ queryKey: key }))),
+    onSuccess: () => {
+      changed?.(queryClient)
+      return Promise.all(refresh.map((key) => queryClient.invalidateQueries({ queryKey: key })))
+    },
   })
 }
+
+/** A client that loses its provider can take the source of library files away, and moss can remove and search them again. */
+const clientsChanged = (client: QueryClient) => { downloadsChanged(client); titleFilesChanged(client) }
 
 export const useSaveIndexer = () =>
   useSaving(({ indexer, existing }: { indexer: IndexerInput; existing?: string }) => saveIndexer(indexer, existing), [keys.indexers])
@@ -201,8 +208,8 @@ export const useDeleteIndexer = () => useSaving(deleteIndexer, [keys.indexers])
 export const useTestIndexer = () => useSaving(testIndexer, [keys.indexers])
 export const useResumeIndexer = () => useSaving(resumeIndexer, [keys.indexers])
 export const useSaveClient = () =>
-  useSaving(({ client, existing, dependents }: { client: DownloadClientInput; existing?: string; dependents?: DependentsChoice }) => saveClient(client, existing, dependents), [keys.clients])
-export const useDeleteClient = () => useSaving(deleteClient, [keys.clients])
+  useSaving(({ client, existing, dependents }: { client: DownloadClientInput; existing?: string; dependents?: DependentsChoice }) => saveClient(client, existing, dependents), [keys.clients], clientsChanged)
+export const useDeleteClient = () => useSaving(deleteClient, [keys.clients], clientsChanged)
 export const useClearFastStart = () => {
   const queryClient = useQueryClient()
   return useMutation({
@@ -218,18 +225,18 @@ export const useSaveMapping = () =>
   useSaving(({ mapping, existing }: { mapping: RemotePathMappingInput; existing?: string }) => saveMapping(mapping, existing), [keys.mappings])
 export const useDeleteMapping = () => useSaving(deleteMapping, [keys.mappings])
 export const useSearchReleases = () => useMutation({ mutationFn: searchReleases })
-export const useGrab = () => useSaving(createGrab, [keys.grabs])
+export const useGrab = () => useSaving(createGrab, [keys.grabs], downloadsChanged)
 export const useDeleteBlocked = () => useSaving(deleteBlocked, [keys.blocklist])
 export const useActOnRequest = () =>
-  useSaving(({ requestId, action, reason }: { requestId: string; action: RequestAction; reason?: string }) => actOnRequest(requestId, action, reason), [keys.requests, keys.grabs])
+  useSaving(({ requestId, action, reason }: { requestId: string; action: RequestAction; reason?: string }) => actOnRequest(requestId, action, reason), [keys.requests, keys.grabs], downloadsChanged)
 export const useRemoveGrab = () =>
-  useSaving(({ grab, blocklist }: { grab: string; blocklist: boolean }) => removeGrab(grab, blocklist), [keys.queue, keys.history, keys.grabs, keys.blocklist, keys.requests])
-export const useRetryGrabImport = () => useSaving(retryGrabImport, [keys.queue, keys.history, keys.grabs])
-export const usePauseGrab = () => useSaving(pauseGrab, [keys.queue, keys.history, keys.grabs])
-export const useResumeGrab = () => useSaving(resumeGrab, [keys.queue, keys.history, keys.grabs])
+  useSaving(({ grab, blocklist }: { grab: string; blocklist: boolean }) => removeGrab(grab, blocklist), [keys.queue, keys.history, keys.grabs, keys.blocklist, keys.requests], downloadsChanged)
+export const useRetryGrabImport = () => useSaving(retryGrabImport, [keys.queue, keys.history, keys.grabs], downloadsChanged)
+export const usePauseGrab = () => useSaving(pauseGrab, [keys.queue, keys.history, keys.grabs], downloadsChanged)
+export const useResumeGrab = () => useSaving(resumeGrab, [keys.queue, keys.history, keys.grabs], downloadsChanged)
 export const useSetLibraryProfile = () =>
-  useSaving(({ library, profile }: { library: string; profile: string | null }) => setLibraryProfile(library, profile), [keys.libraryProfiles])
-export const useCancelRequest = () => useSaving(cancelRequest, [keys.requests])
+  useSaving(({ library, profile }: { library: string; profile: string | null }) => setLibraryProfile(library, profile), [keys.libraryProfiles], (client) => markOld(client, ['request-options']))
+export const useCancelRequest = () => useSaving(cancelRequest, [keys.requests], downloadsChanged)
 
 /** The client kinds, in the order the form lists them, with what each needs. `url` is the program's website. */
 export const CLIENT_KINDS: { value: ClientKind; label: string; protocol: 'usenet' | 'torrent'; url?: string; port?: number; folders?: boolean; builtin?: boolean; user?: boolean; secret: string }[] = [

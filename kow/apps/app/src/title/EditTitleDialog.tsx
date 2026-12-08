@@ -8,6 +8,7 @@ import { TitleDialog } from './TitleDialog'
 import { TagField } from './TagField'
 import { monitoringKey } from './Monitoring'
 import { refreshAcquisition } from './acquisition'
+import { jobsChanged, markOld } from '../changed'
 import {
   TAGS_KEY, loadProfiles, loadSettings, normalizeTag, refusalText, refusedField, saveSettings, settingsKey, tagProblem,
   type MovieSettings, type MovieSettingsPatch, type SeriesSettings, type SeriesSettingsPatch, type TitleRef,
@@ -85,8 +86,8 @@ export function EditTitleDialog({ title, onClose }: { title: TitleRef; onClose: 
   const client = useQueryClient()
   const toast = useToast()
   const uid = useId()
-  const settings = useQuery({ queryKey: settingsKey(title), queryFn: () => loadSettings(title), retry: false })
-  const profiles = useQuery({ queryKey: ['quality-profiles'], queryFn: loadProfiles, retry: false })
+  const settings = useQuery({ queryKey: settingsKey(title), queryFn: () => loadSettings(title) })
+  const profiles = useQuery({ queryKey: ['quality-profiles'], queryFn: loadProfiles })
   const [edits, setEdits] = useState<Draft | null>(null)
   const [tagText, setTagText] = useState('')
   const [askMove, setAskMove] = useState(false)
@@ -110,11 +111,11 @@ export function EditTitleDialog({ title, onClose }: { title: TitleRef; onClose: 
     try {
       const res = await saveSettings(title, patch)
       void client.invalidateQueries({ queryKey: settingsKey(title) })
-      if (patch.tags) void client.invalidateQueries({ queryKey: TAGS_KEY })
+      if (patch.tags) { void client.invalidateQueries({ queryKey: TAGS_KEY }); markOld(client, ['request-options']) }
       if (patch.monitored !== undefined && title.kind === 'series') void client.invalidateQueries({ queryKey: monitoringKey(title.id) })
       // moss moves the episodes to the new seasons before it answers, so the title page loads them again.
       if (patch.episode_order) reloadSeasons(client, title.id)
-      if (res && 'promoted' in res) toast('Moving the files. The job runs in the background.')
+      if (res && 'promoted' in res) { jobsChanged(client); toast('Moving the files. The job runs in the background.') }
       onClose()
     } catch (err) {
       setAskMove(false)

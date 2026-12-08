@@ -1,5 +1,6 @@
 // The lounge calls to moss and this device's id. The socket itself is in socket.ts.
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { markOld } from '../changed'
 import { ApiError, getConfig, posterSrc, request, type components } from '@kow/shared'
 
 export type LoungeListEntry = components['schemas']['LoungeListEntry']
@@ -28,22 +29,22 @@ export const previewLounge = (code: string) =>
 export const createLounge = (body: components['schemas']['LoungeCreate']) =>
   request<LoungeCreated>('/api/v1/lounges', { method: 'POST', body })
 
-export const LOUNGE_KEYS = { list: ['lounges'], current: ['lounge-current'] } as const
+export const LOUNGE_KEYS = { list: ['lounges'], current: ['lounge-current'], preview: ['lounge-preview'] } as const
 
 /** The rooms this user may join. Refreshed when the window gets focus, so a room that started meanwhile shows up. */
 export const useLoungeList = (enabled = true) =>
-  useQuery({ queryKey: LOUNGE_KEYS.list, queryFn: listLounges, enabled, staleTime: 15_000, refetchOnWindowFocus: true, retry: false })
+  useQuery({ queryKey: LOUNGE_KEYS.list, queryFn: listLounges, enabled, staleTime: 15_000, refetchOnWindowFocus: true })
 
 /** The room this user is a member of, or null. */
 export const useCurrentLounge = (enabled = true) =>
-  useQuery({ queryKey: LOUNGE_KEYS.current, queryFn: currentLounge, enabled, staleTime: 15_000, refetchOnWindowFocus: true, retry: false })
+  useQuery({ queryKey: LOUNGE_KEYS.current, queryFn: currentLounge, enabled, staleTime: 15_000, refetchOnWindowFocus: true })
 
 /** The users a host can invite, with whether each can open the room's title. Only a host-like member gets an answer. */
 export const useInvitable = (roomId: string | undefined) =>
   useQuery({
     queryKey: ['lounge-invitable', roomId],
     queryFn: () => request<{ items: LoungeInvitable[] }>(`/api/v1/lounges/${encodeURIComponent(roomId!)}/invitable`).then((r) => r.items),
-    enabled: !!roomId, staleTime: 5_000, retry: false,
+    enabled: !!roomId, staleTime: 5_000,
   })
 
 /** The title of an item by id (a movie, else an episode), for the question about sharing it. Undefined until loaded. */
@@ -58,7 +59,7 @@ async function itemTitle(id: string): Promise<string> {
 }
 
 export const useItemTitle = (id: string | number | undefined) =>
-  useQuery({ queryKey: ['lounge-item-title', String(id)], queryFn: () => itemTitle(String(id)), enabled: id !== undefined, staleTime: 60_000, retry: false })
+  useQuery({ queryKey: ['lounge-item-title', String(id)], queryFn: () => itemTitle(String(id)), enabled: id !== undefined, staleTime: 60_000 })
 
 /** What the room's widgets show of its title: pictures to try in order, and the length of the room's file. `stills`: the
     episode still, then the show's backdrop and poster (the Now Playing card). `posters`: the poster first (the pill). */
@@ -95,21 +96,26 @@ export const useRoomItem = (id: string | number | null | undefined, kind: string
   useQuery({
     queryKey: ['lounge-item', String(id), kind, fileId == null ? null : String(fileId)],
     queryFn: () => roomItem(String(id), kind, fileId == null ? null : String(fileId)),
-    enabled: id != null, staleTime: 5 * 60_000, retry: false,
+    enabled: id != null, staleTime: 5 * 60_000,
   })
+
+function refreshLounges(client: QueryClient) {
+  markOld(client, LOUNGE_KEYS.preview)
+  return Promise.all([client.invalidateQueries({ queryKey: LOUNGE_KEYS.list }), client.invalidateQueries({ queryKey: LOUNGE_KEYS.current })])
+}
 
 export function useCreateLounge() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: createLounge,
-    onSuccess: () => Promise.all([client.invalidateQueries({ queryKey: LOUNGE_KEYS.list }), client.invalidateQueries({ queryKey: LOUNGE_KEYS.current })]),
+    onSuccess: () => refreshLounges(client),
   })
 }
 
-/** Call after a join or a leave: both lists change. */
+/** Call after a join or a leave: the lists and the room's preview change. */
 export function useRefreshLounges() {
   const client = useQueryClient()
-  return () => Promise.all([client.invalidateQueries({ queryKey: LOUNGE_KEYS.list }), client.invalidateQueries({ queryKey: LOUNGE_KEYS.current })])
+  return () => refreshLounges(client)
 }
 
 const DEVICE_KEY = 'kow.lounge.device'

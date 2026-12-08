@@ -1,7 +1,7 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClientProvider } from '@tanstack/react-query'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { HashRouter, Route, Routes, matchPath, useLocation, useNavigate, type Location } from 'react-router'
-import { AuthPending, AuthProvider, Backdrop, ErrorBoundary, Login, PhoneBarActions, RequireAuth, ShellBar, ToastProvider, useAuth, useTrackOrigin, visibleRailLinks } from '@kow/shared'
+import { AuthPending, AuthProvider, Backdrop, createQueryClient, ErrorBoundary, Login, PhoneBarActions, RequireAuth, ShellBar, ToastProvider, useAuth, useTrackOrigin, visibleRailLinks } from '@kow/shared'
 import { AppLayout, SYSTEM_BAR } from './AppShell'
 import { HomePage } from './home/HomePage'
 import { PreferencesPage } from './preferences/PreferencesPage'
@@ -166,7 +166,7 @@ export function AppRoutes() {
 }
 
 export function App() {
-  const [client] = useState(() => new QueryClient())
+  const [client] = useState(createQueryClient)
   return (
     <QueryClientProvider client={client}>
       <AuthProvider>

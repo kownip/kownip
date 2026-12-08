@@ -21,7 +21,7 @@ export function isWanted(data: SeriesMonitoring, seasonNumber: number, number: n
 export function useSeriesMonitoring(seriesId: string) {
   const { state } = useAuth()
   const on = state.status === 'signedIn' && state.user.is_admin && !isDemo(seriesId)
-  const query = useQuery({ queryKey: monitoringKey(seriesId), queryFn: () => loadSeriesMonitoring(seriesId), enabled: on, retry: false })
+  const query = useQuery({ queryKey: monitoringKey(seriesId), queryFn: () => loadSeriesMonitoring(seriesId), enabled: on })
   const data = on ? query.data : undefined
 
   const episode = (seasonNumber: number, number: number) => data?.episodes.find((e) => e.season === seasonNumber && e.number === number)

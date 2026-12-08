@@ -4,6 +4,7 @@ import {
   createCustomFormat, deleteCustomFormat, listCustomFormats, replaceCustomFormat, testCustomFormats,
   type CustomFormatInput,
 } from './client'
+import { markOld } from '../../changed'
 
 const FORMATS = ['custom-formats']
 const PROFILES = ['quality-profiles']
@@ -18,7 +19,10 @@ export function useSaveCustomFormat() {
   return useMutation({
     mutationFn: ({ id, format }: { id?: string; format: CustomFormatInput }) =>
       id ? replaceCustomFormat(id, format) : createCustomFormat(format),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: FORMATS }),
+    onSuccess: () => {
+      markOld(queryClient, PROFILES)
+      return queryClient.invalidateQueries({ queryKey: FORMATS })
+    },
   })
 }
 

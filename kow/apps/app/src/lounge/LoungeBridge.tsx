@@ -69,7 +69,8 @@ export function LoungeBridge({ children }: { children?: ReactNode }) {
     // A room the page entered by itself drives nothing until the person joins: only the host's own Play opens a player.
     const auto = now.autoEntered ? prev !== undefined && now.hostLike
       : prev === undefined || now.hostLike || (prev !== null && now.openItem === prev) || now.openItem === item
-    const fetched = client.fetchQuery({ queryKey: LOUNGE_KEYS.current, queryFn: currentLounge, staleTime: 0 }).catch(() => null)
+    // No retry, even when moss does not answer: the player waits for this, and it opens without the title's name.
+    const fetched = client.fetchQuery({ queryKey: LOUNGE_KEYS.current, queryFn: currentLounge, staleTime: 0, retry: false }).catch(() => null)
     if (auto) {
       opened.current = item
       setOpening(item)

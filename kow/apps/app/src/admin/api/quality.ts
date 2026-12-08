@@ -1,10 +1,11 @@
 /* Hooks for the quality list, size limits and quality profiles. */
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import {
   createQualityProfile, deleteQualityProfile, listQualities, listQualityProfiles, replaceQualityProfile,
   resetQualityLimits, setQualityLimits, setQualityTitle,
   type Quality, type QualityProfileInput, type SizeLimits,
 } from './client'
+import { markOld } from '../../changed'
 import { QUALITIES_KEY } from '../../title/qualityNames'
 
 const QUALITIES = QUALITIES_KEY
@@ -52,13 +53,19 @@ export function useQualityProfiles() {
   return useQuery({ queryKey: PROFILES, queryFn: listQualityProfiles })
 }
 
+/** A library names its default profile, and a request offers the profiles. */
+function profilesChanged(queryClient: QueryClient) {
+  markOld(queryClient, ['library-profiles'], ['request-options'])
+  return queryClient.invalidateQueries({ queryKey: PROFILES })
+}
+
 /** Create a profile, or replace the one with `id`. */
 export function useSaveQualityProfile() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: ({ id, profile }: { id?: string; profile: QualityProfileInput }) =>
       id ? replaceQualityProfile(id, profile) : createQualityProfile(profile),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: PROFILES }),
+    onSuccess: () => profilesChanged(queryClient),
   })
 }
 
@@ -66,6 +73,6 @@ export function useDeleteQualityProfile() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (id: string) => deleteQualityProfile(id),
-    onSuccess: () => queryClient.invalidateQueries({ queryKey: PROFILES }),
+    onSuccess: () => profilesChanged(queryClient),
   })
 }
