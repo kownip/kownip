@@ -1,4 +1,5 @@
-import { useSyncExternalStore } from 'react'
+import { defineKey, readStored, useStored, writeStored } from '@kow/shared'
+import { APP_KEYS } from '../storageKeys'
 
 /** What a swipe across an episode row can do. */
 export type SwipeAction = 'none' | 'play' | 'restart' | 'watched' | 'search'
@@ -20,44 +21,21 @@ export const SWIPE_ACTION_NAMES: Record<SwipeAction, string> = {
 
 export const DEFAULT_SWIPES: SwipeSettings = { 'right-short': 'play', 'right-long': 'restart', 'left-short': 'watched', 'left-long': 'search' }
 
-const KEY = 'kow-swipe-actions'
-const CHANGED = 'kow:swipe-actions'
-
-/** The swipe settings of this browser, each slot checked, defaults for anything missing or unknown. needs moss: a
-    per-user preference, kept in this browser for now (as the poster size). */
-export function readSwipes(): SwipeSettings {
-  let saved: Partial<Record<string, unknown>> = {}
-  try { saved = JSON.parse(localStorage.getItem(KEY) ?? '{}') ?? {} } catch { /* a broken value keeps the defaults */ }
+/** One JSON object with a slot for each swipe. Each slot is checked on its own; the default is kept for any that is missing or unknown. */
+const SWIPES = defineKey<SwipeSettings>(APP_KEYS.swipeActions, DEFAULT_SWIPES, (raw) => {
+  const saved = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>
   const out = { ...DEFAULT_SWIPES }
   for (const slot of SWIPE_SLOTS) {
     const v = saved[slot]
     if (SWIPE_ACTIONS.includes(v as SwipeAction)) out[slot] = v as SwipeAction
   }
   return out
-}
+})
 
-export function saveSwipe(slot: SwipeSlot, action: SwipeAction) {
-  const next = { ...readSwipes(), [slot]: action }
-  try { localStorage.setItem(KEY, JSON.stringify(next)) } catch { /* blocked storage keeps the defaults */ }
-  cached = undefined
-  window.dispatchEvent(new Event(CHANGED))
-}
+/** The swipe settings of this browser. needs moss: a per-user preference, kept in this browser for now (as the poster size). */
+export const readSwipes = (): SwipeSettings => readStored(SWIPES)
 
-// One object per stored value, so useSyncExternalStore sees a stable snapshot.
-let cached: { raw: string | null; value: SwipeSettings } | undefined
-function snapshot(): SwipeSettings {
-  let raw: string | null = null
-  try { raw = localStorage.getItem(KEY) } catch { /* no storage */ }
-  if (!cached || cached.raw !== raw) cached = { raw, value: readSwipes() }
-  return cached.value
-}
-function subscribe(notify: () => void) {
-  window.addEventListener(CHANGED, notify)
-  window.addEventListener('storage', notify)
-  return () => { window.removeEventListener(CHANGED, notify); window.removeEventListener('storage', notify) }
-}
+export const saveSwipe = (slot: SwipeSlot, action: SwipeAction) => writeStored(SWIPES, { ...readSwipes(), [slot]: action })
 
 /** The swipe settings, updated when Preferences (or another tab) changes them. */
-export function useSwipes(): SwipeSettings {
-  return useSyncExternalStore(subscribe, snapshot, () => DEFAULT_SWIPES)
-}
+export const useSwipes = (): SwipeSettings => useStored(SWIPES)[0]

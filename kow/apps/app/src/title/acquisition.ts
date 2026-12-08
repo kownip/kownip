@@ -1,9 +1,10 @@
 // A title's downloads and requests, for the title page: what moss is fetching for each episode (or the film), the
 // actions on it, and the pure mapping from the server's list to one episode's status. The components are in
 // AcquisitionStatus.tsx.
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { ApiError, request, useAuth, useErrorToast, useToast, type components } from '@kow/shared'
+import { ApiError, clearStored, defineKeys, defineTextKey, request, useAuth, useErrorToast, useStored, useToast, writeStored, type components } from '@kow/shared'
+import { APP_KEYS } from '../storageKeys'
 import { downloadsChanged, titleFilesChanged } from '../changed'
 import { continueKeys, seriesEpisodesKeys, seriesProgressKeys, titleKeys } from './queries'
 
@@ -425,27 +426,19 @@ export function useImportRefresh(titleId: string, data: TitleAcquisitionList | u
 
 /* ---- the Download overview setting, per user on this device ---- */
 
-const overviewKey = (userId: string) => `kownip.title.overview.${userId}`
-const overviewListeners = new Set<() => void>()
-const subscribeOverview = (l: () => void) => { overviewListeners.add(l); return () => { overviewListeners.delete(l) } }
-const readOverview = (userId: string | undefined) => {
-  if (!userId) return false
-  try { return localStorage.getItem(overviewKey(userId)) === 'on' } catch { return false }
-}
+const overviewKey = defineKeys((userId) => defineTextKey(APP_KEYS.titleOverviewPrefix + userId, false, (v) => v === 'on', () => 'on'))
 
 export function setOverviewShown(userId: string, on: boolean): void {
-  try {
-    if (on) localStorage.setItem(overviewKey(userId), 'on')
-    else localStorage.removeItem(overviewKey(userId))
-  } catch { /* storage blocked: nothing is kept */ }
-  for (const l of overviewListeners) l()
+  if (on) writeStored(overviewKey(userId), true)
+  else clearStored(overviewKey(userId))
 }
 
 /** Whether the signed-in user shows the Download overview strip, and the switch. Off when nobody is signed in. */
 export function useOverviewSetting(): { userId?: string; shown: boolean; setShown: (on: boolean) => void } {
   const { state } = useAuth()
   const userId = state.status === 'signedIn' ? state.user.id : undefined
-  const shown = useSyncExternalStore(subscribeOverview, () => readOverview(userId))
+  const [stored] = useStored(overviewKey(userId ?? ''))
+  const shown = !!userId && stored
   const setShown = useCallback((on: boolean) => { if (userId) setOverviewShown(userId, on) }, [userId])
   return { userId, shown, setShown }
 }

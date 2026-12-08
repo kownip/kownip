@@ -13,3 +13,14 @@ export const SEARCH_VIEW = defineKey<'list' | 'cards'>('kow.search.view', 'list'
 
 /** The width of the libraries page's server pane, in px. */
 export const LIBRARIES_PANE = defineKey<number>('kow.libraries.pane', 240, (raw) => (typeof raw === 'number' && Number.isFinite(raw) ? raw : undefined))
+
+/** The keys whose check needs a type of their own module: each is defined there, from this string. A key with an id in it
+    (a user, a kind of stream) is a prefix. */
+export const APP_KEYS = {
+  cardSize: 'kow-card-size',
+  swipeActions: 'kow-swipe-actions',
+  slashTip: 'kow.tip.slash',
+  titleOverviewPrefix: 'kownip.title.overview.',
+  keyboardTipSeenPrefix: 'kow.keyboardTip.seen.',
+  homeRowsPrefix: 'kow.home.rows.v1:',
+} as const

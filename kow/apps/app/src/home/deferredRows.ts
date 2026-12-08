@@ -1,3 +1,5 @@
+import { readRaw, storedKeys, writeRaw } from '@kow/shared'
+import { APP_KEYS } from '../storageKeys'
 import type { Title } from './model'
 
 // Keep a small number of shelf requests in flight; visible work jumps ahead of queued prefetches.
@@ -34,7 +36,7 @@ const MAX_AGE = 24 * 60 * 60 * 1000
 
 function readStore(key: string): Store {
   try {
-    const value: unknown = JSON.parse(localStorage.getItem(key) ?? '{}')
+    const value: unknown = JSON.parse(readRaw(key) ?? '{}')
     if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
     return Object.fromEntries(Object.entries(value).filter(([, entry]) =>
       entry && typeof entry === 'object' && typeof entry.updated === 'number' && Date.now() - entry.updated < MAX_AGE && Array.isArray(entry.items))) as Store
@@ -55,32 +57,29 @@ export function cacheRow(storageKey: string, rowKey: string, items: Title[]) {
       entries.pop()
       encoded = JSON.stringify(Object.fromEntries(entries))
     }
-    if (encoded.length * 2 <= MAX_BYTES) localStorage.setItem(storageKey, encoded)
-  } catch { /* Storage is optional or may be full. */ }
+    if (encoded.length * 2 <= MAX_BYTES) writeRaw(storageKey, encoded)
+  } catch { /* A value that cannot be encoded is not cached. */ }
 }
 
 /** The start of every Home row cache key in localStorage (one key per server and user). */
-export const ROW_STORE_PREFIX = 'kow.home.rows.v1:'
+export const ROW_STORE_PREFIX = APP_KEYS.homeRowsPrefix
 
 /** Drops the title from every stored Home row, for every server and user. Returns a function that puts the stored rows
     back as they were. */
 export function dropCachedTitle(titleId: string): () => void {
   const before: Array<[string, string]> = []
-  try {
-    for (const key of Object.keys(localStorage)) {
-      if (!key.startsWith(ROW_STORE_PREFIX)) continue
-      const store = readStore(key)
-      let changed = false
-      for (const row of Object.values(store)) {
-        const items = row.items.filter((t) => t?.id !== titleId)
-        if (items.length !== row.items.length) { row.items = items; changed = true }
-      }
-      if (!changed) continue
-      before.push([key, localStorage.getItem(key)!])
-      localStorage.setItem(key, JSON.stringify(store))
+  for (const key of storedKeys(ROW_STORE_PREFIX)) {
+    const store = readStore(key)
+    let changed = false
+    for (const row of Object.values(store)) {
+      const items = row.items.filter((t) => t?.id !== titleId)
+      if (items.length !== row.items.length) { row.items = items; changed = true }
     }
-  } catch { /* Storage is optional. */ }
+    if (!changed) continue
+    before.push([key, readRaw(key)!])
+    writeRaw(key, JSON.stringify(store))
+  }
   return () => {
-    try { for (const [key, value] of before) localStorage.setItem(key, value) } catch { /* Storage is optional. */ }
+    for (const [key, value] of before) writeRaw(key, value)
   }
 }

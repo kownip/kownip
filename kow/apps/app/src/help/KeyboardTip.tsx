@@ -1,10 +1,14 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { Link, useLocation } from 'react-router'
-import { HelpIcon, Keycap, Preview, Spotlight, Switch, useAuth } from '@kow/shared'
+import { HelpIcon, Keycap, Preview, Spotlight, Switch, defineKeys, defineTextKey, readStored, useAuth, writeStored } from '@kow/shared'
+import { APP_KEYS } from '../storageKeys'
 import { useHelpButton } from './helpButton'
 import { KEYS, KeyList } from './KeyList'
 import { KeypressTipContent, TIP_VISIBLE_MS, type TipKind } from './KeypressTipContent'
 import './KeyboardTip.css'
+
+/** A tip was shown to this user: the id is the user and the kind. Stored as '1'. */
+const tipSeen = defineKeys((id) => defineTextKey(APP_KEYS.keyboardTipSeenPrefix + id, false, (v) => !!v, () => '1'))
 
 /** Where the keyboard help does not belong: the sign-in page, the admin portal (its own shell) and the player. */
 const ELSEWHERE = /^\/(login|admin|watch)(\/|$)/
@@ -104,11 +108,10 @@ function KeypressTip({ userId, helpShown, ready, disabled }: {
       const show = (event as CustomEvent<boolean | 'episode' | 'summary'>).detail
       if (!show || hint) return
       const kind = show === 'episode' || show === 'summary' ? show : 'poster'
-      const key = `kow.keyboardTip.seen.${userId}.${kind}`
-      if (seen.current.has(kind)) return
-      try { if (localStorage.getItem(key)) return } catch { /* Keep the in-memory record if storage is unavailable. */ }
+      const key = tipSeen(`${userId}.${kind}`)
+      if (seen.current.has(kind) || readStored(key)) return
       seen.current.add(kind)
-      try { localStorage.setItem(key, '1') } catch { /* The tip remains usable without browser storage. */ }
+      writeStored(key, true)
       setHint(kind)
       dismissLater()
     }
