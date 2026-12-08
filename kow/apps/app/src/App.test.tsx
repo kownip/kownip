@@ -5,6 +5,7 @@ import { MemoryRouter, useLocation } from 'react-router'
 import { AuthProvider } from '@kow/shared'
 import { AppRoutes } from './App'
 import { loungeEnabled, setLoungeEnabled } from './lounge/enabled'
+import { seriesFixtureAnswer } from './title/seriesFixture'
 
 const admin = { id: 'u1', username: 'ada', display_name: 'Ada Lovelace', is_admin: true }
 const viewer = { id: 'u2', username: 'bo', display_name: 'Bo', is_admin: false }
@@ -17,7 +18,7 @@ function moss(routes: Record<string, () => Response>) {
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
       const make = routes[`${init?.method ?? 'GET'} ${url}`]
-      return make ? make() : json(200, { items: [] }) // an empty list is what moss answers for rows and shortcuts
+      return make ? make() : seriesFixtureAnswer(url) ?? json(200, { items: [] }) // an empty list is what moss answers for rows and shortcuts
     }),
   )
 }

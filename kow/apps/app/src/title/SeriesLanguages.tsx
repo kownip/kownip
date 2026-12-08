@@ -1,6 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { AudioIcon, Select, SubtitlesIcon, request, useToast } from '@kow/shared'
-import { demoFile, isDemo } from './demo'
 
 type SeriesLanguagesDoc = { version: 1; audioLanguage?: string; subtitleLanguage?: string }
 const path = (id: string) => `/api/v1/me/preferences/${encodeURIComponent(`series-playback-${id}`)}`
@@ -13,7 +12,6 @@ const label = (code?: string) => {
 const pending = new Map<string, Promise<unknown>>()
 
 async function load(id: string): Promise<SeriesLanguagesDoc> {
-  if (isDemo(id)) return { version: 1 }
   await pending.get(id)?.catch(() => {})
   try { return (await request<{ value: SeriesLanguagesDoc }>(path(id))).value }
   catch (err) { if (err && typeof err === 'object' && 'status' in err && err.status === 404) return { version: 1 }; throw err }
@@ -24,12 +22,8 @@ export function SeriesLanguages({ id }: { id: string }) {
   const client = useQueryClient()
   const toast = useToast()
   const doc = useQuery({ queryKey: key(id), queryFn: () => load(id), staleTime: Infinity })
-  const inventory = useQuery({ queryKey: ['series-languages', id], queryFn: async () => {
-    if (isDemo(id)) return { audio: demoFile.tracks.filter((t) => t.type === 'audio' && t.language).map((t) => t.language!), subtitle: demoFile.tracks.filter((t) => t.type === 'subtitle' && t.language).map((t) => t.language!) }
-    return request<{ audio: string[]; subtitle: string[] }>(`/api/v1/series/${encodeURIComponent(id)}/languages`)
-  } })
+  const inventory = useQuery({ queryKey: ['series-languages', id], queryFn: () => request<{ audio: string[]; subtitle: string[] }>(`/api/v1/series/${encodeURIComponent(id)}/languages`) })
   const save = (field: 'audioLanguage' | 'subtitleLanguage', value?: string) => {
-    if (isDemo(id)) { toast("Series language defaults aren't available in the demo"); return }
     const next: SeriesLanguagesDoc = { ...(client.getQueryData<SeriesLanguagesDoc>(key(id)) ?? { version: 1 }), [field]: value }
     void client.cancelQueries({ queryKey: key(id) })
     client.setQueryData(key(id), next)

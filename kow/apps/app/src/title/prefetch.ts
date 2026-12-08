@@ -1,6 +1,5 @@
 import type { QueryClient } from '@tanstack/react-query'
 import { ApiError, getConfig, posterSrc, request, type components } from '@kow/shared'
-import { demoTitle } from './demo'
 import type { LoadedTitle } from './TitleDetail'
 
 type Movie = components['schemas']['Movie']
@@ -8,8 +7,6 @@ type Series = components['schemas']['Series']
 
 /** A title id is a movie or a series; moss answers 404 for the other kind. */
 export async function loadTitle(id: string): Promise<LoadedTitle> {
-  const demo = demoTitle(id)
-  if (demo) return demo
   try {
     return { kind: 'movie', movie: await request<Movie>(`/api/v1/movies/${encodeURIComponent(id)}`) }
   } catch (err) {
@@ -24,7 +21,7 @@ export async function loadTitle(id: string): Promise<LoadedTitle> {
 export async function prefetchTitle(client: QueryClient, id: string): Promise<void> {
   await client.prefetchQuery({ queryKey: ['title', id], queryFn: () => loadTitle(id) })
   const t = client.getQueryData<LoadedTitle>(['title', id])
-  if (!t || t.art) return // an invented title's picture is a gradient, which has nothing to load
+  if (!t) return
   const info = t.kind === 'movie' ? t.movie : t.series
   const src = posterSrc(info.backdrop_url ?? info.poster_url, getConfig().apiBase)
   if (!src) return

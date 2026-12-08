@@ -7,7 +7,6 @@ import { Drawer } from '@kow/shared'
 import { TitlePage } from './TitlePages'
 import { arrivedByCard } from './transition'
 import { loadTitle } from './prefetch'
-import { demoTitle } from './demo'
 import './TitleSheet.css'
 
 /** True inside the title sheet: the page draws no top bar, and leaves the scroll to the sheet. */
@@ -18,7 +17,7 @@ export const useInTitleSheet = () => useContext(InSheet)
     the top of the content, Escape, the backdrop, or Back. The episode sheet opens over it. */
 export function TitleSheet({ onClose }: { onClose: () => void }) {
   const { id = '' } = useParams()
-  const res = useQuery({ queryKey: ['title', id], queryFn: () => loadTitle(id), initialData: demoTitle(id) })
+  const res = useQuery({ queryKey: ['title', id], queryFn: () => loadTitle(id) })
   const name = res.data ? (res.data.kind === 'movie' ? res.data.movie.title : res.data.series.title) : 'Title'
   // A card that grows into the sheet's picture is the motion: the sheet does not slide in as well.
   return (

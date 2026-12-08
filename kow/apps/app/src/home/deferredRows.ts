@@ -1,4 +1,4 @@
-import type { Title } from './mock'
+import type { Title } from './model'
 
 // Keep a small number of shelf requests in flight; visible work jumps ahead of queued prefetches.
 type Job = { key: string; priority: number; run: () => Promise<unknown>; resolve: (value: unknown) => void; reject: (error: unknown) => void }

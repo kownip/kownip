@@ -43,7 +43,7 @@ function video() {
 test('HLS.js owns loading and is destroyed when the source changes or player closes', () => {
   vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(chrome)
   const el = video(), failed = vi.fn()
-  const dispose = attachPlayback(el, '/stream.m3u8', true, failed)
+  const dispose = attachPlayback(el, '/stream.m3u8', failed)
   const hls = mock.instances[0]!
   expect(hls.attachMedia).toHaveBeenCalledWith(el)
   expect(hls.loadSource).toHaveBeenCalledWith('/stream.m3u8')
@@ -60,14 +60,11 @@ test('HLS.js owns loading and is destroyed when the source changes or player clo
   expect(el.load).toHaveBeenCalledOnce()
 })
 
-test('Safari attaches directly, as do non-HLS demo sources on Chromium', () => {
+test('Safari attaches directly', () => {
   vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(safari)
   const el = video()
-  attachPlayback(el, '/stream.m3u8', true, vi.fn())()
-  expect(mock.instances).toHaveLength(0)
-  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(chrome)
-  const dispose = attachPlayback(el, '/demo.webm', false, vi.fn())
-  expect(el.getAttribute('src')).toBe('/demo.webm')
+  const dispose = attachPlayback(el, '/stream.m3u8', vi.fn())
+  expect(el.getAttribute('src')).toBe('/stream.m3u8')
   expect(mock.instances).toHaveLength(0)
   dispose()
 })

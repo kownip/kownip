@@ -370,7 +370,7 @@ describe('PlayerHost', () => {
     Object.defineProperty(video(), 'textTracks', { configurable: true, get: () => list })
     return { eng, spa }
   }
-  afterEach(() => { vi.mocked(loadFiles).mockImplementation(async () => ({ files: [] })); vi.mocked(requestPlayback).mockReset().mockImplementation(async () => ({ url: '/stream/a.m3u8', mode: 'remux', tracks: { audio: 1 } }) as Awaited<ReturnType<typeof requestPlayback>>) })
+  afterEach(() => { vi.mocked(loadFiles).mockImplementation(async () => ({ kind: 'movie', files: [] })); vi.mocked(requestPlayback).mockReset().mockImplementation(async () => ({ url: '/stream/a.m3u8', mode: 'remux', tracks: { audio: 1 } }) as Awaited<ReturnType<typeof requestPlayback>>) })
 
   it("Safari's own full-screen player (iPhone): only the picked track shows while in it, all go back on leaving, and the stream is not reloaded", async () => {
     const { eng, spa } = await withTwoSubtitles()
@@ -477,7 +477,7 @@ describe('a file that moss is still preparing', () => {
     await run(5000)
     expect(requestPlayback).toHaveBeenCalledTimes(2)
     expect(vi.mocked(requestPlayback).mock.calls[1]).toEqual(vi.mocked(requestPlayback).mock.calls[0])
-    expect(attachPlayback).toHaveBeenCalledWith(video(), '/stream/a.m3u8', true, expect.any(Function))
+    expect(attachPlayback).toHaveBeenCalledWith(video(), '/stream/a.m3u8', expect.any(Function))
     expect(screen.queryByText('Preparing this file for its first play…')).toBeNull()
   })
 
@@ -506,7 +506,7 @@ describe('a file whose source is not available', () => {
   const ok = { url: '/stream/a.m3u8', mode: 'remux', tracks: { audio: 1 } } as Awaited<ReturnType<typeof requestPlayback>>
   afterEach(() => {
     vi.mocked(requestPlayback).mockReset().mockImplementation(async () => ok)
-    vi.mocked(loadFiles).mockReset().mockImplementation(async () => ({ files: [] }))
+    vi.mocked(loadFiles).mockReset().mockImplementation(async () => ({ kind: 'movie', files: [] }))
   })
 
   it.each([
@@ -546,7 +546,7 @@ describe('a file whose source is not available', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }))
     await advance(0)
     expect(requestPlayback).toHaveBeenCalledTimes(2)
-    expect(attachPlayback).toHaveBeenCalledWith(video(), '/stream/a.m3u8', true, expect.any(Function))
+    expect(attachPlayback).toHaveBeenCalledWith(video(), '/stream/a.m3u8', expect.any(Function))
   })
 })
 

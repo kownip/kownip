@@ -2,7 +2,7 @@
 // them at once. Shared by the wide billboard and the phone hero.
 import type { QueryClient } from '@tanstack/react-query'
 import { getConfig, posterSrc, request, type components } from '@kow/shared'
-import type { Title } from './mock'
+import type { Title } from './model'
 
 export type HeroDetail = components['schemas']['Movie'] | components['schemas']['Series']
 export type ReadyHero = { detail?: HeroDetail; art: string; logo?: string; backdrop?: string }

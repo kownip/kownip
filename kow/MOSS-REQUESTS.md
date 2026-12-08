@@ -285,7 +285,7 @@ column, slow for rare genres); a `collection_id` filter is index-backed for `add
 `shortcuts/{id}/rows` endpoint (a client applies the shortcut's filter to `/rows/{id}`); Postgres and 1M-title
 timing are untested. Old per-library cursors now answer 400 `invalid_cursor`.
 
-Merged into moss `main` (spec 0.30.0). Until the pin includes this, KOW's Home keeps its mock rows (`apps/app/src/home/mock.ts`).
+Merged into moss `main` (spec 0.30.0). KOW's Home reads these rows.
 
 
 ## Worker detail on running tasks (2026-11-09)

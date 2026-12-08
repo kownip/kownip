@@ -1,6 +1,5 @@
-import { getConfig, mockMessage, request, type components } from '@kow/shared'
+import { getConfig, request, type components } from '@kow/shared'
 import { codecsFor, playbackProbe } from './capabilities'
-import { DemoError, demoProgress, isDemo } from './demo'
 
 export type Progress = Pick<components['schemas']['Progress'], 'position_ms' | 'duration_ms' | 'watched'> & Partial<Pick<components['schemas']['Progress'], 'item_id' | 'updated_at'>>
 
@@ -76,7 +75,6 @@ export function preferencesOf(choice: PlayChoice): { preferences?: components['s
 
 /** Asks moss how to play an item with the viewer's choices. */
 export function requestPlayback(itemId: string, choice: PlayChoice = {}) {
-  if (isDemo(itemId)) return Promise.reject(new DemoError(mockMessage('Play')))
   return request<components['schemas']['PlaybackResponse']>(`/api/v1/items/${encodeURIComponent(itemId)}/playback`, {
     method: 'POST',
     body: {
@@ -91,8 +89,7 @@ export function requestPlayback(itemId: string, choice: PlayChoice = {}) {
 
 /** Saves the original file of a movie or an episode to the device. moss gives a signed link (relative to the server);
     the link answers with `Content-Disposition: attachment`, so a click on an anchor saves the file and the page stays. */
-export async function downloadFile(itemId: string, fileId: string): Promise<void> {
-  if (isDemo(itemId)) throw new DemoError(mockMessage('Download'))
+export async function downloadFile(fileId: string): Promise<void> {
   const res = await request<components['schemas']['FileDownload']>(`/api/v1/files/${encodeURIComponent(fileId)}/download`, { method: 'POST' })
   const link = document.createElement('a')
   link.href = `${getConfig().apiBase}${res.url}`
@@ -104,7 +101,6 @@ export async function downloadFile(itemId: string, fileId: string): Promise<void
 }
 
 export async function loadProgress(itemId: string): Promise<Progress | null> {
-  if (isDemo(itemId)) return demoProgress(itemId)
   try {
     return await request<Progress>(`/api/v1/items/${encodeURIComponent(itemId)}/progress`)
   } catch (err) {
@@ -115,7 +111,6 @@ export async function loadProgress(itemId: string): Promise<Progress | null> {
 
 /** Marks an item watched, or clears that and its progress when it already was. */
 export function setWatched(itemId: string, watched: boolean, durationMs: number): Promise<unknown> {
-  if (isDemo(itemId)) return Promise.reject(new DemoError(mockMessage(watched ? 'Mark watched' : 'Mark unwatched')))
   const path = `/api/v1/items/${encodeURIComponent(itemId)}/progress`
   return watched
     ? request(path, { method: 'PUT', body: { position_ms: durationMs, duration_ms: durationMs, watched: true } })
@@ -124,7 +119,6 @@ export function setWatched(itemId: string, watched: boolean, durationMs: number)
 
 /** Saves where the viewer is in an item; past nine tenths it counts as watched. */
 export function saveProgress(itemId: string, positionMs: number, durationMs: number): Promise<unknown> {
-  if (isDemo(itemId)) return Promise.resolve()
   return request(`/api/v1/items/${encodeURIComponent(itemId)}/progress`, {
     method: 'PUT', body: { position_ms: positionMs, duration_ms: durationMs, watched: positionMs > durationMs * 0.9 },
   })
@@ -137,7 +131,6 @@ const subtitleKey = (itemId: string) => `item-subtitle-${itemId}`
 const subtitleWrites = new Map<string, Promise<unknown>>()
 /** Rejects when the read fails, so a failure is not kept as "no saved choice". */
 async function readItemChoices(itemId: string): Promise<ItemChoices | undefined> {
-  if (isDemo(itemId)) return undefined
   await subtitleWrites.get(itemId)?.catch(() => {})
   try {
     const res = await request<{ value: ItemChoices }>(`/api/v1/me/preferences/${encodeURIComponent(subtitleKey(itemId))}`)
@@ -163,7 +156,6 @@ export async function loadItemAudio(itemId: string): Promise<string | null> {
   return typeof doc?.audioLanguage === 'string' && doc.audioLanguage.trim() ? doc.audioLanguage : null
 }
 function updateItemChoices(itemId: string, change: Partial<ItemChoices>): Promise<unknown> {
-  if (isDemo(itemId)) return Promise.resolve()
   const previous = subtitleWrites.get(itemId) ?? Promise.resolve()
   const next = previous.catch(() => {}).then(async () => {
     // Read directly: readItemChoices waits for the write queue, which includes this write.

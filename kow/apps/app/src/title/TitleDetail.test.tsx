@@ -625,15 +625,6 @@ test('with title open off, opening a title does not warm', async () => {
   expect(warms).toEqual([])
 })
 
-test('a demo title asks nothing', async () => {
-  const warms = stubFastStart({ hover: true, title_open: true })
-  mount({ kind: 'movie', movie: { ...(movie as { movie: object }).movie, id: 't1' } } as unknown as LoadedTitle, null)
-  await screen.findByRole('button', { name: /^Play/ })
-  await new Promise((resolve) => setTimeout(resolve, 50))
-  expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith('/api/v1/fast-start'))).toBe(false)
-  expect(warms).toEqual([])
-})
-
 test('the breadcrumb library name links to the library page', async () => {
   mount(movie, null)
   const link = await screen.findByRole('link', { name: 'Films' })

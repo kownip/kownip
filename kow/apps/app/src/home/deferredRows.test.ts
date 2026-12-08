@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'vitest'
 import { cacheRow, prioritizeRow, readCachedRow, scheduleRow } from './deferredRows'
-import type { Title } from './mock'
+import type { Title } from './model'
 
 afterEach(() => localStorage.clear())
 

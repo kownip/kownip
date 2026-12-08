@@ -1,6 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
 import { request, useAuth, type components } from '@kow/shared'
-import { isDemo } from './demo'
 
 type SeriesMonitoring = components['schemas']['SeriesMonitoring']
 
@@ -20,7 +19,7 @@ export function isWanted(data: SeriesMonitoring, seasonNumber: number, number: n
     else `on` is false and nothing is loaded. The Monitoring dialog (MonitoringDialog.tsx) changes the flags. */
 export function useSeriesMonitoring(seriesId: string) {
   const { state } = useAuth()
-  const on = state.status === 'signedIn' && state.user.is_admin && !isDemo(seriesId)
+  const on = state.status === 'signedIn' && state.user.is_admin
   const query = useQuery({ queryKey: monitoringKey(seriesId), queryFn: () => loadSeriesMonitoring(seriesId), enabled: on })
   const data = on ? query.data : undefined
 

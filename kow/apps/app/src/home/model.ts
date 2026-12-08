@@ -1,0 +1,27 @@
+/** A card on Home: a title or a continue-watching entry, built from moss answers in `useHomeRows.ts`. */
+export interface Title {
+  id: string
+  title: string
+  year: number
+  kind: 'movie' | 'series'
+  genres: string[]
+  hue: number
+  meta: string
+  offline?: boolean
+  /** The poster URL (resolve with posterSrc). Without it the card paints `art()`. */
+  poster?: string
+  /** A movie with a file. A title that leaves it out is treated as playable. */
+  playable?: boolean
+  /** For a continue-watching card: the item to play (the movie, or the episode it is on). */
+  playId?: string
+  resume?: { label: string; pos: number; left: string }
+}
+
+/** How many cards a row shows before it ends in the "Browse all" card. */
+export const MAX_ROW = 8
+
+/** The art of a title with no picture, or while its picture loads: the plain ground colour. A drawn placeholder costs
+    paint time on every card and tells the viewer nothing. */
+export function art(): string {
+  return 'var(--ground)'
+}

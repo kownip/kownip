@@ -1,6 +1,6 @@
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { ApiError, getRow, request, type components, type TitleListItem, type TitlePage } from '@kow/shared'
-import type { Title } from './mock'
+import type { Title } from './model'
 import { cacheRow, readCachedRow } from './deferredRows'
 
 /** The moss rows Home shows, in order: the row id is the endpoint's, the name is what the shelf says. */
@@ -18,7 +18,7 @@ function hueOf(text: string): number {
   return h
 }
 
-/** A moss title as the Home card draws it. Fields moss does not have (tags, a second line) stay empty. */
+/** A moss title as the Home card draws it. The second line is its first two genres. */
 export function toCard(t: TitleListItem): Title {
   const hue = hueOf(t.title)
   return {
@@ -26,11 +26,8 @@ export function toCard(t: TitleListItem): Title {
     title: t.title,
     year: t.year ?? 0,
     kind: t.kind,
-    lib: t.library_id ?? '',
     genres: t.genres,
-    tags: [],
     hue,
-    variant: (hue % 4) as Title['variant'],
     meta: t.genres.slice(0, 2).join(', '),
     poster: t.poster_url,
     playable: t.playable,
@@ -105,7 +102,7 @@ async function resumeCard(c: ContinueItem, priority: RequestPriority): Promise<T
   const base = (t: { id: string; library_id: string; title: string; year?: number; genres?: string[]; poster_url?: string }, kind: Title['kind'], still?: string) => {
     const hue = hueOf(t.title)
     const genres = t.genres ?? []
-    return { id: t.id, title: t.title, year: t.year ?? 0, kind, lib: t.library_id, genres, tags: [], hue, variant: (hue % 4) as Title['variant'], meta: genres.slice(0, 2).join(', '), poster: still ?? t.poster_url, playId: c.item_id }
+    return { id: t.id, title: t.title, year: t.year ?? 0, kind, genres, hue, meta: genres.slice(0, 2).join(', '), poster: still ?? t.poster_url, playId: c.item_id }
   }
   try {
     const movie = await request<components['schemas']['Movie']>(`/api/v1/movies/${encodeURIComponent(c.item_id)}`, { priority })

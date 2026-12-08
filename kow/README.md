@@ -90,5 +90,5 @@ Supported non-Safari browsers, including Chrome and Firefox, use HLS.js through
 Media Source Extensions. Safari and iOS browsers keep native HLS; browsers without HLS.js
 support also use the native path. Codec capabilities sent to the server are probed
 against the selected transport (MP4/MSE for HLS.js, native HLS otherwise).
-Non-HLS demo clips play directly in the video element. Subtitle documents are
+Subtitle documents are
 still drawn by kownip with the viewer's Preferences styles.

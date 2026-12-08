@@ -5,7 +5,6 @@ import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from '
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { ApiError, request, useAuth, useErrorToast, useToast, type components } from '@kow/shared'
 import { downloadsChanged, titleFilesChanged } from '../changed'
-import { isDemo } from './demo'
 
 type Schemas = components['schemas']
 /** What the download client says about a grab now. `checking`: the built-in Usenet engine checks the release
@@ -35,10 +34,10 @@ export const loadTitleAcquisition = (titleId: string) => request<TitleAcquisitio
 /** Read again every few seconds while anything is on the way; stop when nothing is. */
 export const pollInterval = (data: TitleAcquisitionList | undefined): number | false => (data && data.items.length > 0 ? acquisitionTiming.pollMs : false)
 
-/** The title's downloads and requests. Off for an invented title and when nobody is signed in. */
+/** The title's downloads and requests. Off when nobody is signed in. */
 export function useTitleAcquisition(titleId: string | undefined) {
   const { state } = useAuth()
-  const on = !!titleId && !isDemo(titleId) && state.status === 'signedIn'
+  const on = !!titleId && state.status === 'signedIn'
   return useQuery({
     queryKey: acquisitionKey(titleId ?? ''),
     queryFn: () => loadTitleAcquisition(titleId!),

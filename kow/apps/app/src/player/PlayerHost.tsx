@@ -5,7 +5,6 @@ import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, OpenPlayerIcon, PauseIcon, PlayIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, Menu, Preview, QualityIcon, SubtitlesIcon, VolumeIcon, getConfig, usePhoneLayout } from '@kow/shared'
 import { KeyList } from '../help/KeyList'
 import { loadFiles } from '../title/api'
-import { demoFile, isDemo } from '../title/demo'
 import { PROFILE, QUALITIES, requestPlayback, saveProgress, loadSubtitle, saveSubtitle, loadItemAudio, saveItemAudio, clearItemAudio, clearItemSubtitle, type Quality, type SubtitlePick } from '../title/playback'
 import { audioChoices, subtitleChoices } from '../title/specs'
 
@@ -59,19 +58,6 @@ const LATE_MS = 700 // how long a shortcut's animations wait for the controls to
 /** What is playing. The id is moss's item id; the rest is what the page says about it. */
 /** The subtitle moss chose: a text track (ass, vtt) in segments, or a pgs track as one raw document. */
 interface ShownSubtitle { format: 'ass' | 'pgs' | 'vtt'; segments?: SubtitleSegments; url?: string }
-
-/** The demo's ASS track, served as segments from the app's own files: a playlist with one segment as long as the demo video,
-    the script header, and that segment's `Dialogue:` lines. */
-const DEMO_SUBTITLE: ShownSubtitle = {
-  format: 'ass',
-  segments: {
-    playlist_url: './demo/subtitles/playlist.m3u8',
-    segment_url: './demo/subtitles/{index}.ass',
-    first_index: 0,
-    lookback_ms: 30000,
-    header_url: './demo/subtitles/header.ass',
-  },
-}
 
 interface Session { id: string; title: string; sub: string; start: number; subtitle?: SubtitlePick }
 
@@ -338,16 +324,15 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const transport = useMemo(() => make(() => video.current), [make])
   useRoomPresence(session.id, driven)
 
-  const demo = isDemo(session.id)
   // Outside a Lounge Room an episode that ends offers the next one (in a room, moss runs Up Next).
   const playTitle = useRawPlay()
   const solo = !(driven && lounge?.room)
   const [ended, setEnded] = useState(false)
   const [nextDeclined, setNextDeclined] = useState(false)
-  const nextUp = useQuery({ queryKey: ['next-episode', session.id], queryFn: () => findNext(session.id), enabled: !demo && solo, staleTime: 60_000 })
+  const nextUp = useQuery({ queryKey: ['next-episode', session.id], queryFn: () => findNext(session.id), enabled: solo, staleTime: 60_000 })
   const playNext = () => { const n = nextUp.data; if (n) { save(); playTitle({ id: n.id, title: n.title, sub: n.sub }) } }
   const [fetched, setFetched] = useState<{ url: string }>()
-  const src = demo ? './demo/sample.webm' : fetched?.url
+  const src = fetched?.url
   const [failed, setFailed] = useState<PlaybackFailure>()
   const [tries, setTries] = useState(0)
   const [preparing, setPreparing] = useState(false) // moss answered `preparing`: the file's first probe still runs
@@ -407,16 +392,15 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   // The subtitle moss chose for this stream (null when it chose none), and the number of the track that shows (0 for none).
   // A text track (ass, vtt) comes in segments; a pgs track is one raw document at `url`, which kow does not draw.
   const [subtitle, setSubtitle] = useState<ShownSubtitle | null>(null)
-  const [activeSub, setActiveSub] = useState(() => (demo ? demoFile.tracks.find((t) => t.type === 'subtitle')?.number ?? 0 : 0))
-  const sub = demo ? (activeSub ? DEMO_SUBTITLE : null) : subtitle
+  const [activeSub, setActiveSub] = useState(0)
   const files = useQuery(filesQuery(session.id))
   const choices = subtitleChoices(files.data?.files.find((f) => f.playable) ?? files.data?.files[0])
   // No retry, as for the files: the stream waits for both, and it starts without a saved choice.
-  const savedSubtitle = useQuery({ queryKey: ['item-subtitle', session.id], queryFn: () => loadSubtitle(session.id), enabled: !demo, retry: false })
-  const savedAudio = useQuery({ queryKey: ['item-audio', session.id], queryFn: () => loadItemAudio(session.id), enabled: !demo, retry: false })
+  const savedSubtitle = useQuery({ queryKey: ['item-subtitle', session.id], queryFn: () => loadSubtitle(session.id), retry: false })
+  const savedAudio = useQuery({ queryKey: ['item-audio', session.id], queryFn: () => loadItemAudio(session.id), retry: false })
   const [initialPick, setInitialPick] = useState(false)
   useEffect(() => {
-    if (initialPick || (!demo && (savedSubtitle.isPending || savedAudio.isPending || files.isPending))) return
+    if (initialPick || savedSubtitle.isPending || savedAudio.isPending || files.isPending) return
     // Initialize once after both the saved choice and the current file have loaded.
     // eslint-disable-next-line react-hooks/set-state-in-effect
     setInitialPick(true)
@@ -425,7 +409,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     const saved = savedSubtitle.data
     const file = files.data?.files.find((f) => f.playable) ?? files.data?.files[0]
     if ('off' in saved.pick || (file?.id === saved.fileId && choices.some((c) => ('track' in saved.pick && !c.picture && c.number === saved.pick.track) || ('burn' in saved.pick && c.picture && c.number === saved.pick.burn)))) setPick(saved.pick)
-  }, [demo, savedSubtitle.isPending, savedSubtitle.data, savedAudio.isPending, savedAudio.data, files.isPending, files.data, session.subtitle]) // eslint-disable-line react-hooks/exhaustive-deps
+  }, [savedSubtitle.isPending, savedSubtitle.data, savedAudio.isPending, savedAudio.data, files.isPending, files.data, session.subtitle]) // eslint-disable-line react-hooks/exhaustive-deps
 
   // Moss picks an audio track by language, so a track without one cannot be asked for. The menu shows only when there is a choice.
   const audios = audioChoices(files.data?.files.find((f) => f.playable) ?? files.data?.files[0])
@@ -469,10 +453,10 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const nativeFull = useNativeFullscreen(video)
   const away = cast.wireless || nativeFull
   const textSubs = useMemo(() => subtitleChoices(file).filter((c) => !c.picture), [file])
-  useStreamSubtitles(video, away, textSubs, sub ? activeSub : 0)
+  useStreamSubtitles(video, away, textSubs, subtitle ? activeSub : 0)
   useEffect(() => {
     const was = applied.current
-    if (demo || !initialPick || (was && was.quality === quality && was.audio === audioPick && JSON.stringify(was.pick) === JSON.stringify(pick))) return
+    if (!initialPick || (was && was.quality === quality && was.audio === audioPick && JSON.stringify(was.pick) === JSON.stringify(pick))) return
     let live = true
     const stop = new AbortController()
     let told = false
@@ -548,17 +532,17 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
 
       })
     return () => { live = false; stop.abort(); setPreparing(false) }
-  }, [session.id, tries, demo, quality, pick, audioPick, initialPick, queryClient])
+  }, [session.id, tries, quality, pick, audioPick, initialPick, queryClient])
 
   const save = useCallback(() => {
     const el = video.current
-    if (!el || demo || lounge?.passOnly || !el.duration || !el.currentTime) return
+    if (!el || lounge?.passOnly || !el.duration || !el.currentTime) return
     void saveProgress(session.id, Math.round(el.currentTime * 1000), Math.round(el.duration * 1000)).then(() => {
       void queryClient.invalidateQueries({ queryKey: ['progress', session.id] })
       void queryClient.invalidateQueries({ queryKey: ['series-progress'] })
       watchChanged(queryClient)
     }).catch(() => {})
-  }, [session.id, demo, queryClient, lounge?.passOnly])
+  }, [session.id, queryClient, lounge?.passOnly])
 
   // Save while it plays, and drop the stream when this unmounts: a removed <video> can keep fetching until it is collected.
   useEffect(() => {
@@ -571,8 +555,8 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   useEffect(() => {
     const el = video.current
     if (!el || !src) return
-    return attachPlayback(el, src, !demo, setFailed)
-  }, [src, demo, fetched])
+    return attachPlayback(el, src, setFailed)
+  }, [src, fetched])
 
   useEffect(() => {
     if (!intro) return
@@ -713,7 +697,6 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   }
   const pickSub = (c: { number: number; language?: string; picture: boolean } | 'off') => {
     const n = c === 'off' ? 0 : c.number
-    if (demo) { setActiveSub(n); return }
     want.current = n === activeSub ? undefined : n || undefined
     const next: SubtitlePick = c === 'off' ? { off: true } : c.picture ? { burn: c.number } : { track: c.number }
     setPick(next)
@@ -816,10 +799,10 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
         onVolumeChange={(e) => setVolume(e.currentTarget.volume)} onWaiting={() => setWaiting(true)} onSeeking={() => setSeeking(true)} onSeeked={() => setSeeking(false)} onPlaying={() => { setWaiting(false); setSeeking(false); setStarted(true); setRolling(true) }} onCanPlay={() => setWaiting(false)}
         onError={(e) => setFailed(mediaFailure(e.currentTarget.error))} />
 
-      <ManifestSubtitles video={video} segments={sub?.format === 'vtt' ? sub.segments : undefined} away={away}
+      <ManifestSubtitles video={video} segments={subtitle?.format === 'vtt' ? subtitle.segments : undefined} away={away}
         onFail={() => setToast("Couldn't load the subtitles")} />
-      {sub?.format === 'ass' && sub.segments && !away && (
-        <Subtitles key={full ? 'full' : 'mini'} video={video} segments={sub.segments}
+      {subtitle?.format === 'ass' && subtitle.segments && !away && (
+        <Subtitles key={full ? 'full' : 'mini'} video={video} segments={subtitle.segments}
           onFallback={() => setToast("Couldn't draw the subtitles in the file's own look")}
           onFail={() => setToast("Couldn't load the subtitles")} />
       )}

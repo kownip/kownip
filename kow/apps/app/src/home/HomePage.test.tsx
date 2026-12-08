@@ -6,6 +6,7 @@ import { AuthProvider, createQueryClient, installInputModality } from '@kow/shar
 import { AppRoutes } from '../App'
 import { deleteTitleNow } from '../title/dropTitle'
 import { PlayerProvider } from '../player/PlayerHost'
+import { seriesAnswer, seriesFixtureAnswer } from '../title/seriesFixture'
 import { resetWarmed } from '../fast-start/warm'
 
 let uninstallModality: () => void
@@ -58,10 +59,12 @@ async function home(withPlayer = false, continueGate?: Promise<void>, backdrop =
       { item_id: 't2', title: 'Saltmarsh', year: 2023, position_ms: 1_000_000, duration_ms: 6_800_000, updated_at: '2026-11-03T00:00:00Z', next_episode: null },
     ].filter((entry) => !gone.has(entry.item_id === 'e1' ? 't1' : entry.item_id)) }) }
     if (path.includes('/api/v1/movies/e1')) return new Response(JSON.stringify({ error: { code: 'not_found', message: 'no such movie' } }), { status: 404 })
-    if (path.includes('/api/v1/movies/t2')) { await laterCardGate; return json({ id: 't2', library_id: 'l1', title: 'Saltmarsh', year: 2023, genres: ['Thriller'], overview: 'A long synopsis.', poster_url: '/api/v1/images/t2', ...(backdrop ? { backdrop_url: '/api/v1/images/backdrop' } : {}), ...(withLogo ? { logo_url: '/api/v1/images/logo' } : {}) }) }
-    if (path.includes('/api/v1/episodes/e1')) return json({ id: 'e1', series_id: 't1', season_id: 's2', number: 4, files: [] })
-    if (path.includes('/api/v1/series/t1/progress')) return json({ items: [], next_episode_id: 'e1' })
-    if (path.includes('/api/v1/series/t1')) return json({ id: 't1', library_id: 'l1', title: 'Ashfall Tapes', year: 2024, genres: ['Drama'], overview: 'A box of tapes turns up in the ash.', poster_url: '/api/v1/images/t1', ...(initialBackdrop ? { backdrop_url: '/api/v1/images/initial' } : {}), seasons: [{ id: 's2', number: 2 }] })
+    if (path.includes('/api/v1/movies/t2')) { await laterCardGate; return json({ id: 't2', library_id: 'l1', title: 'Saltmarsh', year: 2023, genres: ['Thriller'], overview: 'A long synopsis.', ratings: [], files: [], keywords: [], production_companies: [], production_countries: [], spoken_languages: [], poster_url: '/api/v1/images/t2', ...(backdrop ? { backdrop_url: '/api/v1/images/backdrop' } : {}), ...(withLogo ? { logo_url: '/api/v1/images/logo' } : {}) }) }
+    if (path.includes('/api/v1/episodes/e1')) return json({ id: 'e1', series_id: 't1', season_id: 't1-s2', number: 4, files: [] })
+    if (path.endsWith('/api/v1/series/t1')) return json(seriesAnswer({ overview: 'A box of tapes turns up in the ash.', genres: ['Drama'], ...(initialBackdrop ? { backdrop_url: '/api/v1/images/initial' } : {}) }))
+    if (path.includes('/acquisition')) return json({ items: [] })
+    const fixture = seriesFixtureAnswer(path)
+    if (fixture) return fixture
     if (path.includes('/api/v1/libraries/l1/titles')) return json({ items: gone.has('t1') ? [] : [added], has_more: false })
     if (path.includes('/api/v1/libraries')) return json({ items: [{ id: 'l1', name: 'Films' }] })
     if (path.includes('/api/v1/collections')) return json({ items: [{ id: 'c1', library_id: 'l1', name: 'Slow-burn mysteries', item_count: 2 }] })

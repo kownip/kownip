@@ -16,7 +16,6 @@ import { TITLE_ART, arrivedByCard, closeTitle, titlePeek, toggleTitleHero } from
 import { useInTitleSheet } from './TitleSheet'
 import { ActionRow, LabelledAction, LabelledMenu, PlayLeft, PlayRow, PlaySide } from './LabelledActions'
 import { loadContinue, loadEpisode, loadLibrary, loadMore, loadSeriesEpisodes, loadSeriesProgress } from './api'
-import { DemoError, isDemo } from './demo'
 import { useFastStart, warm } from '../fast-start/warm'
 import { usePosterTint } from './posterTint'
 import { clock, isPartial, loadProgress, loadSubtitle, saveSubtitle, resumeAt, setWatched, type Progress, type SubtitlePick } from './playback'
@@ -47,8 +46,7 @@ type OwnedEpisode = EpisodeListItem & { id: string }
 const isOwned = (e: EpisodeListItem): e is OwnedEpisode => e.availability === 'available' && !!e.id
 type Episode = components['schemas']['Episode']
 
-/** `art` is a CSS background for the hero, for an invented title that has no backdrop image. */
-export type LoadedTitle = ({ kind: 'movie'; movie: Movie } | { kind: 'series'; series: Series }) & { art?: string }
+export type LoadedTitle = { kind: 'movie'; movie: Movie } | { kind: 'series'; series: Series }
 
 type Play = (itemId: string, from: number, label: string, sub?: string, onNavigate?: () => void) => void
 let returningEpisode: { seriesId: string; season: number; episodeId: string } | undefined
@@ -101,13 +99,12 @@ function usePlayer(movieId?: string) {
 
 function useWatchedToggle() {
   const client = useQueryClient()
-  const toast = useToast()
   const showError = useErrorToast()
   return (itemId: string, progress: Progress | null | undefined, durationMs: number, seriesId?: string) => {
     setWatched(itemId, !progress?.watched, durationMs)
       .then(() => { watchChanged(client) })
       .then(() => Promise.all([client.invalidateQueries({ queryKey: ['progress', itemId] }), ...(seriesId ? [client.invalidateQueries({ queryKey: ['series-progress', seriesId] })] : [])]))
-      .catch((err: unknown) => (err instanceof DemoError ? toast(err.message) : showError(err, "Couldn't save the watched state")))
+      .catch((err: unknown) => showError(err, "Couldn't save the watched state"))
   }
 }
 
@@ -399,7 +396,7 @@ function EpisodeRow({ ep, progress, eyebrow, selected, onSelect, onFocus, play, 
   const from = resumeAt(progress ?? null)
   const thumb = posterSrc(ep.thumb_url, getConfig().apiBase)
   const acts = useFoldedLabels(selected, `${partial ? left(progress) : ''}|${subtitle ?? ''}`)
-  const entries = episodeMenu({ watched, playFromStart: () => playEp(0), toggleWatched: () => toggleWatched(ep.id, progress, durationMs, ep.series_id), onDetails, download: download(ep.id, file), searches })
+  const entries = episodeMenu({ watched, playFromStart: () => playEp(0), toggleWatched: () => toggleWatched(ep.id, progress, durationMs, ep.series_id), onDetails, download: download(file), searches })
   return (
     <li id={`episode-${ep.id}`} className={`td-ep${selected ? ' is-sel' : ''}${watched ? ' is-watched' : ''}${monitor?.unmonitored ? ' is-unmonitored' : ''}${acq ? ' has-acq' : ''}`} data-ep={ep.id} data-episode-playable={ep.playable || undefined}>
       <span className="td-n">{ep.number}</span>
@@ -646,7 +643,7 @@ function SheetActions({ ep, progress, title, eyebrow, play, onClose, rememberRet
     playFromStart: () => start(0),
     toggleWatched: () => toggleWatched(ep.id, progress, (ep.runtime_s ?? 0) * 1000, ep.series_id),
     onDetails: () => {},
-    download: download(ep.id, mainFile(ep.files)),
+    download: download(mainFile(ep.files)),
   }).flatMap((entry) => (entry !== 'separator' && 'onSelect' in entry && entry.label !== 'Details…' ? [entry] : []))
   // Play from beginning sits beside Play (part watched only); Watched and Subtitles are round actions; the rest of the
   // menu is behind More.
@@ -710,7 +707,7 @@ function EpisodeDetails({ items, current, onStep, series, season, progress, play
   const toggle = () => { if (owned) toggleWatched(ep.id, p, (ep.runtime_s ?? 0) * 1000, ep.series_id) }
   const episodeSearches = searches(ep)
   // More holds what is not a button in the hero: Play from beginning (part watched only), Download, then the searches.
-  const fileDownload = owned ? download(ep.id, mainFile(ep.files)) : undefined
+  const fileDownload = owned ? download(mainFile(ep.files)) : undefined
   const playing: MenuEntry[] = [
     ...(partial ? [{ label: 'Play from beginning', icon: <RefreshIcon />, onSelect: () => start(0) }] : []),
     ...(fileDownload ? [{ label: 'Download', icon: <DownloadIcon />, onSelect: fileDownload }] : []),
@@ -887,7 +884,7 @@ function SeasonList({ series, progress, progressPending, play, onCurrent, focus,
   const seasons: Season[] = guide.data?.seasons ?? series.seasons.toSorted((a, b) => (a.number || Infinity) - (b.number || Infinity))
   const resume = useQuery({
     queryKey: ['continue-watching', series.id],
-    queryFn: () => loadContinue(series.id),
+    queryFn: () => loadContinue(),
   })
   const numberOf = (seasonId: string | undefined) => series.seasons.find((s) => s.id === seasonId)?.number
   const resumeSeason = numberOf(resume.data?.items.find((i) => i.next_episode?.series_id === series.id)?.next_episode?.season_id)
@@ -1133,7 +1130,7 @@ function MoreTitles({ libraryId, selfId, library }: { libraryId: string; selfId:
   const start = useRoomPlay()
   const toast = useToast()
   const showError = useErrorToast()
-  const more = useQuery({ queryKey: ['more-titles', libraryId], queryFn: () => loadMore(libraryId, isDemo(selfId)) })
+  const more = useQuery({ queryKey: ['more-titles', libraryId], queryFn: () => loadMore(libraryId) })
   const items = (more.data ?? []).filter((t) => t.id !== selfId).slice(0, 20)
   if (!items.length) return null
   return (
@@ -1179,14 +1176,14 @@ function CompactTitleHeader({ children, action, trailing }: { children: ReactNod
   )
 }
 
-/** The library's name, linking to its page when known and the title is real; plain text otherwise. */
+/** The library's name, linking to its page when known; plain text otherwise. */
 function LibraryLink({ info, library, fallback }: { info: Movie | Series; library?: string; fallback?: string }) {
-  if (library && !isDemo(info.id)) return <Link className="td-crumb-link" to={`/library/${encodeURIComponent(info.library_id)}`}>{library}</Link>
+  if (library) return <Link className="td-crumb-link" to={`/library/${encodeURIComponent(info.library_id)}`}>{library}</Link>
   return <>{library ?? fallback}</>
 }
 
-function TitleHero({ info, kind, library, picture, collapsed, onToggle, more, children }: {
-  info: Movie | Series; kind: 'movie' | 'series'; library?: string; picture?: string
+function TitleHero({ info, kind, library, collapsed, onToggle, more, children }: {
+  info: Movie | Series; kind: 'movie' | 'series'; library?: string
   collapsed: boolean; onToggle: (animate: boolean) => void; children: (toggle: ReactNode) => ReactNode
   /** The More menu's entries, for the collapsed header's More button (the expanded hero has its own, in `children`). */
   more: MenuEntry[]
@@ -1257,7 +1254,7 @@ function TitleHero({ info, kind, library, picture, collapsed, onToggle, more, ch
   const shown = facts.filter(([f]) => f)
   return (
     <Hero
-      label={info.title} art={picture ?? art(info.id, backdrop)} hue={hue(info.id)} transitionName={arrivedByCard() ? TITLE_ART : undefined} still={arrivedByCard() || changedLayout}
+      label={info.title} art={art(info.id, backdrop)} hue={hue(info.id)} transitionName={arrivedByCard() ? TITLE_ART : undefined} still={arrivedByCard() || changedLayout}
       stop={cut || open ? { label: 'Summary', expanded: open, onToggle: () => setOpen((o) => !o) } : undefined}
       top={<>
         <button type="button" className="td-back quiet" data-material="control" onClick={() => closeTitle(navigate)}><BackIcon />Back</button>
@@ -1447,9 +1444,9 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
   // Start at the top unless an expanded series needs to reveal a specific episode.
   const inSheet = useInTitleSheet()
   useLayoutEffect(() => { if (!reveal && !inSheet) window.scrollTo(0, 0) }, [info.id, reveal, inSheet])
-  const lib = useQuery({ queryKey: ['library', info.library_id], queryFn: () => loadLibrary(info.library_id, isDemo(info.id)) })
+  const lib = useQuery({ queryKey: ['library', info.library_id], queryFn: () => loadLibrary(info.library_id) })
   // Download ahead: opening the page warms the file Play would start.
-  const warmOnOpen = useFastStart(!isDemo(info.id))?.title_open
+  const warmOnOpen = useFastStart()?.title_open
   useEffect(() => { if (warmOnOpen) warm(info.id, 'title_open') }, [info.id, warmOnOpen])
   const navigate = useNavigate()
   // Escape leaves the page, which is Back. An open menu, dialog or text field can keep the key. The episode and
@@ -1539,7 +1536,7 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
         <main>
           {phone ? (
             <PhoneTitleHeader info={info} kind={title.kind}>{phoneActions}</PhoneTitleHeader>
-          ) : <TitleHero info={info} kind={title.kind} library={lib.data?.name} picture={title.art} collapsed={heroCollapsed}
+          ) : <TitleHero info={info} kind={title.kind} library={lib.data?.name} collapsed={heroCollapsed}
             onToggle={(animate) => toggleTitleHero(() => setHeroCollapsed((value) => !value), animate)} more={more}>
             {(collapse) => title.kind === 'series' ? (
               <HeroActions className="td-series-actions">

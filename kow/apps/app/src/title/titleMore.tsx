@@ -6,7 +6,6 @@ import {
   mockMessage, useErrorToast, useToast, type components, type MenuEntry,
 } from '@kow/shared'
 import type { LoadedTitle } from './TitleDetail'
-import { DemoError } from './demo'
 import { downloadFile } from './playback'
 import { fileRows } from './EpisodeFacts'
 import { useTitleActionEntries, type TitleAction } from './TitleActions'
@@ -26,10 +25,9 @@ export const mainFile = (files: VideoFile[] | undefined) => files?.find((f) => f
 
 /** Download for an item: saves `file` (the one playback picks). Undefined when there is no file, so the action is hidden. */
 export function useDownload() {
-  const toast = useToast()
   const showError = useErrorToast()
-  return (itemId: string, file: VideoFile | undefined) => file && (() => {
-    downloadFile(itemId, file.id).catch((err: unknown) => (err instanceof DemoError ? toast(err.message) : showError(err, "Couldn't start the download")))
+  return (file: VideoFile | undefined) => file && (() => {
+    downloadFile(file.id).catch((err: unknown) => showError(err, "Couldn't start the download"))
   })
 }
 
@@ -66,7 +64,7 @@ export function useTitleMore({ kind, id, name, title, fileId, onDeleted }: {
   const download = useDownload()
   const movie = title?.kind === 'movie' ? title.movie : undefined
   const movieFile = movie ? movie.files.find((f) => f.id === fileId) ?? mainFile(movie.files) : undefined
-  const downloadMovie = movie ? download(movie.id, movieFile) : undefined
+  const downloadMovie = movie ? download(movieFile) : undefined
   const [showInfo, setShowInfo] = useState(false)
   const startSearch = useTitleSearch()
   const onSearchMonitored = () => void startSearch(kind, id)

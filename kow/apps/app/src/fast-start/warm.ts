@@ -7,8 +7,7 @@ import { request, type components } from '@kow/shared'
 export type FastStartClient = components['schemas']['FastStartClient']
 export type WarmReason = 'hover' | 'title_open'
 
-/** When to warm. Off until moss answers, and off when it cannot. `on` false skips the request and keeps it off (demo
-    titles). */
+/** When to warm. Off until moss answers, and off when it cannot. `on` false skips the request and keeps it off. */
 export function useFastStart(on = true): FastStartClient | undefined {
   const { data } = useQuery({
     queryKey: ['fast-start'],

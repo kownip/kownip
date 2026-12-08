@@ -12,9 +12,9 @@ export function playbackEngine(userAgent = typeof navigator === 'undefined' ? ''
 }
 
 /** Own the transport for one source; disposing also aborts its requests/workers. */
-export function attachPlayback(video: HTMLVideoElement, src: string, hls: boolean, onFailure: (failure: PlaybackFailure) => void): () => void {
+export function attachPlayback(video: HTMLVideoElement, src: string, onFailure: (failure: PlaybackFailure) => void): () => void {
   let player: Hls | undefined
-  if (hls && playbackEngine() === 'hlsjs') {
+  if (playbackEngine() === 'hlsjs') {
     player = new Hls({
       // Kow loads the selected subtitle document and draws it with Preferences.
       enableWebVTT: false,

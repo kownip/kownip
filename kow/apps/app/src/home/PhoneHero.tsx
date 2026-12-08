@@ -6,7 +6,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProp
 import { Link, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { HeroButton, HeroIconButton, InfoIcon, MoreIcon, PlayIcon, mockMessage, useToast } from '@kow/shared'
-import { art, type Title } from './mock'
+import { art, type Title } from './model'
 import { heroReadyQuery } from './heroReady'
 import { useHeroSwipe } from './heroSwipe'
 import { useBackdropScroll } from '../phone/backdropScroll'

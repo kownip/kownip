@@ -5,7 +5,6 @@ import { Menu, describeError, PlayIcon, getConfig, request, type components } fr
 import { Frame } from '../search/SearchPages'
 import { TitleDetail, TitleLoading } from './TitleDetail'
 import { PROFILE, clock, loadProgress, resumeAt } from './playback'
-import { demoTitle } from './demo'
 import { loadTitle } from './prefetch'
 import './TitlePages.css'
 
@@ -68,7 +67,7 @@ export function TitlePage() {
   const { id = '' } = useParams()
   const arrival = useLocation().state as { collapseHero?: boolean } | null
   const startCollapsed = arrival?.collapseHero === true
-  const res = useQuery({ queryKey: ['title', id], queryFn: () => loadTitle(id), initialData: demoTitle(id) })
+  const res = useQuery({ queryKey: ['title', id], queryFn: () => loadTitle(id) })
   if (res.data) return <TitleDetail key={id} title={res.data} startCollapsed={startCollapsed && res.data.kind === 'series'} />
   if (!res.isError) return <TitleLoading id={id} collapsed={startCollapsed} />
   return (
