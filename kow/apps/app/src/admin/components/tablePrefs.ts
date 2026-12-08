@@ -4,6 +4,7 @@
    version, absurd widths or a column this table no longer has cannot break rendering. */
 
 import { useEffect, useRef, useState } from 'react'
+import { defineKey, readStored, writeStored } from '@kow/shared'
 
 export const TABLE_PREFS_VERSION = 1
 const MIN_WIDTH = 24
@@ -43,22 +44,10 @@ function clean(value: unknown): TablePrefs | null {
 
 /** The default store: one localStorage key per table. */
 export function localStorageTablePrefs(key: string): TablePrefsStore {
+  const stored = defineKey<TablePrefs | null>(key, null, clean)
   return {
-    read() {
-      try {
-        const raw = localStorage.getItem(key)
-        return raw === null ? null : clean(JSON.parse(raw))
-      } catch {
-        return null
-      }
-    },
-    write(prefs) {
-      try {
-        localStorage.setItem(key, JSON.stringify(prefs))
-      } catch {
-        // A full or blocked storage must not stop the table from working.
-      }
-    },
+    read: () => readStored(stored),
+    write: (prefs) => writeStored(stored, prefs),
   }
 }
 

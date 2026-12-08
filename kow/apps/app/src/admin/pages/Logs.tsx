@@ -21,6 +21,7 @@ import { usePatchSettings } from '../api/hooks'
 import { DataTable, type DataTableColumn } from '../components/DataTable'
 import { Pagination } from '../components/Pagination'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
+import { ADMIN_TABLES } from '../storageKeys'
 import { Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
 import { bytes, levelLabel, rowTime, statusLines } from './logsModel'
 import '../components/ListPage.css'
@@ -117,7 +118,7 @@ function LogStatusPanel() {
 }
 
 type ColumnId = 'time' | 'level' | 'message' | 'request' | 'priority' | 'target' | 'job'
-const TABLE_STORE = localStorageTablePrefs('kow.logs.table')
+const TABLE_STORE = localStorageTablePrefs(ADMIN_TABLES.logs)
 const DEFAULT_HIDDEN: ColumnId[] = ['priority', 'target', 'job']
 const HEADERS: Record<Exclude<ColumnId, 'message'>, string> = {
   time: 'Time', level: 'Level', request: 'Request id', priority: 'Priority', target: 'Source', job: 'Job',

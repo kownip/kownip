@@ -6,6 +6,7 @@ import {
   isProviderOff, useDeleteClient, useOidcClients, useOidcRoles, useProviderOn, useRotateKey, type OIDCClient,
 } from '../api/oidc'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
+import { ADMIN_TABLES } from '../storageKeys'
 import { APPS_PATH } from '../components/navItems'
 import { pageLead } from '../components/PageLead'
 import { SectionNav } from '../components/SectionNav'
@@ -18,7 +19,7 @@ import { refusalFor } from './appsModel'
 import './pages.css'
 import './Apps.css'
 
-const TABLE_STORE = localStorageTablePrefs('kow.apps.table')
+const TABLE_STORE = localStorageTablePrefs(ADMIN_TABLES.apps)
 const DEFAULT_HIDDEN = APP_COLUMNS.filter((column) => column.defaultHidden).map((column) => column.id)
 
 /** What the drawer is open for: a new app, or one app. */

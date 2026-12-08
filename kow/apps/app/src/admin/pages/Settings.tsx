@@ -16,8 +16,10 @@ import {
   SettingsRow,
   SettingsSection,
   useSettingSpotlight,
+  useStored,
 } from '@kow/shared'
 import { type ServerSetting, type SettingValue } from '../api/client'
+import { SETTINGS_ADVANCED } from '../storageKeys'
 import { usePatchSettings, useSettings, useTranscodeHardware } from '../api/hooks'
 import { useParams, useSearchParams } from 'react-router'
 import { Navigate, useNavigate } from '../router'
@@ -39,13 +41,6 @@ import { advise, backendChoices, defaultBackend, hardwareOn, usableBackends } fr
 import './pages.css'
 import './Settings.css'
 import { PAGE_LEADS } from '../components/PageLead'
-
-const ADVANCED_KEY = 'kow.settings.advanced'
-function useAdvanced(): [boolean, (on: boolean) => void] {
-  const [on, setOn] = useState(() => { try { return localStorage.getItem(ADVANCED_KEY) === '1' } catch { return false } })
-  const set = (next: boolean) => { setOn(next); try { localStorage.setItem(ADVANCED_KEY, next ? '1' : '0') } catch { /* blocked storage must not break the page */ } }
-  return [on, set]
-}
 
 /** What moss's refusal means, chosen by `code` and never by the message (API.md). */
 function refusal(error: unknown): string {
@@ -445,7 +440,7 @@ function SettingsPage({ title, areas, library = false, titleAction }: {
   }, [savedKey])
 
   const items = settingsQ.data?.items
-  const [advanced, setAdvanced] = useAdvanced()
+  const [advanced, setAdvanced] = useStored(SETTINGS_ADVANCED)
   const sections = useMemo(
     () => AREAS.filter((a) => areas.includes(a.id)).map((area) => ({
       ...area,

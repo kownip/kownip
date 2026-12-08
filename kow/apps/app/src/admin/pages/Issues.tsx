@@ -14,6 +14,7 @@ import {
 import { useDeleteIssue, useIssues, useSetIssueStatus, type Issue, type IssueStatus } from '../api/diagnostics'
 import { DataTable, type DataTableColumn } from '../components/DataTable'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
+import { ADMIN_TABLES } from '../storageKeys'
 import { Toolbar, ToolGroup } from '../components/Toolbar'
 import { IssueDrawer } from './IssueDrawer'
 import { when } from './librariesModel'
@@ -28,7 +29,7 @@ const FILTERS: Filter[] = ['open', 'resolved', 'all']
 type ColumnId = 'status' | 'title' | 'reporter' | 'time' | 'request' | 'act'
 type Column = DataTableColumn<Issue, ColumnId>
 
-const TABLE_STORE = localStorageTablePrefs('kow.issues.table')
+const TABLE_STORE = localStorageTablePrefs(ADMIN_TABLES.issues)
 
 export function StatusPill({ status }: { status: IssueStatus }) {
   return <span className={`pill${status === 'open' ? ' warn' : ''}`}>{status === 'open' ? 'Open' : 'Resolved'}</span>

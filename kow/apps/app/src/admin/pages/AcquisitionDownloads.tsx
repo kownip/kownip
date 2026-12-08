@@ -16,6 +16,7 @@ import { DataTable, type DataTableColumn } from '../components/DataTable'
 import { IndexerModal } from '../components/IndexerModal'
 import { AddCard, SettingsCard } from '../components/SettingsCard'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
+import { ADMIN_TABLES } from '../storageKeys'
 import { episodesLine, PROVIDER_WAIT_STEP } from '../../title/acquisition'
 import { useQualityName } from '../../title/qualityNames'
 import { DOWNLOAD_PATH, requestDownloadsPath } from '../components/navItems'
@@ -23,12 +24,12 @@ import { byName, gigabytes } from './acquisitionModel'
 import { settingsKey } from './settingsModel'
 import './AcquisitionDownloads.css'
 
-const SEARCH_TABLE = localStorageTablePrefs('kow.admin.acquisition.search.table')
-const QUEUE_TABLE = localStorageTablePrefs('kow.admin.download.queue.table')
-const HISTORY_TABLE = localStorageTablePrefs('kow.admin.download.history.table')
-const BLOCKED_TABLE = localStorageTablePrefs('kow.admin.acquisition.blocklist.table')
-const WAITING_TABLE = localStorageTablePrefs('kow.admin.requests.waiting.table')
-const REQUESTS_TABLE = localStorageTablePrefs('kow.admin.requests.all.table')
+const SEARCH_TABLE = localStorageTablePrefs(ADMIN_TABLES.acquisitionSearch)
+const QUEUE_TABLE = localStorageTablePrefs(ADMIN_TABLES.downloadQueue)
+const HISTORY_TABLE = localStorageTablePrefs(ADMIN_TABLES.downloadHistory)
+const BLOCKED_TABLE = localStorageTablePrefs(ADMIN_TABLES.acquisitionBlocklist)
+const WAITING_TABLE = localStorageTablePrefs(ADMIN_TABLES.requestsWaiting)
+const REQUESTS_TABLE = localStorageTablePrefs(ADMIN_TABLES.requestsAll)
 
 /** `1.4 GB`, `700 MB`; empty when unknown. */
 export function bytes(n?: number | null): string {

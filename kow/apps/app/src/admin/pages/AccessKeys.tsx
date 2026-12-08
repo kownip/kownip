@@ -11,12 +11,13 @@ import { CopyButton } from '../components/CopyButton'
 import { DataTable, type DataTableColumn } from '../components/DataTable'
 import { Field, FormGroup, FormNotice } from '../components/ModalForm'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
+import { ADMIN_TABLES } from '../storageKeys'
 import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
 import { ago } from '../../title/acquisition'
 import { day } from './appsModel'
 import type { TabPanelProps } from './otherAppsModel'
 
-const TABLE_STORE = localStorageTablePrefs('kow.access-keys.table')
+const TABLE_STORE = localStorageTablePrefs(ADMIN_TABLES.accessKeys)
 
 type KeyColumnId = 'name' | 'user' | 'created' | 'used' | 'revoked' | 'act'
 
