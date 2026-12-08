@@ -6,6 +6,7 @@ use super::{
 use crate::{
     context::Context,
     error::{Error, Result},
+    lru::LruMap,
     segment,
     source::{self, Id, Source},
 };
@@ -17,6 +18,9 @@ use std::{
     },
     time::{Duration, Instant},
 };
+
+/// How many files the engine remembers the container format of.
+pub(super) const MAX_INDEX_FORMATS: usize = 1024;
 
 /// One load shared by the concurrent requests for an asset. It runs under its
 /// own context, not under the context of the request that started it: a
@@ -187,7 +191,7 @@ pub struct Engine {
     flights: Mutex<HashMap<Id, Arc<Flight>>>,
     loads: AtomicU64,
     index: Option<Arc<dyn crate::indexstore::IndexStore>>,
-    index_formats: Mutex<HashMap<(Id, String), crate::media::FormatId>>,
+    pub(super) index_formats: Mutex<LruMap<(Id, String), crate::media::FormatId>>,
     index_hits: AtomicU64,
     index_misses: AtomicU64,
     index_parses: AtomicU64,
@@ -228,7 +232,7 @@ impl Engine {
             flights: Mutex::new(HashMap::new()),
             loads: AtomicU64::new(0),
             index: None,
-            index_formats: Mutex::new(HashMap::new()),
+            index_formats: Mutex::default(),
             index_hits: AtomicU64::new(0),
             index_misses: AtomicU64::new(0),
             index_parses: AtomicU64::new(0),
@@ -670,7 +674,7 @@ impl Engine {
             self.index_formats
                 .lock()
                 .unwrap()
-                .get(&memo_key)
+                .touch(&memo_key)
                 .is_none_or(|f| *f == crate::media::FormatId::MKV)
         });
         if let Some(store) = store {
@@ -835,14 +839,12 @@ impl Engine {
         }
     }
 
-    fn remember_format(&self, key: (Id, String), format: crate::media::FormatId) {
+    pub(super) fn remember_format(&self, key: (Id, String), format: crate::media::FormatId) {
         let mut formats = self.index_formats.lock().unwrap();
-        if formats.len() >= 1024 {
-            if let Some(old) = formats.keys().next().cloned() {
-                formats.remove(&old);
-            }
-        }
         formats.insert(key, format);
+        if formats.len() > MAX_INDEX_FORMATS {
+            formats.pop_oldest();
+        }
     }
     /// Read exactly one span through the held lease, so versions cannot mix.
     pub fn sample_buffer(

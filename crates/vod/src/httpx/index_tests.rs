@@ -45,6 +45,30 @@ fn engine(corpus: &std::ffi::OsStr, store: Arc<CountingStore>) -> Arc<Engine> {
     Arc::new(engine)
 }
 #[test]
+fn format_memo_drops_the_least_recently_used_file() {
+    use super::engine::MAX_INDEX_FORMATS;
+    use crate::media::FormatId;
+    let key = |n: usize| (Id::from(format!("{n}.mp4")), "v".to_string());
+    let engine = Engine::new(Arc::new(crate::source::DirSource::new(".")), 4000).unwrap();
+    for n in 0..MAX_INDEX_FORMATS {
+        engine.remember_format(key(n), FormatId::MP4);
+    }
+    let known = |n: usize| engine.index_formats.lock().unwrap().contains_key(&key(n));
+    engine.remember_format(key(0), FormatId::MP4);
+    assert!((0..MAX_INDEX_FORMATS).all(known));
+    assert!(engine
+        .index_formats
+        .lock()
+        .unwrap()
+        .touch(&key(1))
+        .is_some());
+    engine.remember_format(key(MAX_INDEX_FORMATS), FormatId::MP4);
+    engine.remember_format(key(MAX_INDEX_FORMATS + 1), FormatId::MP4);
+    assert!(!known(2) && !known(3));
+    assert!(known(0) && known(1));
+    assert!((4..MAX_INDEX_FORMATS + 2).all(known));
+}
+#[test]
 fn persistent_index_restores_assets_and_media_bodies() {
     let Some(corpus) = std::env::var_os("VOD_TEST_CORPUS") else {
         return;

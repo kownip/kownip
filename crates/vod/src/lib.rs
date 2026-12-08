@@ -25,6 +25,7 @@ pub mod gofmt;
 pub mod goos;
 pub mod gotime;
 pub mod localtime;
+pub(crate) mod lru;
 pub mod media;
 pub mod source;
 /// Go's package-level aliases: `vod.Source`, `vod.File` (and the byte-oriented
