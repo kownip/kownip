@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { getConfig, request, useStored, type components, type PosterItem, type TitlePage } from '@kow/shared'
+import { getConfig, librariesQuery, request, useStored, type components, type PosterItem, type TitlePage } from '@kow/shared'
 import { useLibraries } from '../home/useHomeRows'
 
 export type Library = components['schemas']['Library']
@@ -111,7 +111,7 @@ export function useRecentTitles(libraryId: string, limit: number, enabled = true
 
 /** The libraries query itself, for a page that shows its loading and failure. Shares the cache with `useLibraries`. */
 export function useLibraryList() {
-  return useQuery({ queryKey: ['libraries'], queryFn: () => request<{ items: Library[] }>('/api/v1/libraries'), select: (data) => data.items, staleTime: 60_000 })
+  return useQuery({ ...librariesQuery(), select: (data) => data.items, staleTime: 60_000 })
 }
 
 export { useLibraries }

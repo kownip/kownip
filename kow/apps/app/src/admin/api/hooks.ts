@@ -1,14 +1,14 @@
 import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
-import { useToast, ApiError, describeError } from '@kow/shared'
-import { type Job, type Library, type LibraryFileState, type LibraryFiles, type JobStarted, type TaskState, type Title, type TitlesPage, cancelJob, getQueue, getTask, getTitleMetadata, listJobTasks, listLibraryFiles, promoteJob, refreshTitleMetadata, reindexSearch, retryTask, createLibrary, deleteLibrary, getJob, getJobLogs, getLatestScan, getSettings, getTranscodeHardware, importLibraries, listDirectories, listJobs, previewLibraryImport, listTitles, listLibraries, patchSettings, refreshLibraryMetadata, scanLibrary, updateLibrary } from './client'
+import { useToast, ApiError, describeError, librariesQuery, libraryKeys } from '@kow/shared'
+import { type Job, type Library, type LibraryFileState, type LibraryFiles, type JobStarted, type TaskState, type Title, type TitlesPage, cancelJob, getQueue, getTask, getTitleMetadata, listJobTasks, listLibraryFiles, promoteJob, refreshTitleMetadata, reindexSearch, retryTask, createLibrary, deleteLibrary, getJob, getJobLogs, getLatestScan, getSettings, getTranscodeHardware, importLibraries, listDirectories, listJobs, previewLibraryImport, listTitles, patchSettings, refreshLibraryMetadata, scanLibrary, updateLibrary } from './client'
 import { getDashboard } from './dashboard'
 import { useRefreshInterval } from '../prefs'
 import { jobsChanged, librariesChanged } from '../../changed'
 
 /** The libraries. No timer: they change when an admin edits them, and when a scan ends (see `useLatestScans`). */
 export function useLibraries() {
-  return useQuery({ queryKey: ['libraries'], queryFn: listLibraries })
+  return useQuery(librariesQuery())
 }
 
 export const TITLES_PAGE_SIZE = 25
@@ -128,7 +128,7 @@ export function useLatestScans(libraryIds: string[]) {
   const seen = useRef<string | undefined>(undefined)
   useEffect(() => {
     if (!loaded) return
-    if (seen.current !== undefined && seen.current !== signature) void queryClient.invalidateQueries({ queryKey: ['libraries'] })
+    if (seen.current !== undefined && seen.current !== signature) void queryClient.invalidateQueries({ queryKey: libraryKeys.all })
     seen.current = signature
   }, [loaded, signature, queryClient])
   return scans
@@ -141,7 +141,7 @@ export function useCreateLibrary() {
     mutationFn: createLibrary,
     onSuccess: () => {
       librariesChanged(queryClient)
-      void queryClient.invalidateQueries({ queryKey: ['libraries'] })
+      void queryClient.invalidateQueries({ queryKey: libraryKeys.all })
       void queryClient.invalidateQueries({ queryKey: ['dashboard'] })
     },
   })
@@ -154,7 +154,7 @@ export function useImportLibraries() {
     mutationFn: importLibraries,
     onSuccess: () => {
       librariesChanged(queryClient)
-      void queryClient.invalidateQueries({ queryKey: ['libraries'] })
+      void queryClient.invalidateQueries({ queryKey: libraryKeys.all })
       void queryClient.invalidateQueries({ queryKey: ['dashboard'] })
     },
   })
@@ -224,7 +224,7 @@ function invalidateLibraryData(queryClient: QueryClient, libraryId: string) {
   jobsChanged(queryClient)
   void queryClient.invalidateQueries({ queryKey: ['jobs'] })
   void queryClient.invalidateQueries({ queryKey: ['scan', libraryId] })
-  return queryClient.invalidateQueries({ queryKey: ['libraries'] })
+  return queryClient.invalidateQueries({ queryKey: libraryKeys.all })
 }
 
 /** What a start route's 202 says. `promoted` means a job of that kind was already active and was raised, not
@@ -256,7 +256,7 @@ export function useScanAllLibraries() {
       const moved = jobs.filter((j) => j.promoted).length
       toast(moved > 0 ? `Scanning all libraries. ${moved} already running, moved to the front.` : 'Scanning all libraries.')
       jobsChanged(queryClient)
-      void queryClient.invalidateQueries({ queryKey: ['libraries'] })
+      void queryClient.invalidateQueries({ queryKey: libraryKeys.all })
       void queryClient.invalidateQueries({ queryKey: ['jobs'] })
       for (const id of libraryIds) void queryClient.invalidateQueries({ queryKey: ['scan', id] })
     },
@@ -387,7 +387,7 @@ async function bulkAll(ids: string[], call: (id: string) => Promise<unknown>): P
 /** One invalidation per batch, not one per library: libraries, jobs and the dashboard once, scans per id. */
 function invalidateBatch(queryClient: QueryClient, ids: string[]) {
   jobsChanged(queryClient)
-  void queryClient.invalidateQueries({ queryKey: ['libraries'] })
+  void queryClient.invalidateQueries({ queryKey: libraryKeys.all })
   void queryClient.invalidateQueries({ queryKey: ['jobs'] })
   void queryClient.invalidateQueries({ queryKey: ['dashboard'] })
   for (const id of ids) void queryClient.invalidateQueries({ queryKey: ['scan', id] })

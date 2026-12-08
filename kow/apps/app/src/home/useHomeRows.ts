@@ -1,5 +1,5 @@
 import { useQueries, useQuery } from '@tanstack/react-query'
-import { ApiError, getRow, request, type components, type TitleListItem, type TitlePage } from '@kow/shared'
+import { ApiError, getRow, librariesQuery, request, type components, type TitleListItem, type TitlePage } from '@kow/shared'
 import type { Title } from './model'
 import { cacheRow, readCachedRow } from './deferredRows'
 
@@ -66,7 +66,7 @@ type ContinueItem = components['schemas']['ContinueItem']
 
 /** The libraries the user may see, in moss's order. */
 export function useLibraries(): Library[] {
-  const res = useQuery({ queryKey: ['libraries'], queryFn: () => request<{ items: Library[] }>('/api/v1/libraries'), select: (data) => data.items, staleTime: 60_000 })
+  const res = useQuery({ ...librariesQuery(), select: (data) => data.items, staleTime: 60_000 })
   return res.data ?? []
 }
 

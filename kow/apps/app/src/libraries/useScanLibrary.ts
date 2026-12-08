@@ -2,7 +2,7 @@
 // the admin chunk out of the app's bundle.
 import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { jobsChanged } from '../changed'
-import { describeError, request, useToast, type components } from '@kow/shared'
+import { describeError, libraryKeys, request, useToast, type components } from '@kow/shared'
 
 type JobStarted = components['schemas']['JobStarted']
 
@@ -16,7 +16,7 @@ export function useScanLibrary() {
       jobsChanged(queryClient)
       void queryClient.invalidateQueries({ queryKey: ['jobs'] })
       void queryClient.invalidateQueries({ queryKey: ['scan', id] })
-      void queryClient.invalidateQueries({ queryKey: ['libraries'] })
+      void queryClient.invalidateQueries({ queryKey: libraryKeys.all })
     },
     onError: (error) => toast(describeError(error, "Couldn't start the scan").message),
   })

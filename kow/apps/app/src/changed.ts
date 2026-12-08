@@ -3,6 +3,7 @@
    change and marks the answers that depend on it. It sends no request: a screen reads the answer again when it opens.
    The code that makes a change still invalidates what is on show. */
 import type { QueryClient, QueryKey } from '@tanstack/react-query'
+import { libraryKeys } from '@kow/shared'
 
 export function markOld(client: QueryClient, ...keys: QueryKey[]): void {
   for (const queryKey of keys) void client.invalidateQueries({ queryKey, refetchType: 'none' })
@@ -27,7 +28,7 @@ export const titleFilesChanged = (client: QueryClient) =>
 
 /** A library was added, changed or removed. Users have access to it, and a request can go into it. */
 export const librariesChanged = (client: QueryClient) =>
-  markOld(client, ['libraries'], ['library'], ['directory'], ['library-profiles'], ['request-options'], ['dashboard'])
+  markOld(client, libraryKeys.all, ['library'], ['directory'], ['library-profiles'], ['request-options'], ['dashboard'])
 
 /** Watch progress was saved or cleared. The season list opens at the season of Continue watching, so a page on show
     keeps its place. */
