@@ -3,8 +3,8 @@ import { useTitleSnap } from './useTitleSnap'
 import { Link, useNavigate, useSearchParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  AddIcon, AudioIcon, BackIcon, CheckIcon, ChevronIcon, DisclosureChevronIcon, DotsIcon, Drawer, Hero, HeroActions, HeroButton, HeroDivider, HeroIconButton, HeroTitle, HeroMenu, HeroSelector, DownloadIcon, InfoIcon, Menu, PlayIcon, RefreshIcon, SearchIcon, SkeletonBar, SubtitlesIcon, UserIcon,
-  getConfig, isKeyboardInput, mockMessage, posterSrc, request, useAuth, useErrorToast, useToast, type components, type MenuEntry,
+  AudioIcon, BackIcon, CheckIcon, ChevronIcon, DisclosureChevronIcon, DotsIcon, Drawer, Hero, HeroActions, HeroButton, HeroDivider, HeroIconButton, HeroTitle, HeroMenu, HeroSelector, DownloadIcon, InfoIcon, Menu, PlayIcon, RefreshIcon, SearchIcon, SkeletonBar, SubtitlesIcon, UserIcon,
+  getConfig, isKeyboardInput, posterSrc, request, useAuth, useErrorToast, useToast, type components, type MenuEntry,
   useOriginName,
 } from '@kow/shared'
 import { TopBar } from '../home/HomePage'
@@ -1238,7 +1238,7 @@ function TitleHero({ info, kind, library, collapsed, onToggle, more, children }:
     </button>
   )
   if (collapsed) return (
-    <CompactTitleHeader action={toggle} trailing={<div className="td-hero-summary-more"><Menu label="More actions" items={more} triggerClassName="btn td-hero-summary-more-btn" triggerMaterial="control" triggerLabel="More actions"><DotsIcon /></Menu></div>}>
+    <CompactTitleHeader action={toggle} trailing={more.length > 0 ? <div className="td-hero-summary-more"><Menu label="More actions" items={more} triggerClassName="btn td-hero-summary-more-btn" triggerMaterial="control" triggerLabel="More actions"><DotsIcon /></Menu></div> : undefined}>
       <h1 key={info.title} ref={summaryTitle}>{info.title}</h1>
       <p className="td-facts">{library ? <span><LibraryLink info={info} library={library} /></span> : null}{info.year ? <span>{info.year}</span> : null}<span>{seasons}</span></p>
     </CompactTitleHeader>
@@ -1433,7 +1433,6 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
   useTitleSnap(title.kind === 'series' && !heroCollapsed && !phone)
   useOriginName(title.kind === 'movie' ? 'Movie' : 'Show')
   const info = title.kind === 'movie' ? title.movie : title.series
-  const toast = useToast()
   const toggleWatched = useWatchedToggle()
   const { play, player, burn, setBurn, fileId, setFileId, audio, setAudio } = usePlayer(title.kind === 'movie' ? info.id : undefined)
   const [search] = useSearchParams()
@@ -1504,10 +1503,9 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
         <PlayIcon /><span className="td-play-label">{label}</span>{title.kind === 'movie' && isPartial(progress) && <span className="td-left">{left(progress)}</span>}
       </HeroButton>
     )}
-    <HeroButton aria-label="My list" title={title.kind === 'series' ? 'My list' : undefined} onClick={() => toast(mockMessage('My list'))}><AddIcon /><span className="td-lbl">My list</span></HeroButton>
     {itemId && <HeroIconButton label={watchedLabel} tip aria-pressed={watched} onClick={() => toggleWatched(itemId, progress, durationMs, title.kind === 'series' ? title.series.id : undefined)}><CheckIcon /></HeroIconButton>}
   </>
-  const moreAction = <HeroMenu label="More actions" items={more}><DotsIcon /></HeroMenu>
+  const moreAction = more.length > 0 ? <HeroMenu label="More actions" items={more}><DotsIcon /></HeroMenu> : null
   // The phone's header: the Play row, then the labelled icon row (Watchlist, Watched, a movie's Subtitles and Audio, More).
   const phoneActions = <>
     {filmAcq && !playable && <SheetAcquisition a={filmAcq} admin={admin} actions={acqActions} />}
@@ -1520,10 +1518,9 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
       </PlayRow>
     )}
     <ActionRow label="Title actions">
-      <LabelledAction label="Watchlist" name="My list" icon={<AddIcon />} onClick={() => toast(mockMessage('My list'))} />
       {itemId && <LabelledAction label={watched ? 'Unwatched' : 'Watched'} name={watchedLabel} icon={<CheckIcon />} pressed={watched} onClick={() => toggleWatched(itemId, progress, durationMs, title.kind === 'series' ? title.series.id : undefined)} />}
       {title.kind === 'movie' && <MovieMenus movie={title.movie} fileId={fileId} onFile={setFileId} audio={audio} onAudio={setAudio} subtitle={burn} onSubtitle={setBurn} more={more} />}
-      {title.kind === 'series' && <LabelledMenu label="More" menuLabel="More actions" items={more} icon={<DotsIcon />} />}
+      {title.kind === 'series' && more.length > 0 && <LabelledMenu label="More" menuLabel="More actions" items={more} icon={<DotsIcon />} />}
     </ActionRow>
     {filmAcq && playable && <AcquisitionCard a={filmAcq} header={activityLabel(filmAcq)} compact />}
   </>

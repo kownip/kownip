@@ -5,7 +5,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { HeroButton, HeroIconButton, InfoIcon, MoreIcon, PlayIcon, mockMessage, useToast } from '@kow/shared'
+import { HeroButton, HeroIconButton, InfoIcon, PlayIcon } from '@kow/shared'
 import { art, type Title } from './model'
 import { heroReadyQuery } from './heroReady'
 import { useHeroSwipe } from './heroSwipe'
@@ -96,7 +96,6 @@ export function PhoneHero({ row, index, sectionRef, onIndex, onPlay }: {
 function Page({ t, current, wrap, onPlay, onReading }: { t: Title; current: boolean; wrap?: boolean; onPlay: (t: Title) => void; onReading: (open: boolean) => void }) {
   const client = useQueryClient()
   const navigate = useNavigate()
-  const toast = useToast()
   // Neighbours read theirs too, so they are ready before they slide in.
   const { data: ready } = useQuery(heroReadyQuery(client, t))
   const r = t.resume
@@ -141,7 +140,6 @@ function Page({ t, current, wrap, onPlay, onReading }: { t: Title; current: bool
             </HeroButton>
           )}
           <HeroIconButton label="Details" data-hero-details tabIndex={skip} onClick={() => void navigate(`/title/${t.id}`)}><InfoIcon /></HeroIconButton>
-          <HeroIconButton label="More actions" tabIndex={skip} onClick={() => toast(mockMessage('More actions'))}><MoreIcon /></HeroIconButton>
         </div>
       </div>
     </div>

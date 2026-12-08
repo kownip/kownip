@@ -2,8 +2,8 @@
 // The title page and the library's poster cards show the same menu, so both build it here.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  CheckIcon, DownloadIcon, DownloadOverviewIcon, InfoIcon, RefreshIcon, UserIcon,
-  mockMessage, useErrorToast, useToast, type components, type MenuEntry,
+  DownloadIcon, DownloadOverviewIcon, InfoIcon, UserIcon,
+  useErrorToast, type components, type MenuEntry,
 } from '@kow/shared'
 import type { LoadedTitle } from './TitleDetail'
 import { downloadFile } from './playback'
@@ -60,7 +60,6 @@ export function useTitleMore({ kind, id, name, title, fileId, onDeleted }: {
   fileId?: string
   onDeleted: () => void
 }): { more: MenuEntry[]; dialogs: ReactNode } {
-  const toast = useToast()
   const download = useDownload()
   const movie = title?.kind === 'movie' ? title.movie : undefined
   const movieFile = movie ? movie.files.find((f) => f.id === fileId) ?? mainFile(movie.files) : undefined
@@ -83,7 +82,7 @@ export function useTitleMore({ kind, id, name, title, fileId, onDeleted }: {
     : []
   const baseMore: MenuEntry[] = kind === 'movie'
     ? [{ label: 'File info…', icon: <InfoIcon />, onSelect: () => setShowInfo(true) }, ...(downloadMovie ? [{ label: 'Download', icon: <DownloadIcon />, onSelect: downloadMovie }] : [])]
-    : [{ label: 'Mark all watched', icon: <CheckIcon />, onSelect: () => toast(mockMessage('Mark all watched')) }, { label: 'Refresh metadata', icon: <RefreshIcon />, onSelect: () => toast(mockMessage('Refresh metadata')) }, ...overviewEntry]
+    : overviewEntry
   const manualMovieEntry: MenuEntry = { label: 'Manual Search…', icon: <UserIcon />, onSelect: () => setManualMovie(true) }
   // An administrator finds the title actions at the top, with the general items below them. Search Movie there is the
   // film's one automatic search, with Manual Search after it.

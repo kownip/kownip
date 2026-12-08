@@ -34,7 +34,6 @@ import {
   Menu,
   type MenuEntry,
   useNow,
-  mockMessage,
   useToast, ErrorPanel, EmptyState
 } from '@kow/shared'
 import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
@@ -309,7 +308,6 @@ export function Libraries() {
   const loading = libsQ.isPending
   const failed = libsQ.isError && !libsQ.data
   const stale = libsQ.isError && !!libsQ.data
-  const mock = (action: string) => ({ label: action, onSelect: () => toast(mockMessage(action)) })
   const retry = () => { void libsQ.refetch(); void jobsQ.refetch() }
   const lastGood = libsQ.dataUpdatedAt ? new Date(libsQ.dataUpdatedAt) : undefined
   const count = (id: FilterId) =>
@@ -512,8 +510,6 @@ export function Libraries() {
             phoneAlign="start"
             items={[
               { label: 'Scan all libraries', onSelect: () => scanAll.mutate(libs.map((l) => l.id)) },
-              mock('Refresh metadata'),
-              mock('Clear cache'),
             ]}
           >
             <DotsIcon />

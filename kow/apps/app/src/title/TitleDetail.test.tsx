@@ -286,16 +286,16 @@ test('phone: the episode sheet offers every action of the wide screen episode me
   }
 })
 
-test('phone: the title header has the Play row, then labelled round actions in one row', async () => {
+test('phone: the title header has the Play row, then labelled round actions in one row, and no empty More', async () => {
   phoneWidth()
   vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
   mount(twoSeasons, null)
   const row = await screen.findByRole('group', { name: 'Title actions' })
   const acts = row.querySelectorAll('.la-act')
-  expect(acts.length).toBeGreaterThanOrEqual(2)
+  expect(acts.length).toBeGreaterThanOrEqual(1)
   for (const act of acts) expect(act.querySelector('.la-label')?.textContent?.trim(), act.getAttribute('aria-label') ?? '').toBeTruthy()
-  expect(within(row).getByRole('button', { name: 'My list' })).toHaveTextContent('Watchlist')
-  expect(within(row).getByRole('button', { name: 'More' })).toBeInTheDocument()
+  expect(within(row).queryByRole('button', { name: 'My list' })).toBeNull()
+  expect(within(row).queryByRole('button', { name: 'More' })).toBeNull()
 })
 
 test('phone: a part watched episode shows its progress and time left once, inside Resume', async () => {
@@ -494,7 +494,7 @@ test('phone: an administrator finds the title actions at the top of More, in the
   mount(twoSeasons, null)
   await waitFor(() => expect(fetch).toHaveBeenCalled())
   let menu = await openMore()
-  await waitFor(() => expect(menuLabels(menu)).toEqual(['Search Monitored', 'Manage Episodes', 'History', 'Series Monitoring', 'Edit', 'Delete', 'Mark all watched', 'Refresh metadata']))
+  await waitFor(() => expect(menuLabels(menu)).toEqual(['Search Monitored', 'Manage Episodes', 'History', 'Series Monitoring', 'Edit', 'Delete']))
   expect(menu.querySelectorAll('[role="separator"]').length).toBeGreaterThanOrEqual(3)
   // A click opens the same dialog as on the desktop.
   fireEvent.click(within(menu).getByRole('menuitem', { name: 'History' }))
@@ -525,7 +525,8 @@ test('phone: a viewer gets no title actions in More', async () => {
   mount(twoSeasons, null)
   await waitFor(() => expect(fetch).toHaveBeenCalled())
   const menu = await openMore()
-  expect(menuLabels(menu)).toEqual(['Mark all watched', 'Refresh metadata'])
+  expect(within(menu).getAllByRole('menuitemcheckbox').map((item) => item.textContent?.trim())).toEqual(['Download overview'])
+  expect(within(menu).queryAllByRole('menuitem')).toEqual([])
 })
 
 /* ---- Download: moss signs a link to the file, and an anchor click saves it ---- */

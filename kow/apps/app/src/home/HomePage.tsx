@@ -2,8 +2,8 @@ import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useSta
 import { Link, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {EmptyState, 
-  AccountMenu, BrowseIcon, ChevronIcon, GlobeIcon, HeroActions, HeroButton, HeroIconButton, Hero, HeroTitle, HomeIcon, InfoIcon, Keycap, KownipMark, KownipWordmark, LibrariesIcon, LibraryIcon, MoreIcon, PlayIcon, SearchIcon, SettingsIcon, SkeletonBar,
-  PosterArt, clearRecentSearches, getConfig, isKeyboardFocus, isKeyboardInput, mockMessage, placeOn, request, posterSrc, listSettingAreas, recentSearches, rememberSearch, searchHitPath, settingSuggestions,
+  AccountMenu, BrowseIcon, ChevronIcon, GlobeIcon, HeroActions, HeroButton, Hero, HeroTitle, HomeIcon, InfoIcon, Keycap, KownipMark, KownipWordmark, LibrariesIcon, LibraryIcon, PlayIcon, SearchIcon, SettingsIcon, SkeletonBar,
+  PosterArt, clearRecentSearches, getConfig, isKeyboardFocus, isKeyboardInput, placeOn, request, posterSrc, listSettingAreas, recentSearches, rememberSearch, searchHitPath, settingSuggestions,
   useAuth, useErrorToast, useMagnifier, useToast, type components, type SearchHit,
 } from '@kow/shared'
 import { ChromeProvider, useChrome, type Chrome } from './chrome'
@@ -266,7 +266,6 @@ function HomeLoading({ showShelf = true }: { showShelf?: boolean }) {
 }
 
 function Billboard({ t, sectionRef, next, previous, onNext, onPrevious, slide, ready }: { ready: ReadyHero; t: Title; sectionRef: RefObject<HTMLElement | null>; next?: Title; previous?: Title; onNext?: () => void; onPrevious?: () => void; slide?: { direction: number; sequence: number } }) {
-  const toast = useToast()
   const navigate = useNavigate()
   const { play: playTitle } = usePlayTitle()
   const { detail, logo } = ready
@@ -286,7 +285,6 @@ function Billboard({ t, sectionRef, next, previous, onNext, onPrevious, slide, r
           void playTitle(t, undefined, () => { returningHero = { title: t, target } })
         }}><PlayIcon />{r ? `Resume${r.label ? ` ${r.label}` : ''}` : 'Play'}</HeroButton>}
         <HeroButton data-hero-details aria-label="Details" onClick={() => navigate(`/title/${t.id}`)}><InfoIcon /><span>Details</span></HeroButton>
-        <HeroIconButton label="More actions" onClick={() => toast(mockMessage('More actions'))}><MoreIcon /></HeroIconButton>
       </HeroActions>
     </Hero>
   )

@@ -63,36 +63,18 @@ test('hovering the side rail does not widen it', () => {
   expect(app).toHaveAttribute('data-side-rail', 'closed')
 })
 
-test('Actions menu: ArrowDown opens and focuses, arrows move, Escape returns focus', () => {
+test('Actions menu: ArrowDown opens and focuses, Escape returns focus', () => {
   renderAt('/library')
   const trigger = screen.getByRole('button', { name: 'Actions' })
   trigger.focus()
   fireEvent.keyDown(trigger, { key: 'ArrowDown' })
-  const items = screen.getAllByRole('menuitem') as [HTMLElement, HTMLElement, HTMLElement]
-  expect(items.map((i) => i.textContent)).toEqual([
-    'Scan all libraries',
-    'Refresh metadata',
-    'Clear cache',
-  ])
+  const items = screen.getAllByRole('menuitem')
+  expect(items.map((i) => i.textContent)).toEqual(['Scan all libraries'])
   expect(items[0]).toHaveFocus()
-  fireEvent.keyDown(items[0], { key: 'ArrowDown' })
-  expect(items[1]).toHaveFocus()
-  fireEvent.keyDown(items[1], { key: 'End' })
-  expect(items[2]).toHaveFocus()
-  fireEvent.keyDown(items[2], { key: 'Escape' })
+  fireEvent.keyDown(items[0]!, { key: 'Escape' })
   expect(screen.queryByRole('menu')).toBeNull()
   expect(trigger).toHaveFocus()
   expect(trigger).toHaveAttribute('aria-expanded', 'false')
-})
-
-test('choosing a mock action closes the menu and shows a toast', () => {
-  renderAt('/library')
-  fireEvent.click(screen.getByRole('button', { name: 'Actions' }))
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Clear cache' }))
-  expect(screen.queryByRole('menu')).toBeNull()
-  expect(screen.getByRole('status')).toHaveTextContent(
-    'Clear cache: mock action in this prototype, nothing was sent to kownip.',
-  )
 })
 
 test('an outside click closes the account menu', () => {
