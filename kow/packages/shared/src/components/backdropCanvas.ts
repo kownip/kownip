@@ -1,6 +1,5 @@
 // Paints the backdrop once into a canvas, blending the three glows and the left vignette in floating
 // point and dithering before rounding to 8 bits, so there are no colour bands where fields overlap.
-// FIELD must match scripts/gen-backdrop-assets.mjs (the mask variant's blob.png).
 const FIELD = { k: 3.2, peak: 0.62 }
 
 type Rgba = [number, number, number, number]
@@ -26,7 +25,7 @@ export function parseColor(text: string): Rgba {
   return [(n[0] ?? 0) * scale, (n[1] ?? 0) * scale, (n[2] ?? 0) * scale, n[3] ?? 1]
 }
 
-/** The three glow boxes, mirroring the sizes and offsets in Backdrop.css, grown by the blur reach. */
+/** The three glow boxes, with fixed pixel sizes and offsets, grown by the blur reach. */
 function blobs(vw: number, vh: number): Blob[] {
   const small = vw <= 1200
   const pad = small ? 450 : 600
@@ -76,7 +75,7 @@ export function paintBackdrop(canvas: HTMLCanvasElement, root: HTMLElement) {
         g += (color[1] - g) * a
         b += (color[2] - b) * a
       }
-      // the left vignette (Backdrop.css ::after): black at .75 -> .35 at 160px -> 0 at 420px
+      // the left vignette: black at .75 -> .35 at 160px -> 0 at 420px
       const v = x < 160 ? 0.75 - (0.4 * x) / 160 : x < 420 ? (0.35 * (420 - x)) / 260 : 0
       const keep = 1 - v
       // triangular dither of about one level, so rounding never lines up into bands
