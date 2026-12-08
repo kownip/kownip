@@ -175,6 +175,26 @@ async fn the_access_level_is_checked_before_the_parameters() {
     assert!(seen > 100, "only {seen} routes with parameters");
 }
 
+/// Every handler takes the parameters its pattern has. When its `Path` does not
+/// fit the pattern, axum answers with a text of its own.
+#[tokio::test]
+async fn every_handler_takes_the_parameters_of_its_pattern() {
+    let (env, _web) = full_env().await;
+    let admin = format!("Bearer {}", env.token);
+    let mut seen = 0;
+    for (pattern, _, method, path) in table(&env).await {
+        if !path.contains('{') {
+            continue;
+        }
+        seen += 1;
+        let answer = send(&env, &method, &fill(&path, "x1"), Some(&admin)).await;
+        for text in ["path arguments", "paths parameters", "Invalid URL"] {
+            assert!(!answer.body.contains(text), "{pattern}: {}", answer.body);
+        }
+    }
+    assert!(seen > 100, "only {seen} routes with parameters");
+}
+
 /// Where a literal and a parameter share a position, the literal wins, and a
 /// path that only starts like the literal still finds the parameter.
 #[tokio::test]

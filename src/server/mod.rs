@@ -1497,29 +1497,14 @@ where
 /// Answers 401 or 403 unless the request carries the identity `level` needs.
 async fn require(State(level): State<Level>, request: Request, next: Next) -> Response {
     let user = identity::user_from(request.extensions());
-    let failure = match level {
-        Level::Public => None,
-        Level::User => {
-            if user.is_none() {
-                Some(Failure::Api(api::error(
-                    api::ErrorCode::Unauthenticated,
-                    "sign in required",
-                )))
-            } else {
-                None
-            }
-        }
-        Level::Admin => match user {
-            None => Some(Failure::Api(api::error(
-                api::ErrorCode::Unauthenticated,
-                "sign in required",
-            ))),
-            Some(user) if !user.is_admin => Some(Failure::Api(api::error(
-                api::ErrorCode::Forbidden,
-                "administrator access required",
-            ))),
-            Some(_) => None,
-        },
+    let failure = match (level, user) {
+        (Level::Public, _) | (Level::User, Some(_)) => None,
+        (Level::User | Level::Admin, None) => Some(identity::sign_in_required()),
+        (Level::Admin, Some(user)) if !user.is_admin => Some(Failure::Api(api::error(
+            api::ErrorCode::Forbidden,
+            "administrator access required",
+        ))),
+        (Level::Admin, Some(_)) => None,
     };
     match failure {
         Some(failure) => api::write_error(failure),
