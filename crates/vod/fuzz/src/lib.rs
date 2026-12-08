@@ -92,6 +92,7 @@ fn check_mp4(data: &[u8]) -> Result<(), String> {
         Err(e) => {
             if e.is(&vod::mp4::ERR_BAD_DATA)
                 || e.is(&vod::mp4::ERR_FRAGMENTED)
+                || e.is(&media::ERR_PROTECTED)
                 || e.is(&media::ERR_NOT_THIS_FORMAT)
             {
                 Ok(())
@@ -133,6 +134,7 @@ fn check_mkv(data: &[u8]) -> Result<(), String> {
         Err(e) => {
             if e.is(&vod::mkv::ERR_BAD_DATA)
                 || e.is(&vod::mkv::ERR_BAD_REQUEST)
+                || e.is(&vod::media::ERR_PROTECTED)
                 || e.is(&vod::ebml::ERR_BAD_DATA)
             {
                 Ok(())

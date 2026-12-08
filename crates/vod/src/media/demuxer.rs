@@ -20,6 +20,13 @@ sentinel!(
     pub ERR_NOT_THIS_FORMAT, "vod: not this format"
 );
 
+sentinel!(
+    /// A video or audio track is encrypted. vod has no key and cannot decrypt
+    /// it, so the whole file is refused instead of serving bytes that no
+    /// player can decode.
+    pub ERR_PROTECTED, "vod: copy-protected (encrypted) tracks are not supported"
+);
+
 /// Ports media_format_read_request_t (vod/media_format.h:320-324): what the
 /// caller must read before calling back.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

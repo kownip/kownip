@@ -166,7 +166,7 @@ fn parse_saiz_senc(moov: &[u8], saiz: &AtomInfo, senc: &AtomInfo) -> Result<(), 
     {
         return Ok(());
     }
-    Err(bad_data!("encrypted input (saiz/senc) is not supported"))
+    Err(media::ERR_PROTECTED.clone())
 }
 
 // port of mp4_parser_compare_tracks (vod/mp4/mp4_parser.c:3176)
@@ -1408,14 +1408,12 @@ mod frame_tests {
                 stsz,
                 ..Default::default()
             },
-            sinf: AtomInfo::default(),
             track_index: 0,
             container_index: 0,
         };
         let second = super::super::tracks::TrackMeta {
             info: media::MediaInfo::default(),
             trak: TrakAtoms::default(),
-            sinf: AtomInfo::default(),
             track_index: 1,
             container_index: 1,
         };
@@ -1602,7 +1600,6 @@ mod qt_tests {
                 stsd: a,
                 ..Default::default()
             },
-            sinf: AtomInfo::default(),
             track_index: 0,
             container_index: 0,
         };

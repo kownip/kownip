@@ -6,7 +6,6 @@ use crate::{error::Error, media};
 pub(super) struct MetaParse {
     pub params: media::ParseParams,
     pub info: media::MediaInfo,
-    pub sinf: AtomInfo,
 }
 
 // port of mp4_parser_parse_mvhd_atom (vod/mp4/mp4_parser.c:2652)
@@ -197,7 +196,6 @@ pub(super) fn finalize_track(mut parse_type: u32, info: &mut media::MediaInfo) {
 pub(super) struct TrackMeta {
     pub info: media::MediaInfo,
     pub trak: TrakAtoms,
-    pub sinf: AtomInfo,
     pub track_index: u32,
     pub container_index: i64,
 }
@@ -430,7 +428,6 @@ fn process_trak(
     tracks.push(TrackMeta {
         info: mp.info,
         trak,
-        sinf: mp.sinf,
         track_index,
         container_index,
     });

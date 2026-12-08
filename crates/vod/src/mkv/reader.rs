@@ -161,6 +161,8 @@ pub(super) struct RawTrack {
     pub sample_rate: f64,
     pub bit_depth: u64,
     pub channels: u64,
+    /// At least one ContentEncoding of the track is encryption.
+    pub protected: bool,
 }
 
 pub(super) fn parse_info(payload: &[u8]) -> Result<RawInfo, Error> {
@@ -240,6 +242,23 @@ pub(super) fn parse_tracks(payload: &[u8]) -> Result<Vec<RawTrack>, Error> {
                             })],
                         ),
                     ],
+                ),
+                // ContentEncodingType: 0 (compression) when absent, 1 is
+                // encryption. A track can have several ContentEncodings.
+                ebml::Spec::master(
+                    ID_CONTENT_ENCODINGS,
+                    vec![ebml::Spec::master(
+                        ID_CONTENT_ENCODING,
+                        vec![
+                            ebml::Spec::uint(ID_CONTENT_ENCODING_TYPE, |v| {
+                                track.borrow_mut().protected |= v.uint == 1
+                            }),
+                            ebml::Spec::custom(ID_CONTENT_ENCRYPTION, |_, _| {
+                                track.borrow_mut().protected = true;
+                                Ok(())
+                            }),
+                        ],
+                    )],
                 ),
                 ebml::Spec::master(
                     ID_TRACK_AUDIO,
@@ -421,6 +440,12 @@ pub(super) fn build_tracks(
             0x11 => M::Subtitle,
             _ => continue,
         };
+        if t.protected {
+            if typ == M::Subtitle {
+                continue;
+            }
+            return Err(media::ERR_PROTECTED.clone());
+        }
         let Some(codec) = lookup_codec(&t.codec_id) else {
             continue;
         };

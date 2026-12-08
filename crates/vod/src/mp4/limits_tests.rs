@@ -1,7 +1,7 @@
 use super::*;
 use crate::media;
 use std::path::PathBuf;
-fn fixture() -> Vec<u8> {
+pub(super) fn fixture() -> Vec<u8> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".");
     let corpus = std::env::var_os("VOD_TEST_CORPUS")
         .map(PathBuf::from)
@@ -22,7 +22,7 @@ fn fixture() -> Vec<u8> {
         });
     std::fs::read(corpus.join("avc_aac.mp4")).unwrap()
 }
-fn find_child(bytes: &[u8], parent: Option<&AtomInfo>, name: &[u8; 4]) -> AtomInfo {
+pub(super) fn find_child(bytes: &[u8], parent: Option<&AtomInfo>, name: &[u8; 4]) -> AtomInfo {
     let mut atoms = Vec::new();
     if let Some(p) = parent {
         atoms = child_atoms(bytes, p).unwrap();

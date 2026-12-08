@@ -11,7 +11,7 @@ use std::{collections::HashMap, io::Read};
 sentinel!(pub ERR_INDEX_MISS, "httpx: index blob miss");
 sentinel!(pub ERR_INDEX_UNSUPPORTED, "httpx: index blob supports MKV assets only");
 pub const INDEX_FORMAT_VERSION: u16 = 2;
-pub const INDEX_PARSER_VERSION: u16 = 5;
+pub const INDEX_PARSER_VERSION: u16 = 6;
 const MAGIC: &[u8; 8] = b"VODIDX\r\n";
 
 #[derive(Default)]
@@ -689,6 +689,9 @@ mod tests {
         assert!(decode_index(&trailing).err().unwrap().is(&ERR_INDEX_MISS));
         let mut invalid = good.clone();
         invalid[10..12].copy_from_slice(&(INDEX_PARSER_VERSION + 1).to_le_bytes());
+        assert!(decode_index(&invalid).err().unwrap().is(&ERR_INDEX_MISS));
+        // Parser version 5 recorded encrypted MKV tracks as clear ones.
+        invalid[10..12].copy_from_slice(&5u16.to_le_bytes());
         assert!(decode_index(&invalid).err().unwrap().is(&ERR_INDEX_MISS));
         for end in 0..20 {
             assert!(decode_index(&good[..end])

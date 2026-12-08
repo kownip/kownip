@@ -10,7 +10,8 @@ use crate::media::{self, AudioInfo, VideoInfo};
 /// plus 8 more bytes when size >= 16; then a fixed 78-byte video
 /// (stsd_video_t) or 20-byte audio (stsd_audio_t) body is skipped, and whatever
 /// remains before the next entry is parsed for codec atoms. Multiple entries
-/// are walked; the last one wins, like the C's loop.
+/// are walked; the last one wins, like the C's loop. Unlike the C, which can
+/// decrypt, one protected video or audio entry refuses the file.
 /// port of mp4_parser_parse_stsd_atom (vod/mp4/mp4_parser.c:2424)
 pub(super) fn parse_stsd(mp: &mut MetaParse, moov: &[u8], a: &AtomInfo) -> Result<(), Error> {
     if mp.info.media_type != media::MediaType::Video
@@ -54,6 +55,9 @@ pub(super) fn parse_stsd(mp: &mut MetaParse, moov: &[u8], a: &AtomInfo) -> Resul
             entries -= 1;
             continue;
         }
+        if is_protected_entry(&entry[4..8]) {
+            return Err(media::ERR_PROTECTED.clone());
+        }
         let mut pos: usize = 8;
         if size >= 16 {
             pos += 8; // stsd_large_entry_header_t
@@ -80,6 +84,12 @@ pub(super) fn parse_stsd(mp: &mut MetaParse, moov: &[u8], a: &AtomInfo) -> Resul
         entries -= 1;
     }
     Ok(())
+}
+
+/// The sample entry types of encrypted video and audio: Common Encryption
+/// (`encv`, `enca`) and FairPlay (`drmi`, `drms`).
+fn is_protected_entry(format: &[u8]) -> bool {
+    matches!(format, b"encv" | b"enca" | b"drmi" | b"drms")
 }
 
 /// Ports mp4_parser_skip_stsd_atom_video (vod/mp4/mp4_parser.c:2338-2387):
@@ -146,12 +156,11 @@ fn skip_stsd_audio(mp: &mut MetaParse, entry: &[u8], mut pos: usize) -> Result<u
 
 /// Ports mp4_parser_parse_video_extra_data_atom (vod/mp4/mp4_parser.c:2001-2037):
 /// avcc/hvcc/vpcc/av1c verbatim become extra_data; dvcc/dvvc feed the DOVI
-/// profile/level; sinf reveals the original (encrypted) format via frma.
+/// profile/level. The C also unwraps sinf; parse_stsd refuses those entries.
 /// port of mp4_parser_parse_video_extra_data_atom (vod/mp4/mp4_parser.c:2001)
 fn parse_video_extra_atom(mp: &mut MetaParse, moov: &[u8], child: &AtomInfo) -> Result<(), Error> {
     let payload = child.payload(moov);
     match &child.name {
-        b"sinf" => parse_sinf(mp, moov, child),
         b"dvcc" | b"dvvc" => {
             if payload.len() <= 3 {
                 return Ok(());
@@ -170,26 +179,6 @@ fn parse_video_extra_atom(mp: &mut MetaParse, moov: &[u8], child: &AtomInfo) -> 
         }
         _ => Ok(()),
     }
-}
-
-/// Ports mp4_parser_parse_sinf_atom + mp4_parser_parse_sinf_atoms
-/// (vod/mp4/mp4_parser.c:1965-1998): retain the sinf box (the writer strips it
-/// from RawStsd later) and read the original format out of frma.
-/// port of mp4_parser_parse_sinf_atom (vod/mp4/mp4_parser.c:1987)
-fn parse_sinf(mp: &mut MetaParse, moov: &[u8], child: &AtomInfo) -> Result<(), Error> {
-    mp.sinf = *child;
-    let off = child.start + child.hdr_size;
-    walk_atoms(&moov[off..off + child.payload_len], off, true, |grand| {
-        if !grand.is(b"frma") {
-            return Ok(());
-        }
-        let p = grand.payload(moov);
-        if p.len() < 4 {
-            return Err(bad_data!("sinf frma atom size {} too small", p.len()));
-        }
-        mp.info.format = le32(&p[..4]);
-        Ok(())
-    })
 }
 
 // Channel-layout bits, aligned with ffmpeg AV_CH_* (vod/media_format.h:85-109).
@@ -267,7 +256,7 @@ fn parse_audio_extra_atom(mp: &mut MetaParse, moov: &[u8], child: &AtomInfo) -> 
 
 /// Ports mp4_parser_parse_audio_atoms (vod/mp4/mp4_parser.c:2216-2311): esds
 /// descriptor walk, dac3/dec3 channel layouts (dec3 bytes become extra_data for
-/// SAMPLE-AES setup), dOps -> OpusHead conversion, sinf like video.
+/// SAMPLE-AES setup), dOps -> OpusHead conversion.
 /// port of mp4_parser_parse_audio_atoms (vod/mp4/mp4_parser.c:2216)
 fn parse_audio_atoms(mp: &mut MetaParse, moov: &[u8], child: &AtomInfo) -> Result<(), Error> {
     let payload = child.payload(moov);
@@ -276,7 +265,6 @@ fn parse_audio_atoms(mp: &mut MetaParse, moov: &[u8], child: &AtomInfo) -> Resul
         .audio
         .get_or_insert_with(|| Box::new(AudioInfo::default()));
     match &child.name {
-        b"sinf" => return parse_sinf(mp, moov, child),
         b"dOps" => return parse_dops(mp, payload),
         b"esds" => {} // handled below the switch, like the C
         b"dac3" => {

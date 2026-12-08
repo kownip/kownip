@@ -33,3 +33,6 @@ mod fragment_tests;
 
 #[cfg(test)]
 mod limits_tests;
+
+#[cfg(test)]
+mod protected_tests;

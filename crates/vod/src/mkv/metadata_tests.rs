@@ -298,3 +298,104 @@ fn subtitle_codec_mapping() {
         assert!(info.video.is_none() && info.audio.is_none());
     }
 }
+
+/// A TrackEntry of `typ` and `codec` with `encodings` as its ContentEncodings.
+fn encoded_track(number: u64, typ: u64, codec: &str, encodings: &[Vec<u8>]) -> Vec<u8> {
+    let mut fields = elem(ID_TRACK_NUMBER, &uint(number));
+    fields.extend(elem(ID_TRACK_TYPE, &uint(typ)));
+    fields.extend(elem(ID_TRACK_CODEC_ID, codec.as_bytes()));
+    fields.extend(elem(ID_TRACK_CODEC_PRIVATE, &[0x11, 0x90]));
+    fields.extend(elem(ID_TRACK_DEFAULT_DURATION, &uint(33333333)));
+    if !encodings.is_empty() {
+        let list: Vec<u8> = encodings
+            .iter()
+            .flat_map(|e| elem(ID_CONTENT_ENCODING, e))
+            .collect();
+        fields.extend(elem(ID_CONTENT_ENCODINGS, &list));
+    }
+    elem(ID_TRACK_ENTRY, &fields)
+}
+fn build(entries: &[Vec<u8>]) -> Result<Vec<media::Track>, crate::error::Error> {
+    let raw = parse_tracks(&entries.concat())?;
+    build_tracks(&raw, 1000, 12000, &params(), &SourceTags::default())
+}
+const AVC: &str = "V_MPEG4/ISO/AVC";
+/// ContentEncodingType 1 with AES.
+fn encryption() -> Vec<u8> {
+    let mut e = elem(ID_CONTENT_ENCODING_TYPE, &uint(1));
+    e.extend(elem(ID_CONTENT_ENCRYPTION, &elem(0x47E1, &uint(5))));
+    e
+}
+/// Header stripping, with ContentEncodingType written or left at its default.
+fn compression(explicit_type: bool) -> Vec<u8> {
+    let mut e = Vec::new();
+    if explicit_type {
+        e.extend(elem(ID_CONTENT_ENCODING_TYPE, &uint(0)));
+    }
+    let mut settings = elem(0x4254, &uint(3));
+    settings.extend(elem(0x4255, &[0]));
+    e.extend(elem(0x5034, &settings));
+    e
+}
+#[test]
+fn encrypted_video_or_audio_refuses_the_file() {
+    let type_only = elem(ID_CONTENT_ENCODING_TYPE, &uint(1));
+    let no_type = elem(ID_CONTENT_ENCRYPTION, &elem(0x47E1, &uint(5)));
+    for encodings in [
+        vec![encryption()],
+        vec![type_only],
+        vec![no_type],
+        vec![compression(true), encryption()],
+        vec![encryption(), compression(true)],
+        vec![encryption(), compression(false)],
+    ] {
+        let clear_audio = encoded_track(2, 2, "A_AAC", &[]);
+        let video = encoded_track(1, 1, AVC, &encodings);
+        assert!(build(&[video, clear_audio])
+            .unwrap_err()
+            .is(&media::ERR_PROTECTED));
+        let clear_video = encoded_track(1, 1, AVC, &[]);
+        let audio = encoded_track(2, 2, "A_AAC", &encodings);
+        assert!(build(&[clear_video, audio])
+            .unwrap_err()
+            .is(&media::ERR_PROTECTED));
+    }
+}
+#[test]
+fn encrypted_subtitle_is_left_out_alone() {
+    let tracks = build(&[
+        encoded_track(1, 1, AVC, &[]),
+        encoded_track(2, 0x11, "S_TEXT/UTF8", &[encryption()]),
+        encoded_track(3, 0x11, "S_TEXT/UTF8", &[]),
+    ])
+    .unwrap();
+    let got: Vec<_> = tracks
+        .iter()
+        .map(|t| (t.media_info.track_id, t.index, t.container_index))
+        .collect();
+    assert_eq!(got, [(1, 0, 0), (3, 0, 2)]);
+}
+#[test]
+fn compressed_tracks_are_not_protected() {
+    let empty = Vec::new();
+    for encoding in [compression(true), compression(false), empty] {
+        let tracks = build(&[
+            encoded_track(1, 1, AVC, std::slice::from_ref(&encoding)),
+            encoded_track(2, 2, "A_AAC", std::slice::from_ref(&encoding)),
+            encoded_track(3, 0x11, "S_TEXT/UTF8", std::slice::from_ref(&encoding)),
+        ])
+        .unwrap();
+        assert_eq!(tracks.len(), 3);
+    }
+}
+#[test]
+fn malformed_content_encodings_are_a_parse_error() {
+    let overlong_type = elem(ID_CONTENT_ENCODING_TYPE, &[0; 9]);
+    let child_past_its_parent = vec![0x50, 0x33, 0x84, 1];
+    let huge_size = vec![0x50, 0x35, 0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xfe];
+    let cut_id = vec![0x50];
+    for bad in [overlong_type, child_past_its_parent, huge_size, cut_id] {
+        let err = build(&[encoded_track(1, 1, AVC, std::slice::from_ref(&bad))]).unwrap_err();
+        assert!(err.is(&crate::ebml::ERR_BAD_DATA), "{bad:x?}: {err}");
+    }
+}
