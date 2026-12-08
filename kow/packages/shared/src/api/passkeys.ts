@@ -5,6 +5,7 @@ import { ApiError, request } from './request'
 import type { components } from './schema'
 import { createCredential, getCredential, isCancel, type OptionsJson } from './webauthn'
 import type { AuthUser } from './auth'
+import { serverInfoQuery } from './queries/serverInfo'
 
 export type Passkey = components['schemas']['Passkey']
 export type PasskeyCeremony = components['schemas']['PasskeyCeremony']
@@ -23,7 +24,7 @@ export const passwordsOn = (info: ServerInfo | undefined) => methodsOf(info)?.in
 
 /** What the server says it offers. The answer is shared and cached. */
 export function useServerInfo() {
-  return useQuery({ queryKey: ['server-info'], queryFn: () => request<ServerInfo>('/api/v1/server'), staleTime: 300_000 })
+  return useQuery(serverInfoQuery())
 }
 
 const post = <T,>(path: string, body?: unknown) => request<T>(path, { method: 'POST', body })

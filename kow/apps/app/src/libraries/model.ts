@@ -1,5 +1,5 @@
 import { useQuery } from '@tanstack/react-query'
-import { getConfig, librariesQuery, request, useStored, type components, type PosterItem, type TitlePage } from '@kow/shared'
+import { getConfig, librariesQuery, request, serverInfoQuery, useStored, type components, type PosterItem, type TitlePage } from '@kow/shared'
 import { useLibraries } from '../home/useHomeRows'
 
 export type Library = components['schemas']['Library']
@@ -28,7 +28,7 @@ const LOCAL = 'local'
 export const serverOf = () => LOCAL
 
 export function useServers(): Server[] {
-  const info = useQuery({ queryKey: ['server-info'], queryFn: () => request<components['schemas']['ServerInfo']>('/api/v1/server'), staleTime: 300_000 })
+  const info = useQuery(serverInfoQuery())
   const host = new URL(getConfig().apiBase || '/', window.location.href).host
   return [{ id: LOCAL, name: info.data?.name || 'kownip', host, version: info.data?.version, online: true }]
 }
