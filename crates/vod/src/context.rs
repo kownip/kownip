@@ -460,8 +460,8 @@ mod tests {
 
     /// A child's deadline error survives a later ancestor cancellation: Go's
     /// `WithTimeout` timer fires first and `cancelCtx.cancel` is once-only, so
-    /// `httpfile`'s Canceled/TimedOut mapping and an embedder's `errors.Is` keep
-    /// seeing `DeadlineExceeded` instead of flipping to `Canceled`.
+    /// an embedder's `errors.Is` keeps seeing `DeadlineExceeded` instead of
+    /// flipping to `Canceled`.
     #[test]
     fn child_deadline_error_survives_a_later_parent_cancel() {
         let (parent, cancel) = Context::background().with_cancel();

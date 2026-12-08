@@ -7,22 +7,19 @@
 //! a separate crate that can name only `vod`'s public items.
 //!
 //! Unlike the in-crate ports in `src/api/*_tests.rs`, this file deliberately
-//! builds its own `Source`/`File` (like the Go test's `corpusSource`/`osFile`),
-//! opens its own index database and talks to a real HTTP server for `open_url`,
-//! so the public surface is exercised the way a media server uses it. The
-//! byte-oracle test at the bottom compares the public output with recordings
-//! captured from the Go implementation (`testdata/probe` and the handler
-//! snapshots).
+//! builds its own `Source`/`File` (like the Go test's `corpusSource`/`osFile`)
+//! and opens its own index database, so the public surface is exercised the way
+//! a media server uses it. The byte-oracle test at the bottom compares the
+//! public output with recordings captured from the Go implementation
+//! (`testdata/probe` and the handler snapshots).
 
-use std::io::{Read, Write};
-use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
 use vod::api::{
-    json, new, open_url, Engine, Hooks, IndexDialect, LoadEvent, MediaInfo, Options, Request,
+    json, new, Engine, Hooks, IndexDialect, LoadEvent, MediaInfo, Options, Request,
     RequestCompletion, Response, Target, ERR_CLOSE_TIMEOUT, ERR_NOT_FOUND, MODE_REMUX,
     PACKAGER_FMP4, PACKAGER_MPEGTS, PACKAGER_WEBM, PROTOCOL_DASH, PROTOCOL_HLS, TRACK_AUDIO,
 };
@@ -511,219 +508,6 @@ fn targets_and_locations() {
         );
     }
     close_engine(&engine);
-}
-
-// ---------------------------------------------------------------------------
-// TestOpenURLSource
-// ---------------------------------------------------------------------------
-
-/// A small HTTP/1.1 server for one file with Range support: the subset of
-/// `http.ServeContent` that `open_url` needs. It answers one request per
-/// connection (`Connection: close`), like a presigned object store would.
-struct FileServer {
-    url: String,
-    shutdown: Arc<AtomicBool>,
-    requests: Arc<AtomicUsize>,
-}
-
-impl FileServer {
-    fn new(name: &str, data: Vec<u8>) -> FileServer {
-        let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
-        listener.set_nonblocking(true).expect("nonblocking");
-        let addr = listener.local_addr().expect("local addr");
-        let shutdown = Arc::new(AtomicBool::new(false));
-        let requests = Arc::new(AtomicUsize::new(0));
-        let flag = shutdown.clone();
-        let counter = requests.clone();
-        let data = Arc::new(data);
-        let path = format!("/{name}");
-        std::thread::spawn(move || {
-            while !flag.load(Ordering::SeqCst) {
-                match listener.accept() {
-                    Ok((stream, _)) => {
-                        // On macOS/BSD an accepted socket inherits the
-                        // listener's O_NONBLOCK (Linux never does), and
-                        // `serve_one` is written for blocking reads and writes:
-                        // a non-blocking head read loses the request whenever it
-                        // has not landed yet (EAGAIN), and a non-blocking body
-                        // write truncates the response. Put the stream back in
-                        // blocking mode before serving it.
-                        stream.set_nonblocking(false).expect("blocking stream");
-                        let data = data.clone();
-                        let counter = counter.clone();
-                        let path = path.clone();
-                        std::thread::spawn(move || serve_one(stream, &path, &data, &counter));
-                    }
-                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                        std::thread::sleep(Duration::from_millis(2));
-                    }
-                    // A connection reset before accept (ECONNABORTED) or a
-                    // signal (EINTR) is transient: Go's http.Server retries
-                    // these instead of shutting the listener down, and so does
-                    // the engine's loopback server. Breaking here would kill
-                    // every later request on this server.
-                    Err(error)
-                        if matches!(
-                            error.kind(),
-                            std::io::ErrorKind::Interrupted | std::io::ErrorKind::ConnectionAborted
-                        ) =>
-                    {
-                        std::thread::sleep(Duration::from_millis(1));
-                    }
-                    Err(_) => break,
-                }
-            }
-        });
-        FileServer {
-            url: format!("http://{addr}/{name}"),
-            shutdown,
-            requests,
-        }
-    }
-}
-
-impl Drop for FileServer {
-    fn drop(&mut self) {
-        self.shutdown.store(true, Ordering::SeqCst);
-    }
-}
-
-fn serve_one(mut stream: TcpStream, path: &str, data: &[u8], counter: &AtomicUsize) {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-    // Only this test's own client counts. The listener is a loopback port, so a
-    // local tool probing it with `GET /` (see `vod::test_support::prober`) also
-    // reaches `serve_one`; that connection is foreign and must not stand in for
-    // the ranged request the assertion below looks for. The URL source runs in
-    // this process, so its sockets are in our own descriptor table.
-    let own = stream
-        .peer_addr()
-        .map(|peer| vod::test_support::peer_is_own(&peer))
-        .unwrap_or(false);
-    let mut head = Vec::new();
-    let mut chunk = [0u8; 4096];
-    while !head.windows(4).any(|window| window == b"\r\n\r\n") {
-        match stream.read(&mut chunk) {
-            Ok(0) => return,
-            Ok(n) => head.extend_from_slice(&chunk[..n]),
-            Err(_) => return,
-        }
-    }
-    if own {
-        counter.fetch_add(1, Ordering::SeqCst);
-    }
-    let text = String::from_utf8_lossy(&head).into_owned();
-    let mut lines = text.split("\r\n");
-    let request_line = lines.next().unwrap_or_default();
-    let mut fields = request_line.split(' ');
-    let _method = fields.next().unwrap_or_default();
-    let target = fields.next().unwrap_or_default();
-    let target_path = target.split('?').next().unwrap_or_default();
-    let mut range = None;
-    for line in lines.take_while(|line| !line.is_empty()) {
-        let Some((name, value)) = line.split_once(':') else {
-            continue;
-        };
-        if !name.eq_ignore_ascii_case("range") {
-            continue;
-        }
-        let Some(spec) = value.trim().strip_prefix("bytes=") else {
-            continue;
-        };
-        let Some((start, end)) = spec.split_once('-') else {
-            continue;
-        };
-        let start: usize = start.trim().parse().unwrap_or(0);
-        let end: usize = end.trim().parse().unwrap_or(data.len().saturating_sub(1));
-        range = Some((start, end));
-    }
-    if target_path != path {
-        let _ = write!(
-            stream,
-            "HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-        );
-        return;
-    }
-    let last_modified = "Sun, 06 Nov 1994 08:49:37 GMT";
-    match range {
-        Some((start, end)) if start < data.len() && start <= end => {
-            let end = end.min(data.len() - 1);
-            let body = &data[start..=end];
-            let _ = write!(
-                stream,
-                "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes {start}-{end}/{}\r\n\
-                 Content-Length: {}\r\nLast-Modified: {last_modified}\r\n\
-                 Content-Type: video/mp4\r\nConnection: close\r\n\r\n",
-                data.len(),
-                body.len()
-            );
-            let _ = stream.write_all(body);
-        }
-        _ => {
-            let _ = write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nLast-Modified: {last_modified}\r\n\
-                 Content-Type: video/mp4\r\nConnection: close\r\n\r\n",
-                data.len()
-            );
-            let _ = stream.write_all(data);
-        }
-    }
-    let _ = stream.flush();
-}
-
-struct UrlSource {
-    url: String,
-}
-
-impl Source for UrlSource {
-    fn open(&self, ctx: &Context, _id: &Id) -> vod::error::Result<Box<dyn File>> {
-        open_url(ctx, &self.url)
-    }
-}
-
-/// Proves OpenURL from outside the crate, both as a File and behind a custom
-/// Source.
-#[test]
-fn open_url_source() {
-    let Some(root) = corpus_dir() else {
-        eprintln!("skipping open_url_source: corpus not built");
-        return;
-    };
-    let data = std::fs::read(root.join("avc_aac.mp4")).expect("read corpus file");
-    let server = FileServer::new("media.mp4", data.clone());
-    let media_url = format!("{}?X-Amz-Signature=SECRET", server.url);
-    let ctx = Context::background();
-
-    let file = open_url(&ctx, &media_url).expect("OpenURL");
-    assert_eq!(file.size(), data.len() as i64, "Size");
-    assert!(!file.version().is_empty(), "Version is empty");
-    file.close().expect("Close");
-
-    let engine = engine_over(
-        Arc::new(UrlSource {
-            url: media_url.clone(),
-        }),
-        Options::default(),
-    );
-    assert_eq!(
-        status(&engine, "/hls/media.mp4/master.m3u8"),
-        200,
-        "OpenURL-backed Source"
-    );
-    close_engine(&engine);
-    assert!(
-        server.requests.load(Ordering::SeqCst) >= 2,
-        "the URL source made no ranged requests"
-    );
-
-    let error = match open_url(&ctx, "http://127.0.0.1:1/x?token=SECRET") {
-        Ok(_) => panic!("OpenURL to a dead server succeeded"),
-        Err(error) => error,
-    };
-    assert!(
-        !error.to_string().contains("SECRET"),
-        "OpenURL error leaked the URL: {error}"
-    );
 }
 
 // ---------------------------------------------------------------------------

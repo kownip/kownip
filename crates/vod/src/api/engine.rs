@@ -879,12 +879,6 @@ pub(crate) fn look_path(name: &str) -> Option<String> {
         .map(|candidate| candidate.to_string_lossy().into_owned())
 }
 
-/// open_url returns a File for a remote URL; the URL is a bearer credential,
-/// never part of an error, a log line or a cache key.
-pub fn open_url(ctx: &crate::context::Context, url: &str) -> Result<Box<dyn crate::source::File>> {
-    crate::source::httpfile::open(ctx, url, None, &[])
-}
-
 /// The capability matrix of this build without an engine.
 pub fn capability_matrix_public() -> Capabilities {
     let _ = CAPABILITIES_VERSION;

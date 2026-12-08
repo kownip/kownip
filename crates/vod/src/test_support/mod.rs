@@ -136,33 +136,13 @@ pub fn wait_until(what: &str, timeout: Duration, mut done: impl FnMut() -> bool)
     }
 }
 
-/// Whether `peer` is a socket this process owns.
-///
-/// A test double that listens on a loopback port cannot tell whose connection it
-/// accepted: the port is a machine-wide resource, and another process probing it
-/// looks exactly like the client under test. An *in-process* client is
-/// distinguishable, though: it dials from a socket in this process's own
-/// descriptor table, and no other process's socket can be there. This scans that
-/// table (with `getsockname`, which needs the FFI that `vod` itself forbids) and
-/// answers whether the peer address is one of ours.
-pub fn peer_is_own(peer: &std::net::SocketAddr) -> bool {
-    let want = peer.to_string();
-    let mut found = false;
-    scan_sockets(false, &mut |addr| {
-        if addr == want {
-            found = true;
-        }
-    });
-    found
-}
-
 /// Every listening socket this test process has open, printed as a client would
 /// dial it (`0.0.0.0:P` stays wildcard: the caller decides which loopback address
 /// reaches it).
 pub fn listening_addrs() -> Vec<std::net::SocketAddr> {
     let mut addrs = Vec::new();
     let mut text = Vec::new();
-    scan_sockets(true, &mut |addr| text.push(addr));
+    scan_sockets(&mut |addr| text.push(addr));
     for addr in text {
         if let Ok(addr) = addr.parse() {
             addrs.push(addr);
@@ -173,9 +153,9 @@ pub fn listening_addrs() -> Vec<std::net::SocketAddr> {
     addrs
 }
 
-/// Visit the local address of every socket descriptor this process has open, or
-/// only of the listening ones.
-fn scan_sockets(listening_only: bool, f: &mut impl FnMut(String)) {
+/// Visit the local address of every listening socket descriptor this process
+/// has open.
+fn scan_sockets(f: &mut impl FnMut(String)) {
     #[cfg(unix)]
     {
         let mut fds = Vec::new();
@@ -209,35 +189,32 @@ fn scan_sockets(listening_only: bool, f: &mut impl FnMut(String)) {
                 {
                     continue;
                 }
-                if listening_only {
-                    // A stream socket with no peer is a listener: `getpeername`
-                    // fails with ENOTCONN on one, and succeeds on a connected
-                    // socket. (`SO_ACCEPTCONN` is not implemented on macOS:
-                    // `getsockopt` returns ENOPROTOOPT, so it cannot be used.)
-                    let mut kind: libc::c_int = 0;
-                    let mut optlen = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
-                    if libc::getsockopt(
-                        fd,
-                        libc::SOL_SOCKET,
-                        libc::SO_TYPE,
-                        std::ptr::addr_of_mut!(kind).cast(),
-                        &mut optlen,
-                    ) != 0
-                        || kind != libc::SOCK_STREAM
-                    {
-                        continue;
-                    }
-                    let mut peer: libc::sockaddr_storage = std::mem::zeroed();
-                    let mut peerlen =
-                        std::mem::size_of::<libc::sockaddr_storage>() as libc::socklen_t;
-                    if libc::getpeername(
-                        fd,
-                        std::ptr::addr_of_mut!(peer).cast::<libc::sockaddr>(),
-                        &mut peerlen,
-                    ) == 0
-                    {
-                        continue;
-                    }
+                // A stream socket with no peer is a listener: `getpeername`
+                // fails with ENOTCONN on one, and succeeds on a connected
+                // socket. (`SO_ACCEPTCONN` is not implemented on macOS:
+                // `getsockopt` returns ENOPROTOOPT, so it cannot be used.)
+                let mut kind: libc::c_int = 0;
+                let mut optlen = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+                if libc::getsockopt(
+                    fd,
+                    libc::SOL_SOCKET,
+                    libc::SO_TYPE,
+                    std::ptr::addr_of_mut!(kind).cast(),
+                    &mut optlen,
+                ) != 0
+                    || kind != libc::SOCK_STREAM
+                {
+                    continue;
+                }
+                let mut peer: libc::sockaddr_storage = std::mem::zeroed();
+                let mut peerlen = std::mem::size_of::<libc::sockaddr_storage>() as libc::socklen_t;
+                if libc::getpeername(
+                    fd,
+                    std::ptr::addr_of_mut!(peer).cast::<libc::sockaddr>(),
+                    &mut peerlen,
+                ) == 0
+                {
+                    continue;
                 }
                 if let Some(addr) = sockaddr_string(&ss) {
                     f(addr);
@@ -247,7 +224,7 @@ fn scan_sockets(listening_only: bool, f: &mut impl FnMut(String)) {
     }
     #[cfg(not(unix))]
     {
-        let _ = (listening_only, f);
+        let _ = f;
     }
 }
 

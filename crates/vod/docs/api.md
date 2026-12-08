@@ -39,23 +39,12 @@ type DirSource struct{ Root string }
 func (d DirSource) Open(ctx context.Context, id string) (File, error)
 ```
 
-```go
-// OpenURL returns a File that reads an http(s) URL with ranged GETs (WebDAV,
-// presigned object-store links, plain HTTP). Size/ModTime/Version come from the
-// first response headers (Content-Length, Last-Modified, ETag); a server without
-// Range support is an error (ErrRangeUnsupported). Includes a small read-ahead and
-// coalescing buffer so the MKV cluster scan does not become thousands of requests.
-// The URL is a bearer credential: it is never logged, never part of a cache key.
-func OpenURL(ctx context.Context, url string, c *http.Client) (File, error)
-
-var ErrRangeUnsupported = errors.New("vod: server does not support range requests")
-```
-
 How an ID becomes bytes (settled in discussion): the client requests
 `/hls/<id>/...`, vod calls `Source.Open(id)`, and **the media server's `Source`
 maps the ID to storage** (an in-process function call, not a network hop). A
-`Source` for remote storage maps the ID to a URL and returns `OpenURL(...)`; for
-local storage it returns a `File` over `os.File` (`DirSource` does this). Parsed
+`Source` for remote storage returns its own `File` (vod has no reader for web
+addresses; it was deleted, see the V-P1-4 entry in kownip/docs); for local
+storage it returns a `File` over `os.File` (`DirSource` does this). Parsed
 metadata is cached by `ID + Version`, and the open `File` is kept per item
 (refcounted), so N segment requests cost far fewer than N `Open` calls.
 

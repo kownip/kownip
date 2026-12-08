@@ -10,7 +10,6 @@ pub use crate::source::{File, Id, Source};
 // Go's root package aliases these values, so an embedder writes
 // `vod.ErrUnauthorized` rather than reaching into an internal error package.
 // The Rust spelling is `vod::api::ERR_UNAUTHORIZED`; `Error::is` is `errors.Is`.
-pub use crate::source::httpfile::ERR_RANGE_UNSUPPORTED;
 pub use crate::source::ERR_NOT_FOUND;
 pub use crate::verr::{
     ERR_FORBIDDEN, ERR_UNAUTHORIZED, ERR_UNSUPPORTED_CODEC, ERR_UNSUPPORTED_FORMAT,

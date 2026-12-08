@@ -15,7 +15,6 @@ use crate::error::{Error, Result, EOF, ERR_CLOSED};
 use crate::gofmt::{lossy_utf8, quote_bytes};
 use crate::gotime::Time;
 
-pub mod httpfile;
 pub mod sourcetest;
 
 thread_local! {
@@ -277,13 +276,6 @@ pub trait File: Send + Sync {
     /// Version identifies this exact content (ETag, or size+mtime+inode).
     /// Equal Version => identical bytes. It keys the metadata cache.
     fn version(&self) -> String;
-
-    /// Go's `f.(*file)` type assertion: an implementation that wants to be
-    /// recognised by package-level helpers (httpfile::stats_of) returns itself.
-    /// Wrappers keep the default, so they are never mistaken for the original.
-    fn as_any(&self) -> Option<&dyn std::any::Any> {
-        None
-    }
 }
 
 /// `f.ReadAt` for callers that need all of `buf` or an error (`io.ReadFull`
