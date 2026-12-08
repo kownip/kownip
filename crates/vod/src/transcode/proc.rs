@@ -21,7 +21,7 @@ use rustix::event::{poll, PollFd, PollFlags, Timespec};
 use rustix::io::ioctl_fionbio;
 use rustix::process::{kill_process_group, Pid, Signal};
 
-use crate::context::Context;
+use crate::context::{Context, DoneWatch};
 use crate::error::{Error, Result};
 
 /// `ErrPauseUnsupported` is returned by Pause and Resume where SIGSTOP and
@@ -39,6 +39,8 @@ pub const CAN_PAUSE: bool = cfg!(unix);
 /// Starter launches a process. The interface exists so that the session manager
 /// can be tested without ffmpeg.
 pub trait Starter: Send + Sync {
+    /// Cancelling `ctx` kills the process group. A deadline on `ctx` does not:
+    /// see `Context::on_done`.
     fn start(&self, ctx: &Context, argv: &[String], dir: &str) -> Result<Arc<dyn Process>>;
 }
 
@@ -171,7 +173,7 @@ fn start_inner(ctx: &Context, argv: &[String], dir: &str) -> Result<Arc<Inner>> 
 
     // exec.CommandContext's watcher: cancellation kills the group at once;
     // there is no grace on this path.
-    spawn_cancel_watcher(ctx.clone(), inner.clone());
+    watch_cancel(ctx, &inner);
 
     Ok(inner)
 }
@@ -207,7 +209,7 @@ fn supervise_child(
         cv: Condvar::new(),
         paused: Mutex::new(false),
         exited: AtomicBool::new(false),
-        finished: tokio_util::sync::CancellationToken::new(),
+        cancel_watch: Mutex::new(None),
         #[cfg(test)]
         reader_turns: std::sync::atomic::AtomicUsize::new(0),
     });
@@ -236,7 +238,7 @@ fn supervise_child(
     };
     *inner.err.lock().unwrap() = err;
     inner.exited.store(true, Ordering::SeqCst);
-    inner.finished.cancel();
+    drop(inner.cancel_watch.lock().unwrap().take());
     // cmd.WaitDelay: the reader keeps copying stderr for at most waitDelay
     // after the leader exits. It owns that deadline; the longer timeout here is
     // only a backstop. The write fails when the reader has already seen the end
@@ -257,25 +259,18 @@ fn supervise_child(
     inner.cv.notify_all();
 }
 
-fn spawn_cancel_watcher(ctx: Context, inner: Arc<Inner>) {
-    // Prefer the async runtime when one is present; otherwise poll, so that a
-    // plain #[test] (like Go's goroutine test) can use the starter too.
-    if tokio::runtime::Handle::try_current().is_ok() {
-        tokio::spawn(async move {
-            tokio::select! {
-                _ = ctx.done() => cancel_kill(&inner),
-                _ = inner.finished.cancelled() => {}
-            }
-        });
-    } else {
-        std::thread::spawn(move || {
-            while ctx.err().is_none() && !inner.exited.load(Ordering::SeqCst) {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            if ctx.err().is_some() {
-                cancel_kill(&inner);
-            }
-        });
+fn watch_cancel(ctx: &Context, inner: &Arc<Inner>) {
+    let weak = Arc::downgrade(inner);
+    let watch = ctx.on_done(move || {
+        if let Some(inner) = weak.upgrade() {
+            cancel_kill(&inner);
+        }
+    });
+    // The supervisor sets `exited` and then empties this slot, so a process
+    // that is already gone must not get a registration that nobody removes.
+    let mut slot = inner.cancel_watch.lock().unwrap();
+    if !inner.exited.load(Ordering::SeqCst) {
+        *slot = Some(watch);
     }
 }
 
@@ -294,7 +289,8 @@ struct Inner {
     cv: Condvar,
     paused: Mutex<bool>,
     exited: AtomicBool,
-    finished: tokio_util::sync::CancellationToken,
+    /// The registration on the caller's context, while the process runs.
+    cancel_watch: Mutex<Option<DoneWatch>>,
     /// How often the stderr reader woke up.
     #[cfg(test)]
     reader_turns: std::sync::atomic::AtomicUsize,
@@ -541,7 +537,7 @@ fn signal_group(pid: i32, sig: Signal) -> Result<()> {
 fn terminate(pid: i32) -> Result<()> {
     signal_group(pid, Signal::TERM)
 }
-fn force_kill(pid: i32) -> Result<()> {
+pub(super) fn force_kill(pid: i32) -> Result<()> {
     signal_group(pid, Signal::KILL)
 }
 fn pause_group(pid: i32) -> Result<()> {

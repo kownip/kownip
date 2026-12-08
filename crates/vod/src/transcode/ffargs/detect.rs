@@ -1,12 +1,11 @@
 use crate::{
     context::Context,
     error::{Error, Result},
+    transcode::child::run_child,
 };
 use std::{
     collections::HashSet,
-    io::Read,
     process::{Command, Stdio},
-    thread,
     time::Duration,
 };
 
@@ -83,43 +82,25 @@ fn output(ctx: &Context, ffmpeg: &str, arg: &str) -> Result<String> {
     if let Some(e) = ctx.err() {
         return Err(fail(e.to_string()));
     }
-    let mut child = Command::new(ffmpeg)
-        .args(["-hide_banner", arg])
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| fail(e.to_string()))?;
-    let mut stdout = child.stdout.take().unwrap();
-    let reader = thread::spawn(move || {
-        let mut data = Vec::new();
-        let result = stdout.read_to_end(&mut data);
-        (result, data)
-    });
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break Ok(status),
-            Ok(None) if ctx.is_done() => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break Err(fail(ctx.err().unwrap().to_string()));
-            }
-            Ok(None) => thread::sleep(Duration::from_millis(5)),
-            Err(e) => {
-                let _ = child.kill();
-                let _ = child.wait();
-                break Err(fail(e.to_string()));
-            }
-        }
-    };
-    let (read, bytes) = reader
-        .join()
-        .map_err(|_| fail("failed to read process output".into()))?;
-    let status = status?;
-    read.map_err(|e| fail(e.to_string()))?;
-    if !status.success() {
-        return Err(fail(format!("exit status {}", status.code().unwrap_or(-1))));
+    let done = run_child(
+        ctx,
+        Command::new(ffmpeg)
+            .args(["-hide_banner", arg])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null()),
+    )
+    .map_err(|e| fail(e.to_string()))?;
+    if let Some(e) = done.stopped {
+        return Err(fail(e.to_string()));
     }
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    let stdout = done.stdout.map_err(|e| fail(e.to_string()))?;
+    if !done.status.success() {
+        return Err(fail(format!(
+            "exit status {}",
+            done.status.code().unwrap_or(-1)
+        )));
+    }
+    Ok(String::from_utf8_lossy(&stdout).into_owned())
 }
 pub fn detect(ctx: &Context, ffmpeg: &str) -> Result<Info> {
     let (ctx, _cancel) = ctx.with_timeout(Duration::from_secs(5));
@@ -171,6 +152,32 @@ mod tests {
         }
         assert!(i.can_encode_audio("aac"));
         assert!(!i.can_encode_audio("eac3"));
+    }
+    fn fake_ffmpeg(dir: &std::path::Path, script: &str) -> String {
+        let path = dir.join("ffmpeg");
+        crate::transcode::child::write_program(&path, script);
+        path.to_string_lossy().into_owned()
+    }
+    #[test]
+    fn output_error_texts() {
+        let _slot = crate::test_support::child_slot();
+        let dir = tempfile::tempdir().unwrap();
+        let background = Context::background();
+
+        let ffmpeg = fake_ffmpeg(dir.path(), "echo listing; exit 3");
+        let err = output(&background, &ffmpeg, "-encoders").unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            format!("ffargs: {ffmpeg} -encoders: exit status 3")
+        );
+
+        let ffmpeg = fake_ffmpeg(dir.path(), "exec sleep 1000");
+        let (ctx, _cancel) = background.with_timeout(Duration::from_millis(200));
+        let err = output(&ctx, &ffmpeg, "-encoders").unwrap_err();
+        assert_eq!(
+            err.to_string(),
+            format!("ffargs: {ffmpeg} -encoders: context deadline exceeded")
+        );
     }
     #[test]
     fn installed_ffmpeg() {
