@@ -3,6 +3,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { request, type components } from '@kow/shared'
 import { jobsChanged } from '../../changed'
+import { accessKeyKeys, accessKeysQuery, scheduleKeys, schedulesQuery } from './queries/otherApps'
 
 export type AccessKey = components['schemas']['AccessKey']
 export type AccessKeyCreated = components['schemas']['AccessKeyCreated']
@@ -20,17 +21,14 @@ export const NFS_TIMER = 'export.nfs'
 export const MOUNT_TIMER = 'export.mount'
 
 export function useAccessKeys() {
-  return useQuery({
-    queryKey: ['access-keys'],
-    queryFn: () => request<components['schemas']['AccessKeyList']>(KEYS).then((r) => r.items),
-  })
+  return useQuery(accessKeysQuery())
 }
 
 export function useCreateAccessKey() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (input: { name: string; user_id: string }) => request<AccessKeyCreated>(KEYS, { method: 'POST', body: input }),
-    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ['access-keys'] }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: accessKeyKeys.all }),
   })
 }
 
@@ -40,8 +38,8 @@ export function useRevokeAccessKey() {
     mutationFn: (id: string) => request<void>(`${KEYS}/${encodeURIComponent(id)}`, { method: 'DELETE' }),
     // The .strm export runs a pass soon after a key is revoked; it fails when the revoked key is the export's.
     onSettled: () => {
-      void queryClient.invalidateQueries({ queryKey: ['access-keys'] })
-      void queryClient.invalidateQueries({ queryKey: ['schedules'] })
+      void queryClient.invalidateQueries({ queryKey: accessKeyKeys.all })
+      void queryClient.invalidateQueries({ queryKey: scheduleKeys.all })
     },
   })
 }
@@ -51,8 +49,7 @@ export function useRevokeAccessKey() {
     soon after it happens. All entries share one query. */
 export function useSchedule(id: string) {
   return useQuery({
-    queryKey: ['schedules'],
-    queryFn: () => request<{ items: Schedule[] }>('/api/v1/admin/schedules').then((r) => r.items),
+    ...schedulesQuery(),
     select: (items) => items.find((s) => s.id === id),
     refetchInterval: (query) => (query.state.data?.some((s) => s.mount?.state === 'mounting') ? 2000 : 10_000),
   })
@@ -67,7 +64,7 @@ export function useRebuildStrm() {
     mutationFn: () => request<JobStarted>('/api/v1/admin/exports/strm/rebuild', { method: 'POST' }),
     onSettled: () => {
       jobsChanged(queryClient)
-      void queryClient.invalidateQueries({ queryKey: ['schedules'] })
+      void queryClient.invalidateQueries({ queryKey: scheduleKeys.all })
     },
   })
 }

@@ -1,7 +1,8 @@
 /* The server log, its files and the issues users send. Admin only. */
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
-import { errorFromResponse, fetchOrNetworkError, getConfig, request, requestInfo, type components } from '@kow/shared'
+import { errorFromResponse, fetchOrNetworkError, getConfig, issueKeys, issueSummaryKeys, issuesKeys, request, requestInfo, type components } from '@kow/shared'
+import { issueQuery, issueSummaryQuery, issuesQuery } from './queries/issues'
 
 export type LogRow = components['schemas']['LogRow']
 export type LogPage = components['schemas']['LogPage']
@@ -116,11 +117,7 @@ export function useLogFile(name: string | undefined, tail: number) {
 
 /** The issue counts for the side rail badge: asked about every minute while the portal is open. */
 export function useIssueSummary() {
-  return useQuery({
-    queryKey: ['issue-summary'],
-    queryFn: () => request<{ open: number; total: number }>('/api/v1/admin/issues/summary'),
-    refetchInterval: 60_000,
-  })
+  return useQuery({ ...issueSummaryQuery(), refetchInterval: 60_000 })
 }
 
 /** The issue list. It has no timer of its own: it refetches when the badge's counts change. */
@@ -131,28 +128,21 @@ export function useIssues(status: IssueStatus | 'all') {
   const seen = useRef(counts)
   useEffect(() => {
     if (counts === undefined) return
-    if (seen.current !== undefined && seen.current !== counts) void queryClient.invalidateQueries({ queryKey: ['issues'] })
+    if (seen.current !== undefined && seen.current !== counts) void queryClient.invalidateQueries({ queryKey: issuesKeys.all })
     seen.current = counts
   }, [counts, queryClient])
-  return useQuery({
-    queryKey: ['issues', status],
-    queryFn: () => request<IssuePage>(`/api/v1/admin/issues?status=${status}&limit=200`),
-  })
+  return useQuery(issuesQuery(status))
 }
 
 export function useIssue(id: string | undefined) {
-  return useQuery({
-    queryKey: ['issue', id],
-    queryFn: () => request<Issue>(`/api/v1/admin/issues/${encodeURIComponent(id ?? '')}`),
-    enabled: id !== undefined,
-  })
+  return useQuery(issueQuery(id))
 }
 
 function useIssueRefresh() {
   const queries = useQueryClient()
   return () => {
-    void queries.invalidateQueries({ queryKey: ['issues'] })
-    void queries.invalidateQueries({ queryKey: ['issue-summary'] })
+    void queries.invalidateQueries({ queryKey: issuesKeys.all })
+    void queries.invalidateQueries({ queryKey: issueSummaryKeys.all })
   }
 }
 
@@ -163,7 +153,7 @@ export function useSetIssueStatus() {
     mutationFn: ({ id, status }: { id: string; status: IssueStatus }) =>
       request<Issue>(`/api/v1/admin/issues/${encodeURIComponent(id)}`, { method: 'PATCH', body: { status } }),
     onSuccess: (issue) => {
-      queries.setQueryData(['issue', issue.id], issue)
+      queries.setQueryData(issueKeys.one(issue.id), issue)
       refresh()
     },
   })

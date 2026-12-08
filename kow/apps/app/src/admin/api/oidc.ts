@@ -2,6 +2,7 @@
    the signing key. Secrets are never kept in a query: the create calls return them once to the caller. */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { markOld } from '../../changed'
+import { oidcKeys } from './queries/oidc'
 import { ApiError, request, useServerInfo, type components } from '@kow/shared'
 
 export type OIDCClient = components['schemas']['OIDCClient']
@@ -35,7 +36,7 @@ export function useProviderOn(): { known: boolean; on: boolean } {
 
 export function useOidcClients(enabled: boolean) {
   return useQuery({
-    queryKey: ['oidc', 'clients'],
+    queryKey: oidcKeys.clients,
     queryFn: () => request<{ items: OIDCClient[] }>(CLIENTS).then((r) => r.items),
     enabled,
   })
@@ -50,8 +51,8 @@ export function useSaveClient() {
         : request<{ client: OIDCClient; secret: string | null }>(CLIENTS, { method: 'POST', body: input }),
     onSuccess: () => {
       // The preview shows what the saved client gives an app.
-      markOld(client, ['oidc', 'preview'])
-      return client.invalidateQueries({ queryKey: ['oidc', 'clients'] })
+      markOld(client, oidcKeys.previews)
+      return client.invalidateQueries({ queryKey: oidcKeys.clients })
     },
   })
 }
@@ -60,13 +61,13 @@ export function useDeleteClient() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: (id: string) => request<void>(`${CLIENTS}/${encodeURIComponent(id)}`, { method: 'DELETE' }),
-    onSuccess: () => client.invalidateQueries({ queryKey: ['oidc', 'clients'] }),
+    onSuccess: () => client.invalidateQueries({ queryKey: oidcKeys.clients }),
   })
 }
 
 export function useClientSecrets(id: string, enabled: boolean) {
   return useQuery({
-    queryKey: ['oidc', 'secrets', id],
+    queryKey: oidcKeys.secrets(id),
     queryFn: () => request<{ items: OIDCClientSecret[] }>(`${CLIENTS}/${encodeURIComponent(id)}/secrets`).then((r) => r.items),
     enabled,
   })
@@ -76,7 +77,7 @@ export function useAddSecret(id: string) {
   const client = useQueryClient()
   return useMutation({
     mutationFn: () => request<OIDCClientSecret & { secret: string }>(`${CLIENTS}/${encodeURIComponent(id)}/secrets`, { method: 'POST' }),
-    onSettled: () => client.invalidateQueries({ queryKey: ['oidc', 'secrets', id] }),
+    onSettled: () => client.invalidateQueries({ queryKey: oidcKeys.secrets(id) }),
   })
 }
 
@@ -84,13 +85,13 @@ export function useDeleteSecret(id: string) {
   const client = useQueryClient()
   return useMutation({
     mutationFn: (secretId: string) => request<void>(`${CLIENTS}/${encodeURIComponent(id)}/secrets/${encodeURIComponent(secretId)}`, { method: 'DELETE' }),
-    onSettled: () => client.invalidateQueries({ queryKey: ['oidc', 'secrets', id] }),
+    onSettled: () => client.invalidateQueries({ queryKey: oidcKeys.secrets(id) }),
   })
 }
 
 export function useClaimsPreview(id: string, userId: string | undefined) {
   return useQuery({
-    queryKey: ['oidc', 'preview', id, userId],
+    queryKey: oidcKeys.preview(id, userId),
     queryFn: () => request<ClaimsPreview>(`${CLIENTS}/${encodeURIComponent(id)}/preview/${encodeURIComponent(userId ?? '')}`),
     enabled: !!userId,
   })

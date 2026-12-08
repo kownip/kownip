@@ -8,6 +8,7 @@ import { useId, useMemo } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ErrorPanel, SettingsGroup, SettingsSection, Surface, Switch, useNow } from '@kow/shared'
 import { useSettings } from '../api/hooks'
+import { scheduleKeys } from '../api/queries/otherApps'
 import { MOUNT_TIMER, NFS_TIMER, useSchedule, type ListenerStatus, type MountStatus } from '../api/otherApps'
 import { ago } from '../../title/acquisition'
 import { MOUNT_KEYS, plainReason, type TabPanelProps } from './otherAppsModel'
@@ -84,7 +85,7 @@ function LocalMount() {
   const settingsQ = useSettings()
   const nfsQ = useSchedule(NFS_TIMER)
   // A saved change can start or stop the mount and the listener: ask for their state again at once.
-  const saver = useSettingSaver({ onSaved: () => void queryClient.invalidateQueries({ queryKey: ['schedules'] }) })
+  const saver = useSettingSaver({ onSaved: () => void queryClient.invalidateQueries({ queryKey: scheduleKeys.all }) })
   const ids = { key: useId(), path: useId(), port: useId() }
   const items = settingsQ.data?.items
   const byKey = useMemo(() => new Map((items ?? []).map((s) => [s.key, s])), [items])

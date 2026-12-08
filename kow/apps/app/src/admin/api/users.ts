@@ -5,6 +5,9 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useAuth, request, type components } from '@kow/shared'
 import { listLibraries } from './client'
+import { accessKeyKeys } from './queries/otherApps'
+import { oidcKeys } from './queries/oidc'
+import { userKeys } from './queries/users'
 import { markOld } from '../../changed'
 
 type AdminUser = components['schemas']['AdminUser']
@@ -104,14 +107,14 @@ export function useMe(): { id: string | undefined } {
 
 function invalidate(client: QueryClient) {
   // The apps pages list users and roles, and an access key names its user.
-  markOld(client, ['oidc'], ['access-keys'])
-  return Promise.all([client.invalidateQueries({ queryKey: ['directory'] }), client.invalidateQueries({ queryKey: ['users'] })])
+  markOld(client, oidcKeys.all, accessKeyKeys.all)
+  return Promise.all([client.invalidateQueries({ queryKey: userKeys.directory }), client.invalidateQueries({ queryKey: userKeys.all })])
 }
 
 /* Users and roles are two views of one load, so they share a query and the page never draws one without the other.
    No timer: they change only when an admin edits them, and each edit refetches. */
 function useDirectory<T>(select: (directory: Directory) => T) {
-  return useQuery({ queryKey: ['directory'], queryFn: loadDirectory, select })
+  return useQuery({ queryKey: userKeys.directory, queryFn: loadDirectory, select })
 }
 
 export const useUsers = () => useDirectory((d) => d.users)
@@ -119,7 +122,7 @@ export const useRoles = () => useDirectory((d) => d.roles)
 
 /** Just the users, without roles and library access: for a picker, where the directory's per-user requests would be
     waste. */
-export const useUserList = () => useQuery({ queryKey: ['users', 'list'], queryFn: allUsers })
+export const useUserList = () => useQuery({ queryKey: userKeys.list, queryFn: allUsers })
 
 export function useCreateUser() {
   const client = useQueryClient()
