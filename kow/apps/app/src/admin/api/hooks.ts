@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useEffect, useRef, useState } from 'react'
-import { useToast, ApiError, describeError, librariesQuery, libraryKeys } from '@kow/shared'
-import { type Job, type Library, type LibraryFileState, type LibraryFiles, type JobStarted, type TaskState, type Title, type TitlesPage, cancelJob, getQueue, getTask, getTitleMetadata, listJobTasks, listLibraryFiles, promoteJob, refreshTitleMetadata, reindexSearch, retryTask, createLibrary, deleteLibrary, getJob, getJobLogs, getLatestScan, getSettings, getTranscodeHardware, importLibraries, listDirectories, listJobs, previewLibraryImport, listTitles, patchSettings, refreshLibraryMetadata, scanLibrary, updateLibrary } from './client'
+import { useToast, ApiError, describeError, librariesQuery, libraryKeys, titleMetadataKeys, titleMetadataQuery } from '@kow/shared'
+import { type Job, type Library, type LibraryFileState, type LibraryFiles, type JobStarted, type TaskState, type Title, type TitlesPage, cancelJob, getQueue, getTask, listJobTasks, listLibraryFiles, promoteJob, refreshTitleMetadata, reindexSearch, retryTask, createLibrary, deleteLibrary, getJob, getJobLogs, getLatestScan, getSettings, getTranscodeHardware, importLibraries, listDirectories, listJobs, previewLibraryImport, listTitles, patchSettings, refreshLibraryMetadata, scanLibrary, updateLibrary } from './client'
 import { getDashboard } from './dashboard'
 import { useRefreshInterval } from '../prefs'
 import { jobsChanged, librariesChanged } from '../../changed'
@@ -593,7 +593,7 @@ export function useLibraryFiles(libraryId: string | undefined, state: LibraryFil
 
 /** One title's stored provider record. */
 export function useTitleMetadata(id: string | undefined) {
-  return useQuery({ queryKey: ['title-metadata', id], queryFn: () => getTitleMetadata(id ?? ''), enabled: id !== undefined })
+  return useQuery(titleMetadataQuery(id))
 }
 
 /** Refresh one title now: moss queues a task per movie or series that uses the record. */
@@ -605,7 +605,7 @@ export function useRefreshTitle() {
     onSuccess: ({ queued }, id) => {
       toast(queued === 1 ? 'Refresh queued.' : `Refresh queued for ${queued} titles.`)
       void queryClient.invalidateQueries({ queryKey: ['queue'] })
-      void queryClient.invalidateQueries({ queryKey: ['title-metadata', id] })
+      void queryClient.invalidateQueries({ queryKey: titleMetadataKeys.one(id) })
     },
     onError: (error) => toast(mutationMessage(error, 'title')),
   })

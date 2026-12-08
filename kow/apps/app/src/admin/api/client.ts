@@ -30,7 +30,6 @@ export type QueueLane = Queue['lanes'][number]
 export type LiveLogEntry = components['schemas']['LiveLogEntry']
 export type LibraryFile = components['schemas']['LibraryFile']
 export type LibraryFileState = LibraryFile['state']
-export type TitleMetadata = components['schemas']['TitleMetadata']
 export interface LibraryFiles { items: LibraryFile[]; total: number; next_after?: string }
 export type ActivityEvent = components['schemas']['ActivityEvent']
 export type Dashboard = components['schemas']['Dashboard']
@@ -129,7 +128,6 @@ export const retryTask = (id: string) =>
 /** The scheduler's lanes (used and size) and the tasks waiting at each priority. */
 export const getQueue = () => request<Queue>('/api/v1/admin/queue')
 /** One title's stored provider record. `id` is the metadata id, not a movie or series id. */
-export const getTitleMetadata = (id: string) => request<TitleMetadata>(`/api/v1/metadata/${encodeURIComponent(id)}`)
 /** Queues a refresh task for each movie or series that uses the stored record. */
 export const refreshTitleMetadata = (id: string) =>
   request<{ queued: number }>(`/api/v1/metadata/${encodeURIComponent(id)}/refresh`, { method: 'POST' })

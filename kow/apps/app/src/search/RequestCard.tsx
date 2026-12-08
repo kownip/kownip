@@ -5,7 +5,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
-import { getConfig, getTitleMetadata, posterSrc, type SearchHit } from '@kow/shared'
+import { getConfig, posterSrc, titleMetadataQuery, type SearchHit } from '@kow/shared'
 import { TitleDialog } from '../title/TitleDialog'
 import { RequestDialog } from './RequestDialog'
 import { MY_REQUESTS_KEY, loadMyRequests, openRequest, requestRefusal, requestStateText, useCreateRequest, useRequestInFlight } from './requests'
@@ -28,7 +28,7 @@ export function formatRuntime(seconds: number | undefined): string | undefined {
 }
 
 export function RequestCard({ hit, onClose }: { hit: SearchHit; onClose: () => void }) {
-  const meta = useQuery({ queryKey: ['title-metadata', hit.id], queryFn: () => getTitleMetadata(hit.id) })
+  const meta = useQuery(titleMetadataQuery(hit.id))
   const flow = useRequestFlow(hit.id)
   const [granular, setGranular] = useState(false)
   const t = meta.data

@@ -2,7 +2,7 @@
 // and the text for moss's refusals.
 import { useIsMutating, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router'
-import { ApiError, getConfig, request, requestWithStatus, useToast, type components } from '@kow/shared'
+import { ApiError, getConfig, request, requestWithStatus, titleMetadataKeys, useToast, type components } from '@kow/shared'
 import { episodesLine, refreshAcquisition, until } from '../title/acquisition'
 import { refusalText } from '../title/titleAdmin'
 
@@ -42,7 +42,7 @@ export function recordCreated(client: QueryClient, created: TitleRequestCreated)
   client.setQueryData<{ items: TitleRequest[] }>(MY_REQUESTS_KEY, (old) => ({ items: [...records, ...(old?.items ?? []).filter((r) => !ids.has(r.id))] }))
   void client.invalidateQueries({ queryKey: MY_REQUESTS_KEY })
   // The card shows "In your library" when moss added the title.
-  void client.invalidateQueries({ queryKey: ['title-metadata', first.metadata_id] })
+  void client.invalidateQueries({ queryKey: titleMetadataKeys.one(first.metadata_id) })
   // The title page shows the request in its episode rows.
   void refreshAcquisition(client)
 }

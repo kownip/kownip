@@ -3,7 +3,7 @@
    change and marks the answers that depend on it. It sends no request: a screen reads the answer again when it opens.
    The code that makes a change still invalidates what is on show. */
 import type { QueryClient, QueryKey } from '@tanstack/react-query'
-import { libraryKeys } from '@kow/shared'
+import { libraryKeys, titleMetadataKeys } from '@kow/shared'
 import { continueKeys, episodeKeys, seriesEpisodesKeys, titleKeys } from './title/queries'
 
 export function markOld(client: QueryClient, ...keys: QueryKey[]): void {
@@ -17,7 +17,7 @@ export const jobsChanged = (client: QueryClient) =>
 /** A request or a download was made, approved, searched, paused, removed or imported. The viewer's pages and the admin
     portal show the same ones. Most of these start a job too. */
 export function downloadsChanged(client: QueryClient): void {
-  markOld(client, ['title-acquisition'], ['title-history'], ['my-requests'], ['title-metadata'], ['request-options'],
+  markOld(client, ['title-acquisition'], ['title-history'], ['my-requests'], titleMetadataKeys.all, ['request-options'],
     ['title-requests'], ['grabs'], ['download-queue'], ['download-history'], ['client-items'], ['blocklist'])
   jobsChanged(client)
 }

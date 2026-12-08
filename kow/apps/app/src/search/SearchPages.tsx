@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ApiError, Drawer, ErrorPanel, SlidersIcon, describeError, Panel, PosterGrid, SearchIcon, Segmented, ViewCardsIcon, ViewListIcon, getConfig,
-  getTitleMetadata, posterSrc, rememberSearch, searchCatalog, searchHitPath, searchOnline, useStored,
+  posterSrc, titleMetadataQuery, rememberSearch, searchCatalog, searchHitPath, searchOnline, useStored,
   type SearchHit, type SearchKind,
 } from '@kow/shared'
 import { useLibraries } from '../home/useHomeRows'
@@ -233,7 +233,7 @@ export function SearchPage() {
 /** `#/discover/:id`: a title no library the user can see holds, as its provider describes it. */
 export function DiscoverPage() {
   const { id = '' } = useParams()
-  const res = useQuery({ queryKey: ['title-metadata', id], queryFn: () => getTitleMetadata(id) })
+  const res = useQuery(titleMetadataQuery(id))
   const t = res.data
   const poster = posterSrc(t?.poster_url, getConfig().apiBase)
   return (
