@@ -98,6 +98,17 @@ test('the drift prompt: stay here answers stay and stops the countdown', () => {
   expect(l.answerPrompt).toHaveBeenCalledWith('stay')
 })
 
+test('the drift prompt: sync now answers once, also after the countdown would have ended', () => {
+  vi.useFakeTimers()
+  const l = room({ drift: 8000 })
+  l.answerPrompt = vi.fn()
+  render(<PromptQueue lounge={l} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Sync now (5)' }))
+  act(() => { vi.advanceTimersByTime(8000) })
+  expect(l.answerPrompt).toHaveBeenCalledTimes(1)
+  expect(l.answerPrompt).toHaveBeenCalledWith('sync')
+})
+
 test('waiting screen names who the room waits for; the host can resume now', () => {
   const l = room({}, { phase: 'waiting', waiting_on: ['u2:d2'] })
   l.send = vi.fn(expectWire)

@@ -1,6 +1,6 @@
 // What the room adds to the full player: who is here, what changed, the questions moss asks, and the waiting screen.
 import { useEffect, useRef, useState } from 'react'
-import { Avatar } from '@kow/shared'
+import { Avatar, useCountdown } from '@kow/shared'
 import { useItemTitle } from './api'
 import { canControl, diffNotices, roomErrorText, type Snapshot, findMe, isHostLike, upNextSeconds, markOf, MARK_LABEL, namesOf, promptQueue, joinNames, sameId, type PromptKind } from './roster'
 import type { Member } from './protocol'
@@ -63,22 +63,16 @@ function Notices() {
 }
 
 function DriftPrompt({ lounge }: { lounge: Lounge }) {
-  const [left, setLeft] = useState(DRIFT_COUNTDOWN_S)
-  const answered = useRef(false)
-  useEffect(() => {
-    const t = window.setInterval(() => setLeft((n) => n - 1), 1000)
-    return () => window.clearInterval(t)
-  }, [])
-  useEffect(() => {
-    if (left <= 0 && !answered.current) { answered.current = true; lounge.answerPrompt('sync') }
-  }, [left, lounge])
-  const answer = (a: 'sync' | 'stay') => { answered.current = true; lounge.answerPrompt(a) }
+  // The first answer counts, the countdown's or the person's: the prompt can stay a moment after it.
+  const [answered, setAnswered] = useState(false)
+  const answer = (a: 'sync' | 'stay') => { if (!answered) { setAnswered(true); lounge.answerPrompt(a) } }
+  const left = useCountdown(DRIFT_COUNTDOWN_S, () => answer('sync'), !answered)
   const secs = Math.round(Math.abs(lounge.drift ?? 0) / 1000)
   return (
     <div className="kow-glass kow-glass--sheet pl-prompt" data-material="sheet" role="alertdialog" aria-label="You are out of sync">
       <p>You are {secs} s {lounge.drift && lounge.drift < 0 ? 'ahead of' : 'behind'} the room.</p>
       <div className="pl-prompt-row">
-        <button type="button" className="btn primary" onClick={() => answer('sync')}>Sync now ({Math.max(left, 0)})</button>
+        <button type="button" className="btn primary" onClick={() => answer('sync')}>Sync now ({left})</button>
         <button type="button" className="btn" onClick={() => answer('stay')}>Stay here</button>
       </div>
     </div>
