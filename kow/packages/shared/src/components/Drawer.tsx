@@ -3,6 +3,8 @@ import { createPortal } from 'react-dom'
 import { BackIcon, CloseIcon } from '../icons'
 import { ModalLayer, useOverlayRoot } from './ModalLayer'
 import { useScrollLock } from '../hooks/useScrollLock'
+import { afterTransition } from '../motion/afterTransition'
+import { swallowNextClick } from '../gesture/swallowNextClick'
 import './Drawer.css'
 
 /** How far (px) a finger may move on the backdrop and still count as a tap. */
@@ -156,7 +158,8 @@ function useSheetDrag(panel: RefObject<HTMLDivElement | null>, onClose: () => vo
     let taking: boolean | null = null
     let last = { y: 0, t: 0 }
     let v = 0
-    let swallow = false
+    let cancelSwallow = () => {}
+    let cancelClose = () => {}
     const body = () => el.querySelector<HTMLElement>('.drawer-body')
     const set = (dy: number | null) => {
       if (dy === null) { el.style.removeProperty('--sheet-drag'); el.removeAttribute('data-dragging'); return }
@@ -188,18 +191,15 @@ function useSheetDrag(panel: RefObject<HTMLDivElement | null>, onClose: () => vo
       start = null
       taking = null
       if (!s || !took) return
-      swallow = true
-      window.setTimeout(() => { swallow = false }, 0)
+      cancelSwallow = swallowNextClick(el)
       const dy = y - s.y
       const still = t - last.t > 80
       if (cancelled || !sheetCloses(dy, el.offsetHeight, still ? 0 : v)) { set(null); return }
       el.removeAttribute('data-dragging')
       if (window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) { close.current(); return }
       el.setAttribute('data-closing', '')
-      let done = false
-      const finish = () => { if (!done) { done = true; close.current() } }
-      el.addEventListener('transitionend', finish, { once: true })
-      window.setTimeout(finish, 450)
+      cancelClose()
+      cancelClose = afterTransition(el, 'transform', () => close.current())
     }
     // Touch: native listeners, so a drag the sheet takes can stop the body from scrolling (preventDefault).
     const touchStart = (e: TouchEvent) => { if (e.touches.length === 1) begin(e.touches[0]!.clientY, e.target, e.timeStamp); else start = null }
@@ -213,7 +213,6 @@ function useSheetDrag(panel: RefObject<HTMLDivElement | null>, onClose: () => vo
     }
     const pmove = (e: PointerEvent) => { if (e.pointerType === 'mouse') move(e.clientY, e.timeStamp) }
     const up = (e: PointerEvent) => { if (e.pointerType === 'mouse') end(e.clientY, e.timeStamp, e.type === 'pointercancel') }
-    const click = (e: MouseEvent) => { if (swallow) { e.preventDefault(); e.stopPropagation(); swallow = false } }
     el.addEventListener('touchstart', touchStart, { passive: true })
     el.addEventListener('touchmove', touchMove, { passive: false })
     el.addEventListener('touchend', touchEnd)
@@ -222,7 +221,6 @@ function useSheetDrag(panel: RefObject<HTMLDivElement | null>, onClose: () => vo
     el.addEventListener('pointermove', pmove)
     el.addEventListener('pointerup', up)
     el.addEventListener('pointercancel', up)
-    el.addEventListener('click', click, true)
     return () => {
       el.removeEventListener('touchstart', touchStart)
       el.removeEventListener('touchmove', touchMove)
@@ -232,7 +230,8 @@ function useSheetDrag(panel: RefObject<HTMLDivElement | null>, onClose: () => vo
       el.removeEventListener('pointermove', pmove)
       el.removeEventListener('pointerup', up)
       el.removeEventListener('pointercancel', up)
-      el.removeEventListener('click', click, true)
+      cancelSwallow()
+      cancelClose()
     }
   }, [panel, on])
 }

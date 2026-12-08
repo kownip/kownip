@@ -1,4 +1,5 @@
 import { useEffect, useEffectEvent, useRef, useState, type ReactNode } from 'react'
+import { afterTransition, swallowNextClick } from '@kow/shared'
 import './SwipeRow.css'
 
 /** One thing a swipe does: its name and icon (shown in the strip the row uncovers), its colour, and the work. */
@@ -30,24 +31,27 @@ export function swipeStage(pull: number, width: number, short: boolean, long: bo
     opens the row. Vertical moves stay page scrolling, and once the row takes a drag the sheet under it does not. */
 export function SwipeRow({ className, choices, children, ...rest }: { className?: string; choices: SwipeChoices; children: ReactNode } & Record<`data-${string}`, string | undefined>) {
   const row = useRef<HTMLLIElement>(null)
+  const over = useRef<HTMLDivElement>(null)
   // The listeners read the current choices without re-subscribing on every render.
   const sides = useEffectEvent((dir: Dir) => dir === 'left' ? { short: choices.leftShort, long: choices.leftLong } : { short: choices.rightShort, long: choices.rightLong })
   const [view, setView] = useState<{ dir: Dir; stage: 0 | 1 | 2 } | null>(null)
 
   useEffect(() => {
     const el = row.current
-    if (!el) return
+    const slider = over.current
+    if (!el || !slider) return
     let drag: { x: number; y: number; mode: 'pending' | 'drag' | 'scroll'; dir: Dir; stage: 0 | 1 | 2; shown: boolean } | null = null
-    let swallow = false
+    let cancelSwallow = () => {}
+    let cancelSettle = () => {}
     const place = (x: number) => {
       el.style.setProperty('--sw-x', `${Math.abs(x)}px`)
       el.style.setProperty('--sw-move', `${x}px`)
     }
-    // The row springs back; the strip goes once it is home (--dur-slow), unless a new drag has begun.
+    // The row springs back; the strip goes once it is home, unless a new drag begins first.
     const release = () => {
       el.removeAttribute('data-sw-dragging')
       place(0)
-      window.setTimeout(() => { if (drag?.mode !== 'drag') setView(null) }, 400)
+      cancelSettle = afterTransition(slider, 'translate', () => setView(null))
     }
     const start = (e: TouchEvent) => {
       const t = e.touches[0]
@@ -62,6 +66,7 @@ export function SwipeRow({ className, choices, children, ...rest }: { className?
         if (Math.abs(dy) >= SLOP && Math.abs(dy) >= Math.abs(dx)) { drag.mode = 'scroll'; return }
         if (Math.abs(dx) < SLOP || Math.abs(dx) < Math.abs(dy) * 1.2) return
         drag.mode = 'drag'
+        cancelSettle()
         el.setAttribute('data-sw-dragging', '')
       }
       // The row has the drag: the page does not scroll and the sheet does not follow.
@@ -88,26 +93,24 @@ export function SwipeRow({ className, choices, children, ...rest }: { className?
       drag = null
       if (!d || d.mode !== 'drag') return
       e.stopPropagation()
-      swallow = true
-      window.setTimeout(() => { swallow = false }, 0)
+      cancelSwallow = swallowNextClick(el)
       release()
       if (e.type === 'touchcancel') return
       const { short, long } = sides(d.dir)
       const choice = d.stage === 2 ? long : d.stage === 1 ? short : undefined
       choice?.run()
     }
-    const click = (e: MouseEvent) => { if (swallow) { e.preventDefault(); e.stopPropagation(); swallow = false } }
     el.addEventListener('touchstart', start, { passive: true })
     el.addEventListener('touchmove', move, { passive: false })
     el.addEventListener('touchend', end)
     el.addEventListener('touchcancel', end)
-    el.addEventListener('click', click, true)
     return () => {
       el.removeEventListener('touchstart', start)
       el.removeEventListener('touchmove', move)
       el.removeEventListener('touchend', end)
       el.removeEventListener('touchcancel', end)
-      el.removeEventListener('click', click, true)
+      cancelSwallow()
+      cancelSettle()
     }
   }, [])
 
@@ -123,7 +126,7 @@ export function SwipeRow({ className, choices, children, ...rest }: { className?
           </span>
         </div>
       )}
-      <div className="sw-over">{children}</div>
+      <div ref={over} className="sw-over">{children}</div>
     </li>
   )
 }

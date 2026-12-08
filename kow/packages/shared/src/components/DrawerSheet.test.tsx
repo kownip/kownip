@@ -55,3 +55,42 @@ test('a touch drag past the threshold closes the sheet; a short one springs back
   expect(onClose).toHaveBeenCalled()
   vi.unstubAllGlobals()
 })
+
+/** Drags the sheet far enough to close it. jsdom has no style sheet, so the sheet gets its closing transition here. */
+function dragClosed(panel: HTMLElement) {
+  Object.defineProperty(panel, 'offsetHeight', { value: 400 })
+  vi.spyOn(window, 'getComputedStyle').mockImplementation(() => ({ transitionProperty: 'transform', transitionDuration: '0.22s', transitionDelay: '0s' }) as CSSStyleDeclaration)
+  const grab = panel.querySelector('.drawer-grab')!
+  fireEvent.touchStart(grab, { touches: [{ clientY: 100 }] })
+  fireEvent.touchMove(grab, { touches: [{ clientY: 300 }] })
+  fireEvent.touchEnd(grab, { changedTouches: [{ clientY: 300 }] })
+}
+
+test('a sheet dragged closed slides out first, and the drag does not press what is under the finger', () => {
+  vi.useFakeTimers()
+  const onClose = vi.fn()
+  const press = vi.fn()
+  render(<Drawer variant="bottom" title="Pilot" onClose={onClose}><button type="button" onClick={press}>Play</button></Drawer>)
+  const play = screen.getByRole('button', { name: 'Play' })
+  dragClosed(document.querySelector<HTMLElement>('.drawer-bottom')!)
+  fireEvent.click(play)
+  expect(press).not.toHaveBeenCalled()
+  vi.advanceTimersByTime(200)
+  expect(onClose).not.toHaveBeenCalled()
+  vi.advanceTimersByTime(100)
+  expect(onClose).toHaveBeenCalledTimes(1)
+  vi.restoreAllMocks()
+  vi.useRealTimers()
+})
+
+test('a sheet removed while it slides out does not call onClose', () => {
+  vi.useFakeTimers()
+  const onClose = vi.fn()
+  const { unmount } = render(<Drawer variant="bottom" title="Pilot" onClose={onClose}><p>Body</p></Drawer>)
+  dragClosed(document.querySelector<HTMLElement>('.drawer-bottom')!)
+  unmount()
+  vi.advanceTimersByTime(1000)
+  expect(onClose).not.toHaveBeenCalled()
+  vi.restoreAllMocks()
+  vi.useRealTimers()
+})

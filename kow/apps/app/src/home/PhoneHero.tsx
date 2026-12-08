@@ -2,7 +2,7 @@
 // clear art, facts, buttons). The track follows the finger and slides as one piece, so no page fades out, fades in
 // or mounts again during a swipe or an auto-advance. Each page reads its own details: a page shows its title text and
 // buttons at once, and the backdrop, the clear art and the overview fill in where they are when they arrive.
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { HeroButton, HeroIconButton, InfoIcon, MoreIcon, PlayIcon, mockMessage, useToast } from '@kow/shared'
@@ -53,14 +53,16 @@ export function PhoneHero({ row, index, sectionRef, onIndex, onPlay }: {
 
   const step = useCallback((direction: number) => {
     const { row: r, index: i, onIndex: go } = live.current
-    sectionRef.current?.removeAttribute('data-wrapping')
     go((i + direction + r.length) % r.length)
-  }, [sectionRef])
+  }, [])
+  const pageKey = `${current.kind}:${current.id}`
+  // The wrapped page shows only while the track turns to it: a new page ends that, also one that came another way.
+  useLayoutEffect(() => { sectionRef.current?.removeAttribute('data-wrapping') }, [sectionRef, pageKey])
   const turn = useHeroSwipe(sectionRef, {
     enabled: swipeable,
     hasPrevious: index > 0,
     hasNext: index < row.length - 1,
-    pageKey: `${current.kind}:${current.id}`,
+    pageKey,
     onStep: step,
     onHold: setHeld,
   })

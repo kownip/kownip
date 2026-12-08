@@ -1,6 +1,7 @@
 // Swiping the Home hero at phone width: the page follows the finger, snaps to the next or previous page past a quarter of
 // the width or on a fast flick, and stretches like a rubber band at the first and last page.
 import { useCallback, useEffect, useLayoutEffect, useRef, type RefObject } from 'react'
+import { afterTransition, swallowNextClick } from '@kow/shared'
 
 /** Past this share of the width a release turns the page. */
 export const SWIPE_THRESHOLD = 0.25
@@ -55,42 +56,30 @@ interface Options extends Neighbours {
   onHold?: (held: boolean) => void
 }
 
-/** The time a turned page takes to slide out before the next one takes its place (ms): the CSS transition is
-    `--dur-slow`, so this only covers a missed `transitionend`. */
-const SETTLE_FALLBACK = 600
-
-/** Drives `--hero-drag` (and `data-hero-dragging` while the finger is down) on the hero, which HomePage.css turns into the
-    page, and its neighbours, following the finger. Returns `turn(direction)`, which slides a page out the same way, for the
+/** Drives `--hero-drag` (and `data-hero-dragging` while the finger is down) on the hero, which PhoneHero.css turns into the
+    track of pages (`.ph-track`) following the finger. Returns `turn(direction)`, which slides a page out the same way, for the
     auto-advance. */
-export function useHeroSwipe(hero: RefObject<HTMLElement | null>, { enabled, hasPrevious, hasNext, pageKey, onStep, onHold }: Options) {
+export function useHeroSwipe(heroRef: RefObject<HTMLElement | null>, { enabled, hasPrevious, hasNext, pageKey, onStep, onHold }: Options) {
   const live = useRef({ hasPrevious, hasNext, onStep, onHold })
   useLayoutEffect(() => { live.current = { hasPrevious, hasNext, onStep, onHold } })
   const turning = useRef(false)
+  const cancelTurn = useRef(() => {})
+  const cancelSwallow = useRef(() => {})
 
   const turn = useCallback((direction: number) => {
-    const el = hero.current
+    const el = heroRef.current
     if (!el || turning.current) return
+    const track = el.querySelector<HTMLElement>('.ph-track')
+    if (!track) return
     turning.current = true
     el.removeAttribute('data-hero-dragging')
     el.style.setProperty('--hero-drag', `${-direction * el.offsetWidth}px`)
-    let done = false
-    const finish = () => {
-      if (done) return
-      done = true
-      el.removeEventListener('transitionend', onEnd)
-      window.clearTimeout(timer)
-      live.current.onStep(direction)
-    }
-    const onEnd = (event: TransitionEvent) => { if (event.propertyName === 'translate') finish() }
-    el.addEventListener('transitionend', onEnd)
-    // Under reduced motion the page changes at once: there is no slide to wait for.
-    const reduced = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false
-    const timer = window.setTimeout(finish, reduced ? 0 : SETTLE_FALLBACK)
-  }, [hero])
+    cancelTurn.current = afterTransition(track, 'translate', () => live.current.onStep(direction))
+  }, [heroRef])
 
   // A new page has taken the place of the one that slid out: put it back at 0 with no slide.
   useLayoutEffect(() => {
-    const el = hero.current
+    const el = heroRef.current
     turning.current = false
     if (!el || !el.style.getPropertyValue('--hero-drag')) return
     el.setAttribute('data-hero-dragging', '')
@@ -98,16 +87,15 @@ export function useHeroSwipe(hero: RefObject<HTMLElement | null>, { enabled, has
     void el.offsetWidth
     const frame = requestAnimationFrame(() => el.removeAttribute('data-hero-dragging'))
     return () => cancelAnimationFrame(frame)
-  }, [hero, pageKey])
+  }, [heroRef, pageKey])
 
   useEffect(() => {
-    const el = hero.current
+    const el = heroRef.current
     if (!el || !enabled) return
     let start: { id: number; x: number; y: number; t: number } | null = null
     let axis: 'x' | 'y' | null = null
     let last = { x: 0, t: 0 }
     let velocity = 0
-    let swallow = false
 
     const reset = () => {
       if (start) live.current.onHold?.(false)
@@ -147,34 +135,34 @@ export function useHeroSwipe(hero: RefObject<HTMLElement | null>, { enabled, has
       const still = event.timeStamp - last.t > 80
       reset()
       if (!dragged) return
-      swallow = true
-      window.setTimeout(() => { swallow = false }, 0)
+      cancelSwallow.current = swallowNextClick(el)
       el.removeAttribute('data-hero-dragging')
       const step = event.type === 'pointercancel' ? 0 : swipeStep({ dx, width: el.offsetWidth, velocity: still ? 0 : velocity, ...live.current })
       if (step) turn(step)
       else el.style.removeProperty('--hero-drag')
     }
-    // The click that ends a drag is the drag's own, not a press on what is under the finger.
-    const click = (event: MouseEvent) => { if (swallow) { event.preventDefault(); event.stopPropagation(); swallow = false } }
     const nativeDrag = (event: DragEvent) => event.preventDefault()
     el.addEventListener('pointerdown', down)
     el.addEventListener('pointermove', move)
     el.addEventListener('pointerup', up)
     el.addEventListener('pointercancel', up)
-    el.addEventListener('click', click, true)
     el.addEventListener('dragstart', nativeDrag)
     return () => {
       el.removeEventListener('pointerdown', down)
       el.removeEventListener('pointermove', move)
       el.removeEventListener('pointerup', up)
       el.removeEventListener('pointercancel', up)
-      el.removeEventListener('click', click, true)
       el.removeEventListener('dragstart', nativeDrag)
       el.removeAttribute('data-hero-dragging')
       el.style.removeProperty('--hero-drag')
+      cancelTurn.current()
+      turning.current = false
       if (start) live.current.onHold?.(false)
     }
-  }, [hero, enabled, pageKey, turn])
+  }, [heroRef, enabled, pageKey, turn])
+
+  // Not with the listeners above: under reduced motion the page changes before the click that ends the drag.
+  useEffect(() => () => cancelSwallow.current(), [])
 
   return turn
 }
