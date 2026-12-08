@@ -874,6 +874,25 @@ impl Engine {
             Err(error) => Err(error),
         }
     }
+
+    /// The bytes of one segment's frames and their base, for `sample_frame`.
+    /// `sliced` holds the frames of each of `tracks`; those of a packed track
+    /// are replaced with unpacked ones, so the writers never see a packing.
+    pub fn segment_samples(
+        &self,
+        lease: &AssetLease,
+        tracks: &[crate::media::Track],
+        sliced: &mut [(Vec<crate::media::Frame>, u64, u32)],
+    ) -> Result<(Vec<u8>, u64)> {
+        let groups: Vec<_> = sliced.iter().map(|(f, _, _)| f.as_slice()).collect();
+        let (mut src, base) = self.sample_buffer(lease, &groups)?;
+        let mut room = crate::media::MAX_UNPACKED_SEGMENT;
+        for (track, (frames, _, _)) in tracks.iter().zip(sliced) {
+            let packing = &track.media_info.packing;
+            super::unpack_frames(packing, frames, &mut src, base, &mut room)?;
+        }
+        Ok((src, base))
+    }
 }
 
 #[cfg(test)]

@@ -1,6 +1,6 @@
 //! Matroska layout and metadata reader.
 use super::*;
-use crate::{ebml, error::Error};
+use crate::{ebml, error::Error, media};
 
 pub const SECTION_INFO: usize = 0;
 pub const SECTION_TRACKS: usize = 1;
@@ -163,6 +163,52 @@ pub(super) struct RawTrack {
     pub channels: u64,
     /// At least one ContentEncoding of the track is encryption.
     pub protected: bool,
+    pub encodings: Vec<RawEncoding>,
+}
+/// One ContentEncoding.
+#[derive(Clone, Debug)]
+pub(super) struct RawEncoding {
+    pub scope: u64,
+    pub typ: u64,
+    pub algo: u64,
+    pub settings: Vec<u8>,
+}
+impl Default for RawEncoding {
+    fn default() -> Self {
+        Self {
+            scope: SCOPE_FRAMES,
+            typ: 0,
+            algo: 0,
+            settings: Vec::new(),
+        }
+    }
+}
+const SCOPE_FRAMES: u64 = 1;
+const SCOPE_CODEC_PRIVATE: u64 = 2;
+
+/// The packing of the track's frames and of its CodecPrivate, or `None` when
+/// vod cannot undo it.
+fn track_packing(encodings: &[RawEncoding]) -> Option<(media::Packing, media::Packing)> {
+    use media::Packing;
+    let e = match encodings {
+        [] => return Some(Default::default()),
+        [e] if e.typ == 0 => e,
+        _ => return None,
+    };
+    let packing = match e.algo {
+        0 => Packing::Zlib,
+        3 if e.settings.is_empty() => Packing::None,
+        3 => Packing::Strip(e.settings.clone()),
+        _ => return None,
+    };
+    let of = |scope| {
+        if e.scope & scope != 0 {
+            packing.clone()
+        } else {
+            Packing::None
+        }
+    };
+    Some((of(SCOPE_FRAMES), of(SCOPE_CODEC_PRIVATE)))
 }
 
 pub(super) fn parse_info(payload: &[u8]) -> Result<RawInfo, Error> {
@@ -175,6 +221,29 @@ pub(super) fn parse_info(payload: &[u8]) -> Result<RawInfo, Error> {
         ebml::Cursor::over(payload).parse_master(&mut specs)?;
     }
     Ok(info)
+}
+/// One ContentEncoding, and whether it is encryption. Absent elements have the
+/// spec defaults: compression (type 0) with zlib (algorithm 0) of the frames.
+fn parse_encoding(c: &mut ebml::Cursor<'_>) -> Result<(RawEncoding, bool), Error> {
+    let mut e = RawEncoding::default();
+    let mut encryption = false;
+    c.parse_master(&mut [
+        ebml::Spec::uint(ID_CONTENT_ENCODING_SCOPE, |v| e.scope = v.uint),
+        ebml::Spec::uint(ID_CONTENT_ENCODING_TYPE, |v| e.typ = v.uint),
+        ebml::Spec::master(
+            ID_CONTENT_COMPRESSION,
+            vec![
+                ebml::Spec::uint(ID_CONTENT_COMP_ALGO, |v| e.algo = v.uint),
+                ebml::Spec::binary(ID_CONTENT_COMP_SETTINGS, |v| e.settings = v.str.to_vec()),
+            ],
+        ),
+        ebml::Spec::custom(ID_CONTENT_ENCRYPTION, |_, _| {
+            encryption = true;
+            Ok(())
+        }),
+    ])?;
+    let encrypted = encryption || e.typ == 1;
+    Ok((e, encrypted))
 }
 pub(super) fn parse_tracks(payload: &[u8]) -> Result<Vec<RawTrack>, Error> {
     use std::cell::RefCell;
@@ -243,22 +312,15 @@ pub(super) fn parse_tracks(payload: &[u8]) -> Result<Vec<RawTrack>, Error> {
                         ),
                     ],
                 ),
-                // ContentEncodingType: 0 (compression) when absent, 1 is
-                // encryption. A track can have several ContentEncodings.
                 ebml::Spec::master(
                     ID_CONTENT_ENCODINGS,
-                    vec![ebml::Spec::master(
-                        ID_CONTENT_ENCODING,
-                        vec![
-                            ebml::Spec::uint(ID_CONTENT_ENCODING_TYPE, |v| {
-                                track.borrow_mut().protected |= v.uint == 1
-                            }),
-                            ebml::Spec::custom(ID_CONTENT_ENCRYPTION, |_, _| {
-                                track.borrow_mut().protected = true;
-                                Ok(())
-                            }),
-                        ],
-                    )],
+                    vec![ebml::Spec::custom(ID_CONTENT_ENCODING, |c, _| {
+                        let (encoding, encrypted) = parse_encoding(c)?;
+                        let mut t = track.borrow_mut();
+                        t.protected |= encrypted;
+                        t.encodings.push(encoding);
+                        Ok(())
+                    })],
                 ),
                 ebml::Spec::master(
                     ID_TRACK_AUDIO,
@@ -385,11 +447,15 @@ fn codec_media_type(c: crate::media::CodecId) -> crate::media::MediaType {
 ///   the codec carries one (AAC AudioSpecificConfig, Opus OpusHead), then the
 ///   spec default.
 /// - DTS: absent values stay 0, `derive_dts` fills them from the first frame.
-fn audio_params(codec: crate::media::CodecId, t: &RawTrack) -> (u16, u32, u16) {
+fn audio_params(
+    codec: crate::media::CodecId,
+    t: &RawTrack,
+    codec_private: &[u8],
+) -> (u16, u32, u16) {
     use crate::media::CodecId as C;
     let bits = t.bit_depth as u16;
     if codec == C::FLAC {
-        if let Some(si) = crate::codec::parse_flac_streaminfo(&t.codec_private) {
+        if let Some(si) = crate::codec::parse_flac_streaminfo(codec_private) {
             return (si.channels, si.sample_rate, si.bits_per_sample);
         }
     }
@@ -402,10 +468,10 @@ fn audio_params(codec: crate::media::CodecId, t: &RawTrack) -> (u16, u32, u16) {
         return (t.channels as u16, declared_rate, bits);
     }
     let (private_channels, private_rate) = match codec {
-        C::AAC => crate::codec::parse_audio_specific_config(&t.codec_private)
+        C::AAC => crate::codec::parse_audio_specific_config(codec_private)
             .map_or((0, 0), |asc| (asc.channels, asc.sample_rate)),
-        C::Opus if t.codec_private.len() >= 19 && t.codec_private.starts_with(b"OpusHead") => {
-            (u16::from(t.codec_private[9]), 48000)
+        C::Opus if codec_private.len() >= 19 && codec_private.starts_with(b"OpusHead") => {
+            (u16::from(codec_private[9]), 48000)
         }
         C::Opus => (0, 48000),
         _ => (0, 0),
@@ -430,7 +496,7 @@ pub(super) fn build_tracks(
     p: &crate::media::ParseParams,
     src: &SourceTags,
 ) -> Result<Vec<crate::media::Track>, Error> {
-    use crate::media::{self, CodecId as C, MediaType as M};
+    use crate::media::{CodecId as C, MediaType as M};
     let mut tracks = Vec::new();
     let mut indexes = [0u32; media::MEDIA_TYPE_COUNT];
     for (i, t) in raw.iter().enumerate() {
@@ -453,6 +519,12 @@ pub(super) fn build_tracks(
         {
             continue;
         }
+        let Some((packing, private_packing)) = track_packing(&t.encodings) else {
+            if typ == M::Subtitle {
+                continue;
+            }
+            return Err(media::ERR_UNSUPPORTED_COMPRESSION.clone());
+        };
         let mut lang_id = language_id(&t.language);
         let mut lang_str: media::ByteString = t.language.clone().into();
         let mut name: media::ByteString = t.name.clone().into();
@@ -475,7 +547,15 @@ pub(super) fn build_tracks(
                 continue;
             }
         }
-        if codec.extra_data_required && t.codec_private.is_empty() {
+        // One that does not unpack counts as absent; an absent one stays so.
+        let codec_private = if t.codec_private.is_empty() {
+            Default::default()
+        } else {
+            private_packing
+                .unpack(&t.codec_private, MAX_UNPACKED_CODEC_PRIVATE)
+                .unwrap_or_default()
+        };
+        if codec.extra_data_required && codec_private.is_empty() {
             if typ == M::Video {
                 return Err(bad("mkv_metadata_parse: no extra data for track"));
             }
@@ -504,7 +584,8 @@ pub(super) fn build_tracks(
                 ..Default::default()
             }));
         } else if typ == M::Audio {
-            let (channels, sample_rate, bits_per_sample) = audio_params(codec.codec, t);
+            let (channels, sample_rate, bits_per_sample) =
+                audio_params(codec.codec, t, &codec_private);
             let mut audio = media::AudioInfo {
                 bits_per_sample,
                 channels,
@@ -549,8 +630,9 @@ pub(super) fn build_tracks(
             C::Opus => vec![
                 0x00, 0x02, 0x01, 0x38, 0x00, 0x00, 0xbb, 0x80, 0x00, 0x00, 0x00,
             ],
-            _ => t.codec_private.clone(),
+            _ => codec_private.into_owned(),
         };
+        info.packing = packing;
         tracks.push(media::Track {
             media_info: info,
             index,
@@ -740,7 +822,6 @@ pub(super) fn parse_metadata(
     parts: &[Vec<u8>],
     src: &SourceTags,
 ) -> Result<BaseMetadata, Error> {
-    use crate::media;
     if parts.len() != SECTION_COUNT {
         return Err(bad(&format!(
             "mkv_metadata_parse: {} parts, want {}",

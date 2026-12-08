@@ -3,15 +3,18 @@ use super::{Asset, IndexPresence, IndexTrackPresence};
 use crate::{
     error::Result,
     gotime::Time,
-    media::{self, AudioInfo, ByteString, Frame, MediaInfo, SubtitleBlock, Tags, Track, VideoInfo},
+    media::{
+        self, AudioInfo, ByteString, Frame, MediaInfo, Packing, SubtitleBlock, Tags, Track,
+        VideoInfo,
+    },
     subtitles::{Cue, Doc},
 };
 use std::{collections::HashMap, io::Read};
 
 sentinel!(pub ERR_INDEX_MISS, "httpx: index blob miss");
 sentinel!(pub ERR_INDEX_UNSUPPORTED, "httpx: index blob supports MKV assets only");
-pub const INDEX_FORMAT_VERSION: u16 = 2;
-pub const INDEX_PARSER_VERSION: u16 = 6;
+pub const INDEX_FORMAT_VERSION: u16 = 3;
+pub const INDEX_PARSER_VERSION: u16 = 7;
 const MAGIC: &[u8; 8] = b"VODIDX\r\n";
 
 #[derive(Default)]
@@ -103,6 +106,14 @@ impl Writer {
             self.u16(a.bits_per_sample);
             self.u16(a.packet_size);
             self.u32(a.sample_rate);
+        }
+        match &m.packing {
+            Packing::None => self.u8(0),
+            Packing::Strip(prefix) => {
+                self.u8(1);
+                self.bytes(prefix);
+            }
+            Packing::Zlib => self.u8(2),
         }
     }
     fn track(&mut self, t: &Track, presence: Option<&IndexTrackPresence>) {
@@ -334,6 +345,12 @@ impl Reader<'_> {
         } else {
             None
         };
+        let packing = match self.u8()? {
+            0 => Packing::None,
+            1 => Packing::Strip(self.bytes()?),
+            2 => Packing::Zlib,
+            _ => return Err(()),
+        };
         Ok((
             MediaInfo {
                 media_type,
@@ -350,6 +367,7 @@ impl Reader<'_> {
                 codec_id,
                 codec_name,
                 extra_data,
+                packing,
                 empty_duration,
                 start_time,
                 codec_delay,
@@ -690,9 +708,12 @@ mod tests {
         let mut invalid = good.clone();
         invalid[10..12].copy_from_slice(&(INDEX_PARSER_VERSION + 1).to_le_bytes());
         assert!(decode_index(&invalid).err().unwrap().is(&ERR_INDEX_MISS));
-        // Parser version 5 recorded encrypted MKV tracks as clear ones.
-        invalid[10..12].copy_from_slice(&5u16.to_le_bytes());
-        assert!(decode_index(&invalid).err().unwrap().is(&ERR_INDEX_MISS));
+        // Parser version 5 recorded encrypted MKV tracks as clear ones, and 6
+        // compressed ones as uncompressed.
+        for old in [5u16, 6] {
+            invalid[10..12].copy_from_slice(&old.to_le_bytes());
+            assert!(decode_index(&invalid).err().unwrap().is(&ERR_INDEX_MISS));
+        }
         for end in 0..20 {
             assert!(decode_index(&good[..end])
                 .err()

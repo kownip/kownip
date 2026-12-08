@@ -18,6 +18,7 @@
 mod demuxer;
 mod framereader;
 mod limits;
+mod packing;
 mod rescale;
 
 #[cfg(test)]
@@ -30,6 +31,7 @@ mod start_tests;
 pub use demuxer::*;
 pub use framereader::*;
 pub use limits::*;
+pub use packing::*;
 pub use rescale::*;
 
 /// `CodecID` mirrors the VOD_CODEC_ID_* enum (vod/media_format.h:126-154).
@@ -316,6 +318,9 @@ pub struct MediaInfo {
     pub codec_name: String,
     /// avcC / hvcC / AudioSpecificConfig / OpusHead.
     pub extra_data: Vec<u8>,
+    /// How the frames and subtitle blocks are stored in the file. `Frame` and
+    /// `SubtitleBlock` hold the stored range.
+    pub packing: Packing,
 
     // Temporary during parsing (the C keeps them in the same struct).
     pub empty_duration: i64,
@@ -380,8 +385,9 @@ pub struct Track {
     /// Optionally carries the block payloads alongside the table: the Matroska
     /// streaming parse copies them out of the frame window it already reads, so
     /// converting the cues costs no extra ReadAt (task B1c). It is parallel to
-    /// `subtitle_blocks` and None when the reader did not capture them (ISO
-    /// BMFF, or a track over the payload cap). The engine clears it after
+    /// `subtitle_blocks`, already unpacked (`MediaInfo::packing`), and None when
+    /// the reader did not capture them (ISO BMFF, or a track over the payload
+    /// cap). The engine clears it after
     /// conversion; it is deliberately not part of the index blob (a warm start
     /// carries the converted documents instead).
     pub subtitle_payloads: Option<Vec<Vec<u8>>>,

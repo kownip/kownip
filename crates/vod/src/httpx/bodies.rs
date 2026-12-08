@@ -1,5 +1,5 @@
 //! Request bodies assembled from cached assets and the media writers.
-use super::{Asset, Engine, Kind, Route};
+use super::{container::SubtitleReadError, Asset, Engine, Kind, Route};
 use crate::{error::Result, media, mp4};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -32,6 +32,20 @@ impl Engine {
         }
         let tracks =
             super::serve_tracks(route, asset.format, &asset.tracks, &asset.subtitle_offer())?;
+        // The byte ranges come from the frame sizes, with no read.
+        let mut stripped = Vec::with_capacity(tracks.len());
+        for track in &tracks {
+            stripped.push(match &track.media_info.packing {
+                media::Packing::None => 0,
+                media::Packing::Strip(prefix) => prefix.len() as u32,
+                media::Packing::Zlib if track.frames.is_empty() => 0,
+                media::Packing::Zlib => {
+                    return Err(super::bad_request(
+                        "iframes playlist not supported for a zlib-compressed track",
+                    ))
+                }
+            });
+        }
         let seq = if let Some((durations, offset)) = asset_key_frame_grid(asset) {
             crate::segment::SequenceInfo {
                 first_key_frame_offset: offset,
@@ -54,11 +68,19 @@ impl Engine {
         )?;
         let sim_tracks: Vec<_> = tracks
             .iter()
-            .map(|t| crate::mpegts::SimTrack {
+            .zip(stripped)
+            .map(|(t, stripped)| crate::mpegts::SimTrack {
                 media_type: t.media_info.media_type,
                 codec_id: t.media_info.codec_id,
                 extra_data: t.media_info.extra_data.clone(),
-                frames: t.frames.clone(),
+                frames: t
+                    .frames
+                    .iter()
+                    .map(|f| media::Frame {
+                        size: f.size.wrapping_add(stripped),
+                        ..*f
+                    })
+                    .collect(),
                 base: t.first_frame_time_offset,
                 clip_from: t.clip_from_frame_offset as i64,
             })
@@ -159,29 +181,6 @@ impl Engine {
         Ok((position, track))
     }
 
-    /// The raw route's caps on a track with its blocks.
-    fn check_raw_caps(track: &media::Track, number: usize) -> Result<()> {
-        if track.subtitle_truncated || track.subtitle_blocks.len() > crate::subtitles::MAX_CUES {
-            return Err(super::not_found(format!(
-                "subtitle track {number} is over the {}-cue cap",
-                crate::subtitles::MAX_CUES
-            )));
-        }
-        if track
-            .subtitle_blocks
-            .iter()
-            .map(|b| b.size as u64)
-            .sum::<u64>()
-            > crate::subtitles::MAX_CUE_BYTES as u64
-        {
-            return Err(super::not_found(format!(
-                "subtitle track {number} is over the {}-byte cap",
-                crate::subtitles::MAX_CUE_BYTES
-            )));
-        }
-        Ok(())
-    }
-
     /// The raw subtitle track `number` of the leased asset, with its blocks,
     /// when it can be served. A Cues-loaded asset waits for its subtitle
     /// build first (`Engine::lazy_subtitles`).
@@ -197,7 +196,12 @@ impl Engine {
             Some(subs) => &subs.tracks[position],
             None => track,
         };
-        Self::check_raw_caps(track, number)?;
+        if track.subtitle_truncated || track.subtitle_blocks.len() > crate::subtitles::MAX_CUES {
+            return Err(super::not_found(format!(
+                "subtitle track {number} is over the {}-cue cap",
+                crate::subtitles::MAX_CUES
+            )));
+        }
         Ok(track)
     }
 
@@ -210,24 +214,20 @@ impl Engine {
         let number = route.subtitle_index;
         let id = crate::gofmt::quote_bytes(lease.asset().id.as_bytes());
         let track = self.raw_subtitle_track(lease, number, pgs)?;
-        let stored = track
+        let kept = track
             .subtitle_payloads
             .as_ref()
-            .filter(|p| p.len() == track.subtitle_blocks.len())
-            .cloned();
-        let payloads = stored
-            .or_else(|| {
-                super::container::read_subtitle_blocks(
-                    &self.counters,
-                    lease.file(),
-                    &track.subtitle_blocks,
-                )
-            })
-            .ok_or_else(|| {
-                crate::error::Error::new(format!(
-                    "subtitle track {number} of {id}: reading its payloads failed"
-                ))
-            })?;
+            .filter(|p| p.len() == track.subtitle_blocks.len());
+        let payloads = match kept {
+            Some(payloads) => payloads.clone(),
+            None => super::container::read_subtitle_blocks(
+                &self.counters,
+                lease.file(),
+                &track.subtitle_blocks,
+                &track.media_info.packing,
+            )
+            .map_err(|e| subtitle_read_error(e, number, &format!(" of {id}")))?,
+        };
         let blocks: Vec<_> = track
             .subtitle_blocks
             .iter()
@@ -424,13 +424,13 @@ impl Engine {
                 Some(all) => picked.iter().map(|(i, _)| all[*i].clone()).collect(),
                 None => {
                     let blocks: Vec<_> = picked.iter().map(|(_, b)| **b).collect();
-                    super::container::read_subtitle_blocks(&self.counters, lease.file(), &blocks)
-                        .ok_or_else(|| {
-                            crate::error::Error::new(format!(
-                                "subtitle track {}: reading its payloads failed",
-                                track.index + 1
-                            ))
-                        })?
+                    super::container::read_subtitle_blocks(
+                        &self.counters,
+                        lease.file(),
+                        &blocks,
+                        &track.media_info.packing,
+                    )
+                    .map_err(|e| subtitle_read_error(e, track.index as usize + 1, ""))?
                 }
             };
             let blocks = picked
@@ -658,6 +658,18 @@ impl Engine {
 /// started in an earlier segment. 30 s covers every cue but the rare
 /// longer one.
 pub const SUBTITLE_LOOKBACK_MS: u64 = 30_000;
+
+fn subtitle_read_error(e: SubtitleReadError, number: usize, of: &str) -> crate::error::Error {
+    match e {
+        SubtitleReadError::OverCap => super::not_found(format!(
+            "subtitle track {number} is over the {}-byte cap",
+            crate::subtitles::MAX_CUE_BYTES
+        )),
+        SubtitleReadError::Unreadable => crate::error::Error::new(format!(
+            "subtitle track {number}{of}: reading its payloads failed"
+        )),
+    }
+}
 
 /// The tracks a subtitle rendition takes its segment grid from: the first
 /// video and the first audio track, as the companion rendition serves them.
@@ -914,11 +926,12 @@ impl Engine {
         } else {
             end.wrapping_mul(route.desc.timescale as u64) / 1000
         };
+        let mut sliced: Vec<_> = tracks.iter().map(|t| slice_frames(t, start, end)).collect();
+        let (src, base) = self.segment_samples(lease, &tracks, &mut sliced)?;
         let mut fragment_tracks = Vec::with_capacity(tracks.len());
         let mut presentations = Vec::with_capacity(tracks.len());
         let mut initials = Vec::with_capacity(tracks.len());
-        for track in &tracks {
-            let (frames, dts, index) = slice_frames(track, start, end);
+        for (track, (frames, dts, index)) in tracks.iter().zip(sliced) {
             let initial =
                 if !frames.is_empty() && track.media_info.media_type == media::MediaType::Video {
                     track
@@ -961,11 +974,6 @@ impl Engine {
             .zip(presentations)
             .find_map(|(t, p)| (!t.frames.is_empty()).then_some(p))
             .unwrap_or(0);
-        let groups: Vec<&[media::Frame]> = fragment_tracks
-            .iter()
-            .map(|t| t.frames.as_slice())
-            .collect();
-        let (src, base) = self.sample_buffer(lease, &groups)?;
         struct Reader<'a> {
             src: &'a [u8],
             base: u64,
@@ -1340,12 +1348,8 @@ impl Engine {
         let tracks = self.segment_tracks(route, lease, tracks, start, end)?;
         let start = start.wrapping_mul(route.desc.timescale as u64) / 1000;
         let end = end.wrapping_mul(route.desc.timescale as u64) / 1000;
-        let sliced: Vec<_> = tracks.iter().map(|t| slice_frames(t, start, end)).collect();
-        let groups: Vec<_> = sliced
-            .iter()
-            .map(|(frames, _, _)| frames.as_slice())
-            .collect();
-        let (src, base) = self.sample_buffer(lease, &groups)?;
+        let mut sliced: Vec<_> = tracks.iter().map(|t| slice_frames(t, start, end)).collect();
+        let (src, base) = self.segment_samples(lease, &tracks, &mut sliced)?;
         let read = |f: &media::Frame| -> Result<Vec<u8>> {
             Ok(super::sample_frame(&src, base, f)?.to_vec())
         };
@@ -1458,12 +1462,13 @@ impl Engine {
             })?;
         let tracks = self.segment_tracks(route, lease, tracks, start, end)?;
         let track = &tracks[0];
-        let (frames, dts, _) = slice_frames(
+        let mut sliced = [slice_frames(
             track,
             start.wrapping_mul(route.desc.timescale as u64) / 1000,
             end.wrapping_mul(route.desc.timescale as u64) / 1000,
-        );
-        let (src, base) = self.sample_buffer(lease, &[&frames])?;
+        )];
+        let (src, base) = self.segment_samples(lease, &tracks, &mut sliced)?;
+        let [(frames, dts, _)] = sliced;
         let read = |f: &media::Frame| -> Result<Vec<u8>> {
             Ok(super::sample_frame(&src, base, f)?.to_vec())
         };

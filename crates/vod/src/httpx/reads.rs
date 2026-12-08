@@ -166,7 +166,10 @@ pub fn map_demuxer_error(error: Error) -> Error {
         error
     } else if error.is(&crate::mkv::ERR_BAD_REQUEST) || error.is(&crate::mp4::ERR_BAD_REQUEST) {
         super::bad_request(error.to_string())
-    } else if error.is(&crate::mp4::ERR_FRAGMENTED) || error.is(&crate::media::ERR_PROTECTED) {
+    } else if error.is(&crate::mp4::ERR_FRAGMENTED)
+        || error.is(&crate::media::ERR_PROTECTED)
+        || error.is(&crate::media::ERR_UNSUPPORTED_COMPRESSION)
+    {
         super::unsupported_format(error.to_string())
     } else {
         super::not_found(error.to_string())
@@ -460,6 +463,9 @@ mod tests {
         assert_eq!(super::super::status_code(&protected), 404);
         assert!(protected.is(&crate::verr::ERR_UNSUPPORTED_FORMAT));
         assert!(protected.to_string().contains("copy-protected"));
+        let compression = map_demuxer_error(crate::media::ERR_UNSUPPORTED_COMPRESSION.clone());
+        assert_eq!(super::super::status_code(&compression), 404);
+        assert!(compression.is(&crate::verr::ERR_UNSUPPORTED_FORMAT));
         let original = super::super::retryable(503, 4, "busy");
         assert!(map_demuxer_error(original.clone()).same(&original));
         let file = MemoryFile(vec![0; 10]);

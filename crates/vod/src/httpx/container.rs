@@ -296,31 +296,20 @@ pub fn extract_subtitle_docs(
             dropped("over the cue cap", Some(subtitles::MAX_CUES as u32));
             continue;
         }
-        // Go stops adding once the cap is passed; the total only decides
-        // whether the track is over it.
-        let mut total = 0u64;
-        for b in blocks {
-            total += u64::from(b.size);
-            if total > subtitles::MAX_CUE_BYTES as u64 {
-                break;
-            }
-        }
-        if total > subtitles::MAX_CUE_BYTES as u64 {
-            dropped("over the byte cap", Some(subtitles::MAX_CUE_BYTES as u32));
-            continue;
-        }
-        let payloads = if let Some(payloads) = &track.subtitle_payloads {
-            if payloads.len() == blocks.len() {
-                Some(payloads.clone())
-            } else {
-                read_subtitle_blocks(counters, file, blocks)
-            }
-        } else {
-            read_subtitle_blocks(counters, file, blocks)
+        let payloads = match &track.subtitle_payloads {
+            Some(payloads) if payloads.len() == blocks.len() => Ok(payloads.clone()),
+            _ => read_subtitle_blocks(counters, file, blocks, &track.media_info.packing),
         };
-        let Some(payloads) = payloads else {
-            dropped("cue payloads unreadable", None);
-            continue;
+        let payloads = match payloads {
+            Ok(payloads) => payloads,
+            Err(SubtitleReadError::OverCap) => {
+                dropped("over the byte cap", Some(subtitles::MAX_CUE_BYTES as u32));
+                continue;
+            }
+            Err(SubtitleReadError::Unreadable) => {
+                dropped("cue payloads unreadable", None);
+                continue;
+            }
         };
         let items: Vec<_> = blocks
             .iter()
@@ -336,12 +325,34 @@ pub fn extract_subtitle_docs(
     docs
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SubtitleReadError {
+    /// The payloads are over `subtitles::MAX_CUE_BYTES`, stored or unpacked.
+    OverCap,
+    Unreadable,
+}
+
+/// The unpacked payloads of `blocks`.
 pub(super) fn read_subtitle_blocks(
     counters: &ReadCounters,
     file: &dyn File,
     blocks: &[media::SubtitleBlock],
-) -> Option<Vec<Vec<u8>>> {
+    packing: &media::Packing,
+) -> std::result::Result<Vec<Vec<u8>>, SubtitleReadError> {
+    use SubtitleReadError::{OverCap, Unreadable};
+    let mut room = crate::subtitles::MAX_CUE_BYTES;
+    if blocks.iter().map(|b| u64::from(b.size)).sum::<u64>() > room as u64 {
+        return Err(OverCap);
+    }
+    let mut unpack = |stored: &[u8]| {
+        let data = packing.unpack_block(stored, room).map_err(|_| OverCap)?;
+        room -= data.len();
+        Ok(data)
+    };
     let mut payloads = vec![Vec::new(); blocks.len()];
+    for (payload, _) in payloads.iter_mut().zip(blocks).filter(|(_, b)| b.size == 0) {
+        *payload = unpack(&[])?;
+    }
     let mut order: Vec<_> = (0..blocks.len()).filter(|&i| blocks[i].size > 0).collect();
     order.sort_by_key(|&i| blocks[i].offset);
     let mut k = 0;
@@ -359,19 +370,26 @@ pub(super) fn read_subtitle_blocks(
         }
         let span = counters
             .read_at(file, start, end.wrapping_sub(start), false, 0)
-            .ok()?;
+            .map_err(|_| Unreadable)?;
         if span.len() as u64 != end.wrapping_sub(start) {
-            return None;
+            return Err(Unreadable);
         }
         for &i in &order[k..=last] {
             let b = &blocks[i];
             let rel = (b.offset - start) as usize;
-            payloads[i] = span.get(rel..rel.checked_add(b.size as usize)?)?.to_vec();
+            let stored = rel
+                .checked_add(b.size as usize)
+                .and_then(|end| span.get(rel..end))
+                .ok_or(Unreadable)?;
+            payloads[i] = unpack(stored)?;
         }
         k = last + 1;
     }
-    Some(payloads)
+    Ok(payloads)
 }
+
+/// The largest first sample `enrich_mkv_tracks` uses.
+const MAX_FIRST_SAMPLE: u32 = 4 << 20;
 
 /// Recover DTS headers and missing HEVC configuration from the first sample.
 pub fn enrich_mkv_tracks(
@@ -385,19 +403,31 @@ pub fn enrich_mkv_tracks(
         let Some(first) = track.frames.first() else {
             continue;
         };
+        let unpack = |stored| {
+            let packing = &track.media_info.packing;
+            packing.unpack(stored, MAX_FIRST_SAMPLE as usize)
+        };
         if track.media_info.codec_id == media::CodecId::DTS {
-            if let Ok(buf) =
-                counters.read_at(file, first.offset, u64::from(first.size.min(64)), false, 0)
-            {
-                crate::mkv::derive_dts(track, &buf);
+            // The header is in the first 64 bytes; zlib only inflates whole.
+            let size = match track.media_info.packing {
+                media::Packing::Zlib => first.size.min(MAX_FIRST_SAMPLE),
+                _ => first.size.min(64),
+            };
+            if let Ok(buf) = counters.read_at(file, first.offset, u64::from(size), false, 0) {
+                if let Ok(frame) = unpack(&buf) {
+                    crate::mkv::derive_dts(track, &frame);
+                }
             }
         } else if track.media_info.codec_id == media::CodecId::HEVC
             && track.media_info.extra_data.len() == 23
             && track.media_info.extra_data[22] == 0
-            && first.size <= 4 << 20
+            && first.size <= MAX_FIRST_SAMPLE
         {
             if let Ok(buf) = counters.read_at(file, first.offset, first.size as u64, false, 0) {
-                match crate::mkv::complete_hevc_config(&track.media_info.extra_data, &buf) {
+                let completed = unpack(&buf).and_then(|frame| {
+                    crate::mkv::complete_hevc_config(&track.media_info.extra_data, &frame)
+                });
+                match completed {
                     Ok(extra) => track.media_info.extra_data = extra,
                     // Go logs a failed recovery and serves the track with its
                     // original (empty) configuration.

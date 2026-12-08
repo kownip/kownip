@@ -269,7 +269,8 @@ pub(super) struct TrackParseCtx {
     pub truncated: bool,
     pub capture_subtitle: bool,
     pub sub_data: Vec<Vec<u8>>,
-    pub sub_data_bytes: u64,
+    pub sub_data_bytes: usize,
+    pub packing: crate::media::Packing,
 }
 pub(super) fn sort_gop_frames(gop: &mut [GopEntry]) {
     if gop.len() < 2 {
@@ -842,21 +843,20 @@ impl FrameParser {
             });
             if tc.capture_subtitle {
                 let rel = off - buf_off;
-                if tc.sub_data_bytes.wrapping_add(size as u64)
-                    > super::MAX_SUBTITLE_PAYLOAD_BYTES as u64
-                {
-                    tc.truncated = true;
-                    tc.capture_subtitle = false;
-                    tc.sub_data.clear();
-                } else if rel
+                let stored = rel
                     .checked_add(size as usize)
-                    .is_some_and(|end| end <= buf.len())
-                {
-                    tc.sub_data.push(buf[rel..rel + size as usize].to_vec());
-                    tc.sub_data_bytes += size as u64;
-                } else {
-                    tc.capture_subtitle = false;
-                    tc.sub_data.clear();
+                    .and_then(|end| buf.get(rel..end));
+                let room = super::MAX_SUBTITLE_PAYLOAD_BYTES - tc.sub_data_bytes;
+                match stored.map(|stored| tc.packing.unpack_block(stored, room)) {
+                    Some(Ok(data)) => {
+                        tc.sub_data_bytes += data.len();
+                        tc.sub_data.push(data);
+                    }
+                    failed => {
+                        tc.truncated |= failed.is_some();
+                        tc.capture_subtitle = false;
+                        tc.sub_data.clear();
+                    }
                 }
             }
             off += size as usize;
@@ -884,6 +884,7 @@ impl FrameParser {
                 md_index: i,
                 subtitle,
                 capture_subtitle,
+                packing: track.media_info.packing.clone(),
                 ..Default::default()
             });
             if subtitle {

@@ -135,6 +135,7 @@ fn check_mkv(data: &[u8]) -> Result<(), String> {
             if e.is(&vod::mkv::ERR_BAD_DATA)
                 || e.is(&vod::mkv::ERR_BAD_REQUEST)
                 || e.is(&vod::media::ERR_PROTECTED)
+                || e.is(&vod::media::ERR_UNSUPPORTED_COMPRESSION)
                 || e.is(&vod::ebml::ERR_BAD_DATA)
             {
                 Ok(())

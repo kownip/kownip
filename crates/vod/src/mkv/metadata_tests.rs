@@ -399,3 +399,97 @@ fn malformed_content_encodings_are_a_parse_error() {
         assert!(err.is(&crate::ebml::ERR_BAD_DATA), "{bad:x?}: {err}");
     }
 }
+
+/// A ContentEncoding of the frames with ContentCompAlgo `algo`.
+fn compression_algo(algo: u64) -> Vec<u8> {
+    elem(
+        ID_CONTENT_COMPRESSION,
+        &elem(ID_CONTENT_COMP_ALGO, &uint(algo)),
+    )
+}
+#[test]
+fn unsupported_compression_is_refused() {
+    const BZLIB: u64 = 1;
+    const LZO: u64 = 2;
+    let unknown_type = elem(ID_CONTENT_ENCODING_TYPE, &uint(2));
+    for encodings in [
+        vec![compression_algo(BZLIB)],
+        vec![compression_algo(LZO)],
+        vec![compression_algo(4)],
+        vec![unknown_type],
+        vec![compression(true), compression(true)],
+    ] {
+        for refused in [
+            encoded_track(1, 1, AVC, &encodings),
+            encoded_track(1, 2, "A_AAC", &encodings),
+        ] {
+            let err = build(&[refused]).unwrap_err();
+            assert!(err.is(&media::ERR_UNSUPPORTED_COMPRESSION), "{err}");
+        }
+        // A subtitle track, or a track vod does not serve, does not stop the file.
+        let tracks = build(&[
+            encoded_track(1, 1, AVC, &[]),
+            encoded_track(2, 2, "A_UNKNOWN", &encodings),
+            encoded_track(3, 0x11, "S_TEXT/UTF8", &encodings),
+            encoded_track(4, 0x11, "S_TEXT/UTF8", &[]),
+        ])
+        .unwrap();
+        let got: Vec<_> = tracks
+            .iter()
+            .map(|t| (t.media_info.track_id, t.index))
+            .collect();
+        assert_eq!(got, [(1, 0), (4, 0)]);
+    }
+}
+#[test]
+fn packing_follows_the_content_encoding() {
+    use media::Packing;
+    let private = [0x11, 0x90];
+    let packed = |scope: u64, stored: &[u8], algo: &[u8]| {
+        let encoding = [
+            elem(ID_CONTENT_ENCODING_SCOPE, &uint(scope)),
+            elem(ID_CONTENT_COMPRESSION, algo),
+        ];
+        let mut fields = elem(ID_TRACK_NUMBER, &uint(1));
+        fields.extend(elem(ID_TRACK_TYPE, &uint(2)));
+        fields.extend(elem(ID_TRACK_CODEC_ID, b"A_AAC"));
+        // The encodings can come before what they apply to.
+        fields.extend(elem(
+            ID_CONTENT_ENCODINGS,
+            &elem(ID_CONTENT_ENCODING, &encoding.concat()),
+        ));
+        fields.extend(elem(ID_TRACK_CODEC_PRIVATE, stored));
+        let tracks = build(&[elem(ID_TRACK_ENTRY, &fields)]).unwrap();
+        let info = tracks.into_iter().next().map(|t| t.media_info);
+        info.map(|i| (i.packing, i.extra_data, i.audio.unwrap().channels))
+    };
+    let zlib = crate::mkv::repack::zlib(&private);
+    let strip = [
+        elem(ID_CONTENT_COMP_ALGO, &uint(3)),
+        elem(ID_CONTENT_COMP_SETTINGS, &private[..1]),
+    ]
+    .concat();
+    let no_settings = elem(ID_CONTENT_COMP_ALGO, &uint(3));
+    let stripped = Packing::Strip(private[..1].to_vec());
+    for (scope, stored, algo, want) in [
+        (1, &private[..], &[][..], Packing::Zlib),
+        (2, &zlib, &[], Packing::None),
+        (3, &zlib, &[], Packing::Zlib),
+        (1, &private, &strip, stripped.clone()),
+        (3, &private[1..], &strip, stripped),
+        (3, &private, &no_settings, Packing::None),
+    ] {
+        let got = packed(scope, stored, algo);
+        assert_eq!(got, Some((want, private.to_vec(), 2)), "scope {scope}");
+    }
+    // A CodecPrivate that does not inflate is absent, and AAC needs one.
+    assert_eq!(packed(2, &private, &[]), None);
+    // An absent one is not the stripped prefix.
+    assert_eq!(packed(3, &[], &strip), None);
+
+    // Without ContentEncodingScope, or anything else: zlib frames.
+    let tracks = build(&[encoded_track(1, 2, "A_AAC", &[Vec::new()])]).unwrap();
+    assert_eq!(tracks[0].media_info.packing, Packing::Zlib);
+    let tracks = build(&[encoded_track(1, 2, "A_AAC", &[])]).unwrap();
+    assert_eq!(tracks[0].media_info.packing, Packing::None);
+}
