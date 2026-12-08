@@ -1,6 +1,6 @@
 import { queryOptions, skipToken } from '@tanstack/react-query'
 import { loadContinue, loadEpisode, loadSeriesEpisodes, loadSeriesProgress, loadTitle } from './api'
-import { loadProgress } from './playback'
+import { loadItemAudio, loadProgress, loadSubtitle } from './playback'
 
 /* The title page's queries. An id of `undefined` gives a query that does not run. */
 
@@ -26,3 +26,9 @@ export const episodeQuery = (id: string | undefined) =>
 /** `all` is Home's list; `series` is one series page's copy, to open its season at the one to resume. */
 export const continueKeys = { all: ['continue-watching'] as const, series: (id: string) => ['continue-watching', id] as const }
 export const seriesResumeQuery = (id: string) => queryOptions({ queryKey: continueKeys.series(id), queryFn: () => loadContinue() })
+
+export const itemSubtitleKeys = { one: (id: string) => ['item-subtitle', id] as const }
+export const itemSubtitleQuery = (id: string) => queryOptions({ queryKey: itemSubtitleKeys.one(id), queryFn: () => loadSubtitle(id) })
+
+export const itemAudioKeys = { one: (id: string) => ['item-audio', id] as const }
+export const itemAudioQuery = (id: string) => queryOptions({ queryKey: itemAudioKeys.one(id), queryFn: () => loadItemAudio(id) })

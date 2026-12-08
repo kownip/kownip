@@ -2,7 +2,7 @@ import { QueryClient, skipToken } from '@tanstack/react-query'
 import { expect, test, vi } from 'vitest'
 import { loadTitle } from './api'
 import { prefetchTitle } from './prefetch'
-import { continueKeys, episodeKeys, episodeQuery, progressKeys, progressQuery, seriesEpisodesKeys, seriesProgressKeys, titleKeys, titleQuery } from './queries'
+import { continueKeys, itemAudioKeys, itemSubtitleKeys, episodeKeys, episodeQuery, progressKeys, progressQuery, seriesEpisodesKeys, seriesProgressKeys, titleKeys, titleQuery } from './queries'
 
 vi.mock('./api', () => ({ loadTitle: vi.fn(async (id: string) => ({ kind: 'movie', movie: { id, title: 'Dune' } })) }))
 
@@ -29,4 +29,9 @@ test('hovering a card warms the entry that the title page reads', async () => {
   expect(client.getQueryData(titleQuery('m1').queryKey)).toEqual({ kind: 'movie', movie: { id: 'm1', title: 'Dune' } })
   await client.fetchQuery({ ...titleQuery('m1'), staleTime: 60_000 })
   expect(loadTitle).toHaveBeenCalledTimes(1)
+})
+
+test('playback choice keys', () => {
+  expect(itemSubtitleKeys.one('e1')).toEqual(['item-subtitle', 'e1'])
+  expect(itemAudioKeys.one('e1')).toEqual(['item-audio', 'e1'])
 })

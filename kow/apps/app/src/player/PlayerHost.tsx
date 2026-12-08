@@ -5,7 +5,7 @@ import { queryOptions, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, OpenPlayerIcon, PauseIcon, PlayIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, Menu, Preview, QualityIcon, SubtitlesIcon, VolumeIcon, getConfig, usePhoneLayout } from '@kow/shared'
 import { KeyList } from '../help/KeyList'
 import { loadFiles } from '../title/api'
-import { PROFILE, QUALITIES, requestPlayback, saveProgress, loadSubtitle, saveSubtitle, loadItemAudio, saveItemAudio, clearItemAudio, clearItemSubtitle, type Quality, type SubtitlePick } from '../title/playback'
+import { PROFILE, QUALITIES, requestPlayback, saveProgress, saveSubtitle, saveItemAudio, clearItemAudio, clearItemSubtitle, type Quality, type SubtitlePick } from '../title/playback'
 import { audioChoices, subtitleChoices } from '../title/specs'
 
 import { OpenItemContext, PlayContext, PlayLoadingContext, useRawPlay, type PlayFn } from './context'
@@ -31,7 +31,7 @@ import { RoomClock } from '../lounge/RoomClock'
 import { canControl, findMe, sameId } from '../lounge/roster'
 import { MemberStrip, PlayerLounge } from '../lounge/PlayerLounge'
 import { useRoomPresence } from '../lounge/presence'
-import { progressKeys, seriesProgressKeys } from '../title/queries'
+import { itemAudioKeys, itemAudioQuery, itemSubtitleKeys, itemSubtitleQuery, progressKeys, seriesProgressKeys } from '../title/queries'
 import './PlayerHost.css'
 
 const IDLE_MS = 3000
@@ -397,8 +397,8 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const files = useQuery(filesQuery(session.id))
   const choices = subtitleChoices(files.data?.files.find((f) => f.playable) ?? files.data?.files[0])
   // No retry, as for the files: the stream waits for both, and it starts without a saved choice.
-  const savedSubtitle = useQuery({ queryKey: ['item-subtitle', session.id], queryFn: () => loadSubtitle(session.id), retry: false })
-  const savedAudio = useQuery({ queryKey: ['item-audio', session.id], queryFn: () => loadItemAudio(session.id), retry: false })
+  const savedSubtitle = useQuery({ ...itemSubtitleQuery(session.id), retry: false })
+  const savedAudio = useQuery({ ...itemAudioQuery(session.id), retry: false })
   const [initialPick, setInitialPick] = useState(false)
   useEffect(() => {
     if (initialPick || savedSubtitle.isPending || savedAudio.isPending || files.isPending) return
@@ -701,21 +701,21 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     want.current = n === activeSub ? undefined : n || undefined
     const next: SubtitlePick = c === 'off' ? { off: true } : c.picture ? { burn: c.number } : { track: c.number }
     setPick(next)
-    void saveSubtitle(session.id, next, file?.id).then(() => queryClient.invalidateQueries({ queryKey: ['item-subtitle', session.id] })).catch(() => setToast("Couldn't save subtitle choice"))
+    void saveSubtitle(session.id, next, file?.id).then(() => queryClient.invalidateQueries({ queryKey: itemSubtitleKeys.one(session.id) })).catch(() => setToast("Couldn't save subtitle choice"))
   }
   const pickAudio = (a: { number: number; language: string }) => {
     if (a.number === activeAudio && audioPick === a.language) return
-    void saveItemAudio(session.id, a.language).then(() => queryClient.invalidateQueries({ queryKey: ['item-audio', session.id] })).catch(() => setToast("Couldn't save audio choice"))
+    void saveItemAudio(session.id, a.language).then(() => queryClient.invalidateQueries({ queryKey: itemAudioKeys.one(session.id) })).catch(() => setToast("Couldn't save audio choice"))
     wantAudio.current = a.number
     setAudioPick(a.language)
   }
   const useDefaultAudio = () => {
     setAudioPick(undefined)
-    void clearItemAudio(session.id).then(() => queryClient.invalidateQueries({ queryKey: ['item-audio', session.id] })).catch(() => setToast("Couldn't save audio choice"))
+    void clearItemAudio(session.id).then(() => queryClient.invalidateQueries({ queryKey: itemAudioKeys.one(session.id) })).catch(() => setToast("Couldn't save audio choice"))
   }
   const useDefaultSubtitle = () => {
     setPick(undefined)
-    void clearItemSubtitle(session.id).then(() => queryClient.invalidateQueries({ queryKey: ['item-subtitle', session.id] })).catch(() => setToast("Couldn't save subtitle choice"))
+    void clearItemSubtitle(session.id).then(() => queryClient.invalidateQueries({ queryKey: itemSubtitleKeys.one(session.id) })).catch(() => setToast("Couldn't save subtitle choice"))
   }
   const minimize = () => { if (document.fullscreenElement) void document.exitFullscreen(); save(); onMinimize() }
 

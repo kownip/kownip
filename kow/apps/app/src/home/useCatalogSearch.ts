@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
 import { searchCatalog, type SearchHit } from '@kow/shared'
+import { searchKeys } from '../search/queries'
 
 /** How long typing has to pause before the query goes to moss. */
 const DEBOUNCE_MS = 180
@@ -28,7 +29,7 @@ export function useCatalogSearch(query: string): CatalogSearch {
     return () => clearTimeout(id)
   }, [q])
   const res = useQuery({
-    queryKey: ['search', debounced],
+    queryKey: searchKeys.quick(debounced),
     queryFn: () => searchCatalog({ q: debounced, limit: LIMIT }),
     enabled: debounced !== '',
     placeholderData: keepPreviousData,

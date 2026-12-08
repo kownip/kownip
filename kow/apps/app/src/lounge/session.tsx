@@ -59,7 +59,7 @@ export function LoungeRoot({ children }: { children: ReactNode }) {
     setOwn({ owner: userId, entered: null, farewell: null })
     queries.removeQueries({ queryKey: LOUNGE_KEYS.list })
     queries.removeQueries({ queryKey: LOUNGE_KEYS.current })
-    queries.removeQueries({ queryKey: ['lounge-invitable'] })
+    queries.removeQueries({ queryKey: LOUNGE_KEYS.invitable })
   }, [own.owner, userId, queries])
   const refresh = useRefreshLounges()
   const [device] = useState(deviceId)

@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {EmptyState, 
   AccountMenu, BrowseIcon, ChevronIcon, GlobeIcon, HeroActions, HeroButton, Hero, HeroTitle, HomeIcon, InfoIcon, Keycap, KownipMark, KownipWordmark, LibrariesIcon, LibraryIcon, PlayIcon, SearchIcon, SettingsIcon, SkeletonBar,
   PosterArt, clearRecentSearches, getConfig, isKeyboardFocus, isKeyboardInput, placeOn, request, posterSrc, listSettingAreas, recentSearches, rememberSearch, searchHitPath, settingSuggestions,
-  useAuth, useErrorToast, useMagnifier, useToast, type components, type SearchHit,
+  useAuth, useErrorToast, useMagnifier, useToast, type SearchHit,
 } from '@kow/shared'
 import { ChromeProvider, useChrome, type Chrome } from './chrome'
 import { useHeroIntent } from './heroIntent'
@@ -25,7 +25,7 @@ import { SetItemAnswers, useRoomPlay } from '../lounge/roomPlay'
 import { useHomeScopes } from './homeScopes'
 import { LoungeWidget } from '../lounge/LoungeWidget'
 import { WindowPhoneChrome, usePhoneLayout } from '../phone/PhoneChrome'
-import { heroReadyQuery, prepareHero, type ReadyHero } from './heroReady'
+import { heroArtQuery, heroReadyQuery, type ReadyHero } from './heroReady'
 import { PhoneHero } from './PhoneHero'
 import { useFastStart, warm } from '../fast-start/warm'
 import './HomePage.css'
@@ -172,19 +172,21 @@ function LoadingCard({ wide = false }: { wide?: boolean }) {
   </div>
 }
 
+const DEFERRED_ROW_KEY = ['home-deferred-row'] as const
+
 function DeferredShelfContent({ row, storageKey, visibleRef }: { row: DeferredRow; storageKey: string; visibleRef: RefObject<boolean> }) {
   const client = useQueryClient()
   const rowKey = `${row.kind}:${row.id}`
   const queueKey = `${storageKey}:${rowKey}`
   const cached = readCachedRow(storageKey, rowKey)
   const result = useQuery({
-    queryKey: ['home-deferred-row', storageKey, row.kind, row.id],
+    queryKey: [...DEFERRED_ROW_KEY, storageKey, row.kind, row.id],
     queryFn: () => scheduleRow(queueKey, visibleRef.current, async () => {
       const items = await fetchDeferredRow(row, visibleRef.current ? 'high' : 'low')
       cacheRow(storageKey, rowKey, items)
       // Keep inactive rows bounded in memory; the first Home rows use separate pinned queries.
       window.setTimeout(() => {
-        const inactive = client.getQueryCache().findAll({ queryKey: ['home-deferred-row'], type: 'inactive' })
+        const inactive = client.getQueryCache().findAll({ queryKey: DEFERRED_ROW_KEY, type: 'inactive' })
           .sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt)
         for (const query of inactive.slice(24)) client.removeQueries({ queryKey: query.queryKey, exact: true })
       }, 0)
@@ -291,11 +293,7 @@ function Billboard({ t, sectionRef, next, previous, onNext, onPrevious, slide, r
 }
 
 function CarouselPreview({ t }: { t: Title }) {
-  const { data } = useQuery({
-    queryKey: ['home-hero-art', t.kind, t.id],
-    queryFn: () => request<components['schemas']['Movie'] | components['schemas']['Series']>(`/api/v1/${t.kind === 'movie' ? 'movies' : 'series'}/${encodeURIComponent(t.id)}`),
-    staleTime: 60_000,
-  })
+  const { data } = useQuery(heroArtQuery(t))
   const backdrop = posterSrc(data?.backdrop_url, getConfig().apiBase)
   const logo = posterSrc(data?.logo_url, getConfig().apiBase)
   return <><div className="hero-fill" style={{ '--hh': t.hue } as CSSProperties}><div className="hero-art hero-blur" style={{ background: backdrop ? `url("${backdrop}") center / cover` : art() }} /><div className="hero-art hero-wide-blur" style={{ background: backdrop ? `url("${backdrop}")` : art(), backgroundSize: '115% 100%', backgroundPosition: '35% center', backgroundRepeat: 'no-repeat' }} /><div className="hero-art hero-picture" style={{ background: backdrop ? `url("${backdrop}") right center / auto 100% no-repeat` : art() }} /><div className="hero-scrim" /></div><div className="hero-copy">{!t.resume && <p className="hero-eyebrow">Just added</p>}<HeroTitle title={t.title} src={logo} /><p className="hero-meta">{[t.resume?.label, t.year || undefined, t.genres.join(', ') || undefined].filter(Boolean).join(' · ')}</p></div></>
@@ -860,12 +858,7 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
   const { resuming, resumeReady, resumeSlots, resumeListReady = resumeReady, rows, rowsReady, collections = [], libraryRows = [], deferredRows = [], rowStorageKey = '' } = data
   // A title deleted just now leaves the hero at once, even when the person last pointed at it.
   const featured = !showHero ? undefined : (hovered && !isDropped(hovered.id) ? hovered : undefined) ?? (resumeReady ? resuming[0] ?? (rowsReady ? rows[0]?.items[0] : undefined) : undefined)
-  const { data: readyHero } = useQuery({
-    queryKey: ['home-hero-ready', featured?.kind, featured?.id],
-    queryFn: () => prepareHero(client, featured!),
-    enabled: !!featured,
-    staleTime: 60_000,
-  })
+  const { data: readyHero } = useQuery(heroReadyQuery(client, featured))
   useLayoutEffect(() => {
     if (!returning.current || !hero.current || !readyHero) return
     const target = returning.current.target === 'hero' ? (skipHeroKeyboard ? page.current?.querySelector<HTMLElement>('.hm-row [data-hero-current] .hm-open, .hm-row .hm-open') : hero.current) : hero.current.querySelector<HTMLElement>('[data-hero-play]')
@@ -922,11 +915,7 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
           for (const item of ordered) {
             if (cancelled) return
             try {
-              const detail = await client.fetchQuery({
-                queryKey: ['home-hero-art', item.kind, item.id],
-                queryFn: () => request<components['schemas']['Movie'] | components['schemas']['Series']>(`/api/v1/${item.kind === 'movie' ? 'movies' : 'series'}/${encodeURIComponent(item.id)}`),
-                staleTime: 60_000,
-              })
+              const detail = await client.fetchQuery(heroArtQuery(item))
               if (cancelled) return
               const urls = [detail.backdrop_url, detail.logo_url]
                 .map((url) => posterSrc(url, getConfig().apiBase))

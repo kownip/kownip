@@ -9,6 +9,7 @@ import {
 import { useLibraries } from '../home/useHomeRows'
 import { AppShell } from '../AppShell'
 import { RequestActions, RequestCard } from './RequestCard'
+import { searchKeys } from './queries'
 import { PHONE_QUERY, usePhoneLayout } from '../phone/PhoneChrome'
 import './SearchPages.css'
 
@@ -116,7 +117,7 @@ export function SearchPage() {
   const toggleKind = (id: string) => patch({ kind: (kinds.includes(id) ? kinds.filter((k) => k !== id) : [...kinds, id]).join(',') || undefined })
 
   const owned = useInfiniteQuery({
-    queryKey: ['search', 'page', q, kinds.join(','), libraryId],
+    queryKey: searchKeys.page(q, kinds.join(','), libraryId),
     queryFn: ({ pageParam }) => searchCatalog({ q, kinds: kinds as SearchKind[], libraryId: libraryId || undefined, limit: 20, cursor: pageParam }),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next_cursor ?? undefined,
@@ -133,7 +134,7 @@ export function SearchPage() {
   // moss stored what the providers returned, so cached type-ahead answers are out of date.
   const client = useQueryClient()
   useEffect(() => {
-    if (res.data) void client.invalidateQueries({ queryKey: ['search'], refetchType: 'none' })
+    if (res.data) void client.invalidateQueries({ queryKey: searchKeys.all, refetchType: 'none' })
   }, [res.data, client])
   const failed = res.data?.providers.filter((p) => !p.ok) ?? []
   const catalogHits = owned.data?.pages.flatMap((p) => p.items) ?? []

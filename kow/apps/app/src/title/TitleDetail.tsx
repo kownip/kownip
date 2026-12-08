@@ -16,10 +16,10 @@ import { TITLE_ART, arrivedByCard, closeTitle, titlePeek, toggleTitleHero } from
 import { useInTitleSheet } from './TitleSheet'
 import { ActionRow, LabelledAction, LabelledMenu, PlayLeft, PlayRow, PlaySide } from './LabelledActions'
 import { loadLibrary, loadMore } from './api'
-import { episodeQuery, progressKeys, progressQuery, seriesEpisodesQuery, seriesProgressKeys, seriesProgressQuery, seriesResumeQuery } from './queries'
+import { episodeQuery, itemSubtitleKeys, itemSubtitleQuery, progressKeys, progressQuery, seriesEpisodesQuery, seriesProgressKeys, seriesProgressQuery, seriesResumeQuery } from './queries'
 import { useFastStart, warm } from '../fast-start/warm'
 import { usePosterTint } from './posterTint'
-import { clock, isPartial, loadSubtitle, saveSubtitle, resumeAt, setWatched, type Progress, type SubtitlePick } from './playback'
+import { clock, isPartial, saveSubtitle, resumeAt, setWatched, type Progress, type SubtitlePick } from './playback'
 import { audioChoices, needsTranscode, specLine, subtitleChoices, videoLabel, type SubtitleChoice } from './specs'
 import { SeriesLanguages } from './SeriesLanguages'
 import { mainFile, useDownload, useTitleMore } from './titleMore'
@@ -286,15 +286,15 @@ function useEpisodeSubtitle(ep: OwnedEpisode, on: boolean) {
   const toast = useToast()
   const client = useQueryClient()
   const file = mainFile(ep.files)
-  const saved = useQuery({ queryKey: ['item-subtitle', ep.id], queryFn: () => loadSubtitle(ep.id), enabled: on })
+  const saved = useQuery({ ...itemSubtitleQuery(ep.id), enabled: on })
   const savedPick = saved.data && ('off' in saved.data.pick || saved.data.fileId === file?.id) ? saved.data.pick : undefined
   const subtitle = savedPick && ('track' in savedPick ? savedPick.track : 'burn' in savedPick ? savedPick.burn : undefined)
   const selectSubtitle = (n: number | undefined) => {
     const choice = subtitleChoices(file).find((c) => c.number === n)
     const pick: SubtitlePick = n === undefined ? { off: true } : choice?.picture ? { burn: n } : { track: n }
-    void client.cancelQueries({ queryKey: ['item-subtitle', ep.id] })
+    void client.cancelQueries({ queryKey: itemSubtitleKeys.one(ep.id) })
     client.setQueryData(['item-subtitle', ep.id], { pick, fileId: file?.id })
-    void saveSubtitle(ep.id, pick, file?.id).catch(() => { toast("Couldn't save subtitle choice"); void client.invalidateQueries({ queryKey: ['item-subtitle', ep.id] }) })
+    void saveSubtitle(ep.id, pick, file?.id).catch(() => { toast("Couldn't save subtitle choice"); void client.invalidateQueries({ queryKey: itemSubtitleKeys.one(ep.id) }) })
   }
   return { choices: subtitleChoices(file), subtitle, selectSubtitle }
 }

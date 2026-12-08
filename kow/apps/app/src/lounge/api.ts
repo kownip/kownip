@@ -29,7 +29,7 @@ export const previewLounge = (code: string) =>
 export const createLounge = (body: components['schemas']['LoungeCreate']) =>
   request<LoungeCreated>('/api/v1/lounges', { method: 'POST', body })
 
-export const LOUNGE_KEYS = { list: ['lounges'], current: ['lounge-current'], preview: ['lounge-preview'] } as const
+export const LOUNGE_KEYS = { list: ['lounges'], current: ['lounge-current'], preview: ['lounge-preview'], invitable: ['lounge-invitable'] } as const
 
 /** The rooms this user may join. Refreshed when the window gets focus, so a room that started meanwhile shows up. */
 export const useLoungeList = (enabled = true) =>
@@ -42,7 +42,7 @@ export const useCurrentLounge = (enabled = true) =>
 /** The users a host can invite, with whether each can open the room's title. Only a host-like member gets an answer. */
 export const useInvitable = (roomId: string | undefined) =>
   useQuery({
-    queryKey: ['lounge-invitable', roomId],
+    queryKey: [...LOUNGE_KEYS.invitable, roomId],
     queryFn: () => request<{ items: LoungeInvitable[] }>(`/api/v1/lounges/${encodeURIComponent(roomId!)}/invitable`).then((r) => r.items),
     enabled: !!roomId, staleTime: 5_000,
   })
