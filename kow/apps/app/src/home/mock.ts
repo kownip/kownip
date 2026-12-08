@@ -23,7 +23,6 @@ export interface Title {
   playId?: string
   resume?: { label: string; pos: number; left: string }
 }
-export interface Shortcut { id: string; name: string; pinned: boolean; kind?: 'movie' | 'series'; tags: string[] }
 export interface Collection { id: string; name: string; items: string[] }
 
 export const libraries: Library[] = [
@@ -60,17 +59,6 @@ export const byId = Object.fromEntries(titles.map((t) => [t.id, t]))
 export const continueWatching = titles.filter((t) => t.resume)
 export const recent = ['t7', 't5', 't1', 't6', 't10', 't2', 't9', 't13', 't14', 't12'].map((i) => byId[i]!)
 
-/** needs moss: shortcuts are per user (filters plus a pin flag). */
-export const shortcuts: Shortcut[] = [
-  { id: 'h1', name: 'Movies', pinned: true, kind: 'movie', tags: [] },
-  { id: 'h2', name: 'TV shows', pinned: true, kind: 'series', tags: [] },
-  { id: 'h3', name: 'Anime', pinned: true, tags: ['anime'] },
-  { id: 'h4', name: 'Asian dramas', pinned: true, tags: ['asian', 'drama'] },
-]
-
-/** Most shortcuts a user can pin; the unrolled row has to fit beside the nav icons. needs moss: enforce it on pinning. */
-export const MAX_PINNED_SHORTCUTS = 5
-
 /** needs moss: collections are admin-made, ordered, and assigned to users. */
 export const collections: Collection[] = [
   { id: 'c1', name: 'Slow-burn mysteries', items: ['t1', 't2', 't5', 't8', 't7', 't13'] },
@@ -86,8 +74,4 @@ export const MAX_ROW = 8
     paint time on every card and tells the viewer nothing. */
 export function art(): string {
   return 'var(--ground)'
-}
-
-export function matchShortcut(h: Shortcut): Title[] {
-  return titles.filter((t) => (!h.kind || t.kind === h.kind) && h.tags.every((g) => t.tags.includes(g)))
 }

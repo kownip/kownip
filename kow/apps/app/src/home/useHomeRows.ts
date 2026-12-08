@@ -1,5 +1,5 @@
 import { useQueries, useQuery } from '@tanstack/react-query'
-import { ApiError, getRow, listShortcuts, request, type components, type Shortcut, type TitleListItem, type TitlePage } from '@kow/shared'
+import { ApiError, getRow, request, type components, type TitleListItem, type TitlePage } from '@kow/shared'
 import type { Title } from './mock'
 import { cacheRow, readCachedRow } from './deferredRows'
 
@@ -62,12 +62,6 @@ export function useHomeRows(storageKey: string): { rows: HomeRow[]; ready: boole
     return items.length ? [{ ...row, items }] : []
   })
   return { rows, ready: results.every((result) => !result.isPending) }
-}
-
-/** The user's pinned shortcuts, in their order. Empty while loading or if moss fails. */
-export function usePinnedShortcuts(): Shortcut[] {
-  const res = useQuery({ queryKey: ['shortcuts'], queryFn: listShortcuts, staleTime: 60_000 })
-  return (res.data ?? []).filter((s) => s.pinned).sort((a, b) => a.position - b.position)
 }
 
 type Library = components['schemas']['Library']

@@ -2,7 +2,7 @@ import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useSta
 import { Link, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {EmptyState, 
-  AccountMenu, BrowseIcon, ChevronIcon, GlobeIcon, HeroActions, HeroButton, HeroIconButton, Hero, HeroTitle, HomeIcon, InfoIcon, Keycap, KownipMark, KownipWordmark, LibrariesIcon, LibraryIcon, MoreIcon, PlayIcon, SearchIcon, SettingsIcon, ShortcutsIcon, SkeletonBar,
+  AccountMenu, BrowseIcon, ChevronIcon, GlobeIcon, HeroActions, HeroButton, HeroIconButton, Hero, HeroTitle, HomeIcon, InfoIcon, Keycap, KownipMark, KownipWordmark, LibrariesIcon, LibraryIcon, MoreIcon, PlayIcon, SearchIcon, SettingsIcon, SkeletonBar,
   PosterArt, clearRecentSearches, getConfig, isKeyboardFocus, isKeyboardInput, mockMessage, placeOn, request, posterSrc, listSettingAreas, recentSearches, rememberSearch, searchHitPath, settingSuggestions,
   useAuth, useErrorToast, useMagnifier, useToast, type components, type SearchHit,
 } from '@kow/shared'
@@ -11,12 +11,12 @@ import { useHeroIntent } from './heroIntent'
 import { useCatalogSearch } from './useCatalogSearch'
 import { adminHitPath, useAdminSearch } from './adminHits'
 import { SlashTip } from './SlashTip'
-import { fetchDeferredRow, useContinueWatching, useDeferredRows, useHomeRows, useLibraries, usePinnedShortcuts, type DeferredRow, type HomeRow } from './useHomeRows'
+import { fetchDeferredRow, useContinueWatching, useDeferredRows, useHomeRows, useLibraries, type DeferredRow, type HomeRow } from './useHomeRows'
 import { isDropped } from '../title/dropTitle'
 import { cacheRow, prioritizeRow, readCachedRow, ROW_STORE_PREFIX, scheduleRow } from './deferredRows'
 import { Popover } from './Popover'
 import { FINDER_SCALE, LARGE_LIST, fitSpot, getSpot, keptResults, resetSpot, setSpot, getLarge, toggleLarge, useLarge, useSpot, type Spot } from './finderSpot'
-import { MAX_PINNED_SHORTCUTS, MAX_ROW, art, type Title } from './mock'
+import { MAX_ROW, art, type Title } from './mock'
 import { readSize, type CardSize } from '../cardSize'
 import { TITLE_ART, openTitle, pendingCardShelf, rememberCardFocus, restoreCardFocus, shrinkName, type Origin } from '../title/transition'
 import { prefetchTitle } from '../title/prefetch'
@@ -313,7 +313,7 @@ const CHIPS = ['All', 'Titles', 'Libraries', 'My requests', 'Settings'] as const
 /** The filter an admin also gets: the admin portal's pages, settings, users and jobs. */
 const SYSTEM_CHIP = 'System'
 type Chip = (typeof CHIPS)[number] | typeof SYSTEM_CHIP
-const SETTINGS = ['Shortcuts and pins', 'Card size', 'Subtitles', 'Playback quality']
+const SETTINGS = ['Card size', 'Subtitles', 'Playback quality']
 
 /** One moss search hit: artwork, title, the second line moss composed, and the matched words of a field other
     than the title. */
@@ -643,14 +643,14 @@ function NavStrip({ children }: { children: ReactNode }) {
   const bar = useRef<HTMLDivElement>(null)
   const place = useRef<() => void>(() => undefined)
   const resting = (b: HTMLElement) =>
-    b.querySelector<HTMLElement>('.hm-nav-btn[aria-expanded="true"]:not(.hm-shortcuts *)') ?? b.querySelector<HTMLElement>('[aria-current="page"]') ?? undefined
-  const items = (b: HTMLElement) => Array.from(b.querySelectorAll<HTMLElement>('.hm-nav-btn:not(.hm-shortcuts *)')) // the shortcuts are their own section: the capsule and lens never go there
+    b.querySelector<HTMLElement>('.hm-nav-btn[aria-expanded="true"]') ?? b.querySelector<HTMLElement>('[aria-current="page"]') ?? undefined
+  const items = (b: HTMLElement) => Array.from(b.querySelectorAll<HTMLElement>('.hm-nav-btn'))
   const magnifier = useMagnifier(bar, {
     items,
     prefix: 'pill',
     stretchMax: 0.1,
     current: resting,
-    gesture: (event) => (event.pointerType === 'touch' || (event.target as Element).closest('.hm-shortcuts') ? null : { vertical: false, slop: 4 }),
+    gesture: (event) => (event.pointerType === 'touch' ? null : { vertical: false, slop: 4 }),
     onPick: (item) => (item === resting(bar.current!) ? place.current() : item.click()),
     onCancel: () => place.current(),
   })
@@ -690,52 +690,6 @@ function NavStrip({ children }: { children: ReactNode }) {
   )
 }
 
-/** The Personal shortcuts icon. Hovering it unrolls the pinned shortcuts to its right, over the bar's free space, so the
-    icons beside it stay where they are. Clicking it locks the row open (the icon's bottom right square fills in); click again to unlock. */
-function ShortcutsGroup() {
-  const toast = useToast()
-  const shortcuts = usePinnedShortcuts()
-  const [hover, setHover] = useState(false)
-  const [locked, setLocked] = useState(false)
-  const open = hover || locked
-  const timer = useRef(0)
-  useEffect(() => () => window.clearTimeout(timer.current), [])
-  useEffect(() => {
-    const mode = () => { if (isKeyboardInput()) { window.clearTimeout(timer.current); setHover(false) } }
-    document.addEventListener('kow:input-mode', mode)
-    return () => document.removeEventListener('kow:input-mode', mode)
-  }, [])
-  useEffect(() => {
-    if (!open) return
-    const esc = (e: globalThis.KeyboardEvent) => { if (e.key === 'Escape') { setHover(false); setLocked(false) } }
-    document.addEventListener('keydown', esc)
-    return () => document.removeEventListener('keydown', esc)
-  }, [open])
-  const enter = (e: React.PointerEvent) => { if (e.pointerType === 'mouse' && !isKeyboardInput()) { window.clearTimeout(timer.current); setHover(true) } }
-  const leave = (e: React.PointerEvent) => {
-    if (e.pointerType !== 'mouse' || isKeyboardInput()) return
-    window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => setHover(false), 250) // a little slack for a pointer that strays off the row
-  }
-  return (
-    <div
-      className="hm-shortcuts"
-      data-open={open || undefined}
-      onPointerEnter={enter}
-      onPointerMove={enter}
-      onPointerLeave={leave}
-    >
-      <NavBtn label="Personal shortcuts" icon={<ShortcutsIcon on={locked} />} aria-pressed={locked} aria-expanded={open} onClick={() => setLocked((v) => !v)} />
-      <div className="hm-shortcuts-more" inert={!open}>
-        <span className="hm-shortcuts-label">Shortcuts</span>
-        {shortcuts.slice(0, MAX_PINNED_SHORTCUTS).map((h) => (
-          <NavBtn key={h.id} label={h.name} onClick={() => { toast(mockMessage(`Open shortcut ${h.name}`)); setHover(false); setLocked(false) }} />
-        ))}
-      </div>
-    </div>
-  )
-}
-
 /** One item of the main navigation. Icon-only ones say their name in a tooltip. */
 function NavBtn({ label, icon, goKey, ...rest }: { label: string; icon?: ReactNode; goKey?: string } & ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
@@ -747,7 +701,7 @@ function NavBtn({ label, icon, goKey, ...rest }: { label: string; icon?: ReactNo
   )
 }
 
-/** The nav strip: Home, Browse, Search and the shortcuts. `current` is the page it is on: the capsule rests under that
+/** The nav strip: Home, Browse and Search. `current` is the page it is on: the capsule rests under that
     item (Home on the front page, the others when the browse frame is showing their page). */
 export function TopNav({ current = 'home' }: { current?: 'home' | 'browse' | 'search' | null }) {
   const navigate = useNavigate()
@@ -787,8 +741,6 @@ export function TopNav({ current = 'home' }: { current?: 'home' | 'browse' | 'se
         <Popover anchor="screen" open={searching} onOpenChange={setSearching} panelStyle={{ '--dx': `${spot.x}px`, '--dy': `${spot.y}px`, '--finder-w': large ? '880px' : '620px', '--finder-h': large ? `${LARGE_LIST}px` : '52vh', '--finder-s': large ? FINDER_SCALE : 1 } as CSSProperties} trigger={({ toggle, open }) => <NavBtn label="Search" icon={<SearchIcon />} aria-haspopup="dialog" aria-expanded={open} aria-current={current === 'search' ? 'page' : undefined} onClick={toggle} />}>
           {(close) => <Finder close={close} />}
         </Popover>
-        <span className="hm-nav-sep" aria-hidden="true" />
-        <ShortcutsGroup />
       </NavStrip>
   )
 }

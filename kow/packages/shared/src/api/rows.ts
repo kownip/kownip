@@ -1,13 +1,12 @@
 import { request } from './request'
 import type { components } from './schema'
 
-/* moss rows, titles and shortcuts (spec 0.30.0); the shapes come from the pinned spec. */
+/* moss rows and titles (spec 0.30.0); the shapes come from the pinned spec. */
 
 export type RowTemplate = components['schemas']['RowTemplate']
 export type TitleSort = components['parameters']['TitleSort']
 export type TitleListItem = components['schemas']['Title']
 export type TitlePage = components['schemas']['TitlePage']
-export type Shortcut = components['schemas']['Shortcut']
 export type ShortcutFilter = components['schemas']['ShortcutFilter']
 
 export interface TitleQuery {
@@ -51,9 +50,4 @@ export function getRow(id: string, query: TitleQuery = {}, priority?: RequestPri
 /** Titles across every library the user may see, in any of moss's sorts. */
 export function listAllTitles(query: TitleQuery = {}): Promise<TitlePage> {
   return request<TitlePage>(`/api/v1/titles${queryString(query)}`)
-}
-
-/** The signed-in user's shortcuts, in their own order. */
-export async function listShortcuts(): Promise<Shortcut[]> {
-  return (await request<{ items: Shortcut[] }>('/api/v1/me/shortcuts')).items
 }

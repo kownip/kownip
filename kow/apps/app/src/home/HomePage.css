@@ -22,8 +22,6 @@
 .hm::before { content: ''; position: fixed; inset: 0 0 auto 0; z-index: 10; height: calc(var(--header-h) + var(--gap) * 2); background: linear-gradient(180deg, var(--ground) 45%, transparent); pointer-events: none; }
 .hm-nav { position: relative; justify-self: start; display: flex; align-items: center; gap: 6px; user-select: none; -webkit-user-select: none; }
 .hm-nav .hm-pop { display: flex; }
-/* A thin divider sets the personal shortcuts apart as their own little section of the strip. */
-.hm-nav-sep { width: 1px; height: 22px; margin: 0 10px; background: var(--rule); flex: none; }
 /* No box round the items: one lit capsule rests under the current page and slides to it, as in the Settings tab bar. */
 .hm-nav-pill { position: absolute; top: 0; left: 0; width: var(--pill-w, 0); height: var(--pill-h, 0); border: 1px solid var(--mat-control-edge); border-radius: var(--radius-control); background: rgba(255, 255, 255, 0.16); box-shadow: inset 0 1px 0 var(--mat-control-edge); translate: var(--pill-x, 0) var(--pill-y, 0); opacity: var(--pill-on, 0); scale: 1; pointer-events: none; }
 :root[data-slide] .hm-nav-pill { view-transition-name: app-nav-pill; }
@@ -39,17 +37,6 @@
 :root[data-go-hints] .hm-nav-btn .tip { visibility: hidden; }
 :root:not([data-input-mode="keyboard"]) .hm-nav-btn:hover .tip, .hm-nav-btn:focus-visible:where([data-input-mode="keyboard"] *) .tip { opacity: 1; visibility: visible; }
 .hm-nav-btn[aria-expanded='true'] .tip, .hm-nav[data-scrub] .tip { visibility: hidden; }
-/* The pinned shortcuts unroll to the right of the Personal shortcuts icon, out of the strip's flow so nothing beside it moves. */
-.hm-shortcuts { position: relative; display: flex; }
-.hm-shortcuts-more { position: absolute; left: 100%; top: 0; display: flex; gap: 6px; max-width: 0; overflow: hidden; opacity: 0; transition: max-width var(--dur-slow) var(--ease-out), opacity var(--dur-base) var(--ease-soft); }
-.hm-shortcuts-more .hm-nav-btn { padding: 0 10px; }
-.hm-shortcuts-label { align-self: center; padding: 0 10px 0 18px; margin-right: 2px; border-right: 1px solid var(--rule); color: var(--muted); font-size: var(--fs-xs); font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap; }
-.hm-shortcuts[data-open] .hm-shortcuts-more { max-width: min(580px, calc(50vw - 150px)); opacity: 1; }
-/* The icon's bottom right square fills in when the row is locked open, popping in from its centre. */
-.sc-fill { transform-box: fill-box; transform-origin: center; transform: scale(0.3); opacity: 0; transition: transform var(--dur-base) cubic-bezier(0.34, 1.56, 0.64, 1), opacity var(--dur-fast) var(--ease-soft); }
-.sc-fill[data-on] { transform: scale(1); opacity: 1; }
-.hm-nav-btn:active .sc-fill[data-on] { transform: scale(0.85); }
-@media (prefers-reduced-motion: reduce) { .sc-fill { transition: none; } }
 .hm-nav-btn:hover, .hm-nav-btn[aria-expanded='true'], .hm-nav-btn[aria-current='page'] { color: var(--text); }
 .hm-tools { justify-self: end; display: flex; align-items: center; gap: var(--gap); }
 .hm-round { position: relative; background: none; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; color: var(--text); cursor: pointer; }
@@ -355,7 +342,6 @@ button.hm-hit:hover, button.hm-hit:focus-visible:where([data-input-mode="keyboar
   .hm-tools { margin-left: auto; gap: 8px; }
   .hm-round { width: 40px; height: 40px; }
   .hm-field kbd { display: none; } /* a phone has no `/` key */
-  .hm-nav-sep, .hm-shortcuts { display: none; } /* the Lounge button joined the bar; pinned shortcuts are the least needed item at this width */
       .hm-pane--wide { width: calc(100vw - 2 * var(--gap)); }
   .hm-row { grid-auto-columns: calc(138px * var(--cs)); margin-inline: calc(-1 * var(--gap)); padding-inline: var(--gap); scroll-padding-inline: var(--gap); } /* bleed by the page padding set above, not the wider --pad, or the row overflows the page */
   .btn.hero-btn[data-hero-details] { width: var(--hero-btn-h); min-width: var(--hero-btn-h); padding: 0; }

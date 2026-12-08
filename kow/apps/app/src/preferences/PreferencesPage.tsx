@@ -1,7 +1,7 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { Navigate, useParams } from 'react-router'
 import {
-  AppearanceIcon, GearIcon, LayoutIcon, LibrariesIcon, LockIcon, LoungeIcon, PageHeader, Panel, PlayIcon, SettingsArea, Switch,
+  AppearanceIcon, GearIcon, LayoutIcon, LockIcon, LoungeIcon, PageHeader, Panel, PlayIcon, SettingsArea, Switch,
   TextInput, changePassword, passwordProblem, passwordRefusal, usePhoneLayout, useToast, PASSWORD_HINT, type PasswordField,
   type PasswordRefusal,
 } from '@kow/shared'
@@ -15,7 +15,6 @@ import { SwipeSetting } from './SwipeSettings'
 import { LoungePlaceSetting, LoungeRoomsSwitch } from './LoungeRooms'
 import { useLoungeEnabled } from '../lounge/enabled'
 import { useHelpButton } from '../help/helpButton'
-import { MAX_PINNED_SHORTCUTS, shortcuts as mockShortcuts } from '../home/mock'
 import './Preferences.css'
 
 /** A preference page. `lead` says what the page is for on a wide screen; `summary` is the one short sentence a phone
@@ -44,10 +43,6 @@ const SECTIONS: Section[] = [
   {
     key: 'lounge', label: 'Lounge Rooms', short: 'Lounge', icon: <LoungeIcon />, body: () => <Lounge />,
     lead: 'Watch titles in sync with other people. Turn rooms on and choose which bar they sit in. Saved on this device, for you.', summary: 'Watch titles in sync with other people.',
-  },
-  {
-    key: 'shortcuts', label: 'Shortcuts and Pins', short: 'Pins', icon: <LibrariesIcon />, narrow: true, body: () => <Shortcuts />,
-    lead: 'Shortcuts and pins put the libraries and pages you use most one tap away. Pinned shortcuts sit in the bar on Home.', summary: 'Your pinned libraries and pages.',
   },
   {
     key: 'security', label: 'Sign-in & security', short: 'Security', icon: <LockIcon />, narrow: true, body: () => <Security />,
@@ -129,27 +124,6 @@ function Lounge() {
 
 function Player() {
   return <PreferenceTabs label="Player areas" tabs={PLAYBACK} />
-}
-
-function Shortcuts() {
-  const toast = useToast()
-  const [pinned, setPinned] = useState(() => new Set(mockShortcuts.filter((s) => s.pinned).map((s) => s.id)))
-  const toggle = (id: string, on: boolean) => {
-    if (on && pinned.size >= MAX_PINNED_SHORTCUTS) return toast(`You can pin up to ${MAX_PINNED_SHORTCUTS} shortcuts.`)
-    const next = new Set(pinned)
-    if (on) next.add(id); else next.delete(id)
-    setPinned(next) // needs moss: shortcuts are per user
-  }
-  return (
-    <Panel title="Shortcuts and Pins">
-      <p className="pf-hint">Pinned shortcuts sit in the bar on Home. You can pin up to {MAX_PINNED_SHORTCUTS}.</p>
-      <ul className="pf-list">
-        {mockShortcuts.map((s) => (
-          <li key={s.id}><Switch label={s.name} checked={pinned.has(s.id)} onChange={(on) => toggle(s.id, on)} /></li>
-        ))}
-      </ul>
-    </Panel>
-  )
 }
 
 function ChangePassword() {

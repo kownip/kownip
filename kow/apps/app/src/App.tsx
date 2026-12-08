@@ -6,7 +6,6 @@ import { AppLayout, SYSTEM_BAR } from './AppShell'
 import { HomePage } from './home/HomePage'
 import { PreferencesPage } from './preferences/PreferencesPage'
 import { DiscoverPage, SearchPage } from './search/SearchPages'
-import { ShortcutsPage } from './shortcuts/ShortcutsPage'
 import { LibrariesPage } from './libraries/LibrariesPage'
 import { TitlePage } from './title/TitlePages'
 import { LibraryPage } from './libraries/LibraryPage'
@@ -146,7 +145,6 @@ export function AppRoutes() {
       <Route element={<RequireAuth><ToastProvider><AppLayout /></ToastProvider></RequireAuth>}>
         <Route path="search" element={<SearchPage />} />
         <Route path="discover/:id" element={<DiscoverPage />} />
-        <Route path="shortcuts" element={<ShortcutsPage />} />
         <Route path="library" element={<LibrariesPage />} />
         <Route path="library/:id" element={<LibraryPage />} />
       </Route>

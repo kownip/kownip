@@ -27,7 +27,7 @@ test('arrow keys traverse open library entries and continue to the next rail ite
   render(<MemoryRouter initialEntries={['/library']}><Shell
     groups={[[
       { to: '/library', label: 'Library', icon: null, sub: <nav aria-label="Libraries"><a href="#pinned">Pinned</a><a href="#all">All libraries</a><div inert><a href="#hidden">Hidden</a></div><a href="#server">Server</a></nav> },
-      { to: '/shortcuts', label: 'Shortcuts', icon: null },
+      { to: '/queue', label: 'Queue', icon: null },
     ]]}
     brandHref="#/" brandLabel="Home" account={null}
   /></MemoryRouter>)
@@ -36,7 +36,7 @@ test('arrow keys traverse open library entries and continue to the next rail ite
   const pinned = within(rail).getByRole('link', { name: 'Pinned' })
   const all = within(rail).getByRole('link', { name: 'All libraries' })
   const server = within(rail).getByRole('link', { name: 'Server' })
-  const shortcuts = within(rail).getByRole('link', { name: 'Shortcuts' })
+  const shortcuts = within(rail).getByRole('link', { name: 'Queue' })
   library.focus()
   for (const next of [pinned, all, server, shortcuts]) {
     fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' })
@@ -177,7 +177,7 @@ test('selecting a library entry keeps keyboard focus on that entry', async () =>
   vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList)
   render(<MemoryRouter initialEntries={['/library']}><Shell groups={[[
     { to: '/library', label: 'Library', icon: null, sub: <nav aria-label="Libraries"><Link to="/library/one">One</Link></nav> },
-    { to: '/shortcuts', label: 'Shortcuts', icon: null },
+    { to: '/queue', label: 'Queue', icon: null },
   ]]} brandHref="#/" brandLabel="Home" account={null}><LocationProbe /></Shell></MemoryRouter>)
   const entry = screen.getByRole('link', { name: 'One' })
   entry.focus()
@@ -185,5 +185,5 @@ test('selecting a library entry keeps keyboard focus on that entry', async () =>
   await waitFor(() => expect(screen.getByTestId('location').textContent).toBe('/library/one'))
   await waitFor(() => expect(entry).toHaveFocus())
   fireEvent.keyDown(entry, { key: 'ArrowDown' })
-  expect(screen.getByRole('link', { name: 'Shortcuts' })).toHaveFocus()
+  expect(screen.getByRole('link', { name: 'Queue' })).toHaveFocus()
 })
