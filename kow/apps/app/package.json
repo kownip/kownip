@@ -8,8 +8,7 @@
     "build": "tsc -b && vite build",
     "preview": "vite preview",
     "typecheck": "tsc -b",
-    "test": "vitest run",
-    "gen:docs": "node scripts/gen-openapi.mjs"
+    "test": "vitest run"
   },
   "dependencies": {
     "@kow/shared": "*",
