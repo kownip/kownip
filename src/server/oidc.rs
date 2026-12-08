@@ -4,18 +4,18 @@
 
 use std::sync::Arc;
 
-use axum::extract::Request;
+use axum::extract::{Path, Request, State};
 use axum::response::Response;
 use http::{header, HeaderValue, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::{add, path_param, Deps, Level};
+use super::{Deps, Level};
 use crate::accounts::oidc::claims::{self, Scope};
 use crate::accounts::oidc::clients::{Client, ClientError, Clients, Input, SecretInfo};
 use crate::accounts::oidc::Provider;
 use crate::accounts::signin::SignIn;
-use crate::accounts::{access, users};
+use crate::accounts::{access, auth, users};
 use crate::platform::api::{self, Failure};
 use crate::timestamp::Timestamp;
 
@@ -24,36 +24,19 @@ const CACHE: &str = "public, max-age=300";
 
 /// Mounts the OIDC routes.
 pub(super) fn routes(mux: &mut api::Mux, deps: &Deps) {
-    for pattern in [
-        "GET /.well-known/openid-configuration",
-        "GET /.well-known/oauth-authorization-server",
-    ] {
-        let signin = Arc::clone(&deps.signin);
-        add(mux, pattern, Level::Public, move |_request| {
-            let provider = signin.oidc();
-            async move { published(provider.as_deref(), Provider::discovery) }
-        });
-    }
-    let signin = Arc::clone(&deps.signin);
-    add(
-        mux,
-        "GET /.well-known/jwks.json",
-        Level::Public,
-        move |_request| {
-            let provider = signin.oidc();
-            async move { published(provider.as_deref(), Provider::jwks) }
-        },
-    );
-    let signin = Arc::clone(&deps.signin);
-    add(
-        mux,
-        "POST /api/v1/admin/oidc/keys/rotate",
-        Level::Admin,
-        move |_request| {
-            let provider = signin.oidc();
-            async move { rotate(provider).await }
-        },
-    );
+    super::routes(mux, Arc::clone(&deps.signin))
+        .add(
+            "GET /.well-known/openid-configuration",
+            Level::Public,
+            discovery,
+        )
+        .add(
+            "GET /.well-known/oauth-authorization-server",
+            Level::Public,
+            discovery,
+        )
+        .add("GET /.well-known/jwks.json", Level::Public, jwks)
+        .add("POST /api/v1/admin/oidc/keys/rotate", Level::Admin, rotate);
     client_routes(mux, deps);
     super::oidc_flow::routes(mux, deps);
     super::oidc_token::routes(mux, deps);
@@ -77,33 +60,48 @@ fn client_routes(mux: &mut api::Mux, deps: &Deps) {
         access: deps.access.clone(),
         signin: Arc::clone(&deps.signin),
     };
-    macro_rules! mount {
-        ($pattern:expr, $handler:ident) => {{
-            let ctx = ctx.clone();
-            add(mux, $pattern, Level::Admin, move |request| {
-                let ctx = ctx.clone();
-                async move { api::finish($handler(&ctx, request).await) }
-            });
-        }};
-    }
-    mount!("GET /api/v1/admin/oidc/clients", list_clients);
-    mount!("POST /api/v1/admin/oidc/clients", create_client);
-    mount!("GET /api/v1/admin/oidc/clients/{id}", get_client);
-    mount!("PUT /api/v1/admin/oidc/clients/{id}", replace_client);
-    mount!("DELETE /api/v1/admin/oidc/clients/{id}", delete_client);
-    mount!("GET /api/v1/admin/oidc/clients/{id}/secrets", list_secrets);
-    mount!(
-        "POST /api/v1/admin/oidc/clients/{id}/secrets",
-        create_secret
-    );
-    mount!(
-        "DELETE /api/v1/admin/oidc/clients/{id}/secrets/{secret_id}",
-        delete_secret
-    );
-    mount!(
-        "GET /api/v1/admin/oidc/clients/{id}/preview/{user_id}",
-        preview
-    );
+    super::routes(mux, ctx)
+        .add("GET /api/v1/admin/oidc/clients", Level::Admin, list_clients)
+        .add(
+            "POST /api/v1/admin/oidc/clients",
+            Level::Admin,
+            create_client,
+        )
+        .add(
+            "GET /api/v1/admin/oidc/clients/{id}",
+            Level::Admin,
+            get_client,
+        )
+        .add(
+            "PUT /api/v1/admin/oidc/clients/{id}",
+            Level::Admin,
+            replace_client,
+        )
+        .add(
+            "DELETE /api/v1/admin/oidc/clients/{id}",
+            Level::Admin,
+            delete_client,
+        )
+        .add(
+            "GET /api/v1/admin/oidc/clients/{id}/secrets",
+            Level::Admin,
+            list_secrets,
+        )
+        .add(
+            "POST /api/v1/admin/oidc/clients/{id}/secrets",
+            Level::Admin,
+            create_secret,
+        )
+        .add(
+            "DELETE /api/v1/admin/oidc/clients/{id}/secrets/{secret_id}",
+            Level::Admin,
+            delete_secret,
+        )
+        .add(
+            "GET /api/v1/admin/oidc/clients/{id}/preview/{user_id}",
+            Level::Admin,
+            preview,
+        );
 }
 
 /// The wire shape of a client.
@@ -237,7 +235,7 @@ fn client_failure(error: ClientError, id: &str) -> Failure {
     }
 }
 
-async fn list_clients(ctx: &Ctx, _request: Request) -> Result<Response, Failure> {
+async fn list_clients(State(ctx): State<Ctx>) -> Result<Response, Failure> {
     let items: Vec<ClientBody> = ctx
         .clients
         .list()
@@ -249,7 +247,7 @@ async fn list_clients(ctx: &Ctx, _request: Request) -> Result<Response, Failure>
     Ok(api::write_json(StatusCode::OK, &json!({ "items": items })))
 }
 
-async fn create_client(ctx: &Ctx, request: Request) -> Result<Response, Failure> {
+async fn create_client(State(ctx): State<Ctx>, request: Request) -> Result<Response, Failure> {
     let body: ClientRequest = api::decode_json(request).await?;
     let (client, secret) = ctx
         .clients
@@ -262,8 +260,7 @@ async fn create_client(ctx: &Ctx, request: Request) -> Result<Response, Failure>
     ))
 }
 
-async fn get_client(ctx: &Ctx, request: Request) -> Result<Response, Failure> {
-    let id = path_param(&request, "id");
+async fn get_client(State(ctx): State<Ctx>, Path(id): Path<String>) -> Result<Response, Failure> {
     let client = ctx
         .clients
         .get(&id)
@@ -272,8 +269,11 @@ async fn get_client(ctx: &Ctx, request: Request) -> Result<Response, Failure> {
     Ok(api::write_json(StatusCode::OK, &ClientBody::from(client)))
 }
 
-async fn replace_client(ctx: &Ctx, request: Request) -> Result<Response, Failure> {
-    let id = path_param(&request, "id");
+async fn replace_client(
+    State(ctx): State<Ctx>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
     let body: ClientRequest = api::decode_json(request).await?;
     let client = ctx
         .clients
@@ -283,17 +283,18 @@ async fn replace_client(ctx: &Ctx, request: Request) -> Result<Response, Failure
     Ok(api::write_json(StatusCode::OK, &ClientBody::from(client)))
 }
 
-async fn delete_client(ctx: &Ctx, request: Request) -> Result<Response, Failure> {
-    let id = path_param(&request, "id");
+async fn delete_client(
+    State(ctx): State<Ctx>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
     ctx.clients
         .delete(&id)
         .await
         .map_err(|e| client_failure(e, &id))?;
-    Ok(no_content())
+    Ok(auth::no_content())
 }
 
-async fn list_secrets(ctx: &Ctx, request: Request) -> Result<Response, Failure> {
-    let id = path_param(&request, "id");
+async fn list_secrets(State(ctx): State<Ctx>, Path(id): Path<String>) -> Result<Response, Failure> {
     let items: Vec<SecretBody> = ctx
         .clients
         .list_secrets(&id)
@@ -305,8 +306,10 @@ async fn list_secrets(ctx: &Ctx, request: Request) -> Result<Response, Failure> 
     Ok(api::write_json(StatusCode::OK, &json!({ "items": items })))
 }
 
-async fn create_secret(ctx: &Ctx, request: Request) -> Result<Response, Failure> {
-    let id = path_param(&request, "id");
+async fn create_secret(
+    State(ctx): State<Ctx>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
     let created = ctx
         .clients
         .add_secret(&id)
@@ -321,23 +324,37 @@ async fn create_secret(ctx: &Ctx, request: Request) -> Result<Response, Failure>
     ))
 }
 
-async fn delete_secret(ctx: &Ctx, request: Request) -> Result<Response, Failure> {
-    let id = path_param(&request, "id");
-    let secret_id = path_param(&request, "secret_id");
+#[derive(Deserialize)]
+struct ClientSecret {
+    id: String,
+    secret_id: String,
+}
+
+async fn delete_secret(
+    State(ctx): State<Ctx>,
+    Path(ClientSecret { id, secret_id }): Path<ClientSecret>,
+) -> Result<Response, Failure> {
     ctx.clients
         .delete_secret(&id, &secret_id)
         .await
         .map_err(|e| client_failure(e, &id))?;
-    Ok(no_content())
+    Ok(auth::no_content())
 }
 
 /// The scopes the preview releases.
 const PREVIEW_SCOPES: &str = "openid profile email groups";
 
+#[derive(Deserialize)]
+struct ClientUser {
+    id: String,
+    user_id: String,
+}
+
 /// What the claims would be if `user_id` signed in to the client now.
-async fn preview(ctx: &Ctx, request: Request) -> Result<Response, Failure> {
-    let id = path_param(&request, "id");
-    let user_id = path_param(&request, "user_id");
+async fn preview(
+    State(ctx): State<Ctx>,
+    Path(ClientUser { id, user_id }): Path<ClientUser>,
+) -> Result<Response, Failure> {
     let client = ctx
         .clients
         .get(&id)
@@ -393,38 +410,36 @@ async fn preview(ctx: &Ctx, request: Request) -> Result<Response, Failure> {
     ))
 }
 
-fn no_content() -> Response {
-    let mut response = Response::new(axum::body::Body::empty());
-    *response.status_mut() = StatusCode::NO_CONTENT;
-    response
+async fn discovery(State(signin): State<Arc<SignIn>>) -> Result<Response, Failure> {
+    published(&signin, Provider::discovery)
+}
+
+async fn jwks(State(signin): State<Arc<SignIn>>) -> Result<Response, Failure> {
+    published(&signin, Provider::jwks)
+}
+
+/// The 404 of every provider route while the provider is off.
+pub(super) fn provider_off() -> Failure {
+    api::not_found("oidc", "", "this server is not an OpenID Connect provider").into()
 }
 
 /// A cacheable JSON document, or 404 when the provider is off.
-fn published(provider: Option<&Provider>, document: fn(&Provider) -> Value) -> Response {
-    let Some(provider) = provider else {
-        return api::write_error(
-            api::not_found("oidc", "", "this server is not an OpenID Connect provider").into(),
-        );
-    };
-    let mut response = api::write_json(StatusCode::OK, &document(provider));
+fn published(signin: &SignIn, document: fn(&Provider) -> Value) -> Result<Response, Failure> {
+    let provider = signin.oidc().ok_or_else(provider_off)?;
+    let mut response = api::write_json(StatusCode::OK, &document(&provider));
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static(CACHE));
-    response
+    Ok(response)
 }
 
-async fn rotate(provider: Option<Arc<Provider>>) -> Response {
-    let Some(provider) = provider else {
-        return api::write_error(
-            api::conflict(
-                api::ErrorCode::OidcUnavailable,
-                "OpenID Connect needs KOWNIP_SERVER_PUBLIC_URL set to an https address",
-            )
-            .into(),
-        );
-    };
-    match provider.keys().rotate().await {
-        Ok(kid) => api::write_json(StatusCode::OK, &json!({ "kid": kid })),
-        Err(e) => api::write_error(Failure::internal(e)),
-    }
+async fn rotate(State(signin): State<Arc<SignIn>>) -> Result<Response, Failure> {
+    let provider = signin.oidc().ok_or_else(|| {
+        api::conflict(
+            api::ErrorCode::OidcUnavailable,
+            "OpenID Connect needs KOWNIP_SERVER_PUBLIC_URL set to an https address",
+        )
+    })?;
+    let kid = provider.keys().rotate().await.map_err(Failure::internal)?;
+    Ok(api::write_json(StatusCode::OK, &json!({ "kid": kid })))
 }

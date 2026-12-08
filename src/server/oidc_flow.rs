@@ -5,17 +5,18 @@
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::extract::Request;
+use axum::extract::{Path, Request, State};
 use axum::response::Response;
-use http::{header, HeaderValue, StatusCode};
+use http::{header, HeaderMap, HeaderValue, StatusCode};
 use serde::{Deserialize, Serialize};
 
-use super::{add, path_param, Deps, Level};
+use super::oidc::provider_off;
+use super::{Deps, Level};
 use crate::accounts::oidc::flow::{self, AuthError, CompleteError, Completed, Outcome};
-use crate::accounts::oidc::Provider;
 use crate::accounts::signin::SignIn;
 use crate::accounts::{access, auth, users};
 use crate::platform::api::{self, Failure};
+use crate::platform::identity::sign_in_required;
 
 /// What the flow routes need.
 #[derive(Clone)]
@@ -32,45 +33,25 @@ pub(super) fn routes(mux: &mut api::Mux, deps: &Deps) {
         auth: Arc::clone(&deps.auth),
         access: deps.access.clone(),
     };
-    for pattern in ["GET /oidc/authorize", "POST /oidc/authorize"] {
-        let ctx = ctx.clone();
-        add(mux, pattern, Level::Public, move |request| {
-            let ctx = ctx.clone();
-            async move { authorize(&ctx, request).await }
-        });
-    }
-    let get_ctx = ctx.clone();
-    add(
-        mux,
-        "GET /api/v1/oidc/interactions/{id}",
-        Level::Public,
-        move |request| {
-            let ctx = get_ctx.clone();
-            async move { api::finish(get_interaction(&ctx, request).await) }
-        },
-    );
-    add(
-        mux,
-        "POST /api/v1/oidc/interactions/{id}/complete",
-        Level::User,
-        move |request| {
-            let ctx = ctx.clone();
-            async move { api::finish(complete_interaction(&ctx, request).await) }
-        },
-    );
-}
-
-fn provider_off() -> Failure {
-    api::not_found("oidc", "", "this server is not an OpenID Connect provider").into()
+    super::routes(mux, ctx)
+        .add("GET /oidc/authorize", Level::Public, authorize)
+        .add("POST /oidc/authorize", Level::Public, authorize)
+        .add(
+            "GET /api/v1/oidc/interactions/{id}",
+            Level::Public,
+            get_interaction,
+        )
+        .add(
+            "POST /api/v1/oidc/interactions/{id}/complete",
+            Level::User,
+            complete_interaction,
+        );
 }
 
 impl Ctx {
     /// The signed-in user and session the request carries. A missing or
     /// invalid token is "not signed in", not an error.
-    async fn session(
-        &self,
-        headers: &http::HeaderMap,
-    ) -> Option<(users::User, users::AuthSession)> {
+    async fn session(&self, headers: &HeaderMap) -> Option<(users::User, users::AuthSession)> {
         let (token, _) = auth::token_from(headers);
         if token.is_empty() {
             return None;
@@ -129,14 +110,8 @@ fn error_location(issuer: &str, description: &str) -> String {
     )
 }
 
-async fn authorize(ctx: &Ctx, request: Request) -> Response {
-    let Some(provider) = ctx.signin.oidc() else {
-        return no_store(api::write_error(provider_off()));
-    };
-    no_store(match authorize_inner(ctx, &provider, request).await {
-        Ok(response) => response,
-        Err(failure) => api::write_error(failure),
-    })
+async fn authorize(State(ctx): State<Ctx>, request: Request) -> Response {
+    no_store(api::finish(authorize_inner(&ctx, request).await))
 }
 
 /// Reads the query (GET) or the form body (POST) as decoded pairs.
@@ -167,11 +142,8 @@ pub(super) async fn read_pairs(request: Request) -> Result<Vec<(String, String)>
     }
 }
 
-async fn authorize_inner(
-    ctx: &Ctx,
-    provider: &Provider,
-    request: Request,
-) -> Result<Response, Failure> {
+async fn authorize_inner(ctx: &Ctx, request: Request) -> Result<Response, Failure> {
+    let provider = ctx.signin.oidc().ok_or_else(provider_off)?;
     let issuer = provider.issuer();
     let flow = provider.flow();
     let session = ctx.session(request.headers()).await;
@@ -293,10 +265,13 @@ struct InteractionBody {
     consent_required: bool,
 }
 
-async fn get_interaction(ctx: &Ctx, request: Request) -> Result<Response, Failure> {
+async fn get_interaction(
+    State(ctx): State<Ctx>,
+    Path(id): Path<String>,
+    headers: HeaderMap,
+) -> Result<Response, Failure> {
     let provider = ctx.signin.oidc().ok_or_else(provider_off)?;
-    let id = path_param(&request, "id");
-    let user = ctx.session(request.headers()).await.map(|(user, _)| user);
+    let user = ctx.session(&headers).await.map(|(user, _)| user);
     let view = provider
         .flow()
         .get_interaction(&id, user.as_ref())
@@ -333,11 +308,14 @@ struct CompletedBody {
     params: Vec<Param>,
 }
 
-async fn complete_interaction(ctx: &Ctx, request: Request) -> Result<Response, Failure> {
+async fn complete_interaction(
+    State(ctx): State<Ctx>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
     let provider = ctx.signin.oidc().ok_or_else(provider_off)?;
-    let id = path_param(&request, "id");
     let Some((user, session)) = ctx.session(request.headers()).await else {
-        return Err(api::error(api::ErrorCode::Unauthenticated, "sign in required").into());
+        return Err(sign_in_required());
     };
     let body: CompleteRequest = api::decode_json(request).await?;
     let role_ids = ctx.role_ids(&user).await?;
