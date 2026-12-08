@@ -1,7 +1,8 @@
 // The lounge calls to moss and this device's id. The socket itself is in socket.ts.
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { markOld } from '../changed'
-import { ApiError, getConfig, posterSrc, request, type components } from '@kow/shared'
+import { ApiError, defineTextKey, getConfig, posterSrc, readStored, request, writeStored, type components } from '@kow/shared'
+import { APP_KEYS } from '../storageKeys'
 
 export type LoungeListEntry = components['schemas']['LoungeListEntry']
 export type LoungePreview = components['schemas']['LoungePreview']
@@ -118,7 +119,8 @@ export function useRefreshLounges() {
   return () => refreshLounges(client)
 }
 
-const DEVICE_KEY = 'kow.lounge.device'
+/** A random id for this browser, as plain text. */
+const DEVICE = defineTextKey(APP_KEYS.loungeDevice, '', (v) => v || undefined, (id) => id)
 
 /** A random UUID. `crypto.randomUUID` exists only in a secure context (HTTPS or localhost), and kownip is often opened
     over plain HTTP on a LAN address, so build one from `getRandomValues`, which works everywhere. */
@@ -132,18 +134,10 @@ function randomId(): string {
 
 /** A random id for this browser, made once and kept. Moss keys a member on the user and this id. */
 export function deviceId(): string {
-  try {
-    const saved = localStorage.getItem(DEVICE_KEY)
-    if (saved) return saved
-  } catch {
-    // storage blocked: a new id for this page load
-  }
+  const saved = readStored(DEVICE)
+  if (saved) return saved
   const id = randomId()
-  try {
-    localStorage.setItem(DEVICE_KEY, id)
-  } catch {
-    // keep the id in memory only
-  }
+  writeStored(DEVICE, id)
   return id
 }
 

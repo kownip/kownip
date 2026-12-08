@@ -23,4 +23,9 @@ export const APP_KEYS = {
   titleOverviewPrefix: 'kownip.title.overview.',
   keyboardTipSeenPrefix: 'kow.keyboardTip.seen.',
   homeRowsPrefix: 'kow.home.rows.v1:',
+  loungePrefs: 'kownip.lounge.prefs',
+  loungeEnabledPrefix: 'kownip.lounge.enabled.',
+  loungePlacePrefix: 'kownip.lounge.place.',
+  loungeDevice: 'kow.lounge.device',
+  loungeSeekPrefix: 'kownip.lounge.seekMs.',
 } as const

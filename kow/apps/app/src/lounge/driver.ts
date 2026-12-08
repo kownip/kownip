@@ -4,6 +4,8 @@ import type { Clock } from './clock'
 import { END_MARGIN, LAND_BUFFER, READY_TOL, expectedPosition, initialState, step, type Effect, type LocalPlayer, type State } from './controller'
 import type { ClientMsg, GateState, Id, Member, Room, ServerMsg } from './protocol'
 import { mediaFailure } from '../player/mediaError'
+import { defineKeys, defineTextKey, readStored, writeStored } from '@kow/shared'
+import { APP_KEYS } from '../storageKeys'
 import { loungePrefs } from './prefs'
 import { seekTo } from '../player/time'
 import { elementMs, hasTimelineOffset, roomMs, timelineOffsetMs } from '../player/timelineOffset'
@@ -114,14 +116,9 @@ function takesRate(el: HTMLVideoElement): boolean {
 }
 
 // The seek estimate is learned per device and kept: the first landing of the next room uses it, not the seed.
-const SEEK_KEY = 'kownip.lounge.seekMs.'
+const seekKey = defineKeys((kind) => defineTextKey(APP_KEYS.loungeSeekPrefix + kind, 0, (v) => { const n = Number(v); return Number.isFinite(n) && n > 0 ? n : undefined }, (ms) => String(Math.round(ms))))
 function seekAverage(kind: StreamKind, seed: number): Average {
-  let v = seed
-  try {
-    const n = Number(localStorage.getItem(SEEK_KEY + kind))
-    if (Number.isFinite(n) && n > 0) v = n
-  } catch { /* blocked storage keeps the seed */ }
-  return new Average(v, 5, true)
+  return new Average(readStored(seekKey(kind)) || seed, 5, true)
 }
 
 interface FrameMeta {
@@ -591,7 +588,7 @@ export class Driver implements EventListenerObject {
     const avg = this.seekEstimate[this.kind]
     avg.add(this.clock.now() - this.seekStart)
     this.seekStart = null
-    try { localStorage.setItem(SEEK_KEY + this.kind, String(Math.round(avg.value))) } catch { /* storage blocked */ }
+    writeStored(seekKey(this.kind), avg.value)
   }
 
   private firstFrame(): void {

@@ -5,7 +5,7 @@ import { createLoungeTransport } from './loungeTransport'
 import type { ClientMsg, Member, Room } from './protocol'
 import { registerTimelineOffset } from '../player/timelineOffset'
 import { expectWire } from './testing'
-import { reloadLoungePrefs, setLoungePrefs } from './prefs'
+import { setLoungePrefs } from './prefs'
 
 class FakeVideo extends EventTarget {
   paused = true
@@ -70,7 +70,6 @@ const state = (r: Room) => driver.handle({ t: 'state', room: r })
 
 beforeEach(() => {
   localStorage.clear()
-  reloadLoungePrefs()
   vi.useFakeTimers()
   vi.setSystemTime(1_000_000)
   vi.stubGlobal('requestAnimationFrame', (cb: () => void) => setTimeout(cb, 16) as unknown as number)
