@@ -1457,7 +1457,9 @@ async fn authenticate(
                 },
             );
             identity::with_session(request.extensions_mut(), resolved.session.id.clone());
-            identity::with_signed_in_at(request.extensions_mut(), resolved.session.signed_in_at);
+            if state.auth.signed_in_recently(resolved.session.signed_in_at) {
+                identity::with_recent_sign_in(request.extensions_mut());
+            }
             let renewed = (resolved.renewed && from_cookie)
                 .then(|| cookie.set(&token, resolved.session.expires_at));
             let mut response = next.run(request).await;
@@ -2096,6 +2098,8 @@ mod oidc_tests;
 mod oidc_token_tests;
 #[cfg(test)]
 mod passkeys_tests;
+#[cfg(test)]
+mod recent_sign_in_tests;
 #[cfg(test)]
 mod route_table_tests;
 #[cfg(test)]

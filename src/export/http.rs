@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 use super::keys::{AccessKey, CreateError, Keys};
 use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid};
 use crate::platform::db;
+use crate::platform::identity;
 use crate::server::{self, Level};
 use crate::timestamp::Timestamp;
 
@@ -54,6 +55,9 @@ async fn list(State(h): State<Arc<Handler>>) -> Result<Response, Failure> {
 }
 
 async fn create(State(h): State<Arc<Handler>>, request: Request) -> Result<Response, Failure> {
+    // A key reads a user's files until revoked, so a stolen session must not
+    // make one.
+    identity::require_recent_sign_in(request.extensions(), "creating an access key")?;
     let body: CreateBody = api::decode_json(request).await?;
     let name = body.name.trim();
     if name.is_empty() {

@@ -89,6 +89,10 @@ pub enum Error {
     /// A change that would leave no enabled administrator.
     #[error("users: last enabled administrator")]
     LastAdmin,
+    /// A change that would make a user an enabled administrator, when the
+    /// update forbids it ([`Update::forbid_promotion`]).
+    #[error("users: promotion to administrator forbidden")]
+    PromotionForbidden,
     /// A failed sign-in. It covers an unknown user, a wrong password and a
     /// disabled account alike, so a caller cannot tell them apart.
     #[error("users: invalid credentials")]
@@ -1085,6 +1089,11 @@ impl Service {
             let disabled = update.disabled.unwrap_or(user.disabled);
             will_be_enabled_admin = is_admin && !disabled;
         }
+        // Checked under `admin_mu`, so the user cannot become a non-admin
+        // between this read and the write below.
+        if update.forbid_promotion && !was_enabled_admin && will_be_enabled_admin {
+            return Err(Error::PromotionForbidden);
+        }
         if was_enabled_admin && !will_be_enabled_admin {
             let n = self.store.count_enabled_admins().await?;
             if n <= 1 {
@@ -1382,6 +1391,11 @@ pub struct Update {
     pub email_verified: Option<bool>,
     /// A new password.
     pub password: Option<String>,
+    /// Refuse the update with [`Error::PromotionForbidden`] when it would
+    /// make the user an enabled administrator (admin flag set, or an admin
+    /// enabled again). The admin API sets it for a caller whose sign-in is
+    /// not recent.
+    pub forbid_promotion: bool,
 }
 
 /// A freshly issued login: the token handed to the client and the session row

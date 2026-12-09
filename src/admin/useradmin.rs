@@ -13,6 +13,7 @@ use crate::accounts::access;
 use crate::accounts::permissions;
 use crate::accounts::users::{self, User};
 use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Query};
+use crate::platform::identity;
 use crate::server::{self, Level};
 use crate::timestamp::Timestamp;
 
@@ -158,6 +159,8 @@ async fn list(State(h): State<Arc<Handler>>, request: Request) -> Result<Respons
 }
 
 async fn create(State(h): State<Arc<Handler>>, request: Request) -> Result<Response, Failure> {
+    // A new account is a lasting way in, so a stolen session must not make one.
+    identity::require_recent_sign_in(request.extensions(), "creating a user")?;
     let body: CreateRequest = api::decode_json(request).await?;
     if let Some(list) = &body.permissions {
         check_permissions(list)?;
@@ -195,6 +198,9 @@ async fn patch(
     Path(id): Path<String>,
     request: Request,
 ) -> Result<Response, Failure> {
+    // Admin power must not be granted from a stolen session; `update` decides
+    // under its lock whether the change grants it.
+    let forbid_promotion = !identity::signed_in_recently(request.extensions());
     let body: PatchRequest = api::decode_json(request).await?;
     if let Some(list) = &body.permissions {
         check_permissions(list)?;
@@ -210,6 +216,7 @@ async fn patch(
                 email: body.email,
                 email_verified: body.email_verified,
                 password: body.password,
+                forbid_promotion,
             },
         )
         .await
@@ -349,6 +356,9 @@ fn map_error(error: users::Error, id: Option<&str>) -> Failure {
             "that username is already in use",
         )
         .into(),
+        users::Error::PromotionForbidden => {
+            identity::recent_sign_in_required("making a user an admin")
+        }
         users::Error::LastAdmin => api::conflict(
             api::ErrorCode::LastAdmin,
             "this would leave no enabled administrator",

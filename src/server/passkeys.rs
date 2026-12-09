@@ -231,28 +231,13 @@ fn ceremony_response(
     ))
 }
 
-/// Fails with 403 `recent_sign_in_required` unless the session's user signed
-/// in (or re-authenticated) in the last ten minutes. A new passkey is a
-/// lasting way in, so a stolen session must not be able to add one.
-fn require_recent_sign_in(ctx: &Ctx, request: &Request) -> Result<(), Failure> {
-    let recent = identity::signed_in_at_from(request.extensions())
-        .is_some_and(|at| ctx.auth.signed_in_recently(at));
-    if recent {
-        return Ok(());
-    }
-    Err(api::error(
-        api::ErrorCode::RecentSignInRequired,
-        "adding a passkey needs a sign-in in the last 10 minutes; confirm with POST /api/v1/auth/reauthenticate",
-    )
-    .into())
-}
-
 async fn register_start(
     State(ctx): State<Ctx>,
     CurrentUser(user): CurrentUser,
     request: Request,
 ) -> Result<Response, Failure> {
-    require_recent_sign_in(&ctx, &request)?;
+    // A new passkey is a lasting way in, so a stolen session must not add one.
+    identity::require_recent_sign_in(request.extensions(), "adding a passkey")?;
     let user = load_user(&ctx, &user.id).await?;
     ceremony_response(ctx.passkeys.start_registration(&user).await)
 }
@@ -262,7 +247,8 @@ async fn register_finish(
     CurrentUser(user): CurrentUser,
     request: Request,
 ) -> Result<Response, Failure> {
-    require_recent_sign_in(&ctx, &request)?;
+    // A new passkey is a lasting way in, so a stolen session must not add one.
+    identity::require_recent_sign_in(request.extensions(), "adding a passkey")?;
     let user = load_user(&ctx, &user.id).await?;
     let body: FinishRegistration = api::decode_json(request).await?;
     let info = ctx

@@ -1,0 +1,198 @@
+//! The admin actions that need a sign-in in the last ten minutes (M-N8):
+//! creating a login code, a user or an access key, and making a user an
+//! admin. An old session is refused with 403 `recent_sign_in_required`; a
+//! fresh one, or the same one after `reauthenticate`, is allowed.
+
+use http::Method;
+use serde_json::{json, Value};
+
+use super::app_tests::{new_env, sign_in, Env};
+
+const PASSWORD: &str = "correct horse battery";
+
+/// A new admin whose session's sign-in is long past.
+async fn stale_admin(env: &Env, username: &str) -> String {
+    let token = sign_in(env, username, true).await;
+    let id = env.user_id(username).await;
+    let db = &env.app.db;
+    db.query("UPDATE auth_sessions SET signed_in_at = 0 WHERE user_id = ?")
+        .bind(id)
+        .execute(db)
+        .await
+        .expect("old sign-in");
+    token
+}
+
+async fn reauthenticate(env: &Env, token: &str) {
+    let (status, body, _) = env
+        .call_with(
+            Some(token),
+            Method::POST,
+            "/api/v1/auth/reauthenticate",
+            Some(json!({"password": PASSWORD})),
+        )
+        .await;
+    assert_eq!(status, 204, "reauthenticate: {body}");
+}
+
+fn assert_refused(status: u16, body: &Value) {
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(body["error"]["code"], "recent_sign_in_required", "{body}");
+}
+
+/// Sends `method path body` with the old session (refused), with the
+/// environment's fresh admin session (allowed), and with the old session
+/// after it confirms (allowed). `body` is called once per request, so each
+/// can be unique.
+async fn refused_until_recent(
+    env: &Env,
+    stale_user: &str,
+    method: Method,
+    path: &str,
+    body: impl Fn(u32) -> Option<Value>,
+    allowed: u16,
+) {
+    let stale = stale_admin(env, stale_user).await;
+    let (status, answer, _) = env
+        .call_with(Some(&stale), method.clone(), path, body(0))
+        .await;
+    assert_refused(status, &answer);
+
+    let (status, answer, _) = env.call(method.clone(), path, body(1)).await;
+    assert_eq!(status, allowed, "fresh session: {answer}");
+
+    reauthenticate(env, &stale).await;
+    let (status, answer, _) = env.call_with(Some(&stale), method, path, body(2)).await;
+    assert_eq!(status, allowed, "after reauthenticate: {answer}");
+}
+
+#[tokio::test]
+async fn creating_a_login_code_needs_a_recent_sign_in() {
+    let mut env = new_env().await;
+    env.sign_in("dora", false).await;
+    let dora = env.user_id("dora").await;
+    let path = format!("/api/v1/admin/users/{dora}/login-codes");
+    refused_until_recent(&env, "stale", Method::POST, &path, |_| None, 201).await;
+}
+
+#[tokio::test]
+async fn creating_a_user_needs_a_recent_sign_in() {
+    let env = new_env().await;
+    refused_until_recent(
+        &env,
+        "stale",
+        Method::POST,
+        "/api/v1/admin/users",
+        |n| Some(json!({"username": format!("user{n}"), "password": PASSWORD})),
+        201,
+    )
+    .await;
+    // The refused request made no account.
+    assert!(env.app.users.by_username("user0").await.is_err());
+}
+
+#[tokio::test]
+async fn creating_an_access_key_needs_a_recent_sign_in() {
+    let env = new_env().await;
+    let admin = env.user_id("admin").await;
+    refused_until_recent(
+        &env,
+        "stale",
+        Method::POST,
+        "/api/v1/admin/access-keys",
+        |_| Some(json!({"name": "Infuse", "user_id": admin})),
+        201,
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn making_a_user_an_admin_needs_a_recent_sign_in() {
+    let mut env = new_env().await;
+    env.sign_in("dora", false).await;
+    let dora = env.user_id("dora").await;
+    let path = format!("/api/v1/admin/users/{dora}");
+    let promote = Some(json!({"is_admin": true}));
+    let demote = Some(json!({"is_admin": false}));
+
+    let stale = stale_admin(&env, "stale").await;
+    let (status, body, _) = env
+        .call_with(Some(&stale), Method::PATCH, &path, promote.clone())
+        .await;
+    assert_refused(status, &body);
+    assert!(!env.app.users.by_id(&dora).await.expect("dora").is_admin);
+
+    // A fresh session promotes; demoting needs no recent sign-in.
+    let (status, body, _) = env.call(Method::PATCH, &path, promote.clone()).await;
+    assert_eq!(status, 200, "{body}");
+    let (status, body, _) = env
+        .call_with(Some(&stale), Method::PATCH, &path, demote.clone())
+        .await;
+    assert_eq!(status, 200, "{body}");
+
+    reauthenticate(&env, &stale).await;
+    let (status, body, _) = env
+        .call_with(Some(&stale), Method::PATCH, &path, promote.clone())
+        .await;
+    assert_eq!(status, 200, "after reauthenticate: {body}");
+}
+
+/// Only a change that grants admin power is checked: kow's edit form sends
+/// `is_admin` with every save, so an unchanged flag must pass.
+#[tokio::test]
+async fn only_a_change_that_grants_admin_power_is_checked() {
+    let mut env = new_env().await;
+    env.sign_in("dora", false).await;
+    env.sign_in("ada", true).await;
+    let dora = env.user_id("dora").await;
+    let ada = env.user_id("ada").await;
+    let stale = stale_admin(&env, "stale").await;
+    let patch = |id: &str, body: Value| {
+        let path = format!("/api/v1/admin/users/{id}");
+        let stale = stale.clone();
+        let env = &env;
+        async move {
+            env.call_with(Some(&stale), Method::PATCH, &path, Some(body))
+                .await
+        }
+    };
+
+    let (status, body, _) = patch(&dora, json!({"display_name": "Dora", "is_admin": false})).await;
+    assert_eq!(status, 200, "{body}");
+    let (status, body, _) = patch(&ada, json!({"display_name": "Ada", "is_admin": true})).await;
+    assert_eq!(status, 200, "an admin stays an admin: {body}");
+
+    // Enabling a disabled admin again gives back admin power.
+    let (status, body, _) = patch(&ada, json!({"disabled": true})).await;
+    assert_eq!(status, 200, "{body}");
+    let (status, body, _) = patch(&ada, json!({"disabled": false})).await;
+    assert_refused(status, &body);
+    assert!(env.app.users.by_id(&ada).await.expect("ada").disabled);
+}
+
+/// The guard reads a mark only the session lookup sets: a credential that is
+/// not a session (an access key's secret here; an OpenID Connect access
+/// token alike) is not a sign-in under `/api/` at all.
+#[tokio::test]
+async fn a_credential_that_is_not_a_session_is_refused() {
+    let env = new_env().await;
+    let admin = env.user_id("admin").await;
+    let (status, key, _) = env
+        .call(
+            Method::POST,
+            "/api/v1/admin/access-keys",
+            Some(json!({"name": "Infuse", "user_id": admin})),
+        )
+        .await;
+    assert_eq!(status, 201, "{key}");
+    let secret = key["secret"].as_str().expect("secret");
+    let (status, body, _) = env
+        .call_with(
+            Some(secret),
+            Method::POST,
+            "/api/v1/admin/users",
+            Some(json!({"username": "eve", "password": PASSWORD})),
+        )
+        .await;
+    assert_eq!(status, 401, "{body}");
+}
