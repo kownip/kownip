@@ -14,6 +14,9 @@ export const isApiKey = (s: Pick<ServerSetting, 'key'>) => /^KOWNIP_METADATA_T[M
 
 export const isStills = (s: Pick<ServerSetting, 'key'>) => settingsKey(s.key).startsWith('KOWNIP_METADATA_STILLS')
 
+/** The segment sources that use other people's data: their own section on the Segments settings view. */
+export const isCommunity = (s: Pick<ServerSetting, 'key'>) => /^KOWNIP_SEGMENTS_(INTRODB|THEINTRODB|ANISKIP|TRUST_COMMUNITY)$/.test(settingsKey(s.key))
+
 export const isSearch = (s: Pick<ServerSetting, 'key'>) => settingsKey(s.key).startsWith('KOWNIP_SEARCH_')
 
 export const isProxy = (s: Pick<ServerSetting, 'key'>) => settingsKey(s.key) === 'KOWNIP_SERVER_TRUSTED_PROXIES'

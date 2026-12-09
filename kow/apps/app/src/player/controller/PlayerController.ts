@@ -8,6 +8,8 @@ import { PREPARING_TEXT, PrepareAborted, PrepareTimeout, startWhenPrepared } fro
 import { isSourceUnavailable, sourceUnavailableText, type ItemKind } from '../sourceUnavailable'
 import { absoluteSegments, type SubtitleSegments } from '../subtitles/feed'
 import type { NextEpisode, SkippedEpisode } from '../upNext'
+import { isFinalCredits, segmentEnd, skippableAt, type PlaybackSegment } from '../segments'
+import { elementMs, roomMs, timelineOffsetMs } from '../timelineOffset'
 import { sampleScrim } from './scrimSampler'
 import { seekTo } from '../time'
 import type { Origin, RoomSync } from '../transport'
@@ -64,6 +66,10 @@ export interface PlayerState {
   /** The subtitle moss chose (null: none), and the number of the track that shows (0: none). */
   readonly subtitle: ShownSubtitle | null
   readonly activeSub: number
+  /** The skip segments of the loaded file, in time order. */
+  readonly segments: readonly PlaybackSegment[]
+  /** The segment with a skip button that plays now (one of `segments`), or null. */
+  readonly segment: PlaybackSegment | null
 }
 
 export interface Timeline {
@@ -90,8 +96,16 @@ export interface PlayerOptions {
 
 const MEDIA_EVENTS = ['loadedmetadata', 'timeupdate', 'loadeddata', 'play', 'pause', 'ended', 'volumechange', 'waiting', 'seeking', 'seeked', 'playing', 'canplay', 'error'] as const
 
-const phaseOf = (s: Omit<PlayerState, 'phase'>, src: string | undefined, upNext: boolean): Phase =>
-  !src ? 'idle' : !s.started ? 'loading' : s.ended ? (upNext && !s.nextDeclined ? (s.next ? 'upnext' : s.nextMissing ? 'missing' : 'ended') : 'ended') : s.playing ? 'playing' : 'paused'
+// The next episode is offered at the end of the file, or from the start of the final credits block (autoplay waits for
+// it). With nothing to start, the "not in your library" note waits for the end.
+const phaseOf = (s: Omit<PlayerState, 'phase'>, src: string | undefined, upNext: boolean): Phase => {
+  if (!src) return 'idle'
+  if (!s.started) return 'loading'
+  const offer = upNext && !s.nextDeclined
+  if (offer && s.next && (s.ended || isFinalCredits(s.segment))) return 'upnext'
+  if (s.ended) return offer && !s.next && s.nextMissing ? 'missing' : 'ended'
+  return s.playing ? 'playing' : 'paused'
+}
 
 export class PlayerController implements EventListenerObject {
   private el: HTMLVideoElement | null = null
@@ -122,6 +136,7 @@ export class PlayerController implements EventListenerObject {
     this.state = {
       phase: 'idle', playing: false, waiting: true, seeking: false, started: false, rolls: 0, ended: false, next: null, nextMissing: null, nextDeclined: false, volume: 1, muted: false, failed: undefined,
       preparing: false, choice: { quality: 'original', subtitle: options.subtitle, audio: undefined }, noOriginal: false, stream: undefined, activeAudio: 0, subtitle: null, activeSub: 0,
+      segments: [], segment: null,
     }
   }
 
@@ -198,6 +213,7 @@ export class PlayerController implements EventListenerObject {
     switch (e.type) {
       case 'loadedmetadata': {
         this.setLine({ length: el.duration })
+        this.findSegment()
         const h = this.handoff
         this.handoff = null
         const at = h ? h.at : this.options.startMs / 1000
@@ -214,11 +230,14 @@ export class PlayerController implements EventListenerObject {
           if (step > 0 && step < MAX_STEP) this.played += step
         }
         this.lastTime = t
+        this.findSegment()
         if (this.played >= SAVE_EVERY) this.save()
         break
       }
       case 'loadeddata': this.set({ started: true }); break
-      case 'play': this.lastTime = el.currentTime; this.set({ playing: true, ended: false, nextDeclined: false }); break
+      // Playing again after the end offers the next episode again. A pause and play inside the final credits does not: the
+      // viewer said no to this block (findSegment clears the no when the position leaves it).
+      case 'play': this.lastTime = el.currentTime; this.set({ playing: true, ended: false, ...(this.state.ended ? { nextDeclined: false } : {}) }); break
       case 'pause': this.set({ playing: false }); this.save(); break
       case 'ended': this.set({ ended: true }); break
       case 'volumechange': this.set({ volume: el.volume }); break
@@ -314,7 +333,9 @@ export class PlayerController implements EventListenerObject {
       activeSub: shown,
       next: res.next_episode,
       nextMissing: res.next_missing,
+      segments: res.segments,
     })
+    this.findSegment()
     if (restream) this.load(`${base}${res.url}`, !!was) // a new stream supersedes the error on the old one
   }
 
@@ -371,6 +392,40 @@ export class PlayerController implements EventListenerObject {
     this.request()
   }
 
+
+  // Skip segments
+
+  /** The element's time and duration in ms on the stream timeline, where moss's segment times are. */
+  private streamMs(): { at: number; duration: number } | null {
+    const el = this.el
+    if (!el) return null
+    const off = timelineOffsetMs(el)
+    return { at: roomMs(el.currentTime * 1000, off), duration: Number.isFinite(el.duration) ? roomMs(el.duration * 1000, off) : NaN }
+  }
+
+  private findSegment(): void {
+    const now = this.streamMs()
+    const segment = now ? skippableAt(this.state.segments, now.at, now.duration) : null
+    // Leaving the final credits (a seek back, or on into a scene after them) clears a declined Up Next, so the block
+    // offers it again. Running out at the end of the file is not leaving: the end keeps the no.
+    const was = this.state.segment
+    const left = isFinalCredits(was) && !isFinalCredits(segment) && !!now && now.at < now.duration && !this.state.ended
+    this.set({ segment, ...(left ? { nextDeclined: false } : {}) })
+  }
+
+  /** Jumps to the end of the segment that plays now: the scene after a credits block, or the end of the file when the
+      segment runs to it (`end_ms` null). A room seeks for everyone. */
+  skipSegment(): void {
+    const s = this.state.segment
+    const now = this.streamMs()
+    const el = this.el
+    if (!s || !now || !el) return
+    const end = segmentEnd(s, now.duration)
+    if (!Number.isFinite(end)) return
+    const to = elementMs(end, timelineOffsetMs(el)) / 1000
+    this.seek(Number.isFinite(el.duration) ? Math.min(to, el.duration) : to, 'user')
+    this.findSegment() // the button goes at once, not at the next timeupdate
+  }
 
   // The room
 

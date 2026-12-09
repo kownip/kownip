@@ -422,6 +422,24 @@ people carry a warning "No access" pill (`.pill.warn`, in `ListPage.css`).
   issue" for an admin). Send is off when the error has no request id.
 - Branch on `error.code`, never on the message. `describeError` turns any thrown value into the title and text.
 
+## Segments
+
+`apps/app/src/admin/pages/Segments*.tsx` (routes `/segments`, `/segments/settings`, `/segments/series/:id`,
+`/segments/items/:id`, `/segments/files/:id`) show and fix the intro, recap and credits times the player's
+skip buttons use. moss resolves the times; this page only shows them and sends hand edits.
+
+- **Segments:** a search for a series, movie or episode, and the series that have their own rule.
+- **Series:** the scheduled-detection rule (As the library, Always, Never), "Detect now", and per season a
+  bar per episode with a block per segment, chips per kind, and "Detect season".
+- **File:** a panel per kind with the spans in use, the source and how sure it is, and "What each source
+  found". Edit opens a modal (bottom drawer on a phone); saving locks the kind. Lock keeps the current times.
+  Reset drops the hand edit and the lock. "Resolve again" asks moss to choose again; locked kinds stay.
+- **Settings:** the detection switch and timing, each library's mode and daily budget, and the community
+  sources with the data licence line moss sends in `ServerInfo.attributions`.
+- **Colours:** fixed status hues per kind, never `--accent` (it follows the theme). Preview is hollow.
+- **Header actions:** text buttons on a title row go in `.kow-page-actions` (shared `PageHeader.css`): at the right
+  on a wide screen, on their own line under the title on a phone. Icon controls stay on the title line.
+
 ## Issues
 
 `apps/app/src/admin/pages/Issues.tsx` (route `/issues`) lists the errors people sent to the admin. It is a

@@ -15,6 +15,7 @@ import { PREPARING_TEXT } from './preparing'
 import { Subtitles } from './subtitles/Subtitles'
 import { ManifestSubtitles } from './subtitles/ManifestSubtitles'
 import { nextSpeed, stamp } from './time'
+import { SKIP_LABELS } from './segments'
 import { SyncContext } from './transport'
 import { useLounge } from '../lounge/useLounge'
 import { useLoungeSession } from '../lounge/session'
@@ -278,6 +279,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   // In a room where only the host controls playback, the play, skip and seek controls are off for everyone else.
   const hostOnly = driven && !!lounge?.room && !canControl(lounge.room, findMe(lounge.members, lounge.memberId))
   const toggle = () => { if (!locked) controller.toggle() }
+  const skipLabel = snap.segment && started && !intro && !hostOnly && snap.phase !== 'upnext' ? SKIP_LABELS[snap.segment.kind] : undefined
   // A touch (or pen) tap on the picture only shows or hides the controls; play and pause stay on the play button. A mouse
   // click still plays or pauses. Whether the controls were up is read when the finger goes down.
   const tap = useRef<{ touch: boolean; wasUp: boolean }>({ touch: false, wasUp: false })
@@ -433,6 +435,9 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
           {driven && <PlayerLounge upNextNote={snap.next && sameId(lounge?.room?.up_next?.item_id, snap.next.id) ? nextUp?.note : undefined} />}
           {snap.phase === 'upnext' && nextUp && <UpNextPrompt key={nextUp.id} next={nextUp} onPlay={playNext} onCancel={() => controller.declineNext()} />}
           {snap.phase === 'missing' && snap.nextMissing && <MissingNextPrompt episode={snap.nextMissing} onClose={() => controller.declineNext()} />}
+          {/* Inside an intro, recap or credits block: one button that jumps to its end. The Up Next prompt takes its place in
+              the final credits. In a room it shows only to those who may seek, and the room seeks for everyone. */}
+          {skipLabel && <Btn key={snap.segment!.start_ms} label={skipLabel} className="pl-text pl-skip" onClick={() => controller.skipSegment()}>{skipLabel}</Btn>}
 
           {hud && (
             <div className="kow-glass kow-glass--toast pl-hud" data-material="toast" data-done={hud.done || undefined} aria-hidden="true">

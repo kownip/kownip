@@ -4,6 +4,7 @@ import { ApiError, Panel, SkeletonBar, Surface, Tile, useNow } from '@kow/shared
 import { type ActivityEvent, type Dashboard as DashboardData, type Job, type LibraryCounts, useDashboard } from '../api/queries/jobs'
 import type { Library } from '../api/queries/libraries'
 import { ProgressBar } from '../components/ProgressBar'
+import { Attributions } from '../components/Attributions'
 import { Rows } from '../components/Rows'
 import { jobStateKey, jobStateLabel, jobTarget, KIND_WORD, progressView } from './jobsModel'
 import { formatBytes } from './librariesModel'
@@ -474,6 +475,7 @@ export function Dashboard() {
                 <dd>{uptime(data.server.uptime_s)}</dd>
               </div>
             </dl>
+            <Attributions className="dash-attributions" />
           </Surface>
           <div className="dash-body">
             <div className="dash-main">

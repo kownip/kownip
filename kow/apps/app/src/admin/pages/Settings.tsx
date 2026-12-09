@@ -8,8 +8,10 @@ import { LibrarySettingsToggle } from '../components/LibrarySettingsToggle'
 import { SectionGear } from '../components/SectionNav'
 import { NamingPanel } from '../components/NamingPanel'
 import { SettingsToggle } from '../components/SettingsToggle'
-import { APPS_PATH, JOBS_PATH, JOBS_SETTINGS, LIBRARY_PATH, LIBRARY_SETTINGS, REQUESTS_SETTINGS } from '../components/navItems'
-import { AREAS, areaOf, JOBS_AREAS, LIBRARY_AREAS, OTHER_PAGE_AREAS, keyShownFor, PLAYBACK_AREAS, type SettingArea, isAdvanced, settingLabel, settingsKey } from './settingsModel'
+import { APPS_PATH, JOBS_PATH, JOBS_SETTINGS, LIBRARY_PATH, LIBRARY_SETTINGS, REQUESTS_SETTINGS, SEGMENTS_PATH, SEGMENTS_SETTINGS } from '../components/navItems'
+import { Attributions } from '../components/Attributions'
+import { SegmentLibraryScopes } from './SegmentScopes'
+import { AREAS, areaOf, JOBS_AREAS, LIBRARY_AREAS, OTHER_PAGE_AREAS, keyShownFor, PLAYBACK_AREAS, SEGMENTS_AREAS, type SettingArea, isAdvanced, settingLabel, settingsKey } from './settingsModel'
 import { SettingsGeneral } from './SettingsGeneral'
 import { SignInStatus } from './SignInStatus'
 import { HardwareAdvice } from './HardwareAdvice'
@@ -21,7 +23,7 @@ import { advise, backendChoices, defaultBackend, hardwareOn, usableBackends } fr
 import './pages.css'
 import './Settings.css'
 import { PAGE_LEADS } from '../components/PageLead'
-import { isApiKey, isHardware, isHttps, isHttpsSwitch, isProvider, isProxy, isResume, isSearch, isStartup, isStills, isTracks } from './settings/matchers'
+import { isApiKey, isCommunity, isHardware, isHttps, isHttpsSwitch, isProvider, isProxy, isResume, isSearch, isStartup, isStills, isTracks } from './settings/matchers'
 import { PROXY_ABOUT, ProxyNotice, SettingRow, refusal } from './settings/SettingRow'
 
 const HTTPS_ABOUT = 'kownip can serve HTTPS and HTTP/2 on a port of its own. The HTTP port stays on. Use a certificate that browsers trust: passkeys and signing in to other apps need one. These settings apply after a restart; the status shows what the running server does.'
@@ -29,7 +31,7 @@ const HTTPS_ABOUT = 'kownip can serve HTTPS and HTTP/2 on a port of its own. The
 /** One area of the page and the rows it shows. */
 type Section = (typeof AREAS)[number] & { rows: ServerSetting[] }
 
-const SETTINGS_AREAS = AREAS.map((a) => a.id).filter((id) => !PLAYBACK_AREAS.includes(id) && !LIBRARY_AREAS.includes(id) && !JOBS_AREAS.includes(id) && !OTHER_PAGE_AREAS.includes(id))
+const SETTINGS_AREAS = AREAS.map((a) => a.id).filter((id) => !PLAYBACK_AREAS.includes(id) && !LIBRARY_AREAS.includes(id) && !JOBS_AREAS.includes(id) && !SEGMENTS_AREAS.includes(id) && !OTHER_PAGE_AREAS.includes(id))
 
 /** The page of each area that is not on Settings, Playback, Library or Jobs (`OTHER_PAGE_AREAS`). */
 const OTHER_PAGE: Partial<Record<SettingArea, string>> = { requests: REQUESTS_SETTINGS, strm: `${APPS_PATH}/strm`, webdav: `${APPS_PATH}/webdav`, mount: `${APPS_PATH}/mount` }
@@ -45,6 +47,9 @@ function areaPath(area: SettingArea, params: URLSearchParams) {
   if (JOBS_AREAS.includes(area)) {
     return `${JOBS_SETTINGS}${next.size ? `?${next}` : ''}`
   }
+  if (SEGMENTS_AREAS.includes(area)) {
+    return `${SEGMENTS_SETTINGS}${next.size ? `?${next}` : ''}`
+  }
   next.set('area', area)
   return `${PLAYBACK_AREAS.includes(area) ? '/playback' : '/settings'}?${next}`
 }
@@ -54,7 +59,7 @@ export function Settings({ scope = 'server' }: { scope?: 'server' | 'library' })
   if (scope === 'library') return <SettingsPage title="Library" areas={LIBRARY_AREAS} library titleAction={<LibrarySettingsToggle open />} />
   const area = params.get('area')?.toLowerCase()
   if (area === 'libraries' || area === 'defaults') return <Navigate to={areaPath('defaults', params)} replace />
-  if (area === 'metadata' || area === 'playback' || area === 'transcoding' || area === 'tasks') {
+  if (area === 'metadata' || area === 'playback' || area === 'transcoding' || area === 'tasks' || area === 'segments') {
     return <Navigate to={areaPath(area, params)} replace />
   }
   return <SettingsPage title="Settings" areas={SETTINGS_AREAS} />
@@ -80,11 +85,25 @@ export function JobsSettings() {
   )
 }
 
-function SettingsPage({ title, areas, library = false, titleAction }: {
+/** The Segments page's settings view: detection, what it reads in each library, and the community sources. */
+export function SegmentsSettings() {
+  return (
+    <SettingsPage
+      title="Segments"
+      areas={SEGMENTS_AREAS}
+      gearPage={SEGMENTS_PATH}
+      titleAction={<SettingsToggle open page={SEGMENTS_PATH} settings={SEGMENTS_SETTINGS} title="Segments settings" />}
+    />
+  )
+}
+
+function SettingsPage({ title, areas, library = false, titleAction, gearPage }: {
   title: string
   areas: readonly SettingArea[]
   library?: boolean
   titleAction?: ReactNode
+  /** The section whose settings gear a phone shows (SECTION_PAGES). Library or Jobs when not given. */
+  gearPage?: string
 }) {
   const hasTabs = areas.length > 1
   const keepEmpty = library || !hasTabs
@@ -279,8 +298,8 @@ function SettingsPage({ title, areas, library = false, titleAction }: {
             <SettingsEmpty>{advanced ? 'No settings here.' : 'Turn on Advanced to see more settings.'}</SettingsEmpty>
           </SettingsSection>
         )}
-        {open.id !== 'naming' && !(keepEmpty && open.rows.length === 0) && (open.id !== 'metadata' && open.id !== 'playback' || open.rows.some((r) =>
-          open.id === 'metadata' ? isProvider(r) : !isTracks(r) && !isResume(r)
+        {open.id !== 'naming' && !(keepEmpty && open.rows.length === 0) && (open.id !== 'metadata' && open.id !== 'playback' && open.id !== 'segments' || open.rows.some((r) =>
+          open.id === 'metadata' ? isProvider(r) : open.id === 'segments' ? !isCommunity(r) : !isTracks(r) && !isResume(r)
         )) && (
           <SettingsSection
             title={open.title}
@@ -314,7 +333,7 @@ function SettingsPage({ title, areas, library = false, titleAction }: {
                 ))}
               </SettingsGroup>
             ) : rowsPanel(open.rows.filter((r) =>
-              !(open.id === 'playback' && (isTracks(r) || isResume(r)))
+              !(open.id === 'playback' && (isTracks(r) || isResume(r))) && !(open.id === 'segments' && isCommunity(r))
             ))}
           </SettingsSection>
         )}
@@ -326,6 +345,19 @@ function SettingsPage({ title, areas, library = false, titleAction }: {
         {open.id === 'playback' && open.rows.some(isResume) && (
           <SettingsSection title="Resume and watched" about="Choose when playback can be resumed and when a title is marked watched.">
             {rowsPanel(open.rows.filter(isResume))}
+          </SettingsSection>
+        )}
+        {open.id === 'segments' && (
+          <SettingsSection title="Libraries" about="Which files scheduled detection reads in each library, and how many bytes a day it may read. New files and Detect now are never held back by the budget. A series can have its own rule on its page.">
+            <SegmentLibraryScopes />
+          </SettingsSection>
+        )}
+        {open.id === 'segments' && open.rows.some(isCommunity) && (
+          <SettingsSection title="Community sources" about="Intro and credits times that other people marked. kownip uses a source only while it is on. TheIntroDB and AniSkip get the title ids of the episodes in scope, and TheIntroDB also gets each file's length, so these services know which titles you have. IntroDB is one file that kownip downloads each day; it sends nothing.">
+            <div className="set-stack">
+              {rowsPanel(open.rows.filter(isCommunity))}
+              <Attributions />
+            </div>
           </SettingsSection>
         )}
         {keyRows.length > 0 && (
@@ -404,7 +436,7 @@ function SettingsPage({ title, areas, library = false, titleAction }: {
         lead={loading || failed ? lead.description : `${changeable} of ${visibleItems.length} settings can be changed here. ${lead.description}`}
         summary={lead.summary}
         actions={titleAction}
-        phoneActions={titleAction && <SectionGear page={library ? LIBRARY_PATH : JOBS_PATH} />}
+        phoneActions={titleAction && <SectionGear page={gearPage ?? (library ? LIBRARY_PATH : JOBS_PATH)} />}
       >
         {!loading && !failed && <Switch label="Advanced" checked={advanced} onChange={setAdvanced} />}
       </PageHeader>

@@ -17,7 +17,7 @@ vi.mock('./engine', async (importOriginal) => ({ ...(await importOriginal<typeof
 vi.mock('../queries/titleCalls', () => ({ loadFiles: vi.fn(async () => ({ files: [] })) }))
 vi.mock('../title/playback', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../title/playback')>()),
-  requestPlayback: vi.fn(async () => ({ url: '/stream/a.m3u8', mode: 'remux', tracks: { audio: 1 } })),
+  requestPlayback: vi.fn(async () => ({ url: '/stream/a.m3u8', mode: 'remux', segments: [], tracks: { audio: 1 } })),
   loadSubtitle: vi.fn(async () => null),
   loadItemAudio: vi.fn(async () => null),
   saveProgress: vi.fn(async () => ({})),

@@ -9,7 +9,10 @@ import { Queue } from './pages/Queue'
 import { TaskPage } from './pages/TaskPage'
 import { Libraries } from './pages/Libraries'
 import { More } from './pages/More'
-import { JobsSettings, PlaybackSettings, Settings } from './pages/Settings'
+import { JobsSettings, PlaybackSettings, SegmentsSettings, Settings } from './pages/Settings'
+import { Segments } from './pages/Segments'
+import { SegmentsSeries } from './pages/SegmentsSeries'
+import { SegmentsFile, SegmentsItem } from './pages/SegmentsFile'
 import { Setup } from './pages/Setup'
 import { Users } from './pages/Users'
 import { Apps } from './pages/Apps'
@@ -72,6 +75,11 @@ export function AdminPages() {
         <Route path="tasks/:id" element={<TaskPage />} />
         <Route path="settings" element={<Settings />} />
         <Route path="playback" element={<PlaybackSettings />} />
+        <Route path="segments" element={<Segments />} />
+        <Route path="segments/settings" element={<SegmentsSettings />} />
+        <Route path="segments/series/:id" element={<SegmentsSeries />} />
+        <Route path="segments/items/:id" element={<SegmentsItem />} />
+        <Route path="segments/files/:id" element={<SegmentsFile />} />
         <Route path="users" element={<Users />} />
         <Route path="apps" element={<Apps />} />
         <Route path="apps/keys" element={<OtherApps view="keys" />} />

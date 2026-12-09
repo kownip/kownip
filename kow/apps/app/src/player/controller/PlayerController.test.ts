@@ -53,7 +53,7 @@ let notes: string[]
 let controller: PlayerController
 let detaches: number
 let fetch: ReturnType<typeof vi.fn<PlayerOptions['fetch']>>
-const answer = (url: string, o: object = {}) => ({ url, mode: 'remux', tracks: { audio: 1 }, next_episode: null, next_missing: null, ...o }) as unknown as Awaited<ReturnType<PlayerOptions['fetch']>>
+const answer = (url: string, o: object = {}) => ({ url, mode: 'remux', tracks: { audio: 1 }, next_episode: null, next_missing: null, segments: [], ...o }) as unknown as Awaited<ReturnType<PlayerOptions['fetch']>>
 const make = (o: Partial<PlayerOptions> = {}) => {
   controller = new PlayerController({ startMs: 0, fetch, kindOf: async () => 'episode', notify: (t) => notes.push(t), save: (p, d) => saves.push([p, d]), ...o })
   controller.start(vid as unknown as HTMLVideoElement)
@@ -231,6 +231,117 @@ describe('the end of the file', () => {
     expect((await ended({ next_episode: NEXT, next_missing: MISSING }, false)).phase).toBe('ended')
     controller.dispose()
     expect((await ended({ next_missing: MISSING }, false)).phase).toBe('ended')
+  })
+})
+
+describe('skip segments', () => {
+  const seg = (kind: string, start_ms: number, end_ms: number | null, final = false) => ({ kind, start_ms, end_ms, final })
+  /** A file of 600 s with these segments, playing outside a room. */
+  const playingWith = async (segments: object[], o: object = {}) => {
+    fetch.mockResolvedValue(answer('/a.m3u8', { segments, ...o }))
+    make()
+    controller.configure({ saving: true, reportFailure: undefined, upNext: true })
+    controller.begin({})
+    await flush()
+    vid.fire('loadedmetadata')
+    vid.fire('loadeddata')
+    void controller.play('user')
+  }
+  const at = (seconds: number) => { vid.seekTo(seconds) }
+
+  it.each([['intro', 30, 90], ['recap', 0, 45], ['credits', 1200, 1300], ['preview', 1300, 1350]] as const)('offers the %s while it plays and skips to its end', async (kind, from, to) => {
+    vid.duration = 1400
+    await playingWith([seg(kind, from * 1000, to * 1000)])
+    at(from + 1)
+    expect(controller.snapshot().segment).toMatchObject({ kind })
+    controller.skipSegment()
+    expect(vid.currentTime).toBe(to)
+    expect(controller.snapshot().segment).toBeNull()
+  })
+
+  it('offers nothing outside a segment, at its end, or in a post-credits scene', async () => {
+    await playingWith([seg('intro', 30_000, 90_000), seg('post_credits', 500_000, 520_000)])
+    at(10)
+    expect(controller.snapshot().segment).toBeNull()
+    at(90)
+    expect(controller.snapshot().segment).toBeNull()
+    at(510)
+    expect(controller.snapshot().segment).toBeNull()
+    controller.skipSegment()
+    expect(vid.currentTime).toBe(510)
+  })
+
+  it('skips a credits block to the scene after it, not to the end of the file', async () => {
+    await playingWith([seg('credits', 400_000, 450_000), seg('post_credits', 450_000, 480_000), seg('credits', 480_000, null, true)])
+    at(410)
+    controller.skipSegment()
+    expect(vid.currentTime).toBe(450)
+    expect(controller.snapshot().segment).toBeNull()
+  })
+
+  it('runs a segment with no end to the end of the file', async () => {
+    await playingWith([seg('credits', 560_000, null)])
+    at(599)
+    expect(controller.snapshot().segment).toMatchObject({ kind: 'credits', end_ms: null })
+    controller.skipSegment()
+    expect(vid.currentTime).toBe(600)
+  })
+
+  it('offers the next episode from the start of the final credits block, not at a credits block before it', async () => {
+    await playingWith([seg('credits', 400_000, 450_000), seg('credits', 560_000, null, true)], { next_episode: NEXT })
+    at(410)
+    expect(controller.snapshot().phase).toBe('playing')
+    at(570)
+    expect(controller.snapshot().phase).toBe('upnext')
+    controller.declineNext() // the viewer watches the credits: the end does not offer it again
+    expect(controller.snapshot().phase).toBe('playing')
+    vid.fire('ended')
+    expect(controller.snapshot().phase).toBe('ended')
+  })
+
+  it('keeps a declined Up Next through pause and play in the final credits, and offers it again after leaving the block', async () => {
+    await playingWith([seg('credits', 560_000, null, true)], { next_episode: NEXT })
+    at(570)
+    controller.declineNext()
+    vid.pause()
+    void controller.play('user')
+    expect(controller.snapshot().phase).toBe('playing')
+    at(580)
+    expect(controller.snapshot().phase).toBe('playing')
+    at(300) // back into the episode
+    expect(controller.snapshot().phase).toBe('playing')
+    at(565)
+    expect(controller.snapshot().phase).toBe('upnext')
+  })
+
+  it('keeps the no when the credits run out at the end, and offers again after playing from the end', async () => {
+    await playingWith([seg('credits', 560_000, null, true)], { next_episode: NEXT })
+    at(570)
+    controller.declineNext()
+    vid.currentTime = 600
+    vid.fire('timeupdate')
+    vid.fire('ended')
+    expect(controller.snapshot().phase).toBe('ended')
+    vid.pause()
+    vid.currentTime = 0
+    void controller.play('user')
+    at(570)
+    expect(controller.snapshot().phase).toBe('upnext')
+  })
+
+  it('leaves the next episode to the room in a room', async () => {
+    await playingWith([seg('credits', 560_000, null, true)], { next_episode: NEXT })
+    controller.configure({ saving: true, reportFailure: undefined, upNext: false })
+    at(570)
+    expect(controller.snapshot()).toMatchObject({ phase: 'playing', segment: { kind: 'credits' } })
+  })
+
+  it('keeps the "not in your library" note for the end', async () => {
+    await playingWith([seg('credits', 560_000, null, true)], { next_missing: MISSING })
+    at(570)
+    expect(controller.snapshot().phase).toBe('playing')
+    vid.fire('ended')
+    expect(controller.snapshot().phase).toBe('missing')
   })
 })
 

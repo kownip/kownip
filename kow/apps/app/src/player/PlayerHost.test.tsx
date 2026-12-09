@@ -11,6 +11,9 @@ import { ApiError } from '@kow/shared'
 import { SyncContext, type RoomSync } from './transport'
 import { LoungeContext, type Lounge } from '../lounge/useLounge'
 import { makeLounge, makeMember, makeRoom } from '../lounge/testing'
+import type { PlaybackSegment } from './segments'
+
+const NO_SEGMENTS: PlaybackSegment[] = []
 
 const farewellState = vi.hoisted(() => ({ text: null as string | null }))
 vi.mock('../lounge/session', async (importOriginal) => {
@@ -21,7 +24,7 @@ vi.mock('./engine', async (importOriginal) => ({ ...(await importOriginal<typeof
 vi.mock('../queries/titleCalls', () => ({ loadFiles: vi.fn(async () => ({ files: [] })), loadSeries: vi.fn(async () => ({ title: 'Show' })) }))
 vi.mock('../title/playback', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../title/playback')>()),
-  requestPlayback: vi.fn(async () => ({ url: '/stream/a.m3u8', mode: 'remux', tracks: { audio: 1 }, next_episode: null, next_missing: null })),
+  requestPlayback: vi.fn(async () => ({ url: '/stream/a.m3u8', mode: 'remux', segments: NO_SEGMENTS, tracks: { audio: 1 }, next_episode: null, next_missing: null })),
   loadSubtitle: vi.fn(async () => null),
   loadItemAudio: vi.fn(async () => null),
   saveProgress: vi.fn(async () => ({})),
@@ -30,7 +33,7 @@ vi.mock('../title/playback', async (importOriginal) => ({
 const NEXT = { id: 'e2', series_id: 's1', season_id: 'z1', season_number: 1, number: 2, title: 'Two', skipped: [] }
 const MISSING = { id: 'e4', season_number: 1, number: 4, title: 'Four' }
 /** What moss says with the stream of every item this test plays. */
-const answerWith = (more: object) => vi.mocked(requestPlayback).mockImplementation(async () => ({ url: '/stream/a.m3u8', mode: 'remux', tracks: { audio: 1 }, next_episode: null, next_missing: null, ...more }) as never)
+const answerWith = (more: object) => vi.mocked(requestPlayback).mockImplementation(async () => ({ url: '/stream/a.m3u8', mode: 'remux', segments: NO_SEGMENTS, tracks: { audio: 1 }, next_episode: null, next_missing: null, ...more }) as never)
 
 // The timings of PlayerHost.tsx: TURN_MS 1100, then CLOSE_MS + 300 (220 + 300), then FADE_MS 220.
 const TURN_MS = 1100, CLOSE_MS = 220, FADE_MS = 220
@@ -309,7 +312,7 @@ describe('PlayerHost', () => {
 
   describe('quality change', () => {
     const change = async () => {
-      vi.mocked(requestPlayback).mockResolvedValue({ url: '/stream/b.m3u8', mode: 'transcode', tracks: { audio: 1 } } as never)
+      vi.mocked(requestPlayback).mockResolvedValue({ url: '/stream/b.m3u8', mode: 'transcode', segments: NO_SEGMENTS, tracks: { audio: 1 } } as never)
       await act(async () => { fireEvent.click(screen.getByRole('button', { name: 'Video quality' })) })
       await advance(0)
       const items = screen.getAllByRole('menuitemradio')
@@ -426,6 +429,37 @@ describe('PlayerHost', () => {
     expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 
+  it('a skip button shows only inside a segment, is reachable by keys and name, and jumps to the end of the block', async () => {
+    answerWith({ segments: [{ kind: 'intro', start_ms: 30_000, end_ms: 90_000, final: false }, { kind: 'credits', start_ms: 500_000, end_ms: 540_000, final: false }] })
+    await opened('/watch/e1?title=One')
+    const at = (t: number) => { setTime(video(), t); return fire(video(), 'timeupdate') }
+    await at(10)
+    expect(screen.queryByRole('button', { name: /^Skip / })).toBeNull()
+    await at(40)
+    const intro = screen.getByRole('button', { name: 'Skip intro' })
+    intro.focus()
+    expect(intro).toHaveFocus()
+    fireEvent.click(intro)
+    expect(video().currentTime).toBe(90)
+    expect(screen.queryByRole('button', { name: /^Skip / })).toBeNull()
+    await at(510)
+    fireEvent.click(screen.getByRole('button', { name: 'Skip credits' }))
+    expect(video().currentTime).toBe(540) // the scene after the block, not the end of the file
+  })
+
+  it('the final credits bring the Up Next prompt in place of the skip button', async () => {
+    answerWith({ next_episode: NEXT, segments: [{ kind: 'credits', start_ms: 570_000, end_ms: null, final: true }] })
+    await opened('/watch/e1?title=One')
+    setTime(video(), 580)
+    await fire(video(), 'timeupdate')
+    expect(screen.getByRole('alertdialog', { name: 'Up next' })).toBeInTheDocument()
+    expect(screen.queryByRole('button', { name: 'Skip credits' })).toBeNull()
+    fireEvent.click(within(screen.getByRole('alertdialog', { name: 'Up next' })).getByRole('button', { name: 'Cancel' }))
+    // Turned down: the credits play on, and their button runs to the end of the file (`end_ms` null).
+    fireEvent.click(screen.getByRole('button', { name: 'Skip credits' }))
+    expect(video().currentTime).toBe(600)
+  })
+
   it('a movie, or the last episode, shows no prompt at the end', async () => {
     await opened('/watch/m1?title=Movie')
     await fire(video(), 'ended')
@@ -493,9 +527,9 @@ describe('PlayerHost', () => {
     }] }))
     vi.mocked(requestPlayback).mockImplementation(async (_id, choice) => {
       const pick = choice?.subtitle
-      if (pick && 'off' in pick) return { url: '/stream/a.m3u8', mode: 'remux', tracks: { audio: 1 } } as Awaited<ReturnType<typeof requestPlayback>>
+      if (pick && 'off' in pick) return { url: '/stream/a.m3u8', mode: 'remux', segments: NO_SEGMENTS, tracks: { audio: 1 } } as Awaited<ReturnType<typeof requestPlayback>>
       const n = pick && 'track' in pick ? pick.track : 2
-      return { url: '/stream/a.m3u8', mode: 'remux', tracks: { audio: 1, subtitle: n }, subtitle: { format: 'vtt', segments: { playlist_url: `/s${n}.m3u8`, segment_url: `/s${n}-{index}.vtt`, first_index: 0, lookback_ms: 30000 } } } as Awaited<ReturnType<typeof requestPlayback>>
+      return { url: '/stream/a.m3u8', mode: 'remux', segments: NO_SEGMENTS, tracks: { audio: 1, subtitle: n }, subtitle: { format: 'vtt', segments: { playlist_url: `/s${n}.m3u8`, segment_url: `/s${n}-{index}.vtt`, first_index: 0, lookback_ms: 30000 } } } as Awaited<ReturnType<typeof requestPlayback>>
     })
     vi.spyOn(globalThis, 'fetch').mockImplementation(() => new Promise(() => {})) // the page's WebVTT layer never gets its segments
     await opened()
@@ -506,7 +540,7 @@ describe('PlayerHost', () => {
     Object.defineProperty(video(), 'textTracks', { configurable: true, get: () => list })
     return { eng, spa }
   }
-  afterEach(() => { vi.mocked(loadFiles).mockImplementation(async () => ({ kind: 'movie', files: [] })); vi.mocked(requestPlayback).mockReset().mockImplementation(async () => ({ url: '/stream/a.m3u8', mode: 'remux', tracks: { audio: 1 } }) as Awaited<ReturnType<typeof requestPlayback>>) })
+  afterEach(() => { vi.mocked(loadFiles).mockImplementation(async () => ({ kind: 'movie', files: [] })); vi.mocked(requestPlayback).mockReset().mockImplementation(async () => ({ url: '/stream/a.m3u8', mode: 'remux', segments: NO_SEGMENTS, tracks: { audio: 1 } }) as Awaited<ReturnType<typeof requestPlayback>>) })
 
   it("Safari's own full-screen player (iPhone): only the picked track shows while in it, all go back on leaving, and the stream is not reloaded", async () => {
     const { eng, spa } = await withTwoSubtitles()
@@ -601,7 +635,7 @@ describe('PlayerHost', () => {
 
 describe('a file that moss is still preparing', () => {
   const preparing = () => new ApiError(503, 'preparing', 'Preparing', undefined, 5)
-  const ok = { url: '/stream/a.m3u8', mode: 'remux', tracks: { audio: 1 } } as Awaited<ReturnType<typeof requestPlayback>>
+  const ok = { url: '/stream/a.m3u8', mode: 'remux', segments: NO_SEGMENTS, tracks: { audio: 1 } } as Awaited<ReturnType<typeof requestPlayback>>
   const run = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
   afterEach(() => { vi.mocked(requestPlayback).mockReset().mockImplementation(async () => ok) })
 
@@ -639,7 +673,7 @@ describe('a file that moss is still preparing', () => {
 
 describe('a file whose source is not available', () => {
   const unavailable = (reason: string, message = 'The source is gone') => new ApiError(503, 'source_unavailable', message, { reason })
-  const ok = { url: '/stream/a.m3u8', mode: 'remux', tracks: { audio: 1 } } as Awaited<ReturnType<typeof requestPlayback>>
+  const ok = { url: '/stream/a.m3u8', mode: 'remux', segments: NO_SEGMENTS, tracks: { audio: 1 } } as Awaited<ReturnType<typeof requestPlayback>>
   afterEach(() => {
     vi.mocked(requestPlayback).mockReset().mockImplementation(async () => ok)
     vi.mocked(loadFiles).mockReset().mockImplementation(async () => ({ kind: 'movie', files: [] }))

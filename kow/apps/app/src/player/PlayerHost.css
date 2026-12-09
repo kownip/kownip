@@ -234,3 +234,16 @@
    what `SubtitleCue` scales its text against. */
 .pl-subs { position: absolute; inset: 0; container-type: size; pointer-events: none; }
 .pl-btn[data-on] { color: var(--accent); }
+
+/* The skip button (Skip intro, Skip credits...): a glass pill at the bottom right, above the controls. It stays while the
+   controls hide, and moves down to the edge then. */
+.pl-skip { position: absolute; z-index: 6; right: max(28px, env(safe-area-inset-right)); bottom: max(140px, calc(env(safe-area-inset-bottom) + 116px));
+  height: 44px; padding: 0 20px; font-size: var(--fs-sm); font-weight: 600; zoom: var(--pl-ui, 1); translate: 0 0;
+  animation: pl-skip-in var(--dur-base) var(--ease-overshoot) backwards; }
+.pl-skip[data-material="control"] { transition: --pl-scrim var(--dur-slow) var(--ease-soft), transform var(--dur-fast) var(--ease-elastic), scale var(--dur-base) var(--ease-overshoot), translate var(--dur-slow) var(--ease-in-out); }
+.pl[data-mode="full"]:not([data-up]) .pl-skip { translate: 0 calc(140px - max(24px, env(safe-area-inset-bottom))); }
+.pl[data-opening] .pl-skip { opacity: 0; pointer-events: none; }
+@keyframes pl-skip-in { from { opacity: 0; scale: .9; } }
+@media (max-width: 700px) {
+  .pl-skip { height: 40px; padding: 0 16px; }
+}
