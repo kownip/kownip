@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { ApiError, NetworkError } from '@kow/shared'
-import type { QualityProfile } from '../api/client'
+import type { QualityProfile } from '../api/queries/qualities'
 import {
   byName, cardChips, limitByRuntime, perHour, cardStatus, cloneDraft, DEFAULT_LIMITS, formatMegabytes, fromProfile, limitText, makeGroup, applyMove, moveChoices, sortedFormats, moveItem, moveMember, moveTo, newDraft, problemWith, readLimits,
   refusalFor, renameGroup, setAllowed, setCutoff, setLimit, setScore, setSize, clearSize, sizeRange, summary, toInput, ungroup, type Draft,

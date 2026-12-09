@@ -11,9 +11,10 @@ import { continueKeys, seriesEpisodesKeys, seriesProgressKeys, titleKeys } from 
 import { refreshAcquisition } from './acquisition'
 import { jobsChanged, markOld } from '../changed'
 import {
-  TAGS_KEY, loadProfiles, loadSettings, normalizeTag, refusalText, refusedField, saveSettings, settingsKey, tagProblem,
+  TAGS_KEY, loadSettings, normalizeTag, refusalText, refusedField, saveSettings, settingsKey, tagProblem,
   type MovieSettings, type MovieSettingsPatch, type SeriesSettings, type SeriesSettingsPatch, type TitleRef,
 } from './titleAdmin'
+import { qualityProfilesQuery } from '../queries/qualities'
 
 type Settings = SeriesSettings | MovieSettings
 type Draft = {
@@ -88,7 +89,7 @@ export function EditTitleDialog({ title, onClose }: { title: TitleRef; onClose: 
   const toast = useToast()
   const uid = useId()
   const settings = useQuery({ queryKey: settingsKey(title), queryFn: () => loadSettings(title) })
-  const profiles = useQuery({ queryKey: ['quality-profiles'], queryFn: loadProfiles })
+  const profiles = useQuery(qualityProfilesQuery())
   const [edits, setEdits] = useState<Draft | null>(null)
   const [tagText, setTagText] = useState('')
   const [askMove, setAskMove] = useState(false)

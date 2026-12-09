@@ -1,6 +1,6 @@
 import { useId, useState, type FormEvent } from 'react'
 import { ApiError, ConfirmDialog, Drawer } from '@kow/shared'
-import { indexerPause, useDeleteIndexer, useSaveIndexer, useTestIndexer, type Indexer, type IndexerInput, type IndexerTestResult } from '../api/acquisition'
+import { indexerPause, useDeleteIndexer, useSaveIndexer, useTestIndexer, type Indexer, type IndexerInput, type IndexerTestResult } from '../api/queries/indexers'
 import { kindInfo, useClients } from '../api/queries/downloadClients'
 import { Field, FormGroup, FormNotice, ToggleList, ToggleRow } from './ModalForm'
 import './AcquisitionForms.css'

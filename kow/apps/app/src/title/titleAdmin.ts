@@ -13,8 +13,6 @@ export type MovieSettings = components['schemas']['MovieSettings']
 export type SeriesSettingsPatch = components['schemas']['SeriesSettingsPatch']
 export type MovieSettingsPatch = components['schemas']['MovieSettingsPatch']
 export type TagUse = components['schemas']['TagUse']
-type Quality = components['schemas']['Quality']
-type QualityProfile = components['schemas']['QualityProfile']
 export type DeleteFilesResult = { deleted: string[]; missing: string[]; failed: Array<{ id: string; reason: string }> }
 
 const id = (s: string) => encodeURIComponent(s)
@@ -31,8 +29,6 @@ export const loadHistory = (t: TitleRef, cursor?: string) =>
   request<{ items: HistoryEntry[]; next_cursor: string | null }>(`${titlePath(t)}/history?limit=50${cursor ? `&cursor=${id(cursor)}` : ''}`)
 export const loadSettings = (t: TitleRef) => request<SeriesSettings | MovieSettings>(`${titlePath(t)}/settings`)
 export const loadTags = () => request<{ items: TagUse[] }>(`${ADMIN}/tags`)
-export const loadQualities = () => request<{ items: Quality[] }>(`${ADMIN}/qualities`)
-export const loadProfiles = () => request<{ items: QualityProfile[] }>(`${ADMIN}/quality-profiles`)
 
 export const updateFile = (fileId: string, body: { quality?: string; languages?: string[]; release_group?: string | null }) =>
   request<TitleFile>(`${ADMIN}/files/${id(fileId)}`, { method: 'PATCH', body })

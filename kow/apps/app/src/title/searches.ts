@@ -3,28 +3,18 @@
 // (ReleaseSearch.tsx). See moss/docs/title-management.md, section 6.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ApiError, POLL, jobQuery, pollActiveJob, request, useAuth, useErrorToast, useToast, type components } from '@kow/shared'
+import { ApiError, POLL, jobQuery, pollActiveJob, useAuth, useErrorToast, useToast, type JobStarted, type components } from '@kow/shared'
+import { createGrab, searchEpisode, searchTitle, type EpisodeSearchResult, type FoundRelease, type GrabInput, type GrabTarget } from '../queries/releases'
 import { seriesEpisodesQuery } from '../queries/titles'
 import { isWanted, monitoringQuery } from './Monitoring'
 import { refreshAcquisition } from './acquisition'
 import { expectDownloads, followSearch, jobsChanged } from '../changed'
 
 type Job = components['schemas']['Job']
-type JobStarted = components['schemas']['JobStarted']
 export type TitleSearchJobResult = components['schemas']['TitleSearchJobResult']
-export type EpisodeSearchResult = components['schemas']['EpisodeSearchResult']
-export type FoundRelease = components['schemas']['FoundRelease']
-export type ReleaseSearchResult = components['schemas']['ReleaseSearchResult']
-export type GrabInput = components['schemas']['GrabInput']
-export type GrabTarget = components['schemas']['GrabTarget']
-export type Grab = components['schemas']['Grab']
 type Series = components['schemas']['Series']
 type Movie = components['schemas']['Movie']
 
-const ADMIN = '/api/v1/admin'
-const at = (id: string) => encodeURIComponent(id)
-/** Searches ask every indexer and can take a while, so they wait longer than the usual request. */
-const SEARCH_TIMEOUT_MS = 180_000
 
 /** How often a running search job is read. Tests make it short. */
 export const searchTiming: { pollMs: number } = { pollMs: POLL.live }
@@ -112,7 +102,7 @@ export function useTitleSearch() {
   return useCallback(async (kind: Followed['kind'], id: string) => {
     let started: JobStarted
     try {
-      started = await request<JobStarted>(`${ADMIN}/${kind === 'series' ? 'series' : 'movies'}/${at(id)}/search`, { method: 'POST' })
+      started = await searchTitle(kind, id)
       toast(started.promoted
         ? 'A search for this title is already running. Waiting for it to end…'
         : kind === 'series' ? 'Searching for the monitored episodes…' : 'Searching for the movie…', { sticky: true })
@@ -154,7 +144,7 @@ export function useEpisodeSearch() {
     // While it runs, the episode's row says Searching (TitleDetail). A grab shows on the row as its download, so only a
     // search that grabbed nothing says why in a toast.
     try {
-      const result = await request<EpisodeSearchResult>(`${ADMIN}/episodes/${at(episodeId)}/search`, { method: 'POST', timeoutMs: SEARCH_TIMEOUT_MS })
+      const result = await searchEpisode(episodeId)
       if (result.outcome !== 'grabbed') toast(episodeOutcome(result))
     } catch (err) {
       if (isNoProfile(err)) toast(NO_PROFILE)
@@ -164,16 +154,6 @@ export function useEpisodeSearch() {
     }
   }, [toast, showError, client])
 }
-
-/** The body of a release search. `refresh` asks every indexer again instead of answering from moss's cache (60 minutes). */
-type TitleReleaseSearchInput = components['schemas']['TitleReleaseSearchInput']
-const releaseSearch = (path: string, refresh: boolean) => {
-  const body: TitleReleaseSearchInput | undefined = refresh ? { refresh: true } : undefined
-  return request<ReleaseSearchResult>(path, { method: 'POST', body, timeoutMs: SEARCH_TIMEOUT_MS })
-}
-/** Manual Search for an episode; `refresh` skips the cache. The first search sends no body. */
-export const searchEpisodeReleases = (id: string, refresh = false) => releaseSearch(`${ADMIN}/episodes/${at(id)}/release-search`, refresh)
-export const searchMovieReleases = (id: string, refresh = false) => releaseSearch(`${ADMIN}/movies/${at(id)}/release-search`, refresh)
 
 /** The body of POST /admin/grabs: the release as moss listed it, and what it is for. */
 export function grabBody(release: FoundRelease, target: GrabTarget): GrabInput {
@@ -193,7 +173,7 @@ export function grabBody(release: FoundRelease, target: GrabTarget): GrabInput {
   }
 }
 
-export const sendGrab = (release: FoundRelease, target: GrabTarget) => request<Grab>(`${ADMIN}/grabs`, { method: 'POST', body: grabBody(release, target) })
+export const sendGrab = (release: FoundRelease, target: GrabTarget) => createGrab(grabBody(release, target))
 
 /** A provider id as a number, or undefined when it is missing or not a number. */
 const numberId = (ids: Record<string, string> | undefined, key: string) => {

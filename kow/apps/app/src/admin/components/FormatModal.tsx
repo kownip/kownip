@@ -4,8 +4,7 @@ import { FormRow } from './FormRow'
 import { FormGroup, FormNotice, ToggleList, ToggleRow } from './ModalForm'
 import { ImportDialog } from './FormatTransfer'
 import { AddCard, SettingsCard } from './SettingsCard'
-import type { CustomFormat, CustomFormatTest } from '../api/client'
-import { useDeleteCustomFormat, useSaveCustomFormat, useTestRelease } from '../api/formats'
+import { type CustomFormat, type CustomFormatTest, useDeleteCustomFormat, useSaveCustomFormat, useTestRelease } from '../api/queries/formats'
 import {
   MAX_CONDITIONS, MAX_CONDITION_NAME, TYPES, cloneCondition, cloneFormat, conditionTitle, conditionValue, describe, fromFormat, newCondition, newDraft, problemWith,
   refusalFor, removeCondition, ruleText, setType, toInput, typeInfo, updateCondition,

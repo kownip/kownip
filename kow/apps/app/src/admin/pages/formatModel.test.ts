@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { ApiError, NetworkError } from '@kow/shared'
-import type { CustomFormat } from '../api/client'
+import type { CustomFormat } from '../api/queries/formats'
 import {
   TYPES, cloneCondition, cloneFormat, conditionTitle, conditionValue, exportJson, parseImport, describe, removeCondition, setType, updateCondition, fromFormat, newCondition, newDraft, problemWith, refusalFor, ruleText, summary, toInput, typeInfo,
   type Draft, type DraftCondition,

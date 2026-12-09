@@ -1,7 +1,7 @@
 /* The custom format editor's logic with no screen: a format as the editor holds it (every field is text, as typed),
    the changes the editor makes, the checks moss repeats, and the plain-language line for a condition. */
 import { ApiError, describeError } from '@kow/shared'
-import type { CustomFormat, CustomFormatInput, FormatCondition } from '../api/client'
+import type { CustomFormat, CustomFormatInput, FormatCondition } from '../api/queries/formats'
 
 export type ConditionType = FormatCondition['type']
 type SourceKey = Extract<FormatCondition, { type: 'source' }>['value']

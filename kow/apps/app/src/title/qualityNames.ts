@@ -3,15 +3,13 @@
 import { useCallback } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { useAuth } from '@kow/shared'
-import { loadQualities } from './titleAdmin'
-
-export const QUALITIES_KEY = ['qualities'] as const
+import { qualitiesQuery } from '../queries/qualities'
 
 /** The quality list. It is an admin read, so it loads only for an admin. */
 export function useQualityList() {
   const { state: auth } = useAuth()
   const admin = auth.status === 'signedIn' && auth.user.is_admin
-  return useQuery({ queryKey: QUALITIES_KEY, queryFn: loadQualities, staleTime: 60_000, enabled: admin })
+  return useQuery({ ...qualitiesQuery(), staleTime: 60_000, enabled: admin })
 }
 
 /** A function from a quality key to its display name. It returns the key while the list loads, and for a user who is not an admin. */

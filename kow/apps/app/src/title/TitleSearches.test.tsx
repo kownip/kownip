@@ -11,7 +11,8 @@ import { LoungeContext } from '../lounge/useLounge'
 import { TitleDetail } from './TitleDetail'
 import { type LoadedTitle, loadSeriesEpisodes } from '../queries/titleCalls'
 import { ReleaseSearch } from './ReleaseSearch'
-import { searchTiming, type FoundRelease, type GrabTarget, type ReleaseSearchResult } from './searches'
+import { searchTiming } from './searches'
+import type { FoundRelease, GrabTarget, ReleaseSearchResult } from '../queries/releases'
 
 vi.mock('../queries/titleCalls', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../queries/titleCalls')>()),

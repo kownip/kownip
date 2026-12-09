@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type FormEvent, type KeyboardEvent, type PointerEvent } from 'react'
 import { Checkbox, ConfirmDialog, Drawer, GroupIcon, Menu, MenuIcon, MoreIcon, Select, TextInput, type MenuEntry } from '@kow/shared'
-import type { CustomFormat, QualityProfile, SizeLimits } from '../api/client'
-import { useDeleteQualityProfile, useSaveQualityProfile } from '../api/quality'
+import type { CustomFormat } from '../api/queries/formats'
+import { type QualityProfile, type SizeLimits, useDeleteQualityProfile, useSaveQualityProfile } from '../api/queries/qualities'
 import {
   applyMove, cloneDraft, fromProfile, makeGroup, moveChoices, moveItem, moveMember, moveTo, newDraft, problemWith, refusalFor, renameGroup, setAllowed, setCutoff, setLimit, sortedFormats,
   clearSize, setScore, setSize, summary, toInput, ungroup,

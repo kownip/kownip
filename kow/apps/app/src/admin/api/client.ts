@@ -40,53 +40,6 @@ export const getTranscodeHardware = () => request<TranscodeHardware>('/api/v1/ad
 export const getSettings = () => request<ServerSettings>('/api/v1/admin/config')
 export const patchSettings = (patch: SettingsPatch) =>
   request<ServerSettings>('/api/v1/admin/config', { method: 'PATCH', body: patch })
-/* Quality list, size limits and quality profiles (`/api/v1/admin/qualities`, `/admin/quality-profiles`). */
-export type Quality = components['schemas']['Quality']
-export type SizeLimits = components['schemas']['SizeLimits']
-export type QualityProfileSize = components['schemas']['QualityProfileSize']
-export type QualityProfile = components['schemas']['QualityProfile']
-export type QualityProfileInput = components['schemas']['QualityProfileInput']
-export type QualityProfileItem = components['schemas']['QualityProfileItem']
-export type FormatScores = components['schemas']['FormatScores']
-
-const QUALITIES = '/api/v1/admin/qualities'
-const PROFILES = '/api/v1/admin/quality-profiles'
-
-export const listQualities = () => request<{ items: Quality[] }>(QUALITIES)
-export const setQualityLimits = (key: string, limits: SizeLimits) =>
-  request<Quality>(`${QUALITIES}/${encodeURIComponent(key)}`, { method: 'PUT', body: limits })
-export const setQualityTitle = (key: string, title: string) =>
-  request<Quality>(`${QUALITIES}/${encodeURIComponent(key)}/title`, { method: 'PUT', body: { title } })
-export const resetQualityLimits = (key: string) =>
-  request<undefined>(`${QUALITIES}/${encodeURIComponent(key)}`, { method: 'DELETE' })
-export const listQualityProfiles = () => request<{ items: QualityProfile[] }>(PROFILES)
-export const createQualityProfile = (profile: QualityProfileInput) =>
-  request<QualityProfile>(PROFILES, { method: 'POST', body: profile })
-export const replaceQualityProfile = (id: string, profile: QualityProfileInput) =>
-  request<QualityProfile>(`${PROFILES}/${encodeURIComponent(id)}`, { method: 'PUT', body: profile })
-export const deleteQualityProfile = (id: string) =>
-  request<undefined>(`${PROFILES}/${encodeURIComponent(id)}`, { method: 'DELETE' })
-
-/* Custom formats and the release test (`/api/v1/admin/custom-formats`, `/admin/custom-format-tests`). */
-export type CustomFormat = components['schemas']['CustomFormat']
-export type CustomFormatInput = components['schemas']['CustomFormatInput']
-export type FormatCondition = components['schemas']['FormatCondition']
-export type FormatScore = components['schemas']['FormatScore']
-export type CustomFormatTest = components['schemas']['CustomFormatTest']
-export interface CustomFormatTestInput { name: string; size_bytes?: number | null; flags?: string[]; format?: CustomFormatInput }
-
-const FORMATS = '/api/v1/admin/custom-formats'
-
-export const listCustomFormats = () => request<{ items: CustomFormat[] }>(FORMATS)
-export const createCustomFormat = (format: CustomFormatInput) =>
-  request<CustomFormat>(FORMATS, { method: 'POST', body: format })
-export const replaceCustomFormat = (id: string, format: CustomFormatInput) =>
-  request<CustomFormat>(`${FORMATS}/${encodeURIComponent(id)}`, { method: 'PUT', body: format })
-export const deleteCustomFormat = (id: string) =>
-  request<undefined>(`${FORMATS}/${encodeURIComponent(id)}`, { method: 'DELETE' })
-export const testCustomFormats = (input: CustomFormatTestInput) =>
-  request<CustomFormatTest>('/api/v1/admin/custom-format-tests', { method: 'POST', body: input })
-
 /** What moss says about a valid schedule: the stored text, its kind, the time zone and the next runs. */
 export type ScheduleCheck = OkJson<paths['/api/v1/admin/schedules/check']['post']>
 
