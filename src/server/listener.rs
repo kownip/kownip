@@ -32,9 +32,18 @@ use crate::platform::tls::{self, Certificate};
 
 use super::https_redirect::{to_https, Redirect};
 
-/// The longest a client may take to send a request head (and, over HTTPS, the
-/// TLS handshake before it). An idle HTTP/1.1 connection closes after it too.
-const HEADER_READ_TIMEOUT: Duration = Duration::from_secs(10);
+/// The longest a client may take for the TLS handshake and, over HTTP/2, its
+/// first bytes.
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The one HTTP/1.1 idle limit, on both ports. hyper has a single timer for
+/// "wait for the next request head": it runs while a client is slow with a head
+/// and while a kept-alive connection is idle, and it closes the connection
+/// when it ends. Measured 2026-12-09: with 10 s, an idle connection closed at
+/// 10.001 s. A client that reuses a connection (a player between two range
+/// requests) is idle for longer than that, so the limit is a minute, as long as
+/// the HTTP/2 ping. HTTP/2 has its own timers ([`PING`]).
+pub(super) const KEEP_ALIVE_IDLE: Duration = Duration::from_secs(60);
 
 /// What an HTTP/2 client sends first.
 const PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
@@ -113,7 +122,7 @@ impl Listeners {
         let mut http1 = http1::Builder::new();
         http1
             .timer(TokioTimer::new())
-            .header_read_timeout(HEADER_READ_TIMEOUT);
+            .header_read_timeout(KEEP_ALIVE_IDLE);
 
         let plain_router = self.plain_router(app, router.clone());
         let plain = {
@@ -165,7 +174,7 @@ impl Listeners {
                 let stop = stop.clone();
                 async move {
                     let opened = tokio::select! {
-                        opened = tokio::time::timeout(HEADER_READ_TIMEOUT, handshake(acceptor, stream)) => opened,
+                        opened = tokio::time::timeout(HANDSHAKE_TIMEOUT, handshake(acceptor, stream)) => opened,
                         _ = stop.cancelled() => return,
                     };
                     match opened {
@@ -198,7 +207,7 @@ async fn turn_off(app: &App) -> String {
 
 /// Accepts connections until `stop`, each on a task of its own, then waits up
 /// to `grace` for them and ends the rest.
-async fn accept_loop<F>(
+pub(super) async fn accept_loop<F>(
     listener: TcpListener,
     stop: CancellationToken,
     grace: Duration,
@@ -207,6 +216,7 @@ async fn accept_loop<F>(
     F: Future<Output = ()> + Send + 'static,
 {
     let mut connections = JoinSet::new();
+    let mut backoff = Backoff::default();
     loop {
         let accepted = tokio::select! {
             _ = stop.cancelled() => break,
@@ -216,10 +226,25 @@ async fn accept_loop<F>(
         };
         match accepted {
             Ok((stream, peer)) => {
+                backoff.reset();
+                // Small frames must not wait for the answer to the ones before
+                // them, on both ports.
+                if let Err(e) = stream.set_nodelay(true) {
+                    tracing::debug!(%peer, "accept: nodelay: {e}");
+                }
                 connections.spawn(connection(stream, peer));
             }
-            // A failed accept is not fatal: the next one may work.
-            Err(e) => tracing::warn!("accept: {e}"),
+            // A failed accept is not fatal: the next one may work. Some do
+            // not end by themselves (no free file descriptors), and the
+            // listener then fails again at once, so wait before the next try.
+            Err(e) => {
+                let wait = backoff.next();
+                tracing::warn!("accept: {e}; trying again in {wait:?}");
+                tokio::select! {
+                    _ = stop.cancelled() => break,
+                    _ = tokio::time::sleep(wait) => {}
+                }
+            }
         }
     }
     // Before the wait, so a new client is refused at once.
@@ -230,14 +255,32 @@ async fn accept_loop<F>(
     }
 }
 
+/// The wait after failed accepts: 5 ms, doubling for each failure in a row up
+/// to a second. A good accept starts it over.
+#[derive(Default)]
+pub(super) struct Backoff(u32);
+
+impl Backoff {
+    const FIRST: Duration = Duration::from_millis(5);
+    const LONGEST: Duration = Duration::from_secs(1);
+
+    pub(super) fn next(&mut self) -> Duration {
+        let wait = Self::FIRST.saturating_mul(1 << self.0.min(8));
+        self.0 = self.0.saturating_add(1);
+        wait.min(Self::LONGEST)
+    }
+
+    pub(super) fn reset(&mut self) {
+        self.0 = 0;
+    }
+}
+
 /// The TLS handshake, and whether the client chose HTTP/2. For HTTP/2 it also
 /// waits for the client's first bytes: hyper has no limit for them.
 async fn handshake(
     acceptor: TlsAcceptor,
     stream: TcpStream,
 ) -> io::Result<(TokioIo<TlsStream<TcpStream>>, bool)> {
-    // Small frames must not wait for the answer to the ones before them.
-    stream.set_nodelay(true)?;
     let mut stream = acceptor.accept(stream).await?;
     let (io, session) = stream.get_mut();
     let http2 = session.alpn_protocol() == Some(b"h2");

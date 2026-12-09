@@ -921,3 +921,77 @@ async fn the_running_port_can_be_saved_again() {
     assert_eq!(status, 200, "{answer}");
     server.finish().await;
 }
+
+// --- idle connections and accepts ----------------------------------------
+
+/// How long an idle keep-alive connection on `addr` stays open after its
+/// first answer. Time is paused, so the wait is free.
+async fn idle_for(addr: SocketAddr) -> Duration {
+    let mut tcp = TcpStream::connect(addr).await.expect("connect");
+    let ask = format!("GET /healthz HTTP/1.1\r\nHost: {HOST}\r\n\r\n");
+    tcp.write_all(ask.as_bytes()).await.expect("send");
+    let mut answer = [0; 1024];
+    assert!(tcp.read(&mut answer).await.expect("answer") > 0);
+    tokio::time::pause();
+    let idle = tokio::time::Instant::now();
+    let read = tokio::time::timeout(Duration::from_secs(600), tcp.read(&mut [0])).await;
+    assert_eq!(read.expect("closed in time").unwrap_or(0), 0);
+    let waited = idle.elapsed();
+    tokio::time::resume();
+    waited
+}
+
+#[tokio::test]
+async fn an_idle_keep_alive_connection_closes_after_the_idle_timeout() {
+    let server = start().await;
+    let waited = idle_for(server.plain).await;
+    let limit = super::listener::KEEP_ALIVE_IDLE;
+    assert!(
+        waited >= limit && waited < limit + Duration::from_secs(1),
+        "{waited:?}"
+    );
+    server.finish().await;
+}
+
+#[test]
+fn failed_accepts_wait_longer_each_time_up_to_a_second() {
+    use super::listener::Backoff;
+    let mut backoff = Backoff::default();
+    let waits: Vec<_> = (0..12).map(|_| backoff.next()).collect();
+    assert_eq!(waits[0], Duration::from_millis(5));
+    assert_eq!(waits[1], Duration::from_millis(10));
+    assert!(waits.windows(2).all(|w| w[0] <= w[1]));
+    assert_eq!(*waits.last().unwrap(), Duration::from_secs(1));
+    backoff.reset();
+    assert_eq!(backoff.next(), Duration::from_millis(5));
+}
+
+#[tokio::test]
+async fn accepted_connections_have_nodelay_on_the_plain_port_too() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let stop = CancellationToken::new();
+    let (seen, mut got) = mpsc::channel(1);
+    let serving = tokio::spawn(super::listener::accept_loop(
+        listener,
+        stop.clone(),
+        Duration::from_secs(1),
+        move |stream, _| {
+            let seen = seen.clone();
+            async move {
+                seen.send(stream.nodelay().expect("nodelay"))
+                    .await
+                    .expect("send");
+            }
+        },
+    ));
+    let _client = TcpStream::connect(addr).await.expect("connect");
+    assert!(
+        got.recv().await.expect("a connection"),
+        "TCP_NODELAY is off"
+    );
+    stop.cancel();
+    serving.await.expect("ends");
+}
