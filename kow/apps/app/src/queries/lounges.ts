@@ -1,7 +1,7 @@
 // The Lounge Room calls to moss. The socket itself is in lounge/socket.ts.
 import { skipToken, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { markOld } from '../changed'
-import { api, apiUrl, getConfig, on404, posterSrc, type components } from '@kow/shared'
+import { api, apiUrl, getConfig, imageWidthFor, on404, posterSrc, type components } from '@kow/shared'
 import { loadEpisode, loadItem, loadMovie, type Episode, type Movie } from './titleCalls'
 
 export type LoungeListEntry = components['schemas']['LoungeListEntry']
@@ -55,7 +55,8 @@ async function roomItem(id: string, kind: string | undefined, fileId: string | n
     const file = info.files.find((f) => f.id === fileId) ?? info.files[0]
     return file?.duration_ms ?? (info.runtime_s ? info.runtime_s * 1000 : undefined)
   }
-  const pics = (urls: (string | undefined)[]) => urls.map((u) => posterSrc(u, base)).filter((u): u is string => !!u)
+  const width = imageWidthFor(120) // the widest place a room's picture is drawn
+  const pics = (urls: (string | undefined)[]) => urls.map((u) => posterSrc(u, base, width)).filter((u): u is string => !!u)
   const ofMovie = (m: Movie) => ({ stills: pics([m.backdrop_url, m.poster_url]), posters: pics([m.poster_url, m.backdrop_url]), durationMs: length(m) })
   const ofEpisode = (e: Episode) => {
     const series = `/images/series/${encodeURIComponent(e.series_id)}`

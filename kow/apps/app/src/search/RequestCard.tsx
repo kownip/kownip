@@ -5,7 +5,7 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
-import { getConfig, posterSrc, titleMetadataQuery, type SearchHit } from '@kow/shared'
+import { getConfig, imageWidthFor, posterSrc, titleMetadataQuery, type SearchHit } from '@kow/shared'
 import { TitleDialog } from '../title/TitleDialog'
 import { RequestDialog } from './RequestDialog'
 import { openRequest, requestRefusal, requestStateText, useCreateRequest, useRequestInFlight } from './requests'
@@ -37,7 +37,7 @@ export function RequestCard({ hit, onClose }: { hit: SearchHit; onClose: () => v
   const kind = t?.kind ?? hit.kind
   const owned = t?.library_items.find((i) => i.kind !== 'episode')
   const state = owned ? 'available' : flow.open ? 'requested' : 'none'
-  const poster = posterSrc(t?.poster_url ?? hit.poster_url, getConfig().apiBase)
+  const poster = posterSrc(t?.poster_url ?? hit.poster_url, getConfig().apiBase, imageWidthFor(120))
 
   if (granular) return <RequestDialog metadataId={hit.id} title={name} onClose={() => setGranular(false)} />
 

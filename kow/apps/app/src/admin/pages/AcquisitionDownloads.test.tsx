@@ -988,11 +988,29 @@ describe('the Requests page', () => {
     expect(rich!.querySelector('.rq-card-art')).toHaveAttribute('data-art', 'backdrop')
     const backdrop = rich!.querySelector('img.rq-card-backdrop')!
     expect(backdrop.getAttribute('src')).toMatch(/\/images\/requests\/r2\/backdrop\?w=640$/)
-    expect(backdrop.getAttribute('srcset')).toMatch(/backdrop\?w=640 640w, .*backdrop\?w=960 960w$/)
+    expect(backdrop.getAttribute('srcset')).toMatch(/backdrop\?w=320 320w, .*backdrop\?w=640 640w, .*backdrop\?w=1920 1920w$/)
     expect(backdrop).toHaveAttribute('alt', '')
     const logo = within(rich!).getByRole('img', { name: 'Ashfall' })
-    expect(logo.getAttribute('src')).toMatch(/\/images\/requests\/r2\/logo\?w=480$/)
+    expect(logo.getAttribute('src')).toMatch(/\/images\/requests\/r2\/logo\?w=320$/)
     expect(within(rich!).getByRole('heading', { name: 'Ashfall' })).not.toHaveTextContent('Ashfall')
+  })
+
+  test('the request pictures are asked of moss at the width of the place that draws them', async () => {
+    vi.stubGlobal('devicePixelRatio', 3)
+    useServer([
+      { id: 'r2', title: 'Ashfall', poster_url: '/images/requests/r2/poster', backdrop_url: '/images/requests/r2/backdrop', logo_url: '/images/requests/r2/logo' },
+      { id: 'r4', title: 'Harbor', state: 'available', poster_url: '/images/requests/r4/poster', updated_at: at(1) },
+      { id: 'r6', title: 'Quay', state: 'wanted', poster_url: '/images/requests/r6/poster' },
+    ])
+    renderPage('/requests')
+    const waiting = await section('Waiting for approval')
+    const rich = within(waiting).getAllByRole('listitem')[1]!
+    expect(rich.querySelector('img.rq-card-backdrop')!.getAttribute('src')).toMatch(/backdrop\?w=1280$/) // 400px at 3 times
+    expect(within(rich).getByRole('img', { name: 'Ashfall' }).getAttribute('src')).toMatch(/logo\?w=960$/) // 220px
+    const progress = await section('In progress')
+    expect(progress.querySelector('.rq-thumb img')!.getAttribute('src')).toMatch(/poster\?w=320$/) // 36px
+    const added = await section('Recently added')
+    expect(added.querySelector('img')!.getAttribute('src')).toMatch(/\/images\/requests\/r4\/poster\?w=640$/) // 110px
   })
 
   test('an in-progress row shows the poster when moss has one, and the first letter when not', async () => {
@@ -1004,7 +1022,7 @@ describe('the Requests page', () => {
     const progress = await section('In progress')
     const thumbs = [...progress.querySelectorAll('.rq-thumb')]
     const byName = (name: string) => thumbs.find((t) => t.closest('li')!.textContent!.includes(name))!
-    expect(byName('Ashfall').querySelector('img')!.getAttribute('src')).toMatch(/\/images\/requests\/r2\/poster\?w=120$/)
+    expect(byName('Ashfall').querySelector('img')!.getAttribute('src')).toMatch(/\/images\/requests\/r2\/poster\?w=320$/)
     expect(byName('harbor').querySelector('img')).toBeNull()
     expect(byName('harbor')).toHaveTextContent('H')
   })

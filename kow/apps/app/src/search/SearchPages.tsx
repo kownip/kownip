@@ -226,7 +226,7 @@ export function DiscoverPage() {
   const { id = '' } = useParams()
   const res = useQuery(titleMetadataQuery(id))
   const t = res.data
-  const poster = posterSrc(t?.poster_url, getConfig().apiBase)
+  const poster = posterSrc(t?.poster_url, getConfig().apiBase, imageWidthFor(160))
   return (
     <Frame title={t?.title ?? 'Title'}>
       {res.isError && <p className="sr-error" role="alert">This title could not be found.</p>}
