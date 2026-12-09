@@ -971,3 +971,15 @@ fn still_settings_defaults_and_environment() {
     assert_eq!(cfg.title_metadata_max_size, 5);
     assert!(load(&[("KOWNIP_SEARCH_METADATA_MAX_SIZE", "-1")]).is_err());
 }
+
+#[test]
+fn release_builds_keep_overflow_checks_in_vod() {
+    // A dependency's own profile is ignored, so the manifest says it.
+    let manifest = include_str!("../../../Cargo.toml");
+    let section = manifest
+        .split("[profile.release.package.vod]")
+        .nth(1)
+        .and_then(|rest| rest.split("\n[").next())
+        .expect("a vod release profile");
+    assert!(section.contains("overflow-checks = true"), "{section}");
+}

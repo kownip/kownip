@@ -160,6 +160,12 @@ nfsserve = { path = "vendor/nfsserve" }
 lto = "thin"
 codegen-units = 1
 
+# vod parses untrusted media files: an arithmetic overflow must stop the
+# request, not wrap. vod's own manifest already sets this; a dependency's
+# profile is ignored, so moss repeats it. Measured cost on loads: 2 to 4 %.
+[profile.release.package.vod]
+overflow-checks = true
+
 # Keep debug builds small: line tables give file:line backtraces without full
 # debug info, and dependencies need none. On macOS full debug info keeps every
 # object file beside the binary and grew target/ to tens of GB (2026-11-16).
