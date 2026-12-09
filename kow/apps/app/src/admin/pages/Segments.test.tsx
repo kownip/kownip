@@ -131,6 +131,24 @@ test('the edit dialog refuses times it can tell are wrong, and sends nothing', a
   expect(server.calls).toEqual([])
 })
 
+test('an error stays on its row when a row above it is removed', async () => {
+  renderFile()
+  await screen.findByRole('list', { name: 'Intro in use' })
+  fireEvent.click(screen.getByRole('button', { name: 'Edit Intro' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Edit intro' })
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Add span' }))
+  fireEvent.change(within(dialog).getByLabelText('Start 2'), { target: { value: 'soon' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent('Enter the start as m:ss or h:mm:ss.')
+  expect(within(dialog).getByLabelText('Start 2')).toHaveAttribute('aria-invalid', 'true')
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Remove span 1' }))
+  // The wrong row is now the first: the error went with it.
+  expect(within(dialog).getByLabelText('Start 1')).toHaveValue('soon')
+  expect(within(dialog).getByLabelText('Start 1')).toHaveAttribute('aria-invalid', 'true')
+  expect(within(dialog).getByRole('alert')).toHaveTextContent('Enter the start')
+  expect(server.calls).toEqual([])
+})
+
 test('Lock keeps the current times; Reset drops the lock and the sources decide again', async () => {
   renderFile()
   await screen.findByRole('list', { name: 'Credits in use' })

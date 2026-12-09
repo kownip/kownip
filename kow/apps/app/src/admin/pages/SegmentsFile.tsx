@@ -1,6 +1,6 @@
 // One file's segments: per kind, what the player skips and every source's candidates, with Edit (a dialog), Lock and
 // Reset; for the file, Resolve again and Detect now. A movie opens its file here through its own route.
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router'
 import { ApiError, BackIcon, Checkbox, Drawer, ErrorPanel, LockIcon, Surface, TextInput, useErrorToast, usePhoneLayout } from '@kow/shared'
 import { useChangeSegmentFile, useFileChanging, useItemFiles, useSegmentFile, type AdminSegment, type FileChange, type SegmentFile, type SegmentKind } from '../api/queries/segments'
@@ -177,6 +177,8 @@ function SpanLine({ span, kind }: { span: AdminSegment; kind: SegmentKind }) {
 
 /** The edit dialog (a bottom sheet on a phone): one row per span, start and end as `m:ss` or `h:mm:ss`, an empty end for
     the end of the file, and for credits a Final box. Saving no rows hides the kind. Saving locks the kind. */
+type Row = DraftSpan & { id: number }
+
 function SpanEditor({ kind, durationMs, start, busy, onCancel, onSave }: {
   kind: SegmentKind
   durationMs: number | null
@@ -187,14 +189,16 @@ function SpanEditor({ kind, durationMs, start, busy, onCancel, onSave }: {
 }) {
   const phone = usePhoneLayout()
   const formId = useId()
-  const [rows, setRows] = useState<DraftSpan[]>(start)
-  const [bad, setBad] = useState<{ index: number; field: 'start' | 'end' | 'final'; message: string }>()
+  // Each row keeps an id, so a key, an error and aria-invalid stay on their row when a row above it is removed.
+  const nextId = useRef(start.length)
+  const [rows, setRows] = useState<Row[]>(() => start.map((r, id) => ({ ...r, id })))
+  const [bad, setBad] = useState<{ id: number; field: 'start' | 'end' | 'final'; message: string }>()
   const [refusal, setRefusal] = useState<string>()
   const name = KIND_LABEL[kind]
-  const edit = (index: number, patch: Partial<DraftSpan>) => { setRefusal(undefined); setRows(rows.map((r, i) => (i === index ? { ...r, ...patch } : r))) }
+  const edit = (id: number, patch: Partial<DraftSpan>) => { setRefusal(undefined); setRows(rows.map((r) => (r.id === id ? { ...r, ...patch } : r))) }
   const save = () => {
     const result = spansOf(rows, kind, durationMs)
-    if (!result.ok) { setBad(result); return }
+    if (!result.ok) { setBad({ id: rows[result.index]!.id, field: result.field, message: result.message }); return }
     setBad(undefined)
     setRefusal(undefined)
     onSave(result.spans, setRefusal)
@@ -214,28 +218,29 @@ function SpanEditor({ kind, durationMs, start, busy, onCancel, onSave }: {
         {rows.length === 0 && <p className="drawer-note">No spans. Save to hide {name.toLowerCase()} in this file.</p>}
         {rows.map((row, i) => {
           const n = i + 1
-          const errorId = `${formId}-error-${i}`
-          const wrong = (field: 'start' | 'end') => (bad?.index === i && bad.field === field ? true : undefined)
+          const errorId = `${formId}-error-${row.id}`
+          const mine = bad?.id === row.id
+          const wrong = (field: 'start' | 'end') => (mine && bad?.field === field ? true : undefined)
           return (
-            <div key={i} className="seg-edit-row">
+            <div key={row.id} className="seg-edit-row">
               <span className="seg-field">
                 <span aria-hidden="true">Start</span>
-                <TextInput aria-label={`Start ${n}`} aria-invalid={wrong('start')} aria-describedby={bad?.index === i ? errorId : undefined}
-                  value={row.start} placeholder="0:00" inputMode="decimal" data-autofocus={i === 0 ? '' : undefined} onChange={(e) => edit(i, { start: e.target.value })} />
+                <TextInput aria-label={`Start ${n}`} aria-invalid={wrong('start')} aria-describedby={mine ? errorId : undefined}
+                  value={row.start} placeholder="0:00" inputMode="decimal" data-autofocus={i === 0 ? '' : undefined} onChange={(e) => edit(row.id, { start: e.target.value })} />
               </span>
               <span className="seg-field">
                 <span aria-hidden="true">End</span>
-                <TextInput aria-label={`End ${n}`} aria-invalid={wrong('end')} aria-describedby={bad?.index === i ? errorId : undefined}
-                  value={row.end} placeholder="End of file" inputMode="decimal" onChange={(e) => edit(i, { end: e.target.value })} />
+                <TextInput aria-label={`End ${n}`} aria-invalid={wrong('end')} aria-describedby={mine ? errorId : undefined}
+                  value={row.end} placeholder="End of file" inputMode="decimal" onChange={(e) => edit(row.id, { end: e.target.value })} />
               </span>
-              {kind === 'credits' && <Checkbox label="Final" checked={row.final} onChange={(e) => edit(i, { final: e.target.checked })} />}
-              <button type="button" className="btn" aria-label={`Remove span ${n}`} onClick={() => setRows(rows.filter((_, j) => j !== i))}>Remove</button>
-              {bad?.index === i && <span className="form-error" id={errorId} role="alert">{bad.message}</span>}
+              {kind === 'credits' && <Checkbox label="Final" checked={row.final} onChange={(e) => edit(row.id, { final: e.target.checked })} />}
+              <button type="button" className="btn" aria-label={`Remove span ${n}`} onClick={() => setRows(rows.filter((r) => r.id !== row.id))}>Remove</button>
+              {mine && <span className="form-error" id={errorId} role="alert">{bad.message}</span>}
             </div>
           )
         })}
         <div>
-          <button type="button" className="btn" onClick={() => setRows([...rows, { start: '', end: '', final: kind === 'credits' && !rows.some((r) => r.final) }])}>Add span</button>
+          <button type="button" className="btn" onClick={() => setRows([...rows, { id: nextId.current++, start: '', end: '', final: kind === 'credits' && !rows.some((r) => r.final) }])}>Add span</button>
         </div>
       </form>
     </Drawer>
