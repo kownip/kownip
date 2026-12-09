@@ -209,7 +209,15 @@ pub(super) async fn monitoring_and_files() -> Report {
         let _held = g.env.app.usenet_health.hold_for_test(&w.dune_file);
         g.send(post(check).p("id", &w.dune_file), 409).await;
     }
-    // The stream file with its health.
+    // The stream file with its health and a custom format.
+    let format = json!({"name": "Desert", "conditions": [{"type": "title", "pattern": "dune"}]});
+    g.send(post("/api/v1/admin/custom-formats").json(format), 201)
+        .await;
+    let profile = post("/api/v1/admin/quality-profiles").json(super::quality::profile("HD"));
+    let profile = g.send(profile, 201).await.s("id");
+    let library = put("/api/v1/admin/libraries/{id}/quality-profile").p("id", &w.films);
+    g.send(library.json(json!({"profile_id": profile})), 200)
+        .await;
     let files = g
         .send(get("/api/v1/admin/movies/{id}/files").p("id", &w.dune), 200)
         .await;
@@ -222,13 +230,26 @@ pub(super) async fn monitoring_and_files() -> Report {
     g.send(remove.clone().json(json!({"ids": ["nope"]})), 404)
         .await;
     g.send(remove.clone().json(json!({"ids": []})), 400).await;
-    g.send(remove.json(json!({"ids": [w.batman_file]})), 200)
+    g.send(remove.clone().json(json!({"ids": [w.batman_file]})), 200)
         .await;
+    // A folder has taken the place of the file.
+    let path = w
+        .shows_dir
+        .join("Breaking Bad (2008)/Season 01/Breaking Bad - S01E01 - Pilot.mkv");
+    std::fs::remove_file(&path).expect("remove");
+    std::fs::create_dir(&path).expect("mkdir");
+    std::fs::write(path.join("note.txt"), "x").expect("write");
+    g.send(remove.clone().json(json!({"ids": [w.episode_file]})), 200)
+        .await;
+    // The file is gone already.
+    let film = get("/api/v1/movies/{id}").p("id", &w.batman_returns);
+    let film = g.send(film, 200).await.json["files"][0]["id"].clone();
+    std::fs::remove_dir_all(w.films_dir.join("Batman Returns (1992)")).expect("remove");
+    g.send(remove.json(json!({"ids": [film]})), 200).await;
     // A title without a file cannot be played.
-    let profile = json!({"protocols": ["hls"], "packagers": ["fmp4"], "video_codecs": ["h264"],
-                         "audio_codecs": ["aac"]});
     let play = post("/api/v1/items/{id}/playback").p("id", &w.batman);
-    g.send(play.json(json!({"profile": profile})), 409).await;
+    let body = json!({"profile": super::playback::profile()});
+    g.send(play.json(body), 409).await;
     g.send(get("/api/v1/items/{id}/segments").p("id", &w.batman), 409)
         .await;
     let history = get("/api/v1/admin/movies/{id}/history").p("id", &w.batman);

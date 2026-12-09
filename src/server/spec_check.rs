@@ -16,7 +16,7 @@
 //! The spec says OpenAPI 3.1 and also uses `nullable: true` (3.0). The checker
 //! reads `nullable` as kow's generator does: the value may be `null`.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Mutex, OnceLock};
 
 use http::{header, HeaderMap};
@@ -186,6 +186,48 @@ impl Spec {
             }
         }
         out
+    }
+
+    /// The lists of the spec that the JSON answer `body` has, and whether they
+    /// have an item.
+    pub(crate) fn lists(
+        &self,
+        method: &str,
+        template: &str,
+        status: u16,
+        body: &Value,
+    ) -> BTreeMap<String, bool> {
+        let mut out = BTreeMap::new();
+        let operation = self.operation(method, template);
+        if let Some(answer) = operation.and_then(|(ptr, _)| self.response(&ptr, status)) {
+            let schema = format!("{answer}/content/application~1json/schema");
+            self.collect_lists(&schema, body, &mut out);
+        }
+        out
+    }
+
+    fn collect_lists(&self, schema: &str, value: &Value, out: &mut BTreeMap<String, bool>) {
+        for part in self.parts(schema, value) {
+            match value {
+                Value::Array(items) => {
+                    let schema = format!("{part}/items");
+                    if self.doc.pointer(&schema).is_none() {
+                        continue;
+                    }
+                    *out.entry(part).or_default() |= !items.is_empty();
+                    for item in items {
+                        self.collect_lists(&schema, item, out);
+                    }
+                }
+                Value::Object(fields) => {
+                    for (key, field) in fields {
+                        let schema = format!("{part}/properties/{}", escape(key));
+                        self.collect_lists(&schema, field, out);
+                    }
+                }
+                _ => {}
+            }
+        }
     }
 
     /// Checks the JSON body of a request that the server accepts.

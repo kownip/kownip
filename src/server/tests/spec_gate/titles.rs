@@ -108,6 +108,10 @@ pub(super) async fn run() -> Report {
         200,
     )
     .await;
+    // A word of the description, and an episode.
+    for q in ["q=chemistry", "q=pilot&kind=episode"] {
+        g.send(get("/api/v1/search").q(q), 200).await;
+    }
     g.send(get("/api/v1/search"), 400).await;
     g.send(get("/api/v1/search/areas"), 200).await;
 
@@ -138,14 +142,13 @@ pub(super) async fn run() -> Report {
     g.send(get("/api/v1/episodes/{id}").p("id", &w.episode), 200)
         .await;
     let all = g.send(get("/api/v1/titles"), 200).await;
-    let guide = all.json["items"]
-        .as_array()
-        .and_then(|items| items.iter().find_map(|t| t["metadata_id"].as_str()))
-        .expect("a matched title")
-        .to_string();
-    g.send(get("/api/v1/metadata/{id}").p("id", &guide), 200)
-        .await;
-    g.send(post("/api/v1/metadata/{id}/refresh").p("id", &guide), 202)
+    let mut guide = "";
+    for title in all.json["items"].as_array().expect("items") {
+        guide = title["metadata_id"].as_str().expect("a matched title");
+        g.send(get("/api/v1/metadata/{id}").p("id", guide), 200)
+            .await;
+    }
+    g.send(post("/api/v1/metadata/{id}/refresh").p("id", guide), 202)
         .await;
     g.send(
         get("/api/v1/titles/{id}/acquisition").p("id", &w.batman),

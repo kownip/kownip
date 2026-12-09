@@ -131,6 +131,9 @@ pub(super) async fn run() -> Report {
         .send(post("/api/v1/admin/quality-profiles").json(hd.clone()), 201)
         .await;
     let id = made.s("id");
+    let scored = json!({"name": "Batman.1989.1080p.WEB-DL.x265-GRP"});
+    g.send(post("/api/v1/admin/custom-format-tests").json(scored), 200)
+        .await;
     g.send(post("/api/v1/admin/quality-profiles").json(hd.clone()), 409)
         .await;
     g.send(

@@ -61,6 +61,24 @@ pub(super) async fn run() -> Report {
         200,
     )
     .await;
+    // A disk with several libraries.
+    let disk = g.env.scratch_dir("disk");
+    for file in [
+        "Movies/Heat (1995)/Heat (1995).mkv",
+        "Movies/Ran (1985)/Ran (1985).mkv",
+        "TV Shows/Dark/Season 01/Dark - S01E01.mkv",
+        "TV Shows/Lost/Season 01/Lost - S01E01.mkv",
+        "_old/a.mkv",
+    ] {
+        let path = disk.join(file);
+        std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
+        std::fs::write(path, "x").expect("write");
+    }
+    g.send(
+        get("/api/v1/libraries/import/preview").q(&format!("path={}", disk.display())),
+        200,
+    )
+    .await;
     g.send(
         get("/api/v1/libraries/import/preview").q("path=/no/such/folder"),
         404,
@@ -153,19 +171,11 @@ pub(super) async fn run() -> Report {
         )
         .await;
     let id = made.s("id");
-    let scan = g
-        .send(post("/api/v1/libraries/{id}/scan").p("id", &id), 202)
+    // Without the refresh that follows a scan.
+    let quiet = patch("/api/v1/libraries/{id}").p("id", &id);
+    g.send(quiet.json(json!({"auto_metadata": false})), 200)
         .await;
-    assert!(!scan.s("id").is_empty());
-    for _ in 0..200 {
-        let job = g
-            .send(get("/api/v1/libraries/{id}/scan").p("id", &id), 200)
-            .await;
-        if job.s("state") == "completed" {
-            break;
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
-    }
+    World::job(g, &format!("/api/v1/libraries/{id}/scan")).await;
     g.send(
         delete("/api/v1/libraries/{id}")
             .p("id", &id)

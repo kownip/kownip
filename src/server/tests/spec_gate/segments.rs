@@ -94,8 +94,15 @@ pub(super) async fn run() -> Report {
     .await;
     g.send(detect.json(json!({"kind": "library", "id": w.shows})), 400)
         .await;
-    g.send(get("/api/v1/items/{id}/segments").p("id", &w.episode2), 200)
+    g.send(get("/api/v1/items/{id}/segments").p("id", &w.episode), 200)
         .await;
+    g.send(
+        post("/api/v1/items/{id}/playback")
+            .p("id", &w.episode)
+            .json(json!({"profile": super::playback::profile()})),
+        200,
+    )
+    .await;
     w.g.report()
 }
 

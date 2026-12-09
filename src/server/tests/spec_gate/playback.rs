@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use super::world::World;
 use super::{delete, get, post, put, Gate, Report, Req};
 
-fn profile() -> Value {
+pub(super) fn profile() -> Value {
     json!({"protocols": ["hls"], "packagers": ["fmp4", "mpegts"],
            "video_codecs": ["h264"], "audio_codecs": ["aac", "eac3"],
            "subtitle_formats": ["vtt"], "max_width": 3840, "max_height": 2160})
@@ -92,6 +92,29 @@ pub(super) async fn run() -> Report {
         400,
     )
     .await;
+    // The next episode has no file, then one after it has.
+    let play = json!({"profile": profile()});
+    let next = started(g, &w.episode2, play.clone(), 200).await;
+    assert!(next.json["next_missing"].is_object(), "{}", next.json);
+    let half = put("/api/v1/items/{id}/progress").p("id", &w.episode2);
+    let half = half.json(json!({"position_ms": 600_000, "duration_ms": 600_000, "watched": true}));
+    g.send(half, 200).await;
+    let overview = async || {
+        g.send(get("/api/v1/continue-watching"), 200).await;
+        g.send(get("/api/v1/series/{id}/progress").p("id", &w.series), 200)
+            .await;
+    };
+    overview().await;
+    let fourth = "Breaking Bad (2008)/Season 01/Breaking Bad - S01E04.mkv";
+    std::fs::write(w.shows_dir.join(fourth), "x").expect("write");
+    World::job(g, &format!("/api/v1/libraries/{}/scan", w.shows)).await;
+    let next = started(g, &w.episode2, play, 200).await;
+    assert!(
+        next.json["next_episode"]["skipped"][0].is_object(),
+        "{}",
+        next.json
+    );
+    overview().await;
     g.send(
         delete("/api/v1/items/{id}/progress").p("id", &w.episode),
         204,
@@ -152,6 +175,13 @@ pub(super) async fn real_engine() -> Report {
     let start = started(&g, &movies[0].id, json!({"profile": profile()}), 200).await;
     let url = start.s("url");
     g.send(link(&url), 200).await;
+    for path in [
+        "/api/v1/activity",
+        "/api/v1/admin/streams",
+        "/api/v1/admin/dashboard",
+    ] {
+        g.send(get(path), 200).await;
+    }
     // The file has no ninth video track.
     let (folder, _) = url.rsplit_once('/').expect("a path");
     g.send(link(&format!("{folder}/index-v9.m3u8")), 400).await;

@@ -78,6 +78,23 @@ pub(super) async fn indexers() -> Report {
     let search = post("/api/v1/admin/release-searches");
     let movie = json!({"kind": "movie", "title": "Batman", "year": 1989, "imdb_id": "tt0096895",
                        "tmdb_id": 268, "runtime_minutes": 126, "profile_id": s.profile});
+    // One indexer answers from its cache, one is paused after a failure, and
+    // one has no requests left. Each release has a custom format.
+    let closed = crate::mock::http::closed_port().await;
+    let mut cache = market::indexer("Cache", &s.market);
+    cache["cache_minutes"] = json!(30);
+    let mut used_up = market::indexer("Used up", &s.market);
+    used_up["query_limit"] = json!(1);
+    let mut dead = market::indexer("Dead", &s.market);
+    dead["base_url"] = json!(format!("http://127.0.0.1:{closed}"));
+    for indexer in [cache, used_up, dead] {
+        let made = post("/api/v1/admin/indexers").json(indexer);
+        g.send(made, 201).await;
+    }
+    let format = json!({"name": "Web", "conditions": [{"type": "source", "value": "web-dl"}]});
+    let format = post("/api/v1/admin/custom-formats").json(format);
+    g.send(format, 201).await;
+    g.send(search.clone().json(movie.clone()), 200).await;
     let found = g.send(search.clone().json(movie.clone()), 200).await;
     assert!(
         found.json["releases"]
@@ -280,6 +297,8 @@ pub(super) async fn grabs() -> Report {
     g.send(get(grabs).q("state=grabbed"), 200).await;
     g.send(get(grabs).q("limit=0"), 400).await;
     g.send(get(grab).p("id", &first), 200).await;
+    let title = get("/api/v1/titles/{id}/acquisition").p("id", &w.series);
+    g.send(title, 200).await;
     let queue = g.send(get("/api/v1/admin/download-queue"), 200).await;
     assert!(
         queue.json["items"].as_array().is_some_and(|i| i.len() == 2),

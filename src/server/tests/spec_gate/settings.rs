@@ -48,10 +48,12 @@ pub(super) async fn run() -> Report {
     g.send(get("/api/v1/admin/streams"), 200).await;
     g.send(get("/api/v1/admin/images/usage"), 200).await;
     g.send(
-        get("/api/v1/admin/search").q("q=batman&kind=movie&limit=3"),
+        get("/api/v1/admin/search").q("q=batman&kind=file&limit=3"),
         200,
     )
     .await;
+    g.send(get("/api/v1/admin/search").q("q=seconds"), 200)
+        .await;
     g.send(get("/api/v1/admin/search"), 400).await;
     g.send(get("/api/v1/admin/transcode/hardware"), 200).await;
     g.send(get("/api/v1/admin/tags"), 200).await;
@@ -87,6 +89,11 @@ pub(super) async fn run() -> Report {
         400,
     )
     .await;
+    // A film with another name, and the subtitle beside it.
+    let folder = w.films_dir.join("Batman Returns (1992)");
+    std::fs::write(folder.join("Batman Returns (1992).en.srt"), "1").expect("write");
+    let names = json!({"movie_file": "{Movie Title} - {Release Year}"});
+    g.send(put("/api/v1/admin/naming").json(names), 200).await;
     let preview = g
         .send(
             post("/api/v1/admin/libraries/{id}/rename-preview")
@@ -114,5 +121,12 @@ pub(super) async fn run() -> Report {
         404,
     )
     .await;
+    // A part that cannot be read does not take the dashboard down.
+    let db = &g.env.app.db;
+    db.query("ALTER TABLE jobs RENAME TO no_jobs")
+        .execute(db)
+        .await
+        .expect("rename");
+    g.send(get("/api/v1/admin/dashboard"), 200).await;
     w.g.report()
 }

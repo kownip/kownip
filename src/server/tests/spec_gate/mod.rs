@@ -6,8 +6,8 @@
 //! [`Gate::send`] and returns the [`Report`] of what it sent. An area runs once
 //! per test process: its own test fails with every problem it found, and
 //! [`every_operation_is_covered`] adds the reports of all areas up and fails
-//! when an operation of the spec got no checked success answer, or a documented
-//! error was never seen.
+//! when an operation of the spec got no checked success answer, a documented
+//! error was never seen, or a list was empty in every answer.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, OnceLock};
@@ -48,6 +48,8 @@ mod world;
 pub(super) struct Report {
     /// The statuses that were checked, per operation.
     seen: BTreeMap<String, BTreeSet<u16>>,
+    /// The lists of the spec in the answers: whether one had an item.
+    lists: BTreeMap<String, bool>,
     problems: Vec<String>,
 }
 
@@ -126,6 +128,22 @@ fn block_on(area: impl std::future::Future<Output = Report>) -> Report {
         .block_on(area)
 }
 
+/// Lists that are empty in every answer, with the reason.
+const EMPTY: &[(&str, &str)] = &[
+    (
+        "/components/schemas/MetadataResult/properties/errors",
+        "a refresh that fails waits for the provider for minutes; job_result_spec_tests checks one",
+    ),
+    (
+        "/components/schemas/RequestOptions/properties/defaults/properties/tags",
+        "a request adds no tags by default",
+    ),
+    (
+        "/components/schemas/ServerInfo/properties/attributions",
+        "only IntroDB has one, and an app with IntroDB on asks its public server",
+    ),
+];
+
 #[test]
 fn every_operation_is_covered() {
     std::thread::scope(|scope| {
@@ -148,6 +166,17 @@ fn every_operation_is_covered() {
             if matches!(status, 400 | 401 | 403 | 404 | 409) && !got.contains(&status) {
                 gaps.push(format!("{op}: the documented {status} was never seen"));
             }
+        }
+    }
+    let mut lists: BTreeMap<&str, bool> = BTreeMap::new();
+    for (list, filled) in AREAS.iter().flat_map(|area| &area.report().lists) {
+        *lists.entry(list).or_default() |= filled;
+    }
+    for (list, filled) in lists {
+        match EMPTY.iter().any(|(empty, _)| *empty == list) {
+            false if !filled => gaps.push(format!("{list}: the list was empty in every answer")),
+            true if filled => gaps.push(format!("{list}: remove it from EMPTY")),
+            _ => {}
         }
     }
     assert!(
@@ -341,6 +370,7 @@ pub(super) struct Gate {
     viewer: String,
     spec: &'static Spec,
     seen: Mutex<BTreeMap<String, BTreeSet<u16>>>,
+    lists: Mutex<BTreeMap<String, bool>>,
     problems: Mutex<Vec<String>>,
 }
 
@@ -368,6 +398,7 @@ impl Gate {
             viewer,
             spec: Spec::embedded(),
             seen: Mutex::default(),
+            lists: Mutex::default(),
             problems: Mutex::default(),
         }
     }
@@ -375,6 +406,7 @@ impl Gate {
     pub(super) fn report(self) -> Report {
         Report {
             seen: self.seen.into_inner().expect("seen"),
+            lists: self.lists.into_inner().expect("lists"),
             problems: self.problems.into_inner().expect("problems"),
         }
     }
@@ -518,6 +550,12 @@ impl Gate {
             &answer.bytes,
         );
         self.note(&what, found);
+        let (method, status) = (req.method.as_str(), answer.status);
+        let found = self.spec.lists(method, req.template, status, &answer.json);
+        let mut lists = self.lists.lock().expect("lists");
+        for (list, filled) in found {
+            *lists.entry(list).or_default() |= filled;
+        }
         let mut seen = self.seen.lock().expect("seen");
         seen.entry(req.op()).or_default().insert(answer.status);
     }

@@ -41,6 +41,32 @@ async fn held(w: &World, key: &str, priority: Priority) -> String {
     job.id
 }
 
+const FILES: &str = "/api/v1/libraries/{id}/files";
+
+/// Sends `req` until the value at `pointer` in the answer is there.
+async fn until(w: &World, req: super::Req, pointer: &str) {
+    for _ in 0..500 {
+        let answer = w.g.send(req.clone(), 200).await;
+        if answer.json.pointer(pointer).is_some() {
+            return;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+    }
+    panic!("no {pointer} in {}", req.path());
+}
+
+/// Adds a film, starts a scan and waits for its probe, which runs until the
+/// guard is dropped and then fails.
+async fn held_probe(w: &World) -> tokio::sync::MutexGuard<'_, bool> {
+    let mut broken = w.engine.broken.lock().await;
+    *broken = true;
+    std::fs::write(w.films_dir.join("Alien (1979).mkv"), "x").expect("write");
+    let scan = post("/api/v1/libraries/{id}/scan").p("id", &w.films);
+    w.g.send(scan, 202).await;
+    until(w, get("/api/v1/admin/queue"), "/running_tasks/0").await;
+    broken
+}
+
 pub(super) async fn run() -> Report {
     let w = World::build().await;
     let g = &w.g;
@@ -158,7 +184,15 @@ pub(super) async fn run() -> Report {
         200,
     )
     .await;
+    // A scan of a file that cannot be read: the probe runs, then it fails.
+    let broken = held_probe(&w).await;
     g.send(get("/api/v1/admin/queue"), 200).await;
+    g.send(get(FILES).p("id", &w.films), 200).await;
+    drop(broken);
+    let failed = get(FILES).p("id", &w.films).q("state=failed");
+    until(&w, failed, "/items/0").await;
+    let scan = get("/api/v1/libraries/{id}/scan").p("id", &w.films);
+    until(&w, scan, "/result/failed/0").await;
     let line = LogEvent {
         line: LogLine {
             seq: 0,
@@ -172,7 +206,10 @@ pub(super) async fn run() -> Report {
         kind: "scan.walk".into(),
         key: "films".into(),
     };
-    g.env.app.tasks.publish_for_test(line, false).await;
+    g.env.app.tasks.publish_for_test(line, true).await;
+    g.env.app.tasks.flush().await;
+    g.send(get("/api/v1/jobs/{id}/logs").p("id", &paused), 200)
+        .await;
     let live = g
         .send_stream(get("/api/v1/admin/queue/logs/stream").q("level=info"), 200)
         .await;

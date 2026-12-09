@@ -131,6 +131,9 @@ pub(super) async fn run() -> Report {
     let state = frame(&mut host, "state").await;
     g.check_schema("the state frame", "LoungeRoom", &state["room"]);
 
+    let users = &g.env.app.users;
+    let friend = users.create("frank", "Frank", "long enough 1", false);
+    friend.await.expect("user");
     g.send(get("/api/v1/lounges"), 200).await;
     g.send(get("/api/v1/lounges").viewer(), 200).await;
     g.send(get("/api/v1/lounges/current"), 200).await;

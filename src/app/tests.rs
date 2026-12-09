@@ -71,27 +71,41 @@ pub fn test_config(dir: &std::path::Path) -> Config {
 /// The fake engine: it probes every id successfully, as Go's `fakeEngine`
 /// did, and answers the rest from the stub.
 pub fn fake_engine() -> Arc<dyn vodengine::Engine> {
-    fake_engine_with(|id| vodengine::MediaInfo {
+    Arc::new(ProbeAnything::new(|id| vodengine::MediaInfo {
         id: vodengine::Id::new(id),
         container: "matroska".to_string(),
         duration_ms: 60_000,
         ..vodengine::MediaInfo::default()
-    })
-}
-
-/// [`fake_engine`] that finds `info(id)` in every file.
-pub fn fake_engine_with(info: fn(&str) -> vodengine::MediaInfo) -> Arc<dyn vodengine::Engine> {
-    Arc::new(ProbeAnything(stub::new(BTreeMap::new()).build(), info))
+    }))
 }
 
 /// Probes any id; the scan needs no fixture to finish. The stub serves the
 /// manifests of what was probed.
-struct ProbeAnything(stub::Engine, fn(&str) -> vodengine::MediaInfo);
+pub struct ProbeAnything {
+    stub: stub::Engine,
+    info: fn(&str) -> vodengine::MediaInfo,
+    /// A probe waits while a test holds this, and then fails when it is true.
+    pub broken: tokio::sync::Mutex<bool>,
+    /// What [`vodengine::Engine::capabilities`] says about transcoding.
+    pub transcode: Option<vodengine::TranscodeCapabilities>,
+}
+
+impl ProbeAnything {
+    /// An engine that finds `info(id)` in every file.
+    pub fn new(info: fn(&str) -> vodengine::MediaInfo) -> ProbeAnything {
+        ProbeAnything {
+            stub: stub::new(BTreeMap::new()).build(),
+            info,
+            broken: tokio::sync::Mutex::new(false),
+            transcode: None,
+        }
+    }
+}
 
 #[async_trait::async_trait]
 impl vodengine::Engine for ProbeAnything {
     async fn serve(&self, request: vodengine::VodRequest) -> vodengine::VodResponse {
-        self.0.serve(request).await
+        self.stub.serve(request).await
     }
 
     async fn probe(
@@ -99,13 +113,19 @@ impl vodengine::Engine for ProbeAnything {
         id: &str,
         _cancel: &CancellationToken,
     ) -> vodengine::Result<vodengine::MediaInfo> {
-        let info = (self.1)(id);
-        self.0.add(id, info.clone());
+        if *self.broken.lock().await {
+            return Err(vodengine::Error::new("the file is broken"));
+        }
+        let info = (self.info)(id);
+        self.stub.add(id, info.clone());
         Ok(info)
     }
 
     async fn capabilities(&self) -> vodengine::Capabilities {
-        self.0.capabilities().await
+        vodengine::Capabilities {
+            transcode: self.transcode.clone(),
+            ..self.stub.capabilities().await
+        }
     }
 
     async fn can_serve(
@@ -113,11 +133,11 @@ impl vodengine::Engine for ProbeAnything {
         info: &vodengine::MediaInfo,
         target: &vodengine::Target,
     ) -> vodengine::Result<vodengine::Verdict> {
-        self.0.can_serve(info, target).await
+        self.stub.can_serve(info, target).await
     }
 
     async fn location(&self, id: &str, target: &vodengine::Target) -> vodengine::Result<String> {
-        self.0.location(id, target).await
+        self.stub.location(id, target).await
     }
 
     async fn with_engine(
@@ -125,19 +145,19 @@ impl vodengine::Engine for ProbeAnything {
         task: vodengine::EngineTask,
     ) -> vodengine::Result<vodengine::TaskOutput> {
         // Everything but the probe is the stub's, and the stub answers inline.
-        self.0.with_engine(task).await
+        self.stub.with_engine(task).await
     }
 
     async fn invalidate(&self, id: &str) {
-        self.0.invalidate(id).await
+        self.stub.invalidate(id).await
     }
 
     async fn set_hardware(&self, settings: &vodengine::HWSettings) -> vodengine::Result<()> {
-        self.0.set_hardware(settings).await
+        self.stub.set_hardware(settings).await
     }
 
     async fn close(&self) -> vodengine::Result<()> {
-        self.0.close().await
+        self.stub.close().await
     }
 }
 

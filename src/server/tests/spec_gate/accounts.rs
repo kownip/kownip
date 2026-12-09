@@ -203,6 +203,9 @@ pub(super) async fn users_and_roles() -> Report {
         200,
     )
     .await;
+    g.send(get("/api/v1/admin/users/{id}").p("id", &dave), 200)
+        .await;
+    g.send(get("/api/v1/admin/roles"), 200).await;
     // The only role that an app lets in.
     let app = json!({"name": "Grafana", "redirect_uris": ["https://app.example.com/cb"],
                      "role_ids": [role]});

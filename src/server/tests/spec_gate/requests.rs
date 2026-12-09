@@ -41,6 +41,9 @@ pub(super) async fn run() -> Report {
         .await;
     g.send(post("/api/v1/metadata/{id}/refresh").p("id", &show), 409)
         .await;
+    let tagged = super::market::indexer("Tagged", &s.market);
+    g.send(post("/api/v1/admin/indexers").json(tagged), 201)
+        .await;
     let options = get("/api/v1/requests/options");
     g.send(options.clone().q(&format!("metadata_id={film}")), 200)
         .await;
@@ -118,6 +121,7 @@ pub(super) async fn run() -> Report {
     g.send(decline.clone().json(json!({"reason": "Not this one"})), 200)
         .await;
     g.send(decline.json(json!({})), 409).await;
+    ask(json!({"metadata_id": show, "season": 1, "episodes": [1]})).await;
     g.send(search.p("id", seasons.s("id")), 409).await;
 
     // An administrator picks everything.

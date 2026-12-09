@@ -18,6 +18,7 @@ const CAPS: &str = r#"<caps><limits max="100"/><searching>
 const RELEASES: &[(&str, &str)] = &[
     ("batman", "Batman.1989.1080p.WEB-DL.H.264-GRP"),
     ("batman-cam", "Batman.1989.CAM-GRP"),
+    ("batman-de", "Batman.1989.German.1080p.WEB-DL.H.264-GRP"),
     ("pilot", "Breaking.Bad.S01E01.1080p.WEB-DL.H.264-GRP"),
     ("third", "Breaking.Bad.S01E03.1080p.WEB-DL.H.264-GRP"),
     ("dune", "Dune.2021.1080p.WEB-DL.H.264-GRP"),
@@ -33,7 +34,7 @@ fn feed(host: &str) -> String {
                 <pubDate>Mon, 01 Jun 2026 10:00:00 +0000</pubDate>
                 <newznab:attr name="size" value="4294967296"/>
                 <newznab:attr name="category" value="2040"/>
-                <newznab:attr name="grabs" value="7"/>
+                <newznab:attr name="grabs" value="7"/><newznab:attr name="tag" value="internal"/>
                 <newznab:attr name="language" value="English"/></item>"#
             )
         })

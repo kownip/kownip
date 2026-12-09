@@ -3,10 +3,12 @@
 //! metadata from the TMDB stand-in) and the stores where the API has no route.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use serde_json::{json, Value};
 
 use super::{get, post, Gate};
+use crate::app::tests::ProbeAnything;
 use crate::app::Deps;
 use crate::catalog;
 use crate::mock::tmdb;
@@ -15,7 +17,7 @@ use crate::storage::stream::{Marker, MARKER_EXTENSION};
 use crate::vodengine::MediaInfo;
 
 /// What every file holds: one video track, two audio tracks, two text
-/// subtitles and chapters.
+/// subtitles, one picture subtitle and chapters.
 fn rich_info(id: &str) -> MediaInfo {
     serde_json::from_value(json!({
         "id": id, "container": "matroska", "version": "v1", "size_bytes": 40_000,
@@ -33,7 +35,9 @@ fn rich_info(id: &str) -> MediaInfo {
             {"index": 3, "number": 1, "type": "subtitle", "codec_name": "subrip",
              "subtitle_format": "srt", "language": "eng", "default": true, "duration_ms": 600_000},
             {"index": 4, "number": 2, "type": "subtitle", "codec_name": "subrip",
-             "subtitle_format": "srt", "language": "ger", "forced": true, "duration_ms": 600_000}
+             "subtitle_format": "srt", "language": "ger", "forced": true, "duration_ms": 600_000},
+            {"index": 5, "number": 3, "type": "subtitle", "codec_name": "hdmv_pgs_subtitle",
+             "subtitle_format": "pgs", "language": "eng", "duration_ms": 600_000}
         ],
         "extra": {"chapters": [
             {"start_ms": 0, "end_ms": 60_000, "title": "Intro"},
@@ -46,6 +50,7 @@ fn rich_info(id: &str) -> MediaInfo {
 
 pub(super) struct World {
     pub g: Gate,
+    pub engine: Arc<ProbeAnything>,
     pub _tmdb: tmdb::Server,
     pub films: String,
     pub shows: String,
@@ -87,8 +92,14 @@ impl World {
     ) -> World {
         let tmdb = tmdb::Server::start(Vec::new()).await;
         let (url, tvdb) = (tmdb.url().to_string(), tmdb.tvdb_url());
+        let mut engine = ProbeAnything::new(rich_info);
+        engine.transcode = serde_json::from_value(json!({"hwaccel": "qsv", "hw_backends": [
+            {"Name": "qsv", "Usable": true, "Codecs": ["h264"], "Speed": 6.5, "FirstSegment": 1.1},
+            {"Name": "vaapi", "Reason": "device_missing", "Detail": "no render node"}]}))
+        .expect("capabilities");
+        let engine = Arc::new(engine);
         let deps = Deps {
-            engine: Some(crate::app::tests::fake_engine_with(rich_info)),
+            engine: Some(Arc::clone(&engine) as Arc<dyn crate::vodengine::Engine>),
             ..Deps::default()
         };
         let g = Gate::with(deps, move |cfg| {
@@ -129,6 +140,7 @@ impl World {
         }
         let mut world = World {
             g,
+            engine,
             _tmdb: tmdb,
             films,
             shows,
@@ -165,7 +177,7 @@ impl World {
     }
 
     /// Starts the job at `path` (a POST) and waits for it to finish.
-    async fn job(g: &Gate, path: &str) {
+    pub(super) async fn job(g: &Gate, path: &str) {
         let (status, body, _) = g.env.call(http::Method::POST, path, None).await;
         assert_eq!(status, 202, "POST {path}: {body}");
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
@@ -251,6 +263,8 @@ impl World {
         for (owner, id) in [
             (catalog::OWNER_MOVIE, &self.batman),
             (catalog::OWNER_SERIES, &self.series),
+            (catalog::OWNER_SEASON, &self.season),
+            (catalog::OWNER_EPISODE, &self.episode),
         ] {
             let people = store
                 .replace_credits(owner, id, "tmdb", &credits)
