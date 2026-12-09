@@ -40,7 +40,7 @@ Each feature file starts with an H1 and one paragraph on what the user sees. The
 | Feature | File | Journey | Status (2026-12-09) |
 |---|---|---|---|
 | Search pane on Home | [search-pane.md](./search-pane.md) | `search-pane` | passes |
-| Search page | [search-page.md](./search-page.md) | `search-page` | passes on `fix/search-library-filter`; fails on `main` until it merges |
+| Search page | [search-page.md](./search-page.md) | `search-page` | passes |
 | A title no library has: request card and Discover page | [search-request.md](./search-request.md) | none yet | not driven |
 | System results for an admin | [search-admin.md](./search-admin.md) | none yet | not driven |
 | Search at phone width | [search-phone.md](./search-phone.md) | none yet | not driven |

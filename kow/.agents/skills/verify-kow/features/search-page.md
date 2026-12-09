@@ -65,8 +65,8 @@ section, and the "No title matched … Showing results for …" status.
 
 - **Fixed bug (2026-12-09), `page-library` and `page-kind-offline`.** A filter that turns the online search off left the
   cached online answer on the page, because the online query's key does not hold the library, and with only Episodes
-  ticked it is the key of the unfiltered search. The fix (branch `fix/search-library-filter`) reads the online answer only
-  when the search asks the providers. Until that branch is in `main`, both steps fail on `main`.
+  ticked it is the key of the unfiltered search. The fix (`eb7001f`, in `main`) reads the online answer only when the
+  search asks the providers. If either step fails again, that bug is back.
 - Two results can be in the same library (the series and an episode). Scope `In Anime` to the series' own button.
 - A library match can also come back from the online search. The page merges both lists, so do not count buttons.
 - The phone layout has no `Advanced` button and no view choice. Use search-phone.md there.
