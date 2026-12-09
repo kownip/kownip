@@ -36,6 +36,7 @@ export class LoungeSocket {
   private readonly create: (url: string) => WebSocketLike
 
   constructor(private readonly opts: LoungeSocketOptions) {
+    // WebSocket types its handlers with DOM events; WebSocketLike takes plain objects, so that the test sockets are simple.
     this.create = opts.createSocket ?? ((u) => new WebSocket(u) as unknown as WebSocketLike)
   }
 
