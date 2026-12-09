@@ -7,7 +7,7 @@ import { cacheRow, dropCachedTitle, readCachedRow } from './home/deferredRows'
 import type { Title } from './home/model'
 import { loungePrefs } from './lounge/prefs'
 import { loungeEnabled, loungePlace } from './lounge/enabled'
-import { deviceId } from './lounge/api'
+import { deviceId } from './lounge/deviceId'
 
 afterEach(() => { localStorage.clear(); vi.restoreAllMocks() })
 

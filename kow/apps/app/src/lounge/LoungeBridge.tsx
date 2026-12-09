@@ -3,7 +3,7 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useOpenItem, useRawPlay } from '../player/context'
-import { LOUNGE_KEYS, currentLounge, useCurrentLounge } from './api'
+import { LOUNGE_KEYS, currentLounge, useCurrentLounge } from '../queries/lounges'
 import { findMe, hostOf, isHostLike, sameId } from './roster'
 import { useLounge } from './useLounge'
 import { useLoungeSession } from './session'

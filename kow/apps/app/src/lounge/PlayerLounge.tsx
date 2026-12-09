@@ -1,7 +1,7 @@
 // What the room adds to the full player: who is here, what changed, the questions moss asks, and the waiting screen.
 import { useEffect, useRef, useState } from 'react'
 import { Avatar, useCountdown } from '@kow/shared'
-import { useItemTitle } from './api'
+import { useItemTitle } from '../queries/lounges'
 import { canControl, diffNotices, roomErrorText, type Snapshot, findMe, isHostLike, upNextSeconds, markOf, MARK_LABEL, namesOf, promptQueue, joinNames, sameId, type PromptKind } from './roster'
 import type { Member } from './protocol'
 import { useLounge, type Lounge } from './useLounge'

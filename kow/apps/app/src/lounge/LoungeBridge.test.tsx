@@ -8,8 +8,8 @@ import { makeLounge, makeMember, makeRoom } from './testing'
 import { SessionContext, type LoungeSession } from './session'
 
 let resolveCurrent: (v: unknown) => void = () => {}
-vi.mock('./api', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./api')>()),
+vi.mock('../queries/lounges', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../queries/lounges')>()),
   currentLounge: vi.fn(() => new Promise((r) => { resolveCurrent = r })),
 }))
 

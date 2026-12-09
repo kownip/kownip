@@ -3,7 +3,7 @@
 import { useState } from 'react'
 import { AddIcon, ApiError } from '@kow/shared'
 import { FieldRow } from './FieldRow'
-import { useCreateLounge } from './api'
+import { useCreateLounge } from '../queries/lounges'
 import { useLoungeSession } from './session'
 
 function problemText(err: unknown): string {

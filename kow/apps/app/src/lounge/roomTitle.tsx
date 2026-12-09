@@ -1,7 +1,7 @@
 // What the room plays, for the pill and the Now Playing card: the title's parts, its pictures and its length.
 import { useEffect, useState } from 'react'
 import { LoungeIcon } from '@kow/shared'
-import { useCurrentLounge, useRoomItem, type LoungeItemRef, type RoomItem } from './api'
+import { useCurrentLounge, useRoomItem, type LoungeItemRef, type RoomItem } from '../queries/lounges'
 import { sameId, titleParts, type TitleParts } from './roster'
 import { useLounge } from './useLounge'
 

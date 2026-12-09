@@ -2,7 +2,7 @@
 import { createContext, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react'
 import { AddIcon, ApiError, Avatar, BackIcon, CheckIcon, CloneIcon, ConfirmDialog, CrownIcon, InviteIcon, JoinIcon, LinkIcon, LockIcon, LoungeIcon, Menu, MovieIcon, OpenPlayerIcon, PowerIcon, SettingGroup, SettingRow, SettingStepperRow, SettingSwitchRow, SettingValueRow, SearchIcon, SignOutIcon, SlidersIcon, TextInput, isCommitEnter } from '@kow/shared'
 import { useRawPlay } from '../player/context'
-import { useCurrentLounge, useInvitable, useLoungeList, useRoomItem, previewLounge, type LoungeInvitable, type LoungeListEntry } from './api'
+import { useCurrentLounge, useInvitable, useLoungeList, useRoomItem, previewLounge, type LoungeInvitable, type LoungeListEntry } from '../queries/lounges'
 import { isActing, isHost, isHostLike, findMe, hostOf, joinErrorText, leaveHandover, markOf, MARK_LABEL, noTitle, positionNow, sameId, shortTitle, stateLine, titleParts, type MarkKind } from './roster'
 import { Still, useRoomTitle } from './roomTitle'
 import { stamp } from '../player/time'

@@ -2,7 +2,7 @@ import { useEffect } from 'react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { act, cleanup, render, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { LOUNGE_KEYS } from './api'
+import { LOUNGE_KEYS } from '../queries/lounges'
 import { LoungeRoot, useLoungeSession, type LoungeSession } from './session'
 
 const auth = vi.hoisted(() => ({ state: { status: 'signedIn', user: { id: 1 } } as unknown }))
