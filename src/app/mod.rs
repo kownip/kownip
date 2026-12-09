@@ -1173,6 +1173,7 @@ impl App {
                 .with_events(crate::acquisition::redownload::events(
                     Arc::clone(&requests),
                     Arc::clone(&title_search),
+                    background.clone(),
                 )),
             );
             let waker = poller.waker();
@@ -1588,6 +1589,11 @@ impl App {
             }
         }
         crate::admin::titles::moving::library_moving(self.tasks.store(), library_id).await
+    }
+
+    /// The app's tracked background work, for the routes that start some.
+    pub(crate) fn background(&self) -> &Background {
+        &self.background
     }
 
     /// Stops the background work and releases the database: every loop is

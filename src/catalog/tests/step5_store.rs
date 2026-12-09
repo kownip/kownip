@@ -759,8 +759,10 @@ async fn delete_series_takes_live_files_and_keeps_shared_title_rows() {
     let ep = episode(&store, &season, 1, "One").await;
     let file = episode_file(&store, &lib, &ep, "live-1.mkv").await;
 
-    // Another series that links the same title row keeps it.
-    let sibling = series(&store, &lib, "Sibling", 2020).await;
+    // A series in another library that links the same title row keeps it
+    // (one library holds one row per title).
+    let other = library_named(&store, "More shows", KIND_SHOWS).await;
+    let sibling = series(&store, &other, "Sibling", 2020).await;
     let title = cached_title(&store, "2").await;
     for id in [&ser.id, &sibling.id] {
         store

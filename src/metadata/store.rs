@@ -175,14 +175,16 @@ pub trait TitleStore: Send + Sync {
     /// Inserts or updates a titles_metadata row and fills its id.
     async fn upsert_title_metadata(&self, t: &mut TitleMetadata) -> catalog::Result<()>;
     /// Points a library item at a titles_metadata row and stores `ids`
-    /// (provider, external id) on it in the same transaction.
+    /// (provider, external id) on it in the same transaction. Returns the
+    /// row that holds the link: a library row that meets another row of the
+    /// same title merges with it ([`catalog::Store::link_metadata`]).
     async fn link_metadata(
         &self,
         owner_kind: &str,
         owner_id: &str,
         metadata_id: &str,
         ids: &[(&str, &str)],
-    ) -> catalog::Result<()>;
+    ) -> catalog::Result<String>;
     /// One titles_metadata row.
     async fn get_title_metadata(&self, id: &str) -> catalog::Result<TitleMetadata>;
     /// Marks a title as wanted by a request, or clears the mark.
@@ -434,7 +436,7 @@ impl TitleStore for catalog::Store {
         owner_id: &str,
         metadata_id: &str,
         ids: &[(&str, &str)],
-    ) -> catalog::Result<()> {
+    ) -> catalog::Result<String> {
         catalog::Store::link_metadata(self, owner_kind, owner_id, metadata_id, ids).await
     }
 

@@ -870,6 +870,7 @@ fn redownload(env: &Env) -> super::redownload::Redownload {
         env.db.db().clone(),
         super::requests::RequestStore::new(env.db.db().clone()),
         Arc::clone(&env.search),
+        crate::platform::background::Background::new(),
     )
 }
 
@@ -894,6 +895,90 @@ async fn a_failed_grab_without_a_request_is_searched_again() {
         next[0].release_title,
         "The.Movie.2021.720p.WEB-DL.H.264-NEXT"
     );
+}
+
+/// CT1: a search again that finds the release an active grab is already
+/// downloading logs that at info, not as a failed search.
+#[tokio::test]
+async fn a_research_that_finds_the_release_already_coming_says_so_at_info() {
+    #[derive(Clone, Default)]
+    struct Log(Arc<std::sync::Mutex<Vec<u8>>>);
+    impl std::io::Write for Log {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().expect("log").extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Log {
+        type Writer = Log;
+        fn make_writer(&'a self) -> Log {
+            self.clone()
+        }
+    }
+
+    let mut env = env().await;
+    let shows = env.library(KIND_SHOWS, "hd").await;
+    env.series(&shows, &[(1, 1)]).await;
+    env.list(&["Show.S01E01.1080p.WEB-DL.H.264-BEST"]);
+    assert_eq!(env.missing().await.grabbed, 1);
+    let grabs = super::grab::GrabStore::new(env.db.db().clone());
+    let active = grabs.active().await.unwrap().remove(0);
+    // An earlier grab of the same episode, of another release, failed.
+    env.exec(
+        "INSERT INTO grabs (id, client_id, client_name, client_item_id, protocol, indexer_id, \
+         release_title, guid, target, state, created_at, updated_at) \
+         SELECT 'old', client_id, client_name, 'old-item', protocol, indexer_id, \
+         'Show.S01E01.720p.WEB-DL.H.264-OLD', 'old-guid', target, 'failed', created_at, updated_at \
+         FROM grabs WHERE id = ?",
+        &[&active.id],
+    )
+    .await;
+
+    let log = Log::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(log.clone())
+        .with_ansi(false)
+        .with_max_level(tracing::Level::INFO)
+        .finish();
+    let guard = crate::platform::testlog::capture(subscriber);
+    redownload(&env).research("old").await;
+    drop(guard);
+    let text = String::from_utf8(log.0.lock().expect("log").clone()).expect("utf-8");
+    let line = text
+        .lines()
+        .find(|l| l.contains("redownload: a release is already on its way"))
+        .unwrap_or_else(|| panic!("no info line in {text}"));
+    assert!(line.contains("INFO"), "{line}");
+    assert!(line.contains(&active.id), "names the active grab: {line}");
+    assert!(!text.contains("the search failed"), "{text}");
+    assert_eq!(grabs.active().await.unwrap().len(), 1, "no second grab");
+}
+
+/// The search again runs on the app's background work: shutdown waits for
+/// it (or stops it), and the grab's mark ends with it.
+#[tokio::test]
+async fn a_search_again_is_tracked_background_work() {
+    use super::poll::GrabEvents;
+    let mut env = env().await;
+    let id = failed_grab(&mut env).await;
+    let background = crate::platform::background::Background::new();
+    let r = super::redownload::Redownload::new(
+        env.db.db().clone(),
+        super::requests::RequestStore::new(env.db.db().clone()),
+        Arc::clone(&env.search),
+        background.clone(),
+    );
+    r.failed(&id, "CRC failed", true, false).await;
+    assert!(super::redownload::is_researching(&id));
+    assert_eq!(
+        background.close(std::time::Duration::from_secs(30)).await,
+        Vec::<String>::new(),
+        "shutdown waits for the search"
+    );
+    assert!(!super::redownload::is_researching(&id));
 }
 
 #[tokio::test]

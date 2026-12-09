@@ -16,6 +16,7 @@ pub mod monitoring;
 pub mod signin_art;
 pub mod tables;
 mod title_delete;
+mod title_merge;
 mod title_move;
 pub mod title_remove;
 pub mod titles_store;

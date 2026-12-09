@@ -11,7 +11,10 @@
 //!   client says so;
 //! - completed → `importing` while the files are imported, then `imported`
 //!   (removed from the client when set and no longer seeding) or, when the
-//!   import fails, `import_failed` or `failed` as the client says. A grab
+//!   import fails, `import_failed` or `failed` as the client says. A failed
+//!   import is not tried again by later passes: `import_failed` waits for an
+//!   administrator (`POST /admin/grabs/{id}/import`). Only a download whose
+//!   client gives no output path stays `completed` for the next pass. A grab
 //!   left `importing` by a stop goes back to `completed` at the next start;
 //! - not in the client for [`LOST_AFTER`] passes, or its client deleted →
 //!   `lost`.

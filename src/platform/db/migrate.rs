@@ -288,6 +288,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0069_progress_save_order",
         include_str!("../../../migrations/0069_progress_save_order.sql"),
     ),
+    (
+        "0070_one_title_per_library",
+        include_str!("../../../migrations/0070_one_title_per_library.sql"),
+    ),
 ];
 
 const CREATE_MIGRATIONS_TABLE: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (\n\tversion    TEXT PRIMARY KEY,\n\tapplied_at TEXT NOT NULL\n)";

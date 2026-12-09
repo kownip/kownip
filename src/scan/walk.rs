@@ -127,6 +127,7 @@ pub(crate) async fn walk(
         prio: task.priority,
         show: None,
         movies: HashMap::new(),
+        movie_merges: scanner.store.merge_count(),
         created: Vec::new(),
     };
     if lib.kind == catalog::KIND_SHOWS {
@@ -260,6 +261,10 @@ struct Walker<'a> {
     /// The movie ids found or created by this walk, keyed by parsed title and
     /// year.
     movies: HashMap<String, String>,
+    /// The store's merge count when `movies` was filled: a merge (a metadata
+    /// refresh that met a row of the same film) deletes rows, so the cache
+    /// starts over when it moves.
+    movie_merges: u64,
     /// Titles created since the last hand-off to metadata.
     created: Vec<TitleRef>,
 }
@@ -589,6 +594,11 @@ impl Walker<'_> {
         rel: &str,
     ) -> std::result::Result<String, TaskFailure> {
         let key = parsed.key();
+        let merges = self.scanner.store.merge_count();
+        if merges != self.movie_merges {
+            self.movies.clear();
+            self.movie_merges = merges;
+        }
         if let Some(id) = self.movies.get(&key) {
             return Ok(id.clone());
         }

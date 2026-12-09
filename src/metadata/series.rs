@@ -290,10 +290,14 @@ impl Service {
         let (Some((provider, first)), Some(title)) = (matches.first(), title) else {
             return (Some(Outcome::Matched), None);
         };
-        let series_meta = match link_title(self, catalog::OWNER_SERIES, series_id, title).await {
-            Ok(series_meta) => series_meta,
-            Err(e) => return (Some(Outcome::Matched), Some(e)),
-        };
+        // The series may have merged into an older row of its library: the
+        // guide and the art go on that one.
+        let (series_meta, series_id) =
+            match link_title(self, catalog::OWNER_SERIES, series_id, title).await {
+                Ok(linked) => linked,
+                Err(e) => return (Some(Outcome::Matched), Some(e)),
+            };
+        let series_id = series_id.as_str();
         // The guide row keeps the other providers' ids too, so a request for
         // the show can search by its TVDB or IMDb id.
         super::titles::keep_title_ids(self, catalog::OWNER_SERIES, &series_meta, &merged.other_ids)
@@ -941,7 +945,7 @@ impl Service {
             } else {
                 season_info.title.clone()
             };
-            season_meta = link_title(
+            (season_meta, _) = link_title(
                 self,
                 catalog::OWNER_SEASON,
                 &season.id,

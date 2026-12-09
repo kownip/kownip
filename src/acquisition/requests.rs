@@ -612,18 +612,22 @@ impl Titles for crate::catalog::Store {
             .iter()
             .map(|(provider, external)| (provider.as_str(), external.as_str()))
             .collect();
-        // Linking applies the open requests' title settings.
-        self.link_metadata(owner, &id, metadata_id, &ids)
+        // Linking applies the open requests' title settings. A row of the
+        // title that another writer (a scan) added meanwhile is older: the
+        // new row merges into it, and the title was not added here.
+        let holder = self
+            .link_metadata(owner, &id, metadata_id, &ids)
             .await
             .map_err(|e| e.to_string())?;
+        let created = holder == id;
         let added = self
             .library_title(metadata_id, library_id)
             .await?
             .unwrap_or(LibraryTitle {
-                id,
+                id: holder,
                 series_type: (!movie).then(|| "standard".to_string()),
             });
-        Ok(Some((added, true)))
+        Ok(Some((added, created)))
     }
 
     async fn set_series_type(
