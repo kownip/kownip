@@ -1,6 +1,7 @@
 //! Request bodies assembled from cached assets and the media writers.
 use super::{container::SubtitleReadError, Asset, Engine, Kind, Route};
 use crate::{error::Result, media, mp4};
+use std::borrow::Borrow;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InitMode {
@@ -776,18 +777,18 @@ pub fn slice_frames(
     (result, first_dts, first_index)
 }
 
-pub fn hls_segments_aligned(route: &Route, tracks: &[media::Track]) -> bool {
+pub fn hls_segments_aligned(route: &Route, tracks: &[impl Borrow<media::Track>]) -> bool {
     if route.proto == super::Proto::HlsFmp4 {
         return true;
     }
     if route.proto != super::Proto::Hls || tracks.is_empty() {
         return false;
     }
-    let first = &tracks[0].media_info;
+    let first = &tracks[0].borrow().media_info;
     if first.media_type == media::MediaType::Video && first.codec_id != media::CodecId::AVC {
         return true;
     }
-    tracks.iter().any(|t| {
+    tracks.iter().map(Borrow::borrow).any(|t| {
         (t.media_info.media_type == media::MediaType::Video
             || t.media_info.media_type == media::MediaType::Audio)
             && !media::codec_in_mask(t.media_info.codec_id, crate::hls::supported_codecs_ts())
@@ -1128,19 +1129,21 @@ impl Engine {
                 .iter()
                 .all(|t| t.media_info.media_type == media::MediaType::Subtitle);
         let mut container = hls_container(route, asset, &tracks);
-        let mut grid_tracks = tracks.clone();
+        let mut grid_tracks = &tracks;
+        let subtitle_grid;
         if subtitle_only {
-            grid_tracks = subtitle_grid_tracks(route, asset);
+            subtitle_grid = subtitle_grid_tracks(route, asset);
+            grid_tracks = &subtitle_grid;
             container = if grid_tracks.is_empty() {
                 ContainerFormat::MpegTs
             } else {
-                hls_container(route, asset, &grid_tracks)
+                hls_container(route, asset, grid_tracks)
             };
         }
         let total = if subtitle_only && grid_tracks.is_empty() {
             asset.duration_millis
         } else {
-            super::timeline_total_millis(self.segment_conf.segment_duration, &grid_tracks)
+            super::timeline_total_millis(self.segment_conf.segment_duration, grid_tracks)
         };
         let grid = if container == ContainerFormat::Fmp4 {
             asset_key_frame_grid(asset)
@@ -1193,47 +1196,6 @@ impl Engine {
         let tracks =
             super::serve_tracks(route, asset.format, &asset.tracks, &asset.subtitle_offer())?;
         let embedded = asset.format == media::FormatId::MP4 || asset.format == media::FormatId::MKV;
-        let dt: Vec<_> = tracks
-            .iter()
-            .map(|track| {
-                let raw = String::from_utf8_lossy(&track.media_info.tags.lang_str.0);
-                let mut lang = raw.to_string();
-                if track.media_info.media_type == media::MediaType::Subtitle {
-                    let (short, _) = super::resolve_language(&raw, "");
-                    if !short.is_empty() {
-                        lang = short.into();
-                    }
-                }
-                // A track that starts late (a shifted track, an empty edit)
-                // ends at its offset plus its frames; the manifest must reach it.
-                let mut info = track.media_info.clone();
-                let mut total_frames_duration = track.total_frames_duration;
-                if track.first_frame_time_offset != 0 {
-                    total_frames_duration += track.first_frame_time_offset;
-                    info.duration_millis = super::timeline_total_millis(
-                        self.segment_conf.segment_duration,
-                        std::slice::from_ref(track),
-                    )
-                    .try_into()
-                    .unwrap_or(u32::MAX);
-                }
-                crate::dash::Track {
-                    info,
-                    index: track.index,
-                    rfc5646_lang: lang,
-                    subtitle_token: if embedded
-                        && track.media_info.media_type == media::MediaType::Subtitle
-                    {
-                        format!("t{}", u64::from(track.index) + 1)
-                    } else {
-                        String::new()
-                    },
-                    frames: track.frames.clone(),
-                    total_frames_duration,
-                    ..Default::default()
-                }
-            })
-            .collect();
         let selection = &route.tokens.as_ref().expect("manifest has tokens").tracks;
         let selected = |kind: media::MediaType, number: u32| -> i32 {
             if number == 0 {
@@ -1264,7 +1226,6 @@ impl Engine {
                     t.media_info.media_type == media::MediaType::Video
                         || t.media_info.media_type == media::MediaType::Audio
                 })
-                .cloned()
                 .collect();
             duration = super::timeline_total_millis(self.segment_conf.segment_duration, &av);
             if duration == 0 {
@@ -1275,7 +1236,6 @@ impl Engine {
                         t.media_info.media_type == media::MediaType::Video
                             || t.media_info.media_type == media::MediaType::Audio
                     })
-                    .cloned()
                     .collect();
                 duration = super::timeline_total_millis(self.segment_conf.segment_duration, &av);
             }
@@ -1283,6 +1243,50 @@ impl Engine {
                 duration = asset.duration_millis;
             }
         }
+        let default_audio_track = selected(media::MediaType::Audio, selection.default_audio);
+        let default_subtitle_track =
+            selected(media::MediaType::Subtitle, selection.default_subtitle);
+        let dt: Vec<_> = tracks
+            .into_iter()
+            .map(|track| {
+                let raw = String::from_utf8_lossy(&track.media_info.tags.lang_str.0);
+                let mut lang = raw.to_string();
+                if track.media_info.media_type == media::MediaType::Subtitle {
+                    let (short, _) = super::resolve_language(&raw, "");
+                    if !short.is_empty() {
+                        lang = short.into();
+                    }
+                }
+                // A track that starts late (a shifted track, an empty edit)
+                // ends at its offset plus its frames; the manifest must reach it.
+                let mut info = track.media_info.clone();
+                let mut total_frames_duration = track.total_frames_duration;
+                if track.first_frame_time_offset != 0 {
+                    total_frames_duration += track.first_frame_time_offset;
+                    info.duration_millis = super::timeline_total_millis(
+                        self.segment_conf.segment_duration,
+                        std::slice::from_ref(&track),
+                    )
+                    .try_into()
+                    .unwrap_or(u32::MAX);
+                }
+                crate::dash::Track {
+                    info,
+                    index: track.index,
+                    rfc5646_lang: lang,
+                    subtitle_token: if embedded
+                        && track.media_info.media_type == media::MediaType::Subtitle
+                    {
+                        format!("t{}", u64::from(track.index) + 1)
+                    } else {
+                        String::new()
+                    },
+                    frames: track.frames,
+                    total_frames_duration,
+                    ..Default::default()
+                }
+            })
+            .collect();
         let input = crate::dash::Input {
             media_type: media::MediaSetType::VOD,
             timing: media::ClipTiming {
@@ -1290,11 +1294,8 @@ impl Engine {
                 ..Default::default()
             },
             clips: vec![dt],
-            default_audio_track: selected(media::MediaType::Audio, selection.default_audio),
-            default_subtitle_track: selected(
-                media::MediaType::Subtitle,
-                selection.default_subtitle,
-            ),
+            default_audio_track,
+            default_subtitle_track,
             ..Default::default()
         };
         crate::dash::build_mpd(

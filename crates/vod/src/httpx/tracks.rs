@@ -1,5 +1,6 @@
 //! Request-time track preparation.
 use crate::{error::Result, media};
+use std::borrow::Borrow;
 
 /// Rescale frame boundaries through a running DTS, matching the Go engine.
 pub fn rescale_track(track: &mut media::Track, new_timescale: u32, pts_delay: u32) -> Result<()> {
@@ -125,12 +126,12 @@ impl SubtitleOffer for AssetSubtitles<'_> {
 }
 
 /// Select tracks for a request before applying output timescale and codec names.
-pub fn request_tracks(
+pub fn request_tracks<'a>(
     route: &super::Route,
     format: media::FormatId,
-    tracks: &[media::Track],
+    tracks: &'a [media::Track],
     subtitle_docs: &impl SubtitleOffer,
-) -> Result<Vec<media::Track>> {
+) -> Result<Vec<&'a media::Track>> {
     let Some(tokens) = route.tokens.as_ref() else {
         return Err(super::bad_request("no matching streams were found"));
     };
@@ -152,7 +153,7 @@ pub fn request_tracks(
                 continue;
             }
             codec_matched = true;
-            out.push(track.clone());
+            out.push(track);
             continue;
         }
         if !media::codec_in_mask(track.media_info.codec_id, route.desc.codecs_mask) {
@@ -164,7 +165,7 @@ pub fn request_tracks(
         {
             continue;
         }
-        out.push(track.clone());
+        out.push(track);
     }
     if out.is_empty() {
         let (code, message) = if route.desc.class == super::RequestClass::Segment {
@@ -238,7 +239,8 @@ pub fn serve_tracks(
     tracks: &[media::Track],
     subtitle_docs: &impl SubtitleOffer,
 ) -> Result<Vec<media::Track>> {
-    let mut out = request_tracks(route, format, tracks, subtitle_docs)?;
+    let selected = request_tracks(route, format, tracks, subtitle_docs)?;
+    let mut out: Vec<media::Track> = selected.into_iter().cloned().collect();
     if let Some(tokens) = &route.tokens {
         for (number, kind, name) in [
             (
@@ -351,9 +353,10 @@ pub fn presentation_origin_millis(tracks: &[media::Track]) -> u64 {
 /// reaches, counting the time before its first frame (an empty edit, or a late
 /// start). Unlike `track_set_duration_millis`, a video that starts 5 s in and
 /// lasts 5 s ends at 10 s.
-pub fn track_set_end_millis(tracks: &[media::Track]) -> u64 {
+pub fn track_set_end_millis(tracks: &[impl Borrow<media::Track>]) -> u64 {
     tracks
         .iter()
+        .map(Borrow::borrow)
         .map(|t| {
             media::rescale_time(
                 t.first_frame_time_offset + t.total_frames_duration,
@@ -370,13 +373,14 @@ pub fn track_set_end_millis(tracks: &[media::Track]) -> u64 {
 /// later by less than a frame can end just after a segment boundary without
 /// any frame starting there; a segment with no frame would be empty, yet
 /// declared. A frame that does start in the tail keeps its segment.
-pub fn timeline_total_millis(segment_ms: u64, tracks: &[media::Track]) -> u64 {
+pub fn timeline_total_millis(segment_ms: u64, tracks: &[impl Borrow<media::Track>]) -> u64 {
     let end = track_set_end_millis(tracks);
     if segment_ms == 0 {
         return end;
     }
     let last_start = tracks
         .iter()
+        .map(Borrow::borrow)
         .filter(|t| !t.frames.is_empty())
         .map(|t| {
             let last = t.frames.last().map_or(0, |f| f.duration as u64);
