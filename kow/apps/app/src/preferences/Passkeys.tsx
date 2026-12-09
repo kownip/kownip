@@ -55,8 +55,8 @@ export function Passkeys({ hasPassword, onHasPassword }: { hasPassword: boolean;
     )
   }
 
-  // `retry` is true for the one automatic try after the person confirmed it's them. If moss still wants a recent
-  // sign-in then, it shows as an error instead of a second dialog.
+  // `retry` is true for the try the person starts after confirming it's them. If moss still wants a recent sign-in
+  // then, it shows as an error instead of a second dialog.
   const register = async (retry: boolean) => {
     setAdding(true)
     setAddError(null)
@@ -180,7 +180,7 @@ export function Passkeys({ hasPassword, onHasPassword }: { hasPassword: boolean;
       {!hasPassword && <p className="pf-hint">You have no password. You sign in with a passkey.</p>}
       {confirming && (
         <ConfirmItsYou hasPassword={hasPassword} hasPasskey={(items?.length ?? 0) > 0}
-          onConfirmed={() => { setConfirming(false); void register(true) }} onCancel={() => setConfirming(false)} />
+          onAdd={() => { setConfirming(false); void register(true) }} onCancel={() => setConfirming(false)} />
       )}
       {asking && (
         <ConfirmDialog layer="page" title={`Remove ${asking.name}?`} confirmLabel="Remove" tone="danger" pending={pending}

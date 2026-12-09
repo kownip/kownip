@@ -206,12 +206,23 @@ describe('a session whose sign-in is too old', () => {
     expect(screen.queryByRole('alert')).toBeNull()
   })
 
-  test('a correct password confirms, then the passkey is added without a second click', async () => {
+  const confirmed = async (dialog: HTMLElement) => {
+    const add = await within(dialog).findByRole('button', { name: 'Add passkey' })
+    expect(within(dialog).getByRole('status')).toHaveTextContent('Confirmed. Add the passkey now.')
+    return add
+  }
+
+  test('a correct password confirms, then the Add passkey tap adds it with the typed name', async () => {
     routes[REAUTH] = () => json(204)
     view()
     const dialog = await askToAdd()
     fireEvent.change(within(dialog).getByLabelText('Password'), { target: { value: 'secret' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
+    const add = await confirmed(dialog)
+    // Nothing starts by itself: the registration waits for the tap, which Safari needs to open its prompt.
+    expect(starts).toBe(1)
+    expect(create).not.toHaveBeenCalled()
+    fireEvent.click(add)
     expect(await screen.findByText('Tablet')).toBeInTheDocument()
     expect(screen.queryByRole('dialog', { name: "Confirm it's you" })).toBeNull()
     expect(calls.find((c) => c.key === REAUTH)?.body).toEqual({ password: 'secret' })
@@ -238,7 +249,11 @@ describe('a session whose sign-in is too old', () => {
     view()
     const dialog = await askToAdd()
     fireEvent.click(within(dialog).getByRole('button', { name: 'Use a passkey' }))
+    const add = await confirmed(dialog)
+    expect(starts).toBe(1)
+    fireEvent.click(add)
     expect(await screen.findByText('Tablet')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: "Confirm it's you" })).toBeNull()
     expect(get).toHaveBeenCalledTimes(1)
     expect(calls.map((c) => c.key).filter((k) => k.startsWith('POST'))).toEqual([
       START, 'POST /api/v1/auth/passkey/start', REAUTH, START, 'POST /api/v1/auth/passkeys/register/finish',
@@ -259,6 +274,22 @@ describe('a session whose sign-in is too old', () => {
     expect(calls.map((c) => c.key)).not.toContain('POST /api/v1/auth/passkeys/register/finish')
   })
 
+  test('Cancel after confirming closes the dialog and changes nothing', async () => {
+    routes[REAUTH] = () => json(204)
+    view()
+    const dialog = await askToAdd()
+    fireEvent.change(within(dialog).getByLabelText('Password'), { target: { value: 'secret' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
+    await confirmed(dialog)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: "Confirm it's you" })).toBeNull())
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByLabelText('Name (optional)')).toHaveValue('Tablet')
+    expect(screen.queryByText('Passkey added')).toBeNull()
+    expect(starts).toBe(1)
+    expect(create).not.toHaveBeenCalled()
+  })
+
   test('with password sign-in off, only the passkey is offered', async () => {
     routes['GET /api/v1/server'] = () => json(200, { name: '', version: 'dev', spec_version: '1', signin: { methods: ['passkey'], artwork: 'forest' }, oidc_provider: false })
     view()
@@ -275,6 +306,7 @@ describe('a session whose sign-in is too old', () => {
     const dialog = await askToAdd()
     fireEvent.change(within(dialog).getByLabelText('Password'), { target: { value: 'secret' } })
     fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
+    fireEvent.click(await confirmed(dialog))
     expect(await screen.findByRole('alert')).toHaveTextContent('Adding a passkey needs a recent sign-in.')
     expect(screen.queryByRole('dialog', { name: "Confirm it's you" })).toBeNull()
   })
