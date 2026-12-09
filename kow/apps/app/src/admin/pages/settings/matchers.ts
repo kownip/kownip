@@ -1,0 +1,21 @@
+import { type ServerSetting } from '../../api/queries/settings'
+import { settingsKey } from '../settingsModel'
+
+/** The hardware acceleration keys, shown in their own section of the Transcoding tab. */
+export const isHardware = (s: Pick<ServerSetting, 'key'>) => settingsKey(s.key).startsWith('KOWNIP_TRANSCODE_HWACCEL')
+
+export const isTracks = (s: Pick<ServerSetting, 'key'>) => /^KOWNIP_PLAYBACK_(AUDIO_|SUBTITLE_)/.test(settingsKey(s.key))
+
+export const isResume = (s: Pick<ServerSetting, 'key'>) => settingsKey(s.key).startsWith('KOWNIP_PLAYBACK_RESUME_')
+
+export const isProvider = (s: Pick<ServerSetting, 'key'>) => settingsKey(s.key) === 'KOWNIP_METADATA_PROVIDER'
+
+export const isApiKey = (s: Pick<ServerSetting, 'key'>) => /^KOWNIP_METADATA_T[MV]DB_API_KEY$/.test(settingsKey(s.key))
+
+export const isStills = (s: Pick<ServerSetting, 'key'>) => settingsKey(s.key).startsWith('KOWNIP_METADATA_STILLS')
+
+export const isSearch = (s: Pick<ServerSetting, 'key'>) => settingsKey(s.key).startsWith('KOWNIP_SEARCH_')
+
+export const isProxy = (s: Pick<ServerSetting, 'key'>) => settingsKey(s.key) === 'KOWNIP_SERVER_TRUSTED_PROXIES'
+
+export const isStartup = (s: Pick<ServerSetting, 'key'>) => /^(KOWNIP_ACCOUNTS_COOKIE_|KOWNIP_ACCOUNTS_SETUP_)/.test(settingsKey(s.key))
