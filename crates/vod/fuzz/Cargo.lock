@@ -1107,6 +1107,8 @@ dependencies = [
 name = "vod-fuzz"
 version = "0.0.0"
 dependencies = [
+ "crc32fast",
+ "flate2",
  "libfuzzer-sys",
  "vod",
 ]

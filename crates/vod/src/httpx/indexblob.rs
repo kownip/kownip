@@ -15,7 +15,7 @@ sentinel!(pub ERR_INDEX_MISS, "httpx: index blob miss");
 sentinel!(pub ERR_INDEX_UNSUPPORTED, "httpx: index blob supports MKV assets only");
 pub const INDEX_FORMAT_VERSION: u16 = 3;
 pub const INDEX_PARSER_VERSION: u16 = 7;
-const MAGIC: &[u8; 8] = b"VODIDX\r\n";
+pub const INDEX_MAGIC: &[u8; 8] = b"VODIDX\r\n";
 
 #[derive(Default)]
 struct Writer(Vec<u8>);
@@ -208,7 +208,7 @@ pub fn encode_index(asset: &Asset) -> Result<Vec<u8>> {
         .read_to_end(&mut compressed)
         .map_err(|e| crate::error::Error::new(format!("compress the index: {e}")))?;
     let mut out = Vec::with_capacity(20 + compressed.len());
-    out.extend_from_slice(MAGIC);
+    out.extend_from_slice(INDEX_MAGIC);
     out.extend_from_slice(&INDEX_FORMAT_VERSION.to_le_bytes());
     out.extend_from_slice(&INDEX_PARSER_VERSION.to_le_bytes());
     out.extend_from_slice(&(compressed.len() as u32).to_le_bytes());
@@ -611,7 +611,7 @@ fn inflate(data: &[u8], limit: usize) -> PResult<Vec<u8>> {
 pub fn decode_index(blob: &[u8]) -> Result<Asset> {
     fn decode(blob: &[u8]) -> PResult<Asset> {
         if blob.len() < 20
-            || &blob[..8] != MAGIC
+            || &blob[..8] != INDEX_MAGIC
             || u16::from_le_bytes(blob[8..10].try_into().unwrap()) != INDEX_FORMAT_VERSION
             || u16::from_le_bytes(blob[10..12].try_into().unwrap()) != INDEX_PARSER_VERSION
         {

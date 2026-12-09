@@ -1,0 +1,12 @@
+WEBVTT
+X-TIMESTAMP-MAP=MPEGTS:0,LOCAL:00:00:00.000
+
+00:00:00.000 --> 00:00:02.500
+first subtitle line
+
+00:00:03.000 --> 00:00:05.750
+second subtitle line
+spanning a segment boundary
+
+00:00:09.000 --> 00:00:11.000
+third subtitle line
