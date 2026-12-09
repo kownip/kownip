@@ -106,15 +106,10 @@ pub(super) async fn series_progress(
     // alter the next episode without changing this user's progress.
     #[derive(Serialize)]
     struct Version<'a> {
-        #[serde(rename = "Format")]
         format: &'static str,
-        #[serde(rename = "User")]
         user: &'a str,
-        #[serde(rename = "Revision")]
         revision: i64,
-        #[serde(rename = "Episodes")]
         episodes: &'a [String],
-        #[serde(rename = "Missing")]
         missing: Vec<&'a str>,
     }
     let version = Version {
