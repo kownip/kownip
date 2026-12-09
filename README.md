@@ -49,12 +49,46 @@ settings API):
 - **Secrets** (for example the TMDB API key) are saved in the database and are
   never shown again.
 - **Start-up settings** (web dir, segment duration, metadata language and
-  country, ffmpeg path, cache size, session TTL, max age and secure cookie) are
-  read once at start. After a change the API reports `restart_required` until
+  country, ffmpeg path, cache size, session TTL, max age, secure cookie and
+  HTTPS) are read once at start. After a change the API reports `restart_required` until
   kownip restarts.
 
 On the first start after an upgrade, kownip moves plain settings it finds in the
 database rows into the settings file and keeps the secrets in the database.
+
+### HTTPS
+
+kownip can serve HTTPS and HTTP/2 on a second port, with your own certificate.
+It creates no certificates. A proxy in front of kownip that serves HTTPS works
+as before and needs none of this.
+
+| Setting | Default | Meaning |
+|---|---|---|
+| `KOWNIP_SERVER_TLS` | `false` | Serve HTTPS. The HTTP port stays on. |
+| `KOWNIP_SERVER_TLS_PORT` | `8443` | The HTTPS port, on the host of `KOWNIP_SERVER_HTTP_ADDR`. |
+| `KOWNIP_SERVER_TLS_CERT` | | Certificate chain, a PEM file (absolute path). |
+| `KOWNIP_SERVER_TLS_KEY` | | Its private key, a PEM file without a password (absolute path). |
+| `KOWNIP_SERVER_TLS_REDIRECT` | `false` | Send clients of the HTTP port to HTTPS. |
+
+All of them apply after a restart. A renewed certificate does not need one:
+kownip reads both files again every minute, and keeps the old pair until the new
+one fits. `GET /api/v1/admin/server/tls` shows the certificate in use and the
+last problem.
+
+- **A wrong setup** (a missing file, a key that does not fit, a port in use) is
+  refused when you save it in the admin portal. At start it stops kownip, and
+  the error names the setting and the file. To start without HTTPS, do what the
+  error says: set `tls = "false"` under `[server]` in the settings file, or
+  `KOWNIP_SERVER_TLS=false` when the environment turned it on. The settings file
+  wins over the environment.
+- **Passkeys** need a certificate that the browser trusts, and a public URL that
+  is the HTTPS address with its port, such as `https://media.example.com:8443`.
+- **The redirect** does not apply to `/healthz`, to this computer and to trusted
+  proxies. It does apply to links that other apps have (`/x/`, `/dav`, `.strm`
+  files): an app that does not follow a `308`, or does not trust the
+  certificate, needs an `https://` base URL first. It goes to the same host when
+  that is a name in the certificate or the server's IP address, else to the
+  public URL.
 
 The TMDB key: kownip uses the key you saved in the admin portal, then
 `KOWNIP_METADATA_TMDB_API_KEY`; without one it uses its built-in key when it
