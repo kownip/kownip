@@ -26,6 +26,6 @@
 @media (prefers-reduced-motion: reduce) { .la-disc, .la-side { transition: none; } }
 /* A busy action (a Search that is running): dimmed, its icon pulses, and it cannot be pressed again. */
 .la-act[aria-busy="true"] { cursor: progress; color: var(--text); }
-.la-act[aria-busy="true"] .la-disc { opacity: 0.7; animation: la-busy 1.2s ease-in-out infinite; }
+.la-act[aria-busy="true"] .la-disc { opacity: 0.7; animation: la-busy var(--dur-loop) var(--ease-drift) infinite; }
 @keyframes la-busy { 50% { opacity: 0.35; } }
 @media (prefers-reduced-motion: reduce) { .la-act[aria-busy="true"] .la-disc { animation: none; } }

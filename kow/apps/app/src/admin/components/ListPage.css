@@ -4,13 +4,13 @@
 .list-page .err { display: flex; align-items: center; gap: 12px; padding: 14px 16px; color: var(--muted); }
 .list-page .err svg, .list-page .banner svg { width: 14px; height: 14px; flex: none; }
 .list-page .err svg { color: var(--negative); }
-.list-page .empty { display: flex; align-items: center; justify-content: center; gap: 12px; min-height: 56px; border-radius: 14px; color: var(--muted); font-size: 15.5px; text-align: center; padding: 12px; flex-wrap: wrap; }
+.list-page .empty { display: flex; align-items: center; justify-content: center; gap: 12px; min-height: 56px; border-radius: 14px; color: var(--muted); font-size: var(--fs-md); text-align: center; padding: 12px; flex-wrap: wrap; }
 .list-page .empty .btn { flex: none; }
 /* The dashed box. An EmptyState (.kow-empty) has it on wide screens only: on a phone it fills the free height, centred
    and unboxed (pages.css). Same breakpoint as that phone rule, so the two never apply together. */
 .list-page .empty:where(:not(.kow-empty)) { border: 1px dashed var(--control); }
 @media (min-width: 761px) { .list-page .empty { border: 1px dashed var(--control); } }
-.list-page .banner { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; padding: 10px 16px; border-radius: 14px; background: rgba(229, 169, 59, 0.10); color: #fff; font-size: 15.5px; }
+.list-page .banner { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; padding: 10px 16px; border-radius: 14px; background: rgba(229, 169, 59, 0.10); color: #fff; font-size: var(--fs-md); }
 .list-page .banner svg { color: var(--warning); }
 .list-page .banner .btn { margin-left: auto; height: 28px; }
 .list-page .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -45,7 +45,7 @@
 /* A persisted narrow column truncates the label, never the pinned action column. */
 .live-table .pill { max-width: 100%; }
 .list-page .pill .pill-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.list-page .bar-l { grid-column: 1 / -1; display: flex; justify-content: space-between; color: var(--muted); font-size: 15.5px; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.list-page .bar-l { grid-column: 1 / -1; display: flex; justify-content: space-between; color: var(--muted); font-size: var(--fs-md); margin-top: 4px; font-variant-numeric: tabular-nums; }
 .list-page .bar { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: #444; overflow: hidden; }
 .list-page .bar i { display: block; height: 100%; background: var(--scan); }
 .list-page .btn[disabled] { opacity: 0.6; cursor: progress; }
@@ -214,12 +214,12 @@
 .lib-preview .folder-entry.up { color: var(--muted); }
 .lib-preview .folder-dots { display: inline-block; width: 18px; text-align: center; font-weight: 600; letter-spacing: 0.1em; }
 .lib-preview .folder-picker .edit-actions { align-items: center; }
-.folder-skeleton { opacity: 0; animation: folder-skeleton-in var(--dur-base) var(--ease-out) 250ms forwards; }
+.folder-skeleton { opacity: 0; animation: folder-skeleton-in var(--dur-base) var(--ease-out) var(--dur-base) forwards; }
 .folder-skeleton li { display: flex; align-items: center; height: 38px; padding: 0 12px; }
 .folder-skeleton li span { height: 12px; border-radius: 6px; background: var(--active); animation: folder-skeleton-pulse var(--dur-loop) var(--ease-in-out) infinite; }
-.folder-skeleton li:nth-child(2) span { animation-delay: 120ms; }
-.folder-skeleton li:nth-child(3) span { animation-delay: 240ms; }
-.folder-skeleton li:nth-child(4) span { animation-delay: 360ms; }
+.folder-skeleton li:nth-child(2) span { animation-delay: var(--stagger-step); }
+.folder-skeleton li:nth-child(3) span { animation-delay: calc(var(--stagger-step) * 2); }
+.folder-skeleton li:nth-child(4) span { animation-delay: calc(var(--stagger-step) * 3); }
 }
 
 @keyframes folder-skeleton-in { to { opacity: 1; } }
