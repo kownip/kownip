@@ -1,7 +1,8 @@
 // Derived from InfiniDysk (MIT), https://github.com/infinidysk/infinidysk crates/nntp/src/client.rs at aef7af05. See LICENSES/infinidysk-MIT.txt.
+use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, RwLock, Weak};
 use std::time::{Duration, Instant};
 
 use tokio::sync::watch;
@@ -12,7 +13,7 @@ use super::connection::{validate_message_id, Endpoint, Progress};
 use super::downloads::Downloads;
 use super::metrics::{Meter, Metrics, Outcome, Unexpected, Workload};
 use super::missing::Missing;
-use super::pool::{join_all, Command, Failure, Pool, PoolConfig, Tag, STREAM_WAIT};
+use super::pool::{join_all, Account, Command, Failure, Pool, PoolConfig, Tag, STREAM_WAIT};
 use super::{ClientOptions, Error, Provider, Stage};
 
 /// Sees every body a request returns, with the message-id, who asked, and whether the
@@ -76,8 +77,10 @@ pub struct Client {
     /// Requests work on a snapshot, so a swap never cuts off transfers in flight; the old
     /// pools close once their last request finishes.
     providers: RwLock<Arc<[Entry]>>,
-    /// Serialises [`replace`](Self::replace) calls.
-    replacing: Mutex<()>,
+    /// The connection count of each provider key, kept while a pool or connection uses
+    /// it, so a key removed and added again still counts its old connections. The lock
+    /// also serialises [`replace`](Self::replace) calls.
+    accounts: Mutex<HashMap<String, Weak<Account>>>,
     missing: Missing,
     sink: Arc<OnceLock<BodySink>>,
     repairs: OnceLock<RepairLookup>,
@@ -130,7 +133,7 @@ impl Client {
             metrics,
             stream_wait,
             providers: RwLock::new(Arc::new([])),
-            replacing: Mutex::new(()),
+            accounts: Mutex::default(),
             missing: Missing::default(),
             sink: Arc::default(),
             repairs: OnceLock::new(),
@@ -144,10 +147,7 @@ impl Client {
     /// no connection idle; connections they still have count against the new pool of
     /// the same key until they close. On an error nothing changes.
     pub fn replace(&self, providers: impl IntoIterator<Item = Provider>) -> Result<(), Error> {
-        let _replacing = self
-            .replacing
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
+        let mut accounts = self.accounts.lock().unwrap_or_else(PoisonError::into_inner);
         let providers: Vec<Provider> = providers.into_iter().collect();
         let permits = providers
             .iter()
@@ -177,20 +177,18 @@ impl Client {
                 unexpected: Unexpected::default(),
             });
         }
-        let current = self.snapshot();
         for entry in &mut next {
-            if let Some(old) = current
-                .iter()
-                .find(|e| e.provider.key == entry.provider.key)
-            {
-                entry.pool.succeed(&old.pool);
+            let key = &entry.provider.key;
+            if let Some(account) = accounts.get(key).and_then(Weak::upgrade) {
+                entry.pool.join_account(account);
+            } else {
+                accounts.insert(key.clone(), Arc::downgrade(entry.pool.account()));
             }
         }
-        for old in current.iter() {
-            if !next.iter().any(|e| e.provider.key == old.provider.key) {
-                old.pool.retire();
-            }
+        for old in self.snapshot().iter() {
+            old.pool.retire();
         }
+        accounts.retain(|_, account| account.strong_count() > 0);
         *self
             .providers
             .write()

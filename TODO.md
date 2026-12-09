@@ -5,13 +5,25 @@ done, verified (its gate passes), committed and merged, **delete it from this
 file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 `docs/backlog.md`. An item needs its gate written before it starts.
 
-- [ ] **Lighter Home loading.** Continue Watching items carry what a card and the hero draw (`library_id`, `genres`,
+- [ ] **DP1. Default port 23976.** (Decided 2026-12-08: 23.976 fps; unassigned at IANA, and no app in the self-hosted
+  catalogs uses it. 8080 is the default of qBittorrent and SABnzbd.) One port serves the API, video and the web app
+  (`KOWNIP_SERVER_WEB_DIR`, `/app/`). (1) Replace the two `127.0.0.1:8080` defaults (`platform/config/mod.rs`,
+  `platform/config/settings.rs`) with one constant, `DEFAULT_HTTP_ADDR`; update the tests that expect the default and
+  the comment in `export/nfs/mod.rs`. (2) `api/openapi.yaml`: the default host and the `kownip.lan` and `.strm`
+  examples; the same address in `docs/backlog.md`. (3) In the kownip folder (not a repo): `dev`,
+  `.dev/phone-preview.sh`, `.dev/slow-proxy.mjs`, `AGENTS.md`, `.agents/notes/`. A running `./dev` stays on 8080 until
+  it restarts. (4) The SABnzbd and qBittorrent 8080 defaults stay, and so does vod's own debug server. Not in this
+  item: the default address is local only, so a Docker image or installer must set
+  `KOWNIP_SERVER_HTTP_ADDR=0.0.0.0:23976`. Gate: config and settings tests; moss started with no address set answers
+  `/healthz` on 23976; `make check`; then the kow item.
+
+- [ ] **H1. Lighter Home loading.** Continue Watching items carry what a card and the hero draw (`library_id`, `genres`,
   `poster_url`, `still_url`, `backdrop_url`, `logo_url`), so a client builds the row from one request. The series
   detail stops embedding each season's cast and crew (133 of 156 KB on a 4-season show; no client reads them) and
   counts episodes without loading them. Gate: progress and catalog tests for the new fields and the slimmer seasons;
   spec updated and re-pinned in kow; `make check`. Branch: perf/home-load, worktree: ../kownip-worktrees/home-load/moss
 
-- [ ] **One series row per show.** (Found 2026-11-28 on Jujutsu Kaisen: three rows for one TMDB id in one
+- [ ] **CT1. One series row per show.** (Found 2026-11-28 on Jujutsu Kaisen: three rows for one TMDB id in one
   library, made by imports before `ef3f9f6`; the user's title page was the newest row, while imports attach to the
   oldest, so a working grab looked like a failure.) (1) A library holds one series (or film) per TMDB id: a scan or
   import that would make a second row uses the first, and an existing duplicate is merged into the oldest row
@@ -21,12 +33,6 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
   (a second folder for the same TMDB id uses the first row; two existing rows merge with files, progress and
   history), a redownload test for the log level; spec if the target
   shape shows; `make check`.
-
-- [ ] **Fix the server-info tests broken by the passkeys switch** (found 2026-11-23, after `4f527ba`
-  "feat(signin): apply the public URL at once and add a passkeys switch"). `GET /api/v1/server` no longer returns
-  `passkeys` (it is null), so `server::tests::server_info_needs_no_sign_in` and
-  `server_info_reports_public_url_features` fail (`src/server/tests.rs` 1243, 1269). Decide whether the field moved
-  (then update the tests and the spec) or was dropped by mistake (then restore it). Gate: `make check` passes on main.
 
 - [ ] **L14 (moss). Acknowledged Lounge commands.** Every client command (`play`, `pause`, `seek`, `set_item`,
   `next_now`, `set_settings`, ...) carries `cid`, a counter per device. moss answers each one: `ack {cid, rev}`, also
@@ -69,7 +75,7 @@ into kow `main` as 0762dfd, refactor/merge-admin). Any kow segments work (admin 
   detection where community data passed the check" (off). Admin keys per server as secrets (for issue #7 only).
   Gate: stub-server tests (429, cache, refetch ages, budget, duration group); off means no network call; harness score
   per source; `make check`.
-- [ ] **Credits detection: small CNN frame classifier** (GitHub issue #8). A per-second credits score from a small
+- [ ] **S7. Credits detection: small CNN frame classifier** (GitHub issue #8). A per-second credits score from a small
   CNN over the end window, as one input to the detector (verifier for the card rule, sole source for movies and
   episodes with their own end music; audio matching stays first). Training code lives outside moss in
   `../kownip-credits-cnn/`; moss gets an ONNX model and a `tract` inference prototype in new files
@@ -164,6 +170,12 @@ time, after the current title-management and kow work. Each step keeps moss work
   obfuscated, PAR2-named, RAR, 7z and plain NZBs; an on-demand grab end to end on the fake server; a marker imported through one provider plays after
   that client is replaced by another provider; the Night of the
   Living Dead REMUX plays live; on starr one reader does at least 61 MB/s and a seek gets its first byte in under 0.3 s (nzbdav's numbers, design section 11); `cargo tree` shows no infinidysk; `make check`. Also: one `UsenetRuntime` that owns the engine's process-wide state (optimizations.md M-P1-5 group 1, moved here: the new engine gets it from the start; tune the reader preset windows on starr; the probe preset stays strict, and the derived AES key is stored as is (decided 2026-12-04).
+- [ ] **U4b (moss). Download clients: dependents for provider-free markers.** Merge with U4. Markers name no provider after U4, so
+  deleting a Usenet client, or changing its provider, leaves files without a source only when no Usenet provider is
+  left. Change the gone-source rule and the `dependents` count in `stream_sources.rs`, `client_redownload`, and the
+  spec text. The torrent rule stays. Gate: tests that deleting one of two Usenet clients counts 0 dependents, deleting
+  the last one counts every Usenet file, and changing the only client's provider counts 0; `make check`. The dialog
+  text is in `kow/TODO.md`.
 - [ ] **U5. Download mode.** Strict wide-window fetch to disk, PAR2 verify and repair (par2-rs), extraction (stored
   copy, rars, sevenz-rust2, external unrar fallback), keep-it from on-demand. Gate: download, repair and extract tests
   with missing blocks; a download uses more than 2 connections; on starr at least 95 MB/s on the baseline release (design section 11, SABnzbd did 105); `make check`.
@@ -273,18 +285,18 @@ Source: `optimizations.md` in this repo (local file; each item's section is the 
 entry in `kownip/docs/` (README section "Recording decisions, changes and verifications"). One commit per item on
 the branch; merge into `main` only when the user asks.
 
-- [ ] **Follow-ups decided 2026-12-04 (after the merge of the four optimization branches).** Gate per line; `make check`.
-  - [ ] `users::set_disabled` also revokes the user's OIDC refresh tokens (run the `SessionsRevoked` hooks), like the
+- [ ] **FU1. Follow-ups decided 2026-12-04 (after the merge of the four optimization branches).** Gate per line; `make check`.
+  - [ ] **FU1a.** `users::set_disabled` also revokes the user's OIDC refresh tokens (run the `SessionsRevoked` hooks), like the
     admin PATCH does. Gate: a test that disables through `set_disabled` and the refresh grant fails. (Opus)
   - [ ] SQL identifiers as enums (M-P3-7): `UserFlag`, `TitleTable` and the rest replace `&str` table/column
     parameters; reuse `kind.table()`. Same branch as the line above. Gate: no `&str` identifier reaches a `format!`
     SQL string; SQL text unchanged; `make check`. (Opus)
-  - [ ] Port the Linux localmount idle sweep to `platform::timer` (skipped in M-P1-3: it does not compile on macOS).
+  - [ ] **FU1b.** Port the Linux localmount idle sweep to `platform::timer` (skipped in M-P1-3: it does not compile on macOS).
     Gate: `cargo check --features fuse` and its tests in the local `rust:1.100.0-slim-bookworm` Docker image.
-  - [ ] `usenet::nntp`: health requests get a reserved share of 1-2 connections, so they cannot starve behind a long
+  - [ ] **FU1c.** `usenet::nntp`: health requests get a reserved share of 1-2 connections, so they cannot starve behind a long
     download queue (strict lanes stay for the rest). Gate: a pool test where health completes while downloads saturate.
-  - [ ] `usenet::nntp`: a TLS handshake test with a test-only `rcgen` certificate. Gate: the test passes.
-  - [ ] Run the x86_64 yEnc SIMD tests (SSE2, AVX2) on an x86 host (starr, in a Rust container, no providers) before U4.
+  - [ ] **FU1d.** `usenet::nntp`: a TLS handshake test with a test-only `rcgen` certificate. Gate: the test passes.
+  - [ ] **FU1e.** Run the x86_64 yEnc SIMD tests (SSE2, AVX2) on an x86 host (starr, in a Rust container, no providers) before U4.
     Gate: the yEnc fuzz and golden tests pass there.
 - [ ] **One calendar and HTTP-date implementation on `chrono`** (M-P3-4, Sonnet; after the 2026-12-04 merge). Gate: the
   five copies and two formatters replaced by `Timestamp` methods; a table test with the edge dates keeps the output bytes;
@@ -302,3 +314,78 @@ the branch; merge into `main` only when the user asks.
 - [ ] **Drop the prefix indexes on movies and series** (M-P2-5; a separate agent started by the user claims it with
   its branch and worktree). Gate: SQLite and Postgres query plans before and after, no plan worse; `cargo test
   platform::db` and `catalog::`; `make check` before merge.
+
+### Agreed 2026-12-08
+
+Spec: the section with the same id in `optimizations-ext.md` (local file). Read the decision line under its heading first.
+Take them in this order.
+
+- [ ] **M-X5. Retire the Go-parity layer** (Opus). Approved 2026-12-04. Together with M-X10. Plain `serde_json`, and fixtures
+  made by Rust with a documented command; update the "No Go" and fixture rules in `AGENTS.md` in the same change. A
+  `tests/*_parity.rs` file goes only when M-X12 covers its routes. Gate: each fixture diff reviewed (only escaping and number
+  form); `make check`; kow still works against it.
+- [ ] **M-X10. Replace the home-made router with axum's own** (Opus). With M-X5. Includes M-P3-6. Gate: a test that lists every
+  route as (method, pattern, access level), written before the switch, gives the same list after it; `make check`.
+  Branch: perf/optimization-high, worktree: /Users/littlerandom/development/kownip-worktrees/optimization-high/moss
+  Status (2026-12-08): the route list test (`a6f5095`) and stage A, axum does the matching (`77a02a7`), are committed and reviewed. Stage B,
+  handlers use extractors: `export/http.rs` is done (`e962a97`). Next: the extractor for the signed-in user, then `server/passkeys.rs`,
+  then the other modules. Plan and choices: `optimizations-ext.md`, M-X10. Nobody works on it now.
+  Before the merge: `make check`, and a real WebDAV client (Finder) against `/dav` and `/dav/`.
+- [ ] **M-X12. Check every answer against the API spec** (Sonnet). After M-X10. First measure what `app/contract_tests.rs` and
+  `server/job_result_spec_tests.rs` cover today. Gate: every route in the spec gets at least one request through the real
+  router, with status, content type and body checked against the schema; `make check`.
+- [ ] **M-X11. HTTPS as an admin setting, with HTTP/2 when it is on** (Opus). Approved 2026-12-04. After M-X10. The report says
+  port 8443; confirm it with the user, because DP1 changes the default HTTP port. The kow settings group follows when the spec
+  is re-pinned. Gate: tests with a generated certificate for HTTP/1.1, HTTP/2, a WebSocket over both, a certificate reload and
+  a bad certificate at start; `make check`.
+- [ ] **M-X1. Run all background work from one place** (Opus). After M-X12. Includes M-X6. Decided: timed work an admin would
+  follow is a job in the existing jobs feature, the download queue refresh and the request retry sweep too; no separate
+  runtime list; a run that found nothing to do leaves no history; "Run now" for each schedule. kow K-X7 is the page. Gate:
+  each timer keeps its period and first run (paused-clock tests); an idle hour of refreshes adds no finished job, and a
+  download client that stays down does not fill the history; a refresh starts on time during a library scan; shutdown names
+  what still runs; `make check`.
+  The code and its tests can go ahead. Checks with real downloads wait until the user is home (2026-12-08, other IP address).
+- [ ] **M-X2. One database driver** (Opus). The index part is one change with vod V-X6. Then the file locator and the logs
+  database (it stays a separate file). `rusqlite` stays only for reading a Plex database, and the `postgres` crate goes. Gate:
+  SQLite and Postgres tests; cold start and seek times before and after; `make check`.
+- [ ] **M-X4. Let the server announce changes** (Opus). After M-X1, with kow K-X1. A WebSocket with ids only, published from
+  `Tx::commit`; it replaces `platform/hooks.rs`. Start with jobs, the queue, grabs and requests. Gate: a user never gets an
+  admin's or another user's events; the stream closes when the session ends; `reset` after a reconnect; checked at home and
+  through the public address; `make check`.
+  The code and its tests can go ahead. Checks with real downloads wait until the user is home (2026-12-08, other IP address).
+- [ ] **M-X9. Improve how moss reads on-demand videos** (Opus). After U4 and V-X1, with V-X4. Measure first, then design to the
+  numbers. Gate: time to first byte and blocked threads before and after; never more than the configured connections (the
+  account limit is 100 over all clients); the Usenet tests; a manual play test; `make check`.
+  **On hold until the user is home** (2026-12-08): the house they are in has a different IP address, so Usenet and downloads do not work.
+- [ ] **M-X3. Let each feature bring its own routes** (Sonnet). After M-X10 and M-X1. One feature per commit. Gate: the route list
+  of M-X10 does not change; `make check`.
+- [ ] **M-P3-5. Split the longest files** (Sonnet; Opus for `App::new`). Moves only, one file per commit. `server/mod.rs` is done by
+  M-X10 and M-X3; `lounge/room.rs` waits for Lounge step L14. Gate: `make check` after each file.
+- [ ] **M-X8. Make a wrong start-up order impossible** (Opus). After M-X1, M-X3 and the `App::new` part of M-P3-5. M-X1, M-X3 and M-X8
+  all change `app/mod.rs`: never at the same time. Gate: registering a task kind after the scheduler starts does not compile;
+  the start-up tests; `make check`.
+- [ ] **M-P3-1. Remove needless comments** (Sonnet). Last, after M-P3-5. One module per commit. Gate: `cargo doc --no-deps` has no
+  warnings; a review of every change; `make check`.
+
+Not to build: **M-X7** (the "has this page changed?" shortcut). Look again only if a profile shows that browsing is slow.
+
+### Then: make vod a native part of moss
+
+- [ ] **VM1. Design review: vod inside moss** (several reviewers, then the user decides). After the items above and section 4 of
+  `vod/TODO.md`. Decided 2026-12-08: vod ends as a module of moss, not a crate and not a copied-in repo. The user wants a full
+  examination first. No code moves before the user approves the design. Questions:
+  - **Run natively.** What does vod look like if it is written as moss code: threads, cancellation, errors, settings, logs, metrics,
+    HTTP? Does `src/vodengine/` (the adapter) still have a purpose? Which parsing stays synchronous, and why?
+  - **Share resources.** Database, caches and memory limits, open files and Usenet connections, ffmpeg processes (V-X3), disk and
+    CPU limits. Which of them do moss and vod each have today?
+  - **Jobs.** Which vod work fits the jobs feature (probing, MKV indexes, hardware checks, removing old indexes, converting ahead of
+    time)? `kownip/docs/task-scheduler.md` says that live playback and live conversion are not tasks, because a viewer waits and
+    the work cannot be queued. Check that rule again. Should background jobs slow down while someone watches?
+  - **Merge the code.** What do both do (file parsing, subtitles, ranges, process handling, `look_path`)? Keep which version? What
+    can be deleted?
+  - **Keep it safe.** How the goldens, the fuzz targets and `vod-test` run afterwards, what builds cost (measure), how git history
+    moves, and what happens to open vod work (`fix/mkv-open-gop-lead`, 3 stashes, 51 unmerged branches on 2026-12-08).
+
+  Gate: independent reviews by at least three agents, each from a different angle, with claims checked against the code; one design
+  in `kownip/docs/` with the options, a recommendation, measurements and steps that each keep playback working; approved by the
+  user. The steps then become items here, each with its own gate.

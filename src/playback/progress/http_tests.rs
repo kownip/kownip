@@ -482,3 +482,61 @@ async fn resume_lookup() {
 fn kinds() -> (&'static str, &'static str) {
     (KIND_MOVIE, KIND_EPISODE)
 }
+
+#[tokio::test]
+async fn a_late_save_does_not_replace_a_newer_one_from_the_same_player() {
+    let env = Env::new().await;
+    // (name, position, player, stored position after it)
+    for (name, position, player, stored) in [
+        ("first", 2000, r#","player":{"id":"a","seq":2}"#, 2000),
+        ("late", 4000, r#","player":{"id":"a","seq":1}"#, 2000),
+        ("repeated", 4000, r#","player":{"id":"a","seq":2}"#, 2000),
+        (
+            "newer, seeked back",
+            1000,
+            r#","player":{"id":"a","seq":3}"#,
+            1000,
+        ),
+        (
+            "another player",
+            5000,
+            r#","player":{"id":"b","seq":1}"#,
+            5000,
+        ),
+        ("no order", 6000, "", 6000),
+        (
+            "after no order",
+            3000,
+            r#","player":{"id":"b","seq":2}"#,
+            3000,
+        ),
+    ] {
+        let body = format!(r#"{{"position_ms":{position},"duration_ms":10000{player}}}"#);
+        let (status, raw) = env
+            .do_request("PUT", "/api/v1/items/m1/progress", &body)
+            .await;
+        assert_eq!(status, 200, "{name}");
+        assert_eq!(decode(&raw)["position_ms"], stored, "{name}: answer");
+        let (_, raw) = env.do_request("GET", "/api/v1/items/m1/progress", "").await;
+        assert_eq!(decode(&raw)["position_ms"], stored, "{name}: stored");
+    }
+}
+
+#[tokio::test]
+async fn a_save_with_half_an_order_or_a_bad_player_id_is_rejected() {
+    let env = Env::new().await;
+    let long = format!(r#"{{"id":"{}","seq":1}}"#, "a".repeat(65));
+    for player in [
+        r#"{"id":"a"}"#,
+        r#"{"seq":1}"#,
+        r#"{"id":"","seq":1}"#,
+        &long,
+    ] {
+        let body = format!(r#"{{"position_ms":1,"duration_ms":10,"player":{player}}}"#);
+        let (status, raw) = env
+            .do_request("PUT", "/api/v1/items/m1/progress", &body)
+            .await;
+        assert_eq!(status, 400, "{player}");
+        assert_eq!(error_code(&raw), "invalid_json", "{player}");
+    }
+}

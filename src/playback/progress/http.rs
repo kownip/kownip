@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use super::items::{Items, Summary};
 use super::row::{self, MAX_CONTINUE_SCAN};
 use super::thresholds::{self, Thresholds};
-use super::{Error, Store, KIND_EPISODE};
+use super::{Error, SaveOrder, Store, KIND_EPISODE};
 use crate::catalog;
 use crate::platform::api::{self, Failure};
 use crate::platform::db;
@@ -192,7 +192,10 @@ impl Handler {
             watched,
             updated_at: Timestamp::ZERO,
         };
-        self.store.upsert(entry.clone()).await.map_err(internal)?;
+        self.store
+            .save(entry.clone(), body.player.as_ref())
+            .await
+            .map_err(internal)?;
         let stored = self
             .store
             .get(&entry.user_id, &entry.owner_kind, &entry.owner_id)
@@ -340,6 +343,8 @@ struct PutBody {
     file_id: String,
     #[serde(default)]
     watched: Option<bool>,
+    #[serde(default)]
+    player: Option<SaveOrder>,
 }
 
 #[derive(Debug, Serialize)]
