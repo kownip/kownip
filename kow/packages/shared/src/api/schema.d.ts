@@ -4484,6 +4484,9 @@ export interface paths {
          *     - `request` (administrators, and the user who made it): a request was
          *       made, or changed state, scope, options or search (`listRequests`,
          *       `getRequest`).
+         *     - `preference` (the signed-in user only, not administrators): the user
+         *       saved or cleared a preference, from any device. The id is the key
+         *       (`getPreference`); refetch it.
          *
          *     The client sends no data: a text or binary frame closes the socket
          *     with 1003, and more than 1 KiB closes it with 1009. The server sends
@@ -5416,61 +5419,72 @@ export interface paths {
             header?: never;
             path: {
                 /**
-                 * @description The preference: `subtitle-style`, `appearance`
-                 *     (`{"version": 1, "scheme": "ocean"}`, room for more appearance settings
-                 *     in the same document), `audio-language` or
-                 *     `subtitle-language` (`{"version": 1, "language": "en"}`), or `playback`,
-                 *     the playback document, or `item-subtitle-{item_id}` for a per-item subtitle choice
-                 *     (up to 256 bytes; item IDs contain letters, digits, underscores or hyphens).
-                 *     `series-playback-{series_id}` stores per-user series defaults (up to 256 bytes),
-                 *     for example `{"version":1,"audioLanguage":"ja","subtitleLanguage":"en"}`.
-                 *     Both language fields are optional. They override the account defaults for that
-                 *     series; a subtitle language enables subtitles for its episodes. Explicit
-                 *     playback request choices take precedence. The user settings registry names
-                 *     (`user.settings.subtitles.style`, `user.settings.playback.autoplay_next_episode`, ...;
-                 *     see `listUserSettings`) are accepted as aliases. Any other key answers 404
+                 * @description The preference. Each key has one document shape (the schema named
+                 *     after it, `AppearancePreference` and so on); `putPreference` checks
+                 *     it and refuses anything else (400 `invalid_preference`, with
+                 *     `details.field` naming the field). Any other key answers 404
                  *     `unknown_preference`.
                  *
-                 *     `playback` is one document for the playback settings:
-                 *     `{"version": 1, "audio": {"language": "ja"}, "subtitles": {"mode": "foreign_only", "language": "en"}, "autoplay_next_episode": true}`.
-                 *     It is opaque except for the three fields kownip reads when it picks
-                 *     tracks for playback: `audio.language`, `subtitles.mode` and
-                 *     `subtitles.language`. Those are the only fields kownip acts on. Every
-                 *     other field, including `autoplay_next_episode`, is read by clients, not
-                 *     kownip. Each field is optional.
-                 *     - `audio.language` and `subtitles.language`: an ISO 639 code, or
-                 *       `original`, the language of the file's default audio track (no
-                 *       language when the file has none).
-                 *     - `subtitles.mode`: `off`, `foreign_only` (subtitles show only when the
-                 *       chosen audio is not in `subtitles.language`; with no language they
-                 *       stay off) or `always`.
-                 *     Playback takes the request's own `preferences` first, then this
-                 *     document field by field, then the older `audio-language` and
-                 *     `subtitle-language` keys for a language the document leaves out, then
-                 *     the server defaults. A document kownip cannot read (not an object, a
-                 *     field of the wrong type or value, or no `version` of at least 1) is
-                 *     ignored by playback, which uses the next source instead.
+                 *     | Key | Follows the user | Document (`version` is always 1; every field is optional) |
+                 *     |---|---|---|
+                 *     | `appearance` | yes | `scheme`, `cardSize`, `keyboardHelpButton`, `keyboardTipsDisabled` |
+                 *     | `subtitle-style` | yes (the account layer; a device's own layer stays on the device) | `preset`, `account` |
+                 *     | `playback` | yes | `audio.language`, `subtitles.mode`, `subtitles.language`, `autoplay_next_episode` |
+                 *     | `audio-language`, `subtitle-language` | yes (older than `playback`) | `language` |
+                 *     | `item-subtitle-{item_id}` | yes | `pick`, `fileId`, `audioLanguage` |
+                 *     | `series-playback-{series_id}` | yes | `audioLanguage`, `subtitleLanguage` |
+                 *     | `browse` | yes | `pinnedLibraries`, `searchView` |
+                 *     | `swipe-actions` | yes | `leftShort`, `leftLong`, `rightShort`, `rightLong` |
+                 *     | `recent-searches` | yes | `items` |
+                 *     | `admin-portal` | yes | `refreshSeconds`, `showAdvancedSettings` |
+                 *
+                 *     IDs (`item_id`, `series_id`) contain letters, digits, underscores or
+                 *     hyphens, up to 128 characters. The user settings registry names
+                 *     (`user.settings.subtitles.style`, `user.settings.playback.autoplay_next_episode`, ...;
+                 *     see `listUserSettings`) are accepted as aliases for their keys.
+                 *
+                 *     The documents of one user may hold 2 MiB of characters together.
+                 *
+                 *     Playback reads `playback`, the per-series and per-item keys, and the
+                 *     language keys when it picks tracks: `audio.language` and
+                 *     `subtitles.language` are an ISO 639 code, or `original` (the language
+                 *     of the file's default audio track; no language when the file has
+                 *     none), or `none`; `subtitles.mode` is `off`, `foreign_only`
+                 *     (subtitles show only when the chosen audio is not in
+                 *     `subtitles.language`; with no language they stay off) or `always`.
+                 *     Playback takes the request's own `preferences` first, then the
+                 *     per-item choice, then the series defaults, then `playback`, then the
+                 *     older language keys for a language `playback` leaves out, then the
+                 *     server defaults. A stored document playback cannot read (written
+                 *     before the shapes were checked) is ignored and playback uses the
+                 *     next source.
+                 *
+                 *     A save or a clear sends the event `preference` (id: the key) to the
+                 *     user's own event stream (`connectEvents`), so another device
+                 *     refetches. No other user hears of it, administrators included.
                  */
-                key: string;
+                key: ("appearance" | "subtitle-style" | "playback" | "audio-language" | "subtitle-language" | "browse" | "swipe-actions" | "recent-searches" | "admin-portal" | "user.settings.subtitles.style" | "user.settings.playback.audio_language" | "user.settings.playback.subtitle_language" | "user.settings.playback.autoplay_next_episode" | "user.settings.appearance.scheme") | string;
             };
             cookie?: never;
         };
         /**
          * Get one of the signed-in user's preferences
          * @description The document the user saved under `key`, so it follows them to any
-         *     device. kownip returns it as it was saved and does not read inside it.
+         *     device, as it was saved (its shape is the one `putPreference` checks).
          */
         get: operations["getPreference"];
         /**
          * Save one of the signed-in user's preferences
-         * @description Replaces what was stored. `value` must be a JSON object with a
-         *     whole-number `version` of at least 1, and no larger than 8 KiB for
-         *     `subtitle-style` and `playback`, 2 KiB for `appearance`, and 64 bytes
-         *     for the language keys, and 256 bytes for an `item-subtitle-{item_id}` or `series-playback-{series_id}` key. kownip checks only that; the client that owns the
-         *     document defines the rest, so the shape can change without a kownip
-         *     release. The fields of `playback` that kownip reads are described on the
-         *     `key` parameter; kownip does not check their values when it stores them,
-         *     and playback ignores a document whose fields it cannot use.
+         * @description Replaces what was stored. `value` must be a JSON object that has
+         *     the shape of its key (the `key` parameter lists them; the schemas are
+         *     `AppearancePreference`, `SubtitleStylePreference`, ...): `version` 1,
+         *     and only the fields that shape names, each with its type, range or set
+         *     of values. A field the shape does not name is refused. Size limits:
+         *     256 bytes for `swipe-actions` and the series and item keys, 128 for
+         *     `admin-portal`, 64 for the language keys, 512 for `appearance`, 1 KiB
+         *     for `playback`, 2 KiB for `subtitle-style` and 16 KiB for `browse` and
+         *     `recent-searches`. All of one user's documents together may hold 2 MiB of
+         *     characters.
          */
         put: operations["putPreference"];
         post?: never;
@@ -7076,10 +7090,10 @@ export interface components {
             /** @enum {string} */
             t: "change";
             /**
-             * @description `job` and `grab` reach administrators only; `request` reaches administrators and the user who made it.
+             * @description `job` and `grab` reach administrators only; `request` reaches administrators and the user who made it; `preference` reaches only the user it belongs to.
              * @enum {string}
              */
-            kind: "job" | "grab" | "request";
+            kind: "job" | "grab" | "request" | "preference";
             /** @description The changed rows, each once. */
             ids: string[];
         } | {
@@ -9768,21 +9782,137 @@ export interface components {
         };
         Preference: {
             key: string;
-            /** @description The saved document. It has a `version`; everything else belongs to the client. */
-            value: {
-                version: number;
-            } & {
-                [key: string]: unknown;
-            };
+            /** @description The saved document, in the shape of its key (see the `key` parameter of `getPreference`). */
+            value: components["schemas"]["AppearancePreference"] | components["schemas"]["SubtitleStylePreference"] | components["schemas"]["PlaybackPreference"] | components["schemas"]["LanguagePreference"] | components["schemas"]["ItemSubtitlePreference"] | components["schemas"]["SeriesPlaybackPreference"] | components["schemas"]["BrowsePreference"] | components["schemas"]["SwipeActionsPreference"] | components["schemas"]["RecentSearchesPreference"] | components["schemas"]["AdminPortalPreference"];
             /** Format: date-time */
             updated_at: string;
         };
         PreferenceUpdate: {
-            value: {
-                version: number;
-            } & {
-                [key: string]: unknown;
+            /** @description The document, in the shape of its key (see the `key` parameter of `putPreference`). */
+            value: components["schemas"]["AppearancePreference"] | components["schemas"]["SubtitleStylePreference"] | components["schemas"]["PlaybackPreference"] | components["schemas"]["LanguagePreference"] | components["schemas"]["ItemSubtitlePreference"] | components["schemas"]["SeriesPlaybackPreference"] | components["schemas"]["BrowsePreference"] | components["schemas"]["SwipeActionsPreference"] | components["schemas"]["RecentSearchesPreference"] | components["schemas"]["AdminPortalPreference"];
+        };
+        /** @description `original`, `none`, or a language code such as `en`, `jpn` or `pt-BR`. */
+        PreferenceLanguage: string;
+        PreferenceColor: string;
+        /** @enum {string} */
+        SwipeAction: "none" | "play" | "restart" | "watched" | "search";
+        /** @description Key `appearance`. */
+        AppearancePreference: {
+            /** @enum {integer} */
+            version: 1;
+            /** @enum {string} */
+            scheme?: "moss" | "ocean" | "canyon" | "nebula" | "blossom";
+            /**
+             * @description The poster size.
+             * @enum {string}
+             */
+            cardSize?: "compact" | "medium" | "large" | "x-large";
+            /** @description Whether the floating keyboard help button shows. */
+            keyboardHelpButton?: boolean;
+            keyboardTipsDisabled?: boolean;
+        };
+        SubtitleStyleOverrides: {
+            /** @description Text height as a percent of the video height. */
+            size?: number;
+            /** @enum {string} */
+            font?: "sans" | "serif" | "rounded" | "mono" | "dyslexia";
+            color?: components["schemas"]["PreferenceColor"];
+            /** @enum {string} */
+            edge?: "none" | "outline" | "outline-shadow" | "shadow" | "raised";
+            edgeColor?: components["schemas"]["PreferenceColor"];
+            edgeSize?: number;
+            edgeAngle?: number;
+            position?: number;
+            overrideEmbedded?: boolean;
+            background?: {
+                color?: components["schemas"]["PreferenceColor"];
+                opacity?: number;
+                padding?: number;
             };
+        };
+        /** @description Key `subtitle-style`. The account's style; the layer of one device is not stored. */
+        SubtitleStylePreference: {
+            /** @enum {integer} */
+            version: 1;
+            preset?: string;
+            account?: components["schemas"]["SubtitleStyleOverrides"];
+        };
+        /** @description Key `playback`. Playback reads `audio.language`, `subtitles.mode` and `subtitles.language`; clients read `autoplay_next_episode`. */
+        PlaybackPreference: {
+            /** @enum {integer} */
+            version: 1;
+            audio?: {
+                language?: components["schemas"]["PreferenceLanguage"];
+            };
+            subtitles?: {
+                /** @enum {string} */
+                mode?: "off" | "foreign_only" | "always";
+                language?: components["schemas"]["PreferenceLanguage"];
+            };
+            autoplay_next_episode?: boolean;
+        };
+        /** @description Keys `audio-language` and `subtitle-language`. */
+        LanguagePreference: {
+            /** @enum {integer} */
+            version: 1;
+            language?: components["schemas"]["PreferenceLanguage"];
+        };
+        /** @description Key `item-subtitle-{item_id}`. `pick` has exactly one of its fields. */
+        ItemSubtitlePreference: {
+            /** @enum {integer} */
+            version: 1;
+            pick?: {
+                /** @enum {boolean} */
+                off?: true;
+                track?: number;
+                burn?: number;
+            };
+            /** @description The file the track numbers belong to. */
+            fileId?: string;
+            audioLanguage?: components["schemas"]["PreferenceLanguage"];
+        };
+        /** @description Key `series-playback-{series_id}`. The defaults for every episode of the series. */
+        SeriesPlaybackPreference: {
+            /** @enum {integer} */
+            version: 1;
+            audioLanguage?: components["schemas"]["PreferenceLanguage"];
+            subtitleLanguage?: components["schemas"]["PreferenceLanguage"];
+        };
+        /** @description Key `browse`. */
+        BrowsePreference: {
+            /** @enum {integer} */
+            version: 1;
+            /** @description The libraries pinned to Browse, in order. */
+            pinnedLibraries?: string[];
+            /** @enum {string} */
+            searchView?: "list" | "cards";
+        };
+        /** @description Key `swipe-actions`. What a swipe across an episode row does. */
+        SwipeActionsPreference: {
+            /** @enum {integer} */
+            version: 1;
+            leftShort?: components["schemas"]["SwipeAction"];
+            leftLong?: components["schemas"]["SwipeAction"];
+            rightShort?: components["schemas"]["SwipeAction"];
+            rightLong?: components["schemas"]["SwipeAction"];
+        };
+        /** @description Key `recent-searches`. */
+        RecentSearchesPreference: {
+            /** @enum {integer} */
+            version: 1;
+            /** @description The searches, newest first. A blank one is refused. */
+            items?: string[];
+        };
+        /** @description Key `admin-portal`. */
+        AdminPortalPreference: {
+            /** @enum {integer} */
+            version: 1;
+            /**
+             * @description Seconds between refreshes of the portal's lists; 0 is off.
+             * @enum {integer}
+             */
+            refreshSeconds?: 0 | 5 | 15 | 60;
+            showAdvancedSettings?: boolean;
         };
         /** @description What a Usenet client's fast start store holds. */
         FastStartStats: {
@@ -19681,42 +19811,51 @@ export interface operations {
             header?: never;
             path: {
                 /**
-                 * @description The preference: `subtitle-style`, `appearance`
-                 *     (`{"version": 1, "scheme": "ocean"}`, room for more appearance settings
-                 *     in the same document), `audio-language` or
-                 *     `subtitle-language` (`{"version": 1, "language": "en"}`), or `playback`,
-                 *     the playback document, or `item-subtitle-{item_id}` for a per-item subtitle choice
-                 *     (up to 256 bytes; item IDs contain letters, digits, underscores or hyphens).
-                 *     `series-playback-{series_id}` stores per-user series defaults (up to 256 bytes),
-                 *     for example `{"version":1,"audioLanguage":"ja","subtitleLanguage":"en"}`.
-                 *     Both language fields are optional. They override the account defaults for that
-                 *     series; a subtitle language enables subtitles for its episodes. Explicit
-                 *     playback request choices take precedence. The user settings registry names
-                 *     (`user.settings.subtitles.style`, `user.settings.playback.autoplay_next_episode`, ...;
-                 *     see `listUserSettings`) are accepted as aliases. Any other key answers 404
+                 * @description The preference. Each key has one document shape (the schema named
+                 *     after it, `AppearancePreference` and so on); `putPreference` checks
+                 *     it and refuses anything else (400 `invalid_preference`, with
+                 *     `details.field` naming the field). Any other key answers 404
                  *     `unknown_preference`.
                  *
-                 *     `playback` is one document for the playback settings:
-                 *     `{"version": 1, "audio": {"language": "ja"}, "subtitles": {"mode": "foreign_only", "language": "en"}, "autoplay_next_episode": true}`.
-                 *     It is opaque except for the three fields kownip reads when it picks
-                 *     tracks for playback: `audio.language`, `subtitles.mode` and
-                 *     `subtitles.language`. Those are the only fields kownip acts on. Every
-                 *     other field, including `autoplay_next_episode`, is read by clients, not
-                 *     kownip. Each field is optional.
-                 *     - `audio.language` and `subtitles.language`: an ISO 639 code, or
-                 *       `original`, the language of the file's default audio track (no
-                 *       language when the file has none).
-                 *     - `subtitles.mode`: `off`, `foreign_only` (subtitles show only when the
-                 *       chosen audio is not in `subtitles.language`; with no language they
-                 *       stay off) or `always`.
-                 *     Playback takes the request's own `preferences` first, then this
-                 *     document field by field, then the older `audio-language` and
-                 *     `subtitle-language` keys for a language the document leaves out, then
-                 *     the server defaults. A document kownip cannot read (not an object, a
-                 *     field of the wrong type or value, or no `version` of at least 1) is
-                 *     ignored by playback, which uses the next source instead.
+                 *     | Key | Follows the user | Document (`version` is always 1; every field is optional) |
+                 *     |---|---|---|
+                 *     | `appearance` | yes | `scheme`, `cardSize`, `keyboardHelpButton`, `keyboardTipsDisabled` |
+                 *     | `subtitle-style` | yes (the account layer; a device's own layer stays on the device) | `preset`, `account` |
+                 *     | `playback` | yes | `audio.language`, `subtitles.mode`, `subtitles.language`, `autoplay_next_episode` |
+                 *     | `audio-language`, `subtitle-language` | yes (older than `playback`) | `language` |
+                 *     | `item-subtitle-{item_id}` | yes | `pick`, `fileId`, `audioLanguage` |
+                 *     | `series-playback-{series_id}` | yes | `audioLanguage`, `subtitleLanguage` |
+                 *     | `browse` | yes | `pinnedLibraries`, `searchView` |
+                 *     | `swipe-actions` | yes | `leftShort`, `leftLong`, `rightShort`, `rightLong` |
+                 *     | `recent-searches` | yes | `items` |
+                 *     | `admin-portal` | yes | `refreshSeconds`, `showAdvancedSettings` |
+                 *
+                 *     IDs (`item_id`, `series_id`) contain letters, digits, underscores or
+                 *     hyphens, up to 128 characters. The user settings registry names
+                 *     (`user.settings.subtitles.style`, `user.settings.playback.autoplay_next_episode`, ...;
+                 *     see `listUserSettings`) are accepted as aliases for their keys.
+                 *
+                 *     The documents of one user may hold 2 MiB of characters together.
+                 *
+                 *     Playback reads `playback`, the per-series and per-item keys, and the
+                 *     language keys when it picks tracks: `audio.language` and
+                 *     `subtitles.language` are an ISO 639 code, or `original` (the language
+                 *     of the file's default audio track; no language when the file has
+                 *     none), or `none`; `subtitles.mode` is `off`, `foreign_only`
+                 *     (subtitles show only when the chosen audio is not in
+                 *     `subtitles.language`; with no language they stay off) or `always`.
+                 *     Playback takes the request's own `preferences` first, then the
+                 *     per-item choice, then the series defaults, then `playback`, then the
+                 *     older language keys for a language `playback` leaves out, then the
+                 *     server defaults. A stored document playback cannot read (written
+                 *     before the shapes were checked) is ignored and playback uses the
+                 *     next source.
+                 *
+                 *     A save or a clear sends the event `preference` (id: the key) to the
+                 *     user's own event stream (`connectEvents`), so another device
+                 *     refetches. No other user hears of it, administrators included.
                  */
-                key: string;
+                key: ("appearance" | "subtitle-style" | "playback" | "audio-language" | "subtitle-language" | "browse" | "swipe-actions" | "recent-searches" | "admin-portal" | "user.settings.subtitles.style" | "user.settings.playback.audio_language" | "user.settings.playback.subtitle_language" | "user.settings.playback.autoplay_next_episode" | "user.settings.appearance.scheme") | string;
             };
             cookie?: never;
         };
@@ -19749,42 +19888,51 @@ export interface operations {
             header?: never;
             path: {
                 /**
-                 * @description The preference: `subtitle-style`, `appearance`
-                 *     (`{"version": 1, "scheme": "ocean"}`, room for more appearance settings
-                 *     in the same document), `audio-language` or
-                 *     `subtitle-language` (`{"version": 1, "language": "en"}`), or `playback`,
-                 *     the playback document, or `item-subtitle-{item_id}` for a per-item subtitle choice
-                 *     (up to 256 bytes; item IDs contain letters, digits, underscores or hyphens).
-                 *     `series-playback-{series_id}` stores per-user series defaults (up to 256 bytes),
-                 *     for example `{"version":1,"audioLanguage":"ja","subtitleLanguage":"en"}`.
-                 *     Both language fields are optional. They override the account defaults for that
-                 *     series; a subtitle language enables subtitles for its episodes. Explicit
-                 *     playback request choices take precedence. The user settings registry names
-                 *     (`user.settings.subtitles.style`, `user.settings.playback.autoplay_next_episode`, ...;
-                 *     see `listUserSettings`) are accepted as aliases. Any other key answers 404
+                 * @description The preference. Each key has one document shape (the schema named
+                 *     after it, `AppearancePreference` and so on); `putPreference` checks
+                 *     it and refuses anything else (400 `invalid_preference`, with
+                 *     `details.field` naming the field). Any other key answers 404
                  *     `unknown_preference`.
                  *
-                 *     `playback` is one document for the playback settings:
-                 *     `{"version": 1, "audio": {"language": "ja"}, "subtitles": {"mode": "foreign_only", "language": "en"}, "autoplay_next_episode": true}`.
-                 *     It is opaque except for the three fields kownip reads when it picks
-                 *     tracks for playback: `audio.language`, `subtitles.mode` and
-                 *     `subtitles.language`. Those are the only fields kownip acts on. Every
-                 *     other field, including `autoplay_next_episode`, is read by clients, not
-                 *     kownip. Each field is optional.
-                 *     - `audio.language` and `subtitles.language`: an ISO 639 code, or
-                 *       `original`, the language of the file's default audio track (no
-                 *       language when the file has none).
-                 *     - `subtitles.mode`: `off`, `foreign_only` (subtitles show only when the
-                 *       chosen audio is not in `subtitles.language`; with no language they
-                 *       stay off) or `always`.
-                 *     Playback takes the request's own `preferences` first, then this
-                 *     document field by field, then the older `audio-language` and
-                 *     `subtitle-language` keys for a language the document leaves out, then
-                 *     the server defaults. A document kownip cannot read (not an object, a
-                 *     field of the wrong type or value, or no `version` of at least 1) is
-                 *     ignored by playback, which uses the next source instead.
+                 *     | Key | Follows the user | Document (`version` is always 1; every field is optional) |
+                 *     |---|---|---|
+                 *     | `appearance` | yes | `scheme`, `cardSize`, `keyboardHelpButton`, `keyboardTipsDisabled` |
+                 *     | `subtitle-style` | yes (the account layer; a device's own layer stays on the device) | `preset`, `account` |
+                 *     | `playback` | yes | `audio.language`, `subtitles.mode`, `subtitles.language`, `autoplay_next_episode` |
+                 *     | `audio-language`, `subtitle-language` | yes (older than `playback`) | `language` |
+                 *     | `item-subtitle-{item_id}` | yes | `pick`, `fileId`, `audioLanguage` |
+                 *     | `series-playback-{series_id}` | yes | `audioLanguage`, `subtitleLanguage` |
+                 *     | `browse` | yes | `pinnedLibraries`, `searchView` |
+                 *     | `swipe-actions` | yes | `leftShort`, `leftLong`, `rightShort`, `rightLong` |
+                 *     | `recent-searches` | yes | `items` |
+                 *     | `admin-portal` | yes | `refreshSeconds`, `showAdvancedSettings` |
+                 *
+                 *     IDs (`item_id`, `series_id`) contain letters, digits, underscores or
+                 *     hyphens, up to 128 characters. The user settings registry names
+                 *     (`user.settings.subtitles.style`, `user.settings.playback.autoplay_next_episode`, ...;
+                 *     see `listUserSettings`) are accepted as aliases for their keys.
+                 *
+                 *     The documents of one user may hold 2 MiB of characters together.
+                 *
+                 *     Playback reads `playback`, the per-series and per-item keys, and the
+                 *     language keys when it picks tracks: `audio.language` and
+                 *     `subtitles.language` are an ISO 639 code, or `original` (the language
+                 *     of the file's default audio track; no language when the file has
+                 *     none), or `none`; `subtitles.mode` is `off`, `foreign_only`
+                 *     (subtitles show only when the chosen audio is not in
+                 *     `subtitles.language`; with no language they stay off) or `always`.
+                 *     Playback takes the request's own `preferences` first, then the
+                 *     per-item choice, then the series defaults, then `playback`, then the
+                 *     older language keys for a language `playback` leaves out, then the
+                 *     server defaults. A stored document playback cannot read (written
+                 *     before the shapes were checked) is ignored and playback uses the
+                 *     next source.
+                 *
+                 *     A save or a clear sends the event `preference` (id: the key) to the
+                 *     user's own event stream (`connectEvents`), so another device
+                 *     refetches. No other user hears of it, administrators included.
                  */
-                key: string;
+                key: ("appearance" | "subtitle-style" | "playback" | "audio-language" | "subtitle-language" | "browse" | "swipe-actions" | "recent-searches" | "admin-portal" | "user.settings.subtitles.style" | "user.settings.playback.audio_language" | "user.settings.playback.subtitle_language" | "user.settings.playback.autoplay_next_episode" | "user.settings.appearance.scheme") | string;
             };
             cookie?: never;
         };
@@ -19803,7 +19951,7 @@ export interface operations {
                     "application/json": components["schemas"]["Preference"];
                 };
             };
-            /** @description Not a JSON object with a version (`invalid_preference`), too large, or malformed JSON. */
+            /** @description Not a document of the key's shape (`invalid_preference`, `details.field` names the field), too large, the user's documents together too large, or malformed JSON. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -19830,42 +19978,51 @@ export interface operations {
             header?: never;
             path: {
                 /**
-                 * @description The preference: `subtitle-style`, `appearance`
-                 *     (`{"version": 1, "scheme": "ocean"}`, room for more appearance settings
-                 *     in the same document), `audio-language` or
-                 *     `subtitle-language` (`{"version": 1, "language": "en"}`), or `playback`,
-                 *     the playback document, or `item-subtitle-{item_id}` for a per-item subtitle choice
-                 *     (up to 256 bytes; item IDs contain letters, digits, underscores or hyphens).
-                 *     `series-playback-{series_id}` stores per-user series defaults (up to 256 bytes),
-                 *     for example `{"version":1,"audioLanguage":"ja","subtitleLanguage":"en"}`.
-                 *     Both language fields are optional. They override the account defaults for that
-                 *     series; a subtitle language enables subtitles for its episodes. Explicit
-                 *     playback request choices take precedence. The user settings registry names
-                 *     (`user.settings.subtitles.style`, `user.settings.playback.autoplay_next_episode`, ...;
-                 *     see `listUserSettings`) are accepted as aliases. Any other key answers 404
+                 * @description The preference. Each key has one document shape (the schema named
+                 *     after it, `AppearancePreference` and so on); `putPreference` checks
+                 *     it and refuses anything else (400 `invalid_preference`, with
+                 *     `details.field` naming the field). Any other key answers 404
                  *     `unknown_preference`.
                  *
-                 *     `playback` is one document for the playback settings:
-                 *     `{"version": 1, "audio": {"language": "ja"}, "subtitles": {"mode": "foreign_only", "language": "en"}, "autoplay_next_episode": true}`.
-                 *     It is opaque except for the three fields kownip reads when it picks
-                 *     tracks for playback: `audio.language`, `subtitles.mode` and
-                 *     `subtitles.language`. Those are the only fields kownip acts on. Every
-                 *     other field, including `autoplay_next_episode`, is read by clients, not
-                 *     kownip. Each field is optional.
-                 *     - `audio.language` and `subtitles.language`: an ISO 639 code, or
-                 *       `original`, the language of the file's default audio track (no
-                 *       language when the file has none).
-                 *     - `subtitles.mode`: `off`, `foreign_only` (subtitles show only when the
-                 *       chosen audio is not in `subtitles.language`; with no language they
-                 *       stay off) or `always`.
-                 *     Playback takes the request's own `preferences` first, then this
-                 *     document field by field, then the older `audio-language` and
-                 *     `subtitle-language` keys for a language the document leaves out, then
-                 *     the server defaults. A document kownip cannot read (not an object, a
-                 *     field of the wrong type or value, or no `version` of at least 1) is
-                 *     ignored by playback, which uses the next source instead.
+                 *     | Key | Follows the user | Document (`version` is always 1; every field is optional) |
+                 *     |---|---|---|
+                 *     | `appearance` | yes | `scheme`, `cardSize`, `keyboardHelpButton`, `keyboardTipsDisabled` |
+                 *     | `subtitle-style` | yes (the account layer; a device's own layer stays on the device) | `preset`, `account` |
+                 *     | `playback` | yes | `audio.language`, `subtitles.mode`, `subtitles.language`, `autoplay_next_episode` |
+                 *     | `audio-language`, `subtitle-language` | yes (older than `playback`) | `language` |
+                 *     | `item-subtitle-{item_id}` | yes | `pick`, `fileId`, `audioLanguage` |
+                 *     | `series-playback-{series_id}` | yes | `audioLanguage`, `subtitleLanguage` |
+                 *     | `browse` | yes | `pinnedLibraries`, `searchView` |
+                 *     | `swipe-actions` | yes | `leftShort`, `leftLong`, `rightShort`, `rightLong` |
+                 *     | `recent-searches` | yes | `items` |
+                 *     | `admin-portal` | yes | `refreshSeconds`, `showAdvancedSettings` |
+                 *
+                 *     IDs (`item_id`, `series_id`) contain letters, digits, underscores or
+                 *     hyphens, up to 128 characters. The user settings registry names
+                 *     (`user.settings.subtitles.style`, `user.settings.playback.autoplay_next_episode`, ...;
+                 *     see `listUserSettings`) are accepted as aliases for their keys.
+                 *
+                 *     The documents of one user may hold 2 MiB of characters together.
+                 *
+                 *     Playback reads `playback`, the per-series and per-item keys, and the
+                 *     language keys when it picks tracks: `audio.language` and
+                 *     `subtitles.language` are an ISO 639 code, or `original` (the language
+                 *     of the file's default audio track; no language when the file has
+                 *     none), or `none`; `subtitles.mode` is `off`, `foreign_only`
+                 *     (subtitles show only when the chosen audio is not in
+                 *     `subtitles.language`; with no language they stay off) or `always`.
+                 *     Playback takes the request's own `preferences` first, then the
+                 *     per-item choice, then the series defaults, then `playback`, then the
+                 *     older language keys for a language `playback` leaves out, then the
+                 *     server defaults. A stored document playback cannot read (written
+                 *     before the shapes were checked) is ignored and playback uses the
+                 *     next source.
+                 *
+                 *     A save or a clear sends the event `preference` (id: the key) to the
+                 *     user's own event stream (`connectEvents`), so another device
+                 *     refetches. No other user hears of it, administrators included.
                  */
-                key: string;
+                key: ("appearance" | "subtitle-style" | "playback" | "audio-language" | "subtitle-language" | "browse" | "swipe-actions" | "recent-searches" | "admin-portal" | "user.settings.subtitles.style" | "user.settings.playback.audio_language" | "user.settings.playback.subtitle_language" | "user.settings.playback.autoplay_next_episode" | "user.settings.appearance.scheme") | string;
             };
             cookie?: never;
         };
