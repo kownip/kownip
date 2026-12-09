@@ -125,7 +125,7 @@ pub fn le32(b: &[u8]) -> u32 {
 
 /// Ports vod_div_ceil (vod/common.h:16).
 pub fn div_ceil(x: u64, y: u64) -> u64 {
-    x.wrapping_add(y).wrapping_sub(1) / y
+    x.div_ceil(y)
 }
 
 /// Ports mp4_parser_parse_atoms (vod/mp4/mp4_parser_base.c:5-97): 8-byte header
@@ -215,45 +215,47 @@ pub fn walk_atoms(
 /// advanced position matters, which is how the declared mdat size lets the
 /// reader jump past unread media data. `scan_end` is the position the walk
 /// advanced to (possibly past the buffer on overflow), mirroring context->ptr in
-/// the C; -1 when no atoms were parsed.
+/// the C; -1 when no atoms were parsed, or when the last one ends past 2^63.
 /// port of mp4_parser_find_atom_callback/mp4_parser_get_moov_atom_info (vod/mp4/mp4_parser.c:237)
 pub fn find_atom(buf: &[u8], name: &[u8; 4]) -> (i64, u64, i64) {
     let mut payload_off: i64 = 0;
     let mut payload_size: u64 = 0;
     let mut scan_end: i64 = -1; // NULL in the C: no atoms parsed (mp4_parser.c:2997,3017)
-    let mut found = false;
     let _ = walk_atoms(buf, 0, false, |a| {
+        let off = (a.start + a.hdr_size) as i64;
+        scan_end = i64::try_from(a.size)
+            .ok()
+            .and_then(|size| off.checked_add(size))
+            .unwrap_or(-1);
         if &a.name != name {
-            scan_end = a.start as i64 + a.hdr_size as i64 + a.size as i64;
             return Ok(());
         }
-        payload_off = a.start as i64 + a.hdr_size as i64;
+        payload_off = off;
         payload_size = a.size;
-        scan_end = payload_off + a.size as i64;
-        found = true;
         Err(ERR_STOP_WALK.clone())
     });
-    if !found {
-        payload_size = 0;
-    }
     (payload_off, payload_size, scan_end)
 }
 
-/// Collects the direct children of a container box payload. Boxes are walked
-/// with full validation, mirroring the TRUE passed for walks inside moov (e.g.
+/// Walks the direct children of a container box. Boxes are walked with full
+/// validation, mirroring the TRUE passed for walks inside moov (e.g.
 /// mp4_parser.c:2719, mp4_parser_save_relevant_atoms_callback in
-/// mp4_parser_base.c:119-125). `buf` is the top-level buffer and `within` the
-/// container's payload span in it.
+/// mp4_parser_base.c:119-125). `buf` is the top-level buffer.
 /// port of the moov-interior walks with validate_full_atom=TRUE (e.g. vod/mp4/mp4_parser.c:2719)
-pub fn child_atoms(buf: &[u8], container: &AtomInfo) -> Result<Vec<AtomInfo>, Error> {
+pub fn walk_children(
+    buf: &[u8],
+    container: &AtomInfo,
+    f: impl FnMut(&AtomInfo) -> Result<(), Error>,
+) -> Result<(), Error> {
     let off = container.start + container.hdr_size;
-    child_atoms_span(buf, off, container.payload_len)
+    walk_atoms(&buf[off..off + container.payload_len], off, true, f)
 }
 
-/// [`child_atoms`] over a raw span of the top-level buffer.
-pub fn child_atoms_span(buf: &[u8], off: usize, len: usize) -> Result<Vec<AtomInfo>, Error> {
+/// [`walk_children`] into a list.
+#[cfg(test)]
+pub fn child_atoms(buf: &[u8], container: &AtomInfo) -> Result<Vec<AtomInfo>, Error> {
     let mut out = Vec::new();
-    walk_atoms(&buf[off..off + len], off, true, |a| {
+    walk_children(buf, container, |a| {
         out.push(*a);
         Ok(())
     })?;
@@ -290,82 +292,74 @@ pub struct TrakAtoms {
 
 pub fn collect_trak_atoms(buf: &[u8], trak: &AtomInfo) -> Result<TrakAtoms, Error> {
     let mut t = TrakAtoms::default();
-    let children = child_atoms(buf, trak)?;
-    let mut mdia: Vec<AtomInfo> = Vec::new();
-    let mut edts: Vec<AtomInfo> = Vec::new();
-    let mut udta: Vec<AtomInfo> = Vec::new();
-    for c in &children {
+    // senc directly under trak, kept for backward compatibility (mp4_parser.c:173
+    // comment); the one in stbl has precedence.
+    let mut trak_senc = AtomInfo::default();
+    walk_children(buf, trak, |c| {
         match &c.name {
             b"tkhd" => t.tkhd = *c,
-            b"mdia" => mdia.push(*c),
-            b"edts" => edts.push(*c),
-            b"udta" => udta.push(*c),
-            // senc directly under trak, kept for backward compatibility
-            // (mp4_parser.c:173 comment).
-            b"senc" => t.senc = *c,
+            b"senc" => trak_senc = *c,
+            b"mdia" => collect_mdia_atoms(buf, c, &mut t)?,
+            b"edts" => walk_children(buf, c, |c| {
+                if c.is(b"elst") {
+                    t.elst = *c;
+                }
+                Ok(())
+            })?,
+            b"udta" => walk_children(buf, c, |c| {
+                if c.is(b"name") {
+                    // Task B1c: trak/udta/name is the text track's title (what
+                    // ffmpeg writes for -metadata:s:s:N title=...). Recorded here
+                    // because the metadata walk is the only place that sees it.
+                    t.udta_name = *c;
+                }
+                Ok(())
+            })?,
             _ => {}
         }
+        Ok(())
+    })?;
+    if !t.senc.present() {
+        t.senc = trak_senc;
     }
-    for u in &udta {
-        let sub = child_atoms(buf, u)?;
-        for c in &sub {
-            if c.is(b"name") {
-                // Task B1c: trak/udta/name is the text track's title (what
-                // ffmpeg writes for -metadata:s:s:N title=...). Recorded here
-                // because the metadata walk is the only place that sees it.
-                t.udta_name = *c;
-            }
-        }
-    }
-    for m in &mdia {
-        let sub = child_atoms(buf, m)?;
-        let mut minf: Vec<AtomInfo> = Vec::new();
-        for c in &sub {
-            match &c.name {
-                b"hdlr" => t.hdlr = *c,
-                b"mdhd" => t.mdhd = *c,
-                b"minf" => minf.push(*c),
-                _ => {}
-            }
-        }
-        for mi in &minf {
-            let sub2 = child_atoms(buf, mi)?;
-            let mut stbl: Vec<AtomInfo> = Vec::new();
-            for c in &sub2 {
+    Ok(t)
+}
+
+fn collect_mdia_atoms(buf: &[u8], mdia: &AtomInfo, t: &mut TrakAtoms) -> Result<(), Error> {
+    walk_children(buf, mdia, |c| {
+        match &c.name {
+            b"hdlr" => t.hdlr = *c,
+            b"mdhd" => t.mdhd = *c,
+            b"minf" => walk_children(buf, c, |c| {
                 match &c.name {
-                    b"stbl" => stbl.push(*c),
+                    b"stbl" => collect_stbl_atoms(buf, c, t)?,
                     b"dinf" => t.dinf = *c,
                     _ => {}
                 }
-            }
-            for st in &stbl {
-                let leaves = child_atoms(buf, st)?;
-                for c in &leaves {
-                    match &c.name {
-                        b"stco" | b"co64" => t.stco = *c,
-                        b"stsc" => t.stsc = *c,
-                        b"stsz" | b"stz2" => t.stsz = *c,
-                        b"stts" => t.stts = *c,
-                        b"ctts" => t.ctts = *c,
-                        b"stss" => t.stss = *c,
-                        b"stsd" => t.stsd = *c,
-                        b"saiz" => t.saiz = *c,
-                        b"senc" => t.senc = *c,
-                        _ => {}
-                    }
-                }
-            }
+                Ok(())
+            })?,
+            _ => {}
         }
-    }
-    for e in &edts {
-        let sub = child_atoms(buf, e)?;
-        for c in &sub {
-            if c.is(b"elst") {
-                t.elst = *c;
-            }
+        Ok(())
+    })
+}
+
+fn collect_stbl_atoms(buf: &[u8], stbl: &AtomInfo, t: &mut TrakAtoms) -> Result<(), Error> {
+    walk_children(buf, stbl, |c| {
+        match &c.name {
+            b"stco" | b"co64" => t.stco = *c,
+            b"stsc" => t.stsc = *c,
+            b"stsz" | b"stz2" => t.stsz = *c,
+            b"stts" => t.stts = *c,
+            b"ctts" => t.ctts = *c,
+            b"stss" => t.stss = *c,
+            b"stsd" => t.stsd = *c,
+            b"saiz" => t.saiz = *c,
+            b"senc" => t.senc = *c,
+            _ => {}
         }
-    }
-    Ok(t)
+        Ok(())
+    })
 }
 
 /// Mirrors media_format_t mp4_format (vod/mp4/mp4_format.c:249-258). The clipper

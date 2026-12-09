@@ -15,19 +15,35 @@ pub fn rescale_time(time: u64, cur_scale: u32, new_scale: u32) -> u64 {
     if cur_scale == 0 {
         return 0;
     }
-    time.wrapping_mul(new_scale as u64)
-        .wrapping_add(cur_scale as u64 / 2)
-        / cur_scale as u64
+    mul_div(time, new_scale, cur_scale / 2, cur_scale)
+}
+
+/// `(time * mul + add) / div`, with a product of up to 128 bits.
+///
+/// A frame table ends below 2^32 ms (see `timeline_exceeded`), so a time out of
+/// one always fits the result. `u64::MAX` is the end of an unbounded range, and
+/// stays it.
+fn mul_div(time: u64, mul: u32, add: u32, div: u32) -> u64 {
+    if let Some(n) = time
+        .checked_mul(mul as u64)
+        .and_then(|n| n.checked_add(add as u64))
+    {
+        return n / div as u64;
+    }
+    let wide = (time as u128 * mul as u128 + add as u128) / div as u128;
+    u64::try_from(wide).unwrap_or(u64::MAX)
 }
 
 /// Ports rescale_time_neg (vod/media_format.h:12). The sign is applied around
 /// the call, so a negative input rounds its MAGNITUDE half-up and is then
 /// negated — it is not a symmetric round-toward-zero.
 pub fn rescale_time_neg(time: i64, cur_scale: u32, new_scale: u32) -> i64 {
+    let scaled = rescale_time(time.unsigned_abs(), cur_scale, new_scale);
+    let scaled = i64::try_from(scaled).unwrap_or(i64::MAX);
     if time >= 0 {
-        rescale_time(time as u64, cur_scale, new_scale) as i64
+        scaled
     } else {
-        (rescale_time(time.wrapping_neg() as u64, cur_scale, new_scale) as i64).wrapping_neg()
+        -scaled
     }
 }
 
@@ -37,13 +53,32 @@ pub fn rescale_time_neg(time: i64, cur_scale: u32, new_scale: u32) -> i64 {
 /// use the rounding macro here, and mixing the two would shift segment
 /// boundaries by a tick.
 pub fn milliseconds_to_ticks(millis: u64, timescale: u32) -> u64 {
-    millis.wrapping_mul(timescale as u64) / 1000
+    mul_div(millis, timescale, 0, 1000)
 }
 
 /// Ports the reverse: (ticks * 1000) / timescale.
-pub fn ticks_to_milliseconds(ticks: u64, timescale: u32) -> u32 {
+pub fn ticks_to_milliseconds(ticks: u64, timescale: u32) -> u64 {
     if timescale == 0 {
         return 0;
     }
-    (ticks.wrapping_mul(1000) / timescale as u64) as u32
+    mul_div(ticks, 1000, 0, timescale)
+}
+
+/// `time * mul / div`, rounded up.
+pub(super) fn mul_div_ceil(time: u64, mul: u32, div: u32) -> u64 {
+    let wide = (time as u128 * mul as u128).div_ceil(div as u128);
+    u64::try_from(wide).unwrap_or(u64::MAX)
+}
+
+/// The bits per second of `size` bytes over `duration` ticks (not 0). A field of
+/// 32 bits holds it, so the highest rate is 4 Gbit/s.
+pub fn bitrate(size: u64, duration: u64, timescale: u32) -> u32 {
+    let bits = size as u128 * 8 * timescale as u128;
+    u32::try_from(bits / duration as u128).unwrap_or(u32::MAX)
+}
+
+/// `time` in the 32 bits a frame has for its duration and its pts delay. 32
+/// bits hold 13 h at 90 kHz; a frame that says more is as long as they can say.
+pub fn frame_ticks(time: u64) -> u32 {
+    u32::try_from(time).unwrap_or(u32::MAX)
 }

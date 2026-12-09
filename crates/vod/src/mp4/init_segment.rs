@@ -160,7 +160,7 @@ pub fn build_init_segment(p: &InitSegmentParams) -> Result<Vec<u8>, Error> {
     if timescale == 0 {
         return Err(Error::new("mp4: first track timescale is zero"));
     }
-    let duration = p.duration_millis.wrapping_mul((timescale / 1000) as u64);
+    let duration = p.duration_millis * (timescale / 1000) as u64;
     let wide = duration > u32::MAX as u64;
     let mut blobs = Vec::with_capacity(p.tracks.len());
     for t in &p.tracks {

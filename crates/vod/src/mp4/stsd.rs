@@ -452,6 +452,6 @@ fn parse_dops(mp: &mut MetaParse, d: &[u8]) -> Result<(), Error> {
     mp.info.extra_data = head;
     // Channels stay as the stsd body set them (the C does not re-derive them
     // from dOps either).
-    mp.info.codec_delay = (be16(&d[2..4]) as u64).wrapping_mul(1_000_000_000) / 48000;
+    mp.info.codec_delay = be16(&d[2..4]) as u64 * 1_000_000_000 / 48000;
     Ok(())
 }

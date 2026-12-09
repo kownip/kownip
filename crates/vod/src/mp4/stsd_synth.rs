@@ -33,6 +33,13 @@ fn audio_entry_size(info: &media::MediaInfo) -> u64 {
 }
 // port of mp4_init_segment_get_stsd_atom_size (vod/mp4/mp4_init_segment.c:654)
 pub(super) fn synth_stsd_size(info: &media::MediaInfo) -> Result<u64, Error> {
+    // `write_esds` writes a descriptor length of one byte, which has 7 bits.
+    if info.format.to_le_bytes() == *b"mp4a" && info.extra_data.len() > 127 - 23 {
+        return Err(Error::new(format!(
+            "mp4: audio codec private of {} bytes is too long for an esds",
+            info.extra_data.len()
+        )));
+    }
     let size = match info.media_type {
         media::MediaType::Video => 16 + 8 + 8 + 70 + 8 + info.extra_data.len() as u64,
         media::MediaType::Audio => 16 + audio_entry_size(info),

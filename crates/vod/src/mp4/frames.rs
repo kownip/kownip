@@ -134,7 +134,7 @@ pub(super) fn validate_stco(name: &str, p: &[u8], last_chunk: u32) -> Result<(u3
 
 // port of mp4_parser_find_stss_entry (vod/mp4/mp4_parser_base.c:484)
 fn find_stss_entry(frame_index: u32, first: &[u8], entries: u32) -> u32 {
-    let target = frame_index.wrapping_add(1);
+    let target = frame_index.saturating_add(1);
     let mut left = 0i64;
     let mut right = entries as i64 - 1;
     while left <= right {
@@ -150,6 +150,20 @@ fn find_stss_entry(frame_index: u32, first: &[u8], entries: u32) -> u32 {
         }
     }
     left as u32
+}
+
+/// The frame index of the stss entry at `entry`. An entry of 0 names no frame:
+/// it is the last index, which no table reaches.
+fn stss_frame(entry: &[u8]) -> u32 {
+    be32(entry).wrapping_sub(1)
+}
+
+/// The number of frames that an stts table describes, and their ticks.
+pub(super) fn stts_totals(payload: &[u8], entries: u32) -> (u64, u128) {
+    (0..entries).fold((0, 0), |(frames, ticks), i| {
+        let (count, dur) = stts_entry(payload, i);
+        (frames + count as u64, ticks + count as u128 * dur as u128)
+    })
 }
 
 fn stts_entry(payload: &[u8], i: u32) -> (u32, u32) {
@@ -183,14 +197,15 @@ fn subtitle_blocks_from_frames(
     let mut dts = first_offset;
     let mut blocks = Vec::with_capacity(frames.len().min(20000));
     for f in frames.iter().take(20000) {
-        let pts = dts.wrapping_add(f.pts_delay as u64);
+        let pts = dts + f.pts_delay as u64;
+        let ms = |ticks| media::frame_ticks(media::rescale_time(ticks, timescale, 1000));
         blocks.push(media::SubtitleBlock {
             offset: f.offset,
             size: f.size,
-            start_ms: media::rescale_time(pts, timescale, 1000) as u32,
-            duration_ms: media::rescale_time(f.duration as u64, timescale, 1000) as u32,
+            start_ms: ms(pts),
+            duration_ms: ms(f.duration as u64),
         });
-        dts = dts.wrapping_add(f.duration as u64);
+        dts += f.duration as u64;
     }
     (blocks, truncated)
 }
@@ -268,6 +283,21 @@ struct FramesCtx {
     max_frames_size: u64,
 }
 
+/// How far a ctts offset is below 0.
+fn negative_offset(offset: i32) -> u32 {
+    if offset < 0 {
+        offset.unsigned_abs()
+    } else {
+        0
+    }
+}
+
+/// A ctts offset raised by the largest [`negative_offset`] of its table. The
+/// offset is signed, in two's complement, so the sum wraps to its true value.
+fn raised(offset: u32, shift: u32) -> u32 {
+    offset.wrapping_add(shift)
+}
+
 // port of mp4_parser_parse_ctts_atom (vod/mp4/mp4_parser.c:1216)
 fn parse_ctts(moov: &[u8], a: &AtomInfo, c: &mut FramesCtx) -> Result<(), Error> {
     let p = a.payload(moov);
@@ -279,26 +309,21 @@ fn parse_ctts(moov: &[u8], a: &AtomInfo, c: &mut FramesCtx) -> Result<(), Error>
     let count = |i: u32| -> u32 { be32(&p[8 + i as usize * 8..12 + i as usize * 8]) };
     let mut cur = 0;
     let mut sample_duration = offset(0);
-    let mut shift = if sample_duration < 0 {
-        sample_duration.wrapping_neg() as u32
-    } else {
-        0
-    };
+    let mut shift = negative_offset(sample_duration);
     let mut sample_count = count(0);
-    let mut frame_index = 0u32;
-    while c.first_frame >= frame_index.wrapping_add(sample_count) {
-        frame_index = frame_index.wrapping_add(sample_count);
+    let first_frame = c.first_frame as u64;
+    let mut frame_index = 0u64;
+    while first_frame >= frame_index + sample_count as u64 {
+        frame_index += sample_count as u64;
         cur += 1;
         if cur >= entries {
             return Ok(());
         }
         sample_duration = offset(cur);
-        if sample_duration < 0 {
-            shift = shift.max(sample_duration.wrapping_neg() as u32);
-        }
+        shift = shift.max(negative_offset(sample_duration));
         sample_count = count(cur);
     }
-    sample_count = sample_count.wrapping_sub(c.first_frame.wrapping_sub(frame_index));
+    sample_count -= (first_frame - frame_index) as u32;
     let mut pos = 0usize;
     loop {
         let limit = pos
@@ -316,9 +341,7 @@ fn parse_ctts(moov: &[u8], a: &AtomInfo, c: &mut FramesCtx) -> Result<(), Error>
             break;
         }
         sample_duration = offset(cur);
-        if sample_duration < 0 {
-            shift = shift.max(sample_duration.wrapping_neg() as u32);
-        }
+        shift = shift.max(negative_offset(sample_duration));
         sample_count = count(cur);
     }
     c.dts_shift = shift;
@@ -326,7 +349,7 @@ fn parse_ctts(moov: &[u8], a: &AtomInfo, c: &mut FramesCtx) -> Result<(), Error>
         c.info
             .video
             .get_or_insert_with(Default::default)
-            .initial_pts_delay = shift.wrapping_add(be32(&p[12..16]));
+            .initial_pts_delay = raised(be32(&p[12..16]), shift);
     }
     Ok(())
 }
@@ -340,15 +363,12 @@ fn parse_ctts_initial(moov: &[u8], a: &AtomInfo, c: &mut FramesCtx) -> Result<()
     let entries = validate_ctts(p)?.min(100);
     let mut shift = 0u32;
     for i in 0..entries as usize {
-        let d = be32(&p[12 + i * 8..16 + i * 8]) as i32;
-        if d < 0 {
-            shift = shift.max(d.wrapping_neg() as u32);
-        }
+        shift = shift.max(negative_offset(be32(&p[12 + i * 8..16 + i * 8]) as i32));
     }
     c.info
         .video
         .get_or_insert_with(Default::default)
-        .initial_pts_delay = shift.wrapping_add(be32(&p[12..16]));
+        .initial_pts_delay = raised(be32(&p[12..16]), shift);
     Ok(())
 }
 
@@ -371,7 +391,7 @@ fn parse_stss(moov: &[u8], a: &AtomInfo, c: &mut FramesCtx) -> Result<(), Error>
         start = find_stss_entry(c.first_frame, &p[8..], entries);
     }
     for i in start as usize..entries as usize {
-        let frame_index = be32(&p[8 + i * 4..12 + i * 4]).wrapping_sub(1);
+        let frame_index = stss_frame(&p[8 + i * 4..]);
         if frame_index < c.first_frame {
             return Err(bad_data!("stss frame indexes are not strictly ascending"));
         }
@@ -381,7 +401,7 @@ fn parse_stss(moov: &[u8], a: &AtomInfo, c: &mut FramesCtx) -> Result<(), Error>
         let frame = &mut c.frames[(frame_index - c.first_frame) as usize];
         if frame.key_frame == 0 {
             frame.key_frame = 1;
-            c.key_frame_count = c.key_frame_count.wrapping_add(1);
+            c.key_frame_count += 1;
         }
     }
     Ok(())
@@ -391,15 +411,13 @@ fn parse_stss(moov: &[u8], a: &AtomInfo, c: &mut FramesCtx) -> Result<(), Error>
 fn parse_stsz(name: &str, moov: &[u8], a: &AtomInfo, c: &mut FramesCtx) -> Result<(), Error> {
     let p = a.payload(moov);
     let f = validate_stsz(name, p, c.last_frame)?;
-    let first_in_chunk = c.first_frame.wrapping_sub(c.first_chunk_frame_index);
+    let first_in_chunk = c.first_frame - c.first_chunk_frame_index;
     if f.uniform != 0 {
         c.first_frame_chunk_offset = first_in_chunk as u64 * f.uniform as u64;
         for frame in &mut c.frames {
             frame.size = f.uniform;
         }
-        c.total_size = c
-            .total_size
-            .wrapping_add(f.uniform as u64 * c.frames.len() as u64);
+        c.total_size += f.uniform as u64 * c.frames.len() as u64;
     } else {
         let width = match f.bits {
             32 => 4,
@@ -416,7 +434,7 @@ fn parse_stsz(name: &str, moov: &[u8], a: &AtomInfo, c: &mut FramesCtx) -> Resul
             }
         };
         for _ in 0..first_in_chunk {
-            c.first_frame_chunk_offset = c.first_frame_chunk_offset.wrapping_add(read(pos) as u64);
+            c.first_frame_chunk_offset += read(pos) as u64;
             pos += width;
         }
         for frame in &mut c.frames {
@@ -425,7 +443,7 @@ fn parse_stsz(name: &str, moov: &[u8], a: &AtomInfo, c: &mut FramesCtx) -> Resul
             if width == 4 && size > media::MAX_FRAME_SIZE {
                 return Err(bad_data!("stsz frame size {} too big", size));
             }
-            c.total_size = c.total_size.wrapping_add(size as u64);
+            c.total_size += size as u64;
             frame.size = size;
         }
     }
@@ -466,10 +484,11 @@ fn stsz_total_estimate(
             2 => be16(&p[pos..pos + 2]) as u32,
             _ => p[pos] as u32,
         };
-        c.total_size = c.total_size.wrapping_add(size as u64);
+        c.total_size += size as u64;
     }
     if count != f.entries {
-        c.total_size = c.total_size.wrapping_mul(f.entries as u64) / count as u64;
+        // A frame has 32 bits for its size and the table for its count.
+        c.total_size = (c.total_size as u128 * f.entries as u128 / count as u128) as u64;
     }
     Ok(())
 }
@@ -481,12 +500,14 @@ fn parse_stco(name: &str, moov: &[u8], a: &AtomInfo, c: &mut FramesCtx) -> Resul
     if c.frames.is_empty() {
         return Ok(());
     }
-    let chunk_off = |i: u32| {
+    let chunk_off = |i: u32| -> Result<u64, Error> {
         let pos = 8 + i as usize * size;
-        if size == 8 {
-            be64(&p[pos..pos + 8])
-        } else {
-            be32(&p[pos..pos + 4]) as u64
+        if size != 8 {
+            return Ok(be32(&p[pos..pos + 4]) as u64);
+        }
+        match be64(&p[pos..pos + 8]) {
+            off if off > i64::MAX as u64 => Err(bad_data!("co64 chunk offset {} too big", off)),
+            off => Ok(off),
         }
     };
     if c.chunk_equals_sample {
@@ -498,7 +519,7 @@ fn parse_stco(name: &str, moov: &[u8], a: &AtomInfo, c: &mut FramesCtx) -> Resul
             ));
         }
         for (i, frame) in c.frames.iter_mut().enumerate() {
-            frame.offset = chunk_off(c.first_frame.wrapping_add(i as u32));
+            frame.offset = chunk_off(c.first_frame + i as u32)?;
         }
         return Ok(());
     }
@@ -511,14 +532,14 @@ fn parse_stco(name: &str, moov: &[u8], a: &AtomInfo, c: &mut FramesCtx) -> Resul
         ));
     }
     let mut cur_chunk = c.frames[0].key_frame;
-    let mut file_off = chunk_off(cur_chunk).wrapping_add(c.first_frame_chunk_offset);
+    let mut file_off = chunk_off(cur_chunk)? + c.first_frame_chunk_offset;
     for frame in &mut c.frames {
         if frame.key_frame != cur_chunk {
             cur_chunk = frame.key_frame;
-            file_off = chunk_off(cur_chunk);
+            file_off = chunk_off(cur_chunk)?;
         }
         frame.offset = file_off;
-        file_off = file_off.wrapping_add(frame.size as u64);
+        file_off += frame.size as u64;
     }
     Ok(())
 }
@@ -576,9 +597,13 @@ fn parse_stsc(moov: &[u8], a: &AtomInfo, c: &mut FramesCtx) -> Result<(), Error>
     if samples == 0 {
         return Err(bad_data!("stsc samples per chunk is zero"));
     }
-    let mut cur_chunk = next_chunk;
-    if cur + 1 < entries {
-        next_chunk = get(cur + 1).0;
+    // The first chunk after the ones of entry `cur`, which start at `cur_chunk`.
+    let end_chunk = |cur: u32, cur_chunk: u32| -> Result<u32, Error> {
+        let next_chunk = if cur + 1 < entries {
+            get(cur + 1).0
+        } else {
+            u32::MAX
+        };
         if next_chunk <= cur_chunk {
             return Err(bad_data!(
                 "stsc chunk index {} is smaller than the previous index {} (2)",
@@ -586,20 +611,21 @@ fn parse_stsc(moov: &[u8], a: &AtomInfo, c: &mut FramesCtx) -> Result<(), Error>
                 cur_chunk
             ));
         }
-    } else {
-        next_chunk = u32::MAX;
-    }
-    let skip = c.first_frame.wrapping_sub(frame_index) / samples;
-    if skip >= next_chunk.wrapping_sub(cur_chunk) {
+        Ok(next_chunk)
+    };
+    let mut cur_chunk = next_chunk;
+    next_chunk = end_chunk(cur, cur_chunk)?;
+    let skip = (c.first_frame - frame_index) / samples;
+    if skip >= next_chunk - cur_chunk {
         return Err(bad_data!("stsc failed to find first frame chunk"));
     }
-    cur_chunk = cur_chunk.wrapping_add(skip);
-    frame_index = frame_index.wrapping_add(skip.wrapping_mul(samples));
+    cur_chunk += skip;
+    frame_index += skip * samples;
     c.first_chunk_frame_index = frame_index;
-    let mut cur_sample = samples.wrapping_sub(c.first_frame.wrapping_sub(frame_index));
+    let mut cur_sample = samples - (c.first_frame - frame_index);
     let mut pos = 0usize;
     loop {
-        let chunk_zero = cur_chunk.wrapping_sub(1);
+        let chunk_zero = cur_chunk - 1;
         while cur_sample > 0 {
             if pos >= c.frames.len() {
                 return Ok(());
@@ -608,7 +634,7 @@ fn parse_stsc(moov: &[u8], a: &AtomInfo, c: &mut FramesCtx) -> Result<(), Error>
             pos += 1;
             cur_sample -= 1;
         }
-        cur_chunk = cur_chunk.wrapping_add(1);
+        cur_chunk += 1;
         if cur_chunk < next_chunk {
             cur_sample = samples;
             continue;
@@ -622,18 +648,7 @@ fn parse_stsc(moov: &[u8], a: &AtomInfo, c: &mut FramesCtx) -> Result<(), Error>
             return Err(bad_data!("stsc samples per chunk is zero"));
         }
         cur_chunk = next_chunk;
-        if cur + 1 < entries {
-            next_chunk = get(cur + 1).0;
-            if next_chunk <= cur_chunk {
-                return Err(bad_data!(
-                    "stsc chunk index {} is smaller than the previous index {} (2)",
-                    next_chunk,
-                    cur_chunk
-                ));
-            }
-        } else {
-            next_chunk = u32::MAX;
-        }
+        next_chunk = end_chunk(cur, cur_chunk)?;
         cur_sample = samples;
     }
     Err(bad_data!(
@@ -688,9 +703,20 @@ fn first_kept_frame(
     trak: &TrakAtoms,
     video: bool,
     media_time: u64,
+    max_frame_count: u32,
 ) -> Result<Option<(u32, u64)>, Error> {
     let sp = trak.stts.payload(moov);
     let entries = validate_stts(sp)?;
+    // 12 bytes of stts can describe 2^32 frames, and each is a step here.
+    let (frames, ticks) = stts_totals(sp, entries);
+    if frames > max_frame_count as u64 || ticks > (1 << 62) {
+        return Err(bad_data!(
+            "stts with {} frames and {} ticks is over the limit of {} frames",
+            frames,
+            ticks,
+            max_frame_count
+        ));
+    }
     let cp = if trak.ctts.present() {
         trak.ctts.payload(moov)
     } else {
@@ -734,10 +760,10 @@ fn first_kept_frame(
             let key = match keys {
                 None => true,
                 Some((pos, n)) => {
-                    while ki < n && be32(&pos[ki as usize * 4..]).wrapping_sub(1) < frame {
+                    while ki < n && stss_frame(&pos[ki as usize * 4..]) < frame {
                         ki += 1;
                     }
-                    ki < n && be32(&pos[ki as usize * 4..]).wrapping_sub(1) == frame
+                    ki < n && stss_frame(&pos[ki as usize * 4..]) == frame
                 }
             };
             let pts = dts as i64 + off;
@@ -747,11 +773,26 @@ fn first_kept_frame(
                     kept = Some((frame, pts as u64));
                 }
             }
-            dts = dts.wrapping_add(dur as u64);
+            dts += dur as u64;
             frame += 1;
         }
     }
     Ok(kept.map(|(f, _)| (f, first_pts.saturating_sub(media_time))))
+}
+
+/// The frames of `dur` ticks from `accum` that start before `end`.
+fn frames_until(end: u64, accum: u64, dur: u32) -> u64 {
+    match end.saturating_sub(accum) {
+        0 => 0,
+        _ if dur == 0 => u64::MAX,
+        left => left.div_ceil(dur as u64),
+    }
+}
+
+/// The frames from `from` to `to`, which an unsorted stss can put before it.
+fn skip_to(to: u32, from: u32) -> Result<u32, Error> {
+    to.checked_sub(from)
+        .ok_or_else(|| bad_data!("stss frame indexes are not ascending"))
 }
 
 // port of mp4_parser_parse_stts_atom (vod/mp4/mp4_parser.c:670)
@@ -760,11 +801,26 @@ fn parse_stts(moov: &[u8], a: &AtomInfo, c: &mut FramesCtx) -> Result<(), Error>
     let timescale = c.info.timescale;
     let entries = validate_stts(p)?;
     let empty = media::rescale_time_neg(c.info.empty_duration, c.mvhd_timescale, timescale);
+    // `parse_elst` bounds the start time.
     let mut accum = if empty > c.info.start_time {
-        empty.wrapping_sub(c.info.start_time) as u64
+        empty.abs_diff(c.info.start_time)
     } else {
         0
     };
+    // The sums below count frames and ticks of this table, from `accum`.
+    let (total_frames, total_ticks) = stts_totals(p, entries);
+    if total_frames > u32::MAX as u64 {
+        return Err(bad_data!("stts frame count {} too big", total_frames));
+    }
+    match u64::try_from(accum as u128 + total_ticks) {
+        Ok(end) if !media::timeline_exceeded(end, timescale) => {}
+        _ => {
+            return Err(bad_data!(
+                "stts track duration {} too big",
+                accum as u128 + total_ticks
+            ))
+        }
+    }
     if entries == 0 {
         if c.stss_entries != 0 {
             c.rng.start = 0;
@@ -774,17 +830,17 @@ fn parse_stts(moov: &[u8], a: &AtomInfo, c: &mut FramesCtx) -> Result<(), Error>
     }
     let mut cur = 0u32;
     let (mut count, mut dur) = stts_entry(p, cur);
-    let mut next_accum = accum.wrapping_add(dur as u64 * count as u64);
+    let mut next_accum = accum + dur as u64 * count as u64;
     let mut frame_index = 0u32;
     let mut clip_from_accum = 0u64;
     let mut clip_from = 0u64;
     if c.clip_from_ms > 0 {
         clip_from = c.clip_from_ms as u64 * timescale as u64 / 1000;
         loop {
-            if clip_from.wrapping_add(dur as u64) <= next_accum {
+            if clip_from + dur as u64 <= next_accum {
                 break;
             }
-            frame_index = frame_index.wrapping_add(count);
+            frame_index += count;
             accum = next_accum;
             cur += 1;
             if cur >= entries {
@@ -795,13 +851,13 @@ fn parse_stts(moov: &[u8], a: &AtomInfo, c: &mut FramesCtx) -> Result<(), Error>
                 return Ok(());
             }
             (count, dur) = stts_entry(p, cur);
-            next_accum = accum.wrapping_add(dur as u64 * count as u64);
+            next_accum = accum + dur as u64 * count as u64;
         }
         if clip_from > accum {
             let skip = div_ceil(clip_from - accum, dur as u64) as u32;
-            count = count.wrapping_sub(skip);
-            frame_index = frame_index.wrapping_add(skip);
-            accum = accum.wrapping_add(skip as u64 * dur as u64);
+            count -= skip;
+            frame_index += skip;
+            accum += skip as u64 * dur as u64;
         }
         if c.stss_entries != 0 {
             let idx = find_stss_entry(frame_index, &c.stss_pos, c.stss_entries);
@@ -810,58 +866,58 @@ fn parse_stts(moov: &[u8], a: &AtomInfo, c: &mut FramesCtx) -> Result<(), Error>
                 c.rng.end = 0;
                 return Ok(());
             }
-            let key = be32(&c.stss_pos[idx as usize * 4..]).wrapping_sub(1);
-            while key >= frame_index.wrapping_add(count) {
-                frame_index = frame_index.wrapping_add(count);
+            let key = stss_frame(&c.stss_pos[idx as usize * 4..]);
+            while key >= frame_index + count {
+                frame_index += count;
                 accum = next_accum;
                 cur += 1;
                 if cur >= entries {
                     return Err(bad_data!("stts atom ended before the first key frame"));
                 }
                 (count, dur) = stts_entry(p, cur);
-                next_accum = accum.wrapping_add(dur as u64 * count as u64);
+                next_accum = accum + dur as u64 * count as u64;
             }
-            let skip = key.wrapping_sub(frame_index);
-            count = count.wrapping_sub(skip);
+            let skip = skip_to(key, frame_index)?;
+            count -= skip;
             frame_index = key;
-            accum = accum.wrapping_add(skip as u64 * dur as u64);
-            c.clip_from_ms = (accum.wrapping_mul(1000) / timescale as u64) as u32;
+            accum += skip as u64 * dur as u64;
+            c.clip_from_ms = media::ticks_to_milliseconds(accum, timescale) as u32;
             clip_from = c.clip_from_ms as u64 * timescale as u64 / 1000;
         }
         clip_from_accum = accum;
-        c.clip_from_frame_offset = clip_from_accum.wrapping_sub(clip_from) as i32;
+        c.clip_from_frame_offset = i32::try_from(clip_from_accum - clip_from)
+            .map_err(|_| bad_data!("stts has no frame near the clip start"))?;
     }
     if let Some(target) = c.start_frame.filter(|&t| t > 0) {
-        while target >= frame_index.wrapping_add(count) {
-            frame_index = frame_index.wrapping_add(count);
+        while target >= frame_index + count {
+            frame_index += count;
             accum = next_accum;
             cur += 1;
             if cur >= entries {
                 return Ok(());
             }
             (count, dur) = stts_entry(p, cur);
-            next_accum = accum.wrapping_add(dur as u64 * count as u64);
+            next_accum = accum + dur as u64 * count as u64;
         }
-        let skip = target.wrapping_sub(frame_index);
-        count = count.wrapping_sub(skip);
+        let skip = skip_to(target, frame_index)?;
+        count -= skip;
         frame_index = target;
-        accum = accum.wrapping_add(skip as u64 * dur as u64);
+        accum += skip as u64 * dur as u64;
         // Counted from the frame itself, in the track's own ticks.
         c.rng.start = 0;
         c.rng.timescale = timescale;
         c.clip_from = accum;
     }
-    let start = c
-        .rng
-        .start
-        .wrapping_add(c.clip_from)
-        .wrapping_mul(timescale as u64)
-        / c.rng.timescale as u64;
+    let in_ticks = |time: u64, rng: &media::Range| -> u64 {
+        let ticks = (time as u128 + c.clip_from as u128) * timescale as u128;
+        u64::try_from(ticks / rng.timescale as u128).unwrap_or(u64::MAX)
+    };
+    let start = in_ticks(c.rng.start, &c.rng);
     loop {
-        if start.wrapping_add(dur as u64) <= next_accum {
+        if start.saturating_add(dur as u64) <= next_accum {
             break;
         }
-        frame_index = frame_index.wrapping_add(count);
+        frame_index += count;
         accum = next_accum;
         cur += 1;
         if cur >= entries {
@@ -875,13 +931,13 @@ fn parse_stts(moov: &[u8], a: &AtomInfo, c: &mut FramesCtx) -> Result<(), Error>
             return Ok(());
         }
         (count, dur) = stts_entry(p, cur);
-        next_accum = accum.wrapping_add(dur as u64 * count as u64);
+        next_accum = accum + dur as u64 * count as u64;
     }
     if start > accum {
         let skip = div_ceil(start - accum, dur as u64) as u32;
-        count = count.wrapping_sub(skip);
-        frame_index = frame_index.wrapping_add(skip);
-        accum = accum.wrapping_add(skip as u64 * dur as u64);
+        count -= skip;
+        frame_index += skip;
+        accum += skip as u64 * dur as u64;
     }
     if c.stss_entries != 0 {
         c.stss_start_index = find_stss_entry(frame_index, &c.stss_pos, c.stss_entries);
@@ -893,43 +949,37 @@ fn parse_stts(moov: &[u8], a: &AtomInfo, c: &mut FramesCtx) -> Result<(), Error>
             c.rng.end = 0;
             return Ok(());
         }
-        let key = be32(&c.stss_pos[c.stss_start_index as usize * 4..]).wrapping_sub(1);
-        while key >= frame_index.wrapping_add(count) {
-            frame_index = frame_index.wrapping_add(count);
+        let key = stss_frame(&c.stss_pos[c.stss_start_index as usize * 4..]);
+        while key >= frame_index + count {
+            frame_index += count;
             accum = next_accum;
             cur += 1;
             if cur >= entries {
                 return Err(bad_data!("stts atom ended before the first key frame"));
             }
             (count, dur) = stts_entry(p, cur);
-            next_accum = accum.wrapping_add(dur as u64 * count as u64);
+            next_accum = accum + dur as u64 * count as u64;
         }
-        let skip = key.wrapping_sub(frame_index);
-        count = count.wrapping_sub(skip);
+        let skip = skip_to(key, frame_index)?;
+        count -= skip;
         frame_index = key;
-        accum = accum.wrapping_add(skip as u64 * dur as u64);
+        accum += skip as u64 * dur as u64;
     }
     let first_frame = frame_index;
     c.first_time_offset = accum;
     let mut initial_alloc = 128u32;
     let mut end = u64::MAX;
     if c.rng.end != u64::MAX {
-        end = c
-            .rng
-            .end
-            .wrapping_add(c.clip_from)
-            .wrapping_mul(timescale as u64)
-            / c.rng.timescale as u64;
+        end = in_ticks(c.rng.end, &c.rng);
         if entries == 1 {
             if dur == 0 {
                 return Err(bad_data!("stts sample duration is zero (1)"));
             }
-            initial_alloc = ((end.wrapping_sub(start) / dur as u64) as u32)
-                .wrapping_add(1)
-                .min(count);
+            let frames = end.saturating_sub(start) / dur as u64 + 1;
+            initial_alloc = frames.min(count as u64) as u32;
         }
-    } else if entries == 1 {
-        initial_alloc = count;
+    } else {
+        initial_alloc = total_frames as u32 - frame_index;
     }
     if initial_alloc > c.max_frame_count {
         return Err(bad_data!(
@@ -940,7 +990,7 @@ fn parse_stts(moov: &[u8], a: &AtomInfo, c: &mut FramesCtx) -> Result<(), Error>
     }
     let mut frames = Vec::with_capacity(initial_alloc as usize);
     let push = |frames: &mut Vec<media::Frame>, n: u32, duration: u32| -> Result<(), Error> {
-        if n > c.max_frame_count.wrapping_sub(frames.len() as u32) {
+        if n > c.max_frame_count - frames.len() as u32 {
             return Err(bad_data!(
                 "stts frame count exceeds the limit {}",
                 c.max_frame_count
@@ -954,18 +1004,11 @@ fn parse_stts(moov: &[u8], a: &AtomInfo, c: &mut FramesCtx) -> Result<(), Error>
     };
     if accum < end {
         loop {
-            let n = if dur != 0
-                && end != u64::MAX
-                && end < accum.wrapping_add(u32::MAX as u64 * dur as u64)
-            {
-                (div_ceil(end.wrapping_sub(accum), dur as u64) as u32).min(count)
-            } else {
-                count
-            };
+            let n = frames_until(end, accum, dur).min(count as u64) as u32;
             push(&mut frames, n, dur)?;
-            count = count.wrapping_sub(n);
-            frame_index = frame_index.wrapping_add(n);
-            accum = accum.wrapping_add(n as u64 * dur as u64);
+            count -= n;
+            frame_index += n;
+            accum += n as u64 * dur as u64;
             if accum >= end {
                 break;
             }
@@ -983,28 +1026,24 @@ fn parse_stts(moov: &[u8], a: &AtomInfo, c: &mut FramesCtx) -> Result<(), Error>
     };
     if c.stss_entries != 0 {
         if frames.is_empty() {
-            c.first_time_offset = c.first_time_offset.wrapping_sub(clip_from_accum);
+            c.first_time_offset -= clip_from_accum;
             c.rng.start = 0;
             c.rng.end = 0;
             return Ok(());
         }
         let key_idx = find_stss_entry(frame_index, &c.stss_pos, c.stss_entries);
         let key = if key_idx < c.stss_entries {
-            be32(&c.stss_pos[key_idx as usize * 4..]).wrapping_sub(1)
+            stss_frame(&c.stss_pos[key_idx as usize * 4..])
         } else {
             u32::MAX
         };
         while frame_index < key {
-            let mut n = count.min(key - frame_index);
-            if dur != 0
-                && clip_to != u64::MAX
-                && clip_to < accum.wrapping_add(u32::MAX as u64 * dur as u64)
-            {
-                n = n.min(div_ceil(clip_to.wrapping_sub(accum), dur as u64) as u32);
-            }
+            let n = frames_until(clip_to, accum, dur)
+                .min(count as u64)
+                .min((key - frame_index) as u64) as u32;
             push(&mut frames, n, dur)?;
-            frame_index = frame_index.wrapping_add(n);
-            accum = accum.wrapping_add(n as u64 * dur as u64);
+            frame_index += n;
+            accum += n as u64 * dur as u64;
             if frame_index >= key || accum >= clip_to {
                 break;
             }
@@ -1015,33 +1054,24 @@ fn parse_stts(moov: &[u8], a: &AtomInfo, c: &mut FramesCtx) -> Result<(), Error>
             (count, dur) = stts_entry(p, cur);
         }
         c.rng.timescale = timescale;
-        c.rng.start = c.first_time_offset.wrapping_sub(clip_from_accum);
+        c.rng.start = c.first_time_offset - clip_from_accum;
         c.rng.end = if key != u32::MAX {
-            accum.wrapping_sub(clip_from_accum)
+            accum - clip_from_accum
         } else {
             u64::MAX
         };
-        if clip_to.wrapping_sub(clip_from) < c.rng.end {
-            c.rng.end = clip_to.wrapping_sub(clip_from);
-        }
+        c.rng.end = c.rng.end.min(clip_to.saturating_sub(clip_from));
         c.clip_from = clip_from_accum;
     }
     c.first_frame = first_frame;
-    c.last_frame = first_frame.wrapping_add(frames.len() as u32);
-    if c.last_frame < c.first_frame {
-        return Err(bad_data!(
-            "stts last frame {} smaller than first frame {}",
-            c.last_frame,
-            c.first_frame
-        ));
-    }
-    c.total_duration = accum.wrapping_sub(c.first_time_offset);
-    c.first_time_offset = c.first_time_offset.wrapping_sub(clip_from_accum);
+    c.last_frame = first_frame + frames.len() as u32;
+    c.total_duration = accum - c.first_time_offset;
+    c.first_time_offset -= clip_from_accum;
     c.frames = frames;
     c.clip_to = if clip_to != u64::MAX
-        && (cur >= entries || accum.wrapping_sub(clip_from_accum) > clip_to.wrapping_sub(clip_from))
+        && (cur >= entries || accum - clip_from_accum > clip_to.saturating_sub(clip_from))
     {
-        c.clip_to_ms.wrapping_sub(c.clip_from_ms)
+        c.clip_to_ms.saturating_sub(c.clip_from_ms)
     } else {
         media::UNBOUNDED_CLIP_TO
     };
@@ -1134,7 +1164,7 @@ fn read_frames_impl(
         let media_time = edit_media_time(&fc.info);
         if media_time != 0
             && fc.info.timescale != 0
-            && media_time * 1000 > CUT_THRESHOLD_MS * fc.info.timescale as u64
+            && media_time > CUT_THRESHOLD_MS * fc.info.timescale as u64 / 1000
             && parse_type & media::PARSE_FLAG_FRAMES_DURATION != 0
         {
             (fc.start_frame, fc.ffmpeg_skew) = match first_kept_frame(
@@ -1142,6 +1172,7 @@ fn read_frames_impl(
                 &tm.trak,
                 tm.info.media_type == media::MediaType::Video,
                 media_time,
+                fc.max_frame_count,
             )? {
                 Some((f, skew)) => (Some(f), skew),
                 None => (None, 0),
@@ -1215,21 +1246,18 @@ fn read_frames_impl(
             && tm.info.full_duration > 0
             && tm.info.bitrate == 0
         {
-            tm.info.bitrate = (fc
-                .total_size
-                .wrapping_mul(tm.info.timescale as u64)
-                .wrapping_mul(8)
-                / tm.info.full_duration) as u32;
+            tm.info.bitrate =
+                media::bitrate(fc.total_size, tm.info.full_duration, tm.info.timescale);
         }
         for f in &mut fc.frames {
-            f.pts_delay = f.pts_delay.wrapping_add(fc.dts_shift);
+            f.pts_delay = raised(f.pts_delay, fc.dts_shift);
         }
         let mut out = media::Track {
             media_info: tm.info.clone(),
             index: tm.track_index,
             container_index: tm.container_index,
-            frames: fc.frames.clone(),
             frame_count: fc.frames.len() as u32,
+            frames: std::mem::take(&mut fc.frames),
             key_frame_count: fc.key_frame_count,
             total_frames_size: fc.total_size,
             total_frames_duration: fc.total_duration,
@@ -1245,12 +1273,12 @@ fn read_frames_impl(
         if tm.info.media_type == media::MediaType::Subtitle {
             if tm.info.codec_id == media::CodecId::MovText {
                 (out.subtitle_blocks, out.subtitle_truncated) = subtitle_blocks_from_frames(
-                    &fc.frames,
+                    &out.frames,
                     fc.first_time_offset,
                     tm.info.timescale,
                 );
             }
-            out.frames.clear();
+            out.frames = Vec::new();
             out.frame_count = 0;
             out.key_frame_count = 0;
             out.total_frames_size = 0;
@@ -1260,7 +1288,7 @@ fn read_frames_impl(
         // presentation time; undo that whenever edit lists are honoured, even
         // when the track's own media_time is 0.
         shifts.push(if parse_type & media::PARSE_FLAG_EDIT_LIST != 0 {
-            media_time.wrapping_add(fc.dts_shift as u64)
+            media_time + fc.dts_shift as u64
         } else {
             0
         });
@@ -1484,18 +1512,22 @@ mod frame_tests {
         .unwrap();
         // media_time 7424 is 14.5 frames in. Frame 13 is the first to present
         // at or after it (pts 7680); frame 25 is the first key frame (pts 13824).
-        let (frame, skew) = first_kept_frame(&moov, &trak, true, 7424).unwrap().unwrap();
+        let (frame, skew) = first_kept_frame(&moov, &trak, true, 7424, 60)
+            .unwrap()
+            .unwrap();
         assert_eq!((frame, skew), (25, 256));
         // On a frame boundary there is nothing to correct.
-        let (frame, skew) = first_kept_frame(&moov, &trak, true, 7680).unwrap().unwrap();
+        let (frame, skew) = first_kept_frame(&moov, &trak, true, 7680, 60)
+            .unwrap()
+            .unwrap();
         assert_eq!((frame, skew), (25, 0));
         // Audio-style: every frame is a key frame, the first at or after media_time.
-        let (frame, skew) = first_kept_frame(&moov, &trak, false, 7424)
+        let (frame, skew) = first_kept_frame(&moov, &trak, false, 7424, 60)
             .unwrap()
             .unwrap();
         assert_eq!((frame, skew), (13, 256));
         // Nothing qualifies past the end.
-        assert!(first_kept_frame(&moov, &trak, true, 1 << 30)
+        assert!(first_kept_frame(&moov, &trak, true, 1 << 30, 60)
             .unwrap()
             .is_none());
     }

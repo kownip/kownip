@@ -167,7 +167,7 @@ impl Mp4MetadataReader {
             return (
                 Vec::new(),
                 ReadRequest {
-                    offset: offset.wrapping_add(scan_end as u64),
+                    offset: offset + scan_end as u64,
                     size: 0,
                     flags: 0,
                 },
@@ -193,7 +193,7 @@ impl Mp4MetadataReader {
         (
             Vec::new(),
             ReadRequest {
-                offset: offset.wrapping_add(moov_off as u64),
+                offset: offset + moov_off as u64,
                 size: moov_size,
                 flags: 0,
             },
@@ -317,6 +317,13 @@ pub fn uncompress_moov(
     if size == 0 {
         return Err(bad_data!("uncompress_moov: failed to find moov atom"));
     }
+    if !atom_within(&plain, off, size as i64) {
+        return Err(bad_data!(
+            "uncompress_moov: moov size {} is over the uncompressed size {}",
+            size,
+            plain.len()
+        ));
+    }
     Ok(Some((plain, off, size)))
 }
 
@@ -361,6 +368,17 @@ mod uncompress_tests {
         let bomb = zlib(&vec![0; 8 << 20]);
         assert!(refused(size, &bomb));
         assert!(refused(1 << 20, &bomb));
+    }
+
+    #[test]
+    fn refuses_an_inner_moov_that_runs_past_the_data() {
+        for plain in [
+            &b"\0\0\0\x11moov\0\0\0\x08free"[..],
+            b"\0\0\0\x01moov\x7f\xff\xff\xff\xff\xff\xff\xff",
+            b"\0\0\0\x01moov\xff\xff\xff\xff\xff\xff\xff\xff",
+        ] {
+            assert!(refused(plain.len() as u32, &zlib(plain)), "{plain:?}");
+        }
     }
 
     #[test]

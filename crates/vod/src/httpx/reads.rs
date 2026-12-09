@@ -29,8 +29,15 @@ impl ReadCounters {
                 Err(not_found(format!("empty read at offset {offset}")))
             };
         }
-        let mut buf = vec![0; size as usize];
-        let (n, error) = file.read_at(&mut buf, offset as i64);
+        // `size` can come from the file: no more than what is there, and one
+        // byte past the end, for the file to answer.
+        let left = (file.size().max(0) as u64).saturating_sub(offset);
+        let mut buf = vec![0; size.min(left.max(1)) as usize];
+        // No file reaches an offset over `i64::MAX`.
+        let (n, error) = match i64::try_from(offset) {
+            Ok(offset) => file.read_at(&mut buf, offset),
+            Err(_) => (0, Some(EOF.clone())),
+        };
         if let Some(error) = error.as_ref() {
             if !error.same(&EOF) {
                 if error.is(&ERR_CHANGED) {
@@ -98,7 +105,7 @@ pub struct FrameWindowReader<'a> {
 }
 impl FrameWindowReader<'_> {
     fn read(&mut self, dst: &mut [u8], offset: u64, access: Access) -> Result<usize> {
-        let end = self.offset.wrapping_add(self.size);
+        let end = self.offset + self.size;
         if offset < self.offset || offset > end {
             return Err(not_found(format!(
                 "frame window read at {offset} outside [{},+{})",
@@ -258,9 +265,7 @@ pub fn read_container_metadata(
         if is_mkv {
             size = size.min(metadata_limit);
         }
-        if offset.wrapping_add(size) > file.size() as u64 {
-            size = file.size() as u64 - offset;
-        }
+        size = size.min(file.size() as u64 - offset);
         if is_mkv && i > 0 && offset == previous_offset && size <= previous_size {
             return Err(super::unsupported_format(format!(
                 "MKV metadata read made no progress at offset {offset} ({size} bytes)"

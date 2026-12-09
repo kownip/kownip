@@ -179,6 +179,9 @@ pub(super) fn parse_elst(mp: &mut MetaParse, moov: &[u8], a: &AtomInfo) -> Resul
     } else {
         return Err(bad_data!("elst unsupported edit - time is {}", t));
     }
+    if media::timeline_exceeded(mp.info.start_time.unsigned_abs(), mp.info.timescale) {
+        return Err(bad_data!("elst start time {} too big", mp.info.start_time));
+    }
     Ok(())
 }
 
@@ -247,25 +250,23 @@ impl Demuxer {
             tracks: std::sync::Mutex::new(Vec::new()),
             mvhd_timescale: 0,
             ftyp: parts[0].clone(),
-            moov: parts[1].clone(),
+            moov: Vec::new(),
             duration: 0,
             timescale: 0,
         };
-        let mut atoms = Vec::new();
-        walk_atoms(&b.moov, 0, true, |a| {
-            atoms.push(*a);
-            Ok(())
-        })?;
+        let moov = &parts[1];
         let mut indexes = [0u32; media::MEDIA_TYPE_COUNT];
         let mut container_index = 0;
-        for a in atoms {
+        walk_atoms(moov, 0, true, |a| {
             if a.is(b"mvhd") {
-                b.mvhd_timescale = parse_mvhd(&b.moov, &a)?;
+                b.mvhd_timescale = parse_mvhd(moov, a)?;
             } else if a.is(b"trak") {
-                process_trak(p, &mut b, &mut indexes, container_index, &a)?;
+                process_trak(p, moov, &mut b, &mut indexes, container_index, a)?;
                 container_index += 1;
             }
-        }
+            Ok(())
+        })?;
+        b.moov = moov.clone();
         if b.mvhd_timescale == 0 {
             return Err(bad_data!("mvhd timescale was not set"));
         }
@@ -275,18 +276,19 @@ impl Demuxer {
 
 fn process_trak(
     p: &media::ParseParams,
+    moov: &[u8],
     b: &mut Mp4BaseMetadata,
     indexes: &mut [u32; media::MEDIA_TYPE_COUNT],
     container_index: i64,
     a: &AtomInfo,
 ) -> Result<(), Error> {
-    let trak = collect_trak_atoms(&b.moov, a)?;
+    let trak = collect_trak_atoms(moov, a)?;
     let mut mp = MetaParse {
         params: p.clone(),
         ..Default::default()
     };
-    parse_hdlr(&mut mp, &b.moov, &trak.hdlr)?;
-    super::stsd::parse_stsd(&mut mp, &b.moov, &trak.stsd)?;
+    parse_hdlr(&mut mp, moov, &trak.hdlr)?;
+    super::stsd::parse_stsd(&mut mp, moov, &trak.stsd)?;
     let mut extra_required = true;
     let format = mp.info.format.to_le_bytes();
     mp.info.codec_id = match mp.info.media_type {
@@ -358,11 +360,11 @@ fn process_trak(
     if extra_required && mp.info.extra_data.is_empty() {
         return Err(bad_data!("no extra data was parsed for track"));
     }
-    parse_tkhd(&mut mp, &b.moov, &trak.tkhd)?;
-    parse_mdhd(&mut mp, &b.moov, &trak.mdhd)?;
+    parse_tkhd(&mut mp, moov, &trak.tkhd)?;
+    parse_mdhd(&mut mp, moov, &trak.mdhd)?;
     if mp.info.media_type == media::MediaType::Subtitle {
         if trak.udta_name.present() {
-            let mut title = trak.udta_name.payload(&b.moov);
+            let mut title = trak.udta_name.payload(moov);
             while title.last() == Some(&0) {
                 title = &title[..title.len() - 1];
             }
@@ -391,10 +393,10 @@ fn process_trak(
         }
     }
     if p.parse_type & media::PARSE_FLAG_EDIT_LIST != 0 {
-        parse_elst(&mut mp, &b.moov, &trak.elst)?;
+        parse_elst(&mut mp, moov, &trak.elst)?;
     }
     if b.ftyp.len() >= 4 && &b.ftyp[..4] == b"mp42" {
-        stts_total_duration(&mut mp, &b.moov, &trak.stts)?;
+        stts_total_duration(&mut mp, moov, &trak.stts)?;
     }
     if mp.info.duration_millis <= p.clip_from {
         return Ok(());
@@ -419,8 +421,8 @@ fn process_trak(
         ));
     }
     if b.duration == 0
-        || b.duration.wrapping_mul(mp.info.timescale as u64)
-            < mp.info.duration.wrapping_mul(b.timescale as u64)
+        || (b.duration as u128 * mp.info.timescale as u128)
+            < mp.info.duration as u128 * b.timescale as u128
     {
         b.duration = mp.info.duration;
         b.timescale = mp.info.timescale;
@@ -438,15 +440,11 @@ fn process_trak(
 fn stts_total_duration(mp: &mut MetaParse, moov: &[u8], a: &AtomInfo) -> Result<(), Error> {
     let p = a.payload(moov);
     let n = super::frames::validate_stts(p)?;
-    let mut duration = 0u64;
-    for i in 0..n as usize {
-        let off = 8 + i * 8;
-        duration = duration
-            .wrapping_add(be32(&p[off..off + 4]) as u64 * be32(&p[off + 4..off + 8]) as u64);
-    }
-    if duration > media::MAX_DURATION_SEC as u64 * mp.info.timescale as u64 {
-        return Err(bad_data!("stts media duration {} too big", duration));
-    }
+    let (_, ticks) = super::frames::stts_totals(p, n);
+    let duration = u64::try_from(ticks)
+        .ok()
+        .filter(|&d| !media::duration_exceeded(d, mp.info.timescale))
+        .ok_or_else(|| bad_data!("stts media duration {} too big", ticks))?;
     mp.info.full_duration = duration;
     mp.info.duration_millis = media::rescale_time(duration, mp.info.timescale, 1000) as u32;
     Ok(())

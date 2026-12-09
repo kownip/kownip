@@ -90,7 +90,8 @@ impl CodecId {
 
 /// Ports VOD_CODEC_FLAG (vod/media_format.h:121).
 pub fn codec_flag(c: CodecId) -> u64 {
-    1u64.wrapping_shl((c.0 as u64).wrapping_sub(1) as u32)
+    // A codec without an id (0) has the last bit.
+    1u64.wrapping_shl(c.0.wrapping_sub(1))
 }
 
 /// Ports vod_codec_in_mask (vod/media_format.h:123).
@@ -135,7 +136,9 @@ pub fn track_mask_set_all(m: &mut TrackMask) {
 }
 
 pub fn track_mask_is_bit_set(m: &TrackMask, bit: u32) -> bool {
-    m[(bit / 64) as usize] & (1u64 << (bit % 64)) != 0
+    // The demuxers admit a 65th track; the mask has no bit for it.
+    m.get((bit / 64) as usize)
+        .is_some_and(|word| word & (1u64 << (bit % 64)) != 0)
 }
 
 pub fn track_mask_set_bit(m: &mut TrackMask, bit: u32) {
@@ -574,8 +577,8 @@ pub fn start_at_first_video_frame(tracks: &mut [Track]) -> Vec<usize> {
     let mut dts = video.first_frame_time_offset;
     let mut origin = u64::MAX;
     for f in video.frames.iter().take(32) {
-        origin = origin.min(dts.wrapping_add(f.pts_delay as u64));
-        dts = dts.wrapping_add(f.duration as u64);
+        origin = origin.min(dts + f.pts_delay as u64);
+        dts += f.duration as u64;
     }
     for (i, t) in tracks.iter_mut().enumerate() {
         let ascale = t.media_info.timescale as u64;
@@ -584,7 +587,7 @@ pub fn start_at_first_video_frame(tracks: &mut [Track]) -> Vec<usize> {
             let mut n = 0;
             let mut cut = 0u64;
             for f in &t.frames {
-                let pts = start.wrapping_add(f.pts_delay as u64);
+                let pts = start + f.pts_delay as u64;
                 // A 1 ms tolerance: the rounding of the common shift can put a
                 // frame that presents with the video a fraction of a ms early.
                 if (pts as u128 * 1000 + ascale as u128) * (vscale as u128)
@@ -592,7 +595,7 @@ pub fn start_at_first_video_frame(tracks: &mut [Track]) -> Vec<usize> {
                 {
                     break;
                 }
-                start = start.wrapping_add(f.duration as u64);
+                start += f.duration as u64;
                 cut += f.duration as u64;
                 n += 1;
             }
@@ -648,11 +651,10 @@ pub fn start_at_first_video_frame(tracks: &mut [Track]) -> Vec<usize> {
 pub fn shift_tracks(tracks: &mut [Track], shifts: &[u64], origin: Option<&[u64]>) -> u64 {
     let mut late_us = 0u64;
     for (i, (t, &shift)) in tracks.iter().zip(shifts).enumerate() {
-        let scale = t.media_info.timescale as u64;
+        let scale = t.media_info.timescale;
         let first = origin.map_or(t.first_frame_time_offset, |o| o[i]);
         if shift > first && scale != 0 {
-            let need = shift - first;
-            late_us = late_us.max(need.wrapping_mul(1_000_000).div_ceil(scale));
+            late_us = late_us.max(mul_div_ceil(shift - first, 1_000_000, scale));
         }
     }
     if late_us == 0 && shifts.iter().all(|&s| s == 0) {
@@ -660,17 +662,15 @@ pub fn shift_tracks(tracks: &mut [Track], shifts: &[u64], origin: Option<&[u64]>
     }
     let late_ms = late_us.div_ceil(1000) as i64;
     for (t, &shift) in tracks.iter_mut().zip(shifts) {
-        let scale = t.media_info.timescale as u64;
-        let late = (late_us * scale).div_ceil(1_000_000);
+        let scale = t.media_info.timescale;
+        let late = mul_div_ceil(late_us, scale, 1_000_000);
         t.timeline_late = late;
-        t.first_frame_time_offset = t
-            .first_frame_time_offset
-            .wrapping_add(late)
-            .wrapping_sub(shift);
+        // A window's first frame can be before the file's `origin`.
+        t.first_frame_time_offset = (t.first_frame_time_offset + late).saturating_sub(shift);
         if !t.subtitle_blocks.is_empty() && scale != 0 {
             let delta = late_ms - rescale_time(shift, t.media_info.timescale, 1000) as i64;
             for b in &mut t.subtitle_blocks {
-                b.start_ms = (b.start_ms as i64 + delta).max(0) as u32;
+                b.start_ms = frame_ticks((b.start_ms as i64 + delta).max(0) as u64);
             }
         }
     }

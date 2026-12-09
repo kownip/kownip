@@ -69,7 +69,15 @@ pub fn frame_size_exceeded(size: u32) -> bool {
 ///
 /// Exactly MAX_DURATION_SEC seconds is accepted; one tick over is rejected.
 pub fn duration_exceeded(duration: u64, timescale: u32) -> bool {
-    duration > (MAX_DURATION_SEC as u64).wrapping_mul(timescale as u64)
+    duration > MAX_DURATION_SEC as u64 * timescale as u64
+}
+
+/// Whether a time of a track is past 2^32 ms (49 days). Playlists and segment
+/// ranges count in 32 bits of ms, so no such time can be served; and sums and
+/// products of the times under it fit 64 bits. The reference has no such check
+/// and wraps.
+pub fn timeline_exceeded(time: u64, timescale: u32) -> bool {
+    time as u128 * 1000 > u32::MAX as u128 * timescale as u128
 }
 
 /// Ports the frame-count guards against parse_params.max_frame_count, all

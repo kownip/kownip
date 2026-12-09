@@ -56,6 +56,11 @@ pub fn load_file(
     )? {
         return Ok(LoadedFile::Container(Box::new(container)));
     }
+    if !crate::subtitles::is_webvtt(&head) || file.size() as u64 > max_metadata_size {
+        return Err(super::unsupported_format(
+            "failed to identify the file format",
+        ));
+    }
     let mut data = vec![0; file.size() as usize];
     if !data.is_empty() {
         let (n, error) = file.read_at(&mut data, 0);
@@ -70,11 +75,6 @@ pub fn load_file(
                 error.as_ref(),
             ));
         }
-    }
-    if !crate::subtitles::is_webvtt(&data) {
-        return Err(super::unsupported_format(
-            "failed to identify the file format",
-        ));
     }
     let doc = crate::subtitles::parse(&data).map_err(map_demuxer_error)?;
     let track = crate::subtitles::new_track(&doc, data.len());
@@ -185,11 +185,7 @@ pub fn load_container_tracks(
             if req.offset >= file.size() as u64 {
                 return Err(map_demuxer_error(crate::mkv::ERR_BAD_DATA.clone()));
             }
-            let size = if req.offset.wrapping_add(req.size) > file.size() as u64 {
-                file.size() as u64 - req.offset
-            } else {
-                req.size
-            };
+            let size = req.size.min(file.size() as u64 - req.offset);
             let mut window = FrameWindowReader {
                 counters,
                 file,
@@ -328,6 +324,10 @@ pub(super) enum SubtitleReadError {
     Unreadable,
 }
 
+/// The length of one coalesced read of subtitle blocks: the gaps between 20,000
+/// blocks can make up most of a file.
+const MAX_SUBTITLE_SPAN: u64 = 8 << 20;
+
 /// The unpacked payloads of `blocks`.
 pub(super) fn read_subtitle_blocks(
     counters: &ReadCounters,
@@ -354,20 +354,24 @@ pub(super) fn read_subtitle_blocks(
     let mut k = 0;
     while k < order.len() {
         let start = blocks[order[k]].offset;
-        let mut end = start.wrapping_add(blocks[order[k]].size as u64);
+        let end_of = |b: &media::SubtitleBlock| {
+            let end = b.offset.checked_add(b.size as u64);
+            end.ok_or(Unreadable)
+        };
+        let mut end = end_of(&blocks[order[k]])?;
         let mut last = k;
         while last + 1 < order.len() {
             let b = &blocks[order[last + 1]];
-            if b.offset > end && b.offset - end > 64 << 10 {
+            if b.offset > end && b.offset - end > 64 << 10 || b.offset - start > MAX_SUBTITLE_SPAN {
                 break;
             }
-            end = end.max(b.offset.wrapping_add(b.size as u64));
+            end = end.max(end_of(b)?);
             last += 1;
         }
         let span = counters
-            .read_at(file, start, end.wrapping_sub(start), false, 0)
+            .read_at(file, start, end - start, false, 0)
             .map_err(|_| Unreadable)?;
-        if span.len() as u64 != end.wrapping_sub(start) {
+        if span.len() as u64 != end - start {
             return Err(Unreadable);
         }
         for &i in &order[k..=last] {
@@ -445,11 +449,7 @@ pub fn enrich_mkv_tracks(
 pub fn fill_bitrate(track: &mut media::Track) {
     let info = &mut track.media_info;
     if info.bitrate == 0 && info.full_duration != 0 {
-        info.bitrate = (track
-            .total_frames_size
-            .wrapping_mul(info.timescale as u64)
-            .wrapping_mul(8)
-            / info.full_duration) as u32;
+        info.bitrate = media::bitrate(track.total_frames_size, info.full_duration, info.timescale);
     }
 }
 
