@@ -275,6 +275,10 @@ pub(crate) async fn request_full(
         .body(Body::from(body.to_string()))
         .expect("request");
     *request.headers_mut() = headers.clone();
+    request
+        .headers_mut()
+        .entry(http::header::CONTENT_TYPE)
+        .or_insert(http::HeaderValue::from_static("application/json"));
     if !user.is_empty() {
         identity::with_user(
             request.extensions_mut(),

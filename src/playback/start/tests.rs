@@ -372,6 +372,7 @@ impl Harness {
         let mut request = Request::builder()
             .method("POST")
             .uri(format!("/api/v1/items/{item_id}/playback"))
+            .header(http::header::CONTENT_TYPE, "application/json")
             .body(Body::from(body.to_string()))
             .expect("request");
         if self.signed_in {

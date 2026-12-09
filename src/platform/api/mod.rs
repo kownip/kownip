@@ -294,13 +294,33 @@ pub fn finish(result: Result<Response, Failure>) -> Response {
 
 /// Reads one JSON value into `T`. Unknown fields, a second value and bodies
 /// over [`MAX_BODY_BYTES`] are rejected, so a typo in a field name is an error
-/// instead of a silently ignored setting.
+/// instead of a silently ignored setting. A body not sent as JSON is a 415
+/// (see [`read_json_body`]).
 pub async fn decode_json<T>(request: Request) -> Result<T, Failure>
 where
     T: DeserializeOwned,
 {
-    let body = read_body(request.into_body()).await?;
-    let text = std::str::from_utf8(&body)
+    let body = read_json_body(request).await?;
+    parse_json(&body)
+}
+
+/// [`decode_json`] for an optional body: none, or a blank one, is the default.
+pub async fn decode_optional_json<T>(request: Request) -> Result<T, Failure>
+where
+    T: DeserializeOwned + Default,
+{
+    let body = read_json_body(request).await?;
+    if is_blank(&body) {
+        return Ok(T::default());
+    }
+    parse_json(&body)
+}
+
+fn parse_json<T>(body: &[u8]) -> Result<T, Failure>
+where
+    T: DeserializeOwned,
+{
+    let text = std::str::from_utf8(body)
         .map_err(|e| Failure::Api(malformed_body(format!("invalid JSON body: {e}"))))?;
 
     let mut unknown: Option<String> = None;
@@ -321,16 +341,43 @@ where
     Ok(value)
 }
 
-/// [`decode_json`] for an optional body: none, or a blank one, is the default.
-pub async fn decode_optional_json<T>(request: Request) -> Result<T, Failure>
-where
-    T: DeserializeOwned + Default,
-{
+fn is_blank(body: &[u8]) -> bool {
+    body.iter().all(u8::is_ascii_whitespace)
+}
+
+/// Whether `headers` say the body is JSON: `application/json` or a
+/// `+json` type, with any parameters.
+fn is_json(headers: &http::HeaderMap) -> bool {
+    let Some(value) = headers.get(http::header::CONTENT_TYPE) else {
+        return false;
+    };
+    let Ok(value) = value.to_str() else {
+        return false;
+    };
+    let essence = value.split(';').next().unwrap_or("").trim();
+    let Some((kind, subtype)) = essence.split_once('/') else {
+        return false;
+    };
+    let subtype = subtype.to_ascii_lowercase();
+    kind.eq_ignore_ascii_case("application") && (subtype == "json" || subtype.ends_with("+json"))
+}
+
+/// Reads up to [`MAX_BODY_BYTES`] of a JSON request body, for handlers that
+/// validate the document themselves. A body not sent as JSON is a 415: a
+/// browser sends a form or text body to another site without asking it
+/// first, but asks before it sends JSON, so this refusal also stops a page
+/// of another site from posting to the API with the user's cookie. A blank
+/// body carries nothing and is not checked.
+pub async fn read_json_body(request: Request) -> Result<Vec<u8>, Failure> {
+    let json = is_json(request.headers());
     let body = read_body(request.into_body()).await?;
-    if body.iter().all(u8::is_ascii_whitespace) {
-        return Ok(T::default());
+    if !json && !is_blank(&body) {
+        return Err(Failure::Api(error(
+            ErrorCode::UnsupportedMediaType,
+            "the request body must be sent as application/json",
+        )));
     }
-    decode_json(Request::new(Body::from(body))).await
+    Ok(body)
 }
 
 /// A 400 `invalid_json` for a body that does not decode. `details.field` is
@@ -344,12 +391,6 @@ pub fn malformed_body(message: impl Into<String>) -> Error {
 pub fn unknown_field(path: String) -> Error {
     let message = format!("invalid JSON body: unknown field {path:?}");
     Invalid::new(path, Expected::Object, Got::Unknown).error(ErrorCode::InvalidJson, message)
-}
-
-/// Reads up to [`MAX_BODY_BYTES`] of the request body, for handlers that
-/// validate the document themselves.
-pub async fn read_request_body(request: Request) -> Result<Vec<u8>, Failure> {
-    read_body(request.into_body()).await
 }
 
 /// Reads the request body, enforcing [`MAX_BODY_BYTES`] exactly as

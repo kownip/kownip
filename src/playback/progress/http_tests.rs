@@ -571,14 +571,19 @@ async fn the_checks_run_in_order() {
 }
 
 #[tokio::test]
-async fn a_heartbeat_needs_no_json_content_type() {
+async fn a_heartbeat_not_sent_as_json_is_refused() {
+    // A browser sends a text body to another site without asking it first,
+    // so only a JSON body can be trusted to come from moss's own pages.
     let env = Env::new().await;
     let mut headers = HeaderMap::new();
     headers.insert("content-type", "text/plain".parse().expect("header"));
     let body = r#"{"position_ms":1,"duration_ms":10}"#;
     let target = "/api/v1/items/m1/progress";
-    let (status, _) = request_as(&env.router, "PUT", target, body, &headers, "local").await;
-    assert_eq!(status, 200);
+    let (status, raw) = request_as(&env.router, "PUT", target, body, &headers, "local").await;
+    assert_eq!(
+        (status, error_code(&raw).as_str()),
+        (415, "unsupported_media_type")
+    );
 }
 
 #[tokio::test]

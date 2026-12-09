@@ -34,6 +34,18 @@ info:
     based. Ids are opaque UUID strings. Within v1 only additive changes are
     made, except the ones the changelog below lists.
 
+    **Requests from other sites.** Every operation that reads a JSON body
+    answers 415 `unsupported_media_type` when the body is not sent as
+    `application/json` (or a `+json` type); a request with no body is not
+    checked. A POST, PUT, PATCH or DELETE under `/api/` without a bearer
+    token (a browser with the session cookie, and the sign-in operations)
+    answers 403 `forbidden_origin` when its `Origin`, or without one its
+    `Referer`, is not the server's own page: host and port equal to the
+    request's `Host` (ports 80 and 443 ignored, scheme ignored), or the
+    origin of `KOWNIP_SERVER_PUBLIC_URL`. A request with neither header is
+    not from a browser page and passes. These answers apply to every
+    operation and are not repeated on each one.
+
     **Changelog.**
 
     - 0.34.0: the job routes are served by the persistent task scheduler
@@ -11648,7 +11660,7 @@ components:
         - `unauthenticated` (401): No valid session was sent.
         - `files_not_writable` (403): The server cannot write to the library folder.
         - `forbidden` (403): The operation needs an administrator.
-        - `forbidden_origin` (403): The page origin may not open a WebSocket (Lounge Room socket or event stream).
+        - `forbidden_origin` (403): A page of another site sent the request: a WebSocket, or a POST, PUT, PATCH or DELETE under /api/ without a bearer token.
         - `missing_permission` (403): The user lacks a permission the request needs; `details.permission` names it.
         - `online_search_disabled` (403): Online search is turned off for users.
         - `password_signin_off` (403): Password sign-in is off. Sign in with a passkey or a one-time code.
@@ -11704,6 +11716,7 @@ components:
         - `username_taken` (409): Another user has that username.
         - `user_in_room` (409): The user is already in a Lounge Room.
         - `body_too_large` (413): The request body is too large.
+        - `unsupported_media_type` (415): The request body is not sent as application/json.
         - `bad_name` (422): The Lounge Room name is invalid.
         - `cannot_play` (422): No playback plan fits the file and client.
         - `no_file` (422): The item has no playable file for a Lounge Room.
@@ -11855,6 +11868,7 @@ components:
         - username_taken
         - user_in_room
         - body_too_large
+        - unsupported_media_type
         - bad_name
         - cannot_play
         - no_file

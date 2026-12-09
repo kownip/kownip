@@ -8,7 +8,6 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use axum::extract::ws::{CloseFrame, Message, WebSocket};
-use http::{header, HeaderMap};
 use tokio::time::timeout;
 
 use crate::accounts::users;
@@ -32,39 +31,7 @@ pub const POLICY: u16 = 1008;
 pub const TOO_BIG: u16 = 1009;
 pub const TRY_AGAIN: u16 = 1013;
 
-/// `host[:port]` in lower case, with a default port (80, 443) dropped.
-fn normal_authority(authority: &str) -> String {
-    let lower = authority.to_ascii_lowercase();
-    for default in [":80", ":443"] {
-        if let Some(host) = lower.strip_suffix(default) {
-            return host.to_string();
-        }
-    }
-    lower
-}
-
-/// Whether the request's `Origin` may open a socket: no header (not a
-/// browser), or an origin whose host and port equal the request's `Host`
-/// (case-insensitive, default ports ignored, scheme ignored).
-pub fn origin_allowed(headers: &HeaderMap) -> bool {
-    let Some(origin) = headers.get(header::ORIGIN) else {
-        return true;
-    };
-    let Ok(origin) = origin.to_str() else {
-        return false;
-    };
-    let Some(host) = headers.get(header::HOST).and_then(|h| h.to_str().ok()) else {
-        return false;
-    };
-    let Some((scheme, rest)) = origin.split_once("://") else {
-        return false;
-    };
-    if scheme != "http" && scheme != "https" {
-        return false;
-    }
-    let authority = rest.split('/').next().unwrap_or("");
-    !authority.is_empty() && normal_authority(authority) == normal_authority(host)
-}
+pub use crate::platform::http::origin::origin_allowed;
 
 /// Sends a Close frame and waits briefly for the peer's.
 pub async fn close(mut socket: WebSocket, code: u16) {

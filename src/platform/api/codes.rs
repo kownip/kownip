@@ -123,7 +123,7 @@ codes! {
     // 403
     FilesNotWritable = "files_not_writable", FORBIDDEN, "The server cannot write to the library folder.";
     Forbidden = "forbidden", FORBIDDEN, "The operation needs an administrator.";
-    ForbiddenOrigin = "forbidden_origin", FORBIDDEN, "The page origin may not open a WebSocket (Lounge Room socket or event stream).";
+    ForbiddenOrigin = "forbidden_origin", FORBIDDEN, "A page of another site sent the request: a WebSocket, or a POST, PUT, PATCH or DELETE under /api/ without a bearer token.";
     MissingPermission = "missing_permission", FORBIDDEN, "The user lacks a permission the request needs; `details.permission` names it.";
     OnlineSearchDisabled = "online_search_disabled", FORBIDDEN, "Online search is turned off for users.";
     PasswordSigninOff = "password_signin_off", FORBIDDEN, "Password sign-in is off. Sign in with a passkey or a one-time code.";
@@ -182,6 +182,8 @@ codes! {
     UserInRoom = "user_in_room", CONFLICT, "The user is already in a Lounge Room.";
     // 413
     BodyTooLarge = "body_too_large", PAYLOAD_TOO_LARGE, "The request body is too large.";
+    // 415
+    UnsupportedMediaType = "unsupported_media_type", UNSUPPORTED_MEDIA_TYPE, "The request body is not sent as application/json.";
     // 422
     BadName = "bad_name", UNPROCESSABLE_ENTITY, "The Lounge Room name is invalid.";
     CannotPlay = "cannot_play", UNPROCESSABLE_ENTITY, "No playback plan fits the file and client.";

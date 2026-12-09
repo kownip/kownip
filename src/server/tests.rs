@@ -736,7 +736,7 @@ pub(crate) async fn test_deps() -> DepsFixture {
     }
 }
 
-async fn test_server(secure_cookie: bool) -> TestServer {
+pub(super) async fn test_server(secure_cookie: bool) -> TestServer {
     test_server_with(secure_cookie, None).await
 }
 
