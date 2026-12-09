@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::extract::Request;
+use axum::extract::{self, Request, State};
 use axum::response::Response;
 use http::{header, HeaderValue, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -19,8 +19,9 @@ use super::*;
 
 type R<T> = std::result::Result<T, Failure>;
 use crate::platform::api::{self, Failure};
-use crate::platform::identity;
+use crate::platform::identity::{self, CurrentUser};
 use crate::schedule::Schedule;
+use crate::server::{self, Level};
 use crate::timestamp::{Duration, SECOND};
 
 const MAX_NAME_LEN: usize = 200;
@@ -82,6 +83,36 @@ impl Handler {
         }
     }
 
+    /// Registers the library routes.
+    pub fn routes(self: &Arc<Self>, mux: &mut api::Mux) {
+        server::routes(mux, Arc::clone(self))
+            .add("GET /api/v1/libraries", Level::User, list)
+            .add(
+                "GET /api/v1/libraries/import/preview",
+                Level::Admin,
+                import_preview,
+            )
+            .add(
+                "POST /api/v1/libraries/import",
+                Level::Admin,
+                import_libraries,
+            )
+            .add("POST /api/v1/libraries", Level::Admin, create)
+            .add("GET /api/v1/libraries/{id}", Level::User, get)
+            .add("PATCH /api/v1/libraries/{id}", Level::Admin, patch)
+            .add("DELETE /api/v1/libraries/{id}", Level::Admin, delete)
+            .add(
+                "DELETE /api/v1/admin/series/{id}",
+                Level::Admin,
+                delete_series,
+            )
+            .add(
+                "DELETE /api/v1/admin/movies/{id}",
+                Level::Admin,
+                delete_movie,
+            );
+    }
+
     /// Has the Lounge Rooms react to library changes and deletes.
     pub fn with_lounges(mut self, lounges: Option<crate::lounge::registry::Registry>) -> Handler {
         self.lounges = lounges;
@@ -127,86 +158,6 @@ impl Handler {
         identity::can_see(user, self.access.as_deref(), id)
             .await
             .unwrap_or(false)
-    }
-
-    /// GET `/api/v1/libraries`.
-    pub async fn list(&self, request: Request) -> R<Response> {
-        let user = identity::user_from(request.extensions()).cloned();
-        let libraries = self
-            .store
-            .list_libraries()
-            .await
-            .map_err(Failure::internal)?;
-        let counts = self
-            .store
-            .library_counts()
-            .await
-            .map_err(Failure::internal)?;
-        let mut by_id: std::collections::HashMap<String, LibraryCounts> =
-            std::collections::HashMap::new();
-        for count in counts {
-            by_id.insert(count.library_id.clone(), count);
-        }
-        let mut items = Vec::with_capacity(libraries.len());
-        for library in libraries {
-            if !self.visible(user.as_ref(), &library.id).await {
-                continue;
-            }
-            let count = by_id
-                .get(&library.id)
-                .cloned()
-                .unwrap_or_else(|| LibraryCounts {
-                    library_id: library.id.clone(),
-                    ..LibraryCounts::default()
-                });
-            items.push(to_json(&library, Some(&count)));
-        }
-        Ok(api::write_json(StatusCode::OK, &ItemsBody { items }))
-    }
-
-    /// GET `/api/v1/libraries/{id}`.
-    pub async fn get(&self, request: Request) -> R<Response> {
-        let user = identity::user_from(request.extensions()).cloned();
-        let id = crate::http::path_value(request.extensions(), "id")
-            .unwrap_or_default()
-            .to_string();
-        let library = match self.store.get_library(&id).await {
-            Ok(library) => library,
-            Err(Error::NotFound) => {
-                return Err(api::not_found("library", &id, "library not found").into())
-            }
-            Err(e) => return Err(Failure::internal(e)),
-        };
-        if !self.visible(user.as_ref(), &library.id).await {
-            return Err(api::not_found("library", &id, "library not found").into());
-        }
-        let counts = match self.store.library_counts_for(&library.id).await {
-            Ok(counts) => counts,
-            Err(Error::NotFound) => {
-                return Err(api::not_found("library", &id, "library not found").into())
-            }
-            Err(e) => return Err(Failure::internal(e)),
-        };
-        api::write_conditional_json(&request, &to_json(&library, Some(&counts)))
-    }
-
-    /// POST `/api/v1/libraries`.
-    pub async fn create(&self, request: Request) -> R<Response> {
-        let body: CreateRequest = api::decode_json(request).await?;
-        let mut library = self.validate(&body).await?;
-        self.store
-            .create_library(&mut library)
-            .await
-            .map_err(Failure::internal)?;
-        let counts = LibraryCounts {
-            library_id: library.id.clone(),
-            ..LibraryCounts::default()
-        };
-        let mut response = api::write_json(StatusCode::CREATED, &to_json(&library, Some(&counts)));
-        if let Ok(value) = HeaderValue::from_str(&format!("/api/v1/libraries/{}", library.id)) {
-            response.headers_mut().insert(header::LOCATION, value);
-        }
-        Ok(response)
     }
 
     async fn validate(&self, body: &CreateRequest) -> R<Library> {
@@ -300,169 +251,20 @@ impl Handler {
         })
     }
 
-    /// PATCH `/api/v1/libraries/{id}`.
-    pub async fn patch(&self, request: Request) -> R<Response> {
-        let id = crate::http::path_value(request.extensions(), "id")
-            .unwrap_or_default()
-            .to_string();
-        let body: PatchRequest = api::decode_json(request).await?;
-        if body.name.is_none()
-            && body.scan_interval_s.is_none()
-            && body.scan_schedule.is_none()
-            && body.auto_metadata.is_none()
-            && body.lounge_sharing.is_none()
-        {
-            return Err(
-                api::Invalid::new("body", api::Expected::Object, api::Got::Missing)
-                    .allowed([
-                        "name",
-                        "scan_interval_s",
-                        "scan_schedule",
-                        "auto_metadata",
-                        "lounge_sharing",
-                    ])
-                    .error(
-                        api::ErrorCode::EmptyPatch,
-                        "patch must set name, scan_schedule, auto_metadata or lounge_sharing",
-                    )
-                    .into(),
-            );
-        }
-        let mut patch = LibraryPatch {
-            auto_metadata: body.auto_metadata,
-            lounge_sharing: body.lounge_sharing,
-            ..LibraryPatch::default()
-        };
-        if let Some(name) = &body.name {
-            let name = name.trim().to_string();
-            let count = name.chars().count();
-            if count == 0 || count > MAX_NAME_LEN {
-                return Err(invalid_name(count).into());
-            }
-            patch.name = Some(name);
-        }
-        if let Some(schedule) =
-            resolve_schedule(body.scan_schedule.as_deref(), body.scan_interval_s)?
-        {
-            patch.scan_interval_s = Some(schedule.every_seconds());
-            patch.scan_schedule = Some(schedule.text());
-        }
-        let library = match self.store.update_library(&id, &patch).await {
-            Ok(library) => library,
-            Err(Error::NotFound) => {
-                return Err(api::not_found("library", &id, "library not found").into())
-            }
-            Err(e) => return Err(Failure::internal(e)),
-        };
-        if let Some(lounges) = &self.lounges {
-            lounges.recheck_soon();
-        }
-        let counts = match self.store.library_counts_for(&library.id).await {
-            Ok(counts) => counts,
-            Err(e) => return Err(Failure::internal(e)),
-        };
-        Ok(api::write_json(
-            StatusCode::OK,
-            &to_json(&library, Some(&counts)),
-        ))
-    }
-
-    /// DELETE `/api/v1/libraries/{id}`.
-    pub async fn delete(&self, request: Request) -> R<Response> {
-        if !self.delete_configured {
-            return Err(api::error(
-                api::ErrorCode::NotImplemented,
-                "deleting libraries is not configured",
-            )
-            .into());
-        }
-        let id = crate::http::path_value(request.extensions(), "id")
-            .unwrap_or_default()
-            .to_string();
-        let library = match self.store.get_library(&id).await {
-            Ok(library) => library,
-            Err(Error::NotFound) => {
-                return Err(api::not_found("library", &id, "library not found").into())
-            }
-            Err(e) => return Err(Failure::internal(e)),
-        };
-        let delete_files = crate::http::path_value(request.extensions(), "id").is_some()
-            && query_has_true(request.uri().query().unwrap_or(""), "delete_files");
-        if delete_files && !safe_root(&library.root_path) {
-            return Err(api::error(
-                api::ErrorCode::UnsafeRoot,
-                "files are only deleted from a folder at least one level below the top of the disk",
-            )
-            .into());
-        }
-        if delete_files && !can_delete_files(&library.root_path) {
-            return Err(api::error(
-                api::ErrorCode::FilesNotWritable,
-                "the server cannot write to the library's folder, so it cannot delete its files",
-            )
-            .into());
-        }
-        if let Some(busy) = &self.busy {
-            if busy.busy(&id).await {
-                return Err(api::conflict(
-                    api::ErrorCode::LibraryBusy,
-                    "a scan or metadata refresh is queued, running or paused",
-                )
-                .into());
-            }
-        }
-        let deleted = match self.store.delete_library(&id).await {
-            Ok(deleted) => deleted,
-            Err(Error::NotFound) => {
-                return Err(api::not_found("library", &id, "library not found").into())
-            }
-            Err(e) => return Err(Failure::internal(e)),
-        };
-        if let Some(lounges) = &self.lounges {
-            lounges.files_gone_soon(deleted.file_ids.clone());
-        }
-        if let Some(invalidator) = &self.invalidator {
-            for file_id in &deleted.file_ids {
-                invalidator.invalidate(file_id).await;
-            }
-        }
-        remove_images(&self.data_dir, &deleted.image_paths);
-        if !delete_files {
-            let mut response = Response::new(Body::empty());
-            *response.status_mut() = StatusCode::NO_CONTENT;
-            return Ok(response);
-        }
-        let removed = remove_media(&library.root_path, &deleted.file_paths);
-        Ok(api::write_json(StatusCode::OK, &removed))
-    }
-
-    /// DELETE `/api/v1/admin/series/{id}`.
-    pub async fn delete_series(&self, request: Request) -> R<Response> {
-        self.delete_title(request, TitleKind::Series).await
-    }
-
-    /// DELETE `/api/v1/admin/movies/{id}`.
-    pub async fn delete_movie(&self, request: Request) -> R<Response> {
-        self.delete_title(request, TitleKind::Movie).await
-    }
-
     /// Deletes one title. `?delete_files=true` deletes its files from disk
     /// too; with the files kept, `?exclude` (default true) keeps its folder
     /// out of later scans. The rules are in [`super::title_remove`].
-    async fn delete_title(&self, request: Request, kind: TitleKind) -> R<Response> {
-        let id = crate::http::path_value(request.extensions(), "id")
-            .unwrap_or_default()
-            .to_string();
+    async fn delete_title(&self, id: &str, request: Request, kind: TitleKind) -> R<Response> {
         let query = api::Query::parse(request.uri().query().unwrap_or(""))?;
         let options = RemoveOptions {
             delete_files: bool_param(&query, "delete_files", false)?,
             exclude: bool_param(&query, "exclude", true)?,
         };
         let name = kind.name();
-        let removed = match remove_title(&self.store, kind, &id, options).await {
+        let removed = match remove_title(&self.store, kind, id, options).await {
             Ok(removed) => removed,
             Err(RemoveError::NotFound) => {
-                return Err(api::not_found(name, &id, format!("{name} not found")).into())
+                return Err(api::not_found(name, id, format!("{name} not found")).into())
             }
             Err(RemoveError::NotWritable) => return Err(api::error(
                 api::ErrorCode::FilesNotWritable,
@@ -508,6 +310,231 @@ impl Handler {
             }
         }
     }
+}
+
+/// GET `/api/v1/libraries`.
+async fn list(State(h): State<Arc<Handler>>, CurrentUser(user): CurrentUser) -> R<Response> {
+    let libraries = h.store.list_libraries().await.map_err(Failure::internal)?;
+    let counts = h.store.library_counts().await.map_err(Failure::internal)?;
+    let mut by_id: std::collections::HashMap<String, LibraryCounts> =
+        std::collections::HashMap::new();
+    for count in counts {
+        by_id.insert(count.library_id.clone(), count);
+    }
+    let mut items = Vec::with_capacity(libraries.len());
+    for library in libraries {
+        if !h.visible(Some(&user), &library.id).await {
+            continue;
+        }
+        let count = by_id
+            .get(&library.id)
+            .cloned()
+            .unwrap_or_else(|| LibraryCounts {
+                library_id: library.id.clone(),
+                ..LibraryCounts::default()
+            });
+        items.push(to_json(&library, Some(&count)));
+    }
+    Ok(api::write_json(StatusCode::OK, &ItemsBody { items }))
+}
+
+/// POST `/api/v1/libraries`.
+async fn create(State(h): State<Arc<Handler>>, request: Request) -> R<Response> {
+    let body: CreateRequest = api::decode_json(request).await?;
+    let mut library = h.validate(&body).await?;
+    h.store
+        .create_library(&mut library)
+        .await
+        .map_err(Failure::internal)?;
+    let counts = LibraryCounts {
+        library_id: library.id.clone(),
+        ..LibraryCounts::default()
+    };
+    let mut response = api::write_json(StatusCode::CREATED, &to_json(&library, Some(&counts)));
+    if let Ok(value) = HeaderValue::from_str(&format!("/api/v1/libraries/{}", library.id)) {
+        response.headers_mut().insert(header::LOCATION, value);
+    }
+    Ok(response)
+}
+
+/// GET `/api/v1/libraries/{id}`.
+async fn get(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    extract::Path(id): extract::Path<String>,
+    request: Request,
+) -> R<Response> {
+    let library = match h.store.get_library(&id).await {
+        Ok(library) => library,
+        Err(Error::NotFound) => {
+            return Err(api::not_found("library", &id, "library not found").into())
+        }
+        Err(e) => return Err(Failure::internal(e)),
+    };
+    if !h.visible(Some(&user), &library.id).await {
+        return Err(api::not_found("library", &id, "library not found").into());
+    }
+    let counts = match h.store.library_counts_for(&library.id).await {
+        Ok(counts) => counts,
+        Err(Error::NotFound) => {
+            return Err(api::not_found("library", &id, "library not found").into())
+        }
+        Err(e) => return Err(Failure::internal(e)),
+    };
+    api::write_conditional_json(&request, &to_json(&library, Some(&counts)))
+}
+
+/// PATCH `/api/v1/libraries/{id}`.
+async fn patch(
+    State(h): State<Arc<Handler>>,
+    extract::Path(id): extract::Path<String>,
+    request: Request,
+) -> R<Response> {
+    let body: PatchRequest = api::decode_json(request).await?;
+    if body.name.is_none()
+        && body.scan_interval_s.is_none()
+        && body.scan_schedule.is_none()
+        && body.auto_metadata.is_none()
+        && body.lounge_sharing.is_none()
+    {
+        return Err(
+            api::Invalid::new("body", api::Expected::Object, api::Got::Missing)
+                .allowed([
+                    "name",
+                    "scan_interval_s",
+                    "scan_schedule",
+                    "auto_metadata",
+                    "lounge_sharing",
+                ])
+                .error(
+                    api::ErrorCode::EmptyPatch,
+                    "patch must set name, scan_schedule, auto_metadata or lounge_sharing",
+                )
+                .into(),
+        );
+    }
+    let mut patch = LibraryPatch {
+        auto_metadata: body.auto_metadata,
+        lounge_sharing: body.lounge_sharing,
+        ..LibraryPatch::default()
+    };
+    if let Some(name) = &body.name {
+        let name = name.trim().to_string();
+        let count = name.chars().count();
+        if count == 0 || count > MAX_NAME_LEN {
+            return Err(invalid_name(count).into());
+        }
+        patch.name = Some(name);
+    }
+    if let Some(schedule) = resolve_schedule(body.scan_schedule.as_deref(), body.scan_interval_s)? {
+        patch.scan_interval_s = Some(schedule.every_seconds());
+        patch.scan_schedule = Some(schedule.text());
+    }
+    let library = match h.store.update_library(&id, &patch).await {
+        Ok(library) => library,
+        Err(Error::NotFound) => {
+            return Err(api::not_found("library", &id, "library not found").into())
+        }
+        Err(e) => return Err(Failure::internal(e)),
+    };
+    if let Some(lounges) = &h.lounges {
+        lounges.recheck_soon();
+    }
+    let counts = match h.store.library_counts_for(&library.id).await {
+        Ok(counts) => counts,
+        Err(e) => return Err(Failure::internal(e)),
+    };
+    Ok(api::write_json(
+        StatusCode::OK,
+        &to_json(&library, Some(&counts)),
+    ))
+}
+
+/// DELETE `/api/v1/libraries/{id}`.
+async fn delete(
+    State(h): State<Arc<Handler>>,
+    extract::Path(id): extract::Path<String>,
+    request: Request,
+) -> R<Response> {
+    if !h.delete_configured {
+        return Err(api::error(
+            api::ErrorCode::NotImplemented,
+            "deleting libraries is not configured",
+        )
+        .into());
+    }
+    let library = match h.store.get_library(&id).await {
+        Ok(library) => library,
+        Err(Error::NotFound) => {
+            return Err(api::not_found("library", &id, "library not found").into())
+        }
+        Err(e) => return Err(Failure::internal(e)),
+    };
+    let delete_files = query_has_true(request.uri().query().unwrap_or(""), "delete_files");
+    if delete_files && !safe_root(&library.root_path) {
+        return Err(api::error(
+            api::ErrorCode::UnsafeRoot,
+            "files are only deleted from a folder at least one level below the top of the disk",
+        )
+        .into());
+    }
+    if delete_files && !can_delete_files(&library.root_path) {
+        return Err(api::error(
+            api::ErrorCode::FilesNotWritable,
+            "the server cannot write to the library's folder, so it cannot delete its files",
+        )
+        .into());
+    }
+    if let Some(busy) = &h.busy {
+        if busy.busy(&id).await {
+            return Err(api::conflict(
+                api::ErrorCode::LibraryBusy,
+                "a scan or metadata refresh is queued, running or paused",
+            )
+            .into());
+        }
+    }
+    let deleted = match h.store.delete_library(&id).await {
+        Ok(deleted) => deleted,
+        Err(Error::NotFound) => {
+            return Err(api::not_found("library", &id, "library not found").into())
+        }
+        Err(e) => return Err(Failure::internal(e)),
+    };
+    if let Some(lounges) = &h.lounges {
+        lounges.files_gone_soon(deleted.file_ids.clone());
+    }
+    if let Some(invalidator) = &h.invalidator {
+        for file_id in &deleted.file_ids {
+            invalidator.invalidate(file_id).await;
+        }
+    }
+    remove_images(&h.data_dir, &deleted.image_paths);
+    if !delete_files {
+        let mut response = Response::new(Body::empty());
+        *response.status_mut() = StatusCode::NO_CONTENT;
+        return Ok(response);
+    }
+    let removed = remove_media(&library.root_path, &deleted.file_paths);
+    Ok(api::write_json(StatusCode::OK, &removed))
+}
+
+/// DELETE `/api/v1/admin/series/{id}`.
+async fn delete_series(
+    State(h): State<Arc<Handler>>,
+    extract::Path(id): extract::Path<String>,
+    request: Request,
+) -> R<Response> {
+    h.delete_title(&id, request, TitleKind::Series).await
+}
+
+/// DELETE `/api/v1/admin/movies/{id}`.
+async fn delete_movie(
+    State(h): State<Arc<Handler>>,
+    extract::Path(id): extract::Path<String>,
+    request: Request,
+) -> R<Response> {
+    h.delete_title(&id, request, TitleKind::Movie).await
 }
 
 /// The boolean query parameter `name`: `true` or `false`, `default` when it is
@@ -961,205 +988,198 @@ pub(crate) struct CandidateJson {
     note: String,
 }
 
-impl Handler {
-    /// `GET /api/v1/libraries/import/preview`: what a folder is (one library or
-    /// a media root) and, for a media root, each subfolder with a guess at its
-    /// kind. It writes nothing.
-    pub async fn import_preview(&self, request: Request) -> R<Response> {
-        let values = api::Query::parse(request.uri().query().unwrap_or_default())?;
-        let p = values.get("path").unwrap_or_default();
-        if p.is_empty() {
-            return Err(
-                api::Invalid::new("path", api::Expected::AbsolutePath, api::Got::Missing)
-                    .error(api::ErrorCode::InvalidPath, "path is required")
-                    .into(),
-            );
-        }
-        let listing = self.dirs.list(p)?;
-        let existing = self
-            .store
-            .list_libraries()
-            .await
-            .map_err(Failure::internal)?;
-        let by_root: std::collections::HashMap<String, Library> = existing
-            .into_iter()
-            .map(|library| (library.root_path.clone(), library))
-            .collect();
+/// `GET /api/v1/libraries/import/preview`: what a folder is (one library or
+/// a media root) and, for a media root, each subfolder with a guess at its
+/// kind. It writes nothing.
+async fn import_preview(State(h): State<Arc<Handler>>, request: Request) -> R<Response> {
+    let values = api::Query::parse(request.uri().query().unwrap_or_default())?;
+    let p = values.get("path").unwrap_or_default();
+    if p.is_empty() {
+        return Err(
+            api::Invalid::new("path", api::Expected::AbsolutePath, api::Got::Missing)
+                .error(api::ErrorCode::InvalidPath, "path is required")
+                .into(),
+        );
+    }
+    let listing = h.dirs.list(p)?;
+    let existing = h.store.list_libraries().await.map_err(Failure::internal)?;
+    let by_root: std::collections::HashMap<String, Library> = existing
+        .into_iter()
+        .map(|library| (library.root_path.clone(), library))
+        .collect();
 
-        let (shape, self_guess) = folderimport::detect_shape(&listing.path);
-        let mut items = Vec::with_capacity(listing.entries.len());
-        for entry in &listing.entries {
-            if shape != folderimport::SHAPE_COLLECTION {
-                break;
-            }
-            let mut candidate = CandidateJson {
-                name: entry.name.clone(),
-                root_path: entry.path.clone(),
-                kind: None,
-                confidence: String::new(),
-                reason: String::new(),
-                existing_library: None,
-                recommended: true,
-                note: String::new(),
-            };
-            if let Some(library) = by_root.get(&entry.path) {
-                candidate.existing_library = Some(ExistingJson {
-                    id: library.id.clone(),
-                    name: library.name.clone(),
-                });
+    let (shape, self_guess) = folderimport::detect_shape(&listing.path);
+    let mut items = Vec::with_capacity(listing.entries.len());
+    for entry in &listing.entries {
+        if shape != folderimport::SHAPE_COLLECTION {
+            break;
+        }
+        let mut candidate = CandidateJson {
+            name: entry.name.clone(),
+            root_path: entry.path.clone(),
+            kind: None,
+            confidence: String::new(),
+            reason: String::new(),
+            existing_library: None,
+            recommended: true,
+            note: String::new(),
+        };
+        if let Some(library) = by_root.get(&entry.path) {
+            candidate.existing_library = Some(ExistingJson {
+                id: library.id.clone(),
+                name: library.name.clone(),
+            });
+            candidate.recommended = false;
+            candidate.note = "already a library".to_string();
+        }
+        if entry.name.starts_with('.') || entry.name.starts_with('_') {
+            candidate.recommended = false;
+            candidate.note = "hidden or underscore folder".to_string();
+            candidate.reason = "not looked into".to_string();
+        } else {
+            let guess = folderimport::guess_kind(&entry.path);
+            if !guess.kind.is_empty() {
+                candidate.kind = Some(guess.kind.clone());
+                candidate.confidence = guess.confidence.clone();
+            } else if candidate.note.is_empty() {
                 candidate.recommended = false;
-                candidate.note = "already a library".to_string();
+                candidate.note = "no video files found".to_string();
             }
-            if entry.name.starts_with('.') || entry.name.starts_with('_') {
-                candidate.recommended = false;
-                candidate.note = "hidden or underscore folder".to_string();
-                candidate.reason = "not looked into".to_string();
-            } else {
-                let guess = folderimport::guess_kind(&entry.path);
-                if !guess.kind.is_empty() {
-                    candidate.kind = Some(guess.kind.clone());
-                    candidate.confidence = guess.confidence.clone();
-                } else if candidate.note.is_empty() {
+            candidate.reason = guess.reason.clone();
+            // Not sure it is a library, or not sure of its type: leave it
+            // unselected and let the admin decide.
+            if !guess.kind.is_empty() && candidate.recommended {
+                if guess.confidence == folderimport::CONFIDENCE_LOW {
                     candidate.recommended = false;
-                    candidate.note = "no video files found".to_string();
-                }
-                candidate.reason = guess.reason.clone();
-                // Not sure it is a library, or not sure of its type: leave it
-                // unselected and let the admin decide.
-                if !guess.kind.is_empty() && candidate.recommended {
-                    if guess.confidence == folderimport::CONFIDENCE_LOW {
-                        candidate.recommended = false;
-                        candidate.note = "not sure of the type, check it".to_string();
-                    } else if !folderimport::library_like(&entry.path) {
-                        candidate.recommended = false;
-                        candidate.note =
-                            "does not look like its own library, add it only if it is one"
-                                .to_string();
-                    }
+                    candidate.note = "not sure of the type, check it".to_string();
+                } else if !folderimport::library_like(&entry.path) {
+                    candidate.recommended = false;
+                    candidate.note =
+                        "does not look like its own library, add it only if it is one".to_string();
                 }
             }
-            items.push(candidate);
         }
-
-        let mut out = serde_json::Map::new();
-        out.insert("path".into(), serde_json::json!(listing.path));
-        out.insert(
-            "name".into(),
-            serde_json::json!(std::path::Path::new(&listing.path)
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-                .unwrap_or_default()),
-        );
-        out.insert("shape".into(), serde_json::json!(shape));
-        out.insert("kind".into(), Value::Null);
-        out.insert("reason".into(), serde_json::json!(self_guess.reason));
-        out.insert("existing_library".into(), Value::Null);
-        out.insert(
-            "items".into(),
-            serde_json::to_value(&items).unwrap_or(Value::Null),
-        );
-        out.insert("truncated".into(), serde_json::json!(listing.truncated));
-        if !self_guess.kind.is_empty() {
-            out.insert("kind".into(), serde_json::json!(self_guess.kind));
-            out.insert(
-                "confidence".into(),
-                serde_json::json!(self_guess.confidence),
-            );
-        }
-        if let Some(library) = by_root.get(&listing.path) {
-            out.insert(
-                "existing_library".into(),
-                serde_json::json!(ExistingJson {
-                    id: library.id.clone(),
-                    name: library.name.clone(),
-                }),
-            );
-        }
-        Ok(api::write_json(StatusCode::OK, &Value::Object(out)))
+        items.push(candidate);
     }
 
-    /// `POST /api/v1/libraries/import`: one library per item with the same
-    /// checks as a single create. A folder that fails does not stop the
-    /// others; each gets its own result.
-    pub async fn import_libraries(&self, request: Request) -> R<Response> {
-        let body: ImportRequest = api::decode_json(request).await?;
-        if body.items.is_empty() || body.items.len() > MAX_IMPORT_ITEMS {
-            let got = if body.items.is_empty() {
-                api::Got::Missing
-            } else {
-                api::Got::TooLong
-            };
-            return Err(api::Invalid::new("items", api::Expected::List, got)
-                .range(1, MAX_IMPORT_ITEMS)
-                .error(
-                    api::ErrorCode::InvalidItems,
-                    format!("items must hold 1 to {MAX_IMPORT_ITEMS} folders"),
-                )
-                .into());
-        }
-        let mut results = Vec::with_capacity(body.items.len());
-        for item in &body.items {
-            let mut result = ImportResultJson {
+    let mut out = serde_json::Map::new();
+    out.insert("path".into(), serde_json::json!(listing.path));
+    out.insert(
+        "name".into(),
+        serde_json::json!(std::path::Path::new(&listing.path)
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default()),
+    );
+    out.insert("shape".into(), serde_json::json!(shape));
+    out.insert("kind".into(), Value::Null);
+    out.insert("reason".into(), serde_json::json!(self_guess.reason));
+    out.insert("existing_library".into(), Value::Null);
+    out.insert(
+        "items".into(),
+        serde_json::to_value(&items).unwrap_or(Value::Null),
+    );
+    out.insert("truncated".into(), serde_json::json!(listing.truncated));
+    if !self_guess.kind.is_empty() {
+        out.insert("kind".into(), serde_json::json!(self_guess.kind));
+        out.insert(
+            "confidence".into(),
+            serde_json::json!(self_guess.confidence),
+        );
+    }
+    if let Some(library) = by_root.get(&listing.path) {
+        out.insert(
+            "existing_library".into(),
+            serde_json::json!(ExistingJson {
+                id: library.id.clone(),
+                name: library.name.clone(),
+            }),
+        );
+    }
+    Ok(api::write_json(StatusCode::OK, &Value::Object(out)))
+}
+
+/// `POST /api/v1/libraries/import`: one library per item with the same
+/// checks as a single create. A folder that fails does not stop the
+/// others; each gets its own result.
+async fn import_libraries(State(h): State<Arc<Handler>>, request: Request) -> R<Response> {
+    let body: ImportRequest = api::decode_json(request).await?;
+    if body.items.is_empty() || body.items.len() > MAX_IMPORT_ITEMS {
+        let got = if body.items.is_empty() {
+            api::Got::Missing
+        } else {
+            api::Got::TooLong
+        };
+        return Err(api::Invalid::new("items", api::Expected::List, got)
+            .range(1, MAX_IMPORT_ITEMS)
+            .error(
+                api::ErrorCode::InvalidItems,
+                format!("items must hold 1 to {MAX_IMPORT_ITEMS} folders"),
+            )
+            .into());
+    }
+    let mut results = Vec::with_capacity(body.items.len());
+    for item in &body.items {
+        let mut result = ImportResultJson {
+            name: item.name.clone(),
+            root_path: item.root_path.clone(),
+            status: String::new(),
+            library: None,
+            error: None,
+        };
+        let created = match h
+            .validate(&CreateRequest {
                 name: item.name.clone(),
+                kind: item.kind.clone(),
                 root_path: item.root_path.clone(),
-                status: String::new(),
-                library: None,
-                error: None,
-            };
-            let created = match self
-                .validate(&CreateRequest {
-                    name: item.name.clone(),
-                    kind: item.kind.clone(),
-                    root_path: item.root_path.clone(),
-                    scan_interval_s: body.scan_interval_s,
-                    scan_schedule: body.scan_schedule.clone(),
-                })
-                .await
-            {
-                Ok(mut library) => match self.store.create_library(&mut library).await {
-                    Ok(()) => Ok(library),
-                    Err(e) => Err(Failure::internal(e)),
-                },
-                Err(failure) => Err(failure),
-            };
-            match created {
-                Err(failure) => {
-                    let (code, message, internal) = match failure {
-                        Failure::Api(error) => (error.code.as_str(), error.message, false),
-                        Failure::Internal(error) => {
-                            tracing::error!(
-                                path = %item.root_path,
-                                error = %error,
-                                "libraries: import create"
-                            );
-                            (
-                                api::ErrorCode::Internal.as_str(),
-                                "could not create the library".to_string(),
-                                true,
-                            )
-                        }
-                    };
-                    let _ = internal;
-                    result.status = if code == api::ErrorCode::LibraryExists.as_str() {
-                        IMPORT_EXISTS.to_string()
-                    } else {
-                        IMPORT_FAILED.to_string()
-                    };
-                    result.error = Some(ImportErrorJson { code, message });
-                }
-                Ok(library) => {
-                    let counts = LibraryCounts {
-                        library_id: library.id.clone(),
-                        ..LibraryCounts::default()
-                    };
-                    result.status = IMPORT_CREATED.to_string();
-                    result.library = Some(to_json(&library, Some(&counts)));
-                }
+                scan_interval_s: body.scan_interval_s,
+                scan_schedule: body.scan_schedule.clone(),
+            })
+            .await
+        {
+            Ok(mut library) => match h.store.create_library(&mut library).await {
+                Ok(()) => Ok(library),
+                Err(e) => Err(Failure::internal(e)),
+            },
+            Err(failure) => Err(failure),
+        };
+        match created {
+            Err(failure) => {
+                let (code, message, internal) = match failure {
+                    Failure::Api(error) => (error.code.as_str(), error.message, false),
+                    Failure::Internal(error) => {
+                        tracing::error!(
+                            path = %item.root_path,
+                            error = %error,
+                            "libraries: import create"
+                        );
+                        (
+                            api::ErrorCode::Internal.as_str(),
+                            "could not create the library".to_string(),
+                            true,
+                        )
+                    }
+                };
+                let _ = internal;
+                result.status = if code == api::ErrorCode::LibraryExists.as_str() {
+                    IMPORT_EXISTS.to_string()
+                } else {
+                    IMPORT_FAILED.to_string()
+                };
+                result.error = Some(ImportErrorJson { code, message });
             }
-            results.push(result);
+            Ok(library) => {
+                let counts = LibraryCounts {
+                    library_id: library.id.clone(),
+                    ..LibraryCounts::default()
+                };
+                result.status = IMPORT_CREATED.to_string();
+                result.library = Some(to_json(&library, Some(&counts)));
+            }
         }
-        Ok(api::write_json(StatusCode::OK, &ImportResponse { results }))
+        results.push(result);
     }
+    Ok(api::write_json(StatusCode::OK, &ImportResponse { results }))
 }
 
 #[derive(Deserialize)]

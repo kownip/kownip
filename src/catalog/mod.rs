@@ -743,16 +743,16 @@ pub fn routes_with(
     data_dir: &str,
     options: RouteOptions,
 ) {
-    use crate::server::{add, Level};
-
-    let browse = std::sync::Arc::new(
+    std::sync::Arc::new(
         browse::Handler::new(std::sync::Arc::clone(&store), data_dir)
             .with_access(access.clone())
             .with_still_fetcher(options.still_fetcher),
-    );
-    let collections = std::sync::Arc::new(
+    )
+    .routes(mux);
+    std::sync::Arc::new(
         collections::Handler::new(std::sync::Arc::clone(&store)).with_access(access.clone()),
-    );
+    )
+    .routes(mux);
     let mut libraries_handler = libraries::Handler::new(std::sync::Arc::clone(&store))
         .with_access(access)
         .with_data_dir(data_dir)
@@ -764,177 +764,7 @@ pub fn routes_with(
     if let Some(default) = options.default_scan_schedule {
         libraries_handler = libraries_handler.with_default_scan_schedule(default);
     }
-    let libraries = std::sync::Arc::new(libraries_handler);
-
-    macro_rules! browse_route {
-        ($pattern:literal, $method:ident) => {{
-            let handler = std::sync::Arc::clone(&browse);
-            add(mux, $pattern, Level::User, move |request| {
-                let handler = std::sync::Arc::clone(&handler);
-                async move {
-                    match handler.$method(request).await {
-                        Ok(response) => response,
-                        Err(failure) => crate::platform::api::write_error(failure),
-                    }
-                }
-            });
-        }};
-    }
-    macro_rules! collections_route {
-        ($pattern:literal, $method:ident) => {{
-            let handler = std::sync::Arc::clone(&collections);
-            add(mux, $pattern, Level::User, move |request| {
-                let handler = std::sync::Arc::clone(&handler);
-                async move {
-                    match handler.$method(request).await {
-                        Ok(response) => response,
-                        Err(failure) => crate::platform::api::write_error(failure),
-                    }
-                }
-            });
-        }};
-    }
-    macro_rules! libraries_route {
-        ($pattern:literal, $method:ident, $level:expr) => {{
-            let handler = std::sync::Arc::clone(&libraries);
-            add(mux, $pattern, $level, move |request| {
-                let handler = std::sync::Arc::clone(&handler);
-                async move {
-                    match handler.$method(request).await {
-                        Ok(response) => response,
-                        Err(failure) => crate::platform::api::write_error(failure),
-                    }
-                }
-            });
-        }};
-    }
-
-    browse_route!("GET /api/v1/titles", list_all_titles);
-    browse_route!("GET /api/v1/rows", list_rows_json);
-    browse_route!("GET /api/v1/rows/{id}", get_row);
-    browse_route!("GET /api/v1/libraries/{id}/titles", list_titles);
-    browse_route!("GET /api/v1/movies/{id}", get_movie);
-    browse_route!("GET /api/v1/series/{id}", get_series);
-    browse_route!("GET /api/v1/series/{id}/languages", series_languages);
-    browse_route!("GET /api/v1/series/{id}/episodes", list_series_episodes);
-    browse_route!("GET /api/v1/episodes/{id}", get_episode);
-    browse_route!("GET /api/v1/me/shortcuts", list_shortcuts);
-    browse_route!("POST /api/v1/me/shortcuts", create_shortcut);
-    browse_route!("PATCH /api/v1/me/shortcuts/{id}", patch_shortcut);
-    browse_route!("DELETE /api/v1/me/shortcuts/{id}", delete_shortcut);
-
-    macro_rules! image_route {
-        ($pattern:literal, $owner:path, $kind:path) => {{
-            let handler = std::sync::Arc::clone(&browse);
-            add(mux, $pattern, Level::User, move |request| {
-                let handler = std::sync::Arc::clone(&handler);
-                async move {
-                    match handler.serve_image(request, $owner, $kind).await {
-                        Ok(response) => response,
-                        Err(failure) => crate::platform::api::write_error(failure),
-                    }
-                }
-            });
-        }};
-    }
-    image_route!("GET /images/movies/{id}/poster", OWNER_MOVIE, IMAGE_POSTER);
-    image_route!(
-        "GET /images/movies/{id}/backdrop",
-        OWNER_MOVIE,
-        IMAGE_BACKDROP
-    );
-    image_route!("GET /images/movies/{id}/logo", OWNER_MOVIE, IMAGE_LOGO);
-    image_route!("GET /images/series/{id}/poster", OWNER_SERIES, IMAGE_POSTER);
-    image_route!(
-        "GET /images/series/{id}/backdrop",
-        OWNER_SERIES,
-        IMAGE_BACKDROP
-    );
-    image_route!("GET /images/series/{id}/logo", OWNER_SERIES, IMAGE_LOGO);
-    image_route!(
-        "GET /images/seasons/{id}/poster",
-        OWNER_SEASON,
-        IMAGE_POSTER
-    );
-    {
-        let handler = std::sync::Arc::clone(&browse);
-        add(
-            mux,
-            "GET /images/people/{id}/profile",
-            Level::User,
-            move |request| {
-                let handler = std::sync::Arc::clone(&handler);
-                async move {
-                    match handler.serve_person_image(request).await {
-                        Ok(response) => response,
-                        Err(failure) => crate::platform::api::write_error(failure),
-                    }
-                }
-            },
-        );
-    }
-    macro_rules! guide_image_route {
-        ($pattern:literal, $kind:path) => {{
-            let handler = std::sync::Arc::clone(&browse);
-            add(mux, $pattern, Level::User, move |request| {
-                let handler = std::sync::Arc::clone(&handler);
-                async move {
-                    match handler.serve_guide_image(request, $kind).await {
-                        Ok(response) => response,
-                        Err(failure) => crate::platform::api::write_error(failure),
-                    }
-                }
-            });
-        }};
-    }
-    guide_image_route!(
-        "GET /images/series/{id}/episodes/{season}/{number}/thumb",
-        IMAGE_THUMB
-    );
-    guide_image_route!(
-        "GET /images/series/{id}/episodes/{season}/{number}/still",
-        IMAGE_STILL
-    );
-    image_route!(
-        "GET /images/episodes/{id}/thumb",
-        OWNER_EPISODE,
-        IMAGE_THUMB
-    );
-    image_route!(
-        "GET /images/episodes/{id}/still",
-        OWNER_EPISODE,
-        IMAGE_STILL
-    );
-
-    collections_route!("GET /api/v1/collections/{id}", get);
-    collections_route!("GET /api/v1/libraries/{id}/collections", list);
-    collections_route!("GET /api/v1/collections", list_all);
-
-    libraries_route!("GET /api/v1/libraries", list, Level::User);
-    libraries_route!(
-        "GET /api/v1/libraries/import/preview",
-        import_preview,
-        Level::Admin
-    );
-    libraries_route!(
-        "POST /api/v1/libraries/import",
-        import_libraries,
-        Level::Admin
-    );
-    libraries_route!("POST /api/v1/libraries", create, Level::Admin);
-    libraries_route!("GET /api/v1/libraries/{id}", get, Level::User);
-    libraries_route!("PATCH /api/v1/libraries/{id}", patch, Level::Admin);
-    libraries_route!("DELETE /api/v1/libraries/{id}", delete, Level::Admin);
-    libraries_route!(
-        "DELETE /api/v1/admin/series/{id}",
-        delete_series,
-        Level::Admin
-    );
-    libraries_route!(
-        "DELETE /api/v1/admin/movies/{id}",
-        delete_movie,
-        Level::Admin
-    );
+    std::sync::Arc::new(libraries_handler).routes(mux);
 }
 
 /// A flat AND of title filters.

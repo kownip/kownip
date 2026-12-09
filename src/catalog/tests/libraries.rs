@@ -4,14 +4,12 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-use axum::extract::Request;
 use http::Method;
 
 use super::super::libraries;
 use super::*;
 use crate::platform::api;
 use crate::platform::db::dbtest;
-use crate::server::{add, Level};
 
 /// A `Busy` a test can flip.
 struct FakeBusy(AtomicBool);
@@ -64,35 +62,7 @@ async fn lib_env(
         &data_dir,
     ));
     let mut mux = api::Mux::new();
-    macro_rules! route {
-        ($pattern:literal, $method:ident, $level:expr) => {{
-            let handler = Arc::clone(&handler);
-            add(&mut mux, $pattern, $level, move |request: Request| {
-                let handler = Arc::clone(&handler);
-                async move {
-                    match handler.$method(request).await {
-                        Ok(response) => response,
-                        Err(failure) => api::write_error(failure),
-                    }
-                }
-            });
-        }};
-    }
-    route!("GET /api/v1/libraries", list, Level::User);
-    route!("POST /api/v1/libraries", create, Level::Admin);
-    route!("GET /api/v1/libraries/{id}", get, Level::User);
-    route!("PATCH /api/v1/libraries/{id}", patch, Level::Admin);
-    route!("DELETE /api/v1/libraries/{id}", delete, Level::Admin);
-    route!(
-        "DELETE /api/v1/admin/series/{id}",
-        delete_series,
-        Level::Admin
-    );
-    route!(
-        "DELETE /api/v1/admin/movies/{id}",
-        delete_movie,
-        Level::Admin
-    );
+    handler.routes(&mut mux);
     LibEnv {
         store,
         db,

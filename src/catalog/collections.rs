@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use axum::extract::Request;
+use axum::extract::{Path, Request, State};
 use axum::response::Response;
 use http::StatusCode;
 use serde::Serialize;
@@ -12,7 +12,8 @@ use super::*;
 
 type R<T> = std::result::Result<T, Failure>;
 use crate::platform::api::{self, Failure};
-use crate::platform::identity;
+use crate::platform::identity::{self, CurrentUser};
+use crate::server::{self, Level};
 
 const DEFAULT_LIMIT: i64 = 50;
 const MAX_LIMIT: i64 = 200;
@@ -32,6 +33,14 @@ impl Handler {
             store,
             access: None,
         }
+    }
+
+    /// Registers the collection routes.
+    pub fn routes(self: &Arc<Self>, mux: &mut api::Mux) {
+        server::routes(mux, Arc::clone(self))
+            .add("GET /api/v1/collections/{id}", Level::User, get)
+            .add("GET /api/v1/libraries/{id}/collections", Level::User, list)
+            .add("GET /api/v1/collections", Level::User, list_all);
     }
 
     /// Hides collections in libraries the user may not see.
@@ -57,89 +66,93 @@ impl Handler {
         }
         Ok(())
     }
+}
 
-    /// GET `/api/v1/collections/{id}`.
-    pub async fn get(&self, request: Request) -> R<Response> {
-        let user = identity::user_from(request.extensions()).cloned();
-        let id = crate::http::path_value(request.extensions(), "id")
-            .unwrap_or_default()
-            .to_string();
-        let collection = match self.store.collection_by_id(&id).await {
-            Ok(collection) => collection,
-            Err(Error::NotFound) => {
-                return Err(api::not_found("collection", &id, "no such collection").into())
-            }
-            Err(e) => return Err(Failure::internal(e)),
-        };
-        self.guard_library(user.as_ref(), &collection.library_id, "collection", &id)
-            .await?;
-        let members = self
-            .store
-            .collection_members(&collection.id)
-            .await
-            .map_err(Failure::internal)?;
-        let items: Vec<MemberBody> = members
-            .iter()
-            .map(|m| MemberBody {
-                id: m.id.clone(),
-                title: m.title.clone(),
-                year: if m.year != 0 { Some(m.year) } else { None },
-                release_date: optional(&m.release_date),
-            })
-            .collect();
-        Ok(api::write_json(
-            StatusCode::OK,
-            &DetailBody {
-                collection: to_body(&collection),
-                items,
-            },
-        ))
-    }
+/// GET `/api/v1/collections/{id}`.
+async fn get(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+) -> R<Response> {
+    let collection = match h.store.collection_by_id(&id).await {
+        Ok(collection) => collection,
+        Err(Error::NotFound) => {
+            return Err(api::not_found("collection", &id, "no such collection").into())
+        }
+        Err(e) => return Err(Failure::internal(e)),
+    };
+    h.guard_library(Some(&user), &collection.library_id, "collection", &id)
+        .await?;
+    let members = h
+        .store
+        .collection_members(&collection.id)
+        .await
+        .map_err(Failure::internal)?;
+    let items: Vec<MemberBody> = members
+        .iter()
+        .map(|m| MemberBody {
+            id: m.id.clone(),
+            title: m.title.clone(),
+            year: if m.year != 0 { Some(m.year) } else { None },
+            release_date: optional(&m.release_date),
+        })
+        .collect();
+    Ok(api::write_json(
+        StatusCode::OK,
+        &DetailBody {
+            collection: to_body(&collection),
+            items,
+        },
+    ))
+}
 
-    /// GET `/api/v1/libraries/{id}/collections`.
-    pub async fn list(&self, request: Request) -> R<Response> {
-        let user = identity::user_from(request.extensions()).cloned();
-        let library_id = crate::http::path_value(request.extensions(), "id")
-            .unwrap_or_default()
-            .to_string();
-        self.guard_library(user.as_ref(), &library_id, "library", &library_id)
-            .await?;
-        let page = parse_page(request.uri().query().unwrap_or(""))?;
-        let collections = self
-            .store
-            .collections_page(
-                &library_id,
-                page.min_items,
-                &page.after_name,
-                &page.after_id,
-                page.limit + 1,
-            )
-            .await
-            .map_err(Failure::internal)?;
-        Ok(write_page(collections, page.limit))
-    }
+/// GET `/api/v1/libraries/{id}/collections`.
+async fn list(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    Path(library_id): Path<String>,
+    request: Request,
+) -> R<Response> {
+    h.guard_library(Some(&user), &library_id, "library", &library_id)
+        .await?;
+    let page = parse_page(request.uri().query().unwrap_or(""))?;
+    let collections = h
+        .store
+        .collections_page(
+            &library_id,
+            page.min_items,
+            &page.after_name,
+            &page.after_id,
+            page.limit + 1,
+        )
+        .await
+        .map_err(Failure::internal)?;
+    Ok(write_page(collections, page.limit))
+}
 
-    /// GET `/api/v1/collections`.
-    pub async fn list_all(&self, request: Request) -> R<Response> {
-        let user = identity::user_from(request.extensions()).cloned();
-        let page = parse_page(request.uri().query().unwrap_or(""))?;
-        let (all, libraries) = identity::visible_libraries(user.as_ref(), self.access.as_deref())
-            .await
-            .map_err(Failure::Internal)?;
-        let collections = self
-            .store
-            .collections_across(
-                &libraries,
-                all,
-                page.min_items,
-                &page.after_name,
-                &page.after_id,
-                page.limit + 1,
-            )
-            .await
-            .map_err(Failure::internal)?;
-        Ok(write_page(collections, page.limit))
-    }
+/// GET `/api/v1/collections`.
+async fn list_all(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    request: Request,
+) -> R<Response> {
+    let page = parse_page(request.uri().query().unwrap_or(""))?;
+    let (all, libraries) = identity::visible_libraries(Some(&user), h.access.as_deref())
+        .await
+        .map_err(Failure::Internal)?;
+    let collections = h
+        .store
+        .collections_across(
+            &libraries,
+            all,
+            page.min_items,
+            &page.after_name,
+            &page.after_id,
+            page.limit + 1,
+        )
+        .await
+        .map_err(Failure::internal)?;
+    Ok(write_page(collections, page.limit))
 }
 
 #[derive(Serialize)]
