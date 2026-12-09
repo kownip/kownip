@@ -1,4 +1,4 @@
-import type { Job } from '../api/client'
+import type { Job } from '../api/queries/jobs'
 import type { Library } from '../api/queries/libraries'
 import type { components } from '@kow/shared'
 import { isMetadataResult, isScanResult } from './librariesModel'

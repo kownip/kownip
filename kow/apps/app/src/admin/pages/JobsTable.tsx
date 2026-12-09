@@ -5,7 +5,7 @@ import { DotsIcon, Menu, type MenuEntry } from '@kow/shared'
 import type { TablePrefsController } from '../components/tablePrefs'
 import { Dash, JobPill } from './LibraryStatus'
 import { duration, when } from './librariesModel'
-import type { Job } from '../api/client'
+import type { Job } from '../api/queries/jobs'
 import { Progress } from '../components/JobProgress'
 import {
   KIND_WORD,

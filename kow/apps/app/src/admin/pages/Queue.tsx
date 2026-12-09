@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
 import { BackIcon, Surface } from '@kow/shared'
 import { Link } from '../router'
-import { useSchedulerQueue } from '../api/hooks'
+import { useSchedulerQueue } from '../api/queries/jobs'
 import { LiveLogPanel } from '../components/LiveLog'
 import { WorkerCapacity } from '../components/WorkerCapacity'
 import { RunningTaskList, type RunningTask } from '../components/RunningTasks'

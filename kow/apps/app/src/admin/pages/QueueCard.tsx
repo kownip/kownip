@@ -1,6 +1,6 @@
 import { Surface, ChevronIcon } from '@kow/shared'
 import { Link } from '../router'
-import { useSchedulerQueue } from '../api/hooks'
+import { useSchedulerQueue } from '../api/queries/jobs'
 import { WorkerCapacity } from '../components/WorkerCapacity'
 import { PRIORITIES, PRIORITY_LABEL } from './jobsModel'
 import './QueueCard.css'

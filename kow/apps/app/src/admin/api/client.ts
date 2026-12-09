@@ -4,22 +4,7 @@ type OkJson<T> = T extends { responses: { 200: { content: { 'application/json': 
   ? B
   : never
 
-export type JobList = OkJson<paths['/api/v1/jobs']['get']>
-export type Job = components['schemas']['Job']
-export type JobLogs = components['schemas']['JobLogs']
-export type JobLogEntry = components['schemas']['JobLogEntry']
-/** A start route's answer: the job, plus whether an active job of the same kind and key was raised instead. */
-export type JobStarted = components['schemas']['JobStarted']
-export type Task = components['schemas']['Task']
-export type TaskState = Task['state']
-export type Priority = Job['priority']
-export type Queue = components['schemas']['Queue']
-export type QueueLane = Queue['lanes'][number]
 export type LiveLogEntry = components['schemas']['LiveLogEntry']
-export type ActivityEvent = components['schemas']['ActivityEvent']
-export type Dashboard = components['schemas']['Dashboard']
-export type LibraryCounts = NonNullable<Dashboard['library_counts']>[number]
-
 /* Server settings (`getConfig` and `patchConfig` in moss 0.16). The pinned spec predates them, so the
    shapes are written out here from moss's api/openapi.yaml. Replace these with the generated types
    when the pin moves; that move also renames the job states and makes some job fields optional. */
@@ -49,28 +34,6 @@ export interface ServerSettings {
 /** Keys to change; `null` resets a key to its environment value or default. */
 export type SettingsPatch = Record<string, SettingValue | null>
 
-export const listJobs = () => request<JobList>('/api/v1/jobs')
-/** Rebuilds the search index: a job of kind `reindex`, key `search`. */
-export const reindexSearch = () => request<JobStarted>('/api/v1/admin/search/reindex', { method: 'POST' })
-export const cancelJob = (id: string) =>
-  request<Job>(`/api/v1/jobs/${encodeURIComponent(id)}/cancel`, { method: 'POST' })
-/** "Run now": raises a queued, running or paused job to `requested`. Only ever raises. */
-export const promoteJob = (id: string) =>
-  request<Job>(`/api/v1/jobs/${encodeURIComponent(id)}/promote`, { method: 'POST', body: { priority: 'requested' } })
-/** A job's stored tasks in one state; moss deletes a task that succeeded, so `failed` is the useful one. */
-export const listJobTasks = (id: string, state: TaskState = 'failed', limit = 100) =>
-  request<{ items: Task[] }>(`/api/v1/jobs/${encodeURIComponent(id)}/tasks?state=${state}&limit=${limit}`)
-export const getTask = (id: string) => request<Task>(`/api/v1/tasks/${encodeURIComponent(id)}`)
-/** Puts a failed task back in the queue at `requested`, attempts reset. */
-export const retryTask = (id: string) =>
-  request<Task>(`/api/v1/tasks/${encodeURIComponent(id)}/retry`, { method: 'POST' })
-/** The scheduler's lanes (used and size) and the tasks waiting at each priority. */
-export const getQueue = () => request<Queue>('/api/v1/admin/queue')
-/** A job's log ring, oldest first. `limit` is moss's maximum (500); a job's log is bounded by it. */
-export const getJobLogs = (id: string, q: { after?: number; limit?: number } = {}) =>
-  request<JobLogs>(`/api/v1/jobs/${encodeURIComponent(id)}/logs?after=${q.after ?? 0}&limit=${q.limit ?? 500}`)
-export const getDashboard = (q: { jobs: number; activity: number }) =>
-  request<Dashboard>(`/api/v1/admin/dashboard?jobs=${q.jobs}&activity=${q.activity}`)
 export type TranscodeHardware = components['schemas']['TranscodeHardware']
 export type TranscodeBackend = components['schemas']['TranscodeBackend']
 export const getTranscodeHardware = () => request<TranscodeHardware>('/api/v1/admin/transcode/hardware')

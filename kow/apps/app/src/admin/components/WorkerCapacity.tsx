@@ -1,5 +1,5 @@
 import type { CSSProperties } from 'react'
-import type { QueueLane } from '../api/client'
+import type { QueueLane } from '../api/queries/jobs'
 import './WorkerCapacity.css'
 
 const MAX_SEGMENTS = 20

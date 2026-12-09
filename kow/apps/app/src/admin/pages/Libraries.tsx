@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate as useAppNavigate, useSearchParams } from 'react-router'
 import { libraryPath } from '../router'
 import { type Library, useDeleteLibraries, useLatestScans, useLibraries, useRefreshLibrariesMetadata, useRefreshLibraryMetadata, useScanAllLibraries, useScanLibraries, useScanLibrary } from '../api/queries/libraries'
-import { useCancelJob, useDashboard, useJobs } from '../api/hooks'
+import { useCancelJob, useDashboard, useJobs } from '../api/queries/jobs'
 import { mutationMessage, type BulkFailure } from '../api/jobActions'
 import {
   ConfirmDialog,

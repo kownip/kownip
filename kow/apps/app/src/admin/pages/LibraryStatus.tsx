@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import type { Job } from '../api/client'
+import type { Job } from '../api/queries/jobs'
 import {
   StateCanceledIcon,
   StateCheckIcon,

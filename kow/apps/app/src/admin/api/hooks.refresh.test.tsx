@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { act, cleanup, renderHook } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
-import { useJobs } from './hooks'
+import { useJobs } from './queries/jobs'
 import { setPrefs } from '../prefs'
 
 const wrapper = ({ children }: { children: ReactNode }) => {

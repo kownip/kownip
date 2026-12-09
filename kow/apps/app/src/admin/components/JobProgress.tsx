@@ -1,6 +1,6 @@
 import { Dash } from '../pages/LibraryStatus'
 import { KIND_WORD, progressView } from '../pages/jobsModel'
-import type { Job } from '../api/client'
+import type { Job } from '../api/queries/jobs'
 import { ProgressBar } from './ProgressBar'
 
 /** The running job's own progress: the walk in words, then the task counters, or nothing yet. */

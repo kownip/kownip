@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import {
   ChevronIcon, Collapse, DotsIcon, Menu, MovieIcon, SeriesIcon, SkeletonBar, usePhoneLayout, type MenuEntry,
 } from '@kow/shared'
-import type { Job, LibraryCounts } from '../api/client'
+import type { Job, LibraryCounts } from '../api/queries/jobs'
 import { Progress } from '../components/JobProgress'
 import { LibraryDetails, LibrarySheet } from './LibraryDetails'
 import { Dash, StatusPill } from './LibraryStatus'

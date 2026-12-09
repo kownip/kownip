@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import type { Job } from '../api/client'
+import type { Job } from '../api/queries/jobs'
 import type { Library } from '../api/queries/libraries'
 import { jobTarget, progressView, resultSummary, searchLabel, searchOutcome, type SearchRecord } from './jobsModel'
 
