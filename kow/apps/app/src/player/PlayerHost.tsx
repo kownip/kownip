@@ -36,6 +36,7 @@ import './PlayerHost.css'
 const IDLE_MS = 3000
 const SKIP = 10
 const SAVE_MS = 10_000
+const SEEK_SAVE_MS = 400 // a seek is saved once no other follows it for this long (a held arrow key, a drag)
 /** The loading screen on every way into the player page, however ready the stream already is: the ring turns for one whole
     turn (`--dur-loop`), then closes into a circle (`--dur-base`) and the play button takes its place. */
 const TURN_MS = 1100
@@ -547,14 +548,35 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     return () => { live = false; stop.abort(); setPreparing(false) }
   }, [session.id, tries, demo, quality, pick, audioPick, initialPick, queryClient])
 
+  const seekSave = useRef<number | undefined>(undefined)
   const save = useCallback(() => {
     const el = video.current
-    if (!el || demo || lounge?.passOnly || !el.duration || !el.currentTime) return
+    // Position 0 counts only after a seek to it: a stream that has not started is at 0 too.
+    const seeked = seekSave.current !== undefined
+    window.clearTimeout(seekSave.current)
+    seekSave.current = undefined
+    if (!el || demo || lounge?.passOnly || !el.duration || (!el.currentTime && !seeked)) return
     void saveProgress(session.id, Math.round(el.currentTime * 1000), Math.round(el.duration * 1000)).then(() => {
       void queryClient.invalidateQueries({ queryKey: ['progress', session.id] })
       void queryClient.invalidateQueries({ queryKey: ['series-progress'] })
     }).catch(() => {})
   }, [session.id, demo, queryClient, lounge?.passOnly])
+
+  const saveSeek = () => {
+    window.clearTimeout(seekSave.current)
+    seekSave.current = window.setTimeout(save, SEEK_SAVE_MS)
+  }
+  // Save when the page goes away. A phone can drop a hidden page without another event, so hiding it counts.
+  useEffect(() => {
+    const onHide = () => { if (document.visibilityState === 'hidden') save() }
+    document.addEventListener('visibilitychange', onHide)
+    window.addEventListener('pagehide', save)
+    return () => {
+      document.removeEventListener('visibilitychange', onHide)
+      window.removeEventListener('pagehide', save)
+    }
+  }, [save])
+  useEffect(() => () => window.clearTimeout(seekSave.current), [session.id])
 
   // Save while it plays, and drop the stream when this unmounts: a removed <video> can keep fetching until it is collected.
   useEffect(() => {
@@ -809,7 +831,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
         }}
         onTimeUpdate={(e) => { setTime(e.currentTarget.currentTime); const b = e.currentTarget.buffered; setBuffered(b.length ? b.end(b.length - 1) : 0) }}
         onLoadedData={() => setStarted(true)} onPlay={() => { setPlaying(true); setEnded(false); setNextDeclined(false) }} onEnded={() => setEnded(true)} onPause={() => { setPlaying(false); setUp(true); save() }}
-        onVolumeChange={(e) => setVolume(e.currentTarget.volume)} onWaiting={() => setWaiting(true)} onSeeking={() => setSeeking(true)} onSeeked={() => setSeeking(false)} onPlaying={() => { setWaiting(false); setSeeking(false); setStarted(true); setRolling(true) }} onCanPlay={() => setWaiting(false)}
+        onVolumeChange={(e) => setVolume(e.currentTarget.volume)} onWaiting={() => setWaiting(true)} onSeeking={() => setSeeking(true)} onSeeked={() => { setSeeking(false); saveSeek() }} onPlaying={() => { setWaiting(false); setSeeking(false); setStarted(true); setRolling(true) }} onCanPlay={() => setWaiting(false)}
         onError={(e) => setFailed(mediaFailure(e.currentTarget.error))} />
 
       <ManifestSubtitles video={video} segments={sub?.format === 'vtt' ? sub.segments : undefined} away={away}
