@@ -482,6 +482,10 @@ pub struct Kind {
     /// Ends a task that has not reported progress, saved a checkpoint or
     /// enqueued children for this long; zero means no check.
     pub no_progress: Duration,
+    /// Short timed upkeep (the download refresh, the sweeps): its task holds
+    /// no `workers` slot, so it never waits behind long jobs, and a failure
+    /// is not retried, since the next timed run is the retry.
+    pub upkeep: bool,
 }
 
 impl std::fmt::Debug for Kind {
@@ -509,7 +513,14 @@ impl Kind {
             backoff: None,
             timeout: Duration::ZERO,
             no_progress: Duration::ZERO,
+            upkeep: false,
         }
+    }
+
+    /// This kind as short timed upkeep (see [`Kind::upkeep`]).
+    pub fn upkeep(mut self) -> Kind {
+        self.upkeep = true;
+        self
     }
 
     /// The attempts this kind allows.

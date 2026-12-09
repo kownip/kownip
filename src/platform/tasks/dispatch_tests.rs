@@ -3423,3 +3423,6 @@ async fn prune_history_applies_the_policy_it_is_given() {
     assert_eq!(h.store.list_jobs(&[]).await.expect("jobs").len(), 1);
     h.stop().await;
 }
+
+#[path = "timed_tests.rs"]
+mod timed;

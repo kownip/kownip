@@ -685,6 +685,24 @@ impl Store {
         Ok(())
     }
 
+    /// Deletes a finished job with its tasks and log: a timed run that leaves
+    /// no history ([`Scheduler::start_timed`](super::Scheduler::start_timed)).
+    pub async fn delete_job(&self, id: &str) -> Result<()> {
+        self.in_tx("delete job", async |tx| {
+            for sql in [
+                "DELETE FROM job_logs WHERE job_id = ?",
+                "DELETE FROM tasks WHERE job_id = ?",
+                "DELETE FROM jobs WHERE id = ?",
+            ] {
+                tx.execute(self.db.query(sql).bind(id))
+                    .await
+                    .map_err(|e| Error::Message(format!("tasks: delete job: {e}")))?;
+            }
+            Ok(())
+        })
+        .await
+    }
+
     /// Completes an active job that has no pending or running task, as when a
     /// refresh found nothing to do.
     pub async fn complete_empty(&self, job_id: &str) -> Result<()> {
