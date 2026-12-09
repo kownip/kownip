@@ -24,6 +24,7 @@ pub mod gotime;
 pub mod localtime;
 pub(crate) mod lru;
 pub mod media;
+pub(crate) mod poison;
 pub mod source;
 pub use source::{File, Id, Source};
 pub mod verr;

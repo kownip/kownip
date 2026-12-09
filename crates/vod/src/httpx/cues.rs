@@ -83,7 +83,7 @@ use crate::{
 };
 use std::{
     collections::{BTreeMap, HashMap, HashSet, VecDeque},
-    sync::{Arc, Condvar, Mutex, OnceLock},
+    sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError},
     time::Instant,
 };
 
@@ -102,12 +102,17 @@ pub struct MkvLazy {
     pub timeline: OnceLock<LazyTimeline>,
     /// Held while the timeline loads, so concurrent requests (a player asks
     /// for the video and subtitle playlists and segments at once) share one
-    /// startup read instead of each reading the opening window.
+    /// startup read instead of each reading the opening window. It guards no
+    /// data, so a panicked load leaves nothing to repair: the lock is taken
+    /// through its poison and the next caller loads again.
     timeline_load: Mutex<()>,
     /// The subtitle tracks, once built (see [`MkvLazy::claim_subtitles`]).
     pub subtitles: OnceLock<LazySubtitles>,
     /// Whether a build is running or the last one failed, so one build runs
-    /// at a time and waiters join it.
+    /// at a time and waiters join it. Each critical section replaces the
+    /// value whole and runs nothing that can panic, so the value is
+    /// consistent even through a poison; a build that panics is recorded as
+    /// failed (`Engine::start_subtitle_build`).
     subtitle_build: Mutex<SubtitleBuild>,
     subtitle_built: Condvar,
     /// The windows being read, the last few read, and the text subtitle
@@ -135,6 +140,35 @@ struct WindowState {
     /// The Cues do not locate every text subtitle block: subtitle segments
     /// read windows.
     cues_unusable: bool,
+}
+
+/// A read that [`WindowState`] marks as running.
+enum Mark {
+    Window(WindowKey),
+    CueRead((u64, u64)),
+}
+
+/// Clears the mark of a read that ends without clearing it itself: a read
+/// that panicked. Its waiters wake and read again, as after a failed read;
+/// without this they waited for a read that no longer runs.
+struct RunningMark<'a> {
+    lazy: &'a MkvLazy,
+    mark: Option<Mark>,
+}
+
+impl Drop for RunningMark<'_> {
+    fn drop(&mut self) {
+        let Some(mark) = self.mark.take() else {
+            return;
+        };
+        let mut state = self.lazy.windows();
+        match mark {
+            Mark::Window(key) => state.running.remove(&key),
+            Mark::CueRead(key) => state.cue_reads.remove(&key),
+        };
+        drop(state);
+        self.lazy.window_read.notify_all();
+    }
 }
 
 /// The text subtitle blocks (SRT, ASS, SSA, WebVTT) the windows parsed, with
@@ -523,9 +557,33 @@ fn startup(
 }
 
 impl MkvLazy {
+    /// The window state. A panic under this lock drops it (V-R1): it holds
+    /// only the recent windows and the harvest, which a segment reads again,
+    /// and the marks of running reads, whose waiters then read themselves.
+    fn windows(&self) -> MutexGuard<'_, WindowState> {
+        crate::poison::lock_or_reset(&self.windows)
+    }
+
+    /// Wait for `window_read` (at most `left`), with [`MkvLazy::windows`]'s
+    /// handling of a poisoned lock.
+    fn wait_windows<'a>(
+        &'a self,
+        state: MutexGuard<'a, WindowState>,
+        left: Option<std::time::Duration>,
+    ) -> MutexGuard<'a, WindowState> {
+        let woken = match left {
+            None => self.window_read.wait(state),
+            Some(left) => match self.window_read.wait_timeout(state, left) {
+                Ok((state, _)) => Ok(state),
+                Err(poisoned) => Err(PoisonError::new(poisoned.into_inner().0)),
+            },
+        };
+        crate::poison::reset_poisoned(&self.windows, woken)
+    }
+
     /// About the memory of the Cues, the windows and the subtitles.
     pub fn mem_bytes(&self) -> usize {
-        let windows = self.windows.lock().unwrap_or_else(|e| e.into_inner());
+        let windows = self.windows();
         self.cues.mem_bytes
             + windows.mem_bytes()
             + self.subtitles.get().map_or(0, |s| {
@@ -715,7 +773,7 @@ impl MkvLazy {
         deadline: Option<Instant>,
     ) -> Result<Arc<Vec<media::Track>>> {
         let key = (start_ms, end_ms);
-        let mut state = self.windows.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self.windows();
         loop {
             if let Some(at) = state.recent.iter().position(|(k, _)| *k == key) {
                 let hit = state.recent.remove(at).expect("position is in range");
@@ -727,10 +785,7 @@ impl MkvLazy {
                 break;
             }
             state = match deadline {
-                None => self
-                    .window_read
-                    .wait(state)
-                    .unwrap_or_else(|e| e.into_inner()),
+                None => self.wait_windows(state, None),
                 Some(deadline) => {
                     let left = deadline.saturating_duration_since(Instant::now());
                     if left.is_zero() {
@@ -738,19 +793,23 @@ impl MkvLazy {
                             "the window at {start_ms} ms is still being read"
                         )));
                     }
-                    self.window_read
-                        .wait_timeout(state, left)
-                        .unwrap_or_else(|e| e.into_inner())
-                        .0
+                    self.wait_windows(state, Some(left))
                 }
             };
         }
         state.running.insert(key);
         drop(state);
+        let mut mark = RunningMark {
+            lazy: self,
+            mark: Some(Mark::Window(key)),
+        };
         let result = self.read_window(counters, file, tl, skeleton, start_ms, end_ms);
-        let mut state = self.windows.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self.windows();
         state.running.remove(&key);
+        mark.mark = None;
         let out = result.map(|(tracks, found)| {
+            #[cfg(test)]
+            crate::poison::hooks::fire("mkv window harvest");
             state.harvest.add(found);
             let tracks = Arc::new(tracks);
             state.recent.push_front((key, tracks.clone()));
@@ -764,7 +823,7 @@ impl MkvLazy {
 
     /// Whether a read of the window `[start_ms, end_ms)` is running.
     pub fn window_running(&self, start_ms: u64, end_ms: Option<u64>) -> bool {
-        let state = self.windows.lock().unwrap_or_else(|e| e.into_inner());
+        let state = self.windows();
         state.running.contains(&(start_ms, end_ms))
     }
 
@@ -793,7 +852,7 @@ impl MkvLazy {
             raw_subtitle_ms(tl, timescale, from),
             raw_subtitle_ms(tl, timescale, to),
         );
-        let mut state = self.windows.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self.windows();
         loop {
             if state.cues_unusable {
                 return Ok(false);
@@ -810,14 +869,14 @@ impl MkvLazy {
                     "the subtitle blocks at {from} ms are still being read"
                 )));
             }
-            state = self
-                .window_read
-                .wait_timeout(state, left)
-                .unwrap_or_else(|e| e.into_inner())
-                .0;
+            state = self.wait_windows(state, Some(left));
         }
         state.cue_reads.insert(key);
         drop(state);
+        let mut mark = RunningMark {
+            lazy: self,
+            mark: Some(Mark::CueRead(key)),
+        };
         let mut r = reader(counters, file);
         let result = crate::mkv::Demuxer
             .read_cued_subtitle_span(
@@ -828,8 +887,9 @@ impl MkvLazy {
                 key.1,
             )
             .map_err(super::map_demuxer_error);
-        let mut state = self.windows.lock().unwrap_or_else(|e| e.into_inner());
+        let mut state = self.windows();
         state.cue_reads.remove(&key);
+        mark.mark = None;
         let out = match result {
             Ok(Some(raw)) => {
                 let tracks = skeleton
@@ -867,7 +927,7 @@ impl MkvLazy {
         from: u64,
         to: u64,
     ) -> Result<Vec<crate::subtitles::Block>> {
-        let state = self.windows.lock().unwrap_or_else(|e| e.into_inner());
+        let state = self.windows();
         if state.harvest.unreadable.contains(&pos) {
             return Err(crate::error::Error::new(format!(
                 "subtitle track {}: a window's subtitle payloads are over the cap",
@@ -908,7 +968,7 @@ impl MkvLazy {
         from: u64,
         to: u64,
     ) -> Option<u64> {
-        let state = self.windows.lock().unwrap_or_else(|e| e.into_inner());
+        let state = self.windows();
         first_gap(
             &state.harvest.covered,
             tl,
@@ -938,6 +998,8 @@ impl MkvLazy {
     ) -> Result<(Vec<media::Track>, WindowSubtitles)> {
         let scale = self.cues.timescale;
         let to_ticks = |ms: u64| media::milliseconds_to_ticks(ms, scale);
+        #[cfg(test)]
+        crate::poison::hooks::fire("mkv window read");
         let offsets: Vec<i64> = skeleton
             .iter()
             .enumerate()

@@ -61,6 +61,50 @@ impl Flight {
     }
 }
 
+/// The leader's duty to publish its flight's result. A load that panics
+/// publishes an error on the way out (V-R1): the waiters answer it and the
+/// flight leaves the map, so the next request loads again. Before, the flight
+/// stayed in the map without a result and every later request on the file
+/// joined it and waited until its own deadline.
+struct Lead<'a> {
+    flights: &'a Mutex<HashMap<Id, Arc<Flight>>>,
+    id: &'a Id,
+    flight: &'a Arc<Flight>,
+    done: bool,
+}
+
+impl Lead<'_> {
+    fn finish(mut self, result: Result<u64>) {
+        self.done = true;
+        self.publish(result);
+    }
+    // The flight locks guard a few field and map updates and nothing that
+    // can panic, so they are never poisoned and `unwrap` stays.
+    fn publish(&self, result: Result<u64>) {
+        let mut flights = self.flights.lock().unwrap();
+        self.flight.state.lock().unwrap().result = Some(result);
+        if flights
+            .get(self.id)
+            .is_some_and(|f| Arc::ptr_eq(f, self.flight))
+        {
+            flights.remove(self.id);
+        }
+        drop(flights);
+        self.flight.done.notify_all();
+    }
+}
+
+impl Drop for Lead<'_> {
+    fn drop(&mut self) {
+        if !self.done {
+            self.publish(Err(crate::error::Error::new(format!(
+                "the load of {:?} panicked",
+                self.id
+            ))));
+        }
+    }
+}
+
 /// One request's place in a [`Flight`]. It leaves when its context is done
 /// (on the cancelling thread) or when it gives up waiting, whichever comes
 /// first, and only once.
@@ -466,16 +510,16 @@ impl Engine {
                 ctx.on_done(move || waiter.leave())
             };
             let result = if leader {
+                let lead = Lead {
+                    flights: &self.flights,
+                    id,
+                    flight: &flight,
+                    done: false,
+                };
                 let result = crate::source::with_read_context(&flight.ctx, || {
                     self.load_or_revalidate(&flight.ctx, id)
                 });
-                let mut flights = self.flights.lock().unwrap();
-                flight.state.lock().unwrap().result = Some(result.clone());
-                if flights.get(id).is_some_and(|f| Arc::ptr_eq(f, &flight)) {
-                    flights.remove(id);
-                }
-                drop(flights);
-                flight.done.notify_all();
+                lead.finish(result.clone());
                 result
             } else {
                 let mut state = flight.state.lock().unwrap();
@@ -773,15 +817,23 @@ impl Engine {
             .spawn(move || {
                 let asset = &entry.asset;
                 let lazy = asset.mkv_lazy.as_ref().expect("a Cues-loaded asset");
-                let result = lazy.build_subtitles(
-                    &counters,
-                    &logger,
-                    entry.file.as_ref(),
-                    &asset.id,
-                    &asset.tracks,
-                    ignore_edit_list,
-                );
-                lazy.finish_subtitles(result);
+                // A build that panics still ends as a failed build: its
+                // waiters answer an error and the next request builds again.
+                // Uncaught, the state stayed "running" and every later
+                // request waited out the subtitle wait.
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    lazy.build_subtitles(
+                        &counters,
+                        &logger,
+                        entry.file.as_ref(),
+                        &asset.id,
+                        &asset.tracks,
+                        ignore_edit_list,
+                    )
+                }));
+                lazy.finish_subtitles(result.unwrap_or_else(|_| {
+                    Err(crate::error::Error::new("the subtitle build panicked"))
+                }));
             });
         if let Err(error) = spawned {
             lazy.finish_subtitles(Err(crate::error::Error::new(format!(

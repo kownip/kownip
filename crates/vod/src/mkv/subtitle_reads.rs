@@ -141,7 +141,7 @@ fn fresh(base: &dyn media::BaseMetadata) -> Result<BaseMetadata, Error> {
         .as_any()
         .downcast_ref::<MkvBaseMetadata>()
         .ok_or_else(|| bad("mkv_read_subtitles: bad base metadata"))?;
-    let mut md = base.inner.lock().unwrap().clone();
+    let mut md = base.md()?.clone();
     md.frame_window = Vec::new();
     for t in &mut md.tracks {
         t.frames.clear();

@@ -89,6 +89,8 @@ mod race_tests;
 
 #[cfg(test)]
 mod cues_tests;
+#[cfg(test)]
+mod poison_tests;
 
 #[cfg(test)]
 mod packing_tests;

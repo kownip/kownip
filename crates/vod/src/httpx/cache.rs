@@ -180,6 +180,19 @@ struct State {
     evictions: u64,
     closed: bool,
     leases: usize,
+    /// Entries to close once the lock is released: closing cancels the
+    /// entry's context (its listeners run) and calls the source's `close`,
+    /// and no code but the cache's own runs under its lock (V-R1). The
+    /// lock's critical sections are then map and counter updates that
+    /// cannot panic, so it is never poisoned and `unwrap` stays.
+    closing: Vec<Arc<CacheEntry>>,
+}
+/// Close what a critical section retired, with the lock released.
+fn close_all(closing: Vec<Arc<CacheEntry>>) {
+    for entry in closing {
+        entry.cancel.cancel();
+        let _ = entry.file.close();
+    }
 }
 struct CacheInner {
     state: Mutex<State>,
@@ -244,18 +257,20 @@ impl Drop for AssetLease {
         if state.leases == 0 {
             self.cache.cond.notify_all();
         }
+        let closing = std::mem::take(&mut state.closing);
+        drop(guard);
+        close_all(closing);
     }
 }
-fn close_entry(row: &mut Row) {
+fn close_entry(closing: &mut Vec<Arc<CacheEntry>>, row: &mut Row) {
     if !row.closed {
         row.closed = true;
-        row.entry.cancel.cancel();
-        let _ = row.entry.file.close();
+        closing.push(row.entry.clone());
     }
 }
 fn close_row(state: &mut State, id: u64) {
     if let Some(mut row) = state.rows.remove(&id) {
-        close_entry(&mut row);
+        close_entry(&mut state.closing, &mut row);
     }
 }
 fn touch(state: &mut State, id: u64) {
@@ -294,9 +309,11 @@ fn evict(state: &mut State, keep: u64) {
 impl Drop for CacheInner {
     fn drop(&mut self) {
         let state = self.state.get_mut().unwrap();
+        let mut closing = std::mem::take(&mut state.closing);
         for row in state.rows.values_mut() {
-            close_entry(row);
+            close_entry(&mut closing, row);
         }
+        close_all(closing);
     }
 }
 impl MetadataCache {
@@ -316,6 +333,7 @@ impl MetadataCache {
                     evictions: 0,
                     closed: false,
                     leases: 0,
+                    closing: Vec::new(),
                 }),
                 cond: Condvar::new(),
             }),
@@ -401,6 +419,7 @@ impl MetadataCache {
         let size = entry.asset.mem_bytes();
         let mut s = self.inner.state.lock().unwrap();
         if s.closed {
+            drop(s);
             entry.cancel.cancel();
             let _ = entry.file.close();
             return None;
@@ -425,6 +444,9 @@ impl MetadataCache {
         );
         s.order.push_front(id);
         evict(&mut s, id);
+        let closing = std::mem::take(&mut s.closing);
+        drop(s);
+        close_all(closing);
         Some(id)
     }
     pub fn invalidate(&self, key: &Id) {
@@ -432,6 +454,9 @@ impl MetadataCache {
         if let Some(id) = s.items.get(key).copied() {
             retire(&mut s, id);
         }
+        let closing = std::mem::take(&mut s.closing);
+        drop(s);
+        close_all(closing);
     }
     pub fn stats(&self) -> (u64, u64, u64) {
         let s = self.inner.state.lock().unwrap();
@@ -447,6 +472,10 @@ impl MetadataCache {
         while let Some(id) = s.order.back().copied() {
             retire(&mut s, id);
         }
+        let closing = std::mem::take(&mut s.closing);
+        drop(s);
+        close_all(closing);
+        let mut s = self.inner.state.lock().unwrap();
         let deadline = timeout
             .filter(|d| !d.is_zero())
             .and_then(|d| Instant::now().checked_add(d));
@@ -454,9 +483,12 @@ impl MetadataCache {
             if let Some(deadline) = deadline {
                 let remaining = deadline.saturating_duration_since(Instant::now());
                 if remaining.is_zero() {
+                    let mut closing = Vec::new();
                     for row in s.rows.values_mut() {
-                        close_entry(row);
+                        close_entry(&mut closing, row);
                     }
+                    drop(s);
+                    close_all(closing);
                     return true;
                 }
                 s = self.inner.cond.wait_timeout(s, remaining).unwrap().0;

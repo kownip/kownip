@@ -5,13 +5,31 @@ pub struct Demuxer;
 pub struct MkvBaseMetadata {
     pub(super) inner: std::sync::Mutex<reader::BaseMetadata>,
 }
+impl MkvBaseMetadata {
+    /// The metadata. Frames are parsed under this lock only into the metadata
+    /// of a load that is running, which nothing else holds: a panic there ends
+    /// that load, and the metadata with it. The metadata a Cues-loaded asset
+    /// keeps is only read and cloned under the lock. So a poisoned lock means
+    /// a half-parsed metadata set (V-R1): answer an error, never its contents.
+    pub(super) fn md(&self) -> Result<std::sync::MutexGuard<'_, reader::BaseMetadata>, Error> {
+        self.inner.lock().map_err(|_| {
+            err_bad(
+                "mkv: the metadata is unusable after a panic in its parse",
+                &ERR_BAD_DATA,
+            )
+        })
+    }
+}
 impl media::BaseMetadata for MkvBaseMetadata {
+    // No tracks and no duration for a poisoned set (see `md`): the caller
+    // then refuses the file.
     fn tracks(&self) -> Vec<media::Track> {
-        self.inner.lock().unwrap().tracks.clone()
+        self.md().map(|md| md.tracks.clone()).unwrap_or_default()
     }
     fn duration_and_timescale(&self) -> (u64, u32) {
-        let md = self.inner.lock().unwrap();
-        (md.duration, md.timescale)
+        self.md()
+            .map(|md| (md.duration, md.timescale))
+            .unwrap_or_default()
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -75,7 +93,10 @@ impl media::Demuxer for Demuxer {
                 Err(err_bad("mkv_read_frames: bad base metadata", &ERR_BAD_DATA)),
             );
         };
-        let mut md = base.inner.lock().unwrap();
+        let mut md = match base.md() {
+            Ok(md) => md,
+            Err(e) => return (empty, request, Err(e)),
+        };
         if let Some(window) = frame_data {
             if window.is_empty() {
                 return (
@@ -166,7 +187,9 @@ impl Demuxer {
             .as_any()
             .downcast_ref::<MkvBaseMetadata>()
             .ok_or_else(|| err_bad("mkv_read_frames: bad base metadata", &ERR_BAD_DATA))?;
-        let mut md = base.inner.lock().unwrap();
+        let mut md = base.md()?;
+        #[cfg(test)]
+        crate::poison::hooks::fire("mkv frame parse");
         md.read_offset = offset;
         window_stream::parse_frame_window_stream(&mut md, r, offset, size, 0)?;
         Ok(track_array(std::mem::take(&mut md.tracks)))
@@ -214,7 +237,7 @@ impl Demuxer {
     /// whole-file scan.
     pub fn cue_index(&self, base: &dyn media::BaseMetadata) -> Option<CueIndex> {
         let base = base.as_any().downcast_ref::<MkvBaseMetadata>()?;
-        let md = base.inner.lock().unwrap();
+        let md = base.md().ok()?;
         if md.cues.is_empty() || md.duration_unknown || md.layout.segment_size == 0 {
             return None;
         }
@@ -288,7 +311,7 @@ impl Demuxer {
             .as_any()
             .downcast_ref::<MkvBaseMetadata>()
             .ok_or_else(|| err_bad("mkv_read_frames: bad base metadata", &ERR_BAD_DATA))?;
-        let mut md = base.inner.lock().unwrap().clone();
+        let mut md = base.md()?.clone();
         md.frame_window = Vec::new();
         for t in &mut md.tracks {
             t.frames.clear();
