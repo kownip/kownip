@@ -1,8 +1,9 @@
 import { useQueries, useQuery } from '@tanstack/react-query'
-import { getRow, librariesQuery, request, type components, type TitleListItem } from '@kow/shared'
+import { librariesQuery, type components } from '@kow/shared'
 import type { Title } from './model'
 import { cacheRow, readCachedRow } from './deferredRows'
 import { loadLibraryTitles, type Library } from '../queries/libraries'
+import { homeCollectionsQuery, loadRow } from '../queries/rows'
 import { continueQuery } from '../queries/titles'
 import { loadItem, loadSeries, type ContinueItem } from '../queries/titleCalls'
 
@@ -22,7 +23,7 @@ function hueOf(text: string): number {
 }
 
 /** A moss title as the Home card draws it. The second line is its first two genres. */
-export function toCard(t: TitleListItem): Title {
+export function toCard(t: components['schemas']['Title']): Title {
   const hue = hueOf(t.title)
   return {
     id: t.id,
@@ -59,7 +60,7 @@ export function useHomeRows(storageKey: string): { rows: HomeRow[]; ready: boole
     queries: HOME_ROWS.map((row) => ({
       queryKey: ['row', row.id],
       queryFn: async () => {
-        const items = (await getRow(row.id, { limit: ROW_LIMIT }, 'low')).items.map(toCard)
+        const items = (await loadRow(row.id, { limit: ROW_LIMIT }, 'low')).items.map(toCard)
         cacheRow(storageKey, `fixed:${row.id}`, items.slice(0, 8))
         return items
       },
@@ -72,7 +73,6 @@ export function useHomeRows(storageKey: string): { rows: HomeRow[]; ready: boole
   })
 }
 
-
 /** The libraries the user may see, in moss's order. */
 export function useLibraries(): Library[] {
   const res = useQuery({ ...librariesQuery(), select: (data) => data.items, staleTime: 60_000 })
@@ -84,11 +84,7 @@ export interface DeferredRow { id: string; name: string; kind: 'library' | 'coll
 /** Discover shelves without fetching each shelf's titles until it approaches the viewport. */
 export function useDeferredRows(): DeferredRow[] {
   const libraries = useLibraries()
-  const collections = useQuery({
-    queryKey: ['home-collections'],
-    staleTime: 60_000,
-    queryFn: () => request<{ items: components['schemas']['Collection'][] }>('/api/v1/collections?limit=6', { priority: 'low' }),
-  })
+  const collections = useQuery(homeCollectionsQuery())
   return [
     ...(collections.data?.items ?? []).map((c): DeferredRow => ({ id: c.id, name: c.name, kind: 'collection' })),
     ...libraries.map((l): DeferredRow => ({ id: l.id, name: l.name, kind: 'library', to: `/library/${l.id}` })),
@@ -98,7 +94,7 @@ export function useDeferredRows(): DeferredRow[] {
 export async function fetchDeferredRow(row: DeferredRow, priority: RequestPriority): Promise<Title[]> {
   const page = row.kind === 'library'
     ? await loadLibraryTitles(row.id, { limit: ROW_LIMIT }, priority)
-    : await getRow('just_added', { limit: ROW_LIMIT, filter: { collection_id: row.id } }, priority)
+    : await loadRow('just_added', { limit: ROW_LIMIT, collection_id: row.id }, priority)
   return page.items.slice(0, 8).map(toCard)
 }
 

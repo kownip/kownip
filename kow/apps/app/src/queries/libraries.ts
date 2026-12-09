@@ -1,10 +1,11 @@
-import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query'
+import { infiniteQueryOptions, queryOptions, useMutation, useQueryClient } from '@tanstack/react-query'
 import { api, describeError, jobsKeys, libraryKeys, scanKeys, useToast, type components } from '@kow/shared'
 import { jobsChanged } from '../changed'
 
 export type Library = components['schemas']['Library']
+export type TitleSort = components['parameters']['TitleSort']
 
-export const loadLibraryTitles = (id: string, query: { limit: number; sort?: components['parameters']['TitleSort'] }, priority?: RequestPriority) =>
+export const loadLibraryTitles = (id: string, query: { limit: number; sort?: TitleSort }, priority?: RequestPriority) =>
   api.get('/api/v1/libraries/{id}/titles', { path: { id }, query, priority })
 
 /** A library's newest titles, for a poster strip. */
@@ -14,6 +15,22 @@ export const recentTitlesQuery = (libraryId: string, limit: number) =>
     queryFn: () => loadLibraryTitles(libraryId, { sort: 'added_desc', limit }),
     staleTime: 60_000,
   })
+
+/** Every title of a library, a page at a time. `requested` adds the monitored titles that have no file yet. */
+export const allTitlesQuery = ({ id, sort, genre, collection }: { id: string; sort: TitleSort; genre: string; collection: string }) =>
+  infiniteQueryOptions({
+    queryKey: ['library-all', id, sort, genre, collection],
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) => api.get('/api/v1/titles', {
+      query: { limit: 50, cursor: pageParam, sort, requested: true, library_id: id, genre: genre || undefined, collection_id: collection || undefined },
+    }),
+    getNextPageParam: (page) => page.next_cursor ?? undefined,
+    staleTime: 60_000,
+  })
+
+/** The first page of a library's titles, for its genres: moss has no list of them. */
+export const libraryGenresQuery = (id: string) =>
+  queryOptions({ queryKey: ['library-genres', id], queryFn: () => api.get('/api/v1/titles', { query: { limit: 50, requested: true, library_id: id } }), staleTime: 60_000 })
 
 /** The collections of a movie library. */
 export const libraryCollectionsQuery = (id: string) =>

@@ -33,6 +33,9 @@ type Answers<O> = O extends { responses: infer R }
 /** The answer of a call, for example `ApiAnswer<'get', '/api/v1/jobs'>`. */
 export type ApiAnswer<M extends Method, P extends ApiPath<M>> = Answers<Operation<M, P>>['data']
 
+/** The query parameters of a call. */
+export type ApiQuery<M extends Method, P extends ApiPath<M>> = Exclude<Options<Operation<M, P>>['query'], undefined>
+
 /** The body of a call. */
 export type ApiBody<M extends Method, P extends ApiPath<M>> = Exclude<Options<Operation<M, P>>['body'], undefined>
 
