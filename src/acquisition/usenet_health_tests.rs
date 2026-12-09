@@ -914,6 +914,19 @@ async fn a_timed_start_with_no_file_due_creates_no_job() {
     let s = health_scheduler(&e);
     assert_eq!(start(&s).await.unwrap(), Start::Idle);
     assert!(s.store().list_jobs(&[]).await.unwrap().is_empty());
+
+    // The idle pass still counts as the last run: it checked for work.
+    let schedules = crate::admin::schedules::Registry::new();
+    schedules.register(
+        SCHEDULE_ID,
+        "Usenet health check",
+        &crate::schedule::Schedule::Every(EVERY),
+        true,
+    );
+    pass(&s, &schedules).await;
+    let row = schedules.snapshot().remove(0);
+    assert!(row.last_run.is_some(), "{row:?}");
+    assert!(s.store().list_jobs(&[]).await.unwrap().is_empty());
 }
 
 /// A due file found healthy: the job ran and left no history.

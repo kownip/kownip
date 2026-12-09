@@ -1359,6 +1359,21 @@ pub async fn start(scheduler: &Arc<Scheduler>) -> tasks::Result<Start> {
     })
 }
 
+/// One timed pass after seeding: starts the job when a file is due. "Last
+/// run" on the Schedules page means the last pass that checked for work,
+/// whether or not it found any (as for every timer); a pass left out
+/// because the last job still runs is not one.
+pub(crate) async fn pass(
+    scheduler: &Arc<Scheduler>,
+    schedules: &crate::admin::schedules::Registry,
+) {
+    match start(scheduler).await {
+        Ok(Start::Started | Start::Idle) => schedules.ran(SCHEDULE_ID),
+        Ok(Start::Running) => tracing::debug!("usenet health: the last job still runs"),
+        Err(e) => tracing::warn!(error = %e, "usenet health: cannot start the job"),
+    }
+}
+
 /// The timer: seeds at start and when `wake` fires (after a scan); every
 /// [`EVERY`] takes the playback misses, seeds, and starts the job when a
 /// file is due. Runs on `background` until it is cancelled.
@@ -1406,12 +1421,7 @@ pub fn start_timer(
                 tracing::warn!(error = %e, "usenet health: cannot seed");
                 continue;
             }
-            match start(&scheduler).await {
-                Ok(Start::Started) => schedules.ran(SCHEDULE_ID),
-                Ok(Start::Idle) => {}
-                Ok(Start::Running) => tracing::debug!("usenet health: the last job still runs"),
-                Err(e) => tracing::warn!(error = %e, "usenet health: cannot start the job"),
-            }
+            pass(&scheduler, &schedules).await;
         }
     })
 }
