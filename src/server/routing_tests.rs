@@ -9,7 +9,7 @@ use tower::ServiceExt as _;
 
 use super::app_tests::{new_env, new_env_with, sign_in, str_at, Env};
 use super::app_tests_exports::library_with_file;
-use super::{add, from_app, Level};
+use super::{from_app, Level};
 use crate::export::keys;
 use crate::platform::api::{self, Failure};
 use crate::platform::identity;
@@ -555,14 +555,17 @@ async fn the_webdav_share_refuses_a_path_with_steps() {
     }
 }
 
-/// A route answers the same whether it is registered with `add` or on the
-/// registrar: level, label, parameter, the 404 for a parameter that is not
-/// UTF-8, and the cause of an internal failure for the request log.
+/// What the registrar gives a route: level, label, state, parameter, the 404 for
+/// a parameter that is not UTF-8, and the cause of an internal failure for the
+/// request log.
 #[tokio::test]
-async fn both_ways_to_register_a_route_answer_the_same() {
+async fn a_registered_route_has_its_level_label_and_extractors() {
     use axum::extract::{Path, State};
 
-    fn answer(state: &str, id: &str) -> Result<axum::response::Response, Failure> {
+    async fn answer(
+        State(state): State<&'static str>,
+        Path(id): Path<String>,
+    ) -> Result<axum::response::Response, Failure> {
         if id == "broken" {
             return Err(Failure::internal(std::io::Error::other("disk on fire")));
         }
@@ -571,30 +574,12 @@ async fn both_ways_to_register_a_route_answer_the_same() {
             &format!("{state} {id}"),
         ))
     }
-    async fn extracted(
-        State(state): State<&'static str>,
-        Path(id): Path<String>,
-    ) -> Result<axum::response::Response, Failure> {
-        answer(state, &id)
-    }
 
     let mut mux = api::Mux::new();
-    add(
-        &mut mux,
-        "GET /api/old/{id}",
-        Level::Admin,
-        |request| async move {
-            let id = crate::http::path_value(request.extensions(), "id").unwrap_or_default();
-            api::finish(answer("shared", id))
-        },
-    );
-    super::routes(&mut mux, "shared").add("GET /api/new/{id}", Level::Admin, extracted);
+    super::routes(&mut mux, "shared").add("GET /api/x/{id}", Level::Admin, answer);
     assert_eq!(
         mux.routes_with_levels(),
-        [
-            ("GET /api/new/{id}".to_string(), "admin"),
-            ("GET /api/old/{id}".to_string(), "admin"),
-        ]
+        [("GET /api/x/{id}".to_string(), "admin")]
     );
 
     let router = mux.router();
@@ -618,32 +603,30 @@ async fn both_ways_to_register_a_route_answer_the_same() {
             Some("disk on fire"),
         ),
     ] {
-        for way in ["old", "new"] {
-            let mut request = Request::builder()
-                .uri(format!("/api/{way}/{id}"))
-                .body(Body::empty())
-                .expect("request");
-            if let Some(is_admin) = is_admin {
-                let user = identity::User {
-                    is_admin,
-                    ..identity::User::default()
-                };
-                identity::with_user(request.extensions_mut(), user);
-            }
-            let response = router.clone().oneshot(request).await.expect("response");
-            let (parts, body) = response.into_parts();
-            let body = body.collect().await.expect("body").to_bytes();
-            let body = String::from_utf8_lossy(&body);
-            assert_eq!(parts.status.as_u16(), status, "{way} {id}: {body}");
-            assert!(body.contains(text), "{way} {id}: {body}");
-            let label = parts.extensions.get::<RoutePattern>().expect("label");
-            assert_eq!(*label.0, *format!("GET /api/{way}/{{id}}"));
-            let got = parts.extensions.get::<api::InternalCause>();
-            assert_eq!(
-                got.map(ToString::to_string).as_deref(),
-                cause,
-                "{way} {id}: the cause for the log"
-            );
+        let mut request = Request::builder()
+            .uri(format!("/api/x/{id}"))
+            .body(Body::empty())
+            .expect("request");
+        if let Some(is_admin) = is_admin {
+            let user = identity::User {
+                is_admin,
+                ..identity::User::default()
+            };
+            identity::with_user(request.extensions_mut(), user);
         }
+        let response = router.clone().oneshot(request).await.expect("response");
+        let (parts, body) = response.into_parts();
+        let body = body.collect().await.expect("body").to_bytes();
+        let body = String::from_utf8_lossy(&body);
+        assert_eq!(parts.status.as_u16(), status, "{id}: {body}");
+        assert!(body.contains(text), "{id}: {body}");
+        let label = parts.extensions.get::<RoutePattern>().expect("label");
+        assert_eq!(*label.0, *"GET /api/x/{id}");
+        let got = parts.extensions.get::<api::InternalCause>();
+        assert_eq!(
+            got.map(ToString::to_string).as_deref(),
+            cause,
+            "{id}: the cause for the log"
+        );
     }
 }

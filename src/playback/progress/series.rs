@@ -2,7 +2,9 @@
 //! episode of a series, in season and episode order, and the episode to watch
 //! next. Port of `internal/playback/progress/series.go`.
 
-use axum::extract::Request;
+use std::sync::Arc;
+
+use axum::extract::{Path, Request, State};
 use axum::response::Response;
 use http::StatusCode;
 use serde::Serialize;
@@ -13,8 +15,8 @@ use super::row;
 use super::{Store, Thresholds, KIND_EPISODE};
 use crate::catalog;
 use crate::platform::api::{self, Failure, Revalidate};
-use crate::platform::identity;
-use crate::playback::{self, SkippedEpisode};
+use crate::platform::identity::{self, CurrentUser};
+use crate::playback::SkippedEpisode;
 
 /// The progress of one episode of a series. Episodes with no progress are left
 /// out of the list.
@@ -48,123 +50,12 @@ fn failure(context: &str, error: impl std::fmt::Display) -> Failure {
 }
 
 impl Handler {
-    /// Answers `GET /api/v1/series/{id}/progress`.
-    pub(crate) async fn series_progress(&self, request: Request) -> Result<Response, Failure> {
-        let id = request
-            .extensions()
-            .get::<crate::http::PathParams>()
-            .and_then(|params| params.get("id"))
-            .unwrap_or_default()
-            .to_string();
-        let (episodes, ok) = self
-            .items
-            .series_episodes(&id)
-            .await
-            .map_err(|e| failure("episodes", e))?;
-        if !ok {
-            return Err(api::not_found("series", &id, format!("series {id:?} not found")).into());
-        }
-        self.guard_series(identity::user_from(request.extensions()), &id)
-            .await?;
-        let missing = self
-            .items
-            .series_missing(&id)
-            .await
-            .map_err(|e| failure("missing episodes", e))?;
-        let user_id = playback::user_id(request.extensions());
-        // One connection for the two reads (handoff O34).
-        let mut conn = self
-            .store
-            .db()
-            .acquire()
-            .await
-            .map_err(|e| failure("acquire", e))?;
-        let mut db = crate::platform::db::DbRef::Conn(&mut conn);
-        let revision = self
-            .store
-            .revision_on(&mut db, &user_id)
-            .await
-            .map_err(|e| failure("revision", e))?;
-        // The ordered episode ids are also a dependency: catalog changes can
-        // alter the next episode without changing this user's progress.
-        #[derive(Serialize)]
-        struct Version<'a> {
-            #[serde(rename = "Format")]
-            format: &'static str,
-            #[serde(rename = "User")]
-            user: &'a str,
-            #[serde(rename = "Revision")]
-            revision: i64,
-            #[serde(rename = "Episodes")]
-            episodes: &'a [String],
-            #[serde(rename = "Missing")]
-            missing: Vec<&'a str>,
-        }
-        let version = Version {
-            format: "series-progress-v1",
-            user: &user_id,
-            revision,
-            episodes: &episodes,
-            missing: missing.iter().map(|m| m.id.as_str()).collect(),
-        };
-        let headers = match api::revalidate_version(&request, &version)? {
-            Revalidate::NotModified(response) => return Ok(response),
-            Revalidate::Proceed(headers) => headers,
-        };
-        let entries = self
-            .store
-            .list_for_owners_on(&mut db, &user_id, KIND_EPISODE, &episodes)
-            .await
-            .map_err(|e| failure("stored progress", e))?;
-        let mut by_episode = std::collections::HashMap::new();
-        for entry in entries {
-            by_episode.insert(entry.owner_id.clone(), entry);
-        }
-
-        let mut items = Vec::with_capacity(by_episode.len());
-        for episode_id in &episodes {
-            let Some(entry) = by_episode.get(episode_id) else {
-                continue;
-            };
-            items.push(SeriesProgressItem {
-                episode_id: entry.owner_id.clone(),
-                position_ms: entry.position_ms,
-                duration_ms: entry.duration_ms,
-                watched: entry.watched,
-            });
-        }
-        let (next, skipped) = pick_next_episode(
-            &episodes,
-            |episode_id: &str| {
-                by_episode
-                    .get(episode_id)
-                    .map(|entry| entry.watched)
-                    .unwrap_or(false)
-            },
-            |episode_id: &str| !missing.iter().any(|m| m.id == episode_id),
-        );
-        let skipped = skipped
-            .iter()
-            .filter_map(|id| missing.iter().find(|m| &m.id == id).cloned())
-            .collect();
-        let mut response = api::write_json(
-            StatusCode::OK,
-            &SeriesProgressResponse {
-                items,
-                next_episode_id: next,
-                skipped,
-            },
-        );
-        response.headers_mut().extend(headers);
-        Ok(response)
-    }
-
     /// Answers not found for a series in a library the user may not see.
-    async fn guard_series(&self, user: Option<&identity::User>, id: &str) -> Result<(), Failure> {
+    async fn guard_series(&self, user: &identity::User, id: &str) -> Result<(), Failure> {
         if self.access.is_none() {
             return Ok(());
         }
-        let visible = identity::visible(user, self.access.as_deref())
+        let visible = identity::visible(Some(user), self.access.as_deref())
             .await
             .map_err(|e| Failure::internal(SeriesError(e.to_string())))?;
         if !self
@@ -175,6 +66,114 @@ impl Handler {
         }
         Ok(())
     }
+}
+
+/// Answers `GET /api/v1/series/{id}/progress`.
+pub(super) async fn series_progress(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let (episodes, ok) = h
+        .items
+        .series_episodes(&id)
+        .await
+        .map_err(|e| failure("episodes", e))?;
+    if !ok {
+        return Err(api::not_found("series", &id, format!("series {id:?} not found")).into());
+    }
+    h.guard_series(&user, &id).await?;
+    let missing = h
+        .items
+        .series_missing(&id)
+        .await
+        .map_err(|e| failure("missing episodes", e))?;
+    // One connection for the two reads (handoff O34).
+    let mut conn = h
+        .store
+        .db()
+        .acquire()
+        .await
+        .map_err(|e| failure("acquire", e))?;
+    let mut db = crate::platform::db::DbRef::Conn(&mut conn);
+    let revision = h
+        .store
+        .revision_on(&mut db, &user.id)
+        .await
+        .map_err(|e| failure("revision", e))?;
+    // The ordered episode ids are also a dependency: catalog changes can
+    // alter the next episode without changing this user's progress.
+    #[derive(Serialize)]
+    struct Version<'a> {
+        #[serde(rename = "Format")]
+        format: &'static str,
+        #[serde(rename = "User")]
+        user: &'a str,
+        #[serde(rename = "Revision")]
+        revision: i64,
+        #[serde(rename = "Episodes")]
+        episodes: &'a [String],
+        #[serde(rename = "Missing")]
+        missing: Vec<&'a str>,
+    }
+    let version = Version {
+        format: "series-progress-v1",
+        user: &user.id,
+        revision,
+        episodes: &episodes,
+        missing: missing.iter().map(|m| m.id.as_str()).collect(),
+    };
+    let headers = match api::revalidate_version(&request, &version)? {
+        Revalidate::NotModified(response) => return Ok(response),
+        Revalidate::Proceed(headers) => headers,
+    };
+    let entries = h
+        .store
+        .list_for_owners_on(&mut db, &user.id, KIND_EPISODE, &episodes)
+        .await
+        .map_err(|e| failure("stored progress", e))?;
+    let mut by_episode = std::collections::HashMap::new();
+    for entry in entries {
+        by_episode.insert(entry.owner_id.clone(), entry);
+    }
+
+    let mut items = Vec::with_capacity(by_episode.len());
+    for episode_id in &episodes {
+        let Some(entry) = by_episode.get(episode_id) else {
+            continue;
+        };
+        items.push(SeriesProgressItem {
+            episode_id: entry.owner_id.clone(),
+            position_ms: entry.position_ms,
+            duration_ms: entry.duration_ms,
+            watched: entry.watched,
+        });
+    }
+    let (next, skipped) = pick_next_episode(
+        &episodes,
+        |episode_id: &str| {
+            by_episode
+                .get(episode_id)
+                .map(|entry| entry.watched)
+                .unwrap_or(false)
+        },
+        |episode_id: &str| !missing.iter().any(|m| m.id == episode_id),
+    );
+    let skipped = skipped
+        .iter()
+        .filter_map(|id| missing.iter().find(|m| &m.id == id).cloned())
+        .collect();
+    let mut response = api::write_json(
+        StatusCode::OK,
+        &SeriesProgressResponse {
+            items,
+            next_episode_id: next,
+            skipped,
+        },
+    );
+    response.headers_mut().extend(headers);
+    Ok(response)
 }
 
 /// The episode Play starts on series `series_id` for `user_id`: its

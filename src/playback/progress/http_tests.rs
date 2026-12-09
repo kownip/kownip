@@ -1,10 +1,11 @@
 use std::sync::Arc;
 
+use http::HeaderMap;
 use serde_json::Value;
 
 use crate::platform::api;
 
-use super::super::testenv::{decode, error_code, Env};
+use super::super::testenv::{decode, error_code, request_as, request_full, Env};
 use super::super::{Entry, Error, KIND_EPISODE, KIND_MOVIE};
 #[tokio::test]
 async fn heartbeat_stores_progress() {
@@ -538,5 +539,67 @@ async fn a_save_with_half_an_order_or_a_bad_player_id_is_rejected() {
             .await;
         assert_eq!(status, 400, "{player}");
         assert_eq!(error_code(&raw), "invalid_json", "{player}");
+    }
+}
+
+/// The sign-in comes before the parameter and the body, and the body before the
+/// item.
+#[tokio::test]
+async fn the_checks_run_in_order() {
+    let env = Env::new().await;
+    let good = r#"{"position_ms":1,"duration_ms":10}"#;
+    for (method, id, body, user, status, code) in [
+        ("PUT", "%ff", "{", "", 401, "unauthenticated"),
+        ("PUT", "nope", "{", "", 401, "unauthenticated"),
+        ("DELETE", "nope", "", "", 401, "unauthenticated"),
+        ("GET", "nope", "", "", 401, "unauthenticated"),
+        ("PUT", "%ff", "{", "local", 404, "not_found"),
+        ("DELETE", "%ff", "", "local", 404, "not_found"),
+        ("GET", "%ff", "", "local", 404, "not_found"),
+        ("PUT", "nope", "{", "local", 400, "invalid_json"),
+        ("PUT", "nope", "", "local", 400, "invalid_json"),
+        ("PUT", "nope", "{}", "local", 400, "invalid_position"),
+        ("PUT", "nope", good, "local", 404, "not_found"),
+        ("POST", "m1", good, "local", 404, "not_found"),
+    ] {
+        let target = format!("/api/v1/items/{id}/progress");
+        let headers = HeaderMap::new();
+        let (got, raw) = request_as(&env.router, method, &target, body, &headers, user).await;
+        let name = format!("{method} {id} {body:?} as {user:?}");
+        assert_eq!((got, error_code(&raw).as_str()), (status, code), "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_heartbeat_needs_no_json_content_type() {
+    let env = Env::new().await;
+    let mut headers = HeaderMap::new();
+    headers.insert("content-type", "text/plain".parse().expect("header"));
+    let body = r#"{"position_ms":1,"duration_ms":10}"#;
+    let target = "/api/v1/items/m1/progress";
+    let (status, _) = request_as(&env.router, "PUT", target, body, &headers, "local").await;
+    assert_eq!(status, 200);
+}
+
+#[tokio::test]
+async fn unchanged_progress_is_not_sent_again() {
+    let env = Env::new().await;
+    let item = "/api/v1/items/m1/progress";
+    let save = |position: i64| format!(r#"{{"position_ms":{position},"duration_ms":10000}}"#);
+    env.do_request("PUT", item, &save(1000)).await;
+    let get = |target: &'static str, headers: HeaderMap| {
+        let router = env.router.clone();
+        async move { request_full(&router, "GET", target, "", &headers, "local").await }
+    };
+    for (position, target) in [(2000, item), (3000, "/api/v1/continue-watching")] {
+        let (status, headers, _) = get(target, HeaderMap::new()).await;
+        assert_eq!(status, 200, "{target}");
+        let mut known = HeaderMap::new();
+        known.insert("if-none-match", headers["etag"].clone());
+        let (status, _, raw) = get(target, known.clone()).await;
+        assert_eq!((status, raw.len()), (304, 0), "{target}");
+        env.do_request("PUT", item, &save(position)).await;
+        let (status, _, _) = get(target, known).await;
+        assert_eq!(status, 200, "{target}: changed");
     }
 }

@@ -1312,16 +1312,6 @@ impl crate::catalog::libraries::Invalidator for EngineInvalidator {
     }
 }
 
-/// Registers `handler` for `pattern`, gated at `level`.
-pub(crate) fn add<F, Fut>(mux: &mut api::Mux, pattern: &str, level: Level, handler: F)
-where
-    F: Fn(Request) -> Fut + Clone + Send + Sync + 'static,
-    Fut: std::future::Future<Output = Response> + Send + 'static,
-{
-    let gate = axum::middleware::from_fn_with_state(level, require);
-    mux.handle_gated(pattern, level.name(), gate, (), handler);
-}
-
 /// Registers routes whose handlers share `state`.
 pub(crate) fn routes<S>(mux: &mut api::Mux, state: S) -> Routes<'_, S> {
     Routes { mux, state }
