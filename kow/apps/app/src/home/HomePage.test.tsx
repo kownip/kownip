@@ -23,7 +23,9 @@ afterEach(() => {
   resetWarmed()
   fastStart = FAST_START_OFF
   gone.clear()
-  for (const key of Object.keys(localStorage)) if (key.startsWith('kow.home.rows.v1:')) localStorage.removeItem(key)
+  for (const key of Object.keys(localStorage)) if (key.startsWith('kow.home.')) localStorage.removeItem(key)
+  rowGate = undefined
+  rowDelay = 0
 })
 
 /** Whether `home()` signs in an admin (who also gets admin hits in Search). */
@@ -34,6 +36,10 @@ let lastClient: QueryClient
 const fetched: string[] = []
 /** Titles moss has deleted: its lists leave them out (e1 is an episode of t1). */
 const gone = new Set<string>()
+/** While set, moss does not answer for the libraries, the collections and the rows. */
+let rowGate: Promise<void> | undefined
+/** How long moss takes to answer each of those, in ms. */
+let rowDelay = 0
 /** The answer to `GET /fast-start`. */
 const FAST_START_OFF = { hover: false, title_open: false, hover_dwell_ms: 500 }
 let fastStart = FAST_START_OFF
@@ -66,6 +72,7 @@ async function home(withPlayer = false, continueGate?: Promise<void>, backdrop =
     if (path.includes('/acquisition')) return json({ items: [] })
     const fixture = seriesFixtureAnswer(path)
     if (fixture) return fixture
+    if (/\/api\/v1\/(libraries|collections|rows)/.test(path)) { await rowGate; if (rowDelay) await new Promise((resolve) => setTimeout(resolve, rowDelay)) }
     if (path.includes('/api/v1/libraries/l1/titles')) return json({ items: gone.has('t1') ? [] : [added], has_more: false })
     if (path.includes('/api/v1/libraries')) return json({ items: [{ id: 'l1', name: 'Films' }] })
     if (path.includes('/api/v1/collections')) return json({ items: [{ id: 'c1', library_id: 'l1', name: 'Slow-burn mysteries', item_count: 2 }] })
@@ -1423,7 +1430,7 @@ test('a deleted title leaves Home rows, Continue watching and the stored rows be
   const shelf = await home()
   await waitFor(() => expect(shelf('Continue watching').getAllByText('Ashfall Tapes').length).toBeGreaterThan(0))
   expect(shelf('Just added').getByText('Ashfall Tapes')).toBeInTheDocument()
-  const stored = () => Object.keys(localStorage).filter((key) => key.startsWith('kow.home.rows.v1:')).map((key) => localStorage.getItem(key)).join('')
+  const stored = () => Object.keys(localStorage).filter((key) => key.startsWith('kow.home.copy:')).map((key) => localStorage.getItem(key)).join('')
   await waitFor(() => expect(stored()).toContain('"t1"'))
   const toast = vi.fn()
   const done = deleteTitleNow(lastClient, { kind: 'series', id: 't1', title: 'Ashfall Tapes' }, { deleteFiles: false, exclude: true }, toast)
@@ -1454,4 +1461,72 @@ test('a title moss refuses to delete comes back, with a toast', async () => {
   await waitFor(() => expect(shelf('Continue watching').getAllByText('Saltmarsh').length).toBeGreaterThan(0))
   expect(toast).toHaveBeenCalledWith(expect.stringMatching(/^Couldn't delete "Saltmarsh"\./), { lasting: true })
   deleteAnswer = Promise.resolve(new Response(null, { status: 204 }))
+})
+
+const savedHome = (scope: string, over: Record<string, unknown> = {}) => localStorage.setItem(`kow.home.copy:${scope}`, JSON.stringify({
+  v: 1, at: Date.now(), shelves: [], deferred: {}, fixed: { just_added: [], top_rated: [] }, ...over,
+}))
+const savedCard = (id: string) => ({ id, title: id, year: 2020, kind: 'movie', genres: [], hue: 1, meta: '', playable: true })
+const mine = () => `${location.origin}:u2`
+
+test('a second visit paints the saved shelves before moss answers, then the answers replace them', async () => {
+  savedHome(mine(), {
+    fixed: { just_added: [savedCard('Saved fixed')], top_rated: [] },
+    shelves: [{ id: 'c1', name: 'Slow-burn mysteries', kind: 'collection' }, { id: 'l1', name: 'Films', kind: 'library', to: '/library/l1' }],
+    deferred: { 'library:l1': [savedCard('Saved film')], 'collection:c1': [savedCard('Saved mystery')] },
+  })
+  let open!: () => void
+  rowGate = new Promise((resolve) => { open = resolve })
+  const shelf = await home()
+  await screen.findByRole('heading', { name: 'Just added' })
+  expect(shelf('Just added').getAllByText('Saved fixed').length).toBeGreaterThan(0)
+  expect(shelf('Films').getAllByText('Saved film').length).toBeGreaterThan(0)
+  expect(shelf('Slow-burn mysteries').getAllByText('Saved mystery').length).toBeGreaterThan(0)
+  expect(fetched.some((call) => /\/api\/v1\/(libraries|rows)/.test(call))).toBe(true) // asked at once, not held back by the copy
+  open()
+  await waitFor(() => expect(shelf('Just added').queryAllByText('Saved fixed')).toEqual([]))
+  expect(shelf('Just added').getAllByText('Ashfall Tapes').length).toBeGreaterThan(0)
+  await waitFor(() => expect(shelf('Films').queryAllByText('Saved film')).toEqual([]))
+  expect(shelf('Films').getAllByText('Ashfall Tapes').length).toBeGreaterThan(0)
+})
+
+test('another user or another server on the same browser never sees the saved titles', async () => {
+  savedHome(`${location.origin}:someone-else`, { fixed: { just_added: [savedCard('Secret of another user')], top_rated: [] }, shelves: [{ id: 'l1', name: 'Secret library', kind: 'library' }] })
+  savedHome(`https://another.test:u2`, { fixed: { just_added: [savedCard('Secret of another server')], top_rated: [] } })
+  savedHome(mine(), { fixed: { just_added: [savedCard('Mine')], top_rated: [] } })
+  rowGate = new Promise(() => {})
+  const shelf = await home()
+  await screen.findByRole('heading', { name: 'Just added' })
+  expect(shelf('Just added').getAllByText('Mine').length).toBeGreaterThan(0)
+  expect(document.body.textContent).not.toContain('Secret')
+})
+
+test('a library that moss no longer lists leaves Home with its first answer, and leaves the copy with the next write', async () => {
+  savedHome(mine(), {
+    shelves: [{ id: 'l1', name: 'Films', kind: 'library', to: '/library/l1' }, { id: 'l9', name: 'Hidden films', kind: 'library', to: '/library/l9' }],
+    deferred: { 'library:l1': [savedCard('Saved film')], 'library:l9': [savedCard('Hidden title')] },
+  })
+  let open!: () => void
+  rowGate = new Promise((resolve) => { open = resolve })
+  const shelf = await home()
+  expect(await screen.findByRole('heading', { name: 'Hidden films' })).toBeInTheDocument()
+  open()
+  await waitFor(() => expect(screen.queryByRole('heading', { name: 'Hidden films' })).toBeNull())
+  expect(shelf('Films').getAllByText('Ashfall Tapes').length).toBeGreaterThan(0)
+  await waitFor(() => expect(localStorage.getItem(`kow.home.copy:${mine()}`)).toContain('Ashfall Tapes'))
+  expect(localStorage.getItem(`kow.home.copy:${mine()}`)).not.toContain('Hidden')
+})
+
+test('what Home loaded is saved in one write: the fixed rows, the shelves and the cards of the shelves', async () => {
+  rowDelay = 60 // the shelves' cards load after the shelves, so a write at each answer would be two
+  const set = vi.spyOn(Storage.prototype, 'setItem')
+  await home()
+  await waitFor(() => expect(localStorage.getItem(`kow.home.copy:${mine()}`)).toContain('Ashfall Tapes'))
+  await new Promise((resolve) => setTimeout(resolve, 900))
+  expect(set.mock.calls.filter(([key]) => String(key).startsWith('kow.home.')).length).toBe(1)
+  const copy = JSON.parse(localStorage.getItem(`kow.home.copy:${mine()}`)!)
+  expect(Object.keys(copy.fixed)).toEqual(['just_added', 'top_rated'])
+  expect(copy.shelves.map((s: { name: string }) => s.name)).toEqual(['Slow-burn mysteries', 'Films'])
+  expect(Object.keys(copy.deferred)).toEqual(['collection:c1', 'library:l1'])
+  expect(JSON.stringify(copy)).not.toContain('Saltmarsh') // Continue watching is not saved
 })

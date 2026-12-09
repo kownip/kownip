@@ -2,8 +2,6 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { cleanup, renderHook, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
-import { cacheRow } from './deferredRows'
-import type { Title } from './model'
 import { useHomeRows } from './useHomeRows'
 
 const KEY = 'test-home-rows'
@@ -12,7 +10,6 @@ const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider 
 
 const moss = (title: string) => ({ id: title, title, kind: 'movie', genres: [], playable: true })
 const answer = (items: unknown[]) => new Response(JSON.stringify({ items, next_cursor: null }), { status: 200, headers: { 'Content-Type': 'application/json' } })
-const card = (id: string): Title => ({ id, title: id, year: 0, kind: 'movie', genres: [], hue: 0, meta: '' })
 
 beforeEach(() => {
   client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
@@ -24,8 +21,9 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-test('a cached first page paints at once and the full row replaces it', async () => {
-  cacheRow(KEY, 'fixed:just_added', [card('Old')])
+test('a saved first page paints at once and the full row replaces it', async () => {
+  const old = { id: 'Old', title: 'Old', year: 0, kind: 'movie', genres: [], hue: 0, meta: '' }
+  localStorage.setItem(`kow.home.copy:${KEY}`, JSON.stringify({ v: 1, at: Date.now(), fixed: { just_added: [old] }, shelves: [], deferred: {} }))
   vi.stubGlobal('fetch', vi.fn(async (url: string) => String(url).includes('just_added') ? answer([moss('New'), moss('Newer')]) : answer([])))
   const { result } = renderHook(() => useHomeRows(KEY), { wrapper })
   expect(result.current.rows.map((r) => r.items.map((t) => t.id))).toEqual([['Old']])

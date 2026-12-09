@@ -3,7 +3,7 @@
 import type { Query, QueryClient, QueryKey } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { ToastOptions } from '@kow/shared'
-import { dropCachedTitle } from '../home/deferredRows'
+import { dropCachedTitle } from '../home/homeCopy'
 import { filesNotDeleted, refusalText } from './titleAdmin'
 import { deleteTitle, type TitleRef } from '../queries/titleAdmin'
 

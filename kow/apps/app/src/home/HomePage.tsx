@@ -11,9 +11,11 @@ import { useHeroIntent } from './heroIntent'
 import { useCatalogSearch } from './useCatalogSearch'
 import { adminHitPath, useAdminSearch } from './adminHits'
 import { SlashTip } from './SlashTip'
-import { fetchDeferredRow, useContinueWatching, useDeferredRows, useHomeRows, useLibraries, type DeferredRow, type HomeRow } from './useHomeRows'
+import { deferredRowKey, fetchDeferredRow, useContinueWatching, useDeferredRows, useHomeRows, useLibraries, DEFERRED_ROW_KEY, type DeferredRow, type HomeRow } from './useHomeRows'
+import { homeScope, readHomeCopy } from './homeCopy'
+import { useSaveHomeCopy } from './useSaveHomeCopy'
 import { isDropped } from '../title/dropTitle'
-import { cacheRow, prioritizeRow, readCachedRow, ROW_STORE_PREFIX, scheduleRow } from './deferredRows'
+import { prioritizeRow, scheduleRow } from './deferredRows'
 import { Popover } from './Popover'
 import { FINDER_SCALE, LARGE_LIST, fitSpot, getSpot, keptResults, resetSpot, setSpot, getLarge, toggleLarge, useLarge, useSpot, type Spot } from './finderSpot'
 import { MAX_ROW, art, type Title } from './model'
@@ -176,18 +178,13 @@ function LoadingCard({ wide = false }: { wide?: boolean }) {
   </div>
 }
 
-const DEFERRED_ROW_KEY = ['home-deferred-row'] as const
-
-function DeferredShelfContent({ row, storageKey, visibleRef }: { row: DeferredRow; storageKey: string; visibleRef: RefObject<boolean> }) {
+function DeferredShelfContent({ row, scope, visibleRef }: { row: DeferredRow; scope: string; visibleRef: RefObject<boolean> }) {
   const client = useQueryClient()
-  const rowKey = `${row.kind}:${row.id}`
-  const queueKey = `${storageKey}:${rowKey}`
-  const cached = readCachedRow(storageKey, rowKey)
+  const queueKey = `${scope}:${row.kind}:${row.id}`
   const result = useQuery({
-    queryKey: [...DEFERRED_ROW_KEY, storageKey, row.kind, row.id],
+    queryKey: deferredRowKey(scope, row),
     queryFn: () => scheduleRow(queueKey, visibleRef.current, async () => {
       const items = await fetchDeferredRow(row, visibleRef.current ? 'high' : 'low')
-      cacheRow(storageKey, rowKey, items)
       // Keep inactive rows bounded in memory; the first Home rows use separate pinned queries.
       window.setTimeout(() => {
         const inactive = client.getQueryCache().findAll({ queryKey: DEFERRED_ROW_KEY, type: 'inactive' })
@@ -196,8 +193,8 @@ function DeferredShelfContent({ row, storageKey, visibleRef }: { row: DeferredRo
       }, 0)
       return items
     }),
-    initialData: cached?.items,
-    initialDataUpdatedAt: cached?.updated,
+    initialData: () => readHomeCopy(scope)?.deferred[`${row.kind}:${row.id}`],
+    initialDataUpdatedAt: 0,
     staleTime: 60_000,
     gcTime: 5 * 60_000,
   })
@@ -207,14 +204,14 @@ function DeferredShelfContent({ row, storageKey, visibleRef }: { row: DeferredRo
 }
 
 /** The slot preserves a shelf's height while its cards are outside the scroll buffer. */
-function DeferredShelf({ row, storageKey }: { row: DeferredRow; storageKey: string }) {
+function DeferredShelf({ row, scope }: { row: DeferredRow; scope: string }) {
   const host = useRef<HTMLDivElement>(null)
   const [near, setNear] = useState(() => typeof IntersectionObserver === 'undefined' || pendingCardShelf() === row.name)
   const [visible, setVisible] = useState(false)
   const [height, setHeight] = useState<number>()
   const inBuffer = useRef(false)
   const visibleRef = useRef(false)
-  const queueKey = `${storageKey}:${row.kind}:${row.id}`
+  const queueKey = `${scope}:${row.kind}:${row.id}`
   useEffect(() => { prioritizeRow(queueKey, visible) }, [queueKey, visible])
   useEffect(() => {
     const el = host.current
@@ -240,7 +237,7 @@ function DeferredShelf({ row, storageKey }: { row: DeferredRow; storageKey: stri
   return <div ref={host} className="hm-deferred-shelf" data-row-key={`${row.kind}:${row.id}`} data-near={near || undefined} style={!near && height !== undefined ? { height } : undefined} onBlur={(event) => {
     if (!inBuffer.current && !event.currentTarget.contains(event.relatedTarget)) setNear(false)
   }}>
-    {near && <DeferredShelfContent row={row} storageKey={storageKey} visibleRef={visibleRef} />}
+    {near && <DeferredShelfContent row={row} scope={scope} visibleRef={visibleRef} />}
   </div>
 }
 
@@ -781,7 +778,7 @@ export interface HomeData {
   collections?: HomeRow[]
   libraryRows?: HomeRow[]
   deferredRows?: DeferredRow[]
-  rowStorageKey?: string
+  scope?: string
 }
 
 /** The page's `main`. Inside another page's `main` (the library page's) it is a plain div, since a page has one. */
@@ -859,7 +856,7 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
   }, [])
   useHomeScopes(page, skipHeroKeyboard)
   useFirstShelfHeight(page, skipHeroKeyboard)
-  const { resuming, resumeReady, resumeSlots, resumeListReady = resumeReady, rows, rowsReady, collections = [], libraryRows = [], deferredRows = [], rowStorageKey = '' } = data
+  const { resuming, resumeReady, resumeSlots, resumeListReady = resumeReady, rows, rowsReady, collections = [], libraryRows = [], deferredRows = [], scope = '' } = data
   // A title deleted just now leaves the hero at once, even when the person last pointed at it.
   const featured = !showHero ? undefined : (hovered && !isDropped(hovered.id) ? hovered : undefined) ?? (resumeReady ? resuming[0] ?? (rowsReady ? rows[0]?.items[0] : undefined) : undefined)
   const { data: readyHero } = useQuery(heroReadyQuery(client, featured))
@@ -1027,7 +1024,7 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
           {shelves(rows, resuming.length === 0)}
           {shelves(collections)}
           {shelves(libraryRows)}
-          {deferredRows.map((row) => <DeferredShelf key={`${row.kind}:${row.id}`} row={row} storageKey={rowStorageKey} />)}
+          {deferredRows.map((row) => <DeferredShelf key={`${row.kind}:${row.id}`} row={row} scope={scope} />)}
           {empty && <EmptyState>{emptyText}</EmptyState>}
         </Main>
       </div>
@@ -1038,9 +1035,10 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
 /** The post-sign-in front page: everything on it comes from moss. `chrome` decides how the glass pieces are drawn. */
 export function HomePage({ chrome }: { chrome: Chrome }) {
   const { state } = useAuth()
-  const rowStorageKey = `${ROW_STORE_PREFIX}${getConfig().apiBase || location.origin}:${state.status === 'signedIn' ? state.user.id : ''}`
+  const scope = homeScope(state.status === 'signedIn' ? state.user.id : '')
   const { items: resuming, slots: resumeSlots, ready: resumeReady, listReady: resumeListReady } = useContinueWatching()
-  const { rows, ready: rowsReady } = useHomeRows(rowStorageKey)
-  const deferredRows = useDeferredRows()
-  return <><SetItemAnswers /><HomeBody chrome={chrome} top={<TopBar />} data={{ resuming, resumeSlots, resumeListReady, resumeReady, rows, rowsReady, deferredRows, rowStorageKey }} /></>
+  const { rows, ready: rowsReady } = useHomeRows(scope)
+  const deferredRows = useDeferredRows(scope)
+  useSaveHomeCopy(scope)
+  return <><SetItemAnswers /><HomeBody chrome={chrome} top={<TopBar />} data={{ resuming, resumeSlots, resumeListReady, resumeReady, rows, rowsReady, deferredRows, scope }} /></>
 }
