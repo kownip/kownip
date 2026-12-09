@@ -433,6 +433,34 @@ async fn removing_both_ways_in_at_once_keeps_one() {
     }
 }
 
+/// The row lock of a removal does not hold up writes that only reference
+/// the user. A row with a foreign key to `users` (here a shortcut) takes a
+/// key-share lock on the user, which `FOR UPDATE` would block and `FOR NO
+/// KEY UPDATE` does not. Postgres only: SQLite's `BEGIN IMMEDIATE` holds
+/// every writer, and no row lock is taken there.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn the_row_lock_lets_rows_that_reference_the_user_in() {
+    let h = Harness::new().await;
+    if !h.db.is_postgres() {
+        return;
+    }
+    let user = h.user("alice").await;
+    let mut tx = h.db.begin().await.unwrap();
+    h.service.lock_user(&mut tx, &user.id).await.unwrap();
+    let insert =
+        h.db.query(
+            "INSERT INTO shortcuts (id, user_id, name, filter, created_at, updated_at) \
+             VALUES ('s1', ?, 'Films', '{}', 1, 1)",
+        )
+        .bind(user.id.clone())
+        .execute(&h.db);
+    let inserted = tokio::time::timeout(std::time::Duration::from_secs(5), insert).await;
+    tx.commit().await.unwrap();
+    inserted
+        .expect("the insert waits for the row lock")
+        .unwrap();
+}
+
 #[tokio::test]
 async fn too_many_ceremonies_are_busy() {
     let h = Harness::new().await;

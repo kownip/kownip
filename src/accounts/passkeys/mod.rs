@@ -520,11 +520,12 @@ impl Service {
     /// user keeps a way to sign in. Two removals at once (the last passkey
     /// and the password) would each see the other's way in and both commit,
     /// leaving none. SQLite's `BEGIN IMMEDIATE` already runs them one after
-    /// the other; Postgres needs the row lock.
+    /// the other; Postgres needs the row lock. `NO KEY UPDATE` still lets
+    /// rows that reference the user (a new session, progress) be written.
     async fn lock_user(&self, tx: &mut db::Tx, user_id: &str) -> Result<()> {
         if self.db.is_postgres() {
             tx.fetch_optional(
-                tx.query("SELECT id FROM users WHERE id = ? FOR UPDATE")
+                tx.query("SELECT id FROM users WHERE id = ? FOR NO KEY UPDATE")
                     .bind(user_id.to_string()),
             )
             .await?;
