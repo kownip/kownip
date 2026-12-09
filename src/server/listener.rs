@@ -32,7 +32,7 @@ use crate::platform::config::Source;
 use crate::platform::http::{LocalAddr, OverTls};
 use crate::platform::tls::{self, Certificate};
 
-use super::https_redirect::{to_https, Redirect};
+use super::https_redirect::{dav_needs_https, to_https, Redirect};
 use super::idle::{Activity, Cut, Tracked};
 
 /// The longest a client may take for the TLS handshake and, over HTTP/2, its
@@ -102,13 +102,16 @@ impl Listeners {
     /// The router of the plain port: `router`, or the way to HTTPS in front of
     /// it.
     pub(super) fn plain_router(&self, app: &App, router: Router) -> Router {
-        match (&self.https, self.https_addr()) {
-            (Some((_, certificate)), Some(addr)) if app.config.tls_redirect => {
-                let redirect = Redirect::new(app, addr.port(), Arc::clone(certificate));
-                router.layer(from_fn_with_state(Arc::new(redirect), to_https))
-            }
-            _ => router,
-        }
+        let (Some((_, certificate)), Some(addr)) = (&self.https, self.https_addr()) else {
+            return router;
+        };
+        let redirect = Arc::new(Redirect::new(app, addr.port(), Arc::clone(certificate)));
+        let router = match app.config.tls_redirect {
+            true => router.layer(from_fn_with_state(Arc::clone(&redirect), to_https)),
+            false => router,
+        };
+        // Outermost: WebDAV never reaches the redirect or a handler.
+        router.layer(from_fn_with_state(redirect, dav_needs_https))
     }
 
     /// Serves `router` until `stop`. Open connections then have `grace` to

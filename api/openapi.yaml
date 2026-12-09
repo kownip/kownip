@@ -10504,10 +10504,18 @@ paths:
             text/plain:
               schema: { type: string }
         "403":
-          description: A `PROPFIND` of depth infinity (or with no `Depth`).
+          description: |
+            A `PROPFIND` of depth infinity (or with no `Depth`), in XML. Or, as
+            the standard JSON error with code `dav_needs_https`, a request on
+            the plain HTTP port while HTTPS is on: use the https address.
+            That answer has no `WWW-Authenticate` header, so a client never
+            sends the secret over plain HTTP, and it is not a redirect. Clients
+            on this computer and trusted proxies are not refused.
           content:
             application/xml:
               schema: { type: string }
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "404":
           description: |
             The share is off, or nothing the key's user may see is at the
@@ -11743,6 +11751,7 @@ components:
         - `unauthenticated` (401): No valid session was sent.
         - `files_not_writable` (403): The server cannot write to the library folder.
         - `forbidden` (403): The operation needs an administrator.
+        - `dav_needs_https` (403): HTTPS is on and WebDAV was asked for on the plain HTTP port; use the https address.
         - `forbidden_origin` (403): A page of another site sent the request: a WebSocket, or a POST, PUT, PATCH or DELETE under /api/ without a bearer token.
         - `missing_permission` (403): The user lacks a permission the request needs; `details.permission` names it.
         - `online_search_disabled` (403): Online search is turned off for users.
@@ -11897,6 +11906,7 @@ components:
         - unauthenticated
         - files_not_writable
         - forbidden
+        - dav_needs_https
         - forbidden_origin
         - missing_permission
         - online_search_disabled
@@ -13235,7 +13245,7 @@ components:
             served. The address is the HTTPS port of the same host when the
             host is in the certificate or is the server's own IP address, else
             the public URL when it is https; a request for any other host is
-            `421`. This also covers `/x/` and `/dav` links of other apps. No
+            `421`. `/x/` links (file links of other apps, `.strm` files) are served on the plain port and are not redirected. `/dav` on the plain port is refused with `403 dav_needs_https`, redirect or not (see `getDavLibraryFile`). No
             effect while HTTPS is off. Default `false`. Applies after a restart.
         KOWNIP_SERVER_WEB_DIR:
           type: [string, "null"]

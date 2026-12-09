@@ -1122,3 +1122,61 @@ fn only_a_clients_own_failure_skips_the_accept_wait() {
     assert!(!is_client_error(&Error::from_raw_os_error(24)));
     assert!(!is_client_error(&Error::other("full")));
 }
+
+/// What the plain port answers to a WebDAV request, with the headers.
+async fn dav_on_plain(router: &Router, peer: &str, path: &str) -> (u16, Value, bool) {
+    let mut request = Request::get(path)
+        .header(header::HOST, HOST)
+        .header(header::AUTHORIZATION, "Basic dXNlcjpzZWNyZXQ=")
+        .body(Body::empty())
+        .expect("request");
+    let peer: SocketAddr = peer.parse().expect("peer");
+    request.extensions_mut().insert(ConnectInfo(peer));
+    let answer = router.clone().oneshot(request).await.expect("answer");
+    let status = answer.status().as_u16();
+    let challenged = answer.headers().contains_key(header::WWW_AUTHENTICATE);
+    let body = axum::body::to_bytes(answer.into_body(), 1 << 20)
+        .await
+        .expect("body");
+    (
+        status,
+        serde_json::from_slice(&body).unwrap_or(Value::Null),
+        challenged,
+    )
+}
+
+#[tokio::test]
+async fn webdav_on_the_plain_port_is_refused_while_https_is_on() {
+    for redirect in [false, true] {
+        let (env, _) = https_env(|cfg| {
+            cfg.tls_redirect = redirect;
+            cfg.export_webdav_enabled = true;
+        })
+        .await;
+        let listeners = Listeners::bind(&env.app).await.expect("bind");
+        let router = listeners.plain_router(&env.app, env.router());
+        for path in ["/dav", "/dav/", "/dav/library/Films/"] {
+            let (status, body, challenged) = dav_on_plain(&router, PEER, path).await;
+            assert_eq!(status, 403, "{path} redirect={redirect}");
+            assert_eq!(body["error"]["code"], "dav_needs_https");
+            assert!(
+                !challenged,
+                "{path}: the client must not be asked for the secret"
+            );
+        }
+        // This computer is not refused (the secret does not cross a network).
+        let (status, _, _) = dav_on_plain(&router, "127.0.0.1:40000", "/dav/").await;
+        assert_ne!(status, 403);
+        // Other paths are not touched by this rule.
+        let (status, _, _) = dav_on_plain(&router, PEER, "/davx/").await;
+        assert_ne!(status, 403);
+    }
+}
+
+#[tokio::test]
+async fn webdav_on_the_plain_port_works_while_https_is_off() {
+    let env = new_env_with(|cfg| cfg.export_webdav_enabled = true).await;
+    let (status, _, challenged) = dav_on_plain(&env.router(), PEER, "/dav/").await;
+    assert_eq!(status, 401);
+    assert!(challenged, "the normal sign-in challenge");
+}
