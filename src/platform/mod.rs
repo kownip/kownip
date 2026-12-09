@@ -23,3 +23,4 @@ pub mod tasks;
 #[cfg(test)]
 pub mod testlog;
 pub mod timer;
+pub mod tls;

@@ -356,6 +356,16 @@ paths:
         each entry once, a range cut to its network address
         (`10.0.3.7/24` becomes `10.0.3.0/24`), joined with `, `. Empty trusts
         no proxy. A change applies to the next request.
+
+        The `KOWNIP_SERVER_TLS*` settings apply at the next restart. While
+        HTTPS is on (or the request turns it on), a change of
+        `KOWNIP_SERVER_TLS`, `KOWNIP_SERVER_TLS_PORT`,
+        `KOWNIP_SERVER_TLS_CERT` or `KOWNIP_SERVER_TLS_KEY` is checked as the
+        start would do it: both files can be read and are in PEM form, the key
+        belongs to the certificate, the port is free and is not the HTTP port.
+        A failed check is `400 invalid_value` with the key and the reason in
+        `details`. Send the port and both files in the request that turns HTTPS
+        on, or before it.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -12876,6 +12886,32 @@ components:
             and every other platform, shows the state `unsupported`. The
             mount's state is the `export.mount` entry of
             `GET /api/v1/admin/schedules` (`mount`).
+        KOWNIP_SERVER_TLS:
+          type: [string, "null"]
+          enum: ["true", "false", null]
+          description: Serve HTTPS and HTTP/2 on a port of its own. The HTTP port stays on. Default `false`. Applies after a restart.
+        KOWNIP_SERVER_TLS_PORT:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 65535
+          description: The HTTPS port. It must differ from the HTTP port. Default 8443. Applies after a restart.
+        KOWNIP_SERVER_TLS_CERT:
+          type: [string, "null"]
+          description: The absolute path of the certificate, a PEM file with the server's certificate first and the intermediate ones after it. A renewed file is read within a minute; a new path applies after a restart.
+        KOWNIP_SERVER_TLS_KEY:
+          type: [string, "null"]
+          description: The absolute path of the certificate's private key, a PEM file without a password. A renewed file is read within a minute; a new path applies after a restart.
+        KOWNIP_SERVER_TLS_REDIRECT:
+          type: [string, "null"]
+          enum: ["true", "false", null]
+          description: |
+            Answer requests on the HTTP port with `308` to HTTPS. `/healthz`,
+            requests from this computer and from a trusted proxy are still
+            served. The address is the HTTPS port of the same host when the
+            host is in the certificate or is the server's own IP address, else
+            the public URL when it is https; a request for any other host is
+            `421`. This also covers `/x/` and `/dav` links of other apps. No
+            effect while HTTPS is off. Default `false`. Applies after a restart.
         KOWNIP_SERVER_WEB_DIR:
           type: [string, "null"]
           description: The built web app to serve at /app/. Empty serves no web app. Applies after a restart.

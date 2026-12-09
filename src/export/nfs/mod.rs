@@ -497,7 +497,7 @@ async fn stop(running: Running) {
     tracing::info!(port = running.port, "nfs: stopped");
 }
 
-impl crate::admin::settings::service::ExportCheck for Nfs {
+impl crate::admin::settings::service::SettingsCheck for Nfs {
     fn covers(&self, key: &str) -> bool {
         matches!(key, ENABLED_KEY | PORT_KEY | MOUNT_KEY_KEY | PATH_KEY)
     }
