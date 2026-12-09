@@ -39,25 +39,12 @@ fn limit_predicates() {
         );
     }
 
-    // Frame count: stts/mkv guards compare against max_frame_count.
-    assert!(
-        !frame_count_exceeded(100, 100),
-        "count == max must be accepted"
-    );
-    assert!(
-        frame_count_exceeded(101, 100),
-        "count == max+1 must be rejected"
-    );
-
-    // Read size: `read_size > max_frames_size` (mkv_format.c:2176).
-    assert!(
-        !read_size_exceeded(DEFAULT_MAX_FRAMES_SIZE, DEFAULT_MAX_FRAMES_SIZE),
-        "read size == max must be accepted"
-    );
-    assert!(
-        read_size_exceeded(DEFAULT_MAX_FRAMES_SIZE + 1, DEFAULT_MAX_FRAMES_SIZE),
-        "read size == max+1 must be rejected"
-    );
+    // A file has at most a frame for each of its bytes, and 22.4 million.
+    assert_eq!(max_frame_count(0), DEFAULT_MAX_FRAME_COUNT);
+    assert_eq!(max_frame_count(5_000_000), 5_000_000);
+    assert_eq!(max_frame_count(u64::MAX), MAX_FRAME_COUNT);
+    const DAY: u32 = 24 * 3600;
+    const _: () = assert!(MAX_FRAME_COUNT > DAY * 60 + 3 * (DAY * 375 / 8));
 
     // GOP: `nelts > MAX_GOP_FRAMES` (mkv_format.c:1695).
     assert!(
@@ -72,9 +59,7 @@ fn limit_predicates() {
     // Config defaults transcribe ngx_http_vod_conf.c:208-210; the drift guard
     // runs at compile time so it cannot be optimised out of the test.
     const _: () = assert!(
-        DEFAULT_MAX_FRAME_COUNT == 1024 * 1024
-            && DEFAULT_SEGMENT_MAX_FRAME_COUNT == 64 * 1024
-            && DEFAULT_MAX_FRAMES_SIZE == 16 * 1024 * 1024,
+        DEFAULT_MAX_FRAME_COUNT == 1024 * 1024,
         "request-cap defaults drifted"
     );
 }

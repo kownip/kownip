@@ -67,8 +67,8 @@ fi
 STARTED=0
 if ! curl -sf -o /dev/null --max-time 2 "$BASE/local/hls/content/$FIXTURE/master.m3u8"; then
   echo "building the vod server..."
-  GOBIN="$ROOT/target/release/vod"
-  if ! (cd "$ROOT" && cargo build --release --locked); then
+  GOBIN="$ROOT/target/release/vod-test-server"
+  if ! (cd "$ROOT" && cargo build --release --locked --features test-server --bin vod-test-server); then
     echo "real: cargo build failed" >&2
     exit 2
   fi

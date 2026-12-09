@@ -62,28 +62,14 @@ fn get(engine: &Arc<Engine>, path: &str, headers: &[(&str, &str)]) -> super::Res
 
 #[test]
 fn request_level_mapping() {
-    // Backlog C7: 2xx and 304 are Debug, 4xx Info, 5xx Error, and a body write
-    // that failed after a success status is Warn (even though the status line
-    // already said 200 or 206).
-    for (status, write_error, want) in [
-        (200, false, "DEBUG"),
-        (204, false, "DEBUG"),
-        (206, false, "DEBUG"),
-        (304, false, "DEBUG"),
-        (400, false, "INFO"),
-        (404, false, "INFO"),
-        (416, false, "INFO"),
-        (500, false, "ERROR"),
-        (502, false, "ERROR"),
-        (503, false, "ERROR"),
-        (200, true, "WARN"),
-        (206, true, "WARN"),
+    for (want, statuses) in [
+        ("DEBUG", &[200, 204, 206, 304][..]),
+        ("INFO", &[400, 404, 416]),
+        ("ERROR", &[500, 502, 503]),
     ] {
-        assert_eq!(
-            super::request_level(status, write_error),
-            want,
-            "request_level({status}, {write_error})"
-        );
+        for &status in statuses {
+            assert_eq!(super::request_level(status), want, "{status}");
+        }
     }
 }
 
@@ -154,55 +140,6 @@ fn one_request_line_per_request() {
         );
     }
     assert_eq!((segments, not_found, not_modified), (2, 1, 1), "{lines:#?}");
-}
-
-#[test]
-fn serve_defers_the_line_until_the_transport_completes() {
-    let capture = Capture::default();
-    let Some(engine) = corpus_engine(&capture) else {
-        return;
-    };
-    // `serve` is the transport path: no hook and no line yet; the caller
-    // writes the body and completes. A clean 200 is Debug; the same shape of
-    // request whose body write failed is Warn and carries the write error
-    // (Go's `requestLevel`), and each completion emits exactly one line.
-    let request = Request {
-        method: "GET".into(),
-        path: "/hls/avc_aac.mp4/master.m3u8".into(),
-        ..Default::default()
-    };
-    let (response, completion) = engine.serve(&request);
-    assert_eq!(response.status, 200);
-    assert!(!response.body.is_empty());
-    assert!(
-        capture.matching("vod: request").is_empty(),
-        "serve wrote a line: {:?}",
-        capture.all()
-    );
-    completion.unwrap().complete();
-    let lines = capture.matching("vod: request");
-    assert_eq!(lines.len(), 1, "{:?}", capture.all());
-    assert_eq!(lines[0].0, "DEBUG");
-    assert!(lines[0].1.contains("status=200"), "{}", lines[0].1);
-
-    let (response, completion) = engine.serve(&request);
-    assert!(!response.body.is_empty());
-    completion
-        .unwrap()
-        .complete_with(super::WriteOutcome::failed(
-            7,
-            crate::error::Error::new("write: broken pipe"),
-        ));
-    let lines = capture.matching("vod: request");
-    assert_eq!(lines.len(), 2, "{:?}", capture.all());
-    assert_eq!(lines[1].0, "WARN");
-    assert!(lines[1].1.contains("bytes=7"), "{}", lines[1].1);
-    assert!(
-        lines[1].1.contains("err=\"write: broken pipe\""),
-        "{}",
-        lines[1].1
-    );
-    assert!(!response.body.is_empty());
 }
 
 #[test]

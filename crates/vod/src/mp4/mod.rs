@@ -33,3 +33,12 @@ mod fragment_tests;
 
 #[cfg(test)]
 mod limits_tests;
+
+#[cfg(test)]
+mod protected_tests;
+
+#[cfg(test)]
+pub(crate) mod build;
+
+#[cfg(test)]
+mod hostile_tests;

@@ -1,4 +1,5 @@
 use std::any::Any;
+use std::{ffi::OsStr, io::Read, os::unix::ffi::OsStrExt};
 
 use super::atoms::*;
 use crate::error::Error;
@@ -12,9 +13,11 @@ pub const META_PART_COUNT: usize = 2;
 
 /// Caps the moov box, mirroring the max_moov_size config checked in
 /// mp4_metadata_reader_read (vod/mp4/mp4_format.c:202-208, "moov size %uD
-/// exceeds the max"). The reference's MOOV_TOO_BIG mutant declares ~500MB; real
-/// moovs are KBs.
-pub const MAX_MOOV_SIZE_DEFAULT: u64 = 64 << 20;
+/// exceeds the max"). ffmpeg writes about 13 bytes for a frame: the moov of 24
+/// hours with 60 fps video and three AAC tracks has 230 to 290 MB.
+pub const MAX_MOOV_SIZE_DEFAULT: u64 = 512 << 20;
+/// Caps a moov that is stored compressed: 64 KB can inflate to this.
+const MAX_INFLATED_MOOV_SIZE: u64 = 64 << 20;
 
 /// Ports mp4_reader_identify_callback + mp4_metadata_reader_init
 /// (vod/mp4/mp4_format.c:23-77): the first buffer must contain an ftyp, moov or
@@ -94,12 +97,9 @@ pub fn scan_saw_moof(buf: &[u8]) -> bool {
 }
 
 /// Reports whether [off, off+size) fits inside buf WITHOUT overflow. A 64-bit
-/// atom size can be arbitrarily large: the fuzz corpus produced
-/// 0x8b00000000000000 for a 16-byte file, and `off+int64(size)` then wraps
-/// negative, so a naive `off+size <= len(buf)` guard passes and the subsequent
-/// slice panics with a negative bound (measured: reader.go ftyp capture, "slice
-/// bounds out of range [:-8417174720030429136]"). Comparing size against
-/// len(buf) FIRST keeps the subtraction safe.
+/// atom size can be arbitrarily large (the fuzz corpus produced
+/// 0x8b00000000000000 for a 16-byte file), so `off + size` can wrap. Comparing
+/// size against len(buf) FIRST keeps the subtraction safe.
 pub fn atom_within(buf: &[u8], off: i64, size: i64) -> bool {
     size >= 0 && off >= 0 && size <= buf.len() as i64 && off <= buf.len() as i64 - size
 }
@@ -169,7 +169,7 @@ impl Mp4MetadataReader {
             return (
                 Vec::new(),
                 ReadRequest {
-                    offset: offset.wrapping_add(scan_end as u64),
+                    offset: offset + scan_end as u64,
                     size: 0,
                     flags: 0,
                 },
@@ -195,7 +195,7 @@ impl Mp4MetadataReader {
         (
             Vec::new(),
             ReadRequest {
-                offset: offset.wrapping_add(moov_off as u64),
+                offset: offset + moov_off as u64,
                 size: moov_size,
                 flags: 0,
             },
@@ -209,7 +209,7 @@ impl Mp4MetadataReader {
     /// port of mp4_metadata_reader_read done-label (vod/mp4/mp4_format.c:217)
     fn finish(&self, buf: &[u8], moov_off: i64, moov_size: u64) -> ReadOut {
         let mut moov = &buf[moov_off as usize..(moov_off as u64 + moov_size) as usize];
-        let uncomp = match uncompress_moov(moov, self.max_moov_size) {
+        let uncomp = match uncompress_moov(moov, self.max_moov_size.min(MAX_INFLATED_MOOV_SIZE)) {
             Ok(u) => u,
             Err(e) => return fail(e),
         };
@@ -236,15 +236,6 @@ impl MetadataReader for Mp4MetadataReader {
     }
     fn as_any_mut(&mut self) -> &mut dyn Any {
         self
-    }
-}
-
-/// Go's zlib.NewReader header check (compress/zlib/reader.go), kept as a small
-/// helper over the Go-compatible decoder.
-fn zlib_header_check(data: &[u8]) -> Result<(), String> {
-    match crate::goflate::zlib_decompress_exact(data, 0) {
-        Ok(_) => Ok(()),
-        Err(e) => Err(e.message().to_string()),
     }
 }
 
@@ -293,8 +284,8 @@ pub fn uncompress_moov(
     }
     if &dcom[..4] != b"zlib" {
         return Err(bad_data!(
-            "uncompress_moov: dcom type {} is not zlib",
-            crate::gofmt::quote_bytes(&dcom[..4])
+            "uncompress_moov: dcom type {:?} is not zlib",
+            OsStr::from_bytes(&dcom[..4])
         ));
     }
     if cmvd.len() < 4 {
@@ -311,67 +302,101 @@ pub fn uncompress_moov(
             max_moov_size
         ));
     }
-    // Go's zlib.NewReader + io.ReadFull, with Go's error strings: "zlib open
-    // failed" covers header/dictionary errors and "uncompress failed" covers
-    // inflate, truncation and checksum errors.
-    let plain = match crate::goflate::zlib_decompress_exact(&cmvd[4..], alloc_size as usize) {
-        Ok(plain) => plain,
-        Err(e) => {
-            use crate::goflate::ZlibError;
-            let stage = match e {
-                ZlibError::Open(_) => "zlib open failed",
-                ZlibError::Read(_) => "uncompress failed",
-            };
-            return Err(bad_data!("uncompress_moov: {}: {}", stage, e.message()));
-        }
-    };
+    // One byte over the size shows a longer stream, and makes the decoder reach
+    // the checksum of a correct one.
+    let mut plain = Vec::new();
+    flate2::read::ZlibDecoder::new(&cmvd[4..])
+        .take(alloc_size + 1)
+        .read_to_end(&mut plain)
+        .map_err(|e| bad_data!("uncompress_moov: uncompress failed: {}", e))?;
+    if plain.len() as u64 != alloc_size {
+        return Err(bad_data!(
+            "uncompress_moov: the data does not have the declared size {}",
+            alloc_size
+        ));
+    }
     let (off, size, _) = find_atom(&plain, b"moov");
     if size == 0 {
         return Err(bad_data!("uncompress_moov: failed to find moov atom"));
+    }
+    if !atom_within(&plain, off, size as i64) {
+        return Err(bad_data!(
+            "uncompress_moov: moov size {} is over the uncompressed size {}",
+            size,
+            plain.len()
+        ));
     }
     Ok(Some((plain, off, size)))
 }
 
 #[cfg(test)]
-mod zlib_header_tests {
-    use super::zlib_header_check;
+mod uncompress_tests {
+    use super::*;
+    use crate::mkv::repack::zlib;
 
-    #[test]
-    fn accepts_go_empty_preset_dictionary() {
-        use std::io::Write;
-        let mut encoder =
-            flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::default());
-        let plain = b"\0\0\0\x10moov\0\0\0\x08free";
-        encoder.write_all(plain).unwrap();
-        let mut compressed = encoder.finish().unwrap();
-        let cmf = compressed[0];
-        let mut flags = (compressed[1] & 0xc0) | 0x20;
-        flags |= ((31 - (((cmf as u16) << 8 | flags as u16) % 31)) % 31) as u8;
-        compressed[1] = flags;
-        compressed.splice(2..2, 1u32.to_be_bytes());
-        let make_box = |name: &[u8; 4], payload: &[u8]| {
-            let mut result = ((payload.len() + 8) as u32).to_be_bytes().to_vec();
-            result.extend_from_slice(name);
-            result.extend_from_slice(payload);
-            result
+    const PLAIN: &[u8] = b"\0\0\0\x10moov\0\0\0\x08free";
+
+    fn uncompress(size: u32, stream: &[u8]) -> Result<Option<(Vec<u8>, i64, u64)>, Error> {
+        let atom = |name: &[u8; 4], payload: &[u8]| {
+            let size = (payload.len() as u32 + 8).to_be_bytes();
+            [&size, &name[..], payload].concat()
         };
-        let mut cmvd = (plain.len() as u32).to_be_bytes().to_vec();
-        cmvd.extend(compressed);
-        let mut children = make_box(b"dcom", b"zlib");
-        children.extend(make_box(b"cmvd", &cmvd));
-        let cmov = make_box(b"cmov", &children);
-        let (result, off, size) = super::uncompress_moov(&cmov, 100).unwrap().unwrap();
-        assert_eq!(result, plain);
-        assert_eq!((off, size), (8, 8));
+        let cmvd = [&size.to_be_bytes(), stream].concat();
+        let children = [atom(b"dcom", b"zlib"), atom(b"cmvd", &cmvd)].concat();
+        uncompress_moov(&atom(b"cmov", &children), 1 << 20)
+    }
+
+    fn refused(size: u32, stream: &[u8]) -> bool {
+        uncompress(size, stream).is_err_and(|e| e.is(&ERR_BAD_DATA))
     }
 
     #[test]
-    fn rejects_window_sizes_larger_than_go_accepts() {
-        // The checksum is valid, but CINFO=8 exceeds the zlib window limit.
-        assert_eq!(
-            zlib_header_check(&[0x88, 0x1c]).unwrap_err(),
-            "zlib: invalid header"
-        );
-        assert!(zlib_header_check(&[0x78, 0x9c]).is_ok());
+    fn reads_a_whole_stream() {
+        let size = PLAIN.len() as u32;
+        let want = Some((PLAIN.to_vec(), 8, 8));
+        let mut stream = zlib(PLAIN);
+        assert_eq!(uncompress(size, &stream).unwrap(), want);
+        stream.extend(b"trailing");
+        assert_eq!(uncompress(size, &stream).unwrap(), want);
+    }
+
+    #[test]
+    fn refuses_a_wrong_size() {
+        let stream = zlib(PLAIN);
+        let size = PLAIN.len() as u32;
+        for wrong in [0, 1, size - 1, size + 1, 1 << 20, (1 << 20) + 1, u32::MAX] {
+            assert!(refused(wrong, &stream), "{wrong}");
+        }
+        let bomb = zlib(&vec![0; 8 << 20]);
+        assert!(refused(size, &bomb));
+        assert!(refused(1 << 20, &bomb));
+    }
+
+    #[test]
+    fn refuses_an_inner_moov_that_runs_past_the_data() {
+        for plain in [
+            &b"\0\0\0\x11moov\0\0\0\x08free"[..],
+            b"\0\0\0\x01moov\x7f\xff\xff\xff\xff\xff\xff\xff",
+            b"\0\0\0\x01moov\xff\xff\xff\xff\xff\xff\xff\xff",
+        ] {
+            assert!(refused(plain.len() as u32, &zlib(plain)), "{plain:?}");
+        }
+    }
+
+    #[test]
+    fn refuses_a_damaged_stream() {
+        let stream = zlib(PLAIN);
+        let size = PLAIN.len() as u32;
+        for end in 0..stream.len() {
+            assert!(refused(size, &stream[..end]), "cut at {end}");
+        }
+        let mut checksum = stream.clone();
+        *checksum.last_mut().unwrap() ^= 1;
+        assert!(refused(size, &checksum));
+        // A window over 32 KiB, and a preset dictionary.
+        for header in [[0x88, 0x1c], [0x78, 0xbb]] {
+            let bad = [&header, &stream[2..]].concat();
+            assert!(refused(size, &bad), "{header:x?}");
+        }
     }
 }

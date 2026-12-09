@@ -1,4 +1,4 @@
-//! The public embedding API (Go's package `vod`, docs/api.md).
+//! The public embedding API (docs/api.md).
 //!
 //! `Engine::new` builds the whole stack: the source, the metadata cache, the
 //! HTTP front end and, when configured, transcoding with its segment cache,
@@ -27,14 +27,11 @@ sentinel!(
 );
 
 sentinel!(
-    /// ErrCloseTimeout reports that Close gave up waiting for in-flight leases
-    /// and background index writes (Go's `vod.ErrCloseTimeout`).
+    /// `close` gave up waiting for leases in use and background index writes.
     pub ERR_CLOSE_TIMEOUT, "vod: close timeout"
 );
 
-/// closeTimeoutError is Go's `fmt.Errorf("%w: %v", ErrCloseTimeout,
-/// httpx.ErrCloseTimeout)`: the same text, and ErrCloseTimeout is reachable
-/// through `Error::is`.
+/// [`ERR_CLOSE_TIMEOUT`] with the text of the engine's own timeout.
 pub(crate) fn close_timeout_error() -> Error {
     Error::wrap(
         format!("{}: httpx: close timed out", ERR_CLOSE_TIMEOUT.message()),
@@ -42,10 +39,9 @@ pub(crate) fn close_timeout_error() -> Error {
     )
 }
 
-/// closeError is Go's `vod.Engine.Close` result: the cache/index timeout wins
-/// when both fail, and a manager error is only reported when the cache close
-/// succeeded — `vod: close transcode: <err>`, wrapping the manager's error so
-/// `Error::is` still finds it.
+/// The error of `close`: the cache/index timeout wins when both fail, and a
+/// manager error is only reported when the cache close succeeded. It wraps the
+/// manager's error, so `Error::is` still finds it.
 pub(crate) fn close_error(report: Option<httpx::CloseError>) -> Option<Error> {
     match report? {
         httpx::CloseError::TimedOut => Some(close_timeout_error()),
@@ -66,10 +62,10 @@ pub const DEFAULT_TRANSCODE_DIR: &str = "vod-transcode";
 /// Revalidate describes the staleness window of the metadata cache.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Revalidate {
-    /// Go's zero value: the default 2 s.
+    /// 2 s.
     #[default]
     Default,
-    /// Re-check on every request (Go's negative duration).
+    /// Re-check on every request.
     Every,
     /// Re-check once the cached entry is older than this.
     After(Duration),
@@ -87,7 +83,9 @@ pub struct Options {
     pub segment_duration_ms: u64,
     /// Metadata cache capacity in parsed-asset entries. Zero means 64.
     pub cache_size: i64,
-    /// Caps the metadata cache by estimated parsed-asset bytes.
+    /// Caps the metadata cache by estimated parsed-asset bytes; zero or less
+    /// means no byte cap. The least recently used assets go first, and the
+    /// newest asset stays cached even when it alone is over the cap.
     pub cache_bytes: i64,
     /// Staleness window of the metadata cache.
     pub revalidate_after: Revalidate,
@@ -99,9 +97,8 @@ pub struct Options {
     pub authorizer: Option<Authorizer>,
     /// Hooks report what the handler did.
     pub hooks: Hooks,
-    /// Receives vod's own diagnostics. None is Go's `slog.Default()`: lines
-    /// at Info and above go to stderr, Debug is filtered out. Use
-    /// `Logger::discard()` to silence the library explicitly.
+    /// Receives vod's own diagnostics. `None` writes lines at Info and above to
+    /// stderr. Use `Logger::discard()` for no lines.
     pub logger: Option<session::Logger>,
     /// Bounds how long close waits for in-flight leases and index writes.
     pub close_timeout: Duration,
@@ -172,10 +169,8 @@ pub fn validate_transcode(o: &TranscodeOptions) -> Result<()> {
         "" | STORAGE_DISK | STORAGE_MEMORY => {}
         other => {
             return Err(Error::new(format!(
-                "vod: Options.Transcode.Storage {}: want {} or {}",
-                crate::gofmt::quote(other),
-                crate::gofmt::quote(STORAGE_DISK),
-                crate::gofmt::quote(STORAGE_MEMORY)
+                "vod: Options.Transcode.Storage {:?}: want {:?} or {:?}",
+                other, STORAGE_DISK, STORAGE_MEMORY
             )))
         }
     }
@@ -212,8 +207,8 @@ pub fn validate_transcode(o: &TranscodeOptions) -> Result<()> {
     })?;
     if !o.preset.is_empty() && !x264_presets().contains(&o.preset.as_str()) {
         return Err(Error::new(format!(
-            "vod: Options.Transcode.Preset {} is not an x264 preset",
-            crate::gofmt::quote(&o.preset)
+            "vod: Options.Transcode.Preset {:?} is not an x264 preset",
+            o.preset
         )));
     }
     Ok(())
@@ -224,8 +219,8 @@ fn index_store_dialect(d: &IndexDialect) -> Result<crate::database::Dialect> {
         IndexDialect::Sqlite => Ok(crate::database::Dialect::SQLite),
         IndexDialect::Postgres => Ok(crate::database::Dialect::Postgres),
         IndexDialect::Other(value) => Err(Error::new(format!(
-            "vod: Options.IndexDialect is required when IndexDB is set (got {})",
-            crate::gofmt::quote(value)
+            "vod: Options.IndexDialect is required when IndexDB is set (got {:?})",
+            value
         ))),
     }
 }
@@ -246,100 +241,34 @@ pub struct Handler {
     engine: Arc<httpx::Engine>,
 }
 impl Handler {
-    /// Serve one request. HEAD, Range and conditional requests are handled by
-    /// the engine, so this is the body-writing step of a server.
-    pub fn handle(&self, request: &httpx::Request) -> httpx::Response {
-        self.engine.handle_request(request)
-    }
-
-    /// Serve one request, returning the response and the completion step that
-    /// fires [`Hooks::on_request`] and writes the request line.
+    /// Serve one request: the whole answer, with HEAD, Range and conditional
+    /// requests done. It fires [`Hooks::on_request`] and writes the request
+    /// line.
     ///
-    /// Nothing is reported until the completion reports what the transport
-    /// did, because Go's hook runs after the response is written: a server that
-    /// writes the body itself calls [`httpx::RequestCompletion::complete`] when
-    /// the whole body is out, or [`complete_with`] with a partial/failed write
-    /// or a cancelled request. A caller that just wants the bytes uses
-    /// [`Handler::handle`], which completes as a whole write.
+    /// This call blocks: it reads the file, and a transcoded segment waits up to
+    /// 30 s for the encoder. An async server must run it on its blocking pool.
     ///
-    /// A route the parser rejects has no item to observe: its completion
-    /// writes the request line and fires no hook event (Go's `logRequest` on
-    /// the `ParseRoute` error path), and it reports **0** bytes even though
-    /// net/http still writes the error page. The page's wire length is
-    /// [`httpx::RequestCompletion::intended_bytes`], for framing; do not put it
-    /// in the event.
-    ///
-    /// # The request context (what an embedding server has to wire)
-    ///
-    /// Go's `ServeHTTP` receives a request whose `Context()` is cancelled when
-    /// the client goes away: net/http starts a background read on the
-    /// connection while the handler runs and cancels the request context when
-    /// that read hits EOF or an error, then cancels it again when the handler
-    /// returns. This API cannot see the socket, so the transport owns that
-    /// wiring and the engine owns the behaviour:
+    /// The server cancels [`Request::context`](httpx::Request::context) when the
+    /// client goes away. A transcode wait then ends at once, and so do the
+    /// request's own reads. A load that other requests share goes on.
     ///
     /// ```
     /// use vod::api::{Context, Handler, Request};
     /// # fn serve(handler: &Handler) {
-    /// let (ctx, cancel) = Context::background().with_cancel();
+    /// let (context, cancel) = Context::background().with_cancel();
     /// let request = Request {
     ///     method: "GET".into(),
     ///     path: "/hls/a.mp4/seg-1-v1-a1.ts".into(),
     ///     ..Default::default()
     /// }
-    /// .with_context(ctx);
-    /// // The transport's own disconnect watcher (a half-close, a reset or a
-    /// // read error) cancels the request; a second clone can serve another
-    /// // watcher or a timeout.
-    /// let watcher_cancel = cancel.clone();
-    /// // ... spawn the watcher ...
-    /// let (response, completion) = handler.serve(&request);
-    /// if response.cancelled {
-    ///     // The client's own context ended the request before a response was
-    ///     // chosen. Go's net/http writes 200 with an empty body here (what
-    ///     // `response` already says); the event carries status 0, no bytes
-    ///     // and the context error, and no request line is written.
-    /// }
-    /// # let _ = (watcher_cancel, completion);
+    /// .with_context(context);
+    /// // Call `cancel.cancel()` when the client disconnects.
+    /// let response = handler.handle(&request);
+    /// # let _ = (cancel, response);
     /// # }
     /// ```
-    ///
-    /// The engine behaves like Go in both places Go looks at the context: a
-    /// transcode wait resolves with the context's error at once (the run keeps
-    /// going for the reaper), and a dispatch error that *is* the context's
-    /// error is not answered with an HTTP status. A cold metadata parse is not
-    /// interrupted, exactly as Go detaches its source open and parse
-    /// (`context.WithoutCancel`), so a cancelled request still finishes work it
-    /// had already started and the lease is released when it returns.
-    ///
-    /// # Blocking: never call this on an async worker
-    ///
-    /// `serve` (like [`Handler::handle`]) is a **blocking** call. It reads from
-    /// the source filesystem or network, probes metadata on first open, and a
-    /// transcoded segment waits for the encoder on a condition variable — up to
-    /// the 30 s segment timeout when the run makes no progress. Only the
-    /// response *write* is deferred to the completion; the handler work happens
-    /// inside this call.
-    ///
-    /// A Tokio adapter (moss) must therefore run it on the blocking pool:
-    ///
-    /// ```ignore
-    /// let request = request.with_context(ctx);
-    /// let served = tokio::task::spawn_blocking(move || handler.serve(&request)).await;
-    /// ```
-    ///
-    /// Calling `serve` directly from an async task stalls that worker thread
-    /// (and every task it was driving) for the whole parse or transcode wait —
-    /// the failure mode the binary's `spawn_blocking` avoids. It is safe to
-    /// call from an ordinary thread, and `Handler::handle` (the
-    /// "give me the bytes" form) has the same rule.
-    ///
-    /// [`complete_with`]: httpx::RequestCompletion::complete_with
-    pub fn serve(
-        &self,
-        request: &httpx::Request,
-    ) -> (httpx::Response, Option<httpx::RequestCompletion>) {
-        self.engine.serve(request)
+    pub fn handle(&self, request: &httpx::Request) -> httpx::Response {
+        self.engine.handle_request(request)
     }
 }
 
@@ -347,7 +276,6 @@ impl Handler {
 /// source Files it holds, and the HTTP handler.
 pub struct Engine {
     engine: Arc<httpx::Engine>,
-    logger: Option<session::Logger>,
     close_timeout: Duration,
     transcode_on: bool,
     ffmpeg: Option<ffargs::Info>,
@@ -449,9 +377,8 @@ impl Engine {
     /// Close stops serving: it refuses new loads, waits for in-flight leases
     /// and background index writes, and closes their Files.
     ///
-    /// The error matches Go's `vod.Engine.Close`: a cache/index timeout first
-    /// (wrapping `ErrCloseTimeout`), then the transcode manager's own error,
-    /// which Go reports as `vod: close transcode: <err>`.
+    /// A cache/index timeout (`ERR_CLOSE_TIMEOUT`) is reported before the
+    /// transcode manager's own error.
     pub fn close(&self) -> Result<()> {
         if let Some(hw) = &self.hw {
             hw.close();
@@ -462,15 +389,13 @@ impl Engine {
         }
     }
 
-    /// The running segment cache, for the Close-order test (Go reads
-    /// `e.segments.Bytes()`); no public caller needs it.
+    /// The running segment cache, for the close-order test.
     #[cfg(test)]
     pub(crate) fn transcode_segments(&self) -> Option<Arc<store::Cache>> {
         self.engine.transcode.as_ref().map(|t| t.cache.clone())
     }
 
-    /// The session manager's running count, for the Close-order test (Go's
-    /// `e.transcode.Running()`).
+    /// The session manager's running count, for the close-order test.
     #[cfg(test)]
     pub(crate) fn transcode_running(&self) -> i64 {
         self.engine
@@ -520,23 +445,15 @@ pub fn new(opts: Options) -> Result<Engine> {
     let source: Arc<dyn Source> = if !opts.root.is_empty() {
         let absolute = std::path::absolute(&opts.root).map_err(|error| {
             Error::new(format!(
-                "vod: resolve content root {}: {error}",
-                crate::gofmt::quote(&opts.root)
+                "vod: resolve content root {:?}: {error}",
+                opts.root
             ))
         })?;
-        let metadata = std::fs::metadata(&absolute).map_err(|error| {
-            // Go's `fmt.Errorf("vod: content root: %w", err)` over the
-            // `*os.PathError` from os.Stat.
-            Error::new(format!(
-                "vod: content root: stat {}: {}",
-                absolute.display(),
-                crate::goos::io_error_text(&error)
-            ))
-        })?;
+        let metadata = std::fs::metadata(&absolute)
+            .map_err(|error| Error::new(format!("vod: content root {absolute:?}: {error}")))?;
         if !metadata.is_dir() {
             return Err(Error::new(format!(
-                "vod: content root {} is not a directory",
-                crate::gofmt::quote(&absolute.to_string_lossy())
+                "vod: content root {absolute:?} is not a directory"
             )));
         }
         Arc::new(crate::source::DirSource::new(
@@ -581,9 +498,7 @@ pub fn new(opts: Options) -> Result<Engine> {
     }
 
     let logger = Some(opts.logger.clone().unwrap_or_default());
-    // Go's `engine.SetLogger(logger)` covers the engine's own problem lines
-    // and the HTTP front end's request line. The handler and the engine share
-    // one logger, so a request is logged once.
+    // The handler and the engine share one logger, so a request is logged once.
     if let Some(logger) = &logger {
         engine.set_logger(logger.clone());
     }
@@ -621,7 +536,7 @@ pub fn new(opts: Options) -> Result<Engine> {
             &opts.transcode,
             opts.index_db.as_ref(),
             dialect,
-            logger.clone(),
+            logger,
             hooks.on_transcode.clone(),
             &mut ffmpeg_info,
         )?;
@@ -637,7 +552,6 @@ pub fn new(opts: Options) -> Result<Engine> {
     };
     Ok(Engine {
         engine: Arc::new(engine),
-        logger,
         close_timeout,
         transcode_on: transcode_caps.is_some(),
         ffmpeg: ffmpeg_info,
@@ -678,9 +592,8 @@ fn new_transcode(
 ) -> Result<NewTranscode> {
     let path = look_path(&options.ffmpeg_path).ok_or_else(|| {
         Error::new(format!(
-            "vod: transcode: ffmpeg {}: exec: {}: executable file not found in $PATH",
-            crate::gofmt::quote(&options.ffmpeg_path),
-            crate::gofmt::quote(&options.ffmpeg_path)
+            "vod: transcode: ffmpeg {:?}: executable file not found in $PATH",
+            options.ffmpeg_path
         ))
     })?;
     let info = ffargs::detect(&crate::context::Context::background(), &path)
@@ -865,7 +778,6 @@ pub(crate) fn transcode_event_from_session(event: &session::Event) -> TranscodeE
     }
 }
 
-/// look_path is Go's `exec.LookPath`.
 pub(crate) fn look_path(name: &str) -> Option<String> {
     if name.contains('/') {
         return std::path::Path::new(name)
@@ -877,12 +789,6 @@ pub(crate) fn look_path(name: &str) -> Option<String> {
         .map(|dir| dir.join(name))
         .find(|candidate| candidate.is_file())
         .map(|candidate| candidate.to_string_lossy().into_owned())
-}
-
-/// open_url returns a File for a remote URL; the URL is a bearer credential,
-/// never part of an error, a log line or a cache key.
-pub fn open_url(ctx: &crate::context::Context, url: &str) -> Result<Box<dyn crate::source::File>> {
-    crate::source::httpfile::open(ctx, url, None, &[])
 }
 
 /// The capability matrix of this build without an engine.

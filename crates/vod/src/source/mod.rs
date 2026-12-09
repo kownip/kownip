@@ -6,16 +6,17 @@
 //! See docs/api.md §1.
 
 use std::borrow::Borrow;
+use std::ffi::OsStr;
 use std::fmt;
+use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::sync::RwLock;
 
 use crate::context::Context;
 use crate::error::{Error, Result, EOF, ERR_CLOSED};
-use crate::gofmt::{lossy_utf8, quote_bytes};
 use crate::gotime::Time;
 
-pub mod httpfile;
+#[cfg(any(test, feature = "test-support"))]
 pub mod sourcetest;
 
 thread_local! {
@@ -54,16 +55,11 @@ pub fn read_context() -> Option<Context> {
     READ_CONTEXT.with(|slot| slot.borrow().clone())
 }
 
-/// Id is an opaque media item ID: the exact bytes the request path carried.
+/// An opaque media item ID: the exact bytes the request path carried. A Unix
+/// file name can be non-UTF-8, so it is not a `String`.
 ///
-/// Go's `string` is a byte string, so `Source.Open(ctx, id)` can pass a
-/// non-UTF-8 file name through unchanged on Unix. Rust's `String` cannot hold
-/// those bytes, so the public source boundary takes this byte-oriented type
-/// instead. It is the Rust spelling of Go's ID string: comparison, hashing and
-/// ordering use the raw bytes.
-///
-/// The ID is still opaque: vod never interprets it, and a `Source` decides
-/// what it means. [`DirSource`] treats it as one Unix file name.
+/// vod never interprets it, and a `Source` decides what it means. [`DirSource`]
+/// treats it as one Unix file name.
 #[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Id(Box<[u8]>);
 
@@ -171,45 +167,29 @@ impl PartialEq<Vec<u8>> for Id {
     }
 }
 
-/// Debug quotes the raw bytes the way Go's `%q` does, so a non-UTF-8 ID is
-/// visible rather than silently replaced.
+/// For messages and logs: control characters are escaped, and bytes that are
+/// not UTF-8 are written as `\xNN`. Different IDs have different texts.
 impl fmt::Debug for Id {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&quote_bytes(self.as_bytes()))
+        fmt::Debug::fmt(OsStr::from_bytes(&self.0), f)
     }
 }
 
-/// Display is for logs and human-readable text. It replaces invalid UTF-8, like
-/// Go's JSON encoder; use [`Id::as_bytes`] or `gofmt::quote_bytes` when the
-/// exact bytes matter.
+/// The ID as text, with invalid UTF-8 replaced and nothing escaped. Messages
+/// and logs use `{:?}`.
 impl fmt::Display for Id {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&lossy_utf8(self.as_bytes()))
+        f.write_str(&String::from_utf8_lossy(&self.0))
     }
 }
 
-/// Id serializes exactly as Go's `encoding/json` encodes a string ID: a valid
-/// ID is written as itself (with Go's `<`, `>`, `&`, U+2028 and U+2029
-/// escapes), and each invalid UTF-8 byte becomes the escape `\ufffd`.
+/// A JSON string. Invalid UTF-8 is replaced, as in [`fmt::Display`].
 impl serde::Serialize for Id {
     fn serialize<S: serde::Serializer>(
         &self,
         serializer: S,
     ) -> std::result::Result<S::Ok, S::Error> {
-        match self.as_str() {
-            // Valid text goes through the serializer normally, so it also
-            // gets whatever escaping the formatter applies (GoFormatter).
-            Some(text) => serializer.serialize_str(text),
-            None => {
-                // An invalid ID needs byte-level escaping, which no `&str`
-                // can carry. `json_string` already emitted Go's exact JSON
-                // string literal, so it is passed through as a raw fragment.
-                let literal = crate::gofmt::json_string(self.as_bytes());
-                let raw = serde_json::value::RawValue::from_string(literal)
-                    .map_err(serde::ser::Error::custom)?;
-                serde::Serialize::serialize(&raw, serializer)
-            }
-        }
+        serializer.serialize_str(&String::from_utf8_lossy(&self.0))
     }
 }
 
@@ -256,12 +236,12 @@ pub enum Access {
 }
 
 /// File is one opened media item. Implementations must be safe for concurrent
-/// `read_at`, and `read_at` must return an error on a short read (io.ReaderAt
-/// contract: n < buf.len() implies an error; EOF at end of file is the
-/// expected form). vod never serves a truncated segment.
+/// `read_at`, and `read_at` must return an error on a short read (n < buf.len()
+/// implies an error; EOF at end of file is the expected form). vod never serves
+/// a truncated segment.
 ///
-/// `read_at` returns Go's `(n, err)` pair: bytes can be delivered together with
-/// an error (`n == buf.len()` with EOF at the end of the file, or a short read).
+/// `read_at` can deliver bytes together with an error (`n == buf.len()` with
+/// EOF at the end of the file, or a short read).
 pub trait File: Send + Sync {
     fn read_at(&self, buf: &mut [u8], off: i64) -> (usize, Option<Error>);
     /// `read_at` with what the read is for. A source that reads ahead reads
@@ -277,13 +257,6 @@ pub trait File: Send + Sync {
     /// Version identifies this exact content (ETag, or size+mtime+inode).
     /// Equal Version => identical bytes. It keys the metadata cache.
     fn version(&self) -> String;
-
-    /// Go's `f.(*file)` type assertion: an implementation that wants to be
-    /// recognised by package-level helpers (httpfile::stats_of) returns itself.
-    /// Wrappers keep the default, so they are never mistaken for the original.
-    fn as_any(&self) -> Option<&dyn std::any::Any> {
-        None
-    }
 }
 
 /// `f.ReadAt` for callers that need all of `buf` or an error (`io.ReadFull`
@@ -318,27 +291,23 @@ impl Source for DirSource {
         let not_found =
             |detail: String| Error::wrap(format!("{}: {}", *ERR_NOT_FOUND, detail), &ERR_NOT_FOUND);
         if !valid_id(id.as_bytes()) {
-            return Err(not_found(format!("bad id {}", quote_bytes(id.as_bytes()))));
+            return Err(not_found(format!("bad id {id:?}")));
         }
-        // Go also checks that filepath.Rel(Root, Join(Root, id)) does not
-        // escape Root. valid_id leaves a single clean path element, so the
-        // joined path is always directly under Root and the check cannot fire.
+        // valid_id leaves a single clean path element, so the joined path is
+        // always directly under Root.
         let path = self.path_for(id);
         let f = match std::fs::File::open(&path) {
             Ok(f) => f,
-            Err(_) => return Err(not_found(quote_bytes(id.as_bytes()))),
+            Err(_) => return Err(not_found(format!("{id:?}"))),
         };
         let fi = match f.metadata() {
             Ok(fi) => fi,
-            Err(_) => return Err(not_found(quote_bytes(id.as_bytes()))),
+            Err(_) => return Err(not_found(format!("{id:?}"))),
         };
         if !fi.file_type().is_file() {
-            return Err(not_found(quote_bytes(id.as_bytes())));
+            return Err(not_found(format!("{id:?}")));
         }
-        let mod_time = Time::from(
-            fi.modified()
-                .map_err(|_| not_found(quote_bytes(id.as_bytes())))?,
-        );
+        let mod_time = Time::from(fi.modified().map_err(|_| not_found(format!("{id:?}")))?);
         Ok(Box::new(DirFile {
             path,
             file: RwLock::new(Some(f)),
@@ -351,9 +320,7 @@ impl Source for DirSource {
 
 impl DirSource {
     /// Join Root with the raw ID bytes. Unix filesystems allow names that are
-    /// not UTF-8, and Go passes those through. Windows names are UTF-16, and
-    /// Go's syscall layer converts an invalid UTF-8 byte to U+FFFD before the
-    /// call, so the same conversion is used here.
+    /// not UTF-8.
     fn path_for(&self, id: &Id) -> PathBuf {
         #[cfg(unix)]
         {
@@ -362,7 +329,7 @@ impl DirSource {
         }
         #[cfg(not(unix))]
         {
-            PathBuf::from(&self.root).join(lossy_utf8(id.as_bytes()))
+            PathBuf::from(&self.root).join(String::from_utf8_lossy(id.as_bytes()).as_ref())
         }
     }
 }
@@ -379,8 +346,7 @@ fn valid_id(id: &[u8]) -> bool {
     if id.contains(&b'/') || id.contains(&b'\\') {
         return false;
     }
-    // Windows `filepath.VolumeName("C:foo")` is "C:", so Go rejects a drive
-    // prefix even without a separator. Unix has no volume names.
+    // A drive prefix counts even without a separator.
     #[cfg(windows)]
     if id.len() >= 2 && id[1] == b':' && id[0].is_ascii_alphabetic() {
         return false;
@@ -400,33 +366,6 @@ struct DirFile {
     version: String,
 }
 
-impl DirFile {
-    /// Go's `os.PathError` prints the path as raw bytes. [`DirFile::path_text`]
-    /// is the lossy text view (Windows only, where Go's syscall layer already
-    /// converts to UTF-16 with U+FFFD); diagnostics that end up in a response
-    /// body use [`DirFile::path_bytes`].
-    #[cfg(not(unix))]
-    fn path_text(&self) -> std::borrow::Cow<'_, str> {
-        self.path.to_string_lossy()
-    }
-
-    /// The path as the bytes Go's `*os.PathError` carries. On Unix that is the
-    /// file name exactly as opened, even when it is not valid UTF-8; on
-    /// Windows Go's syscall layer has already replaced invalid bytes with
-    /// U+FFFD.
-    fn path_bytes(&self) -> std::borrow::Cow<'_, [u8]> {
-        #[cfg(unix)]
-        {
-            use std::os::unix::ffi::OsStrExt;
-            std::borrow::Cow::Borrowed(self.path.as_os_str().as_bytes())
-        }
-        #[cfg(not(unix))]
-        {
-            std::borrow::Cow::Owned(self.path_text().into_owned().into_bytes())
-        }
-    }
-}
-
 impl File for DirFile {
     /// `(*os.File).ReadAt`: loops until `buf` is full; EOF when the file ends
     /// first.
@@ -436,10 +375,7 @@ impl File for DirFile {
             return (0, Some(self.closed_err("read")));
         };
         if off < 0 {
-            let mut msg = b"readat ".to_vec();
-            msg.extend_from_slice(&self.path_bytes());
-            msg.extend_from_slice(b": negative offset");
-            return (0, Some(Error::new_bytes(msg)));
+            return (0, Some(errorf!("read {:?}: negative offset", self.path)));
         }
         let mut n = 0usize;
         let mut off = off as u64;
@@ -451,11 +387,8 @@ impl File for DirFile {
                     off += m as u64;
                 }
                 Err(e) => {
-                    let mut msg = b"read ".to_vec();
-                    msg.extend_from_slice(&self.path_bytes());
-                    msg.extend_from_slice(b": ");
-                    msg.extend_from_slice(crate::goos::io_error_text(&e).as_bytes());
-                    return (n, Some(Error::wrap_bytes(msg, &Error::from_io(&e))));
+                    let msg = format!("read {:?}: {e}", self.path);
+                    return (n, Some(Error::wrap(msg, &Error::from_io(&e))));
                 }
             }
         }
@@ -484,11 +417,10 @@ impl File for DirFile {
 
 impl DirFile {
     fn closed_err(&self, op: &str) -> Error {
-        let mut msg = op.as_bytes().to_vec();
-        msg.push(b' ');
-        msg.extend_from_slice(&self.path_bytes());
-        msg.extend_from_slice(b": file already closed");
-        Error::wrap_bytes(msg, &ERR_CLOSED)
+        Error::wrap(
+            format!("{op} {:?}: file already closed", self.path),
+            &ERR_CLOSED,
+        )
     }
 }
 

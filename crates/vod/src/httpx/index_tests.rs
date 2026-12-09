@@ -45,6 +45,30 @@ fn engine(corpus: &std::ffi::OsStr, store: Arc<CountingStore>) -> Arc<Engine> {
     Arc::new(engine)
 }
 #[test]
+fn format_memo_drops_the_least_recently_used_file() {
+    use super::engine::MAX_INDEX_FORMATS;
+    use crate::media::FormatId;
+    let key = |n: usize| (Id::from(format!("{n}.mp4")), "v".to_string());
+    let engine = Engine::new(Arc::new(crate::source::DirSource::new(".")), 4000).unwrap();
+    for n in 0..MAX_INDEX_FORMATS {
+        engine.remember_format(key(n), FormatId::MP4);
+    }
+    let known = |n: usize| engine.index_formats.lock().unwrap().contains_key(&key(n));
+    engine.remember_format(key(0), FormatId::MP4);
+    assert!((0..MAX_INDEX_FORMATS).all(known));
+    assert!(engine
+        .index_formats
+        .lock()
+        .unwrap()
+        .touch(&key(1))
+        .is_some());
+    engine.remember_format(key(MAX_INDEX_FORMATS), FormatId::MP4);
+    engine.remember_format(key(MAX_INDEX_FORMATS + 1), FormatId::MP4);
+    assert!(!known(2) && !known(3));
+    assert!(known(0) && known(1));
+    assert!((4..MAX_INDEX_FORMATS + 2).all(known));
+}
+#[test]
 fn persistent_index_restores_assets_and_media_bodies() {
     let Some(corpus) = std::env::var_os("VOD_TEST_CORPUS") else {
         return;
@@ -245,11 +269,11 @@ fn reads_go_generated_index_when_supplied() {
     drop(file);
     if store.db.get(&id, &version).unwrap().is_none() {
         panic!(
-            "corpus/version mismatch: the Go oracle {} has no vod_index row for {} @ {version} \
+            "corpus/version mismatch: the Go oracle {} has no vod_index row for {:?} @ {version} \
              (corpus {corpus:?}). The oracle is parity evidence, not a cache; regenerate it \
              against this exact corpus, or unset VOD_TEST_GO_INDEX_DB. Rows in the oracle: {:?}",
             path.display(),
-            crate::gofmt::quote_bytes(id.as_bytes()),
+            id,
             oracle_rows(&copy)
         );
     }
@@ -396,7 +420,51 @@ fn close_waits_for_pending_index_write_and_obeys_deadline() {
     assert!(!engine.close(None));
 }
 
-fn sample_index_asset() -> Asset {
+/// The load hook reports the save, and `close` returns only after both.
+#[test]
+fn close_finishes_the_save_and_its_load_hook() {
+    let Some(corpus) = std::env::var_os("VOD_TEST_CORPUS") else {
+        return;
+    };
+    let mut engine = Engine::new(
+        Arc::new(crate::source::DirSource::new(
+            corpus.to_string_lossy().into_owned(),
+        )),
+        4000,
+    )
+    .unwrap();
+    let store = Arc::new(
+        crate::indexstore::Store::new(Arc::new(
+            crate::database::Database::sqlite_memory().unwrap(),
+        ))
+        .unwrap(),
+    );
+    engine.set_index_store(store.clone());
+    let events = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = events.clone();
+    engine.set_load_hook(Arc::new(move |event| {
+        seen.lock().unwrap().push(event.clone());
+    }));
+    let ctx = crate::context::Context::background();
+    for name in ["avc_aac.mkv", "avc_flac.mkv"] {
+        drop(engine.load_asset(&ctx, name).unwrap());
+    }
+    assert!(!engine.close(None));
+
+    let events = events.lock().unwrap();
+    assert_eq!(events.len(), 2);
+    for (event, name) in events.iter().zip(["avc_aac.mkv", "avc_flac.mkv"]) {
+        assert_eq!(event.id, Id::from(name));
+        assert_eq!(event.source, "parse");
+        assert!(event.index_saved, "{name}");
+        assert!(
+            store.get(&event.id, &event.version).unwrap().is_some(),
+            "{name}"
+        );
+    }
+}
+
+pub(super) fn sample_index_asset() -> Asset {
     Asset {
         id: "a.mkv".into(),
         version: String::new(),
@@ -404,7 +472,6 @@ fn sample_index_asset() -> Asset {
         mod_time: crate::gotime::Time::zero(),
         data: Vec::new(),
         frame_window: Vec::new(),
-        moov: Vec::new(),
         has_stss: false,
         format: crate::media::FormatId::MKV,
         doc_type: b"matroska".to_vec(),
@@ -414,7 +481,68 @@ fn sample_index_asset() -> Asset {
         subtitle_docs: std::collections::HashMap::new(),
         index_presence: Default::default(),
         mkv_lazy: None,
+        frame_marks: Default::default(),
     }
+}
+
+/// The asset in `testdata/index/first-writer.bin`.
+fn fixture_asset() -> Asset {
+    let mut asset = sample_index_asset();
+    let mut offset = 100;
+    let frames = (0..40u32).map(|i| {
+        let size = 900 + (i * i * 37) % 700;
+        offset += size as u64 + 11;
+        crate::media::Frame {
+            offset: offset - size as u64,
+            size,
+            duration: 3003,
+            pts_delay: (i % 3) * 3003,
+            key_frame: (i % 12 == 0) as _,
+        }
+    });
+    asset.tracks[0].frames = frames.collect();
+    asset.tracks[0].frame_count = 40;
+    asset.tracks[0].media_info.frame_duration_ns = 41_708_333;
+    asset.tracks[0].uri = "film é.mkv".into();
+    asset.duration_millis = 5338;
+    asset.subtitle_docs.insert(
+        2,
+        crate::subtitles::Doc {
+            header: b"WEBVTT".to_vec(),
+            duration_ms: 5000,
+            cues: vec![crate::subtitles::Cue {
+                id: b"1".to_vec(),
+                start_ms: 1000,
+                end_ms: 2500,
+                tail: b"\nhello\n\n".to_vec(),
+            }],
+        },
+    );
+    asset
+}
+
+/// A stored blob of this format and parser version: the reader must keep
+/// reading it until a version changes, and the writer must keep writing the
+/// same payload. A new format or parser version makes it stale: record it
+/// again with `RECORD_INDEX_FIXTURE=1 cargo test reads_a_stored_blob`. (Format
+/// 4, V-S2, replaced the fixture of the writer before `flate2`: rows of format
+/// 3 are re-parsed anyway.)
+#[test]
+fn reads_a_stored_blob_of_this_format() {
+    let want = fixture_asset();
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/index/stored.bin");
+    if std::env::var_os("RECORD_INDEX_FIXTURE").is_some() {
+        std::fs::write(path, encode_index(&want).unwrap()).unwrap();
+    }
+    let got = decode_index(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(got.id, want.id);
+    assert_eq!(got.duration_millis, want.duration_millis);
+    assert_eq!(got.tracks, want.tracks);
+    assert_eq!(got.subtitle_docs, want.subtitle_docs);
+    assert_eq!(
+        encode_index_payload(&got).unwrap(),
+        encode_index_payload(&want).unwrap()
+    );
 }
 
 /// The Go writer distinguishes nil from empty (`optBytes`, `Frames != nil`,
@@ -463,8 +591,7 @@ fn nil_and_empty_index_fields_round_trip_byte_identically() {
     );
 }
 
-/// A decoded blob re-encodes byte-identically (the zlib bytes are pinned in
-/// `goflate::known_answer_tests`).
+/// A decoded blob re-encodes byte-identically.
 #[test]
 fn index_blobs_reencode_identically() {
     let Some(corpus) = std::env::var_os("VOD_TEST_CORPUS") else {
@@ -494,9 +621,8 @@ fn index_blobs_reencode_identically() {
     }
 }
 
-/// Full-stream parity against a Go-written database: the uncompressed field
-/// stream, the header/CRC/zlib bytes, and the nil-vs-empty wire bits (Go's
-/// blob must survive a Rust decode and re-encode unchanged).
+/// Compares the field stream of each row with the one of the same file, and
+/// with the one of the decoded row (which shows the nil-vs-empty wire bits).
 fn compare_go_written_rows(path: &Path, corpus: &OsStr) -> usize {
     let conn =
         rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
@@ -530,11 +656,6 @@ fn compare_go_written_rows(path: &Path, corpus: &OsStr) -> usize {
             decoded.index_presence.tracks.is_some(),
             "{name}: decoded Go blob lost the track-table nil/empty bit"
         );
-        assert_eq!(
-            encode_index(&decoded).unwrap(),
-            stored,
-            "{name}: Go-written nil/empty bits did not survive decode/re-encode"
-        );
         let payload = encode_index_payload(asset).unwrap();
         let mut decoder = flate2::read::ZlibDecoder::new(&stored[20..]);
         let mut go_payload = Vec::new();
@@ -544,23 +665,21 @@ fn compare_go_written_rows(path: &Path, corpus: &OsStr) -> usize {
             "{name}: uncompressed field stream differs from Go's blob"
         );
         assert_eq!(
-            encode_index(asset).unwrap(),
-            stored,
-            "{name}: blob bytes differ from the Go-written index"
+            encode_index_payload(&decoded).unwrap(),
+            go_payload,
+            "{name}: Go-written nil/empty bits did not survive decode/re-encode"
         );
         compared += 1;
     }
     compared
 }
 
-/// Strongest parity check: blobs written by the Go engine itself (its SQLite
-/// `vod_index` table) must equal the bytes Rust encodes for the same corpus
-/// asset, header, CRC, zlib stream and field stream included, and the blob's
-/// nil-vs-empty bits must survive Rust's decoder. Set `VOD_TEST_GO_INDEX_DB` to
+/// Rows written by the Go engine itself (its SQLite `vod_index` table) must hold
+/// the fields that Rust encodes for the same corpus asset. Set `VOD_TEST_GO_INDEX_DB` to
 /// a database produced by the Go binary; it is copied and opened read-only so
 /// a miss can never turn Rust's bytes into the oracle.
 #[test]
-fn stored_go_index_blobs_are_byte_identical_when_supplied() {
+fn stored_go_index_fields_are_identical_when_supplied() {
     let Some(path) = std::env::var_os("VOD_TEST_GO_INDEX_DB") else {
         return;
     };

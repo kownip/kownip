@@ -1,36 +1,21 @@
 //! Public DTOs (docs/api.md §3-§5).
 //!
-//! These are flat structs with the same JSON shape as the Go ones, deliberately
-//! not re-exports of `internal/media`: the wire representation is a contract of
-//! its own. Enumerations that Go models as strings (`Protocol`, `Packager`,
-//! `Mode`, `Reason`, `TrackType`) stay strings so an unknown value round-trips
-//! exactly as it does in Go.
+//! These are flat structs, deliberately not re-exports of `crate::media`: the
+//! media server stores their JSON, so its shape is a contract of its own.
+//! Enumerations (`Protocol`, `Packager`, `Mode`, `Reason`, `TrackType`) are
+//! strings so an unknown value survives a round trip.
 use crate::source::Id;
-use serde::ser::SerializeStruct;
-use serde::{Deserialize, Serialize, Serializer};
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::time::Duration;
-
-/// Go's `encoding/json` float formatting: an integral value prints without a
-/// fractional part ("30", not "30.0"); everything else uses the shortest
-/// round-trip form.
-fn go_float<S: Serializer>(value: &f64, serializer: S) -> Result<S::Ok, S::Error> {
-    if value.is_finite() && value.fract() == 0.0 && value.abs() < 1e15 {
-        if *value >= 0.0 {
-            return serializer.serialize_u64(*value as u64);
-        }
-        return serializer.serialize_i64(*value as i64);
-    }
-    serializer.serialize_f64(*value)
-}
 
 /// MediaInfo is one probed media item: container facts plus the track list a
 /// library page needs, keyed to the content version it was read from.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MediaInfo {
-    /// The item ID bytes. Serializes as Go's JSON string: invalid UTF-8 bytes
-    /// become U+FFFD. Use `id.as_bytes()` when the exact name matters.
+    /// JSON replaces bytes that are not UTF-8. Use `id.as_bytes()` when the
+    /// exact name matters.
     pub id: Id,
     /// "mp4", "matroska", "webm", "webvtt".
     pub container: String,
@@ -94,7 +79,6 @@ pub const TRACK_SUBTITLE: &str = "subtitle";
 pub struct VideoInfo {
     pub width: i64,
     pub height: i64,
-    #[serde(serialize_with = "go_float")]
     pub frame_rate: f64,
     /// "" (SDR) | "hdr10" | "hlg" | "dolby_vision".
     pub hdr: String,
@@ -305,12 +289,6 @@ impl TranscodeSpec {
     }
 }
 
-/// DefaultTranscodeBitrate is the video bitrate used when `max_bitrate_bps` is
-/// 0, by output height.
-pub fn default_transcode_bitrate(height: i64) -> u64 {
-    crate::transcode::spec::default_bitrate(height)
-}
-
 /// Verdict answers whether (and how) a Target can serve an item.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -389,9 +367,8 @@ pub struct CapabilityEntry {
     pub mode: String,
 }
 
-/// HWBackendStatus is one row of the hardware report. Go's struct carries no
-/// JSON tags, so the wire keys are the exported field names.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+/// HWBackendStatus is one row of the hardware report.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HWBackendStatus {
     #[serde(rename = "Name")]
@@ -420,32 +397,9 @@ pub struct HWBackendStatus {
     #[serde(rename = "FixedGOP")]
     pub fixed_gop: bool,
 }
-impl Serialize for HWBackendStatus {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut s = serializer.serialize_struct("HWBackendStatus", 9)?;
-        s.serialize_field("Name", &self.name)?;
-        s.serialize_field("Usable", &self.usable)?;
-        s.serialize_field("Reason", &self.reason)?;
-        s.serialize_field("Detail", &self.detail)?;
-        s.serialize_field("Experimental", &self.experimental)?;
-        s.serialize_field("Codecs", &self.codecs)?;
-        s.serialize_field("Speed", &GoFloat(self.speed))?;
-        s.serialize_field("FirstSegment", &GoFloat(self.first_segment))?;
-        s.serialize_field("FixedGOP", &self.fixed_gop)?;
-        s.end()
-    }
-}
-
-/// GoFloat serialises a float64 the way Go's encoding/json does.
-pub struct GoFloat(pub f64);
-impl Serialize for GoFloat {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        go_float(&self.0, serializer)
-    }
-}
 
 /// Authorizer runs on every request the handler serves, including segments,
-/// Range and HEAD. Return a non-nil error to refuse: ERR_UNAUTHORIZED => 401,
+/// Range and HEAD. Return an error to refuse: ERR_UNAUTHORIZED => 401,
 /// ERR_FORBIDDEN => 403, ERR_NOT_FOUND => 404, anything else => 500.
 pub type Authorizer =
     Arc<dyn Fn(&crate::httpx::AuthorizerRequest, &Id) -> crate::error::Result<()> + Send + Sync>;
@@ -458,6 +412,9 @@ pub type Authorizer =
 #[derive(Clone, Default)]
 pub struct Hooks {
     pub on_request: Option<Arc<dyn Fn(&RequestEvent) + Send + Sync>>,
+    /// For a load that saves an index this runs on the engine's one index
+    /// writer thread. It must return quickly and must not call the engine: a
+    /// load from here can wait for this same thread, and so does `close`.
     pub on_load: Option<Arc<dyn Fn(&LoadEvent) + Send + Sync>>,
     pub on_transcode: Option<Arc<dyn Fn(&TranscodeEvent) + Send + Sync>>,
 }
@@ -586,26 +543,6 @@ pub struct HWSettings {
     pub prefer: String,
 }
 
-/// HWTestReport is the result of HWTest.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct HWTestReport {
-    pub os: String,
-    pub arch: String,
-    /// Version line.
-    pub ffmpeg: String,
-    pub backends: Vec<HWBackendStatus>,
-    pub tone_maps: Vec<HWToneMapStatus>,
-}
-
-/// HWToneMapStatus is one tone-map chain's probe result.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct HWToneMapStatus {
-    pub chain: String,
-    pub usable: bool,
-    pub reason: String,
-    pub detail: String,
-}
-
 pub const HW_ACCEL_NONE: &str = "none";
 pub const HW_ACCEL_SMART: &str = "smart";
 
@@ -618,7 +555,7 @@ pub const STORAGE_MEMORY: &str = "memory";
 pub enum IndexDialect {
     Sqlite,
     Postgres,
-    /// The Go zero value and anything unknown.
+    /// Anything unknown.
     Other(String),
 }
 impl Default for IndexDialect {

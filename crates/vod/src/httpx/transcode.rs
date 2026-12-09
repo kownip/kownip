@@ -35,11 +35,9 @@ pub struct TranscodeRuntime {
 }
 
 impl TranscodeRuntime {
-    /// Close in Go's fixed order (plan §7.7): the session manager first, so
-    /// every ffmpeg run stops and its source lease is released, then the
-    /// loopback listener, then the segment cache. Returns the manager's error:
-    /// Go's `vod.Engine.Close` reports it as `vod: close transcode: <err>` when
-    /// the cache close itself succeeded.
+    /// Closes the session manager first, so every ffmpeg run stops and its
+    /// source lease is released, then the loopback listener, then the segment
+    /// cache. Returns the manager's error.
     pub fn close(&self, ctx: &crate::context::Context) -> Option<Error> {
         let err = self.manager.close(ctx).err();
         let _ = self.loopback.close();
@@ -60,8 +58,8 @@ impl Engine {
             "memory" => cfg.storage = "memory".into(),
             other => {
                 return Err(Error::new(format!(
-                    "transcode storage {}: want disk or memory",
-                    crate::gofmt::quote(other)
+                    "transcode storage {:?}: want disk or memory",
+                    other
                 )))
             }
         }
@@ -125,7 +123,12 @@ impl Engine {
                 "no video stream was selected for transcoding",
             ));
         };
-        if video.media_info.video.is_none() {
+        if !video
+            .media_info
+            .video
+            .as_ref()
+            .is_some_and(|v| v.height != 0)
+        {
             return Err(super::not_found(
                 "no video stream was selected for transcoding",
             ));
@@ -563,16 +566,13 @@ impl Engine {
         Ok(body)
     }
 
-    /// serve_transcode_segment produces segment N-1 and returns its bytes.
-    /// The third element is the media window the segment covers; the init
-    /// segment has none (Go reports no window for an init either).
+    /// Produces segment N-1 and returns its bytes. The third element is the
+    /// media window the segment covers; the init segment has none.
     ///
-    /// `ctx` is the request's context (Go's `r.Context()`): the Manager's wait
-    /// resolves with the context's error when a client goes away (`ERR` is
-    /// Go's `context.Canceled`/`DeadlineExceeded`, not an HTTP row), while the
-    /// run it started keeps going for the reaper. The opener deliberately
-    /// detaches, as Go's `TranscodeOpener` does with `context.WithoutCancel`:
-    /// the run's lease outlives the request that started it.
+    /// `ctx` is the request's context: the wait resolves with its error when a
+    /// client goes away, while the run it started keeps going for the reaper.
+    /// The opener deliberately detaches: the run's lease outlives the request
+    /// that started it.
     pub fn transcode_segment_body(
         self: &Arc<Self>,
         ctx: &crate::context::Context,
@@ -796,10 +796,9 @@ fn transcode_burn_track(asset: &super::Asset, number: i64) -> Result<Option<medi
     )))
 }
 
-/// hdrRefused is the serving-path HDR rule: an HDR source is refused only when
-/// no tone-mapping chain passed the probe (`hdr_ok` false), as Go's
-/// `hdr && !HDROK()`. An HDR source with a passing chain goes on to the session,
-/// which picks the chain per stream.
+/// An HDR source is refused only when no tone-mapping chain passed the probe
+/// (`hdr_ok` false). With a passing chain it goes on to the session, which
+/// picks the chain per stream.
 fn hdr_refused(hdr: bool, hdr_ok: bool) -> bool {
     hdr && !hdr_ok
 }
@@ -833,22 +832,20 @@ fn transcode_hdr(asset: &super::Asset, t: &media::Track) -> bool {
 }
 
 pub(super) fn asset_version(asset: &super::Asset) -> String {
-    // Go's `httpx.AssetVersion`: `asset.file.Version()`, i.e.
-    // `size-mtime_nanos-inode` on unix. Rebuilding it from the asset's
-    // size/mtime drops the inode and changes every StreamKey (and therefore
-    // the transcode stream hash and the init-cache key) away from Go.
+    // `size-mtime_nanos-inode` on unix. It is part of every StreamKey, so of
+    // the transcode stream hash and the init-cache key.
     asset.version.clone()
 }
 
-/// transcode_window is Go's `httpx.TranscodeWindow`: the media time segment k
-/// covers on the fixed transcode grid (plan D3, §7.7), `[k*D, (k+1)*D)` clamped
-/// to `total_ms`. `None` means k is not a segment of the stream.
+/// The media time segment k covers on the fixed transcode grid, `[k*D,
+/// (k+1)*D)` clamped to `total_ms`. `None` means k is not a segment of the
+/// stream.
 pub fn transcode_window(total_ms: u64, segment_ms: u64, k: u32) -> Option<(u64, u64)> {
-    if segment_ms == 0 || u64::from(k) >= total_ms.wrapping_add(segment_ms - 1) / segment_ms {
+    if segment_ms == 0 || u64::from(k) >= total_ms.div_ceil(segment_ms) {
         return None;
     }
-    let start = u64::from(k).wrapping_mul(segment_ms);
-    let end = start.wrapping_add(segment_ms).min(total_ms);
+    let start = u64::from(k) * segment_ms;
+    let end = (start + segment_ms).min(total_ms);
     Some((start, end))
 }
 

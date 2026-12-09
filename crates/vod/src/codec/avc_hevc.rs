@@ -1,7 +1,7 @@
 //! SPS walkers behind [`transfer_characteristics`]: the full AVC and HEVC
 //! sequence-parameter-set field walks, keeping only the VUI
-//! transfer_characteristics (and, for HEVC, the short-term RPS sets the walk
-//! needs to stay in sync).
+//! transfer_characteristics (and, for HEVC, the sizes of the short-term RPS sets,
+//! which the walk needs to stay in sync).
 
 use super::{
     bad, emulation_prevention_decode, hvcc_order, parse_avcc, parse_hvcc, rbsp_trailing_bits,
@@ -99,7 +99,7 @@ fn avc_skip_hrd(r: &mut BitReader<'_>) {
         r.skip_ue(); // bit_rate_value_minus1
         r.skip_ue(); // cpb_size_value_minus1
         r.get_one(); // cbr_flag
-        i = i.wrapping_add(1);
+        i += 1;
     }
     r.skip(5); // initial_cpb_removal_delay_length_minus1
     r.skip(5); // cpb_removal_delay_length_minus1
@@ -201,15 +201,6 @@ pub(crate) fn avc_parse_sps(data: &[u8]) -> Result<AvcSps> {
     Ok(sps)
 }
 
-/// The short-term reference picture sets required to walk inter-predicted RPS
-/// entries (port of hevc_sps_t, vod/hevc_parser.c:24-45, reduced).
-#[derive(Clone, Copy, Default)]
-pub(crate) struct HevcStRps {
-    pub(crate) num_delta_pocs: i64,
-    pub(crate) delta_poc: [i32; 32],
-    pub(crate) used: [u8; 32],
-}
-
 #[derive(Default)]
 pub(crate) struct HevcSps {
     pub(crate) transfer_characteristics: u8,
@@ -218,8 +209,7 @@ pub(crate) struct HevcSps {
     pub(crate) bit_depth_chroma: u32,
     pub(crate) max_sub_layers_minus1: u32,
     pub(crate) log2_max_pic_order_cnt_lsb: u32,
-    pub(crate) num_short_term_rps: u32,
-    pub(crate) st_rps: Vec<HevcStRps>,
+    pub(crate) num_delta_pocs: Vec<u32>,
 }
 
 /// Ports hevc_parser_skip_profile_tier_level (vod/hevc_parser.c:350-409).
@@ -304,94 +294,30 @@ fn hevc_skip_scaling_list_data(r: &mut BitReader<'_>) {
     }
 }
 
-/// Ports hevc_parser_skip_st_ref_pic_set (vod/hevc_parser.c:449-607, based on
-/// ffmpeg's ff_hevc_decode_short_term_rps). `rps` is a scratch value the
-/// caller stores at `sps.st_rps[idx]` afterwards; the Go writes through a
-/// pointer into the same slice, which Rust cannot alias, and the reference set
-/// is always an earlier element so the result is identical.
-fn hevc_skip_st_rps(
-    r: &mut BitReader<'_>,
-    sps: &HevcSps,
-    idx: u32,
-    rps: &mut HevcStRps,
-) -> Result<()> {
-    let mut inter_pred = false;
-    if idx != 0 {
-        inter_pred = r.get_one() != 0;
-    }
-    if inter_pred {
-        let mut delta_idx: u32 = 1;
-        if idx == sps.num_short_term_rps {
-            delta_idx = r.get_ue().wrapping_add(1);
-            if delta_idx > idx {
-                return Err(bad("invalid HEVC delta_idx"));
-            }
-        }
-        let rf = &sps.st_rps[idx.wrapping_sub(delta_idx) as usize];
-        let delta_sign = r.get_one();
-        let abs_delta = r.get_ue().wrapping_add(1);
-        if !(1..=32768).contains(&abs_delta) {
+/// The most pictures in a short-term reference picture set
+/// (hevc_short_term_rps_t, vod/hevc_parser.c).
+const HEVC_MAX_DELTA_POCS: u32 = 32;
+
+/// Walks the short-term reference picture set `sps.num_delta_pocs.len()` and
+/// keeps the number of its pictures, which the next set needs
+/// (hevc_parser_skip_st_ref_pic_set, vod/hevc_parser.c:449-607).
+fn hevc_skip_st_rps(r: &mut BitReader<'_>, sps: &mut HevcSps) -> Result<()> {
+    let previous = sps.num_delta_pocs.last().copied();
+    let mut count = 0;
+    if let Some(reference) = previous.filter(|_| r.get_one() != 0) {
+        r.get_one(); // delta_rps_sign
+        let abs_delta = r.get_ue(); // abs_delta_rps_minus1
+        if abs_delta >= 32768 {
             return Err(bad(format!("invalid HEVC abs_delta_rps {abs_delta}")));
         }
-        let mut delta_rps = abs_delta as i32;
-        if delta_sign != 0 {
-            delta_rps = -delta_rps;
+        for _ in 0..=reference {
+            // used_by_curr_pic_flag, use_delta_flag
+            if r.get_one() != 0 || r.get_one() != 0 {
+                count += 1;
+            }
         }
-        let mut num_neg: i64 = 0;
-        let mut k: usize = 0;
-        let mut i: usize = 0;
-        while i <= rf.delta_poc.len() && !r.eof {
-            let used = r.get_one();
-            rps.used[k] = used as u8;
-            let mut use_delta: u32 = 1;
-            if used == 0 {
-                use_delta = r.get_one();
-            }
-            if used != 0 || use_delta != 0 {
-                let delta_poc: i32 = if i < rf.delta_poc.len() {
-                    delta_rps.wrapping_add(rf.delta_poc[i])
-                } else {
-                    delta_rps
-                };
-                rps.delta_poc[k] = delta_poc;
-                if delta_poc < 0 {
-                    num_neg += 1;
-                }
-                k += 1;
-            }
-            if i == rf.delta_poc.len() {
-                break;
-            }
-            i += 1;
-        }
-        rps.num_delta_pocs = k as i64;
-        // sort increasing (C insertion pass, hevc_parser.c:543-557)
-        let mut i: i64 = 1;
-        while i < rps.num_delta_pocs {
-            let delta_poc = rps.delta_poc[i as usize];
-            let used = rps.used[i as usize];
-            let mut k: i64 = i - 1;
-            while k >= 0 {
-                let ku = k as usize;
-                let tmp = rps.delta_poc[ku];
-                if delta_poc < tmp {
-                    rps.delta_poc[ku + 1] = tmp;
-                    rps.used[ku + 1] = rps.used[ku];
-                    rps.delta_poc[ku] = delta_poc;
-                    rps.used[ku] = used;
-                }
-                k -= 1;
-            }
-            i += 1;
-        }
-        // flip negatives to largest-first (hevc_parser.c:560-570)
-        let mut i: i64 = 0;
-        let mut k: i64 = num_neg - 1;
-        while i < num_neg >> 1 {
-            rps.delta_poc.swap(i as usize, k as usize);
-            rps.used.swap(i as usize, k as usize);
-            i += 1;
-            k -= 1;
+        if count > HEVC_MAX_DELTA_POCS {
+            return Err(bad("too many HEVC refs"));
         }
     } else {
         let num_neg = r.get_ue();
@@ -400,23 +326,13 @@ fn hevc_skip_st_rps(
             // HEVC_MAX_REFS
             return Err(bad("too many HEVC refs"));
         }
-        rps.num_delta_pocs = num_neg.wrapping_add(num_pos) as i64;
-        let mut prev: i32 = 0;
-        let mut i: i64 = 0;
-        while (i as u32) < num_neg && !r.eof {
-            prev = prev.wrapping_sub(r.get_ue().wrapping_add(1) as i32); // delta_poc_s0_minus1[i]
-            rps.delta_poc[i as usize] = prev;
-            rps.used[i as usize] = r.get_one() as u8;
-            i += 1;
-        }
-        prev = 0;
-        while i < rps.num_delta_pocs && !r.eof {
-            prev = prev.wrapping_add(r.get_ue().wrapping_add(1) as i32); // delta_poc_s1_minus1[i]
-            rps.delta_poc[i as usize] = prev;
-            rps.used[i as usize] = r.get_one() as u8;
-            i += 1;
+        count = num_neg + num_pos;
+        for _ in 0..count {
+            r.skip_ue(); // delta_poc_s0_minus1[i], delta_poc_s1_minus1[i]
+            r.get_one(); // used_by_curr_pic_s0_flag[i], used_by_curr_pic_s1_flag[i]
         }
     }
+    sps.num_delta_pocs.push(count);
     Ok(())
 }
 
@@ -551,7 +467,7 @@ fn hevc_skip_sub_layer_hrd(r: &mut BitReader<'_>, cpb_cnt_minus1: u32, sub_pic_h
             r.skip_ue(); // bit_rate_du_value_minus1[i]
         }
         r.get_one(); // cbr_flag[i]
-        i = i.wrapping_add(1);
+        i += 1;
     }
 }
 
@@ -668,9 +584,13 @@ pub(crate) fn hevc_parse_sps(data: &[u8]) -> Result<HevcSps> {
         r.skip_ue();
         r.skip_ue();
     }
-    sps.bit_depth_luma = r.get_ue().wrapping_add(8);
-    sps.bit_depth_chroma = r.get_ue().wrapping_add(8);
-    sps.log2_max_pic_order_cnt_lsb = r.get_ue().wrapping_add(4);
+    let (luma, chroma, order_cnt) = (r.get_ue(), r.get_ue(), r.get_ue());
+    if luma > 8 || chroma > 8 || order_cnt > 12 {
+        return Err(bad("invalid HEVC bit depth or picture order count size"));
+    }
+    sps.bit_depth_luma = luma + 8;
+    sps.bit_depth_chroma = chroma + 8;
+    sps.log2_max_pic_order_cnt_lsb = order_cnt + 4;
     let sub_layer_ordering_info = r.get_one();
     let mut start: u32 = 0;
     if !sub_layer_ordering_info_flag(sub_layer_ordering_info) {
@@ -706,21 +626,15 @@ pub(crate) fn hevc_parse_sps(data: &[u8]) -> Result<HevcSps> {
         r.skip_ue(); // log2_diff_max_min_pcm_luma_coding_block_size
         r.get_one(); // pcm_loop_filter_disabled_flag
     }
-    sps.num_short_term_rps = r.get_ue();
-    if sps.num_short_term_rps > 64 {
+    let num_short_term_rps = r.get_ue();
+    if num_short_term_rps > 64 {
         // HEVC_MAX_SHORT_TERM_RPS_COUNT
         return Err(bad(format!(
-            "invalid num_short_term_ref_pic_sets {}",
-            sps.num_short_term_rps
+            "invalid num_short_term_ref_pic_sets {num_short_term_rps}"
         )));
     }
-    sps.st_rps = vec![HevcStRps::default(); sps.num_short_term_rps as usize];
-    let mut i: u32 = 0;
-    while i < sps.num_short_term_rps && !r.eof {
-        let mut cur = HevcStRps::default();
-        hevc_skip_st_rps(&mut r, &sps, i, &mut cur)?;
-        sps.st_rps[i as usize] = cur;
-        i += 1;
+    for _ in 0..num_short_term_rps {
+        hevc_skip_st_rps(&mut r, &mut sps)?;
     }
     if r.get_one() != 0 {
         // long_term_ref_pics_present_flag

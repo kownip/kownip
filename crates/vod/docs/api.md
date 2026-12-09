@@ -39,23 +39,12 @@ type DirSource struct{ Root string }
 func (d DirSource) Open(ctx context.Context, id string) (File, error)
 ```
 
-```go
-// OpenURL returns a File that reads an http(s) URL with ranged GETs (WebDAV,
-// presigned object-store links, plain HTTP). Size/ModTime/Version come from the
-// first response headers (Content-Length, Last-Modified, ETag); a server without
-// Range support is an error (ErrRangeUnsupported). Includes a small read-ahead and
-// coalescing buffer so the MKV cluster scan does not become thousands of requests.
-// The URL is a bearer credential: it is never logged, never part of a cache key.
-func OpenURL(ctx context.Context, url string, c *http.Client) (File, error)
-
-var ErrRangeUnsupported = errors.New("vod: server does not support range requests")
-```
-
 How an ID becomes bytes (settled in discussion): the client requests
 `/hls/<id>/...`, vod calls `Source.Open(id)`, and **the media server's `Source`
 maps the ID to storage** (an in-process function call, not a network hop). A
-`Source` for remote storage maps the ID to a URL and returns `OpenURL(...)`; for
-local storage it returns a `File` over `os.File` (`DirSource` does this). Parsed
+`Source` for remote storage returns its own `File` (vod has no reader for web
+addresses; it was deleted, see the V-P1-4 entry in kownip/docs); for local
+storage it returns a `File` over `os.File` (`DirSource` does this). Parsed
 metadata is cached by `ID + Version`, and the open `File` is kept per item
 (refcounted), so N segment requests cost far fewer than N `Open` calls.
 
@@ -162,7 +151,7 @@ duration or count, and a `Preset` that is not an x264 name are also errors.
 ### Edit lists
 
 An MP4 `elst` box can start a track later than its first sample. vod honours
-it unless `-ignore-edit-list` is set (Options `IgnoreEditList`, the same switch
+it unless `ignore_edit_list` is set in the options (the same switch
 as nginx-vod-module's `vod_ignore_edit_list`). A leading empty edit is handled
 as in nginx-vod-module (the track starts later by the empty duration). A first
 non-empty edit with `media_time > 0` and no empty edit before it is handled
@@ -204,6 +193,26 @@ the other files they compare each track sample by sample (same count, sizes,
 bytes, key frames) with timestamps equal up to one constant per track
 (`tests/verifier/verify_goldens.py --timing-tolerant`), and for files with video they may lack the leading audio samples before the first video frame (reported per track). The reason: correct
 audio/video timing is worth more than byte parity with the reference.
+
+### Long files
+
+nginx-vod-module refuses a track with more than 1,048,576 frames
+(`vod_max_frame_count`). 48 kHz AAC has that after 6 h 12 min. vod has the limit
+for another reason and leaves that default on purpose: it bounds the memory of the
+frame tables of a file. All tracks of a file together can have 22.4 million frames
+(`media::MAX_FRAME_COUNT`, 512 MiB at 24 bytes for a frame), but not more than the
+file has bytes, because an MP4 of a few hundred bytes can describe billions. 24
+hours of 60 fps video with three 48 kHz AAC tracks have 17.3 million.
+
+| What | Limit |
+|---|---|
+| The time of a track | 2^32 ms (49 days) |
+| Segments of a playlist | 100,000 (111 hours at 4 s) |
+| The `moov` of an MP4 | 512 MiB, or 64 MiB inflated when the file stores it compressed |
+| The metadata of a Matroska file | 64 MiB (Info, Tracks and Cues) |
+
+A Matroska file of 256 MiB or more with Cues has no frame tables in memory: each
+segment reads its own.
 
 ## 3. MediaInfo
 
@@ -709,8 +718,8 @@ The handler serves paths **without** a prefix:
   DASH BaseURL/SegmentTemplate). There is no scheme, host, leading slash or ID
   in any manifest, so the mount path and TLS terminator are entirely the media
   server's business.
-- `cmd/vod` alone keeps a `/local/<proto>/content/<id>/<artifact>` rewrite shim
-  for the old developer commands; the library handler does 404 on it.
+- Only `vod-test-server` also accepts `/local/<proto>/content/<id>/<artifact>`,
+  the form that the goldens use; the library handler does not.
 
 ### Raw subtitle files
 
@@ -775,22 +784,11 @@ For id `9f3a`, video 1, audio 2, 720p, 3 Mbps:
   ffmpeg fails (including an init that differs from the pinned one), 404 past
   the end of the grid. A client that disconnects while waiting gets no response.
 
-## 7. What changes for `cmd/vod`
+## 7. The test server
 
-It builds `e, _ := vod.New(Options{Source: DirSource{Root}})` and serves
-`e.Handler()` at `/local/` with `StripPrefix`, plus a small shim that rewrites
-`/local/<proto>/content/<file>/<x>` to `/<proto>/<file>/<x>`, so the dev curl
-commands in `docs/request-flow.md` keep working. Library-only for now.
-
-Flags: `-root`, `-listen`, `-segment-duration`, `-revalidate`, `-index-db
-<path>` (a SQLite file; the command, unlike the library, imports the driver),
-`-close-timeout`, `-pprof`, `-ignore-edit-list` (off by default, so MP4 edit lists are honoured; see "Edit lists" in section 2), `-log-level` (`debug`, `info`, `warn` or `error`;
-`debug` logs every request), and the transcode flags: `-ffmpeg <path>` (empty
-disables transcoding; a bare name is resolved through `PATH`),
-`-transcode-storage disk|memory`, `-transcode-dir <path>`,
-`-transcode-cache <bytes>` and `-transcode-max <n>`. On SIGINT/SIGTERM it shuts
-the HTTP server down and then calls `Engine.Close()` with the configured
-timeout.
+There is no stand-alone server. `vod-test-server` (`src/bin/vod-test-server.rs`)
+serves the engine's handler for the tests; run it without arguments for its
+options.
 
 ## 8. Not in this API (deferred, logged)
 

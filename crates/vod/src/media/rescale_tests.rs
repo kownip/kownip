@@ -104,7 +104,6 @@ fn track_mask() {
 fn parse_flag_groups_match_the_c() {
     // Group definitions, vod/media_format.h:69-74.
     assert_eq!(PARSE_FLAG_FRAMES_ALL, 0x1F0000);
-    assert_eq!(PARSE_FLAG_RELATIVE_TIMESTMPS, 0x00800000);
     assert_eq!(PARSE_FLAG_DURATION_LIMITS_AND_TOTAL_SIZE, 0x00600000);
     assert_eq!(
         PARSE_FLAG_PARSED_EXTRA_DATA,
@@ -143,4 +142,33 @@ fn writer_chain_composition() {
         "tail wrapper must transform the byte: got {:#x?}",
         *got
     );
+}
+
+#[test]
+fn rescale_products_over_64_bits() {
+    // 60 h at 1 GHz to 90 kHz.
+    let hours = 60 * 3600;
+    assert_eq!(
+        rescale_time(hours * 1_000_000_000, 1_000_000_000, 90_000),
+        hours * 90_000
+    );
+    assert_eq!(
+        ticks_to_milliseconds(u32::MAX as u64 * 4_000_000, u32::MAX),
+        4_000_000_000
+    );
+    // The end of an unbounded range stays unbounded.
+    assert_eq!(milliseconds_to_ticks(u64::MAX, 90_000), u64::MAX);
+    assert_eq!(rescale_time_neg(i64::MIN, 1, 1000), -i64::MAX);
+    assert_eq!(
+        bitrate(200 << 30, 36_000_000_000_000, 1_000_000_000),
+        47721858
+    );
+}
+
+#[test]
+fn timeline_bound() {
+    assert!(!timeline_exceeded(u32::MAX as u64, 1000));
+    assert!(timeline_exceeded(u32::MAX as u64 + 1, 1000));
+    assert!(!timeline_exceeded(0, 0));
+    assert!(timeline_exceeded(u64::MAX, u32::MAX));
 }

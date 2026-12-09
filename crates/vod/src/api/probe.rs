@@ -81,7 +81,8 @@ pub fn probe_bitrate(size: i64, duration_ms: u64) -> u64 {
     if size <= 0 || duration_ms == 0 {
         return 0;
     }
-    (size as u64).wrapping_mul(8).wrapping_mul(1000) / duration_ms
+    let rate = size as u128 * 8000 / duration_ms as u128;
+    u64::try_from(rate).unwrap_or(u64::MAX)
 }
 
 pub fn probe_track(index: usize, format: media::FormatId, track: &media::Track) -> Track {
@@ -177,10 +178,11 @@ pub fn probe_default(format: media::FormatId, track: &media::Track) -> bool {
     }
 }
 
-/// probeFrameRate is timescale/min_frame_duration, or 0 when the frame table
-/// proves the rate is variable. Matroska gets one tick of tolerance: its
-/// timescale is 1 ms, so a 33 1/3 ms frame is stored as alternating 33/34-tick
-/// durations.
+/// probeFrameRate is timescale/min_frame_duration (or the rate of the declared
+/// nanosecond frame duration, `MediaInfo::frame_duration_ns`), or 0 when the
+/// frame table proves the rate is variable. Matroska gets one tick of
+/// tolerance: its timescale is 1 ms, so a 33 1/3 ms frame is stored as
+/// alternating 33/34-tick durations.
 pub fn probe_frame_rate(format: media::FormatId, track: &media::Track) -> f64 {
     let info = &track.media_info;
     if info.min_frame_duration == 0 || info.timescale == 0 || track.frames.is_empty() {
@@ -195,6 +197,12 @@ pub fn probe_frame_rate(format: media::FormatId, track: &media::Track) -> f64 {
     }
     if hi - lo > tol {
         return 0.0;
+    }
+    if info.frame_duration_ns != 0 {
+        // The thousandths FRAME-RATE says: 30.000 for 33333333 ns, not
+        // 30.0000003.
+        let milli = media::frame_rate_milli(0, 0, info.frame_duration_ns);
+        return milli as f64 / 1000.0;
     }
     f64::from(info.timescale) / f64::from(info.min_frame_duration)
 }
@@ -256,7 +264,7 @@ pub fn extra_from_mkv(extra: &mkv::Extra) -> Extra {
                 // Matroska DateUTC counts nanoseconds from 2001-01-01T00:00:00Z
                 // (internal/mkv/extras.go extraDateEpoch), not from 1970.
                 format_rfc3339_utc(crate::gotime::Time::from_unix(
-                    978_307_200i64.wrapping_add(nanos.div_euclid(1_000_000_000)),
+                    978_307_200 + nanos.div_euclid(1_000_000_000),
                     nanos.rem_euclid(1_000_000_000),
                 ))
             })

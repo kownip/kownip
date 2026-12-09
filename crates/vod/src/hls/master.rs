@@ -211,25 +211,20 @@ fn stream(
 ) {
     let a = group.or(audio);
     if let Some(v) = video {
-        let mut rate = v.bitrate;
-        let mut avg = v.avg_bitrate;
+        let mut rate = v.bitrate as u64;
+        let mut avg = v.avg_bitrate as u64;
         if let Some(a) = a {
-            rate = rate.wrapping_add(a.bitrate);
+            rate += a.bitrate as u64;
             if avg != 0 {
-                avg = avg.wrapping_add(a.avg_bitrate);
+                avg += a.avg_bitrate as u64;
             }
         }
         if v.bandwidth_override != 0 {
-            rate = v.bandwidth_override as u32;
+            rate = v.bandwidth_override;
             avg = 0;
         }
-        let (integer, fraction) = match v.timescale.checked_div(v.min_frame_duration) {
-            Some(integer) => (
-                integer,
-                ((v.timescale as u64 * 1000 / v.min_frame_duration as u64) % 1000) as u32,
-            ),
-            None => (0, 0),
-        };
+        let milli = media::frame_rate_milli(v.timescale, v.min_frame_duration, v.frame_duration_ns);
+        let (integer, fraction) = (milli / 1000, milli % 1000);
         append(out,&format!("#EXT-X-STREAM-INF:PROGRAM-ID=1,BANDWIDTH={rate},RESOLUTION={}x{},FRAME-RATE={integer}.{fraction:03},CODECS=\"",v.width,v.height));
         if !v.codecs_override.is_empty() {
             append(out, &v.codecs_override)

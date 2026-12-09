@@ -63,7 +63,6 @@ loudly. `Root` and `Source` are mutually exclusive.
 | `(*Engine).Location(id, Target) (string, error)` | relative manifest path, e.g. `hls/9f3a/master-v1-a2.m3u8` |
 | `(*Engine).Invalidate(id)` | drop cached metadata; in-flight requests finish on their own File |
 | `(*Engine).Close() error` | refuse new loads, wait for leases/index writes, close Files |
-| `vod.OpenURL(ctx, url, client)` | ranged-HTTP `File` (WebDAV, presigned links) |
 | `vod.CanServe`, `vod.Location`, `vod.CapabilityMatrix` | the same decisions without an Engine |
 
 The DTOs (`MediaInfo`, `Track`, `Target`, `TranscodeSpec`, `Verdict`,
@@ -89,14 +88,11 @@ type File interface {
 A media server maps its own storage:
 
 - local files — `vod.DirSource{Root: dir}`;
-- remote files — a `Source` that maps an ID to a URL and returns
-  `vod.OpenURL(ctx, url, client)`. The URL is a bearer credential: it is never
-  part of an error, a log line or a cache key.
+- other storage — a `Source` that returns the media server's own `File`. vod
+  has no reader for web addresses.
 
 `Version` is required, not optional, so cache correctness never depends on mtime
-alone. `DirSource` derives it from size, mtime and inode; `OpenURL` from the
-ETag, or size + Last-Modified. A server without Range support is refused with
-`vod.ErrRangeUnsupported`.
+alone. `DirSource` derives it from size, mtime and inode.
 
 ## Track selection and Location
 
@@ -180,6 +176,12 @@ database, whether the save succeeded.
 Events carry no URLs, tokens or storage identifiers. Hooks run synchronously and
 outside every engine lock; a panic is recovered, logged through `Logger`, and
 never fails the request.
+
+All index saves of an engine run on one thread, and the `OnLoad` of a load that
+saved an index runs there too, right after the save. It must return quickly and
+must not call the engine: a load or `Close` from there can wait for that same
+thread. `Close` returns after the accepted saves and their hooks have finished,
+or at its timeout.
 
 ## Logging
 
@@ -492,8 +494,7 @@ checkout, and imports of only the public package. It implements a custom
 `Source`, probes a two-audio MP4 and an MKV, calls `CanServe`/`Location` for
 every supported target, mounts the handler under `StripPrefix`, verifies an
 HMAC-signed query token (401 without, 403 wrong, 200 with, `Range` included),
-walks every relative URL of a master playlist, collects hooks, uses `OpenURL`
-behind a `Source`, exercises the SQLite index through `IndexDB`, and replaces a
+walks every relative URL of a master playlist, collects hooks, exercises the SQLite index through `IndexDB`, and replaces a
 file followed by `Invalidate`. Run it with:
 
 ```bash

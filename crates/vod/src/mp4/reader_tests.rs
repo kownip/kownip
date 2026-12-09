@@ -379,8 +379,8 @@ fn single_track_fragment_headers_reference_bytes() {
         assert_eq!(mdat_size, payload.len() as u64 + 8, "{refname}: mdat size");
         struct FileReader<'a>(&'a [u8]);
         impl SampleReader for FileReader<'_> {
-            fn read_frame(&self, f: &crate::media::Frame) -> Result<Vec<u8>, crate::error::Error> {
-                Ok(self.0[f.offset as usize..(f.offset + f.size as u64) as usize].to_vec())
+            fn read_frame(&self, f: &crate::media::Frame) -> Result<&[u8], crate::error::Error> {
+                Ok(&self.0[f.offset as usize..(f.offset + f.size as u64) as usize])
             }
         }
         let mut streamed = Vec::new();
@@ -768,7 +768,7 @@ fn parse_with_range(
         codecs_mask: u64::MAX,
         ..Default::default()
     };
-    let base = d.parse_metadata(&p, &parts).unwrap();
+    let base = d.parse_metadata(&p, parts).unwrap();
     let (tracks, _, res) = d.read_frames(&p, base.as_ref(), &Seg(align), &mut Cache, None);
     res.unwrap();
     tracks
@@ -1467,8 +1467,8 @@ fn multi_segment(data: &[u8], seg: u32) -> FragmentParams {
 }
 struct CorpusReader<'a>(&'a [u8]);
 impl SampleReader for CorpusReader<'_> {
-    fn read_frame(&self, f: &crate::media::Frame) -> Result<Vec<u8>, crate::error::Error> {
-        Ok(self.0[f.offset as usize..(f.offset + f.size as u64) as usize].to_vec())
+    fn read_frame(&self, f: &crate::media::Frame) -> Result<&[u8], crate::error::Error> {
+        Ok(&self.0[f.offset as usize..(f.offset + f.size as u64) as usize])
     }
 }
 // TestMultiTrackInvariants from internal/mp4/multitrack_test.go.

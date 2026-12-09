@@ -1,11 +1,8 @@
 //! First-writer-wins cache for transcoded initialization segments.
 use crate::transcode::log::Logger;
-use crate::{error::Result, gofmt};
+use crate::{error::Result, lru::LruMap};
 use sha2::{Digest, Sha256};
-use std::{
-    collections::{HashMap, VecDeque},
-    sync::{Arc, Mutex},
-};
+use std::sync::{Arc, Mutex};
 
 sentinel!(pub ERR_MISMATCH, "initcache: init differs from the pinned one");
 sentinel!(pub ERR_EMPTY_INIT, "initcache: init is empty");
@@ -20,12 +17,7 @@ pub struct Key {
 }
 impl Key {
     pub fn hash(&self) -> String {
-        let input = format!(
-            "{} {} {}",
-            gofmt::quote(&self.stream),
-            gofmt::quote(&self.ffmpeg),
-            gofmt::quote(&self.args)
-        );
+        let input = format!("{:?} {:?} {:?}", self.stream, self.ffmpeg, self.args);
         format!("{:x}", Sha256::digest(input.as_bytes()))
     }
 }
@@ -45,22 +37,9 @@ pub trait Store: Send + Sync {
     fn get(&self, key: &Key) -> Result<Option<Vec<u8>>>;
     fn pin(&self, key: &Key, init: &[u8]) -> Result<(Vec<u8>, bool)>;
 }
-#[derive(Default)]
-struct State {
-    items: HashMap<Key, Vec<u8>>,
-    lru: VecDeque<Key>,
-}
-impl State {
-    fn touch(&mut self, key: &Key) {
-        if let Some(pos) = self.lru.iter().position(|k| k == key) {
-            self.lru.remove(pos);
-        }
-        self.lru.push_front(key.clone());
-    }
-}
 pub struct Memory {
     max_entries: usize,
-    state: Mutex<State>,
+    items: Mutex<LruMap<Key, Vec<u8>>>,
 }
 impl Memory {
     pub fn new(max_entries: isize) -> Self {
@@ -70,7 +49,7 @@ impl Memory {
             } else {
                 max_entries as usize
             },
-            state: Mutex::new(State::default()),
+            items: Mutex::new(LruMap::default()),
         }
     }
 }
@@ -81,24 +60,17 @@ impl Default for Memory {
 }
 impl Store for Memory {
     fn get(&self, key: &Key) -> Result<Option<Vec<u8>>> {
-        let mut state = self.state.lock().unwrap();
-        let result = state.items.get(key).cloned();
-        if result.is_some() {
-            state.touch(key);
-        }
-        Ok(result)
+        Ok(self.items.lock().unwrap().touch(key).cloned())
     }
     fn pin(&self, key: &Key, init: &[u8]) -> Result<(Vec<u8>, bool)> {
         validate(init)?;
-        let mut state = self.state.lock().unwrap();
-        if let Some(existing) = state.items.get(key) {
+        let mut items = self.items.lock().unwrap();
+        if let Some(existing) = items.peek_mut(key) {
             return Ok((existing.clone(), false));
         }
-        state.items.insert(key.clone(), init.to_vec());
-        state.touch(key);
-        while state.items.len() > self.max_entries {
-            let old = state.lru.pop_back().unwrap();
-            state.items.remove(&old);
+        items.insert(key.clone(), init.to_vec());
+        while items.len() > self.max_entries {
+            items.pop_oldest();
         }
         Ok((init.to_vec(), true))
     }
@@ -112,7 +84,7 @@ impl Tiered {
     pub fn new(memory: Option<Arc<dyn Store>>, database: Option<Arc<dyn Store>>) -> Self {
         Self::with_logger(memory, database, None)
     }
-    /// Go's `NewTiered(mem, db, logger)`; `None` means `slog.Default()`.
+    /// `None` is the default logger.
     pub fn with_logger(
         memory: Option<Arc<dyn Store>>,
         database: Option<Arc<dyn Store>>,
@@ -397,7 +369,6 @@ mod tests {
             Some(logger.clone()),
         );
         let k = key("db-down");
-        // Go: a database error is a logged miss, never an error to the caller.
         assert_eq!(rail.get(&k).unwrap(), None);
         {
             let logs = logs.lock().unwrap();

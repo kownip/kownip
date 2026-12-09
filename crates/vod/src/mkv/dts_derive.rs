@@ -34,43 +34,48 @@ pub(super) fn derive_dts_in_window(track: &mut media::Track, window: &[u8], wind
     if start >= window.len() as u64 {
         return;
     }
-    let end = start
-        .wrapping_add(frame.size as u64)
-        .min(window.len() as u64);
-    derive_dts(track, &window[start as usize..end as usize]);
+    let end = (start + frame.size as u64).min(window.len() as u64);
+    let stored = &window[start as usize..end as usize];
+    let packing = &track.media_info.packing;
+    if let Ok(frame) = packing.unpack(stored, media::MAX_UNPACKED_FRAME) {
+        derive_dts(track, &frame);
+    }
+}
+
+/// A DTS core frame: 48 kHz, 2 channels, 768 kbit/s.
+#[cfg(test)]
+pub(crate) fn dts_test_frame() -> Vec<u8> {
+    let mut out = vec![0; 1024];
+    out[..4].copy_from_slice(&[0x7f, 0xfe, 0x80, 0x01]);
+    let mut pos = 32;
+    for (v, n) in [
+        (0u32, 1),
+        (31, 5),
+        (0, 1),
+        (15, 7),
+        (1023, 14),
+        (2, 6),
+        (13, 4),
+        (15, 5),
+    ] {
+        for i in (0..n).rev() {
+            if v & (1 << i) != 0 {
+                out[pos / 8] |= 1 << (7 - pos % 8);
+            }
+            pos += 1;
+        }
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn frame() -> Vec<u8> {
-        let mut out = vec![0; 1024];
-        out[..4].copy_from_slice(&[0x7f, 0xfe, 0x80, 0x01]);
-        let mut pos = 32;
-        for (v, n) in [
-            (0u32, 1),
-            (31, 5),
-            (0, 1),
-            (15, 7),
-            (1023, 14),
-            (2, 6),
-            (13, 4),
-            (15, 5),
-        ] {
-            for i in (0..n).rev() {
-                if v & (1 << i) != 0 {
-                    out[pos / 8] |= 1 << (7 - pos % 8);
-                }
-                pos += 1;
-            }
-        }
-        out
-    }
     // TestDeriveDTSFromFirstFrame: derive absent values, preserve declared values,
     // and leave malformed frames unchanged.
     #[test]
     fn derive_from_first_frame() {
-        let frame = frame();
+        let frame = dts_test_frame();
         let mut window = vec![0; 2048];
         window[100..100 + frame.len()].copy_from_slice(&frame);
         let track = |rate, channels, bitrate| media::Track {
@@ -121,6 +126,14 @@ mod tests {
             ),
             (32000, 0)
         );
+        // A packed track: the window holds the stored bytes.
+        let mut packed = track(0, 0, 0);
+        packed.media_info.packing = media::Packing::Zlib;
+        let stored = crate::mkv::repack::zlib(&frame);
+        packed.frames[0].size = stored.len() as u32;
+        window[100..100 + stored.len()].copy_from_slice(&stored);
+        derive_dts_in_window(&mut packed, &window, 0);
+        assert_eq!(packed.media_info.audio, missing.media_info.audio);
     }
 }
 

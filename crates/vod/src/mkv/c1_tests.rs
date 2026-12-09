@@ -27,10 +27,11 @@ fn window(data: &[u8], full: &BaseMetadata, start: u64, end: u64) -> (ReadReques
     md.end_time = req.end_time;
     md.max_frame_count = u32::MAX;
     let end = (req.offset + req.size).min(data.len() as u64);
-    parse_frame_window(
+    parse_frame_window_in(
         &data[req.offset as usize..end as usize],
         &mut md,
         req.offset,
+        Some(data),
     )
     .unwrap();
     (req, md)
@@ -188,18 +189,20 @@ fn presentations(track: &media::Track) -> Vec<(u64, i64)> {
         .collect()
 }
 /// A window that starts later in the file puts its frames on the whole-file
-/// timeline: same presentation time per frame, same `timeline_late`. The last
-/// frames of a window lack their successor (or lose an open-GOP lead) and are
-/// skipped. The windows must start at a closed-GOP key: one that starts at an
-/// open-GOP key presents its whole window that key's lead later than the
-/// whole-file parse (a separate, window-local dts origin issue).
-fn assert_windows_on_file_timeline(data: &[u8], windows: &[(u64, u64)]) {
+/// timeline: same presentation time per frame, same `timeline_late`, and its
+/// video ends where the whole-file parse decodes the end key. Windows may
+/// start at a closed-GOP (IDR) or an open-GOP (CRA) key: the latter's decode
+/// origin moves back by its lead (`open_gop_lead`), and the end key's lead,
+/// read past the window, comes off the tail (`trim_open_gop_tail`). Returns
+/// each window's first video key lead.
+fn assert_windows_on_file_timeline(data: &[u8], windows: &[(u64, u64)]) -> Vec<i64> {
     let full = parse_all_impl(data, &params(), &SourceTags::default()).unwrap();
     let audio = full
         .tracks
         .iter()
         .position(|t| t.media_info.media_type == media::MediaType::Audio)
         .unwrap();
+    let mut leads = Vec::new();
     for &(start, end) in windows {
         let (req, partial) = window(data, &full, start, end);
         assert!(req.start_time > full.cues[0].time);
@@ -208,7 +211,7 @@ fn assert_windows_on_file_timeline(data: &[u8], windows: &[(u64, u64)]) {
                 presentations(&full.tracks[i]).into_iter().collect();
             let got = presentations(&partial.tracks[i]);
             assert!(got.len() > 8, "window {start}-{end} track {i}");
-            for &(offset, at) in &got[..got.len() - 8] {
+            for &(offset, at) in &got {
                 assert_eq!(
                     want.get(&offset),
                     Some(&at),
@@ -220,10 +223,147 @@ fn assert_windows_on_file_timeline(data: &[u8], windows: &[(u64, u64)]) {
                 "window {start}-{end} track {i}"
             );
         }
+        let (whole, part) = (&full.tracks[0], &partial.tracks[0]);
+        let dts = |t: &media::Track| {
+            let mut at = t.first_frame_time_offset;
+            t.frames
+                .iter()
+                .map(|f| {
+                    let d = at;
+                    at += f.duration as u64;
+                    (f.offset, d)
+                })
+                .collect::<Vec<_>>()
+        };
+        let all = dts(whole);
+        let first = part.frames[0].offset;
+        let k = all.iter().position(|f| f.0 == first).unwrap();
+        // The file starts on an IDR (lead 0): a key's delay over the first.
+        leads.push(
+            whole.frames[k].pts_delay as i32 as i64 - whole.frames[0].pts_delay as i32 as i64,
+        );
+        let last = part.frames.last().unwrap().offset;
+        let next = all.iter().position(|f| f.0 == last).unwrap() + 1;
+        let end_dts = part.first_frame_time_offset
+            + part.frames.iter().map(|f| f.duration as u64).sum::<u64>();
+        assert_eq!(
+            Some(end_dts),
+            all.get(next).map(|f| f.1),
+            "window {start}-{end} end"
+        );
     }
+    leads
 }
+/// Windows of 4 s from 8 s to 48 s. 8, 20 and 36 s start on IDR keys, the
+/// others (12, 24 and 40 s among them) on CRA keys with a lead of 83 or 84 ms
+/// (the 1 ms timecodes round): before the fix those windows presented one
+/// lead later than the whole-file parse.
 #[test]
 fn real_fixture_windows_on_file_timeline() {
     let Some(data) = real_fixture() else { return };
-    assert_windows_on_file_timeline(&data, &[(8000, 12000), (20000, 24000), (36000, 40000)]);
+    let windows: Vec<(u64, u64)> = (2..=11).map(|i| (i * 4000, i * 4000 + 4000)).collect();
+    let leads = assert_windows_on_file_timeline(&data, &windows);
+    let open: Vec<bool> = leads.iter().map(|&l| l > 0).collect();
+    assert_eq!(
+        open,
+        [false, true, true, false, true, true, true, false, true, true],
+        "{leads:?}"
+    );
+}
+fn find_bin(name: &str) -> Option<std::path::PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(name))
+        .find(|p| p.is_file())
+}
+/// Two HEVC encodes joined in one stream (keys: an IDR at 0, a CRA at 4 s,
+/// an IDR at 8 s, a CRA at 12 s), muxed twice as two video tracks with FLAC.
+/// `None` without ffmpeg (with libx265) or mkvmerge.
+fn mixed_gop_two_video(dir: &std::path::Path) -> Option<Vec<u8>> {
+    let (ffmpeg, mkvmerge) = (find_bin("ffmpeg")?, find_bin("mkvmerge")?);
+    let mut stream = Vec::new();
+    for seconds in ["8", "6"] {
+        let out = std::process::Command::new(&ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i"])
+            .arg(format!("testsrc2=size=320x180:rate=24:duration={seconds}"))
+            .args([
+                "-c:v",
+                "libx265",
+                "-preset",
+                "ultrafast",
+                "-x265-params",
+                "open-gop=1:keyint=96:min-keyint=96:scenecut=0:bframes=2:b-adapt=0:log-level=error",
+                "-f",
+                "hevc",
+                "-",
+            ])
+            .output()
+            .unwrap();
+        if !out.status.success() {
+            return None;
+        }
+        stream.extend_from_slice(&out.stdout);
+    }
+    std::fs::write(dir.join("v.hevc"), stream).unwrap();
+    let out = std::process::Command::new(&ffmpeg)
+        .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i"])
+        .arg("sine=frequency=440:sample_rate=48000:duration=14")
+        .arg(dir.join("a.flac"))
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let out = std::process::Command::new(&mkvmerge)
+        .current_dir(dir)
+        .args(["-q", "-o", "m.mkv"])
+        .args(["--default-duration", "0:24fps", "v.hevc"])
+        .args(["--default-duration", "0:24fps", "v.hevc", "a.flac"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    Some(std::fs::read(dir.join("m.mkv")).unwrap())
+}
+/// A ranged window ends each video track on its own next key, and each
+/// key's lead is read past the window. Before, only the first track's was,
+/// and the second video track took the estimate: the lead of its window's
+/// own key, the CRA's 83 ms against the end IDR's 0, so it ended 83 ms early.
+#[test]
+fn second_video_track_window_ends_where_the_file_decodes_the_end_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(data) = mixed_gop_two_video(dir.path()) else {
+        return;
+    };
+    let full = parse_all_impl(&data, &params(), &SourceTags::default()).unwrap();
+    let video = |i: usize| full.tracks[i].media_info.media_type == media::MediaType::Video;
+    assert!(video(0) && video(1));
+    let dts = |t: &media::Track| {
+        let mut at = t.first_frame_time_offset;
+        t.frames
+            .iter()
+            .map(|f| {
+                let d = at;
+                at += f.duration as u64;
+                (f.offset, d)
+            })
+            .collect::<Vec<_>>()
+    };
+    for (start, end) in [(4000, 8000), (8000, 12000)] {
+        let (_, partial) = window(&data, &full, start, end);
+        for v in [0, 1] {
+            let all = dts(&full.tracks[v]);
+            let part = &partial.tracks[v];
+            let last = part.frames.last().unwrap().offset;
+            let next = all.iter().position(|f| f.0 == last).unwrap() + 1;
+            let end_dts = part.first_frame_time_offset
+                + part.frames.iter().map(|f| f.duration as u64).sum::<u64>();
+            assert_eq!(
+                Some(end_dts),
+                all.get(next).map(|f| f.1),
+                "window {start}-{end} track {v} end"
+            );
+        }
+    }
 }

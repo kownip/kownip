@@ -1,10 +1,10 @@
-.PHONY: rust-build rust-check
+.PHONY: test-server rust-check
 
 HERE := $(abspath $(dir $(lastword $(MAKEFILE_LIST))))
 RUST_TEST_CORPUS := $(HERE)/tests/corpus/files
 
-rust-build:
-	cargo build --locked --release
+test-server:
+	cargo build --locked --release --features test-server --bin vod-test-server
 
 # The Rust gate. The pinned corpus is an explicit prerequisite; nothing in this
 # target generates fixture bytes.

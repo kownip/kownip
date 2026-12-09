@@ -1,10 +1,12 @@
 //! Shared asset loading and source revalidation for HTTP requests.
+use super::indexwriter::{IndexWriter, Pending, SaveJob};
 use super::{
     Asset, AssetLease, AuthorizerRequest, CacheEntry, LoadEvent, MetadataCache, ReadCounters,
 };
 use crate::{
     context::Context,
     error::{Error, Result},
+    lru::LruMap,
     segment,
     source::{self, Id, Source},
 };
@@ -16,6 +18,9 @@ use std::{
     },
     time::{Duration, Instant},
 };
+
+/// How many files the engine remembers the container format of.
+pub(super) const MAX_INDEX_FORMATS: usize = 1024;
 
 /// One load shared by the concurrent requests for an asset. It runs under its
 /// own context, not under the context of the request that started it: a
@@ -52,6 +57,50 @@ impl Flight {
             done: Condvar::new(),
             ctx,
             cancel,
+        }
+    }
+}
+
+/// The leader's duty to publish its flight's result. A load that panics
+/// publishes an error on the way out (V-R1): the waiters answer it and the
+/// flight leaves the map, so the next request loads again. Before, the flight
+/// stayed in the map without a result and every later request on the file
+/// joined it and waited until its own deadline.
+struct Lead<'a> {
+    flights: &'a Mutex<HashMap<Id, Arc<Flight>>>,
+    id: &'a Id,
+    flight: &'a Arc<Flight>,
+    done: bool,
+}
+
+impl Lead<'_> {
+    fn finish(mut self, result: Result<u64>) {
+        self.done = true;
+        self.publish(result);
+    }
+    // The flight locks guard a few field and map updates and nothing that
+    // can panic, so they are never poisoned and `unwrap` stays.
+    fn publish(&self, result: Result<u64>) {
+        let mut flights = self.flights.lock().unwrap();
+        self.flight.state.lock().unwrap().result = Some(result);
+        if flights
+            .get(self.id)
+            .is_some_and(|f| Arc::ptr_eq(f, self.flight))
+        {
+            flights.remove(self.id);
+        }
+        drop(flights);
+        self.flight.done.notify_all();
+    }
+}
+
+impl Drop for Lead<'_> {
+    fn drop(&mut self) {
+        if !self.done {
+            self.publish(Err(crate::error::Error::new(format!(
+                "the load of {:?} panicked",
+                self.id
+            ))));
         }
     }
 }
@@ -95,38 +144,11 @@ pub type RequestHook = Arc<dyn Fn(&super::RequestEvent) + Send + Sync>;
 /// The load hook the engine fires once per memory miss.
 pub type LoadHook = Arc<dyn Fn(&LoadEvent) + Send + Sync>;
 
-/// One queued index write, shared by every load that rode the cold parse.
-pub(super) struct SaveState {
-    done: Mutex<bool>,
-    ok: Mutex<bool>,
-    cv: Condvar,
-}
-impl SaveState {
-    fn new() -> Self {
-        Self {
-            done: Mutex::new(false),
-            ok: Mutex::new(false),
-            cv: Condvar::new(),
-        }
-    }
-    pub(super) fn finish(&self, ok: bool) {
-        *self.ok.lock().unwrap() = ok;
-        *self.done.lock().unwrap() = true;
-        self.cv.notify_all();
-    }
-    fn wait(&self) -> bool {
-        let mut done = self.done.lock().unwrap();
-        while !*done {
-            done = self.cv.wait(done).unwrap();
-        }
-        *self.ok.lock().unwrap()
-    }
-}
-
 /// The parse outcome a LoadEvent reports.
 pub(super) struct LoadOutcome {
     pub source: &'static str,
-    pub save: Option<Arc<SaveState>>,
+    /// The index to save. Whoever takes the outcome submits it.
+    pub save: Option<SaveJob>,
 }
 
 /// counts every ReadAt the parse path makes, for the load event.
@@ -182,12 +204,11 @@ impl source::File for CountingFile<'_> {
     }
 }
 
-/// Why [`Engine::close_report`] failed, in the order Go's `vod.Engine.Close`
-/// reports them.
+/// Why [`Engine::close_report`] failed.
 #[derive(Debug)]
 pub enum CloseError {
     /// The metadata cache, or a pending background index write, did not settle
-    /// inside the close timeout (Go's `httpx.ErrCloseTimeout`).
+    /// inside the close timeout.
     TimedOut,
     /// The transcode session manager's close returned an error: its context was
     /// cancelled or had expired while a supervisor was still exiting.
@@ -213,19 +234,18 @@ pub struct Engine {
     flights: Mutex<HashMap<Id, Arc<Flight>>>,
     loads: AtomicU64,
     index: Option<Arc<dyn crate::indexstore::IndexStore>>,
-    index_formats: Mutex<HashMap<(Id, String), crate::media::FormatId>>,
+    pub(super) index_formats: Mutex<LruMap<(Id, String), crate::media::FormatId>>,
     index_hits: AtomicU64,
     index_misses: AtomicU64,
     index_parses: AtomicU64,
-    index_writes: Arc<(Mutex<usize>, Condvar)>,
+    index_writes: Pending,
+    pub(super) index_writer: IndexWriter,
     pub(crate) transcode: Option<super::TranscodeRuntime>,
     load_hook: Option<LoadHook>,
     pub(crate) authorizer: Option<AuthorizerFn>,
     pub(crate) on_request: Option<RequestHook>,
-    /// Go's `Engine.logger`: the engine's own problem lines (an index read,
-    /// encode or write failure; a subtitle track dropped) and the HTTP front
-    /// end's request line. `Logger::default()` is Go's nil logger, i.e.
-    /// `slog.Default()`.
+    /// For the engine's own problem lines (an index read, encode or write
+    /// failure; a subtitle track dropped) and the request line.
     pub(crate) logger: crate::transcode::log::Logger,
 }
 impl Engine {
@@ -239,6 +259,7 @@ impl Engine {
             ..Default::default()
         };
         conf.init_config()?;
+        let index_writes = Pending::default();
         Ok(Self {
             source,
             segment_conf: conf,
@@ -252,11 +273,12 @@ impl Engine {
             flights: Mutex::new(HashMap::new()),
             loads: AtomicU64::new(0),
             index: None,
-            index_formats: Mutex::new(HashMap::new()),
+            index_formats: Mutex::default(),
             index_hits: AtomicU64::new(0),
             index_misses: AtomicU64::new(0),
             index_parses: AtomicU64::new(0),
-            index_writes: Arc::new((Mutex::new(0), Condvar::new())),
+            index_writer: IndexWriter::new(index_writes.clone()),
+            index_writes,
             transcode: None,
             load_hook: None,
             authorizer: None,
@@ -264,9 +286,8 @@ impl Engine {
             logger: crate::transcode::log::Logger::default(),
         })
     }
-    /// SetLogger installs the logger for the engine's own lines and for the
-    /// HTTP front end's request line. Call it before serving starts; the
-    /// default is Go's `slog.Default()`.
+    /// Sets the logger for the engine's own lines and for the request line.
+    /// Call it before serving starts.
     pub fn set_logger(&mut self, logger: crate::transcode::log::Logger) {
         self.logger = logger;
     }
@@ -344,21 +365,25 @@ impl Engine {
     pub fn invalidate(&self, id: impl AsRef<[u8]>) {
         self.cache.invalidate(&Id::new(id.as_ref()));
     }
+    #[cfg(any(test, feature = "test-support"))]
     pub fn load_count(&self) -> u64 {
         self.loads.load(Ordering::Relaxed)
     }
     pub fn set_index_store(&mut self, store: Arc<dyn crate::indexstore::IndexStore>) {
         self.index = Some(store);
     }
+    #[cfg(any(test, feature = "test-support"))]
     pub fn index_stats(&self) -> (u64, u64) {
         (
             self.index_hits.load(Ordering::Relaxed),
             self.index_misses.load(Ordering::Relaxed),
         )
     }
+    #[cfg(any(test, feature = "test-support"))]
     pub fn index_parse_count(&self) -> u64 {
         self.index_parses.load(Ordering::Relaxed)
     }
+    #[cfg(any(test, feature = "test-support"))]
     pub fn flush_index_writes(&self) {
         let _ = self.wait_index_writes(None);
     }
@@ -382,26 +407,22 @@ impl Engine {
         }
         true
     }
-    /// Go's `Engine.Close` order and error precedence: the transcode stack first
-    /// (so every ffmpeg run stops and its source lease is released), then the
-    /// metadata cache and the background index writes. Go returns the cache
-    /// timeout when that expires and only reports the transcode error when the
-    /// cache close succeeded; [`Engine::close_report`] keeps that precedence.
+    /// Closes the transcode stack first (so every ffmpeg run stops and its
+    /// source lease is released), then the metadata cache and the background
+    /// index writes.
     pub fn close(&self, timeout: Option<Duration>) -> bool {
         matches!(self.close_report(timeout), Some(CloseError::TimedOut))
     }
 
-    /// Close, reporting what went wrong in Go's precedence order: a metadata
-    /// cache or index-write timeout first, then the transcode session manager's
-    /// own error (`vod: close transcode: <err>` at the public layer).
+    /// Close, reporting what went wrong: a metadata cache or index-write
+    /// timeout first, then the transcode session manager's own error.
     pub fn close_report(&self, timeout: Option<Duration>) -> Option<CloseError> {
         let timeout = timeout.filter(|d| !d.is_zero());
         let mut transcode_err = None;
         if let Some(t) = &self.transcode {
-            // Go's Engine.Close gives the session Manager the same close
-            // timeout (`context.WithTimeout(context.Background(),
-            // e.closeTimeout)`, vod.go:553-557), so a wedged ffmpeg cannot hold
-            // shutdown past it; a zero timeout waits forever.
+            // The session manager gets the same close timeout, so a wedged
+            // ffmpeg cannot hold shutdown past it; a zero timeout waits
+            // forever.
             let ctx;
             let _cancel;
             match timeout {
@@ -418,16 +439,17 @@ impl Engine {
             }
             transcode_err = t.close(&ctx);
         }
-        // One deadline for both waits, taken before the cache close exactly as
-        // Go's `CloseWithTimeout` does (`deadline := now+d` at entry, then
-        // `closeAllUntil(deadline)` and `waitGroupUntil(deadline)`). The cache
-        // spends part of it, so the index wait only gets what is left: the two
-        // do NOT each get a full timeout. Do not "fix" this into a second
-        // `now+d` without a Go oracle — it would double the close budget.
+        // One deadline for both waits: the index wait only gets what the cache
+        // close left.
         let deadline = timeout.and_then(|d| Instant::now().checked_add(d));
-        if self.cache.close(timeout) || !self.wait_index_writes(deadline) {
+        if self.cache.close(timeout) {
             return Some(CloseError::TimedOut);
         }
+        self.index_writer.stop();
+        if !self.wait_index_writes(deadline) {
+            return Some(CloseError::TimedOut);
+        }
+        self.index_writer.join();
         transcode_err.map(CloseError::Transcode)
     }
 
@@ -492,16 +514,16 @@ impl Engine {
                 ctx.on_done(move || waiter.leave())
             };
             let result = if leader {
+                let lead = Lead {
+                    flights: &self.flights,
+                    id,
+                    flight: &flight,
+                    done: false,
+                };
                 let result = crate::source::with_read_context(&flight.ctx, || {
                     self.load_or_revalidate(&flight.ctx, id)
                 });
-                let mut flights = self.flights.lock().unwrap();
-                flight.state.lock().unwrap().result = Some(result.clone());
-                if flights.get(id).is_some_and(|f| Arc::ptr_eq(f, &flight)) {
-                    flights.remove(id);
-                }
-                drop(flights);
-                flight.done.notify_all();
+                lead.finish(result.clone());
                 result
             } else {
                 let mut state = flight.state.lock().unwrap();
@@ -563,15 +585,12 @@ impl Engine {
                 if error.is(&source::ERR_CHANGED) {
                     self.cache.invalidate(id);
                     Err(super::unavailable(format!(
-                        "source changed while reading {}",
-                        crate::gofmt::quote_bytes(id.as_bytes())
+                        "source changed while reading {:?}",
+                        id
                     )))
                 } else {
                     Err(super::source_failed(
-                        format!(
-                            "failed to open {}",
-                            crate::gofmt::quote_bytes(id.as_bytes())
-                        ),
+                        format!("failed to open {:?}", id),
                         Some(&error),
                     ))
                 }
@@ -600,10 +619,7 @@ impl Engine {
                 let _ = file.close();
                 let mapped = if error.is(&source::ERR_CHANGED) {
                     self.cache.invalidate(id);
-                    super::unavailable(format!(
-                        "source changed while reading {}",
-                        crate::gofmt::quote_bytes(id.as_bytes())
-                    ))
+                    super::unavailable(format!("source changed while reading {:?}", id))
                 } else {
                     error
                 };
@@ -612,24 +628,28 @@ impl Engine {
             }
         };
         let stats = counted.stats();
-        let entry = self
-            .cache
-            .insert(
-                CacheEntry {
-                    asset,
-                    file,
-                    version: version.clone(),
-                    cancel,
-                },
-                Instant::now(),
-            )
-            .ok_or_else(|| super::unavailable("engine is closed"))?;
+        let inserted = self.cache.insert(
+            CacheEntry {
+                asset,
+                file,
+                version: version.clone(),
+                cancel,
+            },
+            Instant::now(),
+        );
+        let Some(entry) = inserted else {
+            if let Some(job) = outcome.save {
+                self.index_writer.submit(job);
+            }
+            return Err(super::unavailable("engine is closed"));
+        };
         self.emit_load(id, &version, Some(outcome), stats, started, None);
         Ok(entry)
     }
-    /// emit_load reports one memory-cache miss to the load hook. A cold parse
-    /// that queued an index write fires only after that write finished; every
-    /// other load fires immediately.
+    /// emit_load queues the index write of a cold parse and reports the
+    /// memory-cache miss to the load hook. The hook of a load with an index
+    /// write runs on the index writer thread after that write; every other load
+    /// fires immediately.
     fn emit_load(
         &self,
         id: &Id,
@@ -639,28 +659,35 @@ impl Engine {
         started: Instant,
         err: Option<Error>,
     ) {
+        let (source, save) = match outcome {
+            Some(outcome) => (outcome.source, outcome.save),
+            None => ("parse", None),
+        };
         let Some(hook) = self.load_hook.clone() else {
+            if let Some(job) = save {
+                self.index_writer.submit(job);
+            }
             return;
         };
         let (calls, bytes) = stats;
-        let event = LoadEvent {
+        let mut event = LoadEvent {
             id: id.clone(),
             version: version.to_string(),
-            source: outcome.as_ref().map_or("parse", |o| o.source).to_string(),
+            source: source.to_string(),
             index_saved: false,
             read_at_calls: calls,
             bytes_read: bytes,
             duration: started.elapsed(),
             err,
         };
-        match outcome.and_then(|o| o.save) {
+        match save {
             None => hook(&event),
-            Some(save) => {
-                std::thread::spawn(move || {
-                    let mut event = event;
-                    event.index_saved = save.wait();
+            Some(mut job) => {
+                job.then = Some(Box::new(move |saved| {
+                    event.index_saved = saved;
                     hook(&event);
-                });
+                }));
+                self.index_writer.submit(job);
             }
         }
     }
@@ -677,7 +704,7 @@ impl Engine {
             self.index_formats
                 .lock()
                 .unwrap()
-                .get(&memo_key)
+                .touch(&memo_key)
                 .is_none_or(|f| *f == crate::media::FormatId::MKV)
         });
         if let Some(store) = store {
@@ -686,9 +713,8 @@ impl Engine {
                     if let Ok(mut asset) = super::decode_index(&blob) {
                         if asset.file_size == file.size() {
                             asset.id = id.clone();
-                            // Go's AssetVersion is the live File's Version; the
-                            // blob does not carry it (size/mtime/inode are only
-                            // compared through the row key).
+                            // The blob does not carry the version; it is in the
+                            // row key.
                             asset.version = file.version();
                             self.index_hits.fetch_add(1, Ordering::Relaxed);
                             self.remember_format(memo_key.clone(), crate::media::FormatId::MKV);
@@ -703,8 +729,7 @@ impl Engine {
                     }
                 }
                 Ok(None) => {}
-                // A cancelled request is not a store failure: Go stays silent
-                // when its context is already done.
+                // A cancelled request is not a store failure.
                 Err(error) => {
                     if ctx.err().is_none() {
                         self.logger.warn(
@@ -740,39 +765,17 @@ impl Engine {
             if asset.format == crate::media::FormatId::MKV {
                 match super::encode_index(&asset) {
                     Ok(blob) => {
-                        let store = store.clone();
-                        let id = id.clone();
-                        let version = version.to_string();
-                        let pending = self.index_writes.clone();
-                        let state = Arc::new(SaveState::new());
-                        save = Some(state.clone());
-                        let logger = self.logger.clone();
-                        *pending.0.lock().unwrap() += 1;
-                        std::thread::spawn(move || {
-                            let ok = match store.put(&id, &version, "matroska", &blob) {
-                                Ok(()) => true,
-                                Err(error) => {
-                                    logger.warn(
-                                        "vod: index write failed",
-                                        &format!(
-                                            "{} {}",
-                                            attr_bytes("id", id.as_bytes()),
-                                            attr("err", error.message())
-                                        ),
-                                    );
-                                    false
-                                }
-                            };
-                            state.finish(ok);
-                            let (lock, cv) = &*pending;
-                            let mut count = lock.lock().unwrap();
-                            *count -= 1;
-                            cv.notify_all();
+                        save = Some(SaveJob {
+                            store: store.clone(),
+                            id: id.clone(),
+                            version: version.to_string(),
+                            blob,
+                            logger: self.logger.clone(),
+                            then: None,
                         });
                     }
                     Err(error) => {
-                        // Go skips the line for a format the blob cannot carry:
-                        // only MKV reaches here, so this is a real encoder
+                        // Only MKV reaches here, so this is a real encoder
                         // failure.
                         if !error.is(&super::ERR_INDEX_UNSUPPORTED) {
                             self.logger.warn(
@@ -818,15 +821,23 @@ impl Engine {
             .spawn(move || {
                 let asset = &entry.asset;
                 let lazy = asset.mkv_lazy.as_ref().expect("a Cues-loaded asset");
-                let result = lazy.build_subtitles(
-                    &counters,
-                    &logger,
-                    entry.file.as_ref(),
-                    &asset.id,
-                    &asset.tracks,
-                    ignore_edit_list,
-                );
-                lazy.finish_subtitles(result);
+                // A build that panics still ends as a failed build: its
+                // waiters answer an error and the next request builds again.
+                // Uncaught, the state stayed "running" and every later
+                // request waited out the subtitle wait.
+                let result = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    lazy.build_subtitles(
+                        &counters,
+                        &logger,
+                        entry.file.as_ref(),
+                        &asset.id,
+                        &asset.tracks,
+                        ignore_edit_list,
+                    )
+                }));
+                lazy.finish_subtitles(result.unwrap_or_else(|_| {
+                    Err(crate::error::Error::new("the subtitle build panicked"))
+                }));
             });
         if let Err(error) = spawned {
             lazy.finish_subtitles(Err(crate::error::Error::new(format!(
@@ -855,50 +866,82 @@ impl Engine {
                 super::SubtitleWait::Idle => continue,
                 super::SubtitleWait::TimedOut => {
                     return Err(super::unavailable(format!(
-                        "the embedded subtitles of {} are still being read",
-                        crate::gofmt::quote_bytes(lease.asset().id.as_bytes())
+                        "the embedded subtitles of {:?} are still being read",
+                        lease.asset().id
                     )))
                 }
             }
         }
     }
 
-    fn remember_format(&self, key: (Id, String), format: crate::media::FormatId) {
+    pub(super) fn remember_format(&self, key: (Id, String), format: crate::media::FormatId) {
         let mut formats = self.index_formats.lock().unwrap();
-        if formats.len() >= 1024 {
-            if let Some(old) = formats.keys().next().cloned() {
-                formats.remove(&old);
-            }
-        }
         formats.insert(key, format);
+        if formats.len() > MAX_INDEX_FORMATS {
+            formats.pop_oldest();
+        }
     }
     /// Read exactly one span through the held lease, so versions cannot mix.
-    pub fn sample_buffer(
+    fn read_samples(&self, lease: &AssetLease, (lo, hi): (u64, u64)) -> Result<Vec<u8>> {
+        self.counters
+            .read_at(lease.file(), lo, hi - lo, true, 0)
+            .map_err(|error| {
+                if !error.is(&source::ERR_CHANGED) {
+                    return error;
+                }
+                let id = &lease.asset().id;
+                self.cache.invalidate(id);
+                super::unavailable(format!("source changed while reading {id:?}"))
+            })
+    }
+
+    /// The bytes of one segment's frames and their base, for `sample_frame`.
+    /// `sliced` holds the frames of each of `tracks`; those of a packed track
+    /// are replaced with unpacked ones, so the writers never see a packing.
+    /// A range `kept` holds (the bytes its Cues window read) is not read: a
+    /// single range is lent from it, not copied.
+    pub fn segment_samples<'k>(
         &self,
         lease: &AssetLease,
-        groups: &[&[crate::media::Frame]],
-    ) -> Result<(Vec<u8>, u64)> {
-        let asset = lease.asset();
-        if !asset.frame_window.is_empty() {
-            return Ok((asset.frame_window.clone(), 0));
-        }
-        if !asset.data.is_empty() {
-            return Ok((asset.data.clone(), 0));
-        }
-        let Some((lo, hi)) = super::sample_span(groups) else {
-            return Ok((Vec::new(), 0));
+        tracks: &[crate::media::Track],
+        sliced: &mut [(Vec<crate::media::Frame>, u64, u32)],
+        kept: Option<&'k super::WindowBytes>,
+    ) -> Result<(std::borrow::Cow<'k, [u8]>, u64)> {
+        use std::borrow::Cow;
+        let groups: Vec<_> = sliced.iter().map(|(f, _, _)| f.as_slice()).collect();
+        let ranges = super::sample_ranges(&groups)?;
+        let read = |range: (u64, u64)| match kept.and_then(|k| k.get(range.0, range.1)) {
+            Some(held) => Ok(Cow::Borrowed(held)),
+            None => self.read_samples(lease, range).map(Cow::Owned),
         };
-        match self.counters.read_at(lease.file(), lo, hi - lo, true, 0) {
-            Ok(buf) => Ok((buf, lo)),
-            Err(error) if error.is(&source::ERR_CHANGED) => {
-                self.cache.invalidate(&asset.id);
-                Err(super::unavailable(format!(
-                    "source changed while reading {}",
-                    crate::gofmt::quote_bytes(asset.id.as_bytes())
-                )))
+        let (mut src, base) = match ranges[..] {
+            [] => (Cow::Borrowed(&[][..]), 0),
+            [range] => (read(range)?, range.0),
+            _ => {
+                let mut src = Vec::new();
+                for &(lo, hi) in &ranges {
+                    let part = read((lo, hi))?;
+                    if part.len() as u64 != hi - lo {
+                        return Err(super::not_found(format!(
+                            "frames at offset {lo} beyond the end of the file"
+                        )));
+                    }
+                    src.extend_from_slice(&part);
+                }
+                for (frames, _, _) in sliced.iter_mut() {
+                    super::move_frames(&ranges, frames);
+                }
+                (Cow::Owned(src), 0)
             }
-            Err(error) => Err(error),
+        };
+        let mut room = crate::media::MAX_UNPACKED_SEGMENT;
+        for (track, (frames, _, _)) in tracks.iter().zip(sliced) {
+            let packing = &track.media_info.packing;
+            if *packing != crate::media::Packing::None {
+                super::unpack_frames(packing, frames, src.to_mut(), base, &mut room)?;
+            }
         }
+        Ok((src, base))
     }
 }
 
@@ -1024,6 +1067,39 @@ mod tests {
         drop(second);
         engine.invalidate("two");
         assert_eq!(engine.cache.current_bytes(), 0);
+    }
+    #[test]
+    fn byte_cap_evicts_least_recent_by_bytes_below_the_entry_cap() {
+        let source = source();
+        let engine = Engine::new(source.clone(), 0).unwrap();
+        let context = Context::background();
+        let size = engine
+            .load_asset(&context, "probe")
+            .unwrap()
+            .asset()
+            .mem_bytes();
+        engine.invalidate("probe");
+        // Room for two of the same-size assets; the entry cap (64) is far off.
+        engine.set_cache_bytes(2 * size);
+        for id in ["one", "two"] {
+            drop(engine.load_asset(&context, id).unwrap());
+        }
+        assert_eq!(engine.cache.current_bytes(), 2 * size);
+        drop(engine.load_asset(&context, "one").unwrap()); // "one" is now the newest
+        let evictions = engine.cache.stats().2;
+        drop(engine.load_asset(&context, "three").unwrap());
+        assert_eq!(engine.cache.stats().2, evictions + 1);
+        assert_eq!(engine.cache.current_bytes(), 2 * size);
+        let loads = engine.load_count();
+        drop(engine.load_asset(&context, "one").unwrap());
+        drop(engine.load_asset(&context, "three").unwrap());
+        assert_eq!(engine.load_count(), loads, "the two newest stay cached");
+        drop(engine.load_asset(&context, "two").unwrap());
+        assert_eq!(
+            engine.load_count(),
+            loads + 1,
+            "the least recent went first"
+        );
     }
     struct GatedSource {
         source: Arc<TestSource>,
@@ -1284,8 +1360,10 @@ mod tests {
             .unwrap();
         engine.invalidate("avc_aac.mp4");
         assert_eq!(tracker.closes(), 0);
+        let mut sliced = [(vec![frame], 0, 0)];
+        let tracks = &lease.asset().tracks[..1];
         let (buffer, base) = engine
-            .sample_buffer(&lease, &[std::slice::from_ref(&frame)])
+            .segment_samples(&lease, tracks, &mut sliced, None)
             .unwrap();
         assert_eq!(base, frame.offset);
         assert_eq!(buffer.len(), frame.size as usize);

@@ -4,9 +4,10 @@ use super::{
 };
 use crate::{
     error::Result,
-    gofmt, hls,
+    hls,
     media::{self, CodecId},
 };
+use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Proto {
@@ -51,10 +52,8 @@ fn mask(ids: &[CodecId]) -> u64 {
     ids.iter().fold(0, |v, &id| v | media::codec_flag(id))
 }
 
-/// Go's selectHLSDescriptor/selectDASHDescriptor take the file name as a Go
-/// string, so a name that is not valid UTF-8 still matches every ASCII prefix
-/// and suffix and reaches the tokenizer as raw bytes. The name is therefore a
-/// byte slice here too, and the error messages quote its bytes with `%q`.
+/// `name` is bytes: one that is not valid UTF-8 still matches the ASCII
+/// prefixes and suffixes.
 pub fn select_descriptor(proto: Proto, name: &[u8]) -> Result<(Kind, &[u8], u32, RequestDesc)> {
     if proto != Proto::Dash {
         use hls::RequestKind as H;
@@ -75,8 +74,8 @@ pub fn select_descriptor(proto: Proto, name: &[u8]) -> Result<(Kind, &[u8], u32,
                 Some((Kind::HlsMaster, r, MULTI_STREAMS, H::Master))
             } else {
                 return Err(bad_request(format!(
-                    "unidentified m3u8 request {}",
-                    gofmt::quote_bytes(name)
+                    "unidentified m3u8 request {:?}",
+                    OsStr::from_bytes(name)
                 )));
             }
         } else if let Some(r) = match_name(name, b"encryption", b".key") {
@@ -221,8 +220,8 @@ pub fn select_descriptor(proto: Proto, name: &[u8]) -> Result<(Kind, &[u8], u32,
         }
     }
     Err(bad_request(format!(
-        "unidentified request {}",
-        gofmt::quote_bytes(name)
+        "unidentified request {:?}",
+        OsStr::from_bytes(name)
     )))
 }
 
@@ -398,14 +397,11 @@ impl TrackSelection {
 fn skip_dash(s: &[u8]) -> &[u8] {
     s.strip_prefix(b"-").unwrap_or(s)
 }
+/// The number at the start of `s`. It is `None` over 32 bits: the reference cuts
+/// it to 32 bits, and a request for segment 4294967297 gets segment 1.
 fn uint_token(s: &[u8]) -> Option<(u32, &[u8])> {
     let n = s.iter().take_while(|b| b.is_ascii_digit()).count();
-    if n == 0 {
-        return None;
-    }
-    let value = s[..n].iter().fold(0u32, |v, b| {
-        v.wrapping_mul(10).wrapping_add((b - b'0') as u32)
-    });
+    let value = std::str::from_utf8(&s[..n]).ok()?.parse().ok()?;
     Some((value, &s[n..]))
 }
 pub fn parse_segment_index(input: &[u8]) -> Result<(u32, &[u8])> {
@@ -419,7 +415,9 @@ pub fn parse_segment_index(input: &[u8]) -> Result<(u32, &[u8])> {
         let (shift, r) = uint_token(r)
             .filter(|x| x.0 > 0)
             .ok_or_else(|| bad_request("failed to parse segment index shift"))?;
-        segment = segment.wrapping_add(shift);
+        segment = segment
+            .checked_add(shift)
+            .ok_or_else(|| bad_request("failed to parse segment index shift"))?;
         rest = skip_dash(r);
     }
     Ok((segment, rest))
@@ -442,9 +440,9 @@ pub fn parse_track_tokens<'a>(mut s: &'a [u8], selection: &mut TrackSelection) -
                 .filter(|(n, _)| *n > 0 && *n <= media::MAX_TRACK_COUNT as u32)
                 .ok_or_else(|| {
                     bad_request(format!(
-                        "failed to parse default {} track in {}",
+                        "failed to parse default {} track in {:?}",
                         if default_audio { "audio" } else { "subtitle" },
-                        gofmt::quote_bytes(original)
+                        OsStr::from_bytes(original)
                     ))
                 })?;
             if default_audio {
@@ -466,7 +464,11 @@ pub fn parse_track_tokens<'a>(mut s: &'a [u8], selection: &mut TrackSelection) -
                 selection.masks = Default::default();
             }
             s = &s[1..];
-            let (index, rest) = uint_token(s).unwrap_or((0, s));
+            let (index, rest) = if s.first().is_some_and(u8::is_ascii_digit) {
+                uint_token(s).ok_or_else(|| bad_request("the track number is too large"))?
+            } else {
+                (0, s)
+            };
             s = rest;
             if index == 0 {
                 media::track_mask_set_all(&mut selection.masks[mt]);
@@ -497,6 +499,18 @@ mod token_tests {
         );
         assert!(parse_segment_index(b"-0-v1").is_err());
         assert!(parse_segment_index(b"-1-i0").is_err());
+        // 2^32 + 1 is not 1.
+        assert!(parse_segment_index(b"-4294967295-v1").is_ok());
+        assert!(parse_segment_index(b"-4294967297-v1").is_err());
+        assert!(parse_segment_index(b"-4294967295-i4294967295").is_err());
+        let mut selection = TrackSelection::new(false);
+        for tokens in [
+            &b"v4294967297"[..],
+            b"da4294967297",
+            b"a99999999999999999999",
+        ] {
+            assert!(parse_track_tokens(tokens, &mut selection).is_err());
+        }
         assert_eq!(parse_clip_index(b"c2-v1").unwrap(), (1, b"v1".as_slice()));
         assert!(parse_clip_index(b"c0").is_err());
     }
@@ -596,8 +610,8 @@ pub fn parse_decimal(s: &[u8]) -> Result<usize> {
     }
     if !s.iter().all(|b| b.is_ascii_digit()) {
         return Err(super::not_found(format!(
-            "{} is not a number",
-            gofmt::quote_bytes(s)
+            "{:?} is not a number",
+            OsStr::from_bytes(s)
         )));
     }
     // Every byte is an ASCII digit, so the slice is valid UTF-8.
@@ -606,15 +620,15 @@ pub fn parse_decimal(s: &[u8]) -> Result<usize> {
         .parse::<u64>()
         .ok()
         .filter(|&v| v <= i64::MAX as u64)
-        .ok_or_else(|| super::not_found(format!("{} is out of range", gofmt::quote_bytes(s))))?;
+        .ok_or_else(|| super::not_found(format!("{:?} is out of range", OsStr::from_bytes(s))))?;
     usize::try_from(n)
-        .map_err(|_| super::not_found(format!("{} is out of range", gofmt::quote_bytes(s))))
+        .map_err(|_| super::not_found(format!("{:?} is out of range", OsStr::from_bytes(s))))
 }
 pub fn parse_subtitle_track_index(rest: &[u8]) -> Result<usize> {
     let digits = rest.strip_prefix(b"-t").ok_or_else(|| {
         super::not_found(format!(
-            "{} is not a subtitle track",
-            gofmt::quote_bytes(rest)
+            "{:?} is not a subtitle track",
+            OsStr::from_bytes(rest)
         ))
     })?;
     let n = parse_decimal(digits)?;
@@ -713,8 +727,8 @@ pub fn tokenize(rest: &[u8], flags: u32, proto: Proto, kind: Kind) -> Result<Tok
         if token.starts_with(b"qa") {
             let spec = crate::transcode::spec::parse_audio_token_bytes(token).map_err(|e| {
                 bad_request(format!(
-                    "failed to parse audio transcode spec in {}: {e}",
-                    gofmt::quote_bytes(rest)
+                    "failed to parse audio transcode spec in {:?}: {e}",
+                    OsStr::from_bytes(rest)
                 ))
             })?;
             if !audio_transcode_kind(proto, kind) {
@@ -726,8 +740,8 @@ pub fn tokenize(rest: &[u8], flags: u32, proto: Proto, kind: Kind) -> Result<Tok
         } else {
             let spec = crate::transcode::spec::parse_token_bytes(token).map_err(|e| {
                 bad_request(format!(
-                    "failed to parse transcode spec in {}: {e}",
-                    gofmt::quote_bytes(rest)
+                    "failed to parse transcode spec in {:?}: {e}",
+                    OsStr::from_bytes(rest)
                 ))
             })?;
             if !transcode_kind(proto, kind) {
@@ -744,15 +758,15 @@ pub fn tokenize(rest: &[u8], flags: u32, proto: Proto, kind: Kind) -> Result<Tok
     }
     if s.starts_with(b"p") || s.starts_with(b"l") {
         return Err(bad_request(format!(
-            "unsupported token in {}",
-            gofmt::quote_bytes(rest)
+            "unsupported token in {:?}",
+            OsStr::from_bytes(rest)
         )));
     }
     if let Some(next) = s.strip_prefix(b"x") {
         let (v, next) = uint_token(next).filter(|(v, _)| *v > 0).ok_or_else(|| {
             bad_request(format!(
-                "failed to parse version in {}",
-                gofmt::quote_bytes(rest)
+                "failed to parse version in {:?}",
+                OsStr::from_bytes(rest)
             ))
         })?;
         out.version = v - 1;
@@ -760,8 +774,8 @@ pub fn tokenize(rest: &[u8], flags: u32, proto: Proto, kind: Kind) -> Result<Tok
     }
     if !s.is_empty() {
         return Err(bad_request(format!(
-            "did not consume the whole name {}",
-            gofmt::quote_bytes(rest)
+            "did not consume the whole name {:?}",
+            OsStr::from_bytes(rest)
         )));
     }
     Ok(out)
@@ -798,12 +812,9 @@ mod tokenizer_tests {
     }
 }
 
-/// percent_decode decodes `%XX` escapes in a whole request path the way Go's
-/// `url.PathUnescape`/`URL.Path` do: separators stay separators, and `%2F`
-/// decodes to a literal `/` (Go keeps the still-escaped form in `RawPath`).
-/// A malformed escape is left verbatim here; net/http rejects such a request
-/// with 400 before a handler sees it, and the route parser answers 404 first
-/// in this layer, so the Authorizer never observes one.
+/// Decodes the `%XX` escapes of a whole request path: separators stay
+/// separators, and `%2F` becomes a literal `/`. A malformed escape stays as it
+/// is; `handle_request` refuses such a path before.
 pub fn percent_decode(path: &str) -> Vec<u8> {
     let input = path.as_bytes();
     let mut out = Vec::with_capacity(input.len());
@@ -831,11 +842,8 @@ fn hex_digit(b: Option<&u8>) -> Option<u8> {
     }
 }
 
-/// Whether a request path carries a `%` that is not followed by two hex
-/// digits. Go's net/http refuses such a request target (400) before
-/// `ServeHTTP` runs, so the route parser never sees one; the port is a library
-/// whose caller's transport accepts the byte sequence, so `handle_request`
-/// answers the same 400 (see `httpx::server`).
+/// Whether a request path carries a `%` that is not followed by two hex digits.
+/// `handle_request` answers 400 for it.
 pub fn invalid_percent_escape(path: &str) -> bool {
     let input = path.as_bytes();
     let mut i = 0;
@@ -852,9 +860,8 @@ pub fn invalid_percent_escape(path: &str) -> bool {
     false
 }
 
-/// Go's `url.QueryUnescape`: `+` becomes a space and `%XX` is decoded; a
-/// malformed escape fails the whole string. Unlike [`percent_decode`], this
-/// treats `+` as a space, because Go only uses that rule for query strings.
+/// Decodes a part of a query: `+` becomes a space and `%XX` is decoded; a
+/// malformed escape fails the whole string.
 pub fn query_unescape(input: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(input.len());
     let mut i = 0;
@@ -879,11 +886,9 @@ pub fn query_unescape(input: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Go's `url.ParseQuery` on the raw query bytes (`r.URL.Query()`): split on
-/// `&`, a pair containing `;` is rejected (Go 1.17+), the key and value are
-/// percent-decoded (`+` is a space) and a pair whose key or value has a
-/// malformed escape is dropped, not the whole query. A missing `=` is an empty
-/// value; a repeated key appends in order.
+/// Splits a raw query on `&`. A pair that contains `;` or has a malformed
+/// escape is dropped, not the whole query. A missing `=` is an empty value; a
+/// repeated key appends in order.
 pub fn parse_query(query: &[u8]) -> std::collections::BTreeMap<Vec<u8>, Vec<Vec<u8>>> {
     let mut out = std::collections::BTreeMap::new();
     for pair in query.split(|&b| b == b'&') {
@@ -927,37 +932,25 @@ pub fn split_path(escaped_path: &str) -> Result<(Proto, Vec<u8>, Vec<u8>)> {
     };
     let raw: Vec<_> = path[1..].split('/').collect();
     if raw.len() != 3 {
-        return Err(super::not_found(format!(
-            "no location for {}",
-            gofmt::quote(&path)
-        )));
+        return Err(super::not_found(format!("no location for {:?}", path)));
     }
     let parts: Vec<_> = raw
         .iter()
         .map(|s| {
-            unescape_path_segment(s)
-                .ok_or_else(|| super::not_found(format!("bad path {}", gofmt::quote(&path))))
+            unescape_path_segment(s).ok_or_else(|| super::not_found(format!("bad path {:?}", path)))
         })
         .collect::<Result<_>>()?;
     if parts
         .iter()
         .any(|s| s.is_empty() || s == b"." || s == b".." || s.contains(&0))
     {
-        return Err(super::not_found(format!(
-            "bad path {}",
-            gofmt::quote(&path)
-        )));
+        return Err(super::not_found(format!("bad path {:?}", path)));
     }
     let proto = match parts[0].as_slice() {
         b"hls" => Proto::Hls,
         b"hlsfmp4" => Proto::HlsFmp4,
         b"dash" => Proto::Dash,
-        _ => {
-            return Err(super::not_found(format!(
-                "no location for {}",
-                gofmt::quote(&path)
-            )))
-        }
+        _ => return Err(super::not_found(format!("no location for {:?}", path))),
     };
     Ok((proto, parts[1].clone(), parts[2].clone()))
 }
@@ -992,8 +985,6 @@ mod query_tests {
     use super::*;
     use std::collections::BTreeMap;
 
-    /// A `%` not followed by two hex digits is exactly what net/http refuses
-    /// before the handler runs (Go answers 400 `400 Bad Request`).
     #[test]
     fn malformed_percent_escapes_are_detected() {
         for path in [
@@ -1026,11 +1017,9 @@ mod query_tests {
             .collect()
     }
 
-    /// The expected rows are Go's `r.URL.Query()` (`url.ParseQuery`, go1.26.2),
-    /// captured from the supplied Go server with the same queries. The quirks
-    /// are Go's: a pair with `;` or a malformed escape is dropped (not the
-    /// whole query), `+` is a space, a missing `=` means an empty value, a
-    /// repeated key appends, and an invalid UTF-8 value stays raw bytes.
+    /// A pair with `;` or a malformed escape is dropped (not the whole query),
+    /// `+` is a space, a missing `=` means an empty value, a repeated key
+    /// appends, and an invalid UTF-8 value stays raw bytes.
     #[test]
     fn query_parsing_matches_go_url_values() {
         for (query, want) in [
@@ -1098,10 +1087,6 @@ pub struct Route {
 }
 pub fn parse_route(escaped_path: &str) -> Result<Route> {
     let (proto, id, name) = split_path(escaped_path)?;
-    // Every recognized filename token is ASCII, but Go matches them on a byte
-    // string: a name that is not valid UTF-8 matches the same prefixes and
-    // suffixes and reaches the tokenizer as bytes, whose errors quote them
-    // with `%q` (see the non-UTF-8 rows in `route_tests`).
     if let Some(rest) = match_name(&name, b"sub", b"-head.ass") {
         return Ok(Route {
             proto,
@@ -1270,43 +1255,40 @@ mod route_tests {
         }
     }
 
-    /// A file name that is not valid UTF-8 is still a Go string, so the ASCII
-    /// grammar matches it and the tokenizer reaches the same branch. Each row
-    /// is the exact status and body the supplied Go server answers (captured
-    /// over raw sockets); the port used to refuse every such name with
-    /// "unidentified request" before this byte-based parser.
+    /// The grammar works on bytes: a name that is not valid UTF-8 reaches the
+    /// same branch as any other, and the message shows its bytes escaped.
     #[test]
-    fn non_utf8_artifact_names_parse_like_go() {
-        for (uri, status, message) in [
+    fn messages_escape_the_bytes_of_the_request() {
+        for (uri, status, part) in [
             (
                 "/hls/avc_aac.mp4/%FF.m3u8",
                 400,
-                "unidentified m3u8 request \"\\xff.m3u8\"",
+                "unidentified m3u8 request \"\\xFF.m3u8\"",
             ),
             (
                 "/hls/avc_aac.mp4/attachment-%FF",
                 404,
-                "\"\\xff\" is not a number",
+                "\"\\xFF\" is not a number",
             ),
             (
                 "/hls/avc_aac.mp4/sub-t%FF.ass",
                 404,
-                "\"\\xff\" is not a number",
+                "\"\\xFF\" is not a number",
             ),
             (
                 "/dash/avc_aac.mp4/sub-t%FF.vtt",
                 400,
-                "did not consume the whole name \"-t\\xff\"",
+                "did not consume the whole name \"-t\\xFF\"",
             ),
             (
                 "/hls/avc_aac.mp4/index-v%FF.m3u8",
                 400,
-                "did not consume the whole name \"-v\\xff\"",
+                "did not consume the whole name \"-v\\xFF\"",
             ),
             (
                 "/dash/avc_aac.mp4/manifest%FF.mpd",
                 400,
-                "did not consume the whole name \"\\xff\"",
+                "did not consume the whole name \"\\xFF\"",
             ),
             (
                 "/hls/avc_aac.mp4/seg-%FF-v1.m4s",
@@ -1316,27 +1298,38 @@ mod route_tests {
             (
                 "/hls/avc_aac.mp4/index-x%FF.m3u8",
                 400,
-                "failed to parse version in \"-x\\xff\"",
+                "failed to parse version in \"-x\\xFF\"",
             ),
             (
                 "/hls/avc_aac.mp4/index-p%FF.m3u8",
                 400,
-                "unsupported token in \"-p\\xff\"",
+                "unsupported token in \"-p\\xFF\"",
             ),
             (
                 "/hls/avc_aac.mp4/index-q%FF.m3u8",
                 400,
-                "failed to parse transcode spec in \"-q\\xff\": spec: token \"q\\xff\": codec letter ÿ is not supported",
+                "spec: token \"q\\xFF\": codec letter",
             ),
             (
                 "/hls/avc_aac.mp4/index-qaac%FFr100.m3u8",
                 400,
-                "failed to parse audio transcode spec in \"-qaac\\xffr100\": spec: audio token \"qaac\\xffr100\": channels: strconv.ParseUint: parsing \"\\xff\": invalid syntax",
+                "channels: \"\\xFF\" is not a number",
+            ),
+            (
+                "/hls/avc_aac.mp4/%0D%0A%1B%C2%85.m3u8",
+                400,
+                "unidentified m3u8 request \"\\r\\n\\u{1b}\\u{85}.m3u8\"",
+            ),
+            (
+                "/hls/avc_aac.mp4/index-q%0A.m3u8",
+                400,
+                "codec letter '\\n' is not supported",
             ),
         ] {
             let error = parse_route(uri).unwrap_err();
             assert_eq!(super::super::status_code(&error), status, "{uri}");
-            assert_eq!(error.message(), message, "{uri}");
+            assert!(error.message().contains(part), "{uri}: {error}");
+            assert!(!error.message().contains(char::is_control), "{uri}");
         }
         // A non-UTF-8 byte in the *ID* is still served as raw bytes.
         assert_eq!(

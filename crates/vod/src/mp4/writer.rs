@@ -34,5 +34,6 @@ pub struct FragmentParams {
     pub initial_pts_delay: u32,
 }
 pub trait SampleReader {
-    fn read_frame(&self, f: &media::Frame) -> Result<Vec<u8>, crate::error::Error>;
+    /// The bytes of `f`, borrowed from the reader.
+    fn read_frame(&self, f: &media::Frame) -> Result<&[u8], crate::error::Error>;
 }

@@ -12,7 +12,6 @@ use crate::{
 pub struct ContainerTracks {
     pub format: media::FormatId,
     pub doc_type: Vec<u8>,
-    pub moov: Vec<u8>,
     pub has_stss: bool,
     pub tracks: media::TrackArray,
     pub duration_millis: u64,
@@ -56,6 +55,11 @@ pub fn load_file(
     )? {
         return Ok(LoadedFile::Container(Box::new(container)));
     }
+    if !crate::subtitles::is_webvtt(&head) || file.size() as u64 > max_metadata_size {
+        return Err(super::unsupported_format(
+            "failed to identify the file format",
+        ));
+    }
     let mut data = vec![0; file.size() as usize];
     if !data.is_empty() {
         let (n, error) = file.read_at(&mut data, 0);
@@ -66,18 +70,10 @@ pub fn load_file(
                 }
             }
             return Err(super::source_failed(
-                format!(
-                    "failed to open {}",
-                    crate::gofmt::quote_bytes(id.as_bytes())
-                ),
+                format!("failed to open {:?}", id),
                 error.as_ref(),
             ));
         }
-    }
-    if !crate::subtitles::is_webvtt(&data) {
-        return Err(super::unsupported_format(
-            "failed to identify the file format",
-        ));
     }
     let doc = crate::subtitles::parse(&data).map_err(map_demuxer_error)?;
     let track = crate::subtitles::new_track(&doc, data.len());
@@ -135,7 +131,7 @@ pub fn load_container_tracks(
     let demuxer: &dyn Demuxer = if is_mkv { &mkv } else { &mp4 };
     let params = media::ParseParams {
         clip_to: media::UNBOUNDED_CLIP_TO,
-        max_frame_count: 1 << 20,
+        max_frame_count: media::max_frame_count(file.size().max(0) as u64),
         max_frames_size: 1 << 60,
         parse_type: parse_flags(ignore_edit_list)
             | media::PARSE_FLAG_FRAMES_ALL
@@ -146,8 +142,13 @@ pub fn load_container_tracks(
         codecs_mask: u64::MAX,
         ..Default::default()
     };
+    let stbl = [*b"trak", *b"mdia", *b"minf", *b"stbl"];
+    let has_stss = !is_mkv
+        && parts
+            .get(1)
+            .is_some_and(|moov| super::find_box(moov, b"stss", &stbl, 0));
     let base = demuxer
-        .parse_metadata(&params, &parts)
+        .parse_metadata(&params, parts)
         .map_err(map_demuxer_error)?;
     if is_mkv && file.size().max(0) as u64 >= mkv_cues_min_size {
         if let Some(cues) = mkv.cue_index(base.as_ref()) {
@@ -166,7 +167,6 @@ pub fn load_container_tracks(
             return Ok(Some(ContainerTracks {
                 format,
                 doc_type,
-                moov: Vec::new(),
                 has_stss: false,
                 tracks,
                 duration_millis,
@@ -188,17 +188,14 @@ pub fn load_container_tracks(
             if req.offset >= file.size() as u64 {
                 return Err(map_demuxer_error(crate::mkv::ERR_BAD_DATA.clone()));
             }
-            let size = if req.offset.wrapping_add(req.size) > file.size() as u64 {
-                file.size() as u64 - req.offset
-            } else {
-                req.size
-            };
+            let size = req.size.min(file.size() as u64 - req.offset);
             let mut window = FrameWindowReader {
                 counters,
                 file,
                 offset: req.offset,
                 size,
                 head,
+                kept: None,
             };
             tracks = mkv
                 .read_frames_window(base.as_ref(), &mut window, req.offset, size)
@@ -224,24 +221,9 @@ pub fn load_container_tracks(
         fill_bitrate(track);
     }
     let duration_millis = asset_total_duration(&tracks.tracks);
-    let mut moov = Vec::new();
-    let mut has_stss = false;
-    if !is_mkv {
-        for part in &parts {
-            if super::walk_boxes(part)
-                .iter()
-                .any(|b| b.kind == *b"mvhd" || b.kind == *b"trak")
-            {
-                has_stss =
-                    super::find_box(part, b"stss", &[*b"trak", *b"mdia", *b"minf", *b"stbl"], 0);
-                moov = part.clone();
-            }
-        }
-    }
     Ok(Some(ContainerTracks {
         format,
         doc_type,
-        moov,
         has_stss,
         tracks,
         duration_millis,
@@ -276,9 +258,8 @@ pub fn extract_subtitle_docs(
         if blocks.is_empty() {
             continue;
         }
-        // The dropped-track lines are the engine's diagnostics, at Warn, with
-        // the same reason strings Go uses. The track stays in the track list
-        // (Probe still lists it); it is only not offered.
+        // The track stays in the track list (the probe still lists it); it is
+        // only not offered.
         let dropped = |reason: &str, limit: Option<u32>| {
             let mut attrs = format!(
                 "{} {} {}",
@@ -296,31 +277,20 @@ pub fn extract_subtitle_docs(
             dropped("over the cue cap", Some(subtitles::MAX_CUES as u32));
             continue;
         }
-        // Go stops adding once the cap is passed; the total only decides
-        // whether the track is over it.
-        let mut total = 0u64;
-        for b in blocks {
-            total += u64::from(b.size);
-            if total > subtitles::MAX_CUE_BYTES as u64 {
-                break;
-            }
-        }
-        if total > subtitles::MAX_CUE_BYTES as u64 {
-            dropped("over the byte cap", Some(subtitles::MAX_CUE_BYTES as u32));
-            continue;
-        }
-        let payloads = if let Some(payloads) = &track.subtitle_payloads {
-            if payloads.len() == blocks.len() {
-                Some(payloads.clone())
-            } else {
-                read_subtitle_blocks(counters, file, blocks)
-            }
-        } else {
-            read_subtitle_blocks(counters, file, blocks)
+        let payloads = match &track.subtitle_payloads {
+            Some(payloads) if payloads.len() == blocks.len() => Ok(payloads.clone()),
+            _ => read_subtitle_blocks(counters, file, blocks, &track.media_info.packing),
         };
-        let Some(payloads) = payloads else {
-            dropped("cue payloads unreadable", None);
-            continue;
+        let payloads = match payloads {
+            Ok(payloads) => payloads,
+            Err(SubtitleReadError::OverCap) => {
+                dropped("over the byte cap", Some(subtitles::MAX_CUE_BYTES as u32));
+                continue;
+            }
+            Err(SubtitleReadError::Unreadable) => {
+                dropped("cue payloads unreadable", None);
+                continue;
+            }
         };
         let items: Vec<_> = blocks
             .iter()
@@ -336,42 +306,79 @@ pub fn extract_subtitle_docs(
     docs
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum SubtitleReadError {
+    /// The payloads are over `subtitles::MAX_CUE_BYTES`, stored or unpacked.
+    OverCap,
+    Unreadable,
+}
+
+/// The length of one coalesced read of subtitle blocks: the gaps between 20,000
+/// blocks can make up most of a file.
+const MAX_SUBTITLE_SPAN: u64 = 8 << 20;
+
+/// The unpacked payloads of `blocks`.
 pub(super) fn read_subtitle_blocks(
     counters: &ReadCounters,
     file: &dyn File,
     blocks: &[media::SubtitleBlock],
-) -> Option<Vec<Vec<u8>>> {
+    packing: &media::Packing,
+) -> std::result::Result<Vec<Vec<u8>>, SubtitleReadError> {
+    use SubtitleReadError::{OverCap, Unreadable};
+    let mut room = crate::subtitles::MAX_CUE_BYTES;
+    if blocks.iter().map(|b| u64::from(b.size)).sum::<u64>() > room as u64 {
+        return Err(OverCap);
+    }
+    let mut unpack = |stored: &[u8]| {
+        let data = packing.unpack_block(stored, room).map_err(|_| OverCap)?;
+        room -= data.len();
+        Ok(data)
+    };
     let mut payloads = vec![Vec::new(); blocks.len()];
+    for (payload, _) in payloads.iter_mut().zip(blocks).filter(|(_, b)| b.size == 0) {
+        *payload = unpack(&[])?;
+    }
     let mut order: Vec<_> = (0..blocks.len()).filter(|&i| blocks[i].size > 0).collect();
     order.sort_by_key(|&i| blocks[i].offset);
     let mut k = 0;
     while k < order.len() {
         let start = blocks[order[k]].offset;
-        let mut end = start.wrapping_add(blocks[order[k]].size as u64);
+        let end_of = |b: &media::SubtitleBlock| {
+            let end = b.offset.checked_add(b.size as u64);
+            end.ok_or(Unreadable)
+        };
+        let mut end = end_of(&blocks[order[k]])?;
         let mut last = k;
         while last + 1 < order.len() {
             let b = &blocks[order[last + 1]];
-            if b.offset > end && b.offset - end > 64 << 10 {
+            if b.offset > end && b.offset - end > 64 << 10 || b.offset - start > MAX_SUBTITLE_SPAN {
                 break;
             }
-            end = end.max(b.offset.wrapping_add(b.size as u64));
+            end = end.max(end_of(b)?);
             last += 1;
         }
         let span = counters
-            .read_at(file, start, end.wrapping_sub(start), false, 0)
-            .ok()?;
-        if span.len() as u64 != end.wrapping_sub(start) {
-            return None;
+            .read_at(file, start, end - start, false, 0)
+            .map_err(|_| Unreadable)?;
+        if span.len() as u64 != end - start {
+            return Err(Unreadable);
         }
         for &i in &order[k..=last] {
             let b = &blocks[i];
             let rel = (b.offset - start) as usize;
-            payloads[i] = span.get(rel..rel.checked_add(b.size as usize)?)?.to_vec();
+            let stored = rel
+                .checked_add(b.size as usize)
+                .and_then(|end| span.get(rel..end))
+                .ok_or(Unreadable)?;
+            payloads[i] = unpack(stored)?;
         }
         k = last + 1;
     }
-    Some(payloads)
+    Ok(payloads)
 }
+
+/// The largest first sample `enrich_mkv_tracks` uses.
+const MAX_FIRST_SAMPLE: u32 = 4 << 20;
 
 /// Recover DTS headers and missing HEVC configuration from the first sample.
 pub fn enrich_mkv_tracks(
@@ -385,22 +392,34 @@ pub fn enrich_mkv_tracks(
         let Some(first) = track.frames.first() else {
             continue;
         };
+        let unpack = |stored| {
+            let packing = &track.media_info.packing;
+            packing.unpack(stored, MAX_FIRST_SAMPLE as usize)
+        };
         if track.media_info.codec_id == media::CodecId::DTS {
-            if let Ok(buf) =
-                counters.read_at(file, first.offset, u64::from(first.size.min(64)), false, 0)
-            {
-                crate::mkv::derive_dts(track, &buf);
+            // The header is in the first 64 bytes; zlib only inflates whole.
+            let size = match track.media_info.packing {
+                media::Packing::Zlib => first.size.min(MAX_FIRST_SAMPLE),
+                _ => first.size.min(64),
+            };
+            if let Ok(buf) = counters.read_at(file, first.offset, u64::from(size), false, 0) {
+                if let Ok(frame) = unpack(&buf) {
+                    crate::mkv::derive_dts(track, &frame);
+                }
             }
         } else if track.media_info.codec_id == media::CodecId::HEVC
             && track.media_info.extra_data.len() == 23
             && track.media_info.extra_data[22] == 0
-            && first.size <= 4 << 20
+            && first.size <= MAX_FIRST_SAMPLE
         {
             if let Ok(buf) = counters.read_at(file, first.offset, first.size as u64, false, 0) {
-                match crate::mkv::complete_hevc_config(&track.media_info.extra_data, &buf) {
+                let completed = unpack(&buf).and_then(|frame| {
+                    crate::mkv::complete_hevc_config(&track.media_info.extra_data, &frame)
+                });
+                match completed {
                     Ok(extra) => track.media_info.extra_data = extra,
-                    // Go logs a failed recovery and serves the track with its
-                    // original (empty) configuration.
+                    // The track is served with its original (empty)
+                    // configuration.
                     Err(error) => logger.warn(
                         "vod: HEVC decoder configuration recovery failed",
                         &format!(
@@ -415,15 +434,11 @@ pub fn enrich_mkv_tracks(
     }
 }
 
-/// Estimate absent bitrates from the full frame table, with Go's wrapping arithmetic.
+/// Estimate absent bitrates from the full frame table.
 pub fn fill_bitrate(track: &mut media::Track) {
     let info = &mut track.media_info;
     if info.bitrate == 0 && info.full_duration != 0 {
-        info.bitrate = (track
-            .total_frames_size
-            .wrapping_mul(info.timescale as u64)
-            .wrapping_mul(8)
-            / info.full_duration) as u32;
+        info.bitrate = media::bitrate(track.total_frames_size, info.full_duration, info.timescale);
     }
 }
 

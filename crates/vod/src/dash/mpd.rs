@@ -71,11 +71,7 @@ struct AdaptationSet {
     id: u32,
 }
 fn compare_tracks(threshold: u32, a: &media::MediaInfo, b: &media::MediaInfo) -> bool {
-    if a.bitrate == 0
-        || b.bitrate == 0
-        || a.bitrate.wrapping_add(threshold) <= b.bitrate
-        || b.bitrate.wrapping_add(threshold) <= a.bitrate
-    {
+    if a.bitrate == 0 || b.bitrate == 0 || a.bitrate.abs_diff(b.bitrate) >= threshold {
         return false;
     }
     if a.codec_name != b.codec_name {
@@ -229,6 +225,8 @@ pub fn eac3_channel_config(layout: u64) -> u32 {
         }
     })
 }
+/// A client's expansion of a SegmentTemplate URL, for the tests.
+#[cfg(test)]
 pub fn expand_segment_template(tmpl: &str, number: u32, rep_id: &str) -> String {
     tmpl.replace("$Number$", &number.to_string())
         .replace("$RepresentationID$", rep_id)

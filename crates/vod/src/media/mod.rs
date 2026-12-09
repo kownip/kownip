@@ -18,6 +18,7 @@
 mod demuxer;
 mod framereader;
 mod limits;
+mod packing;
 mod rescale;
 
 #[cfg(test)]
@@ -30,6 +31,7 @@ mod start_tests;
 pub use demuxer::*;
 pub use framereader::*;
 pub use limits::*;
+pub use packing::*;
 pub use rescale::*;
 
 /// `CodecID` mirrors the VOD_CODEC_ID_* enum (vod/media_format.h:126-154).
@@ -88,7 +90,8 @@ impl CodecId {
 
 /// Ports VOD_CODEC_FLAG (vod/media_format.h:121).
 pub fn codec_flag(c: CodecId) -> u64 {
-    1u64.wrapping_shl((c.0 as u64).wrapping_sub(1) as u32)
+    // A codec without an id (0) has the last bit.
+    1u64.wrapping_shl(c.0.wrapping_sub(1))
 }
 
 /// Ports vod_codec_in_mask (vod/media_format.h:123).
@@ -133,7 +136,9 @@ pub fn track_mask_set_all(m: &mut TrackMask) {
 }
 
 pub fn track_mask_is_bit_set(m: &TrackMask, bit: u32) -> bool {
-    m[(bit / 64) as usize] & (1u64 << (bit % 64)) != 0
+    // The demuxers admit a 65th track; the mask has no bit for it.
+    m.get((bit / 64) as usize)
+        .is_some_and(|word| word & (1u64 << (bit % 64)) != 0)
 }
 
 pub fn track_mask_set_bit(m: &mut TrackMask, bit: u32) {
@@ -142,11 +147,8 @@ pub fn track_mask_set_bit(m: &mut TrackMask, bit: u32) {
 
 // Limit constants. Sources cited so drift is detectable by re-reading the C.
 pub const MAX_TRACK_COUNT: usize = 64; // vod/media_format.h:32
-pub const MAX_TRACK_INDEX: usize = 2; // MAX_TRACK_INDEX_LEN
 pub const MAX_FRAME_SIZE: u32 = 10 * 1024 * 1024; // vod/media_format.h:24
 pub const MAX_DURATION_SEC: u32 = 1_000_000; // vod/media_format.h:35
-pub const MAX_CLIP_DURATION: u32 = 90_000_000; // 25h  (vod/media_format.h:36)
-pub const MAX_SEQUENCE_DURATION: u32 = 864_000_000; // 10d  (vod/media_format.h:37)
 
 pub const MIN_SEGMENT_DURATION: u32 = 500; // vod/segmenter.h:11
 pub const MAX_SEGMENT_DURATION: u32 = 600_000; // vod/segmenter.h:12
@@ -155,11 +157,6 @@ pub const HLS_TIMESCALE: u32 = 90_000; // vod/hls/hls_muxer.h:13
 pub const DASH_TIMESCALE: u32 = 90_000; // vod/dash/dash_packager.h:10
 
 pub const MAX_MOOV_START_READS: usize = 4; // vod/mp4/mp4_format.c:6
-
-/// VOD_BUFFER_PADDING_SIZE with FFmpeg: 32 bytes (vod/common.h:122,
-/// AV_INPUT_BUFFER_PADDING_SIZE). Parsers may read past the end of a frame into
-/// this slack.
-pub const BUFFER_PADDING_SIZE: usize = 32;
 
 // Parse flags: vod/media_format.h:46-74. Values are the wire contract for the
 // request descriptors; the encrypted request variants differ only in these.
@@ -180,7 +177,6 @@ pub const PARSE_FLAG_FRAMES_OFFSET: u32 = 0x00080000;
 pub const PARSE_FLAG_FRAMES_IS_KEY: u32 = 0x00100000;
 pub const PARSE_FLAG_DURATION_LIMITS: u32 = 0x00200000;
 pub const PARSE_FLAG_TOTAL_SIZE_ESTIMATE: u32 = 0x00400000;
-pub const PARSE_FLAG_RELATIVE_TIMESTMPS: u32 = 0x00800000; // relative to segment
 pub const PARSE_FLAG_INITIAL_PTS_DELAY: u32 = 0x01000000;
 pub const PARSE_FLAG_KEY_FRAME_BITRATE: u32 = 0x02000000;
 
@@ -318,12 +314,21 @@ pub struct MediaInfo {
     pub avg_bitrate: u32,
     /// Video only.
     pub min_frame_duration: u32,
+    /// Video only: the frame duration the container declares, in
+    /// nanoseconds (Matroska DefaultDuration), or 0. A Matroska timescale is
+    /// usually 1 ms, so `min_frame_duration` is rounded to whole milliseconds
+    /// and a rate taken from it is wrong (V-S2: 41.708 ms becomes 42 ms, and
+    /// 23.976 fps becomes 23.809).
+    pub frame_duration_ns: u64,
 
     pub codec_id: CodecId,
     /// RFC 6381, e.g. avc1.64001f.
     pub codec_name: String,
     /// avcC / hvcC / AudioSpecificConfig / OpusHead.
     pub extra_data: Vec<u8>,
+    /// How the frames and subtitle blocks are stored in the file. `Frame` and
+    /// `SubtitleBlock` hold the stored range.
+    pub packing: Packing,
 
     // Temporary during parsing (the C keeps them in the same struct).
     pub empty_duration: i64,
@@ -388,8 +393,9 @@ pub struct Track {
     /// Optionally carries the block payloads alongside the table: the Matroska
     /// streaming parse copies them out of the frame window it already reads, so
     /// converting the cues costs no extra ReadAt (task B1c). It is parallel to
-    /// `subtitle_blocks` and None when the reader did not capture them (ISO
-    /// BMFF, or a track over the payload cap). The engine clears it after
+    /// `subtitle_blocks`, already unpacked (`MediaInfo::packing`), and None when
+    /// the reader did not capture them (ISO BMFF, or a track over the payload
+    /// cap). The engine clears it after
     /// conversion; it is deliberately not part of the index blob (a warm start
     /// carries the converted documents instead).
     pub subtitle_payloads: Option<Vec<Vec<u8>>>,
@@ -427,6 +433,65 @@ pub struct Track {
     /// is set (RTA_STSD, media_format.h:164-168); the init segment reuses it
     /// byte-for-byte so MP4 sources produce byte-identical init segments.
     pub raw_stsd: Vec<u8>,
+}
+
+impl Track {
+    /// A copy of everything but the frame table, which can have hundreds of
+    /// MB: a segment request copies only the frames of its window.
+    pub fn clone_without_frames(&self) -> Track {
+        let Track {
+            media_info,
+            uri,
+            index,
+            container_index,
+            forced,
+            subtitle_blocks,
+            subtitle_truncated,
+            subtitle_payloads,
+            frames: _,
+            frame_count,
+            key_frame_count,
+            total_frames_size,
+            total_frames_duration,
+            first_frame_index,
+            first_frame_time_offset,
+            start_shift,
+            timeline_late,
+            ffmpeg_skew,
+            edit_cut,
+            clip_start_time,
+            original_clip_time,
+            clip_from_frame_offset,
+            clip_to,
+            raw_stsd,
+        } = self;
+        Track {
+            media_info: media_info.clone(),
+            uri: uri.clone(),
+            index: *index,
+            container_index: *container_index,
+            forced: *forced,
+            subtitle_blocks: subtitle_blocks.clone(),
+            subtitle_truncated: *subtitle_truncated,
+            subtitle_payloads: subtitle_payloads.clone(),
+            frames: Vec::new(),
+            frame_count: *frame_count,
+            key_frame_count: *key_frame_count,
+            total_frames_size: *total_frames_size,
+            total_frames_duration: *total_frames_duration,
+            first_frame_index: *first_frame_index,
+            first_frame_time_offset: *first_frame_time_offset,
+            start_shift: *start_shift,
+            timeline_late: *timeline_late,
+            ffmpeg_skew: *ffmpeg_skew,
+            edit_cut: *edit_cut,
+            clip_start_time: *clip_start_time,
+            original_clip_time: *original_clip_time,
+            clip_from_frame_offset: *clip_from_frame_offset,
+            clip_to: *clip_to,
+            raw_stsd: raw_stsd.clone(),
+        }
+    }
 }
 
 /// Ports media_track_array_t (vod/media_format.h:313-318).
@@ -576,8 +641,8 @@ pub fn start_at_first_video_frame(tracks: &mut [Track]) -> Vec<usize> {
     let mut dts = video.first_frame_time_offset;
     let mut origin = u64::MAX;
     for f in video.frames.iter().take(32) {
-        origin = origin.min(dts.wrapping_add(f.pts_delay as u64));
-        dts = dts.wrapping_add(f.duration as u64);
+        origin = origin.min(dts + f.pts_delay as u64);
+        dts += f.duration as u64;
     }
     for (i, t) in tracks.iter_mut().enumerate() {
         let ascale = t.media_info.timescale as u64;
@@ -586,7 +651,7 @@ pub fn start_at_first_video_frame(tracks: &mut [Track]) -> Vec<usize> {
             let mut n = 0;
             let mut cut = 0u64;
             for f in &t.frames {
-                let pts = start.wrapping_add(f.pts_delay as u64);
+                let pts = start + f.pts_delay as u64;
                 // A 1 ms tolerance: the rounding of the common shift can put a
                 // frame that presents with the video a fraction of a ms early.
                 if (pts as u128 * 1000 + ascale as u128) * (vscale as u128)
@@ -594,7 +659,7 @@ pub fn start_at_first_video_frame(tracks: &mut [Track]) -> Vec<usize> {
                 {
                     break;
                 }
-                start = start.wrapping_add(f.duration as u64);
+                start += f.duration as u64;
                 cut += f.duration as u64;
                 n += 1;
             }
@@ -650,11 +715,10 @@ pub fn start_at_first_video_frame(tracks: &mut [Track]) -> Vec<usize> {
 pub fn shift_tracks(tracks: &mut [Track], shifts: &[u64], origin: Option<&[u64]>) -> u64 {
     let mut late_us = 0u64;
     for (i, (t, &shift)) in tracks.iter().zip(shifts).enumerate() {
-        let scale = t.media_info.timescale as u64;
+        let scale = t.media_info.timescale;
         let first = origin.map_or(t.first_frame_time_offset, |o| o[i]);
         if shift > first && scale != 0 {
-            let need = shift - first;
-            late_us = late_us.max(need.wrapping_mul(1_000_000).div_ceil(scale));
+            late_us = late_us.max(mul_div_ceil(shift - first, 1_000_000, scale));
         }
     }
     if late_us == 0 && shifts.iter().all(|&s| s == 0) {
@@ -662,17 +726,15 @@ pub fn shift_tracks(tracks: &mut [Track], shifts: &[u64], origin: Option<&[u64]>
     }
     let late_ms = late_us.div_ceil(1000) as i64;
     for (t, &shift) in tracks.iter_mut().zip(shifts) {
-        let scale = t.media_info.timescale as u64;
-        let late = (late_us * scale).div_ceil(1_000_000);
+        let scale = t.media_info.timescale;
+        let late = mul_div_ceil(late_us, scale, 1_000_000);
         t.timeline_late = late;
-        t.first_frame_time_offset = t
-            .first_frame_time_offset
-            .wrapping_add(late)
-            .wrapping_sub(shift);
+        // A window's first frame can be before the file's `origin`.
+        t.first_frame_time_offset = (t.first_frame_time_offset + late).saturating_sub(shift);
         if !t.subtitle_blocks.is_empty() && scale != 0 {
             let delta = late_ms - rescale_time(shift, t.media_info.timescale, 1000) as i64;
             for b in &mut t.subtitle_blocks {
-                b.start_ms = (b.start_ms as i64 + delta).max(0) as u32;
+                b.start_ms = frame_ticks((b.start_ms as i64 + delta).max(0) as u64);
             }
         }
     }

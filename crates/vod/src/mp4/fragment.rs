@@ -70,6 +70,19 @@ fn write_trun_header(w: &mut BoxWriter, offset: u64, count: usize, video: bool, 
     w.u32(count as u32);
     w.u32(offset as u32);
 }
+/// The trun composition offset, a signed number in two's complement.
+fn composition_offset(f: &media::Frame, initial: u32) -> u32 {
+    f.pts_delay.wrapping_sub(initial)
+}
+/// The boxes have 32 bits for their sizes.
+fn fragment_size(moof: u64, mdat: u64) -> Result<u32, Error> {
+    u32::try_from(moof + mdat).map_err(|_| {
+        Error::new(format!(
+            "mp4: a fragment of {} bytes is too big",
+            moof + mdat
+        ))
+    })
+}
 #[derive(Clone, Copy)]
 pub(super) struct Run {
     pub(super) track: usize,
@@ -99,7 +112,7 @@ pub(super) fn interleave(tracks: &[FragmentTrack]) -> (Vec<Run>, Vec<(usize, usi
                 best = Some(i);
                 bar = next[i];
                 if selected != Some(i) {
-                    bar = bar.wrapping_add(tracks[i].info.timescale as u64 / 4);
+                    bar += tracks[i].info.timescale as u64 / 4;
                 }
             }
         }
@@ -118,9 +131,9 @@ pub(super) fn interleave(tracks: &[FragmentTrack]) -> (Vec<Run>, Vec<(usize, usi
         runs[open_run[i]].count += 1;
         order.push((i, pos[i]));
         last_size[i] = f.size as u64;
-        last_end[i] = offset.wrapping_add(f.size as u64);
+        last_end[i] = offset + f.size as u64;
         offset = last_end[i];
-        next[i] = next[i].wrapping_add(f.duration as u64);
+        next[i] += f.duration as u64;
         pos[i] += 1;
     }
     (runs, order, offset)
@@ -141,8 +154,8 @@ fn single_track_header(p: &FragmentParams) -> Result<(Vec<u8>, u64), Error> {
     let mut bytes = 0u64;
     let mut duration = 0u64;
     for f in &t.frames {
-        bytes = bytes.wrapping_add(f.size as u64);
-        duration = duration.wrapping_add(f.duration as u64);
+        bytes += f.size as u64;
+        duration += f.duration as u64;
     }
     let tfdt64 = t.earliest_presentation_time > u32::MAX as u64;
     let tfhd = if p.sample_description_index > 0 {
@@ -152,15 +165,11 @@ fn single_track_header(p: &FragmentParams) -> Result<(Vec<u8>, u64), Error> {
     };
     let tfdt = if tfdt64 { 20 } else { 16 };
     let moof_size = 8 + 16 + 8 + tfhd + tfdt + 20 + t.frames.len() as u64 * trun_entry_size(video);
-    let mdat_size = 8u64.wrapping_add(bytes);
+    let mdat_size = 8 + bytes;
+    let size = fragment_size(moof_size, mdat_size)?;
     let mut w = BoxWriter::default();
     w.bytes(if p.version >= 2 { STYP_V2 } else { STYP_V1 });
-    write_sidx(
-        &mut w,
-        p.earliest_presentation_time,
-        duration,
-        moof_size.wrapping_add(mdat_size) as u32,
-    );
+    write_sidx(&mut w, p.earliest_presentation_time, duration, size);
     let moof = w.begin(b"moof");
     write_mfhd(&mut w, p.segment_index);
     let traf = w.begin(b"traf");
@@ -178,7 +187,7 @@ fn single_track_header(p: &FragmentParams) -> Result<(Vec<u8>, u64), Error> {
         w.u32(f.size);
         if video {
             w.u32(if f.key_frame != 0 { 0 } else { 0x10000 });
-            w.u32(f.pts_delay.wrapping_sub(p.initial_pts_delay));
+            w.u32(composition_offset(f, p.initial_pts_delay));
         }
     }
     w.end(traf, b"traf");
@@ -204,7 +213,8 @@ fn multi_track_header(p: &FragmentParams) -> Result<(Vec<u8>, u64), Error> {
             moof_size += 20 + r.count as u64 * trun_entry_size(video);
         }
     }
-    let mdat_size = 8u64.wrapping_add(bytes);
+    let mdat_size = 8 + bytes;
+    fragment_size(moof_size, mdat_size)?;
     let base = moof_size + 8;
     let mut w = BoxWriter::default();
     let moof = w.begin(b"moof");
@@ -225,7 +235,7 @@ fn multi_track_header(p: &FragmentParams) -> Result<(Vec<u8>, u64), Error> {
         for r in &by_track[i] {
             write_trun_header(
                 &mut w,
-                base.wrapping_add(r.offset),
+                base + r.offset,
                 r.count,
                 video,
                 if video { 1 } else { 0 },
@@ -239,7 +249,7 @@ fn multi_track_header(p: &FragmentParams) -> Result<(Vec<u8>, u64), Error> {
                     } else {
                         0x01010000
                     });
-                    w.u32(f.pts_delay.wrapping_sub(initial));
+                    w.u32(composition_offset(f, initial));
                 }
             }
         }
@@ -259,12 +269,12 @@ pub fn write_fragment(
     w.write(&header)?;
     if p.tracks.len() == 1 {
         for f in &p.tracks[0].frames {
-            w.write(&r.read_frame(f)?)?;
+            w.write(r.read_frame(f)?)?;
         }
     } else {
         let (_, order, _) = interleave(&p.tracks);
         for (t, i) in order {
-            w.write(&r.read_frame(&p.tracks[t].frames[i])?)?;
+            w.write(r.read_frame(&p.tracks[t].frames[i])?)?;
         }
     }
     Ok(())

@@ -89,6 +89,7 @@ impl Database {
             dialect: Dialect::SQLite,
         })
     }
+    #[cfg(any(test, feature = "test-support"))]
     pub fn sqlite_memory() -> Result<Self> {
         let conn = rusqlite::Connection::open_in_memory().map_err(db_error)?;
         Ok(Self {

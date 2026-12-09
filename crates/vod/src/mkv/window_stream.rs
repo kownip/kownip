@@ -15,6 +15,9 @@ pub trait WindowReader {
     }
 }
 const READ_WINDOW_CHUNK: u64 = 8 << 20;
+/// The largest block (or block group) that is read: its size comes from the
+/// file, and a file can be one block.
+pub(super) const MAX_ELEMENT_READ: u64 = 64 << 20;
 struct WindowStream<'a> {
     reader: &'a mut dyn WindowReader,
     start: u64,
@@ -29,7 +32,7 @@ impl<'a> WindowStream<'a> {
         Self {
             reader,
             start,
-            end: start.wrapping_add(size),
+            end: start + size,
             chunk: if chunk == 0 { READ_WINDOW_CHUNK } else { chunk },
             buf: vec![],
             buf_off: 0,
@@ -40,7 +43,10 @@ impl<'a> WindowStream<'a> {
         if need == 0 {
             return Ok(&[]);
         }
-        if off < self.start || off.wrapping_add(need) > self.end {
+        if need > MAX_ELEMENT_READ {
+            return Err(bad("mkv frame window: the element is too large"));
+        }
+        if off < self.start || off + need > self.end {
             return Err(bad(&format!(
                 "mkv frame window: read [{off},+{need}) outside [{},{} )",
                 self.start, self.end
@@ -49,12 +55,12 @@ impl<'a> WindowStream<'a> {
         }
         if self.buf_len > 0
             && off >= self.buf_off
-            && off.wrapping_add(need) <= self.buf_off.wrapping_add(self.buf_len as u64)
+            && off + need <= self.buf_off + self.buf_len as u64
         {
             let rel = (off - self.buf_off) as usize;
             return Ok(&self.buf[rel..rel + need as usize]);
         }
-        let keep = if off >= self.buf_off && off < self.buf_off.wrapping_add(self.buf_len as u64) {
+        let keep = if off >= self.buf_off && off < self.buf_off + self.buf_len as u64 {
             let rel = (off - self.buf_off) as usize;
             self.buf.copy_within(rel..self.buf_len, 0);
             self.buf_len - rel
@@ -86,7 +92,7 @@ impl<'a> WindowStream<'a> {
         let payload = pos + n as u64;
         let size = if ebml::is_unknown_size(val, n) {
             end - payload
-        } else if payload.wrapping_add(val) > end {
+        } else if payload + val > end {
             if !truncate {
                 return Err(Error::wrap(format!("ebml: bad data: ebml_read_size: size greater than the remaining stream bytes: {}", *ebml::ERR_BAD_DATA), &ebml::ERR_BAD_DATA));
             }
@@ -136,6 +142,7 @@ pub(super) fn parse_frame_window_stream_with(
         let (id, n) = stream.read_id(pos, stream.end)?;
         let (size, payload) = stream.read_size(pos + n as u64, stream.end, id == ID_CLUSTER)?;
         if id == ID_CLUSTER {
+            parser.cluster_start = pos;
             let mut tc = 0;
             match parse_cluster_stream(&mut parser, &mut stream, payload, payload + size, &mut tc) {
                 Ok(()) => parser.cluster_tcs.push(tc),
@@ -145,6 +152,9 @@ pub(super) fn parse_frame_window_stream_with(
         }
         pos = payload + size;
     }
+    // The end key's leading pictures lie past the window.
+    let held = &stream.buf[..stream.buf_len];
+    parser.peek_end_lead(md, held, stream.buf_off, Some(&mut *stream.reader))?;
     parser.finish_tracks(&md.default_durs);
     let mins = parser.min_pts_delays();
     let late_us = parser.apply_to(md);

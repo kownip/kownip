@@ -16,6 +16,15 @@ fn uint(v: u64) -> Vec<u8> {
     b[p..].to_vec()
 }
 fn video(default: Option<u64>, name: Option<&str>, forced: u64, transfer: u64) -> Vec<u8> {
+    video_at(default, name, forced, transfer, 33333333)
+}
+fn video_at(
+    default: Option<u64>,
+    name: Option<&str>,
+    forced: u64,
+    transfer: u64,
+    default_duration: u64,
+) -> Vec<u8> {
     let mut v = elem(ID_VIDEO_PIXEL_WIDTH, &uint(640));
     v.extend(elem(ID_VIDEO_PIXEL_HEIGHT, &uint(360)));
     v.extend(elem(
@@ -27,7 +36,7 @@ fn video(default: Option<u64>, name: Option<&str>, forced: u64, transfer: u64) -
         (ID_TRACK_TYPE, uint(1)),
         (ID_TRACK_CODEC_ID, b"V_MPEG4/ISO/AVC".to_vec()),
         (ID_TRACK_CODEC_PRIVATE, vec![1]),
-        (ID_TRACK_DEFAULT_DURATION, uint(33333333)),
+        (ID_TRACK_DEFAULT_DURATION, uint(default_duration)),
         (ID_TRACK_LANGUAGE, b"und".to_vec()),
         (ID_TRACK_FLAG_FORCED, uint(forced)),
         (ID_TRACK_VIDEO, v),
@@ -188,10 +197,13 @@ fn gop_size_limit() {
         state: 0,
         start_time: 0,
         end_time: 0,
-        max_frames: 0,
+        frames_left: 0,
+        max_time: u32::MAX as u64,
         cluster_tcs: vec![],
+        cluster_start: 0,
         pinned_min: None,
         raw: false,
+        starts_late: false,
     };
     let block = [0x81, 0, 0, 0];
     for _ in 0..601 {
@@ -296,5 +308,235 @@ fn subtitle_codec_mapping() {
         assert_eq!(t.index, i as u32);
         assert_eq!(info.format, 0);
         assert!(info.video.is_none() && info.audio.is_none());
+    }
+}
+
+/// A TrackEntry of `typ` and `codec` with `encodings` as its ContentEncodings.
+fn encoded_track(number: u64, typ: u64, codec: &str, encodings: &[Vec<u8>]) -> Vec<u8> {
+    let mut fields = elem(ID_TRACK_NUMBER, &uint(number));
+    fields.extend(elem(ID_TRACK_TYPE, &uint(typ)));
+    fields.extend(elem(ID_TRACK_CODEC_ID, codec.as_bytes()));
+    fields.extend(elem(ID_TRACK_CODEC_PRIVATE, &[0x11, 0x90]));
+    fields.extend(elem(ID_TRACK_DEFAULT_DURATION, &uint(33333333)));
+    if !encodings.is_empty() {
+        let list: Vec<u8> = encodings
+            .iter()
+            .flat_map(|e| elem(ID_CONTENT_ENCODING, e))
+            .collect();
+        fields.extend(elem(ID_CONTENT_ENCODINGS, &list));
+    }
+    elem(ID_TRACK_ENTRY, &fields)
+}
+fn build(entries: &[Vec<u8>]) -> Result<Vec<media::Track>, crate::error::Error> {
+    let raw = parse_tracks(&entries.concat())?;
+    build_tracks(&raw, 1000, 12000, &params(), &SourceTags::default())
+}
+const AVC: &str = "V_MPEG4/ISO/AVC";
+/// ContentEncodingType 1 with AES.
+fn encryption() -> Vec<u8> {
+    let mut e = elem(ID_CONTENT_ENCODING_TYPE, &uint(1));
+    e.extend(elem(ID_CONTENT_ENCRYPTION, &elem(0x47E1, &uint(5))));
+    e
+}
+/// Header stripping, with ContentEncodingType written or left at its default.
+fn compression(explicit_type: bool) -> Vec<u8> {
+    let mut e = Vec::new();
+    if explicit_type {
+        e.extend(elem(ID_CONTENT_ENCODING_TYPE, &uint(0)));
+    }
+    let mut settings = elem(0x4254, &uint(3));
+    settings.extend(elem(0x4255, &[0]));
+    e.extend(elem(0x5034, &settings));
+    e
+}
+#[test]
+fn encrypted_video_or_audio_refuses_the_file() {
+    let type_only = elem(ID_CONTENT_ENCODING_TYPE, &uint(1));
+    let no_type = elem(ID_CONTENT_ENCRYPTION, &elem(0x47E1, &uint(5)));
+    for encodings in [
+        vec![encryption()],
+        vec![type_only],
+        vec![no_type],
+        vec![compression(true), encryption()],
+        vec![encryption(), compression(true)],
+        vec![encryption(), compression(false)],
+    ] {
+        let clear_audio = encoded_track(2, 2, "A_AAC", &[]);
+        let video = encoded_track(1, 1, AVC, &encodings);
+        assert!(build(&[video, clear_audio])
+            .unwrap_err()
+            .is(&media::ERR_PROTECTED));
+        let clear_video = encoded_track(1, 1, AVC, &[]);
+        let audio = encoded_track(2, 2, "A_AAC", &encodings);
+        assert!(build(&[clear_video, audio])
+            .unwrap_err()
+            .is(&media::ERR_PROTECTED));
+    }
+}
+#[test]
+fn encrypted_subtitle_is_left_out_alone() {
+    let tracks = build(&[
+        encoded_track(1, 1, AVC, &[]),
+        encoded_track(2, 0x11, "S_TEXT/UTF8", &[encryption()]),
+        encoded_track(3, 0x11, "S_TEXT/UTF8", &[]),
+    ])
+    .unwrap();
+    let got: Vec<_> = tracks
+        .iter()
+        .map(|t| (t.media_info.track_id, t.index, t.container_index))
+        .collect();
+    assert_eq!(got, [(1, 0, 0), (3, 0, 2)]);
+}
+#[test]
+fn compressed_tracks_are_not_protected() {
+    let empty = Vec::new();
+    for encoding in [compression(true), compression(false), empty] {
+        let tracks = build(&[
+            encoded_track(1, 1, AVC, std::slice::from_ref(&encoding)),
+            encoded_track(2, 2, "A_AAC", std::slice::from_ref(&encoding)),
+            encoded_track(3, 0x11, "S_TEXT/UTF8", std::slice::from_ref(&encoding)),
+        ])
+        .unwrap();
+        assert_eq!(tracks.len(), 3);
+    }
+}
+#[test]
+fn malformed_content_encodings_are_a_parse_error() {
+    let overlong_type = elem(ID_CONTENT_ENCODING_TYPE, &[0; 9]);
+    let child_past_its_parent = vec![0x50, 0x33, 0x84, 1];
+    let huge_size = vec![0x50, 0x35, 0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xfe];
+    let cut_id = vec![0x50];
+    for bad in [overlong_type, child_past_its_parent, huge_size, cut_id] {
+        let err = build(&[encoded_track(1, 1, AVC, std::slice::from_ref(&bad))]).unwrap_err();
+        assert!(err.is(&crate::ebml::ERR_BAD_DATA), "{bad:x?}: {err}");
+    }
+}
+
+/// A ContentEncoding of the frames with ContentCompAlgo `algo`.
+fn compression_algo(algo: u64) -> Vec<u8> {
+    elem(
+        ID_CONTENT_COMPRESSION,
+        &elem(ID_CONTENT_COMP_ALGO, &uint(algo)),
+    )
+}
+#[test]
+fn unsupported_compression_is_refused() {
+    const BZLIB: u64 = 1;
+    const LZO: u64 = 2;
+    let unknown_type = elem(ID_CONTENT_ENCODING_TYPE, &uint(2));
+    for encodings in [
+        vec![compression_algo(BZLIB)],
+        vec![compression_algo(LZO)],
+        vec![compression_algo(4)],
+        vec![unknown_type],
+        vec![compression(true), compression(true)],
+    ] {
+        for refused in [
+            encoded_track(1, 1, AVC, &encodings),
+            encoded_track(1, 2, "A_AAC", &encodings),
+        ] {
+            let err = build(&[refused]).unwrap_err();
+            assert!(err.is(&media::ERR_UNSUPPORTED_COMPRESSION), "{err}");
+        }
+        // A subtitle track, or a track vod does not serve, does not stop the file.
+        let tracks = build(&[
+            encoded_track(1, 1, AVC, &[]),
+            encoded_track(2, 2, "A_UNKNOWN", &encodings),
+            encoded_track(3, 0x11, "S_TEXT/UTF8", &encodings),
+            encoded_track(4, 0x11, "S_TEXT/UTF8", &[]),
+        ])
+        .unwrap();
+        let got: Vec<_> = tracks
+            .iter()
+            .map(|t| (t.media_info.track_id, t.index))
+            .collect();
+        assert_eq!(got, [(1, 0), (4, 0)]);
+    }
+}
+#[test]
+fn packing_follows_the_content_encoding() {
+    use media::Packing;
+    let private = [0x11, 0x90];
+    let packed = |scope: u64, stored: &[u8], algo: &[u8]| {
+        let encoding = [
+            elem(ID_CONTENT_ENCODING_SCOPE, &uint(scope)),
+            elem(ID_CONTENT_COMPRESSION, algo),
+        ];
+        let mut fields = elem(ID_TRACK_NUMBER, &uint(1));
+        fields.extend(elem(ID_TRACK_TYPE, &uint(2)));
+        fields.extend(elem(ID_TRACK_CODEC_ID, b"A_AAC"));
+        // The encodings can come before what they apply to.
+        fields.extend(elem(
+            ID_CONTENT_ENCODINGS,
+            &elem(ID_CONTENT_ENCODING, &encoding.concat()),
+        ));
+        fields.extend(elem(ID_TRACK_CODEC_PRIVATE, stored));
+        let tracks = build(&[elem(ID_TRACK_ENTRY, &fields)]).unwrap();
+        let info = tracks.into_iter().next().map(|t| t.media_info);
+        info.map(|i| (i.packing, i.extra_data, i.audio.unwrap().channels))
+    };
+    let zlib = crate::mkv::repack::zlib(&private);
+    let strip = [
+        elem(ID_CONTENT_COMP_ALGO, &uint(3)),
+        elem(ID_CONTENT_COMP_SETTINGS, &private[..1]),
+    ]
+    .concat();
+    let no_settings = elem(ID_CONTENT_COMP_ALGO, &uint(3));
+    let stripped = Packing::Strip(private[..1].to_vec());
+    for (scope, stored, algo, want) in [
+        (1, &private[..], &[][..], Packing::Zlib),
+        (2, &zlib, &[], Packing::None),
+        (3, &zlib, &[], Packing::Zlib),
+        (1, &private, &strip, stripped.clone()),
+        (3, &private[1..], &strip, stripped),
+        (3, &private, &no_settings, Packing::None),
+    ] {
+        let got = packed(scope, stored, algo);
+        assert_eq!(got, Some((want, private.to_vec(), 2)), "scope {scope}");
+    }
+    // A CodecPrivate that does not inflate is absent, and AAC needs one.
+    assert_eq!(packed(2, &private, &[]), None);
+    // An absent one is not the stripped prefix.
+    assert_eq!(packed(3, &[], &strip), None);
+
+    // Without ContentEncodingScope, or anything else: zlib frames.
+    let tracks = build(&[encoded_track(1, 2, "A_AAC", &[Vec::new()])]).unwrap();
+    assert_eq!(tracks[0].media_info.packing, Packing::Zlib);
+    let tracks = build(&[encoded_track(1, 2, "A_AAC", &[])]).unwrap();
+    assert_eq!(tracks[0].media_info.packing, Packing::None);
+}
+
+/// V-S2: a 23.976 fps Matroska track declares DefaultDuration 41708333 ns. Its
+/// 1 ms timescale rounds that to 42 ticks, and FRAME-RATE taken from the
+/// ticks said 23.809 (the reference says the same). ffprobe and the
+/// declaration say 24000/1001, so the rate comes from the nanoseconds.
+#[test]
+fn frame_rate_comes_from_the_declared_nanosecond_duration() {
+    for (ns, ticks, want) in [
+        (41_708_333u64, 42u32, "23.976"),
+        (33_333_333, 33, "30.000"),
+        (40_000_000, 40, "25.000"),
+        (16_683_333, 17, "59.940"),
+    ] {
+        let entry = video_at(None, None, 0, 1, ns);
+        let raw = parse_tracks(&entry).unwrap();
+        let tracks = build_tracks(&raw, 1000, 12021, &params(), &SourceTags::default()).unwrap();
+        let info = &tracks[0].media_info;
+        assert_eq!(
+            (info.min_frame_duration, info.frame_duration_ns),
+            (ticks, ns)
+        );
+        let milli = media::frame_rate_milli(
+            info.timescale,
+            info.min_frame_duration,
+            info.frame_duration_ns,
+        );
+        assert_eq!(
+            format!("{}.{:03}", milli / 1000, milli % 1000),
+            want,
+            "{ns} ns"
+        );
+        let track = crate::hls::track_from_media_info(info, 0, "avc1.42c01e", false);
+        assert_eq!(track.frame_duration_ns, ns);
     }
 }

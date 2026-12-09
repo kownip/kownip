@@ -1,46 +1,31 @@
 //! The supported embedding entry point: `Engine`, its options, the public DTOs
-//! and the capability rules (Go's package `vod`).
+//! and the capability rules.
 //!
-//! Everything else in this crate mirrors `internal/`, which Go's import rules
-//! keep unreachable from another module. This module is what a caller (moss)
+//! This module is what a caller (moss)
 //! uses: `Engine::new` returns an engine whose handler serves the same URL
-//! grammar and the same bytes as the vod binary.
+//! grammar that the tests check.
 pub use crate::source::{File, Id, Source};
 
-// Go's root package aliases these values, so an embedder writes
-// `vod.ErrUnauthorized` rather than reaching into an internal error package.
-// The Rust spelling is `vod::api::ERR_UNAUTHORIZED`; `Error::is` is `errors.Is`.
-pub use crate::source::httpfile::ERR_RANGE_UNSUPPORTED;
 pub use crate::source::ERR_NOT_FOUND;
 pub use crate::verr::{
     ERR_FORBIDDEN, ERR_UNAUTHORIZED, ERR_UNSUPPORTED_CODEC, ERR_UNSUPPORTED_FORMAT,
 };
 
-/// The request and response values `Handler::handle` takes and returns (Go's
-/// `*http.Request` / `http.ResponseWriter`); re-exported so an embedder never
-/// has to name the engine's internal `httpx` module.
-pub use crate::httpx::{
-    AuthorizerRequest, Headers, Request, RequestCompletion, Response, WireError, WriteOutcome,
-    ERR_COMPLETION_DROPPED,
-};
+/// The request and response values `Handler::handle` takes and returns.
+pub use crate::httpx::{AuthorizerRequest, Headers, Request, Response};
 
 /// How far before a seek target a client fetches the segmented subtitles
 /// (`seg-K-tN.ass`, and `seg-K-tN.vtt` of a Cues-loaded Matroska file): a
 /// segment holds the cues that start in it.
 pub use crate::httpx::SUBTITLE_LOOKBACK_MS;
 
-/// Go's `context.Context` and the `context.CancelFunc` pair, re-exported
-/// because a request carries one: Go's server hands `ServeHTTP` a request
-/// whose context it cancels when the client disconnects, and an embedding
-/// server does the same by putting a cancelable child in
-/// [`Request::context`] and keeping the matching [`CancelFunc`] in its
-/// transport. See [`Handler::serve`](engine::Handler::serve) for the contract.
+/// A request carries a context: the embedding server puts a cancelable child in
+/// [`Request::context`] and cancels it when the client disconnects. See
+/// [`Handler::handle`](engine::Handler::handle).
 pub use crate::context::{CancelFunc, Context};
 
 pub mod types;
 pub use types::*;
-
-pub mod json;
 
 pub mod capability;
 pub use capability::*;

@@ -1,4 +1,4 @@
-# Test harness for the vod server.
+# Test harness for vod.
 #
 #   make corpus-verify check every pin in tests/corpus/files.sha256
 #   make corpus-restore copy the pinned files from the corpus cache, verified
@@ -20,7 +20,8 @@
 #   make selftest             prove the verifier detects injected faults
 #   make check-verifier       unit-test the verifier's init-segment gate
 #   make ci                   the whole reference-facing gate in one command
-#   make ci-server BASE=http://...  ... plus the vod-server sweep against a live port
+#   make ci-server BASE=http://...  ... plus the vod sweep against a running test server
+#                             (`make test-server` in the repo root builds it)
 #   make rust-test            run the cargo tests with the pinned corpus
 #   make check-subtitles      assert the served WebVTT manifests and payloads (H2)
 #   make check-webm           verify WebM timing against the ffmpeg oracle (H1)
@@ -174,12 +175,12 @@ editlist-restore:
 	@$(MAKE) --no-print-directory editlist-verify
 
 # vod (edit lists honoured, the default) against the edit-list goldens. Pass
-# BASE=http://127.0.0.1:<port> of a vod started with -root over the corpus MP4s
+# BASE=http://127.0.0.1:<port> of a vod-test-server started with -root over the corpus MP4s
 # plus tests/corpus/editlist. Timestamps may differ from the reference by one
 # constant per track (--timing-tolerant); samples must be identical. Known
 # failures: hevc_aac.mp4 (also fails the old goldens).
 check-goldens-editlist:
-	@test -n "$(BASE)" || { echo "check-goldens-editlist: pass BASE=http://127.0.0.1:<port> (a running vod server)"; exit 2; }
+	@test -n "$(BASE)" || { echo "check-goldens-editlist: pass BASE=http://127.0.0.1:<port> (a running vod-test-server)"; exit 2; }
 	@python3 $(HERE)/verifier/verify_goldens.py --timing-tolerant $(BASE) $(HERE)/goldens/editlist/reference
 
 selftest:
@@ -231,7 +232,9 @@ check-reference-mkv:
 # container". Deliberately NOT part of ci: the golden comparison against the vod
 # server stays a visible, explained result, never a green lie.
 #
-# `make ci-server BASE=http://127.0.0.1:<port>` adds the vod-server gates: the
+# `make ci-server BASE=http://127.0.0.1:<port>` adds the gates of vod itself,
+# against a running target/release/vod-test-server (`make test-server` in the
+# repo root builds it; start it with -ignore-edit-list): the
 # fixture sweep with the known-reference-defect list enabled, plus two grammar
 # checks. That is the acceptance gate for the port itself.
 # ---------------------------------------------------------------------------
@@ -250,7 +253,7 @@ ci-guard:
 	done
 
 ci-server: ci
-	@test -n "$(BASE)" || { echo "ci-server: pass BASE=http://127.0.0.1:<port> (a running vod server)"; exit 2; }
+	@test -n "$(BASE)" || { echo "ci-server: pass BASE=http://127.0.0.1:<port> (a running vod-test-server)"; exit 2; }
 	@# No KNOWN_REFERENCE_DEFECTS here: that flag buckets the REFERENCE's defects.
 	@# vod is expected to PASS them, so any failure must stay a failure.
 	@REFERENCE_MKV=1 BASE=$(BASE) bash $(HERE)/run_reference.sh
@@ -285,7 +288,7 @@ check-subtitles:
 	@python3 $(HERE)/verifier/verify_subtitles.py --base http://127.0.0.1:$(REF_PORT)
 
 check-subtitles-server:
-	@test -n "$(BASE)" || { echo "check-subtitles-server: pass BASE=http://127.0.0.1:<port> (a running vod server)"; exit 2; }
+	@test -n "$(BASE)" || { echo "check-subtitles-server: pass BASE=http://127.0.0.1:<port> (a running vod-test-server)"; exit 2; }
 	@python3 $(HERE)/verifier/verify_subtitles.py --base $(BASE)
 
 # The oracle's static file server is needed by check-webm and check-player (they
@@ -301,7 +304,7 @@ check-webm:
 	@python3 $(HERE)/verifier/verify_timing.py "http://127.0.0.1:$(PORT)/vp9_opus.mkv/dash/manifest.mpd" --max-segments 8
 
 # H5: decode every stream with ffmpeg (the player), frame-account against the
-# source, and check A/V sync. Builds and serves the vod server on its own port.
+# source, and check A/V sync. Builds vod-test-server and runs it on its own port.
 check-player:
 	@bash $(HERE)/player/run.sh
 
@@ -314,7 +317,7 @@ check-player-url:
 	@test -n "$(URL)" || { echo "usage: make check-player-url URL=http://host/index.m3u8"; exit 2; }
 	@python3 $(HERE)/player/validate_playback.py "$(URL)"
 
-# H6: the scoreboard. GO_BASE must point at a running vod server; without one the
+# H6: the scoreboard. GO_BASE must point at a running vod-test-server; without one the
 # vod rows report UNMEASURED (never a silent pass).
 GO_BASE ?= http://127.0.0.1:8080
 scoreboard:
@@ -334,7 +337,7 @@ record-parity:
 # The reference runs vod_ignore_edit_list on, so start the vod under test with
 # -ignore-edit-list for a like-for-like comparison (same for ci-server).
 check-parity:
-	@test -n "$(BASE)" || { echo "check-parity: pass BASE=http://127.0.0.1:<port> (a running vod server)"; exit 2; }
+	@test -n "$(BASE)" || { echo "check-parity: pass BASE=http://127.0.0.1:<port> (a running vod-test-server)"; exit 2; }
 	@python3 $(HERE)/parity/probe_matrix.py compare --base $(BASE) \
 		--golden $(HERE)/parity/goldens/reference.json
 

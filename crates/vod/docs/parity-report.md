@@ -114,6 +114,8 @@ Parity testing found things no timing check could see. In order of discovery:
 | WebM video does not decode (rc=183) | ffmpeg on its init+fragment | spec-correct, decodable WebM; unknown-size `Segment` (**D9/D10**) |
 | `elst` failures fail open | measured | fail closed (**D4**) |
 | Metadata cache serves stale bytes | reproduced twice | faithful by default, `-cache-validate` opt-in (**D5**) |
+| An audio track without a bit depth (Matroska AAC has no `BitDepth`) gets `samplesize` 0 in the synthesised `mp4a`/`fLaC`/`ac-3` entry | Chrome's MSE refuses the init (`CHUNK_DEMUXER_ERROR_APPEND_FAILED`; it accepts 8, 16, 24 and 32) | `samplesize` 16, the ISO 14496-12 template value (2026-12-09). Only synthesised entries (MKV sources); no golden or parity row has one |
+| HLS `FRAME-RATE` for an MKV source is the 1 ms timescale divided by the rounded duration, so 23.976 fps reads 23.809 and 30 fps reads 30.303 | ffprobe reports 23.976 and 30 | `FRAME-RATE` from `DefaultDuration` in nanoseconds (`MediaInfo::frame_duration_ns`): 23.976 says 23.976 and 30 fps says 30.000; ffprobe agrees (2026-12-09). MKV sources only |
 
 ## 6. Deliberate divergences in byte output
 
@@ -148,7 +150,8 @@ Each is an entry in `docs/backlog.md`.
 
 ```bash
 # oracles (assumed running): :8001 reference, :8002 MKV reference, :18080 ffmpeg
-go run ./cmd/vod -root tests/corpus/files -listen 127.0.0.1:8004   # the port
+make test-server
+target/release/vod-test-server -root tests/corpus/files -listen 127.0.0.1:8004 -ignore-edit-list   # the port
 
 make -C tests record-parity                       # re-record from :8001 (only after corpus changes)
 make -C tests check-parity BASE=http://127.0.0.1:8004

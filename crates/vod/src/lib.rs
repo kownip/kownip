@@ -16,19 +16,18 @@
 
 #[macro_use]
 pub mod error;
+#[cfg(test)]
+mod alloc_count;
 pub mod capability;
 pub mod codec;
 pub mod context;
 pub mod ebml;
-pub(crate) mod goflate;
-pub mod gofmt;
-pub mod goos;
 pub mod gotime;
 pub mod localtime;
+pub(crate) mod lru;
 pub mod media;
+pub(crate) mod poison;
 pub mod source;
-/// Go's package-level aliases: `vod.Source`, `vod.File` (and the byte-oriented
-/// `vod.Id` that replaces Go's `string` ID).
 pub use source::{File, Id, Source};
 pub mod verr;
 

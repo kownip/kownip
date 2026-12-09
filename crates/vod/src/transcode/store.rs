@@ -1,8 +1,8 @@
 //! Segment cache for transcoded output. Readers hold references across eviction.
 use crate::error::{Error, Result};
+use crate::lru::LruMap;
 use crate::transcode::log::Logger;
 use std::{
-    collections::{HashMap, VecDeque},
     fs::{self, File},
     io::{self, Cursor, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
@@ -24,9 +24,8 @@ const MARKER: &str = ".vod-transcode";
 const MARKER_TEXT: &[u8] =
     b"vod transcode work directory: its contents are deleted at start and at close\n";
 
-/// Statfs is Go's `Config.statfs`: filesystem size, whether it is RAM-backed,
-/// and the error. It is overridable so the startup-line test can measure a
-/// synthetic filesystem, like the Go test does.
+/// Filesystem size, whether it is RAM-backed, and the error. It is overridable
+/// so the startup-line test can measure a synthetic filesystem.
 pub type Statfs = fn(&Path) -> (u64, bool, Option<io::Error>);
 
 #[derive(Clone, Debug, Default)]
@@ -50,12 +49,11 @@ struct Entry {
     generation: u64,
 }
 struct State {
-    entries: HashMap<Key, Entry>,
-    lru: VecDeque<Key>,
+    entries: LruMap<Key, Entry>,
     bytes: i64,
     closed: bool,
-    /// Set while over the cap with nothing evictable, so the warning fires
-    /// once per crossing (Go's `Cache.over`).
+    /// Set while over the cap with nothing evictable, so the warning fires once
+    /// per crossing.
     over: bool,
     next_generation: u64,
 }
@@ -191,10 +189,7 @@ fn disk_default_cap(total: Option<u64>) -> i64 {
         .unwrap_or(DISK_CACHE_MAX)
 }
 
-/// slogValue is `slog`'s text-handler quoting: empty, and any value holding a
-/// space, `=` or `"`, is Go-quoted.
 fn slog_value(value: &str) -> String {
-    // slog's TextHandler value rules, shared with the default logger line.
     crate::transcode::log::text_value(value.as_bytes())
 }
 /// Filesystem magic numbers from linux/magic.h. Some distributions mount /tmp
@@ -205,7 +200,7 @@ const TMPFS_MAGIC: i64 = 0x0102_1994;
 const RAMFS_MAGIC: i64 = 0x8584_58f6;
 
 /// statfs reports the size of the filesystem holding path and whether it is
-/// RAM-backed. Only Linux sets the RAM flag, like Go's statfs_linux.go.
+/// RAM-backed. Only Linux sets the RAM flag.
 #[cfg(unix)]
 fn filesystem_stat(dir: &Path) -> (u64, bool, Option<io::Error>) {
     match rustix::fs::statfs(dir) {
@@ -268,8 +263,8 @@ impl Cache {
             }
             _ => {
                 return Err(Error::new(format!(
-                    "transcode store: unknown storage {}",
-                    crate::gofmt::quote(&cfg.storage)
+                    "transcode store: unknown storage {:?}",
+                    cfg.storage
                 )))
             }
         };
@@ -300,8 +295,7 @@ impl Cache {
                 cap_bytes: AtomicI64::new(cap_bytes),
                 logger,
                 state: Mutex::new(State {
-                    entries: HashMap::new(),
-                    lru: VecDeque::new(),
+                    entries: LruMap::default(),
                     bytes: 0,
                     closed: false,
                     over: false,
@@ -409,7 +403,6 @@ impl Cache {
         let generation = state.next_generation;
         state.next_generation = state.next_generation.wrapping_add(1);
         state.bytes += size;
-        state.lru.push_front(key.clone());
         state.entries.insert(
             key.clone(),
             Entry {
@@ -420,7 +413,7 @@ impl Cache {
             },
         );
         self.inner.evict(&mut state);
-        if let Some(e) = state.entries.get_mut(&key) {
+        if let Some(e) = state.entries.peek_mut(&key) {
             e.refs -= 1;
         }
         Ok((true, size))
@@ -438,20 +431,18 @@ impl Cache {
             index,
         };
         let mut state = self.inner.state.lock().unwrap();
-        let entry = state.entries.get_mut(&key)?;
+        let entry = state.entries.touch(&key)?;
         entry.refs += 1;
         let generation = entry.generation;
         let size = entry.size;
         let memory = entry.memory.clone();
-        state.lru.retain(|k| k != &key);
-        state.lru.push_front(key.clone());
         // Open while holding the reference and lock so a concurrent close cannot clear the file first.
         let reader = match memory {
             Some(data) => Reader::Memory(Cursor::new(data)),
             None => match File::open(path(self.inner.dir.as_ref().unwrap(), &key)) {
                 Ok(f) => Reader::Disk(f),
                 Err(err) => {
-                    state.entries.get_mut(&key).unwrap().refs -= 1;
+                    state.entries.peek_mut(&key).unwrap().refs -= 1;
                     self.inner.evict(&mut state);
                     self.inner.logger.warn(
                         "transcode segment open",
@@ -476,13 +467,15 @@ impl Cache {
             closed: false,
         })
     }
+    #[cfg(test)]
     pub fn drop_stream(&self, stream: &str) {
         let mut s = self.inner.state.lock().unwrap();
         let keys: Vec<_> = s
-            .lru
+            .entries
             .iter()
-            .filter(|k| k.stream == stream && s.entries[*k].refs == 0)
-            .cloned()
+            .rev()
+            .filter(|(k, e)| k.stream == stream && e.refs == 0)
+            .map(|(k, _)| k.clone())
             .collect();
         for key in keys {
             self.inner.remove(&mut s, &key);
@@ -491,9 +484,7 @@ impl Cache {
     pub fn bytes(&self) -> i64 {
         self.inner.state.lock().unwrap().bytes
     }
-    /// Test hook for Go's direct `c.capBytes` write in
-    /// `TestOverCapWhenAllReferenced`: the cap cannot be lowered through the
-    /// public API.
+    /// The cap cannot be lowered through the public API.
     #[cfg(test)]
     fn set_cap(&self, bytes: i64) {
         self.inner.cap_bytes.store(bytes, Ordering::Relaxed);
@@ -505,7 +496,6 @@ impl Cache {
         }
         s.closed = true;
         s.entries.clear();
-        s.lru.clear();
         s.bytes = 0;
         drop(s);
         if let Some(dir) = &self.inner.dir {
@@ -518,7 +508,6 @@ impl Inner {
     fn remove(&self, state: &mut State, key: &Key) {
         if let Some(e) = state.entries.remove(key) {
             state.bytes -= e.size;
-            state.lru.retain(|k| k != key);
             if let Some(dir) = &self.dir {
                 if let Err(err) = fs::remove_file(path(dir, key)) {
                     self.logger.warn(
@@ -538,16 +527,15 @@ impl Inner {
         let cap = self.cap_bytes.load(Ordering::Relaxed);
         while state.bytes > cap {
             let key = state
-                .lru
+                .entries
                 .iter()
-                .rev()
-                .find(|k| state.entries[*k].refs == 0)
-                .cloned();
+                .find(|(_, e)| e.refs == 0)
+                .map(|(k, _)| k.clone());
             match key {
                 Some(k) => self.remove(state, &k),
                 None => {
-                    // A reader must not lose a segment it is using; staying over
-                    // the cap logs once for the crossing, as Go does.
+                    // A reader must not lose a segment it is using; staying
+                    // over the cap logs once for the crossing.
                     if !state.over {
                         state.over = true;
                         self.logger.warn(
@@ -588,7 +576,7 @@ impl Segment {
             self.reader = Reader::Memory(Cursor::new(Arc::from([])));
         }
         let mut s = self.inner.state.lock().unwrap();
-        if let Some(e) = s.entries.get_mut(&self.key) {
+        if let Some(e) = s.entries.peek_mut(&self.key) {
             if e.generation == self.generation {
                 e.refs -= 1;
             }
@@ -758,6 +746,93 @@ mod tests {
             }
         });
     }
+    struct Held {
+        key: (usize, i64),
+        size: i64,
+        refs: usize,
+    }
+    /// The order as one list, newest first, searched from end to end.
+    fn evict_model(model: &mut Vec<Held>, cap: i64) {
+        while model.iter().map(|e| e.size).sum::<i64>() > cap {
+            match model.iter().rposition(|e| e.refs == 0) {
+                Some(at) => drop(model.remove(at)),
+                None => return,
+            }
+        }
+    }
+    #[test]
+    fn eviction_matches_a_linear_model_over_random_operations() {
+        const CAP: i64 = 300;
+        let cfg = Config {
+            cache_bytes: CAP,
+            ..Default::default()
+        };
+        each(cfg, |c, _| {
+            let mut random = crate::lru::tests::Random(0xCAC4E);
+            let streams = ["a", "b", "c"];
+            let mut model: Vec<Held> = Vec::new();
+            let mut open: Vec<((usize, i64), Segment)> = Vec::new();
+            for step in 0..3000 {
+                let key = (random.below(3) as usize, random.below(16) as i64);
+                let at = model.iter().position(|e| e.key == key);
+                match random.below(20) {
+                    0..=8 => {
+                        let size = 1 + random.below(60) as i64;
+                        let (stored, _) = put(c, streams[key.0], key.1, &vec![b'x'; size as usize]);
+                        assert_eq!(stored, at.is_none(), "step {step}");
+                        if stored {
+                            model.insert(0, Held { key, size, refs: 1 });
+                            evict_model(&mut model, CAP);
+                            model[0].refs = 0;
+                        }
+                    }
+                    9..=14 => {
+                        let segment = c.open(streams[key.0], key.1);
+                        assert_eq!(segment.is_some(), at.is_some(), "step {step}");
+                        if let (Some(segment), Some(at)) = (segment, at) {
+                            let mut used = model.remove(at);
+                            used.refs += 1;
+                            model.insert(0, used);
+                            open.push((key, segment));
+                        }
+                    }
+                    15..=18 => {
+                        if !open.is_empty() {
+                            let at = random.below(open.len() as u64) as usize;
+                            let (key, segment) = open.swap_remove(at);
+                            drop(segment);
+                            model.iter_mut().find(|e| e.key == key).unwrap().refs -= 1;
+                            evict_model(&mut model, CAP);
+                        }
+                    }
+                    _ => {
+                        c.drop_stream(streams[key.0]);
+                        model.retain(|e| e.key.0 != key.0 || e.refs > 0);
+                    }
+                }
+                assert_eq!(
+                    c.bytes(),
+                    model.iter().map(|e| e.size).sum::<i64>(),
+                    "step {step}"
+                );
+                let order: Vec<_> = c
+                    .inner
+                    .state
+                    .lock()
+                    .unwrap()
+                    .entries
+                    .iter()
+                    .rev()
+                    .map(|(k, e)| (k.stream.clone(), k.index, e.size, e.refs))
+                    .collect();
+                let expected: Vec<_> = model
+                    .iter()
+                    .map(|e| (streams[e.key.0].to_string(), e.key.1, e.size, e.refs))
+                    .collect();
+                assert_eq!(order, expected, "step {step}");
+            }
+        });
+    }
     #[test]
     fn lru_held_and_oversize_segment() {
         each(
@@ -891,7 +966,7 @@ mod tests {
         assert_eq!(mem.inner.cap_bytes.load(Ordering::Relaxed), 7);
     }
 
-    /// Port of `TestStartupLogLine`: the line names the storage, the directory,
+    /// The line names the storage, the directory,
     /// whether the filesystem is RAM-backed and the effective cap.
     #[test]
     fn startup_log_line() {
@@ -952,7 +1027,7 @@ mod tests {
         }
     }
 
-    /// Port of `TestOverCapWhenAllReferenced`: referenced segments stay, the
+    /// Referenced segments stay, the
     /// cache remains over its cap, and the warning fires once per crossing.
     #[test]
     fn over_cap_when_all_referenced() {

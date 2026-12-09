@@ -23,18 +23,24 @@ pub fn is_webvtt(data: &[u8]) -> bool {
         .unwrap_or(data)
         .starts_with(b"WEBVTT")
 }
+/// A time in ms, and the bytes it takes. A time past 32 bits of ms is none: no
+/// segment reaches it (see `media::timeline_exceeded`).
 pub fn read_timestamp(s: &[u8]) -> Option<(i64, usize)> {
     let mut i = 0;
+    // A negative time is 0.
     let sign = if s.first() == Some(&b'-') {
         i += 1;
-        0i64
+        0u64
     } else {
         1
     };
     let start = i;
-    let mut hours = 0i64;
+    let mut hours = 0u64;
     while i < s.len() && s[i].is_ascii_digit() {
-        hours = hours.wrapping_mul(10).wrapping_add((s[i] - b'0') as i64);
+        hours = hours * 10 + (s[i] - b'0') as u64;
+        if hours > u32::MAX as u64 {
+            return None;
+        }
         i += 1;
     }
     if i == start || s.get(i) != Some(&b':') {
@@ -44,7 +50,7 @@ pub fn read_timestamp(s: &[u8]) -> Option<(i64, usize)> {
     if !s.get(i).is_some_and(u8::is_ascii_digit) || !s.get(i + 1).is_some_and(u8::is_ascii_digit) {
         return None;
     }
-    let mut minutes = ((s[i] - b'0') * 10 + s[i + 1] - b'0') as i64;
+    let mut minutes = ((s[i] - b'0') * 10 + s[i + 1] - b'0') as u64;
     i += 2;
     let seconds;
     if s.get(i) == Some(&b':') {
@@ -54,39 +60,38 @@ pub fn read_timestamp(s: &[u8]) -> Option<(i64, usize)> {
         {
             return None;
         }
-        seconds = ((s[i] - b'0') * 10 + s[i + 1] - b'0') as i64;
+        seconds = ((s[i] - b'0') * 10 + s[i + 1] - b'0') as u64;
         i += 2;
     } else {
         seconds = minutes;
         minutes = hours;
         hours = 0;
     }
-    let base =
-        seconds.wrapping_add(60i64.wrapping_mul(minutes.wrapping_add(60i64.wrapping_mul(hours))));
+    let time = |ms: u64, i: usize| {
+        let ms = sign * (ms + 1000 * (seconds + 60 * (minutes + 60 * hours)));
+        u32::try_from(ms).ok().map(|ms| (ms as i64, i))
+    };
     if !matches!(s.get(i), Some(b'.' | b',')) {
-        return Some((sign.wrapping_mul(1000).wrapping_mul(base), i));
+        return time(0, i);
     }
     i += 1;
     if !s.get(i).is_some_and(u8::is_ascii_digit) {
         return None;
     }
-    let mut ms = ((s[i] - b'0') as i64) * 100;
+    let mut ms = ((s[i] - b'0') as u64) * 100;
     i += 1;
     if s.get(i).is_some_and(u8::is_ascii_digit) {
-        ms += ((s[i] - b'0') as i64) * 10;
+        ms += ((s[i] - b'0') as u64) * 10;
         i += 1;
         if s.get(i).is_some_and(u8::is_ascii_digit) {
-            ms += (s[i] - b'0') as i64;
+            ms += (s[i] - b'0') as u64;
             i += 1;
             while s.get(i).is_some_and(u8::is_ascii_digit) {
                 i += 1;
             }
         }
     }
-    Some((
-        sign.wrapping_mul(ms.wrapping_add(1000i64.wrapping_mul(base))),
-        i,
-    ))
+    time(ms, i)
 }
 pub fn format_timestamp(ms: i64) -> String {
     let ms = ms.max(0);
@@ -98,78 +103,67 @@ pub fn format_timestamp(ms: i64) -> String {
         ms % 1000
     )
 }
+#[derive(Clone, Copy)]
 struct Line<'a> {
     start: usize,
     end: usize,
     text: &'a [u8],
 }
-fn lines(src: &[u8]) -> Vec<Line<'_>> {
-    let mut out = Vec::new();
-    let mut off = 0;
-    loop {
-        let next = src[off..]
-            .iter()
-            .position(|&b| b == b'\n')
-            .map(|i| off + i + 1);
-        let end = next.unwrap_or(src.len());
-        let mut text = &src[off..end];
-        if text.ends_with(b"\n") {
-            text = &text[..text.len() - 1];
-        }
-        if text.ends_with(b"\r") {
-            text = &text[..text.len() - 1];
-        }
-        out.push(Line {
-            start: off,
-            end,
-            text,
-        });
-        if let Some(n) = next {
-            off = n;
-        } else {
-            break;
-        }
-    }
-    out
+/// The line of `src` at `start`, without its line break in `text`.
+fn line(src: &[u8], start: usize) -> Line<'_> {
+    let end = src[start..]
+        .iter()
+        .position(|&b| b == b'\n')
+        .map_or(src.len(), |i| start + i + 1);
+    let mut text = &src[start..end];
+    text = text.strip_suffix(b"\n").unwrap_or(text);
+    text = text.strip_suffix(b"\r").unwrap_or(text);
+    Line { start, end, text }
+}
+/// The lines of `src` from `start`, with the empty one after a last line break.
+fn lines(src: &[u8], start: usize) -> impl Iterator<Item = Line<'_>> {
+    std::iter::successors(Some(line(src, start)), |last| {
+        (last.end < src.len() || last.end > last.start && src[last.end - 1] == b'\n')
+            .then(|| line(src, last.end))
+    })
 }
 fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     haystack.windows(needle.len()).position(|w| w == needle)
 }
+/// The bytes of the cue texts of a file, for each byte of the file. A cue's text
+/// goes to the next empty line, so without one every cue holds the rest of the
+/// file.
+const MAX_CUE_COPIES: usize = 16;
+
 pub fn parse(src: &[u8]) -> Result<Doc> {
-    let lines = lines(src);
-    let first = lines[0]
-        .text
+    let first = line(src, 0).text;
+    if !first
         .strip_prefix(b"\xef\xbb\xbf")
-        .unwrap_or(lines[0].text);
-    if !first.starts_with(b"WEBVTT") {
+        .unwrap_or(first)
+        .starts_with(b"WEBVTT")
+    {
         return Err(Error::new("subtitles: first line must be WEBVTT"));
     }
-    let timing: Vec<_> = lines
-        .iter()
-        .enumerate()
-        .filter_map(|(i, l)| find(l.text, b"-->").map(|m| (i, m)))
-        .collect();
-    if timing.is_empty() {
-        return Ok(Doc {
-            header: src.to_vec(),
-            ..Default::default()
-        });
-    }
-    let mut block = timing[0].0;
-    if block > 0 && !lines[block - 1].text.is_empty() {
-        block -= 1;
-    }
-    let mut doc = Doc {
-        header: src[..lines[block].start].to_vec(),
-        ..Default::default()
-    };
-    for (ti, mark) in timing {
-        let text = lines[ti].text;
-        let before = String::from_utf8_lossy(&text[..mark]);
+    let mut doc = Doc::default();
+    let mut timed = false;
+    let mut room = src.len().saturating_mul(MAX_CUE_COPIES);
+    // The end of the first empty line after the last cue.
+    let mut block_end = 0;
+    let mut previous: Option<Line> = None;
+    for l in lines(src, 0) {
+        let id = previous.replace(l).filter(|p| !p.text.is_empty());
+        let Some(mark) = find(l.text, b"-->") else {
+            continue;
+        };
+        if !timed {
+            timed = true;
+            doc.header = src[..id.map_or(l.start, |id| id.start)].to_vec();
+        }
+        let before = String::from_utf8_lossy(&l.text[..mark]);
         let Some((start, _)) = read_timestamp(before.trim().as_bytes()) else {
             continue;
         };
-        let rest = &text[mark + 3..];
+        let rest = &l.text[mark + 3..];
         let ws = rest
             .iter()
             .take_while(|&&b| b == b' ' || b == b'\t')
@@ -180,22 +174,30 @@ pub fn parse(src: &[u8]) -> Result<Doc> {
         if start >= end {
             continue;
         }
-        let id = if ti > 0 && !lines[ti - 1].text.is_empty() {
-            lines[ti - 1].text.to_vec()
-        } else {
-            Vec::new()
-        };
-        let tail_start = lines[ti].start + mark + 3 + ws + consumed;
-        let block_end = lines[ti + 1..]
-            .iter()
-            .find(|l| l.text.is_empty())
-            .map_or(src.len(), |l| l.end);
+        let tail_start = l.start + mark + 3 + ws + consumed;
+        if block_end <= l.start {
+            block_end = match l.end < src.len() {
+                true => lines(src, l.end)
+                    .find(|l| l.text.is_empty())
+                    .map_or(src.len(), |l| l.end),
+                false => src.len(),
+            };
+        }
+        let id = id.map_or(&[][..], |id| id.text);
+        let tail = &src[tail_start..block_end];
+        room = room
+            .checked_sub(id.len() + tail.len())
+            .ok_or_else(|| Error::new("subtitles: cues without an empty line between them"))?;
         doc.cues.push(Cue {
-            id,
+            id: id.to_vec(),
             start_ms: start,
             end_ms: end,
-            tail: src[tail_start..block_end].to_vec(),
+            tail: tail.to_vec(),
         });
+    }
+    if !timed {
+        doc.header = src.to_vec();
+        return Ok(doc);
     }
     doc.duration_ms = doc
         .cues
@@ -288,10 +290,7 @@ pub fn new_track(doc: &Doc, source_len: usize) -> media::Track {
             full_duration: full,
             duration: doc.duration_ms,
             duration_millis: doc.duration_ms as u32,
-            bitrate: (source_len as u64)
-                .wrapping_mul(1000)
-                .wrapping_mul(8)
-                .wrapping_div(full) as u32,
+            bitrate: media::bitrate(source_len as u64, full, TIMESCALE),
             codec_id: CodecId::WebVTT,
             tags: media::Tags {
                 lang_str: "eng".into(),
@@ -340,6 +339,39 @@ mod tests {
         ] {
             assert_eq!(format_timestamp(ms), s);
         }
+    }
+    #[test]
+    fn a_time_past_32_bits_of_ms_is_none() {
+        for (s, want) in [
+            ("1193:02:47.295", Some((u32::MAX as i64, 14))),
+            ("1193:02:47.296", None),
+            ("99999999999999999999999999:00:01.000", None),
+            ("-1193:02:47.296", Some((0, 15))),
+        ] {
+            assert_eq!(read_timestamp(s.as_bytes()), want, "{s}");
+        }
+    }
+    #[test]
+    fn cues_without_empty_lines() {
+        let cues = |n: usize| format!("WEBVTT\n\n{}", "0:01-->0:02\nx\n".repeat(n));
+        let doc = parse(cues(3).as_bytes()).unwrap();
+        assert_eq!(doc.cues.len(), 3);
+        assert_eq!(doc.cues[0].tail, b"\nx\n0:01-->0:02\nx\n0:01-->0:02\nx\n");
+        assert_eq!(
+            (&doc.cues[1].id[..], &doc.cues[2].tail[..]),
+            (&b"x"[..], &b"\nx\n"[..])
+        );
+        // Each of them holds the rest of the file.
+        assert!(parse(cues(10_000).as_bytes()).is_err());
+    }
+    #[test]
+    fn line_shapes() {
+        let texts =
+            |s: &'static str| -> Vec<_> { lines(s.as_bytes(), 0).map(|l| l.text).collect() };
+        assert_eq!(texts(""), [b""]);
+        assert_eq!(texts("a"), [b"a"]);
+        assert_eq!(texts("a\r\nb\n"), [&b"a"[..], b"b", b""]);
+        assert_eq!(texts("\n\n"), [b"", b"", b""]);
     }
     #[test]
     fn corpus_segments_and_track() {

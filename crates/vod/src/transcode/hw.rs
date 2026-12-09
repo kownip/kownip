@@ -2,6 +2,7 @@
 //! host (backlog B8, plan §7). It encodes a short generated clip with the real
 //! encoder flags and checks the result lands on the segment grid, so a backend
 //! that merely appears in `ffmpeg -encoders` is never trusted.
+use super::child::run_child;
 use super::ffargs::{self, Profile};
 use super::spec;
 use crate::context::Context;
@@ -65,7 +66,7 @@ pub fn goos() -> &'static str {
 pub const PROBE_SEGMENTS: i64 = 3;
 
 /// Experimental says whether a backend is Tier B on goos (plan §5): not yet
-/// passed by a vod hwtest report from real hardware.
+/// passed by a probe report from real hardware.
 pub fn experimental(backend: &str, goos: &str) -> bool {
     match backend {
         ffargs::BACKEND_VIDEOTOOLBOX if goos == "darwin" => false,
@@ -232,53 +233,25 @@ fn tail(s: &str) -> String {
 }
 
 fn exec_runner(ctx: &Context, argv: &[String]) -> (String, Option<Error>) {
-    use std::io::Read;
-    let mut child = match std::process::Command::new(&argv[0])
-        .args(&argv[1..])
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-    {
-        Ok(c) => c,
+    let done = match run_child(
+        ctx,
+        std::process::Command::new(&argv[0])
+            .args(&argv[1..])
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped()),
+    ) {
+        Ok(done) => done,
         Err(err) => return (String::new(), Some(Error::from_io(&err))),
     };
-    let mut stderr = child.stderr.take();
-    // Drain stderr on a helper so a full pipe cannot block the child.
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        if let Some(s) = stderr.as_mut() {
-            let _ = s.read_to_end(&mut buf);
-        }
-        let _ = tx.send(buf);
-    });
-    loop {
-        if ctx.err().is_some() {
-            let _ = child.kill();
-            let _ = child.wait();
-            let out = rx.recv_timeout(Duration::from_secs(1)).unwrap_or_default();
-            return (String::from_utf8_lossy(&out).into_owned(), ctx.err());
-        }
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                let out = rx.recv_timeout(Duration::from_secs(5)).unwrap_or_default();
-                let text = String::from_utf8_lossy(&out).into_owned();
-                if status.success() {
-                    return (text, None);
-                }
-                return (
-                    text,
-                    Some(Error::new(format!(
-                        "exit status {}",
-                        status.code().unwrap_or(-1)
-                    ))),
-                );
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
-            Err(err) => return (String::new(), Some(Error::from_io(&err))),
-        }
+    let text = String::from_utf8_lossy(&done.stderr.unwrap_or_default()).into_owned();
+    if done.stopped.is_some() {
+        return (text, done.stopped);
     }
+    if done.status.success() {
+        return (text, None);
+    }
+    let code = done.status.code().unwrap_or(-1);
+    (text, Some(Error::new(format!("exit status {}", code))))
 }
 
 /// ffprobeGrid returns a Grid backed by the ffprobe that sits beside ffmpeg, or
@@ -300,58 +273,38 @@ fn ffprobe_grid(ffmpeg: &str) -> Option<Grid> {
         move |ctx: &Context, dir: &str, seg_ms: u64, n: i64| {
             for k in 0..n {
                 let path = Path::new(dir).join(format!("seg-{}.ts", k));
-                let mut child = std::process::Command::new(&probe)
-                    .args([
-                        "-v",
-                        "error",
-                        "-select_streams",
-                        "v:0",
-                        "-show_entries",
-                        "packet=pts_time,flags",
-                        "-of",
-                        "csv=p=0",
-                    ])
-                    .arg(&path)
-                    .stdout(std::process::Stdio::piped())
-                    .stderr(std::process::Stdio::piped())
-                    .spawn()
-                    .map_err(|e| Error::new(format!("segment {}: ffprobe: {}", k, e)))?;
-                let out = wait_output(ctx, &mut child)
-                    .map_err(|e| Error::new(format!("segment {}: ffprobe: {}", k, e.message())))?;
+                let fail = |msg: &str| Error::new(format!("segment {}: ffprobe: {}", k, msg));
+                let done = run_child(
+                    ctx,
+                    std::process::Command::new(&probe)
+                        .args([
+                            "-v",
+                            "error",
+                            "-select_streams",
+                            "v:0",
+                            "-show_entries",
+                            "packet=pts_time,flags",
+                            "-of",
+                            "csv=p=0",
+                        ])
+                        .arg(&path)
+                        .stdout(std::process::Stdio::piped())
+                        .stderr(std::process::Stdio::piped()),
+                )
+                .map_err(|e| fail(&e.to_string()))?;
+                if let Some(err) = done.stopped {
+                    return Err(fail(err.message()));
+                }
+                if !done.status.success() {
+                    let err = done.stderr.unwrap_or_default();
+                    return Err(fail(String::from_utf8_lossy(&err).trim()));
+                }
+                let out = done.stdout.unwrap_or_default();
                 check_packets(&String::from_utf8_lossy(&out), k as usize, seg_ms)?;
             }
             Ok(())
         },
     ))
-}
-
-fn wait_output(ctx: &Context, child: &mut std::process::Child) -> Result<Vec<u8>> {
-    use std::io::Read;
-    loop {
-        if ctx.err().is_some() {
-            let _ = child.kill();
-            let _ = child.wait();
-            return Err(ctx.err().unwrap());
-        }
-        match child.try_wait() {
-            Ok(Some(status)) => {
-                let mut out = Vec::new();
-                if let Some(mut stdout) = child.stdout.take() {
-                    let _ = stdout.read_to_end(&mut out);
-                }
-                if !status.success() {
-                    let mut err = Vec::new();
-                    if let Some(mut stderr) = child.stderr.take() {
-                        let _ = stderr.read_to_end(&mut err);
-                    }
-                    return Err(Error::new(String::from_utf8_lossy(&err).trim().to_string()));
-                }
-                return Ok(out);
-            }
-            Ok(None) => std::thread::sleep(Duration::from_millis(10)),
-            Err(e) => return Err(Error::new(e.to_string())),
-        }
-    }
 }
 
 /// CheckPackets verifies one segment's packets, given as ffprobe csv lines
@@ -861,6 +814,49 @@ mod tests {
             },
         );
         assert!(!st.usable && st.reason == REASON_TIMEOUT);
+    }
+
+    #[test]
+    fn test_exec_runner_results() {
+        let _slot = crate::test_support::child_slot();
+        let sh = |script: &str| vec!["/bin/sh".to_string(), "-c".into(), script.into()];
+        let background = Context::background();
+
+        let (stderr, err) = exec_runner(&background, &sh("echo fine >&2"));
+        assert_eq!(stderr, "fine\n");
+        assert!(err.is_none());
+
+        let (stderr, err) = exec_runner(&background, &sh("echo broken >&2; exit 4"));
+        assert_eq!(stderr, "broken\n");
+        assert_eq!(err.unwrap().message(), "exit status 4");
+
+        let (ctx, _cancel) = background.with_timeout(Duration::from_secs(2));
+        let (stderr, err) = exec_runner(&ctx, &sh("echo hung >&2; exec sleep 1000"));
+        assert_eq!(stderr, "hung\n");
+        assert!(err.unwrap().is(&crate::error::DEADLINE_EXCEEDED));
+    }
+
+    #[test]
+    fn test_ffprobe_grid_errors() {
+        let _slot = crate::test_support::child_slot();
+        let dir = tempfile::tempdir().unwrap();
+        let ffprobe = dir.path().join("ffprobe");
+        let fake = |script: &str| crate::transcode::child::write_program(&ffprobe, script);
+        let ffmpeg = dir.path().join("ffmpeg").to_string_lossy().into_owned();
+        let segments = dir.path().to_string_lossy().into_owned();
+
+        fake("echo 'bad segment' >&2; exit 1");
+        let grid = ffprobe_grid(&ffmpeg).unwrap();
+        let err = grid(&Context::background(), &segments, PROBE_SEG_MS, 1).unwrap_err();
+        assert_eq!(err.message(), "segment 0: ffprobe: bad segment");
+
+        fake("exec sleep 1000");
+        let (ctx, _cancel) = Context::background().with_timeout(Duration::from_millis(200));
+        let err = grid(&ctx, &segments, PROBE_SEG_MS, 1).unwrap_err();
+        assert_eq!(
+            err.message(),
+            "segment 0: ffprobe: context deadline exceeded"
+        );
     }
 
     #[test]

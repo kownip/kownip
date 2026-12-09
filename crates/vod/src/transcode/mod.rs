@@ -1,3 +1,4 @@
+pub(crate) mod child;
 pub mod ffargs;
 pub mod hw;
 pub mod initcache;

@@ -49,8 +49,20 @@ impl AnnexB {
             extra,
         })
     }
+    /// The bytes of the parameter sets, which go before each key frame.
+    pub fn extra_len(&self) -> usize {
+        self.extra.len()
+    }
+    #[cfg(test)]
     pub fn transform(&self, frame: &[u8], key: bool) -> Result<Vec<u8>, Error> {
-        let mut out = self.aud.to_vec();
+        let mut out = Vec::new();
+        self.transform_into(frame, key, &mut out)?;
+        Ok(out)
+    }
+    /// Writes the Annex B form of `frame` into `out`, which it clears first.
+    pub fn transform_into(&self, frame: &[u8], key: bool, out: &mut Vec<u8>) -> Result<(), Error> {
+        out.clear();
+        out.extend_from_slice(self.aud);
         if key {
             out.extend_from_slice(&self.extra);
         }
@@ -98,7 +110,7 @@ impl AnnexB {
             }
             out.resize(out.len() + left as usize, 0);
         }
-        Ok(out)
+        Ok(())
     }
 }
 #[cfg(test)]

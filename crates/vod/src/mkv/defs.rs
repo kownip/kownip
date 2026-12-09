@@ -24,6 +24,14 @@ pub const ID_TRACK_CODEC_PRIVATE: u32 = 0x63A2;
 pub const ID_TRACK_DEFAULT_DURATION: u32 = 0x23E383;
 pub const ID_TRACK_ENTRY: u32 = 0xAE;
 pub const ID_TRACK_CODEC_DELAY: u32 = 0x56AA;
+pub const ID_CONTENT_ENCODINGS: u32 = 0x6D80;
+pub const ID_CONTENT_ENCODING: u32 = 0x6240;
+pub const ID_CONTENT_ENCODING_SCOPE: u32 = 0x5032;
+pub const ID_CONTENT_ENCODING_TYPE: u32 = 0x5033;
+pub const ID_CONTENT_COMPRESSION: u32 = 0x5034;
+pub const ID_CONTENT_COMP_ALGO: u32 = 0x4254;
+pub const ID_CONTENT_COMP_SETTINGS: u32 = 0x4255;
+pub const ID_CONTENT_ENCRYPTION: u32 = 0x5035;
 pub const ID_TRACK_LANGUAGE: u32 = 0x22B59C;
 pub const ID_TRACK_NAME: u32 = 0x536E;
 pub const ID_TRACK_FLAG_DEFAULT: u32 = 0x88;
@@ -282,9 +290,10 @@ pub fn lookup_codec(id: &[u8]) -> Option<&'static CodecType> {
         .iter()
         .find(|entry| entry.mkv_codec_id.as_bytes() == id)
 }
-pub const MAX_GOP_FRAMES: usize = 600;
 pub const MAX_LACES: usize = 256;
 pub const READ_FRAMES_EXTRA_SIZE: u64 = 51;
 pub const MAX_SUBTITLE_BLOCKS: usize = 20000;
 pub const MAX_SUBTITLE_PAYLOAD_BYTES: usize = 16 << 20;
+/// The largest unpacked CodecPrivate.
+pub const MAX_UNPACKED_CODEC_PRIVATE: usize = 4 << 20;
 pub const NANOS_PER_SEC: u64 = 1_000_000_000;

@@ -50,16 +50,6 @@ pub fn civil_time(unix_secs: i64, offset_secs: i32) -> (i64, u32, u32, u32, u32,
     )
 }
 
-/// Go's standard `log` timestamp with `log.LstdFlags|log.Lmicroseconds`:
-/// `2026/11/15 15:13:33.123456`, in the local zone.
-pub fn format_std_log_time(unix_secs: i64, nanos: i32, offset_secs: i32) -> String {
-    let (year, month, day, hour, minute, second) = civil_time(unix_secs, offset_secs);
-    format!(
-        "{year:04}/{month:02}/{day:02} {hour:02}:{minute:02}:{second:02}.{:06}",
-        nanos / 1_000
-    )
-}
-
 /// Days since 1970-01-01 for a proleptic Gregorian date (Howard Hinnant's
 /// `days_from_civil`).
 fn days_from_civil(year: i64, month: u32, day: u32) -> i64 {
@@ -345,28 +335,6 @@ mod tests {
         let mut broken = tzif(&[1], &[0]);
         broken.truncate(40);
         assert!(Zone::parse(&broken).is_none());
-    }
-
-    #[test]
-    fn go_log_timestamps_use_the_local_wall_clock() {
-        // Go's log.LstdFlags|log.Lmicroseconds: `2026/11/15 15:13:33.123456`.
-        assert_eq!(
-            super::format_std_log_time(1_700_000_000, 123_456_789, 0),
-            "2023/11/14 22:13:20.123456"
-        );
-        assert_eq!(
-            super::format_std_log_time(1_700_000_000, 123_456_789, 7200),
-            "2023/11/15 00:13:20.123456"
-        );
-        assert_eq!(
-            super::format_std_log_time(1_700_000_000, 999_999_999, -19_800),
-            "2023/11/14 16:43:20.999999"
-        );
-        // A day boundary and a leap day.
-        assert_eq!(
-            super::format_std_log_time(1_709_164_800, 0, 0),
-            "2024/02/29 00:00:00.000000"
-        );
     }
 
     #[test]

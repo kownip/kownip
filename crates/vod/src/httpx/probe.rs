@@ -58,11 +58,9 @@ impl File for ProbeContextFile<'_> {
 /// deliberately not cached - it is already a single large read.
 const MAX_CACHED_READ: usize = 1 << 20;
 
-/// headCachedFile serves reads covered by memoised ranges from memory and the
-/// gaps from the File, so a range read twice by the parse path (the head, then
-/// the frame window that contains it) crosses the wire once. Probe uses it
-/// sequentially in Go; the Rust File trait takes `&self`, so the ranges sit
-/// behind a mutex.
+/// Serves reads covered by memoised ranges from memory and the gaps from the
+/// File, so a range read twice by the parse path (the head, then the frame
+/// window that contains it) crosses the wire once.
 struct HeadCachedFile<'a> {
     file: &'a dyn File,
     /// Sorted by offset, non-overlapping.
@@ -172,9 +170,8 @@ impl File for HeadCachedFile<'_> {
     }
 }
 
-/// AttachmentReader reads one attachment payload and releases the File on
-/// Close. Ports `attachmentReader` (internal/httpx/probe.go:166): the payload
-/// is never cached.
+/// Reads one attachment payload, which is never cached, and releases the File
+/// on close.
 pub struct AttachmentReader {
     file: std::sync::Arc<dyn File>,
     cancel: CancelFunc,
@@ -209,7 +206,7 @@ impl AttachmentReader {
         Ok(n)
     }
     pub fn read_to_end(&mut self) -> Result<Vec<u8>> {
-        let mut out = Vec::with_capacity(self.size.max(0) as usize);
+        let mut out = Vec::new();
         let mut buf = vec![0; 64 << 10];
         loop {
             let n = self.read(&mut buf)?;
@@ -303,15 +300,12 @@ impl Engine {
                     }
                     if err.is(&ERR_CHANGED) {
                         return Err(unavailable(format!(
-                            "source changed while reading {}",
-                            crate::gofmt::quote_bytes(id.as_bytes())
+                            "source changed while reading {:?}",
+                            id
                         )));
                     }
                     return Err(source_failed(
-                        format!(
-                            "failed to open {}",
-                            crate::gofmt::quote_bytes(id.as_bytes())
-                        ),
+                        format!("failed to open {:?}", id),
                         Some(&err),
                     ));
                 }
@@ -319,7 +313,10 @@ impl Engine {
             head.truncate(n);
         }
         let cached = HeadCachedFile::new(&context_file, &head);
-        let (asset, _outcome) = self.load_indexed(ctx, &cached, id, &version)?;
+        let (asset, outcome) = self.load_indexed(ctx, &cached, id, &version)?;
+        if let Some(job) = outcome.save {
+            self.index_writer.submit(job);
+        }
         if let Some(ctx_err) = ctx.err() {
             return Err(ctx_err);
         }
@@ -366,10 +363,7 @@ impl Engine {
         else {
             cancel.cancel();
             let _ = file.close();
-            return Err(not_found(format!(
-                "attachment {index} of {}",
-                crate::gofmt::quote_bytes(id.as_bytes())
-            )));
+            return Err(not_found(format!("attachment {index} of {:?}", id)));
         };
         Ok(AttachmentReader {
             file,

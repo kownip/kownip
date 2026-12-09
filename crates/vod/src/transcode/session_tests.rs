@@ -3004,3 +3004,90 @@ fn on_event_may_call_running() {
         "a delivery held the state lock: {results:?}"
     );
 }
+
+/// V-R2: a launch (source open, ffmpeg start) that panics undoes its
+/// reservation. A request that joined it returns at once with an encoder
+/// error, the same file can be started again, and another file transcodes.
+#[test]
+fn a_panic_in_one_launch_leaves_the_manager_working() {
+    let h = Harness::new("memory", None);
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel::<()>();
+    let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+    let entered_tx = Mutex::new(entered_tx);
+    let go_rx = Mutex::new(go_rx);
+    launch_hooks::arm("vr2-panic", move || {
+        entered_tx.lock().unwrap().send(()).unwrap();
+        go_rx.lock().unwrap().recv().unwrap();
+        panic!("injected launch panic");
+    });
+    let m = h.m.clone();
+    let opener = h.simple_opener();
+    let launcher = std::thread::spawn(move || {
+        m.segment(&Context::background(), test_key("vr2-panic"), opener, 0)
+    });
+    entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    // Joins the reserved run (single flight) instead of launching its own.
+    let joined = h.request_key(test_key("vr2-panic"), 0);
+    h.wait_for("the second request to join the launching run", || {
+        h.m.test_run_states()
+            .first()
+            .is_some_and(|r| r.waiters == 2)
+    });
+    go_tx.send(()).unwrap();
+    assert!(launcher.join().is_err(), "the launch did not panic");
+    launch_hooks::disarm("vr2-panic");
+    h.want_err(joined, &ERR_ENCODER);
+    assert_eq!(h.m.running(), 0, "the panicked reservation stayed");
+    assert_eq!(h.reg.count(), 0, "a panicked launch registered");
+
+    let other = h.request_key(test_key("vr2-other"), 0);
+    h.run(0).emit(0);
+    assert_eq!(h.body(other), "run1:0");
+    let again = h.request_key(test_key("vr2-panic"), 0);
+    h.run(1).emit(0);
+    assert_eq!(h.body(again), "run2:0");
+    h.finish();
+}
+
+/// V-R2: while one file's launch is slow (a source on a slow mount), another
+/// file starts and serves; a second request for the slow file joins its run
+/// instead of starting a second ffmpeg.
+#[test]
+fn a_slow_launch_does_not_block_another_file() {
+    let h = Harness::new("memory", None);
+    let (entered_tx, entered_rx) = std::sync::mpsc::channel::<()>();
+    let (go_tx, go_rx) = std::sync::mpsc::channel::<()>();
+    let entered_tx = Mutex::new(entered_tx);
+    let go_rx = Mutex::new(go_rx);
+    launch_hooks::arm("vr2-slow", move || {
+        entered_tx.lock().unwrap().send(()).unwrap();
+        go_rx.lock().unwrap().recv().unwrap();
+    });
+    let slow = h.request_key(test_key("vr2-slow"), 0);
+    entered_rx.recv_timeout(Duration::from_secs(5)).unwrap();
+    let slow_joined = h.request_key(test_key("vr2-slow"), 0);
+
+    let fast = h.request_key(test_key("vr2-fast"), 0);
+    let fr = h.run(0);
+    fr.emit(0);
+    assert_eq!(h.body(fast), "run1:0");
+    assert_eq!(h.starter.start_count(), 1, "the slow launch started early");
+
+    go_tx.send(()).unwrap();
+    launch_hooks::disarm("vr2-slow");
+    let fr = h.run(1);
+    h.wait_for("both slow requests to wait on one run", || {
+        h.m.test_run_states()
+            .iter()
+            .any(|r| r.token == fr.token() && r.waiters == 2)
+    });
+    fr.emit(0);
+    assert_eq!(h.body(slow), "run2:0");
+    assert_eq!(h.body(slow_joined), "run2:0");
+    assert_eq!(
+        h.starter.start_count(),
+        2,
+        "the joined request started its own run"
+    );
+    h.finish();
+}

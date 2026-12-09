@@ -109,3 +109,15 @@ fn element_size_caps_float_over() {
         "9-byte float: expected ErrBadData, got {e}"
     );
 }
+
+#[test]
+fn element_size_caps_float_at() {
+    let mut buf = vec![0x88]; // 1-byte size 8
+    buf.extend(12000.0f64.to_be_bytes());
+    let got = std::cell::Cell::new(0f64);
+    let mut c = Cursor::over(&buf);
+    let mut s = Spec::float(0x4489, |v| got.set(v.float));
+    c.parse_element(Some(&mut s))
+        .expect("8-byte float must parse");
+    assert_eq!(got.get(), 12000.0);
+}

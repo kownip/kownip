@@ -10,17 +10,19 @@ license = "UNLICENSED"
 exclude = ["fuzz"]
 
 [features]
-# Test helpers (child-process slots, request logs, foreign prober). Compiled for
-# unit tests and, through the self dev-dependency, for integration tests,
-# benches and examples. Product code must not use it.
+# Test helpers (child-process slots). Compiled for unit tests and, through the
+# self dev-dependency, for integration tests, benches and examples. Product code
+# must not use it.
 test-support = ["dep:libc"]
+# The HTTP server that the tests drive. moss must not turn this on.
+test-server = ["tokio/rt-multi-thread", "tokio/signal"]
 
 [[bin]]
-name = "vod"
-path = "src/main.rs"
+name = "vod-test-server"
+required-features = ["test-server"]
 
 [dependencies]
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "time", "sync", "macros", "net", "io-util", "signal"] }
+tokio = { version = "1.54.1", features = ["rt", "time", "sync", "macros", "net"] }
 tokio-util = "0.7.20"
 flate2 = "1"
 crc32fast = "1"
@@ -28,73 +30,47 @@ md5 = "0.8"
 sha2 = "0.10"
 rusqlite = { version = "0.37", features = ["bundled"] }
 postgres = "0.19"
-# `http2` is what makes ALPN offer `h2, http/1.1`, as Go's DefaultTransport
-# does for `https`. Without it reqwest offers `http/1.1` only and an origin that
-# requires h2 fails here while Go succeeds. Only the ordinary (representable)
-# route uses reqwest; the raw direct transport keeps its HTTP/1.1-only ALPN.
-reqwest = { version = "0.13", default-features = false, features = ["rustls", "socks", "http2"] }
-# The raw direct transport terminates TLS for the exact request targets reqwest
-# cannot represent. Same provider as reqwest's rustls, so no second crypto
-# backend is built; verification is the platform verifier below.
-rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
-tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs", "tls12"] }
-# The raw route verifies with the same platform verifier reqwest's rustls
-# feature uses, so both routes apply the host's trust policy (Apple/Windows
-# system evaluation, webpki over the platform store on Linux) instead of a
-# second webpki-only policy that would ignore it.
-rustls-platform-verifier = "0.7"
-idna = "1"
 tempfile = "3"
-hyper = { version = "1", features = ["server", "http1", "http2"] }
+hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
 http-body-util = "0.1"
 bytes = "1"
-httparse = "1"
 serde = { version = "1", features = ["derive"] }
-serde_json = { version = "1", features = ["raw_value"] }
+# `MediaInfo` is stored as JSON and must read back exactly.
+serde_json = { version = "1", features = ["float_roundtrip"] }
 
 [target.'cfg(unix)'.dependencies]
-rustix = { version = "1", features = ["fs", "process", "thread"] }
+rustix = { version = "1", features = ["event", "fs", "process", "thread"] }
 libc = { version = "0.2", optional = true }
-
-[target.'cfg(not(target_env = "msvc"))'.dependencies]
-# jemalloc returns freed pages to the OS and reuses mixed large buffers. With
-# the system allocator the standalone server retained ~10x the live memory when
-# serving large HLS segments; moss already uses jemalloc.
-tikv-jemallocator = "0.7"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 process_guard = "0.5"
 
 [dev-dependencies]
-vod = { path = ".", features = ["test-support"] }
-# Test-only connector layer that reports the local address of each `reqwest`
-# connection (`tracedial`); `reqwest::ClientBuilder::connector_layer` takes a
-# `tower::Layer`. Never linked into a shipped build.
-tower = { version = "0.5", features = ["util"] }
-
-
-# The HTTPS parity tests host TLS origins with the same rustls the raw direct
-# transport terminates TLS with (a normal dependency above), so there is no
-# separate dev-dependency block.
+vod = { path = ".", features = ["test-support", "test-server"] }
 
 [[bench]]
 name = "index_bench"
 harness = false
 
+[[bench]]
+name = "segment_bench"
+harness = false
+
 [profile.release]
 debug = false
 
-# The Go code wraps on integer overflow; keep that behaviour in every profile
-# rather than panicking in debug builds.
+# An unintended wrap is a panic (an error answer in moss), not a wrong offset
+# or size. Decided 2026-12-09 (V-N1). Cargo reads profiles only from the root
+# manifest: a workspace that builds vod (moss) must set the same two lines in
+# its own Cargo.toml, or vod's release code runs without the checks.
+[profile.release.package.vod]
+overflow-checks = true
+
 [profile.dev]
-overflow-checks = false
 # Line tables only: file:line backtraces without full debug info, which on
 # macOS kept every object file and grew target/ to tens of GB (2026-11-16).
 debug = "line-tables-only"
 
 [profile.dev.package."*"]
 debug = false
-
-[profile.test]
-overflow-checks = false

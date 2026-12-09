@@ -1,6 +1,6 @@
 //! Matroska layout and metadata reader.
 use super::*;
-use crate::{ebml, error::Error};
+use crate::{ebml, error::Error, media};
 
 pub const SECTION_INFO: usize = 0;
 pub const SECTION_TRACKS: usize = 1;
@@ -93,7 +93,11 @@ pub fn get_file_layout_size(buf: &[u8], file_size: u64) -> Result<FileLayout, Er
             }
             continue;
         }
-        p.pos = p.pos.wrapping_add(reference);
+        p.pos = p
+            .pos
+            .checked_add(reference)
+            .filter(|&pos| pos <= i64::MAX as u64)
+            .ok_or_else(|| bad("mkv_get_file_layout: section past the end of any file"))?;
         sorted.push(p);
     }
     sorted.sort_by_key(|p| p.pos);
@@ -128,7 +132,7 @@ pub(super) fn section_data(
         return Err(bad("mkv section size exceeds the limit"));
     }
     let data_pos = c.pos as u64;
-    if data_pos.wrapping_add(size) > buf.len() as u64 {
+    if data_pos + size > buf.len() as u64 {
         return Err(bad(&format!("mkv section 0x{want_id:x} truncated")));
     }
     Ok((
@@ -161,6 +165,54 @@ pub(super) struct RawTrack {
     pub sample_rate: f64,
     pub bit_depth: u64,
     pub channels: u64,
+    /// At least one ContentEncoding of the track is encryption.
+    pub protected: bool,
+    pub encodings: Vec<RawEncoding>,
+}
+/// One ContentEncoding.
+#[derive(Clone, Debug)]
+pub(super) struct RawEncoding {
+    pub scope: u64,
+    pub typ: u64,
+    pub algo: u64,
+    pub settings: Vec<u8>,
+}
+impl Default for RawEncoding {
+    fn default() -> Self {
+        Self {
+            scope: SCOPE_FRAMES,
+            typ: 0,
+            algo: 0,
+            settings: Vec::new(),
+        }
+    }
+}
+const SCOPE_FRAMES: u64 = 1;
+const SCOPE_CODEC_PRIVATE: u64 = 2;
+
+/// The packing of the track's frames and of its CodecPrivate, or `None` when
+/// vod cannot undo it.
+fn track_packing(encodings: &[RawEncoding]) -> Option<(media::Packing, media::Packing)> {
+    use media::Packing;
+    let e = match encodings {
+        [] => return Some(Default::default()),
+        [e] if e.typ == 0 => e,
+        _ => return None,
+    };
+    let packing = match e.algo {
+        0 => Packing::Zlib,
+        3 if e.settings.is_empty() => Packing::None,
+        3 => Packing::Strip(e.settings.clone()),
+        _ => return None,
+    };
+    let of = |scope| {
+        if e.scope & scope != 0 {
+            packing.clone()
+        } else {
+            Packing::None
+        }
+    };
+    Some((of(SCOPE_FRAMES), of(SCOPE_CODEC_PRIVATE)))
 }
 
 pub(super) fn parse_info(payload: &[u8]) -> Result<RawInfo, Error> {
@@ -174,6 +226,32 @@ pub(super) fn parse_info(payload: &[u8]) -> Result<RawInfo, Error> {
     }
     Ok(info)
 }
+/// One ContentEncoding, and whether it is encryption. Absent elements have the
+/// spec defaults: compression (type 0) with zlib (algorithm 0) of the frames.
+fn parse_encoding(c: &mut ebml::Cursor<'_>) -> Result<(RawEncoding, bool), Error> {
+    let mut e = RawEncoding::default();
+    let mut encryption = false;
+    c.parse_master(&mut [
+        ebml::Spec::uint(ID_CONTENT_ENCODING_SCOPE, |v| e.scope = v.uint),
+        ebml::Spec::uint(ID_CONTENT_ENCODING_TYPE, |v| e.typ = v.uint),
+        ebml::Spec::master(
+            ID_CONTENT_COMPRESSION,
+            vec![
+                ebml::Spec::uint(ID_CONTENT_COMP_ALGO, |v| e.algo = v.uint),
+                ebml::Spec::binary(ID_CONTENT_COMP_SETTINGS, |v| e.settings = v.str.to_vec()),
+            ],
+        ),
+        ebml::Spec::custom(ID_CONTENT_ENCRYPTION, |_, _| {
+            encryption = true;
+            Ok(())
+        }),
+    ])?;
+    let encrypted = encryption || e.typ == 1;
+    Ok((e, encrypted))
+}
+/// Entries of every type; an empty one takes 2 bytes.
+const MAX_TRACK_ENTRIES: usize = 1024;
+
 pub(super) fn parse_tracks(payload: &[u8]) -> Result<Vec<RawTrack>, Error> {
     use std::cell::RefCell;
     let mut tracks = Vec::new();
@@ -183,6 +261,9 @@ pub(super) fn parse_tracks(payload: &[u8]) -> Result<Vec<RawTrack>, Error> {
         if id != ID_TRACK_ENTRY {
             top.parse_element(None)?;
             continue;
+        }
+        if tracks.len() == MAX_TRACK_ENTRIES {
+            return Err(bad("mkv tracks: too many entries"));
         }
         let size = top.read_size(false)?;
         let end = top.pos + size as usize;
@@ -242,6 +323,19 @@ pub(super) fn parse_tracks(payload: &[u8]) -> Result<Vec<RawTrack>, Error> {
                     ],
                 ),
                 ebml::Spec::master(
+                    ID_CONTENT_ENCODINGS,
+                    vec![ebml::Spec::custom(ID_CONTENT_ENCODING, |c, _| {
+                        let (encoding, encrypted) = parse_encoding(c)?;
+                        let mut t = track.borrow_mut();
+                        t.protected |= encrypted;
+                        // `track_packing` refuses two, however many there are.
+                        if t.encodings.len() < 2 {
+                            t.encodings.push(encoding);
+                        }
+                        Ok(())
+                    })],
+                ),
+                ebml::Spec::master(
                     ID_TRACK_AUDIO,
                     vec![
                         ebml::Spec::float(ID_AUDIO_SAMPLING_FREQ, |v| {
@@ -271,6 +365,8 @@ pub(super) struct CueEntry {
     pub cluster_pos: u64,
     pub relative_pos: u64,
 }
+/// The complete cue positions. CueTrack and CueClusterPosition are mandatory, so
+/// each entry has at least 8 bytes in the file.
 pub(super) fn parse_cues(payload: &[u8]) -> Result<Vec<CueEntry>, Error> {
     use std::cell::Cell;
     let mut cues = Vec::new();
@@ -284,11 +380,12 @@ pub(super) fn parse_cues(payload: &[u8]) -> Result<Vec<CueEntry>, Error> {
                         time: time.get(),
                         ..Default::default()
                     };
+                    let mut cluster_pos = None;
                     {
                         let mut fields = [
                             ebml::Spec::uint(ID_CUE_TRACK, |v| entry.track = v.uint),
                             ebml::Spec::uint(ID_CUE_CLUSTER_POSITION, |v| {
-                                entry.cluster_pos = v.uint
+                                cluster_pos = Some(v.uint)
                             }),
                             ebml::Spec::uint(ID_CUE_RELATIVE_POSITION, |v| {
                                 entry.relative_pos = v.uint
@@ -296,7 +393,10 @@ pub(super) fn parse_cues(payload: &[u8]) -> Result<Vec<CueEntry>, Error> {
                         ];
                         ebml::Cursor::new(c.buf, c.pos, end - c.pos).parse_master(&mut fields)?;
                     }
-                    rows.push(entry);
+                    if let (1.., Some(pos)) = (entry.track, cluster_pos) {
+                        entry.cluster_pos = pos;
+                        rows.push(entry);
+                    }
                     Ok(())
                 });
                 let mut fields = [ebml::Spec::uint(ID_CUE_TIME, |v| time.set(v.uint)), row];
@@ -366,11 +466,17 @@ fn codec_media_type(c: crate::media::CodecId) -> crate::media::MediaType {
 ///   the codec carries one (AAC AudioSpecificConfig, Opus OpusHead), then the
 ///   spec default.
 /// - DTS: absent values stay 0, `derive_dts` fills them from the first frame.
-fn audio_params(codec: crate::media::CodecId, t: &RawTrack) -> (u16, u32, u16) {
+fn audio_params(
+    codec: crate::media::CodecId,
+    t: &RawTrack,
+    codec_private: &[u8],
+) -> (u16, u32, u16) {
     use crate::media::CodecId as C;
-    let bits = t.bit_depth as u16;
+    // A number over 16 bits counts as absent.
+    let field = |v: u64| u16::try_from(v).unwrap_or(0);
+    let bits = field(t.bit_depth);
     if codec == C::FLAC {
-        if let Some(si) = crate::codec::parse_flac_streaminfo(&t.codec_private) {
+        if let Some(si) = crate::codec::parse_flac_streaminfo(codec_private) {
             return (si.channels, si.sample_rate, si.bits_per_sample);
         }
     }
@@ -380,18 +486,18 @@ fn audio_params(codec: crate::media::CodecId, t: &RawTrack) -> (u16, u32, u16) {
         0
     };
     if codec == C::DTS {
-        return (t.channels as u16, declared_rate, bits);
+        return (field(t.channels), declared_rate, bits);
     }
     let (private_channels, private_rate) = match codec {
-        C::AAC => crate::codec::parse_audio_specific_config(&t.codec_private)
+        C::AAC => crate::codec::parse_audio_specific_config(codec_private)
             .map_or((0, 0), |asc| (asc.channels, asc.sample_rate)),
-        C::Opus if t.codec_private.len() >= 19 && t.codec_private.starts_with(b"OpusHead") => {
-            (u16::from(t.codec_private[9]), 48000)
+        C::Opus if codec_private.len() >= 19 && codec_private.starts_with(b"OpusHead") => {
+            (u16::from(codec_private[9]), 48000)
         }
         C::Opus => (0, 48000),
         _ => (0, 0),
     };
-    let channels = match t.channels as u16 {
+    let channels = match field(t.channels) {
         0 if private_channels > 0 => private_channels,
         0 => 1,
         n => n,
@@ -411,7 +517,7 @@ pub(super) fn build_tracks(
     p: &crate::media::ParseParams,
     src: &SourceTags,
 ) -> Result<Vec<crate::media::Track>, Error> {
-    use crate::media::{self, CodecId as C, MediaType as M};
+    use crate::media::{CodecId as C, MediaType as M};
     let mut tracks = Vec::new();
     let mut indexes = [0u32; media::MEDIA_TYPE_COUNT];
     for (i, t) in raw.iter().enumerate() {
@@ -421,6 +527,12 @@ pub(super) fn build_tracks(
             0x11 => M::Subtitle,
             _ => continue,
         };
+        if t.protected {
+            if typ == M::Subtitle {
+                continue;
+            }
+            return Err(media::ERR_PROTECTED.clone());
+        }
         let Some(codec) = lookup_codec(&t.codec_id) else {
             continue;
         };
@@ -428,6 +540,16 @@ pub(super) fn build_tracks(
         {
             continue;
         }
+        // A block names its track with the whole number.
+        let Ok(track_id) = u32::try_from(t.num) else {
+            continue;
+        };
+        let Some((packing, private_packing)) = track_packing(&t.encodings) else {
+            if typ == M::Subtitle {
+                continue;
+            }
+            return Err(media::ERR_UNSUPPORTED_COMPRESSION.clone());
+        };
         let mut lang_id = language_id(&t.language);
         let mut lang_str: media::ByteString = t.language.clone().into();
         let mut name: media::ByteString = t.name.clone().into();
@@ -450,7 +572,15 @@ pub(super) fn build_tracks(
                 continue;
             }
         }
-        if codec.extra_data_required && t.codec_private.is_empty() {
+        // One that does not unpack counts as absent; an absent one stays so.
+        let codec_private = if t.codec_private.is_empty() {
+            Default::default()
+        } else {
+            private_packing
+                .unpack(&t.codec_private, MAX_UNPACKED_CODEC_PRIVATE)
+                .unwrap_or_default()
+        };
+        if codec.extra_data_required && codec_private.is_empty() {
             if typ == M::Video {
                 return Err(bad("mkv_metadata_parse: no extra data for track"));
             }
@@ -471,15 +601,22 @@ pub(super) fn build_tracks(
             if min_dur == 0 {
                 return Err(bad("mkv_metadata_parse: min frame duration is zero"));
             }
-            info.min_frame_duration = min_dur as u32;
+            info.min_frame_duration = media::frame_ticks(min_dur);
+            info.frame_duration_ns = t.default_duration;
+            let (Ok(width), Ok(height)) =
+                (u16::try_from(t.pixel_width), u16::try_from(t.pixel_height))
+            else {
+                return Err(bad("mkv_metadata_parse: the picture is too large"));
+            };
             info.video = Some(Box::new(media::VideoInfo {
-                width: t.pixel_width as u16,
-                height: t.pixel_height as u16,
-                colour_transfer: t.transfer_char as u8,
+                width,
+                height,
+                colour_transfer: u8::try_from(t.transfer_char).unwrap_or(0),
                 ..Default::default()
             }));
         } else if typ == M::Audio {
-            let (channels, sample_rate, bits_per_sample) = audio_params(codec.codec, t);
+            let (channels, sample_rate, bits_per_sample) =
+                audio_params(codec.codec, t, &codec_private);
             let mut audio = media::AudioInfo {
                 bits_per_sample,
                 channels,
@@ -511,7 +648,7 @@ pub(super) fn build_tracks(
         info.media_type = typ;
         info.codec_id = codec.codec;
         info.format = codec.format;
-        info.track_id = t.num as u32;
+        info.track_id = track_id;
         info.timescale = timescale;
         info.frames_timescale = timescale;
         info.codec_delay = t.codec_delay;
@@ -524,8 +661,9 @@ pub(super) fn build_tracks(
             C::Opus => vec![
                 0x00, 0x02, 0x01, 0x38, 0x00, 0x00, 0xbb, 0x80, 0x00, 0x00, 0x00,
             ],
-            _ => t.codec_private.clone(),
+            _ => codec_private.into_owned(),
         };
+        info.packing = packing;
         tracks.push(media::Track {
             media_info: info,
             index,
@@ -715,7 +853,6 @@ pub(super) fn parse_metadata(
     parts: &[Vec<u8>],
     src: &SourceTags,
 ) -> Result<BaseMetadata, Error> {
-    use crate::media;
     if parts.len() != SECTION_COUNT {
         return Err(bad(&format!(
             "mkv_metadata_parse: {} parts, want {}",
@@ -728,7 +865,7 @@ pub(super) fn parse_metadata(
         return Err(bad("mkv_metadata_parse: timescale is zero"));
     }
     let timescale = (NANOS_PER_SEC / info.timescale) as u32;
-    if (timescale as u64).wrapping_mul(info.timescale) != NANOS_PER_SEC {
+    if timescale as u64 * info.timescale != NANOS_PER_SEC {
         return Err(bad("mkv_metadata_parse: timescale does not divide 1e9"));
     }
     if info.duration != 0.0
@@ -736,10 +873,14 @@ pub(super) fn parse_metadata(
     {
         return Err(bad("mkv_metadata_parse: duration too big"));
     }
+    // Negative and NaN are 0, which is "unknown".
+    let duration = info.duration as u64;
     let raw =
         parse_tracks(&parts[SECTION_TRACKS]).map_err(|e| wrap("mkv_metadata_parse: tracks", e))?;
-    let tracks = build_tracks(&raw, timescale, info.duration as u64, p, src)?;
-    let cues = parse_cues(&parts[SECTION_CUES]).map_err(|e| wrap("mkv_metadata_parse: cues", e))?;
+    let tracks = build_tracks(&raw, timescale, duration, p, src)?;
+    let mut cues =
+        parse_cues(&parts[SECTION_CUES]).map_err(|e| wrap("mkv_metadata_parse: cues", e))?;
+    cues.retain(|c| !media::timeline_exceeded(c.time, timescale));
     let mut layout = FileLayout::default();
     if parts[SECTION_LAYOUT].len() == 16 {
         layout.position_reference =
@@ -752,16 +893,16 @@ pub(super) fn parse_metadata(
         track_idx.insert(t.media_info.track_id, i);
     }
     for t in raw {
-        if let Some(&i) = track_idx.get(&(t.num as u32)) {
-            default_durs[i] =
-                media::rescale_time(t.default_duration, NANOS_PER_SEC as u32, timescale);
+        if let Some(&i) = u32::try_from(t.num).ok().and_then(|n| track_idx.get(&n)) {
+            let ticks = media::rescale_time(t.default_duration, NANOS_PER_SEC as u32, timescale);
+            default_durs[i] = media::frame_ticks(ticks) as u64;
         }
     }
     Ok(BaseMetadata {
         tracks,
         timescale,
-        duration: info.duration as u64,
-        duration_unknown: info.duration == 0.0,
+        duration,
+        duration_unknown: duration == 0,
         cues,
         layout,
         default_durs,
@@ -879,7 +1020,7 @@ fn section_data_at(
     want_id: u32,
     limit: u64,
 ) -> Result<(&[u8], u64), Error> {
-    if pos < offset || pos.wrapping_add(16) > offset.wrapping_add(buf.len() as u64) {
+    if pos < offset || pos + 16 > offset + buf.len() as u64 {
         return Err(ERR_SHORT.clone());
     }
     let rel = &buf[(pos - offset) as usize..];
@@ -897,7 +1038,7 @@ fn section_data_at(
     if size > limit {
         return Err(bad("mkv section size exceeds the limit"));
     }
-    if (c.pos as u64).wrapping_add(size) > rel.len() as u64 {
+    if c.pos as u64 + size > rel.len() as u64 {
         return Err(ERR_SHORT.clone());
     }
     Ok((&rel[c.pos..c.pos + size as usize], c.pos as u64 + size))

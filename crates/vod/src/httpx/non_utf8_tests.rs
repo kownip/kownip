@@ -1,11 +1,8 @@
 //! Non-UTF-8 source IDs through the byte-oriented engine boundary.
 //!
-//! Go's `Source.Open(ctx, id string)` receives a byte string, so a URL such as
-//! `/dash/movie-%FF.vtt/manifest.mpd` reaches a Unix file named
-//! `movie-\xFF.vtt`. Rust's `String` cannot carry those bytes; [`Id`] can. This
-//! module pins that the router, engine cache, Source, Authorizer and hooks all
-//! pass the exact bytes, and that a missing non-UTF-8 file is reported the way
-//! Go reports it (`failed to open "\xff"`), not as an "invalid source id".
+//! `/dash/movie-%FF.vtt/manifest.mpd` reaches a file named `movie-\xFF.vtt`: the
+//! router, the engine cache, the Source, the Authorizer and the hooks all pass
+//! the exact bytes. A message shows them escaped.
 use super::*;
 use crate::{
     context::Context,
@@ -34,7 +31,7 @@ impl Source for ByteSource {
         self.seen.lock().unwrap().push(id.clone());
         if id.as_bytes() != ID {
             return Err(Error::wrap(
-                format!("{}: {}", *ERR_NOT_FOUND, gofmt_quote(id.as_bytes())),
+                format!("{}: {id:?}", *ERR_NOT_FOUND),
                 &ERR_NOT_FOUND,
             ));
         }
@@ -63,10 +60,6 @@ impl File for VttFile {
     fn version(&self) -> String {
         "1".into()
     }
-}
-
-fn gofmt_quote(bytes: &[u8]) -> String {
-    crate::gofmt::quote_bytes(bytes)
 }
 
 fn engine() -> (Arc<Engine>, Arc<ByteSource>) {
@@ -156,21 +149,18 @@ fn authorizer_and_hooks_see_non_utf8_id_bytes() {
 }
 
 #[test]
-fn media_info_json_id_has_go_bytes() {
+fn media_info_json_replaces_invalid_bytes_of_the_id() {
     let info = crate::api::MediaInfo {
         id: Id::from(&b"a\xffb"[..]),
         ..Default::default()
     };
     let json = serde_json::to_string(&info).unwrap();
-    // Go's json.Marshal writes each invalid byte as the ESCAPE \ufffd; the
-    // port's Id serializes the same bytes (see gofmt::json_string).
-    assert!(json.starts_with("{\"id\":\"a\\ufffdb\""), "{json}");
     let decoded: serde_json::Value = serde_json::from_str(&json).unwrap();
     assert_eq!(decoded["id"], "a\u{fffd}b");
 }
 
 #[test]
-fn missing_non_utf8_id_is_not_found_with_go_quoting() {
+fn missing_non_utf8_id_is_not_found_and_escaped() {
     let (engine, _) = engine();
     let response = engine.handle_request(&Request {
         method: "GET".into(),
@@ -179,6 +169,6 @@ fn missing_non_utf8_id_is_not_found_with_go_quoting() {
     });
     assert_eq!(response.status, 404);
     let body = String::from_utf8_lossy(&response.body);
-    assert_eq!(body, "failed to open \"missing-\\xfe.vtt\"\n");
+    assert_eq!(body, "failed to open \"missing-\\xFE.vtt\"\n");
     assert!(!body.contains("invalid source id"));
 }

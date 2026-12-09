@@ -29,9 +29,10 @@ pub struct IframePoint {
     pub size: u64,
 }
 #[derive(Default)]
+/// `cc` is the 4-bit continuity counter, so it may wrap.
 struct Ts {
-    cc: u32,
-    temp: u32,
+    cc: u8,
+    temp: u64,
     cur: i64,
     cur_end: i64,
     last: i64,
@@ -42,15 +43,15 @@ struct Buffer {
     state: u8,
     cur_dts: u64,
     last_dts: u64,
-    used: u32,
-    last_flush: u32,
+    used: u64,
+    last_flush: u64,
 }
 struct Stream<'a> {
     track: &'a SimTrack,
     ts: Ts,
-    pes_hdr: u32,
-    aud: u32,
-    extra: u32,
+    pes_hdr: u64,
+    aud: u64,
+    extra: u64,
     buf: Buffer,
     pos: usize,
     next: u64,
@@ -72,7 +73,7 @@ impl Simulator {
         if st.ts.temp > 0 {
             self.offset += PACKET_SIZE as i64;
             self.last_writer = Some(id);
-            st.ts.cc += 1;
+            st.ts.cc = st.ts.cc.wrapping_add(1);
             st.ts.temp = 0;
         }
         if st.ts.last_end < 0 {
@@ -96,15 +97,15 @@ impl Simulator {
             st.ts.cur = self.offset;
             self.offset += PACKET_SIZE as i64;
             self.last_writer = Some(id);
-            st.ts.cc += 1;
+            st.ts.cc = st.ts.cc.wrapping_add(1);
             st.ts.temp -= 184;
             if st.ts.temp == 0 {
                 st.ts.last_end = self.offset;
             }
         }
     }
-    fn write(&mut self, st: &mut Stream<'_>, id: usize, size: u32) {
-        let size = size.wrapping_add(st.ts.temp);
+    fn write(&mut self, st: &mut Stream<'_>, id: usize, size: u64) {
+        let size = size + st.ts.temp;
         let count = size / 184;
         st.ts.temp = size - count * 184;
         if count == 0 {
@@ -118,7 +119,7 @@ impl Simulator {
         }
         self.offset += count as i64 * PACKET_SIZE as i64;
         self.last_writer = Some(id);
-        st.ts.cc += count;
+        st.ts.cc = st.ts.cc.wrapping_add(count as u8);
     }
     fn flush(&mut self, st: &mut Stream<'_>, id: usize, last: bool) {
         self.stuff(st, id);
@@ -147,25 +148,25 @@ impl Simulator {
             b.state = 0;
         }
     }
-    fn buf_write(&mut self, streams: &mut [Stream<'_>], id: usize, size: u32) {
+    fn buf_write(&mut self, streams: &mut [Stream<'_>], id: usize, size: u64) {
         if streams[id].buf.state == 3 {
             self.write(&mut streams[id], id, size);
             return;
         }
-        if streams[id].buf.used.wrapping_add(size) > 2930 {
+        if streams[id].buf.used + size > 2930 {
             self.force(streams, id, false);
         }
-        if streams[id].buf.used.wrapping_add(size) <= 2930 {
+        if streams[id].buf.used + size <= 2930 {
             streams[id].buf.used += size;
             return;
         }
         streams[id].buf.state = 3;
         self.start(streams, id);
-        let total = streams[id].buf.used.wrapping_add(size);
+        let total = streams[id].buf.used + size;
         self.write(&mut streams[id], id, total);
         streams[id].buf.used = 0;
     }
-    fn frame(&mut self, streams: &mut [Stream<'_>], id: usize, key: bool, size: u32, last: bool) {
+    fn frame(&mut self, streams: &mut [Stream<'_>], id: usize, key: bool, size: u64, last: bool) {
         if streams[id].track.media_type == MediaType::Video {
             self.start(streams, id);
             let prologue = streams[id].aud + if key { streams[id].extra } else { 0 };
@@ -200,35 +201,30 @@ impl Simulator {
         }
     }
 }
-fn prologue(track: &SimTrack) -> Result<(u32, u32)> {
+fn prologue(track: &SimTrack) -> Result<(u64, u64)> {
     let unsupported = || ERR_SIMULATION_UNSUPPORTED.clone();
     if track.codec_id == CodecId::AVC {
         let cfg = codec::parse_avcc(&track.extra_data).map_err(|_| unsupported())?;
         if cfg.nal_packet_size_length != 4 {
             return Err(unsupported());
         }
-        Ok((6, codec::nal_units_to_annex_b(&cfg).len() as u32))
+        Ok((6, codec::nal_units_to_annex_b(&cfg).len() as u64))
     } else if track.codec_id == CodecId::HEVC {
         let cfg = codec::parse_hvcc(&track.extra_data).map_err(|_| unsupported())?;
         if cfg.nal_packet_size_length != 4 {
             return Err(unsupported());
         }
-        Ok((7, codec::hvcc_nal_units(&cfg).len() as u32))
+        Ok((7, codec::hvcc_nal_units(&cfg).len() as u64))
     } else {
         Err(unsupported())
     }
 }
 fn set_limit(streams: &mut [Stream<'_>], end: Option<u64>, scale: u32) {
     for st in streams {
-        st.limit = end
-            .map_or(u64::MAX, |end| {
-                end.wrapping_mul(media::HLS_TIMESCALE as u64) / scale as u64
-            })
-            .wrapping_sub(if end.is_some() {
-                st.track.clip_from as u64
-            } else {
-                0
-            });
+        st.limit = end.map_or(u64::MAX, |end| {
+            let end = media::rescale_time(end, scale, media::HLS_TIMESCALE);
+            end.saturating_add_signed(-st.track.clip_from)
+        });
         st.first = true;
     }
 }
@@ -302,7 +298,7 @@ pub fn simulate_iframes(
                 repeat = segs[cur].repeat as i64;
             }
             repeat -= 1;
-            seg_end = seg_end.wrapping_add(segs[cur].duration);
+            seg_end += segs[cur].duration;
             set_limit(
                 &mut streams,
                 if repeat <= 0 && cur + 1 >= segs.len() {
@@ -314,26 +310,32 @@ pub fn simulate_iframes(
             );
             sim.offset = (2 * PACKET_SIZE) as i64;
             sim.last_writer = None;
-            seg_index = seg_index.wrapping_add(1);
+            seg_index += 1;
             continue;
         };
         let frame = streams[id].track.frames[streams[id].pos];
         streams[id].pos += 1;
         let frame_offset = streams[id].next;
-        streams[id].next = streams[id].next.wrapping_add(frame.duration as u64);
+        streams[id].next += frame.duration as u64;
         streams[id].cur_dts = frame_offset;
         for other in 0..streams.len() {
             if other != id
                 && streams[other].track.media_type != MediaType::Video
                 && streams[other].buf.state != 0
-                && frame_offset > streams[other].buf.cur_dts.wrapping_add(31500)
+                && frame_offset > streams[other].buf.cur_dts + 31500
             {
                 sim.force(&mut streams, other, false);
             }
         }
         let last = streams[id].pos >= streams[id].track.frames.len()
             || streams[id].next >= streams[id].limit;
-        sim.frame(&mut streams, id, frame.key_frame != 0, frame.size, last);
+        sim.frame(
+            &mut streams,
+            id,
+            frame.key_frame != 0,
+            frame.size as u64,
+            last,
+        );
         let st = &mut streams[id];
         if st.track.media_type != MediaType::Video {
             continue;
@@ -353,13 +355,13 @@ pub fn simulate_iframes(
                 first_frame_time = time;
             }
             frame_start = st.ts.last as u64;
-            frame_size = st.ts.last_end.wrapping_sub(st.ts.last) as u64;
+            frame_size = (st.ts.last_end - st.ts.last) as u64;
             frame_start_time = time;
             frame_seg_idx = seg_index;
         }
         if last && frame.key_frame != 0 {
             let time = media::rescale_time(
-                frame_offset.wrapping_add(frame.pts_delay as u64),
+                frame_offset + frame.pts_delay as u64,
                 media::HLS_TIMESCALE,
                 1000,
             ) as u32;
@@ -376,12 +378,12 @@ pub fn simulate_iframes(
                 first_frame_time = time;
             }
             frame_start = st.ts.cur as u64;
-            frame_size = st.ts.cur_end.wrapping_sub(st.ts.cur) as u64;
+            frame_size = (st.ts.cur_end - st.ts.cur) as u64;
             frame_start_time = time;
             frame_seg_idx = seg_index;
         }
         st.prev_key = frame.key_frame != 0;
-        st.prev_pts = frame_offset.wrapping_add(frame.pts_delay as u64);
+        st.prev_pts = frame_offset + frame.pts_delay as u64;
         st.first = false;
     }
     let end = first_frame_time.wrapping_add(video_duration_ms);

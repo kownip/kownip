@@ -602,13 +602,13 @@ fn cues_open_gop_hevc_keeps_every_frame() {
             let first_pts = pts.iter().map(|p| p.0).min().unwrap();
             if let Some((dts_end, last_end)) = prev {
                 assert_eq!(tfdt as i64, dts_end, "{label} {path}: decode time");
-                // Never an overlap (beyond the 1 ms Matroska timecodes round
-                // to): the next segment's RASL pictures reference this one's
-                // last presented frame. After the IDR window a Cues load
-                // leaves a gap of the next key's lead (2 frames), which
-                // Chromium bridges.
+                // Neither an overlap nor a gap (beyond the 1 ms Matroska
+                // timecodes round to): the next segment's RASL pictures
+                // reference this one's last presented frame. After the IDR
+                // window a Cues load used to leave a gap of the next key's
+                // lead (2 frames).
                 assert!(
-                    (-90..=2 * 3780 + 90).contains(&(first_pts - last_end)),
+                    (-90..=90).contains(&(first_pts - last_end)),
                     "{label} {path}: presentation {last_end} -> {first_pts}"
                 );
             }
@@ -720,6 +720,69 @@ fn cues_open_gop_hevc_audio_is_contiguous() {
     let root = dir.path().to_string_lossy().into_owned();
     for name in &names {
         audio_runs_on(&root, name);
+        cues_timeline_matches_whole_file(&root, name);
+    }
+    // Two encodes joined in one stream, so the keys are an IDR at 0, a CRA
+    // at 4 s, an IDR at 8 s and a CRA at 12 s: a key's lead is not the one of
+    // the key before it. With the audio track first, the audio ends a cue
+    // window; the video's end key is then stored before the window's end,
+    // and the segment cuts the video at that key's decode time.
+    if let Some(mkvmerge) = find_bin("mkvmerge") {
+        let mut stream = Vec::new();
+        for seconds in ["8", "6"] {
+            let out = std::process::Command::new(&ffmpeg)
+                .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i"])
+                .arg(format!("testsrc2=size=320x180:rate=24:duration={seconds}"))
+                .args([
+                    "-c:v",
+                    "libx265",
+                    "-preset",
+                    "ultrafast",
+                    "-x265-params",
+                    "open-gop=1:keyint=96:min-keyint=96:scenecut=0:bframes=2:b-adapt=0:log-level=error",
+                    "-f",
+                    "hevc",
+                    "-",
+                ])
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            stream.extend_from_slice(&out.stdout);
+        }
+        std::fs::write(dir.path().join("mixed.hevc"), stream).unwrap();
+        let out = std::process::Command::new(&ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i"])
+            .arg("sine=frequency=440:sample_rate=48000:duration=14")
+            .arg(dir.path().join("mixed.flac"))
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let merge = |out_name: &str, order: &str| {
+            let out = std::process::Command::new(&mkvmerge)
+                .current_dir(dir.path())
+                .args(["-q", "-o", out_name, "--default-duration", "0:24fps"])
+                .args(["mixed.hevc", "mixed.flac", "--track-order", order])
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stdout)
+            );
+        };
+        merge("mixed.mkv", "0:0,1:0");
+        merge("mixed_audio_first.mkv", "1:0,0:0");
+        for name in ["mixed.mkv", "mixed_audio_first.mkv"] {
+            cues_timeline_matches_whole_file(&root, name);
+        }
     }
 }
 
@@ -1673,5 +1736,415 @@ fn segmented_subtitle_errors() {
         ] {
             assert_eq!(get(&engine, path).status, status, "{min} {path}");
         }
+    }
+}
+
+/// Each fMP4 segment of `name` through the Cues path carries the whole-file
+/// path's track runs: per track the same tfdt and the same sample durations
+/// and composition offsets, so video and audio start where the whole-file
+/// output starts them. Open GOPs: a window that starts on a CRA used to take
+/// the key's own time as its decode origin (and the Cues grid's boundary, the
+/// key's presentation time, as its slice start), one lead (its leading
+/// pictures) later than the whole-file timeline, so its video ran that much
+/// behind its audio and segments did not hold the whole-file frames. The last
+/// segment is skipped (the Info duration against the last frame, see
+/// `cues_segments_match_whole_file`), and so is the duration of the last
+/// sample before it, which can be the file's last frame of a track (no
+/// successor: the whole-file parse estimates it, a window takes the Info
+/// duration).
+fn cues_runs_match_whole_file(root: &str, name: &str) {
+    let playlist = format!("/hlsfmp4/{name}/index-v1-a1.m3u8");
+    let (full, _) = engine(root, u64::MAX);
+    let (lazy, _) = engine(root, 0);
+    let count = segment_count(&full, &playlist).min(segment_count(&lazy, &playlist));
+    assert!(count >= 3, "{name}: {count} segments");
+    let mut diffs = Vec::new();
+    for i in 1..count {
+        let path = format!("/hlsfmp4/{name}/seg-{i}-v1-a1.m4s");
+        let (a, b) = (get(&full, &path), get(&lazy, &path));
+        assert_eq!(
+            (a.status, b.status),
+            (200, 200),
+            "{path} {:?}",
+            String::from_utf8_lossy(&b.body)
+        );
+        let (a, b) = (fragment_runs(&a.body), fragment_runs(&b.body));
+        assert_eq!(a.len(), b.len(), "{path}: tracks");
+        for ((id, tfdt, want), (got_id, got_tfdt, got)) in a.into_iter().zip(b) {
+            let mut same = (id, tfdt, want.len()) == (got_id, got_tfdt, got.len());
+            if same && i + 1 == count {
+                let n = want.len() - 1;
+                same = want[..n] == got[..n] && want[n].1 == got[n].1;
+            } else {
+                same &= want == got;
+            }
+            if !same {
+                let first = want.iter().zip(&got).position(|(x, y)| x != y);
+                diffs.push(format!(
+                    "{path} track {id}: tfdt {tfdt} against {got_tfdt}, {} against {} samples, \
+                     first difference at {first:?}",
+                    want.len(),
+                    got.len(),
+                ));
+            }
+        }
+    }
+    assert!(diffs.is_empty(), "{name}:\n{}", diffs.join("\n"));
+}
+
+/// Every sample of `name`, served through the Cues path, sits where the
+/// whole-file path serves it: per track the same decode time, duration and
+/// composition offset, so video and audio play in sync. Segment by segment
+/// the two can differ: the Cues grid bounds segments at the keys'
+/// presentation times, the whole-file grid at their decode times (earlier by
+/// an open-GOP key's lead), and the segmenter groups the key intervals by
+/// those durations. The last sample of a track (no successor) is compared
+/// without its duration.
+fn cues_timeline_matches_whole_file(root: &str, name: &str) {
+    let playlist = format!("/hlsfmp4/{name}/index-v1-a1.m3u8");
+    let timeline = |min| {
+        let (e, _) = engine(root, min);
+        let mut out: std::collections::BTreeMap<u32, Vec<(u64, u32, i32)>> = Default::default();
+        // Segments are numbered by the grid: a key interval longer than
+        // the segment duration leaves a number out.
+        let body = get(&e, &playlist).body;
+        let uris = String::from_utf8_lossy(&body)
+            .lines()
+            .filter(|l| l.starts_with("seg-"))
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        for uri in uris {
+            let resp = get(&e, &format!("/hlsfmp4/{name}/{uri}"));
+            assert_eq!(resp.status, 200, "{name} {uri}");
+            for (id, tfdt, samples) in fragment_runs(&resp.body) {
+                let mut dts = tfdt;
+                let run = out.entry(id).or_default();
+                for (dur, cto) in samples {
+                    run.push((dts, dur, cto));
+                    dts += dur as u64;
+                }
+            }
+        }
+        for run in out.values_mut() {
+            if let Some(last) = run.last_mut() {
+                last.1 = 0;
+            }
+        }
+        out
+    };
+    let (want, got) = (timeline(u64::MAX), timeline(0));
+    assert_eq!(want.len(), got.len(), "{name}: tracks");
+    for ((id, want), got) in want.iter().zip(got.values()) {
+        let first = want.iter().zip(got).position(|(x, y)| x != y);
+        assert!(
+            first.is_none() && want.len() == got.len(),
+            "{name} track {id}: {} against {} samples, first difference at {first:?}: {:?} against {:?}",
+            want.len(),
+            got.len(),
+            first.map(|i| want[i]),
+            first.map(|i| got[i]),
+        );
+    }
+}
+
+/// The real-world open-GOP HEVC fixture (CRA keys with an 83 ms lead between
+/// IDRs; see `mkv::c1_tests`) through the Cues path.
+#[test]
+fn cues_open_gop_real_fixture_matches_whole_file() {
+    let path = std::env::var_os("VOD_TEST_REAL")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/corpus/real/real_world_1min.mkv")
+        });
+    if !path.is_file() {
+        return;
+    }
+    let root = path.parent().unwrap().to_string_lossy().into_owned();
+    let name = path.file_name().unwrap().to_string_lossy().into_owned();
+    cues_runs_match_whole_file(&root, &name);
+}
+
+/// Writes the open-GOP HEVC file of `cues_open_gop_hevc_keeps_every_frame`
+/// (`size` frames) to `dir/name`; `false` without ffmpeg or libx265.
+fn write_open_gop_hevc(dir: &std::path::Path, name: &str, size: &str) -> bool {
+    let Some(ffmpeg) = find_bin("ffmpeg") else {
+        return false;
+    };
+    let encoders = std::process::Command::new(&ffmpeg)
+        .args(["-hide_banner", "-encoders"])
+        .output()
+        .unwrap();
+    if !String::from_utf8_lossy(&encoders.stdout).contains(" libx265 ") {
+        return false;
+    }
+    let out = std::process::Command::new(&ffmpeg)
+        .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i"])
+        .arg(format!("testsrc2=size={size}:rate=24:duration=12"))
+        .args([
+            "-c:v",
+            "libx265",
+            "-preset",
+            "ultrafast",
+            "-x265-params",
+            "open-gop=1:keyint=48:min-keyint=48:scenecut=0:bframes=2:b-adapt=0:log-level=error",
+        ])
+        .arg(dir.join(name))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    true
+}
+
+/// The end key's lead is read past a Cues window (`peek_key_lead`): at most
+/// one source read per segment beyond the window's own sequential reads.
+/// The window holds the end key's cluster head; one read from the end key's
+/// block on holds its leading pictures and the first trailing one.
+#[test]
+fn cues_end_key_peek_reads_once_per_segment() {
+    let dir = tempfile::tempdir().unwrap();
+    let name = "hevc_open_gop_peek.mkv";
+    if !write_open_gop_hevc(dir.path(), name, "1920x1080") {
+        return;
+    }
+    let root = dir.path().to_string_lossy().into_owned();
+    let (engine, _, access) = engine_with_access(&root, 0);
+    let playlist = format!("/hlsfmp4/{name}/index-v1.m3u8");
+    let count = segment_count(&engine, &playlist);
+    assert!(count >= 3, "{count} segments");
+    for i in 1..=count {
+        std::mem::take(&mut *access.lock().unwrap());
+        let path = format!("/hlsfmp4/{name}/seg-{i}-v1.m4s");
+        assert_eq!(get(&engine, &path).status, 200, "{path}");
+        let hints = std::mem::take(&mut *access.lock().unwrap());
+        let small = hints.iter().filter(|&&a| a == Access::Small).count();
+        assert!(small <= 1, "{path}: {hints:?}");
+    }
+}
+
+/// A source error while reading the end key's lead past a Cues window
+/// fails the segment. Taking the estimate instead let the segment end where
+/// the next one does not start (a CRA after an IDR, or the reverse), so
+/// frames were dropped or doubled at the join.
+#[test]
+fn cues_end_key_peek_error_fails_the_segment() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    struct SmallFails {
+        inner: Arc<dyn Source>,
+        fail: Arc<AtomicBool>,
+    }
+    struct SmallFailsFile {
+        file: Box<dyn File>,
+        fail: Arc<AtomicBool>,
+    }
+    impl Source for SmallFails {
+        fn open(&self, ctx: &Context, id: &Id) -> Result<Box<dyn File>> {
+            Ok(Box::new(SmallFailsFile {
+                file: self.inner.open(ctx, id)?,
+                fail: self.fail.clone(),
+            }))
+        }
+    }
+    impl File for SmallFailsFile {
+        fn read_at(&self, p: &mut [u8], off: i64) -> (usize, Option<Error>) {
+            self.file.read_at(p, off)
+        }
+        fn read_at_access(&self, p: &mut [u8], off: i64, access: Access) -> (usize, Option<Error>) {
+            if access == Access::Small && self.fail.load(Ordering::SeqCst) {
+                return (0, Some(Error::new("injected read error")));
+            }
+            self.file.read_at_access(p, off, access)
+        }
+        fn close(&self) -> Result<()> {
+            self.file.close()
+        }
+        fn size(&self) -> i64 {
+            self.file.size()
+        }
+        fn mod_time(&self) -> Time {
+            self.file.mod_time()
+        }
+        fn version(&self) -> String {
+            self.file.version()
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let name = "hevc_open_gop_peek_error.mkv";
+    if !write_open_gop_hevc(dir.path(), name, "1920x1080") {
+        return;
+    }
+    let fail = Arc::new(AtomicBool::new(false));
+    let source = SmallFails {
+        inner: Arc::new(crate::source::DirSource::new(
+            dir.path().to_string_lossy().into_owned(),
+        )),
+        fail: fail.clone(),
+    };
+    let mut engine = Engine::new(Arc::new(source), 4000).unwrap();
+    engine.set_mkv_cues_min_size(0);
+    let engine = Arc::new(engine);
+    assert!(segment_count(&engine, &format!("/hlsfmp4/{name}/index-v1.m3u8")) >= 3);
+    fail.store(true, Ordering::SeqCst);
+    let path = format!("/hlsfmp4/{name}/seg-2-v1.m4s");
+    let failed = get(&engine, &path);
+    assert_ne!(failed.status, 200, "{path}");
+    fail.store(false, Ordering::SeqCst);
+    assert_eq!(get(&engine, &path).status, 200, "{path}");
+}
+
+/// What one Cues segment request read: every byte, the bytes read more than
+/// once, and the bytes of the end-key peek (`Access::Small`).
+struct SegmentReads {
+    total: u64,
+    twice: u64,
+    small: u64,
+    /// The gaps between the reads that are not the peek's: none when they
+    /// are one window.
+    holes: u64,
+}
+
+fn segment_reads(reads: &[(u64, u64)], access: &[Access]) -> SegmentReads {
+    let mut ranges: Vec<_> = reads.iter().map(|&(off, n)| (off, off + n)).collect();
+    ranges.sort_unstable();
+    let (mut twice, mut reach) = (0, 0);
+    for &(lo, hi) in &ranges {
+        twice += reach.min(hi).saturating_sub(lo);
+        reach = reach.max(hi);
+    }
+    let small = reads
+        .iter()
+        .zip(access)
+        .filter(|(_, &a)| a == Access::Small)
+        .map(|(r, _)| r.1)
+        .sum();
+    let mut window: Vec<_> = reads
+        .iter()
+        .zip(access)
+        .filter(|(_, &a)| a != Access::Small)
+        .map(|(&(off, n), _)| (off, off + n))
+        .collect();
+    window.sort_unstable();
+    let mut holes = 0;
+    let mut reach = window.first().map_or(0, |r| r.0);
+    for &(lo, hi) in &window {
+        holes += lo.saturating_sub(reach);
+        reach = reach.max(hi);
+    }
+    SegmentReads {
+        total: total(reads),
+        twice,
+        small,
+        holes,
+    }
+}
+
+/// Each segment after the first (which also reads the timeline constants)
+/// reads its Cues window once: the parse, the end-key peek and the frames
+/// share one read of each byte. Slack: the end-key peek reads past the
+/// window at most once per video track, `PEEK_READ` (64 KiB) each. The
+/// asset cache's byte count follows the kept bytes as windows add and drop
+/// them. Returns the bytes read over those segments, and whether an older
+/// window lost its bytes to the limit.
+fn cues_segments_read_once(root: &str, name: &str, video_tracks: u64) -> (u64, bool) {
+    let (engine, reads, access) = engine_with_access(root, 0);
+    let playlist = format!("/hlsfmp4/{name}/index-v1-a1.m3u8");
+    let count = segment_count(&engine, &playlist);
+    assert!(count >= 3, "{name}: {count} segments");
+    let seg = |i: usize| format!("/hlsfmp4/{name}/seg-{i}-v1-a1.m4s");
+    assert_eq!(get(&engine, &seg(1)).status, 200);
+    let lease = engine.load_asset(&Context::background(), name).unwrap();
+    let lazy = lease.asset().mkv_lazy.clone().expect("a Cues load");
+    drop(lease);
+    let mut sum = 0;
+    let mut dropped = false;
+    for i in 2..=count {
+        take(&reads);
+        std::mem::take(&mut *access.lock().unwrap());
+        assert_eq!(get(&engine, &seg(i)).status, 200, "{}", seg(i));
+        let got = segment_reads(&take(&reads), &std::mem::take(&mut *access.lock().unwrap()));
+        sum += got.total;
+        assert_eq!(
+            got.twice,
+            0,
+            "{}: {} of {} bytes read twice",
+            seg(i),
+            got.twice,
+            got.total
+        );
+        assert_eq!(
+            got.holes,
+            0,
+            "{}: the window was not read in one piece",
+            seg(i)
+        );
+        assert!(
+            got.small <= video_tracks * (64 << 10),
+            "{}: the end-key peek read {} bytes",
+            seg(i),
+            got.small
+        );
+        // The window keeps what it read (the end-key peek included), within
+        // the limit, and counts it in the asset's memory.
+        let (kept, limit) = lazy.kept_window_bytes();
+        let held: usize = kept.iter().sum();
+        assert!(
+            held <= limit && lazy.mem_bytes() >= held,
+            "{}: {kept:?}",
+            seg(i)
+        );
+        if got.total as usize <= limit {
+            assert_eq!(kept[0] as u64, got.total, "{}", seg(i));
+        }
+        dropped |= kept.iter().skip(1).any(|&k| k == 0);
+        assert_eq!(
+            engine.cache.current_bytes(),
+            lease_free_mem(&engine, name),
+            "{}: the cache does not count the kept bytes",
+            seg(i)
+        );
+        // A retry is served from the kept window: nothing is read.
+        assert_eq!(get(&engine, &seg(i)).status, 200);
+        assert_eq!(total(&take(&reads)), 0, "{}: a retry read the file", seg(i));
+    }
+    eprintln!("{name}: segments 2..={count} read {sum} bytes");
+    (sum, dropped)
+}
+
+/// The asset's memory as the cache last measured it is what it is now: no
+/// request holds the asset, and the last lease to end measured it.
+fn lease_free_mem(engine: &Arc<Engine>, name: &str) -> usize {
+    let lease = engine.load_asset(&Context::background(), name).unwrap();
+    let mem = lease.asset().mem_bytes();
+    drop(lease);
+    assert_eq!(engine.cache.current_bytes(), mem);
+    mem
+}
+
+#[test]
+fn cues_segment_reads_its_window_once() {
+    if let Some(root) = corpus() {
+        cues_segments_read_once(&root, "avc_aac.mkv", 1);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let name = "hevc_open_gop_once.mkv";
+    if write_open_gop_hevc(dir.path(), name, "1920x1080") {
+        cues_segments_read_once(&dir.path().to_string_lossy(), name, 1);
+    }
+    let path = std::env::var_os("VOD_TEST_REAL")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/corpus/real/real_world_1min.mkv")
+        });
+    if path.is_file() {
+        let root = path.parent().unwrap().to_string_lossy().into_owned();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        // Its windows (about 26 MB) pass the 64 MiB limit by the third.
+        let (_, dropped) = cues_segments_read_once(&root, &name, 1);
+        assert!(dropped, "no window lost its kept bytes");
     }
 }

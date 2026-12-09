@@ -1,6 +1,6 @@
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::*;
 use crate::error::EOF;
@@ -33,8 +33,8 @@ fn sid(id: &str) -> Id {
 
 /// `time.Now().Add(-d).Truncate(time.Second)`.
 fn ago_truncated(d: Duration) -> SystemTime {
-    let t = Time::now().sub_duration(d).truncate_secs(1);
-    t.to_system_time()
+    let t = SystemTime::now() - d;
+    UNIX_EPOCH + Duration::from_secs(t.duration_since(UNIX_EPOCH).unwrap().as_secs())
 }
 
 #[test]
@@ -162,13 +162,10 @@ fn dir_file_read_at() {
     );
 }
 
-/// A read that fails at the OS level prints Go's errno text (`syscall.Errno`),
-/// not Rust's "(os error N)" suffix. A directory opened as a file is the
-/// portable way to reach a real read(2) failure: Go prints
-/// `read <path>: is a directory`.
+/// A directory opened as a file is the portable way to a read(2) failure.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
-fn read_failure_reports_go_errno_text() {
+fn read_failure_names_the_path_and_the_cause() {
     let dir = tempfile::tempdir().unwrap();
     let handle = std::fs::File::open(dir.path()).unwrap();
     let file = DirFile {
@@ -182,10 +179,8 @@ fn read_failure_reports_go_errno_text() {
     let (n, err) = file.read_at(&mut buf, 0);
     assert_eq!(n, 0, "reading a directory returned bytes");
     let err = err.expect("reading a directory must fail");
-    let mut want = b"read ".to_vec();
-    want.extend_from_slice(dir.path().to_str().unwrap().as_bytes());
-    want.extend_from_slice(b": is a directory");
-    assert_eq!(err.message_bytes(), want.as_slice(), "err = {err}");
+    let cause = std::io::Error::from(rustix::io::Errno::ISDIR);
+    assert_eq!(err.message(), format!("read {:?}: {cause}", dir.path()));
 }
 
 #[test]
@@ -238,15 +233,12 @@ fn dir_file_close_twice() {
     assert!(n == 0 && err.unwrap().is(&crate::error::ERR_CLOSED));
 }
 
-/// Go's `*os.PathError` prints the path bytes unchanged, so a name that is not
-/// valid UTF-8 must reach a response body as the same bytes. `DirFile` keeps
-/// the diagnostic in bytes; `message()` is only the lossy text view.
 #[cfg(unix)]
 #[test]
-fn dir_file_diagnostics_keep_raw_non_utf8_path_bytes() {
+fn dir_file_messages_escape_the_path() {
     use std::os::unix::ffi::OsStrExt;
     let f = DirFile {
-        path: std::path::PathBuf::from(std::ffi::OsStr::from_bytes(b"/tmp/movie-\xff.mp4")),
+        path: std::path::PathBuf::from(std::ffi::OsStr::from_bytes(b"/tmp/movie-\xff\n.mp4")),
         file: std::sync::RwLock::new(None),
         size: 0,
         mod_time: Time::zero(),
@@ -257,17 +249,13 @@ fn dir_file_diagnostics_keep_raw_non_utf8_path_bytes() {
     assert_eq!(n, 0);
     assert!(err.is(&crate::error::ERR_CLOSED));
     assert_eq!(
-        err.message_bytes(),
-        b"read /tmp/movie-\xff.mp4: file already closed"
-    );
-    assert_eq!(
         err.message(),
-        "read /tmp/movie-\u{fffd}.mp4: file already closed"
+        r#"read "/tmp/movie-\xFF\n.mp4": file already closed"#
     );
     let close = f.close().expect_err("closed file");
     assert_eq!(
-        close.message_bytes(),
-        b"close /tmp/movie-\xff.mp4: file already closed"
+        close.message(),
+        r#"close "/tmp/movie-\xFF\n.mp4": file already closed"#
     );
 }
 
@@ -329,10 +317,9 @@ fn dir_source_version_sees_replacement_with_same_size_and_mtime() {
     );
 }
 
-/// Go's `DirSource` passes the ID string to `os.Open`, so a Unix name that is
-/// not valid UTF-8 is served normally. Rust must open the same bytes instead of
-/// answering 404. APFS refuses such names; the test skips there (Go cannot open
-/// one either), and runs on Linux and other byte-name filesystems.
+/// A Unix name that is not valid UTF-8 is served normally. APFS refuses such
+/// names; the test skips there, and runs on Linux and other byte-name
+/// filesystems.
 #[cfg(unix)]
 #[test]
 fn dir_source_serves_non_utf8_names() {
@@ -356,21 +343,21 @@ fn dir_source_serves_non_utf8_names() {
     assert!(!f.version().is_empty());
     let _ = f.close();
 
-    // A non-UTF-8 name that does not exist is still Go's ErrNotFound, quoted
-    // with the invalid byte escaped exactly as `%q` does.
+    // A non-UTF-8 name that does not exist is ERR_NOT_FOUND, with the invalid
+    // byte escaped.
     let e = d
         .open(&Context::background(), &Id::from(&b"missing-\xff.mp4"[..]))
         .err()
         .unwrap();
     assert!(e.is(&ERR_NOT_FOUND));
-    assert_eq!(e.to_string(), "vod: not found: \"missing-\\xff.mp4\"");
+    assert_eq!(e.to_string(), "vod: not found: \"missing-\\xFF.mp4\"");
 
     // The single-name checks are over bytes; a raw separator is still refused.
     let e = d
         .open(&Context::background(), &Id::from(&b"a/\xff"[..]))
         .err()
         .unwrap();
-    assert_eq!(e.to_string(), "vod: not found: bad id \"a/\\xff\"");
+    assert_eq!(e.to_string(), "vod: not found: bad id \"a/\\xFF\"");
 }
 
 /// The Unix path builder joins the raw ID bytes, so the bytes reach `open(2)`

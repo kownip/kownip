@@ -81,7 +81,7 @@ fn interface_seats() {
     let d = Demuxer;
     assert_eq!(d.id(), media::FormatId::MP4);
     assert!(d
-        .parse_metadata(&media::ParseParams::default(), &[vec![]])
+        .parse_metadata(&media::ParseParams::default(), vec![vec![]])
         .err()
         .unwrap()
         .is(&ERR_BAD_DATA));

@@ -18,7 +18,9 @@
 
 use std::cell::Cell;
 
-pub const TARGETS: [&str; 7] = [
+mod serve;
+
+pub const TARGETS: [&str; 12] = [
     "FuzzMP4",
     "FuzzMKV",
     "FuzzMKVExtra",
@@ -26,6 +28,11 @@ pub const TARGETS: [&str; 7] = [
     "FuzzBuildASSFile",
     "FuzzConverters",
     "FuzzBuildPGSFile",
+    "FuzzServe",
+    "FuzzRequest",
+    "FuzzMoov",
+    "FuzzWebVTT",
+    "FuzzIndex",
 ];
 
 /// Run the target's property function over one input.
@@ -38,6 +45,11 @@ pub fn check(target: &str, data: &[u8]) -> Result<(), String> {
         "FuzzBuildASSFile" => check_ass_file(data),
         "FuzzConverters" => check_converters(data),
         "FuzzBuildPGSFile" => check_pgs_file(data),
+        "FuzzServe" => serve::check_file(data),
+        "FuzzRequest" => serve::check_request(data),
+        "FuzzMoov" => serve::check_compressed_moov(data),
+        "FuzzWebVTT" => check_webvtt(data),
+        "FuzzIndex" => serve::check_index(data),
         other => Err(format!("unknown fuzz target {other}")),
     }
 }
@@ -92,6 +104,7 @@ fn check_mp4(data: &[u8]) -> Result<(), String> {
         Err(e) => {
             if e.is(&vod::mp4::ERR_BAD_DATA)
                 || e.is(&vod::mp4::ERR_FRAGMENTED)
+                || e.is(&media::ERR_PROTECTED)
                 || e.is(&media::ERR_NOT_THIS_FORMAT)
             {
                 Ok(())
@@ -133,6 +146,8 @@ fn check_mkv(data: &[u8]) -> Result<(), String> {
         Err(e) => {
             if e.is(&vod::mkv::ERR_BAD_DATA)
                 || e.is(&vod::mkv::ERR_BAD_REQUEST)
+                || e.is(&vod::media::ERR_PROTECTED)
+                || e.is(&vod::media::ERR_UNSUPPORTED_COMPRESSION)
                 || e.is(&vod::ebml::ERR_BAD_DATA)
             {
                 Ok(())
@@ -195,7 +210,8 @@ const EXTRA_MAX_DEPTH: usize = 8;
 
 fn check_mkv_extra(data: &[u8]) -> Result<(), String> {
     let extra = vod::mkv::read_extra(data.len() as i64, |off, dst| {
-        let (Ok(start), Ok(len)) = (usize::try_from(off), usize::try_from(dst.len())) else {
+        let len = dst.len();
+        let Ok(start) = usize::try_from(off) else {
             return false;
         };
         let Some(end) = start.checked_add(len) else {
@@ -345,24 +361,29 @@ fn ass_header(codec_private: &[u8]) -> Vec<u8> {
 
 // ---------------------------------------------------------------- converters
 //
-// Input framing: kind byte (data[0] % 3 selects SRT/ASS/WebVTT) then the block
-// payload, mirroring Go's `f.Fuzz(data []byte, kind uint8)`.
+// Input framing: kind byte (data[0] % 3 selects SRT/ASS/WebVTT) then the blocks,
+// with a 0x1e byte between two. The first has a duration and the others end at
+// the next one.
 
 fn check_converters(data: &[u8]) -> Result<(), String> {
     let kind = data.first().copied().unwrap_or(0);
     let payload = data.get(1..).unwrap_or(&[]);
-    let blocks = [
-        vod::subtitles::Block {
-            start_ms: 0,
-            duration_ms: 1000,
-            data: payload.to_vec(),
-        },
-        vod::subtitles::Block {
+    let mut blocks: Vec<_> = payload
+        .split(|&b| b == 0x1e)
+        .enumerate()
+        .map(|(i, data)| vod::subtitles::Block {
+            start_ms: i as i64 * 1000,
+            duration_ms: if i == 0 { 1000 } else { 0 },
+            data: data.to_vec(),
+        })
+        .collect();
+    if blocks.len() == 1 {
+        blocks.push(vod::subtitles::Block {
             start_ms: 2000,
             duration_ms: 0,
             data: payload.to_vec(),
-        },
-    ];
+        });
+    }
     let doc = match kind % 3 {
         0 => vod::subtitles::from_srt_blocks(&blocks),
         1 => vod::subtitles::from_ass_blocks(&blocks),
@@ -370,6 +391,24 @@ fn check_converters(data: &[u8]) -> Result<(), String> {
     };
     // Serving must not panic on whatever came out either.
     let _ = vod::subtitles::segment_body(&doc, 0, 4000);
+    Ok(())
+}
+
+// ---------------------------------------------------------------- WebVTT
+
+fn check_webvtt(data: &[u8]) -> Result<(), String> {
+    let Ok(doc) = vod::subtitles::parse(data) else {
+        return Ok(());
+    };
+    let _ = vod::subtitles::new_track(&doc, data.len());
+    for start in [0, doc.duration_ms.saturating_sub(4000)] {
+        let body = vod::subtitles::segment_body(&doc, start, start + 4000);
+        // The text of the cues can be 16 times the file (`MAX_CUE_COPIES`).
+        let limit = 18 * data.len() + 64 * (doc.cues.len() + 1);
+        if body.len() > limit {
+            return Err(format!("{} bytes from {}", body.len(), data.len()));
+        }
+    }
     Ok(())
 }
 
@@ -791,7 +830,8 @@ mod tests {
         // seeds into an unrelated (still parseable) file.
         let full = files.first().expect("the full seed");
         let extra = vod::mkv::read_extra(full.len() as i64, |off, dst| {
-            let (Ok(start), Ok(len)) = (usize::try_from(off), usize::try_from(dst.len())) else {
+            let len = dst.len();
+            let Ok(start) = usize::try_from(off) else {
                 return false;
             };
             let Some(end) = start.checked_add(len) else {

@@ -1,6 +1,4 @@
-//! Port of `internal/transcode/proc`: one ffmpeg process and its control.
-//!
-//! Package proc starts one ffmpeg process and controls it: stop with a grace
+//! Starts one ffmpeg process and controls it: stop with a grace
 //! period, pause and resume, and the tail of its stderr. The session manager
 //! sees only the Starter and Process interfaces, so its tests can substitute a
 //! fake process.
@@ -10,17 +8,18 @@
 //! Unix every signal goes to the group. Windows has no equivalent here, so Stop
 //! there kills the leader only.
 
-use std::io::Read;
+use std::io::{Read, Write};
 use std::os::unix::process::CommandExt;
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Condvar, Mutex};
 use std::time::{Duration, Instant};
 
+use rustix::event::{poll, PollFd, PollFlags, Timespec};
 use rustix::io::ioctl_fionbio;
 use rustix::process::{kill_process_group, Pid, Signal};
 
-use crate::context::Context;
+use crate::context::{Context, DoneWatch};
 use crate::error::{Error, Result};
 
 /// `ErrPauseUnsupported` is returned by Pause and Resume where SIGSTOP and
@@ -32,12 +31,11 @@ pub static ERR_PAUSE_UNSUPPORTED: std::sync::LazyLock<Error> =
 pub static ERR_PROCESS_DONE: std::sync::LazyLock<Error> =
     std::sync::LazyLock::new(|| Error::new("os: process already finished"));
 
-/// `CanPause` reports whether Pause and Resume work on this platform.
-pub const CAN_PAUSE: bool = cfg!(unix);
-
 /// Starter launches a process. The interface exists so that the session manager
 /// can be tested without ffmpeg.
 pub trait Starter: Send + Sync {
+    /// Cancelling `ctx` kills the process group. A deadline on `ctx` does not:
+    /// see `Context::on_done`.
     fn start(&self, ctx: &Context, argv: &[String], dir: &str) -> Result<Arc<dyn Process>>;
 }
 
@@ -69,24 +67,17 @@ pub fn exec_starter() -> Arc<dyn Starter> {
 
 pub struct ExecStarter;
 
-/// The Go test harness inspects `*exec.ExitError` with `errors.As` and
-/// `ExitCode`; the Rust port keeps the same payload shape.
+/// How the process ended.
 #[derive(Clone, Debug)]
 pub struct ExitError {
-    code: Option<i32>,
     signal: Option<i32>,
 }
 
 impl ExitError {
-    pub fn exit_code(&self) -> i32 {
-        self.code.unwrap_or(-1)
-    }
-
     pub fn signaled(&self) -> Option<i32> {
         self.signal
     }
 
-    /// Go's `syscall.Signal.String` for the signals this package sends or sees.
     fn signal_name(sig: i32) -> String {
         match sig {
             1 => "hangup".to_string(),
@@ -115,19 +106,13 @@ fn status_error(status: ExitStatus) -> Option<Error> {
         }
         return Some(Error::value(
             format!("exit status {}", code),
-            ExitError {
-                code: Some(code),
-                signal: None,
-            },
+            ExitError { signal: None },
         ));
     }
     let sig = status.signal().unwrap_or(0);
     Some(Error::value(
         format!("signal: {}", ExitError::signal_name(sig)),
-        ExitError {
-            code: None,
-            signal: Some(sig),
-        },
+        ExitError { signal: Some(sig) },
     ))
 }
 
@@ -146,8 +131,8 @@ fn start_inner(ctx: &Context, argv: &[String], dir: &str) -> Result<Arc<Inner>> 
     if !dir.is_empty() {
         cmd.current_dir(dir);
     }
-    // A nil stdin is /dev/null and a nil stdout is discarded. ffmpeg also
-    // gets -nostdin, so it never waits on a read that cannot be answered.
+    // ffmpeg also gets -nostdin, so it never waits on a read that cannot be
+    // answered.
     cmd.stdin(Stdio::null());
     cmd.stdout(Stdio::null());
     cmd.stderr(Stdio::piped());
@@ -170,7 +155,7 @@ fn start_inner(ctx: &Context, argv: &[String], dir: &str) -> Result<Arc<Inner>> 
 
     // exec.CommandContext's watcher: cancellation kills the group at once;
     // there is no grace on this path.
-    spawn_cancel_watcher(ctx.clone(), inner.clone());
+    watch_cancel(ctx, &inner);
 
     Ok(inner)
 }
@@ -180,13 +165,19 @@ fn supervise_child(
     program: String,
     started: mpsc::SyncSender<Result<Arc<Inner>>>,
 ) {
-    let mut child = match cmd
-        .spawn()
-        .map_err(|e| Error::new(format!("proc: start {}: {}", program, e)))
-    {
+    let start_error = |e: std::io::Error| Error::new(format!("proc: start {}: {}", program, e));
+    // The pipe that tells the stderr reader that the leader has exited.
+    let (wake_r, mut wake_w) = match std::io::pipe() {
+        Ok(pipe) => pipe,
+        Err(err) => {
+            let _ = started.send(Err(start_error(err)));
+            return;
+        }
+    };
+    let mut child = match cmd.spawn() {
         Ok(child) => child,
         Err(err) => {
-            let _ = started.send(Err(err));
+            let _ = started.send(Err(start_error(err)));
             return;
         }
     };
@@ -200,18 +191,21 @@ fn supervise_child(
         cv: Condvar::new(),
         paused: Mutex::new(false),
         exited: AtomicBool::new(false),
-        finished: tokio_util::sync::CancellationToken::new(),
+        cancel_watch: Mutex::new(None),
+        #[cfg(test)]
+        reader_turns: std::sync::atomic::AtomicUsize::new(0),
     });
 
-    let reader_done = Arc::new(AtomicBool::new(false));
+    let reader_done = Arc::new((Mutex::new(stderr.is_none()), Condvar::new()));
     if let Some(stderr) = stderr {
         let inner_reader = inner.clone();
         let reader_done_thread = reader_done.clone();
         std::thread::spawn(move || {
-            read_stderr(stderr, inner_reader, reader_done_thread);
+            read_stderr(stderr, wake_r, &inner_reader);
+            let (done, cv) = &*reader_done_thread;
+            *done.lock().unwrap() = true;
+            cv.notify_all();
         });
-    } else {
-        reader_done.store(true, Ordering::SeqCst);
     }
 
     if started.send(Ok(inner.clone())).is_err() {
@@ -226,37 +220,39 @@ fn supervise_child(
     };
     *inner.err.lock().unwrap() = err;
     inner.exited.store(true, Ordering::SeqCst);
-    inner.finished.cancel();
-    // cmd.WaitDelay: keep copying stderr for at most waitDelay after
-    // the leader exits.
-    let deadline = Instant::now() + WAIT_DELAY;
-    while !reader_done.load(Ordering::SeqCst) && Instant::now() < deadline {
-        std::thread::sleep(Duration::from_millis(5));
+    drop(inner.cancel_watch.lock().unwrap().take());
+    // cmd.WaitDelay: the reader keeps copying stderr for at most waitDelay
+    // after the leader exits. It owns that deadline; the longer timeout here is
+    // only a backstop. The write fails when the reader has already seen the end
+    // of stderr and is gone, and then there is nobody to wake.
+    let _ = wake_w.write_all(&[0]);
+    {
+        let (reader_done, cv) = &*reader_done;
+        let _ = cv
+            .wait_timeout_while(
+                reader_done.lock().unwrap(),
+                WAIT_DELAY + Duration::from_millis(100),
+                |done| !*done,
+            )
+            .unwrap();
     }
     let mut done = inner.done.lock().unwrap();
     *done = true;
     inner.cv.notify_all();
 }
 
-fn spawn_cancel_watcher(ctx: Context, inner: Arc<Inner>) {
-    // Prefer the async runtime when one is present; otherwise poll, so that a
-    // plain #[test] (like Go's goroutine test) can use the starter too.
-    if tokio::runtime::Handle::try_current().is_ok() {
-        tokio::spawn(async move {
-            tokio::select! {
-                _ = ctx.done() => cancel_kill(&inner),
-                _ = inner.finished.cancelled() => {}
-            }
-        });
-    } else {
-        std::thread::spawn(move || {
-            while ctx.err().is_none() && !inner.exited.load(Ordering::SeqCst) {
-                std::thread::sleep(Duration::from_millis(20));
-            }
-            if ctx.err().is_some() {
-                cancel_kill(&inner);
-            }
-        });
+fn watch_cancel(ctx: &Context, inner: &Arc<Inner>) {
+    let weak = Arc::downgrade(inner);
+    let watch = ctx.on_done(move || {
+        if let Some(inner) = weak.upgrade() {
+            cancel_kill(&inner);
+        }
+    });
+    // The supervisor sets `exited` and then empties this slot, so a process
+    // that is already gone must not get a registration that nobody removes.
+    let mut slot = inner.cancel_watch.lock().unwrap();
+    if !inner.exited.load(Ordering::SeqCst) {
+        *slot = Some(watch);
     }
 }
 
@@ -275,7 +271,11 @@ struct Inner {
     cv: Condvar,
     paused: Mutex<bool>,
     exited: AtomicBool,
-    finished: tokio_util::sync::CancellationToken,
+    /// The registration on the caller's context, while the process runs.
+    cancel_watch: Mutex<Option<DoneWatch>>,
+    /// How often the stderr reader woke up.
+    #[cfg(test)]
+    reader_turns: std::sync::atomic::AtomicUsize,
 }
 
 struct RealProcess {
@@ -379,8 +379,6 @@ impl Process for RealProcess {
     fn stderr_tail(&self) -> String {
         let buf = self.inner.tail.lock().unwrap();
         let start = buf.len().saturating_sub(TAIL_SIZE);
-        // Go's string(bytes) keeps arbitrary bytes; a lossy conversion matches
-        // what a log line can display.
         String::from_utf8_lossy(&buf[start..]).into_owned()
     }
 
@@ -409,14 +407,55 @@ impl RealProcess {
     }
 }
 
-/// Reads the child's stderr into the bounded tail. The pipe is switched to
-/// non-blocking so that the reader can give up after waitDelay even when a
-/// grandchild still holds the write end, which mirrors cmd.WaitDelay closing
-/// the parent's pipe.
-fn read_stderr(mut stderr: std::process::ChildStderr, inner: Arc<Inner>, done: Arc<AtomicBool>) {
+/// Reads the child's stderr into the bounded tail until the end of the pipe. A
+/// grandchild can hold the write end after the leader has exited, so the reader
+/// gives up waitDelay after `wake` reports the exit, which mirrors cmd.WaitDelay
+/// closing the parent's pipe. Both pipes are closed when this returns.
+fn read_stderr(
+    mut stderr: std::process::ChildStderr,
+    wake: std::io::PipeReader,
+    inner: &Arc<Inner>,
+) {
     let _ = ioctl_fionbio(&stderr, true);
     let mut buf = [0u8; 8192];
+    let mut give_up: Option<Instant> = None;
     loop {
+        #[cfg(test)]
+        inner.reader_turns.fetch_add(1, Ordering::SeqCst);
+        let ready = match give_up {
+            None => {
+                let mut fds = [
+                    PollFd::new(&stderr, PollFlags::IN),
+                    PollFd::new(&wake, PollFlags::IN),
+                ];
+                let polled = poll(&mut fds, None);
+                let woken = !fds[1].revents().is_empty();
+                let readable = !fds[0].revents().is_empty();
+                if polled.is_ok() && woken {
+                    give_up = Some(Instant::now() + WAIT_DELAY);
+                }
+                polled.map(|_| readable)
+            }
+            Some(at) => {
+                let left = at.saturating_duration_since(Instant::now());
+                if left.is_zero() {
+                    break;
+                }
+                let timeout = Timespec {
+                    tv_sec: left.as_secs() as _,
+                    tv_nsec: left.subsec_nanos() as _,
+                };
+                let mut fds = [PollFd::new(&stderr, PollFlags::IN)];
+                poll(&mut fds, Some(&timeout)).map(|n| n > 0)
+            }
+        };
+        match ready {
+            Ok(true) => {}
+            Ok(false) | Err(rustix::io::Errno::INTR) => continue,
+            Err(_) => break,
+        }
+        // One read per turn: a grandchild that never stops writing must not
+        // keep the loop away from the exit notice and the deadline.
         match stderr.read(&mut buf) {
             Ok(0) => break,
             Ok(n) => {
@@ -430,21 +469,18 @@ fn read_stderr(mut stderr: std::process::ChildStderr, inner: Arc<Inner>, done: A
                     *tail = keep;
                 }
             }
-            Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
-                if inner.exited.load(Ordering::SeqCst) {
-                    break;
-                }
-                std::thread::sleep(Duration::from_millis(5));
-            }
-            Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::Interrupted
+                ) => {}
             Err(_) => break,
         }
     }
-    done.store(true, Ordering::SeqCst);
 }
 
 // ---------------------------------------------------------------------------
-// Unix signal helpers, port of proc_unix.go / proc_linux.go.
+// Unix signal helpers.
 
 fn signal_error(pid: i32, sig: Signal, err: rustix::io::Errno) -> Error {
     if err == rustix::io::Errno::SRCH {
@@ -481,7 +517,7 @@ fn signal_group(pid: i32, sig: Signal) -> Result<()> {
 fn terminate(pid: i32) -> Result<()> {
     signal_group(pid, Signal::TERM)
 }
-fn force_kill(pid: i32) -> Result<()> {
+pub(super) fn force_kill(pid: i32) -> Result<()> {
     signal_group(pid, Signal::KILL)
 }
 fn pause_group(pid: i32) -> Result<()> {
@@ -493,13 +529,17 @@ fn resume_group(pid: i32) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    /// Whether Pause and Resume work on this platform.
+    const CAN_PAUSE: bool = cfg!(unix);
     use super::*;
     use std::path::PathBuf;
 
+    /// Only ends a test that hangs. No result may depend on its value.
+    const SAFETY_NET: Duration = Duration::from_secs(120);
+
     fn helper_argv(mode: &str, args: &[&str]) -> Vec<String> {
-        // The Go test binary re-executes itself; a shell script plays the same
-        // fake ffmpeg here. The behaviours (exit code, flood, ignore or handle
-        // SIGTERM, spawn a grandchild) are the ones the Go helper acts out.
+        // A shell script plays ffmpeg: exit code, flood, ignore or handle
+        // SIGTERM, spawn a grandchild.
         let script = match mode {
             "exit" => format!("echo 'fake ffmpeg: exiting' >&2; exit {}", args[0]),
             "flood" => "head -c 20000 /dev/zero | tr '\\0' x >&2; printf 'END\\n' >&2".to_string(),
@@ -509,6 +549,17 @@ mod tests {
                 .to_string(),
             "grandchild" => "sleep 1000 & echo $! > \"$1\"; while :; do sleep 1; done".to_string(),
             "sleep" => "while :; do sleep 1; done".to_string(),
+            "silent" => "sleep 1".to_string(),
+            // The leader exits at once. The grandchild keeps writing to stderr
+            // and reports when that fails, which is when the reader closed it.
+            "orphan-writer" => "(trap '' PIPE; i=0; while [ $i -lt 400 ]; do \
+                 echo orphan >&2 || { echo closed > \"$1\"; exit; }; i=$((i+1)); sleep 0.05; \
+                 done) & echo leader >&2; exit 0"
+                .to_string(),
+            // The leader exits when the test creates the file "$2".
+            "orphan-silent" => "sleep 1000 & echo $! > \"$1\"; echo leader >&2; \
+                 until [ -e \"$2\" ]; do sleep 0.05; done; exit 0"
+                .to_string(),
             _ => panic!("unknown helper mode {}", mode),
         };
         let mut argv = vec![
@@ -545,25 +596,50 @@ mod tests {
         inner
     }
 
-    fn wait_within(p: &Arc<dyn Process>, d: Duration) -> Option<Error> {
+    fn wait_within(p: &Arc<dyn Process>) -> Option<Error> {
         let (tx, rx) = std::sync::mpsc::channel();
         let p2 = p.clone();
         std::thread::spawn(move || {
             let _ = tx.send(p2.wait());
         });
-        match rx.recv_timeout(d) {
+        match rx.recv_timeout(SAFETY_NET) {
             Ok(e) => e,
-            Err(_) => panic!("process {} still running after {:?}", p.pid(), d),
+            Err(_) => panic!("process {} still running after {:?}", p.pid(), SAFETY_NET),
         }
     }
 
-    fn wait_for(d: Duration, what: &str, mut ok: impl FnMut() -> bool) {
-        let deadline = Instant::now() + d;
+    fn wait_for(what: &str, mut ok: impl FnMut() -> bool) {
+        let deadline = Instant::now() + SAFETY_NET;
         while !ok() {
             if Instant::now() > deadline {
-                panic!("timed out after {:?} waiting for {}", d, what);
+                panic!("timed out after {:?} waiting for {}", SAFETY_NET, what);
             }
             std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// The signal that ended the process.
+    fn end_signal(p: &Arc<dyn Process>) -> Option<i32> {
+        wait_within(p)?.downcast_ref::<ExitError>()?.signaled()
+    }
+
+    fn read_pid(file: &std::path::Path) -> i32 {
+        let mut pid = None;
+        wait_for("the pid file", || {
+            pid = std::fs::read_to_string(file)
+                .ok()
+                .filter(|s| s.ends_with('\n'))
+                .and_then(|s| s.trim().parse().ok());
+            pid.is_some()
+        });
+        pid.unwrap()
+    }
+
+    struct KillOnDrop(i32);
+
+    impl Drop for KillOnDrop {
+        fn drop(&mut self) {
+            let _ = rustix::process::kill_process(Pid::from_raw(self.0).unwrap(), Signal::KILL);
         }
     }
 
@@ -577,11 +653,10 @@ mod tests {
 
     #[test]
     fn test_normal_exit() {
-        // Spawns a child process (Go oracle, helper or ffmpeg): one slot from
-        // the shared child pool for the test's whole body.
+        // One slot from the shared child pool for the test's whole body.
         let _slot = crate::test_support::child_slot();
         let p = start_helper("exit", &["0"]);
-        assert!(wait_within(&p, Duration::from_secs(10)).is_none());
+        assert!(wait_within(&p).is_none());
         assert!(p.wait().is_none());
         assert!(
             p.stderr_tail().contains("fake ffmpeg: exiting"),
@@ -592,44 +667,34 @@ mod tests {
 
     #[test]
     fn test_non_zero_exit() {
-        // Spawns a child process (Go oracle, helper or ffmpeg): one slot from
-        // the shared child pool for the test's whole body.
+        // One slot from the shared child pool for the test's whole body.
         let _slot = crate::test_support::child_slot();
         let p = start_helper("exit", &["3"]);
-        let err = wait_within(&p, Duration::from_secs(10)).expect("want an error");
+        let err = wait_within(&p).expect("want an error");
         let ee = err
             .downcast_ref::<ExitError>()
             .expect("want *exec.ExitError");
-        assert_eq!(ee.exit_code(), 3);
+        assert_eq!(ee.signaled(), None);
+        assert_eq!(err.message(), "exit status 3");
         let err2 = p.wait().expect("second Wait");
         assert_eq!(err2.message(), err.message());
     }
 
     #[test]
     fn test_stop_sigterm() {
-        // Spawns a child process (Go oracle, helper or ffmpeg): one slot from
-        // the shared child pool for the test's whole body.
+        // One slot from the shared child pool for the test's whole body.
         let _slot = crate::test_support::child_slot();
         let p = start_helper("sleep", &[]);
-        let start = Instant::now();
-        p.stop(Duration::from_secs(10)).unwrap();
-        // SIGTERM ends a plain process at once. Taking near the 10 s grace
-        // would mean the signal was not delivered and only SIGKILL ended it.
-        assert!(
-            start.elapsed() <= Duration::from_secs(5),
-            "Stop took {:?}, want SIGTERM to end the process at once",
-            start.elapsed()
-        );
-        assert!(wait_within(&p, Duration::from_secs(1)).is_some());
+        p.stop(SAFETY_NET).unwrap();
+        assert_eq!(end_signal(&p), Some(Signal::TERM.as_raw()));
     }
 
     #[test]
     fn test_stop_falls_back_to_sigkill() {
-        // Spawns a child process (Go oracle, helper or ffmpeg): one slot from
-        // the shared child pool for the test's whole body.
+        // One slot from the shared child pool for the test's whole body.
         let _slot = crate::test_support::child_slot();
         let p = start_helper("ignore-term", &[]);
-        wait_for(Duration::from_secs(10), "helper to ignore SIGTERM", || {
+        wait_for("helper to ignore SIGTERM", || {
             p.stderr_tail().contains("ready")
         });
         let start = Instant::now();
@@ -639,14 +704,13 @@ mod tests {
             "Stop returned after {:?}, before the 200ms grace ended",
             start.elapsed()
         );
-        assert!(wait_within(&p, Duration::from_secs(1)).is_some());
+        assert_eq!(end_signal(&p), Some(Signal::KILL.as_raw()));
         assert!(!alive(p.pid()), "pid {} still exists after Stop", p.pid());
     }
 
     #[test]
     fn test_pause_resume() {
-        // Spawns a child process (Go oracle, helper or ffmpeg): one slot from
-        // the shared child pool for the test's whole body.
+        // One slot from the shared child pool for the test's whole body.
         let _slot = crate::test_support::child_slot();
         let p = start_helper("sleep", &[]);
         let err = p.pause();
@@ -661,46 +725,36 @@ mod tests {
 
     #[test]
     fn test_stop_while_paused() {
-        // Spawns a child process (Go oracle, helper or ffmpeg): one slot from
-        // the shared child pool for the test's whole body.
+        // One slot from the shared child pool for the test's whole body.
         let _slot = crate::test_support::child_slot();
         let p = start_helper("handle-term", &[]);
-        wait_for(
-            Duration::from_secs(10),
-            "helper to install its SIGTERM handler",
-            || p.stderr_tail().contains("ready"),
-        );
+        wait_for("helper to install its SIGTERM handler", || {
+            p.stderr_tail().contains("ready")
+        });
         if CAN_PAUSE {
             p.pause().unwrap();
             // The handler cannot run while the process is stopped, so the
             // SIGTERM is only acted on after SIGCONT.
-            let start = Instant::now();
-            p.stop(Duration::from_secs(5)).unwrap();
-            assert!(
-                start.elapsed() < Duration::from_secs(4),
-                "Stop while paused took {:?}, want SIGCONT then SIGTERM to end it at once",
-                start.elapsed()
-            );
+            p.stop(SAFETY_NET).unwrap();
             assert!(
                 p.stderr_tail().contains("handled SIGTERM"),
                 "StderrTail = {:?}, want the handler to have run",
                 p.stderr_tail()
             );
-            assert!(wait_within(&p, Duration::from_secs(1)).is_none());
+            assert!(wait_within(&p).is_none());
         } else {
             assert!(p.pause().unwrap_err().is(&ERR_PAUSE_UNSUPPORTED));
             p.stop(Duration::from_secs(1)).unwrap();
-            assert!(wait_within(&p, Duration::from_secs(1)).is_some());
+            assert!(wait_within(&p).is_some());
         }
     }
 
     #[test]
     fn test_stderr_tail_truncation() {
-        // Spawns a child process (Go oracle, helper or ffmpeg): one slot from
-        // the shared child pool for the test's whole body.
+        // One slot from the shared child pool for the test's whole body.
         let _slot = crate::test_support::child_slot();
         let p = start_helper("flood", &[]);
-        assert!(wait_within(&p, Duration::from_secs(10)).is_none());
+        assert!(wait_within(&p).is_none());
         let want = format!("{}END\n", "x".repeat(TAIL_SIZE - 4));
         assert_eq!(
             p.stderr_tail(),
@@ -713,40 +767,82 @@ mod tests {
 
     #[test]
     fn test_grandchild_killed_with_group() {
-        // Spawns a child process (Go oracle, helper or ffmpeg): one slot from
-        // the shared child pool for the test's whole body.
+        // One slot from the shared child pool for the test's whole body.
         let _slot = crate::test_support::child_slot();
         let dir = tempfile::tempdir().unwrap();
         let pid_file: PathBuf = dir.path().join("pid");
         let p = start_helper("grandchild", &[pid_file.to_str().unwrap()]);
-        let mut gpid = 0;
-        wait_for(
-            Duration::from_secs(10),
-            "grandchild pid file",
-            || match std::fs::read_to_string(&pid_file) {
-                Ok(s) => match s.trim().parse::<i32>() {
-                    Ok(n) => {
-                        gpid = n;
-                        true
-                    }
-                    Err(_) => false,
-                },
-                Err(_) => false,
-            },
-        );
+        let gpid = read_pid(&pid_file);
         p.stop(Duration::from_millis(200)).unwrap();
         // The grandchild is reparented to init, which reaps it, so allow a moment.
-        wait_for(
-            Duration::from_secs(5),
-            &format!("grandchild {} to die", gpid),
-            || !alive(gpid),
+        wait_for(&format!("grandchild {} to die", gpid), || !alive(gpid));
+    }
+
+    #[test]
+    fn test_stderr_reader_sleeps_while_child_is_silent() {
+        let _slot = crate::test_support::child_slot();
+        let inner = start_inner_argv(&helper_argv("silent", &[]));
+        let process = RealProcess {
+            inner: inner.clone(),
+        };
+        assert!(process.wait().is_none());
+        let turns = inner.reader_turns.load(Ordering::SeqCst);
+        assert!(
+            turns <= 5,
+            "the stderr reader woke {} times for a child that wrote nothing",
+            turns
         );
     }
 
     #[test]
+    fn test_orphan_holding_stderr_ends_after_wait_delay() {
+        let _slot = crate::test_support::child_slot();
+        let dir = tempfile::tempdir().unwrap();
+        let (pid_file, go) = (dir.path().join("pid"), dir.path().join("go"));
+        let inner = start_inner_argv(&helper_argv(
+            "orphan-silent",
+            &[pid_file.to_str().unwrap(), go.to_str().unwrap()],
+        ));
+        let orphan = KillOnDrop(read_pid(&pid_file));
+        let process: Arc<dyn Process> = Arc::new(RealProcess {
+            inner: inner.clone(),
+        });
+        let start = Instant::now();
+        std::fs::write(&go, "").unwrap();
+        assert!(wait_within(&process).is_none());
+        let took = start.elapsed();
+        // The orphan still holds stderr, so only the delay can have ended Wait.
+        assert!(alive(orphan.0), "the orphan ended before Wait did");
+        assert!(took >= WAIT_DELAY, "Wait took only {took:?}");
+        assert!(
+            process.stderr_tail().ends_with("leader\n"),
+            "StderrTail = {:?}",
+            process.stderr_tail()
+        );
+        let turns = inner.reader_turns.load(Ordering::SeqCst);
+        assert!(turns <= 5, "the stderr reader woke {} times", turns);
+    }
+
+    #[test]
+    fn test_reader_closes_stderr_when_it_gives_up() {
+        let _slot = crate::test_support::child_slot();
+        let dir = tempfile::tempdir().unwrap();
+        let closed = dir.path().join("closed");
+        let inner = start_inner_argv(&helper_argv("orphan-writer", &[closed.to_str().unwrap()]));
+        let weak = Arc::downgrade(&inner);
+        let process = RealProcess { inner };
+        assert!(process.wait().is_none());
+        assert!(process.stderr_tail().contains("leader\n"));
+        wait_for("stderr to be closed", || closed.exists());
+        drop(process);
+        wait_for("the reader thread to release inner", || {
+            weak.upgrade().is_none()
+        });
+    }
+
+    #[test]
     fn test_context_cancel_kills() {
-        // Spawns a child process (Go oracle, helper or ffmpeg): one slot from
-        // the shared child pool for the test's whole body.
+        // One slot from the shared child pool for the test's whole body.
         let _slot = crate::test_support::child_slot();
         let ctx = Context::background();
         let (ctx2, cancel) = ctx.with_cancel();
@@ -759,7 +855,7 @@ mod tests {
             )
             .unwrap();
         cancel.cancel();
-        assert!(wait_within(&p, Duration::from_secs(10)).is_some());
+        assert!(wait_within(&p).is_some());
     }
 
     #[test]
@@ -774,7 +870,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(100));
         assert!(alive(process.pid()), "child died with its caller thread");
         process.stop(Duration::from_secs(1)).unwrap();
-        assert!(wait_within(&process, Duration::from_secs(10)).is_some());
+        assert!(wait_within(&process).is_some());
         cleanup.0 = None;
     }
 
@@ -789,11 +885,7 @@ mod tests {
         drop(inner);
         assert!(process.wait().is_none());
         drop(process);
-        wait_for(
-            Duration::from_secs(10),
-            "sync watcher to release inner",
-            || weak.upgrade().is_none(),
-        );
+        wait_for("sync watcher to release inner", || weak.upgrade().is_none());
     }
 
     #[tokio::test]
@@ -807,7 +899,7 @@ mod tests {
         drop(inner);
         assert!(process.wait().is_none());
         drop(process);
-        tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::time::timeout(SAFETY_NET, async {
             loop {
                 if weak.upgrade().is_none() {
                     break;
@@ -837,7 +929,7 @@ mod tests {
         if let Some(pid_file) = std::env::var_os(HELPER_ENV) {
             let process = start_argv(&["/bin/sh".into(), "-c".into(), "exec sleep 1000".into()]);
             std::fs::write(pid_file, process.pid().to_string()).expect("write child pid");
-            std::thread::sleep(Duration::from_secs(20));
+            std::thread::sleep(SAFETY_NET);
             let _ = process.stop(Duration::ZERO);
             let _ = process.wait();
             return;
@@ -859,7 +951,7 @@ mod tests {
             parent: Some(parent),
             child_pid: None,
         };
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + SAFETY_NET;
         let child_pid = loop {
             if let Ok(value) = std::fs::read_to_string(&pid_file) {
                 if let Ok(pid) = value.trim().parse::<i32>() {
@@ -884,9 +976,7 @@ mod tests {
             .unwrap()
             .wait()
             .expect("wait helper parent");
-        wait_for(Duration::from_secs(10), "parent-death child exit", || {
-            !linux_pid_alive(child_pid)
-        });
+        wait_for("parent-death child exit", || !linux_pid_alive(child_pid));
         cleanup.child_pid = None;
     }
 

@@ -27,7 +27,6 @@ pub struct Asset {
     pub mod_time: Time,
     pub data: Vec<u8>,
     pub frame_window: Vec<u8>,
-    pub moov: Vec<u8>,
     pub has_stss: bool,
     pub format: media::FormatId,
     pub doc_type: Vec<u8>,
@@ -46,6 +45,9 @@ pub struct Asset {
     /// Set for a Matroska asset loaded through its Cues (`cues.rs`): `tracks`
     /// then carry metadata only, and segments read their own clusters.
     pub mkv_lazy: Option<Arc<super::MkvLazy>>,
+    /// Where segments find their frames in `tracks` (see
+    /// [`super::FrameMarks`]).
+    pub frame_marks: super::FrameMarks,
 }
 
 /// See [`Asset::index_presence`]. `None` means "derive from emptiness".
@@ -68,7 +70,6 @@ impl Asset {
     pub fn from_loaded(id: Id, file: &dyn File, loaded: LoadedFile) -> Self {
         let (
             data,
-            moov,
             has_stss,
             format,
             doc_type,
@@ -80,7 +81,6 @@ impl Asset {
         ) = match loaded {
             LoadedFile::Container(c) => (
                 Vec::new(),
-                c.moov,
                 c.has_stss,
                 c.format,
                 c.doc_type,
@@ -94,7 +94,6 @@ impl Asset {
                 let duration = track.media_info.duration_millis as u64;
                 (
                     data,
-                    Vec::new(),
                     false,
                     media::FormatId::WebVTT,
                     Vec::new(),
@@ -113,7 +112,6 @@ impl Asset {
             mod_time: file.mod_time(),
             data,
             frame_window: Vec::new(),
-            moov,
             has_stss,
             format,
             doc_type,
@@ -123,26 +121,33 @@ impl Asset {
             subtitle_docs,
             index_presence: IndexPresence::default(),
             mkv_lazy,
+            frame_marks: Default::default(),
         }
     }
-    /// The Go cache's deliberately approximate byte accounting.
+    /// About the memory of the asset. It grows with the requests for an asset
+    /// that is loaded through its Cues.
     pub fn mem_bytes(&self) -> usize {
-        fn doc_bytes(doc: &subtitles::Doc) -> usize {
-            doc.header.len()
-                + doc.cues.len() * 64
-                + doc.cues.iter().map(|cue| cue.tail.len()).sum::<usize>()
-        }
         self.data.len()
             + self.frame_window.len()
-            + self.moov.len()
-            + self
-                .tracks
-                .iter()
-                .map(|t| t.frames.len() * 24 + t.media_info.extra_data.len())
-                .sum::<usize>()
+            + track_bytes(&self.tracks)
             + self.subtitle.as_ref().map_or(0, doc_bytes)
             + self.subtitle_docs.values().map(doc_bytes).sum::<usize>()
+            + self.mkv_lazy.as_ref().map_or(0, |lazy| lazy.mem_bytes())
+            + self.frame_marks.mem_bytes()
     }
+}
+pub(super) fn doc_bytes(doc: &subtitles::Doc) -> usize {
+    let text = |c: &subtitles::Cue| c.id.len() + c.tail.len();
+    doc.header.len() + size_of_val(&doc.cues[..]) + doc.cues.iter().map(text).sum::<usize>()
+}
+pub(super) fn track_bytes(tracks: &[media::Track]) -> usize {
+    let tables = |t: &media::Track| {
+        size_of_val(&t.frames[..])
+            + size_of_val(&t.subtitle_blocks[..])
+            + t.media_info.extra_data.len()
+            + t.raw_stsd.len()
+    };
+    tracks.iter().map(tables).sum()
 }
 
 pub fn file_key(host: &str, mapped_uri: &str) -> String {
@@ -180,6 +185,19 @@ struct State {
     evictions: u64,
     closed: bool,
     leases: usize,
+    /// Entries to close once the lock is released: closing cancels the
+    /// entry's context (its listeners run) and calls the source's `close`,
+    /// and no code but the cache's own runs under its lock (V-R1). The
+    /// lock's critical sections are then map and counter updates that
+    /// cannot panic, so it is never poisoned and `unwrap` stays.
+    closing: Vec<Arc<CacheEntry>>,
+}
+/// Close what a critical section retired, with the lock released.
+fn close_all(closing: Vec<Arc<CacheEntry>>) {
+    for entry in closing {
+        entry.cancel.cancel();
+        let _ = entry.file.close();
+    }
 }
 struct CacheInner {
     state: Mutex<State>,
@@ -220,32 +238,44 @@ impl AssetLease {
 }
 impl Drop for AssetLease {
     fn drop(&mut self) {
-        let mut state = self.cache.state.lock().unwrap();
-        let remove = if let Some(row) = state.rows.get_mut(&self.id) {
+        let grown = self
+            .asset()
+            .mkv_lazy
+            .as_ref()
+            .map(|_| self.asset().mem_bytes());
+        let mut guard = self.cache.state.lock().unwrap();
+        let state = &mut *guard;
+        let mut remove = false;
+        if let Some(row) = state.rows.get_mut(&self.id) {
             row.leases -= 1;
-            row.retired && row.leases == 0
-        } else {
-            false
-        };
+            remove = row.retired && row.leases == 0;
+            if let Some(size) = grown.filter(|_| !row.retired) {
+                state.bytes = state.bytes - row.size + size;
+                row.size = size;
+                evict(state, self.id);
+            }
+        }
         state.leases -= 1;
         if remove {
-            close_row(&mut state, self.id);
+            close_row(state, self.id);
         }
         if state.leases == 0 {
             self.cache.cond.notify_all();
         }
+        let closing = std::mem::take(&mut state.closing);
+        drop(guard);
+        close_all(closing);
     }
 }
-fn close_entry(row: &mut Row) {
+fn close_entry(closing: &mut Vec<Arc<CacheEntry>>, row: &mut Row) {
     if !row.closed {
         row.closed = true;
-        row.entry.cancel.cancel();
-        let _ = row.entry.file.close();
+        closing.push(row.entry.clone());
     }
 }
 fn close_row(state: &mut State, id: u64) {
     if let Some(mut row) = state.rows.remove(&id) {
-        close_entry(&mut row);
+        close_entry(&mut state.closing, &mut row);
     }
 }
 fn touch(state: &mut State, id: u64) {
@@ -269,12 +299,26 @@ fn retire(state: &mut State, id: u64) {
         close_row(state, id);
     }
 }
+/// Retire the oldest entries while the cache is over a limit, but not `keep`.
+fn evict(state: &mut State, keep: u64) {
+    while state.items.len() > state.capacity
+        || (state.max_bytes > 0 && state.bytes > state.max_bytes)
+    {
+        let Some(&oldest) = state.order.iter().rev().find(|&&id| id != keep) else {
+            break;
+        };
+        retire(state, oldest);
+        state.evictions += 1;
+    }
+}
 impl Drop for CacheInner {
     fn drop(&mut self) {
         let state = self.state.get_mut().unwrap();
+        let mut closing = std::mem::take(&mut state.closing);
         for row in state.rows.values_mut() {
-            close_entry(row);
+            close_entry(&mut closing, row);
         }
+        close_all(closing);
     }
 }
 impl MetadataCache {
@@ -294,6 +338,7 @@ impl MetadataCache {
                     evictions: 0,
                     closed: false,
                     leases: 0,
+                    closing: Vec::new(),
                 }),
                 cond: Condvar::new(),
             }),
@@ -379,6 +424,7 @@ impl MetadataCache {
         let size = entry.asset.mem_bytes();
         let mut s = self.inner.state.lock().unwrap();
         if s.closed {
+            drop(s);
             entry.cancel.cancel();
             let _ = entry.file.close();
             return None;
@@ -402,14 +448,10 @@ impl MetadataCache {
             },
         );
         s.order.push_front(id);
-        while s.items.len() > s.capacity || (s.max_bytes > 0 && s.bytes > s.max_bytes) {
-            let Some(&oldest) = s.order.back() else { break };
-            if oldest == id {
-                break;
-            }
-            retire(&mut s, oldest);
-            s.evictions += 1;
-        }
+        evict(&mut s, id);
+        let closing = std::mem::take(&mut s.closing);
+        drop(s);
+        close_all(closing);
         Some(id)
     }
     pub fn invalidate(&self, key: &Id) {
@@ -417,11 +459,15 @@ impl MetadataCache {
         if let Some(id) = s.items.get(key).copied() {
             retire(&mut s, id);
         }
+        let closing = std::mem::take(&mut s.closing);
+        drop(s);
+        close_all(closing);
     }
     pub fn stats(&self) -> (u64, u64, u64) {
         let s = self.inner.state.lock().unwrap();
         (s.hits, s.misses, s.evictions)
     }
+    #[cfg(any(test, feature = "test-support"))]
     pub fn current_bytes(&self) -> usize {
         self.inner.state.lock().unwrap().bytes
     }
@@ -432,6 +478,10 @@ impl MetadataCache {
         while let Some(id) = s.order.back().copied() {
             retire(&mut s, id);
         }
+        let closing = std::mem::take(&mut s.closing);
+        drop(s);
+        close_all(closing);
+        let mut s = self.inner.state.lock().unwrap();
         let deadline = timeout
             .filter(|d| !d.is_zero())
             .and_then(|d| Instant::now().checked_add(d));
@@ -439,9 +489,12 @@ impl MetadataCache {
             if let Some(deadline) = deadline {
                 let remaining = deadline.saturating_duration_since(Instant::now());
                 if remaining.is_zero() {
+                    let mut closing = Vec::new();
                     for row in s.rows.values_mut() {
-                        close_entry(row);
+                        close_entry(&mut closing, row);
                     }
+                    drop(s);
+                    close_all(closing);
                     return true;
                 }
                 s = self.inner.cond.wait_timeout(s, remaining).unwrap().0;

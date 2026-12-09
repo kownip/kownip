@@ -29,9 +29,11 @@ pub use tracks::*;
 
 mod cache;
 pub use cache::*;
+use cache::{doc_bytes, track_bytes};
 
 mod engine;
 pub use engine::*;
+mod indexwriter;
 
 mod bodies;
 pub use bodies::*;
@@ -66,7 +68,9 @@ mod logging_tests;
 mod event_tests;
 
 #[cfg(test)]
-mod completion_tests;
+mod hostile_tests;
+#[cfg(test)]
+mod request_tests;
 
 #[cfg(test)]
 mod cancel_tests;
@@ -85,3 +89,10 @@ mod race_tests;
 
 #[cfg(test)]
 mod cues_tests;
+#[cfg(test)]
+mod poison_tests;
+#[cfg(test)]
+mod segment_window_tests;
+
+#[cfg(test)]
+mod packing_tests;

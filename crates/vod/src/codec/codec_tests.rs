@@ -522,6 +522,17 @@ fn craft_avc_sps(transfer: u8, colour_present: bool) -> Vec<u8> {
 /// Builds a minimal HEVC SPS RBSP (max_sub_layers 0, no RPS, optional VUI
 /// colour description).
 fn craft_hevc_sps(transfer: u8, colour_present: bool) -> Vec<u8> {
+    craft_hevc_sps_with(transfer, colour_present, 0, |w| {
+        w.ue(0); // num_short_term_ref_pic_sets
+    })
+}
+
+fn craft_hevc_sps_with(
+    transfer: u8,
+    colour_present: bool,
+    bit_depth_luma_minus8: u64,
+    short_term_sets: impl Fn(&mut BitWriter),
+) -> Vec<u8> {
     let mut w = BitWriter::default();
     w.bits(0, 4); // sps_video_parameter_set_id
     w.bits(0, 3); // sps_max_sub_layers_minus1
@@ -542,7 +553,7 @@ fn craft_hevc_sps(transfer: u8, colour_present: bool) -> Vec<u8> {
     w.ue(39);
     w.ue(22);
     w.bit(0); // conformance_window_flag
-    w.ue(0); // bit_depth_luma_minus8
+    w.ue(bit_depth_luma_minus8);
     w.ue(0); // bit_depth_chroma_minus8
     w.ue(0); // log2_max_pic_order_cnt_lsb_minus4
     w.bit(1); // sub_layer_ordering_info_present_flag
@@ -559,7 +570,7 @@ fn craft_hevc_sps(transfer: u8, colour_present: bool) -> Vec<u8> {
     w.bit(1); // amp_enabled_flag
     w.bit(1); // sao_enabled_flag
     w.bit(0); // pcm_enabled_flag
-    w.ue(0); // num_short_term_ref_pic_sets
+    short_term_sets(&mut w);
     w.bit(0); // long_term_ref_pics_present_flag
     w.bit(0); // temporal_mvp
     w.bit(1); // strong_intra_smoothing
@@ -717,4 +728,89 @@ fn hvcc_nal_units_is_deterministic() {
         first.starts_with(&[0x00, 0x00, 0x00, 0x01]),
         "missing Annex-B start code"
     );
+}
+
+/// Two arrays of the same type: each unit is written once.
+#[test]
+fn hvcc_arrays_of_one_type() {
+    let mut data = wrap_hvcc(&[vec![1], vec![2]]);
+    let array = data[23..].to_vec();
+    data[22] = 3;
+    data.extend([&array[..], &array[..]].concat());
+    let cfg = parse_hvcc(&data).unwrap();
+    let units = hvcc_nal_units(&cfg);
+    let count = units.windows(4).filter(|w| w == &[0, 0, 0, 1]).count();
+    assert_eq!(count, 6);
+}
+
+/// A set that is predicted from the one before has a flag for each picture of
+/// it, not for each that it can have.
+#[test]
+fn hevc_predicted_reference_sets() {
+    let sps = craft_hevc_sps_with(16, true, 0, |w| {
+        w.ue(3);
+        w.ue(2); // num_negative_pics
+        w.ue(1); // num_positive_pics
+        for delta in [0, 1, 0] {
+            w.ue(delta);
+            w.bit(1);
+        }
+        for pictures in [3, 4] {
+            w.bit(1); // inter_ref_pic_set_prediction_flag
+            w.bit(1); // delta_rps_sign
+            w.ue(0); // abs_delta_rps_minus1
+            for _ in 0..=pictures {
+                w.bit(1); // used_by_curr_pic_flag
+            }
+        }
+    });
+    assert_eq!(hevc_parse_sps(&sps).unwrap().transfer_characteristics, 16);
+}
+
+#[test]
+fn hevc_reference_sets_stay_in_their_limits() {
+    // Each predicted set has a picture more than the one before.
+    let growing = craft_hevc_sps_with(16, true, 0, |w| {
+        w.ue(40);
+        w.ue(0);
+        w.ue(0);
+        for pictures in 0..39 {
+            w.bit(1);
+            w.bit(0);
+            w.ue(0);
+            for _ in 0..=pictures {
+                w.bit(1);
+            }
+        }
+    });
+    assert!(hevc_parse_sps(&growing).is_err());
+    let far = craft_hevc_sps_with(16, true, 0, |w| {
+        w.ue(1);
+        w.ue(1);
+        w.ue(0);
+        w.ue(u32::MAX as u64 - 1);
+        w.bit(1);
+    });
+    assert!(hevc_parse_sps(&far).is_ok());
+    for (depth, ok) in [(8, true), (9, false), (u32::MAX as u64 - 1, false)] {
+        let sps = craft_hevc_sps_with(16, true, depth, |w| w.ue(0));
+        assert_eq!(hevc_parse_sps(&sps).is_ok(), ok);
+    }
+}
+
+#[test]
+fn bit_reader_numbers_have_32_bits() {
+    let mut r = BitReader::new(&[0, 0, 0, 1, 0xff, 0xff, 0xff, 0xfe]);
+    assert_eq!(r.get_ue(), u32::MAX - 1);
+    assert!(!r.eof);
+    let mut r = BitReader::new(&[0, 0, 0, 0, 0xff, 0xff, 0xff, 0xff, 0xff]);
+    assert_eq!(r.get_ue(), 0);
+    assert!(r.eof);
+    for (bits, want) in [(0x80, 0), (0x40, 1), (0x60, -1), (0x20, 2), (0x28, -2)] {
+        assert_eq!(BitReader::new(&[bits]).get_se(), want);
+    }
+    // Every field after the end is empty, so a long skip takes no time.
+    let mut r = BitReader::new(&[]);
+    r.skip(i64::MAX);
+    assert!(r.eof);
 }

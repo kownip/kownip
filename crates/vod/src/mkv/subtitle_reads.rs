@@ -141,14 +141,14 @@ fn fresh(base: &dyn media::BaseMetadata) -> Result<BaseMetadata, Error> {
         .as_any()
         .downcast_ref::<MkvBaseMetadata>()
         .ok_or_else(|| bad("mkv_read_subtitles: bad base metadata"))?;
-    let mut md = base.inner.lock().unwrap().clone();
+    let mut md = base.md()?.clone();
     md.frame_window = Vec::new();
     for t in &mut md.tracks {
         t.frames.clear();
         t.subtitle_blocks.clear();
         t.subtitle_payloads = None;
     }
-    md.max_frame_count = 1 << 20;
+    md.max_frame_count = media::DEFAULT_MAX_FRAME_COUNT;
     md.parse_frames = true;
     Ok(md)
 }
@@ -263,7 +263,7 @@ fn cued_blocks(
     // relative time, which the read checks equals the CueTime) in ms,
     // rounded down: the same value picks the cue here.
     let timescale = md.timescale;
-    let cued: Vec<_> = all
+    let mut cued: Vec<_> = all
         .into_iter()
         .filter(|c| match select {
             Select::All => true,
@@ -272,11 +272,24 @@ fn cued_blocks(
             }
         })
         .collect();
+    // In file order, the parser keeps `MAX_SUBTITLE_BLOCKS` of a track and the
+    // next one says that there are more: the others need no read.
+    cued.sort_by_key(|c| (c.cluster_pos, c.relative_pos));
+    cued.dedup_by_key(|c| (c.cluster_pos, c.relative_pos));
+    let mut counts = std::collections::HashMap::new();
+    cued.retain(|c| {
+        let count = counts.entry(c.track).or_insert(0);
+        *count += 1;
+        *count <= MAX_SUBTITLE_BLOCKS + 1
+    });
     let reference = md.layout.position_reference;
     // Cluster start -> (payload start, Timestamp).
     let mut clusters = std::collections::BTreeMap::new();
     for c in &cued {
-        clusters.insert(reference.wrapping_add(c.cluster_pos), (0u64, 0u64));
+        let Some(at) = reference.checked_add(c.cluster_pos) else {
+            return Ok(None);
+        };
+        clusters.insert(at, (0u64, 0u64));
     }
     for (&at, head) in clusters.iter_mut() {
         if at >= file_size {
@@ -316,8 +329,11 @@ fn cued_blocks(
     // Block start -> (cluster Timestamp, cue track, cue time), in file order.
     let mut blocks = std::collections::BTreeMap::new();
     for c in &cued {
-        let (payload, tc) = clusters[&reference.wrapping_add(c.cluster_pos)];
-        blocks.insert(payload.wrapping_add(c.relative_pos), (tc, c.track, c.time));
+        let (payload, tc) = clusters[&(reference + c.cluster_pos)];
+        let Some(at) = payload.checked_add(c.relative_pos) else {
+            return Ok(None);
+        };
+        blocks.insert(at, (tc, c.track, c.time));
     }
     let mut window = Window::default();
     for (at, (tc, track, time)) in blocks {
@@ -336,16 +352,14 @@ fn cued_blocks(
             return Ok(None);
         }
         let head = c.pos as u64;
-        let Some(end) = head
-            .checked_add(size)
-            .filter(|&e| at.saturating_add(e) <= file_size)
-        else {
+        let end = head + size;
+        if at + end > file_size || end > window_stream::MAX_ELEMENT_READ {
             return Ok(None);
-        };
+        }
         let buf = window.get(r, at, end, file_size)?;
         let bytes = &buf[head as usize..];
         match block_head(id, bytes) {
-            Some((number, rel)) if number == track && tc as i64 + rel == time as i64 => {}
+            Some((number, rel)) if number == track && tc.checked_add_signed(rel) == Some(time) => {}
             _ => return Ok(None),
         }
         parser.buf_base = at + head;
@@ -366,7 +380,7 @@ fn walk(
     file_size: u64,
 ) -> Result<FrameParser, Error> {
     let end = media::rescale_time(
-        md.duration.wrapping_mul(1000) / md.timescale.max(1) as u64,
+        media::ticks_to_milliseconds(md.duration, md.timescale),
         1000,
         md.timescale,
     );

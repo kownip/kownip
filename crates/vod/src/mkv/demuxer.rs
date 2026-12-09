@@ -5,13 +5,31 @@ pub struct Demuxer;
 pub struct MkvBaseMetadata {
     pub(super) inner: std::sync::Mutex<reader::BaseMetadata>,
 }
+impl MkvBaseMetadata {
+    /// The metadata. Frames are parsed under this lock only into the metadata
+    /// of a load that is running, which nothing else holds: a panic there ends
+    /// that load, and the metadata with it. The metadata a Cues-loaded asset
+    /// keeps is only read and cloned under the lock. So a poisoned lock means
+    /// a half-parsed metadata set (V-R1): answer an error, never its contents.
+    pub(super) fn md(&self) -> Result<std::sync::MutexGuard<'_, reader::BaseMetadata>, Error> {
+        self.inner.lock().map_err(|_| {
+            err_bad(
+                "mkv: the metadata is unusable after a panic in its parse",
+                &ERR_BAD_DATA,
+            )
+        })
+    }
+}
 impl media::BaseMetadata for MkvBaseMetadata {
+    // No tracks and no duration for a poisoned set (see `md`): the caller
+    // then refuses the file.
     fn tracks(&self) -> Vec<media::Track> {
-        self.inner.lock().unwrap().tracks.clone()
+        self.md().map(|md| md.tracks.clone()).unwrap_or_default()
     }
     fn duration_and_timescale(&self) -> (u64, u32) {
-        let md = self.inner.lock().unwrap();
-        (md.duration, md.timescale)
+        self.md()
+            .map(|md| (md.duration, md.timescale))
+            .unwrap_or_default()
     }
     fn as_any(&self) -> &dyn std::any::Any {
         self
@@ -20,13 +38,13 @@ impl media::BaseMetadata for MkvBaseMetadata {
 fn err_bad(message: &str, kind: &Error) -> Error {
     Error::wrap(format!("{message}: {kind}"), kind)
 }
-fn track_array(md: &reader::BaseMetadata) -> media::TrackArray {
+fn track_array(tracks: Vec<media::Track>) -> media::TrackArray {
     let mut out = media::TrackArray {
-        tracks: md.tracks.clone(),
-        total_track_count: md.tracks.len() as u32,
+        total_track_count: tracks.len() as u32,
+        tracks,
         ..Default::default()
     };
-    for t in &md.tracks {
+    for t in &out.tracks {
         out.track_count[t.media_info.media_type.0 as usize] += 1;
     }
     out
@@ -48,12 +66,12 @@ impl media::Demuxer for Demuxer {
     fn parse_metadata(
         &self,
         p: &media::ParseParams,
-        parts: &[Vec<u8>],
+        parts: Vec<Vec<u8>>,
     ) -> Result<Box<dyn media::BaseMetadata>, Error> {
         Ok(Box::new(MkvBaseMetadata {
             inner: std::sync::Mutex::new(reader::parse_metadata(
                 p,
-                parts,
+                &parts,
                 &reader::SourceTags::default(),
             )?),
         }))
@@ -75,7 +93,10 @@ impl media::Demuxer for Demuxer {
                 Err(err_bad("mkv_read_frames: bad base metadata", &ERR_BAD_DATA)),
             );
         };
-        let mut md = base.inner.lock().unwrap();
+        let mut md = match base.md() {
+            Ok(md) => md,
+            Err(e) => return (empty, request, Err(e)),
+        };
         if let Some(window) = frame_data {
             if window.is_empty() {
                 return (
@@ -89,7 +110,7 @@ impl media::Demuxer for Demuxer {
                 return (empty, request, Err(e));
             }
             md.frame_window = window.to_vec();
-            return (track_array(&md), request, Ok(()));
+            return (track_array(md.tracks.clone()), request, Ok(()));
         }
         if md.parse_frames {
             return (
@@ -111,7 +132,7 @@ impl media::Demuxer for Demuxer {
             (
                 1000,
                 0,
-                md.duration.wrapping_mul(1000) / md.timescale as u64,
+                media::ticks_to_milliseconds(md.duration, md.timescale),
             )
         };
         md.start_time = media::rescale_time(start, scale, md.timescale);
@@ -127,7 +148,7 @@ impl media::Demuxer for Demuxer {
             Err(e) => return (empty, request, Err(e)),
         };
         if !req.has_frames {
-            return (track_array(&md), request, Ok(()));
+            return (track_array(md.tracks.clone()), request, Ok(()));
         }
         md.start_time = req.start_time;
         md.end_time = req.end_time;
@@ -154,6 +175,7 @@ impl media::Demuxer for Demuxer {
     }
 }
 impl Demuxer {
+    /// Takes the tracks out of `base`: their frame tables can have 500 MB.
     pub fn read_frames_window(
         &self,
         base: &dyn media::BaseMetadata,
@@ -165,10 +187,12 @@ impl Demuxer {
             .as_any()
             .downcast_ref::<MkvBaseMetadata>()
             .ok_or_else(|| err_bad("mkv_read_frames: bad base metadata", &ERR_BAD_DATA))?;
-        let mut md = base.inner.lock().unwrap();
+        let mut md = base.md()?;
+        #[cfg(test)]
+        crate::poison::hooks::fire("mkv frame parse");
         md.read_offset = offset;
         window_stream::parse_frame_window_stream(&mut md, r, offset, size, 0)?;
-        Ok(track_array(&md))
+        Ok(track_array(std::mem::take(&mut md.tracks)))
     }
 }
 
@@ -182,11 +206,13 @@ pub struct CueIndex {
     pub duration: u64,
     /// The Segment payload size (the clusters plus the metadata sections).
     pub segment_size: u64,
-    /// Cue times of the first video track (or of every track when no video
-    /// track has cues), sorted and deduplicated, in `timescale` ticks.
+    /// Cue times of the first video track (or `times` when no video track
+    /// has cues), sorted and deduplicated, in `timescale` ticks.
     pub key_times: Vec<u64>,
-    /// Every cue time, sorted and deduplicated.
+    /// Every cue time of a video or audio track, sorted and deduplicated.
     pub times: Vec<u64>,
+    /// The memory of the cue points, here and in the metadata.
+    pub mem_bytes: usize,
 }
 
 /// One planned and parsed cue window (see [`Demuxer::read_cue_window`]).
@@ -206,11 +232,12 @@ pub struct CueWindow {
 
 impl Demuxer {
     /// The cue points and duration of a parsed metadata set. `None` when the
-    /// file has no Cues, its duration is unknown, or its Segment size is
-    /// unknown: such a file can only be served from a whole-file scan.
+    /// file has no Cues of a video or audio track, its duration is unknown,
+    /// or its Segment size is unknown: such a file can only be served from a
+    /// whole-file scan.
     pub fn cue_index(&self, base: &dyn media::BaseMetadata) -> Option<CueIndex> {
         let base = base.as_any().downcast_ref::<MkvBaseMetadata>()?;
-        let md = base.inner.lock().unwrap();
+        let md = base.md().ok()?;
         if md.cues.is_empty() || md.duration_unknown || md.layout.segment_size == 0 {
             return None;
         }
@@ -220,7 +247,18 @@ impl Demuxer {
             .filter(|t| t.media_info.media_type == media::MediaType::Video)
             .map(|t| t.media_info.track_id as u64)
             .find(|id| md.cues.iter().any(|c| c.track == *id));
-        let mut times: Vec<u64> = md.cues.iter().map(|c| c.time).collect();
+        // Subtitle cues are left out, as the planner leaves them out
+        // (`frames::get_read_frames_request`): a window starts and ends on a
+        // video or audio cue.
+        let mut times: Vec<u64> = md
+            .cues
+            .iter()
+            .filter(|c| !frames::is_subtitle_track(&md, c.track))
+            .map(|c| c.time)
+            .collect();
+        if times.is_empty() {
+            return None;
+        }
         times.sort_unstable();
         times.dedup();
         let key_times = match video {
@@ -238,6 +276,9 @@ impl Demuxer {
             None => times.clone(),
         };
         Some(CueIndex {
+            mem_bytes: size_of_val(&md.cues[..])
+                + size_of_val(&key_times[..])
+                + size_of_val(&times[..]),
             timescale: md.timescale,
             duration: md.duration,
             segment_size: md.layout.segment_size,
@@ -270,13 +311,13 @@ impl Demuxer {
             .as_any()
             .downcast_ref::<MkvBaseMetadata>()
             .ok_or_else(|| err_bad("mkv_read_frames: bad base metadata", &ERR_BAD_DATA))?;
-        let mut md = base.inner.lock().unwrap().clone();
+        let mut md = base.md()?.clone();
         md.frame_window = Vec::new();
         for t in &mut md.tracks {
             t.frames.clear();
             t.subtitle_blocks.clear();
         }
-        md.max_frame_count = 1 << 20;
+        md.max_frame_count = media::max_frame_count(file_size);
         md.parse_frames = true;
         let req = frames::get_read_frames_request(&md, start, end)?;
         if !req.has_frames || req.offset >= file_size {
@@ -330,7 +371,11 @@ impl<'a> MemoryReader<'a> {
 }
 impl media::FrameReader for MemoryReader<'_> {
     fn start_frame(&mut self, f: &media::Frame, _hint: i32) {
-        self.off = f.offset.wrapping_sub(self.base) as usize;
+        // Before the buffer is past its end: `read` refuses it.
+        self.off = f
+            .offset
+            .checked_sub(self.base)
+            .map_or(usize::MAX, |off| off as usize);
         self.size = f.size as usize;
         self.remaining = f.size;
     }
@@ -397,7 +442,7 @@ mod tests {
             codecs_mask: u64::MAX,
             ..Default::default()
         };
-        let base = d.parse_metadata(&params, &parts).unwrap();
+        let base = d.parse_metadata(&params, parts).unwrap();
         params.max_frames_size = 1 << 30;
         let (_, req, status) = d.read_frames(&params, base.as_ref(), &Seg, &mut Cache, None);
         assert!(status.unwrap_err().is(&media::ERR_AGAIN));
@@ -434,14 +479,14 @@ mod tests {
             max_frames_size: 1024,
             ..Default::default()
         };
-        let base = d.parse_metadata(&p, &parts).unwrap();
+        let base = d.parse_metadata(&p, parts.clone()).unwrap();
         let (_, _, status) = d.read_frames(&p, base.as_ref(), &Seg, &mut Cache, None);
         assert!(status.unwrap_err().is(&ERR_BAD_REQUEST));
-        p.max_frames_size = media::DEFAULT_MAX_FRAMES_SIZE;
-        let base = d.parse_metadata(&p, &parts).unwrap();
+        p.max_frames_size = 16 << 20;
+        let base = d.parse_metadata(&p, parts).unwrap();
         let (_, req, status) = d.read_frames(&p, base.as_ref(), &Seg, &mut Cache, None);
         assert!(status.unwrap_err().is(&media::ERR_AGAIN));
-        assert!(req.size > 0 && req.size <= media::DEFAULT_MAX_FRAMES_SIZE);
+        assert!(req.size > 0 && req.size <= 16 << 20);
     }
     // TestMemoryReader from mkv_test.go.
     #[test]

@@ -40,7 +40,6 @@ fn asset_with(tracks: Vec<media::Track>, duration_millis: u64) -> Asset {
         mod_time: crate::gotime::Time::zero(),
         data: Vec::new(),
         frame_window: Vec::new(),
-        moov: Vec::new(),
         has_stss: true,
         format: media::FormatId::MP4,
         doc_type: Vec::new(),
@@ -50,6 +49,7 @@ fn asset_with(tracks: Vec<media::Track>, duration_millis: u64) -> Asset {
         subtitle_docs: std::collections::HashMap::new(),
         index_presence: Default::default(),
         mkv_lazy: None,
+        frame_marks: Default::default(),
     }
 }
 

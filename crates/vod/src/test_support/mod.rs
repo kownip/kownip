@@ -1,8 +1,7 @@
 //! Shared bounds for the vod test suite.
 //!
-//! The suite drives a lot of child processes: the Go oracles (each test binary
-//! builds them once), the Rust children (the test binary re-executed through a
-//! filtered `#[test]`), the CLI server binaries, and ffmpeg (real for a few
+//! The suite drives a lot of child processes: the Rust children (the test binary re-executed through a
+//! filtered `#[test]`), the test server, and ffmpeg (real for a few
 //! encoding tests, a script that sleeps for the rest). libtest starts as many
 //! tests as the machine has cores, so at default parallelism a run can have
 //! dozens of those processes alive at once. On a busy machine that alone is
@@ -16,7 +15,7 @@
 //!   (`VOD_TEST_CHILD_SLOTS` overrides it), so at most that many
 //!   process-driving tests run at once.
 //! * [`serial_slot`] — a named single-slot pool for tests that must not share
-//!   the machine with their own kind (a real encoder, the shutdown drain).
+//!   the machine with their own kind (a real encoder).
 //!
 //! The limit is enforced twice: an in-process semaphore bounds the threads of
 //! one test binary, and an `flock`ed file per slot bounds the test binaries of
@@ -32,15 +31,6 @@
 //! Tests that need a wall-clock bound should express it through
 //! [`prompt_bound`], which scales the configured timeout instead of naming a
 //! tight absolute number.
-//!
-//! Two more things live here because more than one test binary needs them:
-//!
-//! * [`prober`] — the foreign-traffic prober, which injects what a local tool
-//!   sends to a newly opened port (a `GET /` and a real TLS ClientHello) so that
-//!   attribution is tested instead of assumed.
-//! * [`requestlog`] — the parser and attribution for the server's one
-//!   `vod: request` line per request, so a test counts its own requests rather
-//!   than every line the machine made the server write.
 #![allow(unsafe_code)]
 
 use std::cell::RefCell;
@@ -94,9 +84,8 @@ pub fn child_slot() -> Slot {
 /// Take the single slot of a named pool, for a test that must not run beside
 /// another test of the same kind.
 ///
-/// Used for the real-encoder tests (one libx264 encode at a time) and the
-/// shutdown tests (which measure a 10 s drain and would collide with each
-/// other's servers on a loaded machine). Take [`child_slot`] first.
+/// Used for the real-encoder tests (one libx264 encode at a time). Take
+/// [`child_slot`] first.
 #[track_caller]
 pub fn serial_slot(name: &'static str) -> Slot {
     acquire(name, 1)
@@ -133,154 +122,6 @@ pub fn wait_until(what: &str, timeout: Duration, mut done: impl FnMut() -> bool)
             "timed out after {timeout:?} waiting for {what}"
         );
         std::thread::sleep(Duration::from_millis(5));
-    }
-}
-
-/// Whether `peer` is a socket this process owns.
-///
-/// A test double that listens on a loopback port cannot tell whose connection it
-/// accepted: the port is a machine-wide resource, and another process probing it
-/// looks exactly like the client under test. An *in-process* client is
-/// distinguishable, though: it dials from a socket in this process's own
-/// descriptor table, and no other process's socket can be there. This scans that
-/// table (with `getsockname`, which needs the FFI that `vod` itself forbids) and
-/// answers whether the peer address is one of ours.
-pub fn peer_is_own(peer: &std::net::SocketAddr) -> bool {
-    let want = peer.to_string();
-    let mut found = false;
-    scan_sockets(false, &mut |addr| {
-        if addr == want {
-            found = true;
-        }
-    });
-    found
-}
-
-/// Every listening socket this test process has open, printed as a client would
-/// dial it (`0.0.0.0:P` stays wildcard: the caller decides which loopback address
-/// reaches it).
-pub fn listening_addrs() -> Vec<std::net::SocketAddr> {
-    let mut addrs = Vec::new();
-    let mut text = Vec::new();
-    scan_sockets(true, &mut |addr| text.push(addr));
-    for addr in text {
-        if let Ok(addr) = addr.parse() {
-            addrs.push(addr);
-        }
-    }
-    addrs.sort();
-    addrs.dedup();
-    addrs
-}
-
-/// Visit the local address of every socket descriptor this process has open, or
-/// only of the listening ones.
-fn scan_sockets(listening_only: bool, f: &mut impl FnMut(String)) {
-    #[cfg(unix)]
-    {
-        let mut fds = Vec::new();
-        for dir in ["/dev/fd", "/proc/self/fd"] {
-            let Ok(entries) = std::fs::read_dir(dir) else {
-                continue;
-            };
-            for entry in entries.flatten() {
-                if let Some(fd) = entry
-                    .file_name()
-                    .to_str()
-                    .and_then(|name| name.parse::<libc::c_int>().ok())
-                {
-                    fds.push(fd);
-                }
-            }
-            break;
-        }
-        for fd in fds {
-            // SAFETY: `getsockname`/`getsockopt` on a descriptor that may have
-            // been closed since it was listed: they return EBADF and write
-            // nothing. The storage is zeroed first and only read after a success.
-            unsafe {
-                let mut ss: libc::sockaddr_storage = std::mem::zeroed();
-                let mut len = std::mem::size_of::<libc::sockaddr_storage>() as libc::socklen_t;
-                if libc::getsockname(
-                    fd,
-                    std::ptr::addr_of_mut!(ss).cast::<libc::sockaddr>(),
-                    &mut len,
-                ) != 0
-                {
-                    continue;
-                }
-                if listening_only {
-                    // A stream socket with no peer is a listener: `getpeername`
-                    // fails with ENOTCONN on one, and succeeds on a connected
-                    // socket. (`SO_ACCEPTCONN` is not implemented on macOS:
-                    // `getsockopt` returns ENOPROTOOPT, so it cannot be used.)
-                    let mut kind: libc::c_int = 0;
-                    let mut optlen = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
-                    if libc::getsockopt(
-                        fd,
-                        libc::SOL_SOCKET,
-                        libc::SO_TYPE,
-                        std::ptr::addr_of_mut!(kind).cast(),
-                        &mut optlen,
-                    ) != 0
-                        || kind != libc::SOCK_STREAM
-                    {
-                        continue;
-                    }
-                    let mut peer: libc::sockaddr_storage = std::mem::zeroed();
-                    let mut peerlen =
-                        std::mem::size_of::<libc::sockaddr_storage>() as libc::socklen_t;
-                    if libc::getpeername(
-                        fd,
-                        std::ptr::addr_of_mut!(peer).cast::<libc::sockaddr>(),
-                        &mut peerlen,
-                    ) == 0
-                    {
-                        continue;
-                    }
-                }
-                if let Some(addr) = sockaddr_string(&ss) {
-                    f(addr);
-                }
-            }
-        }
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = (listening_only, f);
-    }
-}
-
-/// The printed form of a socket address, so an address read from a socket is
-/// comparable with the one a client reported (`[::1]:5000`, `127.0.0.1:5000`).
-#[cfg(unix)]
-fn sockaddr_string(ss: &libc::sockaddr_storage) -> Option<String> {
-    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, SocketAddrV6};
-    // SAFETY: the family field decides which of the two layouts is live, and both
-    // are the standard libc structures for that family. `ss` is a live
-    // `sockaddr_storage` filled by `getsockname`.
-    unsafe {
-        match libc::c_int::from(ss.ss_family) {
-            libc::AF_INET => {
-                let a = std::ptr::addr_of!(*ss).cast::<libc::sockaddr_in>();
-                let ip = Ipv4Addr::from((*a).sin_addr.s_addr.to_ne_bytes());
-                Some(SocketAddr::new(IpAddr::V4(ip), u16::from_be((*a).sin_port)).to_string())
-            }
-            libc::AF_INET6 => {
-                let a = std::ptr::addr_of!(*ss).cast::<libc::sockaddr_in6>();
-                let ip = Ipv6Addr::from((*a).sin6_addr.s6_addr);
-                Some(
-                    SocketAddr::V6(SocketAddrV6::new(
-                        ip,
-                        u16::from_be((*a).sin6_port),
-                        (*a).sin6_flowinfo,
-                        (*a).sin6_scope_id,
-                    ))
-                    .to_string(),
-                )
-            }
-            _ => None,
-        }
     }
 }
 
@@ -466,10 +307,19 @@ fn file_slot(name: &str, limit: usize) -> Option<std::fs::File> {
     }
 }
 
-pub mod prober;
-pub mod requestlog;
-
-pub use prober::{ensure_foreign_prober, probe_port};
+/// Makes `30` and `30.0` equal, to compare JSON documents by value.
+pub fn json_numbers_as_f64(value: serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match value {
+        Value::Number(n) => n.as_f64().into(),
+        Value::Array(a) => a.into_iter().map(json_numbers_as_f64).collect(),
+        Value::Object(o) => o
+            .into_iter()
+            .map(|(key, v)| (key, json_numbers_as_f64(v)))
+            .collect(),
+        other => other,
+    }
+}
 
 #[cfg(test)]
 mod tests {

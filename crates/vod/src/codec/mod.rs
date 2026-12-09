@@ -328,7 +328,7 @@ impl<'a> BitReader<'a> {
 
     /// Advances count bits (bit_read_stream_skip, bit_read_stream.h:42).
     pub(crate) fn skip(&mut self, mut count: i64) {
-        while count > 0 {
+        while count > 0 && !self.eof {
             self.get_one();
             count -= 1;
         }
@@ -341,8 +341,12 @@ impl<'a> BitReader<'a> {
         while self.get_one() == 0 && !self.eof {
             zeros += 1;
         }
-        let shifted = 1u32.checked_shl(zeros as u32).unwrap_or(0);
-        shifted.wrapping_sub(1).wrapping_add(self.get(zeros))
+        if zeros >= 32 {
+            // No field is that large.
+            self.eof = true;
+            return 0;
+        }
+        (1 << zeros) - 1 + self.get(zeros)
     }
 
     /// Skips an unsigned Exp-Golomb code.
@@ -357,15 +361,13 @@ impl<'a> BitReader<'a> {
     /// Reads a signed Exp-Golomb code (bit_read_stream_get_signed_exp,
     /// vod/avc_hevc_parser.h:42).
     pub(crate) fn get_se(&mut self) -> i32 {
-        let mut v = self.get_ue() as i32;
-        if v > 0 {
-            if v & 1 != 0 {
-                v = v.wrapping_add(1) / 2;
-            } else {
-                v = -(v / 2);
-            }
+        let v = self.get_ue();
+        let half = v.div_ceil(2) as i32;
+        if v & 1 != 0 {
+            half
+        } else {
+            -half
         }
-        v
     }
 
     /// Skips a signed Exp-Golomb code.
@@ -540,7 +542,9 @@ pub fn parse_hvcc(data: &[u8]) -> Result<HvcnDecoderConfig> {
         // NAL unit's own 2-byte header, read later; here the type sits in the
         // low 6 bits.)
         let nal_type = cur[0] & 0x3f;
-        cfg.order.push(nal_type);
+        if !cfg.order.contains(&nal_type) {
+            cfg.order.push(nal_type);
+        }
         let mut count = (cur[1] as i32) << 8 | cur[2] as i32;
         cur = &cur[3..];
         while count > 0 {

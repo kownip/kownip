@@ -1,4 +1,4 @@
-//! Ports of api_types_test.go: the serialised contract of the public DTOs.
+//! The serialised contract of the public DTOs.
 use super::engine::{new, validate_transcode, Options, TranscodeOptions};
 use super::types::*;
 use crate::verr;
@@ -92,6 +92,23 @@ fn media_info_json_round_trip() {
     assert_eq!(output, input, "{text}");
     assert!(output.extra.is_some(), "extra lost in round trip");
     assert!(output.tracks[0].video.is_some() && output.tracks[1].audio.is_some());
+}
+
+/// The media server stores the JSON, also from before `frame_rate` had a
+/// fraction for whole numbers.
+#[test]
+fn frame_rate_json_reads_back_exactly() {
+    let rate = |text: &str| serde_json::from_str::<VideoInfo>(text).unwrap().frame_rate;
+    assert_eq!(rate(r#"{"frame_rate":30}"#), 30.0);
+    assert_eq!(rate(r#"{"frame_rate":0}"#), 0.0);
+    for duration in 1..20_000 {
+        let input = VideoInfo {
+            frame_rate: 90_000.0 / duration as f64,
+            ..Default::default()
+        };
+        let text = serde_json::to_string(&input).unwrap();
+        assert_eq!(rate(&text), input.frame_rate, "{text}");
+    }
 }
 
 #[test]
@@ -542,22 +559,6 @@ fn track_verdict_mode_keys() {
 }
 
 #[test]
-fn default_transcode_bitrate_by_height() {
-    for (height, want) in [
-        (240, 1_500_000),
-        (480, 1_500_000),
-        (481, 4_000_000),
-        (720, 4_000_000),
-        (721, 8_000_000),
-        (1080, 8_000_000),
-        (1081, 20_000_000),
-        (2160, 20_000_000),
-    ] {
-        assert_eq!(default_transcode_bitrate(height), want, "{height}");
-    }
-}
-
-#[test]
 fn transcode_hook_recovers() {
     let zero = Hooks::default();
     zero.transcode(TranscodeEvent::default());
@@ -623,8 +624,6 @@ fn validate_transcode_options() {
     ] {
         validate_transcode(&good).unwrap_or_else(|error| panic!("{good:?}: {error}"));
     }
-    // A negative Rust Duration cannot be expressed, so the Go test's negative
-    // IdleTimeout/SegmentTimeout rows have no counterpart (recorded in notes).
     for bad in [
         TranscodeOptions {
             storage: "ram".into(),

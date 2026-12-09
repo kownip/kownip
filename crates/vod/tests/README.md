@@ -1,4 +1,4 @@
-# Test harness for the vod server
+# Test harness for vod
 
 This directory is the quality gate for the port. It exists so that correctness
 is decided by evidence from the **reference implementation**, not by reading the
@@ -11,7 +11,7 @@ C source and hoping.
 | **Reference** | nginx + nginx-vod-module (the thing we are porting), built from `reference/nginx-vod-module` | `bash tests/run_reference.sh` | 28 pass / 0 fail / 4 documented skips |
 | **Reference + MKV** | The same, with Matroska input uncommented (`--build-arg ENABLE_MKV=1`) — the only oracle that reads `.mkv` | `REFERENCE_MKV=1 BASE=http://127.0.0.1:8002 bash tests/run_reference.sh` | 32 pass / 3 fail (all 3 are the MKV→fMP4 bug in finding 1b) |
 | **ffmpeg** | A second, independent implementation of the same job. Proves the *verifier* is correct before we point it at our own code, and gives a byte-level diff target later | `make -C tests check-oracle` | 33 pass / 0 fail |
-| **Self** (future) | The vod server, against the same corpus and the same checks | `bash tests/run_checks.sh http://localhost:8080` | not built yet |
+| **vod** | `vod-test-server` over the same corpus, with the same checks. It makes the engine call that moss makes | `make -C tests ci-server BASE=http://127.0.0.1:8004` | known failures: `TODO.md` |
 
 The reference container is deliberately *not* optional: tolerances tuned only
 against ffmpeg would encode ffmpeg's quirks as truth. Running both is what makes
@@ -63,9 +63,11 @@ REFERENCE_MKV=1 BASE=http://127.0.0.1:8002 bash tests/run_reference.sh
 # oracle 2: ffmpeg
 make -C tests check-oracle
 
-# our own server, once it exists
-bash tests/run_checks.sh http://localhost:8080
-python3 tests/verifier/verify_timing.py http://localhost:8080/movie/index.m3u8
+# vod itself. The reference ignores edit lists, so vod must do so here too.
+make test-server
+target/release/vod-test-server -root tests/corpus/files -listen 127.0.0.1:8004 -ignore-edit-list &
+make -C tests ci-server BASE=http://127.0.0.1:8004
+make -C tests check-parity BASE=http://127.0.0.1:8004
 ```
 
 ## Fresh checkout

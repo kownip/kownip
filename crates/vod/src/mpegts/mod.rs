@@ -65,7 +65,7 @@ mod mux_tests {
             info,
             frames: vec![frame],
             base: 0,
-            read: Box::new(|_| Ok(vec![0x11, 0x22, 0x33])),
+            read: Box::new(|_| Ok(&[0x11, 0x22, 0x33][..])),
         }];
         let segment = build_segment(&tracks, 3).unwrap();
         assert_eq!(segment.len(), 18 * PACKET_SIZE);
@@ -81,6 +81,65 @@ mod mux_tests {
             assert!(packet[6..].iter().all(|&b| b == 0xff));
         }
     }
+    #[test]
+    fn repeated_parameter_sets_have_a_limit() {
+        let mut extra_data = vec![1, 0x42, 0xc0, 0x1e, 0xff, 0xe1, 0xff, 0xff];
+        extra_data.resize(8 + 65535, 0);
+        extra_data.push(0);
+        let segment = |keys: usize| {
+            let frame = Frame {
+                key_frame: 1,
+                ..Default::default()
+            };
+            let info = MediaInfo {
+                media_type: MediaType::Video,
+                codec_id: CodecId::AVC,
+                extra_data: extra_data.clone(),
+                ..Default::default()
+            };
+            build_segment(
+                &[InTrack {
+                    info,
+                    frames: vec![frame; keys],
+                    base: 0,
+                    read: Box::new(|_| Ok(&[][..])),
+                }],
+                0,
+            )
+        };
+        assert!(segment(10).is_ok());
+        assert!(segment(1100).is_err());
+    }
+
+    /// The sizes of the frames of a track add up to more than 32 bits of
+    /// packets and bytes.
+    #[test]
+    fn iframe_simulation_of_huge_frames() {
+        let track = SimTrack {
+            media_type: MediaType::Video,
+            codec_id: CodecId::AVC,
+            extra_data: vec![1, 0x42, 0xc0, 0x1e, 0xff, 0xe0, 0],
+            frames: vec![
+                Frame {
+                    size: u32::MAX,
+                    duration: 90000,
+                    key_frame: 1,
+                    ..Default::default()
+                };
+                300
+            ],
+            ..Default::default()
+        };
+        let segment = SimSegment {
+            repeat: 1,
+            duration: 300_000,
+            ..Default::default()
+        };
+        let points = simulate_iframes(&[track], &[segment], 1000, 300_000).unwrap();
+        assert_eq!(points.len(), 300);
+        assert!(points.iter().all(|p| p.size > u32::MAX as u64));
+    }
+
     #[test]
     fn iframe_simulation_matches_keyframe_packet_span() {
         let avcc = vec![
@@ -103,7 +162,7 @@ mod mux_tests {
                 info,
                 frames: vec![frame],
                 base: 0,
-                read: Box::new(|_| Ok(vec![0, 0, 0, 3, 0x65, 0x11, 0x22])),
+                read: Box::new(|_| Ok(&[0, 0, 0, 3, 0x65, 0x11, 0x22][..])),
             }],
             0,
         )

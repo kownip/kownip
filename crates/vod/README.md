@@ -3,21 +3,22 @@
 A video-on-demand engine in Rust. It serves HLS and DASH from MP4, MKV and WebM
 files by **remuxing**: compressed frames are copied out of the source, never
 re-encoded. An optional transcode mode re-encodes to H.264/AAC HLS (MPEG-TS or
-fMP4) on demand, segment by segment, when ffmpeg is configured. It is both a CLI
-(`vod`) and a library crate (`vod`) that the moss media server embeds.
+fMP4) on demand, segment by segment, when ffmpeg is configured. It is a library
+crate: the moss media server embeds it, and there is no stand-alone server.
 
 The output is byte-verified against the pinned nginx-vod-module reference
 (`reference/nginx-vod-module`, see `docs/parity-report.md`). The original Go
 implementation was removed; it lives at git tag `go-final`.
 
-## Build and run
+## Try it
 
-Install the toolchain pinned by `rust-toolchain.toml`, then:
+`vod-test-server` (`src/bin/vod-test-server.rs`) is a small HTTP server for the
+tests. It makes the same engine call as moss. Install the toolchain pinned by
+`rust-toolchain.toml`, then:
 
 ```bash
-cargo build --locked --release
-target/release/vod --help
-target/release/vod --root /srv/media --listen 127.0.0.1:8000
+make test-server
+target/release/vod-test-server -root tests/corpus/files -listen 127.0.0.1:8000
 ```
 
 Ask for what a player asks for:
@@ -30,29 +31,26 @@ curl -o seg1.ts http://127.0.0.1:8000/hls/avc_aac.mp4/seg-1-v1-a1.ts
 ```
 
 Manifests contain only relative URLs, so they work behind any mount path or TLS
-terminator. The binary also accepts the older `/local/<proto>/content/<id>/<x>`
-grammar as a compatibility shim.
+terminator. The test server also accepts the paths of the nginx reference,
+`/local/<proto>/content/<id>/<x>`, which the goldens use.
 
-Flags (see `--help` for all): `-root`, `-listen`, `-segment-duration`,
-`-revalidate`, `-index-db` (SQLite file for the persistent MKV index),
-`-close-timeout`, `-log-level`, `-ignore-edit-list` (off by default: MP4 edit
-lists are honoured, by track, which differs from nginx-vod-module; see "Edit lists" in `docs/api.md`), and the transcode flags `-ffmpeg`,
-`-transcode-storage`, `-transcode-dir`, `-transcode-cache`, `-transcode-max`
-and `-hwaccel*`.
+Run it without arguments for its options. `-ignore-edit-list` is off by default:
+MP4 edit lists are honoured, by track, which differs from nginx-vod-module (see
+"Edit lists" in `docs/api.md`).
 
 Transcoding is off unless `-ffmpeg` names a binary. With it on, an HLS URL
 carrying the `-q` token is encoded on demand:
 
 ```bash
-target/release/vod --root tests/corpus/files -ffmpeg ffmpeg
-curl -s http://127.0.0.1:8080/hls/avc_aac.mp4/master-v1-a1-qh480r1000.m3u8
+target/release/vod-test-server -root tests/corpus/files -listen 127.0.0.1:8000 -ffmpeg ffmpeg
+curl -s http://127.0.0.1:8000/hls/avc_aac.mp4/master-v1-a1-qh480r1000.m3u8
 ```
 
 ## Embed it
 
 Add `vod = { path = "../vod" }` (moss does this) and build an engine from the
-library crate; `src/api` holds the embedding surface and `src/main.rs` is a
-complete example.
+library crate; `src/api` holds the embedding surface and
+`src/bin/vod-test-server.rs` is a complete example.
 
 ## Test
 

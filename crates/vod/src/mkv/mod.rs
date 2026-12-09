@@ -3,6 +3,8 @@ mod dts_derive;
 mod hevc;
 
 pub use dts_derive::derive_dts;
+#[cfg(test)]
+pub(crate) use dts_derive::dts_test_frame;
 pub use hevc::complete_hevc_config;
 
 mod defs;
@@ -54,8 +56,14 @@ mod extras;
 mod metadata_tests;
 pub use extras::{read_extra, Attachment, Chapter, Extra, SimpleTag, Tag};
 #[cfg(test)]
+pub(crate) mod build;
+#[cfg(test)]
 mod c1_tests;
 #[cfg(test)]
+mod hostile_tests;
+#[cfg(test)]
 mod nocues_tests;
+#[cfg(test)]
+pub(crate) mod repack;
 #[cfg(test)]
 mod subtitle_tests;
