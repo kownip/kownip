@@ -713,6 +713,7 @@ async fn counts_and_helpers() {
         last_seen_at: Timestamp(2_000),
         expires_at: Timestamp(3_000),
         revoked_at: None,
+        signed_in_at: Timestamp(1_000),
     };
     store
         .create_session(&session, &hash_token("token"))

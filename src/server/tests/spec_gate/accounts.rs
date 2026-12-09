@@ -293,7 +293,19 @@ pub(super) async fn passkeys_off() -> Report {
         409,
     )
     .await;
+    g.send(
+        post("/api/v1/auth/reauthenticate").json(signed_reauth()),
+        409,
+    )
+    .await;
     g.report()
+}
+
+/// A passkey answer to a ceremony that does not exist.
+fn signed_reauth() -> serde_json::Value {
+    json!({"ceremony_id": "c", "credential": {"id": "AAAA", "rawId": "AAAA",
+        "type": "public-key", "response": {"authenticatorData": "AAAA", "clientDataJSON": "AAAA",
+        "signature": "AAAA"}}})
 }
 
 /// The first administrator of a server without users.
@@ -406,6 +418,48 @@ pub(super) async fn passkeys() -> Report {
     )
     .await;
 
+    // A session whose sign-in is old must confirm before it adds a passkey.
+    let stale = g
+        .env
+        .app
+        .users
+        .create_session(&user.id, crate::timestamp::HOUR)
+        .await
+        .expect("session");
+    let db = &g.env.app.db;
+    db.query("UPDATE auth_sessions SET signed_in_at = 0 WHERE id = ?")
+        .bind(stale.session.id.clone())
+        .execute(db)
+        .await
+        .expect("old sign-in");
+    let stale = stale.token;
+    g.send(
+        post("/api/v1/auth/passkeys/register/start").token(&stale),
+        403,
+    )
+    .await;
+    g.send(
+        post("/api/v1/auth/passkeys/register/finish")
+            .token(&stale)
+            .json(json!({"ceremony_id": "nope", "name": "x", "credential": {}})),
+        403,
+    )
+    .await;
+    let reauth = post("/api/v1/auth/reauthenticate").token(&stale);
+    g.send(reauth.clone().json(json!({})), 400).await;
+    g.send(
+        reauth.clone().json(json!({"password": "not the password"})),
+        401,
+    )
+    .await;
+    g.send(reauth.clone().json(json!({"password": PASSWORD})), 204)
+        .await;
+    g.send(
+        post("/api/v1/auth/passkeys/register/start").token(&stale),
+        200,
+    )
+    .await;
+
     // Sign in with the passkey.
     let start = g.send(post("/api/v1/auth/passkey/start").anon(), 200).await;
     let mut options = start.json["options"].clone();
@@ -478,5 +532,12 @@ pub(super) async fn passkeys() -> Report {
     let password = json!({"username": "erin", "password": PASSWORD});
     g.send(post("/api/v1/auth/login").anon().json(password), 403)
         .await;
+    g.send(
+        post("/api/v1/auth/reauthenticate")
+            .token(&token)
+            .json(json!({"password": PASSWORD})),
+        403,
+    )
+    .await;
     w.g.report()
 }

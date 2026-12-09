@@ -23,6 +23,10 @@ pub const COOKIE_NAME: &str = "moss_session";
 /// browser refuse the cookie from anywhere but this host over HTTPS.
 pub const TLS_COOKIE_NAME: &str = "__Host-moss_session";
 
+/// How recent a sign-in must be for a change that adds a way in (a new
+/// passkey), so a stolen session cannot add one.
+pub const RECENT_SIGN_IN: Duration = Duration(10 * MINUTE.0);
+
 /// The sign-in behaviour the service applies.
 #[derive(Clone)]
 pub struct Config {
@@ -284,6 +288,35 @@ impl Service {
         self.users
             .change_password(&user.id, password, &session.id)
             .await?;
+        Ok(())
+    }
+
+    /// Whether a sign-in at `signed_in_at` is recent enough: no more than
+    /// [`RECENT_SIGN_IN`] ago.
+    pub fn signed_in_recently(&self, signed_in_at: Timestamp) -> bool {
+        (self.cfg.now)().since_ms(signed_in_at) <= RECENT_SIGN_IN.0 / 1_000_000
+    }
+
+    /// Checks the password of `username`, the user of session `session_id`,
+    /// and records the check as a fresh sign-in on that session. A wrong
+    /// password counts toward the same limiter as a password change.
+    pub async fn confirm_password(
+        &self,
+        session_id: &str,
+        username: &str,
+        password: &str,
+    ) -> Result<()> {
+        if let Some(retry_after) = self.limiter.blocked(username) {
+            return Err(Error::TooManyAttempts(retry_after));
+        }
+        if let Err(e) = self.users.verify(username, password).await {
+            if matches!(e, users::Error::InvalidCredentials) {
+                self.limiter.fail(username);
+            }
+            return Err(e.into());
+        }
+        self.limiter.reset(username);
+        self.users.confirm_sign_in(session_id).await?;
         Ok(())
     }
 

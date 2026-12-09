@@ -1457,6 +1457,7 @@ async fn authenticate(
                 },
             );
             identity::with_session(request.extensions_mut(), resolved.session.id.clone());
+            identity::with_signed_in_at(request.extensions_mut(), resolved.session.signed_in_at);
             let renewed = (resolved.renewed && from_cookie)
                 .then(|| cookie.set(&token, resolved.session.expires_at));
             let mut response = next.run(request).await;

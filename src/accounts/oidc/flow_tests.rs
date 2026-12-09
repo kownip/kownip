@@ -84,6 +84,7 @@ impl Harness {
                 last_seen_at: at,
                 expires_at: Timestamp(at.0 + 86_400_000),
                 revoked_at: None,
+                signed_in_at: at,
             },
         )
     }

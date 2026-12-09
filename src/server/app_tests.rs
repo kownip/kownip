@@ -422,6 +422,7 @@ async fn routes() {
         "GET /oidc/userinfo",
         "POST /oidc/userinfo",
         "POST /api/v1/auth/password",
+        "POST /api/v1/auth/reauthenticate",
         "GET /api/v1/admin/users",
         "POST /api/v1/admin/users",
         "GET /api/v1/admin/roles",

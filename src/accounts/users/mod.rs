@@ -57,6 +57,9 @@ pub struct AuthSession {
     pub expires_at: Timestamp,
     /// When the session was revoked, if it was.
     pub revoked_at: Option<Timestamp>,
+    /// When the user last proved who they are on this session: the sign-in
+    /// that issued it, or a later [`Service::confirm_sign_in`].
+    pub signed_in_at: Timestamp,
 }
 
 /// A users error.
@@ -356,7 +359,8 @@ fn parse_password_hash(hash: &str) -> Option<ArgonParams> {
 
 const USER_COLUMNS: &str =
     "id, username, display_name, is_admin, disabled, created_at, updated_at, email, email_verified";
-const SESSION_COLUMNS: &str = "id, user_id, created_at, last_seen_at, expires_at, revoked_at";
+const SESSION_COLUMNS: &str =
+    "id, user_id, created_at, last_seen_at, expires_at, revoked_at, signed_in_at";
 
 /// A flag column of `users` that [`Store::set_admin`] and
 /// [`Store::set_disabled`] write.
@@ -662,8 +666,8 @@ impl Store {
     pub async fn create_session(&self, session: &AuthSession, token_hash: &str) -> Result<()> {
         self.db
             .query(
-                "INSERT INTO auth_sessions (id, user_id, token_hash, created_at, last_seen_at, expires_at, revoked_at) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO auth_sessions (id, user_id, token_hash, created_at, last_seen_at, expires_at, revoked_at, signed_in_at) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(session.id.clone())
             .bind(session.user_id.clone())
@@ -672,8 +676,25 @@ impl Store {
             .bind(session.last_seen_at.0)
             .bind(session.expires_at.0)
             .bind(session.revoked_at.map(|t| t.0))
+            .bind(session.signed_in_at.0)
             .execute(&self.db)
             .await?;
+        Ok(())
+    }
+
+    /// Sets `signed_in_at` of an open session. A revoked or unknown id
+    /// reports [`Error::NotFound`].
+    pub async fn confirm_sign_in(&self, id: &str, at: Timestamp) -> Result<()> {
+        let changed = self
+            .db
+            .query("UPDATE auth_sessions SET signed_in_at = ? WHERE id = ? AND revoked_at IS NULL")
+            .bind(at.0)
+            .bind(id.to_string())
+            .execute(&self.db)
+            .await?;
+        if changed == 0 {
+            return Err(Error::NotFound);
+        }
         Ok(())
     }
 
@@ -808,6 +829,7 @@ fn scan_session(row: &db::Row) -> Result<AuthSession> {
         last_seen_at: Timestamp(row.get("last_seen_at")?),
         expires_at: Timestamp(row.get("expires_at")?),
         revoked_at: row.get::<Option<i64>>("revoked_at")?.map(Timestamp),
+        signed_in_at: Timestamp(row.get("signed_in_at")?),
     })
 }
 
@@ -1226,6 +1248,7 @@ impl Service {
             last_seen_at: now,
             expires_at: now.add(ttl),
             revoked_at: None,
+            signed_in_at: now,
         };
         self.store
             .create_session(&session, &hash_token(&token))
@@ -1285,6 +1308,21 @@ impl Service {
 
     fn evict_user(&self, id: &str) {
         self.cache().retain(|_, c| c.user.id != id);
+    }
+
+    /// Records that the user of session `id` proved who they are just now.
+    pub async fn confirm_sign_in(&self, id: &str) -> Result<()> {
+        let now = (self.now)();
+        if let Err(e) = self.store.confirm_sign_in(id, now).await {
+            self.evict_session(id);
+            return Err(e);
+        }
+        for c in self.cache().values_mut() {
+            if c.session.id == id {
+                c.session.signed_in_at = now;
+            }
+        }
+        Ok(())
     }
 
     /// Revokes one session. Revoking it again is not an error; an unknown id

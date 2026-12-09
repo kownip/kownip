@@ -8407,6 +8407,63 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/auth/reauthenticate:
+    post:
+      operationId: reauthenticate
+      summary: Confirm who you are on the current session
+      description: |
+        Proves again that the signed-in user holds the account, and records it
+        as a fresh sign-in on the session that made the request (no new
+        session, no new cookie). Send `password`, or a passkey: start a
+        ceremony with `startPasskeySignIn` and send its `ceremony_id` and the
+        `credential` from `navigator.credentials.get()`. The passkey must be
+        the caller's own. Operations that need a recent sign-in (adding a
+        passkey) answer 403 `recent_sign_in_required` until then. A wrong
+        password counts toward the same limiter as `changePassword` (429
+        `too_many_attempts`).
+      tags: [admin, user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              description: Either `password`, or `ceremony_id` and `credential`.
+              properties:
+                password: { type: string, format: password }
+                ceremony_id: { type: string }
+                credential:
+                  type: object
+                  additionalProperties: true
+                  description: The `PublicKeyCredential` from `navigator.credentials.get()`, as JSON.
+      responses:
+        "204":
+          description: Confirmed; the session counts as freshly signed in.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          description: |
+            Not signed in (`unauthenticated`), or the password is wrong or the
+            passkey answer was not accepted or is another user's
+            (`invalid_credentials`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: Password sign-in is off; confirm with a passkey (`password_signin_off`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: "Passkeys are off (`passkeys_unavailable`), for a passkey answer."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429":
+          $ref: "#/components/responses/TooManyAttempts"
   /api/v1/auth/passkeys/register/start:
     post:
       operationId: startPasskeyRegistration
@@ -8414,7 +8471,11 @@ paths:
       description: |
         Returns the WebAuthn creation options for the caller. Pass them to
         `navigator.credentials.create()` and send the result to
-        `finishPasskeyRegistration`.
+        `finishPasskeyRegistration`. A new passkey is a lasting way in, so
+        the session's user must have signed in (or confirmed with
+        `reauthenticate`) in the last 10 minutes; otherwise 403
+        `recent_sign_in_required`. A fresh sign-in, such as a new account's
+        first one, is recent.
       tags: [user]
       security:
         - bearerAuth: []
@@ -8427,6 +8488,14 @@ paths:
               schema: { $ref: "#/components/schemas/PasskeyCeremony" }
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: |
+            The session's last sign-in is over 10 minutes old
+            (`recent_sign_in_required`). Confirm with `reauthenticate`, then
+            start again.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "409":
           description: "Passkeys are off: `KOWNIP_ACCOUNTS_SIGNIN_METHODS` is `password`, or the server has no https public URL with a host name (`passkeys_unavailable`)."
           content:
@@ -8443,7 +8512,8 @@ paths:
         and stores the passkey under `name`. A ceremony is single use. A bad
         or expired ceremony, or a rejected response, answers 400
         `passkey_rejected`. A name of 0 or over 64 characters answers 400
-        `invalid_passkey_name`.
+        `invalid_passkey_name`. Needs a sign-in in the last 10 minutes, as
+        `startPasskeyRegistration` does (403 `recent_sign_in_required`).
       tags: [user]
       security:
         - bearerAuth: []
@@ -8472,6 +8542,14 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: |
+            The session's last sign-in is over 10 minutes old
+            (`recent_sign_in_required`). Confirm with `reauthenticate`, then
+            start again.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "409":
           description: Passkeys are off (`passkeys_unavailable`), or the credential is already registered (`passkey_exists`).
           content:
@@ -11665,6 +11743,7 @@ components:
         - `online_search_disabled` (403): Online search is turned off for users.
         - `password_signin_off` (403): Password sign-in is off. Sign in with a passkey or a one-time code.
         - `permission_denied` (403): The server may not read the path.
+        - `recent_sign_in_required` (403): Adding a passkey needs a sign-in in the last 10 minutes; confirm with POST /api/v1/auth/reauthenticate and retry.
         - `file_not_found` (404): The file does not belong to the item.
         - `no_preference` (404): Nothing is stored for the preference.
         - `no_progress` (404): No progress is stored for the item.
@@ -11817,6 +11896,7 @@ components:
         - online_search_disabled
         - password_signin_off
         - permission_denied
+        - recent_sign_in_required
         - file_not_found
         - no_preference
         - no_progress
