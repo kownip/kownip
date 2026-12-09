@@ -730,6 +730,19 @@ fn hvcc_nal_units_is_deterministic() {
     );
 }
 
+/// Two arrays of the same type: each unit is written once.
+#[test]
+fn hvcc_arrays_of_one_type() {
+    let mut data = wrap_hvcc(&[vec![1], vec![2]]);
+    let array = data[23..].to_vec();
+    data[22] = 3;
+    data.extend([&array[..], &array[..]].concat());
+    let cfg = parse_hvcc(&data).unwrap();
+    let units = hvcc_nal_units(&cfg);
+    let count = units.windows(4).filter(|w| w == &[0, 0, 0, 1]).count();
+    assert_eq!(count, 6);
+}
+
 /// A set that is predicted from the one before has a flag for each picture of
 /// it, not for each that it can have.
 #[test]

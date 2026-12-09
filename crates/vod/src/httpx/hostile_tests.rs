@@ -19,6 +19,8 @@ struct Memory {
     data: Arc<Vec<u8>>,
     size: u64,
     read: Arc<AtomicU64>,
+    /// The bytes of the largest read.
+    largest: Arc<AtomicU64>,
 }
 impl Source for Memory {
     fn open(&self, _: &Context, _: &Id) -> Result<Box<dyn File>> {
@@ -29,6 +31,7 @@ impl File for Memory {
     fn read_at(&self, p: &mut [u8], off: i64) -> (usize, Option<Error>) {
         let n = self.size.saturating_sub(off as u64).min(p.len() as u64) as usize;
         self.read.fetch_add(n as u64, Ordering::Relaxed);
+        self.largest.fetch_max(n as u64, Ordering::Relaxed);
         p[..n].fill(0);
         let data = self.data.get(off as usize..).unwrap_or_default();
         let kept = data.len().min(n);
@@ -60,6 +63,7 @@ impl Server {
             data: Arc::new(data),
             size,
             read: Default::default(),
+            largest: Default::default(),
         };
         let read = memory.read.clone();
         let mut engine = Engine::new(Arc::new(memory), 4000).unwrap();
@@ -87,6 +91,29 @@ fn a_file_of_no_known_format_is_not_read_whole() {
         let read = server.read.load(Ordering::Relaxed);
         assert!(read < 20 << 20, "{read}");
     }
+}
+
+/// Subtitle blocks with a gap after each: one read does not have all of them.
+#[test]
+fn subtitle_blocks_far_from_each_other() {
+    let blocks: Vec<_> = (0..1000)
+        .map(|i| media::SubtitleBlock {
+            offset: i * 60_000,
+            size: 4,
+            ..Default::default()
+        })
+        .collect();
+    let file = Memory {
+        data: Default::default(),
+        size: 60_000_000,
+        read: Default::default(),
+        largest: Default::default(),
+    };
+    let got =
+        container::read_subtitle_blocks(&Default::default(), &file, &blocks, &media::Packing::None);
+    assert_eq!(got.unwrap(), vec![vec![0; 4]; 1000]);
+    let largest = file.largest.load(Ordering::Relaxed);
+    assert!(largest <= (8 << 20) + 4, "{largest}");
 }
 
 /// 10 s of audio with a block and a cue in each second.

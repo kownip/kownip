@@ -294,6 +294,12 @@ mod tests {
         }
     }
     #[test]
+    fn a_block_of_many_ass_lines() {
+        let data = b"0,,,,,,,,a\n".repeat(MAX_EVENTS + 10);
+        let doc = from_ass_blocks(&[block(0, 1000, &data)]);
+        assert_eq!(doc.cues.len(), MAX_EVENTS);
+    }
+    #[test]
     fn srt_conversion() {
         let doc = from_srt_blocks(&[block(
             500,

@@ -149,14 +149,58 @@ fn refused_bytes(data: &[u8]) {
     });
 }
 
-struct Slice<'a>(&'a [u8]);
+/// The data, and how many bytes of it were read.
+struct Slice<'a>(&'a [u8], usize);
 impl WindowReader for Slice<'_> {
     fn read_window(&mut self, dst: &mut [u8], off: u64) -> Result<usize, Error> {
         let rest = &self.0[(off as usize).min(self.0.len())..];
         let n = dst.len().min(rest.len());
         dst[..n].copy_from_slice(&rest[..n]);
+        self.1 += n;
         Ok(n)
     }
+}
+
+fn subtitles(data: &[u8]) -> (Result<(Vec<media::Track>, SubtitleSource), Error>, usize) {
+    let layout = get_file_layout(data).unwrap();
+    let parts = frames::metadata_parts(data, &layout, u64::MAX).unwrap();
+    let params = media::ParseParams {
+        codecs_mask: u64::MAX,
+        ..Default::default()
+    };
+    let mut md = reader::parse_metadata(&params, &parts, &SourceTags::default()).unwrap();
+    md.layout = layout;
+    let base = MkvBaseMetadata {
+        inner: std::sync::Mutex::new(md),
+    };
+    let mut reader = Slice(data, 0);
+    let got = Demuxer.read_subtitle_blocks(&base, &mut reader, data.len() as u64);
+    (got, reader.1)
+}
+
+/// A track with more blocks than it can keep: the cued blocks after them are not
+/// read.
+#[test]
+fn more_cued_subtitles_than_a_track_keeps() {
+    let mut file = File {
+        scale: MS,
+        duration: 1000.0,
+        tracks: srt(1),
+        ..Default::default()
+    };
+    let at = file.clusters_at();
+    let mut body = uint_element(ID_CLUSTER_TIMECODE, 0);
+    for _ in 0..3 * MAX_SUBTITLE_BLOCKS {
+        file.cues.extend(cue(1, 5, at, body.len() as u64));
+        body.extend(block(1, 5, 0, &[b'a'; 200]));
+    }
+    file.clusters = element(ID_CLUSTER, &body);
+    let (got, read) = subtitles(&file.bytes());
+    let (tracks, source) = got.unwrap();
+    assert_eq!(source, SubtitleSource::Cues);
+    assert_eq!(tracks[0].subtitle_blocks.len(), MAX_SUBTITLE_BLOCKS);
+    assert!(tracks[0].subtitle_truncated);
+    assert!(read < body.len() / 2, "{read}");
 }
 
 /// A cued subtitle block: wrong positions and times fall back to the walk.
@@ -179,19 +223,7 @@ fn cued_subtitles() {
     ] {
         file.cues = [cue(1, 0, at, 17), cue(2, time, cluster_pos, relative)].concat();
         let data = file.bytes();
-        let layout = get_file_layout(&data).unwrap();
-        let parts = frames::metadata_parts(&data, &layout, u64::MAX).unwrap();
-        let params = media::ParseParams {
-            codecs_mask: u64::MAX,
-            ..Default::default()
-        };
-        let mut md = reader::parse_metadata(&params, &parts, &SourceTags::default()).unwrap();
-        md.layout = layout;
-        let base = MkvBaseMetadata {
-            inner: std::sync::Mutex::new(md),
-        };
-        let size = data.len() as u64;
-        let got = Demuxer.read_subtitle_blocks(&base, &mut Slice(&data), size);
+        let (got, _) = subtitles(&data);
         if let Ok((tracks, from)) = got {
             assert_eq!(from, source, "{cluster_pos} {relative} {time}");
             assert_eq!(tracks[1].subtitle_blocks.len(), 1);
@@ -210,7 +242,7 @@ fn a_block_over_the_read_limit() {
         fn read_window(&mut self, dst: &mut [u8], off: u64) -> Result<usize, Error> {
             self.1 = self.1.max(dst.len());
             dst.fill(0);
-            Slice(self.0).read_window(dst, off)?;
+            Slice(self.0, 0).read_window(dst, off)?;
             Ok(dst.len())
         }
     }
