@@ -1,8 +1,9 @@
 import { useMemo, useState, type CSSProperties } from 'react'
 import { Link, Navigate, useParams, useSearchParams } from 'react-router'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
-import { CheckIcon, DotsIcon, Drawer, Menu, ErrorPanel, SlidersIcon, Select, SkeletonBar, Surface, getConfig, listAllTitles, posterSrc, request, type MenuEntry, type TitleListItem, type TitleSort, type components } from '@kow/shared'
+import { CheckIcon, DotsIcon, Drawer, Menu, ErrorPanel, SlidersIcon, Select, SkeletonBar, Surface, getConfig, listAllTitles, posterSrc, type MenuEntry, type TitleListItem, type TitleSort, type components } from '@kow/shared'
 import { AppShell } from '../AppShell'
+import { libraryCollectionsQuery } from '../queries/libraries'
 import { titleQuery } from '../queries/titles'
 import { useTitleMore } from '../title/titleMore'
 import { LibraryActions } from './LibraryActions'
@@ -179,12 +180,7 @@ export function LibraryPage() {
   const { isPinned, toggle } = usePins()
   const [info, setInfo] = useState(false)
   const lib = list.data?.find((l) => l.id === id)
-  const collections = useQuery({
-    queryKey: ['library-collections', id],
-    enabled: lib?.kind === 'movies',
-    staleTime: 60_000,
-    queryFn: () => request<{ items: Collection[] }>(`/api/v1/libraries/${encodeURIComponent(id)}/collections?limit=100`),
-  })
+  const collections = useQuery({ ...libraryCollectionsQuery(id), enabled: lib?.kind === 'movies' })
   if (list.data && !lib) return <Navigate to={scopePath('all')} replace />
   const ago = agoText(lib?.last_scan_at)
   const server = servers[0]!

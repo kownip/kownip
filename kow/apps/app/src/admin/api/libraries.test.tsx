@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { ToastProvider } from '@kow/shared'
 import { useLibraries as useHomeLibraries } from '../../home/useHomeRows'
-import { useLibraries as useAdminLibraries, useUpdateLibrary } from './hooks'
+import { useLibraries as useAdminLibraries, useUpdateLibrary } from './queries/libraries'
 
 let name: string
 const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200, headers: { 'Content-Type': 'application/json' } })

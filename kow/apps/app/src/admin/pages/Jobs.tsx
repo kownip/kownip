@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from '../router'
-import { useCancelJob, useCancelJobs, useJobs, useLibraries, useRerunJob } from '../api/hooks'
+import { useCancelJob, useCancelJobs, useJobs, useRerunJob } from '../api/hooks'
+import { useLibraries } from '../api/queries/libraries'
 import {
   ChevronIcon,
   CloseIcon,

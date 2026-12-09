@@ -1,9 +1,10 @@
 import { useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { Navigate, useNavigate, useSearchParams } from 'react-router'
-import { EmptyState, DotsIcon, ErrorPanel, Menu, Select, SkeletonBar, Surface, request, useAuth, useToast, type MenuEntry } from '@kow/shared'
+import { EmptyState, DotsIcon, ErrorPanel, Menu, Select, SkeletonBar, Surface, useAuth, useToast, type MenuEntry } from '@kow/shared'
 import { AppShell } from '../AppShell'
 import { jobsChanged } from '../changed'
+import { refreshLibraryMetadata, scanLibrary } from '../queries/libraries'
 import { LibraryShelves, type ShelvesProps } from './LibraryShelves'
 import { LibraryInfo } from './LibraryInfo'
 import { scopeGroups, scopePath, useLibraryList, usePins, useServers, type Library, type Server } from './model'
@@ -42,7 +43,7 @@ export function LibrariesPage() {
   ]
   const runAll = async (action: 'scan' | 'metadata/refresh') => {
     setWorking(true)
-    const results = await Promise.allSettled(libs.map((lib) => request(`/api/v1/libraries/${encodeURIComponent(lib.id)}/${action}`, { method: 'POST' })))
+    const results = await Promise.allSettled(libs.map((lib) => (action === 'scan' ? scanLibrary(lib.id) : refreshLibraryMetadata(lib.id))))
     const failed = results.filter((result) => result.status === 'rejected').length
     toast(failed ? `Couldn't start ${action === 'scan' ? 'scans' : 'metadata refresh'} for ${failed} of ${libs.length} libraries.` : action === 'scan' ? 'Scanning all libraries.' : 'Refreshing metadata for all libraries.')
     setWorking(false)

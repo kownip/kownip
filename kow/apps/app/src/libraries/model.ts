@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
-import { getConfig, librariesQuery, request, serverInfoQuery, useStored, type components, type PosterItem, type TitlePage } from '@kow/shared'
+import { getConfig, librariesQuery, serverInfoQuery, useStored, type PosterItem } from '@kow/shared'
 import { useLibraries } from '../home/useHomeRows'
+import { recentTitlesQuery, type Library } from '../queries/libraries'
 import { PINS } from '../storageKeys'
 
-export type Library = components['schemas']['Library']
+export type { Library }
 
 /** A moss server the person can browse. KOW talks to one moss today (`apiBase`), so there is one; the page is
     written for a list, so a second server only has to arrive here. */
@@ -99,10 +100,8 @@ export function agoText(iso: string | undefined, now = Date.now()): string | und
 /** A library's newest titles, for a poster strip. Off until `enabled`, so a folded or unselected library asks nothing. */
 export function useRecentTitles(libraryId: string, limit: number, enabled = true) {
   return useQuery({
-    queryKey: ['library-recent', libraryId, limit],
+    ...recentTitlesQuery(libraryId, limit),
     enabled,
-    staleTime: 60_000,
-    queryFn: () => request<TitlePage>(`/api/v1/libraries/${encodeURIComponent(libraryId)}/titles?sort=added_desc&limit=${limit}`),
     select: (page): PosterItem[] => page.items.map((t) => ({
       id: t.id, title: t.title, detail: t.year ? String(t.year) : undefined, posterUrl: t.poster_url, flag: t.available === false ? 'Requested' : undefined, href: `/title/${t.id}`,
       state: t.kind === 'series' ? { collapseHero: true } : undefined,

@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
-import type { Job, Library } from '../api/client'
+import type { Job } from '../api/client'
+import type { Library } from '../api/queries/libraries'
 import { jobTarget, progressView, resultSummary, searchLabel, searchOutcome, type SearchRecord } from './jobsModel'
 
 const job = (over: Partial<Job>): Job => ({

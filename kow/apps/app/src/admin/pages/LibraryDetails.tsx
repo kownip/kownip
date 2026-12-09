@@ -1,6 +1,6 @@
 import { Fragment, useState } from 'react'
 import type { Job, LibraryCounts } from '../api/client'
-import { useUpdateLibrary } from '../api/hooks'
+import { useUpdateLibrary } from '../api/queries/libraries'
 import { ChevronIcon, Drawer, isActiveState, LibraryIcon, PencilIcon, RefreshIcon, ScanIcon, Switch, Chips, tabPanelId } from '@kow/shared'
 import { Dash, StatusPill } from './LibraryStatus'
 import { KIND_LABEL, formatBytes, isScanResult, scheduleOf, when, type LibraryRow } from './librariesModel'

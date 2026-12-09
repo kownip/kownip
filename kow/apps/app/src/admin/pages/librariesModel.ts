@@ -1,5 +1,6 @@
 import type { components } from '@kow/shared'
-import type { Job, Library, LibraryCounts } from '../api/client'
+import type { Job, LibraryCounts } from '../api/client'
+import type { Library } from '../api/queries/libraries'
 
 export type ScanResult = components['schemas']['ScanResult']
 export type MetadataResult = components['schemas']['MetadataResult']

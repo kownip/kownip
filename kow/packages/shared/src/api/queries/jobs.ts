@@ -16,6 +16,8 @@ export const queueKeys = { all: ['queue'] as const }
 export const dashboardKeys = { all: ['dashboard'] as const }
 
 export type Job = components['schemas']['Job']
+/** A start route's answer: the job, plus whether an active job of the same kind and key was raised instead. */
+export type JobStarted = components['schemas']['JobStarted']
 
 /** A job that is still going to change: queued, running or paused. */
 export const isActiveState = (state: string | undefined) => state === 'queued' || state === 'running' || state === 'paused'

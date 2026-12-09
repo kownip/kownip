@@ -1,5 +1,6 @@
 import { expect, test } from 'vitest'
-import type { Job, Library } from '../api/client'
+import type { Job } from '../api/client'
+import type { Library } from '../api/queries/libraries'
 import { formatBytes, statusOf } from './librariesModel'
 
 test('formatBytes uses binary units with one decimal and plain bytes below 1 KB', () => {

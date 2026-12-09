@@ -1,4 +1,4 @@
-import type { LibraryImport, LibraryImportCandidate } from '../api/client'
+import type { LibraryImport, LibraryImportCandidate } from '../api/queries/libraries'
 
 export type Kind = 'movies' | 'shows'
 

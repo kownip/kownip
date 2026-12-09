@@ -1,7 +1,8 @@
 import { useQueries, useQuery } from '@tanstack/react-query'
-import { getRow, librariesQuery, request, type components, type TitleListItem, type TitlePage } from '@kow/shared'
+import { getRow, librariesQuery, request, type components, type TitleListItem } from '@kow/shared'
 import type { Title } from './model'
 import { cacheRow, readCachedRow } from './deferredRows'
+import { loadLibraryTitles, type Library } from '../queries/libraries'
 import { continueQuery } from '../queries/titles'
 import { loadItem, loadSeries, type ContinueItem } from '../queries/titleCalls'
 
@@ -71,7 +72,6 @@ export function useHomeRows(storageKey: string): { rows: HomeRow[]; ready: boole
   })
 }
 
-type Library = components['schemas']['Library']
 
 /** The libraries the user may see, in moss's order. */
 export function useLibraries(): Library[] {
@@ -97,7 +97,7 @@ export function useDeferredRows(): DeferredRow[] {
 
 export async function fetchDeferredRow(row: DeferredRow, priority: RequestPriority): Promise<Title[]> {
   const page = row.kind === 'library'
-    ? await request<TitlePage>(`/api/v1/libraries/${encodeURIComponent(row.id)}/titles?limit=${ROW_LIMIT}`, { priority })
+    ? await loadLibraryTitles(row.id, { limit: ROW_LIMIT }, priority)
     : await getRow('just_added', { limit: ROW_LIMIT, filter: { collection_id: row.id } }, priority)
   return page.items.slice(0, 8).map(toCard)
 }

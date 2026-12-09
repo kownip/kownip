@@ -9,7 +9,8 @@ import {
   useGrab, useGrabById, useIndexers, useRequestGrabs, useMappings, useRequest, useRequests, useResumeIndexer, useSaveMapping, useSearchReleases,
   type DownloadClient, type FoundRelease, type Grab, type Indexer, type QueueEntry, type ReleaseSearchInput, type RequestAction, type RequestState, type TitleRequest,
 } from '../api/acquisition'
-import { useLibraries, usePatchSettings, useSettings } from '../api/hooks'
+import { usePatchSettings, useSettings } from '../api/hooks'
+import { useLibraries } from '../api/queries/libraries'
 import { useQualityProfiles } from '../api/quality'
 import { ClientModal } from '../components/ClientModal'
 import { DataTable, type DataTableColumn } from '../components/DataTable'

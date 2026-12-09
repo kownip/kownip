@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import type { LibraryImportCandidate } from '../api/client'
+import type { LibraryImportCandidate } from '../api/queries/libraries'
 import { DEFAULT_OPTIONS, foundText, finalName, importRequest, rowFor } from './importModel'
 
 const cand = (extra: Partial<LibraryImportCandidate> = {}): LibraryImportCandidate => ({

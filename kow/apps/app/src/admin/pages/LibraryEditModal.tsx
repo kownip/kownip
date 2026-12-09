@@ -1,6 +1,6 @@
 import { useId, useState, type FormEvent } from 'react'
-import type { Library } from '../api/client'
-import { mutationMessage, useUpdateLibrary } from '../api/hooks'
+import { type Library, useUpdateLibrary } from '../api/queries/libraries'
+import { mutationMessage } from '../api/jobActions'
 import { Drawer } from '@kow/shared'
 import { ScheduleInput } from '../components/ScheduleInput'
 import { FactList, FactRow, Field, FormGroup, FormNotice, ToggleList, ToggleRow } from '../components/ModalForm'

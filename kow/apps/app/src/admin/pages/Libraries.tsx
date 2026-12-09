@@ -1,22 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate as useAppNavigate, useSearchParams } from 'react-router'
 import { libraryPath } from '../router'
-import type { Library } from '../api/client'
-import {
-  mutationMessage,
-  useCancelJob,
-  useDashboard,
-  useDeleteLibraries,
-  useJobs,
-  useLatestScans,
-  useLibraries,
-  useRefreshLibrariesMetadata,
-  useRefreshLibraryMetadata,
-  useScanAllLibraries,
-  useScanLibraries,
-  useScanLibrary,
-  type BulkFailure,
-} from '../api/hooks'
+import { type Library, useDeleteLibraries, useLatestScans, useLibraries, useRefreshLibrariesMetadata, useRefreshLibraryMetadata, useScanAllLibraries, useScanLibraries, useScanLibrary } from '../api/queries/libraries'
+import { useCancelJob, useDashboard, useJobs } from '../api/hooks'
+import { mutationMessage, type BulkFailure } from '../api/jobActions'
 import {
   ConfirmDialog,
   Checkbox,

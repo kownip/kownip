@@ -1,11 +1,8 @@
 import { queryOptions } from '@tanstack/react-query'
-import { request } from '../request'
-import type { components } from '../schema'
-
-export type LibraryList = { items: components['schemas']['Library'][] }
+import { api } from '../client'
 
 export const libraryKeys = { all: ['libraries'] as const }
 
 /** The libraries the user may see, in moss's order. */
-export const librariesQuery = () =>
-  queryOptions({ queryKey: libraryKeys.all, queryFn: () => request<LibraryList>('/api/v1/libraries') })
+export const listLibraries = () => api.get('/api/v1/libraries')
+export const librariesQuery = () => queryOptions({ queryKey: libraryKeys.all, queryFn: () => listLibraries() })

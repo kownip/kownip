@@ -1,22 +1,10 @@
-import { ApiError, request, type components, type paths } from '@kow/shared'
-
-export type Library = components['schemas']['Library']
-export type LibraryCreate = components['schemas']['LibraryCreate']
-export type LibraryPatch = components['schemas']['LibraryPatch']
-export type DirectoryListing = components['schemas']['DirectoryListing']
-export type LibraryImport = components['schemas']['LibraryImport']
-export type LibraryImportPreview = components['schemas']['LibraryImportPreview']
-export type LibraryImportCandidate = LibraryImportPreview['items'][number]
-export type LibraryImportResults = components['schemas']['LibraryImportResult']
+import { request, type components, type paths } from '@kow/shared'
 
 type OkJson<T> = T extends { responses: { 200: { content: { 'application/json': infer B } } } }
   ? B
   : never
 
-export type HealthResponse = OkJson<paths['/healthz']['get']>
-export type LibraryList = OkJson<paths['/api/v1/libraries']['get']>
 export type JobList = OkJson<paths['/api/v1/jobs']['get']>
-export type ActivityList = OkJson<paths['/api/v1/activity']['get']>
 export type Job = components['schemas']['Job']
 export type JobLogs = components['schemas']['JobLogs']
 export type JobLogEntry = components['schemas']['JobLogEntry']
@@ -61,23 +49,7 @@ export interface ServerSettings {
 /** Keys to change; `null` resets a key to its environment value or default. */
 export type SettingsPatch = Record<string, SettingValue | null>
 
-export const getHealth = () => request<HealthResponse>('/healthz')
-export const listLibraries = () => request<LibraryList>('/api/v1/libraries')
-export const createLibrary = (input: LibraryCreate) =>
-  request<Library>('/api/v1/libraries', { method: 'POST', body: input })
-/** The subdirectories of a host folder; omit `path` for `/`. Loopback-only until accounts exist. */
-export const listDirectories = (path?: string) =>
-  request<DirectoryListing>(`/api/v1/admin/fs${path ? `?path=${encodeURIComponent(path)}` : ''}`)
-/** The subfolders of `path` as candidate libraries, each with a guessed kind. Writes nothing. */
-export const previewLibraryImport = (path: string) =>
-  request<LibraryImportPreview>(`/api/v1/libraries/import/preview?path=${encodeURIComponent(path)}`)
-export const importLibraries = (input: LibraryImport) =>
-  request<LibraryImportResults>('/api/v1/libraries/import', { method: 'POST', body: input })
 export const listJobs = () => request<JobList>('/api/v1/jobs')
-export const scanLibrary = (id: string) =>
-  request<JobStarted>(`/api/v1/libraries/${encodeURIComponent(id)}/scan`, { method: 'POST' })
-export const refreshLibraryMetadata = (id: string) =>
-  request<JobStarted>(`/api/v1/libraries/${encodeURIComponent(id)}/metadata/refresh`, { method: 'POST' })
 /** Rebuilds the search index: a job of kind `reindex`, key `search`. */
 export const reindexSearch = () => request<JobStarted>('/api/v1/admin/search/reindex', { method: 'POST' })
 export const cancelJob = (id: string) =>
@@ -97,15 +69,6 @@ export const getQueue = () => request<Queue>('/api/v1/admin/queue')
 /** A job's log ring, oldest first. `limit` is moss's maximum (500); a job's log is bounded by it. */
 export const getJobLogs = (id: string, q: { after?: number; limit?: number } = {}) =>
   request<JobLogs>(`/api/v1/jobs/${encodeURIComponent(id)}/logs?after=${q.after ?? 0}&limit=${q.limit ?? 500}`)
-export const updateLibrary = (id: string, patch: LibraryPatch) =>
-  request<Library>(`/api/v1/libraries/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch })
-export type LibraryFilesDeleted = components['schemas']['LibraryFilesDeleted']
-/** Removes the library; with `deleteFiles` moss also deletes the media it tracks and answers with the counts. */
-export const deleteLibrary = (id: string, deleteFiles = false) =>
-  request<LibraryFilesDeleted | undefined>(
-    `/api/v1/libraries/${encodeURIComponent(id)}${deleteFiles ? '?delete_files=true' : ''}`,
-    { method: 'DELETE' },
-  )
 export const getDashboard = (q: { jobs: number; activity: number }) =>
   request<Dashboard>(`/api/v1/admin/dashboard?jobs=${q.jobs}&activity=${q.activity}`)
 export type TranscodeHardware = components['schemas']['TranscodeHardware']
@@ -114,18 +77,6 @@ export const getTranscodeHardware = () => request<TranscodeHardware>('/api/v1/ad
 export const getSettings = () => request<ServerSettings>('/api/v1/admin/config')
 export const patchSettings = (patch: SettingsPatch) =>
   request<ServerSettings>('/api/v1/admin/config', { method: 'PATCH', body: patch })
-export const listActivity = (limit = 20) => request<ActivityList>(`/api/v1/activity?limit=${limit}`)
-
-/** The latest scan job for a library, or null when none has run (moss answers 404 not_found). */
-export async function getLatestScan(libraryId: string): Promise<Job | null> {
-  try {
-    return await request<Job>(`/api/v1/libraries/${encodeURIComponent(libraryId)}/scan`)
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 404) return null
-    throw error
-  }
-}
-
 /* Quality list, size limits and quality profiles (`/api/v1/admin/qualities`, `/admin/quality-profiles`). */
 export type Quality = components['schemas']['Quality']
 export type SizeLimits = components['schemas']['SizeLimits']

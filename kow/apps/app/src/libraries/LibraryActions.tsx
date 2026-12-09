@@ -2,7 +2,7 @@ import { ChevronIcon, DotsIcon, GearIcon, InfoIcon, LibraryIcon, Menu, PinIcon, 
 import { Link, useNavigate } from 'react-router'
 import { loadAdmin } from '../adminChunk'
 import type { Library } from './model'
-import { useScanLibrary } from './useScanLibrary'
+import { useScanLibrary } from '../queries/libraries'
 
 /** A library's ⋯ menu: what everyone can do, Pin included. `onInfo` opens the Get info drawer. `open` adds a button
     beside the menu that opens the library, for a row that has no other link to it. `manage` adds to the menu, for an

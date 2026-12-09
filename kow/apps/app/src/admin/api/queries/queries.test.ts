@@ -4,7 +4,8 @@ import { issueQuery, issueSummaryQuery, issuesQuery } from './issues'
 import { oidcKeys } from './oidc'
 import { accessKeyKeys, accessKeysQuery, scheduleKeys, schedulesQuery } from './otherApps'
 import { userKeys } from './users'
-import { dashboardQuery, jobTasksQuery, jobsQuery, latestScanQuery, schedulerQueueQuery, taskKeys, taskQuery } from './jobs'
+import { dashboardQuery, jobTasksQuery, jobsQuery, schedulerQueueQuery, taskKeys, taskQuery } from './jobs'
+import { latestScanQuery } from './libraries'
 
 /* The portal's keys and the viewer's invalidations must stay equal: change a value only on purpose. */
 test('job queries', () => {

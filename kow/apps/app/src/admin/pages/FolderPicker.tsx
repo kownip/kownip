@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ApiError, FolderIcon, describeError } from '@kow/shared'
-import { useDirectories } from '../api/hooks'
+import { useDirectories } from '../api/queries/libraries'
 
 function messageFor(error: unknown): string {
   if (error instanceof ApiError) {
