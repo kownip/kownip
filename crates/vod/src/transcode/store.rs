@@ -267,8 +267,8 @@ impl Cache {
             }
             _ => {
                 return Err(Error::new(format!(
-                    "transcode store: unknown storage {}",
-                    crate::gofmt::quote(&cfg.storage)
+                    "transcode store: unknown storage {:?}",
+                    cfg.storage
                 )))
             }
         };

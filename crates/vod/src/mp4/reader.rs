@@ -1,4 +1,5 @@
 use std::any::Any;
+use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
 
 use super::atoms::*;
 use crate::error::Error;
@@ -293,8 +294,8 @@ pub fn uncompress_moov(
     }
     if &dcom[..4] != b"zlib" {
         return Err(bad_data!(
-            "uncompress_moov: dcom type {} is not zlib",
-            crate::gofmt::quote_bytes(&dcom[..4])
+            "uncompress_moov: dcom type {:?} is not zlib",
+            OsStr::from_bytes(&dcom[..4])
         ));
     }
     if cmvd.len() < 4 {

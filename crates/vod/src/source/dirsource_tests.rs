@@ -363,14 +363,14 @@ fn dir_source_serves_non_utf8_names() {
         .err()
         .unwrap();
     assert!(e.is(&ERR_NOT_FOUND));
-    assert_eq!(e.to_string(), "vod: not found: \"missing-\\xff.mp4\"");
+    assert_eq!(e.to_string(), "vod: not found: \"missing-\\xFF.mp4\"");
 
     // The single-name checks are over bytes; a raw separator is still refused.
     let e = d
         .open(&Context::background(), &Id::from(&b"a/\xff"[..]))
         .err()
         .unwrap();
-    assert_eq!(e.to_string(), "vod: not found: bad id \"a/\\xff\"");
+    assert_eq!(e.to_string(), "vod: not found: bad id \"a/\\xFF\"");
 }
 
 /// The Unix path builder joins the raw ID bytes, so the bytes reach `open(2)`

@@ -269,11 +269,11 @@ fn reads_go_generated_index_when_supplied() {
     drop(file);
     if store.db.get(&id, &version).unwrap().is_none() {
         panic!(
-            "corpus/version mismatch: the Go oracle {} has no vod_index row for {} @ {version} \
+            "corpus/version mismatch: the Go oracle {} has no vod_index row for {:?} @ {version} \
              (corpus {corpus:?}). The oracle is parity evidence, not a cache; regenerate it \
              against this exact corpus, or unset VOD_TEST_GO_INDEX_DB. Rows in the oracle: {:?}",
             path.display(),
-            crate::gofmt::quote_bytes(id.as_bytes()),
+            id,
             oracle_rows(&copy)
         );
     }

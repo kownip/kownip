@@ -66,10 +66,7 @@ pub fn load_file(
                 }
             }
             return Err(super::source_failed(
-                format!(
-                    "failed to open {}",
-                    crate::gofmt::quote_bytes(id.as_bytes())
-                ),
+                format!("failed to open {:?}", id),
                 error.as_ref(),
             ));
         }

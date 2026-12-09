@@ -1,6 +1,6 @@
 //! First-writer-wins cache for transcoded initialization segments.
 use crate::transcode::log::Logger;
-use crate::{error::Result, gofmt, lru::LruMap};
+use crate::{error::Result, lru::LruMap};
 use sha2::{Digest, Sha256};
 use std::sync::{Arc, Mutex};
 
@@ -17,12 +17,7 @@ pub struct Key {
 }
 impl Key {
     pub fn hash(&self) -> String {
-        let input = format!(
-            "{} {} {}",
-            gofmt::quote(&self.stream),
-            gofmt::quote(&self.ffmpeg),
-            gofmt::quote(&self.args)
-        );
+        let input = format!("{:?} {:?} {:?}", self.stream, self.ffmpeg, self.args);
         format!("{:x}", Sha256::digest(input.as_bytes()))
     }
 }

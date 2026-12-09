@@ -6,13 +6,14 @@
 //! See docs/api.md §1.
 
 use std::borrow::Borrow;
+use std::ffi::OsStr;
 use std::fmt;
+use std::os::unix::ffi::OsStrExt;
 use std::path::PathBuf;
 use std::sync::RwLock;
 
 use crate::context::Context;
 use crate::error::{Error, Result, EOF, ERR_CLOSED};
-use crate::gofmt::{lossy_utf8, quote_bytes};
 use crate::gotime::Time;
 
 pub mod sourcetest;
@@ -170,20 +171,19 @@ impl PartialEq<Vec<u8>> for Id {
     }
 }
 
-/// Debug quotes the raw bytes the way Go's `%q` does, so a non-UTF-8 ID is
-/// visible rather than silently replaced.
+/// For messages and logs: control characters are escaped, and bytes that are
+/// not UTF-8 are written as `\xNN`. Different IDs have different texts.
 impl fmt::Debug for Id {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&quote_bytes(self.as_bytes()))
+        fmt::Debug::fmt(OsStr::from_bytes(&self.0), f)
     }
 }
 
-/// Display is for logs and human-readable text. It replaces invalid UTF-8, like
-/// Go's JSON encoder; use [`Id::as_bytes`] or `gofmt::quote_bytes` when the
-/// exact bytes matter.
+/// The ID as text, with invalid UTF-8 replaced and nothing escaped. Messages
+/// and logs use `{:?}`.
 impl fmt::Display for Id {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&lossy_utf8(self.as_bytes()))
+        f.write_str(&String::from_utf8_lossy(&self.0))
     }
 }
 
@@ -295,7 +295,7 @@ impl Source for DirSource {
         let not_found =
             |detail: String| Error::wrap(format!("{}: {}", *ERR_NOT_FOUND, detail), &ERR_NOT_FOUND);
         if !valid_id(id.as_bytes()) {
-            return Err(not_found(format!("bad id {}", quote_bytes(id.as_bytes()))));
+            return Err(not_found(format!("bad id {id:?}")));
         }
         // Go also checks that filepath.Rel(Root, Join(Root, id)) does not
         // escape Root. valid_id leaves a single clean path element, so the
@@ -303,19 +303,16 @@ impl Source for DirSource {
         let path = self.path_for(id);
         let f = match std::fs::File::open(&path) {
             Ok(f) => f,
-            Err(_) => return Err(not_found(quote_bytes(id.as_bytes()))),
+            Err(_) => return Err(not_found(format!("{id:?}"))),
         };
         let fi = match f.metadata() {
             Ok(fi) => fi,
-            Err(_) => return Err(not_found(quote_bytes(id.as_bytes()))),
+            Err(_) => return Err(not_found(format!("{id:?}"))),
         };
         if !fi.file_type().is_file() {
-            return Err(not_found(quote_bytes(id.as_bytes())));
+            return Err(not_found(format!("{id:?}")));
         }
-        let mod_time = Time::from(
-            fi.modified()
-                .map_err(|_| not_found(quote_bytes(id.as_bytes())))?,
-        );
+        let mod_time = Time::from(fi.modified().map_err(|_| not_found(format!("{id:?}")))?);
         Ok(Box::new(DirFile {
             path,
             file: RwLock::new(Some(f)),
@@ -339,7 +336,7 @@ impl DirSource {
         }
         #[cfg(not(unix))]
         {
-            PathBuf::from(&self.root).join(lossy_utf8(id.as_bytes()))
+            PathBuf::from(&self.root).join(String::from_utf8_lossy(id.as_bytes()).as_ref())
         }
     }
 }

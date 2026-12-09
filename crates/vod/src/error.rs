@@ -51,7 +51,7 @@ impl Error {
     pub fn new_bytes(msg: impl Into<Vec<u8>>) -> Error {
         let raw = msg.into();
         Error(Arc::new(Inner {
-            msg: crate::gofmt::lossy_utf8(&raw),
+            msg: String::from_utf8_lossy(&raw).into_owned(),
             raw: Some(raw.into_boxed_slice()),
             wrapped: Vec::new(),
             value: None,
@@ -72,7 +72,7 @@ impl Error {
     pub fn wrap_bytes(msg: impl Into<Vec<u8>>, cause: &Error) -> Error {
         let raw = msg.into();
         Error(Arc::new(Inner {
-            msg: crate::gofmt::lossy_utf8(&raw),
+            msg: String::from_utf8_lossy(&raw).into_owned(),
             raw: Some(raw.into_boxed_slice()),
             wrapped: vec![cause.clone()],
             value: None,

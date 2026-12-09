@@ -66,10 +66,7 @@ impl ReadCounters {
                         return Err(error);
                     }
                     return Err(source_failed(
-                        format!(
-                            "failed to open {}",
-                            crate::gofmt::quote_bytes(id.as_bytes())
-                        ),
+                        format!("failed to open {:?}", id),
                         Some(&error),
                     ));
                 }

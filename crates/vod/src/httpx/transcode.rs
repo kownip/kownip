@@ -60,8 +60,8 @@ impl Engine {
             "memory" => cfg.storage = "memory".into(),
             other => {
                 return Err(Error::new(format!(
-                    "transcode storage {}: want disk or memory",
-                    crate::gofmt::quote(other)
+                    "transcode storage {:?}: want disk or memory",
+                    other
                 )))
             }
         }

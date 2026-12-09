@@ -172,10 +172,8 @@ pub fn validate_transcode(o: &TranscodeOptions) -> Result<()> {
         "" | STORAGE_DISK | STORAGE_MEMORY => {}
         other => {
             return Err(Error::new(format!(
-                "vod: Options.Transcode.Storage {}: want {} or {}",
-                crate::gofmt::quote(other),
-                crate::gofmt::quote(STORAGE_DISK),
-                crate::gofmt::quote(STORAGE_MEMORY)
+                "vod: Options.Transcode.Storage {:?}: want {:?} or {:?}",
+                other, STORAGE_DISK, STORAGE_MEMORY
             )))
         }
     }
@@ -212,8 +210,8 @@ pub fn validate_transcode(o: &TranscodeOptions) -> Result<()> {
     })?;
     if !o.preset.is_empty() && !x264_presets().contains(&o.preset.as_str()) {
         return Err(Error::new(format!(
-            "vod: Options.Transcode.Preset {} is not an x264 preset",
-            crate::gofmt::quote(&o.preset)
+            "vod: Options.Transcode.Preset {:?} is not an x264 preset",
+            o.preset
         )));
     }
     Ok(())
@@ -224,8 +222,8 @@ fn index_store_dialect(d: &IndexDialect) -> Result<crate::database::Dialect> {
         IndexDialect::Sqlite => Ok(crate::database::Dialect::SQLite),
         IndexDialect::Postgres => Ok(crate::database::Dialect::Postgres),
         IndexDialect::Other(value) => Err(Error::new(format!(
-            "vod: Options.IndexDialect is required when IndexDB is set (got {})",
-            crate::gofmt::quote(value)
+            "vod: Options.IndexDialect is required when IndexDB is set (got {:?})",
+            value
         ))),
     }
 }
@@ -453,8 +451,8 @@ pub fn new(opts: Options) -> Result<Engine> {
     let source: Arc<dyn Source> = if !opts.root.is_empty() {
         let absolute = std::path::absolute(&opts.root).map_err(|error| {
             Error::new(format!(
-                "vod: resolve content root {}: {error}",
-                crate::gofmt::quote(&opts.root)
+                "vod: resolve content root {:?}: {error}",
+                opts.root
             ))
         })?;
         let metadata = std::fs::metadata(&absolute).map_err(|error| {
@@ -468,8 +466,8 @@ pub fn new(opts: Options) -> Result<Engine> {
         })?;
         if !metadata.is_dir() {
             return Err(Error::new(format!(
-                "vod: content root {} is not a directory",
-                crate::gofmt::quote(&absolute.to_string_lossy())
+                "vod: content root {:?} is not a directory",
+                absolute.to_string_lossy()
             )));
         }
         Arc::new(crate::source::DirSource::new(
@@ -610,9 +608,8 @@ fn new_transcode(
 ) -> Result<NewTranscode> {
     let path = look_path(&options.ffmpeg_path).ok_or_else(|| {
         Error::new(format!(
-            "vod: transcode: ffmpeg {}: exec: {}: executable file not found in $PATH",
-            crate::gofmt::quote(&options.ffmpeg_path),
-            crate::gofmt::quote(&options.ffmpeg_path)
+            "vod: transcode: ffmpeg {:?}: exec: {:?}: executable file not found in $PATH",
+            options.ffmpeg_path, options.ffmpeg_path
         ))
     })?;
     let info = ffargs::detect(&crate::context::Context::background(), &path)

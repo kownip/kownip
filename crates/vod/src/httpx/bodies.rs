@@ -149,7 +149,7 @@ impl Engine {
         pgs: bool,
     ) -> Result<(usize, &media::Track)> {
         let kind = if pgs { "PGS" } else { "ASS" };
-        let id = crate::gofmt::quote_bytes(asset.id.as_bytes());
+        let id = format!("{:?}", asset.id);
         if asset.format != media::FormatId::MKV {
             return Err(super::not_found(format!(
                 "no {kind} subtitle track in {id}"
@@ -212,7 +212,7 @@ impl Engine {
         pgs: bool,
     ) -> Result<(Vec<u8>, &'static str)> {
         let number = route.subtitle_index;
-        let id = crate::gofmt::quote_bytes(lease.asset().id.as_bytes());
+        let id = format!("{:?}", lease.asset().id);
         let track = self.raw_subtitle_track(lease, number, pgs)?;
         let kept = track
             .subtitle_payloads

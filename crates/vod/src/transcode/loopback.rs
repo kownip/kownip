@@ -343,10 +343,7 @@ fn accept_error(
     };
     // Go writes this through ErrorLog, not slog: one text line, no attrs.
     logger.error(
-        &format!(
-            "http: Accept error: {text}; retrying in {}",
-            crate::transcode::log::duration_string(next.as_nanos() as i64)
-        ),
+        &format!("http: Accept error: {text}; retrying in {next:?}"),
         "",
     );
     Some(next)
@@ -1645,13 +1642,10 @@ mod tests {
         // A temporary error doubles the backoff and is retried, logged as one
         // Error text line (Go's http: Accept error through ErrorLog).
         let mut backoff = Duration::ZERO;
-        for want in ["5ms", "10ms", "20ms"] {
+        for want in [5, 10, 20] {
             let error = std::io::Error::from(std::io::ErrorKind::WouldBlock);
             backoff = accept_error(backoff, &error, addr, &logger).unwrap();
-            assert_eq!(
-                crate::transcode::log::duration_string(backoff.as_nanos() as i64),
-                want
-            );
+            assert_eq!(backoff, Duration::from_millis(want));
         }
         // A permanent error is logged as loopback: serve with Go's OpError text
         // and stops the loop (None).

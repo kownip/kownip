@@ -17,7 +17,6 @@ use std::time::{Duration, Instant, SystemTime};
 
 use crate::context::Context;
 use crate::error::{Error, Result, CONTEXT_CANCELED};
-use crate::gofmt;
 use crate::gotime::Time;
 use crate::source::File;
 
@@ -199,10 +198,10 @@ impl StreamKey {
     pub fn hash(&self) -> String {
         use sha2::{Digest, Sha256};
         let mut s = format!(
-            "{} {} {} {} {} {} {} {} {} {} {} {} {}",
-            gofmt::quote_bytes(self.id.as_bytes()),
-            gofmt::quote(&self.version),
-            gofmt::quote(&self.spec.video_codec),
+            "{:?} {:?} {:?} {} {} {} {} {} {} {} {} {} {}",
+            self.id,
+            self.version,
+            self.spec.video_codec,
             self.spec.max_height,
             self.spec.max_bitrate_bps,
             self.spec.burn_subtitle,
@@ -225,10 +224,10 @@ impl StreamKey {
         }
         if self.encoder.hardware() {
             s.push_str(&format!(
-                " hw {} {} {} {} {} {}",
-                gofmt::quote(&self.encoder.backend),
-                gofmt::quote(&self.encoder.codec),
-                gofmt::quote(&self.encoder.device),
+                " hw {:?} {:?} {:?} {} {} {}",
+                self.encoder.backend,
+                self.encoder.codec,
+                self.encoder.device,
                 self.encoder.q,
                 self.encoder.windows,
                 self.encoder.amd
@@ -238,14 +237,12 @@ impl StreamKey {
             }
         }
         if self.hdr {
-            s.push_str(&format!(" hdr {}", gofmt::quote(&self.tone_map)));
+            s.push_str(&format!(" hdr {:?}", self.tone_map));
         }
         if self.audio_only() {
             s.push_str(&format!(
-                " audio {} {} {}",
-                gofmt::quote(&self.audio.codec),
-                self.audio.channels,
-                self.audio.bitrate_bps
+                " audio {:?} {} {}",
+                self.audio.codec, self.audio.channels, self.audio.bitrate_bps
             ));
         }
         let digest = Sha256::digest(s.as_bytes());

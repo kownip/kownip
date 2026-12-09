@@ -1,7 +1,5 @@
-use crate::{
-    error::{Error, Result},
-    gofmt,
-};
+use crate::error::{Error, Result};
+use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
 pub const BASE_OFFSET_MS: u32 = 10000;
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Spec {
@@ -25,8 +23,8 @@ impl Spec {
     pub fn validate(&self) -> Result<()> {
         if letter(&self.video_codec).is_none() {
             return Err(Error::new(format!(
-                "spec: video codec {}: want h264, hevc or av1",
-                gofmt::quote(&self.video_codec)
+                "spec: video codec {:?}: want h264, hevc or av1",
+                self.video_codec
             )));
         }
         if self.max_height != 0
@@ -67,39 +65,29 @@ impl Spec {
         s
     }
 }
-/// Go's `parseCanonical` over a byte string: a token can carry bytes that are
-/// not valid UTF-8 (a Go string can), and `strconv.ParseUint`'s error quotes
-/// them with `%q`, so the number is read and reported as bytes.
+/// A decimal number without a leading zero that fits in `bits` bits.
 fn canonical(s: &[u8], bits: u32) -> Result<u64> {
     if s.is_empty() {
         return Err(Error::new("empty number"));
     }
     if s.len() > 1 && s[0] == b'0' {
         return Err(Error::new(format!(
-            "{} has a leading zero",
-            gofmt::quote_bytes(s)
+            "{:?} has a leading zero",
+            OsStr::from_bytes(s)
         )));
     }
-    let bad = || {
-        Error::new(format!(
-            "strconv.ParseUint: parsing {}: invalid syntax",
-            gofmt::quote_bytes(s)
-        ))
-    };
+    let bad = || Error::new(format!("{:?} is not a number", OsStr::from_bytes(s)));
     if !s.iter().all(|b| b.is_ascii_digit()) {
         return Err(bad());
     }
     let text = std::str::from_utf8(s).expect("digits are UTF-8");
-    let n = text.parse::<u64>().map_err(|_| {
-        Error::new(format!(
-            "strconv.ParseUint: parsing {}: value out of range",
-            gofmt::quote_bytes(s)
-        ))
-    })?;
+    let n = text
+        .parse::<u64>()
+        .map_err(|_| Error::new(format!("{:?} is out of range", OsStr::from_bytes(s))))?;
     if bits < 64 && n >= (1u64 << bits) {
         return Err(Error::new(format!(
-            "strconv.ParseUint: parsing {}: value out of range",
-            gofmt::quote_bytes(s)
+            "{:?} is out of range",
+            OsStr::from_bytes(s)
         )));
     }
     Ok(n)
@@ -112,11 +100,9 @@ fn cut(s: &[u8], sep: u8) -> Option<(&[u8], &[u8])> {
 pub fn parse_token(tok: &str) -> Result<Spec> {
     parse_token_bytes(tok.as_bytes())
 }
-/// [`parse_token`] over the raw token bytes: Go's `ParseToken` takes a string,
-/// which may hold bytes that are not valid UTF-8. Every message quotes the
-/// token with `%q`, so its bytes are what must be matched.
+/// [`parse_token`] over the raw bytes of a request, which may not be UTF-8.
 pub fn parse_token_bytes(tok: &[u8]) -> Result<Spec> {
-    let q = gofmt::quote_bytes(tok);
+    let q = format!("{:?}", OsStr::from_bytes(tok));
     if tok.len() < 2 || tok[0] != b'q' {
         return Err(Error::new(format!(
             "spec: token {q}: want q<c><H>r<K>[b<B>]"
@@ -128,7 +114,7 @@ pub fn parse_token_bytes(tok: &[u8]) -> Result<Spec> {
         b'a' => "av1",
         c => {
             return Err(Error::new(format!(
-                "spec: token {q}: codec letter {} is not supported",
+                "spec: token {q}: codec letter {:?} is not supported",
                 c as char
             )))
         }
@@ -221,8 +207,8 @@ impl AudioSpec {
     pub fn validate(&self) -> Result<()> {
         if audio_letter(&self.codec).is_none() {
             return Err(Error::new(format!(
-                "spec: audio codec {}: want aac or eac3",
-                gofmt::quote(&self.codec)
+                "spec: audio codec {:?}: want aac or eac3",
+                self.codec
             )));
         }
         if !(1..=6).contains(&self.channels) {
@@ -255,7 +241,7 @@ pub fn parse_audio_token(tok: &str) -> Result<AudioSpec> {
 }
 /// [`parse_audio_token`] over the raw token bytes (see [`parse_token_bytes`]).
 pub fn parse_audio_token_bytes(tok: &[u8]) -> Result<AudioSpec> {
-    let q = gofmt::quote_bytes(tok);
+    let q = format!("{:?}", OsStr::from_bytes(tok));
     if tok.len() < 3 || !tok.starts_with(b"qa") {
         return Err(Error::new(format!(
             "spec: audio token {q}: want qa<c>c<N>r<K>"
@@ -266,7 +252,7 @@ pub fn parse_audio_token_bytes(tok: &[u8]) -> Result<AudioSpec> {
         b'e' => "eac3",
         c => {
             return Err(Error::new(format!(
-                "spec: audio token {q}: codec letter {} is not supported",
+                "spec: audio token {q}: codec letter {:?} is not supported",
                 c as char
             )))
         }

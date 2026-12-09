@@ -303,15 +303,12 @@ impl Engine {
                     }
                     if err.is(&ERR_CHANGED) {
                         return Err(unavailable(format!(
-                            "source changed while reading {}",
-                            crate::gofmt::quote_bytes(id.as_bytes())
+                            "source changed while reading {:?}",
+                            id
                         )));
                     }
                     return Err(source_failed(
-                        format!(
-                            "failed to open {}",
-                            crate::gofmt::quote_bytes(id.as_bytes())
-                        ),
+                        format!("failed to open {:?}", id),
                         Some(&err),
                     ));
                 }
@@ -369,10 +366,7 @@ impl Engine {
         else {
             cancel.cancel();
             let _ = file.close();
-            return Err(not_found(format!(
-                "attachment {index} of {}",
-                crate::gofmt::quote_bytes(id.as_bytes())
-            )));
+            return Err(not_found(format!("attachment {index} of {:?}", id)));
         };
         Ok(AttachmentReader {
             file,

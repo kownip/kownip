@@ -549,15 +549,12 @@ impl Engine {
                 if error.is(&source::ERR_CHANGED) {
                     self.cache.invalidate(id);
                     Err(super::unavailable(format!(
-                        "source changed while reading {}",
-                        crate::gofmt::quote_bytes(id.as_bytes())
+                        "source changed while reading {:?}",
+                        id
                     )))
                 } else {
                     Err(super::source_failed(
-                        format!(
-                            "failed to open {}",
-                            crate::gofmt::quote_bytes(id.as_bytes())
-                        ),
+                        format!("failed to open {:?}", id),
                         Some(&error),
                     ))
                 }
@@ -586,10 +583,7 @@ impl Engine {
                 let _ = file.close();
                 let mapped = if error.is(&source::ERR_CHANGED) {
                     self.cache.invalidate(id);
-                    super::unavailable(format!(
-                        "source changed while reading {}",
-                        crate::gofmt::quote_bytes(id.as_bytes())
-                    ))
+                    super::unavailable(format!("source changed while reading {:?}", id))
                 } else {
                     error
                 };
@@ -831,8 +825,8 @@ impl Engine {
                 super::SubtitleWait::Idle => continue,
                 super::SubtitleWait::TimedOut => {
                     return Err(super::unavailable(format!(
-                        "the embedded subtitles of {} are still being read",
-                        crate::gofmt::quote_bytes(lease.asset().id.as_bytes())
+                        "the embedded subtitles of {:?} are still being read",
+                        lease.asset().id
                     )))
                 }
             }
@@ -867,8 +861,8 @@ impl Engine {
             Err(error) if error.is(&source::ERR_CHANGED) => {
                 self.cache.invalidate(&asset.id);
                 Err(super::unavailable(format!(
-                    "source changed while reading {}",
-                    crate::gofmt::quote_bytes(asset.id.as_bytes())
+                    "source changed while reading {:?}",
+                    asset.id
                 )))
             }
             Err(error) => Err(error),

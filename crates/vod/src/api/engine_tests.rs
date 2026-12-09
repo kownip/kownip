@@ -232,7 +232,7 @@ fn authorizer_sees_the_signed_query_token() {
                 let Some(token) = request.query_get("token") else {
                     return Err(verr::ERR_UNAUTHORIZED.clone());
                 };
-                if token != sign(key, &crate::gofmt::lossy_utf8(id.as_bytes())).into_bytes() {
+                if token != sign(key, &id.to_string()).into_bytes() {
                     return Err(verr::ERR_FORBIDDEN.clone());
                 }
                 Ok(())

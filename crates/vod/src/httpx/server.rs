@@ -333,10 +333,7 @@ impl Engine {
         let lease = self.load_asset_id(ctx, &id)?;
         let file = lease.file();
         if lease.asset().format != crate::media::FormatId::MKV {
-            return Err(super::not_found(format!(
-                "no attachments in {}",
-                crate::gofmt::quote_bytes(id.as_bytes())
-            )));
+            return Err(super::not_found(format!("no attachments in {:?}", id)));
         }
         let extra = crate::mkv::read_extra(file.size(), |offset, buf| {
             let (n, _) = file.read_at(buf, offset);
@@ -346,11 +343,7 @@ impl Engine {
             .attachments
             .get(route.attachment_index)
             .ok_or_else(|| {
-                super::not_found(format!(
-                    "attachment {} of {}",
-                    route.attachment_index,
-                    crate::gofmt::quote_bytes(id.as_bytes())
-                ))
+                super::not_found(format!("attachment {} of {:?}", route.attachment_index, id))
             })?;
         super::check_attachment_size(attachment.size_bytes)?;
         let mime = String::from_utf8_lossy(attachment.mime_type.as_bytes());
@@ -372,18 +365,15 @@ impl Engine {
                     .map_err(|err| {
                         if err.is(&crate::source::ERR_CHANGED) {
                             self.cache.invalidate(&id);
-                            super::unavailable(format!(
-                                "source changed while reading {}",
-                                crate::gofmt::quote_bytes(id.as_bytes())
-                            ))
+                            super::unavailable(format!("source changed while reading {:?}", id))
                         } else {
                             err
                         }
                     })?;
                 if bytes.len() != len {
                     return Err(super::not_found(format!(
-                        "attachment of {} is truncated",
-                        crate::gofmt::quote_bytes(id.as_bytes())
+                        "attachment of {:?} is truncated",
+                        id
                     )));
                 }
                 Ok(bytes)

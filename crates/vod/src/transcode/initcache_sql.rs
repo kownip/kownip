@@ -3,7 +3,7 @@ use super::initcache::{self, Key, Store, MAX_INIT_SIZE};
 use crate::{
     database::{Column, Database, Dialect, Value},
     error::{Error, Result},
-    transcode::log::{duration_string, Logger},
+    transcode::log::Logger,
 };
 use std::{
     sync::Arc,
@@ -37,8 +37,8 @@ impl Sql {
     pub fn new(db: Arc<Database>, config: Config) -> Result<Self> {
         if config.ttl < 0 {
             return Err(Error::new(format!(
-                "initcache: negative TTL {}",
-                duration_string(config.ttl)
+                "initcache: negative TTL {} ns",
+                config.ttl
             )));
         }
         if config.max_rows < 0 {
@@ -499,20 +499,12 @@ mod tests {
         );
     }
     #[test]
-    fn closed_database_and_duration_format() {
+    fn closed_database() {
         let db = Arc::new(Database::sqlite_memory().unwrap());
         let store = Sql::new(db.clone(), Config::default()).unwrap();
         db.close();
         assert!(store.get(&key("a")).is_err());
         assert!(store.pin(&key("a"), b"x").is_err());
-        for (n, expected) in [
-            (-1, "-1ns"),
-            (-1500, "-1.5µs"),
-            (-1_250_000, "-1.25ms"),
-            (-3_661_125_000_000, "-1h1m1.125s"),
-        ] {
-            assert_eq!(duration_string(n), expected);
-        }
     }
     #[test]
     fn first_writer_wins_across_separate_connections() {

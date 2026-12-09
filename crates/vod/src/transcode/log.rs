@@ -22,6 +22,8 @@
 //! value is quoted with Go's `strconv.Quote` only when slog's `needsQuoting`
 //! says so. `text_line_at` is the default handler's formatter, kept separate
 //! so a test can pin it with a fixed time and zone.
+use std::ffi::OsStr;
+use std::os::unix::ffi::OsStrExt;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -193,63 +195,16 @@ fn format_rfc3339_millis(unix_secs: i64, nanos: i32, offset_secs: i32) -> String
     format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}{zone}")
 }
 
-/// Go's `slog` `TextHandler` string value: the raw bytes when
-/// `needsQuoting` is false, `strconv.Quote` when it is true.
+/// The value of a `key=value` pair, in quotes and escaped unless it is one word
+/// that needs no escape.
 pub fn text_value(value: &[u8]) -> String {
-    if needs_quoting(value) {
-        crate::gofmt::quote_bytes(value)
+    let quoted = format!("{:?}", OsStr::from_bytes(value));
+    let inner = &quoted[1..quoted.len() - 1];
+    if inner.is_empty() || inner.as_bytes() != value || inner.contains([' ', '=']) {
+        quoted
     } else {
-        String::from_utf8_lossy(value).into_owned()
+        inner.to_owned()
     }
-}
-
-/// `slog`'s `needsQuoting`: an empty value, a space or `=`, a control
-/// character, `"`, an invalid UTF-8 sequence, U+FFFD, a Unicode space or a
-/// non-printing rune. A backslash alone does not need quoting (slog's text
-/// format is not JSON).
-fn needs_quoting(value: &[u8]) -> bool {
-    if value.is_empty() {
-        return true;
-    }
-    let mut rest = value;
-    while !rest.is_empty() {
-        let b = rest[0];
-        if b < 0x80 {
-            // Quote anything except a backslash that would need quoting in a
-            // JSON string, as well as space and '='.
-            if b != b'\\' && (b == b' ' || b == b'=' || !json_safe(b)) {
-                return true;
-            }
-            rest = &rest[1..];
-            continue;
-        }
-        let Some(ch) = next_char(rest) else {
-            return true;
-        };
-        if ch == '\u{fffd}' || ch.is_whitespace() || !crate::gofmt::is_print(ch) {
-            return true;
-        }
-        rest = &rest[ch.len_utf8()..];
-    }
-    false
-}
-
-/// encoding/json's `safeSet`: printable ASCII except `"` and `\`.
-fn json_safe(b: u8) -> bool {
-    (0x20..0x7f).contains(&b) && b != b'"' && b != b'\\'
-}
-
-/// The first char of `rest`, or `None` when the sequence is not valid UTF-8.
-fn next_char(rest: &[u8]) -> Option<char> {
-    let width = match rest[0] {
-        0x00..=0x7f => 1,
-        0xc2..=0xdf => 2,
-        0xe0..=0xef => 3,
-        0xf0..=0xf4 => 4,
-        _ => return None,
-    };
-    let head = rest.get(..width)?;
-    std::str::from_utf8(head).ok()?.chars().next()
 }
 
 /// One `key=value` slog attribute with a string value.
@@ -273,52 +228,9 @@ pub fn attr_bool(key: &str, value: bool) -> String {
     format!("{key}={value}")
 }
 
-/// One `key=value` slog attribute with a `time.Duration` value: Go writes
-/// `Duration.String()` without quoting, e.g. `duration=1.234ms`.
+/// One `key=value` attribute with a duration, for example `duration=1.234ms`.
 pub fn attr_duration(key: &str, value: Duration) -> String {
-    format!("{key}={}", duration_string(value.as_nanos() as i64))
-}
-
-/// Go's `time.Duration.String()` for a nanosecond count: `1h2m3.5s`, `1.5ms`,
-/// `250µs`, `7ns`, `0s`.
-pub fn duration_string(nanos: i64) -> String {
-    let n = nanos.unsigned_abs();
-    let sign = if nanos < 0 { "-" } else { "" };
-    let fractional = |value: u64, width: usize| {
-        if value == 0 {
-            String::new()
-        } else {
-            format!(".{value:0width$}").trim_end_matches('0').to_owned()
-        }
-    };
-    if n == 0 {
-        return "0s".to_string();
-    }
-    if n < 1_000 {
-        return format!("{sign}{n}ns");
-    }
-    if n < 1_000_000 {
-        return format!("{sign}{}{}µs", n / 1_000, fractional(n % 1_000, 3));
-    }
-    if n < 1_000_000_000 {
-        return format!("{sign}{}{}ms", n / 1_000_000, fractional(n % 1_000_000, 6));
-    }
-    let seconds = n / 1_000_000_000;
-    let hours = seconds / 3600;
-    let minutes = seconds / 60 % 60;
-    let mut out = sign.to_owned();
-    if hours > 0 {
-        out.push_str(&format!("{hours}h"));
-    }
-    if hours > 0 || minutes > 0 {
-        out.push_str(&format!("{minutes}m"));
-    }
-    out.push_str(&format!(
-        "{}{}s",
-        seconds % 60,
-        fractional(n % 1_000_000_000, 9)
-    ));
-    out
+    format!("{key}={value:?}")
 }
 
 #[cfg(test)]
@@ -446,27 +358,26 @@ mod tests {
     }
 
     #[test]
-    fn values_quote_like_slog() {
-        assert_eq!(text_value(b"abc"), "abc");
-        assert_eq!(text_value(b"a.b-c_d"), "a.b-c_d");
-        // A backslash is safe in slog's text format (it is not JSON).
-        assert_eq!(text_value(b"a\\b"), "a\\b");
-        assert_eq!(text_value(b"a b"), "\"a b\"");
-        assert_eq!(text_value(b"a=b"), "\"a=b\"");
-        assert_eq!(text_value(b""), "\"\"");
-        assert_eq!(text_value(b"a\"b"), "\"a\\\"b\"");
-        assert_eq!(text_value(b"a\nb"), "\"a\\nb\"");
-        assert_eq!(text_value(b"a\r\nb"), "\"a\\r\\nb\"");
-        assert_eq!(text_value(b"tab\there"), "\"tab\\there\"");
-        // A backslash plus a space needs quoting, so the backslash is escaped.
-        assert_eq!(text_value(b"a\\ b"), "\"a\\\\ b\"");
-        // Invalid UTF-8 is quoted byte by byte, like strconv.Quote on a string
-        // that carries the same bytes.
-        assert_eq!(text_value(b"caf\xff"), "\"caf\\xff\"");
-        // A Unicode space is quoted (and, being non-printing, escaped);
-        // a printable non-ASCII rune stays raw.
-        assert_eq!(text_value("a\u{a0}b".as_bytes()), "\"a\\u00a0b\"");
-        assert_eq!(text_value("héllo".as_bytes()), "héllo");
+    fn values_are_escaped_and_quoted_when_needed() {
+        for plain in ["abc", "a.b-c_d", "héllo", "it's"] {
+            assert_eq!(text_value(plain.as_bytes()), plain);
+        }
+        for (value, want) in [
+            (&b""[..], r#""""#),
+            (b"a b", r#""a b""#),
+            (b"a=b", r#""a=b""#),
+            (b"a\"b", r#""a\"b""#),
+            (b"a\\b", r#""a\\b""#),
+            (b"a\r\nb\tc", r#""a\r\nb\tc""#),
+            (b"\x1b[31m\0\x7f", r#""\u{1b}[31m\0\u{7f}""#),
+            (b"caf\xff", r#""caf\xFF""#),
+            (
+                "a\u{85}\u{a0}\u{2028}b".as_bytes(),
+                r#""a\u{85}\u{a0}\u{2028}b""#,
+            ),
+        ] {
+            assert_eq!(text_value(value), want);
+        }
     }
 
     #[test]
@@ -485,29 +396,13 @@ mod tests {
         );
         assert_eq!(
             super::attr_duration("duration", std::time::Duration::from_secs(0)),
-            "duration=0s"
+            "duration=0ns"
         );
         assert_eq!(
             super::attr_duration("duration", std::time::Duration::from_millis(1500)),
             "duration=1.5s"
         );
-        assert_eq!(super::attr_bytes("id", b"caf\xff"), "id=\"caf\\xff\"");
-    }
-
-    #[test]
-    fn durations_match_go() {
-        for (nanos, want) in [
-            (0, "0s"),
-            (7, "7ns"),
-            (250_000, "250µs"),
-            (1_234_567, "1.234567ms"),
-            (1_500_000_000, "1.5s"),
-            (90_000_000_000, "1m30s"),
-            (3_723_000_000_000, "1h2m3s"),
-            (-1_500_000_000, "-1.5s"),
-        ] {
-            assert_eq!(super::duration_string(nanos), want, "nanos = {nanos}");
-        }
+        assert_eq!(super::attr_bytes("id", b"caf\xff"), "id=\"caf\\xFF\"");
     }
 
     #[test]
