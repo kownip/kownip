@@ -64,6 +64,11 @@ impl Handler {
             .add("GET /api/v1/movies/{id}", Level::User, get_movie)
             .add("GET /api/v1/series/{id}", Level::User, get_series)
             .add(
+                "GET /api/v1/series/{id}/seasons/{number}",
+                Level::User,
+                get_season,
+            )
+            .add(
                 "GET /api/v1/series/{id}/languages",
                 Level::User,
                 series_languages,
@@ -934,6 +939,84 @@ async fn get_series(
         added_at: series.added_at,
         metadata_updated_at: series.metadata_updated_at,
         seasons: season_items,
+    };
+    api::write_conditional_json(&request, &body)
+}
+
+/// The season of a season route. The number is text here, so one that does
+/// not parse is a 400 with `invalid_season`, as in `listSeriesEpisodes`.
+#[derive(Deserialize)]
+struct SeasonPath {
+    id: String,
+    number: String,
+}
+
+/// GET `/api/v1/series/{id}/seasons/{number}`: one season with its cast and
+/// crew. The series detail leaves season credits out; a client asks here when
+/// it shows one season.
+async fn get_season(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    Path(SeasonPath { id, number }): Path<SeasonPath>,
+    request: Request,
+) -> R<Response> {
+    let Ok(number) = number.parse::<i64>() else {
+        return Err(
+            api::Invalid::new("number", api::Expected::Integer, api::Got::NotANumber)
+                .error(api::ErrorCode::InvalidSeason, "season must be a number")
+                .into(),
+        );
+    };
+    let mut conn = h.acquire().await?;
+    let mut db = DbRef::Conn(&mut conn);
+    let series = match h.store.get_series_on(&mut db, &id).await {
+        Ok(series) => series,
+        Err(Error::NotFound) => return Err(not_found("series", &id)),
+        Err(e) => return Err(Failure::internal(e)),
+    };
+    h.guard_library(
+        Some(&mut db),
+        Some(&user),
+        &series.library_id,
+        "series",
+        &id,
+    )
+    .await?;
+    let season = match h.store.find_season_on(&mut db, &id, number).await {
+        Ok(season) => season,
+        Err(Error::NotFound) => return Err(not_found("season", &number.to_string())),
+        Err(e) => return Err(Failure::internal(e)),
+    };
+    let counts = h
+        .store
+        .season_episode_counts_on(&mut db, &id)
+        .await
+        .map_err(Failure::internal)?;
+    let (cast, crew) = h.credits(&mut db, OWNER_SEASON, &season.id).await?;
+    let poster = h
+        .image_url(
+            &mut db,
+            OWNER_SEASON,
+            &season.id,
+            IMAGE_POSTER,
+            &season_poster_url(&season.id),
+        )
+        .await?;
+    let (episode_count, available_count) = counts.get(&season.id).copied().unwrap_or((0, 0));
+    let body = SeasonJson {
+        episode_count,
+        available_count,
+        cast,
+        crew,
+        id: season.id,
+        series_id: season.series_id,
+        number: season.number,
+        title: season.title,
+        overview: season.overview,
+        air_date: season.air_date,
+        poster_url: poster,
+        added_at: season.added_at,
+        updated_at: season.updated_at,
     };
     api::write_conditional_json(&request, &body)
 }
