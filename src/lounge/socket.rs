@@ -7,11 +7,10 @@
 use std::panic::AssertUnwindSafe;
 use std::time::Duration;
 
-use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
+use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{FromRequestParts, Path, Request, State};
 use axum::response::{IntoResponse, Response};
 use futures_util::FutureExt as _;
-use http::{header, HeaderMap};
 use tokio::time::{interval_at, sleep_until, timeout, Instant, MissedTickBehavior};
 
 use super::actor::{ConnectRequest, Connection, JoinError, JoinOutcome, RoomHandle, ServerEvent};
@@ -20,6 +19,10 @@ use super::registry::normalize_code;
 use super::wire::{ClientMsg, RoomOut, ServerMsg};
 use crate::platform::api::{self, Failure};
 use crate::platform::identity::{self, CurrentUser, User};
+use crate::server::ws::{
+    close, origin_allowed, Session, GOING_AWAY, NORMAL, PING_EVERY, POLICY, PONG_TIMEOUT,
+    SESSION_RECHECK, TOO_BIG, TRY_AGAIN, UNSUPPORTED,
+};
 use crate::server::{self, Level};
 use crate::timestamp::Timestamp;
 
@@ -29,94 +32,6 @@ pub const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
 pub const MAX_MESSAGE: usize = 4 * 1024;
 /// Messages a connection may send per second.
 pub const MESSAGES_PER_SECOND: f64 = 20.0;
-/// How often moss sends a WebSocket Ping frame.
-pub const PING_EVERY: Duration = Duration::from_secs(20);
-/// How long a connection may stay silent before it is closed.
-pub const PONG_TIMEOUT: Duration = Duration::from_secs(45);
-/// The longest a closing socket waits for the peer's Close.
-const CLOSE_GRACE: Duration = Duration::from_secs(1);
-
-/// Close codes.
-const NORMAL: u16 = 1000;
-const POLICY: u16 = 1008;
-const UNSUPPORTED: u16 = 1003;
-const TOO_BIG: u16 = 1009;
-const TRY_AGAIN: u16 = 1013;
-const GOING_AWAY: u16 = 1001;
-
-/// How often a socket checks that its session is still open, as a fallback
-/// for a sign-out the notification missed.
-pub const SESSION_RECHECK: Duration = Duration::from_secs(60);
-
-/// The sign-in session a socket opened with. When it ends, the socket gets
-/// `error {code: "unauthenticated"}` and closes with 1008; the member goes
-/// Away like for any disconnect.
-struct Session {
-    id: String,
-    user_id: String,
-    users: std::sync::Arc<crate::accounts::users::Service>,
-    ended: tokio::sync::broadcast::Receiver<identity::SessionEnd>,
-}
-
-impl Session {
-    /// Waits until the session has ended.
-    async fn ended(&mut self) {
-        use tokio::sync::broadcast::error::RecvError;
-        loop {
-            match self.ended.recv().await {
-                Ok(end) if end.covers(&self.user_id, &self.id) => return,
-                Ok(_) => {}
-                // Events were lost: look at the session itself.
-                Err(RecvError::Lagged(_)) => {
-                    if !self.open().await {
-                        return;
-                    }
-                }
-                Err(RecvError::Closed) => return std::future::pending().await,
-            }
-        }
-    }
-
-    /// Whether the session is still open. A failed lookup counts as open: the
-    /// next check or notification decides.
-    async fn open(&self) -> bool {
-        self.users.session_open(&self.id).await.unwrap_or(true)
-    }
-}
-
-/// `host[:port]` in lower case, with a default port (80, 443) dropped.
-fn normal_authority(authority: &str) -> String {
-    let lower = authority.to_ascii_lowercase();
-    for default in [":80", ":443"] {
-        if let Some(host) = lower.strip_suffix(default) {
-            return host.to_string();
-        }
-    }
-    lower
-}
-
-/// Whether the request's `Origin` may open a socket: no header (not a
-/// browser), or an origin whose host and port equal the request's `Host`
-/// (case-insensitive, default ports ignored, scheme ignored).
-pub fn origin_allowed(headers: &HeaderMap) -> bool {
-    let Some(origin) = headers.get(header::ORIGIN) else {
-        return true;
-    };
-    let Ok(origin) = origin.to_str() else {
-        return false;
-    };
-    let Some(host) = headers.get(header::HOST).and_then(|h| h.to_str().ok()) else {
-        return false;
-    };
-    let Some((scheme, rest)) = origin.split_once("://") else {
-        return false;
-    };
-    if scheme != "http" && scheme != "https" {
-        return false;
-    }
-    let authority = rest.split('/').next().unwrap_or("");
-    !authority.is_empty() && normal_authority(authority) == normal_authority(host)
-}
 
 /// A token bucket: [`MESSAGES_PER_SECOND`] with a burst of the same size.
 struct Bucket {
@@ -150,25 +65,6 @@ async fn send(socket: &mut WebSocket, msg: &ServerMsg) -> bool {
         .send(Message::Text(msg.to_json().into()))
         .await
         .is_ok()
-}
-
-/// Sends a Close frame and waits briefly for the peer's.
-async fn close(mut socket: WebSocket, code: u16) {
-    let frame = CloseFrame {
-        code,
-        reason: "".into(),
-    };
-    if socket.send(Message::Close(Some(frame))).await.is_err() {
-        return;
-    }
-    let _ = timeout(CLOSE_GRACE, async {
-        while let Some(Ok(message)) = socket.recv().await {
-            if matches!(message, Message::Close(_)) {
-                break;
-            }
-        }
-    })
-    .await;
 }
 
 /// Sends `error {code}` and closes.
@@ -237,12 +133,7 @@ async fn ws(
         _ => false,
     };
     // Subscribe before the check, so a sign-out in between is not missed.
-    let session = Session {
-        id: session_id,
-        user_id: user.id.clone(),
-        users: std::sync::Arc::clone(&h.users),
-        ended: h.users.subscribe_ended(),
-    };
+    let session = Session::watch(&h.users, session_id, user.id.clone());
     if !session.open().await {
         return Err(identity::sign_in_required());
     }

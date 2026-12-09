@@ -19,6 +19,7 @@ mod passkeys;
 pub mod playback;
 pub mod video;
 pub mod webapp;
+pub mod ws;
 
 use std::sync::Arc;
 
