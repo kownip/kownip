@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react'
-import { Spotlight, Switch, Panel, SettingsTabs, ErrorPanel, PageHeader, SettingsArea, SettingsEmpty, SettingsGroup, SettingsRow, SettingsSection, useSettingSpotlight, useStored } from '@kow/shared'
+import { Spotlight, Switch, Panel, SettingsTabs, ErrorPanel, PageHeader, SettingsArea, SettingsEmpty, SettingsGroup, SettingsRow, SettingsSection, ConfirmDialog, useSettingSpotlight, useStored } from '@kow/shared'
 import { type ServerSetting, type SettingValue, usePatchSettings, useSettings, useTranscodeHardware } from '../api/queries/settings'
 import { SETTINGS_ADVANCED } from '../storageKeys'
 import { useParams, useSearchParams } from 'react-router'
@@ -14,14 +14,17 @@ import { SettingsGeneral } from './SettingsGeneral'
 import { SignInStatus } from './SignInStatus'
 import { HardwareAdvice } from './HardwareAdvice'
 import { MetadataServerRow } from './MetadataServerRow'
+import { HttpsStatus } from './HttpsStatus'
 import { HardwareReport } from './HardwareReport'
 import { StillsUsage } from './StillsUsage'
 import { advise, backendChoices, defaultBackend, hardwareOn, usableBackends } from './hardwareModel'
 import './pages.css'
 import './Settings.css'
 import { PAGE_LEADS } from '../components/PageLead'
-import { isApiKey, isHardware, isProvider, isProxy, isResume, isSearch, isStartup, isStills, isTracks } from './settings/matchers'
+import { isApiKey, isHardware, isHttps, isHttpsSwitch, isProvider, isProxy, isResume, isSearch, isStartup, isStills, isTracks } from './settings/matchers'
 import { PROXY_ABOUT, ProxyNotice, SettingRow, refusal } from './settings/SettingRow'
+
+const HTTPS_ABOUT = 'kownip can serve HTTPS and HTTP/2 on a port of its own. The HTTP port stays on. Use a certificate that browsers trust: passkeys and signing in to other apps need one. These settings apply after a restart; the status shows what the running server does.'
 
 /** One area of the page and the rows it shows. */
 type Section = (typeof AREAS)[number] & { rows: ServerSetting[] }
@@ -177,6 +180,17 @@ function SettingsPage({ title, areas, library = false, titleAction }: {
       return next
     })
 
+  // Turning HTTPS on asks first: a certificate the browser does not trust gives warnings and no passkeys.
+  const [confirmHttps, setConfirmHttps] = useState(false)
+  const askSave = (key: string, value: SettingValue | null) => {
+    if (isHttpsSwitch(key) && String(value) === 'true') {
+      setError(key, undefined)
+      setConfirmHttps(true)
+      return
+    }
+    save(key, value)
+  }
+
   const save = (key: string, value: SettingValue | null) => {
     setSavingKey(key)
     setError(key, undefined)
@@ -201,7 +215,7 @@ function SettingsPage({ title, areas, library = false, titleAction }: {
       saving={savingKey === setting.key}
       saved={savedKey === setting.key}
       error={errors[setting.key]}
-      onSave={save}
+      onSave={askSave}
       onInvalid={setError}
       options={options?.(setting)}
     />
@@ -337,9 +351,17 @@ function SettingsPage({ title, areas, library = false, titleAction }: {
             {rowsPanel(open.rows.filter(isSearch))}
           </SettingsSection>
         )}
-        {open.id === 'general' && open.rows.some((r) => !isStartup(r) && !isProxy(r)) && (
+        {open.id === 'general' && open.rows.some((r) => !isStartup(r) && !isProxy(r) && !isHttps(r)) && (
           <SettingsSection title="Server" about="The server's name, address, where kownip keeps its data, and who may read its metrics.">
-            {rowsPanel(open.rows.filter((r) => !isStartup(r) && !isProxy(r)))}
+            {rowsPanel(open.rows.filter((r) => !isStartup(r) && !isProxy(r) && !isHttps(r)))}
+          </SettingsSection>
+        )}
+        {open.id === 'general' && open.rows.some(isHttps) && (
+          <SettingsSection title="HTTPS" about={HTTPS_ABOUT}>
+            <div className="set-stack">
+              <HttpsStatus />
+              {rowsPanel(open.rows.filter(isHttps))}
+            </div>
           </SettingsSection>
         )}
         {open.id === 'general' && open.rows.some(isProxy) && (
@@ -406,6 +428,21 @@ function SettingsPage({ title, areas, library = false, titleAction }: {
           )}
           {open && !hasTabs && <SettingsArea area={open.id}>{(id) => areaBody(sections.find((g) => g.id === id))}</SettingsArea>}
         </>
+      )}
+      {confirmHttps && (
+        <ConfirmDialog
+          layer="page"
+          title="Turn on HTTPS?"
+          confirmLabel="Turn on HTTPS"
+          onCancel={() => setConfirmHttps(false)}
+          onConfirm={() => {
+            setConfirmHttps(false)
+            const key = items?.find((s) => isHttpsSwitch(s.key))?.key ?? 'KOWNIP_SERVER_TLS'
+            save(key, 'true')
+          }}
+        >
+          If the browser does not trust the certificate, it shows a warning before it opens kownip, and passkeys do not work. Use a certificate from an authority that browsers trust, such as Let's Encrypt, or install your own authority on each device.
+        </ConfirmDialog>
       )}
     </div>
   )

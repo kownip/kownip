@@ -19,3 +19,9 @@ export const isSearch = (s: Pick<ServerSetting, 'key'>) => settingsKey(s.key).st
 export const isProxy = (s: Pick<ServerSetting, 'key'>) => settingsKey(s.key) === 'KOWNIP_SERVER_TRUSTED_PROXIES'
 
 export const isStartup = (s: Pick<ServerSetting, 'key'>) => /^(KOWNIP_ACCOUNTS_COOKIE_|KOWNIP_ACCOUNTS_SETUP_)/.test(settingsKey(s.key))
+
+/** The HTTPS settings (`KOWNIP_SERVER_TLS`, `_TLS_PORT`, `_TLS_CERT`, `_TLS_KEY`, `_TLS_REDIRECT`): their own section under General. */
+export const isHttps = (s: Pick<ServerSetting, 'key'>) => /^KOWNIP_SERVER_TLS(_|$)/.test(settingsKey(s.key))
+
+/** The setting that turns HTTPS on. */
+export const isHttpsSwitch = (key: string) => settingsKey(key) === 'KOWNIP_SERVER_TLS'

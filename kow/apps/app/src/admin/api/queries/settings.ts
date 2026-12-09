@@ -1,5 +1,6 @@
 import { queryOptions, useQueryClient, useQuery, useMutation } from '@tanstack/react-query'
 import { api, POLL, pollWhile, serverInfoKeys, type ApiAnswer, type components } from '@kow/shared'
+import { useRefreshInterval } from '../../prefs'
 
 /* The server settings, the schedule check and the transcoding hardware. */
 
@@ -14,6 +15,10 @@ export type TranscodeHardware = components['schemas']['TranscodeHardware']
 export type TranscodeBackend = components['schemas']['TranscodeBackend']
 const hardwareQuery = () => queryOptions({ queryKey: ['transcode-hardware'], queryFn: () => api.get('/api/v1/admin/transcode/hardware') })
 
+/** What the running server does with HTTPS, and the certificate it uses. */
+export type ServerTls = components['schemas']['ServerTls']
+const serverTlsQuery = () => queryOptions({ queryKey: ['server-tls'], queryFn: () => api.get('/api/v1/admin/server/tls') })
+
 /** Files and bytes the stored pictures use, by kind (`still` is an episode still). */
 export type ImageUsage = components['schemas']['ImageUsage']
 const imageUsageQuery = () => queryOptions({ queryKey: ['image-usage'], queryFn: () => api.get('/api/v1/admin/images/usage') })
@@ -27,6 +32,12 @@ export const checkSchedule = (schedule: string, allowManual: boolean) =>
 /** The settings. No timer: they change only when an admin saves them, and each save refetches. */
 export function useSettings() {
   return useQuery(settingsQuery())
+}
+
+/** The HTTPS status. kownip reads the certificate files again every minute, so the answer is read again at the refresh interval. */
+export function useServerTls() {
+  const refresh = useRefreshInterval()
+  return useQuery({ ...serverTlsQuery(), refetchInterval: refresh })
 }
 
 /** The space stored pictures use. It changes with a scan or a prune, so it is read when the page opens. */

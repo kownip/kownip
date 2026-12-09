@@ -43,6 +43,8 @@ test('the current and old keys use the current label', () => {
   expect(settingsKey('MOSS_TASK_WORKERS')).toBe('KOWNIP_JOBS_WORKERS')
   expect(settingLabel('MOSS_TASK_WORKERS')).toBe('Background Workers')
   expect(settingLabel('KOWNIP_JOBS_WORKERS')).toBe('Background Workers')
+  expect(settingLabel('KOWNIP_SERVER_TLS')).toBe('HTTPS')
+  expect(settingLabel('KOWNIP_SERVER_TLS_KEY')).toBe('Private Key File')
   expect(settingLabel('KOWNIP_TRANSCODE_HWACCEL')).toBe('Hardware Encoder')
   expect(settingLabel('KOWNIP_METADATA_TMDB_RATE')).toBe('TMDB Requests per Second')
   expect(settingLabel('KOWNIP_ACCOUNTS_SIGNIN_METHODS')).toBe('Sign-in Methods')
