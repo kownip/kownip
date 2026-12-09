@@ -96,6 +96,7 @@ codes! {
     InvalidSeason = "invalid_season", BAD_REQUEST, "The season is not a number.";
     InvalidSegments = "invalid_segments", BAD_REQUEST, "The segment request is invalid; `details.field` names the field.";
     InvalidSetting = "invalid_setting", BAD_REQUEST, "The settings request is invalid.";
+    DottedSettingName = "dotted_setting_name", BAD_REQUEST, "A setting is named by its environment variable (`KOWNIP_*`), not by its dotted `admin.settings.*` name.";
     InvalidSizeLimits = "invalid_size_limits", BAD_REQUEST, "The size limits are invalid.";
     InvalidSort = "invalid_sort", BAD_REQUEST, "The sort order is not one of the allowed values.";
     InvalidState = "invalid_state", BAD_REQUEST, "The state filter is not one of the allowed values.";

@@ -395,6 +395,37 @@ async fn patch_rejects_unknown_and_read_only_keys() {
 }
 
 #[tokio::test]
+async fn patch_refuses_the_dotted_registry_name() {
+    let store = Arc::new(FakeStore::new(None));
+    let applier = Arc::new(FakeApplier::default());
+    let svc = service(
+        test_config(),
+        Arc::clone(&store),
+        Arc::clone(&applier),
+        Options::default(),
+    );
+    // A writable setting, a read-only one and an unknown one: the dotted form
+    // of a registered name is refused the same way, however it would end.
+    for dotted in [
+        "admin.settings.server.log_level",
+        "admin.settings.server.http_addr",
+    ] {
+        let error = want_api_error(
+            svc.patch(patch(&[(dotted, json!("debug"))]))
+                .await
+                .unwrap_err(),
+            StatusCode::BAD_REQUEST,
+            "dotted_setting_name",
+        );
+        let details = details(&error);
+        assert_eq!(details["key"], json!(dotted));
+        assert!(details["use"].as_str().unwrap().starts_with("KOWNIP_"));
+    }
+    assert_eq!(store.applied(), 0, "a rejected patch changed something");
+    assert!(applier.applied().is_empty());
+}
+
+#[tokio::test]
 async fn patch_rejects_bad_values() {
     let cases: &[(&str, &str, Value)] = &[
         (

@@ -327,7 +327,10 @@ paths:
 
         Only the keys in `ConfigPatch` are accepted. A key that exists but is
         not writable, and an unknown key, are both `400 invalid_setting` with
-        the key in `details`. A value of the wrong type or outside its range
+        the key in `details`. A key must be the environment variable name. The
+        dotted registry name (`admin.settings.jobs.workers`, the `name` of a
+        `ConfigSetting`) is refused with `400 dotted_setting_name`; `details`
+        has the `key` sent and the name to `use`. A value of the wrong type or outside its range
         (`KOWNIP_JOBS_WORKERS` below 0, an unknown log level, a bad duration)
         is `400 invalid_value`, with the key and the reason in `details`. `null`
         removes the stored value, so the setting falls back to the environment
@@ -11608,7 +11611,7 @@ components:
                 "got_kind": "out_of_range", "min": 1, "max": 200}`. This
                 covers `invalid_json`, `empty_patch`, `not_a_directory` and
                 every `invalid_*` code except these, which keep their own
-                shape: `invalid_setting` (`key` or `keys`), `invalid_value`
+                shape: `invalid_setting` (`key` or `keys`), `dotted_setting_name` (`key`, `use`), `invalid_value`
                 (`key`, `reason`), `invalid_profile` (`reason`, `quality`) and
                 `invalid_format` (`reason`, `condition`). `invalid_query_string`
                 has no `details`.
@@ -11714,6 +11717,7 @@ components:
         - `invalid_season` (400): The season is not a number.
         - `invalid_segments` (400): The segment request is invalid; `details.field` names the field.
         - `invalid_setting` (400): The settings request is invalid.
+        - `dotted_setting_name` (400): A setting is named by its environment variable (`KOWNIP_*`), not by its dotted `admin.settings.*` name.
         - `invalid_size_limits` (400): The size limits are invalid.
         - `invalid_sort` (400): The sort order is not one of the allowed values.
         - `invalid_state` (400): The state filter is not one of the allowed values.
@@ -11867,6 +11871,7 @@ components:
         - invalid_season
         - invalid_segments
         - invalid_setting
+        - dotted_setting_name
         - invalid_size_limits
         - invalid_sort
         - invalid_state
@@ -12820,8 +12825,8 @@ components:
         name:
           type: string
           description: |
-            The setting's registry name, `admin.settings.<page>.<name>`. `ConfigPatch`
-            accepts it as an alias of `key`; the admin search finds settings by it.
+            The setting's registry name, `admin.settings.<page>.<name>`. The admin search
+            finds settings by it. `patchConfig` does not accept it: send `key`.
           examples: [admin.settings.jobs.workers]
         label: { type: string, description: "The setting's short title." }
         page: { type: string, description: "The admin settings page it belongs to, for example `jobs`." }

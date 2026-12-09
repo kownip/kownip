@@ -283,17 +283,20 @@ impl Service {
             let Some(setting) = config::lookup_setting(key) else {
                 return Err(not_writable(key));
             };
-            if !setting.writable {
-                return Err(not_writable(key));
-            }
-            if patch.contains_key(&setting.key) && *key != setting.key {
+            // One name per setting: the dotted registry name is for search and
+            // display, and a patch that could use either would need a rule for
+            // the two in one request.
+            if *key != setting.key {
                 return Err(Failure::Api(
                     api::bad_request(
-                        api::ErrorCode::InvalidSetting,
-                        format!("{key} and {} name the same setting", setting.key),
+                        api::ErrorCode::DottedSettingName,
+                        format!("name the setting {}, not {key}", setting.key),
                     )
-                    .with_details(serde_json::json!({ "key": key })),
+                    .with_details(serde_json::json!({ "key": key, "use": setting.key })),
                 ));
+            }
+            if !setting.writable {
+                return Err(not_writable(key));
             }
             let mut change = parse_change(&setting, raw)?;
             if setting.key == WORK_DIR_KEY && !change.remove {
