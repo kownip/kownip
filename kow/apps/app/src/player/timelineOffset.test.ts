@@ -3,12 +3,14 @@ import { elementMs, registerTimelineOffset, roomMs, timelineOffsetMs, trackHlsOf
 
 const EVENTS = { LEVEL_LOADED: 'level', FRAG_PARSED: 'parsed' }
 
+type Listener = Parameters<Parameters<typeof trackHlsOffset>[0]['on']>[1]
+
 class FakeHls {
-  private handlers = new Map<string, ((e: string, d: unknown) => void)[]>()
-  on(event: string, cb: (e: string, d: unknown) => void) {
+  private handlers = new Map<string, Listener[]>()
+  on(event: string, cb: Listener) {
     this.handlers.set(event, [...(this.handlers.get(event) ?? []), cb])
   }
-  emit(event: string, data: unknown) {
+  emit(event: string, data: Parameters<Listener>[1]) {
     for (const cb of this.handlers.get(event) ?? []) cb(event, data)
   }
 }
