@@ -2615,6 +2615,29 @@ async fn a_timed_wanted_job_with_nothing_monitored_creates_no_job() {
 }
 
 #[tokio::test]
+async fn a_timed_rss_sync_whose_only_indexer_has_rss_off_creates_no_job() {
+    let mut env = env().await;
+    let (token, run) = env.run();
+    let films = env.library(KIND_MOVIES, "hd").await;
+    env.movie(&films).await;
+    env.acq
+        .update_indexer(
+            "i1",
+            &indexer("Feed", &env.fake.url(), false),
+            None,
+            Some(true),
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(env.timed(wanted::JOB_RSS).await, None);
+    assert_eq!(env.job_count().await, 0);
+    assert!(env.fake.seen().is_empty(), "the indexer was not asked");
+    token.cancel();
+    run.await.unwrap();
+}
+
+#[tokio::test]
 async fn a_timed_rss_sync_with_no_rss_indexer_creates_no_job() {
     let mut env = env().await;
     let (token, run) = env.run();

@@ -451,7 +451,7 @@ impl Wanted {
             .await
             .map_err(|e| Error::Store(e.to_string()))?
             .iter()
-            .any(|i| i.row.settings.rss))
+            .any(reads_rss))
     }
 
     /// The `wanted-missing` job's work.
@@ -587,7 +587,7 @@ impl Wanted {
             .await
             .map_err(|e| Error::Store(e.to_string()))?
             .into_iter()
-            .filter(|i| i.row.settings.rss)
+            .filter(reads_rss)
             .collect();
         // The new items of each indexer read, by indexer index.
         let mut fresh: Vec<(usize, IndexerRelease)> = Vec::new();
@@ -1240,6 +1240,13 @@ pub fn register(scheduler: &Arc<Scheduler>, wanted: &Arc<Wanted>) -> tasks::Resu
         }))?;
     }
     Ok(())
+}
+
+/// Whether the RSS sync reads `indexer`. An indexer has no on switch of its
+/// own: `rss` is the one the sync obeys, so the work check and the run share
+/// this rule.
+fn reads_rss(indexer: &StoredIndexer) -> bool {
+    indexer.row.settings.rss
 }
 
 /// Writes the grabs to the job log: a timed run that grabbed nothing leaves
