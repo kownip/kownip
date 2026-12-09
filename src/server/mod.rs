@@ -168,6 +168,9 @@ pub struct Deps {
     pub requests: Option<Arc<crate::acquisition::requests::Requests>>,
     /// Wakes the download poller after a grab made through the routes.
     pub poll_waker: crate::acquisition::poll::PollWaker,
+    /// The app's tracked background work: a search a route starts (remove
+    /// and blocklist) runs on it, so shutdown stops and waits for it.
+    pub background: crate::platform::background::Background,
     /// The Usenet health checks the check-now route runs (the app's, so a
     /// check by hand and the job share one set of claims and repairs).
     pub usenet_health: Option<Arc<crate::acquisition::usenet_health::UsenetHealth>>,
@@ -542,6 +545,7 @@ impl Server {
                         deps.db.clone(),
                         deps.poll_waker.clone(),
                     )),
+                    deps.background.clone(),
                 ))
                 .routes(&mut mux),
             None => acquisition.routes(&mut mux),
@@ -581,6 +585,7 @@ impl Server {
                         deps.db.clone(),
                         deps.poll_waker.clone(),
                     )),
+                    deps.background.clone(),
                 ));
             }
             // The `title-search` job kind is registered in `app` (step 20);
@@ -1181,6 +1186,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         requests: Some(Arc::clone(&app.requests)),
         usenet_health: Some(Arc::clone(&app.usenet_health)),
         poll_waker: app.poll_waker.clone(),
+        background: app.background().clone(),
         fast_start: Some(Arc::new(crate::acquisition::fast_start_http::Handler::new(
             Arc::clone(&app.fast_start),
             Arc::clone(&app.tasks),

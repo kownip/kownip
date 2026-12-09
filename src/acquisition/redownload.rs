@@ -9,11 +9,12 @@
 
 use std::sync::Arc;
 
-use super::grab::GrabStore;
+use super::grab::{GrabError, GrabStore};
 use super::poll::GrabEvents;
 use super::requests::RequestStore;
-use super::titles::{TitleKind, TitleSearch};
+use super::titles::{Error as SearchError, TitleKind, TitleSearch};
 use crate::catalog::history::{self, TitleRef};
+use crate::platform::background::Background;
 use crate::platform::db::Db;
 
 /// Grabs whose items are being searched again in this process now, by id,
@@ -79,16 +80,24 @@ pub struct Redownload {
     db: Db,
     requests: RequestStore,
     search: Arc<TitleSearch>,
+    background: Background,
 }
 
 impl Redownload {
-    /// A listener that searches with `search`; `requests` tells which grabs
-    /// a request holds.
-    pub fn new(db: Db, requests: RequestStore, search: Arc<TitleSearch>) -> Redownload {
+    /// A listener that searches with `search` on the app's `background`
+    /// work (shutdown stops and waits for a search); `requests` tells which
+    /// grabs a request holds.
+    pub fn new(
+        db: Db,
+        requests: RequestStore,
+        search: Arc<TitleSearch>,
+        background: Background,
+    ) -> Redownload {
         Redownload {
             db,
             requests,
             search,
+            background,
         }
     }
 
@@ -134,32 +143,53 @@ impl Redownload {
                 return;
             }
         };
-        if let Err(e) = done {
-            tracing::warn!(grab = %grab_id, error = %e, "redownload: the search failed");
+        match done {
+            Ok(()) => {}
+            // The search found a release that an active grab is already
+            // downloading: nothing failed.
+            Err(SearchError::Grab(GrabError::AlreadyGrabbed { grab_id: active }, _)) => {
+                tracing::info!(grab = %grab_id, active = %active, "redownload: a release is already on its way");
+            }
+            Err(e) => {
+                tracing::warn!(grab = %grab_id, error = %e, "redownload: the search failed");
+            }
         }
     }
 
-    /// Runs [`research`](Self::research) in the background. The grab is
-    /// marked before this returns, so it shows as searched again from the
-    /// moment its failure is reported until the search ends.
+    /// Runs [`research`](Self::research) as tracked background work that
+    /// stops at shutdown. The grab is marked before this returns, so it
+    /// shows as searched again from the moment its failure is reported until
+    /// the search ends.
     fn spawn(&self, grab_id: &str) {
         let mark = Researching::mark(grab_id);
         let this = self.clone();
         let grab_id = grab_id.to_string();
-        tokio::spawn(async move {
-            this.research(&grab_id).await;
+        let stop = self.background.token();
+        self.background.spawn(async move {
+            tokio::select! {
+                () = this.research(&grab_id) => {}
+                () = stop.cancelled() => {
+                    tracing::info!(grab = %grab_id, "redownload: shutdown stopped the search");
+                }
+            }
             drop(mark);
         });
     }
 }
 
 /// The listeners for grab events: the requests first, then the search for
-/// grabs no request holds.
+/// grabs no request holds, which runs on `background`.
 pub fn events(
     requests: Arc<super::requests::Requests>,
     search: Arc<TitleSearch>,
+    background: Background,
 ) -> Arc<dyn GrabEvents> {
-    let redownload = Redownload::new(requests.store().db(), requests.store().clone(), search);
+    let redownload = Redownload::new(
+        requests.store().db(),
+        requests.store().clone(),
+        search,
+        background,
+    );
     Arc::new(super::poll::Fanout(vec![
         requests as Arc<dyn GrabEvents>,
         Arc::new(redownload),
