@@ -1,4 +1,4 @@
-import { defineTextKey, readStored, writeStored } from './storage'
+import { defineTextKey, readRaw, readStored, writeStored } from './storage'
 import { STORAGE_KEYS } from './storageKeys'
 
 /** The colour schemes a person can choose from. Only these; the tokens for each are in tokens/schemes.css. */
@@ -31,7 +31,10 @@ export function applyScheme(id: SchemeId) {
 
 /** Applies the saved scheme before the first render, so there is no flash of the default colours. */
 export function installScheme() {
-  applyScheme(readScheme())
+  const id = readScheme()
+  applyScheme(id)
+  // A scheme saved under a name it had before the rename is written again under its new name, so what is sent to moss and what is stored agree.
+  if (readRaw(SCHEME.key) !== null && readRaw(SCHEME.key) !== id) writeStored(SCHEME, id)
 }
 
 export function saveScheme(id: SchemeId) {

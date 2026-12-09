@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useErrorToast, useToast } from '@kow/shared'
 import { useRoomPlay } from '../../lounge/roomPlay'
 import { episodeQuery, itemSubtitleKeys, itemSubtitleQuery, progressKeys, progressQuery, seriesProgressKeys } from '../../queries/titles'
-import { saveSubtitle, setWatched, type Progress, type SubtitlePick } from '../playback'
+import { saveSubtitle, setWatched, type Progress, type SavedPick, type SubtitlePick } from '../playback'
 import { subtitleChoices, type SubtitleChoice } from '../specs'
 import { mainFile } from '../titleMore'
 import { watchChanged } from '../../changed'
@@ -115,7 +115,7 @@ export function useEpisodeSubtitle(ep: OwnedEpisode, on: boolean) {
   const subtitle = savedPick && ('track' in savedPick ? savedPick.track : 'burn' in savedPick ? savedPick.burn : undefined)
   const selectSubtitle = (n: number | undefined) => {
     const choice = subtitleChoices(file).find((c) => c.number === n)
-    const pick: SubtitlePick = n === undefined ? { off: true } : choice?.picture ? { burn: n } : { track: n }
+    const pick: SavedPick = n === undefined ? { off: true } : choice?.picture ? { burn: n } : { track: n }
     void client.cancelQueries({ queryKey: itemSubtitleKeys.one(ep.id) })
     client.setQueryData(itemSubtitleKeys.one(ep.id), { pick, fileId: file?.id })
     void saveSubtitle(ep.id, pick, file?.id).catch(() => { toast("Couldn't save subtitle choice"); void client.invalidateQueries({ queryKey: itemSubtitleKeys.one(ep.id) }) })

@@ -22,7 +22,7 @@ export const SWIPE_ACTION_NAMES: Record<SwipeAction, string> = {
 export const DEFAULT_SWIPES: SwipeSettings = { 'right-short': 'play', 'right-long': 'restart', 'left-short': 'watched', 'left-long': 'search' }
 
 /** One JSON object with a slot for each swipe. Each slot is checked on its own; the default is kept for any that is missing or unknown. */
-const SWIPES = defineKey<SwipeSettings>(APP_KEYS.swipeActions, DEFAULT_SWIPES, (raw) => {
+export const SWIPES = defineKey<SwipeSettings>(APP_KEYS.swipeActions, DEFAULT_SWIPES, (raw) => {
   const saved = (typeof raw === 'object' && raw !== null ? raw : {}) as Record<string, unknown>
   const out = { ...DEFAULT_SWIPES }
   for (const slot of SWIPE_SLOTS) {

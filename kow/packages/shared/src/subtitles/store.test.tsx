@@ -62,3 +62,11 @@ test('hook works with an async store', async () => {
   act(() => result.current.setAccount({ size: 4 }))
   expect(result.current.style.size).toBe(4)
 })
+
+test('the style changes when the stored layers change elsewhere (another tab, or the preference that follows the user)', () => {
+  const { result } = renderHook(() => useSubtitleStyle())
+  expect(result.current.style.size).toBe(D.size)
+  act(() => localSubtitleStyleStore.put({ version: 1, preset: 'default', account: { size: 7 }, device: { color: '#ff0000' } }))
+  expect(result.current.style.size).toBe(7)
+  expect(result.current.layers.device).toEqual({ color: '#ff0000' })
+})

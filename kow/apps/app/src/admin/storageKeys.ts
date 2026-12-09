@@ -1,9 +1,11 @@
-import { defineTextKey } from '@kow/shared'
+import { PREFS } from '../portalPrefs'
+
+export { SETTINGS_ADVANCED } from '../portalPrefs'
 
 /** The admin portal's localStorage keys, as they have always been written (a saved setting survives only if its key
     string and its shape stay as they are). Only the portal imports this file. */
 export const ADMIN_KEYS = {
-  prefs: 'kow.prefs',
+  prefs: PREFS.key,
 } as const
 
 /** One key for each table's column choices and widths (JSON: `{ v, hidden, widths }`). */
@@ -22,5 +24,3 @@ export const ADMIN_TABLES = {
   requestsAll: 'kow.admin.requests.all.table',
 } as const
 
-/** Whether the advanced settings show: '1' or '0' as plain text. */
-export const SETTINGS_ADVANCED = defineTextKey('kow.settings.advanced', false, (v) => v === '1', (on) => (on ? '1' : '0'))

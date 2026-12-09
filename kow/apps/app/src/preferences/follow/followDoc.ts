@@ -1,0 +1,97 @@
+import type { StoredKey } from '@kow/shared'
+import { readRaw, readStored, writeStored } from '@kow/shared'
+import { loadFollowedPreference, savePreference, type PreferenceDoc } from '../../queries/preferences'
+
+/* A preference document of moss that follows the user: which localStorage keys it covers, how to read their values as the
+   fields of the document, and how to write the fields of a document back. localStorage stays the first answer and the cache. */
+
+/** The fields of a document, without its `version`. */
+export type Fields<D> = Partial<Omit<D, 'version'>>
+
+/** One setting (or a few that share one local key) of a document. */
+export interface Part<D> {
+  /** The local keys it reads and writes. */
+  readonly locals: readonly { readonly key: string }[]
+  /** The fields that this device holds a value for. A key never written here gives no field. */
+  read(): Fields<D>
+  /** Writes the fields of `doc` into the local keys, except the fields in `skip`. A field that moss lacks, or that does not fit, changes nothing. */
+  apply(doc: D, skip: ReadonlySet<string>): void
+}
+
+/** A followed document, with its type closed over: the follower handles all of them alike. */
+export interface FollowedDoc {
+  readonly key: string
+  readonly locals: readonly { readonly key: string }[]
+  /** The fields that this device holds, by field name. */
+  read(): Record<string, unknown>
+  /** Reads the stored document and writes what it holds into the local keys. `begin` is called once the answer is here,
+      just before the writes, and gives the fields to leave alone; `end` is called after them. False when moss has no
+      document for the key (404 `no_preference`). */
+  pull(begin: () => ReadonlySet<string>, end: () => void): Promise<boolean>
+  /** Saves the fields in `names` (read now) into the stored document. The fields of other settings in it stay. */
+  patch(names: ReadonlySet<string>): Promise<void>
+  /** Saves every field this device holds into a document that moss does not have yet. */
+  upload(): Promise<boolean>
+}
+
+export function followDoc<D extends PreferenceDoc>(key: string, empty: D, parts: readonly Part<D>[]): FollowedDoc {
+  const read = (): Fields<D> => Object.assign({}, ...parts.map((part) => part.read()))
+  return {
+    key,
+    locals: parts.flatMap((part) => part.locals),
+    read,
+    pull: async (begin, end) => {
+      const doc = await loadFollowedPreference<D>(key)
+      if (doc === undefined) return false
+      const skipped = begin()
+      try {
+        for (const part of parts) part.apply(doc, skipped)
+      } finally {
+        end()
+      }
+      return true
+    },
+    patch: async (names) => {
+      const mine = read()
+      // The names come from `read`, so they are fields of D; TypeScript cannot follow a name through `Object.fromEntries`.
+      const changed = Object.fromEntries(Object.entries(mine).filter(([name]) => names.has(name))) as Fields<D>
+      const current = (await loadFollowedPreference<D>(key)) ?? empty
+      await savePreference(key, { ...current, ...changed, version: 1 })
+    },
+    upload: async () => {
+      const mine = read()
+      if (Object.keys(mine).length === 0) return false
+      await savePreference(key, { ...empty, ...mine, version: 1 })
+      return true
+    },
+  }
+}
+
+/** Whether a local key holds a value on this device (a key that was never written reads as its default, and is not sent). */
+export const isStored = (k: { readonly key: string }) => readRaw(k.key) !== null
+
+/** One local key for one field of the document. `toDoc` gives the field (or `undefined` when the value has no field to send),
+    `fromDoc` checks what moss holds (`undefined`: it does not fit). */
+export function scalar<D, L, F extends keyof Fields<D> & string>(
+  field: F,
+  local: StoredKey<L>,
+  toDoc: (value: L) => Fields<D>[F] | undefined,
+  fromDoc: (stored: unknown) => L | undefined,
+  after?: (value: L) => void,
+): Part<D> {
+  return {
+    locals: [local],
+    read: () => {
+      if (!isStored(local)) return {}
+      const value = toDoc(readStored(local))
+      return value === undefined ? {} : ({ [field]: value } as Fields<D>)
+    },
+    apply: (doc, skip) => {
+      if (skip.has(field)) return
+      const next = fromDoc((doc as Record<string, unknown>)[field])
+      if (next === undefined || JSON.stringify(next) === JSON.stringify(readStored(local))) return
+      writeStored(local, next)
+      after?.(next)
+    },
+  }
+}

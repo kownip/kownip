@@ -77,23 +77,29 @@ export function settingSuggestions(areas: SettingArea[], query: string, max = 5)
 
 export const adminSearch = (q: string, limit = 5) => api.get('/api/v1/admin/search', { query: { q, limit } })
 
-/** Recent searches stay in this browser (moss decision Q24): newest first, de-duplicated, capped. */
+/** Recent searches: newest first, de-duplicated, capped. They follow the user (moss key `recent-searches`). */
 export const RECENT_MAX = 8
-const RECENT = defineKey<string[]>(STORAGE_KEYS.recentSearches, [], (raw) =>
+export const RECENT_SEARCHES = defineKey<string[]>(STORAGE_KEYS.recentSearches, [], (raw) =>
   Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string').slice(0, RECENT_MAX) : undefined)
 
-export const recentSearches = (): string[] => readStored(RECENT)
+export const recentSearches = (): string[] => readStored(RECENT_SEARCHES)
 
 export function rememberSearch(q: string): string[] {
   const query = q.trim()
   if (!query) return recentSearches()
   const next = [query, ...recentSearches().filter((r) => r.toLowerCase() !== query.toLowerCase())].slice(0, RECENT_MAX)
-  writeStored(RECENT, next)
+  writeStored(RECENT_SEARCHES, next)
   return next
 }
 
+/** The person clears the list. An empty list, not a removed key: it is a value, and it follows the user to other devices. */
 export function clearRecentSearches() {
-  clearStored(RECENT)
+  writeStored(RECENT_SEARCHES, [])
+}
+
+/** Drops the list from this browser only, when a session ends: it is not sent to moss, so the person's list there stays. */
+export function forgetRecentSearches() {
+  clearStored(RECENT_SEARCHES)
 }
 
 /** Where each user setting is edited: the preferences section, its tab and the row to highlight. */

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
-import { GlobeIcon, Keycap, LibrariesIcon, LibraryIcon, SearchIcon, SettingsIcon, clearRecentSearches, getConfig, imageWidthFor, posterSrc, recentSearches, rememberSearch, searchHitPath, settingSuggestions, useAuth, type SearchHit } from '@kow/shared'
+import { GlobeIcon, Keycap, LibrariesIcon, LibraryIcon, SearchIcon, SettingsIcon, RECENT_SEARCHES, clearRecentSearches, getConfig, imageWidthFor, posterSrc, rememberSearch, searchHitPath, settingSuggestions, useAuth, useStored, type SearchHit } from '@kow/shared'
 import { useChrome } from '../chrome'
 import { useCatalogSearch } from '../useCatalogSearch'
 import { adminHitPath, useAdminSearch } from '../adminHits'
@@ -57,7 +57,7 @@ export function Finder({ close }: { close: () => void }) {
   // A query with a dot is the settings form (`playback.`, `user.`): moss lists the areas and keys it may search.
   const areas = useQuery({ ...settingAreasQuery(), enabled: needle.includes('.') })
   const suggestions = settingSuggestions(areas.data?.items ?? [], q)
-  const [recents, setRecents] = useState(recentSearches)
+  const [recents] = useStored(RECENT_SEARCHES)
   // The search page: with a query it opens on it, without one it opens empty.
   const slashHint = useCallback(() => panel.current?.querySelector<HTMLElement>('.hm-field kbd') ?? null, [])
   const toSearch = () => { const t = q.trim(); if (t) rememberSearch(t); navigate(t ? `/search?${new URLSearchParams({ q: t })}` : '/search'); close() }
@@ -249,7 +249,7 @@ export function Finder({ close }: { close: () => void }) {
         {chips.map((c) => <button key={c} type="button" aria-pressed={chip === c} onClick={() => setChip(c)}>{c}</button>)}
       </div>
       <div className="hm-results" onScroll={scrolled}>
-        {!needle && recents.length > 0 && <p className="hm-lab hm-lab--row">Recent searches <button type="button" className="hm-clear" onClick={() => { clearRecentSearches(); setRecents([]) }}>Clear</button></p>}
+        {!needle && recents.length > 0 && <p className="hm-lab hm-lab--row">Recent searches <button type="button" className="hm-clear" onClick={() => { clearRecentSearches() }}>Clear</button></p>}
         {!needle && recents.map((r) => (
           <button key={r} type="button" className="hm-hit hm-hit--recent" onClick={() => setQ(r)}>
             <span className="hm-mini hm-mini--glyph"><SearchIcon /></span>

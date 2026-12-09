@@ -1,15 +1,10 @@
+import type { components } from '@kow/shared'
 import { loadPreference, savePreference } from '../queries/preferences'
 
-/** The viewer's `appearance` preference document on moss. moss stores it as it is and reads nothing inside, so every
-    appearance setting of the client lives in this one document: read it, change a field, write it all back. */
-export type AppearanceDoc = {
-  version: number
-  /** Whether the floating `?` button (keyboard shortcuts) is shown. Absent means shown. */
-  keyboardHelpButton?: boolean
-  /** Disable contextual keyboard tips on all devices. Absent means enabled. */
-  keyboardTipsDisabled?: boolean
-  [key: string]: unknown
-}
+/** The viewer's `appearance` preference document on moss: scheme and poster size (which follow the user through
+    `preferences/follow/`) and the two keyboard flags, which this module reads and writes. A save changes only the fields it
+    names and keeps every other field of the stored document. */
+export type AppearanceDoc = components['schemas']['AppearancePreference']
 
 const KEY = 'appearance'
 
@@ -22,7 +17,7 @@ export async function loadAppearanceDoc(): Promise<AppearanceDoc> {
     wrote). Returns the document as saved. */
 export async function saveAppearance(change: Partial<Omit<AppearanceDoc, 'version'>>): Promise<AppearanceDoc> {
   const doc = await loadAppearanceDoc()
-  const next = { ...doc, ...change, version: Math.max(doc.version || 1, 1) }
+  const next: AppearanceDoc = { ...doc, ...change, version: 1 }
   await savePreference(KEY, next)
   return next
 }

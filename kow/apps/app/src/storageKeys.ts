@@ -26,6 +26,8 @@ export const APP_KEYS = {
   homeCopyPrefix: 'kow.home.copy:',
   /** What Home saved before the copy was one document: one key for each server and user. Deleted once, when the copy is first written. */
   legacyHomeRowsPrefix: 'kow.home.rows.v1:',
+  /** The moss keys that this browser has already moved to moss for a user (one key for each user id). Device only. */
+  prefsSeededPrefix: 'kow.prefs.seeded.',
   loungePrefs: 'kownip.lounge.prefs',
   loungeEnabledPrefix: 'kownip.lounge.enabled.',
   loungePlacePrefix: 'kownip.lounge.place.',

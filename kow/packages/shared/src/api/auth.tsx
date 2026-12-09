@@ -4,7 +4,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api, type ApiBody } from './client'
 import { setUnauthenticatedHandler } from './request'
-import { clearRecentSearches } from './search'
+import { forgetRecentSearches } from './search'
 import type { components } from './schema'
 
 export type AuthUser = components['schemas']['User']
@@ -63,7 +63,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   /* Whatever was cached belongs to the previous session. */
   const drop = useCallback(() => {
     queries.clear()
-    clearRecentSearches() // what the person searched for is theirs, and the key is the same for every user of the browser
+    forgetRecentSearches() // what the person searched for is theirs, and the key is the same for every user of the browser
     sessionEndHandlers.forEach((fn) => fn())
     setState({ status: 'signedOut' })
   }, [queries])

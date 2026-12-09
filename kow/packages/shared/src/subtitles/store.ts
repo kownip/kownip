@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { defineKey, readStored, writeStored } from '../storage'
+import { defineKey, readStored, subscribeStored, writeStored } from '../storage'
 import { STORAGE_KEYS } from '../storageKeys'
 import { DEFAULT_SUBTITLE_STYLE, normalizeOverrides, resolveStyle, type SubtitleOverrides, type SubtitleStyle } from './style'
 
@@ -20,6 +20,8 @@ type MaybePromise<T> = T | Promise<T>
 export interface SubtitleStyleStore {
   get(): MaybePromise<SubtitleStyleLayers>
   put(layers: SubtitleStyleLayers): MaybePromise<void>
+  /** Calls `fn` when the layers change somewhere else (another tab, or the preference that follows the user). Returns how to stop. */
+  subscribe?(fn: () => void): () => void
 }
 
 export function normalizeLayers(raw: unknown): SubtitleStyleLayers {
@@ -37,12 +39,13 @@ export function normalizeLayers(raw: unknown): SubtitleStyleLayers {
 export const SUBTITLE_STYLE = defineKey<SubtitleStyleLayers>(STORAGE_KEYS.subtitleStyle, EMPTY_LAYERS, normalizeLayers)
 
 /**
- * needs moss: the account layer becomes a per-user preference (request 19) and the device layer a
- * per-device override. Until then both are kept in this browser; only this object changes.
+ * Both layers are kept in this browser. The account layer (preset and overrides) also follows the user to other devices
+ * (moss key `subtitle-style`, see `preferences/follow/` in the app); the device layer stays here.
  */
 export const localSubtitleStyleStore: SubtitleStyleStore = {
   get: () => readStored(SUBTITLE_STYLE),
   put: (layers) => writeStored(SUBTITLE_STYLE, layers),
+  subscribe: (fn) => subscribeStored(SUBTITLE_STYLE, fn),
 }
 
 /** The presets by id. Presets are designed later (plan part 8); until then only the default exists. */
@@ -95,6 +98,17 @@ export function useSubtitleStyle(store: SubtitleStyleStore = localSubtitleStyleS
     let live = true
     first.then((l) => live && setState({ layers: normalizeLayers(l), ready: true }), () => live && setState({ layers: EMPTY_LAYERS, ready: true }))
     return () => { live = false }
+  }, [store])
+
+  // The layers changed elsewhere (another tab, another device): show them.
+  useEffect(() => {
+    if (!store.subscribe) return
+    return store.subscribe(() => {
+      const next = store.get()
+      if (isPromise(next)) return
+      const layers = normalizeLayers(next)
+      setState((s) => (JSON.stringify(s.layers) === JSON.stringify(layers) ? s : { layers, ready: true }))
+    })
   }, [store])
 
   const update = useCallback((next: (l: SubtitleStyleLayers) => SubtitleStyleLayers) => {

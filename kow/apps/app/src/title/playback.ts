@@ -117,8 +117,9 @@ export function saveProgress(itemId: string, positionMs: number, durationMs: num
 }
 
 /** Per-item track choices. Subtitle track numbers are tied to the selected file. */
-export interface SavedSubtitle { pick: SubtitlePick; fileId?: string }
-type ItemChoices = { version: number; pick?: SubtitlePick; fileId?: string; audioLanguage?: string; [key: string]: unknown }
+export type SavedPick = Extract<SubtitlePick, { off: true } | { track: number } | { burn: number }>
+export interface SavedSubtitle { pick: SavedPick; fileId?: string }
+type ItemChoices = components['schemas']['ItemSubtitlePreference']
 const subtitleKey = (itemId: string) => `item-subtitle-${itemId}`
 const subtitleWrites = new Map<string, Promise<unknown>>()
 /** Rejects when the read fails, so a failure is not kept as "no saved choice". */
@@ -132,9 +133,10 @@ export async function loadSubtitle(itemId: string): Promise<SavedSubtitle | null
   const doc = await readItemChoices(itemId)
   const { pick, fileId } = doc ?? {}
   if (!pick || typeof pick !== 'object') return null
-  if ('off' in pick && pick.off === true) return { pick }
-  if ('track' in pick && Number.isInteger(pick.track) && pick.track > 0 && typeof fileId === 'string') return { pick, fileId }
-  if ('burn' in pick && Number.isInteger(pick.burn) && pick.burn > 0 && typeof fileId === 'string') return { pick, fileId }
+  if (pick.off === true) return { pick: { off: true } }
+  if (typeof fileId !== 'string') return null
+  if (typeof pick.track === 'number' && Number.isInteger(pick.track) && pick.track > 0) return { pick: { track: pick.track }, fileId }
+  if (typeof pick.burn === 'number' && Number.isInteger(pick.burn) && pick.burn > 0) return { pick: { burn: pick.burn }, fileId }
   return null
 }
 /** The saved audio language, or `null` when there is none. */
@@ -153,7 +155,7 @@ function updateItemChoices(itemId: string, change: Partial<ItemChoices>): Promis
   void next.finally(() => { if (subtitleWrites.get(itemId) === next) subtitleWrites.delete(itemId) }).catch(() => {})
   return next
 }
-export function saveSubtitle(itemId: string, pick: SubtitlePick, fileId?: string): Promise<unknown> {
+export function saveSubtitle(itemId: string, pick: SavedPick, fileId?: string): Promise<unknown> {
   return updateItemChoices(itemId, { pick, fileId })
 }
 export function clearItemSubtitle(itemId: string): Promise<unknown> {

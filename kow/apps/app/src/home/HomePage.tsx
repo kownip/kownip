@@ -9,7 +9,7 @@ import { homeScope } from './homeCopy'
 import { useSaveHomeCopy } from './useSaveHomeCopy'
 import { isDropped } from '../title/dropTitle'
 import { MAX_ROW, art, type Title } from './model'
-import { readSize, type CardSize } from '../cardSize'
+import { useCardSize } from '../cardSize'
 import { SetItemAnswers } from '../lounge/roomPlay'
 import { useHomeScopes } from './homeScopes'
 import { usePhoneLayout } from '../phone/PhoneChrome'
@@ -123,7 +123,7 @@ function useFirstShelfHeight(page: RefObject<HTMLElement | null>, active: boolea
 export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, emptyText = 'Nothing to show yet. Add a library in the admin portal.' }: { chrome: Chrome; data: HomeData; top?: ReactNode; embedded?: boolean; hero?: boolean; emptyText?: string }) {
   const skipHeroKeyboard = useBackdropHero(embedded)
   const returning = useRef(returningHero)
-  const [size] = useState<CardSize>(readSize) // set from the user settings page once there is one
+  const size = useCardSize()
   const [hovered, setHovered] = useState<Title | undefined>(() => returningHero?.title) // the hero follows the continue-watching card last hovered or focused
   const [slide, setSlide] = useState<{ direction: number; sequence: number }>()
   const pendingStep = useRef<Title | undefined>(undefined)

@@ -7,7 +7,7 @@ import { deferredRowKey, fetchDeferredRow, DEFERRED_ROW_KEY, type DeferredRow } 
 import { readHomeCopy } from '../homeCopy'
 import { prioritizeRow, scheduleRow } from '../deferredRows'
 import { MAX_ROW, art, type Title } from '../model'
-import { cardCssWidth, readSize } from '../../cardSize'
+import { cardCssWidth, useCardSize } from '../../cardSize'
 import { TITLE_ART, openTitle, pendingCardShelf, rememberCardFocus, restoreCardFocus, shrinkName, type Origin } from '../../title/transition'
 import { prefetchTitle } from '../../title/prefetch'
 import { useLoadingId } from '../../player/context'
@@ -68,7 +68,8 @@ function Card({ t, wide, preview: hoverPreview, reveal, shelf, fade, heroCurrent
     return () => document.removeEventListener('kow:input-mode', reset)
   }, [])
   const poster = posterSrc(t.poster, getConfig().apiBase)
-  const cssWidth = cardCssWidth(readSize(), !!wide, phone)
+  const cardSize = useCardSize()
+  const cssWidth = cardCssWidth(cardSize, !!wide, phone)
   const status = imageState && imageState.url === poster ? imageState.status : undefined
   const style = { background: poster && status !== 'error' ? undefined : art() }
   useLayoutEffect(() => {

@@ -1,19 +1,17 @@
-import { useState } from 'react'
-import { Segmented, Swatches, SCHEMES, applyScheme, readScheme, saveScheme, usePhoneLayout, type SchemeId } from '@kow/shared'
+import { Segmented, Swatches, SCHEMES, SCHEME, applyScheme, readScheme, saveScheme, usePhoneLayout, useStored } from '@kow/shared'
 
 type Scheme = (typeof SCHEMES)[number]
 const byId = (id: string) => SCHEMES.find((s) => s.id === id)
 const byLabel = (label: string) => SCHEMES.find((s) => s.label === label)
 
-/** The colour scheme: the accent and the glow behind the glass. Saved per user once moss can store it.
+/** The colour scheme: the accent and the glow behind the glass. It follows the user to other devices.
     Dragging across the options previews each one live; letting go keeps the one under the pointer. A wide screen shows
     a Segmented; a phone, where five names do not fit in one capsule, shows a dot in each scheme's colours (Swatches). */
 export function ColorScheme() {
   const phone = usePhoneLayout()
-  const [scheme, setScheme] = useState<SchemeId>(readScheme)
+  const [scheme] = useStored(SCHEME)
   const choose = (next: Scheme | undefined) => {
     if (!next) return
-    setScheme(next.id)
     saveScheme(next.id)
   }
   // Over an option: show it. The gesture ended: back to what is saved (a release saves first).

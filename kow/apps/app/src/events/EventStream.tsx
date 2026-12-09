@@ -5,7 +5,9 @@ import { createContext, useContext, useLayoutEffect, useState, useSyncExternalSt
 import { useAuth } from '@kow/shared'
 import type { WebSocketLike } from '../lounge/socket'
 import { eventsSocketUrl } from '../queries/sockets'
-import { CHANGE_KINDS, hearsKind, type ChangeKind } from './frames'
+import { PreferenceFollower } from '../preferences/follow/follower'
+import { FOLLOWED } from '../preferences/follow/docs'
+import { QUERY_KINDS, hearsKind, type ChangeKind } from './frames'
 import { StreamRefresher } from './refresh'
 import { EventSocket } from './socket'
 
@@ -39,19 +41,36 @@ export function EventStreamProvider({ children, createSocket }: { children: Reac
   // asked for first, and its first `reset` does not read those answers again.
   useLayoutEffect(() => {
     if (userId === null) return
-    const refresher = new StreamRefresher(client, CHANGE_KINDS.filter((kind) => hearsKind(kind, isAdmin)))
+    const refresher = new StreamRefresher(client, QUERY_KINDS.filter((kind) => hearsKind(kind, isAdmin)))
+    const follower = new PreferenceFollower(FOLLOWED, userId)
     const socket = new EventSocket({
       url: eventsSocketUrl(),
-      onConnecting: () => refresher.connecting(),
-      onFrame: (frame) => (frame.t === 'reset' ? refresher.reset(frame.reason) : refresher.change(frame.kind, frame.ids)),
+      onConnecting: () => { refresher.connecting(); follower.connecting() },
+      onFrame: (frame) => {
+        if (frame.t === 'reset') {
+          refresher.reset(frame.reason)
+          follower.reset(frame.reason)
+        } else if (frame.kind === 'preference') {
+          // A preference of this user changed on some device (or on this one: the echo reads the same document).
+          follower.changed(frame.ids)
+          // The documents that pages read through a query (`['preferences', key]`) are read again too.
+          for (const id of frame.ids) void client.invalidateQueries({ queryKey: ['preferences', id] })
+        } else {
+          refresher.change(frame.kind, frame.ids)
+        }
+      },
       onLive: (live) => store.set({ live, isAdmin }),
       onUnauthenticated: clearSession,
       createSocket,
     })
+    follower.start()
     socket.connect()
+    // After `connect`, so that the first `reset` does not read again what this pass reads.
+    follower.pullAll()
     return () => {
       socket.stop()
       refresher.stop()
+      follower.stop()
     }
   }, [userId, isAdmin, client, store, clearSession, createSocket])
 
