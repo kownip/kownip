@@ -607,6 +607,7 @@ impl<'a> Reader<'a> {
                 tracks_detail,
             },
             mkv_lazy: None,
+            frame_marks: Default::default(),
         })
     }
 }
@@ -718,6 +719,7 @@ mod tests {
             subtitle_docs: HashMap::new(),
             index_presence: Default::default(),
             mkv_lazy: None,
+            frame_marks: Default::default(),
         }
     }
     #[test]

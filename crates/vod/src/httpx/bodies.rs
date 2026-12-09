@@ -713,7 +713,7 @@ fn subtitle_grid_tracks(route: &Route, asset: &Asset) -> Vec<media::Track> {
 pub fn asset_key_frame_grid(asset: &Asset) -> Option<(Vec<u32>, i64)> {
     match &asset.mkv_lazy {
         Some(lazy) => lazy.key_frame_grid(&asset.tracks),
-        None => key_frame_grid(&asset.tracks),
+        None => asset.frame_marks.grid(&asset.tracks),
     }
 }
 
@@ -743,6 +743,10 @@ pub fn key_frame_grid(tracks: &[media::Track]) -> Option<(Vec<u32>, i64)> {
     let durations = bounds.windows(2).map(|b| (b[1] - b[0]) as u32).collect();
     Some((durations, first))
 }
+
+/// The frames of one track in a segment, the decode time of the first (or
+/// where an empty segment sits) and the index of the first in its table.
+pub type SlicedFrames = (Vec<media::Frame>, u64, u32);
 
 pub fn slice_frames(
     track: &media::Track,
@@ -860,22 +864,79 @@ impl Engine {
             .map_or((0, 0), |(start, end)| (start, end.min(total)))
     }
 
-    /// The served tracks of one segment `[start_ms, end_ms)`. A whole-file
-    /// asset already holds every frame (`tracks`, returned as is); a
+    /// The served tracks of segment `index` and the frames of each in it
+    /// (`slice_frames`' shape), in the route's timescale. `fragment`: an fMP4
+    /// or DASH fragment, which aligns to the key-frame grid as
+    /// `hls_segments_aligned` says and whose last segment takes every
+    /// remaining frame. `check` sees the served tracks first.
+    ///
+    /// A whole-file asset's tables are not copied: each track rescales just
+    /// the frames of the segment (`SegmentTrack::window`, V-L3). A
     /// Cues-loaded Matroska asset reads just the clusters of the segment and
     /// serves those frames with the same selection and rescaling.
-    pub fn segment_tracks(
+    pub fn segment_frames(
         &self,
         route: &Route,
         lease: &super::AssetLease,
-        tracks: Vec<media::Track>,
+        fragment: bool,
+        check: impl FnOnce(&[super::SegmentTrack<'_>]) -> Result<()>,
+    ) -> Result<(Vec<media::Track>, Vec<SlicedFrames>)> {
+        let asset = lease.asset();
+        let served = super::serve_segment_tracks(route, asset)?;
+        check(&served)?;
+        let index = route
+            .tokens
+            .as_ref()
+            .expect("a segment route has tokens")
+            .segment_index;
+        let grid = if fragment
+            && hls_segments_aligned(route, &served.iter().map(|t| &t.track).collect::<Vec<_>>())
+        {
+            asset_key_frame_grid(asset)
+        } else {
+            None
+        };
+        let total = super::segment_total_millis(self.segment_conf.segment_duration, &served);
+        let (start, end) = self.segment_range(total, index, grid).ok_or_else(|| {
+            super::not_found("no matching streams were found, probably invalid segment index")
+        })?;
+        let start_tick = media::milliseconds_to_ticks(start, route.desc.timescale);
+        // The last fragment takes every remaining frame, as the reference's
+        // (`last_segment_end` ULLONG_MAX, ngx_http_vod_module.c:1625):
+        // `segment_range` ends an aligned set's last one at the total only for
+        // the aligner. A Cues window's decode time can pass the total by its
+        // first key's open-GOP lead (its RASL pictures present before it).
+        let end_tick = if fragment && end >= total {
+            u64::MAX
+        } else {
+            media::milliseconds_to_ticks(end, route.desc.timescale)
+        };
+        if asset.mkv_lazy.is_none() {
+            let sliced = served
+                .iter()
+                .map(|t| t.window(start_tick, end_tick))
+                .collect();
+            return Ok((served.into_iter().map(|t| t.track).collect(), sliced));
+        }
+        let tracks = self.lazy_segment_tracks(route, lease, start, end)?;
+        let sliced = tracks
+            .iter()
+            .map(|t| slice_frames(t, start_tick, end_tick))
+            .collect();
+        Ok((tracks, sliced))
+    }
+
+    /// The served tracks of one segment `[start_ms, end_ms)` of a Cues-loaded
+    /// Matroska asset: it reads just the clusters of the segment.
+    fn lazy_segment_tracks(
+        &self,
+        route: &Route,
+        lease: &super::AssetLease,
         start_ms: u64,
         end_ms: u64,
     ) -> Result<Vec<media::Track>> {
         let asset = lease.asset();
-        let Some(lazy) = &asset.mkv_lazy else {
-            return Ok(tracks);
-        };
+        let lazy = asset.mkv_lazy.as_ref().expect("a Cues-loaded asset");
         let timeline = lazy.timeline(&self.counters, lease.file(), self.ignore_edit_list)?;
         let end = (end_ms > start_ms && end_ms < asset.duration_millis).then_some(end_ms);
         let window = lazy.window(
@@ -896,35 +957,8 @@ impl Engine {
         route: &Route,
         lease: &super::AssetLease,
     ) -> Result<(Vec<u8>, &'static str)> {
-        let asset = lease.asset();
-        let tracks =
-            super::serve_tracks(route, asset.format, &asset.tracks, &asset.subtitle_offer())?;
         let tokens = route.tokens.as_ref().expect("routable fragment has tokens");
-        let grid = if hls_segments_aligned(route, &tracks) {
-            asset_key_frame_grid(asset)
-        } else {
-            None
-        };
-        let total_millis =
-            super::timeline_total_millis(self.segment_conf.segment_duration, &tracks);
-        let (start, end) = self
-            .segment_range(total_millis, tokens.segment_index, grid)
-            .ok_or_else(|| {
-                super::not_found("no matching streams were found, probably invalid segment index")
-            })?;
-        let tracks = self.segment_tracks(route, lease, tracks, start, end)?;
-        let start = media::milliseconds_to_ticks(start, route.desc.timescale);
-        // The last segment takes every remaining frame, as the reference's
-        // (`last_segment_end` ULLONG_MAX, ngx_http_vod_module.c:1625):
-        // `segment_range` ends an aligned set's last one at the total only for
-        // the aligner. A Cues window's decode time can pass the total by its
-        // first key's open-GOP lead (its RASL pictures present before it).
-        let end = if end >= total_millis {
-            u64::MAX
-        } else {
-            media::milliseconds_to_ticks(end, route.desc.timescale)
-        };
-        let mut sliced: Vec<_> = tracks.iter().map(|t| slice_frames(t, start, end)).collect();
+        let (tracks, mut sliced) = self.segment_frames(route, lease, true, |_| Ok(()))?;
         let (src, base) = self.segment_samples(lease, &tracks, &mut sliced)?;
         let mut fragment_tracks = Vec::with_capacity(tracks.len());
         let mut presentations = Vec::with_capacity(tracks.len());
@@ -1313,27 +1347,12 @@ impl Engine {
         route: &Route,
         lease: &super::AssetLease,
     ) -> Result<(Vec<u8>, &'static str)> {
-        let asset = lease.asset();
-        let tracks =
-            super::serve_tracks(route, asset.format, &asset.tracks, &asset.subtitle_offer())?;
         let index = route
             .tokens
             .as_ref()
             .expect("segment has tokens")
             .segment_index;
-        let (start, end) = self
-            .segment_range(
-                super::timeline_total_millis(self.segment_conf.segment_duration, &tracks),
-                index,
-                None,
-            )
-            .ok_or_else(|| {
-                super::not_found("no matching streams were found, probably invalid segment index")
-            })?;
-        let tracks = self.segment_tracks(route, lease, tracks, start, end)?;
-        let start = media::milliseconds_to_ticks(start, route.desc.timescale);
-        let end = media::milliseconds_to_ticks(end, route.desc.timescale);
-        let mut sliced: Vec<_> = tracks.iter().map(|t| slice_frames(t, start, end)).collect();
+        let (tracks, mut sliced) = self.segment_frames(route, lease, false, |_| Ok(()))?;
         let (src, base) = self.segment_samples(lease, &tracks, &mut sliced)?;
         let read = |f: &media::Frame| -> Result<Vec<u8>> {
             Ok(super::sample_frame(&src, base, f)?.to_vec())
@@ -1415,44 +1434,24 @@ impl Engine {
         route: &Route,
         lease: &super::AssetLease,
     ) -> Result<(Vec<u8>, &'static str)> {
-        let asset = lease.asset();
-        let tracks =
-            super::serve_tracks(route, asset.format, &asset.tracks, &asset.subtitle_offer())?;
-        if tracks.len() != 1 {
-            return Err(super::bad_request(format!(
-                "got {} streams while only a single stream is supported",
-                tracks.len()
-            )));
-        }
+        let (tracks, mut sliced) = self.segment_frames(route, lease, false, |tracks| {
+            if tracks.len() != 1 {
+                return Err(super::bad_request(format!(
+                    "got {} streams while only a single stream is supported",
+                    tracks.len()
+                )));
+            }
+            Ok(())
+        })?;
         let track = &tracks[0];
         let typ = if track.media_info.media_type == media::MediaType::Video {
             "video/webm"
         } else {
             "audio/webm"
         };
-        let index = route
-            .tokens
-            .as_ref()
-            .expect("webm fragment has tokens")
-            .segment_index;
-        let (start, end) = self
-            .segment_range(
-                super::timeline_total_millis(self.segment_conf.segment_duration, &tracks),
-                index,
-                None,
-            )
-            .ok_or_else(|| {
-                super::not_found("no matching streams were found, probably invalid segment index")
-            })?;
-        let tracks = self.segment_tracks(route, lease, tracks, start, end)?;
-        let track = &tracks[0];
-        let mut sliced = [slice_frames(
-            track,
-            media::milliseconds_to_ticks(start, route.desc.timescale),
-            media::milliseconds_to_ticks(end, route.desc.timescale),
-        )];
         let (src, base) = self.segment_samples(lease, &tracks, &mut sliced)?;
-        let [(frames, dts, _)] = sliced;
+        let [(frames, dts, _)]: [SlicedFrames; 1] =
+            sliced.try_into().expect("one track, checked above");
         let read = |f: &media::Frame| -> Result<Vec<u8>> {
             Ok(super::sample_frame(&src, base, f)?.to_vec())
         };

@@ -45,6 +45,9 @@ pub struct Asset {
     /// Set for a Matroska asset loaded through its Cues (`cues.rs`): `tracks`
     /// then carry metadata only, and segments read their own clusters.
     pub mkv_lazy: Option<Arc<super::MkvLazy>>,
+    /// Where segments find their frames in `tracks` (see
+    /// [`super::FrameMarks`]).
+    pub frame_marks: super::FrameMarks,
 }
 
 /// See [`Asset::index_presence`]. `None` means "derive from emptiness".
@@ -118,6 +121,7 @@ impl Asset {
             subtitle_docs,
             index_presence: IndexPresence::default(),
             mkv_lazy,
+            frame_marks: Default::default(),
         }
     }
     /// About the memory of the asset. It grows with the requests for an asset
@@ -129,6 +133,7 @@ impl Asset {
             + self.subtitle.as_ref().map_or(0, doc_bytes)
             + self.subtitle_docs.values().map(doc_bytes).sum::<usize>()
             + self.mkv_lazy.as_ref().map_or(0, |lazy| lazy.mem_bytes())
+            + self.frame_marks.mem_bytes()
     }
 }
 pub(super) fn doc_bytes(doc: &subtitles::Doc) -> usize {

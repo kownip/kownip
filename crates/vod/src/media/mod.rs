@@ -430,6 +430,65 @@ pub struct Track {
     pub raw_stsd: Vec<u8>,
 }
 
+impl Track {
+    /// A copy of everything but the frame table, which can have hundreds of
+    /// MB: a segment request copies only the frames of its window.
+    pub fn clone_without_frames(&self) -> Track {
+        let Track {
+            media_info,
+            uri,
+            index,
+            container_index,
+            forced,
+            subtitle_blocks,
+            subtitle_truncated,
+            subtitle_payloads,
+            frames: _,
+            frame_count,
+            key_frame_count,
+            total_frames_size,
+            total_frames_duration,
+            first_frame_index,
+            first_frame_time_offset,
+            start_shift,
+            timeline_late,
+            ffmpeg_skew,
+            edit_cut,
+            clip_start_time,
+            original_clip_time,
+            clip_from_frame_offset,
+            clip_to,
+            raw_stsd,
+        } = self;
+        Track {
+            media_info: media_info.clone(),
+            uri: uri.clone(),
+            index: *index,
+            container_index: *container_index,
+            forced: *forced,
+            subtitle_blocks: subtitle_blocks.clone(),
+            subtitle_truncated: *subtitle_truncated,
+            subtitle_payloads: subtitle_payloads.clone(),
+            frames: Vec::new(),
+            frame_count: *frame_count,
+            key_frame_count: *key_frame_count,
+            total_frames_size: *total_frames_size,
+            total_frames_duration: *total_frames_duration,
+            first_frame_index: *first_frame_index,
+            first_frame_time_offset: *first_frame_time_offset,
+            start_shift: *start_shift,
+            timeline_late: *timeline_late,
+            ffmpeg_skew: *ffmpeg_skew,
+            edit_cut: *edit_cut,
+            clip_start_time: *clip_start_time,
+            original_clip_time: *original_clip_time,
+            clip_from_frame_offset: *clip_from_frame_offset,
+            clip_to: *clip_to,
+            raw_stsd: raw_stsd.clone(),
+        }
+    }
+}
+
 /// Ports media_track_array_t (vod/media_format.h:313-318).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TrackArray {

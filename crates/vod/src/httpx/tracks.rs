@@ -8,16 +8,7 @@ pub fn rescale_track(track: &mut media::Track, new_timescale: u32, pts_delay: u3
     let mut dts = track.first_frame_time_offset;
     let mut scaled_dts = media::rescale_time(dts, cur, new_timescale);
     let clip_start = scaled_dts;
-    track.first_frame_time_offset = scaled_dts;
-    // A frameless skeleton (a Cues load, `cues.rs`) keeps its declared length.
-    let skeleton = track.frames.is_empty()
-        && matches!(
-            track.media_info.media_type,
-            media::MediaType::Video | media::MediaType::Audio
-        );
-    let end = dts + track.total_frames_duration;
-    let declared = media::rescale_time(end, cur, new_timescale) - clip_start;
-    track.total_frames_duration = 0;
+    let has_frames = !track.frames.is_empty();
     for frame in &mut track.frames {
         let pts = dts + frame.pts_delay as u64;
         let scaled_pts = media::rescale_time(pts, cur, new_timescale);
@@ -27,10 +18,33 @@ pub fn rescale_track(track: &mut media::Track, new_timescale: u32, pts_delay: u3
         frame.duration = media::frame_ticks(next - scaled_dts);
         scaled_dts = next;
     }
-    track.total_frames_duration = if skeleton {
-        declared
-    } else {
-        scaled_dts - clip_start
+    rescale_summary(
+        track,
+        new_timescale,
+        has_frames.then_some(scaled_dts - clip_start),
+    )
+}
+
+/// What [`rescale_track`] does to everything but the frames, for a track
+/// whose rescaled frames span `framed` ticks (`None`: it has no frames).
+fn rescale_summary(
+    track: &mut media::Track,
+    new_timescale: u32,
+    framed: Option<u64>,
+) -> Result<()> {
+    let cur = track.media_info.timescale;
+    let clip_start = media::rescale_time(track.first_frame_time_offset, cur, new_timescale);
+    let end = track.first_frame_time_offset + track.total_frames_duration;
+    // A frameless skeleton (a Cues load, `cues.rs`) keeps its declared length.
+    let skeleton = matches!(
+        track.media_info.media_type,
+        media::MediaType::Video | media::MediaType::Audio
+    );
+    track.first_frame_time_offset = clip_start;
+    track.total_frames_duration = match framed {
+        Some(framed) => framed,
+        None if skeleton => media::rescale_time(end, cur, new_timescale) - clip_start,
+        None => 0,
     };
     let info = &mut track.media_info;
     info.duration = media::rescale_time(info.duration, cur, new_timescale);
@@ -50,6 +64,135 @@ pub fn rescale_track(track: &mut media::Track, new_timescale: u32, pts_delay: u3
     info.timescale = new_timescale;
     info.frames_timescale = new_timescale;
     Ok(())
+}
+
+/// [`FrameMarks`] keeps the decode time of every this many frames.
+const MARK_EVERY: usize = 1024;
+
+/// For each track of an asset, the decode time (in the track's own ticks) of
+/// every `MARK_EVERY`th frame, then the end of its table. A segment request
+/// finds its first frame with a binary search and a walk of at most
+/// `MARK_EVERY` frames, instead of a walk from the start of the table (V-L3).
+/// Built on the first segment request of the asset: about 8 bytes for 1,024
+/// frames.
+///
+/// It also keeps the key-frame grid of the asset's tables, which every
+/// aligned segment and playlist request needs and which is a walk of the
+/// whole video table.
+#[derive(Default)]
+pub struct FrameMarks {
+    marks: std::sync::OnceLock<Vec<Vec<u64>>>,
+    grid: std::sync::OnceLock<Option<(Vec<u32>, i64)>>,
+}
+
+impl FrameMarks {
+    /// `key_frame_grid(tracks)`, computed once.
+    pub fn grid(&self, tracks: &[media::Track]) -> Option<(Vec<u32>, i64)> {
+        self.grid
+            .get_or_init(|| super::key_frame_grid(tracks))
+            .clone()
+    }
+
+    fn of(&self, tracks: &[media::Track]) -> &[Vec<u64>] {
+        self.marks.get_or_init(|| {
+            tracks
+                .iter()
+                .map(|t| {
+                    let mut marks = Vec::with_capacity(t.frames.len() / MARK_EVERY + 2);
+                    let mut dts = t.first_frame_time_offset;
+                    for (i, frame) in t.frames.iter().enumerate() {
+                        if i % MARK_EVERY == 0 {
+                            marks.push(dts);
+                        }
+                        dts += frame.duration as u64;
+                    }
+                    marks.push(dts);
+                    marks
+                })
+                .collect()
+        })
+    }
+
+    pub fn mem_bytes(&self) -> usize {
+        let marks = self.marks.get().map_or(0, |marks| {
+            marks.iter().map(|m| std::mem::size_of_val(&m[..])).sum()
+        });
+        let grid = self.grid.get().map_or(0, |grid| {
+            grid.as_ref()
+                .map_or(0, |(durations, _)| std::mem::size_of_val(&durations[..]))
+        });
+        marks + grid
+    }
+}
+
+/// A served track of a segment request: its metadata exactly as
+/// [`serve_tracks`] serves it, and its frame table borrowed from the asset,
+/// not copied. [`SegmentTrack::window`] rescales only a segment's frames.
+pub struct SegmentTrack<'a> {
+    /// The served metadata; `frames` is empty.
+    pub track: media::Track,
+    frames: &'a [media::Frame],
+    marks: &'a [u64],
+    /// The source table's timescale.
+    timescale: u32,
+}
+
+impl SegmentTrack<'_> {
+    fn scaled(&self, time: u64) -> u64 {
+        media::rescale_time(time, self.timescale, self.track.media_info.timescale)
+    }
+
+    /// The rescaled duration of the last frame (0 without frames), as
+    /// `frames.last()` of the [`serve_tracks`] track has it.
+    fn last_frame_duration(&self) -> Option<u64> {
+        let last = self.frames.last()?;
+        let end = *self.marks.last()?;
+        Some(media::frame_ticks(self.scaled(end) - self.scaled(end - last.duration as u64)) as u64)
+    }
+
+    /// `slice_frames(&served, start_tick, end_tick)` of the [`serve_tracks`]
+    /// track, built from the frames of the window alone: the frames whose
+    /// rescaled decode time is in `[start_tick, end_tick)`, rescaled, with the
+    /// decode time of the first and its index in the table.
+    ///
+    /// A rescaled decode time is the rescaled source time, which is what the
+    /// running sum of `rescale_track` adds up to, except after a frame whose
+    /// rescaled duration does not fit 32 bits (a gap of over 13 hours at
+    /// 90 kHz, refused by no parser but made by none either): the window keeps
+    /// the true time where the running sum lost the excess.
+    pub fn window(&self, start_tick: u64, end_tick: u64) -> (Vec<media::Frame>, u64, u32) {
+        let blocks = &self.marks[..self.marks.len() - 1];
+        // The last block that starts before the window, by its first frame.
+        let block = blocks.partition_point(|&dts| self.scaled(dts) < start_tick);
+        let block = block.saturating_sub(1);
+        let mut index = block * MARK_EVERY;
+        let mut dts = blocks.get(block).copied().unwrap_or(self.marks[0]);
+        while index < self.frames.len() && self.scaled(dts) < start_tick {
+            dts += self.frames[index].duration as u64;
+            index += 1;
+        }
+        let first_dts = self.scaled(dts);
+        let first_index = index as u32;
+        let mut out = Vec::new();
+        while index < self.frames.len() {
+            let scaled_dts = self.scaled(dts);
+            if scaled_dts >= end_tick {
+                break;
+            }
+            let frame = self.frames[index];
+            let scaled_pts = self.scaled(dts + frame.pts_delay as u64);
+            dts += frame.duration as u64;
+            out.push(media::Frame {
+                pts_delay: media::frame_ticks(scaled_pts - scaled_dts),
+                duration: media::frame_ticks(self.scaled(dts) - scaled_dts),
+                ..frame
+            });
+            index += 1;
+        }
+        // As `slice_frames`: an empty window is at index 0.
+        let first_index = if out.is_empty() { 0 } else { first_index };
+        (out, first_dts, first_index)
+    }
 }
 
 #[cfg(test)]
@@ -239,8 +382,56 @@ pub fn serve_tracks(
     tracks: &[media::Track],
     subtitle_docs: &impl SubtitleOffer,
 ) -> Result<Vec<media::Track>> {
-    let selected = request_tracks(route, format, tracks, subtitle_docs)?;
+    let selected = select_served(route, format, tracks, subtitle_docs)?;
     let mut out: Vec<media::Track> = selected.into_iter().cloned().collect();
+    for track in &mut out {
+        name_track(track);
+        rescale_track(track, route.desc.timescale, 0)?;
+    }
+    Ok(out)
+}
+
+/// The served tracks of a segment request on `asset`, as [`serve_tracks`]
+/// serves them, without a copy of any frame table (V-L3).
+pub fn serve_segment_tracks<'a>(
+    route: &super::Route,
+    asset: &'a super::Asset,
+) -> Result<Vec<SegmentTrack<'a>>> {
+    let selected = select_served(route, asset.format, &asset.tracks, &asset.subtitle_offer())?;
+    let marks = asset.frame_marks.of(&asset.tracks);
+    selected
+        .into_iter()
+        .map(|source| {
+            let pos = asset
+                .tracks
+                .iter()
+                .position(|t| std::ptr::eq(t, source))
+                .expect("a selected track is one of the asset's");
+            let mut served = SegmentTrack {
+                track: source.clone_without_frames(),
+                frames: &source.frames,
+                marks: &marks[pos],
+                timescale: source.media_info.timescale,
+            };
+            name_track(&mut served.track);
+            let framed = (!source.frames.is_empty()).then(|| {
+                let scale = |t| media::rescale_time(t, served.timescale, route.desc.timescale);
+                scale(*marks[pos].last().expect("marks end with the end")) - scale(marks[pos][0])
+            });
+            rescale_summary(&mut served.track, route.desc.timescale, framed)?;
+            Ok(served)
+        })
+        .collect()
+}
+
+/// [`request_tracks`], and every default track the request names exists.
+fn select_served<'a>(
+    route: &super::Route,
+    format: media::FormatId,
+    tracks: &'a [media::Track],
+    subtitle_docs: &impl SubtitleOffer,
+) -> Result<Vec<&'a media::Track>> {
+    let selected = request_tracks(route, format, tracks, subtitle_docs)?;
     if let Some(tokens) = &route.tokens {
         for (number, kind, name) in [
             (
@@ -255,7 +446,7 @@ pub fn serve_tracks(
             ),
         ] {
             if number > 0
-                && !out.iter().any(|t| {
+                && !selected.iter().any(|t| {
                     t.media_info.media_type == kind && u64::from(t.index) + 1 == u64::from(number)
                 })
             {
@@ -265,21 +456,22 @@ pub fn serve_tracks(
             }
         }
     }
-    for track in &mut out {
-        track.media_info.codec_name = crate::codec::codec_name(&track.media_info, None);
-        if track.media_info.media_type != media::MediaType::Subtitle
-            && !track.media_info.tags.lang_str.0.is_empty()
-        {
-            let raw = String::from_utf8_lossy(&track.media_info.tags.lang_str.0);
-            let (language, default_label) = super::resolve_language(&raw, "");
-            track.media_info.tags.lang_str = language.into();
-            if track.media_info.tags.label.0.is_empty() {
-                track.media_info.tags.label = default_label.into();
-            }
+    Ok(selected)
+}
+
+/// The codec name, language and label a served track carries.
+fn name_track(track: &mut media::Track) {
+    track.media_info.codec_name = crate::codec::codec_name(&track.media_info, None);
+    if track.media_info.media_type != media::MediaType::Subtitle
+        && !track.media_info.tags.lang_str.0.is_empty()
+    {
+        let raw = String::from_utf8_lossy(&track.media_info.tags.lang_str.0);
+        let (language, default_label) = super::resolve_language(&raw, "");
+        track.media_info.tags.lang_str = language.into();
+        if track.media_info.tags.label.0.is_empty() {
+            track.media_info.tags.label = default_label.into();
         }
-        rescale_track(track, route.desc.timescale, 0)?;
     }
-    Ok(out)
 }
 
 #[cfg(test)]
@@ -387,6 +579,28 @@ pub fn timeline_total_millis(segment_ms: u64, tracks: &[impl Borrow<media::Track
             // The total of a stored index is not checked against its frames.
             let start = t.first_frame_time_offset + t.total_frames_duration.saturating_sub(last);
             media::rescale_time(start, t.media_info.timescale, 1000)
+        })
+        .max();
+    match last_start {
+        Some(start) => end.min((start / segment_ms + 1) * segment_ms),
+        None => end,
+    }
+}
+
+/// [`timeline_total_millis`] of the [`serve_tracks`] tracks, from segment
+/// tracks.
+pub fn segment_total_millis(segment_ms: u64, tracks: &[SegmentTrack<'_>]) -> u64 {
+    let end = track_set_end_millis(&tracks.iter().map(|t| &t.track).collect::<Vec<_>>());
+    if segment_ms == 0 {
+        return end;
+    }
+    let last_start = tracks
+        .iter()
+        .filter_map(|t| {
+            let last = t.last_frame_duration()?;
+            let t = &t.track;
+            let start = t.first_frame_time_offset + t.total_frames_duration.saturating_sub(last);
+            Some(media::rescale_time(start, t.media_info.timescale, 1000))
         })
         .max();
     match last_start {

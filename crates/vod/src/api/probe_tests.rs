@@ -184,6 +184,7 @@ fn probe_container_name_webm() {
         subtitle_docs: Default::default(),
         index_presence: Default::default(),
         mkv_lazy: None,
+        frame_marks: Default::default(),
     };
     for (format, doc, want) in [
         (media::FormatId::MP4, "", "mp4"),

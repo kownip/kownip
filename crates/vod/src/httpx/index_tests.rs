@@ -481,6 +481,7 @@ pub(super) fn sample_index_asset() -> Asset {
         subtitle_docs: std::collections::HashMap::new(),
         index_presence: Default::default(),
         mkv_lazy: None,
+        frame_marks: Default::default(),
     }
 }
 

@@ -16,6 +16,8 @@
 
 #[macro_use]
 pub mod error;
+#[cfg(test)]
+mod alloc_count;
 pub mod capability;
 pub mod codec;
 pub mod context;
