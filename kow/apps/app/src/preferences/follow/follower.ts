@@ -88,14 +88,19 @@ export class PreferenceFollower {
         return
       }
       this.seen.set(doc.key, snapshot(doc))
-      if (found) this.markSeeded(doc.key)
-      else await this.seed(doc)
+      await this.seed(doc, found)
     })
   }
 
-  /** The first time this browser meets a key that moss does not have, its local values go to moss. Once only. */
-  private async seed(doc: FollowedDoc): Promise<void> {
-    if (this.forgotten.has(doc.key) || readStored(this.seededKey).includes(doc.key)) return
+  /** The first time this browser meets a key, the local fields that moss does not have go to moss (all of them when moss has no
+      document). What moss holds wins. Once only per browser and user, and never values of another user (those are forgotten). */
+  private async seed(doc: FollowedDoc, found: boolean): Promise<void> {
+    if (readStored(this.seededKey).includes(doc.key)) return
+    if (this.forgotten.has(doc.key)) {
+      // What this browser holds is nobody's choice, so nothing goes up; a document that moss has needs no further look.
+      if (found) this.markSeeded(doc.key)
+      return
+    }
     try {
       await doc.upload()
     } catch (error) {

@@ -65,12 +65,33 @@ test('moss wins: a stored value differs from the local one, and the local one is
   expect(moss.puts()).toEqual([])
 })
 
-test('a field that moss lacks leaves the local value, and sends nothing (only a 404 uploads)', async () => {
+test('a field that moss lacks is uploaded once, merged into the document, and moss\'s own fields stay', async () => {
   writeStored(SCHEME, 'ocean')
-  moss.docs.set('appearance', { version: 1, keyboardHelpButton: false })
+  writeStored(CARD_SIZE, 'compact')
+  // The keyboard flags made the document; the scheme was chosen on this device before K-X6.
+  moss.docs.set('appearance', { version: 1, keyboardHelpButton: false, cardSize: 'large' })
   await signIn()
-  expect(readStored(SCHEME)).toBe('ocean')
-  expect(moss.puts()).toEqual([])
+  expect(moss.puts('appearance')).toHaveLength(1)
+  // The scheme is added; the keyboard flag stays; the card size of moss is not replaced by the local 'compact'.
+  expect(moss.docs.get('appearance')).toEqual({ version: 1, keyboardHelpButton: false, cardSize: 'large', scheme: 'ocean' })
+  expect(readStored(CARD_SIZE)).toBe('large')
+
+  // The next load, even with the field gone from moss, does not upload again.
+  moss.docs.set('appearance', { version: 1, keyboardHelpButton: false, cardSize: 'large' })
+  followers[0]!.stop()
+  await signIn()
+  expect(moss.puts('appearance')).toHaveLength(1)
+})
+
+test('another account\'s local values are not uploaded into a document that moss has', async () => {
+  const mossB = new FakeMoss()
+  mossB.docs.set('appearance', { version: 1, keyboardHelpButton: false })
+  writeStored(SCHEME, 'ocean')
+  await signInAs('a', new FakeMoss())
+  await signInAs('b', mossB)
+  expect(mossB.puts()).toEqual([])
+  expect(mossB.docs.get('appearance')).toEqual({ version: 1, keyboardHelpButton: false })
+  expect(readStored(SCHEME)).toBe('moss')
 })
 
 test('the subtitle style keeps the device layer when the account layer comes from moss', async () => {
@@ -80,7 +101,7 @@ test('the subtitle style keeps the device layer when the account layer comes fro
   expect(readStored(SUBTITLE_STYLE)).toEqual({ version: 1, preset: 'bold', account: { size: 6 }, device: { size: 9 } })
 })
 
-test('local values go to moss once, and only when moss answers 404 no_preference', async () => {
+test('local values go to moss once, in a document that moss does not have', async () => {
   writeStored(SCHEME, 'ocean')
   writeStored(CARD_SIZE, 'large')
   writeStored(PINS, ['a'])

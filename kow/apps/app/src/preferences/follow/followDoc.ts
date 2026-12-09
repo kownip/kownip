@@ -34,7 +34,8 @@ export interface FollowedDoc {
   pull(begin: () => ReadonlySet<string>, end: () => void): Promise<boolean>
   /** Saves the fields in `names` (read now) into the stored document. The fields of other settings in it stay. */
   patch(names: ReadonlySet<string>): Promise<void>
-  /** Saves every field this device holds into a document that moss does not have yet. */
+  /** Saves the fields this device holds and the stored document lacks (all of them when moss has no document yet). A field
+      moss already holds is never changed. False when there was nothing to add. */
   upload(): Promise<boolean>
 }
 
@@ -64,9 +65,11 @@ export function followDoc<D extends PreferenceDoc>(key: string, empty: D, parts:
       await savePreference(key, { ...current, ...changed, version: 1 })
     },
     upload: async () => {
-      const mine = read()
-      if (Object.keys(mine).length === 0) return false
-      await savePreference(key, { ...empty, ...mine, version: 1 })
+      const current = await loadFollowedPreference<D>(key)
+      const held = (current ?? {}) as Record<string, unknown>
+      const missing = Object.entries(read()).filter(([name]) => held[name] === undefined)
+      if (missing.length === 0) return false
+      await savePreference(key, { ...empty, ...current, ...Object.fromEntries(missing), version: 1 })
       return true
     },
   }
