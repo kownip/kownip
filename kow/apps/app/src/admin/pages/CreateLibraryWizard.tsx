@@ -417,8 +417,7 @@ export function CreateLibraryWizard({ onClose, onCreated, onImported }: CreateLi
                       const renamed = r.selected && finalName(r, options) !== c.name
                       return (
                         // Clicking the empty part of a row ticks its box; the box, name and type still work on their own.
-                        // The row's click is a convenience; the keyboard and screen readers use the checkbox inside it.
-                        // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/interactive-supports-focus
+                        // eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/interactive-supports-focus -- the keyboard and screen readers use the checkbox inside the row
                         <div
                           key={path}
                           role="row"

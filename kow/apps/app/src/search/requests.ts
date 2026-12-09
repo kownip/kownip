@@ -206,7 +206,7 @@ export function folderProblem(raw: string): string | null {
   if (!name) return null
   if (name === '.' || name === '..') return 'Error: the folder name cannot be "." or "..".'
   if (/[/\\]/.test(name)) return 'Error: the folder name cannot contain "/" or "\\". Give one folder, not a path.'
-  // eslint-disable-next-line no-control-regex
+  // eslint-disable-next-line no-control-regex -- control characters are what it looks for
   if (/[\u0000-\u001f\u007f]/.test(name)) return 'Error: the folder name cannot contain control characters.'
   if (new TextEncoder().encode(name).length > 255) return 'Error: the folder name is too long (more than 255 bytes).'
   return null

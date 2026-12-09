@@ -347,8 +347,7 @@ export function Menu({
         // menu (outside it the page is inert). No ancestor (the table's scroller or its masked cells) can clip or
         // contain it, and page CSS for the trigger's ancestors does not reach it. React events still bubble to the
         // trigger's React parents.
-        // The menu role carries the keyboard handling for its items.
-        // eslint-disable-next-line jsx-a11y/interactive-supports-focus
+        // eslint-disable-next-line jsx-a11y/interactive-supports-focus -- focus goes to the items; the panel only handles their keys
         <div
           ref={panel}
           id={id}

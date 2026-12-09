@@ -48,8 +48,7 @@ export function PlayButton({ itemId, label }: { itemId: string; label: string })
       {problem && <p className="tp-error" role="alert">{problem}</p>}
       {stream && (
         <>
-          {/* Captions come with the stream when moss serves them; there is no separate track file. */}
-          {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
+          {/* eslint-disable-next-line jsx-a11y/media-has-caption -- moss lists the text subtitles in the HLS stream itself */}
           <video ref={video} className="tp-video" src={stream.url} controls autoPlay data-start={stream.from}
             onLoadedMetadata={(e) => { e.currentTarget.currentTime = stream.from / 1000 }}
             onError={() => {
