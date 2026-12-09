@@ -4438,6 +4438,67 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The event stream (WebSocket)
+         * @description Upgrades to a WebSocket that says which rows changed, so a client
+         *     refetches what it shows instead of polling. It opens over an HTTP/1.1
+         *     Upgrade and over HTTP/2 extended CONNECT (RFC 8441). Before the
+         *     upgrade: a request with an `Origin` header must carry the host and port
+         *     of the request's own `Host` (case-insensitive, scheme ignored, default
+         *     ports 80 and 443 ignored), else 403 `forbidden_origin`; a client
+         *     without `Origin` (not a browser) is allowed.
+         *
+         *     Frames go from the server only, as JSON text with the envelope
+         *     `{"t": "<type>", ...}` (schema `EventFrame`):
+         *
+         *     - `reset {reason}`: refetch everything you show. It is the first frame
+         *       of every socket (`reason: "connected"`), so a client that reconnects
+         *       catches up with what it missed, and it comes again when the socket
+         *       fell more than 256 commits behind and lost changes
+         *       (`reason: "overflow"`). Open the socket before the first fetches, so
+         *       the first `reset` does not fetch twice.
+         *     - `change {kind, ids}`: rows of `kind` were made, changed or deleted.
+         *       Ids only: the client refetches. Only committed changes are sent.
+         *       Changes that arrive while a frame is written are merged, one frame
+         *       per kind, each id once.
+         *     - `error {code: "unauthenticated"}`, then a close with 1008: the
+         *       sign-in session ended (sign-out, OIDC logout, an admin revoking it or
+         *       disabling or demoting the user, a password reset or change, expiry).
+         *
+         *     Kinds and who gets them (decided per recipient by the server):
+         *
+         *     - `job` (administrators): a job was made, deleted, or changed state,
+         *       priority, progress, result, warnings or its tasks (`getJob`,
+         *       `listJobs`, `listJobTasks`).
+         *     - `grab` (administrators): a grab was made or changed state, target,
+         *       request or missed client polls (`getDownloadQueue`, `listGrabs`,
+         *       `getGrab`). A download's live progress comes from its client and
+         *       sends no event.
+         *     - `request` (administrators, and the user who made it): a request was
+         *       made, or changed state, scope, options or search (`listRequests`,
+         *       `getRequest`).
+         *
+         *     The client sends no data: a text or binary frame closes the socket
+         *     with 1003, and more than 1 KiB closes it with 1009. The server sends
+         *     a WebSocket Ping frame every 20 s and closes a connection that has been
+         *     silent for 45 s (1001).
+         */
+        get: operations["connectEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/lounges/{id}/ws": {
         parameters: {
             query?: never;
@@ -6998,6 +7059,35 @@ export interface components {
             max_members: number;
             gate_timeout_ms: number;
         };
+        /**
+         * @description One frame of the event stream (`connectEvents`): `reset` (refetch
+         *     everything shown), `change` (rows of one kind changed; ids only) or
+         *     `error` (the session ended; a close with 1008 follows).
+         */
+        EventFrame: {
+            /** @enum {string} */
+            t: "reset";
+            /**
+             * @description `connected`: the first frame of a socket. `overflow`: this socket lost changes.
+             * @enum {string}
+             */
+            reason: "connected" | "overflow";
+        } | {
+            /** @enum {string} */
+            t: "change";
+            /**
+             * @description `job` and `grab` reach administrators only; `request` reaches administrators and the user who made it.
+             * @enum {string}
+             */
+            kind: "job" | "grab" | "request";
+            /** @description The changed rows, each once. */
+            ids: string[];
+        } | {
+            /** @enum {string} */
+            t: "error";
+            /** @enum {string} */
+            code: "unauthenticated";
+        };
         /** @description The room state of a `welcome` or `state` frame. */
         LoungeRoom: {
             rev: number;
@@ -7391,7 +7481,7 @@ export interface components {
          *     - `unauthenticated` (401): No valid session was sent.
          *     - `files_not_writable` (403): The server cannot write to the library folder.
          *     - `forbidden` (403): The operation needs an administrator.
-         *     - `forbidden_origin` (403): The page origin may not open a Lounge Room socket.
+         *     - `forbidden_origin` (403): The page origin may not open a WebSocket (Lounge Room socket or event stream).
          *     - `missing_permission` (403): The user lacks a permission the request needs; `details.permission` names it.
          *     - `online_search_disabled` (403): Online search is turned off for users.
          *     - `password_signin_off` (403): Password sign-in is off. Sign in with a passkey or a one-time code.
@@ -18597,6 +18687,34 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             /** @description No such room, or the caller is not a host of it (`not_found`). */
             404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    connectEvents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Switching to the WebSocket protocol. */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            /** @description The `Origin` is not the server's own (`forbidden_origin`). */
+            403: {
                 headers: {
                     [name: string]: unknown;
                 };
