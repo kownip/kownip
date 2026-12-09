@@ -99,6 +99,75 @@ fn spec_version_matches_const() {
     assert_eq!(version, SPEC_VERSION, "api/openapi.yaml info.version");
 }
 
+/// `patchConfig` accepts the writable settings of the registry, no others.
+#[test]
+fn spec_config_patch_matches_the_registry() {
+    let spec: serde_json::Value =
+        serde_json::from_slice(openapi::json().expect("json")).expect("spec");
+    let listed = &spec["components"]["schemas"]["ConfigPatch"]["properties"];
+    let mut listed = listed.as_object().expect("properties").clone();
+    for setting in crate::platform::config::settings() {
+        if !setting.writable {
+            continue;
+        }
+        let key = &setting.key;
+        let mut entry = listed
+            .remove(key)
+            .unwrap_or_else(|| panic!("ConfigPatch lacks {key}"));
+        entry.as_object_mut().expect("entry").remove("description");
+        let mut want = match setting.setting_type {
+            config::SettingType::Integer => {
+                serde_json::json!({"type": ["integer", "null"], "minimum": setting.min})
+            }
+            _ => serde_json::json!({"type": ["string", "null"]}),
+        };
+        if setting.setting_type == config::SettingType::Secret {
+            want["maxLength"] = 512.into();
+        }
+        if setting.max > 0 {
+            want["maximum"] = setting.max.into();
+        }
+        if !setting.options.is_empty() {
+            let mut options: Vec<_> = setting.options.iter().map(|o| Some(o.as_str())).collect();
+            options.push(None);
+            want["enum"] = serde_json::json!(options);
+        }
+        assert_eq!(entry, want, "{key}");
+    }
+    let extra: Vec<&String> = listed.keys().collect();
+    assert!(extra.is_empty(), "not writable settings: {extra:?}");
+}
+
+/// In `{ type: string, description: One, two }` the comma ends the
+/// description and "two" becomes a key without a value.
+#[test]
+fn spec_has_no_cut_off_descriptions() {
+    fn walk(at: &str, value: &serde_yaml::Value, found: &mut Vec<String>) {
+        match value {
+            serde_yaml::Value::Mapping(map) => {
+                for (key, value) in map {
+                    let at = format!("{at}/{}", key.as_str().unwrap_or("?"));
+                    if value.is_null() {
+                        found.push(at);
+                    } else {
+                        walk(&at, value, found);
+                    }
+                }
+            }
+            serde_yaml::Value::Sequence(items) => {
+                for item in items {
+                    walk(at, item, found);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    walk("", &load_spec().doc, &mut found);
+    found.retain(|at| !at.contains("/example"));
+    assert!(found.is_empty(), "keys without a value: {found:#?}");
+}
+
 #[test]
 fn openapi_yaml_is_embedded_byte_for_byte() {
     let disk = std::fs::read(SPEC_PATH).expect("read spec");

@@ -419,6 +419,10 @@ paths:
           description: Bucket size. Coarser steps average the samples server-side.
           schema: { type: string, enum: [10s, 30s, 1m, 5m], default: 10s }
       responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: The samples, oldest first.
           content:
@@ -804,6 +808,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RenamePreview" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -849,6 +855,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/RenameResult" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -2622,6 +2630,8 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
     put:
       operationId: setLibraryQualityProfile
       summary: Set a library's default quality profile
@@ -2672,6 +2682,8 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/admin/series/{id}:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -4183,6 +4195,8 @@ paths:
         With only `request_id`, the job the request started is found
         through the job's stored request id. Every part is scrubbed again
         and the home folder is shown as `~`. Log text sits in fenced blocks.
+        A `request_id` with no stored rows still gives a report: the end of
+        the log and the system facts are useful without them.
 
         The JSON answer carries the sections and the whole `text`. With
         `download=1` the answer is the text as a `text/plain` attachment.
@@ -4741,6 +4755,8 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/admin/segments/scope:
     get:
       operationId: getSegmentScope
@@ -4821,6 +4837,8 @@ paths:
     put:
       operationId: setSegmentSeriesScope
       summary: Include or exclude a series
+      description: |
+        `null` clears the entry, also that of a series that is gone.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -4850,6 +4868,8 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/admin/segments/detect:
     post:
       operationId: detectSegmentsNow
@@ -7222,6 +7242,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "200": { $ref: "#/components/responses/Image" }
+        "304": { $ref: "#/components/responses/ImageNotModified" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
   /images/movies/{id}/backdrop:
@@ -7239,6 +7260,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "200": { $ref: "#/components/responses/Image" }
+        "304": { $ref: "#/components/responses/ImageNotModified" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
   /images/movies/{id}/logo:
@@ -7255,6 +7277,7 @@ paths:
       responses:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "200": { $ref: "#/components/responses/Image" }
+        "304": { $ref: "#/components/responses/ImageNotModified" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
   /images/series/{id}/poster:
@@ -7272,6 +7295,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "200": { $ref: "#/components/responses/Image" }
+        "304": { $ref: "#/components/responses/ImageNotModified" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
   /images/series/{id}/backdrop:
@@ -7289,6 +7313,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "200": { $ref: "#/components/responses/Image" }
+        "304": { $ref: "#/components/responses/ImageNotModified" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
   /images/series/{id}/logo:
@@ -7305,6 +7330,7 @@ paths:
       responses:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "200": { $ref: "#/components/responses/Image" }
+        "304": { $ref: "#/components/responses/ImageNotModified" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
   /images/seasons/{id}/poster:
@@ -7322,6 +7348,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "200": { $ref: "#/components/responses/Image" }
+        "304": { $ref: "#/components/responses/ImageNotModified" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
   /images/series/{id}/episodes/{season}/{number}/thumb:
@@ -7351,6 +7378,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "200": { $ref: "#/components/responses/Image" }
+        "304": { $ref: "#/components/responses/ImageNotModified" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
   /images/episodes/{id}/thumb:
@@ -7368,6 +7396,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "200": { $ref: "#/components/responses/Image" }
+        "304": { $ref: "#/components/responses/ImageNotModified" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
   /images/series/{id}/episodes/{season}/{number}/still:
@@ -7398,6 +7427,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "200": { $ref: "#/components/responses/Image" }
+        "304": { $ref: "#/components/responses/ImageNotModified" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
   /images/episodes/{id}/still:
@@ -7419,6 +7449,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "200": { $ref: "#/components/responses/Image" }
+        "304": { $ref: "#/components/responses/ImageNotModified" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
   /images/people/{id}/profile:
@@ -7439,6 +7470,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "200": { $ref: "#/components/responses/Image" }
+        "304": { $ref: "#/components/responses/ImageNotModified" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
   /images/requests/{id}/poster:
@@ -7461,6 +7493,7 @@ paths:
       responses:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "200": { $ref: "#/components/responses/Image" }
+        "304": { $ref: "#/components/responses/ImageNotModified" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
   /images/requests/{id}/backdrop:
@@ -7478,6 +7511,7 @@ paths:
       responses:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "200": { $ref: "#/components/responses/Image" }
+        "304": { $ref: "#/components/responses/ImageNotModified" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
   /images/requests/{id}/logo:
@@ -7495,6 +7529,7 @@ paths:
       responses:
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "200": { $ref: "#/components/responses/Image" }
+        "304": { $ref: "#/components/responses/ImageNotModified" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
   /images/signin/{slot}:
@@ -7520,6 +7555,7 @@ paths:
       security: []
       responses:
         "200": { $ref: "#/components/responses/Image" }
+        "304": { $ref: "#/components/responses/ImageNotModified" }
         "400": { $ref: "#/components/responses/BadRequest" }
         "404": { $ref: "#/components/responses/NotFound" }
   /api/v1/items/{id}/playback:
@@ -8218,6 +8254,7 @@ paths:
                 name: { type: string, minLength: 1, maxLength: 64 }
                 credential:
                   type: object
+                  additionalProperties: true
                   description: The `PublicKeyCredential` from `navigator.credentials.create()`, as JSON.
       responses:
         "201":
@@ -8292,6 +8329,7 @@ paths:
                 ceremony_id: { type: string }
                 credential:
                   type: object
+                  additionalProperties: true
                   description: The `PublicKeyCredential` from `navigator.credentials.get()`, as JSON.
       responses:
         "200":
@@ -8922,7 +8960,7 @@ paths:
               schema: { type: string, example: "public, max-age=300" }
           content:
             application/json:
-              schema: { type: object, additionalProperties: true }
+              schema: { $ref: "#/components/schemas/OpenIDConfiguration" }
         "404":
           $ref: "#/components/responses/NotFound"
   /.well-known/oauth-authorization-server:
@@ -8940,7 +8978,7 @@ paths:
               schema: { type: string, example: "public, max-age=300" }
           content:
             application/json:
-              schema: { type: object, additionalProperties: true }
+              schema: { $ref: "#/components/schemas/OpenIDConfiguration" }
         "404":
           $ref: "#/components/responses/NotFound"
   /.well-known/jwks.json:
@@ -9370,11 +9408,6 @@ paths:
           content:
             application/json:
               schema: { type: object, additionalProperties: true }
-        "400":
-          description: "`invalid_request`: the token was sent in two places."
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/OIDCUserinfoError" }
         "401":
           description: The token is missing or not accepted.
           headers:
@@ -9487,6 +9520,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/OIDCInteractionResult" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "404":
@@ -9552,6 +9587,8 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/OIDCLogoutResult" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "404":
@@ -9948,20 +9985,55 @@ paths:
             "*/*":
               schema: { type: string, format: binary }
         "401":
-          description: Missing, invalid or expired token.
+          description: An invalid or expired token, as a plain-text page.
+          content:
+            text/plain:
+              schema: { type: string }
         "403":
-          description: The token is valid for another file.
+          description: The token is valid for another file. A plain-text page.
+          content:
+            text/plain:
+              schema: { type: string }
         "304":
           description: "`If-None-Match` matched an original file's `ETag`."
         "416":
-          description: The `Range` starts past the end of the original file.
+          description: |
+            The `Range` starts past the end. vod answers `text/html`, an
+            original file `text/plain`.
+          content:
+            text/plain:
+              schema: { type: string }
+            text/html:
+              schema: { type: string }
         "404":
-          description: Not found.
+          description: |
+            No token in the path, an unknown file, or a path vod does not
+            serve. The body is a plain-text message, not an `Error`.
+          content:
+            text/plain:
+              schema: { type: string }
+        "400":
+          description: vod cannot read the path. A plain-text message.
+          content:
+            text/plain:
+              schema: { type: string }
+        "502":
+          description: |
+            The file's bytes could not be read, or the encoder failed. A
+            plain-text message; the same request can work later.
+          content:
+            text/plain:
+              schema: { type: string }
         "503":
           description: |
             An original on-demand file whose source is not available: a
-            plain-text message, and the reason in `X-Kownip-Unavailable`.
+            plain-text message, and the reason in `X-Kownip-Unavailable`. From
+            vod: the file changed while it was read, or a transcoded segment
+            has no free place or is not ready (ask again after `Retry-After`
+            seconds).
           headers:
+            Retry-After:
+              schema: { type: integer }
             X-Kownip-Unavailable:
               $ref: "#/components/headers/XKownipUnavailable"
           content:
@@ -10023,12 +10095,21 @@ paths:
           description: "`If-None-Match` matched the `ETag`."
         "401":
           description: Unknown or revoked key, a key of a disabled user, or a wrong mac.
+          content:
+            text/plain:
+              schema: { type: string }
         "404":
           description: |
             Unknown or removed file, a file no longer on disk, or a file in a
             library the key's user may not see.
+          content:
+            text/plain:
+              schema: { type: string }
         "416":
           description: The `Range` starts past the end of the file.
+          content:
+            text/plain:
+              schema: { type: string }
         "503":
           description: |
             An on-demand file whose source is not available. The body is a
@@ -10051,7 +10132,9 @@ paths:
         It exists only while `KOWNIP_EXPORT_WEBDAV_ENABLED` is `true`; off,
         every `/dav/` request is a plain 404, as for an unknown path. The
         share's address is the server's public URL
-        (`KOWNIP_SERVER_PUBLIC_URL`) plus `/dav/library/`.
+        (`KOWNIP_SERVER_PUBLIC_URL`) plus `/dav/library/`. `/dav` (no slash)
+        redirects to `/dav/` with a 307 while the share is on, without
+        sign-in.
 
         **Sign-in.** HTTP Basic: the user name is anything (it is logged),
         the password is an access key's secret
@@ -10121,11 +10204,17 @@ paths:
           description: "`If-None-Match` matched the `ETag`."
         "400":
           description: A bad path segment, `Depth` value or `PROPFIND` body.
+          content:
+            text/plain:
+              schema: { type: string }
         "401":
           description: No credential, a wrong secret, a revoked key or a key of a disabled user.
           headers:
             WWW-Authenticate:
               description: "`Basic realm=\"kownip\"`"
+              schema: { type: string }
+          content:
+            text/plain:
               schema: { type: string }
         "403":
           description: A `PROPFIND` of depth infinity (or with no `Depth`).
@@ -10136,15 +10225,27 @@ paths:
           description: |
             The share is off, or nothing the key's user may see is at the
             path.
+          content:
+            text/plain:
+              schema: { type: string }
         "405":
           description: A write method, or `GET`/`HEAD` of a folder. `Allow` lists what is served.
           headers:
             Allow:
               schema: { type: string }
+          content:
+            text/plain:
+              schema: { type: string }
         "413":
           description: A `PROPFIND` body over 64 KiB.
+          content:
+            text/plain:
+              schema: { type: string }
         "416":
           description: The `Range` starts past the end of the file.
+          content:
+            text/plain:
+              schema: { type: string }
         "503":
           description: |
             An on-demand file whose source is not available. The body is a
@@ -10273,7 +10374,10 @@ components:
       description: |
         Only titles in these libraries. Repeat the parameter for more than one;
         at most 50. A library the user may not see matches nothing.
-      schema: { type: string, minLength: 1 }
+      schema:
+        type: array
+        maxItems: 50
+        items: { type: string, minLength: 1 }
       style: form
       explode: true
     FilterTag:
@@ -10467,6 +10571,8 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
+    ImageNotModified:
+      description: The client's copy is current (`If-None-Match`). Sent with the same `ETag` and `Cache-Control`.
     Image:
       description: |
         The image. The type follows the stored file, or the resized copy
@@ -10567,7 +10673,7 @@ components:
         reporter_name: { type: string }
         request_id: { type: string, nullable: true }
         job_id: { type: string, nullable: true }
-        code: { type: string, description: The error code of the request, or `unknown`. }
+        code: { type: string, description: "The error code of the request, or `unknown`." }
         status: { type: string, enum: [open, resolved] }
         title: { type: string }
         note: { type: string }
@@ -11600,7 +11706,7 @@ components:
         token_type: { type: string, enum: [Bearer] }
         expires_in: { type: integer, description: The access token's lifetime in seconds. }
         id_token: { type: string }
-        scope: { type: string, description: The granted scopes, space separated. }
+        scope: { type: string, description: "The granted scopes, space separated." }
         refresh_token: { type: string, description: A refresh token. Every use returns a new one. }
     OIDCIntrospection:
       type: object
@@ -11621,7 +11727,7 @@ components:
       description: A sign-out an app asked for, waiting for the user's answer.
       required: [client_name]
       properties:
-        client_name: { type: [string, "null"], description: The app that asked, when it is known. }
+        client_name: { type: [string, "null"], description: "The app that asked, when it is known." }
     OIDCLogoutResult:
       type: object
       required: [redirect_to]
@@ -11634,7 +11740,7 @@ components:
       properties:
         client_id: { type: string }
         name: { type: string }
-        scope: { type: string, description: The scopes the app holds, space separated. }
+        scope: { type: string, description: "The scopes the app holds, space separated." }
         granted_at: { type: string, format: date-time }
         last_used_at: { type: string, format: date-time }
     OIDCError:
@@ -11769,6 +11875,55 @@ components:
         last_used_at: { type: [string, "null"], format: date-time, description: "Null when the passkey never signed in." }
         backup_eligible: { type: boolean, description: "The credential may be synced between devices." }
         backup_state: { type: boolean, description: "The credential is currently backed up." }
+    OpenIDConfiguration:
+      type: object
+      description: The provider metadata of OpenID Connect Discovery 1.0.
+      required:
+        - issuer
+        - authorization_endpoint
+        - token_endpoint
+        - userinfo_endpoint
+        - jwks_uri
+        - end_session_endpoint
+        - revocation_endpoint
+        - introspection_endpoint
+        - response_types_supported
+        - response_modes_supported
+        - grant_types_supported
+        - subject_types_supported
+        - id_token_signing_alg_values_supported
+        - token_endpoint_auth_methods_supported
+        - revocation_endpoint_auth_methods_supported
+        - introspection_endpoint_auth_methods_supported
+        - code_challenge_methods_supported
+        - scopes_supported
+        - claims_supported
+        - claims_parameter_supported
+        - request_parameter_supported
+        - request_uri_parameter_supported
+      properties:
+        issuer: { type: string }
+        authorization_endpoint: { type: string }
+        token_endpoint: { type: string }
+        userinfo_endpoint: { type: string }
+        jwks_uri: { type: string }
+        end_session_endpoint: { type: string }
+        revocation_endpoint: { type: string }
+        introspection_endpoint: { type: string }
+        response_types_supported: { type: array, items: { type: string } }
+        response_modes_supported: { type: array, items: { type: string } }
+        grant_types_supported: { type: array, items: { type: string } }
+        subject_types_supported: { type: array, items: { type: string } }
+        id_token_signing_alg_values_supported: { type: array, items: { type: string } }
+        token_endpoint_auth_methods_supported: { type: array, items: { type: string } }
+        revocation_endpoint_auth_methods_supported: { type: array, items: { type: string } }
+        introspection_endpoint_auth_methods_supported: { type: array, items: { type: string } }
+        code_challenge_methods_supported: { type: array, items: { type: string } }
+        scopes_supported: { type: array, items: { type: string } }
+        claims_supported: { type: array, items: { type: string } }
+        claims_parameter_supported: { type: boolean }
+        request_parameter_supported: { type: boolean }
+        request_uri_parameter_supported: { type: boolean }
     PasskeyCeremony:
       type: object
       required: [ceremony_id, options]
@@ -11781,7 +11936,7 @@ components:
         single use and expires after 5 minutes.
       properties:
         ceremony_id: { type: string }
-        options: { type: object }
+        options: { type: object, additionalProperties: true }
     LoginResponse:
       type: object
       required: [token, expires_at, user]
@@ -12719,6 +12874,109 @@ components:
             and every other platform, shows the state `unsupported`. The
             mount's state is the `export.mount` entry of
             `GET /api/v1/admin/schedules` (`mount`).
+        KOWNIP_SERVER_WEB_DIR:
+          type: [string, "null"]
+          description: The built web app to serve at /app/. Empty serves no web app. Applies after a restart.
+        KOWNIP_TRANSCODE_SEGMENT_DURATION_MS:
+          type: [integer, "null"]
+          minimum: 0
+          description: The transcoded segment length in milliseconds; 0 uses vod's default. Applies after a restart.
+        KOWNIP_SERVER_PUBLIC_URL:
+          type: [string, "null"]
+          description: The address people use to reach this server, such as https://media.example.com. Passkeys and signing in to other apps need an https address with a host name (or localhost); an IP address cannot have passkeys. Empty for none. A change applies at once.
+        KOWNIP_METADATA_LANGUAGE:
+          type: [string, "null"]
+          description: The language titles and overviews are fetched in, as a BCP 47 tag such as en-US. Both metadata servers use it; TVDB gets the matching three-letter code. Read at start; restart to change it.
+        KOWNIP_METADATA_COUNTRY:
+          type: [string, "null"]
+          description: The ISO 3166-1 country whose content rating titles are shown with, on either metadata server. Read at start; restart to change it.
+        KOWNIP_TRANSCODE_FFMPEG_PATH:
+          type: [string, "null"]
+          description: The ffmpeg binary. Unset, kownip uses the ffmpeg on PATH; set it empty to disable transcoding. Applies after a restart.
+        KOWNIP_TRANSCODE_WORK_DIR:
+          type: [string, "null"]
+          description: Where vod keeps transcoded segments; defaults to <data dir>/transcode. vod owns the contents. Applies at the next restart.
+        KOWNIP_TRANSCODE_CACHE_BYTES:
+          type: [integer, "null"]
+          minimum: 0
+          description: The finished-segment cache size in bytes; 0 uses vod's default. Applies after a restart.
+        KOWNIP_TRANSCODE_HWACCEL:
+          type: [string, "null"]
+          enum: ["none", videotoolbox, qsv, vaapi, nvenc, amf, rkmpp, v4l2m2m, null]
+          description: The GPU backend streams are encoded with; none turns hardware encoding off. The admin portal offers the backends vod's startup probe found usable (nvenc, amf, rkmpp and v4l2m2m are experimental). Applies to streams that start afterwards.
+        KOWNIP_TRANSCODE_HWACCEL_DEVICE:
+          type: [string, "null"]
+          description: The render node or GPU index, for example /dev/dri/renderD128; empty picks one. A new device is probed again in the background, and applies to streams that start afterwards.
+        KOWNIP_TRANSCODE_HWACCEL_DECODE:
+          type: [string, "null"]
+          enum: ["on", "off", null]
+          description: Decode and scale on the GPU as well as encode. Only VideoToolbox does this today. Applies to streams that start afterwards.
+        KOWNIP_TRANSCODE_HWACCEL_MAX_SESSIONS:
+          type: [integer, "null"]
+          minimum: 0
+          description: Concurrent hardware encodes before vod falls back to software; 0 means no limit. Applies to streams that start afterwards.
+        KOWNIP_TRANSCODE_HWACCEL_PREFER:
+          type: [string, "null"]
+          enum: [efficiency, speed, null]
+          description: efficiency prefers hardware to save CPU; speed prefers whichever encodes fastest. Applies to streams that start afterwards.
+        KOWNIP_ACCOUNTS_SESSION_TTL:
+          type: [string, "null"]
+          description: How long a sign-in session lasts without activity; activity renews it. Applies after a restart.
+        KOWNIP_ACCOUNTS_SESSION_MAX_AGE:
+          type: [string, "null"]
+          description: The longest a sign-in session lasts, counted from sign-in, however active. Applies after a restart.
+        KOWNIP_ACCOUNTS_COOKIE_SECURE:
+          type: [string, "null"]
+          enum: ["true", "false", null]
+          description: Whether the sign-in cookie is marked Secure; set true behind a TLS proxy. Applies after a restart.
+        KOWNIP_ACCOUNTS_SIGNIN_METHODS:
+          type: [string, "null"]
+          enum: [both, password, passkey, null]
+          description: "How people sign in: both (password or passkey), password (passkeys are off and none can be added; saved passkeys are kept), or passkey (password sign-in is refused). Passkeys need a public URL with a host name (https, or localhost). While they cannot work, passwords stay on. One-time sign-in codes work in every mode. You can choose passkey only after you add a passkey to your own account. A change applies at once."
+        KOWNIP_SIGNIN_ARTWORK:
+          type: [string, "null"]
+          enum: [forest, posters, null]
+          description: "The picture beside the sign-in form: forest (a photo that ships with kownip) or posters (up to 5 posters from your libraries, picked again every hour). Posters are shown to people who are not signed in. A library with fewer than 3 posters shows the forest photo. A change applies at once."
+        KOWNIP_SEARCH_ONLINE_FOR_USERS:
+          type: [string, "null"]
+          enum: ["true", "false", null]
+          description: Whether users who are not administrators may search the metadata providers online; administrators always may.
+        KOWNIP_SEARCH_ONLINE_PER_MINUTE:
+          type: [integer, "null"]
+          minimum: 0
+          description: Online searches one user may send to the providers per minute; cached answers do not count. 0 means no limit.
+        KOWNIP_SEARCH_METADATA_MAX_AGE:
+          type: [string, "null"]
+          description: How long stored provider metadata is kept before it is fetched again, or deleted when no library holds it. TMDB allows at most 6 months (4320h); longer values are capped.
+        KOWNIP_SEARCH_METADATA_MAX_SIZE:
+          type: [integer, "null"]
+          minimum: 0
+          description: The most space the images of stored provider data no library holds may use, in GB. The least recently used titles go first. 0 means no limit.
+        KOWNIP_SEARCH_ALIAS_LANGUAGES:
+          type: [string, "null"]
+          description: Comma-separated ISO 639-1 languages whose translated titles are searchable, besides each title's original language. Reindex search to apply it to existing titles.
+        KOWNIP_SEARCH_ALIAS_COUNTRIES:
+          type: [string, "null"]
+          description: Comma-separated ISO 3166-1 countries whose alternative titles are searchable. Reindex search to apply it to existing titles.
+        KOWNIP_ACQUISITION_REQUIRE_APPROVAL:
+          type: [string, "null"]
+          enum: ["true", "false", null]
+          description: Whether a request from a user who is not an administrator waits for an administrator to approve it before moss searches; an administrator's request never waits.
+        KOWNIP_METADATA_STILLS:
+          type: [string, "null"]
+          enum: [all, "off", null]
+          description: Full-size episode stills, shown in episode details. off keeps only the small ones.
+        KOWNIP_METADATA_STILLS_MAX_SIZE:
+          type: [integer, "null"]
+          minimum: 0
+          description: The most space full-size stills may use, in GB. The least recently viewed go first. 0 means no limit.
+        KOWNIP_METADATA_STILLS_MAX_AGE:
+          type: [string, "null"]
+          description: Full-size stills not viewed for this long are deleted, and downloaded again when someone opens them. 0 means keep them.
+        KOWNIP_METADATA_EPISODES_WITHOUT_FILES:
+          type: [string, "null"]
+          enum: [keep, "off", null]
+          description: keep lists every episode the provider knows, also the ones you do not have, and shows them as missing. off lists only the episodes that have a file, and switching to off deletes the details, stills and credits of the others.
     ScanResult:
       type: object
       description: |
@@ -13270,7 +13528,7 @@ components:
         overview: { type: string }
         air_date: { type: string }
         poster_url: { type: string }
-        episode_count: { type: integer, description: Episodes of the season, with or without a file. }
+        episode_count: { type: integer, description: "Episodes of the season, with or without a file." }
         available_count: { type: integer, description: Episodes of the season with a file. }
         added_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
@@ -13355,7 +13613,7 @@ components:
       type: object
       required: [series_id, season_number, number, title, availability, playable, files]
       properties:
-        id: { type: string, description: Absent unless the library holds the episode (a row exists, with or without a file). }
+        id: { type: string, description: "Absent unless the library holds the episode (a row exists, with or without a file)." }
         season_id: { type: string }
         series_id: { type: string }
         season_number: { type: integer }
@@ -14311,7 +14569,7 @@ components:
         id:
           type: string
           description: Test only. A saved indexer whose key is used when `api_key` is left out.
-        name: { type: string, maxLength: 100, description: Unique, ignoring case. }
+        name: { type: string, maxLength: 100, description: "Unique, ignoring case." }
         kind: { type: string, enum: [newznab, torznab] }
         base_url:
           type: string
@@ -14384,7 +14642,8 @@ components:
       type: object
       required: [id, name, kind, protocol, base_url, api_path, api_key_set, categories, extra_query,
                  priority, enable_automatic_search, enable_interactive_search, rss, minimum_seeders,
-                 limit_period, search_pages, cache_minutes, tags, caps, status, created_at, updated_at]
+                 query_limit, grab_limit, limit_period, search_pages, cache_minutes, download_client_id,
+                 tags, caps, status, created_at, updated_at]
       properties:
         id: { type: string }
         name: { type: string }
@@ -14400,12 +14659,12 @@ components:
         enable_interactive_search: { type: boolean }
         rss: { type: boolean, description: "The RSS sync reads this indexer." }
         minimum_seeders: { type: integer }
-        query_limit: { type: integer, description: Left out when there is no limit. }
-        grab_limit: { type: integer, description: Left out when there is no limit. }
+        query_limit: { type: integer, nullable: true, description: "`null` is no limit." }
+        grab_limit: { type: integer, nullable: true, description: "`null` is no limit." }
         limit_period: { type: string, enum: [day, hour] }
         search_pages: { type: integer }
         cache_minutes: { type: integer }
-        download_client_id: { type: string, description: Left out when grabs go to the first client of the protocol. }
+        download_client_id: { type: string, nullable: true, description: "`null`: grabs go to the first client of the protocol." }
         tags: { $ref: "#/components/schemas/TagList" }
         status: { $ref: "#/components/schemas/IndexerStatus" }
         caps:
@@ -14506,7 +14765,7 @@ components:
         id:
           type: string
           description: Test only. A saved client whose secret is used when `secret` is left out.
-        name: { type: string, maxLength: 100, description: Unique, ignoring case. }
+        name: { type: string, maxLength: 100, description: "Unique, ignoring case." }
         kind:
           type: string
           enum: [sabnzbd, nzbget, qbittorrent, transmission, deluge, usenet_blackhole, torrent_blackhole, torrent, usenet]
@@ -14518,7 +14777,7 @@ components:
           description: "Default: SABnzbd and qBittorrent 8080, NZBGet 6789, Transmission 9091, Deluge 8112."
         use_tls: { type: boolean, default: false }
         url_base: { type: string, maxLength: 1000, description: "A path prefix behind a reverse proxy (`/sabnzbd`)." }
-        username: { type: string, maxLength: 200, description: NZBGet, qBittorrent and Transmission. }
+        username: { type: string, maxLength: 200, description: "NZBGet, qBittorrent and Transmission." }
         secret:
           type: string
           maxLength: 500
@@ -14800,7 +15059,7 @@ components:
             required: [remote, local, readable]
             properties:
               remote: { type: string, description: The folder as the client reports it. }
-              local: { type: string, description: The folder as moss sees it, through the mappings. }
+              local: { type: string, description: "The folder as moss sees it, through the mappings." }
               readable: { type: boolean, description: Whether moss can list the local folder. }
         error: { $ref: "#/components/schemas/TestProblem" }
     DownloadItem:
@@ -14822,7 +15081,7 @@ components:
         remaining_bytes: { type: integer, nullable: true }
         eta_seconds: { type: integer, nullable: true }
         output_path: { type: string, nullable: true, description: As the client sees it. }
-        local_path: { type: string, nullable: true, description: As moss sees it, through the mappings. }
+        local_path: { type: string, nullable: true, description: "As moss sees it, through the mappings." }
         message: { type: string, nullable: true }
         seeding: { type: boolean, description: A completed torrent that is still seeding. }
         step: { type: string, nullable: true, description: "While `checking`, the step the engine is on, as a label (for example \"Checking articles\"); null otherwise." }
@@ -14944,7 +15203,7 @@ components:
       required: [titles, wanted, searched, grabbed, nothing_found, failed, skipped_recent, skipped_in_flight, titles_failed, grabs]
       properties:
         titles: { type: integer, description: Monitored titles looked at. }
-        wanted: { type: integer, description: Items to search, once the skips are taken out. }
+        wanted: { type: integer, description: "Items to search, once the skips are taken out." }
         searched: { type: integer, description: Items searched so far. }
         grabbed: { type: integer, description: Items a grab covers; each episode of a grabbed pack counts. }
         nothing_found: { type: integer, description: Items with nothing accepted or no results. }
@@ -14977,16 +15236,16 @@ components:
               items: { type: integer, description: Items it listed. }
               new_items: { type: integer, description: Items newer than the newest one read before. }
               message: { type: string, description: Why it was skipped or failed. }
-        items: { type: integer, description: Items listed, over every indexer. }
+        items: { type: integer, description: "Items listed, over every indexer." }
         new_items: { type: integer }
         skipped_read: { type: integer, description: Items read by an earlier sync. }
-        unmatched: { type: integer, description: New items that name no monitored title, or name one ambiguously. }
+        unmatched: { type: integer, description: "New items that name no monitored title, or name one ambiguously." }
         not_wanted: { type: integer, description: New items for a monitored title but no wanted item (or not for this indexer's tags). }
         matched: { type: integer, description: New items for a wanted item. }
-        searched: { type: integer, description: Wanted items (a film, an episode or a season) judged. }
-        grabbed: { type: integer, description: Of those, items a release was grabbed for. }
-        nothing_accepted: { type: integer, description: Of those, items no release was accepted for. }
-        failed: { type: integer, description: Of those, items whose accepted releases all failed to grab. }
+        searched: { type: integer, description: "Wanted items (a film, an episode or a season) judged." }
+        grabbed: { type: integer, description: "Of those, items a release was grabbed for." }
+        nothing_accepted: { type: integer, description: "Of those, items no release was accepted for." }
+        failed: { type: integer, description: "Of those, items whose accepted releases all failed to grab." }
         skipped_in_flight: { type: integer, description: Wanted items an open grab is for. }
         grabs:
           type: array
@@ -15007,8 +15266,8 @@ components:
         total: { type: integer, description: The title's live video files. }
         moved: { type: integer, description: Files this job moved. }
         unchanged: { type: integer, description: Files already in place (an earlier move got them there). }
-        failed: { type: integer, description: Files that could not move; at most 1, the job stops there. }
-        sidecars_moved: { type: integer, description: Other files that moved with the videos (subtitles, images, NFO, extras). }
+        failed: { type: integer, description: "Files that could not move; at most 1, the job stops there." }
+        sidecars_moved: { type: integer, description: "Other files that moved with the videos (subtitles, images, NFO, extras)." }
         folder_removed: { type: boolean, description: The old folder was emptied and removed. }
         files:
           type: array
@@ -15053,10 +15312,10 @@ components:
       required: [checked, healthy, missing, inconclusive, left, yielded]
       properties:
         checked: { type: integer, description: Files checked. }
-        healthy: { type: integer, description: Of those, files whose articles are all there. }
-        missing: { type: integer, description: Of those, files with articles gone (suspect or unhealthy). }
-        inconclusive: { type: integer, description: Of those, files the check could not decide. }
-        left: { type: integer, description: Files due but not checked (time up, or a stream opened). }
+        healthy: { type: integer, description: "Of those, files whose articles are all there." }
+        missing: { type: integer, description: "Of those, files with articles gone (suspect or unhealthy)." }
+        inconclusive: { type: integer, description: "Of those, files the check could not decide." }
+        left: { type: integer, description: "Files due but not checked (time up, or a stream opened)." }
         yielded: { type: boolean, description: An open stream stopped the job. }
     DownloadClientRedownloadJobResult:
       type: object
@@ -15084,7 +15343,7 @@ components:
           description: |
             `ok`: the folder is up to date. `error`: nothing, or not
             everything, was written (the job fails). `off`: the export is off.
-        message: { type: string, description: What happened, for people. }
+        message: { type: string, description: "What happened, for people." }
         written: { type: integer, format: int64, description: Files written (new or changed). }
         removed: { type: integer, format: int64, description: Stale `.strm` files removed. }
         errors:
@@ -15173,7 +15432,7 @@ components:
                   `indexer_limit`: it said its request limit is reached.
                   `query_limit`: its `query_limit` is used up.
               message: { type: string }
-              until: { type: string, format: date-time, nullable: true, description: When it may be asked again, if known. }
+              until: { type: string, format: date-time, nullable: true, description: "When it may be asked again, if known." }
         indexers_cached:
           type: array
           description: Indexers whose results came from the cache.
@@ -15308,7 +15567,7 @@ components:
         target:
           nullable: true
           allOf:
-            - $ref: "#/components/schemas/GrabTarget"
+            - $ref: "#/components/schemas/StoredGrabTarget"
         state:
           type: string
           enum: [grabbed, downloading, completed, importing, import_failed, imported, failed, lost, removed]
@@ -15516,8 +15775,44 @@ components:
             properties:
               number: { type: integer }
               title: { type: string }
-              absolute: { type: integer, description: The absolute number (anime), when known. }
-              id: { type: string, description: The episode row, when the grab was started from the library. }
+              absolute: { type: integer, description: "The absolute number (anime), when known." }
+              id: { type: string, description: "The episode row, when the grab was started from the library." }
+    StoredGrabTarget:
+      type: object
+      description: |
+        What a grab is for, as it is kept with the grab (see `GrabTarget`).
+      required: [kind, library_id, title, year, imdb_id, tmdb_id]
+      properties:
+        kind: { type: string, enum: [movie, episode] }
+        library_id: { type: string }
+        title: { type: string }
+        year: { type: integer, nullable: true }
+        imdb_id: { type: string, nullable: true }
+        tmdb_id: { type: integer, nullable: true }
+        tvdb_id: { type: integer, nullable: true, description: Episodes only. }
+        title_id: { type: string, description: The library row (see `GrabTarget`). }
+        folder: { type: string, description: The title folder under the library root that a request picked. }
+        tags: { $ref: "#/components/schemas/TagList" }
+        client_id: { type: string, description: The download client that a request picked. }
+        season: { type: integer, description: Episodes only. }
+        episodes:
+          type: array
+          description: Episodes only. Empty is the whole season.
+          items:
+            type: object
+            required: [number, title]
+            properties:
+              number: { type: integer }
+              season: { type: integer, description: "The episode's season, when it is not the season of the target." }
+              title: { type: string }
+              absolute: { type: integer, description: "The absolute number (anime), when known." }
+              alt:
+                type: array
+                items: { type: integer }
+                minItems: 2
+                maxItems: 2
+                description: The season and number in the other episode order of the series, when known.
+              id: { type: string, description: "The episode row, when the grab was started from the library." }
     TitleRequestInput:
       type: object
       required: [metadata_id]
@@ -15876,9 +16171,8 @@ components:
           year: "#/components/schemas/YearCondition"
           indexer_flag: "#/components/schemas/IndexerFlagCondition"
           release_type: "#/components/schemas/ReleaseTypeCondition"
-    NamingConfig:
+    NamingFields:
       type: object
-      additionalProperties: false
       properties:
         replace_illegal:
           type: boolean
@@ -15913,11 +16207,18 @@ components:
         episode_default_group:
           type: string
           description: The same for episode names.
+    NamingConfig:
+      description: The naming settings to store or to try. A field that is left out takes its default.
+      allOf:
+        - $ref: "#/components/schemas/NamingFields"
+      unevaluatedProperties: false
     NamingSettings:
       allOf:
-        - $ref: "#/components/schemas/NamingConfig"
+        - $ref: "#/components/schemas/NamingFields"
         - type: object
-          required: [tokens]
+          required: [replace_illegal, colon, multi_episode, movie_file, movie_folder, standard_episode,
+                     daily_episode, anime_episode, series_folder, season_folder, specials_folder,
+                     movie_default_group, episode_default_group, tokens]
           properties:
             tokens:
               type: object
@@ -15941,8 +16242,8 @@ components:
       required: [file_id, from, to, status, extras]
       properties:
         file_id: { type: string }
-        from: { type: string, description: The path now, relative to the library root. }
-        to: { type: string, description: The path after, relative to the library root. }
+        from: { type: string, description: "The path now, relative to the library root." }
+        to: { type: string, description: "The path after, relative to the library root." }
         status:
           type: string
           enum: [move, unchanged, collision, too_long, missing_metadata, unsafe]
