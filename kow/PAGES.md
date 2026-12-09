@@ -399,7 +399,7 @@ people carry a warning "No access" pill (`.pill.warn`, in `ListPage.css`).
   Created leaves the card and stays in table settings.
 - **Not built yet:** the Roles tab (roles, member counts, the libraries each unlocks; `Tabs` with a `?tab=`
   query, as Settings does) and sign-in. Per-library access is edited from the Libraries drawer.
-- **Data:** real admin routes. `apps/app/src/admin/api/users.ts` joins the server's separate lists (users, roles, each
+- **Data:** real admin routes. `apps/app/src/admin/api/queries/users.ts` joins the server's separate lists (users, roles, each
   user's roles, each library's access) into one `User` shape in a single shared `['directory']` query, so
   `useUsers` and `useRoles` never disagree. Create and update make a second call for roles. "Last seen" shows a
   dash until the server reports it (`MOSS-REQUESTS.md` item 15).

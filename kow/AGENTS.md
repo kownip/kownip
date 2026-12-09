@@ -28,7 +28,7 @@ An npm workspace rooted here (Node 22, npm). Install and run from the repo root.
     strip `/admin`. Use react-router's own for a path outside the portal (the sign-in page).
 - `packages/shared/` (`@kow/shared`): consumed as source. `src/index.ts` is the only public
   surface: tokens, material recipe, icons, fonts, base styles, primitive components, hooks,
-  sign-in pieces and the moss request base with generated `schema.d.ts`.
+  sign-in pieces and the typed moss client with generated `schema.d.ts`.
 - `api/`: the pinned moss OpenAPI spec. Never edit `moss-openapi.yaml`. Change moss, re-copy it
   (see `PIN.md`), then run `npm run gen:api`.
 - `design/`: approved prototypes. The Inter font in `packages/shared/src/assets/fonts` is a copy
@@ -44,6 +44,23 @@ reaches `src/admin/` only through that dynamic `import()` (a static import would
 main bundle; eslint enforces it). Both import shared only through `@kow/shared` (and
 `@kow/shared/styles.css`), never a file under it. Shared never imports the app. Put a
 component in shared when the app and admin both need it. Until then keep it where it is used.
+
+### Calls to moss
+
+Every call goes through the typed client `api` (`packages/shared/src/api/client.ts`). The path, the parameters, the body
+and the answer get their types from the generated `schema.d.ts`, so a field or path that moss renames fails the typecheck:
+
+```ts
+api.patch('/api/v1/admin/files/{id}', { path: { id }, body: { quality } })
+```
+
+- A call, its query key, its `queryOptions` and its mutations are in one file for each resource:
+  `apps/app/src/queries/` (client), `apps/app/src/admin/api/queries/` (portal), `packages/shared/src/api/` (both).
+  Screens and components import from there. eslint refuses `api`, `apiUrl` and `request` in other files.
+- Do not write a type for an answer. Use `components['schemas'][...]`, `ApiAnswer`, `ApiQuery` or `ApiBody`.
+- `apiUrl` gives the typed address of a GET that is not JSON: an event stream, a socket, a text file, a download.
+- When the spec and moss differ, fix the spec in moss. Until then keep the smallest cast at the call, with a comment that
+  says "Spec gap" and names the field. A body field with a `default` in the spec has a required type: use `Defaulted`.
 
 ## Build, test, run
 
