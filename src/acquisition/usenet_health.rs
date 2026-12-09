@@ -39,7 +39,7 @@ use crate::catalog::libraries::{delete_catalog_file, Invalidator, Removed};
 use crate::download::engine_usenet::{self, Server, UsenetEngine};
 use crate::download::{ClientKind, OnUnhealthy, Repair};
 use crate::platform::db::{self, Db};
-use crate::platform::tasks::{self, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure};
+use crate::platform::tasks::{self, Kind, Priority, Scheduler, TaskFailure};
 use crate::release::Protocol;
 use crate::storage::stream::{self, Marker};
 use crate::timestamp::{Duration, Timestamp, MINUTE};
@@ -1283,8 +1283,9 @@ fn decode(layout: &str) -> Result<FileMeta, String> {
 /// Adds the job's task kind to `scheduler`. Call it before the scheduler
 /// runs.
 pub fn register(scheduler: &Arc<Scheduler>, health: &Arc<UsenetHealth>) -> tasks::Result<()> {
+    let db = health.db().clone();
     let health = Arc::clone(health);
-    scheduler.register(Kind {
+    let kind = Kind {
         max_attempts: 1,
         no_progress: Duration(10 * MINUTE.0),
         ..Kind::new(KIND, move |_task, rt| {
@@ -1300,31 +1301,62 @@ pub fn register(scheduler: &Arc<Scheduler>, health: &Arc<UsenetHealth>) -> tasks
                     .map_err(|e| TaskFailure::plain(format!("usenet health: {e}")))?;
                 rt.report(tasks::to_raw(&result));
                 rt.set_result(|_| tasks::to_raw(&result)).await;
+                // A run that found every file it checked healthy leaves no
+                // history ([`Scheduler::start_timed`]).
+                if result.missing + result.inconclusive > 0 {
+                    rt.log(
+                        tasks::Level::Info,
+                        "found files that are not healthy",
+                        vec![
+                            ("missing", serde_json::json!(result.missing)),
+                            ("inconclusive", serde_json::json!(result.inconclusive)),
+                        ],
+                    );
+                }
                 Ok(())
             })
         })
-    })
+    };
+    scheduler.register(kind.with_work_check(move |_| {
+        let db = db.clone();
+        Box::pin(async move {
+            due(&db, Timestamp::now().0, 1)
+                .await
+                .map(|due| !due.is_empty())
+                .map_err(|e| format!("usenet health: cannot read due files: {e}"))
+        })
+    }))
 }
 
-/// Starts the job unless one is active.
-pub async fn start(scheduler: &Arc<Scheduler>) -> tasks::Result<bool> {
+/// The job: one check task.
+const JOB_RUN: crate::admin::schedules::OneTaskJob = crate::admin::schedules::OneTaskJob {
+    job: JOB,
+    key: JOB,
+    task: KIND,
+    level: Priority::Background,
+};
+
+/// What a timer's start did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Start {
+    /// A job started. It still leaves no history when every file it
+    /// checked was healthy.
+    Started,
+    /// The last job still runs.
+    Running,
+    /// No file is due: no job was created.
+    Idle,
+}
+
+/// The timer's start of the job, unless one is active.
+pub async fn start(scheduler: &Arc<Scheduler>) -> tasks::Result<Start> {
     if scheduler.store().active_job(JOB, JOB).await?.is_some() {
-        return Ok(false);
+        return Ok(Start::Running);
     }
-    scheduler
-        .start_job(
-            &JobSpec {
-                kind: JOB.to_string(),
-                key: JOB.to_string(),
-                subject: None,
-                priority: Priority::Background,
-                created_by: String::new(),
-                params: None,
-            },
-            vec![NewTask::new(KIND, JOB)],
-        )
-        .await?;
-    Ok(true)
+    Ok(match JOB_RUN.start_timed(scheduler).await? {
+        Some(_) => Start::Started,
+        None => Start::Idle,
+    })
 }
 
 /// The timer: seeds at start and when `wake` fires (after a scan); every
@@ -1344,13 +1376,7 @@ pub fn start_timer(
         &crate::schedule::Schedule::Every(EVERY),
         true,
     );
-    let run = crate::admin::schedules::OneTaskJob {
-        job: JOB,
-        key: JOB,
-        task: KIND,
-        level: Priority::Background,
-    };
-    schedules.set_runner(SCHEDULE_ID, run.runner(Arc::clone(&scheduler)));
+    schedules.set_runner(SCHEDULE_ID, JOB_RUN.runner(Arc::clone(&scheduler)));
     background.spawn("usenet.health", async move {
         if let Err(e) = health.seed(Timestamp::now().0).await {
             tracing::warn!(error = %e, "usenet health: cannot seed");
@@ -1371,20 +1397,20 @@ pub fn start_timer(
             }
             next = Timestamp::now().add(EVERY);
             let now = Timestamp::now().0;
-            let ready = async {
+            let seeded = async {
                 drain_misses(health.db(), now).await?;
-                health.seed(now).await?;
-                Ok::<_, db::Error>(!due(health.db(), now, 1).await?.is_empty())
+                health.seed(now).await
             }
             .await;
-            match ready {
-                Ok(false) => {}
-                Ok(true) => match start(&scheduler).await {
-                    Ok(true) => schedules.ran(SCHEDULE_ID),
-                    Ok(false) => tracing::debug!("usenet health: the last job still runs"),
-                    Err(e) => tracing::warn!(error = %e, "usenet health: cannot start the job"),
-                },
-                Err(e) => tracing::warn!(error = %e, "usenet health: cannot read due files"),
+            if let Err(e) = seeded {
+                tracing::warn!(error = %e, "usenet health: cannot seed");
+                continue;
+            }
+            match start(&scheduler).await {
+                Ok(Start::Started) => schedules.ran(SCHEDULE_ID),
+                Ok(Start::Idle) => {}
+                Ok(Start::Running) => tracing::debug!("usenet health: the last job still runs"),
+                Err(e) => tracing::warn!(error = %e, "usenet health: cannot start the job"),
             }
         }
     })

@@ -793,3 +793,56 @@ async fn the_timer_runs_every_hour() {
     assert_eq!(runs.load(Ordering::SeqCst), 2);
     cancel.cancel();
 }
+
+// --- timed passes (question 29 (a)) ------------------------------------------
+
+/// A scheduler with the export's kind, running until the token is cancelled.
+fn running_scheduler(
+    f: &Fixture,
+    export: &Arc<Export>,
+) -> (
+    Arc<Scheduler>,
+    CancellationToken,
+    tokio::task::JoinHandle<()>,
+) {
+    let s = Arc::new(Scheduler::new(
+        Arc::new(tasks::Store::new(f.db.db().clone())),
+        tasks::Options::default(),
+    ));
+    register(&s, export).expect("register");
+    let token = CancellationToken::new();
+    let run = {
+        let (s, token) = (Arc::clone(&s), token.clone());
+        tokio::spawn(async move {
+            s.run(token).await.expect("run");
+        })
+    };
+    (s, token, run)
+}
+
+async fn jobs(s: &Scheduler) -> Vec<Job> {
+    s.store().list_jobs(&[]).await.expect("jobs")
+}
+
+/// The first timed pass writes files and is kept; the next one changes
+/// nothing and leaves no job.
+#[tokio::test]
+async fn a_timed_pass_that_changed_nothing_leaves_no_job() {
+    let f = Fixture::new().await;
+    let key = f.key("u-admin").await;
+    let export = f.export(f.settings(&key, Files::All));
+    let (s, token, run) = running_scheduler(&f, &export);
+    for _ in 0..2 {
+        let job = export.tick(&s).await.expect("a job");
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            s.until_job_done(&job.id),
+        )
+        .await
+        .expect("the pass ends");
+    }
+    let kept = jobs(&s).await;
+    assert_eq!(kept.len(), 1, "only the pass that wrote files: {kept:?}");
+    token.cancel();
+    run.await.expect("join");
+}

@@ -721,30 +721,36 @@ impl Export {
         scheduler: &Arc<Scheduler>,
         created_by: &str,
     ) -> tasks::Result<(Job, bool)> {
-        let n = self.requested.fetch_add(1, Ordering::SeqCst) + 1;
         scheduler
             .start_job(
-                &JobSpec {
-                    kind: JOB.to_string(),
-                    key: JOB.to_string(),
-                    subject: None,
-                    priority: Priority::Background,
-                    created_by: created_by.to_string(),
-                    params: None,
-                },
-                vec![NewTask::new(KIND, &format!("{JOB}:{n}"))],
+                &spec(Priority::Background, created_by),
+                vec![self.next_task()],
             )
             .await
     }
 
+    /// The task of a new request.
+    fn next_task(&self) -> NewTask {
+        let n = self.requested.fetch_add(1, Ordering::SeqCst) + 1;
+        NewTask::new(KIND, &format!("{JOB}:{n}"))
+    }
+
     /// A timer pass: the job when the export is on, else the "off" status.
-    async fn tick(&self, scheduler: &Arc<Scheduler>) {
+    /// A timed pass that wrote and removed nothing leaves no history.
+    async fn tick(&self, scheduler: &Arc<Scheduler>) -> Option<Job> {
         if !self.settings().enabled {
             self.record(&Outcome::off());
-            return;
+            return None;
         }
-        if let Err(e) = self.request(scheduler, "").await {
-            tracing::warn!(error = %e, "strm export: cannot start the job");
+        match scheduler
+            .start_timed(&spec(Priority::Background, ""), vec![self.next_task()])
+            .await
+        {
+            Ok(started) => started.map(|(job, _)| job),
+            Err(e) => {
+                tracing::warn!(error = %e, "strm export: cannot start the job");
+                None
+            }
         }
     }
 
@@ -797,6 +803,18 @@ impl crate::admin::jobsapi::StrmStarter for Starter {
     }
 }
 
+/// The export job.
+fn spec(priority: Priority, created_by: &str) -> JobSpec {
+    JobSpec {
+        kind: JOB.to_string(),
+        key: JOB.to_string(),
+        subject: None,
+        priority,
+        created_by: created_by.to_string(),
+        params: None,
+    }
+}
+
 /// Adds the job's task kind to `scheduler`. Call it before the scheduler
 /// runs.
 pub fn register(scheduler: &Arc<Scheduler>, export: &Arc<Export>) -> tasks::Result<()> {
@@ -818,6 +836,18 @@ pub fn register(scheduler: &Arc<Scheduler>, export: &Arc<Export>) -> tasks::Resu
                 rt.set_result(|_| tasks::to_raw(&outcome)).await;
                 if outcome.state == "error" {
                     return Err(TaskFailure::plain(outcome.message));
+                }
+                // A pass that changed no file leaves no history when a timer
+                // started it ([`Scheduler::start_timed`]).
+                if outcome.written + outcome.removed > 0 {
+                    rt.log(
+                        tasks::Level::Info,
+                        "wrote .strm files",
+                        vec![
+                            ("written", serde_json::json!(outcome.written)),
+                            ("removed", serde_json::json!(outcome.removed)),
+                        ],
+                    );
                 }
                 Ok(())
             })

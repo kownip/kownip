@@ -536,47 +536,48 @@ impl FastStart {
         }
     }
 
-    /// Queues [`Self::wanted`]; returns how many tasks it asked for.
+    /// The timer's pass: queues [`Self::wanted`] as a timed job (none when
+    /// nothing is wanted, and no history when it stored nothing); returns
+    /// how many tasks it asked for.
     pub async fn queue(&self, scheduler: &Arc<Scheduler>) -> Result<usize, String> {
-        let (n, _) = self.queue_as(scheduler, Priority::Background, "").await?;
+        let tasks = self.wanted_tasks().await?;
+        let n = tasks.len();
+        scheduler
+            .start_timed(&spec(Priority::Background, ""), tasks)
+            .await
+            .map_err(|e| e.to_string())?;
         Ok(n)
     }
 
-    /// [`Self::queue`] at `priority` for `created_by`, with the job when
-    /// anything was wanted.
-    pub async fn queue_as(
+    /// "Run now": queues [`Self::wanted`] at `requested` for `created_by`,
+    /// with the job when anything was wanted.
+    pub async fn queue_for(
         &self,
         scheduler: &Arc<Scheduler>,
-        priority: Priority,
         created_by: &str,
     ) -> Result<(usize, Option<(tasks::Job, bool)>), String> {
-        let wanted = self.wanted().await?;
-        if wanted.is_empty() {
+        let tasks = self.wanted_tasks().await?;
+        if tasks.is_empty() {
             return Ok((0, None));
         }
-        let tasks: Vec<NewTask> = wanted
+        let n = tasks.len();
+        let started = scheduler
+            .start_job(&spec(Priority::Requested, created_by), tasks)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok((n, Some(started)))
+    }
+
+    async fn wanted_tasks(&self) -> Result<Vec<NewTask>, String> {
+        Ok(self
+            .wanted()
+            .await?
             .iter()
             .map(|q| NewTask {
                 payload: Some(serde_json::to_value(&q.want).expect("a payload is JSON")),
                 ..NewTask::new(KIND, &q.key())
             })
-            .collect();
-        let n = tasks.len();
-        let started = scheduler
-            .start_job(
-                &JobSpec {
-                    kind: JOB.to_string(),
-                    key: JOB.to_string(),
-                    subject: None,
-                    priority,
-                    created_by: created_by.to_string(),
-                    params: None,
-                },
-                tasks,
-            )
-            .await
-            .map_err(|e| e.to_string())?;
-        Ok((n, Some(started)))
+            .collect())
     }
 
     /// Fetches ahead one file: checks the switches again (they may have
@@ -647,6 +648,18 @@ impl FastStart {
     }
 }
 
+/// The download-ahead job.
+fn spec(priority: Priority, created_by: &str) -> JobSpec {
+    JobSpec {
+        kind: JOB.to_string(),
+        key: JOB.to_string(),
+        subject: None,
+        priority,
+        created_by: created_by.to_string(),
+        params: None,
+    }
+}
+
 /// Adds [`KIND`] and [`KIND_WARM`] to `scheduler`. Call it before the
 /// scheduler runs.
 pub fn register(scheduler: &Arc<Scheduler>, fast: &Arc<FastStart>) -> tasks::Result<()> {
@@ -677,6 +690,18 @@ fn register_kind(
                     .await
                     .map_err(|e| TaskFailure::plain(format!("fast start: {e}")))?;
                 rt.set_result(|_| tasks::to_raw(&outcome)).await;
+                // Only a fill is worth history: a timed pass whose files were
+                // all stored already leaves none ([`Scheduler::start_timed`]).
+                if let Outcome::Filled { bytes } = outcome {
+                    rt.log(
+                        tasks::Level::Info,
+                        "stored the start and end of a file",
+                        vec![
+                            ("file", serde_json::json!(want.file_id)),
+                            ("bytes", serde_json::json!(bytes)),
+                        ],
+                    );
+                }
                 Ok(())
             })
         })
@@ -757,7 +782,7 @@ pub fn start_timer(
                 let (fast, scheduler) = (Arc::clone(&fast), Arc::clone(&scheduler));
                 Box::pin(async move {
                     let (_, started) = fast
-                        .queue_as(&scheduler, Priority::Requested, &user)
+                        .queue_for(&scheduler, &user)
                         .await
                         .map_err(crate::admin::schedules::RunError::Failed)?;
                     Ok(started.into_iter().collect())

@@ -775,19 +775,55 @@ impl Scheduler {
         self.start_job_as(spec, seed, false).await
     }
 
-    /// [`Scheduler::start_job`] for a timer. When the job is new and ends
-    /// having found nothing to do (it succeeded, enqueued nothing more, wrote
-    /// no line to its stored log and no warning) it is deleted, so a frequent
-    /// timer does not push everything else out of the history. A failed run
-    /// is kept, but not when the last timed run of the same kind and key
-    /// failed with the same error. A start that is not timed (an admin's
-    /// "Run now") makes the job kept.
+    /// [`Scheduler::start_job`] for a timer, so that a frequent timer does
+    /// not push everything else out of the history.
+    ///
+    /// First, before any job row exists, each seed task's [`Kind::has_work`]
+    /// is asked; a task with nothing to do is dropped, and when no task is
+    /// left no job is created and the answer is `None`.
+    ///
+    /// Then, when the job is new and ends having found nothing to do (it
+    /// succeeded, enqueued nothing more, wrote no line to its stored log and
+    /// no warning) it is deleted: that covers work whose outcome is known only
+    /// by doing it (an RSS sync that grabbed nothing). A failed run is kept,
+    /// but not when the last timed run of the same kind and key failed with
+    /// the same error. A start that is not timed (an admin's "Run now") makes
+    /// the job kept.
     pub async fn start_timed(
         self: &Arc<Self>,
         spec: &JobSpec,
         seed: Vec<NewTask>,
-    ) -> Result<(Job, bool)> {
-        self.start_job_as(spec, seed, true).await
+    ) -> Result<Option<(Job, bool)>> {
+        let seed = self.with_work(seed).await;
+        if seed.is_empty() {
+            return Ok(None);
+        }
+        self.start_job_as(spec, seed, true).await.map(Some)
+    }
+
+    /// The tasks of `seed` that have work, by their kind's check.
+    async fn with_work(&self, seed: Vec<NewTask>) -> Vec<NewTask> {
+        let mut out = Vec::with_capacity(seed.len());
+        for task in seed {
+            let check = match self.inner.lock() {
+                Ok(inner) => inner.kinds.get(&task.kind).and_then(|k| k.has_work.clone()),
+                Err(_) => None,
+            };
+            let Some(check) = check else {
+                out.push(task);
+                continue;
+            };
+            match check(&task).await {
+                Ok(true) => out.push(task),
+                Ok(false) => {}
+                Err(e) => {
+                    tracing::warn!(kind = %task.kind, key = %task.key, error = %e,
+                        "tasks: cannot tell whether a timed task has work; it runs");
+                    out.push(task);
+                }
+            }
+        }
+        out
     }
 
     async fn start_job_as(
