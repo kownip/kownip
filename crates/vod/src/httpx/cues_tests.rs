@@ -1789,3 +1789,64 @@ fn cues_open_gop_real_fixture_matches_whole_file() {
     let name = path.file_name().unwrap().to_string_lossy().into_owned();
     cues_runs_match_whole_file(&root, &name);
 }
+
+/// Writes the open-GOP HEVC file of `cues_open_gop_hevc_keeps_every_frame`
+/// (`size` frames) to `dir/name`; `false` without ffmpeg or libx265.
+fn write_open_gop_hevc(dir: &std::path::Path, name: &str, size: &str) -> bool {
+    let Some(ffmpeg) = find_bin("ffmpeg") else {
+        return false;
+    };
+    let encoders = std::process::Command::new(&ffmpeg)
+        .args(["-hide_banner", "-encoders"])
+        .output()
+        .unwrap();
+    if !String::from_utf8_lossy(&encoders.stdout).contains(" libx265 ") {
+        return false;
+    }
+    let out = std::process::Command::new(&ffmpeg)
+        .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i"])
+        .arg(format!("testsrc2=size={size}:rate=24:duration=12"))
+        .args([
+            "-c:v",
+            "libx265",
+            "-preset",
+            "ultrafast",
+            "-x265-params",
+            "open-gop=1:keyint=48:min-keyint=48:scenecut=0:bframes=2:b-adapt=0:log-level=error",
+        ])
+        .arg(dir.join(name))
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    true
+}
+
+/// The end key's lead is read past a Cues window (`peek_key_lead`): at most
+/// one source read per segment beyond the window's own sequential reads.
+/// The window holds the end key's cluster head; one read from the end key's
+/// block on holds its leading pictures and the first trailing one.
+#[test]
+fn cues_end_key_peek_reads_once_per_segment() {
+    let dir = tempfile::tempdir().unwrap();
+    let name = "hevc_open_gop_peek.mkv";
+    if !write_open_gop_hevc(dir.path(), name, "1920x1080") {
+        return;
+    }
+    let root = dir.path().to_string_lossy().into_owned();
+    let (engine, _, access) = engine_with_access(&root, 0);
+    let playlist = format!("/hlsfmp4/{name}/index-v1.m3u8");
+    let count = segment_count(&engine, &playlist);
+    assert!(count >= 3, "{count} segments");
+    for i in 1..=count {
+        std::mem::take(&mut *access.lock().unwrap());
+        let path = format!("/hlsfmp4/{name}/seg-{i}-v1.m4s");
+        assert_eq!(get(&engine, &path).status, 200, "{path}");
+        let hints = std::mem::take(&mut *access.lock().unwrap());
+        let small = hints.iter().filter(|&&a| a == Access::Small).count();
+        assert!(small <= 1, "{path}: {hints:?}");
+    }
+}
