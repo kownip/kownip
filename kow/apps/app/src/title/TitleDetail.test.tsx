@@ -645,3 +645,24 @@ test('the episode menu ends with Details and Download, below the searches', () =
   expect(entries.map((e) => (e === 'separator' ? '—' : 'label' in e ? e.label : '?'))).toEqual(
     ['Play from beginning', 'Mark watched', '—', 'Search', 'Manual Search…', '—', 'Details…', 'Download'])
 })
+
+/** jsdom has no layout: the width of a row's actions is a function of how many labels are folded away. */
+function widenActionsBy(rowWidth: number, widths: number[]) {
+  const fold = (el: HTMLElement) => Number(el.dataset.fold ?? 0)
+  const scroll = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) { return this.classList.contains('td-acts') ? widths[fold(this)]! : 0 })
+  const client = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) { return this.classList.contains('td-acts') ? rowWidth : 0 })
+  onTestFinished(() => { scroll.mockRestore(); client.mockRestore() })
+}
+
+test.each([
+  ['fits as it is', 500, '0'],
+  ['folds Details first', 450, '1'],
+  ['then Subtitles', 380, '2'],
+  ['then Play', 320, '3'],
+  ['stops at the last fold when nothing fits', 100, '3'],
+])('wide: a selected episode row %s', async (_name, rowWidth, fold) => {
+  vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
+  widenActionsBy(rowWidth, [480, 430, 360, 300])
+  mount(twoSeasons, null)
+  await waitFor(() => expect(document.querySelector('.td-ep.is-sel .td-acts')).toHaveAttribute('data-fold', fold))
+})
