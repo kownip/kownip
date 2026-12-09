@@ -1,3 +1,4 @@
+import { withImageWidth } from './images'
 import { api, type ApiAnswer } from './client'
 import type { components } from './schema'
 import { clearStored, defineKey, readStored, writeStored } from '../storage'
@@ -25,10 +26,12 @@ export const searchCatalog = ({ q, kinds, libraryId, limit, cursor }: SearchPara
   // The kinds go in one value (`movie,series`).
   api.get('/api/v1/search', { query: { q, kind: kinds?.length ? [kinds.join(',')] : undefined, library_id: libraryId || undefined, limit: limit || undefined, cursor: cursor || undefined } })
 
-/** A poster URL a page can load: moss paths get the API base, provider URLs (discovery hits) stay as they are. */
-export function posterSrc(url: string | undefined, apiBase: string): string | undefined {
+/** A poster URL a page can load: moss paths get the API base, provider URLs (discovery hits) stay as they are. With
+    `width`, a moss picture is asked for at that width (see images.ts). */
+export function posterSrc(url: string | undefined, apiBase: string, width?: number): string | undefined {
   if (!url) return undefined
-  return /^https?:\/\//.test(url) ? url : `${apiBase}${url}`
+  const src = /^https?:\/\//.test(url) ? url : `${apiBase}${url}`
+  return width ? withImageWidth(src, width) : src
 }
 
 /** Asks moss to search the metadata providers (TMDB) for `q`. moss stores what they return, so later type-ahead

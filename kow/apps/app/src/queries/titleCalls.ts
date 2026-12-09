@@ -1,4 +1,4 @@
-import { ApiError, api, getConfig, posterSrc, type ApiAnswer, type components } from '@kow/shared'
+import { ApiError, api, getConfig, imageWidthFor, posterSrc, type ApiAnswer, type components } from '@kow/shared'
 
 /* The calls behind `titles.ts`: movies, series and episodes. They are a module of their own so that a test can replace
    them. */
@@ -59,7 +59,7 @@ export interface MoreTitle { id: string; title: string; year?: number; art: stri
 export async function loadMore(libraryId: string): Promise<MoreTitle[]> {
   const base = getConfig().apiBase
   const { items } = await api.get('/api/v1/libraries/{id}/titles', { path: { id: libraryId }, query: { limit: 24 } })
-  return items.map((t) => ({ id: t.id, title: t.title, year: t.year, kind: t.kind, art: t.poster_url ? `url("${posterSrc(t.poster_url, base)}") center / cover` : 'var(--surface)' }))
+  return items.map((t) => ({ id: t.id, title: t.title, year: t.year, kind: t.kind, art: t.poster_url ? `url("${posterSrc(t.poster_url, base, imageWidthFor(168))}") center / cover` : 'var(--surface)' }))
 }
 
 /** The files of a movie or an episode, and which of the two the item is. */

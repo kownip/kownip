@@ -134,6 +134,16 @@ test('waits for Continue watching before choosing the initial hero', async () =>
   expect(await screen.findByRole('region', { name: /Resume.*Ashfall Tapes/i })).toBeInTheDocument()
 })
 
+test('a card asks moss for a picture sized to its width', async () => {
+  const shelf = await home()
+  await screen.findByRole('heading', { name: 'Continue watching' })
+  const card = await shelf('Continue watching').findByRole('button', { name: /^Ashfall Tapes/ })
+  const image = card.querySelector<HTMLImageElement>('.hm-image')!
+  expect(image.getAttribute('src')).toMatch(/[?&]w=(320|640)$/)
+  expect(image.getAttribute('srcset')).toContain('w=1920 1920w')
+  expect(image.getAttribute('sizes')).toMatch(/^\d+(\.\d+)?px$/)
+})
+
 test('reveals Home artwork when it loads and falls back if it fails', async () => {
   const shelf = await home()
   await screen.findByRole('heading', { name: 'Continue watching' })

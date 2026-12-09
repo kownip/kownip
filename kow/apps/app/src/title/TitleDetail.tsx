@@ -4,9 +4,10 @@ import { Link, useNavigate, useSearchParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AudioIcon, BackIcon, CheckIcon, ChevronIcon, DisclosureChevronIcon, DotsIcon, Drawer, Hero, HeroActions, HeroButton, HeroDivider, HeroIconButton, HeroTitle, HeroMenu, HeroSelector, DownloadIcon, InfoIcon, Menu, PlayIcon, RefreshIcon, SearchIcon, SkeletonBar, SubtitlesIcon, UserIcon,
-  getConfig, isKeyboardInput, posterSrc, useAuth, useErrorToast, useToast, type components, type MenuEntry,
+  isKeyboardInput, useAuth, useErrorToast, useToast, type components, type MenuEntry,
   useOriginName,
 } from '@kow/shared'
+import { heroSrc, logoSrc, sheetStillSrc, thumbSrc } from './titleImages'
 import { TopBar } from '../home/HomePage'
 import { useHomeScopes } from '../home/homeScopes'
 import { ChromeProvider } from '../home/chrome'
@@ -394,7 +395,7 @@ function EpisodeRow({ ep, progress, eyebrow, selected, onSelect, onFocus, play, 
   const watched = !!progress?.watched
   const durationMs = (ep.runtime_s ?? 0) * 1000
   const from = resumeAt(progress ?? null)
-  const thumb = posterSrc(ep.thumb_url, getConfig().apiBase)
+  const thumb = thumbSrc(ep.thumb_url)
   const acts = useFoldedLabels(selected, `${partial ? left(progress) : ''}|${subtitle ?? ''}`)
   const entries = episodeMenu({ watched, playFromStart: () => playEp(0), toggleWatched: () => toggleWatched(ep.id, progress, durationMs, ep.series_id), onDetails, download: download(file), searches })
   return (
@@ -474,7 +475,7 @@ function MissingRow({ ep, selected, onSelect, onFocus, onDetails, monitor, searc
     <li id={`episode-${key}`} className={`td-ep is-missing${selected ? ' is-sel' : ''}${monitor?.unmonitored ? ' is-unmonitored' : ''}${acq ? ' has-acq' : ''}`} data-ep={key}>
       <span className="td-n">{ep.number}</span>
       {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- the title button beside it is the keyboard way to select */}
-      <div className="td-th" data-material="tile" style={{ background: art(`${ep.season_number}-${ep.number}`, posterSrc(ep.thumb_url, getConfig().apiBase)) }} onClick={onSelect} />
+      <div className="td-th" data-material="tile" style={{ background: art(`${ep.season_number}-${ep.number}`, thumbSrc(ep.thumb_url)) }} onClick={onSelect} />
       <div className="td-txt">
         <button type="button" className="td-pick" aria-expanded={selected} onClick={onSelect} onFocus={onFocus} onKeyDown={(event) => { if (event.key === ' ' && selected) { event.preventDefault(); onDetails() } }}>
           {aired && <span className="td-eyebrow">{ep.availability === 'unaired' ? 'Airs' : 'Aired'} {aired}</span>}
@@ -553,7 +554,7 @@ export function PhoneEpisodeRow({ ep, progress, onOpen, monitor, swipes = {}, ac
   const aired = airDate(ep.air_date)
   const status = ep.availability === 'unaired' ? (aired ? `Airs ${aired}` : 'Not aired yet') : 'Not downloaded'
   const key = owned ? ep.id : `${ep.season_number}-${ep.number}`
-  const still = art(key, posterSrc(ep.thumb_url, getConfig().apiBase))
+  const still = art(key, thumbSrc(ep.thumb_url))
   return (
     <SwipeRow className={`td-pep${owned ? '' : ' is-missing'}${watched ? ' is-watched' : ''}${monitor?.unmonitored ? ' is-unmonitored' : ''}`} data-ep={key} choices={swipes}>
       <button type="button" className="td-pep-btn" aria-haspopup="dialog" onClick={onOpen}>
@@ -600,7 +601,7 @@ export function EpisodeSheet({ ep, season, links, progress, eyebrow, play, onClo
   return (
     <Drawer variant="bottom" head="float" title={episodePlace(season, ep.number)} onClose={onClose} className="td-sheet">
       <div className="td-sheet-hero" data-drawer-grab>
-        <div className="td-sheet-still" aria-hidden="true" style={{ background: art(key, posterSrc(ep.still_url ?? ep.thumb_url, getConfig().apiBase)) }} />
+        <div className="td-sheet-still" aria-hidden="true" style={{ background: art(key, sheetStillSrc(ep.still_url ?? ep.thumb_url)) }} />
         <div className="td-sheet-copy">
           <p className="td-sheet-place" aria-hidden="true">{episodePlace(season, ep.number)}</p>
           <h3 className="td-sheet-title">{title}</h3>
@@ -723,7 +724,7 @@ function EpisodeDetails({ items, current, onStep, series, season, progress, play
   return (
     <Drawer variant="modal" head="float" title={`${episodePlace(season, ep.number)} · ${title}`} onClose={onClose} actions={actions} className="td-details-panel">
       <div className="td-hero">
-        <div className="td-hero-art"><div className="td-hero-img" style={{ background: art(episodeKey(ep), posterSrc(ep.still_url ?? ep.thumb_url, getConfig().apiBase)) }} /></div>
+        <div className="td-hero-art"><div className="td-hero-img" style={{ background: art(episodeKey(ep), heroSrc(ep.still_url ?? ep.thumb_url)) }} /></div>
         <div className="td-hero-txt">
           <p className="td-hero-place">{episodePlace(season, ep.number)}</p>
           <h3 className="td-hero-title">{title}</h3>
@@ -793,7 +794,7 @@ function SeasonDetails({ series, seasons, number, episodes, progress, play, onSt
   const tmdb = series.external_ids?.tmdb
   const links: Link[] = tmdb ? [{ label: 'TMDB', href: `https://www.themoviedb.org/tv/${encodeURIComponent(tmdb)}/season/${number}` }] : []
   // TMDB has posters for seasons, no backdrops: the season's poster is the picture, else the series backdrop.
-  const backdrop = posterSrc(season.poster_url ?? series.backdrop_url ?? series.poster_url, getConfig().apiBase)
+  const backdrop = heroSrc(season.poster_url ?? series.backdrop_url ?? series.poster_url)
   const tint = usePosterTint(backdrop)
   // The guide's seasons carry no credits; the series lists the seasons the library holds, with theirs.
   const stored = series.seasons.find((s) => s.number === number)
@@ -1186,8 +1187,8 @@ function TitleHero({ info, kind, library, collapsed, onToggle, more, children }:
   more: MenuEntry[]
 }) {
   const navigate = useNavigate()
-  const backdrop = posterSrc(info.backdrop_url ?? info.poster_url, getConfig().apiBase)
-  const logo = posterSrc(info.logo_url, getConfig().apiBase)
+  const backdrop = heroSrc(info.backdrop_url ?? info.poster_url)
+  const logo = logoSrc(info.logo_url)
   const rating = info.ratings[0]?.value
   const [open, setOpen] = useState(false)
   const disclosure = useRef<HTMLButtonElement>(null)
@@ -1279,8 +1280,8 @@ function TitleHero({ info, kind, library, collapsed, onToggle, more, children }:
     actions; then the overview cut to three lines (a tap opens the rest). The backdrop lags and dims as the page scrolls,
     as Home's hero does (useBackdropScroll). There is no poster. */
 export function PhoneTitleHeader({ info, kind, children }: { info: Movie | Series; kind: 'movie' | 'series'; children: ReactNode }) {
-  const backdrop = posterSrc(info.backdrop_url ?? info.poster_url, getConfig().apiBase)
-  const logo = posterSrc(info.logo_url, getConfig().apiBase)
+  const backdrop = heroSrc(info.backdrop_url ?? info.poster_url)
+  const logo = logoSrc(info.logo_url)
   const rating = info.ratings[0]?.value
   const [open, setOpen] = useState(false)
   const [logoFailed, setLogoFailed] = useState(false)

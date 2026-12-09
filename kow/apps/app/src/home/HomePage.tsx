@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {EmptyState, 
   AccountMenu, BrowseIcon, ChevronIcon, GlobeIcon, HeroActions, HeroButton, Hero, HeroTitle, HomeIcon, InfoIcon, Keycap, KownipMark, KownipWordmark, LibrariesIcon, LibraryIcon, PlayIcon, SearchIcon, SettingsIcon, SkeletonBar,
-  PosterArt, clearRecentSearches, getConfig, isKeyboardFocus, isKeyboardInput, placeOn, posterSrc, recentSearches, rememberSearch, searchHitPath, settingSuggestions,
+  PosterArt, clearRecentSearches, getConfig, isKeyboardFocus, isKeyboardInput, placeOn, imageSrcSet, imageWidthFor, posterSrc, recentSearches, rememberSearch, searchHitPath, settingSuggestions,
   useAuth, useErrorToast, useMagnifier, useToast, type SearchHit,
 } from '@kow/shared'
 import { ChromeProvider, useChrome, type Chrome } from './chrome'
@@ -19,7 +19,7 @@ import { prioritizeRow, scheduleRow } from './deferredRows'
 import { Popover } from './Popover'
 import { FINDER_SCALE, LARGE_LIST, fitSpot, getSpot, keptResults, resetSpot, setSpot, getLarge, toggleLarge, useLarge, useSpot, type Spot } from './finderSpot'
 import { MAX_ROW, art, type Title } from './model'
-import { readSize, type CardSize } from '../cardSize'
+import { cardCssWidth, readSize, type CardSize } from '../cardSize'
 import { TITLE_ART, openTitle, pendingCardShelf, rememberCardFocus, restoreCardFocus, shrinkName, type Origin } from '../title/transition'
 import { prefetchTitle } from '../title/prefetch'
 import { useLoadingId } from '../player/context'
@@ -27,7 +27,7 @@ import { SetItemAnswers, useRoomPlay } from '../lounge/roomPlay'
 import { useHomeScopes } from './homeScopes'
 import { LoungeWidget } from '../lounge/LoungeWidget'
 import { WindowPhoneChrome, usePhoneLayout } from '../phone/PhoneChrome'
-import { heroReadyQuery, seedHeroes, type ReadyHero } from './heroReady'
+import { heroBackdropSrc, heroLogoSrc, heroReadyQuery, seedHeroes, type ReadyHero } from './heroReady'
 import { continueQuery, heroArtQuery } from '../queries/titles'
 import { settingAreasQuery } from '../queries/search'
 import { loadSeriesProgress, type ContinueItem } from '../queries/titleCalls'
@@ -90,6 +90,7 @@ function Card({ t, wide, preview: hoverPreview, reveal, shelf, fade, heroCurrent
     return () => document.removeEventListener('kow:input-mode', reset)
   }, [])
   const poster = posterSrc(t.poster, getConfig().apiBase)
+  const cssWidth = cardCssWidth(readSize(), !!wide, phone)
   const status = imageState && imageState.url === poster ? imageState.status : undefined
   const style = { background: poster && status !== 'error' ? undefined : art() }
   useLayoutEffect(() => {
@@ -120,7 +121,7 @@ function Card({ t, wide, preview: hoverPreview, reveal, shelf, fade, heroCurrent
           {poster && status !== 'error' && <>
             {/* A loaded picture fades in over the skeleton, which fades out under it; then the skeleton goes. */}
             {status !== 'shown' && <span className="hm-image-loading sk" aria-hidden="true" />}
-            <img key={poster} ref={imageRef} className="hm-image" src={poster} alt="" loading={wide || heroCurrent ? 'eager' : 'lazy'} data-ready={status === 'loaded' || status === 'shown' ? status : undefined}
+            <img key={poster} ref={imageRef} className="hm-image" src={posterSrc(t.poster, getConfig().apiBase, imageWidthFor(cssWidth))} srcSet={imageSrcSet(poster)} sizes={`${cssWidth}px`} alt="" loading={wide || heroCurrent ? 'eager' : 'lazy'} data-ready={status === 'loaded' || status === 'shown' ? status : undefined}
               onLoad={() => setImageState((previous) => previous?.url === poster && previous.status === 'shown' ? previous : { url: poster, status: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'shown' : 'loaded' })}
               onAnimationEnd={() => setImageState((previous) => previous?.url === poster && previous.status === 'loaded' ? { url: poster, status: 'shown' } : previous)}
               onError={() => setImageState({ url: poster, status: 'error' })} />
@@ -284,7 +285,7 @@ function Billboard({ t, sectionRef, next, previous, onNext, onPrevious, slide, r
   return (
     <Hero sectionRef={sectionRef} slide={slide} label={`${r ? 'Resume' : 'Featured'} ${t.title}`} onNext={onNext} nextLabel={next ? `Next: ${next.title}` : undefined} onPrevious={onPrevious} previousLabel={previous ? `Previous: ${previous.title}` : undefined} art={ready.art} hue={t.hue} carouselPrevious={previous && <CarouselPreview t={previous} />} carouselNext={next && <CarouselPreview t={next} />}>
       {!r && <p className="hero-eyebrow">Just added</p>}
-      <Link className="hm-hero-title" to={`/title/${t.id}`}><HeroTitle key={logo} title={t.title} src={logo} /></Link>
+      <Link className="hm-hero-title" to={`/title/${t.id}`}><HeroTitle key={logo} title={t.title} src={heroLogoSrc(logo)} /></Link>
       <p className="hero-meta">{meta}</p>
       {r && <p className="hm-left"><i className="hm-bar-progress"><i style={{ width: `${r.pos * 100}%` }} /></i>{r.left}</p>}
       {/* The billboard keeps to the title's one-line tagline (TMDB's short description); the overview is on the title page. */}
@@ -302,8 +303,8 @@ function Billboard({ t, sectionRef, next, previous, onNext, onPrevious, slide, r
 
 function CarouselPreview({ t }: { t: Title }) {
   const { data } = useQuery(heroArtQuery(t))
-  const backdrop = posterSrc(data?.backdrop_url, getConfig().apiBase)
-  const logo = posterSrc(data?.logo_url, getConfig().apiBase)
+  const backdrop = heroBackdropSrc(posterSrc(data?.backdrop_url, getConfig().apiBase))
+  const logo = heroLogoSrc(posterSrc(data?.logo_url, getConfig().apiBase))
   return <><div className="hero-fill" style={{ '--hh': t.hue } as CSSProperties}><div className="hero-art hero-blur" style={{ background: backdrop ? `url("${backdrop}") center / cover` : art() }} /><div className="hero-art hero-wide-blur" style={{ background: backdrop ? `url("${backdrop}")` : art(), backgroundSize: '115% 100%', backgroundPosition: '35% center', backgroundRepeat: 'no-repeat' }} /><div className="hero-art hero-picture" style={{ background: backdrop ? `url("${backdrop}") right center / auto 100% no-repeat` : art() }} /><div className="hero-scrim" /></div><div className="hero-copy">{!t.resume && <p className="hero-eyebrow">Just added</p>}<HeroTitle title={t.title} src={logo} /><p className="hero-meta">{[t.resume?.label, t.year || undefined, t.genres.join(', ') || undefined].filter(Boolean).join(' · ')}</p></div></>
 }
 
@@ -322,7 +323,7 @@ const SETTINGS = ['Card size', 'Subtitles', 'Playback quality']
 /** One moss search hit: artwork, title, the second line moss composed, and the matched words of a field other
     than the title. */
 function SearchResult({ hit, onOpen }: { hit: SearchHit; onOpen: () => void }) {
-  const poster = posterSrc(hit.poster_url, getConfig().apiBase)
+  const poster = posterSrc(hit.poster_url, getConfig().apiBase, imageWidthFor(80))
   return (
     <button type="button" className="hm-hit" onClick={onOpen}>
       {poster
@@ -925,8 +926,7 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
             try {
               const detail = await client.fetchQuery(heroArtQuery(item))
               if (cancelled) return
-              const urls = [detail.backdrop_url, detail.logo_url]
-                .map((url) => posterSrc(url, getConfig().apiBase))
+              const urls = [heroBackdropSrc(posterSrc(detail.backdrop_url, getConfig().apiBase)), heroLogoSrc(posterSrc(detail.logo_url, getConfig().apiBase))]
                 .filter((url): url is string => !!url)
               await Promise.all(urls.map((url) => new Promise<void>((resolve) => {
                 const image = new Image()

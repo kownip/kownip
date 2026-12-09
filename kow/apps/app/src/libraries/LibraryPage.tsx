@@ -1,7 +1,7 @@
 import { useMemo, useState, type CSSProperties } from 'react'
 import { Link, Navigate, useParams, useSearchParams } from 'react-router'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
-import { CheckIcon, DotsIcon, Drawer, Menu, ErrorPanel, SlidersIcon, Select, SkeletonBar, Surface, getConfig, posterSrc, type MenuEntry, type components } from '@kow/shared'
+import { CheckIcon, DotsIcon, Drawer, Menu, ErrorPanel, SlidersIcon, Select, SkeletonBar, Surface, getConfig, imageWidthFor, posterSrc, type MenuEntry, type components } from '@kow/shared'
 import { AppShell } from '../AppShell'
 import { allTitlesQuery, libraryCollectionsQuery, libraryGenresQuery, type TitleSort } from '../queries/libraries'
 import { titleQuery } from '../queries/titles'
@@ -32,7 +32,7 @@ const letterOf = (title: string) => (/[a-z]/i.test(title.charAt(0)) ? title.char
 
 /** A title as a poster card that opens its page. Styled like a home poster; without art it is a tint with the title. */
 function TitleCard({ t }: { t: Title }) {
-  const art = t.poster_url ? posterSrc(t.poster_url, getConfig().apiBase) : undefined
+  const art = t.poster_url ? posterSrc(t.poster_url, getConfig().apiBase, imageWidthFor(220)) : undefined
   const style = art ? { backgroundImage: `url("${art}")`, backgroundSize: 'cover' } : undefined
   // The full title loads when the pointer or focus reaches the card, so its ⋯ menu is complete by the time it opens.
   const [wanted, setWanted] = useState(false)

@@ -1,15 +1,20 @@
 // The hero's details for a title: moss's detail, and the backdrop and the clear art loaded and decoded, so a page shows
 // them at once. Shared by the wide billboard and the phone hero.
 import { queryOptions, skipToken, type QueryClient } from '@tanstack/react-query'
-import { getConfig, posterSrc } from '@kow/shared'
+import { backdropImageWidth, getConfig, imageWidthFor, posterSrc, withImageWidth } from '@kow/shared'
 import { heroArtQuery } from '../queries/titles'
 import { readHomeCopy, type SavedHero } from './homeCopy'
 import type { Title } from './model'
 
-/** The hero's text, the art as a CSS background, and the clear art; `backdrop` and `logo` are loaded and decoded. */
+/** The hero's text, the art as a CSS background, and the clear art; `backdrop` and `logo` are the pictures' addresses with
+    no width (what the saved copy keeps), loaded and decoded at the widths `heroBackdropSrc` and `heroLogoSrc` give. */
 export type ReadyHero = { detail?: { tagline?: string; overview?: string }; art: string; logo?: string; backdrop?: string }
 
-const artOf = (backdrop?: string) => backdrop ? `url("${backdrop}") center / cover` : 'var(--ground)'
+/** The backdrop and the clear art of a title, asked of moss at the width this window draws them. */
+export const heroBackdropSrc = (url?: string) => withImageWidth(url, backdropImageWidth())
+export const heroLogoSrc = (url?: string) => withImageWidth(url, imageWidthFor(640))
+
+const artOf = (backdrop?: string) => backdrop ? `url("${heroBackdropSrc(backdrop)}") center / cover` : 'var(--ground)'
 
 export const heroReadyKey = (kind: Title['kind'] | undefined, id: string | undefined) => ['home-hero-ready', kind, id] as const
 
@@ -30,7 +35,7 @@ export async function prepareHero(client: QueryClient, t: Title): Promise<ReadyH
     image.onerror = () => finish(false)
     image.src = url
   })
-  const [hasBackdrop, hasLogo] = await Promise.all([load(backdrop), load(logo)])
+  const [hasBackdrop, hasLogo] = await Promise.all([load(heroBackdropSrc(backdrop)), load(heroLogoSrc(logo))])
   return { detail: detail && { tagline: detail.tagline, overview: detail.overview }, art: artOf(hasBackdrop ? backdrop : undefined), logo: hasLogo ? logo : undefined, backdrop: hasBackdrop ? backdrop : undefined }
 }
 

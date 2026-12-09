@@ -3,7 +3,7 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ApiError, Drawer, ErrorPanel, SlidersIcon, describeError, Panel, PosterGrid, SearchIcon, Segmented, ViewCardsIcon, ViewListIcon, getConfig,
-  posterSrc, titleMetadataQuery, rememberSearch, searchHitPath, useStored,
+  imageWidthFor, posterSrc, titleMetadataQuery, rememberSearch, searchHitPath, useStored,
   type SearchHit, type SearchKind,
 } from '@kow/shared'
 import { useLibraries } from '../home/useHomeRows'
@@ -40,7 +40,7 @@ function onlineProblem(error: unknown): string {
 }
 
 function Result({ hit, onOpen }: { hit: SearchHit; onOpen: () => void }) {
-  const poster = posterSrc(hit.poster_url, getConfig().apiBase)
+  const poster = posterSrc(hit.poster_url, getConfig().apiBase, imageWidthFor(80))
   return (
     <li>
       <button type="button" className="sr-hit" onClick={onOpen}>
