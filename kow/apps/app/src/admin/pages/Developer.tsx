@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { copyText, DownloadIcon, describeError, getConfig, PageHeader, Segmented, SettingsArea, SettingsGroup, SettingsRow, SettingsSection, SettingsTabs, useQueryTabs, useToast } from '@kow/shared'
-import { useLogStatus } from '../api/diagnostics'
+import { useLogStatus } from '../api/queries/logs'
 import { usePatchSettings, useSettings, type SettingsPatch } from '../api/queries/settings'
 import { Link } from '../router'
 import './pages.css'

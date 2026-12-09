@@ -11,7 +11,7 @@ import {
   useNow,
   useToast, EmptyState
 } from '@kow/shared'
-import { useDeleteIssue, useIssues, useSetIssueStatus, type Issue, type IssueStatus } from '../api/diagnostics'
+import { useDeleteIssue, useIssues, useSetIssueStatus, type Issue, type IssueStatus } from '../api/queries/issues'
 import { DataTable, type DataTableColumn } from '../components/DataTable'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
 import { ADMIN_TABLES } from '../storageKeys'

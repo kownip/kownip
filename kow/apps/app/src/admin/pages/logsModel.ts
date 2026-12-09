@@ -1,4 +1,4 @@
-import type { LogRow, LogStatus } from '../api/diagnostics'
+import type { LogRow, LogStatus } from '../api/queries/logs'
 
 /** A size in bytes as text: "512 KB", "3.4 MB". */
 export function bytes(n: number): string {

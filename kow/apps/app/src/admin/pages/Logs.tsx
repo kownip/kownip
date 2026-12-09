@@ -12,11 +12,10 @@ import {
   TextInput,
   copyText,
   downloadText,
-  getConfig,
   tabPanelId,
   useErrorToast, EmptyState, PageHeader
 } from '@kow/shared'
-import { EMPTY_FILTER, useLogFile, useLogFiles, useLogStatus, useLogs, type LogFilter, type LogRow } from '../api/diagnostics'
+import { EMPTY_FILTER, logFileHref, useLogFile, useLogFiles, useLogStatus, useLogs, type LogFilter, type LogRow } from '../api/queries/logs'
 import { usePatchSettings } from '../api/queries/settings'
 import { DataTable, type DataTableColumn } from '../components/DataTable'
 import { Pagination } from '../components/Pagination'
@@ -351,7 +350,7 @@ function FilesView() {
               <button type="button" className="btn" aria-pressed={open === f.name} onClick={() => setOpen(open === f.name ? undefined : f.name)}>
                 {open === f.name ? 'Hide' : 'View'}
               </button>
-              <a className="btn" href={`${getConfig().apiBase}/api/v1/admin/logs/files/${encodeURIComponent(f.name)}?download=1`} download={f.name}>
+              <a className="btn" href={logFileHref(f.name)} download={f.name}>
                 Download
               </a>
             </span>

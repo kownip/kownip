@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { ApiError, readEventStream, type SseEvent, type components } from '@kow/shared'
+import { ApiError, apiUrl, readEventStream, type SseEvent, type components } from '@kow/shared'
 
 type LiveLogEntry = components['schemas']['LiveLogEntry']
 
@@ -34,13 +34,14 @@ const RETRY_MS = [1000, 2000, 5000, 10000]
 
 /** The stream's path: one job's stored log, or the live task log, optionally narrowed to a job, task or level. */
 export function logStreamPath(target: LogTarget): string {
-  if (target.type === 'job') return `/api/v1/jobs/${encodeURIComponent(target.id)}/logs`
-  const params = new URLSearchParams()
-  if (target.type === 'job-live') params.set('job', target.id)
-  if (target.type === 'task') params.set('task', target.id)
-  if (target.level) params.set('level', target.level)
-  const q = params.toString()
-  return `/api/v1/admin/queue/logs/stream${q ? `?${q}` : ''}`
+  if (target.type === 'job') return apiUrl('/api/v1/jobs/{id}/logs', { path: { id: target.id } })
+  return apiUrl('/api/v1/admin/queue/logs/stream', {
+    query: {
+      job: target.type === 'job-live' ? target.id : undefined,
+      task: target.type === 'task' ? target.id : undefined,
+      level: target.level,
+    },
+  })
 }
 
 /** What to read: everything running (`all`), the live lines of one job (`job-live`) or task (`task`), or a job's

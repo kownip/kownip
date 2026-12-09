@@ -1,6 +1,6 @@
 import type { ErrorDescription } from './errors'
-import { recentFailures, request } from './request'
-import type { components } from './schema'
+import { api } from './client'
+import { recentFailures } from './request'
 
 /** What kow knows about itself, for a report or an issue. */
 export interface ClientInfo {
@@ -54,24 +54,17 @@ export function clientReport(error: ErrorDescription, opts: { admin: boolean; se
   return `${lines.join('\n')}\n`
 }
 
-export type DiagnosticsReport = components['schemas']['DiagnosticsReport']
-
 /** Admin only: the server's report for a request (its log rows, its job, the end of the log file). */
-export const getDiagnosticsReport = (requestId: string) =>
-  request<DiagnosticsReport>(`/api/v1/admin/diagnostics/report?request_id=${encodeURIComponent(requestId)}`)
+export const getDiagnosticsReport = (requestId: string) => api.get('/api/v1/admin/diagnostics/report', { query: { request_id: requestId } })
 
 /** Admin only: the server's report for a job. */
-export const getJobReport = (jobId: string) =>
-  request<DiagnosticsReport>(`/api/v1/admin/diagnostics/report?job=${encodeURIComponent(jobId)}`)
-
-export type IssueSent = components['schemas']['IssueSent']
+export const getJobReport = (jobId: string) => api.get('/api/v1/admin/diagnostics/report', { query: { job: jobId } })
 
 /** Sends the error to the admin as an issue. The server builds the report; kow sends only the id, the note and
     what it knows about itself. */
 export const sendIssue = (requestId: string, note: string, message: string) => {
   const client = clientInfo()
-  return request<IssueSent>('/api/v1/issues', {
-    method: 'POST',
+  return api.post('/api/v1/issues', {
     body: {
       request_id: requestId,
       ...(note.trim() ? { note: note.trim() } : {}),

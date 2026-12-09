@@ -4,7 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { PagesMount } from '../testMount'
 import { adminPath } from '../router'
-import { LOG_LINE_CAP } from '../api/logStream'
+import { LOG_LINE_CAP } from '../api/queries/logStream'
 
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
 const error = (status: number, code = 'internal') => json({ error: { code, message: 'private server detail' } }, status)
