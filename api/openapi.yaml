@@ -3930,6 +3930,30 @@ paths:
               schema: { $ref: "#/components/schemas/ImageUsage" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
+  /api/v1/admin/server/tls:
+    get:
+      operationId: getServerTls
+      summary: HTTPS status
+      description: |
+        What kownip's own HTTPS port does now, and the certificate it uses. It
+        describes the running server: a changed `KOWNIP_SERVER_TLS*` setting
+        shows here after the restart.
+
+        kownip reads the certificate and the key again every minute. When the
+        files on disk cannot be used, the certificate from before stays in use
+        and `load_error` says why; it is null again after the next good read.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The HTTPS status.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServerTls" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
   /api/v1/admin/transcode/hardware:
     get:
       operationId: getTranscodeHardware
@@ -14419,6 +14443,34 @@ components:
       properties:
         name: { type: string }
         path: { type: string, description: "Absolute and symlink-resolved; send it back as root_path." }
+    ServerTls:
+      description: Body of `getServerTls`.
+      type: object
+      required: [enabled, port, certificate, load_error]
+      properties:
+        enabled: { type: boolean, description: "The server serves HTTPS." }
+        port: { type: [integer, "null"], description: "The HTTPS port; null when HTTPS is off." }
+        certificate:
+          description: The certificate in use; null when HTTPS is off.
+          oneOf:
+            - $ref: "#/components/schemas/ServerCertificate"
+            - type: "null"
+        load_error:
+          type: [string, "null"]
+          description: |
+            Why the files on disk are not in use: the setting, the file and the
+            reason. Null when the last read was good or HTTPS is off.
+    ServerCertificate:
+      type: object
+      required: [subject, names, expires_at, loaded_at]
+      properties:
+        subject: { type: string, description: "Such as `CN=media.example.com`; empty when the certificate has none." }
+        names:
+          type: array
+          items: { type: string }
+          description: The host names and IP addresses the certificate is for.
+        expires_at: { type: string, format: date-time }
+        loaded_at: { type: string, format: date-time, description: "When kownip began to use it." }
     TranscodeHardware:
       description: Body of `getTranscodeHardware`.
       type: object

@@ -5,6 +5,38 @@ use serde_json::json;
 
 use super::world::World;
 use super::{get, patch, post, put, Report};
+use crate::platform::background::Background;
+use crate::platform::tls::{self, tests::TestCert};
+
+/// The HTTPS status while it is off, on, and on with files that do not fit.
+async fn tls(g: &super::Gate) {
+    let status = || get("/api/v1/admin/server/tls");
+    let off = g.send(status(), 200).await;
+    assert_eq!(off.json["enabled"], false);
+    let dir = g.env.scratch_dir("tls");
+    let files = TestCert::write(&dir, &["media.test"]);
+    let running = tls::Settings {
+        on: true,
+        http_addr: "127.0.0.1:0".into(),
+        port: 0,
+        cert: files.cert.clone(),
+        key: files.key.clone(),
+    };
+    let background = Background::new();
+    let started = g.env.app.tls.start(&running, &background).await;
+    let (_listener, certificate) = started.expect("start").expect("on");
+    let on = g.send(status(), 200).await;
+    assert_eq!(on.json["certificate"]["names"], json!(["media.test"]));
+    std::fs::write(&files.cert, "").expect("write");
+    certificate.reload();
+    let stale = g.send(status(), 200).await;
+    assert!(
+        stale.s("load_error").starts_with(tls::CERT),
+        "{}",
+        stale.json
+    );
+    background.close(std::time::Duration::ZERO).await;
+}
 
 pub(super) async fn run() -> Report {
     let w = World::build().await;
@@ -56,6 +88,7 @@ pub(super) async fn run() -> Report {
         .await;
     g.send(get("/api/v1/admin/search"), 400).await;
     g.send(get("/api/v1/admin/transcode/hardware"), 200).await;
+    tls(g).await;
     g.send(get("/api/v1/admin/tags"), 200).await;
     g.send(get("/api/v1/admin/library-profiles"), 200).await;
 

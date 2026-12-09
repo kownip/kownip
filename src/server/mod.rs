@@ -120,6 +120,8 @@ pub struct Deps {
     pub metrics: Arc<Registry>,
     /// The live trusted proxy list the client address resolver reads.
     pub trusted_proxies: Arc<TrustedProxies>,
+    /// HTTPS, for its status route.
+    pub tls: Arc<crate::platform::tls::Tls>,
     /// Who may read `/metrics`.
     pub scrape_access: Arc<ScrapeAccess>,
     /// The dashboard's process memory figures; `None` reports none.
@@ -611,6 +613,11 @@ impl Server {
         if let Some((registry, libraries)) = deps.schedules.clone() {
             crate::admin::schedules::Handler::new(registry, libraries).routes(&mut mux);
         }
+        routes(&mut mux, Arc::clone(&deps.tls)).add(
+            "GET /api/v1/admin/server/tls",
+            Level::Admin,
+            tls_status,
+        );
         if let Some(source) = deps.hardware_source.clone() {
             crate::admin::hardware::Handler::new(source).routes(&mut mux);
         }
@@ -1153,6 +1160,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         },
         metrics: Arc::clone(&app.metrics),
         trusted_proxies: Arc::clone(&app.trusted_proxies),
+        tls: Arc::clone(&app.tls),
         scrape_access: Arc::clone(&app.scrape_access),
         memory: Some(Arc::clone(&app.memory)),
         settings: Some(Arc::clone(&app.settings)),
@@ -1583,6 +1591,10 @@ struct SpecError(String);
 struct Scrape {
     registry: Arc<Registry>,
     access: Arc<ScrapeAccess>,
+}
+
+async fn tls_status(State(tls): State<Arc<crate::platform::tls::Tls>>) -> Response {
+    api::write_json(StatusCode::OK, &tls.status())
 }
 
 async fn metrics(

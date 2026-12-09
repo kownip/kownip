@@ -443,6 +443,7 @@ async fn routes() {
         "GET /api/v1/admin/fs",
         "GET /api/v1/admin/schedules",
         "POST /api/v1/admin/schedules/check",
+        "GET /api/v1/admin/server/tls",
         "GET /api/v1/admin/transcode/hardware",
         "GET /api/v1/admin/images/usage",
         "DELETE /api/v1/libraries/{id}",

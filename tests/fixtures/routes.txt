@@ -95,6 +95,7 @@ GET /api/v1/admin/series/{id}/files admin
 GET /api/v1/admin/series/{id}/history admin
 GET /api/v1/admin/series/{id}/monitoring admin
 GET /api/v1/admin/series/{id}/settings admin
+GET /api/v1/admin/server/tls admin
 GET /api/v1/admin/streams admin
 GET /api/v1/admin/tags admin
 GET /api/v1/admin/transcode/hardware admin
