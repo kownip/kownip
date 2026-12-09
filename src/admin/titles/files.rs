@@ -132,6 +132,8 @@ struct HistoryBody<'a> {
     episode: Option<Json>,
     source_title: Option<&'a str>,
     quality: Option<&'a str>,
+    /// The quality's display name, beside its key.
+    quality_name: Option<&'static str>,
     grab_id: Option<&'a str>,
     data: &'a Json,
     created_at: Timestamp,
@@ -147,6 +149,10 @@ fn history_body(r: &Record) -> HistoryBody<'_> {
             .map(|e| json!({ "id": e.id, "season": e.season, "number": e.number })),
         source_title: r.source_title.as_deref(),
         quality: r.quality.as_deref(),
+        quality_name: r
+            .quality
+            .as_deref()
+            .and_then(crate::release::Quality::name_of_key),
         grab_id: r.grab_id.as_deref(),
         data: &r.data,
         created_at: Timestamp(r.created_at),

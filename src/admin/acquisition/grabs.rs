@@ -135,6 +135,8 @@ pub(crate) struct GrabView<'a> {
     info_hash: Option<&'a str>,
     size: Option<u64>,
     quality: Option<&'a str>,
+    /// The quality's display name, beside its key.
+    quality_name: Option<&'static str>,
     custom_formats: &'a [MatchedFormat],
     languages: &'a [String],
     target: Option<&'a serde_json::Value>,
@@ -158,6 +160,10 @@ pub(crate) fn grab_view(g: &GrabRecord) -> GrabView<'_> {
         info_hash: g.info_hash.as_deref(),
         size: g.size,
         quality: g.quality.as_deref(),
+        quality_name: g
+            .quality
+            .as_deref()
+            .and_then(crate::release::Quality::name_of_key),
         custom_formats: &g.custom_formats,
         languages: &g.languages,
         target: g.target.as_ref(),

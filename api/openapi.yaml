@@ -11417,7 +11417,7 @@ components:
           description: Articles missing or damaged at the last check.
     HistoryEntry:
       type: object
-      required: [id, event, episode, source_title, quality, grab_id, data, created_at]
+      required: [id, event, episode, source_title, quality, quality_name, grab_id, data, created_at]
       properties:
         id: { type: string }
         event:
@@ -11433,6 +11433,7 @@ components:
             number: { type: integer, nullable: true }
         source_title: { type: string, nullable: true, description: The release or file name. }
         quality: { type: string, nullable: true, description: A quality key. }
+        quality_name: { type: string, nullable: true, description: "The quality's display name (`WEBDL-1080p` for `webdl-1080p`). Null when `quality` is null or not a quality moss knows." }
         grab_id: { type: string, nullable: true }
         data: { type: object, additionalProperties: true }
         created_at: { type: string, format: date-time }
@@ -16099,7 +16100,7 @@ components:
     Grab:
       type: object
       required: [id, client_id, client_name, client_item_id, protocol, indexer_id, release_title,
-                 guid, info_hash, size, quality, custom_formats, languages, target, state, message,
+                 guid, info_hash, size, quality, quality_name, custom_formats, languages, target, state, message,
                  created_at, updated_at, request_id]
       properties:
         id: { type: string }
@@ -16112,7 +16113,8 @@ components:
         guid: { type: string }
         info_hash: { type: string, nullable: true }
         size: { type: integer, nullable: true }
-        quality: { type: string, nullable: true }
+        quality: { type: string, nullable: true, description: A quality key. }
+        quality_name: { type: string, nullable: true, description: "The quality's display name (`WEBDL-1080p` for `webdl-1080p`). Null when `quality` is null or not a quality moss knows." }
         custom_formats:
           type: array
           description: The custom formats the release matched when it was grabbed, each with its score then. Empty for a grab made without them.
@@ -16245,7 +16247,7 @@ components:
         episodes_covered: { type: integer, nullable: true, description: "How many of `episodes_total` have a file in the library or an imported download of the request. Null when `episodes_total` is." }
     TitleAcquisitionGrab:
       type: object
-      required: [id, state, release_title, indexer_name, client_name, protocol, size, quality,
+      required: [id, state, release_title, indexer_name, client_name, protocol, size, quality, quality_name,
                  created_at, imported_at, message, live, client_error, can_pause, episodes, researching]
       properties:
         id: { type: string }
@@ -16261,7 +16263,8 @@ components:
         client_name: { type: string }
         protocol: { type: string, enum: [usenet, torrent] }
         size: { type: integer, nullable: true }
-        quality: { type: string, nullable: true }
+        quality: { type: string, nullable: true, description: A quality key. }
+        quality_name: { type: string, nullable: true, description: "The quality's display name (`WEBDL-1080p` for `webdl-1080p`). Null when `quality` is null or not a quality moss knows." }
         created_at: { type: string, format: date-time }
         message: { type: string, nullable: true }
         live:

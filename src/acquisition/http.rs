@@ -347,6 +347,8 @@ struct AcquisitionGrab<'a> {
     protocol: &'static str,
     size: Option<u64>,
     quality: Option<&'a str>,
+    /// The quality's display name, beside its key.
+    quality_name: Option<&'static str>,
     created_at: Timestamp,
     /// When the grab was imported; `None` unless its state is `imported`.
     imported_at: Option<Timestamp>,
@@ -1158,6 +1160,10 @@ async fn title_acquisition(
                     protocol: protocol_key(g.protocol),
                     size: g.size,
                     quality: g.quality.as_deref(),
+                    quality_name: g
+                        .quality
+                        .as_deref()
+                        .and_then(crate::release::Quality::name_of_key),
                     created_at: g.created_at,
                     // Nothing updates an imported grab after its import.
                     imported_at: imported.then_some(g.updated_at),

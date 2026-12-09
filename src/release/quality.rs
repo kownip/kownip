@@ -249,6 +249,14 @@ impl Quality {
         TABLE.iter().find(|r| r.key == key).map(|r| r.quality)
     }
 
+    /// The display name of the quality key `key` (`WEBDL-1080p` for
+    /// `webdl-1080p`), for answers that carry a key. People who are not
+    /// administrators cannot read the quality list, so the name travels
+    /// with the key. `None` for a key moss does not know.
+    pub fn name_of_key(key: &str) -> Option<&'static str> {
+        Quality::from_key(key).map(Quality::name)
+    }
+
     /// The built-in size limits, in MB per minute of runtime.
     pub fn default_limits(self) -> SizeLimits {
         let (min, preferred, max) = self.row().size;

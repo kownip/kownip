@@ -1175,6 +1175,11 @@ async fn grabs_are_sent_listed_and_refused() {
     assert_eq!(grab["state"], "grabbed");
     assert_eq!(grab["protocol"], "usenet");
     assert_eq!(grab["size"], 4294967296u64);
+    assert_eq!(grab["quality"], "webdl-1080p");
+    assert_eq!(
+        grab["quality_name"], "WEBDL-1080p",
+        "the name beside the key"
+    );
 
     let (status, list) = call(&app, Method::GET, uri, None, ADMIN).await;
     assert_eq!(status, StatusCode::OK);
