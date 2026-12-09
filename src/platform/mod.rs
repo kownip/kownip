@@ -4,6 +4,7 @@
 
 pub mod api;
 pub mod background;
+pub mod changes;
 pub mod config;
 pub mod db;
 #[cfg(test)]

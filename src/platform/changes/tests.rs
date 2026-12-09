@@ -1,0 +1,85 @@
+use tokio::sync::broadcast::error::TryRecvError;
+
+use super::*;
+use crate::platform::db::dbtest::open_test_db;
+
+fn ids(batch: &Batch) -> Vec<(Kind, &str)> {
+    batch.iter().map(|c| (c.kind, c.id.as_str())).collect()
+}
+
+#[test]
+fn an_admin_hears_everything_and_a_user_only_their_own() {
+    let admins = Audience::Admins;
+    let owner = Audience::Owner("u1".to_string());
+    assert!(admins.reaches("a", true));
+    assert!(owner.reaches("a", true));
+    assert!(!admins.reaches("u1", false));
+    assert!(owner.reaches("u1", false));
+    assert!(!owner.reaches("u2", false));
+}
+
+#[test]
+fn a_batch_names_each_change_once() {
+    let bus = Bus::new();
+    let mut rx = bus.subscribe();
+    bus.publish(vec![
+        Change::job("j1"),
+        Change::grab("g1"),
+        Change::job("j1"),
+        Change::request("r1", "u1"),
+    ]);
+    let batch = rx.try_recv().expect("a batch");
+    assert_eq!(
+        ids(&batch),
+        vec![(Kind::Job, "j1"), (Kind::Grab, "g1"), (Kind::Request, "r1")]
+    );
+    bus.publish(Vec::new());
+    assert_eq!(rx.try_recv().unwrap_err(), TryRecvError::Empty);
+}
+
+#[test]
+fn a_listener_that_falls_behind_is_told() {
+    let bus = Bus::with_backlog(2);
+    let mut rx = bus.subscribe();
+    for n in 0..3 {
+        bus.publish(vec![Change::job(format!("j{n}"))]);
+    }
+    assert!(matches!(rx.try_recv(), Err(TryRecvError::Lagged(1))));
+    assert_eq!(ids(&rx.try_recv().expect("j1")), vec![(Kind::Job, "j1")]);
+}
+
+#[tokio::test]
+async fn only_a_commit_publishes() {
+    let t = open_test_db().await;
+    let db = t.db();
+    let mut rx = db.changes().subscribe();
+
+    let mut tx = db.begin().await.expect("begin");
+    tx.announce(Change::job("rolled-back"));
+    tx.rollback().await.expect("rollback");
+
+    let mut tx = db.begin().await.expect("begin");
+    tx.announce(Change::job("dropped"));
+    drop(tx);
+
+    let mut tx = db.begin().await.expect("begin");
+    tx.announce(Change::job("j1"));
+    tx.announce(Change::request("r1", "u1"));
+    tx.commit().await.expect("commit");
+
+    let batch = rx.try_recv().expect("the commit's batch");
+    assert_eq!(ids(&batch), vec![(Kind::Job, "j1"), (Kind::Request, "r1")]);
+    assert_eq!(rx.try_recv().unwrap_err(), TryRecvError::Empty);
+}
+
+#[tokio::test]
+async fn a_clone_of_the_database_publishes_on_the_same_bus() {
+    let t = open_test_db().await;
+    let mut rx = t.db().changes().subscribe();
+    let clone = t.db().clone();
+    clone.announce(vec![Change::grab("g1")]);
+    assert_eq!(
+        ids(&rx.try_recv().expect("a batch")),
+        vec![(Kind::Grab, "g1")]
+    );
+}
