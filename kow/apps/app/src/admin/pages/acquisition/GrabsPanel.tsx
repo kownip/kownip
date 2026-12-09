@@ -1,3 +1,4 @@
+import '../AcquisitionDownloads.css'
 import { ErrorPanel, EmptyState } from '@kow/shared'
 import { Link } from '../../router'
 import { useRequest } from '../../api/queries/requests'
@@ -8,7 +9,7 @@ import { DOWNLOAD_PATH } from '../../components/navItems'
 import { type StatusTone, episodeLabel, episodeSort, statusWord, targetTitle } from './queueModel'
 import { QUEUE_TABLE } from './tables'
 import { useQueueRemove } from './useQueueRemove'
-import { requestTitle } from '../AcquisitionDownloads'
+import { requestTitle } from './requestModel'
 import { ACT_COLUMN, EPISODE_COLUMN, EpisodeCell, FORMATS_COLUMN, FormatsCell, QUALITY_COLUMN, QualityCell, QueueActions, QueueStatusCell, StatusCell, TITLE_COLUMN, TitleCell, formatScore, formatsTitle } from './DownloadCells'
 import { GRABBED_COLUMN } from './HistoryPanels'
 

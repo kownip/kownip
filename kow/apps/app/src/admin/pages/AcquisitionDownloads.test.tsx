@@ -1138,7 +1138,7 @@ test('the request settings change approval and a library default profile', async
 })
 
 test('requestTitle: the season, "all seasons" for a series request with no season, nothing for a film', async () => {
-  const { requestTitle } = await import('./AcquisitionDownloads')
+  const { requestTitle } = await import('./acquisition/requestModel')
   const r = { title: 'Ashfall', year: 2019, metadata_id: 's1', kind: 'episode', season: 2, episodes: [1, 2] } as Parameters<typeof requestTitle>[0]
   expect(requestTitle(r)).toBe('Ashfall (2019) · season 2 · episodes 1, 2')
   expect(requestTitle({ ...r, season: null, episodes: [] })).toBe('Ashfall (2019) · all seasons')
@@ -1304,7 +1304,7 @@ test('the queue shows a checking release as Verifying', async () => {
 })
 
 test('request states use the stage names; a wanted request reads Searching only while a search runs', async () => {
-  const { requestLabel } = await import('./AcquisitionDownloads')
+  const { requestLabel } = await import('./acquisition/requestModel')
   type R = Parameters<typeof requestLabel>[0]
   const r = (state: string, searching?: boolean) => ({ state, searching }) as unknown as R
   expect(requestLabel(r('pending'))).toBe('Waiting for approval')

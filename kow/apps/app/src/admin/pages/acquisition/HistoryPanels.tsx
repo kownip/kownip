@@ -1,3 +1,4 @@
+import '../AcquisitionDownloads.css'
 import { ErrorPanel, useErrorToast, useToast, EmptyState } from '@kow/shared'
 import { useHistory, useBlocklist, useDeleteBlocked, type Grab } from '../../api/queries/downloads'
 import { DataTable, type DataTableColumn } from '../../components/DataTable'

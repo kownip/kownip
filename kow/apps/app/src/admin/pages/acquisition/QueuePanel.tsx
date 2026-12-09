@@ -1,3 +1,4 @@
+import '../AcquisitionDownloads.css'
 import { ErrorPanel, EmptyState } from '@kow/shared'
 import { useDownloadQueue, type QueueEntry } from '../../api/queries/downloads'
 import { DataTable, type DataTableColumn } from '../../components/DataTable'

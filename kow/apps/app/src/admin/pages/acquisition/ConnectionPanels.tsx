@@ -1,3 +1,4 @@
+import '../AcquisitionDownloads.css'
 import { useState, type FormEvent } from 'react'
 import { AddIcon, ApiError, DownloadIcon, Drawer, ErrorPanel, PlayIcon, SkeletonBar, Surface, useErrorToast, useToast, EmptyState } from '@kow/shared'
 import { canResume, indexerPause, useIndexers, useResumeIndexer, type Indexer } from '../../api/queries/indexers'

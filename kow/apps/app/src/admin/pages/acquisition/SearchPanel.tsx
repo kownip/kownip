@@ -1,3 +1,4 @@
+import '../AcquisitionDownloads.css'
 import { useState, type FormEvent } from 'react'
 import { ApiError, InfoIcon, SearchIcon, Segmented, Select, Surface, TextInput, useErrorToast, useToast } from '@kow/shared'
 import { Link } from '../../router'
