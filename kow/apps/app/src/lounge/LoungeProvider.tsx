@@ -101,7 +101,7 @@ export function LoungeProvider({ url, deviceId, passOnly: passOnlyProp, onUnauth
       },
     }
     socket.connect()
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- the runtime exists only after mount
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the driver belongs to the socket of this effect: one made during render would open a socket for a render that React drops
     setDriver(d)
     return () => {
       d?.dispose()
