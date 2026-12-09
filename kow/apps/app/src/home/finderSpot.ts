@@ -17,7 +17,6 @@ export function setSpot(next: Spot) {
   listeners.forEach((fn) => fn())
 }
 export const resetSpot = () => setSpot(HOME)
-export const isMoved = (s: Spot) => s !== HOME
 export const useSpot = () => useSyncExternalStore(subscribe, getSpot)
 
 let large = false

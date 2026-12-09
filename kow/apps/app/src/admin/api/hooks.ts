@@ -1,7 +1,7 @@
-import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { useEffect, useRef, useState } from 'react'
-import { useToast, ApiError, describeError, POLL, pollWhile, dashboardKeys, jobKeys, jobTaskKeys, jobsKeys, librariesQuery, libraryKeys, useJob as useSharedJob, queueKeys, scanKeys, serverInfoKeys, titleMetadataKeys, titleMetadataQuery } from '@kow/shared'
-import { type Job, type Library, type LibraryFileState, type LibraryFiles, type JobStarted, type TaskState, type Title, type TitlesPage, cancelJob, listLibraryFiles, promoteJob, refreshTitleMetadata, reindexSearch, retryTask, createLibrary, deleteLibrary, getJobLogs, getSettings, getTranscodeHardware, type TranscodeHardware, importLibraries, listDirectories, previewLibraryImport, listTitles, patchSettings, refreshLibraryMetadata, scanLibrary, updateLibrary } from './client'
+import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { useEffect, useRef } from 'react'
+import { useToast, ApiError, describeError, POLL, pollWhile, dashboardKeys, jobKeys, jobTaskKeys, jobsKeys, librariesQuery, libraryKeys, useJob as useSharedJob, queueKeys, scanKeys, serverInfoKeys } from '@kow/shared'
+import { type Job, type JobStarted, type TaskState, cancelJob, promoteJob, reindexSearch, retryTask, createLibrary, deleteLibrary, getJobLogs, getSettings, getTranscodeHardware, type TranscodeHardware, importLibraries, listDirectories, previewLibraryImport, patchSettings, refreshLibraryMetadata, scanLibrary, updateLibrary } from './client'
 import { dashboardQuery, jobTasksQuery, jobsQuery, latestScanQuery, schedulerQueueQuery, taskKeys, taskQuery } from './queries/jobs'
 import { useRefreshInterval } from '../prefs'
 import { jobsChanged, librariesChanged } from '../../changed'
@@ -9,75 +9,6 @@ import { jobsChanged, librariesChanged } from '../../changed'
 /** The libraries. No timer: they change when an admin edits them, and when a scan ends (see `useLatestScans`). */
 export function useLibraries() {
   return useQuery(librariesQuery())
-}
-
-export const TITLES_PAGE_SIZE = 25
-
-/** Page sizes the items page offers, in order; `all` is unlimited. */
-export const TITLE_PAGE_SIZES = [25, 50, 100, 200, 'all'] as const
-export type TitlePageSize = (typeof TITLE_PAGE_SIZES)[number]
-
-/** moss's per-request ceiling used while walking every cursor page for "Unlimited". */
-const UNLIMITED_FETCH_SIZE = 200
-/** A defensive stop for "Unlimited": never fetch more pages than this, even if moss keeps a cursor. */
-const UNLIMITED_MAX_PAGES = 200
-/** A defensive stop for "Unlimited": never accumulate more items than this. */
-export const UNLIMITED_MAX_ITEMS = 40000
-
-/** The accumulated result of walking every cursor page for "Unlimited"; `capped` marks a defensive stop. */
-interface UnlimitedTitles extends TitlesPage {
-  capped: boolean
-}
-
-async function listAllTitles(library: Library, q: string): Promise<UnlimitedTitles> {
-  const items: Title[] = []
-  let cursor: string | undefined
-  let pages = 0
-  while (true) {
-    const page = await listTitles(library, { q, cursor, limit: UNLIMITED_FETCH_SIZE })
-    items.push(...page.items)
-    pages += 1
-    cursor = page.next_cursor ?? undefined
-    if (cursor === undefined) return { items, next_cursor: null, capped: false }
-    if (pages >= UNLIMITED_MAX_PAGES || items.length >= UNLIMITED_MAX_ITEMS) {
-      return { items, next_cursor: null, capped: true }
-    }
-  }
-}
-
-/** A library's titles. A page at a time by default: moss's cursors are opaque, so the pager keeps the cursor
-    of every page it has been to — `next` follows the page's `next_cursor`, `prev` goes back down the stack.
-    A new library, search or page size starts again at the first page. With `pageSize === 'all'` it walks every
-    cursor page once and returns the whole list (with a defensive cap). */
-export function useLibraryTitles(library: Library | undefined, q: string, pageSize: TitlePageSize = TITLES_PAGE_SIZE) {
-  const unlimited = pageSize === 'all'
-  const scope = `${library?.id ?? ''}|${q}|${pageSize}`
-  const [state, setState] = useState<{ scope: string; cursors: (string | undefined)[] }>({ scope, cursors: [undefined] })
-  if (state.scope !== scope) setState({ scope, cursors: [undefined] })
-  const cursors = state.scope === scope ? state.cursors : [undefined]
-  const cursor = cursors[cursors.length - 1]
-  const query = useQuery({
-    queryKey: ['library-titles', library?.id, q, pageSize, cursor],
-    enabled: library !== undefined,
-    queryFn: unlimited
-      ? () => listAllTitles(library as Library, q)
-      : () => listTitles(library as Library, { q, cursor, limit: pageSize as number }),
-    placeholderData: keepPreviousData,
-  })
-  const nextCursor = query.data?.next_cursor ?? undefined
-  return {
-    query,
-    pageSize,
-    unlimited,
-    /** True when "Unlimited" stopped at the defensive cap before moss's last page. */
-    capped: unlimited && (query.data as UnlimitedTitles | undefined)?.capped === true,
-    /** 1-based. */
-    pageNumber: cursors.length,
-    hasPrev: !unlimited && cursors.length > 1,
-    hasNext: !unlimited && nextCursor !== undefined,
-    next: () => { if (!unlimited && nextCursor !== undefined) setState({ scope, cursors: [...cursors, nextCursor] }) },
-    prev: () => setState({ scope, cursors: cursors.slice(0, -1) }),
-  }
 }
 
 export function useJobs() {
@@ -331,20 +262,6 @@ export function useUpdateLibrary() {
   })
 }
 
-export function useDeleteLibrary() {
-  const queryClient = useQueryClient()
-  const toast = useToast()
-  return useMutation({
-    mutationFn: ({ id, deleteFiles }: { id: string; deleteFiles?: boolean }) => deleteLibrary(id, deleteFiles),
-    onSuccess: (_result, { id: libraryId }) => {
-      toast('Library removed.')
-      librariesChanged(queryClient)
-      invalidateLibraryData(queryClient, libraryId)
-    },
-    onError: (error) => toast(mutationMessage(error, 'delete')),
-  })
-}
-
 /** One library that a batch call could not apply to, with the reason moss gave. */
 export interface BulkFailure {
   id: string
@@ -539,60 +456,3 @@ export function useSchedulerQueue(enabled = true) {
   return useQuery({ ...schedulerQueueQuery(), refetchInterval: refresh, enabled })
 }
 
-/** A library's files with no probe result, one page at a time; `more` appends the next page. */
-export function useLibraryFiles(libraryId: string | undefined, state: LibraryFileState) {
-  const queryClient = useQueryClient()
-  const key = ['library-files', libraryId, state]
-  const first = useQuery({
-    queryKey: key,
-    queryFn: () => listLibraryFiles(libraryId ?? '', { state }),
-    enabled: libraryId !== undefined,
-  })
-  const [extra, setExtra] = useState<{ scope: string; pages: LibraryFiles[]; busy: boolean; error: boolean }>({ scope: '', pages: [], busy: false, error: false })
-  const scope = `${libraryId}|${state}|${first.dataUpdatedAt}`
-  const pages = extra.scope === scope ? extra.pages : []
-  const last = pages.length ? pages[pages.length - 1] : first.data
-  const items = [...(first.data?.items ?? []), ...pages.flatMap((p) => p.items)]
-  return {
-    query: first,
-    items,
-    total: first.data?.total,
-    hasMore: !!last?.next_after,
-    loadingMore: extra.scope === scope && extra.busy,
-    moreError: extra.scope === scope && extra.error,
-    more: async () => {
-      if (!libraryId || !last?.next_after) return
-      setExtra({ scope, pages, busy: true, error: false })
-      try {
-        const next = await queryClient.fetchQuery({
-          queryKey: [...key, last.next_after],
-          queryFn: () => listLibraryFiles(libraryId, { state, after: last.next_after }),
-          staleTime: 0,
-        })
-        setExtra({ scope, pages: [...pages, next], busy: false, error: false })
-      } catch {
-        setExtra({ scope, pages, busy: false, error: true })
-      }
-    },
-  }
-}
-
-/** One title's stored provider record. */
-export function useTitleMetadata(id: string | undefined) {
-  return useQuery(titleMetadataQuery(id))
-}
-
-/** Refresh one title now: moss queues a task per movie or series that uses the record. */
-export function useRefreshTitle() {
-  const queryClient = useQueryClient()
-  const toast = useToast()
-  return useMutation({
-    mutationFn: refreshTitleMetadata,
-    onSuccess: ({ queued }, id) => {
-      toast(queued === 1 ? 'Refresh queued.' : `Refresh queued for ${queued} titles.`)
-      void queryClient.invalidateQueries({ queryKey: queueKeys.all })
-      void queryClient.invalidateQueries({ queryKey: titleMetadataKeys.one(id) })
-    },
-    onError: (error) => toast(mutationMessage(error, 'title')),
-  })
-}

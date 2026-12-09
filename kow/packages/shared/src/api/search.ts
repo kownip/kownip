@@ -9,9 +9,6 @@ import { STORAGE_KEYS } from '../storageKeys'
 export type SearchKind = 'movie' | 'series' | 'episode' | 'library' | 'setting'
 
 export type SearchHit = components['schemas']['SearchHit']
-/** How the query matched: the whole title, its start, the start of each word, or another field. */
-export type SearchTier = SearchHit['tier']
-export type SearchSegment = components['schemas']['SnippetSegment']
 export type ProviderStatus = components['schemas']['ProviderStatus']
 export type TitleMetadata = components['schemas']['TitleMetadata']
 export type AdminSearchHit = components['schemas']['AdminSearchHit']

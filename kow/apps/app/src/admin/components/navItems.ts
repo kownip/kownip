@@ -5,7 +5,7 @@ import {
 } from '@kow/shared'
 
 export { JOBS_PATH, NAV_GROUPS, NAV_GROUP_LABELS, type NavItem } from '../../systemNav'
-import { JOBS_PATH, NAV_GROUPS } from '../../systemNav'
+import { JOBS_PATH } from '../../systemNav'
 
 export const JOBS_SETTINGS = '/jobs/settings'
 
@@ -18,13 +18,6 @@ export const DEFAULT_PRIMARY: string[] = ['/dashboard', '/library', '/requests',
 export const PHONE_PRIMARY: string[] = ['/dashboard']
 
 export const MORE_PATH = '/more'
-
-/** True when the current page is reached through More rather than a tab. */
-export const isMorePath = (pathname: string, primary: ReadonlySet<string>) =>
-  pathname === MORE_PATH ||
-  NAV_GROUPS.flat().some(
-    (item) => !primary.has(item.to) && (pathname === item.to || pathname.startsWith(`${item.to}/`)),
-  )
 
 /** The Library page, and the settings view its gear opens. */
 export const LIBRARY_PATH = '/library'

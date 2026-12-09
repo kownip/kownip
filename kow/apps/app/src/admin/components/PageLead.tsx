@@ -44,13 +44,3 @@ export const pageLead = (id: PageLeadId) => ({ lead: PAGE_LEADS[id].description,
 export function PageLead({ id, description }: { id: PageLeadId; description?: ReactNode }) {
   return <PageHeaderLead lead={description ?? PAGE_LEADS[id].description} summary={PAGE_LEADS[id].summary} />
 }
-
-/** The lead of each page in the admin nav and each section page (`SECTION_PAGES`), by route. A route here with no entry
-    in PAGE_LEADS would show a title with nothing under it on a phone; a test checks that every route has one. */
-export const ROUTE_LEADS: Record<string, PageLeadId> = {
-  '/dashboard': 'dashboard', '/library': 'library', '/library/settings': 'library.settings',
-  '/requests': 'requests', '/requests/settings': 'requests.settings',
-  '/releases': 'releases.search', '/releases/profiles': 'releases.profiles', '/releases/formats': 'releases.formats', '/releases/sizes': 'releases.sizes',
-  '/download': 'download.queue', '/download/history': 'download.history', '/download/blocklist': 'download.blocklist', '/download/indexers': 'download.indexers', '/download/clients': 'download.clients',
-  '/users': 'users', '/apps': 'apps', '/apps/keys': 'apps.keys', '/apps/strm': 'apps.strm', '/apps/webdav': 'apps.webdav', '/apps/mount': 'apps.mount', '/playback': 'playback', '/settings': 'settings', '/jobs': 'jobs', '/jobs/settings': 'jobs.settings', '/issues': 'issues', '/logs': 'logs', '/developer': 'developer',
-}

@@ -7,7 +7,6 @@ import { issueQuery, issueSummaryQuery, issuesQuery } from './queries/issues'
 export type LogRow = components['schemas']['LogRow']
 export type LogPage = components['schemas']['LogPage']
 export type LogStatus = components['schemas']['LogStatus']
-export type LogFile = components['schemas']['LogFileList']['items'][number]
 export type Issue = components['schemas']['Issue']
 export type IssuePage = components['schemas']['IssuePage']
 export type IssueStatus = Issue['status']

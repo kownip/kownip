@@ -218,13 +218,6 @@ export function ruleText(draft: Draft): string {
 
 // --- edits -------------------------------------------------------------------
 
-/** Adds a condition at the end, of the same type as the last one (a second alternative is the common case). */
-export function addCondition(draft: Draft): Draft {
-  if (draft.conditions.length >= MAX_CONDITIONS) return draft
-  const last = draft.conditions[draft.conditions.length - 1]
-  return { ...draft, conditions: [...draft.conditions, newCondition(last?.type ?? 'title')] }
-}
-
 export function removeCondition(draft: Draft, index: number): Draft {
   return { ...draft, conditions: draft.conditions.filter((_, i) => i !== index) }
 }

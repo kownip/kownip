@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { LibraryImportCandidate } from '../api/client'
-import { DEFAULT_OPTIONS, confidenceLabel, foundText, finalName, importRequest, rowFor } from './importModel'
+import { DEFAULT_OPTIONS, foundText, finalName, importRequest, rowFor } from './importModel'
 
 const cand = (extra: Partial<LibraryImportCandidate> = {}): LibraryImportCandidate => ({
   name: 'tv', root_path: '/mnt/media/tv', kind: 'shows', confidence: 'high', reason: 'x',
@@ -38,12 +38,6 @@ test('the request holds only selected rows, named with the prefix and suffix', (
     scan_schedule: '1h',
     items: [{ name: 'Starr tv (4K)', kind: 'shows', root_path: '/mnt/media/tv' }],
   })
-})
-
-test('confidence reads as words, and nothing without a guess', () => {
-  expect(confidenceLabel(cand())).toBe('Sure')
-  expect(confidenceLabel(cand({ confidence: 'low' }))).toBe('Unsure')
-  expect(confidenceLabel(cand({ kind: null, confidence: undefined }))).toBeUndefined()
 })
 
 test('foundText says in a few words what a folder looks like', () => {

@@ -28,32 +28,8 @@ export type Priority = Job['priority']
 export type Queue = components['schemas']['Queue']
 export type QueueLane = Queue['lanes'][number]
 export type LiveLogEntry = components['schemas']['LiveLogEntry']
-export type LibraryFile = components['schemas']['LibraryFile']
-export type LibraryFileState = LibraryFile['state']
-export interface LibraryFiles { items: LibraryFile[]; total: number; next_after?: string }
 export type ActivityEvent = components['schemas']['ActivityEvent']
 export type Dashboard = components['schemas']['Dashboard']
-/* A library's titles (`listTitles` in moss 0.17). The pinned spec predates it and still has the separate movie and
-   series lists, so the shapes are written out here from moss's api/openapi.yaml. Replace them with the generated
-   types when the pin moves. */
-export interface TitleBase {
-  id: string
-  metadata_id: string | null
-  title: string
-  year?: number
-  content_rating?: string
-  genres: string[]
-  /** A path on moss, absent until metadata has been fetched. */
-  poster_url?: string
-  playable: boolean
-  added_at: string
-}
-export interface MovieTitle extends TitleBase { kind: 'movie'; runtime_s?: number }
-export interface SeriesTitle extends TitleBase { kind: 'series' }
-/** Movies for a `movies` library, series for a `shows` library; never mixed. */
-export type Title = MovieTitle | SeriesTitle
-/** One page of a library's titles: `next_cursor` is null on the last page. */
-export interface TitlesPage { items: Title[]; next_cursor: string | null }
 export type LibraryCounts = NonNullable<Dashboard['library_counts']>[number]
 
 /* Server settings (`getConfig` and `patchConfig` in moss 0.16). The pinned spec predates them, so the
@@ -87,14 +63,6 @@ export type SettingsPatch = Record<string, SettingValue | null>
 
 export const getHealth = () => request<HealthResponse>('/healthz')
 export const listLibraries = () => request<LibraryList>('/api/v1/libraries')
-/** A library's titles, one page at a time, ordered by sort title. `q` searches titles. */
-export function listTitles(library: Pick<Library, 'id'>, page: { q?: string; cursor?: string; limit?: number }) {
-  const params = new URLSearchParams()
-  params.set('limit', String(page.limit ?? 60))
-  if (page.q) params.set('q', page.q.slice(0, 200))
-  if (page.cursor) params.set('cursor', page.cursor)
-  return request<TitlesPage>(`/api/v1/libraries/${encodeURIComponent(library.id)}/titles?${params}`)
-}
 export const createLibrary = (input: LibraryCreate) =>
   request<Library>('/api/v1/libraries', { method: 'POST', body: input })
 /** The subdirectories of a host folder; omit `path` for `/`. Loopback-only until accounts exist. */
@@ -126,16 +94,6 @@ export const retryTask = (id: string) =>
   request<Task>(`/api/v1/tasks/${encodeURIComponent(id)}/retry`, { method: 'POST' })
 /** The scheduler's lanes (used and size) and the tasks waiting at each priority. */
 export const getQueue = () => request<Queue>('/api/v1/admin/queue')
-/** One title's stored provider record. `id` is the metadata id, not a movie or series id. */
-/** Queues a refresh task for each movie or series that uses the stored record. */
-export const refreshTitleMetadata = (id: string) =>
-  request<{ queued: number }>(`/api/v1/metadata/${encodeURIComponent(id)}/refresh`, { method: 'POST' })
-/** A library's files that have no probe result (`unprobed`, which includes the failed) or only the failed ones. */
-export function listLibraryFiles(id: string, q: { state?: LibraryFileState; after?: string; limit?: number } = {}) {
-  const params = new URLSearchParams({ state: q.state ?? 'unprobed', limit: String(q.limit ?? 100) })
-  if (q.after) params.set('after', q.after)
-  return request<LibraryFiles>(`/api/v1/libraries/${encodeURIComponent(id)}/files?${params}`)
-}
 /** A job's log ring, oldest first. `limit` is moss's maximum (500); a job's log is bounded by it. */
 export const getJobLogs = (id: string, q: { after?: number; limit?: number } = {}) =>
   request<JobLogs>(`/api/v1/jobs/${encodeURIComponent(id)}/logs?after=${q.after ?? 0}&limit=${q.limit ?? 500}`)

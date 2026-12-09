@@ -37,7 +37,6 @@ export type FastStartStats = S['FastStartStats']
 /** What happens to library files that lose their source when a client is deleted or its provider changes: `keep`
     leaves them (they cannot play until a client has the source again); `redownload` removes them and searches again. */
 export type DependentsChoice = components['parameters']['ClientDependents']
-export type IndexerKind = Indexer['kind']
 
 const INDEXERS = '/api/v1/admin/indexers'
 const CLIENTS = '/api/v1/admin/download-clients'

@@ -53,14 +53,6 @@ export function importRequest(rows: Row[], options: ImportOptions, scanSchedule:
   }
 }
 
-/** Short word for how sure moss is: nothing when it has no guess. */
-export function confidenceWord(confidence: 'high' | 'medium' | 'low' | undefined): string | undefined {
-  return confidence === 'high' ? 'Sure' : confidence === 'medium' ? 'Likely' : confidence === 'low' ? 'Unsure' : undefined
-}
-
-export const confidenceLabel = (candidate: LibraryImportCandidate): string | undefined =>
-  candidate.kind ? confidenceWord(candidate.confidence) : undefined
-
 /** One short sentence on what moss found in a folder, for its row. The detector's own wording is the tooltip. */
 export function foundText(candidate: LibraryImportCandidate): string {
   if (!candidate.kind) {

@@ -2,7 +2,7 @@ import { expect, test } from 'vitest'
 import { ApiError, NetworkError } from '@kow/shared'
 import type { CustomFormat } from '../api/client'
 import {
-  MAX_CONDITIONS, TYPES, addCondition, cloneCondition, cloneFormat, conditionTitle, conditionValue, exportJson, parseImport, describe, removeCondition, setType, updateCondition, fromFormat, newCondition, newDraft, problemWith, refusalFor, ruleText, summary, toInput, typeInfo,
+  TYPES, cloneCondition, cloneFormat, conditionTitle, conditionValue, exportJson, parseImport, describe, removeCondition, setType, updateCondition, fromFormat, newCondition, newDraft, problemWith, refusalFor, ruleText, summary, toInput, typeInfo,
   type Draft, type DraftCondition,
 } from './formatModel'
 
@@ -107,14 +107,10 @@ test('the rule text follows the shape of the conditions', () => {
   expect(ruleText(draft([cond('title'), cond('title'), cond('source')]))).toMatch(/alternatives/)
 })
 
-test('conditions are added, changed, retyped and removed', () => {
+test('conditions are changed, retyped and removed', () => {
   const d = draft([cond('source', { value: 'bluray' })])
-  const added = addCondition(d)
-  expect(added.conditions.map((c) => c.type)).toEqual(['source', 'source'])
+  const added = { ...d, conditions: [...d.conditions, newCondition('source')] }
   expect(added.conditions[1]!.value).toBe('web-dl')
-  expect(addCondition(draft([])).conditions[0]!.type).toBe('title')
-  const full = draft(Array.from({ length: MAX_CONDITIONS }, () => cond('title')))
-  expect(addCondition(full)).toBe(full)
 
   const edited = updateCondition(added, 1, { value: 'hdtv', negate: true })
   expect(edited.conditions[1]).toMatchObject({ value: 'hdtv', negate: true })

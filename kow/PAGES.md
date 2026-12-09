@@ -767,9 +767,6 @@ change. The admin portal keeps its own frame.
   A page's lead is `PageHeader`'s (or `PageLead`'s where a page has its own title row): the full description on a wide
   screen, the one-sentence `summary` from `PAGE_LEADS` on a phone. Shared leads reserve two lines, or three on intermediate widths, so the next row has a consistent starting
   position. The lead can grow when text wraps further. On Settings the "Saved" stamp sits on the setting's title row at the right.
-- **Header actions** (`HeaderActions`, admin components): up to three show as icon buttons; with more, the two most
-  used (the first two given) stay and the rest go into a "More actions" menu; the settings button is always last.
-  No page has more than three yet.
 
 ## Checking a page
 
