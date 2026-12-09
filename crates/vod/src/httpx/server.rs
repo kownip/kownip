@@ -24,7 +24,7 @@ pub struct Request {
     /// from the connection's background read (`connReader.backgroundRead` →
     /// `handleReadError` → `cancelCtx`) while the handler runs, and again when
     /// `ServeHTTP` returns. The engine observes it in exactly Go's two places:
-    /// the transcode waiter ([`Engine::serve`]) and the "did the request's own
+    /// the transcode waiter ([`Engine::handle_request`]) and the "did the request's own
     /// context cause this error" test after dispatch. A cold metadata parse is
     /// **not** aborted (Go detaches the source open and the parse from the
     /// request with `context.WithoutCancel`), so a cancelled request still
@@ -64,12 +64,7 @@ pub struct Response {
     /// Go's handler header map (`w.Header()`) before net/http's implicit wire
     /// framing: success responses carry the `Content-Length` `writeResponse`
     /// sets (and the 416 page the one it sets), but an `http.Error` page has
-    /// none — Go's `http.Error` deletes `Content-Length`, and net/http's
-    /// `chunkWriter` adds it back only when the page fits its 2048-byte
-    /// pre-chunk buffer. A transport must apply that rule (see
-    /// `crates/vod-cli/src/main.rs`); copying these headers verbatim is not
-    /// enough. `Date` is likewise the transport's (net/http sets it unless the
-    /// handler did).
+    /// none: the HTTP server sets it, and `Date`.
     pub headers: BTreeMap<String, String>,
     pub body: Vec<u8>,
     /// The typed error behind a status >= 400 (Go's RequestEvent.Err).
@@ -94,12 +89,7 @@ pub struct Response {
     /// event with status 0, zero bytes, no media window and the context's
     /// error, and no request line is written.
     ///
-    /// `status` stays 200 because that is what net/http puts on the wire for a
-    /// handler that returns without writing (`finishRequest` writes
-    /// `StatusOK` with an empty body), and an embedder that writes the
-    /// response as it stands reproduces Go's bytes. A transport that knows the
-    /// socket is gone may instead skip the write; both are faithful, and a
-    /// half-closed client is the case where the answer is observable.
+    /// `status` stays 200. Nobody reads this response: the client is gone.
     pub cancelled: bool,
 }
 fn error_response(error: &crate::error::Error) -> Response {
@@ -158,10 +148,7 @@ fn fail_body_response(mut response: Response, error: &crate::error::Error) -> Re
 /// The answer net/http writes when a request target's path has a malformed
 /// percent escape: the request is refused before any handler runs, with a
 /// fixed short body, `Connection: close` and no `X-Content-Type-Options`
-/// (unlike `http.Error`). The dev binary's front end refuses the target before
-/// hyper sees the head (`crates/vod-cli/src/transport.rs`), so this is the
-/// answer for a `Handler` embedded behind a server that passes such targets
-/// through (hyper does).
+/// (unlike `http.Error`). hyper passes such a target through.
 fn bad_request_target() -> Response {
     let mut response = Response {
         status: 400,
@@ -504,46 +491,27 @@ impl Engine {
         };
         body.map(|(body, content_type)| (body, content_type, window))
     }
+    /// Serve one request, fire `OnRequest` and write the request line.
+    ///
+    /// A CORS preflight, another method and a malformed target get neither: no
+    /// item was asked for. A route that does not parse gets only the line.
     pub fn handle_request(self: &std::sync::Arc<Self>, request: &Request) -> Response {
-        let (response, completion) = self.serve(request);
-        // The caller takes the whole response, so this is Go's `(status,
-        // len(body), nil)`: the line (and the hook, when the route parsed)
-        // fires once, now. A transport that writes the body itself calls
-        // `serve` and completes when the write is done.
-        if let Some(completion) = completion {
-            completion.complete();
-        }
-        response
-    }
-    /// Serve one request and return the response plus the completion step that
-    /// fires `OnRequest` and the request line.
-    ///
-    /// Nothing is reported yet: Go's hook and line run after `writeResponse`,
-    /// so the caller writes the response body and then calls
-    /// [`super::RequestCompletion::complete`] (or [`complete_with`] for a
-    /// partial/failed write or a client that went away). `None` means net/http
-    /// answered before the route parser (a CORS preflight, a non-GET/HEAD
-    /// method, a malformed target), which Go reports with neither a hook event
-    /// nor a line. A route that does not parse gets a completion for its line
-    /// but no hook event, as in Go; its event and line report **0** bytes while
-    /// [`super::RequestCompletion::intended_bytes`] carries the error page's
-    /// wire length for the transport's framing.
-    ///
-    /// [`Engine::handle_request`] is this plus an immediate `complete`.
-    ///
-    /// [`complete_with`]: super::RequestCompletion::complete_with
-    pub fn serve(
-        self: &std::sync::Arc<Self>,
-        request: &Request,
-    ) -> (Response, Option<super::RequestCompletion>) {
         // The request's reads stop when the request is cancelled (see
         // `source::with_read_context`).
-        crate::source::with_read_context(&request.context, || self.serve_request(request))
+        let (response, event) =
+            crate::source::with_read_context(&request.context, || self.serve_request(request));
+        if let Some(event) = event {
+            if let Some(hook) = &self.on_request {
+                hook(&event);
+            }
+            log_request_line(self.logger(), &request.method, &event);
+        }
+        response
     }
     fn serve_request(
         self: &std::sync::Arc<Self>,
         request: &Request,
-    ) -> (Response, Option<super::RequestCompletion>) {
+    ) -> (Response, Option<super::RequestEvent>) {
         let started = std::time::Instant::now();
         // net/http validates the request target before ServeHTTP: a malformed
         // percent escape in the path is a transport-level 400, not a route
@@ -591,40 +559,18 @@ impl Engine {
             // The request line still goes out, with the error's status.
             Err(error) => {
                 let mut response = error_response(&error);
-                // Go's parse-failure branch writes the `http.Error` page and
-                // then calls `logRequest` directly with an event whose `Bytes`
-                // it never fills in (`server.go:157-168`, no `emit` call), so
-                // the hook and the line report **0** bytes — for GET too. The
-                // wire still carries the page: net/http frames the buffered
-                // page, including a HEAD's `Content-Length`, so the completion
-                // keeps the wire length separately and clears a HEAD body (an
-                // embedder must never see one).
-                let wire_bytes = response.body.len() as i64;
+                // Go reports 0 bytes here although the page goes out.
                 if request.method == "HEAD" {
                     response.body.clear();
                 }
                 let event = super::RequestEvent {
                     status: response.status,
-                    bytes: 0,
                     duration: started.elapsed(),
                     err: Some(error),
                     ..Default::default()
                 };
-                // Go writes the line for a route that never parsed but does
-                // NOT fire OnRequest: an event with an empty ID would be
-                // noise, not an observation of an item (server.go:157-168).
-                // The completion still owns the one line.
-                return (
-                    response,
-                    Some(super::RequestCompletion::new(
-                        event,
-                        wire_bytes,
-                        request.method.clone(),
-                        started,
-                        None,
-                        self.logger().clone(),
-                    )),
-                );
+                log_request_line(self.logger(), &request.method, &event);
+                return (response, None);
             }
         };
         let id = Id::new(route.id.as_slice());
@@ -709,31 +655,7 @@ impl Engine {
             duration: started.elapsed(),
             err: response.status_error.clone(),
         };
-        (
-            response,
-            Some(self.completion(event, intended, request, started)),
-        )
-    }
-    /// The completion step for one route-parsed request: it carries the event
-    /// as Go's `emit` builds it and fires the hook and the line when the
-    /// transport reports its write result. `wire_bytes` is the response body's
-    /// length on the wire, which the HEAD suppression in `serve` leaves out of
-    /// the response but not out of the framing.
-    fn completion(
-        self: &std::sync::Arc<Self>,
-        event: super::RequestEvent,
-        wire_bytes: i64,
-        request: &Request,
-        started: std::time::Instant,
-    ) -> super::RequestCompletion {
-        super::RequestCompletion::new(
-            event,
-            wire_bytes,
-            request.method.clone(),
-            started,
-            self.on_request.clone(),
-            self.logger().clone(),
-        )
+        (response, Some(event))
     }
     fn dispatch_parsed(
         self: &std::sync::Arc<Self>,
@@ -769,18 +691,13 @@ impl Engine {
     }
 }
 
-/// log_request_line emits Go's one structured line per request through the
-/// embedder's logger. A request the client cancelled (status 0) wrote no
-/// response and gets no line. The attributes carry no URL, token, query,
-/// storage identifier or request body. `write_error` is Go's `werr`: a body
-/// write that failed after a success status moves the line to Warn and its
-/// text becomes the `err` attribute (a status error still wins, as in Go,
-/// where `ev.Err` is the handler error for 4xx/5xx).
-pub fn log_request_line(
+/// log_request_line writes the one line per request. A request the client
+/// cancelled (status 0) got no response and gets no line. The attributes carry
+/// no URL, token, query, storage identifier or request body.
+fn log_request_line(
     logger: &crate::transcode::log::Logger,
     method: &str,
     event: &super::RequestEvent,
-    write_error: Option<&str>,
 ) {
     use crate::transcode::log::{attr, attr_bytes, attr_duration, attr_int};
     if event.status == 0 {
@@ -804,30 +721,21 @@ pub fn log_request_line(
     if let Some(error) = &event.err {
         attrs.push(' ');
         attrs.push_str(&attr("err", error.message()));
-    } else if let Some(error) = write_error {
-        attrs.push(' ');
-        attrs.push_str(&attr("err", error));
     }
-    match request_level(event.status, write_error.is_some()) {
+    match request_level(event.status) {
         "ERROR" => logger.error("vod: request", &attrs),
         "INFO" => logger.info("vod: request", &attrs),
-        "WARN" => logger.warn("vod: request", &attrs),
         _ => logger.debug("vod: request", &attrs),
     }
 }
 
-/// requestLevel maps a finished request to its log level: 2xx and 304 are
-/// Debug, 4xx Info, 5xx Error, and a body write that failed after a success
-/// status is Warn so an embedder can keep the first without the last.
-pub(crate) fn request_level(status: u16, write_error: bool) -> &'static str {
-    if status >= 500 {
-        "ERROR"
-    } else if status >= 400 {
-        "INFO"
-    } else if write_error {
-        "WARN"
-    } else {
-        "DEBUG"
+/// request_level maps a finished request to its log level: 2xx and 304 are
+/// Debug, 4xx Info, 5xx Error.
+pub(crate) fn request_level(status: u16) -> &'static str {
+    match status {
+        500.. => "ERROR",
+        400.. => "INFO",
+        _ => "DEBUG",
     }
 }
 
@@ -853,11 +761,8 @@ fn deny_response(error: &crate::error::Error) -> Response {
     response
 }
 
-/// Go's `http.StatusText` for the codes this engine emits; the transport uses
-/// it as the HTTP/1 reason phrase so hyper's table cannot rename a status
-/// (`416` is "Requested Range Not Satisfiable" in Go, "Range Not Satisfiable"
-/// in hyper). `""` means Go has no text for the code.
-pub fn status_text(code: u16) -> &'static str {
+/// Go's `http.StatusText` for the codes of an Authorizer refusal.
+fn status_text(code: u16) -> &'static str {
     match code {
         400 => "Bad Request",
         401 => "Unauthorized",
@@ -1252,15 +1157,8 @@ mod tests {
         }
     }
     #[test]
-    fn unparseable_route_reports_zero_event_bytes_and_its_page_on_the_wire() {
-        // Go's ServeHTTP answers a route `ParseRoute` rejects with an
-        // `http.Error` page, then calls `logRequest` directly with a
-        // `RequestEvent` whose ID, kind and **Bytes** it never fills in
-        // (`server.go:157-168`) — there is no `emit` call on this path. So the
-        // line reports `bytes=0` for GET and HEAD, while net/http still frames
-        // the page: the completion's wire length gives HEAD its
-        // `Content-Length` (the page fits `bufferBeforeChunkingSize`) and the
-        // DTO carries no HEAD body.
+    fn unparseable_route_reports_zero_event_bytes() {
+        // GET and HEAD each write one line with 0 bytes. HEAD has no body.
         let mut plain = Engine::new(
             Arc::new(crate::source::DirSource::new("/nonexistent".to_string())),
             4000,
@@ -1290,42 +1188,19 @@ mod tests {
             path: "/nope".into(),
             ..Default::default()
         };
-        let (response, completion) = engine.serve(&get);
+        let response = engine.handle_request(&get);
         let status = response.status;
         assert!((400..500).contains(&status), "path /nope: {status}");
-        let page = response.body.clone();
-        assert!(!page.is_empty(), "the error page has bytes");
-        let completion = completion.expect("a route line is written even when it never parsed");
-        assert_eq!(
-            completion.intended_bytes(),
-            page.len() as i64,
-            "the transport frames the page Go buffered"
-        );
-        completion.complete();
+        assert!(!response.body.is_empty(), "the error page has bytes");
 
         let head = Request {
             method: "HEAD".into(),
             path: "/nope".into(),
             ..Default::default()
         };
-        let (response, completion) = engine.serve(&head);
-        let completion = completion.expect("a route line is written even when it never parsed");
+        let response = engine.handle_request(&head);
         assert_eq!(response.status, status);
-        assert!(
-            response.body.is_empty(),
-            "a HEAD response hands an embedder no body: {:?}",
-            String::from_utf8_lossy(&response.body)
-        );
-        assert!(
-            !response.headers.contains_key("content-length"),
-            "http.Error deletes it; the transport frames the page it buffered"
-        );
-        assert_eq!(
-            completion.intended_bytes(),
-            page.len() as i64,
-            "the HEAD wire length is the page net/http buffered"
-        );
-        completion.complete();
+        assert!(response.body.is_empty(), "HEAD has no body");
         // A route that never parsed writes its line but fires no hook event:
         // there is no item to observe.
         assert!(hooks.lock().unwrap().is_empty(), "no hook for an empty ID");

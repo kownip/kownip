@@ -130,69 +130,8 @@ impl From<SystemTime> for Time {
     }
 }
 
-/// Days since the unix epoch to civil date (Howard Hinnant's algorithm), returning
-/// `(year, month 1..=12, day)`.
-fn civil_from_days(z: i64) -> (i64, usize, i64) {
-    let z = z + 719468;
-    let era = z.div_euclid(146097);
-    let doe = z - era * 146097;
-    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = doy - (153 * mp + 2) / 5 + 1;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 };
-    (if m <= 2 { y + 1 } else { y }, m as usize, d)
-}
-
-/// Go's `http.TimeFormat` (`"Mon, 02 Jan 2006 15:04:05 GMT"`), the wire form
-/// of net/http's `Date` header. The instant is formatted in UTC, as
-/// net/http's `time.Now().UTC()` is.
-pub fn format_http_time(t: &Time) -> String {
-    const SHORT_DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
-    const SHORT_MONTHS: [&str; 12] = [
-        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
-    ];
-    let days = t.sec.div_euclid(86_400);
-    let secs = t.sec.rem_euclid(86_400);
-    let (year, month, day) = civil_from_days(days);
-    // 1970-01-01 was a Thursday; Go numbers Sunday as 0.
-    let weekday = (days + 4).rem_euclid(7) as usize;
-    format!(
-        "{}, {:02} {} {:04} {:02}:{:02}:{:02} GMT",
-        SHORT_DAYS[weekday],
-        day,
-        SHORT_MONTHS[month - 1],
-        year,
-        secs / 3600,
-        (secs / 60) % 60,
-        secs % 60
-    )
-}
-
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn format_http_time_matches_go_time_format() {
-        // Values from Go: time.Unix(sec, 0).UTC().Format(http.TimeFormat).
-        for (sec, want) in [
-            (0, "Thu, 01 Jan 1970 00:00:00 GMT"),
-            (1_445_412_480, "Wed, 21 Oct 2015 07:28:00 GMT"),
-            (951_782_400, "Tue, 29 Feb 2000 00:00:00 GMT"),
-            (1_709_164_800, "Thu, 29 Feb 2024 00:00:00 GMT"),
-            (-62_135_596_800, "Mon, 01 Jan 0001 00:00:00 GMT"),
-            (4_102_444_800, "Fri, 01 Jan 2100 00:00:00 GMT"),
-            (1_700_000_001, "Tue, 14 Nov 2023 22:13:21 GMT"),
-        ] {
-            assert_eq!(format_http_time(&Time::from_unix(sec, 0)), want, "{sec}");
-        }
-        // The sub-second part is not part of the format.
-        assert_eq!(
-            format_http_time(&Time::from_unix(1_445_412_480, 999_999_999)),
-            "Wed, 21 Oct 2015 07:28:00 GMT"
-        );
-    }
-
     use super::*;
 
     #[test]

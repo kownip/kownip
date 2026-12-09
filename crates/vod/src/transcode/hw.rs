@@ -66,7 +66,7 @@ pub fn goos() -> &'static str {
 pub const PROBE_SEGMENTS: i64 = 3;
 
 /// Experimental says whether a backend is Tier B on goos (plan §5): not yet
-/// passed by a vod hwtest report from real hardware.
+/// passed by a probe report from real hardware.
 pub fn experimental(backend: &str, goos: &str) -> bool {
     match backend {
         ffargs::BACKEND_VIDEOTOOLBOX if goos == "darwin" => false,

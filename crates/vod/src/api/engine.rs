@@ -246,100 +246,34 @@ pub struct Handler {
     engine: Arc<httpx::Engine>,
 }
 impl Handler {
-    /// Serve one request. HEAD, Range and conditional requests are handled by
-    /// the engine, so this is the body-writing step of a server.
-    pub fn handle(&self, request: &httpx::Request) -> httpx::Response {
-        self.engine.handle_request(request)
-    }
-
-    /// Serve one request, returning the response and the completion step that
-    /// fires [`Hooks::on_request`] and writes the request line.
+    /// Serve one request: the whole answer, with HEAD, Range and conditional
+    /// requests done. It fires [`Hooks::on_request`] and writes the request
+    /// line.
     ///
-    /// Nothing is reported until the completion reports what the transport
-    /// did, because Go's hook runs after the response is written: a server that
-    /// writes the body itself calls [`httpx::RequestCompletion::complete`] when
-    /// the whole body is out, or [`complete_with`] with a partial/failed write
-    /// or a cancelled request. A caller that just wants the bytes uses
-    /// [`Handler::handle`], which completes as a whole write.
+    /// This call blocks: it reads the file, and a transcoded segment waits up to
+    /// 30 s for the encoder. An async server must run it on its blocking pool.
     ///
-    /// A route the parser rejects has no item to observe: its completion
-    /// writes the request line and fires no hook event (Go's `logRequest` on
-    /// the `ParseRoute` error path), and it reports **0** bytes even though
-    /// net/http still writes the error page. The page's wire length is
-    /// [`httpx::RequestCompletion::intended_bytes`], for framing; do not put it
-    /// in the event.
-    ///
-    /// # The request context (what an embedding server has to wire)
-    ///
-    /// Go's `ServeHTTP` receives a request whose `Context()` is cancelled when
-    /// the client goes away: net/http starts a background read on the
-    /// connection while the handler runs and cancels the request context when
-    /// that read hits EOF or an error, then cancels it again when the handler
-    /// returns. This API cannot see the socket, so the transport owns that
-    /// wiring and the engine owns the behaviour:
+    /// The server cancels [`Request::context`](httpx::Request::context) when the
+    /// client goes away. A transcode wait then ends at once, and so do the
+    /// request's own reads. A load that other requests share goes on.
     ///
     /// ```
     /// use vod::api::{Context, Handler, Request};
     /// # fn serve(handler: &Handler) {
-    /// let (ctx, cancel) = Context::background().with_cancel();
+    /// let (context, cancel) = Context::background().with_cancel();
     /// let request = Request {
     ///     method: "GET".into(),
     ///     path: "/hls/a.mp4/seg-1-v1-a1.ts".into(),
     ///     ..Default::default()
     /// }
-    /// .with_context(ctx);
-    /// // The transport's own disconnect watcher (a half-close, a reset or a
-    /// // read error) cancels the request; a second clone can serve another
-    /// // watcher or a timeout.
-    /// let watcher_cancel = cancel.clone();
-    /// // ... spawn the watcher ...
-    /// let (response, completion) = handler.serve(&request);
-    /// if response.cancelled {
-    ///     // The client's own context ended the request before a response was
-    ///     // chosen. Go's net/http writes 200 with an empty body here (what
-    ///     // `response` already says); the event carries status 0, no bytes
-    ///     // and the context error, and no request line is written.
-    /// }
-    /// # let _ = (watcher_cancel, completion);
+    /// .with_context(context);
+    /// // Call `cancel.cancel()` when the client disconnects.
+    /// let response = handler.handle(&request);
+    /// # let _ = (cancel, response);
     /// # }
     /// ```
-    ///
-    /// The engine behaves like Go in both places Go looks at the context: a
-    /// transcode wait resolves with the context's error at once (the run keeps
-    /// going for the reaper), and a dispatch error that *is* the context's
-    /// error is not answered with an HTTP status. A cold metadata parse is not
-    /// interrupted, exactly as Go detaches its source open and parse
-    /// (`context.WithoutCancel`), so a cancelled request still finishes work it
-    /// had already started and the lease is released when it returns.
-    ///
-    /// # Blocking: never call this on an async worker
-    ///
-    /// `serve` (like [`Handler::handle`]) is a **blocking** call. It reads from
-    /// the source filesystem or network, probes metadata on first open, and a
-    /// transcoded segment waits for the encoder on a condition variable — up to
-    /// the 30 s segment timeout when the run makes no progress. Only the
-    /// response *write* is deferred to the completion; the handler work happens
-    /// inside this call.
-    ///
-    /// A Tokio adapter (moss) must therefore run it on the blocking pool:
-    ///
-    /// ```ignore
-    /// let request = request.with_context(ctx);
-    /// let served = tokio::task::spawn_blocking(move || handler.serve(&request)).await;
-    /// ```
-    ///
-    /// Calling `serve` directly from an async task stalls that worker thread
-    /// (and every task it was driving) for the whole parse or transcode wait —
-    /// the failure mode the binary's `spawn_blocking` avoids. It is safe to
-    /// call from an ordinary thread, and `Handler::handle` (the
-    /// "give me the bytes" form) has the same rule.
-    ///
-    /// [`complete_with`]: httpx::RequestCompletion::complete_with
-    pub fn serve(
-        &self,
-        request: &httpx::Request,
-    ) -> (httpx::Response, Option<httpx::RequestCompletion>) {
-        self.engine.serve(request)
+    pub fn handle(&self, request: &httpx::Request) -> httpx::Response {
+        self.engine.handle_request(request)
     }
 }
 

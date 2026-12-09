@@ -6,7 +6,7 @@
 //! `slog.Default()`: a `slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
 //! Level: slog.LevelInfo})`, so Debug records are filtered out and the line is
 //! `time=<RFC3339 millis in the local zone> level=INFO msg="…" key=value …`.
-//! [`Logger::text`] takes another threshold, which is what `-log-level` sets.
+//! [`Logger::text`] takes another threshold.
 //! [`Logger::discard`] is the explicit "drop every line" sink
 //! (`slog.New(slog.NewTextHandler(io.Discard, nil))`).
 //!
@@ -25,12 +25,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-/// The four `-log-level` words, in slog's order.
-///
-/// Go's `parseLogLevel` maps `debug`, `info`, `warn` and `error`, in any case
-/// and around spaces, to `slog.Level`; the level is the handler's threshold,
-/// so a record below it never reaches the sink. The port's [`Logger::text`]
-/// takes the same threshold for its default sink.
+/// The threshold of [`Logger::text`]: a record below it is dropped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Level {
     Debug,
@@ -40,18 +35,6 @@ pub enum Level {
 }
 
 impl Level {
-    /// `-log-level`'s parse: the four words, trimmed and case-folded. Anything
-    /// else is `None` (Go's `logger.Fatalf`, never a silent fallback).
-    pub fn parse(s: &str) -> Option<Level> {
-        match s.trim().to_lowercase().as_str() {
-            "debug" => Some(Level::Debug),
-            "info" => Some(Level::Info),
-            "warn" => Some(Level::Warn),
-            "error" => Some(Level::Error),
-            _ => None,
-        }
-    }
-
     /// The level name as a sink sees it (`DEBUG`, `INFO`, `WARN`, `ERROR`).
     pub fn name(self) -> &'static str {
         match self {
@@ -76,7 +59,7 @@ impl Level {
 #[derive(Clone)]
 enum Sink {
     /// Go's default `TextHandler` on stderr at Info: the same shape, the same
-    /// threshold (`-log-level` moves it).
+    /// threshold.
     Text { level: Level },
     /// An embedder's handler: every level, message and attributes as one pair.
     Custom(Arc<dyn Fn(&str, &str) + Send + Sync>),
@@ -378,8 +361,6 @@ mod tests {
 
     #[test]
     fn log_level_thresholds_match_go() {
-        // -log-level's four words and the records each one keeps. Go's handler
-        // drops a record below its level; Error keeps only Error.
         let cases = [
             (Level::Debug, [true, true, true, true]),
             (Level::Info, [false, true, true, true]),
@@ -391,12 +372,6 @@ mod tests {
                 assert_eq!(level.allows(name), want, "{level:?} allows {name}");
             }
         }
-        assert_eq!(Level::parse(" debug "), Some(Level::Debug));
-        assert_eq!(Level::parse("INFO"), Some(Level::Info));
-        assert_eq!(Level::parse("warn"), Some(Level::Warn));
-        assert_eq!(Level::parse("Error"), Some(Level::Error));
-        assert_eq!(Level::parse("trace"), None);
-        assert_eq!(Level::parse(""), None);
     }
 
     #[test]

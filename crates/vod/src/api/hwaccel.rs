@@ -12,7 +12,6 @@ use crate::transcode::policy;
 use crate::transcode::session::Logger;
 use std::{
     collections::HashMap,
-    path::Path,
     sync::{Arc, Mutex},
     thread::{self, JoinHandle},
 };
@@ -417,95 +416,6 @@ impl HWState {
         }
         !state.tone_maps.is_empty()
     }
-}
-
-/// HWTest probes the hardware backends of this host once, with the real encoder
-/// flags and the grid check, and returns the table (plan §11.2 item 4).
-pub fn hw_test(
-    ctx: &Context,
-    ffmpeg_path: &str,
-    backend: &str,
-    device: &str,
-) -> Result<HWTestReport> {
-    let path = look_path(ffmpeg_path).ok_or_else(|| {
-        Error::new(format!(
-            "vod: hwtest: ffmpeg {}: executable file not found in $PATH",
-            crate::gofmt::quote(ffmpeg_path)
-        ))
-    })?;
-    let info = ffargs::detect(ctx, &path)
-        .map_err(|error| Error::wrap(format!("vod: hwtest: {error}"), &error))?;
-    if !valid_hw_accel(backend) || backend == HW_ACCEL_NONE {
-        return Err(Error::new(format!(
-            "vod: hwtest: unknown backend {}",
-            crate::gofmt::quote(backend)
-        )));
-    }
-    let mode = if backend.is_empty() {
-        HW_ACCEL_SMART
-    } else {
-        backend
-    };
-    let (root, stop) = Context::background().with_cancel();
-    let state = Arc::new(HWState {
-        state: Mutex::new(State {
-            mode: mode.into(),
-            off: false,
-            prefer: String::new(),
-            device: device.into(),
-            max: 0,
-            decode: false,
-            report: Vec::new(),
-            soft_spd: 0.0,
-            tone_maps: HashMap::new(),
-            tone_map_stat: Vec::new(),
-            goos: hw::goos().into(),
-            generation: 1,
-        }),
-        cfg: hw::Config {
-            ffmpeg: path,
-            ..Default::default()
-        },
-        info: info.clone(),
-        root,
-        stop,
-        logger: None,
-        cancel: Mutex::new(None),
-        threads: Mutex::new(Vec::new()),
-    });
-    state.clone().run(ctx.clone(), 1);
-    let tone_maps = state
-        .state
-        .lock()
-        .unwrap()
-        .tone_map_stat
-        .iter()
-        .map(|t| HWToneMapStatus {
-            chain: t.chain.clone(),
-            usable: t.usable,
-            reason: t.reason.clone(),
-            detail: t.detail.clone(),
-        })
-        .collect();
-    Ok(HWTestReport {
-        os: hw::goos().into(),
-        arch: std::env::consts::ARCH.into(),
-        ffmpeg: info.version,
-        backends: state.report(),
-        tone_maps,
-    })
-}
-
-/// look_path is Go's `exec.LookPath`.
-fn look_path(name: &str) -> Option<String> {
-    if name.contains('/') {
-        return Path::new(name).is_file().then(|| name.to_string());
-    }
-    let path = std::env::var_os("PATH")?;
-    std::env::split_paths(&path)
-        .map(|dir| dir.join(name))
-        .find(|candidate| candidate.is_file())
-        .map(|candidate| candidate.to_string_lossy().into_owned())
 }
 
 #[cfg(test)]

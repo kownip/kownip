@@ -19,9 +19,9 @@ use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
 use vod::api::{
-    json, new, Engine, Hooks, IndexDialect, LoadEvent, MediaInfo, Options, Request,
-    RequestCompletion, Response, Target, ERR_CLOSE_TIMEOUT, ERR_NOT_FOUND, MODE_REMUX,
-    PACKAGER_FMP4, PACKAGER_MPEGTS, PACKAGER_WEBM, PROTOCOL_DASH, PROTOCOL_HLS, TRACK_AUDIO,
+    json, new, Engine, Hooks, IndexDialect, LoadEvent, MediaInfo, Options, Request, Response,
+    Target, ERR_CLOSE_TIMEOUT, ERR_NOT_FOUND, MODE_REMUX, PACKAGER_FMP4, PACKAGER_MPEGTS,
+    PACKAGER_WEBM, PROTOCOL_DASH, PROTOCOL_HLS, TRACK_AUDIO,
 };
 use vod::context::Context;
 use vod::database::Database;
@@ -169,7 +169,7 @@ fn close_engine(engine: &Engine) {
 /// `Header.Add` semantics, not `Header.Set`. Collecting with set semantics made
 /// the last `Authorization` win, which flips an accept to a reject.
 #[test]
-fn headers_from_wire_for_embedding() {
+fn request_headers_for_embedding() {
     let wire: &[(&str, &[u8])] = &[
         ("Authorization", b"Bearer first"),
         ("Range", b"bytes=0-0"),
@@ -190,189 +190,14 @@ fn headers_from_wire_for_embedding() {
     headers.insert("authorization", "Bearer third");
     assert_eq!(headers.get("authorization"), Some(&b"Bearer third"[..]));
     assert_eq!(headers.get_all("authorization").count(), 1);
-
-    // The handler's view after net/http's `readRequest`: `Host` and
-    // `Transfer-Encoding` are gone, and a chunked request also loses
-    // `Content-Length`/`Trailer`.
-    let wire: &[(&[u8], &[u8])] = &[
-        (b"Host", b"example.test"),
-        (b"Authorization", b"Bearer s3cret"),
-        (b"Transfer-Encoding", b"chunked"),
-        (b"Content-Length", b"5"),
-        (b"Trailer", b"X-T"),
-        (b"X-Keep", b"v"),
-    ];
-    let headers = vod::api::Headers::from_wire(false, wire.iter().copied()).unwrap();
-    assert!(!headers.contains_key("host"));
-    assert!(!headers.contains_key("transfer-encoding"));
-    assert!(!headers.contains_key("content-length"));
-    assert!(!headers.contains_key("trailer"));
-    assert_eq!(headers.get("authorization"), Some(&b"Bearer s3cret"[..]));
-    assert_eq!(headers.get("x-keep"), Some(&b"v"[..]));
-
-    // A smuggling shape is an error, not a map: net/http's `fixLength`
-    // refuses disagreeing duplicates with a plain 400 before any handler, so
-    // an out-of-module front end cannot build a request Go would not have
-    // produced.
-    let smuggle: &[(&[u8], &[u8])] = &[(b"Content-Length", b"5"), (b"Content-Length", b"6")];
-    let error = vod::api::Headers::from_wire(false, smuggle.iter().copied()).unwrap_err();
-    assert_eq!(error.status(), 400);
-    assert_eq!(
-        error,
-        vod::api::WireError::MultipleContentLengths {
-            values: vec![b"5".to_vec(), b"6".to_vec()],
-        }
-    );
-
-    // A request built this way reaches the handler's Authorizer unchanged.
-    let request = Request {
-        method: "GET".into(),
-        path: "/hls/a.mp4/master.m3u8".into(),
-        query: Vec::new(),
-        headers,
-        ..Default::default()
-    };
-    assert_eq!(
-        request.headers.get("authorization"),
-        Some(&b"Bearer s3cret"[..])
-    );
 }
 
-// ---------------------------------------------------------------------------
-// Request completion: the hook fires after the transport's write
-// ---------------------------------------------------------------------------
-
-/// A media server embeds vod behind its own HTTP front end, so it needs the
-/// hook to report what the transport actually did, once, after the write. Go
-/// fires `OnRequest` from `ServeHTTP` after `writeResponse`; the port splits
-/// that into `Handler::serve` (response + completion) and
-/// `RequestCompletion::complete[_with]`. This is the contract moss uses:
-///
-/// * nothing fires before the write result;
-/// * a whole write reports the body bytes, HEAD reports 0;
-/// * a partial write reports the partial count and the write error;
-/// * an error page keeps its status, intended bytes and typed error whatever
-///   the transport did (Go discards `http.Error`'s write result);
-/// * dropping the completion counts as a cancelled request (status 0) instead
-///   of inventing a success, and still fires exactly once.
+/// A panic in the request hook must not reach the server or swallow the
+/// request line.
 #[test]
-fn request_completion_for_embedding() {
+fn panicking_request_hook_is_recovered() {
     let Some(root) = corpus_dir() else {
-        eprintln!("skipping request_completion_for_embedding: corpus not built");
-        return;
-    };
-    let events = Arc::new(std::sync::Mutex::new(Vec::new()));
-    let sink = events.clone();
-    let engine = engine_over(
-        Arc::new(CorpusSource { root }),
-        Options {
-            hooks: Hooks {
-                on_request: Some(Arc::new(move |event: &vod::api::RequestEvent| {
-                    sink.lock().unwrap().push(event.clone())
-                })),
-                ..Default::default()
-            },
-            logger: Some(vod::transcode::log::Logger::discard()),
-            ..Default::default()
-        },
-    );
-    let handler = engine.handler();
-    let get = |method: &str, path: &str| Request {
-        method: method.into(),
-        path: path.into(),
-        ..Default::default()
-    };
-
-    let (response, completion) = handler.serve(&get("GET", "/hls/avc_aac.mp4/master.m3u8"));
-    assert_eq!(response.status, 200);
-    assert!(
-        events.lock().unwrap().is_empty(),
-        "the hook fired before the transport reported a write"
-    );
-    completion.expect("completion").complete();
-    {
-        let events = events.lock().unwrap();
-        assert_eq!(events.len(), 1, "exactly one event per request");
-        let event = &events[0];
-        assert_eq!(
-            (event.status, event.bytes, event.err.is_none()),
-            (200, response.body.len() as i64, true)
-        );
-        assert_eq!(
-            (event.id.as_bytes(), event.kind.as_str()),
-            (&b"avc_aac.mp4"[..], "master")
-        );
-    }
-
-    let (response, completion) = handler.serve(&get("HEAD", "/hls/avc_aac.mp4/master.m3u8"));
-    assert!(response.body.is_empty());
-    completion.expect("completion").complete();
-    let event = events.lock().unwrap().last().cloned().unwrap();
-    assert_eq!((event.status, event.bytes), (200, 0), "HEAD writes no body");
-
-    let mut request = get("GET", "/hls/avc_aac.mp4/seg-1-v1-a1.ts");
-    request.headers.insert("range", "bytes=0-99");
-    let (response, completion) = handler.serve(&request);
-    assert_eq!((response.status, response.body.len()), (206, 100));
-    completion
-        .expect("completion")
-        .complete_with(vod::api::WriteOutcome::failed(
-            9,
-            Error::new("write: broken pipe"),
-        ));
-    let event = events.lock().unwrap().last().cloned().unwrap();
-    assert_eq!((event.status, event.bytes), (206, 9));
-    assert_eq!(
-        event.err.as_ref().map(Error::message),
-        Some("write: broken pipe")
-    );
-
-    let (response, completion) = handler.serve(&get("GET", "/hls/nope.mp4/master.m3u8"));
-    assert_eq!(response.status, 404);
-    let intended = response.body.len() as i64;
-    completion
-        .expect("completion")
-        .complete_with(vod::api::WriteOutcome::failed(
-            0,
-            Error::new("write: broken pipe"),
-        ));
-    let event = events.lock().unwrap().last().cloned().unwrap();
-    assert_eq!(
-        (event.status, event.bytes),
-        (404, intended),
-        "an error page keeps Go's fields"
-    );
-    let error = event.err.as_ref().expect("typed error");
-    assert!(error.is(&ERR_NOT_FOUND), "{error}");
-
-    let (_response, completion) = handler.serve(&get("GET", "/hls/avc_aac.mp4/master.m3u8"));
-    drop(completion);
-    let event = events.lock().unwrap().last().cloned().unwrap();
-    assert_eq!((event.status, event.bytes), (0, 0));
-    let error = event.err.as_ref().expect("aborted error");
-    assert!(error.is(&vod::api::ERR_COMPLETION_DROPPED), "{error}");
-    assert_eq!(events.lock().unwrap().len(), 5);
-    close_engine(&engine);
-}
-
-/// The completion is owned by the transport until the write result is known —
-/// in the binary it lives in `LoggedBody`, in moss it would live in the
-/// response body — so it must move between threads. It is deliberately not
-/// `Clone`: exactly one completion exists per served request.
-#[test]
-fn request_completion_is_send() {
-    fn assert_send<T: Send>() {}
-    assert_send::<RequestCompletion>();
-    assert_send::<vod::api::WriteOutcome>();
-}
-
-/// The completion drives the hook on whatever thread the transport settles the
-/// write on. A hook panic must be recovered there (Go recovers hook panics too)
-/// and must not swallow the request line or unwind into the transport.
-#[test]
-fn panicking_request_hook_is_recovered_after_the_write() {
-    let Some(root) = corpus_dir() else {
-        eprintln!("skipping panicking_request_hook_is_recovered_after_the_write: corpus not built");
+        eprintln!("skipping panicking_request_hook_is_recovered: corpus not built");
         return;
     };
     let lines = Arc::new(std::sync::Mutex::new(Vec::<(String, String)>::new()));
@@ -399,9 +224,7 @@ fn panicking_request_hook_is_recovered_after_the_write() {
         path: "/hls/avc_aac.mp4/master.m3u8".into(),
         ..Default::default()
     };
-    let (response, completion) = handler.serve(&request);
-    assert_eq!(response.status, 200);
-    completion.expect("completion").complete();
+    assert_eq!(handler.handle(&request).status, 200);
     let lines = lines.lock().unwrap();
     assert!(
         lines

@@ -589,26 +589,6 @@ pub struct HWSettings {
     pub prefer: String,
 }
 
-/// HWTestReport is the result of HWTest.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct HWTestReport {
-    pub os: String,
-    pub arch: String,
-    /// Version line.
-    pub ffmpeg: String,
-    pub backends: Vec<HWBackendStatus>,
-    pub tone_maps: Vec<HWToneMapStatus>,
-}
-
-/// HWToneMapStatus is one tone-map chain's probe result.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct HWToneMapStatus {
-    pub chain: String,
-    pub usable: bool,
-    pub reason: String,
-    pub detail: String,
-}
-
 pub const HW_ACCEL_NONE: &str = "none";
 pub const HW_ACCEL_SMART: &str = "smart";
 

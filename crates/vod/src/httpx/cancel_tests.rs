@@ -227,22 +227,17 @@ fn transcode_wait_resolves_with_the_request_context() {
     let engine = rig.engine.clone();
     let worker = {
         let request = request.clone();
-        std::thread::spawn(move || engine.serve(&request))
+        std::thread::spawn(move || engine.handle_request(&request))
     };
     // Cancel from another thread the moment the encoder run exists, which is
     // exactly the window Go's background read fires in.
     rig.wait_for_run();
     cancel.cancel();
-    let (response, completion) = worker.join().unwrap();
-    let completion = completion.expect("a parsed route owns a completion");
+    let response = worker.join().unwrap();
 
     assert!(
         response.cancelled,
         "a request its context ended is not a response"
-    );
-    assert_eq!(
-        response.status, 200,
-        "net/http answers 200 for a silent handler"
     );
     assert!(response.body.is_empty(), "nothing was written");
     assert!(
@@ -250,8 +245,6 @@ fn transcode_wait_resolves_with_the_request_context() {
         "no header was chosen: {:?}",
         response.headers
     );
-    assert_eq!(completion.intended_bytes(), 0);
-    completion.complete();
 
     assert!(
         started.elapsed() < Duration::from_secs(10),
@@ -307,7 +300,7 @@ fn engine_close_bounds_the_manager_by_its_timeout() {
     let engine = rig.engine.clone();
     let worker = {
         let request = request.clone();
-        std::thread::spawn(move || engine.serve(&request))
+        std::thread::spawn(move || engine.handle_request(&request))
     };
     rig.wait_for_run();
     cancel.cancel();
@@ -408,7 +401,7 @@ fn cancelled_context_does_not_abort_a_cold_parse() {
     let worker = {
         let engine = engine.clone();
         let request = request.clone();
-        std::thread::spawn(move || engine.serve(&request))
+        std::thread::spawn(move || engine.handle_request(&request))
     };
     let deadline = Instant::now() + Duration::from_secs(10);
     while !*opened.lock().unwrap() {
@@ -421,8 +414,7 @@ fn cancelled_context_does_not_abort_a_cold_parse() {
     *release.lock().unwrap() = true;
     ready.notify_all();
 
-    let (response, completion) = worker.join().unwrap();
-    let completion = completion.expect("a parsed route owns a completion");
+    let response = worker.join().unwrap();
     assert!(
         !response.cancelled,
         "a detached parse finishes: a cancelled request still serves its body"
@@ -433,7 +425,6 @@ fn cancelled_context_does_not_abort_a_cold_parse() {
         "the master playlist was built: {:?}",
         String::from_utf8_lossy(&response.body)
     );
-    completion.complete();
     let events = events.lock().unwrap();
     assert_eq!(events.len(), 1);
     assert_eq!(events[0].status, 200);

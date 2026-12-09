@@ -67,7 +67,7 @@ mod logging_tests;
 mod event_tests;
 
 #[cfg(test)]
-mod completion_tests;
+mod request_tests;
 
 #[cfg(test)]
 mod cancel_tests;
