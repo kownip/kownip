@@ -437,11 +437,12 @@ impl Env {
 
     /// Starts job `kind`, runs the scheduler until it ends, and returns the
     /// job's result.
-    async fn run_job(&self, kind: &str) -> Value {
-        let job = wanted::start(&self.scheduler, kind)
+    async fn run_job(&self, kind: &'static str) -> Value {
+        let (job, promoted) = wanted::job(kind)
+            .start_for(&self.scheduler, String::new())
             .await
-            .unwrap()
-            .expect("no job is active");
+            .unwrap();
+        assert!(!promoted, "no job is active");
         assert_eq!(job.kind, kind);
         assert_eq!(job.key, kind);
         let token = tokio_util::sync::CancellationToken::new();
@@ -1384,15 +1385,17 @@ async fn the_rss_job_respects_title_tags() {
 
 #[tokio::test]
 async fn a_job_already_active_is_not_started_again() {
-    let env = env().await;
+    let mut env = env().await;
+    let films = env.library(KIND_MOVIES, "hd").await;
+    env.movie(&films).await;
     let first = wanted::start(&env.scheduler, wanted::JOB_MISSING)
         .await
         .unwrap();
-    assert!(first.is_some());
+    assert!(matches!(first, wanted::Start::Started(_)), "{first:?}");
     let second = wanted::start(&env.scheduler, wanted::JOB_MISSING)
         .await
         .unwrap();
-    assert!(second.is_none());
+    assert!(matches!(second, wanted::Start::Running), "{second:?}");
 }
 
 // --- a held file (D19) ------------------------------------------------------
@@ -2555,4 +2558,119 @@ async fn request_seasons_follow_the_library_series_episode_order() {
         .await
         .unwrap();
     assert_eq!(counts(library), vec![(1, 2), (2, 1)]);
+}
+
+// --- timed runs (question 29 (a)) --------------------------------------------
+
+impl Env {
+    /// Runs the scheduler until the token is cancelled.
+    fn run(
+        &self,
+    ) -> (
+        tokio_util::sync::CancellationToken,
+        tokio::task::JoinHandle<()>,
+    ) {
+        let token = tokio_util::sync::CancellationToken::new();
+        let scheduler = Arc::clone(&self.scheduler);
+        let t = token.clone();
+        let run = tokio::spawn(async move { scheduler.run(t).await.unwrap() });
+        (token, run)
+    }
+
+    /// The timer's start of `kind`, run until it ends: the job when one was
+    /// created, and whether it is still stored.
+    async fn timed(&self, kind: &'static str) -> Option<(String, bool)> {
+        match wanted::start(&self.scheduler, kind).await.unwrap() {
+            wanted::Start::Started(id) => {
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(10),
+                    self.scheduler.until_job_done(&id),
+                )
+                .await
+                .expect("the job ends");
+                let kept = self.tasks.get_job(&id).await.is_ok();
+                Some((id, kept))
+            }
+            wanted::Start::Idle => None,
+            wanted::Start::Running => panic!("no job was active"),
+        }
+    }
+
+    async fn job_count(&self) -> usize {
+        self.tasks.list_jobs(&[]).await.unwrap().len()
+    }
+}
+
+#[tokio::test]
+async fn a_timed_wanted_job_with_nothing_monitored_creates_no_job() {
+    let env = env().await;
+    let (token, run) = env.run();
+    for kind in [wanted::JOB_MISSING, wanted::JOB_CUTOFF, wanted::JOB_RSS] {
+        assert_eq!(env.timed(kind).await, None, "{kind}");
+    }
+    assert_eq!(env.job_count().await, 0);
+    assert!(env.fake.seen().is_empty(), "no indexer was asked");
+    token.cancel();
+    run.await.unwrap();
+}
+
+#[tokio::test]
+async fn a_timed_rss_sync_whose_only_indexer_has_rss_off_creates_no_job() {
+    let mut env = env().await;
+    let (token, run) = env.run();
+    let films = env.library(KIND_MOVIES, "hd").await;
+    env.movie(&films).await;
+    env.acq
+        .update_indexer(
+            "i1",
+            &indexer("Feed", &env.fake.url(), false),
+            None,
+            Some(true),
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(env.timed(wanted::JOB_RSS).await, None);
+    assert_eq!(env.job_count().await, 0);
+    assert!(env.fake.seen().is_empty(), "the indexer was not asked");
+    token.cancel();
+    run.await.unwrap();
+}
+
+#[tokio::test]
+async fn a_timed_rss_sync_with_no_rss_indexer_creates_no_job() {
+    let mut env = env().await;
+    let (token, run) = env.run();
+    let films = env.library(KIND_MOVIES, "hd").await;
+    env.movie(&films).await;
+    env.exec("DELETE FROM indexers", &[]).await;
+    assert_eq!(env.timed(wanted::JOB_RSS).await, None);
+    assert_eq!(env.job_count().await, 0);
+    token.cancel();
+    run.await.unwrap();
+}
+
+#[tokio::test]
+async fn a_timed_rss_sync_that_grabbed_nothing_leaves_no_job_and_one_that_grabbed_is_kept() {
+    let mut env = env().await;
+    let (token, run) = env.run();
+    let films = env.library(KIND_MOVIES, "hd").await;
+    env.movie(&films).await;
+    env.list_dated(&[(
+        "Other.Movie.2021.1080p.WEB-DL.H.264-GRP",
+        "Tue, 14 Nov 2023 22:00:00 +0000",
+    )]);
+    let (_, kept) = env.timed(wanted::JOB_RSS).await.expect("a job ran");
+    assert!(!kept, "an RSS sync that grabbed nothing leaves no history");
+    assert_eq!(env.job_count().await, 0);
+
+    env.list_dated(&[(
+        "The.Movie.2021.1080p.WEB-DL.H.264-GRP",
+        "Tue, 14 Nov 2023 22:13:20 +0000",
+    )]);
+    let (_, kept) = env.timed(wanted::JOB_RSS).await.expect("a job ran");
+    assert!(kept, "a sync that grabbed is kept");
+    assert_eq!(env.grabs_sent(), 1);
+    token.cancel();
+    run.await.unwrap();
 }

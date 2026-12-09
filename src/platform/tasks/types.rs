@@ -447,6 +447,12 @@ pub type Handler = Arc<
         + Sync,
 >;
 
+/// Whether a task a timer is about to start has anything to do (see
+/// [`Kind::has_work`]). An error is not an answer: the task then runs and
+/// reports it.
+pub type WorkCheck =
+    Arc<dyn Fn(&NewTask) -> futures_future::BoxFuture<Result<bool, String>> + Send + Sync>;
+
 /// Small alias module so `Handler` reads without naming the futures crate in
 /// its signature.
 pub(crate) mod futures_future {
@@ -486,6 +492,11 @@ pub struct Kind {
     /// no `workers` slot, so it never waits behind long jobs, and a failure
     /// is not retried, since the next timed run is the retry.
     pub upkeep: bool,
+    /// Asked by [`Scheduler::start_timed`](super::Scheduler::start_timed)
+    /// for each seed task before any job row exists: a task that has nothing
+    /// to do is dropped, and a timed start left with no task creates no job.
+    /// `None`: a task always has work.
+    pub has_work: Option<WorkCheck>,
 }
 
 impl std::fmt::Debug for Kind {
@@ -514,7 +525,20 @@ impl Kind {
             timeout: Duration::ZERO,
             no_progress: Duration::ZERO,
             upkeep: false,
+            has_work: None,
         }
+    }
+
+    /// Sets [`Kind::has_work`].
+    pub fn with_work_check(
+        mut self,
+        check: impl Fn(&NewTask) -> futures_future::BoxFuture<Result<bool, String>>
+            + Send
+            + Sync
+            + 'static,
+    ) -> Kind {
+        self.has_work = Some(Arc::new(check));
+        self
     }
 
     /// This kind as short timed upkeep (see [`Kind::upkeep`]).

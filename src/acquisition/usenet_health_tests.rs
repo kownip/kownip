@@ -890,3 +890,67 @@ async fn the_files_listing_shows_health_and_null_for_other_files() {
     assert!(stream_file["health"]["last_check_at"].is_string());
     assert_eq!(by_id(&plain.id)["health"], Value::Null);
 }
+
+// --- timed runs (question 29 (a)) --------------------------------------------
+
+fn health_scheduler(e: &Env) -> Arc<crate::platform::tasks::Scheduler> {
+    let s = Arc::new(crate::platform::tasks::Scheduler::new(
+        Arc::new(crate::platform::tasks::Store::new(e.db.db().clone())),
+        crate::platform::tasks::Options::default(),
+    ));
+    register(&s, &e.health).unwrap();
+    s
+}
+
+/// No file due: the timer's start creates no job row.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_timed_start_with_no_file_due_creates_no_job() {
+    let e = env(Setup {
+        verify: Some("full"),
+        ..Setup::new("ti")
+    })
+    .await;
+    e.health.seed(now()).await.unwrap();
+    let s = health_scheduler(&e);
+    assert_eq!(start(&s).await.unwrap(), Start::Idle);
+    assert!(s.store().list_jobs(&[]).await.unwrap().is_empty());
+
+    // The idle pass still counts as the last run: it checked for work.
+    let schedules = crate::admin::schedules::Registry::new();
+    schedules.register(
+        SCHEDULE_ID,
+        "Usenet health check",
+        &crate::schedule::Schedule::Every(EVERY),
+        true,
+    );
+    pass(&s, &schedules).await;
+    let row = schedules.snapshot().remove(0);
+    assert!(row.last_run.is_some(), "{row:?}");
+    assert!(s.store().list_jobs(&[]).await.unwrap().is_empty());
+}
+
+/// A due file found healthy: the job ran and left no history.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_timed_check_that_found_every_file_healthy_leaves_no_job() {
+    let e = env(Setup {
+        verify: Some("sample"),
+        ..Setup::new("th")
+    })
+    .await;
+    e.health.seed(now()).await.unwrap();
+    let s = health_scheduler(&e);
+    let token = tokio_util::sync::CancellationToken::new();
+    let run = {
+        let (s, token) = (Arc::clone(&s), token.clone());
+        tokio::spawn(async move { s.run(token).await })
+    };
+    assert_eq!(start(&s).await.unwrap(), Start::Started);
+    let job = s.store().list_jobs(&[]).await.unwrap().remove(0);
+    tokio::time::timeout(StdDuration::from_secs(20), s.until_job_done(&job.id))
+        .await
+        .expect("the job ends");
+    assert_eq!(e.row().await.unwrap().state, state::HEALTHY);
+    assert!(s.store().list_jobs(&[]).await.unwrap().is_empty());
+    token.cancel();
+    run.await.unwrap().unwrap();
+}

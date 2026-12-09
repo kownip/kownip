@@ -173,8 +173,12 @@ impl OneTaskJob {
         }
     }
 
-    /// Starts the job for its timer: kept only when the run did something.
-    pub async fn start_timed(&self, scheduler: &Arc<Scheduler>) -> tasks::Result<(Job, bool)> {
+    /// Starts the job for its timer: none when its task kind says there is
+    /// nothing to do, and kept only when the run did something.
+    pub async fn start_timed(
+        &self,
+        scheduler: &Arc<Scheduler>,
+    ) -> tasks::Result<Option<(Job, bool)>> {
         scheduler
             .start_timed(
                 &self.spec(self.level, String::new()),
@@ -223,7 +227,8 @@ impl OneTaskJob {
         cancel: &tokio_util::sync::CancellationToken,
     ) {
         match self.start_timed(scheduler).await {
-            Ok((job, _)) => {
+            Ok(None) => {}
+            Ok(Some((job, _))) => {
                 tokio::select! {
                     _ = cancel.cancelled() => {}
                     _ = scheduler.until_job_done(&job.id) => {}

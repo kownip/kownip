@@ -539,8 +539,10 @@ paths:
         A job of the schedule that is already queued, running or paused is
         raised instead and listed with `promoted: true`. Most schedules start
         one job; the changes feed starts one per provider, intro and credits
-        detection one per library, and the Usenet fast start none when no
-        file is wanted (`jobs` is then empty). The timer keeps its own plan.
+        detection one per library, and the Usenet fast start
+        (`usenet.fast_start`) none when no file is wanted, and the community
+        intro and credits data (`segments.community`) none when nothing is
+        due (`jobs` is then empty). The timer keeps its own plan.
       tags: [admin]
       security:
         - bearerAuth: []

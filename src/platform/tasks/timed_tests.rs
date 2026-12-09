@@ -63,7 +63,8 @@ impl Ticks {
             .scheduler
             .start_timed(&Ticks::spec(""), vec![nt("tick", "tick")])
             .await
-            .expect("start");
+            .expect("start")
+            .expect("a job");
         assert!(!promoted);
         self.done(&job.id).await;
         job
@@ -153,7 +154,8 @@ async fn a_person_raising_a_timed_job_keeps_it() {
         .scheduler
         .start_timed(&Ticks::spec(""), vec![nt("tick", "tick")])
         .await
-        .expect("timed");
+        .expect("timed")
+        .expect("a job");
     gate.expect_start(&["tick"]).await;
     let (raised, promoted) = h
         .scheduler
@@ -204,7 +206,8 @@ async fn upkeep_runs_while_every_worker_slot_is_held() {
         .scheduler
         .start_timed(&Ticks::spec(""), vec![nt("tick", "tick")])
         .await
-        .expect("timed");
+        .expect("timed")
+        .expect("a job");
     tokio::time::timeout(WAIT, h.scheduler.until_job_done(&job.id))
         .await
         .expect("the refresh ran beside the scan");
@@ -260,7 +263,8 @@ async fn cancelling_a_waiting_timed_job_ends_the_wait() {
         .scheduler
         .start_timed(&Ticks::spec(""), vec![nt("tick", "tick")])
         .await
-        .expect("timed");
+        .expect("timed")
+        .expect("a job");
     let wait = h.scheduler.until_job_done(&job.id);
     h.scheduler.cancel_job(&job.id).await.expect("cancel");
     tokio::time::timeout(WAIT, wait)
@@ -271,5 +275,211 @@ async fn cancelling_a_waiting_timed_job_ends_the_wait() {
         JobState::Canceled
     );
     walk.release();
+    h.stop().await;
+}
+
+/// A `tick` kind whose work check answers `work`; counts its runs.
+fn checked_kind(work: Arc<Mutex<std::result::Result<bool, String>>>, ran: Arc<AtomicI64>) -> Kind {
+    Kind::new("tick", move |_, rt| {
+        let ran = Arc::clone(&ran);
+        boxed(async move {
+            ran.fetch_add(1, Ordering::SeqCst);
+            rt.log(Level::Info, "did something", Vec::new());
+            Ok(())
+        })
+    })
+    .upkeep()
+    .with_work_check(move |_| {
+        let answer = work.lock().expect("work").clone();
+        Box::pin(async move { answer })
+    })
+}
+
+/// On tokio's paused clock, a timer that fires every 15 minutes for two
+/// hours with nothing to do never creates a job row: the check runs before
+/// the insert, so there is nothing to clean up and no job event. The clock
+/// is paused once the database is open, and resumed to read it at the end:
+/// sqlx's pool times out a connect on a paused clock (M-X6).
+#[tokio::test]
+async fn an_idle_timer_never_creates_a_job() {
+    use crate::platform::background::Background;
+    use crate::platform::timer::{First, Timer, When};
+
+    let work = Arc::new(Mutex::new(Ok(false)));
+    let ran = Arc::new(AtomicI64::new(0));
+    let h = Harness::new(
+        LaneSizes::default(),
+        vec![checked_kind(Arc::clone(&work), Arc::clone(&ran))],
+    )
+    .await;
+    h.run();
+    let mut changes = h.db.changes().subscribe();
+    tokio::time::pause();
+    let background = Background::new();
+    let passes = Arc::new(AtomicI64::new(0));
+    let (scheduler, count) = (Arc::clone(&h.scheduler), Arc::clone(&passes));
+    Timer::new("", When::Every(StdDuration::from_secs(15 * 60)))
+        .named("tick")
+        .first(First::Now)
+        .spawn(&background, None, move |_| {
+            let (scheduler, count) = (Arc::clone(&scheduler), Arc::clone(&count));
+            async move {
+                let started = scheduler
+                    .start_timed(&Ticks::spec(""), vec![nt("tick", "tick")])
+                    .await
+                    .expect("start");
+                assert!(started.is_none(), "nothing to do starts no job");
+                count.fetch_add(1, Ordering::SeqCst);
+            }
+        });
+    tokio::time::sleep(StdDuration::from_secs(2 * 3600 + 1)).await;
+    assert!(background.close(StdDuration::from_secs(1)).await.is_empty());
+    tokio::time::resume();
+    assert_eq!(
+        passes.load(Ordering::SeqCst),
+        9,
+        "a run at once, then every 15 minutes"
+    );
+    assert_eq!(ran.load(Ordering::SeqCst), 0, "the task never ran");
+    assert!(h.store.list_jobs(&[]).await.expect("jobs").is_empty());
+    assert!(
+        changes.try_recv().is_err(),
+        "no job row was written, so no change was published"
+    );
+    h.stop().await;
+}
+
+#[tokio::test]
+async fn a_timed_start_with_work_runs_and_one_whose_check_fails_runs_too() {
+    let work = Arc::new(Mutex::new(Ok(true)));
+    let ran = Arc::new(AtomicI64::new(0));
+    let h = Harness::new(
+        LaneSizes::default(),
+        vec![checked_kind(Arc::clone(&work), Arc::clone(&ran))],
+    )
+    .await;
+    h.run();
+    for answer in [Ok(true), Err("db down".to_string())] {
+        *work.lock().expect("work") = answer;
+        let (job, _) = h
+            .scheduler
+            .start_timed(&Ticks::spec(""), vec![nt("tick", "tick")])
+            .await
+            .expect("start")
+            .expect("a job");
+        tokio::time::timeout(WAIT, h.scheduler.until_job_done(&job.id))
+            .await
+            .expect("the job ends");
+    }
+    assert_eq!(ran.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        h.store.list_jobs(&[]).await.expect("jobs").len(),
+        2,
+        "both logged"
+    );
+    h.stop().await;
+}
+
+/// Only the seed tasks with work are inserted.
+#[tokio::test]
+async fn a_timed_start_seeds_only_the_tasks_with_work() {
+    let ran = Arc::new(AtomicI64::new(0));
+    let counted = Arc::clone(&ran);
+    let kind = Kind::new("tick", move |_, _| {
+        let ran = Arc::clone(&counted);
+        boxed(async move {
+            ran.fetch_add(1, Ordering::SeqCst);
+            Ok(())
+        })
+    })
+    .upkeep()
+    .with_work_check(|task| {
+        let work = task.key != "idle";
+        Box::pin(async move { Ok(work) })
+    });
+    let h = Harness::new(LaneSizes::default(), vec![kind]).await;
+    let (job, _) = h
+        .scheduler
+        .start_timed(
+            &Ticks::spec(""),
+            vec![nt("tick", "idle"), nt("tick", "busy")],
+        )
+        .await
+        .expect("start")
+        .expect("a job");
+    assert_eq!(job.tasks_total, 1);
+    assert!(h.try_task_by_key("tick", "idle").await.is_none());
+    assert!(h.try_task_by_key("tick", "busy").await.is_some());
+    h.stop().await;
+}
+
+/// The race behind `export.strm/run` -> 500 "tasks: job is not active",
+/// forced inside one `start_job`: a person's start finds the timed job
+/// active, and before it raises the job the job ends having done nothing,
+/// so the quiet rule deletes its row. The start must begin again and create
+/// one new job at `requested`, not fail on the job that is gone.
+#[tokio::test]
+async fn a_start_whose_active_job_ends_and_is_deleted_before_the_promote_creates_a_new_job() {
+    let gate = Gate::new();
+    let mut tick = owned_kind("tick", gate.handler());
+    tick.upkeep = true;
+    let h = Harness::new(LaneSizes::default(), vec![tick]).await;
+    h.run();
+    let (timed, _) = h
+        .scheduler
+        .start_timed(&Ticks::spec(""), vec![nt("tick", "tick")])
+        .await
+        .expect("timed")
+        .expect("a job");
+    gate.expect_start(&["tick"]).await;
+
+    let fired = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let (gate, scheduler, fired) = (
+            gate.clone(),
+            Arc::downgrade(&h.scheduler),
+            Arc::clone(&fired),
+        );
+        let hook: super::scheduler::AfterJoin = Arc::new(move |id| {
+            let (gate, scheduler, fired) = (gate.clone(), scheduler.clone(), Arc::clone(&fired));
+            Box::pin(async move {
+                if fired.swap(true, Ordering::SeqCst) {
+                    return;
+                }
+                let scheduler = scheduler.upgrade().expect("scheduler");
+                gate.release();
+                tokio::time::timeout(WAIT, scheduler.until_job_done(&id))
+                    .await
+                    .expect("the timed job ends");
+            })
+        });
+        *h.scheduler.after_join.lock().expect("hook") = Some(hook);
+    }
+    let (job, promoted) = h
+        .scheduler
+        .start_job(
+            &NewJob {
+                priority: Priority::Requested,
+                ..Ticks::spec("admin")
+            },
+            vec![nt("tick", "tick")],
+        )
+        .await
+        .expect("run now");
+    assert!(fired.load(Ordering::SeqCst), "the forced end ran");
+    assert!(!promoted);
+    assert_ne!(job.id, timed.id);
+    assert!(
+        matches!(h.store.get_job(&timed.id).await, Err(Error::NotFound)),
+        "the quiet timed job is deleted"
+    );
+    let jobs = h.store.list_jobs(&[]).await.expect("jobs");
+    assert_eq!(jobs.len(), 1, "{jobs:?}");
+    assert_eq!(jobs[0].id, job.id);
+    assert!(jobs[0].state.active());
+    assert_eq!(jobs[0].priority, Priority::Requested);
+    *h.scheduler.after_join.lock().expect("hook") = None;
+    gate.expect_start(&["tick"]).await;
+    gate.release();
     h.stop().await;
 }
