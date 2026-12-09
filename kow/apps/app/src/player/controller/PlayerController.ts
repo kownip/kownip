@@ -8,7 +8,8 @@ import { PREPARING_TEXT, PrepareAborted, PrepareTimeout, startWhenPrepared } fro
 import { isSourceUnavailable, sourceUnavailableText, type ItemKind } from '../sourceUnavailable'
 import { absoluteSegments, type SubtitleSegments } from '../subtitles/feed'
 import { sampleScrim } from './scrimSampler'
-import { createLocalTransport, type Origin, type Transport } from '../transport'
+import { seekTo } from '../time'
+import type { Origin, RoomSync } from '../transport'
 
 const SAVE_EVERY = 10 // seconds of played time between two saves
 const SEEK_SAVE_MS = 400 // a seek is saved once no other follows it for this long (a held arrow key, a drag)
@@ -96,7 +97,7 @@ export class PlayerController implements EventListenerObject {
   private off: AbortController | null = null
   private src: string | undefined
   private detachEngine: (() => void) | null = null
-  private transport: Transport = createLocalTransport(() => this.el)
+  private sync: RoomSync | null = null // the room that drives the element
   private handoff: { at: number; play: boolean } | null = null
   private resumeAfterHold = true
   private saving = true
@@ -181,6 +182,7 @@ export class PlayerController implements EventListenerObject {
     this.stopRequest = null
     if (this.state.preparing) this.set({ preparing: false })
     this.scrim(null)
+    this.detachSync()
     this.detachEngine?.()
     this.detachEngine = null
     this.el = null
@@ -363,28 +365,39 @@ export class PlayerController implements EventListenerObject {
     this.request()
   }
 
-  /** Where a room's member reports that this player cannot play. */
-  setReporter(report: ((reason: string) => void) | undefined): void {
-    this.reportFailure = report
+
+  // The room
+
+  /** Lets a Lounge Room drive the element. While it drives, the viewer's commands go to the room first, and the
+      player's own (`auto`) play, pause and seek do nothing: the room decides. Returns the call that ends it. */
+  attachSync(sync: RoomSync): () => void {
+    this.detachSync()
+    this.sync = sync
+    sync.attach(() => this.el)
+    return () => { if (this.sync === sync) this.detachSync() }
+  }
+
+  private detachSync(): void {
+    this.sync?.attach(() => null)
+    this.sync = null
   }
 
   // Commands
 
-  setTransport(transport: Transport): void {
-    this.transport = transport
-  }
-
+  /** Resolves with the element's own play(), unchanged. */
   play(origin: Origin): Promise<void> {
-    return this.transport.play(origin)
+    if (this.sync) return origin === 'user' ? this.sync.userPlay() : Promise.resolve()
+    return this.el!.play()
   }
 
   pause(origin: Origin): void {
-    this.transport.pause(origin)
+    if (this.sync) { if (origin === 'user') this.sync.userPause() }
+    else this.el?.pause()
   }
 
   /** A pause while the picture loads: a new stream that is still loading must not start either. */
   pauseLoading(): void {
-    this.transport.pause('user')
+    this.pause('user')
     if (this.handoff) this.handoff.play = false
   }
 
@@ -394,13 +407,20 @@ export class PlayerController implements EventListenerObject {
   }
 
   seek(seconds: number, origin: Origin): void {
-    this.transport.seek(seconds, origin)
+    if (this.sync) { if (origin === 'user') this.sync.userSeek(seconds) }
+    else if (this.el) this.el.currentTime = seconds
     // The bar follows the time, which moves only at the next timeupdate: it stays where the viewer put it.
     if (origin === 'user') this.setLine({ time: seconds })
   }
 
+  /** Moves by `by` seconds, kept inside the video. */
   skip(by: number): void {
-    this.setLine({ time: this.transport.skip(by, 'user') })
+    const el = this.el
+    if (this.sync) this.setLine({ time: this.sync.userSkip(by) })
+    else if (el) {
+      el.currentTime = seekTo(el.currentTime, by, el.duration)
+      this.setLine({ time: el.currentTime })
+    }
   }
 
   /** Holds the picture behind the loading screen, and remembers whether it was playing. */
@@ -440,10 +460,13 @@ export class PlayerController implements EventListenerObject {
     if (this.el) this.el.playbackRate = rate
   }
 
-  /** Whether an episode follows this one: the end of the file then offers it. */
-  offerNext(next: boolean): void {
-    if (next === this.next) return
-    this.next = next
+  /** What the page knows: whether progress is saved (not on a room pass), where a room hears that this player cannot
+      play, and whether an episode follows (the end of the file then offers it). */
+  configure(c: { saving: boolean; reportFailure: ((reason: string) => void) | undefined; next: boolean }): void {
+    this.saving = c.saving
+    this.reportFailure = c.reportFailure
+    if (c.next === this.next) return
+    this.next = c.next
     this.set({})
   }
 
@@ -463,10 +486,6 @@ export class PlayerController implements EventListenerObject {
 
   // Progress
 
-  /** A member on a room pass saves nothing. */
-  setSaving(on: boolean): void {
-    this.saving = on
-  }
 
   /** Saves the position now. Position 0 counts only after a seek to it: a stream that has not started is at 0 too. */
   save(): void {

@@ -18,7 +18,7 @@ import { Subtitles } from './subtitles/Subtitles'
 import { ManifestSubtitles } from './subtitles/ManifestSubtitles'
 import { isStreamSubtitle, streamTrackIndex } from './subtitles/streamTrack'
 import { fraction, nextSpeed, stamp } from './time'
-import { TransportContext, createLocalTransport } from './transport'
+import { SyncContext } from './transport'
 import { useLounge } from '../lounge/useLounge'
 import { useLoungeSession } from '../lounge/session'
 import { LoungeWidget } from '../lounge/LoungeWidget'
@@ -281,16 +281,14 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const idle = useRef<number>(0)
   const cast = useCast(video)
   const phone = usePhoneLayout()
-  const inRoom = useContext(TransportContext)
+  const roomSync = useContext(SyncContext)
   const lounge = useLounge()
   // The room drives only the player of its own title. Any other title plays on its own: the room's device is away, as when
   // the room's mini player is closed (the driver never attaches to this element).
   // A room the page entered by itself (a reload, a sign-in) drives no player until the person joins (`claim`).
   const roomSession = useLoungeSession()
   const driven = !lounge?.room || (sameId(lounge.room.item_id, session.id) && !roomSession.entered?.auto)
-  const make = driven ? inRoom : createLocalTransport
-  // eslint-disable-next-line react-hooks/refs -- the local transport reads the ref only in a command; the room's driver also reads it here, to listen to the element of a player that is already open before any effect or command uses the transport
-  const transport = useMemo(() => make(() => video.current), [make])
+  const sync = driven ? roomSync : null
   const [toast, setToast] = useState<string | undefined>(() => (session.start > 1000 ? `Resuming at ${stamp(session.start / 1000)}` : undefined))
   const [controller] = useState(() => new PlayerController({
     startMs: session.start,
@@ -304,15 +302,12 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
       watchChanged(queryClient)
     }).catch(() => {}),
   }))
-  useEffect(() => { controller.setTransport(transport) }, [controller, transport])
   useEffect(() => {
     controller.start(video.current!)
     return () => controller.dispose()
   }, [controller])
-  const passOnly = !!lounge?.passOnly
-  useEffect(() => { controller.setSaving(!passOnly) }, [controller, passOnly])
-  const reportFailure = lounge?.reportFailure
-  useEffect(() => { controller.setReporter(reportFailure) }, [controller, reportFailure])
+  // The room drives the element once it is there, also the element of a player that is already open.
+  useEffect(() => (sync ? controller.attachSync(sync) : undefined), [controller, sync])
   const snap = useSyncExternalStore(controller.subscribe, controller.snapshot)
   const { playing, waiting, seeking, started, failed, muted, preparing, stream, activeAudio, subtitle, activeSub } = snap
   const { quality, audio: audioPick } = snap.choice
@@ -322,8 +317,10 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const playTitle = useRawPlay()
   const solo = !(driven && lounge?.room)
   const nextUp = useQuery({ queryKey: ['next-episode', session.id], queryFn: () => findNext(session.id), enabled: solo, staleTime: 60_000 })
-  const hasNext = solo && !!nextUp.data
-  useEffect(() => { controller.offerNext(hasNext) }, [controller, hasNext])
+  const saving = !lounge?.passOnly
+  const reportFailure = lounge?.reportFailure
+  const next = solo && !!nextUp.data
+  useEffect(() => { controller.configure({ saving, reportFailure, next }) }, [controller, saving, reportFailure, next])
   const playNext = () => { const n = nextUp.data; if (n) { controller.save(); playTitle({ id: n.id, title: n.title, sub: n.sub }) } }
   const loading = !started && !failed
   const tellLoading = useEffectEvent(onLoading)
@@ -427,7 +424,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     return () => window.clearTimeout(t)
   }, [pouring])
   // A stream that was already playing (opened from the corner) is held behind the loading screen...
-  useEffect(() => { if (intro) controller.hold() }, [intro, controller, transport])
+  useEffect(() => { if (intro) controller.hold() }, [intro, controller, sync])
   // ...and once the screen is gone the picture fades in (`--dur-base` on .pl-video) and only then starts.
   useEffect(() => {
     if (intro || !started) return
@@ -439,7 +436,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     // A Lounge Room that is paused resolves the play without starting the picture: the room decides, so hand over the controls.
     later(() => controller.resume(() => setOpening(false)), FADE_MS)
     return () => ts.forEach((t) => window.clearTimeout(t))
-  }, [intro, started, controller, transport])
+  }, [intro, started, controller, sync])
   // The button bounces out only once the picture is really playing, HOLD_MS after the first frame moves.
   useEffect(() => {
     if (opening === false || intro || !rolling) return

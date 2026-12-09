@@ -147,7 +147,7 @@ describe('progress', () => {
     vid.currentTime = 20
     controller.save()
     vid.duration = 600
-    controller.setSaving(false)
+    controller.configure({ saving: false, reportFailure: undefined, next: false })
     controller.save()
     vid.pause()
     expect(saves).toHaveLength(1)
@@ -188,7 +188,7 @@ describe('snapshot', () => {
     expect(controller.snapshot().phase).toBe('playing')
     vid.fire('ended')
     expect(controller.snapshot().phase).toBe('ended')
-    controller.offerNext(true)
+    controller.configure({ saving: true, reportFailure: undefined, next: true })
     expect(controller.snapshot().phase).toBe('upnext')
     controller.declineNext()
     expect(controller.snapshot().phase).toBe('ended')
@@ -280,7 +280,7 @@ describe('the stream', () => {
     const report = vi.fn()
     fetch.mockRejectedValueOnce(new ApiError(503, 'source_unavailable', 'gone', { reason: 'engine_stopped' }))
     make()
-    controller.setReporter(report)
+    controller.configure({ saving: true, reportFailure: report, next: false })
     controller.begin({})
     await flush()
     const text = "The download engine that streams this episode isn't running. Try again after kownip restarts."
@@ -324,6 +324,79 @@ describe('the stream', () => {
     expect(controller.snapshot().muted).toBe(true)
     expect(vid.muted).toBe(true)
     expect(vid.paused).toBe(false)
+  })
+})
+
+describe('commands without a room', () => {
+  it('play resolves with the element play() promise unchanged', () => {
+    make()
+    const promise = Promise.resolve()
+    vid.play.mockReturnValueOnce(promise)
+    expect(controller.play('user')).toBe(promise)
+  })
+
+  it('pause, seek and skip act on the element; skip stays inside the video', () => {
+    playing()
+    controller.pause('user')
+    expect(vid.pause).toHaveBeenCalled()
+    controller.seek(30, 'auto')
+    expect(vid.currentTime).toBe(30)
+    controller.skip(10)
+    expect([vid.currentTime, controller.timeline().time]).toEqual([40, 40])
+    vid.currentTime = 595
+    controller.skip(10)
+    expect(vid.currentTime).toBe(600)
+    controller.skip(-700)
+    expect(vid.currentTime).toBe(0)
+  })
+})
+
+describe('a room', () => {
+  const room = () => ({ attach: vi.fn(), userPlay: vi.fn(async () => {}), userPause: vi.fn(), userSeek: vi.fn(), userSkip: vi.fn(() => 70) })
+
+  it("sends the viewer's commands to the room first, and drops the player's own", async () => {
+    make()
+    const sync = room()
+    controller.attachSync(sync)
+    expect(sync.attach.mock.calls[0]![0]()).toBe(vid)
+    await controller.play('user')
+    controller.pause('user')
+    controller.seek(30, 'user')
+    controller.skip(10)
+    expect([sync.userPlay, sync.userPause, sync.userSeek, sync.userSkip].map((f) => f.mock.calls)).toEqual([[[]], [[]], [[30]], [[10]]])
+    expect(controller.timeline().time).toBe(70)
+    await expect(controller.play('auto')).resolves.toBeUndefined()
+    controller.pause('auto')
+    controller.seek(5, 'auto')
+    expect(vid.play).not.toHaveBeenCalled()
+    expect(vid.pause).not.toHaveBeenCalled()
+    expect(vid.currentTime).toBe(0)
+  })
+
+  it('a quality change in a room leaves the place and the play to the room', async () => {
+    await loaded()
+    const sync = room()
+    controller.attachSync(sync)
+    vid.currentTime = 42
+    fetch.mockResolvedValue(answer('/b.m3u8', { mode: 'transcode' }))
+    controller.setQuality('720p')
+    await flush()
+    vid.currentTime = 0
+    vid.fire('loadedmetadata')
+    expect(vid.currentTime).toBe(0)
+    expect(vid.play).not.toHaveBeenCalled()
+  })
+
+  it('the end gives the element back, once; a second room replaces the first', () => {
+    make()
+    const a = room(), b = room()
+    const end = controller.attachSync(a)
+    controller.attachSync(b)
+    expect(a.attach.mock.calls.map(([get]) => get())).toEqual([vid, null])
+    end() // the end of the first room does not take the element from the second
+    expect(b.attach.mock.calls.map(([get]) => get())).toEqual([vid])
+    controller.dispose()
+    expect(b.attach.mock.calls.map(([get]) => get())).toEqual([null, null])
   })
 })
 

@@ -9,7 +9,7 @@ import { loadItemAudio, loadSubtitle, requestPlayback } from '../title/playback'
 import { useLoadingId } from './context'
 import { loadFiles } from '../queries/titleCalls'
 import { ApiError } from '@kow/shared'
-import { TransportContext, createLocalTransport, type TransportFactory } from './transport'
+import { SyncContext, type RoomSync } from './transport'
 import { LoungeContext, type Lounge } from '../lounge/useLounge'
 import { makeLounge, makeMember, makeRoom } from '../lounge/testing'
 
@@ -98,14 +98,14 @@ const key = (k: string) => fireEvent.keyDown(root(), { key: k })
 
 /** Shows the route, so a test can see where the player went. */
 function Where() { const l = useLocation(); return <><output data-testid="where">{l.pathname}</output><output data-testid="loading">{useLoadingId()}</output></> }
-async function open(path = '/watch/m1?title=Movie', transport: TransportFactory = createLocalTransport, lounge: Lounge | null = null, before: string[] = []) {
+async function open(path = '/watch/m1?title=Movie', sync: RoomSync | null = null, lounge: Lounge | null = null, before: string[] = []) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
     <QueryClientProvider client={client}>
       <LoungeContext.Provider value={lounge}>
-        <TransportContext.Provider value={transport}>
+        <SyncContext.Provider value={sync}>
           <MemoryRouter initialEntries={[...before, path]} initialIndex={before.length}><PlayerProvider><Where /></PlayerProvider></MemoryRouter>
-        </TransportContext.Provider>
+        </SyncContext.Provider>
       </LoungeContext.Provider>
     </QueryClientProvider>,
   )
@@ -116,7 +116,7 @@ async function open(path = '/watch/m1?title=Movie', transport: TransportFactory 
 const OPENING_MS = TURN_MS + CLOSE_MS + 300 + FADE_MS + HOLD_MS + POP_MS + 100 + 20
 /** Open and run the whole intro until the picture plays and the opening button is gone. */
 async function opened(path?: string, lounge: Lounge | null = null, before: string[] = []) {
-  await open(path, createLocalTransport, lounge, before)
+  await open(path, null, lounge, before)
   await fire(video(), 'loadeddata')
   // A cheap query: this runs once per fake millisecond.
   await advanceUntil(() => !document.querySelector('.pl')!.hasAttribute('data-opening'), OPENING_MS)
@@ -172,9 +172,9 @@ describe('PlayerHost', () => {
     expect(root()).not.toHaveAttribute('data-opening')
   })
 
-  it('hands over the controls when a transport resolves the play without starting the picture', async () => {
+  it('hands over the controls when a room resolves the play without starting the picture', async () => {
     // A paused Lounge Room: the room decides, so the automatic play after the loading screen does nothing.
-    const held: TransportFactory = (v) => ({ ...createLocalTransport(v), play: (origin) => (origin === 'user' ? v()!.play() : Promise.resolve()) })
+    const held: RoomSync = { attach: () => {}, userPlay: () => video().play(), userPause: () => video().pause(), userSeek: () => {}, userSkip: () => 0 }
     await open(undefined, held)
     await fire(video(), 'loadeddata')
     await advance(TURN_MS + CLOSE_MS + 300 + FADE_MS + 10)
