@@ -246,6 +246,16 @@ export interface paths {
          *     each entry once, a range cut to its network address
          *     (`10.0.3.7/24` becomes `10.0.3.0/24`), joined with `, `. Empty trusts
          *     no proxy. A change applies to the next request.
+         *
+         *     The `KOWNIP_SERVER_TLS*` settings apply at the next restart. While
+         *     HTTPS is on (or the request turns it on), a change of
+         *     `KOWNIP_SERVER_TLS`, `KOWNIP_SERVER_TLS_PORT`,
+         *     `KOWNIP_SERVER_TLS_CERT` or `KOWNIP_SERVER_TLS_KEY` is checked as the
+         *     start would do it: both files can be read and are in PEM form, the key
+         *     belongs to the certificate, the port is free and is not the HTTP port.
+         *     A failed check is `400 invalid_value` with the key and the reason in
+         *     `details`. Send the port and both files in the request that turns HTTPS
+         *     on, or before it.
          */
         patch: operations["patchConfig"];
         trace?: never;
@@ -344,16 +354,47 @@ export interface paths {
         /**
          * Scheduled work and when it runs next
          * @description Every timer kownip runs: the changes feed, the title sweep, the history
-         *     prune, and one library scan per library. `last_run` is when the pass
-         *     last ran since start (null if it has not run). `next_run` is the next
-         *     planned time (null if none is planned). `next_run_reason` says why.
-         *     `cadence_s` is the period in seconds, or null when the work has none.
-         *     `runs_as_task` is true when a run shows in the task list.
+         *     prune, the stored log purge, the download queue refresh, the request
+         *     retry sweep and the other server timers, and one library scan per
+         *     library. `last_run` is when the pass last ran since start (null if it
+         *     has not run). `next_run` is the next planned time (null if none is
+         *     planned). `next_run_reason` says why. `cadence_s` is the period in
+         *     seconds, or null when the work has none. `runs_as_task` is true when
+         *     a run is a job on the Jobs page; `POST /api/v1/admin/schedules/{id}/run`
+         *     starts one now. A timed run that found nothing to do leaves no job
+         *     behind, and a failure that repeats the last run's error is not kept
+         *     again; a run a person started is always kept.
          *     Server timers come first, then library scans by library name.
          */
         get: operations["listSchedules"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/schedules/{id}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run a schedule's job now
+         * @description "Run now" for a schedule whose `runs_as_task` is true: starts its job
+         *     at priority `requested`, created by the caller, and returns at once.
+         *     A job of the schedule that is already queued, running or paused is
+         *     raised instead and listed with `promoted: true`. Most schedules start
+         *     one job; the changes feed starts one per provider, intro and credits
+         *     detection one per library, and the Usenet fast start none when no
+         *     file is wanted (`jobs` is then empty). The timer keeps its own plan.
+         */
+        post: operations["runSchedule"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2459,6 +2500,32 @@ export interface paths {
         };
         /** Image storage usage */
         get: operations["getImageUsage"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/server/tls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * HTTPS status
+         * @description What kownip's own HTTPS port does now, and the certificate it uses. It
+         *     describes the running server: a changed `KOWNIP_SERVER_TLS*` setting
+         *     shows here after the restart.
+         *
+         *     kownip reads the certificate and the key again every minute. When the
+         *     files on disk cannot be used, the certificate from before stays in use
+         *     and `load_error` says why; it is null again after the next good read.
+         */
+        get: operations["getServerTls"];
         put?: never;
         post?: never;
         delete?: never;
@@ -7362,6 +7429,7 @@ export interface components {
          *     - `not_in_library` (409): No library holds the title.
          *     - `not_paused` (409): The job is not paused.
          *     - `not_probed` (409): The file has not been probed.
+         *     - `not_runnable` (409): The schedule starts no job; it is a listener such as the NFS export.
          *     - `not_running` (409): The job is no longer active.
          *     - `not_usenet_client` (409): Fast start is only for the built-in Usenet client.
          *     - `oidc_unavailable` (409): Signing in to other apps needs KOWNIP_SERVER_PUBLIC_URL set to an https address.
@@ -7399,7 +7467,7 @@ export interface components {
          *     - `unhealthy` (503): The database is unreachable.
          * @enum {string}
          */
-        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_client_field" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_reason" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "client_has_dependents" | "client_is_public" | "detection_off" | "download_client_name_taken" | "email_taken" | "export_off" | "format_name_taken" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "folder_taken" | "library_busy" | "library_exists" | "no_download_client" | "no_profile" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_running" | "not_usenet_client" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "pause_unsupported" | "path_mapping_taken" | "profile_name_taken" | "request_exists" | "request_state" | "role_name_taken" | "role_restricts_client" | "reauthentication_required" | "too_many_secrets" | "username_taken" | "user_in_room" | "body_too_large" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "no_providers" | "preparing" | "source_unavailable" | "transcode_busy" | "unhealthy";
+        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_client_field" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_reason" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "client_has_dependents" | "client_is_public" | "detection_off" | "download_client_name_taken" | "email_taken" | "export_off" | "format_name_taken" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "folder_taken" | "library_busy" | "library_exists" | "no_download_client" | "no_profile" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_runnable" | "not_running" | "not_usenet_client" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "pause_unsupported" | "path_mapping_taken" | "profile_name_taken" | "request_exists" | "request_state" | "role_name_taken" | "role_restricts_client" | "reauthentication_required" | "too_many_secrets" | "username_taken" | "user_in_room" | "body_too_large" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "no_providers" | "preparing" | "source_unavailable" | "transcode_busy" | "unhealthy";
         User: {
             id: string;
             username: string;
@@ -8339,7 +8407,7 @@ export interface components {
             /**
              * @description Debug lines go to the stored log and `moss.log` until this UTC time
              *     (RFC 3339). A duration such as `1h` means that long from now and is
-             *     stored as the time it ends. An empty string turns it off; moss clears
+             *     stored as the time it ends. An empty string turns it off; kownip clears
              *     it once the time has passed. stderr keeps `KOWNIP_SERVER_LOG_LEVEL`.
              */
             KOWNIP_LOGS_DEBUG_UNTIL?: string | null;
@@ -8485,7 +8553,7 @@ export interface components {
              */
             KOWNIP_EXPORT_MOUNT_KEY?: string | null;
             /**
-             * @description The folder moss mounts the library at, read-only, so apps on
+             * @description The folder kownip mounts the library at, read-only, so apps on
              *     this computer (Plex, Jellyfin, a file manager) see it as files: the libraries the
              *     user of `KOWNIP_EXPORT_MOUNT_KEY` may see. Empty (the default)
              *     mounts nothing. Live: a new folder unmounts the old one and
@@ -8494,13 +8562,13 @@ export interface components {
              *     folder or the data folder, and must be empty or already a kownip
              *     mount.
              *
-             *     On macOS moss mounts its own NFS export, so the folder needs
+             *     On macOS kownip mounts its own NFS export, so the folder needs
              *     `KOWNIP_EXPORT_NFS_ENABLED` on as well as a key, and turning the
-             *     export off unmounts it; the folder must be owned by the user moss
+             *     export off unmounts it; the folder must be owned by the user kownip
              *     runs as (or be creatable in a folder that user owns), so a folder
-             *     in `/Volumes`, which root owns, is refused. On Linux moss serves
+             *     in `/Volumes`, which root owns, is refused. On Linux kownip serves
              *     the folder itself over FUSE (a build with the `fuse` feature), so
-             *     it needs a key but not the NFS export; when moss does not run as
+             *     it needs a key but not the NFS export; when kownip does not run as
              *     root the folder must be owned by its user, as on macOS. Setting a
              *     folder while something it needs is missing is `400
              *     invalid_value` naming what is missing. A Linux build without FUSE,
@@ -8509,6 +8577,28 @@ export interface components {
              *     `GET /api/v1/admin/schedules` (`mount`).
              */
             KOWNIP_EXPORT_MOUNT_PATH?: string | null;
+            /**
+             * @description Serve HTTPS and HTTP/2 on a port of its own. The HTTP port stays on. Default `false`. Applies after a restart.
+             * @enum {string|null}
+             */
+            KOWNIP_SERVER_TLS?: "true" | "false" | null;
+            /** @description The HTTPS port. It must differ from the HTTP port. Default 8443. Applies after a restart. */
+            KOWNIP_SERVER_TLS_PORT?: number | null;
+            /** @description The absolute path of the certificate, a PEM file with the server's certificate first and the intermediate ones after it. A renewed file is read within a minute; a new path applies after a restart. */
+            KOWNIP_SERVER_TLS_CERT?: string | null;
+            /** @description The absolute path of the certificate's private key, a PEM file without a password. A renewed file is read within a minute; a new path applies after a restart. */
+            KOWNIP_SERVER_TLS_KEY?: string | null;
+            /**
+             * @description Answer requests on the HTTP port with `308` to HTTPS. `/healthz`,
+             *     requests from this computer and from a trusted proxy are still
+             *     served. The address is the HTTPS port of the same host when the
+             *     host is in the certificate or is the server's own IP address, else
+             *     the public URL when it is https; a request for any other host is
+             *     `421`. This also covers `/x/` and `/dav` links of other apps. No
+             *     effect while HTTPS is off. Default `false`. Applies after a restart.
+             * @enum {string|null}
+             */
+            KOWNIP_SERVER_TLS_REDIRECT?: "true" | "false" | null;
             /** @description The built web app to serve at /app/. Empty serves no web app. Applies after a restart. */
             KOWNIP_SERVER_WEB_DIR?: string | null;
             /** @description The transcoded segment length in milliseconds; 0 uses vod's default. Applies after a restart. */
@@ -8549,7 +8639,7 @@ export interface components {
             /** @description The longest a sign-in session lasts, counted from sign-in, however active. Applies after a restart. */
             KOWNIP_ACCOUNTS_SESSION_MAX_AGE?: string | null;
             /**
-             * @description Whether the sign-in cookie is marked Secure; set true behind a TLS proxy. Applies after a restart.
+             * @description Whether the sign-in cookie of the HTTP port is marked Secure. Set true when a proxy in front of kownip serves HTTPS. The cookie of kownip's own HTTPS port is always Secure. Applies after a restart.
              * @enum {string|null}
              */
             KOWNIP_ACCOUNTS_COOKIE_SECURE?: "true" | "false" | null;
@@ -8579,7 +8669,7 @@ export interface components {
             /** @description Comma-separated ISO 3166-1 countries whose alternative titles are searchable. Reindex search to apply it to existing titles. */
             KOWNIP_SEARCH_ALIAS_COUNTRIES?: string | null;
             /**
-             * @description Whether a request from a user who is not an administrator waits for an administrator to approve it before moss searches; an administrator's request never waits.
+             * @description Whether a request from a user who is not an administrator waits for an administrator to approve it before kownip searches; an administrator's request never waits.
              * @enum {string|null}
              */
             KOWNIP_ACQUISITION_REQUIRE_APPROVAL?: "true" | "false" | null;
@@ -9790,6 +9880,33 @@ export interface components {
             /** @description Absolute and symlink-resolved; send it back as root_path. */
             path: string;
         };
+        /** @description Body of `getServerTls`. */
+        ServerTls: {
+            /** @description The server serves HTTPS. */
+            enabled: boolean;
+            /** @description The HTTPS port; null when HTTPS is off. */
+            port: number | null;
+            /** @description The certificate in use; null when HTTPS is off. */
+            certificate: components["schemas"]["ServerCertificate"] | null;
+            /**
+             * @description Why the files on disk are not in use: the setting, the file and the
+             *     reason. Null when the last read was good or HTTPS is off.
+             */
+            load_error: string | null;
+        };
+        ServerCertificate: {
+            /** @description Such as `CN=media.example.com`; empty when the certificate has none. */
+            subject: string;
+            /** @description The host names and IP addresses the certificate is for. */
+            names: string[];
+            /** Format: date-time */
+            expires_at: string;
+            /**
+             * Format: date-time
+             * @description When kownip began to use it.
+             */
+            loaded_at: string;
+        };
         /** @description Body of `getTranscodeHardware`. */
         TranscodeHardware: {
             /** @description Transcoding is on. */
@@ -9836,6 +9953,7 @@ export interface components {
             next_run: string | null;
             /** @description Why next_run has this value. May be absent. */
             next_run_reason?: string;
+            /** @description A run is a job on the Jobs page, and `POST /api/v1/admin/schedules/{id}/run` starts one. */
             runs_as_task: boolean;
             /** @description How the last pass went. Only on timers that report it (the `.strm` export, `export.strm`); absent before the first pass. */
             status?: components["schemas"]["RunStatus"];
@@ -12620,6 +12738,60 @@ export interface operations {
             };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    runSchedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The schedule id from `GET /api/v1/admin/schedules`, such as `downloads.refresh` or `scan.<library id>`. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The jobs started or raised. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        jobs: {
+                            /** @description The job; `GET /api/v1/jobs/{id}` reads it. */
+                            job_id: string;
+                            /** @description The job was already active and was raised. */
+                            promoted: boolean;
+                        }[];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            /** @description No schedule has the id (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /**
+             * @description The schedule starts no job: it is the NFS export or the library
+             *     mount (`not_runnable`); or its work is off (`export_off` for
+             *     `export.strm`).
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     checkSchedule: {
@@ -15561,6 +15733,28 @@ export interface operations {
             403: components["responses"]["Forbidden"];
         };
     };
+    getServerTls: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The HTTPS status. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerTls"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
     getTranscodeHardware: {
         parameters: {
             query?: never;
@@ -16513,6 +16707,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             /** @description Detection is off (`detection_off`). */
             409: {
                 headers: {
