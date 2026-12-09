@@ -5,7 +5,8 @@ import { MemoryRouter, useLocation } from 'react-router'
 import { findNext } from './upNext'
 import { PlayerProvider } from './PlayerHost'
 import { attachPlayback } from './engine'
-import { requestPlayback } from '../title/playback'
+import { loadItemAudio, loadSubtitle, requestPlayback } from '../title/playback'
+import { useLoadingId } from './context'
 import { loadFiles } from '../queries/titleCalls'
 import { ApiError } from '@kow/shared'
 import { TransportContext, createLocalTransport, type TransportFactory } from './transport'
@@ -96,7 +97,7 @@ const root = () => screen.getByLabelText('Player')
 const key = (k: string) => fireEvent.keyDown(root(), { key: k })
 
 /** Shows the route, so a test can see where the player went. */
-function Where() { const l = useLocation(); return <output data-testid="where">{l.pathname}</output> }
+function Where() { const l = useLocation(); return <><output data-testid="where">{l.pathname}</output><output data-testid="loading">{useLoadingId()}</output></> }
 async function open(path = '/watch/m1?title=Movie', transport: TransportFactory = createLocalTransport, lounge: Lounge | null = null, before: string[] = []) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
@@ -109,6 +110,7 @@ async function open(path = '/watch/m1?title=Movie', transport: TransportFactory 
     </QueryClientProvider>,
   )
   await advance(0)
+  return client
 }
 /** The whole opening, in the slow (not reduced) timings, and a little more. */
 const OPENING_MS = TURN_MS + CLOSE_MS + 300 + FADE_MS + HOLD_MS + POP_MS + 100 + 20
@@ -179,6 +181,93 @@ describe('PlayerHost', () => {
     expect(playMock).not.toHaveBeenCalled()
     expect(root()).not.toHaveAttribute('data-opening')
     expect(root()).toHaveAttribute('data-up')
+  })
+
+  it('says which title loads, until its first picture', async () => {
+    await open()
+    expect(screen.getByTestId('loading')).toHaveTextContent('m1')
+    await fire(video(), 'loadeddata')
+    expect(screen.getByTestId('loading')).toBeEmptyDOMElement()
+  })
+
+  it('a player that closes while it loads says that nothing loads', async () => {
+    await open()
+    await act(async () => { screen.getByRole('button', { name: 'Back' }).click() })
+    expect(document.querySelector('video')).toBeNull()
+    expect(screen.getByTestId('loading')).toBeEmptyDOMElement()
+  })
+
+  it.each([true, false])('the end of the opening brings the controls up only after a move (moved: %s)', async (moved) => {
+    reduce(false)
+    await open()
+    await advance(IDLE_WAIT) // the menus report "closed" when they mount, and that counts as a move
+    await fire(video(), 'loadeddata')
+    await advanceUntil(() => root().getAttribute('data-opening') === 'out', OPENING_MS)
+    if (moved) fireEvent(root(), Object.assign(new MouseEvent('pointermove', { bubbles: true }), { pointerType: 'mouse' }))
+    expect(root()).toHaveAttribute('data-opening') // the play button still has the screen to itself
+    await advanceUntil(() => !root().hasAttribute('data-opening'), OPENING_MS)
+    expect(root().hasAttribute('data-up')).toBe(moved)
+    await advance(IDLE_WAIT)
+    expect(root()).not.toHaveAttribute('data-up')
+  })
+
+  describe('the saved tracks', () => {
+    const track = (type: string, number: number, language: string, codec = 'webvtt') => ({ type, number, language, codec, default: false, forced: false })
+    const file = { id: 'f1', playable: true, tracks: [track('audio', 1, 'en', 'aac'), track('audio', 2, 'de', 'aac'), track('subtitle', 1, 'en'), track('subtitle', 2, 'de')] }
+    const asked = () => vi.mocked(requestPlayback).mock.calls.map(([, choice]) => ({ subtitle: choice?.subtitle, audio: choice?.audio }))
+    beforeEach(() => { vi.mocked(loadFiles).mockResolvedValue({ kind: 'movie', files: [file] } as never) })
+    afterEach(() => {
+      vi.mocked(loadFiles).mockResolvedValue({ files: [] } as never)
+      vi.mocked(loadSubtitle).mockResolvedValue(null)
+      vi.mocked(loadItemAudio).mockResolvedValue(null)
+    })
+
+    it('the stream waits for both choices and the file, then starts once with them', async () => {
+      let answer: (v: string) => void = () => {}
+      vi.mocked(loadSubtitle).mockResolvedValue({ pick: { track: 2 }, fileId: 'f1' })
+      vi.mocked(loadItemAudio).mockReturnValue(new Promise((r) => { answer = r }))
+      await open()
+      await advance(50)
+      expect(asked()).toEqual([])
+      answer('de')
+      await advance(50)
+      expect(asked()).toEqual([{ subtitle: { track: 2 }, audio: 'de' }])
+    })
+
+    it.each([
+      ['a track of another file', { pick: { track: 2 }, fileId: 'f0' }, undefined],
+      ['a track that the file does not have', { pick: { track: 7 }, fileId: 'f1' }, undefined],
+      ['Off, whatever the file', { pick: { off: true as const } }, { off: true }],
+    ])('%s', async (_, saved, want) => {
+      vi.mocked(loadSubtitle).mockResolvedValue(saved)
+      await open()
+      await advance(50)
+      expect(asked()).toEqual([{ subtitle: want, audio: undefined }])
+    })
+
+    it('the track in the address wins over the saved one', async () => {
+      vi.mocked(loadSubtitle).mockResolvedValue({ pick: { track: 2 }, fileId: 'f1' })
+      await open('/watch/m1?title=Movie&subtitle=track:1')
+      await advance(50)
+      expect(asked()).toEqual([{ subtitle: { track: 1 }, audio: undefined }])
+    })
+
+    it('a choice that fails to load does not hold the stream', async () => {
+      vi.mocked(loadSubtitle).mockRejectedValue(new Error('no'))
+      vi.mocked(loadItemAudio).mockResolvedValue('de')
+      await open()
+      await advance(50)
+      expect(asked()).toEqual([{ subtitle: undefined, audio: 'de' }])
+    })
+
+    it('a choice that is read again later does not change the track', async () => {
+      vi.mocked(loadItemAudio).mockResolvedValue('de')
+      const client = await open()
+      await advance(50)
+      await act(async () => { client.setQueryData(['item-audio', 'm1'], 'en'); client.setQueryData(['item-subtitle', 'm1'], { pick: { track: 2 }, fileId: 'f1' }) })
+      await advance(50)
+      expect(asked()).toEqual([{ subtitle: undefined, audio: 'de' }])
+    })
   })
 
   it('shows the room farewell in the player', async () => {

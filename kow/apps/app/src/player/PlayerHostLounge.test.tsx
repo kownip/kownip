@@ -251,6 +251,20 @@ describe('presence', () => {
     expect(sent()).toEqual(['here', 'away'])
   })
 
+  it('a room that goes idle leaves the player of another title alone', async () => {
+    const rerender = await mountAt(at('m9', makeMember(), 'u2'))
+    await rerender(at(null, makeMember(), 'u2'))
+    expect(document.querySelector('video')).not.toBeNull()
+  })
+
+  it('a title that was opened before the room went idle again is not closed by a later render', async () => {
+    const rerender = await mountAt(at(null, makeMember(), 'u2'))
+    await rerender(at(null, makeMember(), 'u2'))
+    await rerender(lounge({ room: null }))
+    await rerender(at(null, makeMember(), 'u2'))
+    expect(document.querySelector('video')).not.toBeNull()
+  })
+
   it('a room that moves to a new title sends no away from the old player', async () => {
     const rerender = await mountAt(at('m1', makeMember(), 'u2'))
     await rerender(at('m2', makeMember(), 'u2'))

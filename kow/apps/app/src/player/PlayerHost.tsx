@@ -1,5 +1,5 @@
 import { trackNote } from './trackNote'
-import { useCallback, useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
+import { useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import { matchPath, useLocation, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, OpenPlayerIcon, PauseIcon, PlayIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, Menu, Preview, QualityIcon, SubtitlesIcon, VolumeIcon, getConfig, usePhoneLayout } from '@kow/shared'
@@ -291,7 +291,8 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const [seeking, setSeeking] = useState(false) // a seek is under way: the picture holds its last frame, with the ring over it, until the new place plays
   const [started, setStarted] = useState(false) // the first picture has arrived
   const loading = !started && !failed
-  useEffect(() => { onLoading(loading); return () => onLoading(false) }, [loading]) // eslint-disable-line react-hooks/exhaustive-deps -- onLoading only sets state
+  const tellLoading = useEffectEvent(onLoading)
+  useEffect(() => { tellLoading(loading); return () => tellLoading(false) }, [loading])
   // Every way into the player page (a click on Play, or opening it from the corner) starts with the loading screen:
   // droplets of water orbit where the play button will be, and once the stream is ready (and they have had a moment) they
   // pour together into a ring on the button's edge and the glass button rises out of it. The picture waits behind the
@@ -602,12 +603,13 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     idle.current = window.setTimeout(() => { if (video.current && !video.current.paused && !menuUp.current) setUp(false) }, IDLE_MS)
   }
   useEffect(() => { idle.current = window.setTimeout(() => setUp(false), IDLE_MS); return () => window.clearTimeout(idle.current) }, [])
+  const wakeNow = useEffectEvent(() => wake())
   useEffect(() => {
     if (opening !== false || !movedAt.current) return
     const since = Date.now() - movedAt.current
     movedAt.current = 0
-    if (since < IDLE_MS) wake()
-  }, [opening]) // eslint-disable-line react-hooks/exhaustive-deps -- only the end of the opening matters
+    if (since < IDLE_MS) wakeNow()
+  }, [opening])
 
   const v = () => video.current!
   // Grace period: while the loading screen and the opening play button are still at it, a click or a space cannot pause
@@ -949,11 +951,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // A room that goes idle (its host stopped the video) closes the player of the title it had.
   const roomItem = lounge?.room ? (lounge.room.item_id === null ? null : String(lounge.room.item_id)) : undefined
   const lastRoomItem = useRef(roomItem)
+  const close = useEffectEvent((id: string) => { if (session?.id === id) stop() })
   useEffect(() => {
     const prev = lastRoomItem.current
     lastRoomItem.current = roomItem
-    if (roomItem === null && prev && session?.id === prev) stop()
-  }, [roomItem]) // eslint-disable-line react-hooks/exhaustive-deps -- only a change of the room's title matters
+    if (roomItem === null && prev) close(prev)
+  }, [roomItem])
 
   return (
     <PlayContext.Provider value={play}>
