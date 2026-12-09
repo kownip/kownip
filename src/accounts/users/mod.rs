@@ -89,10 +89,10 @@ pub enum Error {
     /// A change that would leave no enabled administrator.
     #[error("users: last enabled administrator")]
     LastAdmin,
-    /// A change that would make a user an enabled administrator, when the
-    /// update forbids it ([`Update::forbid_promotion`]).
-    #[error("users: promotion to administrator forbidden")]
-    PromotionForbidden,
+    /// A change that needs a recent sign-in, from a caller whose sign-in is
+    /// not recent ([`Update::stale_sign_in`]).
+    #[error("users: {0:?} needs a recent sign-in")]
+    RecentSignInRequired(SensitiveChange),
     /// A failed sign-in. It covers an unknown user, a wrong password and a
     /// disabled account alike, so a caller cannot tell them apart.
     #[error("users: invalid credentials")]
@@ -1089,10 +1089,13 @@ impl Service {
             let disabled = update.disabled.unwrap_or(user.disabled);
             will_be_enabled_admin = is_admin && !disabled;
         }
-        // Checked under `admin_mu`, so the user cannot become a non-admin
-        // between this read and the write below.
-        if update.forbid_promotion && !was_enabled_admin && will_be_enabled_admin {
-            return Err(Error::PromotionForbidden);
+        // Checked under `admin_mu` against the row read here, before any write.
+        if update.stale_sign_in {
+            if let Some(change) =
+                sensitive_change(was_enabled_admin, will_be_enabled_admin, &update)
+            {
+                return Err(Error::RecentSignInRequired(change));
+            }
         }
         if was_enabled_admin && !will_be_enabled_admin {
             let n = self.store.count_enabled_admins().await?;
@@ -1391,11 +1394,36 @@ pub struct Update {
     pub email_verified: Option<bool>,
     /// A new password.
     pub password: Option<String>,
-    /// Refuse the update with [`Error::PromotionForbidden`] when it would
-    /// make the user an enabled administrator (admin flag set, or an admin
-    /// enabled again). The admin API sets it for a caller whose sign-in is
-    /// not recent.
-    pub forbid_promotion: bool,
+    /// The caller's sign-in is not recent: refuse a [`SensitiveChange`] with
+    /// [`Error::RecentSignInRequired`]. The admin API sets it; in-process
+    /// callers leave it off.
+    pub stale_sign_in: bool,
+}
+
+/// A change to a user that gives a way into the account or more power, so a
+/// stolen session must not make it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SensitiveChange {
+    /// Makes the user an enabled administrator (admin flag set, or an admin
+    /// enabled again).
+    Promotion,
+    /// Sets a password: whoever sets it can sign in with it.
+    Password,
+}
+
+/// The first change in `update` that needs a recent sign-in, if any.
+fn sensitive_change(
+    was_enabled_admin: bool,
+    will_be_enabled_admin: bool,
+    update: &Update,
+) -> Option<SensitiveChange> {
+    if !was_enabled_admin && will_be_enabled_admin {
+        return Some(SensitiveChange::Promotion);
+    }
+    if update.password.is_some() {
+        return Some(SensitiveChange::Password);
+    }
+    None
 }
 
 /// A freshly issued login: the token handed to the client and the session row

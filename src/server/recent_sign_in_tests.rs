@@ -137,10 +137,65 @@ async fn making_a_user_an_admin_needs_a_recent_sign_in() {
     assert_eq!(status, 200, "after reauthenticate: {body}");
 }
 
-/// Only a change that grants admin power is checked: kow's edit form sends
-/// `is_admin` with every save, so an unchanged flag must pass.
 #[tokio::test]
-async fn only_a_change_that_grants_admin_power_is_checked() {
+async fn setting_another_users_password_needs_a_recent_sign_in() {
+    let mut env = new_env().await;
+    env.sign_in("dora", false).await;
+    let dora = env.user_id("dora").await;
+    let path = format!("/api/v1/admin/users/{dora}");
+    refused_until_recent(
+        &env,
+        "stale",
+        Method::PATCH,
+        &path,
+        |n| Some(json!({"password": format!("a new long phrase {n}")})),
+        200,
+    )
+    .await;
+}
+
+/// A stolen session must not set its own user's password and sign in fresh
+/// with it.
+#[tokio::test]
+async fn setting_your_own_password_needs_a_recent_sign_in() {
+    let env = new_env().await;
+    let set_own = |username: &'static str, token: String| {
+        let env = &env;
+        async move {
+            let path = format!("/api/v1/admin/users/{}", env.user_id(username).await);
+            env.call_with(
+                Some(&token),
+                Method::PATCH,
+                &path,
+                Some(json!({"password": "a new long phrase"})),
+            )
+            .await
+        }
+    };
+
+    let stale = stale_admin(&env, "stale").await;
+    let (status, body, _) = set_own("stale", stale.clone()).await;
+    assert_refused(status, &body);
+    // The old password still works: nothing was written.
+    env.app
+        .users
+        .verify("stale", PASSWORD)
+        .await
+        .expect("old password");
+
+    reauthenticate(&env, &stale).await;
+    let (status, body, _) = set_own("stale", stale).await;
+    assert_eq!(status, 200, "after reauthenticate: {body}");
+
+    let fresh = sign_in(&env, "fresh", true).await;
+    let (status, body, _) = set_own("fresh", fresh).await;
+    assert_eq!(status, 200, "fresh session: {body}");
+}
+
+/// Only a change that grants power or a way in is checked: kow's edit form
+/// sends `is_admin` with every save, so an unchanged flag must pass.
+#[tokio::test]
+async fn other_changes_pass_on_an_old_session() {
     let mut env = new_env().await;
     env.sign_in("dora", false).await;
     env.sign_in("ada", true).await;
@@ -157,6 +212,8 @@ async fn only_a_change_that_grants_admin_power_is_checked() {
         }
     };
 
+    let (status, body, _) = patch(&dora, json!({"display_name": "Dora"})).await;
+    assert_eq!(status, 200, "a display name alone: {body}");
     let (status, body, _) = patch(&dora, json!({"display_name": "Dora", "is_admin": false})).await;
     assert_eq!(status, 200, "{body}");
     let (status, body, _) = patch(&ada, json!({"display_name": "Ada", "is_admin": true})).await;

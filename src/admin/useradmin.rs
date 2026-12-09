@@ -198,9 +198,9 @@ async fn patch(
     Path(id): Path<String>,
     request: Request,
 ) -> Result<Response, Failure> {
-    // Admin power must not be granted from a stolen session; `update` decides
-    // under its lock whether the change grants it.
-    let forbid_promotion = !identity::signed_in_recently(request.extensions());
+    // A stolen session must not grant admin power or a way into an account;
+    // `update` decides under its lock whether the change does.
+    let stale_sign_in = !identity::signed_in_recently(request.extensions());
     let body: PatchRequest = api::decode_json(request).await?;
     if let Some(list) = &body.permissions {
         check_permissions(list)?;
@@ -216,7 +216,7 @@ async fn patch(
                 email: body.email,
                 email_verified: body.email_verified,
                 password: body.password,
-                forbid_promotion,
+                stale_sign_in,
             },
         )
         .await
@@ -356,8 +356,11 @@ fn map_error(error: users::Error, id: Option<&str>) -> Failure {
             "that username is already in use",
         )
         .into(),
-        users::Error::PromotionForbidden => {
-            identity::recent_sign_in_required("making a user an admin")
+        users::Error::RecentSignInRequired(change) => {
+            identity::recent_sign_in_required(match change {
+                users::SensitiveChange::Promotion => "making a user an admin",
+                users::SensitiveChange::Password => "setting a password",
+            })
         }
         users::Error::LastAdmin => api::conflict(
             api::ErrorCode::LastAdmin,

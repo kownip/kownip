@@ -191,6 +191,16 @@ pub(super) async fn users_and_roles() -> Report {
     assert_eq!(refused.json["error"]["code"], "recent_sign_in_required");
     let refused = g
         .send(
+            patch("/api/v1/admin/users/{id}")
+                .p("id", &dave)
+                .token(&stale)
+                .json(json!({"password": "a stolen long phrase"})),
+            403,
+        )
+        .await;
+    assert_eq!(refused.json["error"]["code"], "recent_sign_in_required");
+    let refused = g
+        .send(
             post("/api/v1/admin/users/{id}/login-codes")
                 .p("id", &dave)
                 .token(&stale),

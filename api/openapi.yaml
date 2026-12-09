@@ -8421,7 +8421,8 @@ paths:
         `credential` from `navigator.credentials.get()`. The passkey must be
         the caller's own. Operations that need a recent sign-in (adding a
         passkey, `createUser`, `createLoginCode`, `createAccessKey`, and
-        `updateUser` when it makes a user an enabled admin) answer 403
+        `updateUser` when it makes a user an enabled admin or sets a
+        password) answer 403
         `recent_sign_in_required` until then. A wrong
         password counts toward the same limiter as `changePassword` (429
         `too_many_attempts`).
@@ -9089,11 +9090,12 @@ paths:
         every refresh token other apps hold for them (OpenID Connect). A
         change that would leave no
         enabled administrator (demoting or disabling the last one, yourself
-        included) answers 409 `last_admin`. A change that makes the user an
-        enabled administrator (`is_admin` true on a non-admin, or
-        `disabled` false on a disabled admin) needs a sign-in in the last 10
-        minutes, else 403 `recent_sign_in_required`; other changes, also
-        ones that send `is_admin` unchanged, do not.
+        included) answers 409 `last_admin`. Two kinds of change need a
+        sign-in in the last 10 minutes, else 403 `recent_sign_in_required`
+        and nothing is written: one that makes the user an enabled
+        administrator (`is_admin` true on a non-admin, or `disabled` false on
+        a disabled admin), and a `password` (any user's, your own too). Other
+        changes, also ones that send `is_admin` unchanged, do not.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -11768,7 +11770,7 @@ components:
         - `online_search_disabled` (403): Online search is turned off for users.
         - `password_signin_off` (403): Password sign-in is off. Sign in with a passkey or a one-time code.
         - `permission_denied` (403): The server may not read the path.
-        - `recent_sign_in_required` (403): The action (adding a passkey, creating a user, an access key or a login code, making a user an admin) needs a sign-in in the last 10 minutes; confirm with POST /api/v1/auth/reauthenticate and retry.
+        - `recent_sign_in_required` (403): The action (adding a passkey, creating a user, an access key or a login code, making a user an admin, setting a password) needs a sign-in in the last 10 minutes; confirm with POST /api/v1/auth/reauthenticate and retry.
         - `file_not_found` (404): The file does not belong to the item.
         - `no_preference` (404): Nothing is stored for the preference.
         - `no_progress` (404): No progress is stored for the item.
