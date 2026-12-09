@@ -440,6 +440,9 @@ impl Service {
 
     async fn delete_checked(&self, user_id: &str, id: &str, keep_last_method: bool) -> Result<()> {
         let mut tx = self.db.begin().await?;
+        if keep_last_method {
+            self.lock_user(&mut tx, user_id).await?;
+        }
         let found = tx
             .fetch_optional(
                 tx.query("SELECT 1 FROM passkeys WHERE id = ? AND user_id = ?")
@@ -492,6 +495,7 @@ impl Service {
     /// Removes the password of `user_id`. It needs at least one passkey.
     pub async fn remove_password(&self, user_id: &str) -> Result<()> {
         let mut tx = self.db.begin().await?;
+        self.lock_user(&mut tx, user_id).await?;
         let passkey = tx
             .fetch_optional(
                 tx.query("SELECT 1 FROM passkeys WHERE user_id = ?")
@@ -511,6 +515,22 @@ impl Service {
     }
 
     // --- helpers -------------------------------------------------------
+
+    /// Holds the row of `user_id` until `tx` ends, before a check that the
+    /// user keeps a way to sign in. Two removals at once (the last passkey
+    /// and the password) would each see the other's way in and both commit,
+    /// leaving none. SQLite's `BEGIN IMMEDIATE` already runs them one after
+    /// the other; Postgres needs the row lock.
+    async fn lock_user(&self, tx: &mut db::Tx, user_id: &str) -> Result<()> {
+        if self.db.is_postgres() {
+            tx.fetch_optional(
+                tx.query("SELECT id FROM users WHERE id = ? FOR UPDATE")
+                    .bind(user_id.to_string()),
+            )
+            .await?;
+        }
+        Ok(())
+    }
 
     /// The WebAuthn user handle of `user_id`, created on first use.
     async fn handle_for(&self, user_id: &str) -> Result<String> {

@@ -404,6 +404,35 @@ async fn remove_password_needs_a_passkey() {
     assert!(matches!(err, users::Error::InvalidCredentials), "{err:?}");
 }
 
+/// The last passkey and the password removed at the same moment: one
+/// removal wins and the other is refused, so the account keeps a way in.
+/// It races on Postgres (`KOWNIP_TEST_POSTGRES_DSN`), where only the row
+/// lock keeps both from passing the check; SQLite runs them in turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn removing_both_ways_in_at_once_keeps_one() {
+    let h = Harness::new().await;
+    for round in 0..40 {
+        let user = h.user(&format!("racer{round}")).await;
+        let info = h.register(&user, &mut soft(), "Laptop").await;
+        let (passkey, password) = tokio::join!(
+            h.service.delete(&user.id, &info.id),
+            h.service.remove_password(&user.id),
+        );
+        let refused = |r: &Result<()>| matches!(r, Err(Error::LastSignInMethod));
+        assert!(
+            (passkey.is_ok() && refused(&password)) || (refused(&passkey) && password.is_ok()),
+            "round {round}: passkey {passkey:?}, password {password:?}"
+        );
+        let has_password = h.service.has_password(&user.id).await.unwrap();
+        let passkeys = h.service.list(&user.id).await.unwrap().len();
+        assert_eq!(
+            usize::from(has_password) + passkeys,
+            1,
+            "round {round}: exactly one way in is left"
+        );
+    }
+}
+
 #[tokio::test]
 async fn too_many_ceremonies_are_busy() {
     let h = Harness::new().await;
