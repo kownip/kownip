@@ -20,7 +20,7 @@ use crate::release::{Protocol, Release};
 use crate::timestamp::Timestamp;
 
 pub use client::{fetch_caps, fetch_results, FetchError};
-pub use feed::{parse_caps, parse_results, ParseError};
+pub use feed::{parse_caps, parse_results, parse_total, ParseError};
 pub use newznab::{check_base_url, search_url, Feed, Query, UrlError, MAX_PAGE};
 pub use outbound::{read_body, BodyError, Outbound, Trusted};
 

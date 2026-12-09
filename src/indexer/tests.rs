@@ -419,6 +419,11 @@ async fn indexer_calls_send_the_kownip_user_agent() {
 
 /// A result feed of `n` items numbered from `from`.
 fn page_of(from: usize, n: usize) -> String {
+    page_with_total(from, n, None)
+}
+
+/// As [`page_of`], with `<newznab:response>` giving `total` when set.
+fn page_with_total(from: usize, n: usize, total: Option<usize>) -> String {
     let items: String = (from..from + n)
         .map(|i| {
             format!(
@@ -427,16 +432,30 @@ fn page_of(from: usize, n: usize) -> String {
             )
         })
         .collect();
-    format!(r#"<?xml version="1.0"?><rss version="2.0"><channel>{items}</channel></rss>"#)
+    let response = total
+        .map(|t| format!(r#"<newznab:response offset="{from}" total="{t}"/>"#))
+        .unwrap_or_default();
+    format!(
+        r#"<?xml version="1.0"?><rss version="2.0" xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/"><channel>{response}{items}</channel></rss>"#
+    )
 }
 
 /// An indexer with `total` results that serves at most `per_page` a page,
 /// whatever limit moss asks for.
 async fn paged_indexer(total: usize, per_page: usize) -> crate::mock::http::FakeHttp {
+    paged_indexer_with(total, per_page, false).await
+}
+
+/// As [`paged_indexer`]; with `tell`, each page says the total.
+async fn paged_indexer_with(
+    total: usize,
+    per_page: usize,
+    tell: bool,
+) -> crate::mock::http::FakeHttp {
     crate::mock::http::FakeHttp::start(move |seen| {
         let offset: usize = seen.q("offset").parse().unwrap_or(0);
         let n = total.saturating_sub(offset).min(per_page);
-        crate::mock::http::ok(page_of(offset, n))
+        crate::mock::http::ok(page_with_total(offset, n, tell.then_some(total)))
     })
     .await
 }
@@ -449,14 +468,6 @@ fn text_caps(limit_max: Option<u32>) -> Caps {
             params: vec!["q".into()],
         },
         ..Caps::default()
-    }
-}
-
-/// Caps with only `limits default="<n>"`.
-fn default_caps(default: u32) -> Caps {
-    Caps {
-        limit_default: Some(default),
-        ..text_caps(None)
     }
 }
 
@@ -492,36 +503,45 @@ fn offsets(server: &crate::mock::http::FakeHttp) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn a_short_first_page_without_caps_limits_costs_one_request() {
-    // Moss asks for 100; 37 come back: that is all there is.
-    let server = paged_indexer(37, 100).await;
-    let (items, calls) = read_pages(&server, &text_caps(None), 5).await;
-    assert_eq!((items.len(), calls), (37, 1));
-    // An indexer that serves 50 a page but says nothing in its caps looks
-    // the same, and is read once.
+async fn without_a_caps_limit_paging_goes_on_while_pages_are_full() {
+    // 50 a page although moss asks for 100, and no total: page 2 and 3 are
+    // read, and the short third page ends it.
     let server = paged_indexer(120, 50).await;
     let (items, calls) = read_pages(&server, &text_caps(None), 5).await;
-    assert_eq!((items.len(), calls), (50, 1));
-}
-
-#[tokio::test]
-async fn a_caps_default_is_the_full_page_without_a_max() {
-    // `limits default="50"` and no max: 50 a page although moss asks for
-    // 100. Page 2 and 3 are read, and the short third page ends it.
-    let server = paged_indexer(120, 50).await;
-    let (items, calls) = read_pages(&server, &default_caps(50), 5).await;
     assert_eq!(calls, 3);
     assert_eq!(offsets(&server), ["", "50", "100"]);
-    assert!(server.seen().iter().all(|s| s.q("limit") == "100"));
     assert_eq!(items.len(), 120);
     let guids: std::collections::HashSet<&str> = items.iter().map(|i| i.guid.as_str()).collect();
     assert_eq!(guids.len(), 120, "no result twice");
 }
 
 #[tokio::test]
+async fn the_total_an_indexer_gives_ends_paging_exactly() {
+    // 37 results, and the answer says so: one request.
+    let server = paged_indexer_with(37, 50, true).await;
+    let (items, calls) = read_pages(&server, &text_caps(None), 5).await;
+    assert_eq!((items.len(), calls), (37, 1));
+    // 120 at 50 a page: three requests, the last one short.
+    let server = paged_indexer_with(120, 50, true).await;
+    let (items, calls) = read_pages(&server, &text_caps(None), 5).await;
+    assert_eq!((items.len(), calls), (120, 3));
+    // 100 at 50 a page: two requests, not a third (empty) one.
+    let server = paged_indexer_with(100, 50, true).await;
+    let (items, calls) = read_pages(&server, &text_caps(None), 5).await;
+    assert_eq!((items.len(), calls), (100, 2));
+}
+
+#[test]
+fn the_total_is_read_from_the_response_element() {
+    assert_eq!(parse_total(&page_with_total(0, 2, Some(37))), Some(37));
+    assert_eq!(parse_total(&page_of(0, 2)), None);
+    assert_eq!(parse_total("not xml"), None);
+}
+
+#[tokio::test]
 async fn an_empty_page_ends_paging() {
     let server = paged_indexer(100, 50).await;
-    let (items, calls) = read_pages(&server, &default_caps(50), 5).await;
+    let (items, calls) = read_pages(&server, &text_caps(None), 5).await;
     assert_eq!(items.len(), 100);
     assert_eq!(calls, 3, "the third page is empty");
 }
@@ -529,7 +549,7 @@ async fn an_empty_page_ends_paging() {
 #[tokio::test]
 async fn paging_stays_within_the_page_budget() {
     let server = paged_indexer(500, 50).await;
-    let (items, calls) = read_pages(&server, &default_caps(50), 2).await;
+    let (items, calls) = read_pages(&server, &text_caps(None), 2).await;
     assert_eq!(calls, 2);
     assert_eq!(items.len(), 100);
 }
@@ -554,7 +574,7 @@ async fn an_indexer_that_ignores_the_offset_is_read_once() {
     // The same 50 for every offset: the second page adds nothing new.
     let server =
         crate::mock::http::FakeHttp::start(|_| crate::mock::http::ok(page_of(0, 50))).await;
-    let (items, calls) = read_pages(&server, &default_caps(50), 5).await;
+    let (items, calls) = read_pages(&server, &text_caps(None), 5).await;
     assert_eq!(calls, 2);
     assert_eq!(items.len(), 50, "each result once");
 }
@@ -574,7 +594,7 @@ async fn results_without_a_guid_are_kept_once_by_their_link() {
         format!(r#"<?xml version="1.0"?><rss version="2.0"><channel>{items}</channel></rss>"#)
     };
     let server = crate::mock::http::FakeHttp::start(move |_| crate::mock::http::ok(page())).await;
-    let (items, calls) = read_pages(&server, &default_caps(50), 5).await;
+    let (items, calls) = read_pages(&server, &text_caps(None), 5).await;
     assert_eq!(calls, 2, "the second page adds nothing new");
     assert_eq!(items.len(), 50, "each result once");
     assert!(items

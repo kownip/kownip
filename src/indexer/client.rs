@@ -6,7 +6,10 @@ use std::time::Duration;
 use thiserror::Error;
 
 use super::outbound::{Outbound, OutboundError, Trusted};
-use super::{parse_caps, parse_results, search_url, Caps, Feed, IndexerRelease, ParseError, Query};
+use super::{
+    parse_caps, parse_results, parse_total, search_url, Caps, Feed, IndexerRelease, ParseError,
+    Query,
+};
 use super::{UrlError, MAX_PAGE};
 
 /// How long one indexer call may take.
@@ -126,14 +129,16 @@ pub async fn fetch_caps(http: &Outbound, feed: &Feed) -> Result<Caps, FetchError
 /// Runs `query` against `feed` and reads up to `pages` pages of results.
 /// `calls` counts every request sent, failed ones too.
 ///
-/// Each page starts where the results so far end. Reading stops at an empty
-/// page, or at a page shorter than a full one. A full page is what moss asks
-/// for (the caps `limits max`, else 100), unless the caps give only a
-/// `default`: an indexer may serve that many whatever moss asks. So a search
-/// with a short first page costs one request. An item the indexer already
-/// listed is kept once (by guid; an item without one has its link as
-/// guid), and a page with nothing new ends the reading: the indexer ignores
-/// `offset`.
+/// Each page starts where the results so far end. When the answer says how
+/// many results there are (`newznab:response total`), reading stops once
+/// that many are read, so a first page that holds them all costs one
+/// request. Without it, reading stops at a page shorter than a full one: the
+/// caps limit when the indexer gives one, else the first page (an indexer
+/// without `limits` in its caps may serve fewer than moss asks for, 50 say,
+/// and still have more). An empty page always ends it. An item the indexer
+/// already listed is kept once (by guid; an item without one has its link
+/// as guid), and a page with nothing new ends the reading: the indexer
+/// ignores `offset`.
 pub async fn fetch_results(
     http: &Outbound,
     feed: &Feed,
@@ -142,26 +147,28 @@ pub async fn fetch_results(
     pages: u32,
     calls: &mut u32,
 ) -> Result<Vec<IndexerRelease>, FetchError> {
-    let asked = caps.limit_max.unwrap_or(MAX_PAGE).clamp(1, MAX_PAGE);
-    let full = caps
-        .limit_max
-        .or(caps.limit_default)
-        .unwrap_or(asked)
-        .clamp(1, asked) as usize;
+    let mut full = caps.limit_max.map(|l| l.clamp(1, MAX_PAGE) as usize);
     let mut out: Vec<IndexerRelease> = Vec::new();
     let mut seen = std::collections::HashSet::new();
     let mut offset: u32 = 0;
     for _ in 0..pages.max(1) {
         let url = search_url(feed, caps, query, offset)?;
         *calls += 1;
-        let items = parse_results(&fetch(http, feed, &url).await?)?;
+        let text = fetch(http, feed, &url).await?;
+        let items = parse_results(&text)?;
+        let total = parse_total(&text);
         let len = items.len();
         offset = offset.saturating_add(u32::try_from(len).unwrap_or(u32::MAX));
         let before = out.len();
         // The parser never leaves a guid empty: an item without `<guid>`
         // has its link as guid, so it is kept once too.
         out.extend(items.into_iter().filter(|i| seen.insert(i.guid.clone())));
-        if len == 0 || len < full || out.len() == before {
+        let full = *full.get_or_insert(len);
+        let done = match total {
+            Some(total) => offset >= total,
+            None => len < full,
+        };
+        if len == 0 || done || out.len() == before {
             break;
         }
     }

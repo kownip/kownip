@@ -171,6 +171,20 @@ pub fn parse_results(text: &str) -> Result<Vec<IndexerRelease>, ParseError> {
     Ok(children(channel, "item").filter_map(item).collect())
 }
 
+/// The result count a search answer says the indexer holds:
+/// `<newznab:response offset=".." total=".."/>` in the channel (Prowlarr and
+/// Jackett write it for torznab too). `None` when it is not there or does
+/// not read.
+pub fn parse_total(text: &str) -> Option<u32> {
+    let doc = parse(text).ok()?;
+    let channel = child(doc.root_element(), "channel")?;
+    child(channel, "response")?
+        .attribute("total")?
+        .trim()
+        .parse()
+        .ok()
+}
+
 fn item(node: Node<'_, '_>) -> Option<IndexerRelease> {
     let title = child_text(node, "title")?;
     let mut release = IndexerRelease {
