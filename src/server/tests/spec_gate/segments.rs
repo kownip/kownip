@@ -92,6 +92,10 @@ pub(super) async fn run() -> Report {
         202,
     )
     .await;
+    for kind in ["series", "season", "movie", "file"] {
+        g.send(detect.clone().json(json!({"kind": kind, "id": "gone"})), 404)
+            .await;
+    }
     g.send(detect.json(json!({"kind": "library", "id": w.shows})), 400)
         .await;
     g.send(get("/api/v1/items/{id}/segments").p("id", &w.episode), 200)

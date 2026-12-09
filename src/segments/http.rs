@@ -114,16 +114,21 @@ impl Handler {
     }
 
     async fn known_series(&self, id: &str) -> Result<(), Failure> {
+        self.known("series", "series", id).await
+    }
+
+    /// A 404 for `resource` unless a row of `table` has `id`.
+    async fn known(&self, table: &str, resource: &'static str, id: &str) -> Result<(), Failure> {
         let row = self
             .db
-            .query("SELECT id FROM series WHERE id = ?")
+            .query(&format!("SELECT id FROM {table} WHERE id = ?"))
             .bind(id)
             .fetch_optional(&self.db)
             .await
             .map_err(internal)?;
         match row {
             Some(_) => Ok(()),
-            None => Err(api::not_found("series", id, "series not found").into()),
+            None => Err(api::not_found(resource, id, format!("{resource} not found")).into()),
         }
     }
 
@@ -418,6 +423,12 @@ async fn detect(
                 .into())
         }
     };
+    match &target {
+        Target::Series(id) => h.known_series(id).await?,
+        Target::Season(id) => h.known("seasons", "season", id).await?,
+        Target::Movie(id) => h.known("movies", "movie", id).await?,
+        Target::File(id) => h.file_info(id).await.map(drop)?,
+    }
     let (job, promoted) = tasks
         .detect_now(&target, &user.id)
         .await
