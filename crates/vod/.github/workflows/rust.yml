@@ -47,6 +47,38 @@ jobs:
       - name: Index store contract against real Postgres
         run: cargo test --locked indexstore
 
+  fuzz:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: fuzz
+    env:
+      # ASan keeps freed memory in a quarantine, and rss_limit_mb counts it.
+      ASAN_OPTIONS: quarantine_size_mb=16
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: nightly
+      - name: Install cargo-fuzz
+        run: cargo +nightly install cargo-fuzz --locked
+      - name: Build
+        run: cargo +nightly fuzz build
+      - name: Each target for 60 s
+        run: |
+          failed=0
+          for target in $(cargo +nightly fuzz list); do
+            mkdir -p "corpus/$target"
+            cargo +nightly fuzz run "$target" "corpus/$target" "seeds/$target" -- \
+              -max_total_time=60 -rss_limit_mb=512 -timeout=5 -max_len=65536 || failed=1
+          done
+          exit $failed
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: fuzz-crashes
+          path: fuzz/artifacts
+
 # Corpus-dependent checks (pinned corpus, reference goldens) stay local-only
 # (`make -C tests ci`) until the corpus is available in CI. CI does not generate
 # fresh fixture bytes or claim to run those full checks.
