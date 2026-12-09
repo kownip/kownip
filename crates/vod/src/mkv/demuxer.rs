@@ -183,10 +183,10 @@ pub struct CueIndex {
     pub duration: u64,
     /// The Segment payload size (the clusters plus the metadata sections).
     pub segment_size: u64,
-    /// Cue times of the first video track (or of every track when no video
-    /// track has cues), sorted and deduplicated, in `timescale` ticks.
+    /// Cue times of the first video track (or `times` when no video track
+    /// has cues), sorted and deduplicated, in `timescale` ticks.
     pub key_times: Vec<u64>,
-    /// Every cue time, sorted and deduplicated.
+    /// Every cue time of a video or audio track, sorted and deduplicated.
     pub times: Vec<u64>,
     /// The memory of the cue points, here and in the metadata.
     pub mem_bytes: usize,
@@ -209,8 +209,9 @@ pub struct CueWindow {
 
 impl Demuxer {
     /// The cue points and duration of a parsed metadata set. `None` when the
-    /// file has no Cues, its duration is unknown, or its Segment size is
-    /// unknown: such a file can only be served from a whole-file scan.
+    /// file has no Cues of a video or audio track, its duration is unknown,
+    /// or its Segment size is unknown: such a file can only be served from a
+    /// whole-file scan.
     pub fn cue_index(&self, base: &dyn media::BaseMetadata) -> Option<CueIndex> {
         let base = base.as_any().downcast_ref::<MkvBaseMetadata>()?;
         let md = base.inner.lock().unwrap();
@@ -223,7 +224,18 @@ impl Demuxer {
             .filter(|t| t.media_info.media_type == media::MediaType::Video)
             .map(|t| t.media_info.track_id as u64)
             .find(|id| md.cues.iter().any(|c| c.track == *id));
-        let mut times: Vec<u64> = md.cues.iter().map(|c| c.time).collect();
+        // Subtitle cues are left out, as the planner leaves them out
+        // (`frames::get_read_frames_request`): a window starts and ends on a
+        // video or audio cue.
+        let mut times: Vec<u64> = md
+            .cues
+            .iter()
+            .filter(|c| !frames::is_subtitle_track(&md, c.track))
+            .map(|c| c.time)
+            .collect();
+        if times.is_empty() {
+            return None;
+        }
         times.sort_unstable();
         times.dedup();
         let key_times = match video {

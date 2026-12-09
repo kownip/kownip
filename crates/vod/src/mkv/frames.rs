@@ -13,6 +13,13 @@ pub(super) struct ReadRequest {
     pub end_time: u64,
     pub has_frames: bool,
 }
+/// Whether the track with Matroska number `track` is a subtitle track.
+pub(super) fn is_subtitle_track(md: &BaseMetadata, track: u64) -> bool {
+    md.tracks.iter().any(|t| {
+        u64::from(t.media_info.track_id) == track
+            && t.media_info.media_type == crate::media::MediaType::Subtitle
+    })
+}
 pub(super) fn get_read_frames_request(
     md: &BaseMetadata,
     start_time: u64,
@@ -23,7 +30,8 @@ pub(super) fn get_read_frames_request(
         end_time,
         ..Default::default()
     };
-    if md.cues.is_empty() || md.duration_unknown {
+    let av_cues = md.cues.iter().any(|c| !is_subtitle_track(md, c.track));
+    if !av_cues || md.duration_unknown {
         if md.layout.segment_size == 0 {
             return Ok(out);
         }
@@ -45,11 +53,13 @@ pub(super) fn get_read_frames_request(
     let mut seen_mask = 0u64;
     let mut done_mask = 0u64;
     let mut align = true;
-    let mut i = 0;
+    // Subtitle cues do not take part: a window is planned for the video and
+    // audio frames, and the clusters it reads are parsed whole, subtitle blocks
+    // included. A subtitle cue is sparse (the next one can be an hour away), so
+    // waiting for one past the end made a window's read reach GBs.
+    let mut planned = md.cues.iter().filter(|c| !is_subtitle_track(md, c.track));
     let index = loop {
-        let (index, done, cur_mask) = if i < md.cues.len() {
-            let index = md.cues[i];
-            i += 1;
+        let (index, done, cur_mask) = if let Some(&index) = planned.next() {
             let cur_mask = md
                 .tracks
                 .iter()
@@ -116,11 +126,14 @@ pub(super) fn get_read_frames_request(
     out.size = (index.cluster_pos - read_offset)
         .checked_add(index.relative_pos)
         .ok_or_else(past)?;
-    let all_mask = if md.tracks.len() < 64 {
-        (1u64 << md.tracks.len()) - 1
-    } else {
-        u64::MAX
-    };
+    let all_mask = md
+        .tracks
+        .iter()
+        .enumerate()
+        .filter(|(_, t)| t.media_info.media_type != crate::media::MediaType::Subtitle)
+        .fold(0u64, |m, (n, _)| {
+            m | 1u64.checked_shl(n as u32).unwrap_or(u64::MAX)
+        });
     let extra = if all_mask & !seen_mask != 0 {
         let duration = index.time.saturating_sub(initial_time).max(1000);
         (out.size as u128 * 1000 / duration as u128) as u64
@@ -233,6 +246,78 @@ mod tests {
         assert_eq!(
             get_read_frames_request(&synthetic, 0, 2000).unwrap().size,
             300
+        );
+    }
+
+    // A subtitle track's cues are sparse: one far past the window's end made
+    // the planner wait for it (a read of GBs on a real file). The window is
+    // planned for video and audio only, and a subtitle cue moves neither its
+    // start nor its end.
+    #[test]
+    fn subtitle_cues_do_not_widen_the_window() {
+        let track = |id: u32, media_type| media::Track {
+            media_info: media::MediaInfo {
+                track_id: id,
+                media_type,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let cue = |track: u64, time: u64, cluster_pos: u64| CueEntry {
+            track,
+            time,
+            cluster_pos,
+            ..Default::default()
+        };
+        let mut md = BaseMetadata {
+            tracks: vec![
+                track(1, media::MediaType::Video),
+                track(2, media::MediaType::Audio),
+                track(3, media::MediaType::Subtitle),
+            ],
+            duration: 100_000,
+            layout: FileLayout {
+                segment_size: 1_000_000_000,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        for k in 0..100 {
+            md.cues.push(cue(1, k * 1000, k * 10_000));
+            md.cues.push(cue(2, k * 1000, k * 10_000));
+        }
+        let av_only = get_read_frames_request(&md, 2000, 4000).unwrap();
+        assert_eq!(
+            (av_only.offset, av_only.size, av_only.end_time),
+            (20_000, 20_000 + READ_FRAMES_EXTRA_SIZE, 4000)
+        );
+        // Subtitle cues at the start, inside the window (on a cluster that
+        // no video cue starts) and an hour of media past its end.
+        md.cues.push(cue(3, 0, 0));
+        md.cues.push(cue(3, 2500, 25_000));
+        md.cues.push(cue(3, 3500, 35_000));
+        md.cues.push(cue(3, 90_000, 900_000));
+        md.cues.sort_by_key(|c| (c.time, c.track));
+        let got = get_read_frames_request(&md, 2000, 4000).unwrap();
+        assert_eq!(
+            (got.offset, got.size, got.start_time, got.end_time),
+            (
+                av_only.offset,
+                av_only.size,
+                av_only.start_time,
+                av_only.end_time
+            )
+        );
+        // A start between video cues still aligns to the next video cue, not
+        // to the subtitle cue before it.
+        let got = get_read_frames_request(&md, 2400, 4000).unwrap();
+        assert_eq!((got.offset, got.start_time), (30_000, 3000));
+        // Only subtitle cues: planned as a file without Cues.
+        md.cues.retain(|c| c.track == 3);
+        let got = get_read_frames_request(&md, 2000, 4000).unwrap();
+        assert_eq!(
+            (got.offset, got.size, got.start_time),
+            (0, 1_000_000_000, 0)
         );
     }
 }
@@ -1170,7 +1255,7 @@ pub(super) fn parse_frame_window(
 /// frame) for a window from the file's start, and for a file without cues
 /// (every window is then the whole segment).
 fn window_origin(md: &BaseMetadata) -> Option<Vec<u64>> {
-    let first = md.cues.first()?;
+    let first = md.cues.iter().find(|c| !is_subtitle_track(md, c.track))?;
     if md.start_time <= first.time {
         return None;
     }
