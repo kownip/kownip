@@ -41,7 +41,7 @@ const dashboard = (counts: unknown[] = []) => ({
   unavailable: [],
   health: { status: 'ok' },
   server: { version: 'dev', spec_version: '0.6.0', uptime_s: 100, started_at: hoursAgo(1) },
-  jobs: { running: 0, recent: [] },
+  jobs: { running: 0, queued: 0, paused: 0, recent: [] },
   activity: { dropped: 0, recent: [] },
   library_counts: counts,
 })
