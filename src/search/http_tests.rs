@@ -1296,3 +1296,20 @@ const _: () = {
     let _ = StatusCode::OK;
     let _ = std::mem::size_of::<Store>();
 };
+
+/// The next page starts right after the last row only if its scores read back
+/// bit for bit.
+#[test]
+fn a_cursor_keeps_its_scores_exactly() {
+    for rank in [-3.5092435806613254, -14.463379272480811, -7.0, -1e-7, 0.0] {
+        let cursor = Cursor {
+            rank,
+            popularity_rank: rank,
+            kind: KIND_MOVIE.to_string(),
+            ref_id: "m1".to_string(),
+            ..Cursor::default()
+        };
+        let back = super::http::decode_cursor(&super::http::encode_cursor(&cursor));
+        assert_eq!(back, Some(cursor));
+    }
+}
