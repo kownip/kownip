@@ -215,21 +215,24 @@ describe('the settings view', () => {
   const LIB = { library_id: 'l1', kind: 'shows', mode: 'all', since: null, budget_bytes: null, read_today_bytes: 0 }
   function settingsServer(attributions: string[]) {
     const puts: { path: string; body: unknown }[] = []
+    let lib = LIB
+    let scopeReads = 0
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       const path = url.split('?')[0]!
       const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 })
       if (path === '/api/v1/admin/config') return json({ items: [row('KOWNIP_SEGMENTS_DETECT', 'true'), row('KOWNIP_SEGMENTS_INTRODB', attributions.length ? 'true' : 'false')] })
-      if (path === '/api/v1/admin/segments/scope') return json({ libraries: [LIB], series: [] })
+      if (path === '/api/v1/admin/segments/scope') { scopeReads++; return json({ libraries: [lib], series: [] }) }
       if (path.startsWith('/api/v1/admin/segments/scope/libraries/') && init?.method === 'PUT') {
         const body = JSON.parse(String(init.body))
         puts.push({ path, body })
-        return json({ ...LIB, ...body })
+        lib = { ...lib, ...body }
+        return json(lib)
       }
       if (path === '/api/v1/libraries') return json({ items: [{ id: 'l1', name: 'Shows' }] })
       if (path === '/api/v1/server') return json({ name: '', version: 'dev', spec_version: '0', signin: { methods: ['password'], artwork: 'forest' }, oidc_provider: false, attributions })
       return new Response('{}', { status: 404 })
     }))
-    return puts
+    return { puts, scopeReads: () => scopeReads }
   }
   const renderSettings = () => render(
     <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
@@ -240,13 +243,14 @@ describe('the settings view', () => {
   )
 
   it('has the detection switch, each library\'s mode and budget, and the community sources with their licence line', async () => {
-    const puts = settingsServer(['Contains data from IntroDB (introdb.app), available under the ODbL.'])
+    const { puts, scopeReads } = settingsServer(['Contains data from IntroDB (introdb.app), available under the ODbL.'])
     renderSettings()
     expect(await screen.findByText('Intro and Credits Detection')).toBeInTheDocument()
     expect(screen.getByRole('heading', { name: 'Community sources' })).toBeInTheDocument()
     expect(screen.getByText('IntroDB')).toBeInTheDocument()
     expect(await screen.findByRole('list', { name: 'Data licences' })).toHaveTextContent('Contains data from IntroDB')
     fireEvent.click(await screen.findByRole('radio', { name: 'New files' }))
+    await waitFor(() => expect(scopeReads()).toBe(2)) // read again after the change
     const budget = screen.getByLabelText('Shows: daily budget in GB')
     fireEvent.change(budget, { target: { value: '0' } })
     fireEvent.blur(budget)

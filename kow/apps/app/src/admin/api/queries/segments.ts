@@ -113,8 +113,12 @@ export function useSetLibraryScope() {
   return useMutation({
     mutationFn: ({ libraryId, ...body }: { libraryId: string } & ApiBody<'put', '/api/v1/admin/segments/scope/libraries/{id}'>) =>
       api.put('/api/v1/admin/segments/scope/libraries/{id}', { path: { id: libraryId }, body }),
-    onSuccess: (lib) => queryClient.setQueryData<SegmentScope>(segmentKeys.scope, (old) =>
-      old && { ...old, libraries: old.libraries.map((l) => (l.library_id === lib.library_id ? lib : l)) }),
+    // The answer shows at once; the whole scope is read again after, as moss may change more than this row.
+    onSuccess: (lib) => {
+      queryClient.setQueryData<SegmentScope>(segmentKeys.scope, (old) =>
+        old && { ...old, libraries: old.libraries.map((l) => (l.library_id === lib.library_id ? lib : l)) })
+      return queryClient.invalidateQueries({ queryKey: segmentKeys.scope })
+    },
   })
 }
 
