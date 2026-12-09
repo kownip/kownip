@@ -40,6 +40,18 @@ pub enum SealError {
         /// What went wrong.
         message: String,
     },
+    /// The key file is there but is not a key (empty, not hex, or not
+    /// 32 bytes). `sealed` is whether the database holds secrets sealed
+    /// with the key it should hold: the advice differs.
+    #[error("{}", damaged_text(path, message, *sealed))]
+    KeyDamaged {
+        /// The key file.
+        path: String,
+        /// What is wrong with it.
+        message: String,
+        /// Whether sealed secrets need the lost key.
+        sealed: bool,
+    },
     /// No key file, while the database holds sealed secrets: they cannot be
     /// opened.
     #[error(
@@ -63,6 +75,20 @@ pub enum SealError {
     /// No key is loaded on this database handle.
     #[error("no secret key is loaded, so secrets cannot be stored or read")]
     NoKey,
+}
+
+fn damaged_text(path: &str, message: &str, sealed: bool) -> String {
+    if sealed {
+        format!(
+            "secret key {path} is damaged ({message}), and the database holds secrets \
+             sealed with it; restore the key file from a backup"
+        )
+    } else {
+        format!(
+            "secret key {path} is damaged ({message}); no secret is sealed with it yet, \
+             so delete the file and start moss again to create a new key"
+        )
+    }
 }
 
 /// The key that seals and opens secrets.
@@ -157,10 +183,19 @@ pub fn read_key(path: &Path) -> Result<Option<SealingKey>, SealError> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(e) => return Err(fail(e.to_string())),
     };
-    let bytes = hex::decode(text.trim()).map_err(|_| fail("not hex".into()))?;
+    let damaged = |message: String| SealError::KeyDamaged {
+        path: path.display().to_string(),
+        message,
+        sealed: false,
+    };
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(damaged("empty".into()));
+    }
+    let bytes = hex::decode(text).map_err(|_| damaged("not hex".into()))?;
     let bytes: [u8; KEY_LEN] = bytes
         .try_into()
-        .map_err(|_| fail(format!("not {KEY_LEN} bytes")))?;
+        .map_err(|_| damaged(format!("not {KEY_LEN} bytes")))?;
     if let Ok(meta) = std::fs::metadata(path) {
         if meta.permissions().mode() & 0o077 != 0 {
             tracing::warn!(
@@ -174,25 +209,44 @@ pub fn read_key(path: &Path) -> Result<Option<SealingKey>, SealError> {
 
 /// Writes a new random key to `path` (mode 0600; never over an existing
 /// file) and returns it.
+///
+/// The key is written whole to a temporary file beside it, flushed to disk,
+/// then linked into place (a link never replaces an existing file) and the
+/// directory flushed. A crash leaves either no key file or a complete one,
+/// never an empty or partial key (at worst a stray temporary file).
 pub fn create_key(path: &Path) -> Result<SealingKey, SealError> {
     let fail = |message: String| SealError::KeyFile {
         path: path.display().to_string(),
         message,
     };
+    let dir = match path.parent() {
+        Some(d) if !d.as_os_str().is_empty() => d,
+        _ => Path::new("."),
+    };
+    let name = path
+        .file_name()
+        .ok_or_else(|| fail("not a file path".into()))?
+        .to_string_lossy();
+    let temp = dir.join(format!(
+        ".{name}.{}.tmp",
+        hex::encode(super::random::bytes::<8>())
+    ));
     let bytes = super::random::bytes::<KEY_LEN>();
-    let mut file = std::fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .mode(0o600)
-        .open(path)
-        .map_err(|e| fail(e.to_string()))?;
-    let written = file
-        .write_all(format!("{}\n", hex::encode(bytes)).as_bytes())
-        .and_then(|()| file.sync_all());
-    if let Err(e) = written {
-        let _ = std::fs::remove_file(path);
-        return Err(fail(e.to_string()));
-    }
+    let written = (|| {
+        let mut file = std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&temp)?;
+        file.write_all(format!("{}\n", hex::encode(bytes)).as_bytes())?;
+        file.sync_all()?;
+        std::fs::hard_link(&temp, path)
+    })();
+    let _ = std::fs::remove_file(&temp);
+    written.map_err(|e| fail(e.to_string()))?;
+    std::fs::File::open(dir)
+        .and_then(|d| d.sync_all())
+        .map_err(|e| fail(format!("flushing the folder: {e}")))?;
     Ok(SealingKey::from_bytes(&bytes))
 }
 
@@ -238,7 +292,15 @@ async fn any_sealed(db: &super::db::Db) -> Result<bool, String> {
 /// [`SealError::WrongKey`]: running on would lose the secrets.
 pub async fn install(db: &super::db::Db, data_dir: &Path) -> Result<(), String> {
     let path = key_path(data_dir);
-    let key = match read_key(&path).map_err(|e| e.to_string())? {
+    let read = match read_key(&path) {
+        Err(SealError::KeyDamaged { path, message, .. }) => Err(SealError::KeyDamaged {
+            path,
+            message,
+            sealed: any_sealed(db).await?,
+        }),
+        read => read,
+    };
+    let key = match read.map_err(|e| e.to_string())? {
         Some(key) => key,
         None => {
             if any_sealed(db).await? {
