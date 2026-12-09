@@ -148,15 +148,19 @@ pub(super) async fn keep_title_ids(
     }
 }
 
-/// Stores `t` in titles_metadata and links the item to it.
+/// Stores `t` in titles_metadata and links the item to it. Returns the
+/// metadata row's id and the id of the library row that holds the link: a
+/// movie or series whose library already holds the title merges into the
+/// older row ([`crate::catalog::Store::link_metadata`]), and the rest of a
+/// refresh goes on with that row.
 pub(super) async fn link_title(
     service: &Service,
     owner_kind: &str,
     owner_id: &str,
     mut t: TitleMetadata,
-) -> Result<String> {
+) -> Result<(String, String)> {
     let Some(titles) = service.store.titles() else {
-        return Ok(String::new());
+        return Ok((String::new(), owner_id.to_string()));
     };
     t.detailed = true;
     t.fetched_at = (service.now)();
@@ -173,11 +177,11 @@ pub(super) async fn link_title(
     } else {
         &[]
     };
-    titles
+    let holder = titles
         .link_metadata(owner_kind, owner_id, &t.id, ids)
         .await
         .map_err(|e| Error::Catalog(e).context("metadata: link title metadata"))?;
-    Ok(t.id)
+    Ok((t.id, holder))
 }
 
 impl Service {

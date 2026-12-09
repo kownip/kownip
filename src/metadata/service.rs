@@ -285,11 +285,13 @@ impl Service {
             }
         }
 
-        let meta =
+        // The film may have merged into an older row of its library.
+        let (meta, movie_id) =
             match super::titles::link_title(self, catalog::OWNER_MOVIE, movie_id, title).await {
-                Ok(meta) => meta,
+                Ok(linked) => linked,
                 Err(e) => return (Some(Outcome::Matched), Some(e)),
             };
+        let movie_id = movie_id.as_str();
         super::titles::keep_title_ids(self, catalog::OWNER_MOVIE, &meta, &merged.other_ids).await;
         // The art goes on the title's metadata row, shared by every library
         // that holds the film.

@@ -79,6 +79,10 @@ pub struct Store {
     /// made, renamed or deleted; a file saved, renamed, moved, removed or
     /// restored; a title deleted). Shared by every clone.
     tree_changed: Arc<crate::platform::hooks::Hooks>,
+    /// How many times rows of one title merged ([`Store::join_title_tx`])
+    /// in this process. A cache of row ids (the scan's show resolver) starts
+    /// over when it moves. Shared by every clone.
+    merges: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl Store {
@@ -89,7 +93,21 @@ impl Store {
             index: None,
             clock: None,
             tree_changed: Arc::default(),
+            merges: Arc::default(),
         }
+    }
+
+    /// How many times rows of one title merged in this process; a merge
+    /// deletes rows, so ids read before it may name none.
+    pub(crate) fn merge_count(&self) -> u64 {
+        self.merges.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    /// Counts a committed merge and tells the export tree.
+    pub(crate) fn merged(&self) {
+        self.merges
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.tree_changed();
     }
 
     /// Runs `hook` after each change that can move a file in the export tree
@@ -834,6 +852,60 @@ impl Store {
             Some(id) => self.get_series(&id).await,
             None => Err(Error::NotFound),
         }
+    }
+
+    /// The series named `title` (its title or original title, as
+    /// [`title_matches`] compares) that holds a live episode file of
+    /// `library_id` under `folder` (a path relative to the library root, on
+    /// path-component boundaries); the oldest when several do. A new file of
+    /// that show there belongs to it, whatever year the folder names (CT1:
+    /// after a merge the folder's files sit on the kept row, whose year can
+    /// differ). The name keeps a folder of several shows apart.
+    pub async fn series_holding_folder(
+        &self,
+        library_id: &str,
+        folder: &str,
+        title: &str,
+    ) -> Result<Option<String>> {
+        let escaped: String = folder
+            .chars()
+            .flat_map(|c| match c {
+                '\\' | '%' | '_' => vec!['\\', c],
+                c => vec![c],
+            })
+            .collect();
+        // SQLite's LIKE ignores ASCII case, so it may return more rows than
+        // match; the exact test below drops them.
+        let rows = self
+            .db
+            .query(
+                "SELECT s.id, s.title, s.original_title, f.rel_path FROM video_files f \
+                 JOIN episodes e ON e.id = f.owner_id \
+                 JOIN series s ON s.id = e.series_id \
+                 WHERE f.library_id = ? AND f.owner_kind = ? AND f.removed_at IS NULL \
+                 AND f.rel_path LIKE ? ESCAPE '\\' \
+                 ORDER BY s.added_at, s.id",
+            )
+            .bind(library_id.to_string())
+            .bind(OWNER_EPISODE)
+            .bind(format!("{escaped}/%"))
+            .fetch_all(&self.db)
+            .await?;
+        let prefix = format!("{folder}/");
+        for row in &rows {
+            let rel: String = row.get("rel_path")?;
+            if !rel.starts_with(&prefix) {
+                continue;
+            }
+            let name: String = row.get("title")?;
+            let original: Option<String> = row.get("original_title")?;
+            if title_matches(title, &name)
+                || original.is_some_and(|o| !o.is_empty() && title_matches(title, &o))
+            {
+                return Ok(Some(row.get("id")?));
+            }
+        }
+        Ok(None)
     }
 
     /// Every series of the library ordered by sort title, then id.
