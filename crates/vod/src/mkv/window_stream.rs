@@ -152,10 +152,9 @@ pub(super) fn parse_frame_window_stream_with(
         }
         pos = payload + size;
     }
-    // The end key's leading pictures lie past the window: a reader bounded to
-    // the window fails the read, and the tail keeps its estimate.
+    // The end key's leading pictures lie past the window.
     let held = &stream.buf[..stream.buf_len];
-    parser.peek_end_lead(md, held, stream.buf_off, Some(&mut *stream.reader));
+    parser.peek_end_lead(md, held, stream.buf_off, Some(&mut *stream.reader))?;
     parser.finish_tracks(&md.default_durs);
     let mins = parser.min_pts_delays();
     let late_us = parser.apply_to(md);

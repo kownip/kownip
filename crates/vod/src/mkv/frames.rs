@@ -469,16 +469,59 @@ fn key_lead(tc: &TrackParseCtx, k: usize, next: usize) -> u64 {
 /// frame one lead late, and its video runs that much behind its audio. Such a
 /// window's origin is the key's time less this lead. A window from the file's
 /// start begins on an IDR (lead 0).
+///
+/// It is measured as `peek_key_lead` measures the end key of the window
+/// before (`LeadWalk`), so the two windows of a boundary agree on it.
 pub(super) fn open_gop_lead(tc: &TrackParseCtx) -> u64 {
     let n = tc.frames.len();
     if n == 0 || tc.frame_tcs.len() != n || tc.block_first.len() != n || tc.frames[0].key_frame == 0
     {
         return 0;
     }
-    let next = (1..n)
-        .find(|&i| tc.block_first[i] && tc.frames[i].key_frame != 0)
-        .unwrap_or(n);
-    key_lead(tc, 0, next)
+    let mut walk = LeadWalk::new(tc.frame_tcs[0]);
+    for i in (1..n).filter(|&i| tc.block_first[i]) {
+        if !walk.next(tc.frame_tcs[i]) {
+            break;
+        }
+    }
+    walk.lead()
+}
+
+/// The blocks of a track after a key frame that `LeadWalk` looks at, at most:
+/// the leading pictures follow their key closely.
+const LEAD_MAX_BLOCKS: u32 = 64;
+
+/// How far a key frame's leading pictures present before it, from the times
+/// of the track's blocks that follow it in decode order: they come before
+/// the key's first trailing picture, so the walk stops at the first block
+/// that presents after the key, or after `LEAD_MAX_BLOCKS` blocks. The one
+/// rule for both sides of a window boundary (`open_gop_lead` for the window
+/// after, `peek_key_lead` for the window before).
+struct LeadWalk {
+    key: u64,
+    min: u64,
+    blocks: u32,
+}
+impl LeadWalk {
+    fn new(key: u64) -> Self {
+        Self {
+            key,
+            min: key,
+            blocks: 0,
+        }
+    }
+    /// Take the next block's time; `false` when the walk is over.
+    fn next(&mut self, tc: u64) -> bool {
+        if tc > self.key {
+            return false;
+        }
+        self.min = self.min.min(tc);
+        self.blocks += 1;
+        self.blocks < LEAD_MAX_BLOCKS
+    }
+    fn lead(&self) -> u64 {
+        self.key - self.min
+    }
 }
 
 /// A window that ends on a key frame (a cue window) knows that key's time
@@ -1221,20 +1264,19 @@ impl FrameParser {
         window: &[u8],
         window_off: u64,
         r: Option<&mut dyn super::window_stream::WindowReader>,
-    ) {
+    ) -> Result<(), Error> {
         if !self.starts_late && !self.raw {
-            return;
+            return Ok(());
         }
         let Some(tc) = self.av.first().map(|&i| &self.contexts[i]) else {
-            return;
+            return Ok(());
         };
         let (Some(key), Some(cluster)) = (tc.end_tc, tc.end_cluster) else {
-            return;
+            return Ok(());
         };
         let mut p = Peek::new(md, window, window_off, r);
-        self.end_lead = peek_key_lead(&mut p, cluster, tc.track_number, key)
-            .ok()
-            .flatten();
+        self.end_lead = peek_key_lead(&mut p, cluster, tc.track_number, key)?;
+        Ok(())
     }
     fn parse_cluster_elements(&mut self, buf: &[u8]) -> Result<(), Error> {
         use std::cell::{Cell, RefCell};
@@ -1391,7 +1433,7 @@ pub(super) fn parse_frame_window_in(
     parser.buf_base = window_base;
     parser.parse_cluster_elements(window)?;
     if let Some(data) = file {
-        parser.peek_end_lead(md, data, 0, None);
+        parser.peek_end_lead(md, data, 0, None)?;
     }
     parser.finish_tracks(&md.default_durs);
     parser.apply_to(md);
@@ -1404,11 +1446,13 @@ pub(super) fn parse_frame_window_in(
 /// The size of a read past the bytes at hand (`Peek`): enough for the
 /// headers of a few leading pictures of a 1080p stream at once.
 const PEEK_READ: usize = 64 << 10;
-/// The source reads, blocks of the track and clusters `peek_key_lead` walks
-/// at most: the leading pictures follow their key closely.
+/// The source reads `peek_key_lead` makes at most. A walk that needs more is
+/// refused: its lead would not be the one the next window measures.
 const PEEK_MAX_READS: u32 = 16;
-const PEEK_MAX_BLOCKS: u32 = 64;
-const PEEK_MAX_CLUSTERS: u32 = 2;
+
+fn peek_bad(s: &str) -> Error {
+    frame_bad(&format!("mkv end key peek: {s}"))
+}
 
 /// Reads for `peek_key_lead`: from the bytes at hand (`window` at
 /// `window_off`) when they hold the range, else from the source (`r`), in
@@ -1422,6 +1466,8 @@ struct Peek<'a, 'r> {
     off: u64,
     reads: u32,
     end: u64,
+    /// A read needed the source and there is none.
+    no_source: bool,
 }
 impl<'a, 'r> Peek<'a, 'r> {
     fn new(
@@ -1441,56 +1487,68 @@ impl<'a, 'r> Peek<'a, 'r> {
             end: layout
                 .position_reference
                 .saturating_add(layout.segment_size),
+            no_source: false,
         }
     }
-    /// `n` bytes at `off`; `None` when they are not available.
-    fn get(&mut self, off: u64, n: usize) -> Option<&[u8]> {
-        let end = off.checked_add(n as u64).filter(|&e| e <= self.end)?;
+    /// `n` bytes at `off`. `Ok(None)` past the Segment or the file's end, or
+    /// with no source (`no_source`); a source error is an error.
+    fn get(&mut self, off: u64, n: usize) -> Result<Option<&[u8]>, Error> {
+        let Some(end) = off.checked_add(n as u64).filter(|&e| e <= self.end) else {
+            return Ok(None);
+        };
         let held = |at: u64, len: usize| off >= at && end <= at + len as u64;
         if held(self.window_off, self.window.len()) {
             let rel = (off - self.window_off) as usize;
-            return Some(&self.window[rel..rel + n]);
+            return Ok(Some(&self.window[rel..rel + n]));
         }
         if !held(self.off, self.buf.len()) {
-            let r = self.r.as_mut()?;
+            let Some(r) = self.r.as_mut() else {
+                self.no_source = true;
+                return Ok(None);
+            };
             if self.reads >= PEEK_MAX_READS {
-                return None;
+                return Err(peek_bad("the leading pictures are past the read budget"));
             }
             self.reads += 1;
             let len = (PEEK_READ.max(n) as u64).min(self.end - off) as usize;
             self.buf.resize(len, 0);
-            let got = r.read_small(&mut self.buf, off).ok()?;
+            let got = r.read_small(&mut self.buf, off)?;
             self.buf.truncate(got);
             self.off = off;
             if got < n {
-                return None;
+                return Ok(None);
             }
         }
         let rel = (off - self.off) as usize;
-        Some(&self.buf[rel..rel + n])
+        Ok(Some(&self.buf[rel..rel + n]))
     }
     /// The element header at `pos` (before `end`): its ID, payload start and
-    /// size (`None` for an unknown size).
-    fn header(&mut self, pos: u64, end: u64) -> Option<(u32, u64, Option<u64>)> {
-        let b = self.get(pos, end.checked_sub(pos)?.min(12) as usize)?;
+    /// size (`None` for an unknown size). `Ok(None)` as `get`.
+    fn header(&mut self, pos: u64, end: u64) -> Result<Option<(u32, u64, Option<u64>)>, Error> {
+        let Some(want) = end.checked_sub(pos).filter(|&w| w > 0) else {
+            return Ok(None);
+        };
+        let Some(b) = self.get(pos, want.min(12) as usize)? else {
+            return Ok(None);
+        };
         let mut c = crate::ebml::Cursor::over(b);
-        let (id, _) = c.read_id().ok()?;
+        let (id, _) = c.read_id()?;
         let at = c.pos;
-        let (val, n) = c.read_num(8, true).ok()?;
+        let (val, n) = c.read_num(8, true)?;
         let size = (!crate::ebml::is_unknown_size(val, n)).then_some(val);
-        Some((id, pos + (at + n) as u64, size))
+        Ok(Some((id, pos + (at + n) as u64, size)))
     }
 }
 
-/// The lead (see `key_lead`) of track `track`'s key frame at `key` (cluster
-/// ticks), whose cluster element starts at `cluster`, read from the block
-/// headers that follow it in the file; the payloads are skipped. A window
-/// that ends on that key holds none of its leading pictures (HEVC RASL,
-/// H.264 open-GOP B frames). They follow the key in decode order, before its
-/// first trailing picture, so the walk stops at the first block of the track
-/// that presents after the key. `Ok(None)` when the bytes are not available
-/// (no source, or a source bounded to the window): the caller estimates the
-/// lead.
+/// The lead of track `track`'s key frame at `key` (cluster ticks), whose
+/// cluster element starts at `cluster`, read from the block headers that
+/// follow it in the file (the payloads are skipped) by the rule the next
+/// window measures it with (`LeadWalk`). A window that ends on that key
+/// holds none of its leading pictures (HEVC RASL, H.264 open-GOP B frames).
+/// The Segment's or the file's end ends the walk, as it ends the next
+/// window. `Ok(None)` only when the bytes past the window are not at hand
+/// (no source): the caller estimates the lead. A source error, a broken
+/// element or a walk past `PEEK_MAX_READS` is an error.
 fn peek_key_lead(
     p: &mut Peek<'_, '_>,
     cluster: u64,
@@ -1499,88 +1557,92 @@ fn peek_key_lead(
 ) -> Result<Option<u64>, Error> {
     use super::{ID_BLOCK, ID_BLOCK_GROUP, ID_CLUSTER, ID_CLUSTER_TIMECODE, ID_SIMPLE_BLOCK};
     let segment_end = p.end;
-    let (mut seen, mut min, mut blocks) = (false, key, 0u32);
+    let mut walk: Option<LeadWalk> = None;
     let mut pos = cluster;
-    let walk = 'walk: {
-        for _ in 0..PEEK_MAX_CLUSTERS {
-            let Some((id, payload, size)) = p.header(pos, segment_end) else {
-                break 'walk None;
+    // As the window parse, the walk crosses clusters and skips the other
+    // top-level elements; `LeadWalk` or the Segment's end stops it.
+    'clusters: loop {
+        let Some((id, payload, size)) = p.header(pos, segment_end)? else {
+            break;
+        };
+        if id != ID_CLUSTER {
+            let size = size.ok_or_else(|| peek_bad("an element of unknown size"))?;
+            pos = payload.saturating_add(size);
+            continue;
+        }
+        let end = size.map_or(segment_end, |s| payload.saturating_add(s).min(segment_end));
+        let mut cluster_tc = None;
+        let mut at = payload;
+        while at < end {
+            let Some((id, body, size)) = p.header(at, end)? else {
+                break 'clusters;
             };
-            if id != ID_CLUSTER {
-                break;
-            }
-            let end = size.map_or(segment_end, |s| payload.saturating_add(s).min(segment_end));
-            let mut cluster_tc = None;
-            let mut at = payload;
-            while at < end {
-                let Some((id, body, Some(size))) = p.header(at, end) else {
-                    break 'walk None;
-                };
-                let mut block = None;
-                match id {
-                    ID_CLUSTER_TIMECODE if size <= 8 => {
-                        let Some(b) = p.get(body, size as usize) else {
-                            break 'walk None;
-                        };
-                        cluster_tc = Some(b.iter().fold(0u64, |v, x| v << 8 | *x as u64));
-                    }
-                    ID_SIMPLE_BLOCK => block = Some(body),
-                    ID_BLOCK_GROUP => {
-                        let group_end = body.saturating_add(size).min(end);
-                        let mut g = body;
-                        while g < group_end {
-                            let Some((id, inner, size)) = p.header(g, group_end) else {
-                                break 'walk None;
-                            };
-                            if id == ID_BLOCK {
-                                block = Some(inner);
-                                break;
-                            }
-                            let Some(size) = size else { break 'walk None };
-                            g = inner.saturating_add(size);
-                        }
-                    }
-                    _ => {}
+            let size = size.ok_or_else(|| peek_bad("an element of unknown size"))?;
+            let mut block = None;
+            match id {
+                ID_CLUSTER_TIMECODE if size <= 8 => {
+                    let Some(b) = p.get(body, size as usize)? else {
+                        break 'clusters;
+                    };
+                    cluster_tc = Some(b.iter().fold(0u64, |v, x| v << 8 | *x as u64));
                 }
-                if let Some(b) = block {
-                    let Some(h) = p.get(b, end.saturating_sub(b).min(11) as usize) else {
-                        break 'walk None;
-                    };
-                    let mut c = crate::ebml::Cursor::over(h);
-                    let Ok((number, _)) = c.read_num(8, true) else {
-                        break 'walk None;
-                    };
-                    let (Some(&hi), Some(&lo)) = (h.get(c.pos), h.get(c.pos + 1)) else {
-                        break 'walk None;
-                    };
-                    if number == track {
-                        let rel = i16::from_be_bytes([hi, lo]) as i64;
-                        let Some(tc) = cluster_tc.and_then(|t| t.checked_add_signed(rel)) else {
-                            break 'walk None;
+                ID_SIMPLE_BLOCK => block = Some(body),
+                ID_BLOCK_GROUP => {
+                    let group_end = body.saturating_add(size).min(end);
+                    let mut g = body;
+                    while g < group_end {
+                        let Some((id, inner, size)) = p.header(g, group_end)? else {
+                            break 'clusters;
                         };
-                        blocks += 1;
-                        if !seen {
-                            seen = tc == key;
-                        } else if tc > key {
-                            break 'walk Some(key - min);
-                        } else {
-                            min = min.min(tc);
-                        }
-                        if blocks >= PEEK_MAX_BLOCKS {
+                        if id == ID_BLOCK {
+                            block = Some(inner);
                             break;
                         }
+                        let size = size.ok_or_else(|| peek_bad("an element of unknown size"))?;
+                        g = inner.saturating_add(size);
                     }
                 }
-                at = body.saturating_add(size);
+                _ => {}
             }
-            if blocks >= PEEK_MAX_BLOCKS || size.is_none() {
-                break;
+            if let Some(b) = block {
+                let Some(h) = p.get(b, end.saturating_sub(b).min(11) as usize)? else {
+                    break 'clusters;
+                };
+                let mut c = crate::ebml::Cursor::over(h);
+                let (number, _) = c.read_num(8, true)?;
+                let (Some(&hi), Some(&lo)) = (h.get(c.pos), h.get(c.pos + 1)) else {
+                    return Err(peek_bad("a block header is cut short"));
+                };
+                if number == track {
+                    let rel = i16::from_be_bytes([hi, lo]) as i64;
+                    let tc = cluster_tc
+                        .and_then(|t| t.checked_add_signed(rel))
+                        .ok_or_else(|| peek_bad("a block time is out of range"))?;
+                    match &mut walk {
+                        None if tc == key => walk = Some(LeadWalk::new(key)),
+                        None => {}
+                        Some(w) => {
+                            if !w.next(tc) {
+                                break 'clusters;
+                            }
+                        }
+                    }
+                }
             }
-            pos = end;
+            at = body.saturating_add(size);
         }
-        seen.then_some(key - min)
-    };
-    Ok(walk)
+        if size.is_none() {
+            break;
+        }
+        pos = end;
+    }
+    if p.no_source {
+        return Ok(None);
+    }
+    match walk {
+        Some(w) => Ok(Some(w.lead())),
+        None => Err(peek_bad("the end key is not in its cluster")),
+    }
 }
 
 /// Whether a window starts later in the file than the whole-file parse: its

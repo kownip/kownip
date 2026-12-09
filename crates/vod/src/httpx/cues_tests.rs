@@ -1700,7 +1700,12 @@ fn cues_runs_match_whole_file(root: &str, name: &str) {
     for i in 1..count {
         let path = format!("/hlsfmp4/{name}/seg-{i}-v1-a1.m4s");
         let (a, b) = (get(&full, &path), get(&lazy, &path));
-        assert_eq!((a.status, b.status), (200, 200), "{path}");
+        assert_eq!(
+            (a.status, b.status),
+            (200, 200),
+            "{path} {:?}",
+            String::from_utf8_lossy(&b.body)
+        );
         let (a, b) = (fragment_runs(&a.body), fragment_runs(&b.body));
         assert_eq!(a.len(), b.len(), "{path}: tracks");
         for ((id, tfdt, want), (got_id, got_tfdt, got)) in a.into_iter().zip(b) {
@@ -1849,4 +1854,74 @@ fn cues_end_key_peek_reads_once_per_segment() {
         let small = hints.iter().filter(|&&a| a == Access::Small).count();
         assert!(small <= 1, "{path}: {hints:?}");
     }
+}
+
+/// A source error while reading the end key's lead past a Cues window
+/// fails the segment. Taking the estimate instead let the segment end where
+/// the next one does not start (a CRA after an IDR, or the reverse), so
+/// frames were dropped or doubled at the join.
+#[test]
+fn cues_end_key_peek_error_fails_the_segment() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    struct SmallFails {
+        inner: Arc<dyn Source>,
+        fail: Arc<AtomicBool>,
+    }
+    struct SmallFailsFile {
+        file: Box<dyn File>,
+        fail: Arc<AtomicBool>,
+    }
+    impl Source for SmallFails {
+        fn open(&self, ctx: &Context, id: &Id) -> Result<Box<dyn File>> {
+            Ok(Box::new(SmallFailsFile {
+                file: self.inner.open(ctx, id)?,
+                fail: self.fail.clone(),
+            }))
+        }
+    }
+    impl File for SmallFailsFile {
+        fn read_at(&self, p: &mut [u8], off: i64) -> (usize, Option<Error>) {
+            self.file.read_at(p, off)
+        }
+        fn read_at_access(&self, p: &mut [u8], off: i64, access: Access) -> (usize, Option<Error>) {
+            if access == Access::Small && self.fail.load(Ordering::SeqCst) {
+                return (0, Some(Error::new("injected read error")));
+            }
+            self.file.read_at_access(p, off, access)
+        }
+        fn close(&self) -> Result<()> {
+            self.file.close()
+        }
+        fn size(&self) -> i64 {
+            self.file.size()
+        }
+        fn mod_time(&self) -> Time {
+            self.file.mod_time()
+        }
+        fn version(&self) -> String {
+            self.file.version()
+        }
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let name = "hevc_open_gop_peek_error.mkv";
+    if !write_open_gop_hevc(dir.path(), name, "1920x1080") {
+        return;
+    }
+    let fail = Arc::new(AtomicBool::new(false));
+    let source = SmallFails {
+        inner: Arc::new(crate::source::DirSource::new(
+            dir.path().to_string_lossy().into_owned(),
+        )),
+        fail: fail.clone(),
+    };
+    let mut engine = Engine::new(Arc::new(source), 4000).unwrap();
+    engine.set_mkv_cues_min_size(0);
+    let engine = Arc::new(engine);
+    assert!(segment_count(&engine, &format!("/hlsfmp4/{name}/index-v1.m3u8")) >= 3);
+    fail.store(true, Ordering::SeqCst);
+    let path = format!("/hlsfmp4/{name}/seg-2-v1.m4s");
+    let failed = get(&engine, &path);
+    assert_ne!(failed.status, 200, "{path}");
+    fail.store(false, Ordering::SeqCst);
+    assert_eq!(get(&engine, &path).status, 200, "{path}");
 }
