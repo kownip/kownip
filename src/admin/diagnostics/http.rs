@@ -8,14 +8,14 @@
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::extract::Request;
+use axum::extract::{Path, Request, State};
 use axum::response::Response;
 use http::{header, HeaderValue, StatusCode};
 use serde::Serialize;
 
 use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Query};
 use crate::platform::logs::{self, read};
-use crate::server::{add, Level};
+use crate::server::{self, Level};
 use crate::timestamp::Timestamp;
 
 use super::{files, Diagnostics, Report, Target};
@@ -42,156 +42,152 @@ impl Handler {
 
     /// Registers the routes, admin only.
     pub fn routes(self, mux: &mut api::Mux) {
-        let h = Arc::new(self);
-        macro_rules! route {
-            ($pattern:literal, $method:ident) => {{
-                let h = Arc::clone(&h);
-                add(mux, $pattern, Level::Admin, move |request| {
-                    let h = Arc::clone(&h);
-                    async move { api::finish(h.$method(request).await) }
-                });
-            }};
-        }
-        route!("GET /api/v1/admin/logs", list);
-        route!("GET /api/v1/admin/logs/status", status);
-        route!("GET /api/v1/admin/logs/files", list_files);
-        route!("GET /api/v1/admin/logs/files/{name}", get_file);
-        route!("GET /api/v1/admin/diagnostics/report", report);
+        server::routes(mux, Arc::new(self))
+            .add("GET /api/v1/admin/logs", Level::Admin, list)
+            .add("GET /api/v1/admin/logs/status", Level::Admin, status)
+            .add("GET /api/v1/admin/logs/files", Level::Admin, list_files)
+            .add(
+                "GET /api/v1/admin/logs/files/{name}",
+                Level::Admin,
+                get_file,
+            )
+            .add("GET /api/v1/admin/diagnostics/report", Level::Admin, report);
     }
+}
 
-    async fn list(&self, request: Request) -> Result<Response, Failure> {
-        let query = Query::parse(request.uri().query().unwrap_or_default())?;
-        let filter = parse_filter(&query)?;
-        let limit = filter.limit;
-        let rows = self.svc.query(filter).await?;
-        let next_cursor = if rows.len() as i64 == limit {
-            rows.last().map(|r| r.id.to_string())
-        } else {
-            None
-        };
-        Ok(api::write_json(
-            StatusCode::OK,
-            &LogPage {
-                items: rows.iter().map(row_json).collect(),
-                next_cursor,
-            },
-        ))
-    }
+async fn list(State(h): State<Arc<Handler>>, request: Request) -> Result<Response, Failure> {
+    let query = Query::parse(request.uri().query().unwrap_or_default())?;
+    let filter = parse_filter(&query)?;
+    let limit = filter.limit;
+    let rows = h.svc.query(filter).await?;
+    let next_cursor = if rows.len() as i64 == limit {
+        rows.last().map(|r| r.id.to_string())
+    } else {
+        None
+    };
+    Ok(api::write_json(
+        StatusCode::OK,
+        &LogPage {
+            items: rows.iter().map(row_json).collect(),
+            next_cursor,
+        },
+    ))
+}
 
-    async fn status(&self, _request: Request) -> Result<Response, Failure> {
-        let status = self.svc.status();
-        let policy = status.retention.unwrap_or(logs::Policy {
-            max_bytes: 0,
-            ages_ms: [0; 3],
-        });
-        let now = Timestamp::now();
-        let body = StatusJson {
-            stored: status.db_path.is_some(),
-            file: status.log_dir.is_some(),
-            used_bytes: self.svc.used_bytes().await,
-            max_bytes: policy.max_bytes,
-            max_age_seconds: AgesJson {
-                low: policy.ages_ms[0] / 1000,
-                normal: policy.ages_ms[1] / 1000,
-                high: policy.ages_ms[2] / 1000,
-            },
-            dropped: status.dropped,
-            purged: status.purged,
-            last_purge: status.last_purge.map(|(at, report)| PurgeJson {
-                at,
-                by_age: report.by_age,
-                by_size: report.by_size,
-                used_bytes: report.used_bytes,
-            }),
-            debug_until: status.debug_until.filter(|u| u.0 > now.0),
-        };
-        Ok(api::write_json(StatusCode::OK, &body))
-    }
+async fn status(State(h): State<Arc<Handler>>) -> Result<Response, Failure> {
+    let status = h.svc.status();
+    let policy = status.retention.unwrap_or(logs::Policy {
+        max_bytes: 0,
+        ages_ms: [0; 3],
+    });
+    let now = Timestamp::now();
+    let body = StatusJson {
+        stored: status.db_path.is_some(),
+        file: status.log_dir.is_some(),
+        used_bytes: h.svc.used_bytes().await,
+        max_bytes: policy.max_bytes,
+        max_age_seconds: AgesJson {
+            low: policy.ages_ms[0] / 1000,
+            normal: policy.ages_ms[1] / 1000,
+            high: policy.ages_ms[2] / 1000,
+        },
+        dropped: status.dropped,
+        purged: status.purged,
+        last_purge: status.last_purge.map(|(at, report)| PurgeJson {
+            at,
+            by_age: report.by_age,
+            by_size: report.by_size,
+            used_bytes: report.used_bytes,
+        }),
+        debug_until: status.debug_until.filter(|u| u.0 > now.0),
+    };
+    Ok(api::write_json(StatusCode::OK, &body))
+}
 
-    async fn list_files(&self, _request: Request) -> Result<Response, Failure> {
-        let dir = self.svc.status().log_dir;
-        let items = tokio::task::spawn_blocking(move || files(dir.as_deref()))
-            .await
-            .unwrap_or_default();
-        Ok(api::write_json(
-            StatusCode::OK,
-            &FilesJson {
-                items: items
-                    .into_iter()
-                    .map(|f| FileJson {
-                        name: f.name,
-                        size: f.size,
-                        modified: f.modified,
-                    })
-                    .collect(),
-            },
-        ))
-    }
-
-    async fn get_file(&self, request: Request) -> Result<Response, Failure> {
-        let name = crate::http::path_value(request.extensions(), "name")
-            .unwrap_or_default()
-            .to_string();
-        let query = Query::parse(request.uri().query().unwrap_or_default())?;
-        let tail = match query.get("tail").filter(|v| !v.is_empty()) {
-            None => None,
-            Some(raw) => Some(parse_int(
-                raw,
-                "tail",
-                1,
-                MAX_TAIL_LINES,
-                ErrorCode::InvalidLimit,
-            )?),
-        };
-        let download = query.get("download") == Some("1");
-        let Some(dir) = self.svc.status().log_dir else {
-            return Err(api::not_found("log_file", &name, "log file not found").into());
-        };
-        // Only names the rotation made are served, so a name cannot hold a
-        // path.
-        let listed = {
-            let dir = dir.clone();
-            tokio::task::spawn_blocking(move || files(Some(&dir)))
-                .await
-                .unwrap_or_default()
-        };
-        if !listed.iter().any(|f| f.name == name) {
-            return Err(api::not_found("log_file", &name, "log file not found").into());
-        }
-        let path = dir.join(&name);
-        let text = tokio::task::spawn_blocking(move || match tail {
-            Some(lines) => read::tail_file(&path, lines as usize, 16 * 1024 * 1024),
-            None => std::fs::read(&path).map(|b| String::from_utf8_lossy(&b).into_owned()),
-        })
+async fn list_files(State(h): State<Arc<Handler>>) -> Result<Response, Failure> {
+    let dir = h.svc.status().log_dir;
+    let items = tokio::task::spawn_blocking(move || files(dir.as_deref()))
         .await
-        .map_err(|e| super::internal(format!("logs: read file: {e}")))?
-        .map_err(|e| super::internal(format!("logs: read file: {e}")))?;
-        Ok(text_response(text, download.then_some(name.as_str())))
-    }
+        .unwrap_or_default();
+    Ok(api::write_json(
+        StatusCode::OK,
+        &FilesJson {
+            items: items
+                .into_iter()
+                .map(|f| FileJson {
+                    name: f.name,
+                    size: f.size,
+                    modified: f.modified,
+                })
+                .collect(),
+        },
+    ))
+}
 
-    async fn report(&self, request: Request) -> Result<Response, Failure> {
-        let query = Query::parse(request.uri().query().unwrap_or_default())?;
-        let request_id = parse_id(&query, "request_id")?;
-        let job_id = parse_id(&query, "job")?;
-        if request_id.is_none() && job_id.is_none() {
-            return Err(Invalid::new("request_id", Expected::String, Got::Missing)
-                .error(ErrorCode::InvalidReport, "pass request_id, job or both")
-                .into());
-        }
-        let report = self.svc.report(&Target { request_id, job_id }).await?;
-        if query.get("download") == Some("1") {
-            let name = report_file_name(&report);
-            return Ok(text_response(report.text(), Some(&name)));
-        }
-        let text = report.text();
-        Ok(api::write_json(
-            StatusCode::OK,
-            &ReportJson {
-                report: &report,
-                text,
-            },
-        ))
+async fn get_file(
+    State(h): State<Arc<Handler>>,
+    Path(name): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let query = Query::parse(request.uri().query().unwrap_or_default())?;
+    let tail = match query.get("tail").filter(|v| !v.is_empty()) {
+        None => None,
+        Some(raw) => Some(parse_int(
+            raw,
+            "tail",
+            1,
+            MAX_TAIL_LINES,
+            ErrorCode::InvalidLimit,
+        )?),
+    };
+    let download = query.get("download") == Some("1");
+    let Some(dir) = h.svc.status().log_dir else {
+        return Err(api::not_found("log_file", &name, "log file not found").into());
+    };
+    // Only names the rotation made are served, so a name cannot hold a
+    // path.
+    let listed = {
+        let dir = dir.clone();
+        tokio::task::spawn_blocking(move || files(Some(&dir)))
+            .await
+            .unwrap_or_default()
+    };
+    if !listed.iter().any(|f| f.name == name) {
+        return Err(api::not_found("log_file", &name, "log file not found").into());
     }
+    let path = dir.join(&name);
+    let text = tokio::task::spawn_blocking(move || match tail {
+        Some(lines) => read::tail_file(&path, lines as usize, 16 * 1024 * 1024),
+        None => std::fs::read(&path).map(|b| String::from_utf8_lossy(&b).into_owned()),
+    })
+    .await
+    .map_err(|e| super::internal(format!("logs: read file: {e}")))?
+    .map_err(|e| super::internal(format!("logs: read file: {e}")))?;
+    Ok(text_response(text, download.then_some(name.as_str())))
+}
+
+async fn report(State(h): State<Arc<Handler>>, request: Request) -> Result<Response, Failure> {
+    let query = Query::parse(request.uri().query().unwrap_or_default())?;
+    let request_id = parse_id(&query, "request_id")?;
+    let job_id = parse_id(&query, "job")?;
+    if request_id.is_none() && job_id.is_none() {
+        return Err(Invalid::new("request_id", Expected::String, Got::Missing)
+            .error(ErrorCode::InvalidReport, "pass request_id, job or both")
+            .into());
+    }
+    let report = h.svc.report(&Target { request_id, job_id }).await?;
+    if query.get("download") == Some("1") {
+        let name = report_file_name(&report);
+        return Ok(text_response(report.text(), Some(&name)));
+    }
+    let text = report.text();
+    Ok(api::write_json(
+        StatusCode::OK,
+        &ReportJson {
+            report: &report,
+            text,
+        },
+    ))
 }
 
 /// The file name a downloaded report gets.

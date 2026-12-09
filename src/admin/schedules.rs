@@ -9,15 +9,15 @@
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
 
-use axum::extract::Request;
+use axum::extract::{Request, State};
 use axum::response::Response;
 use http::StatusCode;
 use serde::Serialize;
 
 use crate::catalog::Library;
-use crate::platform::api;
+use crate::platform::api::{self, Failure};
 use crate::scan::LibraryLister;
-use crate::server::{add, Level};
+use crate::server::{self, Level};
 use crate::timestamp::Timestamp;
 
 /// One recurring runner, as the route lists it.
@@ -346,58 +346,9 @@ impl Handler {
 
     /// Registers the endpoint on `mux`.
     pub fn routes(self, mux: &mut api::Mux) {
-        let handler = Arc::new(self);
-        let checker = Arc::clone(&handler);
-        add(
-            mux,
-            "GET /api/v1/admin/schedules",
-            Level::Admin,
-            move |request| {
-                let h = Arc::clone(&handler);
-                async move { h.get(request).await }
-            },
-        );
-        add(
-            mux,
-            "POST /api/v1/admin/schedules/check",
-            Level::Admin,
-            move |request| {
-                let h = Arc::clone(&checker);
-                async move { h.check(request).await }
-            },
-        );
-    }
-
-    /// Checks a schedule text and lists its next runs, without storing anything.
-    async fn check(&self, request: Request) -> Response {
-        use crate::schedule::Schedule as Plan;
-        let body: CheckRequest = match api::decode_json(request).await {
-            Ok(body) => body,
-            Err(e) => return api::write_error(e),
-        };
-        let plan = match Plan::parse(&body.schedule, body.allow_manual) {
-            Ok(plan) => plan,
-            Err(message) => {
-                return api::write_error(
-                    api::bad_request(api::ErrorCode::InvalidSchedule, message).into(),
-                )
-            }
-        };
-        let zone = self.registry.zone();
-        let kind = match plan {
-            Plan::Manual => "manual",
-            Plan::Every(_) => "interval",
-            Plan::Cron(_) => "cron",
-        };
-        api::write_json(
-            StatusCode::OK,
-            &CheckBody {
-                schedule: plan.text(),
-                kind,
-                time_zone: zone.name().to_string(),
-                next_runs: plan.next_runs(self.registry.now(), zone, CHECK_RUNS),
-            },
-        )
+        server::routes(mux, Arc::new(self))
+            .add("GET /api/v1/admin/schedules", Level::Admin, get)
+            .add("POST /api/v1/admin/schedules/check", Level::Admin, check);
     }
 
     /// Every schedule: the server timers by id, then each library's scan by name.
@@ -413,13 +364,34 @@ impl Handler {
         );
         Ok(items)
     }
+}
 
-    async fn get(&self, _request: Request) -> Response {
-        match self.items().await {
-            Ok(items) => api::write_json(StatusCode::OK, &Body { items }),
-            Err(e) => api::write_error(api::Failure::internal(e)),
-        }
-    }
+async fn get(State(h): State<Arc<Handler>>) -> Result<Response, Failure> {
+    let items = h.items().await.map_err(Failure::internal)?;
+    Ok(api::write_json(StatusCode::OK, &Body { items }))
+}
+
+/// Checks a schedule text and lists its next runs, without storing anything.
+async fn check(State(h): State<Arc<Handler>>, request: Request) -> Result<Response, Failure> {
+    use crate::schedule::Schedule as Plan;
+    let body: CheckRequest = api::decode_json(request).await?;
+    let plan = Plan::parse(&body.schedule, body.allow_manual)
+        .map_err(|message| api::bad_request(api::ErrorCode::InvalidSchedule, message))?;
+    let zone = h.registry.zone();
+    let kind = match plan {
+        Plan::Manual => "manual",
+        Plan::Every(_) => "interval",
+        Plan::Cron(_) => "cron",
+    };
+    Ok(api::write_json(
+        StatusCode::OK,
+        &CheckBody {
+            schedule: plan.text(),
+            kind,
+            time_zone: zone.name().to_string(),
+            next_runs: plan.next_runs(h.registry.now(), zone, CHECK_RUNS),
+        },
+    ))
 }
 
 #[cfg(test)]

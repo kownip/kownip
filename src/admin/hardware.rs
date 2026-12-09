@@ -6,13 +6,13 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use axum::extract::Request;
+use axum::extract::State;
 use axum::response::Response;
 use http::StatusCode;
 use serde::Serialize;
 
 use crate::platform::api;
-use crate::server::{add, Level};
+use crate::server::{self, Level};
 use crate::vodengine::Capabilities;
 
 /// The engine's capabilities, read per request because the probe finishes
@@ -70,16 +70,10 @@ impl Handler {
 
     /// Registers the endpoint on `mux`.
     pub fn routes(self, mux: &mut api::Mux) {
-        let handler = Arc::new(self);
-        let h = Arc::clone(&handler);
-        add(
-            mux,
+        server::routes(mux, Arc::new(self)).add(
             "GET /api/v1/admin/transcode/hardware",
             Level::Admin,
-            move |request| {
-                let h = Arc::clone(&h);
-                async move { h.get(request).await }
-            },
+            get,
         );
     }
 
@@ -100,10 +94,10 @@ impl Handler {
         }
         body
     }
+}
 
-    pub(crate) async fn get(&self, _request: Request) -> Response {
-        api::write_json(StatusCode::OK, &self.body().await)
-    }
+pub(super) async fn get(State(h): State<Arc<Handler>>) -> Response {
+    api::write_json(StatusCode::OK, &h.body().await)
 }
 
 fn backend_of(status: &crate::vodengine::HWBackendStatus) -> Backend {

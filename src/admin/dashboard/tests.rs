@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use axum::body::Body;
+use axum::handler::Handler as _;
 use http::{Method, Request, StatusCode};
 use http_body_util::BodyExt as _;
 use serde_json::{json, Value};
@@ -167,7 +168,7 @@ async fn get_raw(sources: Sources, query: &str) -> (StatusCode, Value, Vec<u8>) 
         .uri(format!("/api/v1/admin/dashboard{query}"))
         .body(Body::empty())
         .unwrap();
-    body_json(handler.get(request).await).await
+    body_json(super::http::get.call(request, Arc::new(handler)).await).await
 }
 
 async fn get(sources: Sources, query: &str) -> (StatusCode, Value) {

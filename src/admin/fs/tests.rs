@@ -1,8 +1,10 @@
 //! The Go tests of `internal/admin/fs`, ported.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use axum::body::Body;
+use axum::handler::Handler as _;
 use http::{Method, Request, StatusCode};
 use http_body_util::BodyExt as _;
 use serde_json::Value;
@@ -282,8 +284,10 @@ fn request(query: &str) -> Request<Body> {
         .unwrap()
 }
 
-async fn get(handler: &Handler, query: &str) -> (StatusCode, Value, Vec<u8>) {
-    let response = handler.list(request(query)).await;
+async fn get(query: &str) -> (StatusCode, Value, Vec<u8>) {
+    let response = super::http::list
+        .call(request(query), Arc::new(Handler::new()))
+        .await;
     let status = response.status();
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
     let value = serde_json::from_slice(&bytes).unwrap_or(Value::Null);
@@ -292,7 +296,7 @@ async fn get(handler: &Handler, query: &str) -> (StatusCode, Value, Vec<u8>) {
 
 #[tokio::test]
 async fn http_defaults_to_root() {
-    let (status, body, _) = get(&Handler::new(), "").await;
+    let (status, body, _) = get("").await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["path"], "/");
     assert!(body["parent"].is_null());
@@ -303,7 +307,7 @@ async fn http_defaults_to_root() {
 #[tokio::test]
 async fn http_shape() {
     let root = tree();
-    let (status, _, raw) = get(&Handler::new(), &format!("?path={}", esc(&root.join("a")))).await;
+    let (status, _, raw) = get(&format!("?path={}", esc(&root.join("a")))).await;
     assert_eq!(status, StatusCode::OK);
     let want = format!(
         r#"{{"path":"{}","parent":"{}","entries":[{{"name":"nested","path":"{}"}}],"truncated":false}}"#,
@@ -317,7 +321,7 @@ async fn http_shape() {
 #[tokio::test]
 async fn http_empty_entries_is_array() {
     let root = tree();
-    let (_, body, raw) = get(&Handler::new(), &format!("?path={}", esc(&root.join("b")))).await;
+    let (_, body, raw) = get(&format!("?path={}", esc(&root.join("b")))).await;
     assert!(
         body["entries"].is_array(),
         "entries = null in {}",
@@ -361,7 +365,7 @@ async fn http_errors() {
         ),
     ];
     for (name, path, want_status, code) in cases {
-        let (status, body, _) = get(&Handler::new(), &format!("?path={}", esc(path))).await;
+        let (status, body, _) = get(&format!("?path={}", esc(path))).await;
         assert_eq!(status, *want_status, "{name}");
         assert_eq!(body["error"]["code"], *code, "{name}");
     }
@@ -372,7 +376,7 @@ async fn http_errors() {
         (String::new(), "absolute_path", "missing"),
         (root.join("file.txt"), "directory", "invalid"),
     ] {
-        let (_, body, _) = get(&Handler::new(), &format!("?path={}", esc(&path))).await;
+        let (_, body, _) = get(&format!("?path={}", esc(&path))).await;
         assert_eq!(
             body["error"]["details"],
             serde_json::json!({"field": "path", "expected": expected, "got_kind": got}),

@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use axum::extract::Request;
+use axum::extract::{Request, State};
 use axum::response::Response;
 use http::StatusCode;
 use serde::Serialize;
@@ -12,8 +12,8 @@ use serde_json::Value;
 use crate::platform::api::{self, Failure};
 use crate::platform::config::{Resolved, SettingType, SettingValue, Source};
 use crate::platform::http::client_addr::TrustedProxies;
-use crate::platform::identity;
-use crate::server::{add, Level};
+use crate::platform::identity::CurrentUser;
+use crate::server::{self, Level};
 
 use super::service::Service;
 
@@ -64,7 +64,7 @@ impl Handler {
     /// caller has no passkey.
     async fn check_passkey_only(
         &self,
-        caller: Option<String>,
+        caller: &str,
         patch: &std::collections::BTreeMap<String, Box<serde_json::value::RawValue>>,
     ) -> Result<(), Failure> {
         let Some(passkeys) = &self.passkeys else {
@@ -77,15 +77,8 @@ impl Handler {
         if !wants_passkey_only {
             return Ok(());
         }
-        let has_one = match caller {
-            Some(id) => !passkeys
-                .list(&id)
-                .await
-                .map_err(Failure::internal)?
-                .is_empty(),
-            None => false,
-        };
-        if has_one {
+        let own = passkeys.list(caller).await.map_err(Failure::internal)?;
+        if !own.is_empty() {
             return Ok(());
         }
         Err(Failure::Api(super::service::invalid_value(
@@ -96,51 +89,27 @@ impl Handler {
 
     /// Registers the endpoints on `mux`.
     pub fn routes(self, mux: &mut api::Mux) {
-        let handler = Arc::new(self);
-        let h = Arc::clone(&handler);
-        add(
-            mux,
-            "GET /api/v1/admin/config",
-            Level::Admin,
-            move |request| {
-                let h = Arc::clone(&h);
-                async move { h.get(request).await }
-            },
-        );
-        let h = Arc::clone(&handler);
-        add(
-            mux,
-            "PATCH /api/v1/admin/config",
-            Level::Admin,
-            move |request| {
-                let h = Arc::clone(&h);
-                async move { h.patch(request).await }
-            },
-        );
+        server::routes(mux, Arc::new(self))
+            .add("GET /api/v1/admin/config", Level::Admin, get)
+            .add("PATCH /api/v1/admin/config", Level::Admin, patch);
     }
+}
 
-    pub(crate) async fn get(&self, _request: Request) -> Response {
-        match self.svc.get().await {
-            Ok(resolved) => api::write_json(StatusCode::OK, &self.to_json(&resolved)),
-            Err(failure) => api::write_error(failure),
-        }
-    }
+pub(super) async fn get(State(h): State<Arc<Handler>>) -> Result<Response, Failure> {
+    let resolved = h.svc.get().await?;
+    Ok(api::write_json(StatusCode::OK, &h.to_json(&resolved)))
+}
 
-    pub(crate) async fn patch(&self, request: Request) -> Response {
-        let caller = identity::user_from(request.extensions()).map(|u| u.id.clone());
-        let patch: std::collections::BTreeMap<String, Box<serde_json::value::RawValue>> =
-            match api::decode_json(request).await {
-                Ok(patch) => patch,
-                Err(failure) => return api::write_error(failure),
-            };
-        if let Err(failure) = self.check_passkey_only(caller, &patch).await {
-            return api::write_error(failure);
-        }
-        match self.svc.patch(patch).await {
-            Ok(resolved) => api::write_json(StatusCode::OK, &self.to_json(&resolved)),
-            Err(failure) => api::write_error(failure),
-        }
-    }
+pub(super) async fn patch(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(caller): CurrentUser,
+    request: Request,
+) -> Result<Response, Failure> {
+    let patch: std::collections::BTreeMap<String, Box<serde_json::value::RawValue>> =
+        api::decode_json(request).await?;
+    h.check_passkey_only(&caller.id, &patch).await?;
+    let resolved = h.svc.patch(patch).await?;
+    Ok(api::write_json(StatusCode::OK, &h.to_json(&resolved)))
 }
 
 /// The wire shape of one resolved setting. Field order and `omitempty` follow

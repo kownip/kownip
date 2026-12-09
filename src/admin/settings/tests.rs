@@ -5,6 +5,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
+use axum::handler::Handler as _;
 use http::{Method, Request, StatusCode};
 use http_body_util::BodyExt as _;
 use serde_json::value::RawValue;
@@ -18,6 +19,7 @@ use super::Error;
 use crate::platform::api::{self, Failure};
 use crate::platform::config::{Config, Resolved, SettingValue, Source};
 use crate::platform::db::dbtest;
+use crate::platform::identity;
 use crate::platform::logging::Level;
 use crate::platform::secrets::Secret;
 use crate::timestamp::{Duration, HOUR, MINUTE};
@@ -698,7 +700,7 @@ fn work_dir_service(running: &str, roots: Vec<String>) -> (Arc<Service>, Arc<Fak
     )
 }
 
-fn new_test_handler() -> (Handler, Arc<FakeStore>, Arc<FakeApplier>) {
+fn new_test_handler() -> (Arc<Handler>, Arc<FakeStore>, Arc<FakeApplier>) {
     let cfg = test_config();
     let store = Arc::new(FakeStore::new(None));
     let applier = Arc::new(FakeApplier::default());
@@ -708,7 +710,7 @@ fn new_test_handler() -> (Handler, Arc<FakeStore>, Arc<FakeApplier>) {
         Arc::clone(&applier),
         Options::default(),
     );
-    (Handler::new(svc), store, applier)
+    (Arc::new(Handler::new(svc)), store, applier)
 }
 
 fn request(method: Method, uri: &str, body: Option<&str>) -> Request<Body> {
@@ -717,6 +719,17 @@ fn request(method: Method, uri: &str, body: Option<&str>) -> Request<Body> {
         .uri(uri)
         .body(Body::from(body.unwrap_or_default().to_string()))
         .unwrap()
+}
+
+async fn get_config(handler: &Arc<Handler>) -> axum::response::Response {
+    let request = request(Method::GET, "/api/v1/admin/config", None);
+    super::http::get.call(request, Arc::clone(handler)).await
+}
+
+async fn patch_config(handler: &Arc<Handler>, body: &str) -> axum::response::Response {
+    let mut request = request(Method::PATCH, "/api/v1/admin/config", Some(body));
+    identity::with_user(request.extensions_mut(), identity::User::default());
+    super::http::patch.call(request, Arc::clone(handler)).await
 }
 
 async fn body_json(response: axum::response::Response) -> Value {
@@ -773,12 +786,7 @@ async fn the_mount_folder_is_stored_canonical() {
 #[tokio::test]
 async fn work_dir_is_writable_in_list() {
     let (handler, _, _) = new_test_handler();
-    let items = config_items(
-        handler
-            .get(request(Method::GET, "/api/v1/admin/config", None))
-            .await,
-    )
-    .await;
+    let items = config_items(get_config(&handler).await).await;
     let item = find_setting(&items, WORK_DIR_KEY).expect("work dir missing");
     assert_eq!(item["writable"], json!(true));
 }
@@ -1239,12 +1247,7 @@ fn check_stored_work_dir_leaves_nothing_behind() {
 #[tokio::test]
 async fn get_config_lists_every_setting() {
     let (handler, _, _) = new_test_handler();
-    let items = config_items(
-        handler
-            .get(request(Method::GET, "/api/v1/admin/config", None))
-            .await,
-    )
-    .await;
+    let items = config_items(get_config(&handler).await).await;
     assert_eq!(items.len(), 93, "got {} settings", items.len());
     for key in [
         "KOWNIP_EXPORT_NFS_ENABLED",
@@ -1325,24 +1328,15 @@ async fn get_config_reports_the_last_untrusted_forwarder() {
     use crate::platform::http::client_addr::{TrustedProxies, DEFAULT_TRUSTED_PROXIES};
     let (handler, _, _) = new_test_handler();
     let proxies = Arc::new(TrustedProxies::from_text(DEFAULT_TRUSTED_PROXIES));
-    let handler = handler.with_proxies(Arc::clone(&proxies));
-    let body = body_json(
-        handler
-            .get(request(Method::GET, "/api/v1/admin/config", None))
-            .await,
-    )
-    .await;
+    let handler = Arc::into_inner(handler).expect("one owner");
+    let handler = Arc::new(handler.with_proxies(Arc::clone(&proxies)));
+    let body = body_json(get_config(&handler).await).await;
     assert!(body.get("untrusted_proxy").is_none(), "{body}");
 
     let mut headers = http::HeaderMap::new();
     headers.insert("x-forwarded-for", "198.51.100.1".parse().unwrap());
     proxies.resolve("10.0.3.100".parse().unwrap(), &headers);
-    let body = body_json(
-        handler
-            .get(request(Method::GET, "/api/v1/admin/config", None))
-            .await,
-    )
-    .await;
+    let body = body_json(get_config(&handler).await).await;
     assert_eq!(body["untrusted_proxy"], json!("10.0.3.100"));
 }
 
@@ -1351,7 +1345,9 @@ async fn patch_config_refuses_a_non_admin() {
     use tower::ServiceExt as _;
     let (handler, store, applier) = new_test_handler();
     let mut mux = crate::platform::api::Mux::new();
-    handler.routes(&mut mux);
+    Arc::into_inner(handler)
+        .expect("one owner")
+        .routes(&mut mux);
     let mut request = request(
         Method::PATCH,
         "/api/v1/admin/config",
@@ -1377,13 +1373,11 @@ async fn patch_config_refuses_a_non_admin() {
 #[tokio::test]
 async fn patch_config_applies() {
     let (handler, store, applier) = new_test_handler();
-    let response = handler
-        .patch(request(
-            Method::PATCH,
-            "/api/v1/admin/config",
-            Some(r#"{"KOWNIP_TRANSCODE_MAX_STREAMS":4,"KOWNIP_SERVER_LOG_LEVEL":null}"#),
-        ))
-        .await;
+    let response = patch_config(
+        &handler,
+        r#"{"KOWNIP_TRANSCODE_MAX_STREAMS":4,"KOWNIP_SERVER_LOG_LEVEL":null}"#,
+    )
+    .await;
     let items = config_items(response).await;
     let got = find_setting(&items, "KOWNIP_TRANSCODE_MAX_STREAMS").unwrap();
     assert_eq!(got["value"], json!(4));
@@ -1395,13 +1389,7 @@ async fn patch_config_applies() {
 #[tokio::test]
 async fn patch_config_rejects_invalid_json() {
     let (handler, _, _) = new_test_handler();
-    let response = handler
-        .patch(request(
-            Method::PATCH,
-            "/api/v1/admin/config",
-            Some(r#"{"KOWNIP_TRANSCODE_MAX_STREAMS":"#),
-        ))
-        .await;
+    let response = patch_config(&handler, r#"{"KOWNIP_TRANSCODE_MAX_STREAMS":"#).await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
 }
 
@@ -1415,10 +1403,8 @@ async fn list_reports_a_store_failure_as_internal() {
         None,
         Options::default(),
     ));
-    let handler = Handler::new(svc);
-    let response = handler
-        .get(request(Method::GET, "/api/v1/admin/config", None))
-        .await;
+    let handler = Arc::new(Handler::new(svc));
+    let response = get_config(&handler).await;
     assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
 }
 
@@ -1429,15 +1415,11 @@ const SECRET: &str = "tmdb-secret-0123456789abcdef";
 #[tokio::test]
 async fn a_patched_secret_is_stored_and_never_returned() {
     let (handler, store, _) = new_test_handler();
-    let response = handler
-        .patch(request(
-            Method::PATCH,
-            "/api/v1/admin/config",
-            Some(&format!(
-                r#"{{"KOWNIP_METADATA_TMDB_API_KEY":"  {SECRET}  "}}"#
-            )),
-        ))
-        .await;
+    let response = patch_config(
+        &handler,
+        &format!(r#"{{"KOWNIP_METADATA_TMDB_API_KEY":"  {SECRET}  "}}"#),
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::OK);
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
     let text = String::from_utf8(bytes.to_vec()).unwrap();
@@ -1457,9 +1439,7 @@ async fn a_patched_secret_is_stored_and_never_returned() {
         "trimmed"
     );
 
-    let response = handler
-        .get(request(Method::GET, "/api/v1/admin/config", None))
-        .await;
+    let response = get_config(&handler).await;
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
     assert!(
         !String::from_utf8(bytes.to_vec()).unwrap().contains(SECRET),
