@@ -118,6 +118,9 @@ impl Store {
                 r.jobs += tx.execute(jobs).await.map_err(|e| {
                     Error::Message(format!("tasks: prune jobs: {e}"))
                 })? as i64;
+                for id in chunk {
+                    super::store::job_changed(tx, id);
+                }
             }
             if p.max_age.0 > 0 {
                 let n = tx

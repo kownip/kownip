@@ -2168,3 +2168,140 @@ async fn append_logs_scrubs_secrets() {
     assert!(!attrs.contains("s3cr3t"), "{attrs}");
     assert!(message.contains("api_key="), "{message}");
 }
+
+/// The jobs each batch on the bus named, in order, with nothing left over.
+fn announced(
+    rx: &mut tokio::sync::broadcast::Receiver<crate::platform::changes::Batch>,
+) -> Vec<Vec<String>> {
+    use crate::platform::changes::{Audience, Kind};
+    let mut out = Vec::new();
+    while let Ok(batch) = rx.try_recv() {
+        out.push(
+            batch
+                .iter()
+                .map(|c| {
+                    assert_eq!((c.kind, &c.audience), (Kind::Job, &Audience::Admins));
+                    c.id.clone()
+                })
+                .collect(),
+        );
+    }
+    out
+}
+
+#[tokio::test]
+async fn every_change_to_a_job_or_its_tasks_announces_the_job() {
+    let f = Fixture::new().await;
+    let mut rx = f.db.changes().subscribe();
+    let job = f
+        .job(
+            scan("lib1", Priority::Normal),
+            vec![probe("a"), probe("b"), probe("c")],
+        )
+        .await;
+    let id = job.id.clone();
+    let once = || vec![vec![id.clone()]];
+    assert_eq!(announced(&mut rx), once(), "made");
+    let pending = f.pending().await;
+    let (a, b, c) = (
+        pending["probe/a"].id.clone(),
+        pending["probe/b"].id.clone(),
+        pending["probe/c"].id.clone(),
+    );
+
+    f.claim(&a).await;
+    assert_eq!(announced(&mut rx), once(), "a task claimed");
+    f.store.succeed(&a).await.expect("succeed");
+    assert_eq!(announced(&mut rx), once(), "a task done");
+    f.claim(&b).await;
+    announced(&mut rx);
+    f.store
+        .requeue(&b, &RequeueOptions::default())
+        .await
+        .expect("requeue");
+    assert_eq!(announced(&mut rx), once(), "a task back in the queue");
+    f.claim(&b).await;
+    announced(&mut rx);
+    let fail = FailSpec {
+        error: "boom".to_string(),
+        retry_at: f.now().add(HOUR),
+    };
+    f.store.fail(&b, &fail).await.expect("fail");
+    assert_eq!(announced(&mut rx), once(), "a task failed");
+    f.store.stop_retry(&b).await.expect("stop retry");
+    assert_eq!(announced(&mut rx), once(), "a retry stopped");
+    f.store
+        .update_job(
+            &id,
+            &JobData {
+                progress: RawJson::from_string(r#"{"done":1}"#.to_string()),
+                ..JobData::default()
+            },
+        )
+        .await
+        .expect("progress");
+    assert_eq!(announced(&mut rx), once(), "progress");
+    f.store.pause_job(&id).await.expect("pause");
+    assert_eq!(announced(&mut rx), once(), "paused");
+    f.store.pause_job(&id).await.expect("pause again");
+    assert_eq!(
+        announced(&mut rx),
+        Vec::<Vec<String>>::new(),
+        "a no-op is silent"
+    );
+    f.store.resume_job(&id).await.expect("resume");
+    assert_eq!(announced(&mut rx), once(), "resumed");
+    assert!(f
+        .store
+        .promote_job(&id, Priority::Requested)
+        .await
+        .expect("promote"));
+    assert_eq!(announced(&mut rx), once(), "promoted");
+    f.store.cancel_task(&c).await.expect("cancel task");
+    assert_eq!(announced(&mut rx), once(), "a task canceled");
+    f.store
+        .cancel_job(&id)
+        .await
+        .expect_err("the job ended with its last task");
+    assert_eq!(
+        announced(&mut rx),
+        Vec::<Vec<String>>::new(),
+        "a refused change is silent"
+    );
+    f.store.delete_job(&id).await.expect("delete");
+    assert_eq!(announced(&mut rx), once(), "deleted");
+}
+
+#[tokio::test]
+async fn a_canceled_job_and_a_pruned_job_are_announced() {
+    let f = Fixture::new().await;
+    let live = f
+        .job(scan("live", Priority::Normal), vec![probe("a")])
+        .await;
+    let mut rx = f.db.changes().subscribe();
+    f.store.cancel_job(&live.id).await.expect("cancel");
+    assert_eq!(announced(&mut rx), vec![vec![live.id.clone()]]);
+    f.advance(HOUR);
+    f.store
+        .prune(PrunePolicy {
+            max_age: MINUTE,
+            ..PrunePolicy::default()
+        })
+        .await
+        .expect("prune");
+    assert_eq!(announced(&mut rx), vec![vec![live.id.clone()]]);
+}
+
+#[tokio::test]
+async fn a_standalone_task_announces_nothing() {
+    let f = Fixture::new().await;
+    let mut rx = f.db.changes().subscribe();
+    f.store
+        .enqueue_standalone(Priority::Normal, &[probe("solo")])
+        .await
+        .expect("enqueue");
+    let id = f.pending().await["probe/solo"].id.clone();
+    f.claim(&id).await;
+    f.store.succeed(&id).await.expect("succeed");
+    assert_eq!(announced(&mut rx), Vec::<Vec<String>>::new());
+}
