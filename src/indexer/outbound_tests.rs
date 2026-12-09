@@ -524,3 +524,25 @@ async fn a_public_hop_cannot_lead_into_the_local_base() {
         .unwrap();
     assert_eq!(response.status(), StatusCode::OK);
 }
+
+#[test]
+fn an_https_redirect_may_not_drop_to_http_off_the_local_base() {
+    let u = |s: &str| url::Url::parse(s).unwrap();
+    // (from, to, to the local base, refused)
+    let table = [
+        ("https://idx.test/a", "http://idx.test/b", false, true),
+        ("https://idx.test/a", "http://cdn.test/b", false, true),
+        ("https://idx.test/a", "https://cdn.test/b", false, false),
+        ("http://idx.test/a", "http://cdn.test/b", false, false),
+        ("http://idx.test/a", "https://cdn.test/b", false, false),
+        // The admin typed the local base as http.
+        ("https://idx.test/a", "http://10.0.0.5:9696/b", true, false),
+    ];
+    for (from, to, to_base, refused) in table {
+        assert_eq!(
+            super::is_downgrade(&u(from), &u(to), to_base),
+            refused,
+            "{from} -> {to}"
+        );
+    }
+}

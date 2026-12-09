@@ -168,6 +168,9 @@ pub enum OutboundError {
          save or test the indexer again to allow a local server"
     )]
     BaseNowLocal(String),
+    /// A redirect from `https` to `http`, off the local base.
+    #[error("a redirect from https to plain http, which is not allowed")]
+    Downgrade,
     /// More than [`MAX_REDIRECTS`] redirects.
     #[error("too many redirects")]
     TooManyRedirects,
@@ -365,7 +368,17 @@ impl Outbound {
                 .and_then(|v| v.to_str().ok())
                 .and_then(|l| url.join(l).ok());
             match next {
-                Some(next) if matches!(next.scheme(), "http" | "https") => url = next,
+                Some(next) if matches!(next.scheme(), "http" | "https") => {
+                    // An https link must not drop to plain http, where the
+                    // answer can be changed on the way; the local base the
+                    // admin typed as http is the one exception (and the rule
+                    // above still decides which client that hop uses).
+                    let to_base = trusted.is_some_and(|t| t.admits(&next));
+                    if is_downgrade(&url, &next, to_base) {
+                        return Err(OutboundError::Downgrade);
+                    }
+                    url = next;
+                }
                 _ => return Ok(response),
             }
         }
@@ -414,6 +427,12 @@ impl Outbound {
             }
         })
     }
+}
+
+/// Whether a redirect from `from` to `to` drops from `https` to `http`
+/// to somewhere other than the local base (`to_base`: `to` is on it).
+fn is_downgrade(from: &url::Url, to: &url::Url, to_base: bool) -> bool {
+    from.scheme() == "https" && to.scheme() == "http" && !to_base
 }
 
 /// The host name, when `e` comes from the resolver refusing every address.
