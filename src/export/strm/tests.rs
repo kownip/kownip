@@ -793,3 +793,122 @@ async fn the_timer_runs_every_hour() {
     assert_eq!(runs.load(Ordering::SeqCst), 2);
     cancel.cancel();
 }
+
+// --- timed passes (question 29 (a)) ------------------------------------------
+
+/// A scheduler with the export's kind, running until the token is cancelled.
+fn running_scheduler(
+    f: &Fixture,
+    export: &Arc<Export>,
+) -> (
+    Arc<Scheduler>,
+    CancellationToken,
+    tokio::task::JoinHandle<()>,
+) {
+    let s = Arc::new(Scheduler::new(
+        Arc::new(tasks::Store::new(f.db.db().clone())),
+        tasks::Options::default(),
+    ));
+    register(&s, export).expect("register");
+    let token = CancellationToken::new();
+    let run = {
+        let (s, token) = (Arc::clone(&s), token.clone());
+        tokio::spawn(async move {
+            s.run(token).await.expect("run");
+        })
+    };
+    (s, token, run)
+}
+
+async fn jobs(s: &Scheduler) -> Vec<Job> {
+    s.store().list_jobs(&[]).await.expect("jobs")
+}
+
+/// The first timed pass writes files and is kept; the next one changes
+/// nothing and leaves no job.
+#[tokio::test]
+async fn a_timed_pass_that_changed_nothing_leaves_no_job() {
+    let f = Fixture::new().await;
+    let key = f.key("u-admin").await;
+    let export = f.export(f.settings(&key, Files::All));
+    let (s, token, run) = running_scheduler(&f, &export);
+    for _ in 0..2 {
+        let job = export.tick(&s).await.expect("a job");
+        tokio::time::timeout(
+            std::time::Duration::from_secs(10),
+            s.until_job_done(&job.id),
+        )
+        .await
+        .expect("the pass ends");
+    }
+    let kept = jobs(&s).await;
+    assert_eq!(kept.len(), 1, "only the pass that wrote files: {kept:?}");
+    token.cancel();
+    run.await.expect("join");
+}
+
+/// "Run now" beside timer passes that end at once: each run answers with
+/// its job, never an error. A stress check only: it did not reproduce the
+/// contract gate's 500 on the old code.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn run_now_answers_with_its_job_while_passes_end_at_once() {
+    let f = Fixture::new().await;
+    let key = f.key("u-admin").await;
+    let export = f.export(f.settings(&key, Files::All));
+    let (s, token, run) = running_scheduler(&f, &export);
+    let runner = run_now(Arc::clone(&export), Arc::clone(&s));
+    for _ in 0..300 {
+        let ticked = {
+            let (export, s) = (Arc::clone(&export), Arc::clone(&s));
+            tokio::spawn(async move { export.tick(&s).await })
+        };
+        let runs: Vec<_> = (0..3)
+            .map(|_| tokio::spawn(runner("u-admin".to_string())))
+            .collect();
+        for r in runs {
+            let started = r.await.expect("join").expect("run now");
+            assert_eq!(started.len(), 1);
+        }
+        let _ = ticked.await.expect("tick");
+    }
+    token.cancel();
+    run.await.expect("join");
+}
+
+/// A job whose pass ended cannot be promoted ("tasks: job is not active",
+/// the 500 the old start-then-promote runner gave), and "Run now" after
+/// that pass answers with a new job at `requested`. This does not force the
+/// race itself (the old runner passes it too): the window inside one
+/// `start_job` is forced in the scheduler's timed tests
+/// (`a_start_whose_active_job_ends_and_is_deleted_before_the_promote_creates_a_new_job`).
+#[tokio::test]
+async fn run_now_after_the_pass_ended_answers_with_a_job() {
+    let f = Fixture::new().await;
+    let key = f.key("u-admin").await;
+    let export = f.export(f.settings(&key, Files::All));
+    let (s, token, run) = running_scheduler(&f, &export);
+    let (job, _) = export
+        .request(&s, "u-admin", Priority::Background)
+        .await
+        .expect("start");
+    tokio::time::timeout(
+        std::time::Duration::from_secs(10),
+        s.until_job_done(&job.id),
+    )
+    .await
+    .expect("the pass ends");
+    assert!(matches!(
+        s.promote(&job.id, Priority::Requested).await,
+        Err(tasks::Error::JobInactive)
+    ));
+    let started = run_now(Arc::clone(&export), Arc::clone(&s))("u-admin".to_string())
+        .await
+        .expect("run now");
+    assert_eq!(started.len(), 1);
+    let (again, promoted) = &started[0];
+    assert!(!promoted);
+    assert_ne!(again.id, job.id);
+    assert_eq!(again.priority, Priority::Requested);
+    token.cancel();
+    run.await.expect("join");
+}

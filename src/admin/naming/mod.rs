@@ -20,11 +20,11 @@ pub mod store;
 mod tests;
 
 use std::collections::HashMap;
-use std::path::Path;
+use std::path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use axum::extract::Request;
+use axum::extract::{Path, Request, State};
 use axum::response::Response;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -36,7 +36,7 @@ use crate::catalog::Store as Catalog;
 use crate::naming::{Config, FormatKind, Limits};
 use crate::platform::api::{self, Failure};
 use crate::release::{CustomFormat, Quality};
-use crate::server::{add, Level};
+use crate::server::{self, Level};
 use crate::timestamp::Timestamp;
 
 /// How long a plan can be applied after its preview.
@@ -93,24 +93,20 @@ impl Handler {
 
     /// Registers the routes on `mux`.
     pub fn routes(self, mux: &mut api::Mux) {
-        let handler = Arc::new(self);
-        macro_rules! route {
-            ($pattern:literal, $method:ident) => {{
-                let h = Arc::clone(&handler);
-                add(mux, $pattern, Level::Admin, move |request| {
-                    let h = Arc::clone(&h);
-                    async move { api::finish(h.$method(request).await) }
-                });
-            }};
-        }
-        route!("GET /api/v1/admin/naming", get_config);
-        route!("PUT /api/v1/admin/naming", put_config);
-        route!("POST /api/v1/admin/naming/test", test_names);
-        route!(
-            "POST /api/v1/admin/libraries/{id}/rename-preview",
-            rename_preview
-        );
-        route!("POST /api/v1/admin/libraries/{id}/rename", rename);
+        server::routes(mux, Arc::new(self))
+            .add("GET /api/v1/admin/naming", Level::Admin, get_config)
+            .add("PUT /api/v1/admin/naming", Level::Admin, put_config)
+            .add("POST /api/v1/admin/naming/test", Level::Admin, test_names)
+            .add(
+                "POST /api/v1/admin/libraries/{id}/rename-preview",
+                Level::Admin,
+                rename_preview,
+            )
+            .add(
+                "POST /api/v1/admin/libraries/{id}/rename",
+                Level::Admin,
+                rename,
+            );
     }
 }
 
@@ -125,12 +121,6 @@ fn library_error(error: crate::catalog::Error) -> Failure {
         }
         other => Failure::internal(other),
     }
-}
-
-fn id_param(request: &Request) -> String {
-    crate::http::path_value(request.extensions(), "id")
-        .unwrap_or_default()
-        .to_string()
 }
 
 /// The tokens each kind of format accepts.
@@ -189,21 +179,6 @@ fn check(config: &Config) -> Result<(), Failure> {
 }
 
 impl Handler {
-    async fn get_config(&self, _request: Request) -> Result<Response, Failure> {
-        let config = self.store.get().await.map_err(internal)?;
-        Ok(config_response(&config))
-    }
-
-    async fn put_config(&self, request: Request) -> Result<Response, Failure> {
-        let config: Config = api::decode_json(request).await?;
-        check(&config)?;
-        self.store
-            .put(&config, Timestamp::now())
-            .await
-            .map_err(internal)?;
-        Ok(config_response(&config))
-    }
-
     /// The saved custom formats, and the titles set for qualities.
     async fn name_sources(&self) -> Result<(Vec<CustomFormat>, HashMap<Quality, String>), Failure> {
         let formats = self
@@ -219,6 +194,21 @@ impl Handler {
     }
 }
 
+async fn get_config(State(h): State<Arc<Handler>>) -> Result<Response, Failure> {
+    let config = h.store.get().await.map_err(internal)?;
+    Ok(config_response(&config))
+}
+
+async fn put_config(State(h): State<Arc<Handler>>, request: Request) -> Result<Response, Failure> {
+    let config: Config = api::decode_json(request).await?;
+    check(&config)?;
+    h.store
+        .put(&config, Timestamp::now())
+        .await
+        .map_err(internal)?;
+    Ok(config_response(&config))
+}
+
 /// The body of `POST /naming/test`. With neither id, the built-in samples are
 /// used.
 #[derive(Debug, Default, Deserialize)]
@@ -229,105 +219,99 @@ struct TestBody {
     episode_id: Option<String>,
 }
 
-impl Handler {
-    async fn test_names(&self, request: Request) -> Result<Response, Failure> {
-        let body: TestBody = api::decode_json(request).await?;
-        let config = match body.config {
-            Some(config) => {
-                check(&config)?;
-                config
-            }
-            None => self.store.get().await.map_err(internal)?,
-        };
-        let (formats, titles) = self.name_sources().await?;
-        let formats = facts::Formats::new(&formats);
-        let limits = Limits::default();
-        let mut names = samples::Names::default();
-        match (&body.movie_id, &body.episode_id) {
-            (None, None) => names = samples::names(&config, &limits),
-            (Some(movie_id), _) => {
-                let movie = self
-                    .catalog
-                    .get_movie(movie_id)
-                    .await
-                    .map_err(library_error)?;
-                let ids = self
-                    .catalog
-                    .external_ids("movie", &movie.id)
-                    .await
-                    .map_err(library_error)?;
-                let info = facts::movie_info(&movie, &ids);
-                let files = self
-                    .catalog
-                    .list_movie_files(&movie.id)
-                    .await
-                    .map_err(library_error)?;
-                if let Some(file) = files.first() {
-                    let tracks = self
-                        .catalog
-                        .list_tracks(&file.id)
-                        .await
-                        .map_err(library_error)?;
-                    let file_info = facts::file_info(file, &tracks, &titles, &formats);
-                    names.movie_file = Some(config.movie_file_name(&info, &file_info));
-                }
-                names.movie_folder = Some(config.movie_folder_name(&info));
-            }
-            (None, Some(episode_id)) => {
-                let episode = self
-                    .catalog
-                    .get_episode(episode_id)
-                    .await
-                    .map_err(library_error)?;
-                let series = self
-                    .catalog
-                    .get_series(&episode.series_id)
-                    .await
-                    .map_err(library_error)?;
-                let season = self
-                    .catalog
-                    .get_season(&episode.season_id)
-                    .await
-                    .map_err(library_error)?;
-                let ids = self
-                    .catalog
-                    .external_ids("series", &series.id)
-                    .await
-                    .map_err(library_error)?;
-                let series_info = facts::series_info(&series, &ids);
-                let episode_info = facts::episode_info(season.number, &episode);
-                let files = self
-                    .catalog
-                    .list_episode_files(&episode.id)
-                    .await
-                    .map_err(library_error)?;
-                if let Some(file) = files.first() {
-                    let tracks = self
-                        .catalog
-                        .list_tracks(&file.id)
-                        .await
-                        .map_err(library_error)?;
-                    let file_info = facts::file_info(file, &tracks, &titles, &formats);
-                    names.episode_file = config
-                        .episode_file_name(
-                            &series_info,
-                            std::slice::from_ref(&episode_info),
-                            &file_info,
-                            0,
-                            &limits,
-                        )
-                        .ok();
-                }
-                names.series_folder = Some(config.series_folder_name(&series_info));
-                names.season_folder = Some(config.season_folder_name(
-                    &series_info,
-                    episode_info.season,
-                    Some(season.title.as_str()).filter(|t| !t.is_empty()),
-                ));
-            }
+async fn test_names(State(h): State<Arc<Handler>>, request: Request) -> Result<Response, Failure> {
+    let body: TestBody = api::decode_json(request).await?;
+    let config = match body.config {
+        Some(config) => {
+            check(&config)?;
+            config
         }
-        Ok(api::write_json(StatusCode::OK, &names))
+        None => h.store.get().await.map_err(internal)?,
+    };
+    let (formats, titles) = h.name_sources().await?;
+    let formats = facts::Formats::new(&formats);
+    let limits = Limits::default();
+    let mut names = samples::Names::default();
+    match (&body.movie_id, &body.episode_id) {
+        (None, None) => names = samples::names(&config, &limits),
+        (Some(movie_id), _) => {
+            let movie = h.catalog.get_movie(movie_id).await.map_err(library_error)?;
+            let ids = h
+                .catalog
+                .external_ids("movie", &movie.id)
+                .await
+                .map_err(library_error)?;
+            let info = facts::movie_info(&movie, &ids);
+            let files = h
+                .catalog
+                .list_movie_files(&movie.id)
+                .await
+                .map_err(library_error)?;
+            if let Some(file) = files.first() {
+                let tracks = h
+                    .catalog
+                    .list_tracks(&file.id)
+                    .await
+                    .map_err(library_error)?;
+                let file_info = facts::file_info(file, &tracks, &titles, &formats);
+                names.movie_file = Some(config.movie_file_name(&info, &file_info));
+            }
+            names.movie_folder = Some(config.movie_folder_name(&info));
+        }
+        (None, Some(episode_id)) => {
+            let episode = h
+                .catalog
+                .get_episode(episode_id)
+                .await
+                .map_err(library_error)?;
+            let series = h
+                .catalog
+                .get_series(&episode.series_id)
+                .await
+                .map_err(library_error)?;
+            let season = h
+                .catalog
+                .get_season(&episode.season_id)
+                .await
+                .map_err(library_error)?;
+            let ids = h
+                .catalog
+                .external_ids("series", &series.id)
+                .await
+                .map_err(library_error)?;
+            let series_info = facts::series_info(&series, &ids);
+            let episode_info = facts::episode_info(season.number, &episode);
+            let files = h
+                .catalog
+                .list_episode_files(&episode.id)
+                .await
+                .map_err(library_error)?;
+            if let Some(file) = files.first() {
+                let tracks = h
+                    .catalog
+                    .list_tracks(&file.id)
+                    .await
+                    .map_err(library_error)?;
+                let file_info = facts::file_info(file, &tracks, &titles, &formats);
+                names.episode_file = config
+                    .episode_file_name(
+                        &series_info,
+                        std::slice::from_ref(&episode_info),
+                        &file_info,
+                        0,
+                        &limits,
+                    )
+                    .ok();
+            }
+            names.series_folder = Some(config.series_folder_name(&series_info));
+            names.season_folder = Some(config.season_folder_name(
+                &series_info,
+                episode_info.season,
+                Some(season.title.as_str()).filter(|t| !t.is_empty()),
+            ));
+        }
     }
+    Ok(api::write_json(StatusCode::OK, &names))
 }
 
 /// The body of `rename-preview`.
@@ -385,168 +369,167 @@ fn join(dir: &str, name: &str) -> String {
     }
 }
 
-impl Handler {
-    async fn rename_preview(&self, request: Request) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        // The body is optional: no body, or one that does not parse, is the
-        // defaults.
-        let body: PreviewBody = api::decode_json(request).await.unwrap_or_default();
-        let library = self.catalog.get_library(&id).await.map_err(library_error)?;
-        let config = self.store.get().await.map_err(internal)?;
-        let (formats, titles) = self.name_sources().await?;
-        let formats = facts::Formats::new(&formats);
-        let limits = Limits::default();
-        let mut proposals = Vec::new();
-        if library.kind == "movies" {
-            for movie in self.catalog.list_movies(&id).await.map_err(library_error)? {
-                let ids = self
+async fn rename_preview(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let body: PreviewBody = api::decode_optional_json(request).await?;
+    let library = h.catalog.get_library(&id).await.map_err(library_error)?;
+    let config = h.store.get().await.map_err(internal)?;
+    let (formats, titles) = h.name_sources().await?;
+    let formats = facts::Formats::new(&formats);
+    let limits = Limits::default();
+    let mut proposals = Vec::new();
+    if library.kind == "movies" {
+        for movie in h.catalog.list_movies(&id).await.map_err(library_error)? {
+            let ids = h
+                .catalog
+                .external_ids("movie", &movie.id)
+                .await
+                .map_err(library_error)?;
+            let info = facts::movie_info(&movie, &ids);
+            let files = h
+                .catalog
+                .list_movie_files(&movie.id)
+                .await
+                .map_err(library_error)?;
+            for file in files {
+                let tracks = h
                     .catalog
-                    .external_ids("movie", &movie.id)
+                    .list_tracks(&file.id)
                     .await
                     .map_err(library_error)?;
-                let info = facts::movie_info(&movie, &ids);
-                let files = self
-                    .catalog
-                    .list_movie_files(&movie.id)
-                    .await
-                    .map_err(library_error)?;
-                for file in files {
-                    let tracks = self
-                        .catalog
-                        .list_tracks(&file.id)
-                        .await
-                        .map_err(library_error)?;
-                    let file_info = facts::file_info(&file, &tracks, &titles, &formats);
-                    let name = config.movie_file_name(&info, &file_info);
-                    let to = (!name.is_empty()).then(|| {
-                        let dir = if body.folders {
-                            config.movie_folder_name(&info)
-                        } else {
-                            parent(&file.rel_path).to_string()
-                        };
-                        join(&dir, &format!("{name}{}", file_info.extension))
-                    });
-                    proposals.push(Proposal {
-                        file_id: file.id,
-                        from: file.rel_path,
-                        to,
-                    });
-                }
+                let file_info = facts::file_info(&file, &tracks, &titles, &formats);
+                let name = config.movie_file_name(&info, &file_info);
+                let to = (!name.is_empty()).then(|| {
+                    let dir = if body.folders {
+                        config.movie_folder_name(&info)
+                    } else {
+                        parent(&file.rel_path).to_string()
+                    };
+                    join(&dir, &format!("{name}{}", file_info.extension))
+                });
+                proposals.push(Proposal {
+                    file_id: file.id,
+                    from: file.rel_path,
+                    to,
+                });
             }
-        } else {
-            for series in self.catalog.list_series(&id).await.map_err(library_error)? {
-                let ids = self
+        }
+    } else {
+        for series in h.catalog.list_series(&id).await.map_err(library_error)? {
+            let ids = h
+                .catalog
+                .external_ids("series", &series.id)
+                .await
+                .map_err(library_error)?;
+            let series_info = facts::series_info(&series, &ids);
+            for season in h
+                .catalog
+                .list_seasons(&series.id)
+                .await
+                .map_err(library_error)?
+            {
+                let title = Some(season.title.as_str()).filter(|t| !t.is_empty());
+                for episode in h
                     .catalog
-                    .external_ids("series", &series.id)
-                    .await
-                    .map_err(library_error)?;
-                let series_info = facts::series_info(&series, &ids);
-                for season in self
-                    .catalog
-                    .list_seasons(&series.id)
+                    .list_episodes(&season.id)
                     .await
                     .map_err(library_error)?
                 {
-                    let title = Some(season.title.as_str()).filter(|t| !t.is_empty());
-                    for episode in self
+                    let episode_info = facts::episode_info(season.number, &episode);
+                    let files = h
                         .catalog
-                        .list_episodes(&season.id)
+                        .list_episode_files(&episode.id)
                         .await
-                        .map_err(library_error)?
-                    {
-                        let episode_info = facts::episode_info(season.number, &episode);
-                        let files = self
+                        .map_err(library_error)?;
+                    for file in files {
+                        let tracks = h
                             .catalog
-                            .list_episode_files(&episode.id)
+                            .list_tracks(&file.id)
                             .await
                             .map_err(library_error)?;
-                        for file in files {
-                            let tracks = self
-                                .catalog
-                                .list_tracks(&file.id)
-                                .await
-                                .map_err(library_error)?;
-                            let file_info = facts::file_info(&file, &tracks, &titles, &formats);
-                            let to = config
-                                .episode_file_name(
-                                    &series_info,
-                                    std::slice::from_ref(&episode_info),
-                                    &file_info,
-                                    0,
-                                    &limits,
-                                )
-                                .ok()
-                                .filter(|name| !name.is_empty())
-                                .map(|name| {
-                                    let dir = if body.folders {
-                                        join(
-                                            &config.series_folder_name(&series_info),
-                                            &config.season_folder_name(
-                                                &series_info,
-                                                episode_info.season,
-                                                title,
-                                            ),
-                                        )
-                                    } else {
-                                        parent(&file.rel_path).to_string()
-                                    };
-                                    join(&dir, &format!("{name}{}", file_info.extension))
-                                });
-                            proposals.push(Proposal {
-                                file_id: file.id,
-                                from: file.rel_path,
-                                to,
+                        let file_info = facts::file_info(&file, &tracks, &titles, &formats);
+                        let to = config
+                            .episode_file_name(
+                                &series_info,
+                                std::slice::from_ref(&episode_info),
+                                &file_info,
+                                0,
+                                &limits,
+                            )
+                            .ok()
+                            .filter(|name| !name.is_empty())
+                            .map(|name| {
+                                let dir = if body.folders {
+                                    join(
+                                        &config.series_folder_name(&series_info),
+                                        &config.season_folder_name(
+                                            &series_info,
+                                            episode_info.season,
+                                            title,
+                                        ),
+                                    )
+                                } else {
+                                    parent(&file.rel_path).to_string()
+                                };
+                                join(&dir, &format!("{name}{}", file_info.extension))
                             });
-                        }
+                        proposals.push(Proposal {
+                            file_id: file.id,
+                            from: file.rel_path,
+                            to,
+                        });
                     }
                 }
             }
         }
-        let root = library.root_path.clone();
-        let items = tokio::task::spawn_blocking(move || {
-            plan::classify(Path::new(&root), proposals, &limits)
-        })
-        .await
-        .map_err(|e| internal(JoinFailed(e.to_string())))?;
-        let summary = counts(&items);
-        let shown: Vec<Item> = items
-            .into_iter()
-            .filter(|i| i.status != Status::Unchanged)
-            .collect();
-        let plan_id = crate::catalog::new_id();
-        {
-            let mut plans = self.plans.lock().expect("plans lock");
-            plans.retain(|_, p| p.made.elapsed() < PLAN_TTL);
-            while plans.len() >= MAX_PLANS {
-                let oldest = plans
-                    .iter()
-                    .min_by_key(|(_, p)| p.made)
-                    .map(|(id, _)| id.clone());
-                match oldest {
-                    Some(oldest) => plans.remove(&oldest),
-                    None => break,
-                };
-            }
-            plans.insert(
-                plan_id.clone(),
-                StoredPlan {
-                    library_id: id.clone(),
-                    items: shown.clone(),
-                    made: Instant::now(),
-                },
-            );
-        }
-        Ok(api::write_json(
-            StatusCode::OK,
-            &PreviewResponse {
-                plan_id: &plan_id,
-                library_id: &id,
-                folders: body.folders,
-                counts: summary,
-                items: &shown,
-            },
-        ))
     }
+    let root = library.root_path.clone();
+    let items = tokio::task::spawn_blocking(move || {
+        plan::classify(path::Path::new(&root), proposals, &limits)
+    })
+    .await
+    .map_err(|e| internal(JoinFailed(e.to_string())))?;
+    let summary = counts(&items);
+    let shown: Vec<Item> = items
+        .into_iter()
+        .filter(|i| i.status != Status::Unchanged)
+        .collect();
+    let plan_id = crate::catalog::new_id();
+    {
+        let mut plans = h.plans.lock().expect("plans lock");
+        plans.retain(|_, p| p.made.elapsed() < PLAN_TTL);
+        while plans.len() >= MAX_PLANS {
+            let oldest = plans
+                .iter()
+                .min_by_key(|(_, p)| p.made)
+                .map(|(id, _)| id.clone());
+            match oldest {
+                Some(oldest) => plans.remove(&oldest),
+                None => break,
+            };
+        }
+        plans.insert(
+            plan_id.clone(),
+            StoredPlan {
+                library_id: id.clone(),
+                items: shown.clone(),
+                made: Instant::now(),
+            },
+        );
+    }
+    Ok(api::write_json(
+        StatusCode::OK,
+        &PreviewResponse {
+            plan_id: &plan_id,
+            library_id: &id,
+            folders: body.folders,
+            counts: summary,
+            items: &shown,
+        },
+    ))
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -582,63 +565,8 @@ struct RenameResponse {
 }
 
 impl Handler {
-    async fn rename(&self, request: Request) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        let body: RenameBody = api::decode_json(request).await?;
-        let plan = {
-            let mut plans = self.plans.lock().expect("plans lock");
-            plans.retain(|_, p| p.made.elapsed() < PLAN_TTL);
-            match plans.get(&body.plan_id) {
-                Some(p) if p.library_id == id => plans.remove(&body.plan_id),
-                _ => None,
-            }
-        };
-        let Some(plan) = plan else {
-            return Err(api::not_found(
-                "rename_plan",
-                &body.plan_id,
-                "no such plan, or it is too old: preview again",
-            )
-            .into());
-        };
-        let library = self.catalog.get_library(&id).await.map_err(library_error)?;
-        if let Some(busy) = &self.busy {
-            if busy.busy(&id).await {
-                return Err(api::conflict(
-                    api::ErrorCode::LibraryBusy,
-                    "a scan or metadata refresh is queued, running or paused",
-                )
-                .into());
-            }
-        }
-        if !can_delete_files(&library.root_path) {
-            return Err(api::error(
-                api::ErrorCode::FilesNotWritable,
-                "the server cannot write to the library's folder, so it cannot rename its files",
-            )
-            .into());
-        }
-        let root = std::path::PathBuf::from(&library.root_path);
-        let mut response = RenameResponse {
-            moved: 0,
-            changed: 0,
-            failed: 0,
-            results: Vec::new(),
-        };
-        for item in plan.items.into_iter().filter(|i| i.status == Status::Move) {
-            let outcome = self.apply_one(&root, &item).await;
-            match outcome.result {
-                "moved" => response.moved += 1,
-                "changed" => response.changed += 1,
-                _ => response.failed += 1,
-            }
-            response.results.push(outcome);
-        }
-        Ok(api::write_json(StatusCode::OK, &response))
-    }
-
     /// Moves one file and its row; puts the file back if the row cannot follow.
-    async fn apply_one(&self, root: &Path, item: &Item) -> Outcome {
+    async fn apply_one(&self, root: &path::Path, item: &Item) -> Outcome {
         let outcome = |result, error: Option<String>| Outcome {
             file_id: item.file_id.clone(),
             from: item.from.clone(),
@@ -714,4 +642,62 @@ impl Handler {
         .await;
         outcome("moved", None)
     }
+}
+
+async fn rename(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let body: RenameBody = api::decode_json(request).await?;
+    let plan = {
+        let mut plans = h.plans.lock().expect("plans lock");
+        plans.retain(|_, p| p.made.elapsed() < PLAN_TTL);
+        match plans.get(&body.plan_id) {
+            Some(p) if p.library_id == id => plans.remove(&body.plan_id),
+            _ => None,
+        }
+    };
+    let Some(plan) = plan else {
+        return Err(api::not_found(
+            "rename_plan",
+            &body.plan_id,
+            "no such plan, or it is too old: preview again",
+        )
+        .into());
+    };
+    let library = h.catalog.get_library(&id).await.map_err(library_error)?;
+    if let Some(busy) = &h.busy {
+        if busy.busy(&id).await {
+            return Err(api::conflict(
+                api::ErrorCode::LibraryBusy,
+                "a scan or metadata refresh is queued, running or paused",
+            )
+            .into());
+        }
+    }
+    if !can_delete_files(&library.root_path) {
+        return Err(api::error(
+            api::ErrorCode::FilesNotWritable,
+            "the server cannot write to the library's folder, so it cannot rename its files",
+        )
+        .into());
+    }
+    let root = std::path::PathBuf::from(&library.root_path);
+    let mut response = RenameResponse {
+        moved: 0,
+        changed: 0,
+        failed: 0,
+        results: Vec::new(),
+    };
+    for item in plan.items.into_iter().filter(|i| i.status == Status::Move) {
+        let outcome = h.apply_one(&root, &item).await;
+        match outcome.result {
+            "moved" => response.moved += 1,
+            "changed" => response.changed += 1,
+            _ => response.failed += 1,
+        }
+        response.results.push(outcome);
+    }
+    Ok(api::write_json(StatusCode::OK, &response))
 }

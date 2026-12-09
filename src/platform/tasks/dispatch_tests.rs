@@ -3399,27 +3399,5 @@ async fn describe_reports_attempt_budget_and_aging() {
     h.stop().await;
 }
 
-#[tokio::test]
-async fn prune_history_applies_the_policy_it_is_given() {
-    let h = Harness::new(
-        LaneSizes::default(),
-        vec![quick_kind("q", Arc::new(Recorder::default()), &[])],
-    )
-    .await;
-    for key in ["a", "b", "c"] {
-        let job = h
-            .start_job("j", key, Priority::Normal, vec![nt("q", key)])
-            .await;
-        h.scheduler.cancel_job(&job.id).await.expect("cancel");
-        h.advance(SECOND);
-    }
-    let keep = |n| PrunePolicy {
-        keep_jobs: n,
-        ..PrunePolicy::default()
-    };
-    h.scheduler.prune_history(keep(2)).await;
-    assert_eq!(h.store.list_jobs(&[]).await.expect("jobs").len(), 2);
-    h.scheduler.prune_history(keep(1)).await;
-    assert_eq!(h.store.list_jobs(&[]).await.expect("jobs").len(), 1);
-    h.stop().await;
-}
+#[path = "timed_tests.rs"]
+mod timed;

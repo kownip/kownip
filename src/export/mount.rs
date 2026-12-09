@@ -37,7 +37,7 @@ pub struct Exports {
     keys: Keys,
     access: Option<Arc<dyn identity::Access>>,
     counter: Arc<Counter>,
-    /// Opens on-demand files; `None` uses the process's opener.
+    /// Opens on-demand files; `None`: no engine, they are unavailable.
     opener: Option<Arc<dyn Opener>>,
     now: Arc<dyn Fn() -> Timestamp + Send + Sync>,
     /// Whether `/dav/` is on.
@@ -71,7 +71,7 @@ impl Exports {
         self
     }
 
-    /// Opens on-demand files with `opener` instead of the process's one.
+    /// Opens on-demand files with `opener`.
     pub fn with_opener(mut self, opener: Arc<dyn Opener>) -> Exports {
         self.opener = Some(opener);
         self
@@ -92,11 +92,10 @@ impl Exports {
     /// access-key admin routes.
     pub fn routes(self: &Arc<Self>, mux: &mut api::Mux) {
         let exports = Arc::clone(self);
-        let router = axum::routing::Router::new().fallback(move |request: Request| {
+        mux.handle(URL_PREFIX, move |request: Request| {
             let exports = Arc::clone(&exports);
             async move { exports.handle(request).await }
         });
-        mux.handle_router(URL_PREFIX, router);
         let library = dav::library::Library::new(
             Arc::clone(&self.store),
             self.access.clone(),

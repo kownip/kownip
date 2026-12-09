@@ -357,13 +357,11 @@ impl Harness {
     /// not signed in. It mounts the handler without the server's gate, as Go's
     /// package test did, so the request reaches the endpoint.
     pub(crate) fn anonymous(handler: Arc<Handler>) -> Harness {
-        let route = handler;
-        let router = axum::routing::Router::new().fallback(move |request: Request| {
-            let handler = Arc::clone(&route);
-            async move { api::finish(handler.start(request).await) }
-        });
         let mut mux = api::Mux::new();
-        mux.handle_router("POST /api/v1/items/{id}/playback", router);
+        mux.handle(
+            "POST /api/v1/items/{id}/playback",
+            move |id: Path<String>, request: Request| start(State(handler), None, id, request),
+        );
         Harness {
             router: mux.router(),
             signed_in: false,
@@ -374,6 +372,7 @@ impl Harness {
         let mut request = Request::builder()
             .method("POST")
             .uri(format!("/api/v1/items/{item_id}/playback"))
+            .header(http::header::CONTENT_TYPE, "application/json")
             .body(Body::from(body.to_string()))
             .expect("request");
         if self.signed_in {

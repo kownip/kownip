@@ -1,5 +1,5 @@
 //! Conditional GET responses: the strong ETag of a complete representation and
-//! the weak validator of a revision. Port of `internal/platform/api/conditional.go`.
+//! the weak validator of a revision.
 
 use ::http::{header, HeaderMap, HeaderValue, StatusCode};
 use axum::extract::Request;
@@ -7,7 +7,7 @@ use axum::response::Response;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
-use super::Failure;
+use super::{EncodeError, Failure};
 
 /// The outcome of [`revalidate_version`].
 pub enum Revalidate {
@@ -25,8 +25,7 @@ pub fn write_conditional_json<T>(request: &Request, value: &T) -> Result<Respons
 where
     T: Serialize + ?Sized,
 {
-    let body =
-        crate::json::encode(value).map_err(|e| Failure::internal(EncodeError(e.to_string())))?;
+    let body = serde_json::to_vec(value).map_err(EncodeError)?;
     let etag = format!("\"{}\"", hex::encode(Sha256::digest(&body)));
 
     let mut headers = HeaderMap::new();
@@ -61,8 +60,7 @@ pub fn revalidate_version<T>(request: &Request, version: &T) -> Result<Revalidat
 where
     T: Serialize + ?Sized,
 {
-    let data =
-        crate::json::marshal(version).map_err(|e| Failure::internal(EncodeError(e.to_string())))?;
+    let data = serde_json::to_vec(version).map_err(EncodeError)?;
     let tag = format!("\"{}\"", hex::encode(Sha256::digest(&data)));
     let weak = format!("W/{tag}");
 
@@ -85,8 +83,7 @@ where
 }
 
 /// Whether the request's `If-None-Match` covers `tag`, which is the strong
-/// form. A weak candidate matches too, as Go's `TrimPrefix(candidate, "W/")`
-/// makes it.
+/// form. A weak candidate matches too.
 fn if_none_match(request: &Request, tag: &str) -> bool {
     for header in request.headers().get_all(header::IF_NONE_MATCH) {
         let Ok(value) = header.to_str() else {
@@ -106,11 +103,6 @@ fn if_none_match(request: &Request, tag: &str) -> bool {
 fn header_value(value: &str) -> HeaderValue {
     HeaderValue::from_str(value).unwrap_or_else(|_| HeaderValue::from_static(""))
 }
-
-/// An encode failure, so the log names the cause.
-#[derive(Debug, thiserror::Error)]
-#[error("api: encode response: {0}")]
-struct EncodeError(String);
 
 #[cfg(test)]
 mod tests {
@@ -211,7 +203,7 @@ mod tests {
     async fn body_read_for_a_complete_representation_is_the_encoded_body() {
         let request = get_request(None);
         let response = write_conditional_json(&request, &serde_json::json!({"a": 1})).unwrap();
-        let expected = format!("\"{}\"", hex::encode(Sha256::digest(b"{\"a\":1}\n")));
+        let expected = format!("\"{}\"", hex::encode(Sha256::digest(b"{\"a\":1}")));
         assert_eq!(
             response
                 .headers()
@@ -224,6 +216,6 @@ mod tests {
         let body = axum::body::to_bytes(response.into_body(), usize::MAX)
             .await
             .unwrap();
-        assert_eq!(body.as_ref(), b"{\"a\":1}\n");
+        assert_eq!(body.as_ref(), b"{\"a\":1}");
     }
 }

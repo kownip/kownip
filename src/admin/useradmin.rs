@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use axum::extract::Request;
+use axum::extract::{Path, Request, State};
 use axum::response::Response;
 use base64::Engine as _;
 use http::StatusCode;
@@ -13,7 +13,7 @@ use crate::accounts::access;
 use crate::accounts::permissions;
 use crate::accounts::users::{self, User};
 use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Query};
-use crate::server::{add, Level};
+use crate::server::{self, Level};
 use crate::timestamp::Timestamp;
 
 /// The page size a request gets when it names none.
@@ -77,47 +77,11 @@ impl Handler {
     /// Registers the user admin endpoints on `mux`.
     pub fn routes(self, mux: &mut api::Mux) {
         // When user deletion exists, call lounges to send Event::UserDeleted for that user.
-        let handler = Arc::new(self);
-        let h = Arc::clone(&handler);
-        add(
-            mux,
-            "GET /api/v1/admin/users",
-            Level::Admin,
-            move |request| {
-                let h = Arc::clone(&h);
-                async move { h.list(request).await }
-            },
-        );
-        let h = Arc::clone(&handler);
-        add(
-            mux,
-            "POST /api/v1/admin/users",
-            Level::Admin,
-            move |request| {
-                let h = Arc::clone(&h);
-                async move { h.create(request).await }
-            },
-        );
-        let h = Arc::clone(&handler);
-        add(
-            mux,
-            "GET /api/v1/admin/users/{id}",
-            Level::Admin,
-            move |request| {
-                let h = Arc::clone(&h);
-                async move { h.get(request).await }
-            },
-        );
-        let h = Arc::clone(&handler);
-        add(
-            mux,
-            "PATCH /api/v1/admin/users/{id}",
-            Level::Admin,
-            move |request| {
-                let h = Arc::clone(&h);
-                async move { h.patch(request).await }
-            },
-        );
+        server::routes(mux, Arc::new(self))
+            .add("GET /api/v1/admin/users", Level::Admin, list)
+            .add("POST /api/v1/admin/users", Level::Admin, create)
+            .add("GET /api/v1/admin/users/{id}", Level::Admin, get)
+            .add("PATCH /api/v1/admin/users/{id}", Level::Admin, patch);
     }
 
     /// The wire shape of `us`, with their sign-in and grant summaries read in
@@ -143,156 +107,121 @@ impl Handler {
         let mut bodies = self.bodies(std::slice::from_ref(user)).await?;
         Ok(bodies.remove(0))
     }
+}
 
-    pub(crate) async fn list(&self, request: Request) -> Response {
-        match self.list_result(request).await {
-            Ok(response) => response,
-            Err(failure) => api::write_error(failure),
+async fn list(State(h): State<Arc<Handler>>, request: Request) -> Result<Response, Failure> {
+    let query = Query::parse(request.uri().query().unwrap_or_default())?;
+    let mut limit = DEFAULT_LIMIT;
+    if let Some(raw) = query.get("limit") {
+        if !raw.is_empty() {
+            let invalid = |got| {
+                api::Invalid::new("limit", api::Expected::Integer, got)
+                    .range(1, MAX_LIMIT)
+                    .error(
+                        api::ErrorCode::InvalidLimit,
+                        format!("limit must be between 1 and {MAX_LIMIT}"),
+                    )
+            };
+            let n: i64 = raw.parse().map_err(|_| invalid(api::Got::NotANumber))?;
+            if !(1..=MAX_LIMIT).contains(&n) {
+                return Err(invalid(api::Got::OutOfRange).into());
+            }
+            limit = n;
         }
     }
-
-    async fn list_result(&self, request: Request) -> Result<Response, Failure> {
-        let query = Query::parse(request.uri().query().unwrap_or_default())?;
-        let mut limit = DEFAULT_LIMIT;
-        if let Some(raw) = query.get("limit") {
-            if !raw.is_empty() {
-                let invalid = |got| {
-                    api::Invalid::new("limit", api::Expected::Integer, got)
-                        .range(1, MAX_LIMIT)
-                        .error(
-                            api::ErrorCode::InvalidLimit,
-                            format!("limit must be between 1 and {MAX_LIMIT}"),
-                        )
-                };
-                let n: i64 = raw.parse().map_err(|_| invalid(api::Got::NotANumber))?;
-                if !(1..=MAX_LIMIT).contains(&n) {
-                    return Err(invalid(api::Got::OutOfRange).into());
-                }
-                limit = n;
-            }
-        }
-        let mut after = String::new();
-        if let Some(raw) = query.get("cursor") {
-            if !raw.is_empty() {
-                let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
-                    .decode(raw)
-                    .map_err(|_| api::invalid_cursor())?;
-                after = String::from_utf8(decoded).map_err(|_| api::invalid_cursor())?;
-            }
-        }
-        let mut page = self
-            .users
-            .list_page(&after, limit + 1)
-            .await
-            .map_err(Failure::internal)?;
-        let mut response = ListResponse {
-            items: Vec::new(),
-            next_cursor: None,
-        };
-        if page.len() as i64 > limit {
-            page.truncate(limit as usize);
-            let last = &page[limit as usize - 1];
-            response.next_cursor = Some(
-                base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(last.username.as_bytes()),
-            );
-        }
-        response.items = self.bodies(&page).await?;
-        Ok(api::write_json(StatusCode::OK, &response))
-    }
-
-    pub(crate) async fn create(&self, request: Request) -> Response {
-        let body: CreateRequest = match api::decode_json(request).await {
-            Ok(body) => body,
-            Err(failure) => return api::write_error(failure),
-        };
-        if let Some(list) = &body.permissions {
-            if let Err(failure) = check_permissions(list) {
-                return api::write_error(failure);
-            }
-        }
-        let user = match self
-            .users
-            .create_with_email(
-                &body.username,
-                &body.display_name,
-                &body.password,
-                body.is_admin,
-                body.email.as_deref(),
-            )
-            .await
-        {
-            Ok(user) => user,
-            Err(e) => return api::write_error(map_error(e, None)),
-        };
-        if let Some(list) = &body.permissions {
-            if let Err(failure) = self.set_permissions(&user.id, list).await {
-                return api::write_error(failure);
-            }
-        }
-        match self.body(&user).await {
-            Ok(out) => api::write_json(StatusCode::CREATED, &out),
-            Err(failure) => api::write_error(failure),
+    let mut after = String::new();
+    if let Some(raw) = query.get("cursor") {
+        if !raw.is_empty() {
+            let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .decode(raw)
+                .map_err(|_| api::invalid_cursor())?;
+            after = String::from_utf8(decoded).map_err(|_| api::invalid_cursor())?;
         }
     }
-
-    pub(crate) async fn get(&self, request: Request) -> Response {
-        let id = crate::http::path_value(request.extensions(), "id")
-            .unwrap_or_default()
-            .to_string();
-        let user = match self.users.by_id(&id).await {
-            Ok(user) => user,
-            Err(e) => return api::write_error(map_error(e, Some(&id))),
-        };
-        match self.body(&user).await {
-            Ok(out) => api::write_json(StatusCode::OK, &out),
-            Err(failure) => api::write_error(failure),
-        }
+    let mut page = h
+        .users
+        .list_page(&after, limit + 1)
+        .await
+        .map_err(Failure::internal)?;
+    let mut response = ListResponse {
+        items: Vec::new(),
+        next_cursor: None,
+    };
+    if page.len() as i64 > limit {
+        page.truncate(limit as usize);
+        let last = &page[limit as usize - 1];
+        response.next_cursor =
+            Some(base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(last.username.as_bytes()));
     }
+    response.items = h.bodies(&page).await?;
+    Ok(api::write_json(StatusCode::OK, &response))
+}
 
-    pub(crate) async fn patch(&self, request: Request) -> Response {
-        let id = crate::http::path_value(request.extensions(), "id")
-            .unwrap_or_default()
-            .to_string();
-        let body: PatchRequest = match api::decode_json(request).await {
-            Ok(body) => body,
-            Err(failure) => return api::write_error(failure),
-        };
-        if let Some(list) = &body.permissions {
-            if let Err(failure) = check_permissions(list) {
-                return api::write_error(failure);
-            }
-        }
-        let user = match self
-            .users
-            .update(
-                &id,
-                users::Update {
-                    display_name: body.display_name,
-                    is_admin: body.is_admin,
-                    disabled: body.disabled,
-                    email: body.email,
-                    email_verified: body.email_verified,
-                    password: body.password,
-                },
-            )
-            .await
-        {
-            Ok(user) => user,
-            Err(e) => return api::write_error(map_error(e, Some(&id))),
-        };
-        if let Some(list) = &body.permissions {
-            if let Err(failure) = self.set_permissions(&user.id, list).await {
-                return api::write_error(failure);
-            }
-        }
-        if let Some(lounges) = &self.lounges {
-            lounges.recheck_soon();
-        }
-        match self.body(&user).await {
-            Ok(out) => api::write_json(StatusCode::OK, &out),
-            Err(failure) => api::write_error(failure),
-        }
+async fn create(State(h): State<Arc<Handler>>, request: Request) -> Result<Response, Failure> {
+    let body: CreateRequest = api::decode_json(request).await?;
+    if let Some(list) = &body.permissions {
+        check_permissions(list)?;
     }
+    let user = h
+        .users
+        .create_with_email(
+            &body.username,
+            &body.display_name,
+            &body.password,
+            body.is_admin,
+            body.email.as_deref(),
+        )
+        .await
+        .map_err(|e| map_error(e, None))?;
+    if let Some(list) = &body.permissions {
+        h.set_permissions(&user.id, list).await?;
+    }
+    let out = h.body(&user).await?;
+    Ok(api::write_json(StatusCode::CREATED, &out))
+}
+
+async fn get(State(h): State<Arc<Handler>>, Path(id): Path<String>) -> Result<Response, Failure> {
+    let user = h
+        .users
+        .by_id(&id)
+        .await
+        .map_err(|e| map_error(e, Some(&id)))?;
+    let out = h.body(&user).await?;
+    Ok(api::write_json(StatusCode::OK, &out))
+}
+
+async fn patch(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let body: PatchRequest = api::decode_json(request).await?;
+    if let Some(list) = &body.permissions {
+        check_permissions(list)?;
+    }
+    let user = h
+        .users
+        .update(
+            &id,
+            users::Update {
+                display_name: body.display_name,
+                is_admin: body.is_admin,
+                disabled: body.disabled,
+                email: body.email,
+                email_verified: body.email_verified,
+                password: body.password,
+            },
+        )
+        .await
+        .map_err(|e| map_error(e, Some(&id)))?;
+    if let Some(list) = &body.permissions {
+        h.set_permissions(&user.id, list).await?;
+    }
+    if let Some(lounges) = &h.lounges {
+        lounges.recheck_soon();
+    }
+    let out = h.body(&user).await?;
+    Ok(api::write_json(StatusCode::OK, &out))
 }
 
 /// The wire shape of a user. It carries no credential data. `last_seen_at` is

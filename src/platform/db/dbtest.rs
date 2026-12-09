@@ -60,15 +60,48 @@ fn cleanup_runtime() -> &'static tokio::runtime::Runtime {
 /// Opens a database with the current schema applied. It is SQLite in memory
 /// unless `KOWNIP_TEST_POSTGRES_DSN` is set.
 pub async fn open_test_db() -> TestDb {
-    let dsn = std::env::var(ENV_POSTGRES_DSN).unwrap_or_default();
-    if dsn.is_empty() {
-        open_sqlite().await
-    } else {
-        open_postgres_schema(&dsn).await
-    }
+    open_test_db_with(None).await
 }
 
-async fn open_sqlite() -> TestDb {
+/// As [`open_test_db`], with only the migrations before `version` applied,
+/// for a test of migration `version` on the rows an older moss left.
+pub async fn open_test_db_before(version: &'static str) -> TestDb {
+    assert!(
+        super::MIGRATIONS.iter().any(|(v, _)| *v == version),
+        "dbtest: no migration {version}"
+    );
+    open_test_db_with(Some(version)).await
+}
+
+async fn open_test_db_with(before: Option<&'static str>) -> TestDb {
+    let dsn = std::env::var(ENV_POSTGRES_DSN).unwrap_or_default();
+    let db = if dsn.is_empty() {
+        open_sqlite(before).await
+    } else {
+        open_postgres_schema(&dsn, before).await
+    };
+    // A running moss always has a sealing key (`platform::sealed`).
+    db.db()
+        .set_sealing_key(crate::platform::sealed::SealingKey::generate());
+    db
+}
+
+/// Applies every migration, or those before `before`.
+async fn migrate_test_db(db: &Db, before: Option<&'static str>) -> Result<(), super::Error> {
+    let Some(before) = before else {
+        return db.migrate().await;
+    };
+    super::migrate::create_migrations_table(db).await?;
+    for (version, body) in super::MIGRATIONS {
+        if *version == before {
+            break;
+        }
+        super::migrate::apply_migration(db, version, body).await?;
+    }
+    Ok(())
+}
+
+async fn open_sqlite(before: Option<&'static str>) -> TestDb {
     let db = open(&super::super::config::Config {
         db_driver: "sqlite".to_string(),
         db_dsn: ":memory:".to_string(),
@@ -76,7 +109,9 @@ async fn open_sqlite() -> TestDb {
     })
     .await
     .expect("dbtest: open sqlite");
-    db.migrate().await.expect("dbtest: migrate sqlite");
+    migrate_test_db(&db, before)
+        .await
+        .expect("dbtest: migrate sqlite");
     TestDb {
         db: Some(db),
         admin: None,
@@ -100,7 +135,7 @@ async fn open_admin(dsn: &str) -> Db {
     Db::from_postgres_pool(pool)
 }
 
-async fn open_postgres_schema(dsn: &str) -> TestDb {
+async fn open_postgres_schema(dsn: &str, before: Option<&'static str>) -> TestDb {
     let schema = new_schema_name();
     let admin = open_admin(dsn).await;
     sweep_stale_schemas(&admin).await;
@@ -132,7 +167,9 @@ async fn open_postgres_schema(dsn: &str) -> TestDb {
         .expect("dbtest: connect postgres");
 
     let db = Db::from_postgres_pool(pool);
-    db.migrate().await.expect("dbtest: migrate postgres");
+    migrate_test_db(&db, before)
+        .await
+        .expect("dbtest: migrate postgres");
 
     TestDb {
         db: Some(db),

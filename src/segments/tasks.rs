@@ -779,6 +779,27 @@ impl Tasks {
         Ok(libs.len())
     }
 
+    /// "Run now": starts every library's job at `requested` for `user`, or
+    /// raises the active ones.
+    async fn start_all_for(
+        &self,
+        user: &str,
+    ) -> Result<crate::admin::schedules::Started, crate::admin::schedules::RunError> {
+        use crate::admin::schedules::RunError;
+        let libs = store::segment_libraries(&self.db)
+            .await
+            .map_err(RunError::failed)?;
+        let mut started = Vec::new();
+        for (id, _) in &libs {
+            let job = self
+                .start_library(id, Priority::Requested, user)
+                .await
+                .map_err(RunError::failed)?;
+            started.push(job);
+        }
+        Ok(started)
+    }
+
     /// Plans every shows and movies library at once and then on `schedule`
     /// (every 6 hours when it plans none), on the Schedules page as
     /// `segments.detect`. A library whose scan finished is planned when
@@ -791,6 +812,16 @@ impl Tasks {
         schedules: Arc<crate::admin::schedules::Registry>,
         background: &crate::platform::background::Background,
     ) {
+        {
+            let tasks = Arc::clone(&self);
+            schedules.set_runner(
+                "segments.detect",
+                Arc::new(move |user| {
+                    let tasks = Arc::clone(&tasks);
+                    Box::pin(async move { tasks.start_all_for(&user).await })
+                }),
+            );
+        }
         let scans = Arc::new(tokio::sync::Mutex::new(HashMap::new()));
         let timed = Arc::clone(&self);
         let seen = Arc::clone(&scans);
@@ -816,7 +847,7 @@ impl Tasks {
             }
         });
         let cancel = background.token();
-        background.spawn(async move {
+        background.spawn("segments.after_scan", async move {
             loop {
                 tokio::select! {
                     _ = cancel.cancelled() => return,

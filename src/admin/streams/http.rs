@@ -3,12 +3,12 @@
 
 use std::sync::Arc;
 
-use axum::extract::Request;
+use axum::extract::State;
 use axum::response::Response;
 use http::StatusCode;
 
 use crate::platform::api;
-use crate::server::{add, Level};
+use crate::server::{self, Level};
 use crate::timestamp::Timestamp;
 
 use super::{body_of, Body, Positions, Source};
@@ -45,28 +45,18 @@ impl Handler {
 
     /// Registers the endpoint on `mux`.
     pub fn routes(self, mux: &mut api::Mux) {
-        let handler = Arc::new(self);
-        let h = Arc::clone(&handler);
-        add(
-            mux,
-            "GET /api/v1/admin/streams",
-            Level::Admin,
-            move |request| {
-                let h = Arc::clone(&h);
-                async move { h.get(request).await }
-            },
-        );
+        server::routes(mux, Arc::new(self)).add("GET /api/v1/admin/streams", Level::Admin, get);
     }
 
     /// The section at `now`: the same body the endpoint returns.
     pub async fn body(&self, now: Timestamp) -> Body {
         body_of(Arc::clone(&self.source), self.positions.clone(), now).await
     }
+}
 
-    pub(crate) async fn get(&self, _request: Request) -> Response {
-        let body = self.body((self.now)()).await;
-        api::write_json(StatusCode::OK, &body)
-    }
+pub(super) async fn get(State(h): State<Arc<Handler>>) -> Response {
+    let body = h.body((h.now)()).await;
+    api::write_json(StatusCode::OK, &body)
 }
 
 /// The section for a source at `now`, without positions, for callers that only

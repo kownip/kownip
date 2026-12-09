@@ -3,20 +3,22 @@
 
 use std::sync::Arc;
 
-use axum::extract::Request;
+use axum::extract::{Path, Request, State};
 use axum::response::Response;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
-use super::items::{Items, Summary};
+use super::items::{CardArt, Items, Summary};
 use super::row::{self, MAX_CONTINUE_SCAN};
+use super::series::series_progress;
 use super::thresholds::{self, Thresholds};
 use super::{Error, SaveOrder, Store, KIND_EPISODE};
 use crate::catalog;
 use crate::platform::api::{self, Failure};
 use crate::platform::db;
-use crate::platform::identity;
+use crate::platform::identity::{self, CurrentUser};
 use crate::playback::{NextEpisode, NextLookup, SkippedEpisode};
+use crate::server::{self, Level};
 use crate::timestamp::Timestamp;
 
 const DEFAULT_LIMIT: i64 = 20;
@@ -83,20 +85,20 @@ impl Handler {
 
     /// Registers the progress routes on `mux`.
     pub fn routes(self: &Arc<Self>, mux: &mut api::Mux) {
-        macro_rules! route {
-            ($pattern:literal, $method:ident) => {{
-                let handler = Arc::clone(self);
-                crate::server::add(mux, $pattern, crate::server::Level::User, move |request| {
-                    let handler = Arc::clone(&handler);
-                    async move { api::finish(handler.$method(request).await) }
-                });
-            }};
-        }
-        route!("PUT /api/v1/items/{id}/progress", put);
-        route!("DELETE /api/v1/items/{id}/progress", delete);
-        route!("GET /api/v1/items/{id}/progress", get);
-        route!("GET /api/v1/continue-watching", continue_watching);
-        route!("GET /api/v1/series/{id}/progress", series_progress);
+        server::routes(mux, Arc::clone(self))
+            .add("PUT /api/v1/items/{id}/progress", Level::User, put)
+            .add("DELETE /api/v1/items/{id}/progress", Level::User, delete)
+            .add("GET /api/v1/items/{id}/progress", Level::User, get)
+            .add(
+                "GET /api/v1/continue-watching",
+                Level::User,
+                continue_watching,
+            )
+            .add(
+                "GET /api/v1/series/{id}/progress",
+                Level::User,
+                series_progress,
+            );
     }
 
     /// Whether the user may see the item of the given kind.
@@ -111,194 +113,199 @@ impl Handler {
             .map_err(|e| Failure::internal(ProgressError(e.to_string())))
     }
 
-    async fn put(&self, request: Request) -> Result<Response, Failure> {
-        let id = path_id(&request)?;
-        let user = identity::user_from(request.extensions()).cloned();
-        let body: PutBody = api::decode_json(request).await?;
-        let (Some(position), Some(duration)) = (body.position_ms, body.duration_ms) else {
-            let field = if body.position_ms.is_none() {
-                "position_ms"
-            } else {
-                "duration_ms"
-            };
-            return Err(
-                api::Invalid::new(field, api::Expected::Integer, api::Got::Missing)
-                    .error(
-                        api::ErrorCode::InvalidPosition,
-                        "position_ms and duration_ms are required",
-                    )
-                    .into(),
-            );
+    /// The kind of the item. Answers not found for an unknown item and for one
+    /// in a library the user may not see.
+    async fn guard_item(&self, user: &identity::User, id: &str) -> Result<String, Failure> {
+        let not_found =
+            || -> Failure { api::not_found("item", id, format!("item {id:?} not found")).into() };
+        let (kind, exists) = self.items.item_kind(id).await.map_err(catalog_internal)?;
+        if !exists {
+            return Err(not_found());
+        }
+        let visible = identity::visible(Some(user), self.access.as_deref())
+            .await
+            .map_err(boxed)?;
+        if self.access.is_some() && !self.can_see_item(&visible, &kind, id).await? {
+            return Err(not_found());
+        }
+        Ok(kind)
+    }
+}
+
+async fn put(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let body: PutBody = api::decode_json(request).await?;
+    let (Some(position), Some(duration)) = (body.position_ms, body.duration_ms) else {
+        let field = if body.position_ms.is_none() {
+            "position_ms"
+        } else {
+            "duration_ms"
         };
-        if position < 0 || duration <= 0 || position > duration {
-            // The field to fix: a bad duration first, since position is
-            // checked against it.
-            let invalid = if duration <= 0 {
-                api::Invalid::new("duration_ms", api::Expected::Integer, api::Got::OutOfRange)
-                    .min(1)
-            } else {
-                api::Invalid::new("position_ms", api::Expected::Integer, api::Got::OutOfRange)
-                    .range(0, duration)
-            };
-            return Err(invalid
+        return Err(
+            api::Invalid::new(field, api::Expected::Integer, api::Got::Missing)
                 .error(
                     api::ErrorCode::InvalidPosition,
-                    "duration_ms must be positive and position_ms must be between 0 and duration_ms",
+                    "position_ms and duration_ms are required",
                 )
-                .into());
-        }
-
-        let (kind, exists) = self.items.item_kind(&id).await.map_err(catalog_internal)?;
-        if !exists {
-            return Err(api::not_found("item", &id, format!("item {id:?} not found")).into());
-        }
-        // The guard needs the request's identity, which decoding consumed.
-        let visible = identity::visible(user.as_ref(), self.access.as_deref())
-            .await
-            .map_err(boxed)?;
-        if self.access.is_some() && !self.can_see_item(&visible, &kind, &id).await? {
-            return Err(api::not_found("item", &id, format!("item {id:?} not found")).into());
-        }
-        if !body.file_id.is_empty() {
-            let ok = self
-                .items
-                .file_exists(&kind, &id, &body.file_id)
-                .await
-                .map_err(catalog_internal)?;
-            if !ok {
-                return Err(api::error(
-                    api::ErrorCode::FileNotFound,
-                    format!("file {:?} not found for item {id:?}", body.file_id),
-                )
-                .into());
-            }
-        }
-
-        // A heartbeat is idempotent: reaching the watched percentage marks the
-        // item watched unless the client says otherwise.
-        let mut watched =
-            thresholds::or_default(self.thresholds.as_ref()).watched(position, duration);
-        if let Some(explicit) = body.watched {
-            watched = explicit;
-        }
-
-        let entry = super::Entry {
-            user_id: user.map(|u| u.id).unwrap_or_default(),
-            owner_kind: kind,
-            owner_id: id,
-            video_file_id: body.file_id,
-            position_ms: position,
-            duration_ms: duration,
-            watched,
-            updated_at: Timestamp::ZERO,
+                .into(),
+        );
+    };
+    if position < 0 || duration <= 0 || position > duration {
+        // The field to fix: a bad duration first, since position is
+        // checked against it.
+        let invalid = if duration <= 0 {
+            api::Invalid::new("duration_ms", api::Expected::Integer, api::Got::OutOfRange).min(1)
+        } else {
+            api::Invalid::new("position_ms", api::Expected::Integer, api::Got::OutOfRange)
+                .range(0, duration)
         };
-        self.store
-            .save(entry.clone(), body.player.as_ref())
-            .await
-            .map_err(internal)?;
-        let stored = self
-            .store
-            .get(&entry.user_id, &entry.owner_kind, &entry.owner_id)
-            .await
-            .map_err(internal)?;
-        Ok(api::write_json(StatusCode::OK, &state_from(&stored)))
+        return Err(invalid
+            .error(
+                api::ErrorCode::InvalidPosition,
+                "duration_ms must be positive and position_ms must be between 0 and duration_ms",
+            )
+            .into());
     }
 
-    async fn delete(&self, request: Request) -> Result<Response, Failure> {
-        let id = path_id(&request)?;
-        let user = identity::user_from(request.extensions()).cloned();
-        let (kind, exists) = self.items.item_kind(&id).await.map_err(catalog_internal)?;
-        if !exists {
-            return Err(api::not_found("item", &id, format!("item {id:?} not found")).into());
-        }
-        let visible = identity::visible(user.as_ref(), self.access.as_deref())
+    let kind = h.guard_item(&user, &id).await?;
+    if !body.file_id.is_empty() {
+        let ok = h
+            .items
+            .file_exists(&kind, &id, &body.file_id)
             .await
-            .map_err(boxed)?;
-        if self.access.is_some() && !self.can_see_item(&visible, &kind, &id).await? {
-            return Err(api::not_found("item", &id, format!("item {id:?} not found")).into());
+            .map_err(catalog_internal)?;
+        if !ok {
+            return Err(api::error(
+                api::ErrorCode::FileNotFound,
+                format!("file {:?} not found for item {id:?}", body.file_id),
+            )
+            .into());
         }
-        self.store
-            .delete(&user.map(|u| u.id).unwrap_or_default(), &kind, &id)
-            .await
-            .map_err(internal)?;
-        // Cannot fail: the status is a literal and no header value is set.
-        Ok(Response::builder()
-            .status(StatusCode::NO_CONTENT)
-            .body(axum::body::Body::empty())
-            .expect("valid response"))
     }
 
-    async fn get(&self, request: Request) -> Result<Response, Failure> {
-        let id = path_id(&request)?;
-        let user = identity::user_from(request.extensions()).cloned();
-        let (kind, exists) = self.items.item_kind(&id).await.map_err(catalog_internal)?;
-        if !exists {
-            return Err(api::not_found("item", &id, format!("item {id:?} not found")).into());
-        }
-        let visible = identity::visible(user.as_ref(), self.access.as_deref())
-            .await
-            .map_err(boxed)?;
-        if self.access.is_some() && !self.can_see_item(&visible, &kind, &id).await? {
-            return Err(api::not_found("item", &id, format!("item {id:?} not found")).into());
-        }
-        let user_id = user.map(|u| u.id).unwrap_or_default();
-        // One connection for the read (handoff O34). The item and access checks
-        // above are asked of their own sources.
-        let mut conn = self
-            .store
-            .db()
-            .acquire()
-            .await
-            .map_err(|e| internal(Error::Db(e)))?;
-        let stored = match self
-            .store
-            .get_on(&mut db::DbRef::Conn(&mut conn), &user_id, &kind, &id)
-            .await
-        {
-            Ok(stored) => stored,
-            Err(Error::NotFound) => {
-                return Err(api::error(
-                    api::ErrorCode::NoProgress,
-                    format!("no progress stored for item {id:?}"),
-                )
-                .into())
-            }
-            Err(e) => return Err(internal(e)),
-        };
-        api::write_conditional_json(&request, &state_from(&stored))
+    // A heartbeat is idempotent: reaching the watched percentage marks the
+    // item watched unless the client says otherwise.
+    let mut watched = thresholds::or_default(h.thresholds.as_ref()).watched(position, duration);
+    if let Some(explicit) = body.watched {
+        watched = explicit;
     }
 
-    async fn continue_watching(&self, request: Request) -> Result<Response, Failure> {
-        // Parse the query ourselves so a bad request does not turn into the
-        // default list.
-        let query = api::Query::parse(request.uri().query().unwrap_or_default())?;
-        let limit = parse_limit(query.get("limit"))?;
+    let entry = super::Entry {
+        user_id: user.id,
+        owner_kind: kind,
+        owner_id: id,
+        video_file_id: body.file_id,
+        position_ms: position,
+        duration_ms: duration,
+        watched,
+        updated_at: Timestamp::ZERO,
+    };
+    h.store
+        .save(entry.clone(), body.player.as_ref())
+        .await
+        .map_err(internal)?;
+    let stored = h
+        .store
+        .get(&entry.user_id, &entry.owner_kind, &entry.owner_id)
+        .await
+        .map_err(internal)?;
+    Ok(api::write_json(StatusCode::OK, &state_from(&stored)))
+}
 
-        let user = identity::user_from(request.extensions()).cloned();
-        let visible = identity::visible(user.as_ref(), self.access.as_deref())
-            .await
-            .map_err(boxed)?;
-        let user_id = user.map(|u| u.id).unwrap_or_default();
-        // Entries can be filtered or grouped by series after the query, so read
-        // further than limit and stop once limit distinct items are kept.
-        let entries = self
-            .store
-            .list_continue(&user_id, MAX_CONTINUE_SCAN)
-            .await
-            .map_err(internal)?;
-        let thresholds = thresholds::or_default(self.thresholds.as_ref());
-        let viewer = self.access.is_some().then_some(row::Viewer {
-            visible: &visible,
-            owners: self.owners.as_deref(),
-        });
-        let items = row::continue_row(entries, &*self.items, &thresholds, limit as usize, viewer)
-            .await
-            .map_err(|e| Failure::internal(ProgressError(e.to_string())))?
-            .into_iter()
-            .map(|r| continue_item(&r.entry, &r.summary, r.next))
-            .collect();
-        api::write_conditional_json(&request, &ContinueResponse { items })
-    }
+async fn delete(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    let kind = h.guard_item(&user, &id).await?;
+    h.store
+        .delete(&user.id, &kind, &id)
+        .await
+        .map_err(internal)?;
+    // Cannot fail: the status is a literal and no header value is set.
+    Ok(Response::builder()
+        .status(StatusCode::NO_CONTENT)
+        .body(axum::body::Body::empty())
+        .expect("valid response"))
+}
+
+async fn get(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let kind = h.guard_item(&user, &id).await?;
+    // One connection for the read (handoff O34). The item and access checks
+    // above are asked of their own sources.
+    let mut conn = h
+        .store
+        .db()
+        .acquire()
+        .await
+        .map_err(|e| internal(Error::Db(e)))?;
+    let stored = match h
+        .store
+        .get_on(&mut db::DbRef::Conn(&mut conn), &user.id, &kind, &id)
+        .await
+    {
+        Ok(stored) => stored,
+        Err(Error::NotFound) => {
+            return Err(api::error(
+                api::ErrorCode::NoProgress,
+                format!("no progress stored for item {id:?}"),
+            )
+            .into())
+        }
+        Err(e) => return Err(internal(e)),
+    };
+    api::write_conditional_json(&request, &state_from(&stored))
+}
+
+async fn continue_watching(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    request: Request,
+) -> Result<Response, Failure> {
+    // Parse the query ourselves so a bad request does not turn into the
+    // default list.
+    let query = api::Query::parse(request.uri().query().unwrap_or_default())?;
+    let limit = parse_limit(query.get("limit"))?;
+
+    let visible = identity::visible(Some(&user), h.access.as_deref())
+        .await
+        .map_err(boxed)?;
+    // Entries can be filtered or grouped by series after the query, so read
+    // further than limit and stop once limit distinct items are kept.
+    let entries = h
+        .store
+        .list_continue(&user.id, MAX_CONTINUE_SCAN)
+        .await
+        .map_err(internal)?;
+    let thresholds = thresholds::or_default(h.thresholds.as_ref());
+    let viewer = h.access.is_some().then_some(row::Viewer {
+        visible: &visible,
+        owners: h.owners.as_deref(),
+    });
+    let row = row::continue_row(entries, &*h.items, &thresholds, limit as usize, viewer)
+        .await
+        .map_err(|e| Failure::internal(ProgressError(e.to_string())))?;
+    let summaries: Vec<&Summary> = row.iter().map(|r| &r.summary).collect();
+    let art = h
+        .items
+        .card_art(&summaries)
+        .await
+        .map_err(catalog_internal)?;
+    let items = row
+        .into_iter()
+        .zip(art)
+        .map(|(r, art)| continue_item(&r.entry, &r.summary, art, r.next))
+        .collect();
+    api::write_conditional_json(&request, &ContinueResponse { items })
 }
 
 /// A progress failure start reports only through the log.
@@ -322,15 +329,6 @@ fn catalog_internal(error: catalog::Error) -> Failure {
 /// directly.
 fn boxed(error: identity::Error) -> Failure {
     Failure::internal(ProgressError(error.to_string()))
-}
-
-fn path_id(request: &Request) -> Result<String, Failure> {
-    Ok(request
-        .extensions()
-        .get::<crate::http::PathParams>()
-        .and_then(|params| params.get("id"))
-        .unwrap_or_default()
-        .to_string())
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -380,6 +378,21 @@ pub(crate) struct ContinueItem {
     episode_number: Option<i64>,
     title: String,
     year: i64,
+    /// The movie's or series' library.
+    library_id: String,
+    /// The movie's or series' genres.
+    genres: Vec<String>,
+    /// What a card draws, so a client needs no further request. Each is
+    /// omitted when the image does not exist. `still_url` is the episode's
+    /// still, else its thumbnail (episodes only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    poster_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    still_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    backdrop_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    logo_url: Option<String>,
     position_ms: i64,
     duration_ms: i64,
     updated_at: Timestamp,
@@ -390,7 +403,12 @@ pub(crate) struct ContinueItem {
     next_missing: Option<SkippedEpisode>,
 }
 
-fn continue_item(entry: &super::Entry, summary: &Summary, lookup: NextLookup) -> ContinueItem {
+fn continue_item(
+    entry: &super::Entry,
+    summary: &Summary,
+    art: CardArt,
+    lookup: NextLookup,
+) -> ContinueItem {
     let episode = entry.owner_kind == KIND_EPISODE;
     ContinueItem {
         item_id: entry.owner_id.clone(),
@@ -400,12 +418,22 @@ fn continue_item(entry: &super::Entry, summary: &Summary, lookup: NextLookup) ->
         episode_number: episode.then_some(summary.episode_number),
         title: summary.title.clone(),
         year: summary.year,
+        library_id: summary.library_id.clone(),
+        genres: summary.genres.clone(),
+        poster_url: present(art.poster_url),
+        still_url: present(art.still_url),
+        backdrop_url: present(art.backdrop_url),
+        logo_url: present(art.logo_url),
         position_ms: entry.position_ms,
         duration_ms: entry.duration_ms,
         updated_at: entry.updated_at,
         next_missing: lookup.missing(),
         next_episode: lookup.next,
     }
+}
+
+fn present(url: String) -> Option<String> {
+    (!url.is_empty()).then_some(url)
 }
 
 #[derive(Debug, Serialize)]

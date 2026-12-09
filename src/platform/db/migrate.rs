@@ -288,6 +288,22 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0069_progress_save_order",
         include_str!("../../../migrations/0069_progress_save_order.sql"),
     ),
+    (
+        "0070_one_title_per_library",
+        include_str!("../../../migrations/0070_one_title_per_library.sql"),
+    ),
+    (
+        "0071_session_signed_in_at",
+        include_str!("../../../migrations/0071_session_signed_in_at.sql"),
+    ),
+    (
+        "0072_indexer_base_local",
+        include_str!("../../../migrations/0072_indexer_base_local.sql"),
+    ),
+    (
+        "0073_drop_prefix_title_indexes",
+        include_str!("../../../migrations/0073_drop_prefix_title_indexes.sql"),
+    ),
 ];
 
 const CREATE_MIGRATIONS_TABLE: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (\n\tversion    TEXT PRIMARY KEY,\n\tapplied_at TEXT NOT NULL\n)";

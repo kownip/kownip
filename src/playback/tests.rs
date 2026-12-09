@@ -80,24 +80,6 @@ async fn new_show_store() -> ShowStore {
     }
 }
 
-#[test]
-fn user_id_without_identity_is_empty() {
-    assert_eq!(user_id(&http::Extensions::new()), "");
-}
-
-#[test]
-fn user_id_reads_identity() {
-    let mut extensions = http::Extensions::new();
-    identity::with_user(
-        &mut extensions,
-        identity::User {
-            id: "u1".to_string(),
-            ..identity::User::default()
-        },
-    );
-    assert_eq!(user_id(&extensions), "u1");
-}
-
 #[tokio::test]
 async fn find_next_episode() {
     let fixture = new_show_store().await;

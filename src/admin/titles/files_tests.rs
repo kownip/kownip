@@ -76,6 +76,7 @@ async fn call(
     let mut request = Request::builder()
         .method(method)
         .uri(uri)
+        .header(http::header::CONTENT_TYPE, "application/json")
         .body(Body::from(body.map(|b| b.to_string()).unwrap_or_default()))
         .unwrap();
     if let Some(is_admin) = admin {
@@ -727,6 +728,13 @@ async fn history_pages_newest_first() {
     let file = env
         .file(&films, OWNER_MOVIE, &movie.id, "a.mkv", false)
         .await;
+    env.db
+        .query("UPDATE video_files SET quality = ? WHERE id = ?")
+        .bind("webdl-1080p")
+        .bind(file.id.clone())
+        .execute(env.db.db())
+        .await
+        .unwrap();
     for i in 0..5 {
         history::file_renamed_by_id(env.db.db(), &file.id, &format!("{i}.mkv"), "a.mkv").await;
     }
@@ -740,6 +748,11 @@ async fn history_pages_newest_first() {
     assert_eq!(item["event"], "file_renamed");
     assert_eq!(item["episode"], Value::Null);
     assert_eq!(item["source_title"], "a.mkv");
+    assert_eq!(item["quality"], "webdl-1080p");
+    assert_eq!(
+        item["quality_name"], "WEBDL-1080p",
+        "the name beside the key"
+    );
     assert_eq!(item["grab_id"], Value::Null);
     assert_eq!(item["data"]["new_path"], "a.mkv");
     assert!(

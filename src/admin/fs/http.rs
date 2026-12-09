@@ -2,13 +2,13 @@
 
 use std::sync::Arc;
 
-use axum::extract::Request;
+use axum::extract::{Request, State};
 use axum::response::Response;
 use http::StatusCode;
 use serde::Serialize;
 
-use crate::platform::api::{self, Query};
-use crate::server::{add, Level};
+use crate::platform::api::{self, Failure, Query};
+use crate::server::{self, Level};
 
 use super::service::{Listing, Service, MAX_ENTRIES};
 
@@ -34,30 +34,23 @@ impl Handler {
 
     /// Registers the endpoint on `mux`.
     pub fn routes(self, mux: &mut api::Mux) {
-        let handler = Arc::new(self);
-        let h = Arc::clone(&handler);
-        add(mux, "GET /api/v1/admin/fs", Level::Admin, move |request| {
-            let h = Arc::clone(&h);
-            async move { h.list(request).await }
-        });
+        server::routes(mux, Arc::new(self)).add("GET /api/v1/admin/fs", Level::Admin, list);
     }
+}
 
-    pub(crate) async fn list(&self, request: Request) -> Response {
-        let values = match Query::parse(request.uri().query().unwrap_or_default()) {
-            Ok(values) => values,
-            Err(failure) => return api::write_error(failure),
-        };
-        // `path` present but empty is the empty path, not the default.
-        let path = if values.has("path") {
-            values.get("path").unwrap_or("").to_string()
-        } else {
-            "/".to_string()
-        };
-        match self.svc.list(&path) {
-            Ok(listing) => api::write_json(StatusCode::OK, &to_json(&listing)),
-            Err(failure) => api::write_error(failure),
-        }
-    }
+pub(super) async fn list(
+    State(h): State<Arc<Handler>>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let values = Query::parse(request.uri().query().unwrap_or_default())?;
+    // `path` present but empty is the empty path, not the default.
+    let path = if values.has("path") {
+        values.get("path").unwrap_or("").to_string()
+    } else {
+        "/".to_string()
+    };
+    let listing = h.svc.list(&path)?;
+    Ok(api::write_json(StatusCode::OK, &to_json(&listing)))
 }
 
 impl Default for Handler {

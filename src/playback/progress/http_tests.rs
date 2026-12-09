@@ -1,10 +1,12 @@
 use std::sync::Arc;
 
+use http::HeaderMap;
 use serde_json::Value;
 
 use crate::platform::api;
 
-use super::super::testenv::{decode, error_code, Env};
+use super::super::items::{CardArt, Summary};
+use super::super::testenv::{decode, error_code, request_as, request_full, Env};
 use super::super::{Entry, Error, KIND_EPISODE, KIND_MOVIE};
 #[tokio::test]
 async fn heartbeat_stores_progress() {
@@ -335,7 +337,21 @@ async fn continue_watching_with_episodes() {
         })
         .await;
     }
-    env.items.remove_episode("gone"); // deleted from the catalog after progress
+    // Deleted from the catalog after progress.
+    env.items.remove_episode("gone");
+    // The movie has card art; the episodes have none.
+    if let Some(m1) = env.items.movies.lock().expect("movies").get_mut("m1") {
+        m1.library_id = "lib-movies".to_string();
+        m1.genres = vec!["Drama".to_string()];
+    }
+    env.items.art.lock().expect("art").insert(
+        "m1".to_string(),
+        CardArt {
+            poster_url: "/images/movies/m1/poster".to_string(),
+            logo_url: "/images/movies/m1/logo".to_string(),
+            ..CardArt::default()
+        },
+    );
 
     let (status, raw) = env.do_request("GET", "/api/v1/continue-watching", "").await;
     assert_eq!(status, 200, "body = {}", String::from_utf8_lossy(&raw));
@@ -355,6 +371,24 @@ async fn continue_watching_with_episodes() {
     assert_eq!(items[0]["episode_number"], 2);
     assert_eq!(items[1]["kind"], "movie");
     assert_eq!(items[1]["series_id"], Value::Null);
+    // The card fields are always there; an image the item lacks is left out.
+    assert_eq!(items[0]["genres"], serde_json::json!([]));
+    assert!(items[0].get("library_id").is_some());
+    for url in ["poster_url", "still_url", "backdrop_url", "logo_url"] {
+        assert!(items[0].get(url).is_none(), "{url} without an image");
+    }
+    assert_eq!(items[1]["library_id"], "lib-movies");
+    assert_eq!(items[1]["genres"], serde_json::json!(["Drama"]));
+    assert_eq!(items[1]["poster_url"], "/images/movies/m1/poster");
+    assert_eq!(items[1]["logo_url"], "/images/movies/m1/logo");
+    assert!(items[1].get("backdrop_url").is_none());
+    assert!(items[1].get("still_url").is_none());
+    // Art is read once, for the kept items only: not for e1, which the row
+    // drops behind e2 of the same show, nor for the vanished episode.
+    assert_eq!(
+        *env.items.art_reads.lock().expect("art reads"),
+        vec![vec!["e2".to_string(), "m1".to_string()]]
+    );
     assert_eq!(items[0]["next_episode"], Value::Null);
     assert_eq!(items[1]["next_episode"], Value::Null);
     assert!(
@@ -364,16 +398,52 @@ async fn continue_watching_with_episodes() {
 }
 
 #[tokio::test]
+async fn continue_watching_reads_art_only_for_kept_items() {
+    // A binge: forty watched-into episodes of one show. The row keeps the
+    // newest one, and only that one has its art read.
+    let env = Env::new().await;
+    for number in 1..=40 {
+        let id = format!("binge-{number}");
+        env.items.add_episode(Summary {
+            id: id.clone(),
+            series_id: "binge".to_string(),
+            title: "The Binge".to_string(),
+            episode_number: number,
+            ..Summary::default()
+        });
+        env.upsert(Entry {
+            user_id: "local".to_string(),
+            owner_kind: KIND_EPISODE.to_string(),
+            owner_id: id,
+            position_ms: 1000,
+            duration_ms: 10_000,
+            ..Entry::default()
+        })
+        .await;
+    }
+
+    let (status, raw) = env.do_request("GET", "/api/v1/continue-watching", "").await;
+    assert_eq!(status, 200, "body = {}", String::from_utf8_lossy(&raw));
+    let got = decode(&raw);
+    let items = got["items"].as_array().expect("items");
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(items[0]["item_id"], "binge-40");
+    assert_eq!(
+        *env.items.art_reads.lock().expect("art reads"),
+        vec![vec!["binge-40".to_string()]]
+    );
+}
+
+#[tokio::test]
 async fn continue_watching_groups_series_before_limit() {
     let env = Env::new().await;
-    env.items
-        .add_episode(crate::playback::progress::items::Summary {
-            id: "other".to_string(),
-            series_id: "s2".to_string(),
-            title: "The Show".to_string(),
-            year: 2010,
-            ..Default::default()
-        });
+    env.items.add_episode(Summary {
+        id: "other".to_string(),
+        series_id: "s2".to_string(),
+        title: "The Show".to_string(),
+        year: 2010,
+        ..Default::default()
+    });
     for id in ["other", "e2", "e1"] {
         env.upsert(Entry {
             user_id: "local".to_string(),
@@ -538,5 +608,72 @@ async fn a_save_with_half_an_order_or_a_bad_player_id_is_rejected() {
             .await;
         assert_eq!(status, 400, "{player}");
         assert_eq!(error_code(&raw), "invalid_json", "{player}");
+    }
+}
+
+/// The sign-in comes before the parameter and the body, and the body before the
+/// item.
+#[tokio::test]
+async fn the_checks_run_in_order() {
+    let env = Env::new().await;
+    let good = r#"{"position_ms":1,"duration_ms":10}"#;
+    for (method, id, body, user, status, code) in [
+        ("PUT", "%ff", "{", "", 401, "unauthenticated"),
+        ("PUT", "nope", "{", "", 401, "unauthenticated"),
+        ("DELETE", "nope", "", "", 401, "unauthenticated"),
+        ("GET", "nope", "", "", 401, "unauthenticated"),
+        ("PUT", "%ff", "{", "local", 404, "not_found"),
+        ("DELETE", "%ff", "", "local", 404, "not_found"),
+        ("GET", "%ff", "", "local", 404, "not_found"),
+        ("PUT", "nope", "{", "local", 400, "invalid_json"),
+        ("PUT", "nope", "", "local", 400, "invalid_json"),
+        ("PUT", "nope", "{}", "local", 400, "invalid_position"),
+        ("PUT", "nope", good, "local", 404, "not_found"),
+        ("POST", "m1", good, "local", 404, "not_found"),
+    ] {
+        let target = format!("/api/v1/items/{id}/progress");
+        let headers = HeaderMap::new();
+        let (got, raw) = request_as(&env.router, method, &target, body, &headers, user).await;
+        let name = format!("{method} {id} {body:?} as {user:?}");
+        assert_eq!((got, error_code(&raw).as_str()), (status, code), "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_heartbeat_not_sent_as_json_is_refused() {
+    // A browser sends a text body to another site without asking it first,
+    // so only a JSON body can be trusted to come from moss's own pages.
+    let env = Env::new().await;
+    let mut headers = HeaderMap::new();
+    headers.insert("content-type", "text/plain".parse().expect("header"));
+    let body = r#"{"position_ms":1,"duration_ms":10}"#;
+    let target = "/api/v1/items/m1/progress";
+    let (status, raw) = request_as(&env.router, "PUT", target, body, &headers, "local").await;
+    assert_eq!(
+        (status, error_code(&raw).as_str()),
+        (415, "unsupported_media_type")
+    );
+}
+
+#[tokio::test]
+async fn unchanged_progress_is_not_sent_again() {
+    let env = Env::new().await;
+    let item = "/api/v1/items/m1/progress";
+    let save = |position: i64| format!(r#"{{"position_ms":{position},"duration_ms":10000}}"#);
+    env.do_request("PUT", item, &save(1000)).await;
+    let get = |target: &'static str, headers: HeaderMap| {
+        let router = env.router.clone();
+        async move { request_full(&router, "GET", target, "", &headers, "local").await }
+    };
+    for (position, target) in [(2000, item), (3000, "/api/v1/continue-watching")] {
+        let (status, headers, _) = get(target, HeaderMap::new()).await;
+        assert_eq!(status, 200, "{target}");
+        let mut known = HeaderMap::new();
+        known.insert("if-none-match", headers["etag"].clone());
+        let (status, _, raw) = get(target, known.clone()).await;
+        assert_eq!((status, raw.len()), (304, 0), "{target}");
+        env.do_request("PUT", item, &save(position)).await;
+        let (status, _, _) = get(target, known).await;
+        assert_eq!(status, 200, "{target}: changed");
     }
 }

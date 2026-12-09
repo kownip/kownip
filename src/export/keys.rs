@@ -122,8 +122,6 @@ impl From<db::Error> for CreateError {
 #[derive(Clone)]
 pub struct Keys {
     db: Db,
-    /// Run after a key is revoked. Shared by every clone.
-    revoked: std::sync::Arc<crate::platform::hooks::Hooks>,
 }
 
 /// The listed columns, joined with the user.
@@ -133,16 +131,7 @@ const COLUMNS: &str =
 impl Keys {
     /// The keys in `db`.
     pub fn new(db: Db) -> Keys {
-        Keys {
-            db,
-            revoked: Default::default(),
-        }
-    }
-
-    /// Runs `hook` after each revoke that revokes a key (the `.strm` export
-    /// wakes on it).
-    pub fn on_revoke(&self, hook: crate::platform::hooks::Hook) {
-        self.revoked.add(hook);
+        Keys { db }
     }
 
     /// Makes a key for `user_id` and returns it with its secret, which is
@@ -227,7 +216,9 @@ impl Keys {
             .execute(&self.db)
             .await?;
         if revoked > 0 {
-            self.revoked.fire();
+            // The exports stop pointing at the key.
+            self.db
+                .announce(vec![crate::platform::changes::Change::key_revoked(id)]);
         }
         self.get(id).await
     }

@@ -1296,3 +1296,33 @@ const _: () = {
     let _ = StatusCode::OK;
     let _ = std::mem::size_of::<Store>();
 };
+
+/// The next page starts right after the last row only if its scores read back
+/// bit for bit.
+#[test]
+fn a_cursor_keeps_its_scores_exactly() {
+    for rank in [-3.5092435806613254, -14.463379272480811, -7.0, -1e-7, 0.0] {
+        let cursor = Cursor {
+            rank,
+            popularity_rank: rank,
+            kind: KIND_MOVIE.to_string(),
+            ref_id: "m1".to_string(),
+            ..Cursor::default()
+        };
+        let back = super::http::decode_cursor(&super::http::encode_cursor(&cursor));
+        assert_eq!(back, Some(cursor));
+    }
+}
+
+/// A cursor from before moss wrote plain `serde_json`: whole scores without a
+/// fraction, and `&` as an escape.
+#[test]
+fn an_old_cursor_still_decodes() {
+    use base64::Engine as _;
+    let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
+        r#"{"g":0,"t":1,"d":0,"w":0,"y":0,"r":-7,"p":0,"s":"fast \u0026 furious","k":"movie","i":"m1"}"#,
+    );
+    let cursor = super::http::decode_cursor(&raw).expect("cursor");
+    assert_eq!(cursor.rank, -7.0);
+    assert_eq!(cursor.sort_title, "fast & furious");
+}

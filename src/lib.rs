@@ -5,15 +5,13 @@
 //! `internal/...`, `cmd/...` or `parity/...` paths point into that Go tree,
 //! which was removed and is kept at the git tag `go-final` (read it with
 //! `git show go-final:<path>`). Everything that every feature shares lives
-//! under [`platform`]; [`json`] replaces Go's `encoding/json` so that response
-//! bytes stay exactly what the Go server wrote.
+//! under [`platform`].
 //!
 //! Test and offline-development stand-ins live in `mock` (compiled for tests or
 //! with the `mock` feature only); product code must not use them.
 #![deny(unsafe_code)]
 
 pub mod http;
-pub mod json;
 pub mod lounge;
 #[cfg(any(test, feature = "mock"))]
 pub mod mock;

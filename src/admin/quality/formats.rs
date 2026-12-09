@@ -4,13 +4,15 @@
 //! - `POST /api/v1/admin/custom-format-tests`: parse a release name and say
 //!   which formats match it and what each profile scores it.
 
-use axum::extract::Request;
+use std::sync::Arc;
+
+use axum::extract::{Path, Request, State};
 use axum::response::Response;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use super::store::StoredFormat;
-use super::{id_param, lookup_error, map_error, no_content, Handler};
+use super::{lookup_error, map_error, no_content, Handler};
 use crate::platform::api::{self, Failure};
 use crate::release::{parse, Candidate, Compiled, CustomFormat, FormatSet, ReleaseType};
 use crate::timestamp::Timestamp;
@@ -76,135 +78,146 @@ struct TestInput {
     format: Option<CustomFormat>,
 }
 
-impl Handler {
-    pub(super) async fn list_formats(&self, _request: Request) -> Result<Response, Failure> {
-        let stored = self.store.list_formats().await.map_err(map_error)?;
-        let items: Vec<FormatBody> = stored.iter().map(FormatBody::new).collect();
-        Ok(api::write_json(
-            StatusCode::OK,
-            &serde_json::json!({ "items": items }),
-        ))
-    }
+pub(super) async fn list_formats(State(h): State<Arc<Handler>>) -> Result<Response, Failure> {
+    let stored = h.store.list_formats().await.map_err(map_error)?;
+    let items: Vec<FormatBody> = stored.iter().map(FormatBody::new).collect();
+    Ok(api::write_json(
+        StatusCode::OK,
+        &serde_json::json!({ "items": items }),
+    ))
+}
 
-    pub(super) async fn get_format(&self, request: Request) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        let stored = self
-            .store
-            .get_format(&id)
-            .await
-            .map_err(lookup_error("format", &id))?;
-        Ok(api::write_json(StatusCode::OK, &FormatBody::new(&stored)))
-    }
+pub(super) async fn create_format(
+    State(h): State<Arc<Handler>>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let format = read_format(request).await?;
+    let id = crate::catalog::new_id();
+    let stored = h
+        .store
+        .create_format(&id, &format, Timestamp::now())
+        .await
+        .map_err(map_error)?;
+    Ok(api::write_json(
+        StatusCode::CREATED,
+        &FormatBody::new(&stored),
+    ))
+}
 
-    pub(super) async fn create_format(&self, request: Request) -> Result<Response, Failure> {
-        let format = read_format(request).await?;
-        let id = crate::catalog::new_id();
-        let stored = self
-            .store
-            .create_format(&id, &format, Timestamp::now())
-            .await
-            .map_err(map_error)?;
-        Ok(api::write_json(
-            StatusCode::CREATED,
-            &FormatBody::new(&stored),
-        ))
-    }
+pub(super) async fn get_format(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    let stored = h
+        .store
+        .get_format(&id)
+        .await
+        .map_err(lookup_error("format", &id))?;
+    Ok(api::write_json(StatusCode::OK, &FormatBody::new(&stored)))
+}
 
-    pub(super) async fn put_format(&self, request: Request) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        let format = read_format(request).await?;
-        let stored = self
-            .store
-            .update_format(&id, &format, Timestamp::now())
-            .await
-            .map_err(lookup_error("format", &id))?;
-        Ok(api::write_json(StatusCode::OK, &FormatBody::new(&stored)))
-    }
+pub(super) async fn put_format(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let format = read_format(request).await?;
+    let stored = h
+        .store
+        .update_format(&id, &format, Timestamp::now())
+        .await
+        .map_err(lookup_error("format", &id))?;
+    Ok(api::write_json(StatusCode::OK, &FormatBody::new(&stored)))
+}
 
-    pub(super) async fn delete_format(&self, request: Request) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        self.store
-            .delete_format(&id, Timestamp::now())
-            .await
-            .map_err(lookup_error("format", &id))?;
-        Ok(no_content())
-    }
+pub(super) async fn delete_format(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    h.store
+        .delete_format(&id, Timestamp::now())
+        .await
+        .map_err(lookup_error("format", &id))?;
+    Ok(no_content())
+}
 
-    pub(super) async fn test_release(&self, request: Request) -> Result<Response, Failure> {
-        let input: TestInput = api::decode_json(request).await?;
-        if input.name.trim().is_empty() || input.name.len() > MAX_NAME {
-            let got = if input.name.trim().is_empty() {
-                api::Got::Missing
-            } else {
-                api::Got::TooLong
-            };
-            return Err(api::Invalid::new("name", api::Expected::String, got)
-                .range(1, MAX_NAME)
-                .error(
-                    api::ErrorCode::InvalidReleaseName,
-                    format!("The release name needs 1 to {MAX_NAME} bytes."),
-                )
-                .into());
-        }
-        if let Some(draft) = &input.format {
-            check_format(draft)?;
-        }
-        let formats = self.store.list_formats().await.map_err(map_error)?;
-        let profiles = self.store.list_profiles().await.map_err(map_error)?;
-        let set = FormatSet::new(formats.iter().map(|f| (f.id.as_str(), &f.format)));
-
-        let parsed = parse(&input.name);
-        let candidate = Candidate {
-            name: &input.name,
-            parsed: &parsed,
-            size_bytes: input.size_bytes,
-            flags: &input.flags,
+pub(super) async fn test_release(
+    State(h): State<Arc<Handler>>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let input: TestInput = api::decode_json(request).await?;
+    if input.name.trim().is_empty() || input.name.len() > MAX_NAME {
+        let got = if input.name.trim().is_empty() {
+            api::Got::Missing
+        } else {
+            api::Got::TooLong
         };
-        let matched = set.matching(&candidate);
-        let draft_matches = input
-            .format
-            .as_ref()
-            .and_then(|f| Compiled::new(f).ok())
-            .map(|c| c.matches(&candidate));
-
-        let matches: Vec<_> = formats
-            .iter()
-            .filter(|f| matched.contains(&f.id.as_str()))
-            .map(|f| serde_json::json!({ "id": f.id, "name": f.format.name }))
-            .collect();
-        let scores: Vec<_> = profiles
-            .iter()
-            .map(|p| {
-                let score = p.profile.format_score(&matched);
-                serde_json::json!({
-                    "profile_id": p.id,
-                    "profile_name": p.profile.name,
-                    "score": score,
-                    "allowed": p.profile.score_allows(score),
-                })
-            })
-            .collect();
-        Ok(api::write_json(
-            StatusCode::OK,
-            &serde_json::json!({
-                "parsed": {
-                    "title": parsed.title,
-                    "year": parsed.year,
-                    "quality": parsed.quality.key(),
-                    "source": parsed.source.key(),
-                    "resolution": parsed.resolution,
-                    "modifier": parsed.modifier.key(),
-                    "group": parsed.group,
-                    "edition": parsed.edition,
-                    "languages": parsed.languages,
-                    "release_type": ReleaseType::of(&parsed.episodes),
-                },
-                "matches": matches,
-                "draft_matches": draft_matches,
-                "profiles": scores,
-            }),
-        ))
+        return Err(api::Invalid::new("name", api::Expected::String, got)
+            .range(1, MAX_NAME)
+            .error(
+                api::ErrorCode::InvalidReleaseName,
+                format!("The release name needs 1 to {MAX_NAME} bytes."),
+            )
+            .into());
     }
+    if let Some(draft) = &input.format {
+        check_format(draft)?;
+    }
+    let formats = h.store.list_formats().await.map_err(map_error)?;
+    let profiles = h.store.list_profiles().await.map_err(map_error)?;
+    let set = FormatSet::new(formats.iter().map(|f| (f.id.as_str(), &f.format)));
+
+    let parsed = parse(&input.name);
+    let candidate = Candidate {
+        name: &input.name,
+        parsed: &parsed,
+        size_bytes: input.size_bytes,
+        flags: &input.flags,
+    };
+    let matched = set.matching(&candidate);
+    let draft_matches = input
+        .format
+        .as_ref()
+        .and_then(|f| Compiled::new(f).ok())
+        .map(|c| c.matches(&candidate));
+
+    let matches: Vec<_> = formats
+        .iter()
+        .filter(|f| matched.contains(&f.id.as_str()))
+        .map(|f| serde_json::json!({ "id": f.id, "name": f.format.name }))
+        .collect();
+    let scores: Vec<_> = profiles
+        .iter()
+        .map(|p| {
+            let score = p.profile.format_score(&matched);
+            serde_json::json!({
+                "profile_id": p.id,
+                "profile_name": p.profile.name,
+                "score": score,
+                "allowed": p.profile.score_allows(score),
+            })
+        })
+        .collect();
+    Ok(api::write_json(
+        StatusCode::OK,
+        &serde_json::json!({
+            "parsed": {
+                "title": parsed.title,
+                "year": parsed.year,
+                "quality": parsed.quality.key(),
+                "source": parsed.source.key(),
+                "resolution": parsed.resolution,
+                "modifier": parsed.modifier.key(),
+                "group": parsed.group,
+                "edition": parsed.edition,
+                "languages": parsed.languages,
+                "release_type": ReleaseType::of(&parsed.episodes),
+            },
+            "matches": matches,
+            "draft_matches": draft_matches,
+            "profiles": scores,
+        }),
+    ))
 }
 
 /// The error a profile gets when it scores a format that does not exist.

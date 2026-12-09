@@ -54,6 +54,7 @@ async fn call(
     let mut request = Request::builder()
         .method(method)
         .uri(uri)
+        .header(http::header::CONTENT_TYPE, "application/json")
         .body(Body::from(body.map(|b| b.to_string()).unwrap_or_default()))
         .unwrap();
     if let Some(is_admin) = admin {
@@ -397,6 +398,18 @@ async fn a_quality_title_and_an_included_format_reach_the_name() {
 }
 
 // --- rename ------------------------------------------------------------
+
+#[tokio::test]
+async fn a_preview_refuses_a_body_it_does_not_know() {
+    let env = env().await;
+    let films = env.library("movies").await;
+    let uri = preview_uri(&films);
+    let (status, _) = call(&env.app, Method::POST, &uri, None, ADMIN).await;
+    assert_eq!(status, StatusCode::OK);
+    let typo = Some(json!({"folder": true}));
+    let (status, _) = call(&env.app, Method::POST, &uri, typo, ADMIN).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
 
 #[tokio::test]
 async fn a_preview_changes_nothing_and_an_apply_moves_the_file_and_its_row() {

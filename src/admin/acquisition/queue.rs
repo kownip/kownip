@@ -13,7 +13,9 @@
 //! - `POST /api/v1/admin/grabs/{id}/import`: retry the import of a grab
 //!   whose import failed.
 
-use axum::extract::Request;
+use std::sync::Arc;
+
+use axum::extract::{Path, Request, State};
 use axum::response::Response;
 use base64::Engine as _;
 use http::StatusCode;
@@ -21,7 +23,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use super::grabs::{grab_view, GrabView};
-use super::{client_problem, id_param, no_content, Handler};
+use super::{client_problem, no_content, Handler};
 use crate::acquisition::activity::{Activity, Live};
 use crate::acquisition::grab::{state, GrabRecord};
 use crate::download::{self, ClientKind};
@@ -84,141 +86,15 @@ fn flag(query: &Query, name: &str) -> bool {
 }
 
 impl Handler {
-    pub(super) async fn list_grabs(&self, request: Request) -> Result<Response, Failure> {
-        let query = Query::parse(request.uri().query().unwrap_or_default())?;
-        let mut states: Vec<&str> = Vec::new();
-        for raw in query.all("state") {
-            for s in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-                let Some(known) = state::ALL.iter().find(|k| **k == s) else {
-                    return Err(Invalid::new("state", Expected::OneOf, Got::Unknown)
-                        .allowed(state::ALL)
-                        .error(
-                            ErrorCode::InvalidState,
-                            format!("state must be one of {}", state::ALL.join(", ")),
-                        )
-                        .into());
-                };
-                if !states.contains(known) {
-                    states.push(known);
-                }
-            }
-        }
-        let limit = match query.get("limit").filter(|l| !l.is_empty()) {
-            None => DEFAULT_LIMIT,
-            Some(raw) => {
-                let n: i64 = raw.parse().map_err(|_| limit_error(Got::NotANumber))?;
-                if !(1..=MAX_LIMIT).contains(&n) {
-                    return Err(limit_error(Got::OutOfRange));
-                }
-                n
-            }
-        };
-        let after = match query.get("cursor").filter(|c| !c.is_empty()) {
-            Some(raw) => Some(parse_cursor(raw)?),
-            None => None,
-        };
-        let request_id = query
-            .get("request")
-            .map(str::trim)
-            .filter(|r| !r.is_empty());
-        let mut page = self
-            .grab_store
-            .page(
-                &states,
-                request_id,
-                after.as_ref().map(|(at, id)| (*at, id.as_str())),
-                limit + 1,
-            )
-            .await
-            .map_err(Failure::internal)?;
-        let next_cursor = if page.len() as i64 > limit {
-            page.truncate(limit as usize);
-            page.last().map(cursor_of)
-        } else {
-            None
-        };
-        let items: Vec<GrabView> = page.iter().map(grab_view).collect();
-        Ok(api::write_json(
-            StatusCode::OK,
-            &json!({ "items": items, "next_cursor": next_cursor }),
-        ))
-    }
-
-    pub(super) async fn queue(&self, _request: Request) -> Result<Response, Failure> {
-        let open = self.grab_store.active().await.map_err(Failure::internal)?;
-        let activity = Activity::ask(&self.store, &self.client_http, &open)
-            .await
-            .map_err(Failure::internal)?;
-        // Newest first, as the history.
-        let entries: Vec<QueueEntry> = open
-            .iter()
-            .rev()
-            .map(|g| {
-                let look = activity.look(g);
-                QueueEntry {
-                    grab: grab_view(g),
-                    live: look.live,
-                    client_error: look.client_error,
-                    // Only an open download can be paused (`switch_grab`).
-                    can_pause: look.can_pause && state::OPEN.contains(&g.state.as_str()),
-                }
-            })
-            .collect();
-        Ok(api::write_json(
-            StatusCode::OK,
-            &json!({ "items": entries }),
-        ))
-    }
-
-    pub(super) async fn pause_grab(&self, request: Request) -> Result<Response, Failure> {
-        self.switch_grab(request, Switch::Pause).await
-    }
-
-    /// Sets a grab whose import failed back to `completed`; the poller
-    /// imports it on its next pass.
-    pub(super) async fn retry_grab_import(&self, request: Request) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        let grab = self
-            .grab_store
-            .get(&id)
-            .await
-            .map_err(Failure::internal)?
-            .ok_or_else(|| Failure::from(api::not_found("grab", &id, "grab not found")))?;
-        if grab.state != state::IMPORT_FAILED {
-            return Err(api::conflict(
-                ErrorCode::GrabClosed,
-                "only a download whose import failed can be retried",
-            )
-            .with_details(json!({ "state": grab.state }))
-            .into());
-        }
-        self.grab_store
-            .set_state(&grab.id, state::COMPLETED, None, Timestamp::now())
-            .await
-            .map_err(Failure::internal)?;
-        let grab = self
-            .grab_store
-            .get(&id)
-            .await
-            .map_err(Failure::internal)?
-            .ok_or_else(|| Failure::from(api::not_found("grab", &id, "grab not found")))?;
-        Ok(api::write_json(StatusCode::ACCEPTED, &grab_view(&grab)))
-    }
-
-    pub(super) async fn resume_grab(&self, request: Request) -> Result<Response, Failure> {
-        self.switch_grab(request, Switch::Resume).await
-    }
-
     /// Pauses or resumes an open grab in its client. The poller sees the
     /// new client state on its next pass.
-    async fn switch_grab(&self, request: Request, switch: Switch) -> Result<Response, Failure> {
-        let id = id_param(&request);
+    async fn switch_grab(&self, id: &str, switch: Switch) -> Result<Response, Failure> {
         let grab = self
             .grab_store
-            .get(&id)
+            .get(id)
             .await
             .map_err(Failure::internal)?
-            .ok_or_else(|| Failure::from(api::not_found("grab", &id, "grab not found")))?;
+            .ok_or_else(|| Failure::from(api::not_found("grab", id, "grab not found")))?;
         let verb = match switch {
             Switch::Pause => "paused",
             Switch::Resume => "resumed",
@@ -276,98 +152,239 @@ impl Handler {
         })?;
         Ok(no_content())
     }
+}
 
-    /// One grab, in any state (a link to a download names it by its id).
-    pub(super) async fn get_grab(&self, request: Request) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        let grab = self
-            .grab_store
-            .get(&id)
-            .await
-            .map_err(Failure::internal)?
-            .ok_or_else(|| Failure::from(api::not_found("grab", &id, "grab not found")))?;
-        Ok(api::write_json(StatusCode::OK, &grab_view(&grab)))
-    }
-
-    pub(super) async fn delete_grab(&self, request: Request) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        let query = Query::parse(request.uri().query().unwrap_or_default())?;
-        let block = flag(&query, "blocklist");
-        let delete_data = flag(&query, "delete_data");
-        let grab = self
-            .grab_store
-            .get(&id)
-            .await
-            .map_err(Failure::internal)?
-            .ok_or_else(|| Failure::from(api::not_found("grab", &id, "grab not found")))?;
-        if !state::ACTIVE.contains(&grab.state.as_str()) {
-            return Err(api::conflict(
-                ErrorCode::GrabClosed,
-                "the download is over; only an open download can be removed",
-            )
-            .with_details(json!({ "state": grab.state }))
-            .into());
-        }
-        // A client that is gone has nothing left to remove.
-        if let Some(client_id) = grab.client_id.as_deref() {
-            match self.store.get_client(client_id).await {
-                Ok(stored) => {
-                    let adapter = download::build(
-                        stored.settings.client_kind(),
-                        stored.settings.connection(&stored.secret),
-                        self.client_http.clone(),
-                    );
-                    adapter
-                        .remove(&grab.client_item_id, delete_data)
-                        .await
-                        .map_err(|e| {
-                            let problem = client_problem(&e);
-                            Failure::from(
-                                api::Error::new(ErrorCode::DownloadClientError, problem.message)
-                                    .with_details(json!({ "reason": problem.code })),
-                            )
-                        })?;
-                }
-                Err(super::store::Error::NotFound) => {}
-                Err(e) => return Err(Failure::internal(e)),
+pub(super) async fn list_grabs(
+    State(h): State<Arc<Handler>>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let query = Query::parse(request.uri().query().unwrap_or_default())?;
+    let mut states: Vec<&str> = Vec::new();
+    for raw in query.all("state") {
+        for s in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            let Some(known) = state::ALL.iter().find(|k| **k == s) else {
+                return Err(Invalid::new("state", Expected::OneOf, Got::Unknown)
+                    .allowed(state::ALL)
+                    .error(
+                        ErrorCode::InvalidState,
+                        format!("state must be one of {}", state::ALL.join(", ")),
+                    )
+                    .into());
+            };
+            if !states.contains(known) {
+                states.push(known);
             }
         }
-        let now = Timestamp::now();
-        if block {
-            self.blocklist
-                .add(
-                    &grab.release_title,
-                    grab.info_hash.as_deref(),
-                    grab.protocol,
-                    grab.indexer_id.as_deref(),
-                    Some(&grab.id),
-                    "removed by an administrator",
-                    now,
-                )
-                .await
-                .map_err(Failure::internal)?;
+    }
+    let limit = match query.get("limit").filter(|l| !l.is_empty()) {
+        None => DEFAULT_LIMIT,
+        Some(raw) => {
+            let n: i64 = raw.parse().map_err(|_| limit_error(Got::NotANumber))?;
+            if !(1..=MAX_LIMIT).contains(&n) {
+                return Err(limit_error(Got::OutOfRange));
+            }
+            n
         }
-        self.grab_store
-            .set_state(
-                &grab.id,
-                state::REMOVED,
-                Some("removed by an administrator"),
+    };
+    let after = match query.get("cursor").filter(|c| !c.is_empty()) {
+        Some(raw) => Some(parse_cursor(raw)?),
+        None => None,
+    };
+    let request_id = query
+        .get("request")
+        .map(str::trim)
+        .filter(|r| !r.is_empty());
+    let mut page = h
+        .grab_store
+        .page(
+            &states,
+            request_id,
+            after.as_ref().map(|(at, id)| (*at, id.as_str())),
+            limit + 1,
+        )
+        .await
+        .map_err(Failure::internal)?;
+    let next_cursor = if page.len() as i64 > limit {
+        page.truncate(limit as usize);
+        page.last().map(cursor_of)
+    } else {
+        None
+    };
+    let items: Vec<GrabView> = page.iter().map(grab_view).collect();
+    Ok(api::write_json(
+        StatusCode::OK,
+        &json!({ "items": items, "next_cursor": next_cursor }),
+    ))
+}
+
+pub(super) async fn queue(State(h): State<Arc<Handler>>) -> Result<Response, Failure> {
+    let open = h.grab_store.active().await.map_err(Failure::internal)?;
+    let activity = Activity::ask(&h.store, &h.client_http, &open)
+        .await
+        .map_err(Failure::internal)?;
+    // Newest first, as the history.
+    let entries: Vec<QueueEntry> = open
+        .iter()
+        .rev()
+        .map(|g| {
+            let look = activity.look(g);
+            QueueEntry {
+                grab: grab_view(g),
+                live: look.live,
+                client_error: look.client_error,
+                // Only an open download can be paused (`switch_grab`).
+                can_pause: look.can_pause && state::OPEN.contains(&g.state.as_str()),
+            }
+        })
+        .collect();
+    Ok(api::write_json(
+        StatusCode::OK,
+        &json!({ "items": entries }),
+    ))
+}
+
+pub(super) async fn pause_grab(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    h.switch_grab(&id, Switch::Pause).await
+}
+
+/// Sets a grab whose import failed back to `completed`; the poller
+/// imports it on its next pass.
+pub(super) async fn retry_grab_import(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    let grab = h
+        .grab_store
+        .get(&id)
+        .await
+        .map_err(Failure::internal)?
+        .ok_or_else(|| Failure::from(api::not_found("grab", &id, "grab not found")))?;
+    if grab.state != state::IMPORT_FAILED {
+        return Err(api::conflict(
+            ErrorCode::GrabClosed,
+            "only a download whose import failed can be retried",
+        )
+        .with_details(json!({ "state": grab.state }))
+        .into());
+    }
+    h.grab_store
+        .set_state(&grab.id, state::COMPLETED, None, Timestamp::now())
+        .await
+        .map_err(Failure::internal)?;
+    let grab = h
+        .grab_store
+        .get(&id)
+        .await
+        .map_err(Failure::internal)?
+        .ok_or_else(|| Failure::from(api::not_found("grab", &id, "grab not found")))?;
+    Ok(api::write_json(StatusCode::ACCEPTED, &grab_view(&grab)))
+}
+
+pub(super) async fn resume_grab(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    h.switch_grab(&id, Switch::Resume).await
+}
+
+/// One grab, in any state (a link to a download names it by its id).
+pub(super) async fn get_grab(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    let grab = h
+        .grab_store
+        .get(&id)
+        .await
+        .map_err(Failure::internal)?
+        .ok_or_else(|| Failure::from(api::not_found("grab", &id, "grab not found")))?;
+    Ok(api::write_json(StatusCode::OK, &grab_view(&grab)))
+}
+
+pub(super) async fn delete_grab(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let query = Query::parse(request.uri().query().unwrap_or_default())?;
+    let block = flag(&query, "blocklist");
+    let delete_data = flag(&query, "delete_data");
+    let grab = h
+        .grab_store
+        .get(&id)
+        .await
+        .map_err(Failure::internal)?
+        .ok_or_else(|| Failure::from(api::not_found("grab", &id, "grab not found")))?;
+    if !state::ACTIVE.contains(&grab.state.as_str()) {
+        return Err(api::conflict(
+            ErrorCode::GrabClosed,
+            "the download is over; only an open download can be removed",
+        )
+        .with_details(json!({ "state": grab.state }))
+        .into());
+    }
+    // A client that is gone has nothing left to remove.
+    if let Some(client_id) = grab.client_id.as_deref() {
+        match h.store.get_client(client_id).await {
+            Ok(stored) => {
+                let adapter = download::build(
+                    stored.settings.client_kind(),
+                    stored.settings.connection(&stored.secret),
+                    h.client_http.clone(),
+                );
+                adapter
+                    .remove(&grab.client_item_id, delete_data)
+                    .await
+                    .map_err(|e| {
+                        let problem = client_problem(&e);
+                        Failure::from(
+                            api::Error::new(ErrorCode::DownloadClientError, problem.message)
+                                .with_details(json!({ "reason": problem.code })),
+                        )
+                    })?;
+            }
+            Err(super::store::Error::NotFound) => {}
+            Err(e) => return Err(Failure::internal(e)),
+        }
+    }
+    let now = Timestamp::now();
+    if block {
+        h.blocklist
+            .add(
+                &grab.release_title,
+                grab.info_hash.as_deref(),
+                grab.protocol,
+                grab.indexer_id.as_deref(),
+                Some(&grab.id),
+                "removed by an administrator",
                 now,
             )
             .await
             .map_err(Failure::internal)?;
-        if block {
-            crate::catalog::history::download_failed(
-                self.grab_store.db(),
-                &grab,
-                "removed by an administrator",
-                true,
-            )
-            .await;
-        }
-        if let Some(events) = &self.events {
-            events.removed(&grab.id, block).await;
-        }
-        Ok(no_content())
     }
+    h.grab_store
+        .set_state(
+            &grab.id,
+            state::REMOVED,
+            Some("removed by an administrator"),
+            now,
+        )
+        .await
+        .map_err(Failure::internal)?;
+    if block {
+        crate::catalog::history::download_failed(
+            h.grab_store.db(),
+            &grab,
+            "removed by an administrator",
+            true,
+        )
+        .await;
+    }
+    if let Some(events) = &h.events {
+        events.removed(&grab.id, block).await;
+    }
+    Ok(no_content())
 }

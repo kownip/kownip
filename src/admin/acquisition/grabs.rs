@@ -1,7 +1,9 @@
 //! `POST /api/v1/admin/grabs`: send a release to a client. The grab list
 //! and removal are in `queue.rs`.
 
-use axum::extract::Request;
+use std::sync::Arc;
+
+use axum::extract::{Request, State};
 use axum::response::Response;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -133,6 +135,8 @@ pub(crate) struct GrabView<'a> {
     info_hash: Option<&'a str>,
     size: Option<u64>,
     quality: Option<&'a str>,
+    /// The quality's display name, beside its key.
+    quality_name: Option<&'static str>,
     custom_formats: &'a [MatchedFormat],
     languages: &'a [String],
     target: Option<&'a serde_json::Value>,
@@ -156,6 +160,10 @@ pub(crate) fn grab_view(g: &GrabRecord) -> GrabView<'_> {
         info_hash: g.info_hash.as_deref(),
         size: g.size,
         quality: g.quality.as_deref(),
+        quality_name: g
+            .quality
+            .as_deref()
+            .and_then(crate::release::Quality::name_of_key),
         custom_formats: &g.custom_formats,
         languages: &g.languages,
         target: g.target.as_ref(),
@@ -326,13 +334,14 @@ impl GrabBody {
     }
 }
 
-impl Handler {
-    pub(super) async fn create_grab(&self, request: Request) -> Result<Response, Failure> {
-        let body: GrabBody = api::decode_json(request).await?;
-        let req = body.check()?;
-        match self.grabber.grab_as(&req, true).await {
-            Ok(record) => Ok(api::write_json(StatusCode::CREATED, &grab_view(&record))),
-            Err(e) => Err(grab_failure(e, req.protocol)),
-        }
+pub(super) async fn create_grab(
+    State(h): State<Arc<Handler>>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let body: GrabBody = api::decode_json(request).await?;
+    let req = body.check()?;
+    match h.grabber.grab_as(&req, true).await {
+        Ok(record) => Ok(api::write_json(StatusCode::CREATED, &grab_view(&record))),
+        Err(e) => Err(grab_failure(e, req.protocol)),
     }
 }

@@ -48,6 +48,7 @@ pub enum When {
 #[derive(Clone)]
 pub struct Timer {
     id: &'static str,
+    name: &'static str,
     first: First,
     when: When,
     wake: Option<Arc<Notify>>,
@@ -62,6 +63,7 @@ impl Timer {
     pub fn new(id: &'static str, when: When) -> Timer {
         Timer {
             id,
+            name: id,
             first: First::Planned,
             when,
             wake: None,
@@ -69,6 +71,13 @@ impl Timer {
             record_ran: true,
             now: Arc::new(Timestamp::now),
         }
+    }
+
+    /// Names the task [`Timer::spawn`] starts (the Schedules id by default),
+    /// for a timer the Schedules page does not show.
+    pub fn named(mut self, name: &'static str) -> Timer {
+        self.name = name;
+        self
     }
 
     /// Replaces the wall clock (tests).
@@ -116,7 +125,12 @@ impl Timer {
         F: FnMut(Timestamp) -> Fut + Send + 'static,
         Fut: Future<Output = ()> + Send + 'static,
     {
-        background.spawn(self.run(schedules, background.token(), run))
+        let name = if self.name.is_empty() {
+            "timer"
+        } else {
+            self.name
+        };
+        background.spawn(name, self.run(schedules, background.token(), run))
     }
 
     /// The timer loop, for a caller that tracks its own tasks. Returns when

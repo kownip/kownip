@@ -20,6 +20,7 @@
 //! None of this fails the scan: an error is logged.
 
 use super::history::{self, FileFacts};
+use super::tables::TitleTable;
 use super::*;
 use crate::platform::db::Db;
 use crate::release::{self, Quality};
@@ -145,8 +146,8 @@ impl Store {
             return Ok(None);
         };
         let table = match target.get("kind").and_then(serde_json::Value::as_str) {
-            Some("movie") => "movies",
-            Some("episode") => "series",
+            Some("movie") => TitleTable::Movies,
+            Some("episode") => TitleTable::Series,
             _ => return Ok(None),
         };
         let mut ids: Vec<String> = crate::catalog::history::targets(&self.db, &target)
@@ -160,7 +161,8 @@ impl Store {
             return Ok(None);
         }
         let sql = format!(
-            "SELECT id FROM {table} WHERE library_id = ? AND id IN ({}) ORDER BY added_at, id LIMIT 1",
+            "SELECT id FROM {} WHERE library_id = ? AND id IN ({}) ORDER BY added_at, id LIMIT 1",
+            table.as_sql(),
             vec!["?"; ids.len()].join(", ")
         );
         let mut q = self.db.query(&sql).bind(library_id);

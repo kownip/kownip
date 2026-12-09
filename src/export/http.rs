@@ -9,7 +9,7 @@
 
 use std::sync::Arc;
 
-use axum::extract::Request;
+use axum::extract::{Path, Request, State};
 use axum::response::Response;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -17,7 +17,7 @@ use serde::{Deserialize, Serialize};
 use super::keys::{AccessKey, CreateError, Keys};
 use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid};
 use crate::platform::db;
-use crate::server::{add, Level};
+use crate::server::{self, Level};
 use crate::timestamp::Timestamp;
 
 /// The longest key name, in characters.
@@ -37,79 +37,73 @@ impl Handler {
 
     /// Registers the routes, admins only.
     pub fn routes(self, mux: &mut api::Mux) {
-        let h = Arc::new(self);
-        macro_rules! route {
-            ($pattern:literal, $method:ident) => {{
-                let h = Arc::clone(&h);
-                add(mux, $pattern, Level::Admin, move |request| {
-                    let h = Arc::clone(&h);
-                    async move { api::finish(h.$method(request).await) }
-                });
-            }};
-        }
-        route!("GET /api/v1/admin/access-keys", list);
-        route!("POST /api/v1/admin/access-keys", create);
-        route!("DELETE /api/v1/admin/access-keys/{id}", revoke);
+        server::routes(mux, Arc::new(self))
+            .add("GET /api/v1/admin/access-keys", Level::Admin, list)
+            .add("POST /api/v1/admin/access-keys", Level::Admin, create)
+            .add(
+                "DELETE /api/v1/admin/access-keys/{id}",
+                Level::Admin,
+                revoke,
+            );
     }
+}
 
-    async fn list(&self, _request: Request) -> Result<Response, Failure> {
-        let items = self.keys.list().await.map_err(db_failure)?;
-        Ok(api::write_json(StatusCode::OK, &KeyList { items }))
-    }
+async fn list(State(h): State<Arc<Handler>>) -> Result<Response, Failure> {
+    let items = h.keys.list().await.map_err(db_failure)?;
+    Ok(api::write_json(StatusCode::OK, &KeyList { items }))
+}
 
-    async fn create(&self, request: Request) -> Result<Response, Failure> {
-        let body: CreateBody = api::decode_json(request).await?;
-        let name = body.name.trim();
-        if name.is_empty() {
-            return Err(Invalid::new("name", Expected::String, Got::Missing)
-                .range(1, MAX_NAME as i64)
-                .error(ErrorCode::InvalidName, "name is empty")
-                .into());
-        }
-        if name.chars().count() > MAX_NAME {
-            return Err(Invalid::new("name", Expected::String, Got::TooLong)
-                .range(1, MAX_NAME as i64)
-                .error(
-                    ErrorCode::InvalidName,
-                    format!("name is longer than {MAX_NAME} characters"),
-                )
-                .into());
-        }
-        let (key, secret) = match self.keys.create(name, &body.user_id, (self.now)()).await {
-            Ok(created) => created,
-            Err(CreateError::UnknownUser) => {
-                return Err(Invalid::new("user_id", Expected::String, Got::Unknown)
-                    .error(ErrorCode::InvalidUser, "no user has this id")
-                    .into())
-            }
-            Err(CreateError::Db(e)) => return Err(db_failure(e)),
-        };
-        Ok(api::write_json(
-            StatusCode::CREATED,
-            &Created {
-                key,
-                secret: secret.reveal().to_string(),
-            },
-        ))
+async fn create(State(h): State<Arc<Handler>>, request: Request) -> Result<Response, Failure> {
+    let body: CreateBody = api::decode_json(request).await?;
+    let name = body.name.trim();
+    if name.is_empty() {
+        return Err(Invalid::new("name", Expected::String, Got::Missing)
+            .range(1, MAX_NAME as i64)
+            .error(ErrorCode::InvalidName, "name is empty")
+            .into());
     }
+    if name.chars().count() > MAX_NAME {
+        return Err(Invalid::new("name", Expected::String, Got::TooLong)
+            .range(1, MAX_NAME as i64)
+            .error(
+                ErrorCode::InvalidName,
+                format!("name is longer than {MAX_NAME} characters"),
+            )
+            .into());
+    }
+    let (key, secret) = match h.keys.create(name, &body.user_id, (h.now)()).await {
+        Ok(created) => created,
+        Err(CreateError::UnknownUser) => {
+            return Err(Invalid::new("user_id", Expected::String, Got::Unknown)
+                .error(ErrorCode::InvalidUser, "no user has this id")
+                .into())
+        }
+        Err(CreateError::Db(e)) => return Err(db_failure(e)),
+    };
+    Ok(api::write_json(
+        StatusCode::CREATED,
+        &Created {
+            key,
+            secret: secret.reveal().to_string(),
+        },
+    ))
+}
 
-    async fn revoke(&self, request: Request) -> Result<Response, Failure> {
-        let id = crate::http::path_value(request.extensions(), "id")
-            .unwrap_or_default()
-            .to_string();
-        if self
-            .keys
-            .revoke(&id, (self.now)())
-            .await
-            .map_err(db_failure)?
-            .is_none()
-        {
-            return Err(api::not_found("access_key", &id, "access key not found").into());
-        }
-        let mut response = Response::new(axum::body::Body::empty());
-        *response.status_mut() = StatusCode::NO_CONTENT;
-        Ok(response)
+async fn revoke(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    if h.keys
+        .revoke(&id, (h.now)())
+        .await
+        .map_err(db_failure)?
+        .is_none()
+    {
+        return Err(api::not_found("access_key", &id, "access key not found").into());
     }
+    let mut response = Response::new(axum::body::Body::empty());
+    *response.status_mut() = StatusCode::NO_CONTENT;
+    Ok(response)
 }
 
 /// A database failure, as a 500.

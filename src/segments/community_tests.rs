@@ -362,3 +362,67 @@ async fn the_introdb_sync_imports_a_checked_export_once() {
     assert_eq!(sources.attributions().len(), 1, "ODbL line while on");
     assert!(Sources::default().attributions().is_empty());
 }
+
+/// The passes have a Schedules row and "Run now" (question 29 (c)): a run
+/// starts the due tasks at `requested` for the admin, and one with nothing
+/// due starts no job.
+#[tokio::test]
+async fn the_passes_have_a_schedules_row_and_run_now() {
+    let db = open_test_db().await;
+    seed_season(&db, 2).await;
+    db.execute(
+        "INSERT INTO external_ids (owner_kind, owner_id, provider, external_id) \
+         VALUES ('series', 'ser', 'tmdb', '1399')",
+    )
+    .await
+    .unwrap();
+    let stub = FakeHttp::start(|_| ok(r#"{"intro":[],"credits":[]}"#)).await;
+    let s = scheduler(db.db());
+    let sources = Sources {
+        theintrodb: true,
+        ..Sources::default()
+    };
+    let c = community::register(&s, db.db().clone(), sources, stub_ends(&stub.url()))
+        .expect("register");
+    let schedules = Arc::new(crate::admin::schedules::Registry::new());
+    let background = crate::platform::background::Background::new();
+    // The scheduler does not run: the timer's first pass and "Run now" join
+    // one job, so what "Run now" did stays in view.
+    c.start_timer(Arc::clone(&schedules), &background);
+
+    let row = schedules
+        .snapshot()
+        .into_iter()
+        .find(|s| s.id == community::SCHEDULE_ID)
+        .expect("a Schedules row");
+    assert_eq!(row.scope, "server");
+    assert_eq!(row.cadence_s, Some(3600));
+    assert!(row.runs_as_task);
+
+    let started = schedules
+        .run_now(community::SCHEDULE_ID, "admin")
+        .await
+        .expect("run now");
+    assert_eq!(started.len(), 1);
+    let job = s.store().get_job(&started[0].0.id).await.expect("job");
+    assert_eq!(job.kind, community::JOB_KIND);
+    assert_eq!(job.priority, sched::Priority::Requested);
+    assert!(job.state.active());
+    assert!(background.close(StdDuration::from_secs(1)).await.is_empty());
+
+    // Once both episodes were asked about, nothing is due: no job.
+    let cancel = tokio_util::sync::CancellationToken::new();
+    let (running, token) = (Arc::clone(&s), cancel.clone());
+    let handle = tokio::spawn(async move {
+        let _ = running.run(token).await;
+    });
+    let job = wait_job(&s, &job.id).await;
+    assert_eq!(job.state, JobState::Completed, "{job:?}");
+    let started = schedules
+        .run_now(community::SCHEDULE_ID, "admin")
+        .await
+        .expect("run now");
+    assert!(started.is_empty(), "{started:?}");
+    cancel.cancel();
+    handle.await.unwrap();
+}

@@ -45,6 +45,8 @@ pub mod usenet_repair;
 pub mod wanted;
 
 #[cfg(test)]
+mod changes_tests;
+#[cfg(test)]
 mod client_dependents_tests;
 #[cfg(test)]
 mod fast_start_tests;

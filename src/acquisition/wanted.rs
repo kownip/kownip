@@ -40,12 +40,11 @@ use super::titles::{
     TitleKind, TitleSearch,
 };
 use crate::admin::acquisition::store::{Store as AcquisitionStore, StoredIndexer};
+use crate::catalog::tables::TitleTable;
 use crate::catalog::{TITLE_MOVIE, TITLE_SERIES};
 use crate::indexer::IndexerRelease;
 use crate::platform::db::{self, Db};
-use crate::platform::tasks::{
-    self, Job, JobSpec, Kind, NewTask, Priority, Runtime, Scheduler, TaskFailure,
-};
+use crate::platform::tasks::{self, Kind, Priority, Runtime, Scheduler, TaskFailure};
 use crate::platform::timer::{First, Timer, When};
 use crate::release::{Held, Profile, Release};
 use crate::timestamp::{Duration, Timestamp, DAY, HOUR, MINUTE};
@@ -396,11 +395,15 @@ impl Wanted {
 
     async fn monitored_titles(&self) -> Result<Vec<(TitleKind, String)>, Error> {
         let mut out = Vec::new();
-        for (kind, table) in [(TitleKind::Movie, "movies"), (TitleKind::Series, "series")] {
+        for (kind, table) in [
+            (TitleKind::Movie, TitleTable::Movies),
+            (TitleKind::Series, TitleTable::Series),
+        ] {
             let rows = self
                 .db()
                 .query(&format!(
-                    "SELECT id FROM {table} WHERE monitored = ? ORDER BY sort_title, id"
+                    "SELECT id FROM {} WHERE monitored = ? ORDER BY sort_title, id",
+                    table.as_sql()
                 ))
                 .bind(true)
                 .fetch_all(self.db())
@@ -417,6 +420,38 @@ impl Wanted {
             TitleKind::Movie => Ok(vec![self.titles.movie_item(title).await?]),
             TitleKind::Series => self.titles.episode_items(title, None).await,
         }
+    }
+
+    /// Whether a job of `mode` (`None`: the RSS sync) has anything to do,
+    /// asked before a timer creates the job: both searches need a monitored
+    /// title, and the RSS sync also needs an indexer with `rss` on.
+    async fn has_work(&self, mode: Option<Mode>) -> Result<bool, Error> {
+        let mut monitored = false;
+        for table in [TitleTable::Movies, TitleTable::Series] {
+            let row = self
+                .db()
+                .query(&format!(
+                    "SELECT 1 FROM {} WHERE monitored = ? LIMIT 1",
+                    table.as_sql()
+                ))
+                .bind(true)
+                .fetch_optional(self.db())
+                .await?;
+            if row.is_some() {
+                monitored = true;
+                break;
+            }
+        }
+        if !monitored || mode.is_some() {
+            return Ok(monitored);
+        }
+        Ok(self
+            .indexers
+            .list_indexers()
+            .await
+            .map_err(|e| Error::Store(e.to_string()))?
+            .iter()
+            .any(reads_rss))
     }
 
     /// The `wanted-missing` job's work.
@@ -552,7 +587,7 @@ impl Wanted {
             .await
             .map_err(|e| Error::Store(e.to_string()))?
             .into_iter()
-            .filter(|i| i.row.settings.rss)
+            .filter(reads_rss)
             .collect();
         // The new items of each indexer read, by indexer index.
         let mut fresh: Vec<(usize, IndexerRelease)> = Vec::new();
@@ -1156,8 +1191,9 @@ pub fn register(scheduler: &Arc<Scheduler>, wanted: &Arc<Wanted>) -> tasks::Resu
         (KIND_CUTOFF, Some(Mode::Cutoff)),
         (KIND_RSS, None),
     ] {
+        let check = Arc::clone(wanted);
         let wanted = Arc::clone(wanted);
-        scheduler.register(Kind {
+        let kind = Kind {
             max_attempts: 1,
             no_progress: NO_PROGRESS,
             ..Kind::new(name, move |_task, rt| {
@@ -1177,6 +1213,7 @@ pub fn register(scheduler: &Arc<Scheduler>, wanted: &Arc<Wanted>) -> tasks::Resu
                             .map_err(fail)?;
                             rt.report(tasks::to_raw(&result));
                             rt.set_result(|_| tasks::to_raw(&result)).await;
+                            note_grabs(&rt, result.grabbed);
                         }
                         None => {
                             let report = {
@@ -1190,14 +1227,38 @@ pub fn register(scheduler: &Arc<Scheduler>, wanted: &Arc<Wanted>) -> tasks::Resu
                             .map_err(fail)?;
                             rt.report(tasks::to_raw(&result));
                             rt.set_result(|_| tasks::to_raw(&result)).await;
+                            note_grabs(&rt, result.grabbed);
                         }
                     }
                     Ok(())
                 })
             })
-        })?;
+        };
+        scheduler.register(kind.with_work_check(move |_| {
+            let wanted = Arc::clone(&check);
+            Box::pin(async move { wanted.has_work(mode).await.map_err(|e| e.to_string()) })
+        }))?;
     }
     Ok(())
+}
+
+/// Whether the RSS sync reads `indexer`. An indexer has no on switch of its
+/// own: `rss` is the one the sync obeys, so the work check and the run share
+/// this rule.
+fn reads_rss(indexer: &StoredIndexer) -> bool {
+    indexer.row.settings.rss
+}
+
+/// Writes the grabs to the job log: a timed run that grabbed nothing leaves
+/// no history ([`Scheduler::start_timed`]).
+fn note_grabs(rt: &Runtime, grabbed: usize) {
+    if grabbed > 0 {
+        rt.log(
+            tasks::Level::Info,
+            "grabbed releases",
+            vec![("grabbed", serde_json::json!(grabbed))],
+        );
+    }
 }
 
 /// The task kind of job kind `job`.
@@ -1209,27 +1270,39 @@ fn task_kind(job: &str) -> &'static str {
     }
 }
 
-/// Starts a wanted job of kind `job` (one of [`JOB_MISSING`],
-/// [`JOB_CUTOFF`], [`JOB_RSS`]); its key is the kind. `None` when one is
-/// already active (it is left alone, not promoted).
-pub async fn start(scheduler: &Arc<Scheduler>, job: &str) -> tasks::Result<Option<Job>> {
-    if scheduler.store().active_job(job, job).await?.is_some() {
-        return Ok(None);
+/// The one-task job of kind `job` (one of [`JOB_MISSING`], [`JOB_CUTOFF`],
+/// [`JOB_RSS`]); its key is the kind.
+pub fn job(job: &'static str) -> crate::admin::schedules::OneTaskJob {
+    crate::admin::schedules::OneTaskJob {
+        job,
+        key: job,
+        task: task_kind(job),
+        level: Priority::Background,
     }
-    let (job, _) = scheduler
-        .start_job(
-            &JobSpec {
-                kind: job.to_string(),
-                key: job.to_string(),
-                subject: None,
-                priority: Priority::Background,
-                created_by: String::new(),
-                params: None,
-            },
-            vec![NewTask::new(task_kind(job), job)],
-        )
-        .await?;
-    Ok(Some(job))
+}
+
+/// What a timer's start of a wanted job did.
+#[derive(Debug)]
+pub enum Start {
+    /// A job started, by id. It still leaves no history when it grabbed
+    /// nothing.
+    Started(String),
+    /// The last job of the kind still runs; it is left alone, not promoted.
+    Running,
+    /// Nothing to do (no monitored title, or for the RSS sync no indexer
+    /// with `rss` on): no job was created.
+    Idle,
+}
+
+/// The timer's start of the wanted job of kind `job`.
+pub async fn start(scheduler: &Arc<Scheduler>, job: &'static str) -> tasks::Result<Start> {
+    if scheduler.store().active_job(job, job).await?.is_some() {
+        return Ok(Start::Running);
+    }
+    Ok(match self::job(job).start_timed(scheduler).await? {
+        Some((job, _)) => Start::Started(job.id),
+        None => Start::Idle,
+    })
 }
 
 /// The timers: `(job kind, schedule id, label, interval)`.
@@ -1258,12 +1331,13 @@ pub fn start_timers(
     schedules: Arc<crate::admin::schedules::Registry>,
     background: &crate::platform::background::Background,
 ) {
-    for (_, id, label, every) in TIMERS {
+    for (job, id, label, every) in TIMERS {
         schedules.register(id, label, &crate::schedule::Schedule::Every(every), true);
+        schedules.set_runner(id, self::job(job).runner(Arc::clone(&scheduler)));
     }
     let token = background.token();
     let background = background.clone();
-    background.clone().spawn(async move {
+    background.clone().spawn("wanted.timers", async move {
         for (job, id, _, every) in TIMERS {
             let now = Timestamp::now();
             let first = match scheduler.store().latest_job(job, job).await {
@@ -1284,8 +1358,10 @@ pub fn start_timers(
                     let schedules = Arc::clone(&records);
                     async move {
                         match start(&scheduler, job).await {
-                            Ok(Some(_)) => schedules.ran(id),
-                            Ok(None) => tracing::debug!(job, "wanted: the last job still runs"),
+                            Ok(Start::Started(_) | Start::Idle) => schedules.ran(id),
+                            Ok(Start::Running) => {
+                                tracing::debug!(job, "wanted: the last job still runs")
+                            }
                             Err(e) => {
                                 tracing::warn!(job, error = %e, "wanted: cannot start the job")
                             }

@@ -473,6 +473,18 @@ fn registry() -> Vec<Setting> {
         .max(100)
         .writable(),
         setting(
+            "admin.settings.playback.media_cache_bytes",
+            "Media cache size",
+            "playback",
+            SettingType::Integer,
+            "The memory, in bytes, that kownip may use to keep media files ready between requests. When it is full, the files used least recently go first. A file that alone needs more is still played, and is the only one kept. Default 1 GiB (1073741824). Applies after a restart.",
+        )
+        .startup()
+        .writable()
+        .default_value("1073741824")
+        .min(1)
+        .advanced(),
+        setting(
             "admin.settings.server.name",
             "Server name",
             "server",
@@ -499,6 +511,60 @@ fn registry() -> Vec<Setting> {
         )
         .default_value(crate::platform::http::client_addr::DEFAULT_TRUSTED_PROXIES)
         .writable(),
+        setting(
+            "admin.settings.server.tls",
+            "HTTPS",
+            "server",
+            SettingType::Enum,
+            "Serve HTTPS and HTTP/2 on a port of its own, with your certificate. The HTTP port stays on. Browsers show a warning, and passkeys do not work, when the browser does not trust the certificate. Applies after a restart.",
+        )
+        .startup()
+        .writable()
+        .default_value("false")
+        .options(&["true", "false"]),
+        setting(
+            "admin.settings.server.tls_port",
+            "HTTPS port",
+            "server",
+            SettingType::Integer,
+            "The port HTTPS uses. It must differ from the HTTP port. Applies after a restart.",
+        )
+        .startup()
+        .writable()
+        .default_value("8443")
+        .min(1)
+        .max(65535),
+        setting(
+            "admin.settings.server.tls_cert",
+            "Certificate file",
+            "server",
+            SettingType::Path,
+            "The full path of the certificate, a PEM file with the server's certificate first and the intermediate ones after it. kownip reads a renewed file within a minute. A new path applies after a restart.",
+        )
+        .startup()
+        .writable()
+        .default_value(""),
+        setting(
+            "admin.settings.server.tls_key",
+            "Private key file",
+            "server",
+            SettingType::Path,
+            "The full path of the certificate's private key, a PEM file without a password. kownip reads a renewed file within a minute. A new path applies after a restart.",
+        )
+        .startup()
+        .writable()
+        .default_value(""),
+        setting(
+            "admin.settings.server.tls_redirect",
+            "Send HTTP to HTTPS",
+            "server",
+            SettingType::Enum,
+            "Answer requests on the HTTP port with a redirect to HTTPS. This computer and trusted proxies still use HTTP. Other apps with an http:// link to this server need a certificate they trust, or a new https:// link. No effect while HTTPS is off. Applies after a restart.",
+        )
+        .startup()
+        .writable()
+        .default_value("false")
+        .options(&["true", "false"]),
         setting(
             "admin.settings.metrics.token",
             "Metrics token",
@@ -949,7 +1015,7 @@ fn registry() -> Vec<Setting> {
             "Secure sign-in cookie",
             "accounts",
             SettingType::Enum,
-            "Whether the sign-in cookie is marked Secure; set true behind a TLS proxy.",
+            "Whether the sign-in cookie of the HTTP port is marked Secure. Set true when a proxy in front of kownip serves HTTPS. The cookie of kownip's own HTTPS port is always Secure.",
         )
         .startup()
         .writable()
@@ -1064,7 +1130,7 @@ fn registry() -> Vec<Setting> {
             "Requests need approval",
             "acquisition",
             SettingType::Enum,
-            "Whether a request from a user who is not an administrator waits for an administrator to approve it before moss searches; an administrator's request never waits.",
+            "Whether a request from a user who is not an administrator waits for an administrator to approve it before kownip searches; an administrator's request never waits.",
         )
         .default_value("true")
         .options(&["true", "false"])
@@ -1074,7 +1140,7 @@ fn registry() -> Vec<Setting> {
             "Write .strm files",
             "export",
             SettingType::Enum,
-            "Whether moss writes a .strm file for each library file into the export folder, so a media server such as Jellyfin, Emby or Kodi can play it through moss. Turning it off leaves the folder as it is.",
+            "Whether kownip writes a .strm file for each library file into the export folder, so a media server such as Jellyfin, Emby or Kodi can play it through kownip. Turning it off leaves the folder as it is.",
         )
         .default_value("false")
         .options(&["true", "false"])
@@ -1084,7 +1150,7 @@ fn registry() -> Vec<Setting> {
             "Export folder",
             "export",
             SettingType::Path,
-            "The absolute folder the .strm files go in. It must not be inside a library folder or the data folder, and no library folder may be inside it. moss only writes into an empty folder or one it made; changing it leaves the old folder as it is.",
+            "The absolute folder the .strm files go in. It must not be inside a library folder or the data folder, and no library folder may be inside it. kownip only writes into an empty folder or one it made; changing it leaves the old folder as it is.",
         )
         .writable(),
         setting(
@@ -1100,7 +1166,7 @@ fn registry() -> Vec<Setting> {
             "Export base URL",
             "export",
             SettingType::Str,
-            "The URL the .strm files start with, as the media server reaches moss. Empty uses the public URL.",
+            "The URL the .strm files start with, as the media server reaches kownip. Empty uses the public URL.",
         )
         .writable(),
         setting(
@@ -1108,7 +1174,7 @@ fn registry() -> Vec<Setting> {
             "Files to export",
             "export",
             SettingType::Enum,
-            "on_demand writes a .strm only for files moss streams on demand (Usenet, torrents); add the library folder and the export folder to one media server library. all writes one for every file, for a media server that cannot reach moss's disks.",
+            "on_demand writes a .strm only for files kownip streams on demand (Usenet, torrents); add the library folder and the export folder to one media server library. all writes one for every file, for a media server that cannot reach kownip's disks.",
         )
         .default_value("on_demand")
         .options(&["on_demand", "all"])
@@ -1118,7 +1184,7 @@ fn registry() -> Vec<Setting> {
             "WebDAV share",
             "export",
             SettingType::Enum,
-            "Whether moss serves the libraries as a read-only WebDAV share at <public URL>/dav/library/, for video players and file managers. Sign in with any user name and an access key's secret as the password; the share shows what the key's user may see. Use it over HTTPS only: over plain HTTP the secret crosses the network readable. Off, /dav/ does not exist.",
+            "Whether kownip serves the libraries as a read-only WebDAV share at <public URL>/dav/library/, for video players and file managers. Sign in with any user name and an access key's secret as the password; the share shows what the key's user may see. Use it over HTTPS only: over plain HTTP the secret crosses the network readable. Off, /dav/ does not exist.",
         )
         .default_value("false")
         .options(&["true", "false"])
@@ -1128,7 +1194,7 @@ fn registry() -> Vec<Setting> {
             "NFS export",
             "export",
             SettingType::Enum,
-            "Whether moss serves the libraries as a read-only NFSv3 export on 127.0.0.1, for a mount on this machine. It shows what the mount key's user may see. Turning it on needs a mount key; turning it off stops the listener and every connection at once.",
+            "Whether kownip serves the libraries as a read-only NFSv3 export on 127.0.0.1, for a mount on this machine. It shows what the mount key's user may see. Turning it on needs a mount key; turning it off stops the listener and every connection at once.",
         )
         .default_value("false")
         .options(&["true", "false"])
@@ -1276,7 +1342,9 @@ impl Setting {
             }
             SettingType::Path
                 if self.key == "KOWNIP_EXPORT_STRM_DIR"
-                    || self.key == "KOWNIP_EXPORT_MOUNT_PATH" =>
+                    || self.key == "KOWNIP_EXPORT_MOUNT_PATH"
+                    || self.key == crate::platform::tls::CERT
+                    || self.key == crate::platform::tls::KEY =>
             {
                 let dir = raw.trim();
                 if !dir.is_empty() && !std::path::Path::new(dir).is_absolute() {
@@ -1509,6 +1577,7 @@ pub(super) fn apply_value(cfg: &mut Config, key: &str, v: &SettingValue) {
             cfg.ffmpeg_explicit = !text.is_empty();
         }
         "KOWNIP_TRANSCODE_CACHE_BYTES" => cfg.transcode_cache_bytes = int,
+        "KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES" => cfg.media_cache_bytes = int,
         "KOWNIP_ACCOUNTS_SESSION_TTL" => {
             let mut d = Duration::parse(text).unwrap_or_default();
             if d.nanos() == 0 {
@@ -1533,6 +1602,13 @@ pub(super) fn apply_value(cfg: &mut Config, key: &str, v: &SettingValue) {
         "KOWNIP_SERVER_NAME" => cfg.server_name = text.to_string(),
         "KOWNIP_SERVER_PUBLIC_URL" => cfg.public_url = text.to_string(),
         "KOWNIP_SERVER_TRUSTED_PROXIES" => cfg.trusted_proxies = text.to_string(),
+        "KOWNIP_SERVER_TLS" => cfg.tls = text == "true",
+        "KOWNIP_SERVER_TLS_PORT" => {
+            cfg.tls_port = u16::try_from(int).unwrap_or(crate::platform::tls::DEFAULT_PORT)
+        }
+        "KOWNIP_SERVER_TLS_CERT" => cfg.tls_cert = text.to_string(),
+        "KOWNIP_SERVER_TLS_KEY" => cfg.tls_key = text.to_string(),
+        "KOWNIP_SERVER_TLS_REDIRECT" => cfg.tls_redirect = text == "true",
         "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE" => cfg.library_scan_schedule = text.to_string(),
         "KOWNIP_MEDIA_DIR" => cfg.media_dir = text.to_string(),
         "KOWNIP_EXPORT_STRM_ENABLED" => cfg.export_strm_enabled = text == "true",
@@ -1725,9 +1801,15 @@ mod tests {
             "KOWNIP_PLAYBACK_AUDIO_USE_DEFAULT_TRACK",
             "KOWNIP_PLAYBACK_RESUME_MIN_PERCENT",
             "KOWNIP_PLAYBACK_RESUME_MAX_PERCENT",
+            "KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES",
             "KOWNIP_SERVER_NAME",
             "KOWNIP_SERVER_PUBLIC_URL",
             "KOWNIP_SERVER_TRUSTED_PROXIES",
+            "KOWNIP_SERVER_TLS",
+            "KOWNIP_SERVER_TLS_PORT",
+            "KOWNIP_SERVER_TLS_CERT",
+            "KOWNIP_SERVER_TLS_KEY",
+            "KOWNIP_SERVER_TLS_REDIRECT",
             "KOWNIP_METRICS_TOKEN",
             "KOWNIP_SERVER_TIMEZONE",
             "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE",
@@ -1833,6 +1915,12 @@ mod tests {
             "KOWNIP_METADATA_TMDB_API_KEY",
             "KOWNIP_METADATA_TVDB_API_KEY",
             "KOWNIP_SERVER_TRUSTED_PROXIES",
+            "KOWNIP_SERVER_TLS",
+            "KOWNIP_SERVER_TLS_PORT",
+            "KOWNIP_SERVER_TLS_CERT",
+            "KOWNIP_SERVER_TLS_KEY",
+            "KOWNIP_SERVER_TLS_REDIRECT",
+            "KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES",
             "KOWNIP_METRICS_TOKEN",
             "KOWNIP_EXPORT_STRM_ENABLED",
             "KOWNIP_EXPORT_STRM_DIR",
@@ -2063,8 +2151,8 @@ mod tests {
         }
         // The public URL applies live, so it is not a start-up setting. The
         // intro and credits settings (detection, new episodes and the three community
-        // sources) are read at start.
-        assert_eq!(settings().iter().filter(|s| s.startup).count(), 18);
+        // sources) are read at start, and so is the media cache size.
+        assert_eq!(settings().iter().filter(|s| s.startup).count(), 24);
     }
 
     #[test]
@@ -2080,6 +2168,12 @@ mod tests {
             ("KOWNIP_ACCOUNTS_SESSION_MAX_AGE", "48h"),
             ("KOWNIP_ACCOUNTS_COOKIE_SECURE", "true"),
             ("KOWNIP_SERVER_PUBLIC_URL", "https://media.example.com"),
+            ("KOWNIP_SERVER_TLS", "true"),
+            ("KOWNIP_SERVER_TLS_PORT", "9443"),
+            ("KOWNIP_SERVER_TLS_CERT", "/etc/ssl/cert.pem"),
+            ("KOWNIP_SERVER_TLS_KEY", "/etc/ssl/key.pem"),
+            ("KOWNIP_SERVER_TLS_REDIRECT", "true"),
+            ("KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES", "536870912"),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -2096,6 +2190,11 @@ mod tests {
         assert_eq!(got.auth_session_max_age, 48 * HOUR);
         assert!(got.cookie_secure);
         assert_eq!(got.public_url, "https://media.example.com");
+        assert!(got.tls && got.tls_redirect);
+        assert_eq!(got.tls_port, 9443);
+        assert_eq!(got.tls_cert, "/etc/ssl/cert.pem");
+        assert_eq!(got.tls_key, "/etc/ssl/key.pem");
+        assert_eq!(got.media_cache_bytes, 512 << 20);
     }
 
     #[test]
@@ -2117,6 +2216,7 @@ mod tests {
             "KOWNIP_PLAYBACK_LINK_TTL",
             "KOWNIP_TRANSCODE_FFMPEG_PATH",
             "KOWNIP_TRANSCODE_CACHE_BYTES",
+            "KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES",
             "KOWNIP_SERVER_CONFIG",
             "KOWNIP_TRANSCODE_MAX_CONCURRENT",
             "KOWNIP_TRANSCODE_HWACCEL_DEVICE",

@@ -167,23 +167,6 @@ impl Scheduler {
     /// How often the history prune runs when its schedule plans no time.
     pub const PRUNE_EVERY: Duration = Duration(HOUR.0);
 
-    /// Prunes finished jobs, tasks and log lines by `policy` once. The app's
-    /// `tasks.prune` timer calls it, reading the policy at each pass.
-    pub async fn prune_history(&self, policy: super::PrunePolicy) {
-        match self.store().prune(policy).await {
-            Ok(result) if result.jobs + result.tasks + result.logs > 0 => {
-                tracing::info!(
-                    jobs = result.jobs,
-                    tasks = result.tasks,
-                    log_lines = result.logs,
-                    "tasks: pruned history"
-                );
-            }
-            Ok(_) => {}
-            Err(e) => tracing::warn!(error = %e, "tasks: prune failed"),
-        }
-    }
-
     /// The configured lane sizes this scheduler resolves.
     pub fn lane_sizes(&self) -> std::collections::BTreeMap<String, i64> {
         let _ = LaneSizes::default();

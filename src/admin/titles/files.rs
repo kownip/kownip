@@ -9,8 +9,9 @@
 //! - `POST /api/v1/admin/history/{id}/failed`: mark a download failed.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
-use axum::extract::Request;
+use axum::extract::{Path, Request, State};
 use axum::response::Response;
 use base64::Engine as _;
 use http::StatusCode;
@@ -18,7 +19,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value as Json};
 
 use super::store::{FileRow, Kind};
-use super::{id_param, not_found, present, store_error, Handler};
+use super::{not_found, present, store_error, Handler};
 use crate::acquisition::grab::state as grab_state;
 use crate::acquisition::usenet_health::{self, CheckError, Health};
 use crate::catalog::history::{self, event, Record};
@@ -131,6 +132,8 @@ struct HistoryBody<'a> {
     episode: Option<Json>,
     source_title: Option<&'a str>,
     quality: Option<&'a str>,
+    /// The quality's display name, beside its key.
+    quality_name: Option<&'static str>,
     grab_id: Option<&'a str>,
     data: &'a Json,
     created_at: Timestamp,
@@ -146,6 +149,10 @@ fn history_body(r: &Record) -> HistoryBody<'_> {
             .map(|e| json!({ "id": e.id, "season": e.season, "number": e.number })),
         source_title: r.source_title.as_deref(),
         quality: r.quality.as_deref(),
+        quality_name: r
+            .quality
+            .as_deref()
+            .and_then(crate::release::Quality::name_of_key),
         grab_id: r.grab_id.as_deref(),
         data: &r.data,
         created_at: Timestamp(r.created_at),
@@ -262,324 +269,332 @@ impl Handler {
             .collect();
         Ok(json!({ "items": items }))
     }
+}
 
-    /// Checks a Usenet stream file now and answers its new health. Misses
-    /// follow the two-in-a-row rule: one gives `suspect`, not an action.
-    /// A removed file answers `health: null`.
-    pub(super) async fn health_check(&self, request: Request) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        let Some(health) = &self.health else {
-            return Err(not_found("file", &id));
-        };
-        match health.check_now(&id).await {
-            Ok(h) => Ok(api::write_json(
-                StatusCode::OK,
-                &json!({ "file_id": id, "health": h }),
-            )),
-            Err(CheckError::NotFound) => {
-                Err(api::not_found("file", &id, "no live Usenet stream file has this id").into())
-            }
-            Err(CheckError::Busy) => Err(api::Error::new(
-                ErrorCode::AlreadyRunning,
-                "a health check of this file is running",
-            )
-            .into()),
-            Err(CheckError::Db(e)) => Err(Failure::internal(e)),
+/// Checks a Usenet stream file now and answers its new health. Misses
+/// follow the two-in-a-row rule: one gives `suspect`, not an action.
+/// A removed file answers `health: null`.
+pub(super) async fn health_check(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    let Some(health) = &h.health else {
+        return Err(not_found("file", &id));
+    };
+    match health.check_now(&id).await {
+        Ok(h) => Ok(api::write_json(
+            StatusCode::OK,
+            &json!({ "file_id": id, "health": h }),
+        )),
+        Err(CheckError::NotFound) => {
+            Err(api::not_found("file", &id, "no live Usenet stream file has this id").into())
         }
+        Err(CheckError::Busy) => Err(api::Error::new(
+            ErrorCode::AlreadyRunning,
+            "a health check of this file is running",
+        )
+        .into()),
+        Err(CheckError::Db(e)) => Err(Failure::internal(e)),
     }
+}
 
-    pub(super) async fn list_files(
-        &self,
-        request: Request,
-        kind: Kind,
-    ) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        let body = self.files_json(kind, &id).await?;
-        Ok(api::write_json(StatusCode::OK, &body))
+pub(super) async fn list_files(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+    kind: Kind,
+) -> Result<Response, Failure> {
+    let body = h.files_json(kind, &id).await?;
+    Ok(api::write_json(StatusCode::OK, &body))
+}
+
+pub(super) async fn patch_file(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let (kind, title_id) = h
+        .store
+        .file_title(&id)
+        .await
+        .map_err(store_error("file", &id))?;
+    let body: FilePatch = api::decode_json(request).await?;
+    if body.quality.is_none() && body.languages.is_none() && body.release_group.is_none() {
+        return Err(invalid(
+            "quality",
+            Expected::String,
+            Got::Missing,
+            "send at least one of quality, languages and release_group".into(),
+        ));
     }
-
-    pub(super) async fn patch_file(&self, request: Request) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        let (kind, title_id) = self
-            .store
-            .file_title(&id)
-            .await
-            .map_err(store_error("file", &id))?;
-        let body: FilePatch = api::decode_json(request).await?;
-        if body.quality.is_none() && body.languages.is_none() && body.release_group.is_none() {
-            return Err(invalid(
-                "quality",
-                Expected::String,
-                Got::Missing,
-                "send at least one of quality, languages and release_group".into(),
-            ));
-        }
-        if let Some(q) = &body.quality {
-            if Quality::from_key(q).is_none() {
-                let keys: Vec<&'static str> = Quality::all().map(Quality::key).collect();
-                return Err(Invalid::new("quality", Expected::OneOf, Got::Unknown)
-                    .allowed(keys)
-                    .error(ErrorCode::InvalidRequest, "quality must be a quality key")
-                    .into());
-            }
-        }
-        let mut languages: Option<Vec<String>> = None;
-        if let Some(list) = &body.languages {
-            let mut out: Vec<String> = Vec::with_capacity(list.len());
-            for l in list {
-                let Some(known) = LANGUAGES.iter().find(|k| k.eq_ignore_ascii_case(l.trim()))
-                else {
-                    return Err(Invalid::new("languages", Expected::OneOf, Got::Unknown)
-                        .allowed(LANGUAGES.iter().copied())
-                        .error(
-                            ErrorCode::InvalidRequest,
-                            format!("{l:?} is not a known language"),
-                        )
-                        .into());
-                };
-                if !out.iter().any(|o| o == known) {
-                    out.push(known.to_string());
-                }
-            }
-            languages = Some(out);
-        }
-        let group: Option<Option<String>> = body
-            .release_group
-            .map(|g| g.map(|g| g.trim().to_string()).filter(|g| !g.is_empty()));
-        let catalog = self.catalog()?;
-        catalog
-            .set_file_quality(
-                &id,
-                body.quality.as_deref(),
-                languages.as_deref(),
-                group.as_ref().map(|g| g.as_deref()),
-            )
-            .await
-            .map_err(|e| match e {
-                crate::catalog::Error::NotFound => not_found("file", &id),
-                other => Failure::internal(other),
-            })?;
-        let files = self.files_json(kind, &title_id).await?;
-        let item = files["items"]
-            .as_array()
-            .and_then(|items| items.iter().find(|f| f["id"] == id.as_str()))
-            .cloned()
-            .ok_or_else(|| not_found("file", &id))?;
-        Ok(api::write_json(StatusCode::OK, &item))
-    }
-
-    pub(super) async fn delete_files(&self, request: Request) -> Result<Response, Failure> {
-        #[derive(Deserialize)]
-        struct Body {
-            #[serde(default)]
-            ids: Vec<String>,
-        }
-        let body: Body = api::decode_json(request).await?;
-        let mut ids: Vec<String> = Vec::with_capacity(body.ids.len());
-        for id in body.ids {
-            let id = id.trim().to_string();
-            if !id.is_empty() && !ids.contains(&id) {
-                ids.push(id);
-            }
-        }
-        if ids.is_empty() || ids.len() > MAX_DELETE_FILES {
-            let got = if ids.is_empty() {
-                Got::Missing
-            } else {
-                Got::TooLong
-            };
-            return Err(Invalid::new("ids", Expected::List, got)
-                .range(1, MAX_DELETE_FILES)
-                .error(
-                    ErrorCode::InvalidRequest,
-                    format!("ids must hold 1 to {MAX_DELETE_FILES} file ids"),
-                )
+    if let Some(q) = &body.quality {
+        if Quality::from_key(q).is_none() {
+            let keys: Vec<&'static str> = Quality::all().map(Quality::key).collect();
+            return Err(Invalid::new("quality", Expected::OneOf, Got::Unknown)
+                .allowed(keys)
+                .error(ErrorCode::InvalidRequest, "quality must be a quality key")
                 .into());
         }
-        let catalog = self.catalog()?;
-        // Every file must be live, and every library writable, before any
-        // file goes.
-        let mut files = Vec::with_capacity(ids.len());
-        let mut unknown = Vec::new();
-        for id in &ids {
-            match catalog.get_video_file(id).await {
-                Ok(f) if !f.removed() => files.push(f),
-                Ok(_) | Err(crate::catalog::Error::NotFound) => unknown.push(id.clone()),
-                Err(e) => return Err(Failure::internal(e)),
+    }
+    let mut languages: Option<Vec<String>> = None;
+    if let Some(list) = &body.languages {
+        let mut out: Vec<String> = Vec::with_capacity(list.len());
+        for l in list {
+            let Some(known) = LANGUAGES.iter().find(|k| k.eq_ignore_ascii_case(l.trim())) else {
+                return Err(Invalid::new("languages", Expected::OneOf, Got::Unknown)
+                    .allowed(LANGUAGES.iter().copied())
+                    .error(
+                        ErrorCode::InvalidRequest,
+                        format!("{l:?} is not a known language"),
+                    )
+                    .into());
+            };
+            if !out.iter().any(|o| o == known) {
+                out.push(known.to_string());
             }
         }
-        if !unknown.is_empty() {
-            return Err(api::not_found(
-                "file",
-                &unknown[0],
-                format!("no live file has the id {}", unknown.join(", ")),
+        languages = Some(out);
+    }
+    let group: Option<Option<String>> = body
+        .release_group
+        .map(|g| g.map(|g| g.trim().to_string()).filter(|g| !g.is_empty()));
+    let catalog = h.catalog()?;
+    catalog
+        .set_file_quality(
+            &id,
+            body.quality.as_deref(),
+            languages.as_deref(),
+            group.as_ref().map(|g| g.as_deref()),
+        )
+        .await
+        .map_err(|e| match e {
+            crate::catalog::Error::NotFound => not_found("file", &id),
+            other => Failure::internal(other),
+        })?;
+    let files = h.files_json(kind, &title_id).await?;
+    let item = files["items"]
+        .as_array()
+        .and_then(|items| items.iter().find(|f| f["id"] == id.as_str()))
+        .cloned()
+        .ok_or_else(|| not_found("file", &id))?;
+    Ok(api::write_json(StatusCode::OK, &item))
+}
+
+pub(super) async fn delete_files(
+    State(h): State<Arc<Handler>>,
+    request: Request,
+) -> Result<Response, Failure> {
+    #[derive(Deserialize)]
+    struct Body {
+        #[serde(default)]
+        ids: Vec<String>,
+    }
+    let body: Body = api::decode_json(request).await?;
+    let mut ids: Vec<String> = Vec::with_capacity(body.ids.len());
+    for id in body.ids {
+        let id = id.trim().to_string();
+        if !id.is_empty() && !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    if ids.is_empty() || ids.len() > MAX_DELETE_FILES {
+        let got = if ids.is_empty() {
+            Got::Missing
+        } else {
+            Got::TooLong
+        };
+        return Err(Invalid::new("ids", Expected::List, got)
+            .range(1, MAX_DELETE_FILES)
+            .error(
+                ErrorCode::InvalidRequest,
+                format!("ids must hold 1 to {MAX_DELETE_FILES} file ids"),
             )
-            .with_details(json!({ "resource": "file", "id": unknown[0], "unknown_ids": unknown }))
+            .into());
+    }
+    let catalog = h.catalog()?;
+    // Every file must be live, and every library writable, before any
+    // file goes.
+    let mut files = Vec::with_capacity(ids.len());
+    let mut unknown = Vec::new();
+    for id in &ids {
+        match catalog.get_video_file(id).await {
+            Ok(f) if !f.removed() => files.push(f),
+            Ok(_) | Err(crate::catalog::Error::NotFound) => unknown.push(id.clone()),
+            Err(e) => return Err(Failure::internal(e)),
+        }
+    }
+    if !unknown.is_empty() {
+        return Err(api::not_found(
+            "file",
+            &unknown[0],
+            format!("no live file has the id {}", unknown.join(", ")),
+        )
+        .with_details(json!({ "resource": "file", "id": unknown[0], "unknown_ids": unknown }))
+        .into());
+    }
+    let mut roots: HashMap<String, String> = HashMap::new();
+    for f in &files {
+        if roots.contains_key(&f.library_id) {
+            continue;
+        }
+        let library = catalog
+            .get_library(&f.library_id)
+            .await
+            .map_err(Failure::internal)?;
+        if !crate::catalog::libraries::can_delete_files(&library.root_path) {
+            return Err(api::error(
+                ErrorCode::FilesNotWritable,
+                "the server cannot write to the library's folder, so it cannot delete its files",
+            )
             .into());
         }
-        let mut roots: HashMap<String, String> = HashMap::new();
-        for f in &files {
-            if roots.contains_key(&f.library_id) {
+        roots.insert(f.library_id.clone(), library.root_path);
+    }
+    let mut deleted = Vec::new();
+    let mut missing = Vec::new();
+    let mut failed = Vec::new();
+    for f in files {
+        let root = roots.get(&f.library_id).cloned().unwrap_or_default();
+        let removed = crate::catalog::libraries::delete_catalog_file(
+            catalog,
+            h.invalidator.as_ref(),
+            &root,
+            &f.id,
+            &f.rel_path,
+        )
+        .await;
+        match &removed {
+            Removed::Failed(reason) => {
+                failed.push(DeleteFailure {
+                    id: f.id.clone(),
+                    reason: reason.clone(),
+                });
                 continue;
             }
-            let library = catalog
-                .get_library(&f.library_id)
-                .await
-                .map_err(Failure::internal)?;
-            if !crate::catalog::libraries::can_delete_files(&library.root_path) {
-                return Err(api::error(
-                    ErrorCode::FilesNotWritable,
-                    "the server cannot write to the library's folder, so it cannot delete its files",
-                )
-                .into());
-            }
-            roots.insert(f.library_id.clone(), library.root_path);
+            Removed::Deleted => deleted.push(f.id.clone()),
+            Removed::Missing => missing.push(f.id.clone()),
         }
-        let mut deleted = Vec::new();
-        let mut missing = Vec::new();
-        let mut failed = Vec::new();
-        for f in files {
-            let root = roots.get(&f.library_id).cloned().unwrap_or_default();
-            let removed = crate::catalog::libraries::delete_catalog_file(
-                catalog,
-                self.invalidator.as_ref(),
-                &root,
-                &f.id,
-                &f.rel_path,
-            )
-            .await;
-            match &removed {
-                Removed::Failed(reason) => {
-                    failed.push(DeleteFailure {
-                        id: f.id.clone(),
-                        reason: reason.clone(),
-                    });
-                    continue;
-                }
-                Removed::Deleted => deleted.push(f.id.clone()),
-                Removed::Missing => missing.push(f.id.clone()),
-            }
-            let facts = history::file_facts(self.store.db(), &f.id)
-                .await
-                .ok()
-                .flatten();
-            if let Some(facts) = facts {
-                history::file_deleted(self.store.db(), &facts).await;
-            }
-        }
-        Ok(api::write_json(
-            StatusCode::OK,
-            &json!({ "deleted": deleted, "missing": missing, "failed": failed }),
-        ))
-    }
-
-    pub(super) async fn list_history(
-        &self,
-        request: Request,
-        kind: Kind,
-    ) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        let query = Query::parse(request.uri().query().unwrap_or_default())?;
-        let limit = match query.get("limit").filter(|l| !l.is_empty()) {
-            None => DEFAULT_HISTORY_LIMIT,
-            Some(raw) => {
-                let n: i64 = raw.parse().map_err(|_| limit_error(Got::NotANumber))?;
-                if !(1..=MAX_HISTORY_LIMIT).contains(&n) {
-                    return Err(limit_error(Got::OutOfRange));
-                }
-                n
-            }
-        };
-        let after = match query.get("cursor").filter(|c| !c.is_empty()) {
-            Some(raw) => Some(parse_cursor(raw)?),
-            None => None,
-        };
-        let episode = query
-            .get("episode_id")
-            .filter(|e| !e.is_empty())
-            .map(str::to_string);
-        self.store
-            .title_profile(kind, &id)
+        let facts = history::file_facts(h.store.db(), &f.id)
             .await
-            .map_err(store_error(kind.resource(), &id))?;
-        let title_kind = match kind {
-            Kind::Series => crate::catalog::TITLE_SERIES,
-            Kind::Movie => crate::catalog::TITLE_MOVIE,
-        };
-        let mut page = history::page(
-            self.store.db(),
-            title_kind,
-            &id,
-            episode.as_deref(),
-            after.as_ref().map(|(at, id)| (*at, id.as_str())),
-            limit + 1,
+            .ok()
+            .flatten();
+        if let Some(facts) = facts {
+            history::file_deleted(h.store.db(), &facts).await;
+        }
+    }
+    Ok(api::write_json(
+        StatusCode::OK,
+        &json!({ "deleted": deleted, "missing": missing, "failed": failed }),
+    ))
+}
+
+pub(super) async fn list_history(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+    request: Request,
+    kind: Kind,
+) -> Result<Response, Failure> {
+    let query = Query::parse(request.uri().query().unwrap_or_default())?;
+    let limit = match query.get("limit").filter(|l| !l.is_empty()) {
+        None => DEFAULT_HISTORY_LIMIT,
+        Some(raw) => {
+            let n: i64 = raw.parse().map_err(|_| limit_error(Got::NotANumber))?;
+            if !(1..=MAX_HISTORY_LIMIT).contains(&n) {
+                return Err(limit_error(Got::OutOfRange));
+            }
+            n
+        }
+    };
+    let after = match query.get("cursor").filter(|c| !c.is_empty()) {
+        Some(raw) => Some(parse_cursor(raw)?),
+        None => None,
+    };
+    let episode = query
+        .get("episode_id")
+        .filter(|e| !e.is_empty())
+        .map(str::to_string);
+    h.store
+        .title_profile(kind, &id)
+        .await
+        .map_err(store_error(kind.resource(), &id))?;
+    let title_kind = match kind {
+        Kind::Series => crate::catalog::TITLE_SERIES,
+        Kind::Movie => crate::catalog::TITLE_MOVIE,
+    };
+    let mut page = history::page(
+        h.store.db(),
+        title_kind,
+        &id,
+        episode.as_deref(),
+        after.as_ref().map(|(at, id)| (*at, id.as_str())),
+        limit + 1,
+    )
+    .await
+    .map_err(Failure::internal)?;
+    let next_cursor = if page.len() as i64 > limit {
+        page.truncate(limit as usize);
+        page.last().map(history_cursor)
+    } else {
+        None
+    };
+    let items: Vec<HistoryBody> = page.iter().map(history_body).collect();
+    Ok(api::write_json(
+        StatusCode::OK,
+        &json!({ "items": items, "next_cursor": next_cursor }),
+    ))
+}
+
+pub(super) async fn mark_failed(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    let record = history::get(h.store.db(), &id)
+        .await
+        .map_err(Failure::internal)?
+        .ok_or_else(|| not_found("history", &id))?;
+    let not_failable = |why: &str| -> Failure {
+        api::conflict(ErrorCode::HistoryNotFailable, why.to_string())
+            .with_details(json!({ "event": record.event }))
+            .into()
+    };
+    if record.event != event::GRABBED && record.event != event::IMPORTED {
+        return Err(not_failable(
+            "only a grabbed or imported row can be marked failed",
+        ));
+    }
+    let Some(grab_id) = record.grab_id.as_deref() else {
+        return Err(not_failable("the row belongs to no download"));
+    };
+    let grab = h
+        .grabs
+        .get(grab_id)
+        .await
+        .map_err(Failure::internal)?
+        .ok_or_else(|| not_failable("the download is no longer known"))?;
+    if grab.state == grab_state::FAILED {
+        return Err(not_failable("the download is already marked failed"));
+    }
+    let now = Timestamp::now();
+    h.blocklist
+        .add(
+            &grab.release_title,
+            grab.info_hash.as_deref(),
+            grab.protocol,
+            grab.indexer_id.as_deref(),
+            Some(&grab.id),
+            MARKED_FAILED,
+            now,
         )
         .await
         .map_err(Failure::internal)?;
-        let next_cursor = if page.len() as i64 > limit {
-            page.truncate(limit as usize);
-            page.last().map(history_cursor)
-        } else {
-            None
-        };
-        let items: Vec<HistoryBody> = page.iter().map(history_body).collect();
-        Ok(api::write_json(
-            StatusCode::OK,
-            &json!({ "items": items, "next_cursor": next_cursor }),
-        ))
+    h.grabs
+        .set_state(&grab.id, grab_state::FAILED, Some(MARKED_FAILED), now)
+        .await
+        .map_err(Failure::internal)?;
+    history::download_failed(h.store.db(), &grab, MARKED_FAILED, true).await;
+    if let Some(events) = &h.events {
+        events.failed(&grab.id, MARKED_FAILED, true, false).await;
     }
-
-    pub(super) async fn mark_failed(&self, request: Request) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        let record = history::get(self.store.db(), &id)
-            .await
-            .map_err(Failure::internal)?
-            .ok_or_else(|| not_found("history", &id))?;
-        let not_failable = |why: &str| -> Failure {
-            api::conflict(ErrorCode::HistoryNotFailable, why.to_string())
-                .with_details(json!({ "event": record.event }))
-                .into()
-        };
-        if record.event != event::GRABBED && record.event != event::IMPORTED {
-            return Err(not_failable(
-                "only a grabbed or imported row can be marked failed",
-            ));
-        }
-        let Some(grab_id) = record.grab_id.as_deref() else {
-            return Err(not_failable("the row belongs to no download"));
-        };
-        let grab = self
-            .grabs
-            .get(grab_id)
-            .await
-            .map_err(Failure::internal)?
-            .ok_or_else(|| not_failable("the download is no longer known"))?;
-        if grab.state == grab_state::FAILED {
-            return Err(not_failable("the download is already marked failed"));
-        }
-        let now = Timestamp::now();
-        self.blocklist
-            .add(
-                &grab.release_title,
-                grab.info_hash.as_deref(),
-                grab.protocol,
-                grab.indexer_id.as_deref(),
-                Some(&grab.id),
-                MARKED_FAILED,
-                now,
-            )
-            .await
-            .map_err(Failure::internal)?;
-        self.grabs
-            .set_state(&grab.id, grab_state::FAILED, Some(MARKED_FAILED), now)
-            .await
-            .map_err(Failure::internal)?;
-        history::download_failed(self.store.db(), &grab, MARKED_FAILED, true).await;
-        if let Some(events) = &self.events {
-            events.failed(&grab.id, MARKED_FAILED, true, false).await;
-        }
-        let mut response = Response::new(axum::body::Body::empty());
-        *response.status_mut() = StatusCode::NO_CONTENT;
-        Ok(response)
-    }
+    let mut response = Response::new(axum::body::Body::empty());
+    *response.status_mut() = StatusCode::NO_CONTENT;
+    Ok(response)
 }

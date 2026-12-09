@@ -5,13 +5,14 @@
 
 use std::sync::Arc;
 
-use axum::extract::Request;
+use axum::extract::{Request, State};
 use axum::response::Response;
 use base64::Engine as _;
 use http::{header, HeaderMap, HeaderValue, StatusCode};
 use serde_json::{json, Value};
 
-use super::{add, Deps, Level};
+use super::oidc::provider_off;
+use super::{Deps, Level};
 use crate::accounts::oidc::claims::{self, Scope};
 use crate::accounts::oidc::clients::{Client, ClientError, Clients};
 use crate::accounts::oidc::flow::GrantError;
@@ -38,39 +39,12 @@ pub(super) fn routes(mux: &mut api::Mux, deps: &Deps) {
         users: Arc::clone(&deps.users),
         access: deps.access.clone(),
     };
-    let token_ctx = ctx.clone();
-    add(mux, "POST /oidc/token", Level::Public, move |request| {
-        let ctx = token_ctx.clone();
-        async move { token(&ctx, request).await }
-    });
-    let revoke_ctx = ctx.clone();
-    add(mux, "POST /oidc/revoke", Level::Public, move |request| {
-        let ctx = revoke_ctx.clone();
-        async move { revoke(&ctx, request).await }
-    });
-    let introspect_ctx = ctx.clone();
-    add(
-        mux,
-        "POST /oidc/introspect",
-        Level::Public,
-        move |request| {
-            let ctx = introspect_ctx.clone();
-            async move { introspect(&ctx, request).await }
-        },
-    );
-    for pattern in ["GET /oidc/userinfo", "POST /oidc/userinfo"] {
-        let ctx = ctx.clone();
-        add(mux, pattern, Level::Public, move |request| {
-            let ctx = ctx.clone();
-            async move { userinfo(&ctx, request).await }
-        });
-    }
-}
-
-fn provider_off() -> Response {
-    api::write_error(
-        api::not_found("oidc", "", "this server is not an OpenID Connect provider").into(),
-    )
+    super::routes(mux, ctx)
+        .add("POST /oidc/token", Level::Public, token)
+        .add("POST /oidc/revoke", Level::Public, revoke)
+        .add("POST /oidc/introspect", Level::Public, introspect)
+        .add("GET /oidc/userinfo", Level::Public, userinfo)
+        .add("POST /oidc/userinfo", Level::Public, userinfo);
 }
 
 /// Marks a response as not cacheable, for every proxy and old client too.
@@ -157,14 +131,8 @@ fn basic_credentials(headers: &HeaderMap) -> Option<Result<(String, String), ()>
     })())
 }
 
-async fn token(ctx: &Ctx, request: Request) -> Response {
-    let Some(provider) = ctx.signin.oidc() else {
-        return no_store(provider_off());
-    };
-    no_store(match token_inner(ctx, &provider, request).await {
-        Ok(response) => response,
-        Err(failure) => api::write_error(failure),
-    })
+async fn token(State(ctx): State<Ctx>, request: Request) -> Response {
+    no_store(api::finish(token_inner(&ctx, request).await))
 }
 
 /// A parsed form body and the Basic credentials of the request.
@@ -278,11 +246,8 @@ async fn authenticate_client(
     Ok(Ok((client, used_basic)))
 }
 
-async fn token_inner(
-    ctx: &Ctx,
-    provider: &Provider,
-    request: Request,
-) -> Result<Response, Failure> {
+async fn token_inner(ctx: &Ctx, request: Request) -> Result<Response, Failure> {
+    let provider = ctx.signin.oidc().ok_or_else(provider_off)?;
     let form = match read_form(request).await {
         Ok(form) => form,
         Err(response) => return Ok(*response),
@@ -298,10 +263,10 @@ async fn token_inner(
             used_basic,
         )),
         Some("authorization_code") => {
-            authorization_code(ctx, provider, &client, &form.pairs, used_basic).await
+            authorization_code(ctx, &provider, &client, &form.pairs, used_basic).await
         }
         Some("refresh_token") => {
-            refresh_token(ctx, provider, &client, &form.pairs, used_basic).await
+            refresh_token(ctx, &provider, &client, &form.pairs, used_basic).await
         }
         Some(_) => Ok(token_error(
             "unsupported_grant_type",
@@ -551,14 +516,8 @@ impl Ctx {
     }
 }
 
-async fn revoke(ctx: &Ctx, request: Request) -> Response {
-    let Some(provider) = ctx.signin.oidc() else {
-        return no_store(provider_off());
-    };
-    no_store(match revoke_inner(ctx, &provider, request).await {
-        Ok(response) => response,
-        Err(failure) => api::write_error(failure),
-    })
+async fn revoke(State(ctx): State<Ctx>, request: Request) -> Response {
+    no_store(api::finish(revoke_inner(&ctx, request).await))
 }
 
 /// The access token `token` as claims, when it verifies and was issued to
@@ -580,11 +539,8 @@ fn own_access_token(
 }
 
 /// RFC 7009. The answer is 200 whatever the token was.
-async fn revoke_inner(
-    ctx: &Ctx,
-    provider: &Provider,
-    request: Request,
-) -> Result<Response, Failure> {
+async fn revoke_inner(ctx: &Ctx, request: Request) -> Result<Response, Failure> {
+    let provider = ctx.signin.oidc().ok_or_else(provider_off)?;
     let form = match read_form(request).await {
         Ok(form) => form,
         Err(response) => return Ok(*response),
@@ -611,7 +567,7 @@ async fn revoke_inner(
                 .filter(|info| info.client_id == client.id)
                 .map(|info| info.family_id)
         } else {
-            own_access_token(provider, &client.id, token).map(|claims| claims.family_id)
+            own_access_token(&provider, &client.id, token).map(|claims| claims.family_id)
         };
         if let Some(family) = family {
             refresh
@@ -624,14 +580,8 @@ async fn revoke_inner(
     Ok(Response::new(axum::body::Body::empty()))
 }
 
-async fn introspect(ctx: &Ctx, request: Request) -> Response {
-    let Some(provider) = ctx.signin.oidc() else {
-        return no_store(provider_off());
-    };
-    no_store(match introspect_inner(ctx, &provider, request).await {
-        Ok(response) => response,
-        Err(failure) => api::write_error(failure),
-    })
+async fn introspect(State(ctx): State<Ctx>, request: Request) -> Response {
+    no_store(api::finish(introspect_inner(&ctx, request).await))
 }
 
 /// Whether `user_id` exists, is enabled and may use `client`.
@@ -646,11 +596,8 @@ async fn user_available(ctx: &Ctx, client: &Client, user_id: &str) -> Result<boo
 }
 
 /// RFC 7662. Only tokens issued to the calling client are reported.
-async fn introspect_inner(
-    ctx: &Ctx,
-    provider: &Provider,
-    request: Request,
-) -> Result<Response, Failure> {
+async fn introspect_inner(ctx: &Ctx, request: Request) -> Result<Response, Failure> {
+    let provider = ctx.signin.oidc().ok_or_else(provider_off)?;
     let form = match read_form(request).await {
         Ok(form) => form,
         Err(response) => return Ok(*response),
@@ -709,7 +656,7 @@ async fn introspect_inner(
                 }),
             ));
         }
-        let Some(claims) = own_access_token(provider, &client.id, token) else {
+        let Some(claims) = own_access_token(&provider, &client.id, token) else {
             continue;
         };
         let live = !refresh
@@ -757,21 +704,12 @@ fn bearer_failure(status: StatusCode, error: Option<&str>) -> Response {
     response
 }
 
-async fn userinfo(ctx: &Ctx, request: Request) -> Response {
-    let Some(provider) = ctx.signin.oidc() else {
-        return no_store(provider_off());
-    };
-    no_store(match userinfo_inner(ctx, &provider, request).await {
-        Ok(response) => response,
-        Err(failure) => api::write_error(failure),
-    })
+async fn userinfo(State(ctx): State<Ctx>, request: Request) -> Response {
+    no_store(api::finish(userinfo_inner(&ctx, request).await))
 }
 
-async fn userinfo_inner(
-    ctx: &Ctx,
-    provider: &Provider,
-    request: Request,
-) -> Result<Response, Failure> {
+async fn userinfo_inner(ctx: &Ctx, request: Request) -> Result<Response, Failure> {
+    let provider = ctx.signin.oidc().ok_or_else(provider_off)?;
     let from_header = request
         .headers()
         .get(header::AUTHORIZATION)

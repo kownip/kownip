@@ -39,7 +39,7 @@ pub struct Library {
 impl Library {
     /// The root over the catalog `store`. `access` limits what a key's user
     /// sees (`None`: every library); `opener` opens on-demand files (`None`:
-    /// the process's opener); served bytes are counted by `counter`.
+    /// no engine); served bytes are counted by `counter`.
     pub fn new(
         store: Arc<Store>,
         access: Option<Arc<dyn identity::Access>>,

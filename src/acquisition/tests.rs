@@ -123,11 +123,7 @@ async fn setup() -> Setup {
         .await
         .unwrap();
     Setup {
-        searcher: Searcher::new(
-            indexers.clone(),
-            quality,
-            crate::indexer::client::http_client(),
-        ),
+        searcher: Searcher::new(indexers.clone(), quality, crate::indexer::Outbound::new()),
         indexers,
         _db: db,
     }
@@ -172,11 +168,23 @@ async fn a_search_merges_judges_and_ranks_every_indexer() {
     let key = Secret::new("k");
     let now = Timestamp::now();
     s.indexers
-        .create_indexer("i1", &settings("Usenet", "newznab", &nzb.url()), &key, now)
+        .create_indexer(
+            "i1",
+            &settings("Usenet", "newznab", &nzb.url()),
+            &key,
+            Some(true),
+            now,
+        )
         .await
         .unwrap();
     s.indexers
-        .create_indexer("i2", &settings("Tracker", "torznab", &tor.url()), &key, now)
+        .create_indexer(
+            "i2",
+            &settings("Tracker", "torznab", &tor.url()),
+            &key,
+            Some(true),
+            now,
+        )
         .await
         .unwrap();
     s.indexers
@@ -184,6 +192,7 @@ async fn a_search_merges_judges_and_ranks_every_indexer() {
             "i3",
             &settings("Down", "newznab", &format!("http://127.0.0.1:{down}")),
             &key,
+            Some(true),
             now,
         )
         .await
@@ -191,7 +200,7 @@ async fn a_search_merges_judges_and_ranks_every_indexer() {
     let mut disabled = settings("Off", "newznab", &off.url());
     disabled.enable_interactive_search = false;
     s.indexers
-        .create_indexer("i4", &disabled, &key, now)
+        .create_indexer("i4", &disabled, &key, Some(true), now)
         .await
         .unwrap();
 
@@ -274,7 +283,13 @@ async fn an_automatic_search_asks_only_automatic_indexers() {
     let mut manual_only = settings("Manual", "newznab", &nzb.url());
     manual_only.enable_automatic_search = false;
     s.indexers
-        .create_indexer("i1", &manual_only, &Secret::new("k"), Timestamp::now())
+        .create_indexer(
+            "i1",
+            &manual_only,
+            &Secret::new("k"),
+            Some(true),
+            Timestamp::now(),
+        )
         .await
         .unwrap();
     let mut input = movie_input();
@@ -283,6 +298,35 @@ async fn an_automatic_search_asks_only_automatic_indexers() {
     assert_eq!(outcome.asked, 0);
     assert!(outcome.found.is_empty());
     assert!(nzb.seen().is_empty());
+}
+
+#[tokio::test]
+async fn an_indexer_whose_key_does_not_open_is_skipped() {
+    let nzb = FakeHttp::start(newznab).await;
+    let s = setup().await;
+    s.indexers
+        .create_indexer(
+            "i1",
+            &settings("Usenet", "newznab", &nzb.url()),
+            &Secret::new("k"),
+            Some(true),
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
+    // A damaged sealed value.
+    s._db
+        .db()
+        .query("UPDATE indexers SET secret = ? WHERE id = ?")
+        .bind("sealed:v1:AAAA")
+        .bind("i1")
+        .execute(s._db.db())
+        .await
+        .unwrap();
+    let outcome = s.searcher.search(&movie_input()).await.unwrap();
+    assert_eq!(outcome.skipped.len(), 1);
+    assert_eq!(outcome.skipped[0].reason, SkipReason::SecretUnreadable);
+    assert!(nzb.seen().is_empty(), "not asked with an empty key");
 }
 
 #[tokio::test]
@@ -385,6 +429,18 @@ mod grabs {
         let fake = FakeHttp::start(responder).await;
         let db = dbtest::open_test_db().await;
         let store = IndexerStore::new(db.db().clone());
+        // The indexer that lists the releases: its base URL is the fake, so
+        // its grab links may reach it on loopback (`indexer::outbound`).
+        store
+            .create_indexer(
+                "i1",
+                &settings("Indexer", "newznab", &fake.url()),
+                &Secret::new("key"),
+                Some(true),
+                Timestamp::now(),
+            )
+            .await
+            .unwrap();
         for (n, c) in clients.iter().enumerate() {
             let mut c = c.clone();
             c.port = fake.port;
@@ -485,6 +541,49 @@ mod grabs {
             "{body}"
         );
         assert!(body.contains("<nzb"));
+    }
+
+    #[tokio::test]
+    async fn a_grab_link_reaches_the_local_network_only_on_the_indexers_base_url() {
+        let g = setup(&[client("SAB", "sabnzbd", 0, 1, true)]).await;
+        // On the base URL's host and port (127.0.0.1): allowed.
+        g.grabber
+            .grab(&request(&g, Protocol::Usenet, Some("/get/nzb")))
+            .await
+            .unwrap();
+
+        // Another port on the same host: refused, nothing fetched.
+        let other = FakeHttp::start(responder).await;
+        let mut req = request(&g, Protocol::Usenet, None);
+        req.guid = "guid-other-port".into();
+        req.download_url = Some(format!("{}/get/nzb", other.url()));
+        let err = g.grabber.grab(&req).await.unwrap_err();
+        assert!(
+            matches!(err, GrabError::Fetch(ref m) if m.contains("local network")),
+            "{err:?}"
+        );
+        assert!(other.seen().is_empty(), "the other port saw nothing");
+
+        // The cloud metadata address, and the fake from a grab with no
+        // indexer: refused.
+        let mut req = request(&g, Protocol::Usenet, None);
+        req.guid = "guid-metadata".into();
+        req.download_url = Some("http://169.254.169.254/latest/meta-data/".into());
+        let err = g.grabber.grab(&req).await.unwrap_err();
+        assert!(matches!(err, GrabError::Fetch(_)), "{err:?}");
+        let mut req = request(&g, Protocol::Usenet, Some("/get/nzb"));
+        req.guid = "guid-no-indexer".into();
+        req.indexer_id = None;
+        let err = g.grabber.grab(&req).await.unwrap_err();
+        assert!(
+            matches!(err, GrabError::Fetch(ref m) if m.contains("local network")),
+            "{err:?}"
+        );
+        assert_eq!(
+            g.grabs.list(10).await.unwrap().len(),
+            1,
+            "only the first grab"
+        );
     }
 
     #[tokio::test]
@@ -1802,6 +1901,7 @@ mod imports {
                 "i1",
                 &settings("Usenet", "newznab", &nzb.url()),
                 &Secret::new("k"),
+                Some(true),
                 Timestamp::now(),
             )
             .await
@@ -1849,7 +1949,20 @@ mod imports {
         ));
         let waker = poller.waker();
         let background = crate::platform::background::Background::new();
-        let task = Arc::clone(&poller).start(&background);
+        let scheduler = Arc::new(crate::platform::tasks::Scheduler::new(
+            Arc::new(crate::platform::tasks::Store::new(i.db.db().clone())),
+            crate::platform::tasks::Options::default(),
+        ));
+        poller.register(&scheduler).unwrap();
+        let run = {
+            let (scheduler, token) = (Arc::clone(&scheduler), background.token());
+            tokio::spawn(async move { scheduler.run(token).await })
+        };
+        let task = Arc::clone(&poller).start(
+            Arc::clone(&scheduler),
+            Arc::new(crate::admin::schedules::Registry::new()),
+            &background,
+        );
         // Let the first (immediate) pass run on an empty store.
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         // A grab with no client: the next pass loses it.
@@ -1872,6 +1985,8 @@ mod imports {
         }
         background.cancel();
         task.await.unwrap();
+        run.await.unwrap().unwrap();
+        scheduler.close().await;
     }
 
     /// A grab left `importing` (the app stopped mid-import) goes back to
@@ -2654,6 +2769,7 @@ mod request_flow {
                 "i1",
                 &settings("Feed", "newznab", &fake.url()),
                 &Secret::new("k"),
+                Some(true),
                 Timestamp::now(),
             )
             .await
@@ -2705,11 +2821,7 @@ mod request_flow {
                 films: films.path().to_str().unwrap().into(),
             }),
             quality.clone(),
-            Searcher::new(
-                clients.clone(),
-                quality,
-                crate::indexer::client::http_client(),
-            ),
+            Searcher::new(clients.clone(), quality, crate::indexer::Outbound::new()),
             Grabber::new(
                 clients,
                 grabs.clone(),
@@ -3193,6 +3305,7 @@ mod request_flow {
                 "i2",
                 &settings("Broken", "newznab", &other.url()),
                 &Secret::new("k"),
+                Some(true),
                 Timestamp::now(),
             )
             .await
@@ -3295,7 +3408,7 @@ mod request_flow {
         let mut indexer = store.get_indexer("i1").await.unwrap().row.settings;
         indexer.tags = vec!["kids".into()];
         store
-            .update_indexer("i1", &indexer, None, Timestamp::now())
+            .update_indexer("i1", &indexer, None, Some(true), Timestamp::now())
             .await
             .unwrap();
         // The film is not in the library yet: it has no tags, so the tagged
@@ -4373,11 +4486,7 @@ mod request_settings {
             Arc::new(OneTitle),
             Arc::new(Lib),
             quality.clone(),
-            Searcher::new(
-                clients.clone(),
-                quality,
-                crate::indexer::client::http_client(),
-            ),
+            Searcher::new(clients.clone(), quality, crate::indexer::Outbound::new()),
             Grabber::new(
                 clients.clone(),
                 GrabStore::new(db.db().clone()),

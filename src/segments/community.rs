@@ -31,7 +31,6 @@ use std::sync::Arc;
 use std::time::Duration as StdDuration;
 
 use serde::{Deserialize, Serialize};
-use tokio_util::sync::CancellationToken;
 
 use super::introdb;
 use super::scope::{self, Scope};
@@ -63,6 +62,8 @@ pub const NONE_MAX_AGE_MS: i64 = 7 * DAY_MS;
 pub const SYNC_EVERY_MS: i64 = DAY_MS;
 /// How often the pass looks for files to ask about.
 pub const PASS_EVERY: StdDuration = StdDuration::from_secs(60 * 60);
+/// The Schedules page id of the passes.
+pub const SCHEDULE_ID: &str = "segments.community";
 /// Confidence of a community candidate (below detection's agreement).
 const CONFIDENCE: f64 = 0.6;
 /// How long a request may take.
@@ -702,6 +703,13 @@ pub struct Community {
     sources: Sources,
 }
 
+/// The timer of the community passes: at once, then [`PASS_EVERY`] after
+/// each pass ends.
+pub(crate) fn timer() -> crate::platform::timer::Timer {
+    use crate::platform::timer::{First, Timer, When};
+    Timer::new(SCHEDULE_ID, When::Every(PASS_EVERY)).first(First::Now)
+}
+
 /// Adds the community kinds to `scheduler`. Call it only when a source is
 /// on, before the scheduler runs.
 pub fn register(
@@ -780,40 +788,83 @@ impl Community {
     /// Starts (or joins) the community job with what is due. Returns how
     /// many tasks it asked for, and the job when there were any.
     pub async fn pass(&self, now: i64) -> Result<(usize, Option<tasks::Job>), String> {
+        let (n, started) = self.pass_as(now, Priority::Background, "").await?;
+        Ok((n, started.map(|(job, _)| job)))
+    }
+
+    /// [`Community::pass`] at `priority` for `created_by`, with whether the
+    /// job was already active and raised.
+    pub async fn pass_as(
+        &self,
+        now: i64,
+        priority: Priority,
+        created_by: &str,
+    ) -> Result<(usize, Option<(tasks::Job, bool)>), String> {
         let seed = self.pass_tasks(now).await?;
         let n = seed.len();
         if n == 0 {
             return Ok((0, None));
         }
-        let (job, _) = self
+        let started = self
             .sched
             .start_job(
                 &JobSpec {
                     kind: JOB_KIND.to_string(),
                     key: JOB_KEY.to_string(),
                     subject: None,
-                    priority: Priority::Background,
-                    created_by: String::new(),
+                    priority,
+                    created_by: created_by.to_string(),
                     params: None,
                 },
                 seed,
             )
             .await
             .map_err(|e| format!("segments: community: {e}"))?;
-        Ok((n, Some(job)))
+        Ok((n, Some(started)))
     }
 
-    /// Runs a pass now and then every [`PASS_EVERY`] until `cancel` fires.
-    pub async fn run_timed(self: Arc<Self>, cancel: CancellationToken) {
-        loop {
-            if let Err(e) = self.pass(Timestamp::now().0).await {
-                tracing::warn!(error = %e, "segments: community pass");
-            }
-            tokio::select! {
-                _ = cancel.cancelled() => return,
-                _ = tokio::time::sleep(PASS_EVERY) => {}
-            }
+    /// Runs a pass now and then [`PASS_EVERY`] after each, on the Schedules
+    /// page as [`SCHEDULE_ID`] with "Run now" (a pass at `requested`; it
+    /// starts no job when nothing is due). Runs on `background` until it is
+    /// cancelled.
+    pub fn start_timer(
+        self: Arc<Self>,
+        schedules: Arc<crate::admin::schedules::Registry>,
+        background: &crate::platform::background::Background,
+    ) -> tokio::task::JoinHandle<()> {
+        use crate::admin::schedules::RunError;
+        schedules.register(
+            SCHEDULE_ID,
+            "Community intro and credits data",
+            &crate::schedule::Schedule::Every(crate::timestamp::Duration(
+                PASS_EVERY.as_nanos() as i64
+            )),
+            true,
+        );
+        {
+            let me = Arc::clone(&self);
+            schedules.set_runner(
+                SCHEDULE_ID,
+                Arc::new(move |user| {
+                    let me = Arc::clone(&me);
+                    Box::pin(async move {
+                        let (_, started) = me
+                            .pass_as(Timestamp::now().0, Priority::Requested, &user)
+                            .await
+                            .map_err(RunError::Failed)?;
+                        Ok(started.into_iter().collect())
+                    })
+                }),
+            );
         }
+        timer().spawn(background, Some(schedules), move |_| {
+            let me = Arc::clone(&self);
+            async move {
+                if let Err(e) = me.pass(Timestamp::now().0).await {
+                    tracing::warn!(error = %e, "segments: community pass");
+                }
+            }
+        })
     }
 
     async fn run_sync(&self, _task: Task, rt: Runtime) -> Result<(), TaskFailure> {

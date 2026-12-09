@@ -1,13 +1,8 @@
 //! Every job kind's stored `result` against its schema in `api/openapi.yaml`.
-//!
-//! The checker here is small and reusable: [`check`] tests a serialized value
-//! against a schema of the spec (objects, required and declared properties,
-//! basic types, string enums, nested objects, arrays and `$ref`s).
 
-use serde_json::{json, Value};
-use serde_yaml::Value as Yaml;
+use serde_json::Value;
 
-use super::tests::SPEC_PATH;
+use super::spec_check::Spec;
 use crate::acquisition::client_redownload::{self, Report};
 use crate::acquisition::fast_start::{self, Outcome as FastOutcome};
 use crate::acquisition::requests;
@@ -17,146 +12,6 @@ use crate::acquisition::wanted::{RssIndexer, RssResult, WantedGrab, WantedResult
 use crate::admin::jobsapi::collaborators::MetadataResultJson;
 use crate::admin::titles::moving::{self, FileOutcome, MoveResult};
 use crate::export::strm;
-
-/// The spec, parsed.
-pub(crate) fn spec() -> Yaml {
-    let raw = std::fs::read_to_string(SPEC_PATH).expect("read the spec");
-    serde_yaml::from_str(&raw).expect("parse the spec")
-}
-
-fn get<'a>(value: &'a Yaml, key: &str) -> Option<&'a Yaml> {
-    value.as_mapping()?.get(Yaml::String(key.to_string()))
-}
-
-/// The schema `#/components/schemas/<name>`.
-pub(crate) fn schema<'a>(doc: &'a Yaml, name: &str) -> &'a Yaml {
-    get(doc, "components")
-        .and_then(|c| get(c, "schemas"))
-        .and_then(|s| get(s, name))
-        .unwrap_or_else(|| panic!("the spec has no schema {name}"))
-}
-
-/// Follows a local `$ref` (`#/a/b/c`).
-fn resolve<'a>(doc: &'a Yaml, reference: &str) -> &'a Yaml {
-    let path = reference
-        .strip_prefix("#/")
-        .unwrap_or_else(|| panic!("not a local $ref: {reference}"));
-    path.split('/').fold(doc, |node, part| {
-        get(node, part).unwrap_or_else(|| panic!("$ref {reference} does not resolve"))
-    })
-}
-
-/// The `$ref` names (the last path part) of the schemas in a `oneOf` list.
-pub(crate) fn one_of_names(schema: &Yaml) -> Vec<String> {
-    get(schema, "oneOf")
-        .and_then(Yaml::as_sequence)
-        .map(|items| {
-            items
-                .iter()
-                .filter_map(|item| get(item, "$ref").and_then(Yaml::as_str))
-                .map(|r| r.rsplit('/').next().unwrap_or(r).to_string())
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-/// The types a schema allows: `type` as a string or a list, plus `null` for
-/// `nullable: true`. Empty when the schema names no type.
-fn types(schema: &Yaml) -> Vec<String> {
-    let mut out: Vec<String> = match get(schema, "type") {
-        Some(Yaml::String(t)) => vec![t.clone()],
-        Some(Yaml::Sequence(list)) => list
-            .iter()
-            .filter_map(Yaml::as_str)
-            .map(str::to_string)
-            .collect(),
-        _ => Vec::new(),
-    };
-    if get(schema, "nullable").and_then(Yaml::as_bool) == Some(true) {
-        out.push("null".to_string());
-    }
-    out
-}
-
-fn type_matches(name: &str, value: &Value) -> bool {
-    match name {
-        "null" => value.is_null(),
-        "boolean" => value.is_boolean(),
-        "integer" => value.is_i64() || value.is_u64(),
-        "number" => value.is_number(),
-        "string" => value.is_string(),
-        "array" => value.is_array(),
-        "object" => value.is_object(),
-        other => panic!("unknown schema type {other}"),
-    }
-}
-
-/// Checks `value` against `schema` (from `doc`), returning every mismatch,
-/// each prefixed with its JSON path from `at`.
-pub(crate) fn check(doc: &Yaml, schema: &Yaml, value: &Value, at: &str) -> Vec<String> {
-    let mut errors = Vec::new();
-    check_into(doc, schema, value, at, &mut errors);
-    errors
-}
-
-fn check_into(doc: &Yaml, schema: &Yaml, value: &Value, at: &str, errors: &mut Vec<String>) {
-    if let Some(reference) = get(schema, "$ref").and_then(Yaml::as_str) {
-        check_into(doc, resolve(doc, reference), value, at, errors);
-        return;
-    }
-    if let Some(all) = get(schema, "allOf").and_then(Yaml::as_sequence) {
-        for part in all {
-            check_into(doc, part, value, at, errors);
-        }
-    }
-    for key in ["oneOf", "anyOf"] {
-        if let Some(options) = get(schema, key).and_then(Yaml::as_sequence) {
-            if !options.iter().any(|o| check(doc, o, value, at).is_empty()) {
-                errors.push(format!("{at}: matches none of its {key} schemas"));
-            }
-        }
-    }
-    let allowed = types(schema);
-    if !allowed.is_empty() && !allowed.iter().any(|t| type_matches(t, value)) {
-        errors.push(format!(
-            "{at}: {value} is not of type {}",
-            allowed.join(" or ")
-        ));
-        return;
-    }
-    if let (Some(choices), Some(text)) = (
-        get(schema, "enum").and_then(Yaml::as_sequence),
-        value.as_str(),
-    ) {
-        if !choices.iter().any(|c| c.as_str() == Some(text)) {
-            errors.push(format!("{at}: {text:?} is not in the enum"));
-        }
-    }
-    if let Some(object) = value.as_object() {
-        let properties = get(schema, "properties").and_then(Yaml::as_mapping);
-        if let Some(required) = get(schema, "required").and_then(Yaml::as_sequence) {
-            for name in required.iter().filter_map(Yaml::as_str) {
-                if !object.contains_key(name) {
-                    errors.push(format!("{at}: required property {name} is missing"));
-                }
-            }
-        }
-        for (name, child) in object {
-            let declared = properties.and_then(|p| p.get(Yaml::String(name.clone())));
-            match declared {
-                Some(child_schema) => {
-                    check_into(doc, child_schema, child, &format!("{at}.{name}"), errors)
-                }
-                None => errors.push(format!("{at}: property {name} is not in the schema")),
-            }
-        }
-    }
-    if let (Some(items), Some(list)) = (get(schema, "items"), value.as_array()) {
-        for (i, item) in list.iter().enumerate() {
-            check_into(doc, items, item, &format!("{at}[{i}]"), errors);
-        }
-    }
-}
 
 // --- representative results --------------------------------------------------
 
@@ -486,20 +341,18 @@ const NO_RESULT: [&str; 3] = [
 
 #[test]
 fn every_job_result_matches_its_schema() {
-    let doc = spec();
-    let job = schema(&doc, "Job");
-    let result = get(job, "properties")
-        .and_then(|p| get(p, "result"))
-        .expect("Job.result");
-    let listed = one_of_names(result);
-    let enum_kinds: Vec<String> = get(job, "properties")
-        .and_then(|p| get(p, "kind"))
-        .and_then(|k| get(k, "enum"))
-        .and_then(Yaml::as_sequence)
-        .expect("Job.kind enum")
+    let doc: Value =
+        serde_json::from_slice(super::openapi::json().expect("the spec")).expect("JSON");
+    let strings = |pointer: &str, key: &str| -> Vec<String> {
+        let list = doc.pointer(pointer).and_then(Value::as_array);
+        let list = list.unwrap_or_else(|| panic!("the spec has no {pointer}"));
+        let text = |v: &Value| v.pointer(key).and_then(Value::as_str).map(str::to_string);
+        list.iter().filter_map(text).collect()
+    };
+    let enum_kinds = strings("/components/schemas/Job/properties/kind/enum", "");
+    let listed: Vec<String> = strings("/components/schemas/Job/properties/result/oneOf", "/$ref")
         .iter()
-        .filter_map(Yaml::as_str)
-        .map(str::to_string)
+        .map(|r| r.trim_start_matches("#/components/schemas/").to_string())
         .collect();
 
     let mut errors = Vec::new();
@@ -511,10 +364,10 @@ fn every_job_result_matches_its_schema() {
         if !listed.iter().any(|l| l == name) {
             errors.push(format!("{kind}: {name} is not in Job.result's oneOf"));
         }
-        let target = schema(&doc, name);
         assert!(!values.is_empty(), "{kind}: no representative result");
         for (i, value) in values.iter().enumerate() {
-            errors.extend(check(&doc, target, value, &format!("{kind}[{i}]")));
+            let found = Spec::embedded().check_schema(name, value);
+            errors.extend(found.iter().map(|p| format!("{kind}[{i}]{p}")));
         }
     }
     for kind in &enum_kinds {
@@ -537,47 +390,4 @@ fn every_job_result_matches_its_schema() {
         "job results do not match the spec:\n{}",
         errors.join("\n")
     );
-}
-
-/// The checker itself catches what it is meant to catch.
-#[test]
-fn the_checker_reports_mismatches() {
-    let doc = spec();
-    let target = schema(&doc, "FastStartJobResult");
-    assert!(check(&doc, target, &json!({"outcome": "full"}), "$").is_empty());
-    assert!(
-        !check(&doc, target, &json!("full"), "$").is_empty(),
-        "not an object"
-    );
-    assert!(
-        !check(&doc, target, &json!({}), "$").is_empty(),
-        "missing required"
-    );
-    assert!(
-        !check(&doc, target, &json!({"outcome": "nope"}), "$").is_empty(),
-        "not in the enum"
-    );
-    assert!(
-        !check(
-            &doc,
-            target,
-            &json!({"outcome": "filled", "bytes": "5"}),
-            "$"
-        )
-        .is_empty(),
-        "wrong type"
-    );
-    assert!(
-        !check(&doc, target, &json!({"filled": {"bytes": 5}}), "$").is_empty(),
-        "undeclared property"
-    );
-    let moved = schema(&doc, "TitleMoveJobResult");
-    let mut bad = serde_json::to_value(MoveResult {
-        kind: "movie",
-        ..MoveResult::default()
-    })
-    .unwrap();
-    assert!(check(&doc, moved, &bad, "$").is_empty());
-    bad["files"] = json!([{"file_id": "f", "from": "a", "to": "b", "result": "lost"}]);
-    assert!(!check(&doc, moved, &bad, "$").is_empty(), "nested enum");
 }

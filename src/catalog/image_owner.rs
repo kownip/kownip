@@ -13,7 +13,8 @@
 //! Library image URLs name the library row; readers resolve it here, and
 //! prefer the metadata-owned image when both exist.
 
-use super::{OWNER_EPISODE, OWNER_METADATA, OWNER_MOVIE, OWNER_SEASON, OWNER_SERIES};
+use super::tables::TitleTable;
+use super::OWNER_METADATA;
 use crate::platform::db;
 
 /// The owner the art of the library row `(owner_kind, row_id)` is stored on:
@@ -24,29 +25,17 @@ pub fn art_owner(
     metadata_id: Option<&str>,
 ) -> (&'static str, String) {
     match metadata_id.filter(|id| !id.is_empty()) {
-        Some(metadata_id) if row_table(owner_kind).is_some() => {
+        Some(metadata_id) if TitleTable::of_owner(owner_kind).is_some() => {
             (OWNER_METADATA, metadata_id.to_string())
         }
         _ => (owner_kind, row_id.to_string()),
     }
 }
 
-/// The library table of an owner kind whose art follows its metadata row.
-/// `None` for owners that keep their own images (people, metadata rows).
-pub(crate) fn row_table(owner_kind: &str) -> Option<&'static str> {
-    match owner_kind {
-        OWNER_MOVIE => Some("movies"),
-        OWNER_SERIES => Some("series"),
-        OWNER_SEASON => Some("seasons"),
-        OWNER_EPISODE => Some("episodes"),
-        _ => None,
-    }
-}
-
 /// SQL that is true when the row `alias` (a `movies`, `series`, `seasons` or
 /// `episodes` row, with `id` and `metadata_id` columns) has an image of one kind, on
 /// its metadata row or on itself. Bind [`has_image_args`] at its place.
-pub fn has_image_sql(alias: &str) -> String {
+pub fn has_image_sql(alias: &'static str) -> String {
     format!(
         "(EXISTS (SELECT 1 FROM images i \
              WHERE i.owner_kind = ? AND i.owner_id = {alias}.metadata_id AND i.kind = ?) \
@@ -69,6 +58,7 @@ pub fn has_image_args(owner_kind: &str, kind: &str) -> [db::Value; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::catalog::{OWNER_EPISODE, OWNER_MOVIE, OWNER_SEASON, OWNER_SERIES};
 
     #[test]
     fn metadata_row_owns_the_art_when_linked() {

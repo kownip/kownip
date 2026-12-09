@@ -18,6 +18,7 @@ mod metadata_store;
 mod regroup;
 mod step5_store;
 mod store;
+mod title_merge;
 mod titles_equality;
 
 use std::sync::atomic::{AtomicI64, Ordering};

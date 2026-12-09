@@ -16,10 +16,10 @@ pub mod query;
 pub mod tasks;
 
 #[cfg(test)]
-mod fold_parity;
+mod fold_table_tests;
 
 #[cfg(test)]
-mod parity;
+mod old_index_tests;
 
 #[cfg(test)]
 mod tests;
@@ -814,16 +814,7 @@ fn bool_int(value: bool) -> Value {
 /// `search_docs` and go in the same statement; on SQLite they go to the FTS
 /// tables under the entry's `doc_id`.
 async fn write(index: &Index, q: &mut Querier<'_>, d: &Doc, fresh: bool) -> Result<()> {
-    // Strings only, so the encoding cannot fail; Go's nil slice marshals to
-    // null and so does an empty one here.
-    let fields = if d.fields.is_empty() {
-        "null".to_string()
-    } else {
-        String::from_utf8(
-            crate::json::marshal(&d.fields).map_err(|e| Error::Message(e.to_string()))?,
-        )
-        .map_err(|e| Error::Message(e.to_string()))?
-    };
+    let fields = serde_json::to_string(&d.fields).map_err(|e| Error::Message(e.to_string()))?;
     let norm = d.norm_title();
     let mut values = vec![
         Value::from(d.kind.clone()),
@@ -930,6 +921,22 @@ async fn write(index: &Index, q: &mut Querier<'_>, d: &Doc, fresh: bool) -> Resu
     Ok(())
 }
 
+/// A SQLite full-text table of the index; its rowid is the entry's `doc_id`.
+#[derive(Debug, Clone, Copy)]
+enum FtsTable {
+    Search,
+    SearchTitle,
+}
+
+impl FtsTable {
+    const fn as_sql(self) -> &'static str {
+        match self {
+            Self::Search => "search_fts",
+            Self::SearchTitle => "search_title_fts",
+        }
+    }
+}
+
 /// Removes the entries that match `where` (a condition on `search_docs`) from
 /// the index.
 async fn delete_where(
@@ -939,10 +946,11 @@ async fn delete_where(
     values: &[Value],
 ) -> Result<()> {
     if !index.pg {
-        for table in ["search_fts", "search_title_fts"] {
+        for table in [FtsTable::Search, FtsTable::SearchTitle] {
             let sql = format!(
-                "DELETE FROM {table} WHERE rowid IN
-				(SELECT doc_id FROM search_docs WHERE {condition})"
+                "DELETE FROM {} WHERE rowid IN
+				(SELECT doc_id FROM search_docs WHERE {condition})",
+                table.as_sql()
             );
             q.execute(&sql, values)
                 .await

@@ -4,6 +4,7 @@
 pub mod codes;
 pub mod conditional;
 pub mod invalid;
+pub mod mux;
 pub mod query;
 pub mod requestid;
 
@@ -20,6 +21,7 @@ use thiserror::Error as ThisError;
 pub use codes::ErrorCode;
 pub use conditional::{revalidate_version, write_conditional_json, Revalidate};
 pub use invalid::{invalid_cursor, Expected, Got, Invalid};
+pub use mux::Mux;
 pub use query::{bad_query_string, Query};
 
 /// The largest accepted JSON request body.
@@ -174,13 +176,24 @@ struct ErrorDetail {
     request_id: Option<String>,
 }
 
-/// Writes `value` as the response body with the given status, through the
-/// Go-compatible JSON encoder.
+/// A response value that does not encode: an internal error, with the cause in
+/// the log.
+#[derive(Debug, thiserror::Error)]
+#[error("api: encode response: {0}")]
+struct EncodeError(serde_json::Error);
+
+impl From<EncodeError> for Failure {
+    fn from(error: EncodeError) -> Failure {
+        Failure::internal(error)
+    }
+}
+
+/// Writes `value` as the JSON response body with the given status.
 pub fn write_json<T>(status: StatusCode, value: &T) -> Response
 where
     T: Serialize + ?Sized,
 {
-    match crate::json::encode(value) {
+    match serde_json::to_vec(value) {
         Ok(body) => {
             let mut response = Response::new(Body::from(body));
             *response.status_mut() = status;
@@ -190,14 +203,7 @@ where
             );
             response
         }
-        Err(error) => {
-            // The status line would already be out in Go; there is nothing
-            // useful left to send.
-            tracing::warn!(error = %error, "api: write response");
-            let mut response = Response::new(Body::empty());
-            *response.status_mut() = status;
-            response
-        }
+        Err(error) => write_error(EncodeError(error).into()),
     }
 }
 
@@ -288,13 +294,33 @@ pub fn finish(result: Result<Response, Failure>) -> Response {
 
 /// Reads one JSON value into `T`. Unknown fields, a second value and bodies
 /// over [`MAX_BODY_BYTES`] are rejected, so a typo in a field name is an error
-/// instead of a silently ignored setting.
+/// instead of a silently ignored setting. A body not sent as JSON is a 415
+/// (see [`read_json_body`]).
 pub async fn decode_json<T>(request: Request) -> Result<T, Failure>
 where
     T: DeserializeOwned,
 {
-    let body = read_body(request.into_body()).await?;
-    let text = std::str::from_utf8(&body)
+    let body = read_json_body(request).await?;
+    parse_json(&body)
+}
+
+/// [`decode_json`] for an optional body: none, or a blank one, is the default.
+pub async fn decode_optional_json<T>(request: Request) -> Result<T, Failure>
+where
+    T: DeserializeOwned + Default,
+{
+    let body = read_json_body(request).await?;
+    if is_blank(&body) {
+        return Ok(T::default());
+    }
+    parse_json(&body)
+}
+
+fn parse_json<T>(body: &[u8]) -> Result<T, Failure>
+where
+    T: DeserializeOwned,
+{
+    let text = std::str::from_utf8(body)
         .map_err(|e| Failure::Api(malformed_body(format!("invalid JSON body: {e}"))))?;
 
     let mut unknown: Option<String> = None;
@@ -315,6 +341,45 @@ where
     Ok(value)
 }
 
+fn is_blank(body: &[u8]) -> bool {
+    body.iter().all(u8::is_ascii_whitespace)
+}
+
+/// Whether `headers` say the body is JSON: `application/json` or a
+/// `+json` type, with any parameters.
+fn is_json(headers: &http::HeaderMap) -> bool {
+    let Some(value) = headers.get(http::header::CONTENT_TYPE) else {
+        return false;
+    };
+    let Ok(value) = value.to_str() else {
+        return false;
+    };
+    let essence = value.split(';').next().unwrap_or("").trim();
+    let Some((kind, subtype)) = essence.split_once('/') else {
+        return false;
+    };
+    let subtype = subtype.to_ascii_lowercase();
+    kind.eq_ignore_ascii_case("application") && (subtype == "json" || subtype.ends_with("+json"))
+}
+
+/// Reads up to [`MAX_BODY_BYTES`] of a JSON request body, for handlers that
+/// validate the document themselves. A body not sent as JSON is a 415: a
+/// browser sends a form or text body to another site without asking it
+/// first, but asks before it sends JSON, so this refusal also stops a page
+/// of another site from posting to the API with the user's cookie. A blank
+/// body carries nothing and is not checked.
+pub async fn read_json_body(request: Request) -> Result<Vec<u8>, Failure> {
+    let json = is_json(request.headers());
+    let body = read_body(request.into_body()).await?;
+    if !json && !is_blank(&body) {
+        return Err(Failure::Api(error(
+            ErrorCode::UnsupportedMediaType,
+            "the request body must be sent as application/json",
+        )));
+    }
+    Ok(body)
+}
+
 /// A 400 `invalid_json` for a body that does not decode. `details.field` is
 /// `"body"`.
 pub fn malformed_body(message: impl Into<String>) -> Error {
@@ -326,12 +391,6 @@ pub fn malformed_body(message: impl Into<String>) -> Error {
 pub fn unknown_field(path: String) -> Error {
     let message = format!("invalid JSON body: unknown field {path:?}");
     Invalid::new(path, Expected::Object, Got::Unknown).error(ErrorCode::InvalidJson, message)
-}
-
-/// Reads up to [`MAX_BODY_BYTES`] of the request body, for handlers that
-/// validate the document themselves.
-pub async fn read_request_body(request: Request) -> Result<Vec<u8>, Failure> {
-    read_body(request.into_body()).await
 }
 
 /// Reads the request body, enforcing [`MAX_BODY_BYTES`] exactly as
@@ -374,55 +433,6 @@ where
 
     async fn from_request(request: Request, _state: &S) -> Result<Self, Self::Rejection> {
         Ok(DecodeJson(decode_json(request).await?))
-    }
-}
-
-/// The route registry every feature registers on, with Go's pattern syntax. It
-/// remembers every pattern so a test can pin the full route list.
-#[derive(Clone, Default)]
-pub struct Mux {
-    inner: crate::http::Mux,
-    patterns: Vec<String>,
-}
-
-impl Mux {
-    /// An empty registry.
-    pub fn new() -> Mux {
-        Mux {
-            inner: crate::http::Mux::new(),
-            patterns: Vec::new(),
-        }
-    }
-
-    /// Registers `handler` for `pattern`, such as `"GET /api/v1/libraries/{id}"`.
-    pub fn handle<H, T>(&mut self, pattern: &str, handler: H) -> &mut Mux
-    where
-        H: axum::handler::Handler<T, ()> + Clone + Send + Sync + 'static,
-        T: 'static,
-    {
-        self.inner.handle(pattern, handler);
-        self.patterns.push(pattern.to_string());
-        self
-    }
-
-    /// Registers an already built axum router for `pattern`.
-    pub fn handle_router(&mut self, pattern: &str, router: axum::routing::Router) -> &mut Mux {
-        self.inner.handle_router(pattern, router);
-        self.patterns.push(pattern.to_string());
-        self
-    }
-
-    /// The registered patterns, sorted.
-    pub fn routes(&self) -> Vec<String> {
-        let _ = self.inner.routes();
-        let mut out = self.patterns.clone();
-        out.sort();
-        out
-    }
-
-    /// The axum router to serve.
-    pub fn router(self) -> axum::routing::Router {
-        self.inner.router()
     }
 }
 

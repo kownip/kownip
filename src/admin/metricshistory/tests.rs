@@ -4,11 +4,12 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use axum::body::Body;
+use axum::handler::Handler as _;
 use http::{Method, Request, StatusCode};
 use http_body_util::BodyExt as _;
 use serde_json::Value;
 
-use super::http::{parse_query, Handler, StepQuery};
+use super::http::{get, parse_query, Handler, StepQuery};
 use super::sampler::Sampler;
 use super::{tick_of, tick_time, CpuSource, Ring, Sample, CAPACITY, INTERVAL};
 use crate::platform::api::{Failure, Query};
@@ -458,10 +459,10 @@ fn parse_query_rejects_bad_values() {
     }
 }
 
-fn new_test_handler(now: Timestamp) -> (Handler, Arc<Ring>) {
+fn new_test_handler(now: Timestamp) -> (Arc<Handler>, Arc<Ring>) {
     let ring = Arc::new(Ring::new());
     let handler = Handler::new(Arc::clone(&ring)).with_now(move || now);
-    (handler, ring)
+    (Arc::new(handler), ring)
 }
 
 async fn body_json(response: axum::response::Response) -> Value {
@@ -469,13 +470,13 @@ async fn body_json(response: axum::response::Response) -> Value {
     serde_json::from_slice(&bytes).unwrap()
 }
 
-async fn serve(handler: &Handler, target: &str) -> (StatusCode, Value) {
+async fn serve(handler: &Arc<Handler>, target: &str) -> (StatusCode, Value) {
     let request = Request::builder()
         .method(Method::GET)
         .uri(target)
         .body(Body::empty())
         .unwrap();
-    let response = handler.get(request).await;
+    let response = get.call(request, Arc::clone(handler)).await;
     let status = response.status();
     (status, body_json(response).await)
 }

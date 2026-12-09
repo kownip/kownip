@@ -3,22 +3,23 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use axum::extract::Request;
+use axum::extract::{Path, Request, State};
 use axum::response::Response;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 use http::StatusCode;
 use serde::Serialize;
 
-use super::online::Online;
+use super::online::{search_online, Online};
 use super::{
     fold, snippet, words, Cursor, Hit, Index, Query, Scope, Segment, KIND_EPISODE, KIND_LIBRARY,
     KIND_MOVIE, KIND_SERIES, TIER_EXACT, TIER_TITLE_PREFIX, TIER_WORD_PREFIX,
 };
 use crate::catalog::{self, Store, TitleLink, TitleMetadata};
 use crate::platform::api::{self, Failure, Query as QueryString};
-use crate::platform::identity;
+use crate::platform::identity::{self, CurrentUser};
 use crate::platform::registry;
+use crate::server::{self, Level};
 
 /// The page size a request without `limit` gets.
 pub const DEFAULT_LIMIT: i64 = 20;
@@ -131,49 +132,17 @@ impl Handler {
 
     /// Registers the endpoints.
     pub fn routes(self: &Arc<Self>, mux: &mut api::Mux) {
-        let handler = Arc::clone(self);
-        crate::server::add(
-            mux,
-            "GET /api/v1/search",
-            crate::server::Level::User,
-            move |request| {
-                let handler = Arc::clone(&handler);
-                async move { api::finish(handler.search(request).await) }
-            },
-        );
-        let handler = Arc::clone(self);
-        crate::server::add(
-            mux,
+        let mut routes = server::routes(mux, Arc::clone(self));
+        routes.add("GET /api/v1/search", Level::User, search).add(
             "GET /api/v1/search/areas",
-            crate::server::Level::User,
-            move |request| {
-                let handler = Arc::clone(&handler);
-                async move { api::finish(handler.setting_areas(request)) }
-            },
+            Level::User,
+            setting_areas,
         );
         if self.titles.is_some() {
-            let handler = Arc::clone(self);
-            crate::server::add(
-                mux,
-                "GET /api/v1/metadata/{id}",
-                crate::server::Level::User,
-                move |request| {
-                    let handler = Arc::clone(&handler);
-                    async move { api::finish(handler.get_title(request).await) }
-                },
-            );
+            routes.add("GET /api/v1/metadata/{id}", Level::User, get_title);
         }
         if self.online.is_some() {
-            let handler = Arc::clone(self);
-            crate::server::add(
-                mux,
-                "GET /api/v1/search/online",
-                crate::server::Level::User,
-                move |request| {
-                    let handler = Arc::clone(&handler);
-                    async move { api::finish(handler.search_online(request).await) }
-                },
-            );
+            routes.add("GET /api/v1/search/online", Level::User, search_online);
         }
     }
 }
@@ -199,32 +168,32 @@ struct AreasResponse {
     items: Vec<AreaJson>,
 }
 
-impl Handler {
-    /// The settings areas, and per area the keys the caller may search: the
-    /// user preferences, and for an administrator the server settings too.
-    fn setting_areas(&self, request: Request) -> Result<Response, Failure> {
-        let is_admin = identity::user_from(request.extensions()).is_some_and(|u| u.is_admin);
-        let mut entries = self.settings.clone();
-        if is_admin {
-            entries.extend(self.admin_settings.iter().cloned());
-        }
-        let items = registry::areas(&entries)
-            .into_iter()
-            .map(|(area, list)| AreaJson {
-                keys: list
-                    .into_iter()
-                    .map(|e| AreaKeyJson {
-                        key: e.name.splitn(4, '.').nth(3).unwrap_or("").to_string(),
-                        scope: registry::scope_of(&e.name).to_string(),
-                        id: e.name,
-                        label: e.label,
-                    })
-                    .collect(),
-                area,
-            })
-            .collect();
-        Ok(api::write_json(StatusCode::OK, &AreasResponse { items }))
+/// The settings areas, and per area the keys the caller may search: the
+/// user preferences, and for an administrator the server settings too.
+async fn setting_areas(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+) -> Result<Response, Failure> {
+    let mut entries = h.settings.clone();
+    if user.is_admin {
+        entries.extend(h.admin_settings.iter().cloned());
     }
+    let items = registry::areas(&entries)
+        .into_iter()
+        .map(|(area, list)| AreaJson {
+            keys: list
+                .into_iter()
+                .map(|e| AreaKeyJson {
+                    key: e.name.splitn(4, '.').nth(3).unwrap_or("").to_string(),
+                    scope: registry::scope_of(&e.name).to_string(),
+                    id: e.name,
+                    label: e.label,
+                })
+                .collect(),
+            area,
+        })
+        .collect();
+    Ok(api::write_json(StatusCode::OK, &AreasResponse { items }))
 }
 
 // --- GET /api/v1/search ------------------------------------------------------
@@ -291,131 +260,6 @@ fn tier_name(tier: i64) -> &'static str {
 }
 
 impl Handler {
-    async fn search(&self, request: Request) -> Result<Response, Failure> {
-        let values = QueryString::parse(request.uri().query().unwrap_or_default())?;
-        let text = values.get("q").unwrap_or_default().to_string();
-        if text.trim().is_empty() {
-            return Err(
-                api::Invalid::new("q", api::Expected::String, api::Got::Missing)
-                    .error(api::ErrorCode::InvalidQuery, "q is required")
-                    .into(),
-            );
-        }
-        if text.chars().count() > MAX_QUERY_LEN {
-            return Err(
-                api::Invalid::new("q", api::Expected::String, api::Got::TooLong)
-                    .max(MAX_QUERY_LEN)
-                    .error(
-                        api::ErrorCode::InvalidQuery,
-                        format!("q must be at most {MAX_QUERY_LEN} characters"),
-                    )
-                    .into(),
-            );
-        }
-        let mut limit = DEFAULT_LIMIT;
-        if let Some(raw) = values.get("limit") {
-            if !raw.is_empty() {
-                match raw.parse::<i64>() {
-                    Ok(n) if (1..=MAX_LIMIT).contains(&n) => limit = n,
-                    _ => {
-                        return Err(api::Invalid::new(
-                            "limit",
-                            api::Expected::Integer,
-                            api::Got::of_integer(raw),
-                        )
-                        .range(1, MAX_LIMIT)
-                        .error(
-                            api::ErrorCode::InvalidLimit,
-                            format!("limit must be between 1 and {MAX_LIMIT}"),
-                        )
-                        .into())
-                    }
-                }
-            }
-        }
-        let mut q = Query {
-            text: text.clone(),
-            limit,
-            library_id: values.get("library_id").unwrap_or_default().to_string(),
-            ..Query::default()
-        };
-        if values.has("kind") {
-            // Named but possibly all unknown: match nothing rather than
-            // everything.
-            let mut kinds = Vec::new();
-            for value in values.all("kind") {
-                for k in value.split(',') {
-                    let k = k.trim();
-                    if !k.is_empty() {
-                        kinds.push(k.to_string());
-                    }
-                }
-            }
-            q.kinds = Some(kinds);
-        }
-        if let Some(raw) = values.get("cursor") {
-            if !raw.is_empty() {
-                let Some(cursor) = decode_cursor(raw) else {
-                    return Err(api::invalid_cursor().into());
-                };
-                q.after = Some(cursor);
-            }
-        }
-        let user = identity::user_from(request.extensions());
-        let (all, libraries) = identity::visible_libraries(user, self.access.as_deref())
-            .await
-            .map_err(Failure::Internal)?;
-        q.scope = Scope { all, libraries };
-
-        let mut out = SearchResponse {
-            items: Vec::new(),
-            next_cursor: None,
-        };
-        let mut next: Option<Cursor> = None;
-        let in_settings = q.after.as_ref().is_some_and(|c| c.group == SETTINGS_GROUP);
-        if !in_settings {
-            let page = self.index.search(&q).await.map_err(Failure::internal)?;
-            for hit in &page.hits {
-                out.items.push(to_hit_json(hit));
-            }
-            next = page.next;
-        }
-        // User settings come after every title and library (decision Q20).
-        let is_admin = user.is_some_and(|u| u.is_admin);
-        if next.is_none() && self.wants_settings(&q, is_admin) {
-            let mut after = String::new();
-            if in_settings {
-                if let Some(cursor) = &q.after {
-                    after = cursor.ref_id.clone();
-                }
-            }
-            let (hits, more) =
-                self.setting_hits(&text, &after, q.limit - out.items.len() as i64, is_admin);
-            let last_id = hits.last().map(|h| h.id.clone()).unwrap_or_default();
-            out.items.extend(hits);
-            if more && !last_id.is_empty() {
-                next = Some(Cursor {
-                    group: SETTINGS_GROUP,
-                    kind: KIND_SETTING.to_string(),
-                    ref_id: last_id,
-                    ..Cursor::default()
-                });
-            } else if more {
-                // The titles filled the page: the next page starts the settings.
-                next = Some(Cursor {
-                    group: SETTINGS_GROUP,
-                    kind: KIND_SETTING.to_string(),
-                    ref_id: "-".to_string(),
-                    ..Cursor::default()
-                });
-            }
-        }
-        if let Some(cursor) = &next {
-            out.next_cursor = Some(encode_cursor(cursor));
-        }
-        Ok(api::write_json(StatusCode::OK, &out))
-    }
-
     fn wants_settings(&self, q: &Query, is_admin: bool) -> bool {
         if (self.settings.is_empty() && !(is_admin && !self.admin_settings.is_empty()))
             || !q.library_id.is_empty()
@@ -492,75 +336,203 @@ impl Handler {
     }
 
     // --- GET /api/v1/metadata/{id} ------------------------------------------
+}
 
-    async fn get_title(&self, request: Request) -> Result<Response, Failure> {
-        let Some(titles) = &self.titles else {
-            return Err(api::no_endpoint().into());
-        };
-        let id = crate::http::path_value(request.extensions(), "id")
-            .unwrap_or_default()
-            .to_string();
-        let t = match titles.get_title_metadata(&id).await {
-            Ok(t) => t,
-            Err(catalog::Error::NotFound) => {
-                return Err(api::not_found("title", &id, "title not found").into())
+async fn search(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    request: Request,
+) -> Result<Response, Failure> {
+    let values = QueryString::parse(request.uri().query().unwrap_or_default())?;
+    let text = values.get("q").unwrap_or_default().to_string();
+    if text.trim().is_empty() {
+        return Err(
+            api::Invalid::new("q", api::Expected::String, api::Got::Missing)
+                .error(api::ErrorCode::InvalidQuery, "q is required")
+                .into(),
+        );
+    }
+    if text.chars().count() > MAX_QUERY_LEN {
+        return Err(
+            api::Invalid::new("q", api::Expected::String, api::Got::TooLong)
+                .max(MAX_QUERY_LEN)
+                .error(
+                    api::ErrorCode::InvalidQuery,
+                    format!("q must be at most {MAX_QUERY_LEN} characters"),
+                )
+                .into(),
+        );
+    }
+    let mut limit = DEFAULT_LIMIT;
+    if let Some(raw) = values.get("limit") {
+        if !raw.is_empty() {
+            match raw.parse::<i64>() {
+                Ok(n) if (1..=MAX_LIMIT).contains(&n) => limit = n,
+                _ => {
+                    return Err(api::Invalid::new(
+                        "limit",
+                        api::Expected::Integer,
+                        api::Got::of_integer(raw),
+                    )
+                    .range(1, MAX_LIMIT)
+                    .error(
+                        api::ErrorCode::InvalidLimit,
+                        format!("limit must be between 1 and {MAX_LIMIT}"),
+                    )
+                    .into())
+                }
             }
-            Err(e) => return Err(Failure::internal(e)),
-        };
-        let links = titles.title_links(&t.id).await.map_err(Failure::internal)?;
-        let user = identity::user_from(request.extensions());
-        let (all, ids) = identity::visible_libraries(user, self.access.as_deref())
-            .await
-            .map_err(Failure::Internal)?;
-        let visible: std::collections::HashSet<String> = ids.into_iter().collect();
-        let mut out = TitleJson {
-            id: t.id.clone(),
-            kind: t.kind.clone(),
-            provider: t.provider.clone(),
-            provider_id: t.provider_id.clone(),
-            parent_id: t.parent_id.clone(),
-            title: t.title.clone(),
-            original_title: t.original_title.clone(),
-            original_language: t.original_language.clone(),
-            year: t.year,
-            date: t.date.clone(),
-            runtime_s: t.runtime_s,
-            status: t.status.clone(),
-            overview: t.overview.clone(),
-            tagline: t.tagline.clone(),
-            content_rating: t.content_rating.clone(),
-            genres: t.genres.clone(),
-            keywords: t.keywords.clone(),
-            production_companies: t.production_companies.clone(),
-            networks: t.networks.clone(),
-            collection_name: t.collection_name.clone(),
-            season_number: t.season_number,
-            episode_number: t.episode_number,
-            poster_url: t.poster_url.clone(),
-            detailed: t.detailed,
-            fetched_at: t.fetched_at,
-            aliases: Vec::new(),
-            library_items: Vec::new(),
-        };
-        for a in &t.aliases {
-            out.aliases.push(AliasJson {
-                language: a.language.clone(),
-                country: a.country.clone(),
-                r#type: a.r#type.clone(),
-                text: a.text.clone(),
+        }
+    }
+    let mut q = Query {
+        text: text.clone(),
+        limit,
+        library_id: values.get("library_id").unwrap_or_default().to_string(),
+        ..Query::default()
+    };
+    if values.has("kind") {
+        // Named but possibly all unknown: match nothing rather than
+        // everything.
+        let mut kinds = Vec::new();
+        for value in values.all("kind") {
+            for k in value.split(',') {
+                let k = k.trim();
+                if !k.is_empty() {
+                    kinds.push(k.to_string());
+                }
+            }
+        }
+        q.kinds = Some(kinds);
+    }
+    if let Some(raw) = values.get("cursor") {
+        if !raw.is_empty() {
+            let Some(cursor) = decode_cursor(raw) else {
+                return Err(api::invalid_cursor().into());
+            };
+            q.after = Some(cursor);
+        }
+    }
+    let (all, libraries) = identity::visible_libraries(Some(&user), h.access.as_deref())
+        .await
+        .map_err(Failure::Internal)?;
+    q.scope = Scope { all, libraries };
+
+    let mut out = SearchResponse {
+        items: Vec::new(),
+        next_cursor: None,
+    };
+    let mut next: Option<Cursor> = None;
+    let in_settings = q.after.as_ref().is_some_and(|c| c.group == SETTINGS_GROUP);
+    if !in_settings {
+        let page = h.index.search(&q).await.map_err(Failure::internal)?;
+        for hit in &page.hits {
+            out.items.push(to_hit_json(hit));
+        }
+        next = page.next;
+    }
+    // User settings come after every title and library (decision Q20).
+    let is_admin = user.is_admin;
+    if next.is_none() && h.wants_settings(&q, is_admin) {
+        let mut after = String::new();
+        if in_settings {
+            if let Some(cursor) = &q.after {
+                after = cursor.ref_id.clone();
+            }
+        }
+        let (hits, more) =
+            h.setting_hits(&text, &after, q.limit - out.items.len() as i64, is_admin);
+        let last_id = hits.last().map(|h| h.id.clone()).unwrap_or_default();
+        out.items.extend(hits);
+        if more && !last_id.is_empty() {
+            next = Some(Cursor {
+                group: SETTINGS_GROUP,
+                kind: KIND_SETTING.to_string(),
+                ref_id: last_id,
+                ..Cursor::default()
+            });
+        } else if more {
+            // The titles filled the page: the next page starts the settings.
+            next = Some(Cursor {
+                group: SETTINGS_GROUP,
+                kind: KIND_SETTING.to_string(),
+                ref_id: "-".to_string(),
+                ..Cursor::default()
             });
         }
-        for l in &links {
-            if all || visible.contains(&l.library_id) {
-                out.library_items.push(LinkJson {
-                    kind: l.owner_kind.clone(),
-                    id: l.owner_id.clone(),
-                    library_id: l.library_id.clone(),
-                });
-            }
-        }
-        Ok(api::write_json(StatusCode::OK, &out))
     }
+    if let Some(cursor) = &next {
+        out.next_cursor = Some(encode_cursor(cursor));
+    }
+    Ok(api::write_json(StatusCode::OK, &out))
+}
+
+async fn get_title(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    let Some(titles) = &h.titles else {
+        return Err(api::no_endpoint().into());
+    };
+    let t = match titles.get_title_metadata(&id).await {
+        Ok(t) => t,
+        Err(catalog::Error::NotFound) => {
+            return Err(api::not_found("title", &id, "title not found").into())
+        }
+        Err(e) => return Err(Failure::internal(e)),
+    };
+    let links = titles.title_links(&t.id).await.map_err(Failure::internal)?;
+    let (all, ids) = identity::visible_libraries(Some(&user), h.access.as_deref())
+        .await
+        .map_err(Failure::Internal)?;
+    let visible: std::collections::HashSet<String> = ids.into_iter().collect();
+    let mut out = TitleJson {
+        id: t.id.clone(),
+        kind: t.kind.clone(),
+        provider: t.provider.clone(),
+        provider_id: t.provider_id.clone(),
+        parent_id: t.parent_id.clone(),
+        title: t.title.clone(),
+        original_title: t.original_title.clone(),
+        original_language: t.original_language.clone(),
+        year: t.year,
+        date: t.date.clone(),
+        runtime_s: t.runtime_s,
+        status: t.status.clone(),
+        overview: t.overview.clone(),
+        tagline: t.tagline.clone(),
+        content_rating: t.content_rating.clone(),
+        genres: t.genres.clone(),
+        keywords: t.keywords.clone(),
+        production_companies: t.production_companies.clone(),
+        networks: t.networks.clone(),
+        collection_name: t.collection_name.clone(),
+        season_number: t.season_number,
+        episode_number: t.episode_number,
+        poster_url: t.poster_url.clone(),
+        detailed: t.detailed,
+        fetched_at: t.fetched_at,
+        aliases: Vec::new(),
+        library_items: Vec::new(),
+    };
+    for a in &t.aliases {
+        out.aliases.push(AliasJson {
+            language: a.language.clone(),
+            country: a.country.clone(),
+            r#type: a.r#type.clone(),
+            text: a.text.clone(),
+        });
+    }
+    for l in &links {
+        if all || visible.contains(&l.library_id) {
+            out.library_items.push(LinkJson {
+                kind: l.owner_kind.clone(),
+                id: l.owner_id.clone(),
+                library_id: l.library_id.clone(),
+            });
+        }
+    }
+    Ok(api::write_json(StatusCode::OK, &out))
 }
 
 fn title_case(s: &str) -> String {
@@ -761,10 +733,9 @@ pub(crate) fn join_non_empty(sep: &str, parts: &[&str]) -> String {
         .join(sep)
 }
 
-/// The JSON-with-short-keys cursor, base64url-encoded without padding, as Go's
-/// `base64.RawURLEncoding` writes it.
+/// The JSON-with-short-keys cursor, base64url-encoded without padding.
 pub(crate) fn encode_cursor(cursor: &Cursor) -> String {
-    let raw = crate::json::marshal(cursor).unwrap_or_default();
+    let raw = serde_json::to_vec(cursor).unwrap_or_default();
     URL_SAFE_NO_PAD.encode(raw)
 }
 

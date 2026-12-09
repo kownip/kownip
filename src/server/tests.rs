@@ -16,6 +16,8 @@ use crate::platform::config;
 use crate::platform::db::dbtest;
 use crate::platform::metrics::Registry;
 
+mod spec_gate;
+
 /// The hand-written OpenAPI contract, relative to the crate's own directory.
 pub const SPEC_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/api/openapi.yaml");
 
@@ -33,6 +35,8 @@ pub(crate) const TEST_METRICS_TOKEN: &str = "test-metrics-token";
 const SPEC_ROUTES: &[(&str, &str)] = &[
     ("/video/", "GET /video/{token}/{path}"),
     ("/x/", "GET /x/{key}/{mac}/{file}/{name}"),
+    // The redirect to the mount.
+    ("/dav", "GET /dav/library/{path}"),
     ("/dav/", "GET /dav/library/{path}"),
 ];
 
@@ -95,6 +99,75 @@ fn spec_version_matches_const() {
     let info = lookup(&spec.doc, &["info"]).expect("info object");
     let version = string_field(info, "version").expect("info.version");
     assert_eq!(version, SPEC_VERSION, "api/openapi.yaml info.version");
+}
+
+/// `patchConfig` accepts the writable settings of the registry, no others.
+#[test]
+fn spec_config_patch_matches_the_registry() {
+    let spec: serde_json::Value =
+        serde_json::from_slice(openapi::json().expect("json")).expect("spec");
+    let listed = &spec["components"]["schemas"]["ConfigPatch"]["properties"];
+    let mut listed = listed.as_object().expect("properties").clone();
+    for setting in crate::platform::config::settings() {
+        if !setting.writable {
+            continue;
+        }
+        let key = &setting.key;
+        let mut entry = listed
+            .remove(key)
+            .unwrap_or_else(|| panic!("ConfigPatch lacks {key}"));
+        entry.as_object_mut().expect("entry").remove("description");
+        let mut want = match setting.setting_type {
+            config::SettingType::Integer => {
+                serde_json::json!({"type": ["integer", "null"], "minimum": setting.min})
+            }
+            _ => serde_json::json!({"type": ["string", "null"]}),
+        };
+        if setting.setting_type == config::SettingType::Secret {
+            want["maxLength"] = 512.into();
+        }
+        if setting.max > 0 {
+            want["maximum"] = setting.max.into();
+        }
+        if !setting.options.is_empty() {
+            let mut options: Vec<_> = setting.options.iter().map(|o| Some(o.as_str())).collect();
+            options.push(None);
+            want["enum"] = serde_json::json!(options);
+        }
+        assert_eq!(entry, want, "{key}");
+    }
+    let extra: Vec<&String> = listed.keys().collect();
+    assert!(extra.is_empty(), "not writable settings: {extra:?}");
+}
+
+/// In `{ type: string, description: One, two }` the comma ends the
+/// description and "two" becomes a key without a value.
+#[test]
+fn spec_has_no_cut_off_descriptions() {
+    fn walk(at: &str, value: &serde_yaml::Value, found: &mut Vec<String>) {
+        match value {
+            serde_yaml::Value::Mapping(map) => {
+                for (key, value) in map {
+                    let at = format!("{at}/{}", key.as_str().unwrap_or("?"));
+                    if value.is_null() {
+                        found.push(at);
+                    } else {
+                        walk(&at, value, found);
+                    }
+                }
+            }
+            serde_yaml::Value::Sequence(items) => {
+                for item in items {
+                    walk(at, item, found);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    walk("", &load_spec().doc, &mut found);
+    found.retain(|at| !at.contains("/example"));
+    assert!(found.is_empty(), "keys without a value: {found:#?}");
 }
 
 #[test]
@@ -271,22 +344,6 @@ fn spec_job_queued_state_and_created_at() {
     assert_eq!(format, Some("date-time"));
 }
 
-/// Compares the served JSON against one produced by Go, when the caller names
-/// it: `KOWNIP_TEST_GO_OPENAPI_JSON=/tmp/openapi-go.json cargo test`.
-#[test]
-fn openapi_json_matches_go_when_asked() {
-    let Ok(path) = std::env::var("KOWNIP_TEST_GO_OPENAPI_JSON") else {
-        return;
-    };
-    let want = std::fs::read(path).expect("read Go JSON");
-    let got = openapi::json().expect("convert");
-    assert_eq!(
-        String::from_utf8_lossy(got),
-        String::from_utf8_lossy(&want),
-        "the derived openapi.json differs from Go's"
-    );
-}
-
 // --- HTTP harness ------------------------------------------------------
 
 /// The hardware section over the test engine's capabilities.
@@ -372,7 +429,7 @@ pub(crate) struct DepsFixture {
     pub(crate) users: Arc<users::Service>,
 }
 
-async fn test_deps() -> DepsFixture {
+pub(crate) async fn test_deps() -> DepsFixture {
     let db = dbtest::open_test_db().await;
     let users = Arc::new(users::Service::new(users::Store::new(db.db().clone())));
     let access_service = Arc::new(access::Service::new(
@@ -638,6 +695,7 @@ async fn test_deps() -> DepsFixture {
             Arc::clone(&scheduler_holder),
         ))),
         poll_waker: crate::acquisition::poll::PollWaker::default(),
+        background: crate::platform::background::Background::new(),
         usenet_health: Some(Arc::new(
             crate::acquisition::usenet_health::UsenetHealth::new(
                 db.db().clone(),
@@ -658,6 +716,7 @@ async fn test_deps() -> DepsFixture {
         ))),
         version: "test".to_string(),
         metrics: Arc::new(Registry::new()),
+        tls: Arc::default(),
         trusted_proxies: Arc::new(
             crate::platform::http::client_addr::TrustedProxies::from_text(
                 crate::platform::http::client_addr::DEFAULT_TRUSTED_PROXIES,
@@ -677,7 +736,7 @@ async fn test_deps() -> DepsFixture {
     }
 }
 
-async fn test_server(secure_cookie: bool) -> TestServer {
+pub(super) async fn test_server(secure_cookie: bool) -> TestServer {
     test_server_with(secure_cookie, None).await
 }
 
@@ -712,6 +771,23 @@ pub(super) async fn test_server_on(
         public_url,
         oidc,
         Arc::new(TracingRequestLog),
+        Arc::new(Timestamp::now),
+    )
+}
+
+/// A server whose sign-in clock is `now`, for tests of session ages.
+pub(super) async fn test_server_at(
+    public_url: Option<config::publicurl::PublicUrl>,
+    now: users::Clock,
+) -> TestServer {
+    let db = dbtest::open_test_db().await;
+    test_server_logging_to(
+        db,
+        false,
+        public_url,
+        None,
+        Arc::new(TracingRequestLog),
+        now,
     )
 }
 
@@ -722,23 +798,22 @@ fn test_server_logging_to(
     public_url: Option<config::publicurl::PublicUrl>,
     oidc: Option<Arc<crate::accounts::oidc::Provider>>,
     log: Arc<dyn RequestLog>,
+    now: users::Clock,
 ) -> TestServer {
-    let users = Arc::new(users::Service::new(users::Store::new(db.db().clone())));
+    let users = Arc::new(users::Service::with_clock(
+        users::Store::new(db.db().clone()),
+        Arc::clone(&now),
+    ));
     let access_service = Arc::new(access::Service::new(
         access::Store::new(db.db().clone()),
         Arc::clone(&users),
     ));
-    let cfg = if secure_cookie {
-        auth::Config::new(
+    let cfg = auth::Config {
+        now: Arc::clone(&now),
+        ..auth::Config::new(
             config::DEFAULT_AUTH_SESSION_TTL,
             config::DEFAULT_AUTH_SESSION_MAX_AGE,
-            true,
-        )
-    } else {
-        auth::Config::new(
-            config::DEFAULT_AUTH_SESSION_TTL,
-            config::DEFAULT_AUTH_SESSION_MAX_AGE,
-            false,
+            secure_cookie,
         )
     };
     let auth_service = Arc::new(auth::Service::new(Arc::clone(&users), cfg));
@@ -751,7 +826,7 @@ fn test_server_logging_to(
         db.db().clone(),
         Arc::clone(&users),
         Arc::clone(&signin),
-        Arc::new(Timestamp::now),
+        Arc::clone(&now),
     ));
     let login_codes_service = Arc::new(crate::accounts::logincodes::Service::new(
         db.db().clone(),
@@ -812,9 +887,11 @@ fn test_server_logging_to(
         requests: None,
         usenet_health: None,
         poll_waker: crate::acquisition::poll::PollWaker::default(),
+        background: crate::platform::background::Background::new(),
         issues: None,
         version: "test".to_string(),
         metrics: Arc::new(Registry::new()),
+        tls: Arc::default(),
         trusted_proxies: Arc::new(
             crate::platform::http::client_addr::TrustedProxies::from_text(
                 crate::platform::http::client_addr::DEFAULT_TRUSTED_PROXIES,
@@ -1009,9 +1086,6 @@ async fn spec_documents_agree_and_match_the_build() {
             .and_then(|p| p.as_mapping())
             .map(|p| p.len())
     );
-    // The JSON ends with one newline, as Go's conversion appends.
-    assert!(json_response.body.ends_with(b"\n"));
-    assert!(!json_response.body.ends_with(b"\n\n"));
 }
 
 #[tokio::test]
@@ -1048,8 +1122,6 @@ async fn login_sets_the_session_cookie_and_returns_the_user() {
     assert!(cookie.contains("; HttpOnly"));
     assert!(cookie.contains("; SameSite=Lax"));
     assert!(!cookie.contains("; Secure"));
-    // The response is JSON with Go's single trailing newline.
-    assert!(response.body.ends_with(b"\n"));
 }
 
 #[tokio::test]
@@ -1063,7 +1135,9 @@ async fn login_cookie_secure_when_configured() {
 
 #[tokio::test]
 async fn login_failures_are_identical_and_limited() {
-    let server = test_server(false).await;
+    // A fixed clock: the lock's time left is then exactly its length,
+    // however long the password checks take.
+    let server = test_server_at(None, Arc::new(|| Timestamp(1_772_600_767_000))).await;
     server.create_user("alice", false).await;
     let bob = server.create_user("bob", false).await;
     server
@@ -1813,7 +1887,14 @@ impl RequestLog for InternalErrors {
 async fn internal_errors_do_not_leak() {
     let log = Arc::new(InternalErrors::default());
     let db = dbtest::open_test_db().await;
-    let server = test_server_logging_to(db, false, None, None, Arc::clone(&log) as _);
+    let server = test_server_logging_to(
+        db,
+        false,
+        None,
+        None,
+        Arc::clone(&log) as _,
+        Arc::new(Timestamp::now),
+    );
     let token = server.admin().await;
 
     server._db.db().close().await; // every store call now fails with a driver error
@@ -1937,6 +2018,7 @@ async fn routes_stay_inside_reserved_prefixes() {
             path.starts_with("/api/")
                 || path.starts_with("/video/")
                 || path.starts_with("/x/")
+                || path == "/dav"
                 || path.starts_with("/dav/")
                 || path.starts_with("/images/")
                 || path == "/healthz"
@@ -2235,6 +2317,41 @@ async fn library_patch_delete_and_progress() {
         0,
         "the library delete leaves watch_progress rows"
     );
+}
+
+/// Text that HTML and old JavaScript parsers treat specially reaches a client
+/// unchanged.
+#[tokio::test]
+async fn special_characters_in_a_title_survive_the_response() {
+    const TITLE: &str = "Dune <b>&</b> \"Two\" \u{2028}\u{1f600}";
+    let fixture = test_deps().await;
+    let store = Arc::clone(&fixture.store);
+    let server = from_deps(fixture.deps, Arc::clone(&fixture.users), fixture.db);
+    server.create_user("root", true).await;
+    let token = server.token("root").await;
+
+    let mut library = crate::catalog::Library {
+        name: "Films".to_string(),
+        kind: crate::catalog::KIND_MOVIES.to_string(),
+        storage_type: "local".to_string(),
+        root_path: "/media/films".to_string(),
+        ..crate::catalog::Library::default()
+    };
+    store.create_library(&mut library).await.expect("library");
+    let mut movie = crate::catalog::Movie {
+        library_id: library.id.clone(),
+        title: TITLE.to_string(),
+        sort_title: TITLE.to_string(),
+        ..crate::catalog::Movie::default()
+    };
+    store.create_movie(&mut movie).await.expect("movie");
+
+    let reply = server
+        .get(&format!("/api/v1/movies/{}", movie.id), Some(&token))
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.json());
+    assert_eq!(reply.header(header::CONTENT_TYPE), "application/json");
+    assert_eq!(reply.json()["title"], TITLE);
 }
 
 #[tokio::test]

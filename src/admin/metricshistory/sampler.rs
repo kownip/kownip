@@ -84,7 +84,7 @@ impl Sampler {
             Arc::new(move || this.now()) as Arc<dyn Fn() -> Timestamp + Send + Sync>
         };
         let token = background.token();
-        background.spawn(async move {
+        background.spawn("metrics.sampler", async move {
             this.baseline();
             Timer::new("", When::Aligned(INTERVAL.std()))
                 .with_clock(clock)

@@ -208,6 +208,23 @@ fn parsed_show_key() {
 }
 
 #[test]
+fn show_folder_is_the_nearest_folder_that_is_not_a_season() {
+    use super::parse::show_folder;
+    for (rel, want) in [
+        (
+            "Show (2009)/Season 01/Show - S01E01.mkv",
+            Some("Show (2009)"),
+        ),
+        ("Show (2009)/Show - S01E01.mkv", Some("Show (2009)")),
+        ("Anime/Show/Specials/Show - S00E01.mkv", Some("Anime/Show")),
+        ("Season 01/Show - S01E01.mkv", None),
+        ("Show - S01E01.mkv", None),
+    ] {
+        assert_eq!(show_folder(rel).as_deref(), want, "{rel}");
+    }
+}
+
+#[test]
 fn parsed_movie_key() {
     let a = super::parse::parse_movie("Dune (2021)/Dune (2021).mkv");
     let b = super::parse::parse_movie("dune (2021) - 4K.mkv");
@@ -283,8 +300,7 @@ fn dir_compare() {
 #[test]
 fn result_json_lists_are_never_null() {
     let empty = Result::default();
-    let json = crate::json::marshal(&empty).expect("marshal");
-    let text = String::from_utf8_lossy(&json);
+    let text = serde_json::to_string(&empty).expect("json");
     assert!(text.contains(r#""failed":[]"#), "{text}");
     assert!(text.contains(r#""failed_total":0"#), "{text}");
     let with = Result {
@@ -295,8 +311,7 @@ fn result_json_lists_are_never_null() {
         }],
         ..Result::default()
     };
-    let json = crate::json::marshal(&with).expect("marshal");
-    let text = String::from_utf8_lossy(&json);
+    let text = serde_json::to_string(&with).expect("json");
     assert!(
         text.contains(r#""failed":[{"path":"a.mkv","message":"bad"}]"#),
         "{text}"
@@ -1550,8 +1565,7 @@ async fn scan_failed_list_is_capped() {
     assert_eq!(result.failed.len(), MAX_FAILED);
     assert_eq!(result.failed_total, files as i64);
     assert_eq!(result.outcome, OUTCOME_ALL_FAILED);
-    let json = crate::json::marshal(&result).expect("marshal");
-    let text = String::from_utf8_lossy(&json);
+    let text = serde_json::to_string(&result).expect("json");
     assert!(
         text.contains(&format!(r#""failed_total":{files}"#)),
         "{text}"

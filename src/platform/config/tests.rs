@@ -47,6 +47,12 @@ const ALL_ENV: &[&str] = &[
     "KOWNIP_SERVER_NAME",
     "KOWNIP_SERVER_PUBLIC_URL",
     "KOWNIP_SERVER_TRUSTED_PROXIES",
+    "KOWNIP_SERVER_TLS",
+    "KOWNIP_SERVER_TLS_PORT",
+    "KOWNIP_SERVER_TLS_CERT",
+    "KOWNIP_SERVER_TLS_KEY",
+    "KOWNIP_SERVER_TLS_REDIRECT",
+    "KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES",
     "KOWNIP_METRICS_TOKEN",
     "KOWNIP_METRICS_TOKEN_FILE",
     "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE",
@@ -193,6 +199,7 @@ fn load() {
                 ("KOWNIP_TRANSCODE_CACHE_BYTES", "4294967296"),
                 ("KOWNIP_TRANSCODE_MAX_CONCURRENT", "2"),
                 ("KOWNIP_TRANSCODE_MAX_STREAMS", "3"),
+                ("KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES", "268435456"),
             ],
             want: Some(Config {
                 http_addr: "127.0.0.1:9090".into(),
@@ -211,6 +218,7 @@ fn load() {
                 transcode_cache_bytes: 4294967296,
                 transcode_max_concurrent: 2,
                 transcode_max_streams: 3,
+                media_cache_bytes: 256 << 20,
                 ..defaults()
             }),
             want_err: "",
@@ -334,6 +342,18 @@ fn load() {
             env: vec![("KOWNIP_TRANSCODE_CACHE_BYTES", "-1")],
             want: None,
             want_err: "KOWNIP_TRANSCODE_CACHE_BYTES",
+        },
+        Case {
+            name: "unparsable media cache size",
+            env: vec![("KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES", "lots")],
+            want: None,
+            want_err: "KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES",
+        },
+        Case {
+            name: "media cache size of zero",
+            env: vec![("KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES", "0")],
+            want: None,
+            want_err: "KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES",
         },
         Case {
             name: "unparsable transcode max concurrent",

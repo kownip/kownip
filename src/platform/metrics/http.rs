@@ -119,8 +119,9 @@ fn status_label(status: StatusCode) -> Cow<'static, str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::http::{Mux, PathParams};
+    use crate::platform::api::Mux;
     use axum::body::Body;
+    use axum::extract::Path;
     use axum::middleware as axum_middleware;
     use axum::routing::get;
     use axum::Router;
@@ -143,9 +144,10 @@ mod tests {
     async fn records_route_pattern_not_path() {
         let r = registry();
         let mut mux = Mux::new();
-        mux.handle("GET /files/{id}", |params: PathParams| async move {
-            params.get("id").unwrap_or_default().to_string()
-        });
+        mux.handle(
+            "GET /files/{id}",
+            |Path(id): Path<String>| async move { id },
+        );
         let app = mux
             .router()
             .layer(axum_middleware::from_fn_with_state(r.clone(), track));

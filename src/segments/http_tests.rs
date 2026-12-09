@@ -243,6 +243,22 @@ async fn admin_routes_edit_lock_and_scope() {
     let reply = call(r, "GET", "/api/v1/admin/segments/scope", true, None).await;
     assert_eq!(reply.body["series"], json!([]));
 
+    // An unknown series has no list and cannot be put in scope; an entry that
+    // outlived its series can be cleared.
+    let gone = "/api/v1/admin/segments/series/gone";
+    assert_eq!(call(r, "GET", gone, true, None).await.status, 404);
+    for (include, status) in [(json!(true), 404), (Value::Null, 200)] {
+        let reply = call(
+            r,
+            "PUT",
+            "/api/v1/admin/segments/scope/series/gone",
+            true,
+            Some(json!({ "include": include })),
+        )
+        .await;
+        assert_eq!(reply.status, status, "{}", reply.body);
+    }
+
     // Detection off: detect now is refused.
     let reply = call(
         r,

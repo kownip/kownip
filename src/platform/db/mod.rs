@@ -35,6 +35,7 @@ use sqlx::sqlite::{
 use sqlx::{AssertSqlSafe, Column as _, Row as _, SqlSafeStr as _, Transaction};
 use thiserror::Error;
 
+use crate::platform::changes::{Bus, Change};
 use crate::platform::config::Config;
 
 pub use migrate::{migrate, plan, Plan, MIGRATIONS};
@@ -645,10 +646,18 @@ impl<T: FromValue> FromValue for Option<T> {
 /// A transaction on either database. SQLite transactions begin with
 /// `BEGIN IMMEDIATE`, as Go's `_txlock=immediate` did, so a transaction that
 /// reads and then writes takes the write lock up front.
-pub enum Tx {
-    /// A SQLite transaction.
+///
+/// It also collects the [`Change`]s its writes record
+/// ([`Tx::announce`]); [`Tx::commit`] publishes them after the commit
+/// succeeded, and a rollback or a drop forgets them.
+pub struct Tx {
+    conn: TxConn,
+    changes: Vec<Change>,
+    bus: Bus,
+}
+
+enum TxConn {
     Sqlite(Transaction<'static, sqlx::Sqlite>),
-    /// A Postgres transaction.
     Postgres(Transaction<'static, sqlx::Postgres>),
 }
 
@@ -663,18 +672,18 @@ impl Tx {
 
     /// Whether this is a Postgres transaction.
     pub fn is_postgres(&self) -> bool {
-        matches!(self, Tx::Postgres(_))
+        matches!(self.conn, TxConn::Postgres(_))
     }
 
     /// Runs the query and returns the rows it changed.
     pub async fn execute(&mut self, query: Query) -> Result<u64, Error> {
-        match self {
-            Tx::Sqlite(tx) => build_sqlite(&query.sql, &query.values)
+        match &mut self.conn {
+            TxConn::Sqlite(tx) => build_sqlite(&query.sql, &query.values)
                 .execute(&mut **tx)
                 .await
                 .map(|result| result.rows_affected())
                 .map_err(|e| Error::query("execute", e)),
-            Tx::Postgres(tx) => build_postgres(&query.sql, &query.values)
+            TxConn::Postgres(tx) => build_postgres(&query.sql, &query.values)
                 .execute(&mut **tx)
                 .await
                 .map(|result| result.rows_affected())
@@ -684,13 +693,13 @@ impl Tx {
 
     /// Runs the query and returns every row.
     pub async fn fetch_all(&mut self, query: Query) -> Result<Vec<Row>, Error> {
-        match self {
-            Tx::Sqlite(tx) => build_sqlite(&query.sql, &query.values)
+        match &mut self.conn {
+            TxConn::Sqlite(tx) => build_sqlite(&query.sql, &query.values)
                 .fetch_all(&mut **tx)
                 .await
                 .map(|rows| rows.into_iter().map(Row::Sqlite).collect())
                 .map_err(|e| Error::query("fetch", e)),
-            Tx::Postgres(tx) => build_postgres(&query.sql, &query.values)
+            TxConn::Postgres(tx) => build_postgres(&query.sql, &query.values)
                 .fetch_all(&mut **tx)
                 .await
                 .map(|rows| rows.into_iter().map(Row::Postgres).collect())
@@ -700,13 +709,13 @@ impl Tx {
 
     /// Runs the query and returns its one row, or `None`.
     pub async fn fetch_optional(&mut self, query: Query) -> Result<Option<Row>, Error> {
-        match self {
-            Tx::Sqlite(tx) => build_sqlite(&query.sql, &query.values)
+        match &mut self.conn {
+            TxConn::Sqlite(tx) => build_sqlite(&query.sql, &query.values)
                 .fetch_optional(&mut **tx)
                 .await
                 .map(|row| row.map(Row::Sqlite))
                 .map_err(|e| Error::query("fetch", e)),
-            Tx::Postgres(tx) => build_postgres(&query.sql, &query.values)
+            TxConn::Postgres(tx) => build_postgres(&query.sql, &query.values)
                 .fetch_optional(&mut **tx)
                 .await
                 .map(|row| row.map(Row::Postgres))
@@ -726,13 +735,13 @@ impl Tx {
     /// multi-statement executor the migrations need.
     pub async fn execute_raw(&mut self, sql: &str) -> Result<(), Error> {
         let statement = AssertSqlSafe(sql.to_string());
-        match self {
-            Tx::Sqlite(tx) => sqlx::raw_sql(statement)
+        match &mut self.conn {
+            TxConn::Sqlite(tx) => sqlx::raw_sql(statement)
                 .execute(&mut **tx)
                 .await
                 .map(|_| ())
                 .map_err(|e| Error::query("execute", e)),
-            Tx::Postgres(tx) => sqlx::raw_sql(statement)
+            TxConn::Postgres(tx) => sqlx::raw_sql(statement)
                 .execute(&mut **tx)
                 .await
                 .map(|_| ())
@@ -742,17 +751,26 @@ impl Tx {
 
     /// Commits the transaction.
     pub async fn commit(self) -> Result<(), Error> {
-        match self {
-            Tx::Sqlite(tx) => tx.commit().await.map_err(|e| Error::query("commit", e)),
-            Tx::Postgres(tx) => tx.commit().await.map_err(|e| Error::query("commit", e)),
+        let Tx { conn, changes, bus } = self;
+        match conn {
+            TxConn::Sqlite(tx) => tx.commit().await.map_err(|e| Error::query("commit", e))?,
+            TxConn::Postgres(tx) => tx.commit().await.map_err(|e| Error::query("commit", e))?,
         }
+        bus.publish(changes);
+        Ok(())
+    }
+
+    /// Records that this transaction changed a row. The change is published
+    /// when [`Tx::commit`] succeeds, and never otherwise.
+    pub fn announce(&mut self, change: Change) {
+        self.changes.push(change);
     }
 
     /// Rolls the transaction back.
     pub async fn rollback(self) -> Result<(), Error> {
-        match self {
-            Tx::Sqlite(tx) => tx.rollback().await.map_err(|e| Error::query("rollback", e)),
-            Tx::Postgres(tx) => tx.rollback().await.map_err(|e| Error::query("rollback", e)),
+        match self.conn {
+            TxConn::Sqlite(tx) => tx.rollback().await.map_err(|e| Error::query("rollback", e)),
+            TxConn::Postgres(tx) => tx.rollback().await.map_err(|e| Error::query("rollback", e)),
         }
     }
 }
@@ -767,6 +785,13 @@ impl Tx {
 pub struct Db {
     pool: Pool,
     acquires: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    changes: Bus,
+    /// The key that seals secrets stored in this database
+    /// (`platform::sealed`). It is kept outside the database and set once at
+    /// start; every clone of the handle shares it.
+    sealing: std::sync::Arc<
+        std::sync::RwLock<Option<std::sync::Arc<crate::platform::sealed::SealingKey>>>,
+    >,
 }
 
 #[derive(Clone)]
@@ -886,6 +911,8 @@ impl Db {
         Db {
             pool: Pool::Sqlite(pool),
             acquires: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            changes: Bus::new(),
+            sealing: std::sync::Arc::default(),
         }
     }
 
@@ -893,7 +920,20 @@ impl Db {
         Db {
             pool: Pool::Postgres(pool),
             acquires: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
+            changes: Bus::new(),
+            sealing: std::sync::Arc::default(),
         }
+    }
+
+    /// Sets the key that seals secrets in this database, for every clone
+    /// of the handle.
+    pub fn set_sealing_key(&self, key: crate::platform::sealed::SealingKey) {
+        *self.sealing.write().expect("sealing key lock") = Some(std::sync::Arc::new(key));
+    }
+
+    /// The key that seals secrets in this database, once set.
+    pub fn sealing_key(&self) -> Option<std::sync::Arc<crate::platform::sealed::SealingKey>> {
+        self.sealing.read().expect("sealing key lock").clone()
     }
 
     /// A database over an already built SQLite pool, for tests.
@@ -1013,13 +1053,32 @@ impl Db {
                 )
                 .await
                 .map_err(|e| Error::query("begin", e))?;
-                Ok(Tx::Sqlite(transaction))
+                Ok(self.tx(TxConn::Sqlite(transaction)))
             }
             Pool::Postgres(pool) => {
                 let transaction = pool.begin().await.map_err(|e| Error::query("begin", e))?;
-                Ok(Tx::Postgres(transaction))
+                Ok(self.tx(TxConn::Postgres(transaction)))
             }
         }
+    }
+
+    fn tx(&self, conn: TxConn) -> Tx {
+        Tx {
+            conn,
+            changes: Vec::new(),
+            bus: self.changes.clone(),
+        }
+    }
+
+    /// Where this database's commits publish their changes.
+    pub fn changes(&self) -> &Bus {
+        &self.changes
+    }
+
+    /// Publishes changes written by statements outside a transaction. Call
+    /// it after they succeeded; inside a transaction use [`Tx::announce`].
+    pub fn announce(&self, changes: Vec<Change>) {
+        self.changes.publish(changes);
     }
 
     async fn ping(&self) -> Result<(), Error> {

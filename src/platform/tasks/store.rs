@@ -10,6 +10,7 @@
 
 use std::sync::{Arc, Mutex};
 
+use crate::platform::changes::Change;
 use crate::platform::db::{Db, Query, Row, Tx, Value};
 use crate::timestamp::Timestamp;
 
@@ -351,6 +352,7 @@ impl Store {
                     )
                     .await
                     .map_err(|e| Error::Message(format!("tasks: fill job subject: {e}")))?;
+                    job_changed(tx, &existing);
                 }
                 active_conflict = Some(Store::get_job_in(tx, &existing).await?);
                 break String::new();
@@ -359,6 +361,7 @@ impl Store {
                 return Ok((job, EnqueueResult::default(), Some(Error::JobActive)));
             }
             let res = self.enqueue_in(tx, &id, nj.priority, seed, now).await?;
+            job_changed(tx, &id);
             let job = Store::get_job_in(tx, &id).await?;
             Ok((job, res, None))
         })
@@ -546,6 +549,7 @@ impl Store {
             )
             .await
             .map_err(|e| Error::Message(format!("tasks: count tasks: {e}")))?;
+            job_changed(tx, id);
         }
         Ok(res)
     }
@@ -624,6 +628,7 @@ impl Store {
                 )
                 .await
                 .map_err(|e| Error::Message(format!("tasks: start job: {e}")))?;
+                job_changed(tx, &task.job_id);
             }
             Ok(Some(task))
         })
@@ -671,18 +676,41 @@ impl Store {
         if job_id.is_empty() {
             return Ok(());
         }
-        tx.execute(
-            self.db()
-                .query(&format!(
-                    "UPDATE jobs SET state = 'completed', finished_at = ? WHERE id = ? AND state IN {ACTIVE_JOB_SQL} AND NOT EXISTS (SELECT 1 FROM tasks WHERE job_id = ? AND state IN {LIVE_TASK_SQL})"
-                ))
-                .bind(now)
-                .bind(job_id)
-                .bind(job_id),
-        )
-        .await
-        .map_err(|e| Error::Message(format!("tasks: complete job: {e}")))?;
+        let n = tx
+            .execute(
+                self.db()
+                    .query(&format!(
+                        "UPDATE jobs SET state = 'completed', finished_at = ? WHERE id = ? AND state IN {ACTIVE_JOB_SQL} AND NOT EXISTS (SELECT 1 FROM tasks WHERE job_id = ? AND state IN {LIVE_TASK_SQL})"
+                    ))
+                    .bind(now)
+                    .bind(job_id)
+                    .bind(job_id),
+            )
+            .await
+            .map_err(|e| Error::Message(format!("tasks: complete job: {e}")))?;
+        if n > 0 {
+            job_changed(tx, job_id);
+        }
         Ok(())
+    }
+
+    /// Deletes a finished job with its tasks and log: a timed run that leaves
+    /// no history ([`Scheduler::start_timed`](super::Scheduler::start_timed)).
+    pub async fn delete_job(&self, id: &str) -> Result<()> {
+        self.in_tx("delete job", async |tx| {
+            for sql in [
+                "DELETE FROM job_logs WHERE job_id = ?",
+                "DELETE FROM tasks WHERE job_id = ?",
+                "DELETE FROM jobs WHERE id = ?",
+            ] {
+                tx.execute(self.db.query(sql).bind(id))
+                    .await
+                    .map_err(|e| Error::Message(format!("tasks: delete job: {e}")))?;
+            }
+            job_changed(tx, id);
+            Ok(())
+        })
+        .await
     }
 
     /// Completes an active job that has no pending or running task, as when a
@@ -711,6 +739,7 @@ impl Store {
             )
             .await
             .map_err(|e| Error::Message(format!("tasks: count done: {e}")))?;
+            job_changed(tx, &task.job_id);
             self.complete_if_done(tx, &task.job_id, ms(self.now()))
                 .await
         })
@@ -738,6 +767,7 @@ impl Store {
     ) -> Result<()> {
         self.in_tx("requeue", async |tx| {
             let (task, job_state) = Store::running_task(tx, id).await?;
+            job_changed(tx, &task.job_id);
             let now = self.now();
             if job_state == Some(JobState::Canceled) || job_state == Some(JobState::Failed) {
                 return Self::cancel_running(self, tx, id, ms(now)).await;
@@ -831,6 +861,7 @@ impl Store {
             )
             .await
             .map_err(|e| Error::Message(format!("tasks: count failed: {e}")))?;
+            job_changed(tx, &task.job_id);
         }
         Ok(())
     }
@@ -869,6 +900,7 @@ impl Store {
             }
             let now = ms(self.now());
             Self::cancel_running(self, tx, id, now).await?;
+            job_changed(tx, &task.job_id);
             self.complete_if_done(tx, &task.job_id, now).await
         })
         .await
@@ -909,6 +941,7 @@ impl Store {
         )
         .await
         .map_err(|e| Error::Message(format!("tasks: end job: {e}")))?;
+        job_changed(tx, id);
         let n = tx
             .execute(
                 self.db()
@@ -970,6 +1003,7 @@ impl Store {
                 )
                 .await
                 .map_err(|e| Error::Message(format!("tasks: set paused: {e}")))?;
+                job_changed(tx, id);
             } else if !pause && job.state == JobState::Paused {
                 tx.execute(
                     self.db.query(
@@ -979,6 +1013,7 @@ impl Store {
                 )
                 .await
                 .map_err(|e| Error::Message(format!("tasks: set paused: {e}")))?;
+                job_changed(tx, id);
             }
             Store::get_job_in(tx, id).await
         })
@@ -1019,6 +1054,7 @@ impl Store {
             )
             .await
             .map_err(|e| Error::Message(format!("tasks: promote tasks: {e}")))?;
+            job_changed(tx, id);
             Ok(true)
         })
         .await
@@ -1064,6 +1100,7 @@ impl Store {
         if n == 0 {
             return Err(Error::NotFound);
         }
+        self.db.announce(vec![Change::job(id)]);
         Ok(())
     }
 
@@ -1104,6 +1141,7 @@ impl Store {
             if task.state != TaskState::Failed {
                 return Err(Error::NotFailed);
             }
+            job_changed(tx, &task.job_id);
             if !task.job_id.is_empty() {
                 let job_row = tx
                     .query("SELECT state FROM jobs WHERE id = ?")
@@ -1174,12 +1212,24 @@ impl Store {
 
     /// Clears a failed task's scheduled retry.
     pub async fn stop_retry(&self, id: &str) -> Result<()> {
-        self.db()
-            .query("UPDATE tasks SET retry_at = NULL WHERE id = ? AND state = 'failed'")
+        let row = self
+            .db()
+            .query(
+                "UPDATE tasks SET retry_at = NULL WHERE id = ? AND state = 'failed' RETURNING job_id",
+            )
             .bind(id)
-            .execute(self.db())
+            .fetch_optional(self.db())
             .await
             .map_err(|e| Error::Message(format!("tasks: stop retry: {e}")))?;
+        let job_id: Option<String> = match row {
+            Some(row) => row
+                .get_index(0)
+                .map_err(|e| Error::Message(format!("tasks: stop retry: {e}")))?,
+            None => None,
+        };
+        if let Some(job_id) = job_id.filter(|j| !j.is_empty()) {
+            self.db.announce(vec![Change::job(job_id)]);
+        }
         Ok(())
     }
 
@@ -1224,6 +1274,19 @@ impl Store {
         self.in_tx("recover", async |tx| {
             let mut r = RecoveryResult::default();
             let now = ms(self.now());
+            let touched = tx
+                .fetch_all(self.db().query(
+                    "SELECT DISTINCT job_id FROM tasks WHERE state = 'running' AND job_id IS NOT NULL \
+                     UNION SELECT id FROM jobs WHERE state = 'paused'",
+                ))
+                .await
+                .map_err(|e| Error::Message(format!("tasks: recover: {e}")))?;
+            for row in &touched {
+                let id: String = row
+                    .get_index(0)
+                    .map_err(|e| Error::Message(format!("tasks: recover: {e}")))?;
+                job_changed(tx, &id);
+            }
             let n = tx
                 .execute(
                     self.db()
@@ -1255,6 +1318,14 @@ impl Store {
             Ok(r)
         })
         .await
+    }
+}
+
+/// Records on `tx` that job `id` changed: its row, or its tasks. No job
+/// (`""`, a standalone task) records nothing.
+pub(super) fn job_changed(tx: &mut Tx, id: &str) {
+    if !id.is_empty() {
+        tx.announce(Change::job(id));
     }
 }
 

@@ -525,7 +525,7 @@ impl catalog::StillFetcher for StillDownloads {
         }
         let service = self.service.clone();
         let busy = self.busy.clone();
-        self.background.spawn(async move {
+        self.background.spawn("still.download", async move {
             struct Guard(
                 std::sync::Arc<std::sync::Mutex<std::collections::HashSet<(String, String)>>>,
                 (String, String),

@@ -28,7 +28,9 @@ use super::poll::GrabEvents;
 use super::search::{SearchInput, Searcher};
 use super::titles::{JobResult, OutcomeKind, RequestScope, RequestTarget, TitleKind, TitleSearch};
 use crate::admin::quality::store::Store as QualityStore;
+use crate::catalog::tables::TitleTable;
 use crate::indexer::Query;
+use crate::platform::changes::Change;
 use crate::platform::db::{self, Db, Row};
 use crate::platform::tasks::{self, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure};
 use crate::platform::timer::{First, Timer, When};
@@ -165,6 +167,19 @@ struct JobPayload {
 
 /// How often the sweep looks for wanted requests.
 pub const SWEEP_EVERY: Duration = Duration::from_secs(15 * 60);
+
+/// The sweep timer: at once, then [`SWEEP_EVERY`] after each sweep ends.
+pub fn sweep_timer() -> Timer {
+    Timer::new(SWEEP.job, When::Every(SWEEP_EVERY)).first(First::Now)
+}
+
+/// The sweep as a job: one sweep per run.
+pub const SWEEP: crate::admin::schedules::OneTaskJob = crate::admin::schedules::OneTaskJob {
+    job: "requests.sweep",
+    key: "requests.sweep",
+    task: "requests.sweep",
+    level: Priority::Background,
+};
 
 /// Request states.
 pub mod state {
@@ -480,11 +495,12 @@ impl Titles for crate::catalog::Store {
         metadata_id: &str,
         library_id: &str,
     ) -> Result<Option<String>, String> {
-        for (table, series) in [("movies", false), ("series", true)] {
+        for (table, series) in [(TitleTable::Movies, false), (TitleTable::Series, true)] {
             let rows = self
                 .db()
                 .query(&format!(
-                    "SELECT id FROM {table} WHERE metadata_id = ? AND library_id = ?"
+                    "SELECT id FROM {} WHERE metadata_id = ? AND library_id = ?",
+                    table.as_sql()
                 ))
                 .bind(metadata_id)
                 .bind(library_id)
@@ -596,18 +612,22 @@ impl Titles for crate::catalog::Store {
             .iter()
             .map(|(provider, external)| (provider.as_str(), external.as_str()))
             .collect();
-        // Linking applies the open requests' title settings.
-        self.link_metadata(owner, &id, metadata_id, &ids)
+        // Linking applies the open requests' title settings. A row of the
+        // title that another writer (a scan) added meanwhile is older: the
+        // new row merges into it, and the title was not added here.
+        let holder = self
+            .link_metadata(owner, &id, metadata_id, &ids)
             .await
             .map_err(|e| e.to_string())?;
+        let created = holder == id;
         let added = self
             .library_title(metadata_id, library_id)
             .await?
             .unwrap_or(LibraryTitle {
-                id,
+                id: holder,
                 series_type: (!movie).then(|| "standard".to_string()),
             });
-        Ok(Some((added, true)))
+        Ok(Some((added, created)))
     }
 
     async fn set_series_type(
@@ -871,7 +891,26 @@ impl RequestStore {
             .bind(i64::from(r.retry_count))
             .execute(&self.db)
             .await?;
+        self.announce(r);
         Ok(())
+    }
+
+    /// Publishes that request `r` changed.
+    fn announce(&self, r: &RequestRecord) {
+        self.db
+            .announce(vec![Change::request(r.id.as_str(), r.user_id.as_str())]);
+    }
+
+    /// Runs `query`, an `UPDATE requests ... RETURNING user_id`, and
+    /// publishes that request `id` changed; how many rows it changed.
+    async fn update_returning_owner(&self, id: &str, query: db::Query) -> Result<u64, db::Error> {
+        let rows = query.fetch_all(&self.db).await?;
+        let mut changes = Vec::with_capacity(rows.len());
+        for row in &rows {
+            changes.push(Change::request(id, row.get::<String>("user_id")?));
+        }
+        self.db.announce(changes);
+        Ok(rows.len() as u64)
     }
 
     /// One request.
@@ -1061,12 +1100,12 @@ impl RequestStore {
 
     /// Sets the job that searches request `id`.
     pub async fn set_job(&self, id: &str, job_id: &str) -> Result<(), db::Error> {
-        self.db
-            .query("UPDATE requests SET job_id = ? WHERE id = ?")
+        let query = self
+            .db
+            .query("UPDATE requests SET job_id = ? WHERE id = ? RETURNING user_id")
             .bind(job_id)
-            .bind(id)
-            .execute(&self.db)
-            .await?;
+            .bind(id);
+        self.update_returning_owner(id, query).await?;
         Ok(())
     }
 
@@ -1077,13 +1116,15 @@ impl RequestStore {
         retry_at: Option<Timestamp>,
         retry_count: u32,
     ) -> Result<(), db::Error> {
-        self.db
-            .query("UPDATE requests SET retry_at = ?, retry_count = ? WHERE id = ?")
+        let query = self
+            .db
+            .query(
+                "UPDATE requests SET retry_at = ?, retry_count = ? WHERE id = ? RETURNING user_id",
+            )
             .bind(retry_at.map(|t| t.0))
             .bind(i64::from(retry_count))
-            .bind(id)
-            .execute(&self.db)
-            .await?;
+            .bind(id);
+        self.update_returning_owner(id, query).await?;
         Ok(())
     }
 
@@ -1156,6 +1197,7 @@ impl RequestStore {
             .bind(r.id.as_str())
             .execute(&self.db)
             .await?;
+        self.announce(r);
         Ok(())
     }
 
@@ -1172,19 +1214,17 @@ impl RequestStore {
         let json = |e: &[u32]| {
             (!e.is_empty()).then(|| serde_json::to_string(e).expect("numbers are JSON"))
         };
-        let n = self
+        let query = self
             .db
             .query(
                 "UPDATE requests SET episodes = ?, updated_at = ? \
-                 WHERE id = ? AND COALESCE(episodes, '') = ?",
+                 WHERE id = ? AND COALESCE(episodes, '') = ? RETURNING user_id",
             )
             .bind(json(episodes))
             .bind(updated_at.0)
             .bind(id)
-            .bind(json(old).unwrap_or_default())
-            .execute(&self.db)
-            .await?;
-        Ok(n > 0)
+            .bind(json(old).unwrap_or_default());
+        Ok(self.update_returning_owner(id, query).await? > 0)
     }
 
     /// Updates the options only.
@@ -1196,6 +1236,7 @@ impl RequestStore {
             .bind(r.id.as_str())
             .execute(&self.db)
             .await?;
+        self.announce(r);
         Ok(())
     }
 
@@ -1215,6 +1256,7 @@ impl RequestStore {
             .bind(r.id.as_str())
             .execute(&self.db)
             .await?;
+        self.announce(r);
         Ok(())
     }
 }
@@ -1413,6 +1455,15 @@ async fn remap_requests(
     if !changed {
         return Ok(());
     }
+    for r in &open {
+        tx.announce(Change::request(r.id.as_str(), r.user_id.as_str()));
+    }
+    for f in finals.values().filter(|f| f.copy) {
+        tx.announce(Change::request(
+            f.id.as_str(),
+            open[f.from].user_id.as_str(),
+        ));
+    }
     let json = |e: &Option<Vec<u32>>| {
         e.as_ref()
             .filter(|e| !e.is_empty())
@@ -1494,11 +1545,15 @@ async fn remap_requests(
 /// Hands what links to request `r` (its grabs, its grab, the issues that
 /// name it) to request `heir`, before `r` is cancelled as its duplicate.
 async fn hand_over(tx: &mut db::Tx, r: &RequestRecord, heir: &str) -> Result<(), db::Error> {
-    tx.query("UPDATE grabs SET request_id = ? WHERE request_id = ?")
+    let moved = tx
+        .query("UPDATE grabs SET request_id = ? WHERE request_id = ? RETURNING id")
         .bind(heir)
         .bind(r.id.as_str())
-        .execute_tx(tx)
+        .fetch_all_tx(tx)
         .await?;
+    for row in &moved {
+        tx.announce(Change::grab(row.get::<String>("id")?));
+    }
     if let Some(grab) = &r.grab_id {
         tx.query("UPDATE requests SET grab_id = ? WHERE id = ? AND grab_id IS NULL")
             .bind(grab.as_str())
@@ -1510,6 +1565,7 @@ async fn hand_over(tx: &mut db::Tx, r: &RequestRecord, heir: &str) -> Result<(),
             .bind(grab.as_str())
             .execute_tx(tx)
             .await?;
+        tx.announce(Change::grab(grab.as_str()));
     }
     tx.query("UPDATE issues SET request_id = ? WHERE request_id = ?")
         .bind(heir)
@@ -2074,11 +2130,7 @@ impl Requests {
             Arc::clone(&catalog) as Arc<dyn Titles>,
             catalog as Arc<dyn Libraries>,
             quality.clone(),
-            Searcher::new(
-                clients.clone(),
-                quality,
-                crate::indexer::client::http_client(),
-            ),
+            Searcher::new(clients.clone(), quality, crate::indexer::Outbound::new()),
             Grabber::new(clients.clone(), super::grab::GrabStore::new(db), waker),
             background,
         )
@@ -2326,7 +2378,7 @@ impl Requests {
         // request already shows it as searched.
         let marked = self.searches.mark(ids.iter().cloned());
         let this = Arc::clone(self);
-        Some(self.background.spawn(async move {
+        Some(self.background.spawn("requests.follow_up", async move {
             let _marked = marked;
             this.follow_up(&ids, title_added, false).await;
         }))
@@ -3686,10 +3738,15 @@ impl Requests {
     ) -> Result<Option<Coverage>, db::Error> {
         let db = self.store.db();
         let movie = r.kind == "movie";
-        let table = if movie { "movies" } else { "series" };
+        let table = if movie {
+            TitleTable::Movies
+        } else {
+            TitleTable::Series
+        };
         let Some(row) = db
             .query(&format!(
-                "SELECT id FROM {table} WHERE metadata_id = ? AND library_id = ? ORDER BY id LIMIT 1"
+                "SELECT id FROM {} WHERE metadata_id = ? AND library_id = ? ORDER BY id LIMIT 1",
+                table.as_sql()
             ))
             .bind(r.metadata_id.as_str())
             .bind(r.library_id.as_str())
@@ -3949,6 +4006,12 @@ impl Requests {
 
     /// Searches every wanted request not searched for [`RESEARCH_AFTER`].
     pub async fn sweep_once(&self) -> usize {
+        self.sweep_until(&self.background.token()).await
+    }
+
+    /// [`Requests::sweep_once`], stopping between requests once `stop` is
+    /// cancelled.
+    async fn sweep_until(&self, stop: &CancellationToken) -> usize {
         let before = Timestamp::now().sub(crate::timestamp::Duration::from_std(RESEARCH_AFTER));
         let due = match self.store.due(before).await {
             Ok(due) => due,
@@ -3964,7 +4027,6 @@ impl Requests {
             .filter(|r| r.options.search || r.searched_at.is_some() || r.updated_at < before)
             .collect();
         let n = due.len();
-        let stop = self.background.token();
         // Each request shows as searched while the sweep is on it (marked
         // by `follow_up` and `run_search`), not while it waits its turn.
         for r in due {
@@ -3981,18 +4043,43 @@ impl Requests {
         n
     }
 
-    /// Runs the sweep at once and then [`SWEEP_EVERY`] after each sweep ends,
-    /// until the service's background work is cancelled.
-    pub fn start_sweep(self: Arc<Self>) -> tokio::task::JoinHandle<()> {
-        let background = self.background.clone();
-        Timer::new("", When::Every(SWEEP_EVERY))
-            .first(First::Now)
-            .spawn(&background, None, move |_| {
-                let requests = Arc::clone(&self);
-                async move {
-                    requests.sweep_once().await;
-                }
+    /// Registers the [`SWEEP`] kind. Call it before the scheduler runs.
+    pub fn register_sweep(self: &Arc<Self>, scheduler: &Scheduler) -> tasks::Result<()> {
+        let requests = Arc::clone(self);
+        scheduler.register(
+            Kind::new(SWEEP.task, move |_, rt| {
+                let requests = Arc::clone(&requests);
+                Box::pin(async move {
+                    let n = requests.sweep_until(&rt.cancel_token()).await;
+                    if n > 0 {
+                        rt.log(
+                            tasks::Level::Info,
+                            "searched wanted requests",
+                            vec![("requests", n.into())],
+                        );
+                    }
+                    Ok(())
+                })
             })
+            .upkeep(),
+        )
+    }
+
+    /// Runs the sweep at once and then [`SWEEP_EVERY`] after each sweep ends,
+    /// as the [`SWEEP`] job, until the service's background work is
+    /// cancelled.
+    pub fn start_sweep(
+        self: Arc<Self>,
+        scheduler: Arc<Scheduler>,
+        schedules: Arc<crate::admin::schedules::Registry>,
+    ) -> tokio::task::JoinHandle<()> {
+        schedules.register(
+            SWEEP.job,
+            "Request retry sweep",
+            &crate::schedule::Schedule::Every(crate::timestamp::Duration::from_std(SWEEP_EVERY)),
+            true,
+        );
+        SWEEP.every(sweep_timer(), scheduler, schedules, &self.background)
     }
 }
 

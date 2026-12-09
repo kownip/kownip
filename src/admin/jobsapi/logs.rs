@@ -2,10 +2,11 @@
 //! Go's exact event framing and heartbeat. Port of
 //! `internal/admin/jobsapi/logs.go`.
 
+use std::sync::Arc;
 use std::time::Duration;
 
 use axum::body::Bytes;
-use axum::extract::Request;
+use axum::extract::{Path, Request, State};
 use axum::response::Response;
 use futures_util::Stream;
 use http::{header, HeaderValue, StatusCode};
@@ -15,7 +16,7 @@ use crate::platform::api::{self, Failure};
 use crate::platform::tasks::{self, LogLine};
 use crate::timestamp::Timestamp;
 
-use super::{internal, path_param, query_of, Handler};
+use super::{internal, query_of, Handler};
 
 /// The default page size of a stored log.
 pub const DEFAULT_LOG_LIMIT: i64 = 100;
@@ -118,64 +119,6 @@ impl Handler {
         Ok(page)
     }
 
-    /// Serves a job's stored log: one page, or with `Accept:
-    /// text/event-stream` a stream that ends when the job does.
-    pub(super) async fn logs(&self, request: Request) -> Response {
-        api::finish(self.logs_inner(request).await)
-    }
-
-    async fn logs_inner(&self, request: Request) -> Result<Response, Failure> {
-        // Parse the query ourselves so a malformed one is a 400.
-        let mut after = 0i64;
-        let mut limit = DEFAULT_LOG_LIMIT;
-        let mut bad: Option<Failure> = None;
-        match query_of(&request) {
-            Err(failure) => bad = Some(failure),
-            Ok(query) => match parse_after(query.get("after").unwrap_or("")) {
-                Err(failure) => bad = Some(failure),
-                Ok(value) => {
-                    after = value;
-                    match parse_log_limit(query.get("limit").unwrap_or("")) {
-                        Ok(value) => limit = value,
-                        Err(failure) => bad = Some(failure),
-                    }
-                }
-            },
-        }
-        let job_id = path_param(&request, "id");
-        let job = self.load_job_by_id(&job_id).await?;
-        if let Some(failure) = bad {
-            return Err(failure);
-        }
-        if !wants_stream(&request) {
-            let page = self.page(&job.id, after, limit).await?;
-            return Ok(api::write_json(StatusCode::OK, &page));
-        }
-        if let Some(raw) = request
-            .headers()
-            .get("last-event-id")
-            .and_then(|v| v.to_str().ok())
-        {
-            if !raw.is_empty() {
-                after = parse_after(raw).map_err(|_| {
-                    Failure::Api(
-                        api::Invalid::new(
-                            "Last-Event-ID",
-                            api::Expected::Integer,
-                            api::Got::of_integer(raw),
-                        )
-                        .min(0)
-                        .error(
-                            api::ErrorCode::InvalidLastEventId,
-                            "Last-Event-ID must be a non-negative integer",
-                        ),
-                    )
-                })?;
-            }
-        }
-        Ok(self.stream_logs(job.id.clone(), after).await)
-    }
-
     async fn stream_logs(&self, id: String, after: i64) -> Response {
         let sched = std::sync::Arc::clone(self.scheduler());
         let heartbeat = self.heartbeat;
@@ -258,6 +201,63 @@ impl Handler {
         });
         sse_response(stream)
     }
+}
+
+/// Serves a job's stored log: one page, or with `Accept:
+/// text/event-stream` a stream that ends when the job does.
+pub(super) async fn logs(
+    State(h): State<Arc<Handler>>,
+    Path(job_id): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
+    // Parse the query ourselves so a malformed one is a 400.
+    let mut after = 0i64;
+    let mut limit = DEFAULT_LOG_LIMIT;
+    let mut bad: Option<Failure> = None;
+    match query_of(&request) {
+        Err(failure) => bad = Some(failure),
+        Ok(query) => match parse_after(query.get("after").unwrap_or("")) {
+            Err(failure) => bad = Some(failure),
+            Ok(value) => {
+                after = value;
+                match parse_log_limit(query.get("limit").unwrap_or("")) {
+                    Ok(value) => limit = value,
+                    Err(failure) => bad = Some(failure),
+                }
+            }
+        },
+    }
+    let job = h.load_job_by_id(&job_id).await?;
+    if let Some(failure) = bad {
+        return Err(failure);
+    }
+    if !wants_stream(&request) {
+        let page = h.page(&job.id, after, limit).await?;
+        return Ok(api::write_json(StatusCode::OK, &page));
+    }
+    if let Some(raw) = request
+        .headers()
+        .get("last-event-id")
+        .and_then(|v| v.to_str().ok())
+    {
+        if !raw.is_empty() {
+            after = parse_after(raw).map_err(|_| {
+                Failure::Api(
+                    api::Invalid::new(
+                        "Last-Event-ID",
+                        api::Expected::Integer,
+                        api::Got::of_integer(raw),
+                    )
+                    .min(0)
+                    .error(
+                        api::ErrorCode::InvalidLastEventId,
+                        "Last-Event-ID must be a non-negative integer",
+                    ),
+                )
+            })?;
+        }
+    }
+    Ok(h.stream_logs(job.id.clone(), after).await)
 }
 
 /// Whether the request accepts `text/event-stream`.

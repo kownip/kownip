@@ -131,6 +131,7 @@ pub(super) async fn remap_grabs(
             .bind(id.as_str())
             .execute_tx(tx)
             .await?;
+        tx.announce(crate::platform::changes::Change::grab(id.as_str()));
     }
     Ok(())
 }

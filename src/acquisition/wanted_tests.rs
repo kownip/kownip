@@ -154,6 +154,7 @@ async fn env() -> Env {
         "i1",
         &indexer("Feed", &fake.url(), true),
         &Secret::new("k1"),
+        Some(true),
         Timestamp::now(),
     )
     .await
@@ -436,11 +437,12 @@ impl Env {
 
     /// Starts job `kind`, runs the scheduler until it ends, and returns the
     /// job's result.
-    async fn run_job(&self, kind: &str) -> Value {
-        let job = wanted::start(&self.scheduler, kind)
+    async fn run_job(&self, kind: &'static str) -> Value {
+        let (job, promoted) = wanted::job(kind)
+            .start_for(&self.scheduler, String::new())
             .await
-            .unwrap()
-            .expect("no job is active");
+            .unwrap();
+        assert!(!promoted, "no job is active");
         assert_eq!(job.kind, kind);
         assert_eq!(job.key, kind);
         let token = tokio_util::sync::CancellationToken::new();
@@ -870,6 +872,7 @@ fn redownload(env: &Env) -> super::redownload::Redownload {
         env.db.db().clone(),
         super::requests::RequestStore::new(env.db.db().clone()),
         Arc::clone(&env.search),
+        crate::platform::background::Background::new(),
     )
 }
 
@@ -894,6 +897,90 @@ async fn a_failed_grab_without_a_request_is_searched_again() {
         next[0].release_title,
         "The.Movie.2021.720p.WEB-DL.H.264-NEXT"
     );
+}
+
+/// CT1: a search again that finds the release an active grab is already
+/// downloading logs that at info, not as a failed search.
+#[tokio::test]
+async fn a_research_that_finds_the_release_already_coming_says_so_at_info() {
+    #[derive(Clone, Default)]
+    struct Log(Arc<std::sync::Mutex<Vec<u8>>>);
+    impl std::io::Write for Log {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().expect("log").extend_from_slice(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+    impl<'a> tracing_subscriber::fmt::MakeWriter<'a> for Log {
+        type Writer = Log;
+        fn make_writer(&'a self) -> Log {
+            self.clone()
+        }
+    }
+
+    let mut env = env().await;
+    let shows = env.library(KIND_SHOWS, "hd").await;
+    env.series(&shows, &[(1, 1)]).await;
+    env.list(&["Show.S01E01.1080p.WEB-DL.H.264-BEST"]);
+    assert_eq!(env.missing().await.grabbed, 1);
+    let grabs = super::grab::GrabStore::new(env.db.db().clone());
+    let active = grabs.active().await.unwrap().remove(0);
+    // An earlier grab of the same episode, of another release, failed.
+    env.exec(
+        "INSERT INTO grabs (id, client_id, client_name, client_item_id, protocol, indexer_id, \
+         release_title, guid, target, state, created_at, updated_at) \
+         SELECT 'old', client_id, client_name, 'old-item', protocol, indexer_id, \
+         'Show.S01E01.720p.WEB-DL.H.264-OLD', 'old-guid', target, 'failed', created_at, updated_at \
+         FROM grabs WHERE id = ?",
+        &[&active.id],
+    )
+    .await;
+
+    let log = Log::default();
+    let subscriber = tracing_subscriber::fmt()
+        .with_writer(log.clone())
+        .with_ansi(false)
+        .with_max_level(tracing::Level::INFO)
+        .finish();
+    let guard = crate::platform::testlog::capture(subscriber);
+    redownload(&env).research("old").await;
+    drop(guard);
+    let text = String::from_utf8(log.0.lock().expect("log").clone()).expect("utf-8");
+    let line = text
+        .lines()
+        .find(|l| l.contains("redownload: a release is already on its way"))
+        .unwrap_or_else(|| panic!("no info line in {text}"));
+    assert!(line.contains("INFO"), "{line}");
+    assert!(line.contains(&active.id), "names the active grab: {line}");
+    assert!(!text.contains("the search failed"), "{text}");
+    assert_eq!(grabs.active().await.unwrap().len(), 1, "no second grab");
+}
+
+/// The search again runs on the app's background work: shutdown waits for
+/// it (or stops it), and the grab's mark ends with it.
+#[tokio::test]
+async fn a_search_again_is_tracked_background_work() {
+    use super::poll::GrabEvents;
+    let mut env = env().await;
+    let id = failed_grab(&mut env).await;
+    let background = crate::platform::background::Background::new();
+    let r = super::redownload::Redownload::new(
+        env.db.db().clone(),
+        super::requests::RequestStore::new(env.db.db().clone()),
+        Arc::clone(&env.search),
+        background.clone(),
+    );
+    r.failed(&id, "CRC failed", true, false).await;
+    assert!(super::redownload::is_researching(&id));
+    assert_eq!(
+        background.close(std::time::Duration::from_secs(30)).await,
+        Vec::<String>::new(),
+        "shutdown waits for the search"
+    );
+    assert!(!super::redownload::is_researching(&id));
 }
 
 #[tokio::test]
@@ -1035,7 +1122,7 @@ async fn an_indexer_the_title_tags_exclude_is_not_asked() {
     let mut settings = indexer("Feed", &env.fake.url(), true);
     settings.tags = vec!["4k".into()];
     env.acq
-        .update_indexer("i1", &settings, None, Timestamp::now())
+        .update_indexer("i1", &settings, None, Some(true), Timestamp::now())
         .await
         .unwrap();
     env.list(&["The.Movie.2021.1080p.WEB-DL.H.264-GRP"]);
@@ -1208,6 +1295,7 @@ async fn the_rss_job_does_not_read_an_indexer_with_rss_off() {
             "i1",
             &indexer("Feed", &env.fake.url(), false),
             None,
+            Some(true),
             Timestamp::now(),
         )
         .await
@@ -1217,6 +1305,7 @@ async fn the_rss_job_does_not_read_an_indexer_with_rss_off() {
             "i2",
             &indexer("Second", &env.fake.url(), true),
             &Secret::new("k2"),
+            Some(true),
             Timestamp::now(),
         )
         .await
@@ -1280,7 +1369,7 @@ async fn the_rss_job_respects_title_tags() {
     let mut settings = indexer("Feed", &env.fake.url(), true);
     settings.tags = vec!["4k".into()];
     env.acq
-        .update_indexer("i1", &settings, None, Timestamp::now())
+        .update_indexer("i1", &settings, None, Some(true), Timestamp::now())
         .await
         .unwrap();
     env.list_dated(&[(
@@ -1296,15 +1385,17 @@ async fn the_rss_job_respects_title_tags() {
 
 #[tokio::test]
 async fn a_job_already_active_is_not_started_again() {
-    let env = env().await;
+    let mut env = env().await;
+    let films = env.library(KIND_MOVIES, "hd").await;
+    env.movie(&films).await;
     let first = wanted::start(&env.scheduler, wanted::JOB_MISSING)
         .await
         .unwrap();
-    assert!(first.is_some());
+    assert!(matches!(first, wanted::Start::Started(_)), "{first:?}");
     let second = wanted::start(&env.scheduler, wanted::JOB_MISSING)
         .await
         .unwrap();
-    assert!(second.is_none());
+    assert!(matches!(second, wanted::Start::Running), "{second:?}");
 }
 
 // --- a held file (D19) ------------------------------------------------------
@@ -2109,6 +2200,7 @@ async fn a_season_request_follows_its_episodes_when_the_seasons_split_and_join()
         .map(|k| eps[*k].id.clone())
         .collect();
     let store = RequestStore::new(env.db.db().clone());
+    let mut changes = env.db.db().changes().subscribe();
 
     // Split: E2 and E3 become S02E01 and S02E02.
     let split = moves(
@@ -2127,6 +2219,18 @@ async fn a_season_request_follows_its_episodes_when_the_seasons_split_and_join()
         (open[1].0, open[1].1.clone()),
         (Some(2), vec![]),
         "a whole season 2 request"
+    );
+    // One commit announces both requests, to their owner.
+    let batch = changes.try_recv().expect("the remap's changes");
+    assert_eq!(
+        batch.to_vec(),
+        vec![
+            crate::platform::changes::Change::request(
+                request.id.as_str(),
+                request.user_id.as_str()
+            ),
+            crate::platform::changes::Change::request(open[1].2.as_str(), request.user_id.as_str()),
+        ]
     );
 
     // Join: both seasons fold into season 1 again; one request stays.
@@ -2454,4 +2558,119 @@ async fn request_seasons_follow_the_library_series_episode_order() {
         .await
         .unwrap();
     assert_eq!(counts(library), vec![(1, 2), (2, 1)]);
+}
+
+// --- timed runs (question 29 (a)) --------------------------------------------
+
+impl Env {
+    /// Runs the scheduler until the token is cancelled.
+    fn run(
+        &self,
+    ) -> (
+        tokio_util::sync::CancellationToken,
+        tokio::task::JoinHandle<()>,
+    ) {
+        let token = tokio_util::sync::CancellationToken::new();
+        let scheduler = Arc::clone(&self.scheduler);
+        let t = token.clone();
+        let run = tokio::spawn(async move { scheduler.run(t).await.unwrap() });
+        (token, run)
+    }
+
+    /// The timer's start of `kind`, run until it ends: the job when one was
+    /// created, and whether it is still stored.
+    async fn timed(&self, kind: &'static str) -> Option<(String, bool)> {
+        match wanted::start(&self.scheduler, kind).await.unwrap() {
+            wanted::Start::Started(id) => {
+                tokio::time::timeout(
+                    std::time::Duration::from_secs(10),
+                    self.scheduler.until_job_done(&id),
+                )
+                .await
+                .expect("the job ends");
+                let kept = self.tasks.get_job(&id).await.is_ok();
+                Some((id, kept))
+            }
+            wanted::Start::Idle => None,
+            wanted::Start::Running => panic!("no job was active"),
+        }
+    }
+
+    async fn job_count(&self) -> usize {
+        self.tasks.list_jobs(&[]).await.unwrap().len()
+    }
+}
+
+#[tokio::test]
+async fn a_timed_wanted_job_with_nothing_monitored_creates_no_job() {
+    let env = env().await;
+    let (token, run) = env.run();
+    for kind in [wanted::JOB_MISSING, wanted::JOB_CUTOFF, wanted::JOB_RSS] {
+        assert_eq!(env.timed(kind).await, None, "{kind}");
+    }
+    assert_eq!(env.job_count().await, 0);
+    assert!(env.fake.seen().is_empty(), "no indexer was asked");
+    token.cancel();
+    run.await.unwrap();
+}
+
+#[tokio::test]
+async fn a_timed_rss_sync_whose_only_indexer_has_rss_off_creates_no_job() {
+    let mut env = env().await;
+    let (token, run) = env.run();
+    let films = env.library(KIND_MOVIES, "hd").await;
+    env.movie(&films).await;
+    env.acq
+        .update_indexer(
+            "i1",
+            &indexer("Feed", &env.fake.url(), false),
+            None,
+            Some(true),
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(env.timed(wanted::JOB_RSS).await, None);
+    assert_eq!(env.job_count().await, 0);
+    assert!(env.fake.seen().is_empty(), "the indexer was not asked");
+    token.cancel();
+    run.await.unwrap();
+}
+
+#[tokio::test]
+async fn a_timed_rss_sync_with_no_rss_indexer_creates_no_job() {
+    let mut env = env().await;
+    let (token, run) = env.run();
+    let films = env.library(KIND_MOVIES, "hd").await;
+    env.movie(&films).await;
+    env.exec("DELETE FROM indexers", &[]).await;
+    assert_eq!(env.timed(wanted::JOB_RSS).await, None);
+    assert_eq!(env.job_count().await, 0);
+    token.cancel();
+    run.await.unwrap();
+}
+
+#[tokio::test]
+async fn a_timed_rss_sync_that_grabbed_nothing_leaves_no_job_and_one_that_grabbed_is_kept() {
+    let mut env = env().await;
+    let (token, run) = env.run();
+    let films = env.library(KIND_MOVIES, "hd").await;
+    env.movie(&films).await;
+    env.list_dated(&[(
+        "Other.Movie.2021.1080p.WEB-DL.H.264-GRP",
+        "Tue, 14 Nov 2023 22:00:00 +0000",
+    )]);
+    let (_, kept) = env.timed(wanted::JOB_RSS).await.expect("a job ran");
+    assert!(!kept, "an RSS sync that grabbed nothing leaves no history");
+    assert_eq!(env.job_count().await, 0);
+
+    env.list_dated(&[(
+        "The.Movie.2021.1080p.WEB-DL.H.264-GRP",
+        "Tue, 14 Nov 2023 22:13:20 +0000",
+    )]);
+    let (_, kept) = env.timed(wanted::JOB_RSS).await.expect("a job ran");
+    assert!(kept, "a sync that grabbed is kept");
+    assert_eq!(env.grabs_sent(), 1);
+    token.cancel();
+    run.await.unwrap();
 }

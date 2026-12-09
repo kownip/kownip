@@ -3,13 +3,13 @@
 
 use std::sync::Arc;
 
-use axum::extract::Request;
+use axum::extract::{Request, State};
 use axum::response::Response;
 use http::StatusCode;
 use serde::Serialize;
 
 use crate::platform::api::{self, Failure, Query};
-use crate::server::{add, Level};
+use crate::server::{self, Level};
 use crate::timestamp::{Duration, Timestamp};
 
 use super::{Ring, Sample, INTERVAL, RETENTION};
@@ -113,40 +113,27 @@ impl Handler {
 
     /// Registers the endpoint on `mux`.
     pub fn routes(self, mux: &mut api::Mux) {
-        let handler = Arc::new(self);
-        let h = Arc::clone(&handler);
-        add(
-            mux,
-            "GET /api/v1/admin/metrics",
-            Level::Admin,
-            move |request| {
-                let h = Arc::clone(&h);
-                async move { h.get(request).await }
-            },
-        );
+        server::routes(mux, Arc::new(self)).add("GET /api/v1/admin/metrics", Level::Admin, get);
     }
+}
 
-    pub(crate) async fn get(&self, request: Request) -> Response {
-        let values = match Query::parse(request.uri().query().unwrap_or_default()) {
-            Ok(values) => values,
-            Err(failure) => return api::write_error(failure),
-        };
-        let q = match parse_query(&values) {
-            Ok(q) => q,
-            Err(failure) => return api::write_error(failure),
-        };
+pub(super) async fn get(
+    State(h): State<Arc<Handler>>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let values = Query::parse(request.uri().query().unwrap_or_default())?;
+    let q = parse_query(&values)?;
 
-        let series = self.ring.series((self.now)(), q.window, q.step);
-        let samples: Vec<Option<SampleJson>> = series.iter().map(to_json).collect();
-        api::write_json(
-            StatusCode::OK,
-            &Response_ {
-                window_s: q.window.0 / 1_000_000_000,
-                step_s: q.step.0 / 1_000_000_000,
-                samples,
-            },
-        )
-    }
+    let series = h.ring.series((h.now)(), q.window, q.step);
+    let samples: Vec<Option<SampleJson>> = series.iter().map(to_json).collect();
+    Ok(api::write_json(
+        StatusCode::OK,
+        &Response_ {
+            window_s: q.window.0 / 1_000_000_000,
+            step_s: q.step.0 / 1_000_000_000,
+            samples,
+        },
+    ))
 }
 
 #[derive(Serialize)]

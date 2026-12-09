@@ -35,8 +35,8 @@ use crate::admin::settings::workdir::LibraryRoots;
 use crate::catalog::Store;
 use crate::export::keys::Keys;
 use crate::export::localmount::{self, MountBackend, Needs, Supervisor, Target};
+use crate::platform::changes::Hook;
 use crate::platform::config::{Config, Resolved, SettingValue};
-use crate::platform::hooks::Hook;
 use crate::platform::identity;
 use crate::platform::timer::{First, Timer, When};
 use crate::playback::mediabytes::Counter;
@@ -154,8 +154,8 @@ pub struct Nfs {
 impl Nfs {
     /// The export over the catalog `store` with `settings`; nothing listens
     /// until [`Nfs::apply`]. `access` limits what the key's user sees
-    /// (`None`: every library); `opener` opens on-demand files (`None`: the
-    /// process's opener); read bytes are counted by `counter`. Setting
+    /// (`None`: every library); `opener` opens on-demand files (`None`: no
+    /// engine); read bytes are counted by `counter`. Setting
     /// changes apply on `background`.
     pub fn new(
         store: Arc<Store>,
@@ -253,7 +253,8 @@ impl Nfs {
             self.shared.set_key(&settings.key);
         }
         let nfs = Arc::clone(self);
-        self.background.spawn(async move { nfs.apply().await });
+        self.background
+            .spawn("nfs.apply", async move { nfs.apply().await });
     }
 
     /// Something the export shows changed (the tree, library access, a
@@ -497,7 +498,7 @@ async fn stop(running: Running) {
     tracing::info!(port = running.port, "nfs: stopped");
 }
 
-impl crate::admin::settings::service::ExportCheck for Nfs {
+impl crate::admin::settings::service::SettingsCheck for Nfs {
     fn covers(&self, key: &str) -> bool {
         matches!(key, ENABLED_KEY | PORT_KEY | MOUNT_KEY_KEY | PATH_KEY)
     }

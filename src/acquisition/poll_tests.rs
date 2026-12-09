@@ -184,3 +184,108 @@ async fn an_outage_fails_the_grab_without_a_blocklist_but_missing_articles_do_no
         ]
     );
 }
+
+/// The refresh job on a running scheduler, over a fresh database.
+struct Refresh {
+    db: dbtest::TestDb,
+    grabs: GrabStore,
+    scheduler: Arc<crate::platform::tasks::Scheduler>,
+    cancel: tokio_util::sync::CancellationToken,
+    run: tokio::task::JoinHandle<()>,
+}
+
+impl Refresh {
+    async fn new() -> Refresh {
+        let db = dbtest::open_test_db().await;
+        let grabs = GrabStore::new(db.db().clone());
+        let importer = Importer::new(
+            Arc::new(crate::catalog::Store::new(db.db().clone())),
+            NamingStore::new(db.db().clone()),
+            QualityStore::new(db.db().clone()),
+            None,
+        );
+        let poller = Arc::new(Poller::new(
+            grabs.clone(),
+            ClientStore::new(db.db().clone()),
+            Blocklist::new(db.db().clone()),
+            importer,
+            crate::acquisition::poll::PollWaker::default(),
+        ));
+        let scheduler = Arc::new(crate::platform::tasks::Scheduler::new(
+            Arc::new(crate::platform::tasks::Store::new(db.db().clone())),
+            crate::platform::tasks::Options::default(),
+        ));
+        poller.register(&scheduler).unwrap();
+        let cancel = tokio_util::sync::CancellationToken::new();
+        let run = {
+            let (scheduler, token) = (Arc::clone(&scheduler), cancel.clone());
+            tokio::spawn(async move { scheduler.run(token).await.unwrap() })
+        };
+        Refresh {
+            db,
+            grabs,
+            scheduler,
+            cancel,
+            run,
+        }
+    }
+
+    /// `n` timed refreshes, one after another, as the timer runs them.
+    async fn timed(&self, n: usize) {
+        for _ in 0..n {
+            super::REFRESH
+                .run_timed(&self.scheduler, &self.cancel)
+                .await;
+        }
+    }
+
+    async fn jobs(&self) -> Vec<crate::platform::tasks::Job> {
+        self.scheduler.store().list_jobs(&[]).await.unwrap()
+    }
+
+    async fn stop(self) {
+        self.cancel.cancel();
+        self.run.await.unwrap();
+        self.scheduler.close().await;
+    }
+}
+
+#[tokio::test]
+async fn an_idle_hour_of_refreshes_adds_no_finished_job() {
+    let r = Refresh::new().await;
+    r.timed(60).await;
+    assert!(r.jobs().await.is_empty());
+    r.stop().await;
+}
+
+#[tokio::test]
+async fn a_download_client_that_stays_down_adds_one_failed_job() {
+    let r = Refresh::new().await;
+    let client = ClientStore::new(r.db.db().clone())
+        .create_client(
+            "c1",
+            &settings(),
+            &crate::platform::secrets::Secret::new(""),
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
+    let mut open = grab("g1", "Show.S01E01.720p.WEB-DL.H.264-DOWN");
+    open.client_id = Some(client.id.clone());
+    r.grabs.insert(&open).await.unwrap();
+    r.timed(30).await;
+    let jobs = r.jobs().await;
+    assert_eq!(jobs.len(), 1, "the same failure is kept once");
+    assert_eq!(jobs[0].tasks_failed, 1);
+    let (admin, _) = super::REFRESH
+        .start_for(&r.scheduler, "admin".into())
+        .await
+        .unwrap();
+    r.scheduler.until_job_done(&admin.id).await;
+    assert_eq!(
+        r.jobs().await.len(),
+        2,
+        "a refresh a person started is kept"
+    );
+    r.stop().await;
+}

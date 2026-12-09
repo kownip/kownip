@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use super::tables::{LibraryRowTable, TitleTable};
 use super::*;
 use crate::platform::db::{self, Db, DbRef, Tx};
 use crate::timestamp::Timestamp;
@@ -74,10 +75,10 @@ pub struct Store {
     pub(crate) db: Db,
     pub(crate) index: Option<Arc<dyn Indexer>>,
     clock: Option<Arc<dyn Fn() -> i64 + Send + Sync>>,
-    /// Run after a change that can move a file in the export tree (a library
-    /// made, renamed or deleted; a file saved, renamed, moved, removed or
-    /// restored; a title deleted). Shared by every clone.
-    tree_changed: Arc<crate::platform::hooks::Hooks>,
+    /// How many times rows of one title merged ([`Store::join_title_tx`])
+    /// in this process. A cache of row ids (the scan's show resolver) starts
+    /// over when it moves. Shared by every clone.
+    merges: Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl Store {
@@ -87,19 +88,30 @@ impl Store {
             db,
             index: None,
             clock: None,
-            tree_changed: Arc::default(),
+            merges: Arc::default(),
         }
     }
 
-    /// Runs `hook` after each change that can move a file in the export tree
-    /// ([`crate::export::tree`]): the `.strm` export wakes on it.
-    pub fn on_tree_change(&self, hook: crate::platform::hooks::Hook) {
-        self.tree_changed.add(hook);
+    /// How many times rows of one title merged in this process; a merge
+    /// deletes rows, so ids read before it may name none.
+    pub(crate) fn merge_count(&self) -> u64 {
+        self.merges.load(std::sync::atomic::Ordering::SeqCst)
     }
 
-    /// Runs the tree-change hooks; called after the change is committed.
+    /// Counts a committed merge and tells the export tree.
+    pub(crate) fn merged(&self) {
+        self.merges
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        self.tree_changed();
+    }
+
+    /// Announces that a file may have moved in the export tree
+    /// ([`crate::export::tree`]): a library made, renamed or deleted; a file
+    /// saved, renamed, moved, removed or restored; a title deleted. Called
+    /// after the change is committed; the exports listen for it.
     pub(crate) fn tree_changed(&self) {
-        self.tree_changed.fire();
+        self.db
+            .announce(vec![crate::platform::changes::Change::tree()]);
     }
 
     /// Replaces the wall clock, as Go's unexported `Store.now` field let its
@@ -172,12 +184,18 @@ impl Store {
     }
 
     /// Moves the stamp of the library that holds row `id` of `table`.
-    pub(crate) async fn touch_row_library(&self, tx: &mut Tx, table: &str, id: &str) -> Result<()> {
+    pub(crate) async fn touch_row_library(
+        &self,
+        tx: &mut Tx,
+        table: LibraryRowTable,
+        id: &str,
+    ) -> Result<()> {
         const TOUCH: &str = "updated_at = CASE WHEN updated_at >= ? THEN updated_at + 1 ELSE ? END";
         let now = self.now();
         tx.execute(
             tx.query(&format!(
-                "UPDATE libraries SET {TOUCH} WHERE id = (SELECT library_id FROM {table} WHERE id = ?)"
+                "UPDATE libraries SET {TOUCH} WHERE id = (SELECT library_id FROM {} WHERE id = ?)",
+                table.as_sql()
             ))
             .bind(now)
             .bind(now)
@@ -530,7 +548,10 @@ impl Store {
     /// of 0 finds the title of any year: a title with no year first, then the
     /// oldest. A folder year finds titles of that year, oldest first.
     pub async fn find_movie(&self, library_id: &str, title: &str, year: i64) -> Result<Movie> {
-        match self.find_title("movies", library_id, title, year).await? {
+        match self
+            .find_title(TitleTable::Movies, library_id, title, year)
+            .await?
+        {
             Some(id) => self.get_movie(&id).await,
             None => Err(Error::NotFound),
         }
@@ -540,13 +561,15 @@ impl Store {
     /// that [`Self::find_movie`] and [`Self::find_series`] pick.
     async fn find_title(
         &self,
-        table: &str,
+        table: TitleTable,
         library_id: &str,
         title: &str,
         year: i64,
     ) -> Result<Option<String>> {
-        let mut query =
-            format!("SELECT id, title, original_title FROM {table} WHERE library_id = ?");
+        let mut query = format!(
+            "SELECT id, title, original_title FROM {} WHERE library_id = ?",
+            table.as_sql()
+        );
         // A folder with no year finds the title of any year (once metadata
         // sets the year, a year-less folder still belongs to it).
         if year == 0 {
@@ -815,10 +838,67 @@ impl Store {
     /// The oldest series in the library a folder title names; the same
     /// rules as [`Self::find_movie`].
     pub async fn find_series(&self, library_id: &str, title: &str, year: i64) -> Result<Series> {
-        match self.find_title("series", library_id, title, year).await? {
+        match self
+            .find_title(TitleTable::Series, library_id, title, year)
+            .await?
+        {
             Some(id) => self.get_series(&id).await,
             None => Err(Error::NotFound),
         }
+    }
+
+    /// The series named `title` (its title or original title, as
+    /// [`title_matches`] compares) that holds a live episode file of
+    /// `library_id` under `folder` (a path relative to the library root, on
+    /// path-component boundaries); the oldest when several do. A new file of
+    /// that show there belongs to it, whatever year the folder names (CT1:
+    /// after a merge the folder's files sit on the kept row, whose year can
+    /// differ). The name keeps a folder of several shows apart.
+    pub async fn series_holding_folder(
+        &self,
+        library_id: &str,
+        folder: &str,
+        title: &str,
+    ) -> Result<Option<String>> {
+        let escaped: String = folder
+            .chars()
+            .flat_map(|c| match c {
+                '\\' | '%' | '_' => vec!['\\', c],
+                c => vec![c],
+            })
+            .collect();
+        // SQLite's LIKE ignores ASCII case, so it may return more rows than
+        // match; the exact test below drops them.
+        let rows = self
+            .db
+            .query(
+                "SELECT s.id, s.title, s.original_title, f.rel_path FROM video_files f \
+                 JOIN episodes e ON e.id = f.owner_id \
+                 JOIN series s ON s.id = e.series_id \
+                 WHERE f.library_id = ? AND f.owner_kind = ? AND f.removed_at IS NULL \
+                 AND f.rel_path LIKE ? ESCAPE '\\' \
+                 ORDER BY s.added_at, s.id",
+            )
+            .bind(library_id.to_string())
+            .bind(OWNER_EPISODE)
+            .bind(format!("{escaped}/%"))
+            .fetch_all(&self.db)
+            .await?;
+        let prefix = format!("{folder}/");
+        for row in &rows {
+            let rel: String = row.get("rel_path")?;
+            if !rel.starts_with(&prefix) {
+                continue;
+            }
+            let name: String = row.get("title")?;
+            let original: Option<String> = row.get("original_title")?;
+            if title_matches(title, &name)
+                || original.is_some_and(|o| !o.is_empty() && title_matches(title, &o))
+            {
+                return Ok(Some(row.get("id")?));
+            }
+        }
+        Ok(None)
     }
 
     /// Every series of the library ordered by sort title, then id.
@@ -1135,6 +1215,31 @@ impl Store {
             .fetch_all_on(db)
             .await?;
         rows.iter().map(scan_episode).collect()
+    }
+
+    /// Per season of a series: how many episodes it has, and how many of them
+    /// have a file. One grouped query; a season without episodes is absent.
+    pub(crate) async fn season_episode_counts_on(
+        &self,
+        db: &mut DbRef<'_>,
+        series_id: &str,
+    ) -> Result<std::collections::HashMap<String, (i64, i64)>> {
+        let rows = db
+            .query(
+                "SELECT season_id, COUNT(*) AS total, COUNT(CASE WHEN has_file THEN 1 END) AS available \
+                 FROM episodes WHERE series_id = ? GROUP BY season_id",
+            )
+            .bind(series_id.to_string())
+            .fetch_all_on(db)
+            .await?;
+        rows.iter()
+            .map(|row| {
+                Ok((
+                    row.get("season_id")?,
+                    (row.get("total")?, row.get("available")?),
+                ))
+            })
+            .collect()
     }
 
     /// The episode's live files ordered by rel_path.
@@ -1550,7 +1655,8 @@ impl Store {
         if n == 0 {
             return Err(Error::NotFound);
         }
-        self.touch_row_library(&mut tx, "video_files", id).await?;
+        self.touch_row_library(&mut tx, LibraryRowTable::VideoFiles, id)
+            .await?;
         let owner = tx
             .fetch_one(
                 tx.query("SELECT owner_kind, owner_id FROM video_files WHERE id = ?")
@@ -1714,6 +1820,74 @@ impl Store {
         Ok(out)
     }
 
+    /// The image kinds of many rows `(owner_kind, row_id)` at once, counted as
+    /// [`Self::list_art`] counts them: a title row has the kinds of its own
+    /// images and of its metadata row's. One query, so a list of cards costs
+    /// one round trip. A row without art is absent.
+    pub async fn art_kinds(
+        &self,
+        owners: &[(&str, &str)],
+    ) -> Result<std::collections::HashMap<(String, String), std::collections::HashSet<String>>>
+    {
+        let mut db = DbRef::Db(&self.db);
+        self.art_kinds_on(&mut db, owners).await
+    }
+
+    /// As [`Self::art_kinds`], on one held connection.
+    pub(crate) async fn art_kinds_on(
+        &self,
+        db: &mut DbRef<'_>,
+        owners: &[(&str, &str)],
+    ) -> Result<std::collections::HashMap<(String, String), std::collections::HashSet<String>>>
+    {
+        let mut by_kind: std::collections::BTreeMap<&str, Vec<&str>> =
+            std::collections::BTreeMap::new();
+        for &(owner_kind, row_id) in owners {
+            by_kind.entry(owner_kind).or_default().push(row_id);
+        }
+        let mut out: std::collections::HashMap<_, std::collections::HashSet<String>> =
+            std::collections::HashMap::new();
+        if by_kind.is_empty() {
+            return Ok(out);
+        }
+        let mut parts = Vec::new();
+        let mut binds: Vec<String> = Vec::new();
+        for (owner_kind, ids) in &by_kind {
+            let marks = placeholders(ids.len());
+            parts.push(format!(
+                "SELECT owner_kind, owner_id AS row_id, kind FROM images \
+                 WHERE owner_kind = ? AND owner_id IN ({marks})"
+            ));
+            binds.push((*owner_kind).to_string());
+            binds.extend(ids.iter().map(|id| (*id).to_string()));
+            if let Some(table) = TitleTable::of_owner(owner_kind) {
+                // `owner_kind` is one of the title owner constants here (that is
+                // what `of_owner` matched), so it is safe as a literal; a bound
+                // parameter in a select list has no type on Postgres.
+                parts.push(format!(
+                    "SELECT '{owner_kind}' AS owner_kind, t.id AS row_id, i.kind FROM {} t \
+                     JOIN images i ON i.owner_kind = ? AND i.owner_id = t.metadata_id \
+                     WHERE t.id IN ({marks})",
+                    table.as_sql()
+                ));
+                binds.push(OWNER_METADATA.to_string());
+                binds.extend(ids.iter().map(|id| (*id).to_string()));
+            }
+        }
+        let sql = parts.join(" UNION ALL ");
+        let mut query = db.query(&sql);
+        for value in binds {
+            query = query.bind(value);
+        }
+        let rows = query.fetch_all_on(db).await?;
+        for row in &rows {
+            out.entry((row.get("owner_kind")?, row.get("row_id")?))
+                .or_default()
+                .insert(row.get("kind")?);
+        }
+        Ok(out)
+    }
+
     /// The art of the library row `(owner_kind, row_id)`: for each image kind,
     /// the images of its metadata row when that has one, else the row's own
     /// (see [`super::image_owner`]). Other owners list their own images.
@@ -1730,15 +1904,16 @@ impl Store {
         owner_kind: &str,
         row_id: &str,
     ) -> Result<Vec<Image>> {
-        let Some(table) = super::image_owner::row_table(owner_kind) else {
+        let Some(table) = TitleTable::of_owner(owner_kind) else {
             return self.list_images_on(db, owner_kind, row_id).await;
         };
         let rows = db
             .query(&format!(
                 "SELECT id, owner_kind, owner_id, kind, file_path, source_url, created_at, last_viewed_at, size_bytes \
-                 FROM images WHERE (owner_kind = ? AND owner_id = (SELECT metadata_id FROM {table} WHERE id = ?)) \
+                 FROM images WHERE (owner_kind = ? AND owner_id = (SELECT metadata_id FROM {} WHERE id = ?)) \
                  OR (owner_kind = ? AND owner_id = ?) \
-                 ORDER BY kind, CASE WHEN owner_kind = ? THEN 0 ELSE 1 END, created_at, id"
+                 ORDER BY kind, CASE WHEN owner_kind = ? THEN 0 ELSE 1 END, created_at, id",
+                table.as_sql()
             ))
             .bind(OWNER_METADATA)
             .bind(row_id.to_string())

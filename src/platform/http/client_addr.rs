@@ -72,6 +72,12 @@ impl TrustedProxies {
         *self.forwarder()
     }
 
+    /// Whether `ip` is a trusted proxy.
+    pub fn trusts(&self, ip: IpAddr) -> bool {
+        let nets = self.nets.read().unwrap_or_else(|e| e.into_inner());
+        trusted(&nets, ip.to_canonical())
+    }
+
     fn forwarder(&self) -> MutexGuard<'_, Option<IpAddr>> {
         self.untrusted_forwarder
             .lock()

@@ -11,7 +11,10 @@
 //!   client says so;
 //! - completed → `importing` while the files are imported, then `imported`
 //!   (removed from the client when set and no longer seeding) or, when the
-//!   import fails, `import_failed` or `failed` as the client says. A grab
+//!   import fails, `import_failed` or `failed` as the client says. A failed
+//!   import is not tried again by later passes: `import_failed` waits for an
+//!   administrator (`POST /admin/grabs/{id}/import`). Only a download whose
+//!   client gives no output path stays `completed` for the next pass. A grab
 //!   left `importing` by a stop goes back to `completed` at the next start;
 //! - not in the client for [`LOST_AFTER`] passes, or its client deleted →
 //!   `lost`.
@@ -27,9 +30,11 @@ use super::grab::{state, GrabRecord, GrabStore};
 use super::import::{Importer, Target};
 use crate::admin::acquisition::model::ClientSettings;
 use crate::admin::acquisition::store::{Error as StoreError, Store as ClientStore};
+use crate::admin::schedules::{OneTaskJob, Registry};
 use crate::download::{
     self, map_path, DownloadItem, ItemStatus, OnImportFailure, RemotePathMapping,
 };
+use crate::platform::tasks::{self, Kind, Level, Priority, Scheduler, TaskFailure};
 use crate::platform::timer::{First, Timer, When};
 use crate::timestamp::Timestamp;
 
@@ -38,6 +43,15 @@ pub const LOST_AFTER: i64 = 3;
 
 /// How often the timer polls.
 pub const POLL_EVERY: Duration = Duration::from_secs(60);
+
+/// The refresh as a job: one pass per run. It needs no worker slot, so it
+/// starts on time while a library scan holds them all.
+pub const REFRESH: OneTaskJob = OneTaskJob {
+    job: "downloads.refresh",
+    key: "downloads.refresh",
+    task: "downloads.refresh",
+    level: Priority::Background,
+};
 
 /// How long a wake waits before its pass, so that wakes close together
 /// (several grabs at once, a job that settles just after its grab) run one
@@ -103,6 +117,15 @@ pub trait GrabEvents: Send + Sync {
     async fn import_failed(&self, grab_id: &str, reason: &str) {
         let _ = (grab_id, reason);
     }
+}
+
+/// The refresh timer: at once, then [`POLL_EVERY`] after each run ends,
+/// and [`WAKE_DEBOUNCE`] after a wake on `waker`.
+pub fn refresh_timer(waker: &PollWaker) -> Timer {
+    Timer::new(REFRESH.job, When::Every(POLL_EVERY))
+        .first(First::Now)
+        .wake(Arc::clone(&waker.0))
+        .debounce(WAKE_DEBOUNCE, WAKE_DEBOUNCE)
 }
 
 /// Tells every listener in order.
@@ -174,15 +197,60 @@ impl Poller {
         self.waker.clone()
     }
 
+    /// Registers the [`REFRESH`] kind. Call it before the scheduler runs.
+    pub fn register(self: &Arc<Self>, scheduler: &Scheduler) -> tasks::Result<()> {
+        let poller = Arc::clone(self);
+        scheduler.register(
+            Kind::new(REFRESH.task, move |_, rt| {
+                let poller = Arc::clone(&poller);
+                Box::pin(async move { poller.refresh(&rt).await })
+            })
+            .upkeep(),
+        )
+    }
+
+    /// One pass as a task: logged when it moved a grab on, failed while a
+    /// client could not be read.
+    async fn refresh(&self, rt: &tasks::Runtime) -> Result<(), TaskFailure> {
+        let r = self.poll_once().await;
+        if r.imported + r.failed + r.lost > 0 {
+            rt.log(
+                Level::Info,
+                "refreshed the download queue",
+                vec![
+                    ("checked", r.checked.into()),
+                    ("imported", r.imported.into()),
+                    ("failed", r.failed.into()),
+                    ("lost", r.lost.into()),
+                ],
+            );
+        }
+        if r.client_errors.is_empty() {
+            Ok(())
+        } else {
+            Err(TaskFailure::plain(r.client_errors.join("; ")))
+        }
+    }
+
     /// Puts grabs left `importing` by an earlier stop back to `completed`,
-    /// then runs a pass every [`POLL_EVERY`], and [`WAKE_DEBOUNCE`] after a
-    /// wake, on `background` until it is cancelled.
+    /// then starts the [`REFRESH`] job every [`POLL_EVERY`] after the last
+    /// one ended, and [`WAKE_DEBOUNCE`] after a wake, on `background` until
+    /// it is cancelled.
     pub fn start(
         self: Arc<Self>,
+        scheduler: Arc<Scheduler>,
+        schedules: Arc<Registry>,
         background: &crate::platform::background::Background,
     ) -> tokio::task::JoinHandle<()> {
+        schedules.register(
+            REFRESH.job,
+            "Download queue refresh",
+            &crate::schedule::Schedule::Every(crate::timestamp::Duration::from_std(POLL_EVERY)),
+            true,
+        );
+        schedules.set_runner(REFRESH.job, REFRESH.runner(Arc::clone(&scheduler)));
         let cancel = background.token();
-        background.spawn(async move {
+        background.spawn(REFRESH.job, async move {
             match self.grabs.reset_importing(Timestamp::now()).await {
                 Ok(0) => {}
                 Ok(n) => {
@@ -192,19 +260,10 @@ impl Poller {
                     tracing::error!(error = %e, "downloads: cannot reset unfinished imports")
                 }
             }
-            let wake = Arc::clone(&self.waker.0);
-            Timer::new("", When::Every(POLL_EVERY))
-                .first(First::Now)
-                .wake(wake)
-                .debounce(WAKE_DEBOUNCE, WAKE_DEBOUNCE)
-                .run(None, cancel, move |_| {
-                    let poller = Arc::clone(&self);
-                    async move {
-                        let report = poller.poll_once().await;
-                        if !report.client_errors.is_empty() {
-                            tracing::warn!(errors = ?report.client_errors, "downloads: some clients could not be read");
-                        }
-                    }
+            refresh_timer(&self.waker)
+                .run(Some(schedules), cancel.clone(), move |_| {
+                    let (scheduler, cancel) = (Arc::clone(&scheduler), cancel.clone());
+                    async move { REFRESH.run_timed(&scheduler, &cancel).await }
                 })
                 .await;
         })

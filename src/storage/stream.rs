@@ -12,7 +12,7 @@
 
 use std::io::SeekFrom;
 use std::pin::Pin;
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -254,25 +254,12 @@ pub trait Opener: Send + Sync {
     ) -> Result<(Pin<Box<dyn Stream>>, tokio::runtime::Handle), OpenError>;
 }
 
-/// [`Opener::check`] on the process's opener; no opener is
-/// [`Unavailable::EngineStopped`].
-pub async fn check(marker: &Marker) -> Result<(), Unavailable> {
-    match opener() {
+/// [`Opener::check`] on `opener`; no opener is [`Unavailable::EngineStopped`].
+pub async fn check(marker: &Marker, opener: Option<&Arc<dyn Opener>>) -> Result<(), Unavailable> {
+    match opener {
         Some(opener) => opener.check(marker).await,
         None => Err(Unavailable::EngineStopped),
     }
-}
-
-static OPENER: OnceLock<Arc<dyn Opener>> = OnceLock::new();
-
-/// Installs the process's opener (the first call wins).
-pub fn install(opener: Arc<dyn Opener>) {
-    let _ = OPENER.set(opener);
-}
-
-/// The process's opener, if installed.
-pub fn opener() -> Option<Arc<dyn Opener>> {
-    OPENER.get().cloned()
 }
 
 thread_local! {

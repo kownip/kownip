@@ -1,11 +1,11 @@
 //! The read-only browse endpoints: title lists, rows, shortcuts, movie, series
 //! and episode detail, and movie artwork. Port of `internal/catalog/browse`.
 
-use std::path::{Component, Path, PathBuf};
+use std::path::{self, Component, PathBuf};
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::extract::Request;
+use axum::extract::{Path, Request, State};
 use axum::response::Response;
 use http::{header, HeaderValue, Method, StatusCode};
 use serde::{Deserialize, Serialize};
@@ -15,7 +15,8 @@ use super::*;
 type R<T> = std::result::Result<T, Failure>;
 use crate::platform::api::{self, Failure, Query};
 use crate::platform::db::DbRef;
-use crate::platform::identity;
+use crate::platform::identity::{self, CurrentUser};
+use crate::server::{self, Level};
 use crate::timestamp::Timestamp;
 
 const DEFAULT_LIMIT: i64 = 50;
@@ -44,6 +45,108 @@ impl Handler {
             data_dir: data_dir.to_string(),
             access: None,
             still_fetcher: None,
+        }
+    }
+
+    /// Registers the browse, shortcut and image routes.
+    pub fn routes(self: &Arc<Self>, mux: &mut api::Mux) {
+        type H = State<Arc<Handler>>;
+        let mut routes = server::routes(mux, Arc::clone(self));
+        routes
+            .add("GET /api/v1/titles", Level::User, list_all_titles)
+            .add("GET /api/v1/rows", Level::User, list_rows_json)
+            .add("GET /api/v1/rows/{id}", Level::User, get_row)
+            .add(
+                "GET /api/v1/libraries/{id}/titles",
+                Level::User,
+                list_titles,
+            )
+            .add("GET /api/v1/movies/{id}", Level::User, get_movie)
+            .add("GET /api/v1/series/{id}", Level::User, get_series)
+            .add(
+                "GET /api/v1/series/{id}/languages",
+                Level::User,
+                series_languages,
+            )
+            .add(
+                "GET /api/v1/series/{id}/episodes",
+                Level::User,
+                list_series_episodes,
+            )
+            .add("GET /api/v1/episodes/{id}", Level::User, get_episode)
+            .add("GET /api/v1/me/shortcuts", Level::User, list_shortcuts)
+            .add("POST /api/v1/me/shortcuts", Level::User, create_shortcut)
+            .add(
+                "PATCH /api/v1/me/shortcuts/{id}",
+                Level::User,
+                patch_shortcut,
+            )
+            .add(
+                "DELETE /api/v1/me/shortcuts/{id}",
+                Level::User,
+                delete_shortcut,
+            )
+            .add(
+                "GET /images/people/{id}/profile",
+                Level::User,
+                serve_person_image,
+            );
+        for (pattern, owner, kind) in [
+            ("GET /images/movies/{id}/poster", OWNER_MOVIE, IMAGE_POSTER),
+            (
+                "GET /images/movies/{id}/backdrop",
+                OWNER_MOVIE,
+                IMAGE_BACKDROP,
+            ),
+            ("GET /images/movies/{id}/logo", OWNER_MOVIE, IMAGE_LOGO),
+            ("GET /images/series/{id}/poster", OWNER_SERIES, IMAGE_POSTER),
+            (
+                "GET /images/series/{id}/backdrop",
+                OWNER_SERIES,
+                IMAGE_BACKDROP,
+            ),
+            ("GET /images/series/{id}/logo", OWNER_SERIES, IMAGE_LOGO),
+            (
+                "GET /images/seasons/{id}/poster",
+                OWNER_SEASON,
+                IMAGE_POSTER,
+            ),
+            (
+                "GET /images/episodes/{id}/thumb",
+                OWNER_EPISODE,
+                IMAGE_THUMB,
+            ),
+            (
+                "GET /images/episodes/{id}/still",
+                OWNER_EPISODE,
+                IMAGE_STILL,
+            ),
+        ] {
+            routes.add(
+                pattern,
+                Level::User,
+                move |h: H, user: CurrentUser, id: Path<String>, r: Request| {
+                    serve_image(h, user, id, r, owner, kind)
+                },
+            );
+        }
+        for (pattern, kind) in [
+            (
+                "GET /images/series/{id}/episodes/{season}/{number}/thumb",
+                IMAGE_THUMB,
+            ),
+            (
+                "GET /images/series/{id}/episodes/{season}/{number}/still",
+                IMAGE_STILL,
+            ),
+        ] {
+            routes.add(
+                pattern,
+                Level::User,
+                move |h: H, user: CurrentUser, episode: Path<GuideEpisode>, r: Request| {
+                    serve_guide_image(h, user, episode, r, kind)
+                },
+            );
         }
     }
 
@@ -199,141 +302,6 @@ impl Handler {
 
     // --- lists ---------------------------------------------------------
 
-    /// GET `/api/v1/libraries/{id}/titles`.
-    pub async fn list_titles(&self, request: Request) -> R<Response> {
-        let user = identity::user_from(request.extensions()).cloned();
-        let library_id = path_param(&request, "id");
-        let lq = parse_list_query(request.uri().query().unwrap_or(""), TitleSort::Title)?;
-        // The connection is taken before the first read, so the library, the
-        // access check, the stamps and the page share it (handoff O34).
-        let mut conn = self.acquire().await?;
-        let mut db = DbRef::Conn(&mut conn);
-        let library = match self.store.get_library_on(&mut db, &library_id).await {
-            Ok(library) => library,
-            Err(Error::NotFound) => return Err(not_found("library", &library_id)),
-            Err(e) => return Err(Failure::internal(e)),
-        };
-        self.guard_library(
-            Some(&mut db),
-            user.as_ref(),
-            &library_id,
-            "library",
-            &library_id,
-        )
-        .await?;
-        let kind = match library.kind.as_str() {
-            KIND_MOVIES => TITLE_MOVIE,
-            KIND_SHOWS => TITLE_SERIES,
-            other => {
-                return Err(Failure::internal(super::Error::Message(format!(
-                    "library {:?} has unknown kind {other:?}",
-                    library.id
-                ))))
-            }
-        };
-        let scope = TitleScope {
-            all: false,
-            libraries: vec![library_id.clone()],
-        };
-        let etag = match self
-            .revalidate(
-                &mut db,
-                request.uri().path(),
-                request.uri().query().unwrap_or(""),
-                request.headers(),
-                &scope,
-            )
-            .await?
-        {
-            Revalidated::NotModified(response) => return Ok(response),
-            Revalidated::Fresh(etag) => etag,
-        };
-        let (rows, has_more, next) = self
-            .title_page(
-                &mut db,
-                TitleQuery {
-                    scope: scope.clone(),
-                    filter: TitleFilter {
-                        kind: kind.to_string(),
-                        library_ids: vec![library_id.clone()],
-                        include_wanted: true,
-                        ..TitleFilter::default()
-                    },
-                    sort: lq.sort.as_str().to_string(),
-                    search: lq.search.clone(),
-                    after: lq.after.clone(),
-                    limit: 0,
-                },
-                lq.limit,
-            )
-            .await?;
-        Ok(Self::with_cache(
-            api::write_json(
-                StatusCode::OK,
-                &TitleListResponse {
-                    items: title_items(&rows),
-                    has_more,
-                    next_cursor: next,
-                },
-            ),
-            &etag,
-        ))
-    }
-
-    /// GET `/api/v1/titles`.
-    pub async fn list_all_titles(&self, request: Request) -> R<Response> {
-        let user = identity::user_from(request.extensions()).cloned();
-        let query = request.uri().query().unwrap_or("").to_string();
-        let lq = parse_list_query(&query, TitleSort::AddedDesc)?;
-        let filter = parse_title_filter(&query)?;
-        let mut conn = self.acquire().await?;
-        let mut db = DbRef::Conn(&mut conn);
-        let scope = self.title_scope(Some(&mut db), user.as_ref()).await?;
-        let etag = match self
-            .revalidate(
-                &mut db,
-                request.uri().path(),
-                request.uri().query().unwrap_or(""),
-                request.headers(),
-                &scope,
-            )
-            .await?
-        {
-            Revalidated::NotModified(response) => return Ok(response),
-            Revalidated::Fresh(etag) => etag,
-        };
-        let (rows, has_more, next) = self
-            .title_page(
-                &mut db,
-                TitleQuery {
-                    scope: scope.clone(),
-                    filter,
-                    sort: lq.sort.as_str().to_string(),
-                    search: lq.search.clone(),
-                    after: lq.after.clone(),
-                    limit: 0,
-                },
-                lq.limit,
-            )
-            .await?;
-        Ok(Self::with_cache(
-            api::write_json(
-                StatusCode::OK,
-                &TitleListResponse {
-                    items: title_items(&rows),
-                    has_more,
-                    next_cursor: next,
-                },
-            ),
-            &etag,
-        ))
-    }
-
-    /// GET `/api/v1/rows`, as a request handler.
-    pub async fn list_rows_json(&self, _request: Request) -> R<Response> {
-        self.list_rows()
-    }
-
     /// GET `/api/v1/rows`.
     pub fn list_rows(&self) -> R<Response> {
         let items: Vec<RowJson> = ROW_TEMPLATES
@@ -347,724 +315,9 @@ impl Handler {
         Ok(api::write_json(StatusCode::OK, &RowListResponse { items }))
     }
 
-    /// GET `/api/v1/rows/{id}`.
-    pub async fn get_row(&self, request: Request) -> R<Response> {
-        let user = identity::user_from(request.extensions()).cloned();
-        let id = path_param(&request, "id");
-        let Some(template) = ROW_TEMPLATES.iter().find(|t| t.id == id) else {
-            return Err(not_found("row", &id));
-        };
-        let query = request.uri().query().unwrap_or("").to_string();
-        let values = Query::parse(&query)?;
-        if let Some(sort) = values.get("sort") {
-            if sort != template.sort.as_str() {
-                return Err(
-                    api::Invalid::new("sort", api::Expected::OneOf, api::Got::Unknown)
-                        .allowed([template.sort.as_str()])
-                        .error(
-                            api::ErrorCode::InvalidSort,
-                            format!(
-                                "row {} is sorted by {}",
-                                template.id,
-                                template.sort.as_str()
-                            ),
-                        )
-                        .into(),
-                );
-            }
-        }
-        let lq = parse_list_query(&query, template.sort)?;
-        let filter = parse_title_filter(&query)?;
-        let mut conn = self.acquire().await?;
-        let mut db = DbRef::Conn(&mut conn);
-        let scope = self.title_scope(Some(&mut db), user.as_ref()).await?;
-        let etag = match self
-            .revalidate(
-                &mut db,
-                request.uri().path(),
-                request.uri().query().unwrap_or(""),
-                request.headers(),
-                &scope,
-            )
-            .await?
-        {
-            Revalidated::NotModified(response) => return Ok(response),
-            Revalidated::Fresh(etag) => etag,
-        };
-        let (rows, has_more, next) = self
-            .title_page(
-                &mut db,
-                TitleQuery {
-                    scope: scope.clone(),
-                    filter,
-                    sort: template.sort.as_str().to_string(),
-                    search: String::new(),
-                    after: lq.after.clone(),
-                    limit: 0,
-                },
-                lq.limit,
-            )
-            .await?;
-        Ok(Self::with_cache(
-            api::write_json(
-                StatusCode::OK,
-                &TitleListResponse {
-                    items: title_items(&rows),
-                    has_more,
-                    next_cursor: next,
-                },
-            ),
-            &etag,
-        ))
-    }
-
     // --- detail --------------------------------------------------------
 
-    /// GET `/api/v1/movies/{id}`.
-    pub async fn get_movie(&self, request: Request) -> R<Response> {
-        let user = identity::user_from(request.extensions()).cloned();
-        let id = path_param(&request, "id");
-        let mut conn = self.acquire().await?;
-        let mut db = DbRef::Conn(&mut conn);
-        let movie = match self.store.get_movie_on(&mut db, &id).await {
-            Ok(movie) => movie,
-            Err(Error::NotFound) => return Err(not_found("movie", &id)),
-            Err(e) => return Err(Failure::internal(e)),
-        };
-        self.guard_library(
-            Some(&mut db),
-            user.as_ref(),
-            &movie.library_id,
-            "movie",
-            &id,
-        )
-        .await?;
-        let ratings = decode_ratings(&movie.ratings)?;
-        let external_ids = self
-            .store
-            .external_ids_on(&mut db, OWNER_MOVIE, &id)
-            .await
-            .map_err(Failure::internal)?;
-        let (poster, backdrop, logo) = self.movie_images(&mut db, &id).await?;
-        let movie_files = self
-            .store
-            .list_movie_files_on(&mut db, &id)
-            .await
-            .map_err(Failure::internal)?;
-        let files = self.files_from(&mut db, &movie_files).await?;
-        let (cast, crew) = self.credits(&mut db, OWNER_MOVIE, &id).await?;
-        let body = MovieJson {
-            cast,
-            crew,
-            id: movie.id,
-            library_id: movie.library_id,
-            title: movie.title,
-            original_title: movie.original_title,
-            original_language: movie.original_language,
-            year: movie.year,
-            release_date: movie.release_date,
-            runtime_s: movie.runtime_s,
-            status: movie.status,
-            overview: movie.overview,
-            tagline: movie.tagline,
-            homepage: movie.homepage,
-            content_rating: movie.content_rating,
-            adult: movie.adult,
-            ratings,
-            genres: non_nil(movie.genres),
-            keywords: non_nil(movie.keywords),
-            production_companies: non_nil(movie.production_companies),
-            production_countries: non_nil(movie.production_countries),
-            spoken_languages: non_nil(movie.spoken_languages),
-            collection_name: movie.collection_name,
-            collection_id: optional(&movie.collection_id),
-            match_status: movie.match_status,
-            external_ids,
-            poster_url: poster,
-            backdrop_url: backdrop,
-            logo_url: logo,
-            added_at: movie.added_at,
-            metadata_updated_at: movie.metadata_updated_at,
-            files,
-        };
-        api::write_conditional_json(&request, &body)
-    }
-
-    /// GET `/api/v1/series/{id}`.
-    pub async fn get_series(&self, request: Request) -> R<Response> {
-        let user = identity::user_from(request.extensions()).cloned();
-        let id = path_param(&request, "id");
-        let mut conn = self.acquire().await?;
-        let mut db = DbRef::Conn(&mut conn);
-        let series = match self.store.get_series_on(&mut db, &id).await {
-            Ok(series) => series,
-            Err(Error::NotFound) => return Err(not_found("series", &id)),
-            Err(e) => return Err(Failure::internal(e)),
-        };
-        self.guard_library(
-            Some(&mut db),
-            user.as_ref(),
-            &series.library_id,
-            "series",
-            &id,
-        )
-        .await?;
-        let ratings = decode_ratings(&series.ratings)?;
-        let external_ids = self
-            .store
-            .external_ids_on(&mut db, OWNER_SERIES, &id)
-            .await
-            .map_err(Failure::internal)?;
-        let poster = self
-            .image_url(
-                &mut db,
-                OWNER_SERIES,
-                &id,
-                IMAGE_POSTER,
-                &series_poster_url(&id),
-            )
-            .await?;
-        let backdrop = self
-            .image_url(
-                &mut db,
-                OWNER_SERIES,
-                &id,
-                IMAGE_BACKDROP,
-                &series_backdrop_url(&id),
-            )
-            .await?;
-        let logo = self
-            .image_url(
-                &mut db,
-                OWNER_SERIES,
-                &id,
-                IMAGE_LOGO,
-                &series_logo_url(&id),
-            )
-            .await?;
-        let seasons = self
-            .store
-            .list_seasons_on(&mut db, &id)
-            .await
-            .map_err(Failure::internal)?;
-        let mut season_items = Vec::with_capacity(seasons.len());
-        for season in seasons {
-            let (cast, crew) = self.credits(&mut db, OWNER_SEASON, &season.id).await?;
-            let season_poster = self
-                .image_url(
-                    &mut db,
-                    OWNER_SEASON,
-                    &season.id,
-                    IMAGE_POSTER,
-                    &season_poster_url(&season.id),
-                )
-                .await?;
-            let episodes = self
-                .store
-                .list_episodes_on(&mut db, &season.id)
-                .await
-                .map_err(Failure::internal)?;
-            let available_count = episodes.iter().filter(|e| e.has_file).count() as i64;
-            season_items.push(SeasonJson {
-                episode_count: episodes.len() as i64,
-                available_count,
-                cast,
-                crew,
-                id: season.id,
-                series_id: season.series_id,
-                number: season.number,
-                title: season.title,
-                overview: season.overview,
-                air_date: season.air_date,
-                poster_url: season_poster,
-                added_at: season.added_at,
-                updated_at: season.updated_at,
-            });
-        }
-        let (cast, crew) = self.credits(&mut db, OWNER_SERIES, &id).await?;
-        let body = SeriesJson {
-            cast,
-            crew,
-            id: series.id,
-            library_id: series.library_id,
-            title: series.title,
-            original_title: series.original_title,
-            original_language: series.original_language,
-            year: series.year,
-            first_air_date: series.first_air_date,
-            status: series.status,
-            overview: series.overview,
-            tagline: series.tagline,
-            homepage: series.homepage,
-            content_rating: series.content_rating,
-            adult: series.adult,
-            ratings,
-            genres: non_nil(series.genres),
-            keywords: non_nil(series.keywords),
-            production_companies: non_nil(series.production_companies),
-            production_countries: non_nil(series.production_countries),
-            spoken_languages: non_nil(series.spoken_languages),
-            networks: non_nil(series.networks),
-            match_status: series.match_status,
-            external_ids,
-            poster_url: poster,
-            backdrop_url: backdrop,
-            logo_url: logo,
-            added_at: series.added_at,
-            metadata_updated_at: series.metadata_updated_at,
-            seasons: season_items,
-        };
-        api::write_conditional_json(&request, &body)
-    }
-
-    /// GET `/api/v1/series/{id}/episodes`: every episode of the series, owned or
-    /// not, merged from the library rows and the provider guide.
-    pub async fn list_series_episodes(&self, request: Request) -> R<Response> {
-        let user = identity::user_from(request.extensions()).cloned();
-        let id = path_param(&request, "id");
-        let only = match Query::parse(request.uri().query().unwrap_or(""))?.get("season") {
-            None | Some("") => None,
-            Some(raw) => Some(raw.parse::<i64>().map_err(|_| -> Failure {
-                api::Invalid::new("season", api::Expected::Integer, api::Got::NotANumber)
-                    .error(api::ErrorCode::InvalidSeason, "season must be a number")
-                    .into()
-            })?),
-        };
-        let mut conn = self.acquire().await?;
-        let mut db = DbRef::Conn(&mut conn);
-        let series = match self.store.get_series_on(&mut db, &id).await {
-            Ok(series) => series,
-            Err(Error::NotFound) => return Err(not_found("series", &id)),
-            Err(e) => return Err(Failure::internal(e)),
-        };
-        self.guard_library(
-            Some(&mut db),
-            user.as_ref(),
-            &series.library_id,
-            "series",
-            &id,
-        )
-        .await?;
-        let stored = self
-            .store
-            .list_seasons_on(&mut db, &id)
-            .await
-            .map_err(Failure::internal)?;
-        let guide = self
-            .store
-            .series_guide_on(&mut db, &id)
-            .await
-            .map_err(Failure::internal)?;
-        let now = Timestamp::now().rfc3339();
-        let today = &now[..10.min(now.len())];
-
-        let mut numbers: std::collections::BTreeSet<i64> =
-            stored.iter().map(|s| s.number).collect();
-        numbers.extend(guide.iter().map(|s| s.number));
-        // Specials (season 0) come after the numbered seasons.
-        let mut ordered: Vec<i64> = numbers.iter().copied().filter(|n| *n != 0).collect();
-        if numbers.contains(&0) {
-            ordered.push(0);
-        }
-
-        let mut seasons_out = Vec::with_capacity(ordered.len());
-        let mut items = Vec::new();
-        for number in ordered {
-            let owned = stored.iter().find(|s| s.number == number);
-            let listed = guide.iter().find(|s| s.number == number);
-            let mut rows: std::collections::BTreeMap<i64, Episode> =
-                std::collections::BTreeMap::new();
-            let mut files_by_episode: std::collections::HashMap<String, Vec<FileJson>> =
-                std::collections::HashMap::new();
-            if let Some(season) = owned {
-                for episode in self
-                    .store
-                    .list_episodes_on(&mut db, &season.id)
-                    .await
-                    .map_err(Failure::internal)?
-                {
-                    rows.insert(episode.number, episode);
-                }
-                let files = self
-                    .store
-                    .list_season_episode_files_on(&mut db, &season.id)
-                    .await
-                    .map_err(Failure::internal)?;
-                let tracks = self
-                    .store
-                    .list_season_tracks_on(&mut db, &season.id)
-                    .await
-                    .map_err(Failure::internal)?;
-                let mut tracks_by_file: std::collections::HashMap<String, Vec<Track>> =
-                    std::collections::HashMap::new();
-                for track in tracks {
-                    tracks_by_file
-                        .entry(track.video_file_id.clone())
-                        .or_default()
-                        .push(track);
-                }
-                for file in files {
-                    let tracks = tracks_by_file.remove(&file.id).unwrap_or_default();
-                    files_by_episode
-                        .entry(file.owner_id.clone())
-                        .or_default()
-                        .push(file_from(&file, &tracks));
-                }
-            }
-            let mut episode_numbers: std::collections::BTreeSet<i64> =
-                rows.keys().copied().collect();
-            if let Some(listed) = listed {
-                episode_numbers.extend(listed.episodes.iter().map(|e| e.number));
-            }
-            let mut available = 0;
-            for episode_number in &episode_numbers {
-                let planned =
-                    listed.and_then(|l| l.episodes.iter().find(|e| e.number == *episode_number));
-                let row = rows.remove(episode_number);
-                let item = match row {
-                    Some(mut episode) => {
-                        // A file the metadata provider could not match carries only
-                        // the name its file gave it; the guide knows better.
-                        if let Some(planned) =
-                            planned.filter(|_| episode.match_status == "unmatched")
-                        {
-                            if !planned.title.is_empty() {
-                                episode.title = planned.title.clone();
-                            }
-                            if episode.overview.is_empty() {
-                                episode.overview = planned.overview.clone();
-                            }
-                            if episode.air_date.is_empty() {
-                                episode.air_date = planned.air_date.clone();
-                            }
-                            if episode.runtime_s == 0 {
-                                episode.runtime_s = planned.runtime_s;
-                            }
-                        }
-                        let mut thumb = self
-                            .image_url(
-                                &mut db,
-                                OWNER_EPISODE,
-                                &episode.id,
-                                IMAGE_THUMB,
-                                &episode_thumb_url(&episode.id),
-                            )
-                            .await?;
-                        let mut still = self
-                            .image_url(
-                                &mut db,
-                                OWNER_EPISODE,
-                                &episode.id,
-                                IMAGE_STILL,
-                                &episode_still_url(&episode.id),
-                            )
-                            .await?;
-                        // The guide's stills stand in for ones the episode lacks.
-                        if thumb.is_empty() && planned.is_some_and(|p| p.has_thumb) {
-                            thumb = guide_thumb_url(&id, number, episode.number);
-                        }
-                        if still.is_empty() && planned.is_some_and(|p| p.has_still) {
-                            still = guide_still_url(&id, number, episode.number);
-                        }
-                        if still.is_empty() {
-                            still = thumb.clone();
-                        }
-                        let file_items = files_by_episode.remove(&episode.id).unwrap_or_default();
-                        let playable = file_items.iter().any(|f| f.playable);
-                        let has_files = episode.has_file;
-                        if has_files {
-                            available += 1;
-                        }
-                        let unaired =
-                            episode.air_date.is_empty() || episode.air_date.as_str() > today;
-                        SeriesEpisodeItem {
-                            id: Some(episode.id),
-                            season_id: Some(episode.season_id),
-                            series_id: episode.series_id,
-                            season_number: number,
-                            number: episode.number,
-                            absolute_number: episode.absolute_number,
-                            title: episode.title,
-                            overview: episode.overview,
-                            air_date: episode.air_date,
-                            runtime_s: episode.runtime_s,
-                            availability: availability(has_files, unaired),
-                            match_status: Some(episode.match_status),
-                            thumb_url: thumb,
-                            still_url: still,
-                            playable,
-                            files: file_items,
-                            added_at: episode.has_file.then_some(episode.added_at),
-                        }
-                    }
-                    None => {
-                        let planned = planned.cloned().unwrap_or_default();
-                        let has_thumb = planned.has_thumb;
-                        let thumb_url = if has_thumb {
-                            guide_thumb_url(&id, number, *episode_number)
-                        } else {
-                            String::new()
-                        };
-                        let still_url = if planned.has_still {
-                            guide_still_url(&id, number, *episode_number)
-                        } else {
-                            thumb_url.clone()
-                        };
-                        let unaired =
-                            planned.air_date.is_empty() || planned.air_date.as_str() > today;
-                        SeriesEpisodeItem {
-                            id: None,
-                            season_id: owned.map(|s| s.id.clone()),
-                            series_id: id.clone(),
-                            season_number: number,
-                            number: *episode_number,
-                            absolute_number: planned.absolute_number,
-                            title: planned.title,
-                            overview: planned.overview,
-                            air_date: planned.air_date,
-                            runtime_s: planned.runtime_s,
-                            availability: availability(false, unaired),
-                            match_status: None,
-                            thumb_url,
-                            still_url,
-                            playable: false,
-                            files: Vec::new(),
-                            added_at: None,
-                        }
-                    }
-                };
-                if only.is_none_or(|n| n == number) {
-                    items.push(item);
-                }
-            }
-            let title = match (owned, listed) {
-                (_, Some(l)) if !l.title.is_empty() => l.title.clone(),
-                (Some(s), _) if !s.title.is_empty() => s.title.clone(),
-                _ => format!("Season {number}"),
-            };
-            let poster = match owned {
-                Some(season) => {
-                    self.image_url(
-                        &mut db,
-                        OWNER_SEASON,
-                        &season.id,
-                        IMAGE_POSTER,
-                        &season_poster_url(&season.id),
-                    )
-                    .await?
-                }
-                None => String::new(),
-            };
-            seasons_out.push(SeriesSeasonItem {
-                id: owned.map(|s| s.id.clone()),
-                number,
-                title,
-                overview: listed
-                    .map(|l| l.overview.clone())
-                    .filter(|o| !o.is_empty())
-                    .or_else(|| owned.map(|s| s.overview.clone()))
-                    .unwrap_or_default(),
-                air_date: listed
-                    .map(|l| l.air_date.clone())
-                    .filter(|d| !d.is_empty())
-                    .or_else(|| owned.map(|s| s.air_date.clone()))
-                    .unwrap_or_default(),
-                poster_url: poster,
-                episode_count: episode_numbers.len() as i64,
-                available_count: available,
-            });
-        }
-        api::write_conditional_json(
-            &request,
-            &SeriesEpisodesResponse {
-                seasons: seasons_out,
-                items,
-            },
-        )
-    }
-
-    /// GET `/api/v1/episodes/{id}`.
-    pub async fn get_episode(&self, request: Request) -> R<Response> {
-        let user = identity::user_from(request.extensions()).cloned();
-        let id = path_param(&request, "id");
-        let mut conn = self.acquire().await?;
-        let mut db = DbRef::Conn(&mut conn);
-        let episode = match self.store.get_episode_on(&mut db, &id).await {
-            Ok(episode) => episode,
-            Err(Error::NotFound) => return Err(not_found("episode", &id)),
-            Err(e) => return Err(Failure::internal(e)),
-        };
-        self.guard_owner(Some(&mut db), user.as_ref(), OWNER_EPISODE, &id, "episode")
-            .await?;
-        let series = self
-            .store
-            .get_series_on(&mut db, &episode.series_id)
-            .await
-            .map_err(Failure::internal)?;
-        let external_ids = self
-            .store
-            .external_ids_on(&mut db, OWNER_EPISODE, &id)
-            .await
-            .map_err(Failure::internal)?;
-        let thumb = self
-            .image_url(
-                &mut db,
-                OWNER_EPISODE,
-                &id,
-                IMAGE_THUMB,
-                &episode_thumb_url(&id),
-            )
-            .await?;
-        let still = self
-            .image_url(
-                &mut db,
-                OWNER_EPISODE,
-                &id,
-                IMAGE_STILL,
-                &episode_still_url(&id),
-            )
-            .await?;
-        let still = if still.is_empty() {
-            thumb.clone()
-        } else {
-            still
-        };
-        let episode_files = self
-            .store
-            .list_episode_files_on(&mut db, &id)
-            .await
-            .map_err(Failure::internal)?;
-        let files = self.files_from(&mut db, &episode_files).await?;
-        let (cast, crew) = self.credits(&mut db, OWNER_EPISODE, &id).await?;
-        let body = EpisodeJson {
-            cast,
-            crew,
-            id: episode.id,
-            library_id: series.library_id,
-            season_id: episode.season_id,
-            series_id: episode.series_id,
-            number: episode.number,
-            absolute_number: episode.absolute_number,
-            title: episode.title,
-            overview: episode.overview,
-            air_date: episode.air_date,
-            runtime_s: episode.runtime_s,
-            match_status: episode.match_status,
-            external_ids,
-            thumb_url: thumb,
-            still_url: still,
-            added_at: episode.has_file.then_some(episode.added_at),
-            metadata_updated_at: episode.metadata_updated_at,
-            files,
-        };
-        api::write_conditional_json(&request, &body)
-    }
-
-    /// GET `/api/v1/series/{id}/languages`.
-    pub async fn series_languages(&self, request: Request) -> R<Response> {
-        let user = identity::user_from(request.extensions()).cloned();
-        let id = path_param(&request, "id");
-        let series = match self.store.get_series(&id).await {
-            Ok(series) => series,
-            Err(Error::NotFound) => return Err(not_found("series", &id)),
-            Err(e) => return Err(Failure::internal(e)),
-        };
-        self.guard_library(None, user.as_ref(), &series.library_id, "series", &id)
-            .await?;
-        let raw = self
-            .store
-            .list_series_track_languages(&id)
-            .await
-            .map_err(Failure::internal)?;
-        let mut out: std::collections::BTreeMap<String, Vec<String>> =
-            std::collections::BTreeMap::new();
-        for kind in ["audio", "subtitle"] {
-            let mut seen: Vec<String> = Vec::new();
-            let mut values: Vec<String> = Vec::new();
-            for value in raw.get(kind).map(|v| v.as_slice()).unwrap_or(&[]) {
-                let code = crate::platform::languagecode::normalize(value);
-                if !code.is_empty() && !seen.contains(&code) {
-                    seen.push(code.clone());
-                    values.push(code);
-                }
-            }
-            values.sort();
-            out.insert(kind.to_string(), values);
-        }
-        Ok(api::write_json(StatusCode::OK, &out))
-    }
-
     // --- images --------------------------------------------------------
-
-    /// GET `/images/{kind}/{id}/{image}`.
-    pub async fn serve_image(
-        &self,
-        request: Request,
-        owner_kind: &'static str,
-        image_kind: &'static str,
-    ) -> R<Response> {
-        let user = identity::user_from(request.extensions()).cloned();
-        let id = path_param(&request, "id");
-        self.guard_owner(None, user.as_ref(), owner_kind, &id, "image")
-            .await?;
-        self.serve_image_of(request, owner_kind, &id, image_kind)
-            .await
-    }
-
-    /// GET `/images/people/{id}/profile`: a cast or crew member's photo. Any
-    /// signed-in user may read it: a person's photo is provider data, not
-    /// part of any one library.
-    pub async fn serve_person_image(&self, request: Request) -> R<Response> {
-        let id = path_param(&request, "id");
-        self.serve_image_of(request, OWNER_PERSON, &id, IMAGE_PROFILE)
-            .await
-    }
-
-    /// GET `/images/series/{id}/episodes/{season}/{number}/thumb` (and
-    /// `/still`): the small or full-size still of an episode the provider
-    /// lists. The episode row's image when it has one, else the guide row's.
-    pub async fn serve_guide_image(
-        &self,
-        request: Request,
-        image_kind: &'static str,
-    ) -> R<Response> {
-        let user = identity::user_from(request.extensions()).cloned();
-        let id = path_param(&request, "id");
-        let (Ok(season), Ok(number)) = (
-            path_param(&request, "season").parse::<i64>(),
-            path_param(&request, "number").parse::<i64>(),
-        ) else {
-            return Err(not_found("image", &id));
-        };
-        self.guard_owner(None, user.as_ref(), OWNER_SERIES, &id, "image")
-            .await?;
-        // An episode with a row of its own serves its art: its guide row's
-        // stills when linked, else its own.
-        if let Ok(season_row) = self.store.find_season(&id, season).await {
-            if let Ok(episode) = self.store.find_episode(&season_row.id, number).await {
-                let own = self
-                    .store
-                    .list_art(OWNER_EPISODE, &episode.id)
-                    .await
-                    .map_err(Failure::internal)?;
-                if !own.is_empty() {
-                    return self
-                        .serve_image_of(request, OWNER_EPISODE, &episode.id, image_kind)
-                        .await;
-                }
-            }
-        }
-        let row = self
-            .store
-            .guide_episode_id(&id, season, number)
-            .await
-            .map_err(Failure::internal)?;
-        let Some(row) = row else {
-            return Err(not_found("image", &id));
-        };
-        self.serve_image_of(request, OWNER_METADATA, &row, image_kind)
-            .await
-    }
 
     /// Serves the poster of `(owner_kind, id)` with no access check. Only
     /// for the sign-in artwork, which moss picked itself.
@@ -1122,7 +375,7 @@ impl Handler {
                 return None;
             }
             let content_type = image_content_type(&image.file_path)?;
-            let path = Path::new(&self.data_dir).join(rel);
+            let path = path::Path::new(&self.data_dir).join(rel);
             let metadata = std::fs::metadata(&path).ok()?;
             if !metadata.is_file() {
                 return None;
@@ -1155,7 +408,7 @@ impl Handler {
         if let Some(width) = width {
             let stamp = super::image_sizes::Stamp::of(&metadata);
             match super::image_sizes::variant(
-                Path::new(&self.data_dir),
+                path::Path::new(&self.data_dir),
                 &served.file_path,
                 stamp,
                 width,
@@ -1270,117 +523,996 @@ impl Handler {
     }
 
     // --- shortcuts -----------------------------------------------------
+}
 
-    /// GET `/api/v1/me/shortcuts`.
-    pub async fn list_shortcuts(&self, request: Request) -> R<Response> {
-        let user = signed_in(&request)?;
-        let rows = self
-            .store
-            .list_shortcuts(&user.id)
-            .await
-            .map_err(Failure::internal)?;
-        let mut items = Vec::with_capacity(rows.len());
-        for shortcut in rows {
-            items.push(shortcut_json(&shortcut)?);
-        }
-        Ok(api::write_json(
+/// GET `/api/v1/titles`.
+async fn list_all_titles(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    request: Request,
+) -> R<Response> {
+    let query = request.uri().query().unwrap_or("").to_string();
+    let lq = parse_list_query(&query, TitleSort::AddedDesc)?;
+    let filter = parse_title_filter(&query)?;
+    let mut conn = h.acquire().await?;
+    let mut db = DbRef::Conn(&mut conn);
+    let scope = h.title_scope(Some(&mut db), Some(&user)).await?;
+    let etag = match h
+        .revalidate(
+            &mut db,
+            request.uri().path(),
+            request.uri().query().unwrap_or(""),
+            request.headers(),
+            &scope,
+        )
+        .await?
+    {
+        Revalidated::NotModified(response) => return Ok(response),
+        Revalidated::Fresh(etag) => etag,
+    };
+    let (rows, has_more, next) = h
+        .title_page(
+            &mut db,
+            TitleQuery {
+                scope: scope.clone(),
+                filter,
+                sort: lq.sort.as_str().to_string(),
+                search: lq.search.clone(),
+                after: lq.after.clone(),
+                limit: 0,
+            },
+            lq.limit,
+        )
+        .await?;
+    Ok(Handler::with_cache(
+        api::write_json(
             StatusCode::OK,
-            &ShortcutListResponse { items },
-        ))
-    }
+            &TitleListResponse {
+                items: title_items(&rows),
+                has_more,
+                next_cursor: next,
+            },
+        ),
+        &etag,
+    ))
+}
 
-    /// POST `/api/v1/me/shortcuts`.
-    pub async fn create_shortcut(&self, request: Request) -> R<Response> {
-        let user = signed_in(&request)?;
-        let body: ShortcutCreate = api::decode_json(request).await?;
-        let filter = body.filter.unwrap_or_default();
-        let name = check_shortcut(Some(body.name), Some(&filter), Some(body.position))?;
-        let existing = self
-            .store
-            .list_shortcuts(&user.id)
-            .await
-            .map_err(Failure::internal)?;
-        if existing.len() >= MAX_SHORTCUTS {
-            return Err(api::bad_request(
-                api::ErrorCode::TooManyShortcuts,
-                format!("a user may keep at most {MAX_SHORTCUTS} shortcuts"),
-            )
-            .into());
+/// GET `/api/v1/rows`, as a request handler.
+async fn list_rows_json(State(h): State<Arc<Handler>>) -> R<Response> {
+    h.list_rows()
+}
+
+/// GET `/api/v1/rows/{id}`.
+async fn get_row(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+    request: Request,
+) -> R<Response> {
+    let Some(template) = ROW_TEMPLATES.iter().find(|t| t.id == id) else {
+        return Err(not_found("row", &id));
+    };
+    let query = request.uri().query().unwrap_or("").to_string();
+    let values = Query::parse(&query)?;
+    if let Some(sort) = values.get("sort") {
+        if sort != template.sort.as_str() {
+            return Err(
+                api::Invalid::new("sort", api::Expected::OneOf, api::Got::Unknown)
+                    .allowed([template.sort.as_str()])
+                    .error(
+                        api::ErrorCode::InvalidSort,
+                        format!(
+                            "row {} is sorted by {}",
+                            template.id,
+                            template.sort.as_str()
+                        ),
+                    )
+                    .into(),
+            );
         }
-        let mut shortcut = Shortcut {
-            user_id: user.id,
-            name: name.unwrap_or_default(),
-            filter: stored_filter(&filter)?,
-            pinned: body.pinned,
-            position: body.position,
-            ..Shortcut::default()
-        };
-        self.store
-            .create_shortcut(&mut shortcut)
-            .await
-            .map_err(Failure::internal)?;
-        Ok(api::write_json(
-            StatusCode::CREATED,
-            &shortcut_json(&shortcut)?,
-        ))
     }
+    let lq = parse_list_query(&query, template.sort)?;
+    let filter = parse_title_filter(&query)?;
+    let mut conn = h.acquire().await?;
+    let mut db = DbRef::Conn(&mut conn);
+    let scope = h.title_scope(Some(&mut db), Some(&user)).await?;
+    let etag = match h
+        .revalidate(
+            &mut db,
+            request.uri().path(),
+            request.uri().query().unwrap_or(""),
+            request.headers(),
+            &scope,
+        )
+        .await?
+    {
+        Revalidated::NotModified(response) => return Ok(response),
+        Revalidated::Fresh(etag) => etag,
+    };
+    let (rows, has_more, next) = h
+        .title_page(
+            &mut db,
+            TitleQuery {
+                scope: scope.clone(),
+                filter,
+                sort: template.sort.as_str().to_string(),
+                search: String::new(),
+                after: lq.after.clone(),
+                limit: 0,
+            },
+            lq.limit,
+        )
+        .await?;
+    Ok(Handler::with_cache(
+        api::write_json(
+            StatusCode::OK,
+            &TitleListResponse {
+                items: title_items(&rows),
+                has_more,
+                next_cursor: next,
+            },
+        ),
+        &etag,
+    ))
+}
 
-    /// PATCH `/api/v1/me/shortcuts/{id}`.
-    pub async fn patch_shortcut(&self, request: Request) -> R<Response> {
-        let user = signed_in(&request)?;
-        let id = path_param(&request, "id");
-        let body: ShortcutPatch = api::decode_json(request).await?;
-        if let Some(body_id) = &body.id {
-            if *body_id != id {
-                return Err(
-                    api::Invalid::new("id", api::Expected::PathId, api::Got::Mismatch)
-                        .error(
-                            api::ErrorCode::InvalidId,
-                            "the id in the body must match the path",
-                        )
-                        .into(),
-                );
+/// GET `/api/v1/libraries/{id}/titles`.
+async fn list_titles(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    Path(library_id): Path<String>,
+    request: Request,
+) -> R<Response> {
+    let lq = parse_list_query(request.uri().query().unwrap_or(""), TitleSort::Title)?;
+    // The connection is taken before the first read, so the library, the
+    // access check, the stamps and the page share it (handoff O34).
+    let mut conn = h.acquire().await?;
+    let mut db = DbRef::Conn(&mut conn);
+    let library = match h.store.get_library_on(&mut db, &library_id).await {
+        Ok(library) => library,
+        Err(Error::NotFound) => return Err(not_found("library", &library_id)),
+        Err(e) => return Err(Failure::internal(e)),
+    };
+    h.guard_library(
+        Some(&mut db),
+        Some(&user),
+        &library_id,
+        "library",
+        &library_id,
+    )
+    .await?;
+    let kind = match library.kind.as_str() {
+        KIND_MOVIES => TITLE_MOVIE,
+        KIND_SHOWS => TITLE_SERIES,
+        other => {
+            return Err(Failure::internal(super::Error::Message(format!(
+                "library {:?} has unknown kind {other:?}",
+                library.id
+            ))))
+        }
+    };
+    let scope = TitleScope {
+        all: false,
+        libraries: vec![library_id.clone()],
+    };
+    let etag = match h
+        .revalidate(
+            &mut db,
+            request.uri().path(),
+            request.uri().query().unwrap_or(""),
+            request.headers(),
+            &scope,
+        )
+        .await?
+    {
+        Revalidated::NotModified(response) => return Ok(response),
+        Revalidated::Fresh(etag) => etag,
+    };
+    let (rows, has_more, next) = h
+        .title_page(
+            &mut db,
+            TitleQuery {
+                scope: scope.clone(),
+                filter: TitleFilter {
+                    kind: kind.to_string(),
+                    library_ids: vec![library_id.clone()],
+                    include_wanted: true,
+                    ..TitleFilter::default()
+                },
+                sort: lq.sort.as_str().to_string(),
+                search: lq.search.clone(),
+                after: lq.after.clone(),
+                limit: 0,
+            },
+            lq.limit,
+        )
+        .await?;
+    Ok(Handler::with_cache(
+        api::write_json(
+            StatusCode::OK,
+            &TitleListResponse {
+                items: title_items(&rows),
+                has_more,
+                next_cursor: next,
+            },
+        ),
+        &etag,
+    ))
+}
+
+/// GET `/api/v1/movies/{id}`.
+async fn get_movie(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+    request: Request,
+) -> R<Response> {
+    let mut conn = h.acquire().await?;
+    let mut db = DbRef::Conn(&mut conn);
+    let movie = match h.store.get_movie_on(&mut db, &id).await {
+        Ok(movie) => movie,
+        Err(Error::NotFound) => return Err(not_found("movie", &id)),
+        Err(e) => return Err(Failure::internal(e)),
+    };
+    h.guard_library(Some(&mut db), Some(&user), &movie.library_id, "movie", &id)
+        .await?;
+    let ratings = decode_ratings(&movie.ratings)?;
+    let external_ids = h
+        .store
+        .external_ids_on(&mut db, OWNER_MOVIE, &id)
+        .await
+        .map_err(Failure::internal)?;
+    let (poster, backdrop, logo) = h.movie_images(&mut db, &id).await?;
+    let movie_files = h
+        .store
+        .list_movie_files_on(&mut db, &id)
+        .await
+        .map_err(Failure::internal)?;
+    let files = h.files_from(&mut db, &movie_files).await?;
+    let (cast, crew) = h.credits(&mut db, OWNER_MOVIE, &id).await?;
+    let body = MovieJson {
+        cast,
+        crew,
+        id: movie.id,
+        library_id: movie.library_id,
+        title: movie.title,
+        original_title: movie.original_title,
+        original_language: movie.original_language,
+        year: movie.year,
+        release_date: movie.release_date,
+        runtime_s: movie.runtime_s,
+        status: movie.status,
+        overview: movie.overview,
+        tagline: movie.tagline,
+        homepage: movie.homepage,
+        content_rating: movie.content_rating,
+        adult: movie.adult,
+        ratings,
+        genres: non_nil(movie.genres),
+        keywords: non_nil(movie.keywords),
+        production_companies: non_nil(movie.production_companies),
+        production_countries: non_nil(movie.production_countries),
+        spoken_languages: non_nil(movie.spoken_languages),
+        collection_name: movie.collection_name,
+        collection_id: optional(&movie.collection_id),
+        match_status: movie.match_status,
+        external_ids,
+        poster_url: poster,
+        backdrop_url: backdrop,
+        logo_url: logo,
+        added_at: movie.added_at,
+        metadata_updated_at: movie.metadata_updated_at,
+        files,
+    };
+    api::write_conditional_json(&request, &body)
+}
+
+/// GET `/api/v1/series/{id}`.
+async fn get_series(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+    request: Request,
+) -> R<Response> {
+    let mut conn = h.acquire().await?;
+    let mut db = DbRef::Conn(&mut conn);
+    let series = match h.store.get_series_on(&mut db, &id).await {
+        Ok(series) => series,
+        Err(Error::NotFound) => return Err(not_found("series", &id)),
+        Err(e) => return Err(Failure::internal(e)),
+    };
+    h.guard_library(
+        Some(&mut db),
+        Some(&user),
+        &series.library_id,
+        "series",
+        &id,
+    )
+    .await?;
+    let ratings = decode_ratings(&series.ratings)?;
+    let external_ids = h
+        .store
+        .external_ids_on(&mut db, OWNER_SERIES, &id)
+        .await
+        .map_err(Failure::internal)?;
+    let poster = h
+        .image_url(
+            &mut db,
+            OWNER_SERIES,
+            &id,
+            IMAGE_POSTER,
+            &series_poster_url(&id),
+        )
+        .await?;
+    let backdrop = h
+        .image_url(
+            &mut db,
+            OWNER_SERIES,
+            &id,
+            IMAGE_BACKDROP,
+            &series_backdrop_url(&id),
+        )
+        .await?;
+    let logo = h
+        .image_url(
+            &mut db,
+            OWNER_SERIES,
+            &id,
+            IMAGE_LOGO,
+            &series_logo_url(&id),
+        )
+        .await?;
+    let seasons = h
+        .store
+        .list_seasons_on(&mut db, &id)
+        .await
+        .map_err(Failure::internal)?;
+    // One grouped query counts every season's episodes, so none are loaded.
+    let counts = h
+        .store
+        .season_episode_counts_on(&mut db, &id)
+        .await
+        .map_err(Failure::internal)?;
+    let mut season_items = Vec::with_capacity(seasons.len());
+    for season in seasons {
+        let (cast, crew) = h.credits(&mut db, OWNER_SEASON, &season.id).await?;
+        let season_poster = h
+            .image_url(
+                &mut db,
+                OWNER_SEASON,
+                &season.id,
+                IMAGE_POSTER,
+                &season_poster_url(&season.id),
+            )
+            .await?;
+        let (episode_count, available_count) = counts.get(&season.id).copied().unwrap_or((0, 0));
+        season_items.push(SeasonJson {
+            episode_count,
+            available_count,
+            cast,
+            crew,
+            id: season.id,
+            series_id: season.series_id,
+            number: season.number,
+            title: season.title,
+            overview: season.overview,
+            air_date: season.air_date,
+            poster_url: season_poster,
+            added_at: season.added_at,
+            updated_at: season.updated_at,
+        });
+    }
+    let (cast, crew) = h.credits(&mut db, OWNER_SERIES, &id).await?;
+    let body = SeriesJson {
+        cast,
+        crew,
+        id: series.id,
+        library_id: series.library_id,
+        title: series.title,
+        original_title: series.original_title,
+        original_language: series.original_language,
+        year: series.year,
+        first_air_date: series.first_air_date,
+        status: series.status,
+        overview: series.overview,
+        tagline: series.tagline,
+        homepage: series.homepage,
+        content_rating: series.content_rating,
+        adult: series.adult,
+        ratings,
+        genres: non_nil(series.genres),
+        keywords: non_nil(series.keywords),
+        production_companies: non_nil(series.production_companies),
+        production_countries: non_nil(series.production_countries),
+        spoken_languages: non_nil(series.spoken_languages),
+        networks: non_nil(series.networks),
+        match_status: series.match_status,
+        external_ids,
+        poster_url: poster,
+        backdrop_url: backdrop,
+        logo_url: logo,
+        added_at: series.added_at,
+        metadata_updated_at: series.metadata_updated_at,
+        seasons: season_items,
+    };
+    api::write_conditional_json(&request, &body)
+}
+
+/// GET `/api/v1/series/{id}/languages`.
+async fn series_languages(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+) -> R<Response> {
+    let series = match h.store.get_series(&id).await {
+        Ok(series) => series,
+        Err(Error::NotFound) => return Err(not_found("series", &id)),
+        Err(e) => return Err(Failure::internal(e)),
+    };
+    h.guard_library(None, Some(&user), &series.library_id, "series", &id)
+        .await?;
+    let raw = h
+        .store
+        .list_series_track_languages(&id)
+        .await
+        .map_err(Failure::internal)?;
+    let mut out: std::collections::BTreeMap<String, Vec<String>> =
+        std::collections::BTreeMap::new();
+    for kind in ["audio", "subtitle"] {
+        let mut seen: Vec<String> = Vec::new();
+        let mut values: Vec<String> = Vec::new();
+        for value in raw.get(kind).map(|v| v.as_slice()).unwrap_or(&[]) {
+            let code = crate::platform::languagecode::normalize(value);
+            if !code.is_empty() && !seen.contains(&code) {
+                seen.push(code.clone());
+                values.push(code);
             }
         }
-        let name = check_shortcut(body.name, body.filter.as_ref(), body.position)?;
-        let mut shortcut = match self.store.get_shortcut(&user.id, &id).await {
-            Ok(shortcut) => shortcut,
-            Err(Error::NotFound) => return Err(not_found("shortcut", &id)),
-            Err(e) => return Err(Failure::internal(e)),
-        };
-        if let Some(name) = name {
-            shortcut.name = name;
-        }
-        if let Some(filter) = &body.filter {
-            shortcut.filter = stored_filter(filter)?;
-        }
-        if let Some(pinned) = body.pinned {
-            shortcut.pinned = pinned;
-        }
-        if let Some(position) = body.position {
-            shortcut.position = position;
-        }
-        match self.store.save_shortcut(&mut shortcut).await {
-            Ok(()) => {}
-            Err(Error::NotFound) => return Err(not_found("shortcut", &id)),
-            Err(e) => return Err(Failure::internal(e)),
-        }
-        Ok(api::write_json(StatusCode::OK, &shortcut_json(&shortcut)?))
+        values.sort();
+        out.insert(kind.to_string(), values);
+    }
+    Ok(api::write_json(StatusCode::OK, &out))
+}
+
+/// GET `/api/v1/series/{id}/episodes`: every episode of the series, owned or
+/// not, merged from the library rows and the provider guide.
+async fn list_series_episodes(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+    request: Request,
+) -> R<Response> {
+    let only = match Query::parse(request.uri().query().unwrap_or(""))?.get("season") {
+        None | Some("") => None,
+        Some(raw) => Some(raw.parse::<i64>().map_err(|_| -> Failure {
+            api::Invalid::new("season", api::Expected::Integer, api::Got::NotANumber)
+                .error(api::ErrorCode::InvalidSeason, "season must be a number")
+                .into()
+        })?),
+    };
+    let mut conn = h.acquire().await?;
+    let mut db = DbRef::Conn(&mut conn);
+    let series = match h.store.get_series_on(&mut db, &id).await {
+        Ok(series) => series,
+        Err(Error::NotFound) => return Err(not_found("series", &id)),
+        Err(e) => return Err(Failure::internal(e)),
+    };
+    h.guard_library(
+        Some(&mut db),
+        Some(&user),
+        &series.library_id,
+        "series",
+        &id,
+    )
+    .await?;
+    let stored = h
+        .store
+        .list_seasons_on(&mut db, &id)
+        .await
+        .map_err(Failure::internal)?;
+    let guide = h
+        .store
+        .series_guide_on(&mut db, &id)
+        .await
+        .map_err(Failure::internal)?;
+    let now = Timestamp::now().rfc3339();
+    let today = &now[..10.min(now.len())];
+
+    let mut numbers: std::collections::BTreeSet<i64> = stored.iter().map(|s| s.number).collect();
+    numbers.extend(guide.iter().map(|s| s.number));
+    // Specials (season 0) come after the numbered seasons.
+    let mut ordered: Vec<i64> = numbers.iter().copied().filter(|n| *n != 0).collect();
+    if numbers.contains(&0) {
+        ordered.push(0);
     }
 
-    /// DELETE `/api/v1/me/shortcuts/{id}`.
-    pub async fn delete_shortcut(&self, request: Request) -> R<Response> {
-        let user = signed_in(&request)?;
-        let id = path_param(&request, "id");
-        match self.store.delete_shortcut(&user.id, &id).await {
-            Ok(()) => {}
-            Err(Error::NotFound) => return Err(not_found("shortcut", &id)),
-            Err(e) => return Err(Failure::internal(e)),
+    let mut seasons_out = Vec::with_capacity(ordered.len());
+    let mut items = Vec::new();
+    for number in ordered {
+        let owned = stored.iter().find(|s| s.number == number);
+        let listed = guide.iter().find(|s| s.number == number);
+        let mut rows: std::collections::BTreeMap<i64, Episode> = std::collections::BTreeMap::new();
+        let mut files_by_episode: std::collections::HashMap<String, Vec<FileJson>> =
+            std::collections::HashMap::new();
+        if let Some(season) = owned {
+            for episode in h
+                .store
+                .list_episodes_on(&mut db, &season.id)
+                .await
+                .map_err(Failure::internal)?
+            {
+                rows.insert(episode.number, episode);
+            }
+            let files = h
+                .store
+                .list_season_episode_files_on(&mut db, &season.id)
+                .await
+                .map_err(Failure::internal)?;
+            let tracks = h
+                .store
+                .list_season_tracks_on(&mut db, &season.id)
+                .await
+                .map_err(Failure::internal)?;
+            let mut tracks_by_file: std::collections::HashMap<String, Vec<Track>> =
+                std::collections::HashMap::new();
+            for track in tracks {
+                tracks_by_file
+                    .entry(track.video_file_id.clone())
+                    .or_default()
+                    .push(track);
+            }
+            for file in files {
+                let tracks = tracks_by_file.remove(&file.id).unwrap_or_default();
+                files_by_episode
+                    .entry(file.owner_id.clone())
+                    .or_default()
+                    .push(file_from(&file, &tracks));
+            }
         }
-        let mut response = Response::new(Body::empty());
-        *response.status_mut() = StatusCode::NO_CONTENT;
-        Ok(response)
+        let mut episode_numbers: std::collections::BTreeSet<i64> = rows.keys().copied().collect();
+        if let Some(listed) = listed {
+            episode_numbers.extend(listed.episodes.iter().map(|e| e.number));
+        }
+        let mut available = 0;
+        for episode_number in &episode_numbers {
+            let planned =
+                listed.and_then(|l| l.episodes.iter().find(|e| e.number == *episode_number));
+            let row = rows.remove(episode_number);
+            let item = match row {
+                Some(mut episode) => {
+                    // A file the metadata provider could not match carries only
+                    // the name its file gave it; the guide knows better.
+                    if let Some(planned) = planned.filter(|_| episode.match_status == "unmatched") {
+                        if !planned.title.is_empty() {
+                            episode.title = planned.title.clone();
+                        }
+                        if episode.overview.is_empty() {
+                            episode.overview = planned.overview.clone();
+                        }
+                        if episode.air_date.is_empty() {
+                            episode.air_date = planned.air_date.clone();
+                        }
+                        if episode.runtime_s == 0 {
+                            episode.runtime_s = planned.runtime_s;
+                        }
+                    }
+                    let mut thumb = h
+                        .image_url(
+                            &mut db,
+                            OWNER_EPISODE,
+                            &episode.id,
+                            IMAGE_THUMB,
+                            &episode_thumb_url(&episode.id),
+                        )
+                        .await?;
+                    let mut still = h
+                        .image_url(
+                            &mut db,
+                            OWNER_EPISODE,
+                            &episode.id,
+                            IMAGE_STILL,
+                            &episode_still_url(&episode.id),
+                        )
+                        .await?;
+                    // The guide's stills stand in for ones the episode lacks.
+                    if thumb.is_empty() && planned.is_some_and(|p| p.has_thumb) {
+                        thumb = guide_thumb_url(&id, number, episode.number);
+                    }
+                    if still.is_empty() && planned.is_some_and(|p| p.has_still) {
+                        still = guide_still_url(&id, number, episode.number);
+                    }
+                    if still.is_empty() {
+                        still = thumb.clone();
+                    }
+                    let file_items = files_by_episode.remove(&episode.id).unwrap_or_default();
+                    let playable = file_items.iter().any(|f| f.playable);
+                    let has_files = episode.has_file;
+                    if has_files {
+                        available += 1;
+                    }
+                    let unaired = episode.air_date.is_empty() || episode.air_date.as_str() > today;
+                    SeriesEpisodeItem {
+                        id: Some(episode.id),
+                        season_id: Some(episode.season_id),
+                        series_id: episode.series_id,
+                        season_number: number,
+                        number: episode.number,
+                        absolute_number: episode.absolute_number,
+                        title: episode.title,
+                        overview: episode.overview,
+                        air_date: episode.air_date,
+                        runtime_s: episode.runtime_s,
+                        availability: availability(has_files, unaired),
+                        match_status: Some(episode.match_status),
+                        thumb_url: thumb,
+                        still_url: still,
+                        playable,
+                        files: file_items,
+                        added_at: episode.has_file.then_some(episode.added_at),
+                    }
+                }
+                None => {
+                    let planned = planned.cloned().unwrap_or_default();
+                    let has_thumb = planned.has_thumb;
+                    let thumb_url = if has_thumb {
+                        guide_thumb_url(&id, number, *episode_number)
+                    } else {
+                        String::new()
+                    };
+                    let still_url = if planned.has_still {
+                        guide_still_url(&id, number, *episode_number)
+                    } else {
+                        thumb_url.clone()
+                    };
+                    let unaired = planned.air_date.is_empty() || planned.air_date.as_str() > today;
+                    SeriesEpisodeItem {
+                        id: None,
+                        season_id: owned.map(|s| s.id.clone()),
+                        series_id: id.clone(),
+                        season_number: number,
+                        number: *episode_number,
+                        absolute_number: planned.absolute_number,
+                        title: planned.title,
+                        overview: planned.overview,
+                        air_date: planned.air_date,
+                        runtime_s: planned.runtime_s,
+                        availability: availability(false, unaired),
+                        match_status: None,
+                        thumb_url,
+                        still_url,
+                        playable: false,
+                        files: Vec::new(),
+                        added_at: None,
+                    }
+                }
+            };
+            if only.is_none_or(|n| n == number) {
+                items.push(item);
+            }
+        }
+        let title = match (owned, listed) {
+            (_, Some(l)) if !l.title.is_empty() => l.title.clone(),
+            (Some(s), _) if !s.title.is_empty() => s.title.clone(),
+            _ => format!("Season {number}"),
+        };
+        let poster = match owned {
+            Some(season) => {
+                h.image_url(
+                    &mut db,
+                    OWNER_SEASON,
+                    &season.id,
+                    IMAGE_POSTER,
+                    &season_poster_url(&season.id),
+                )
+                .await?
+            }
+            None => String::new(),
+        };
+        seasons_out.push(SeriesSeasonItem {
+            id: owned.map(|s| s.id.clone()),
+            number,
+            title,
+            overview: listed
+                .map(|l| l.overview.clone())
+                .filter(|o| !o.is_empty())
+                .or_else(|| owned.map(|s| s.overview.clone()))
+                .unwrap_or_default(),
+            air_date: listed
+                .map(|l| l.air_date.clone())
+                .filter(|d| !d.is_empty())
+                .or_else(|| owned.map(|s| s.air_date.clone()))
+                .unwrap_or_default(),
+            poster_url: poster,
+            episode_count: episode_numbers.len() as i64,
+            available_count: available,
+        });
     }
+    api::write_conditional_json(
+        &request,
+        &SeriesEpisodesResponse {
+            seasons: seasons_out,
+            items,
+        },
+    )
+}
+
+/// GET `/api/v1/episodes/{id}`.
+async fn get_episode(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+    request: Request,
+) -> R<Response> {
+    let mut conn = h.acquire().await?;
+    let mut db = DbRef::Conn(&mut conn);
+    let episode = match h.store.get_episode_on(&mut db, &id).await {
+        Ok(episode) => episode,
+        Err(Error::NotFound) => return Err(not_found("episode", &id)),
+        Err(e) => return Err(Failure::internal(e)),
+    };
+    h.guard_owner(Some(&mut db), Some(&user), OWNER_EPISODE, &id, "episode")
+        .await?;
+    let series = h
+        .store
+        .get_series_on(&mut db, &episode.series_id)
+        .await
+        .map_err(Failure::internal)?;
+    let external_ids = h
+        .store
+        .external_ids_on(&mut db, OWNER_EPISODE, &id)
+        .await
+        .map_err(Failure::internal)?;
+    let thumb = h
+        .image_url(
+            &mut db,
+            OWNER_EPISODE,
+            &id,
+            IMAGE_THUMB,
+            &episode_thumb_url(&id),
+        )
+        .await?;
+    let still = h
+        .image_url(
+            &mut db,
+            OWNER_EPISODE,
+            &id,
+            IMAGE_STILL,
+            &episode_still_url(&id),
+        )
+        .await?;
+    let still = if still.is_empty() {
+        thumb.clone()
+    } else {
+        still
+    };
+    let episode_files = h
+        .store
+        .list_episode_files_on(&mut db, &id)
+        .await
+        .map_err(Failure::internal)?;
+    let files = h.files_from(&mut db, &episode_files).await?;
+    let (cast, crew) = h.credits(&mut db, OWNER_EPISODE, &id).await?;
+    let body = EpisodeJson {
+        cast,
+        crew,
+        id: episode.id,
+        library_id: series.library_id,
+        season_id: episode.season_id,
+        series_id: episode.series_id,
+        number: episode.number,
+        absolute_number: episode.absolute_number,
+        title: episode.title,
+        overview: episode.overview,
+        air_date: episode.air_date,
+        runtime_s: episode.runtime_s,
+        match_status: episode.match_status,
+        external_ids,
+        thumb_url: thumb,
+        still_url: still,
+        added_at: episode.has_file.then_some(episode.added_at),
+        metadata_updated_at: episode.metadata_updated_at,
+        files,
+    };
+    api::write_conditional_json(&request, &body)
+}
+
+/// GET `/api/v1/me/shortcuts`.
+async fn list_shortcuts(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+) -> R<Response> {
+    let rows = h
+        .store
+        .list_shortcuts(&user.id)
+        .await
+        .map_err(Failure::internal)?;
+    let mut items = Vec::with_capacity(rows.len());
+    for shortcut in rows {
+        items.push(shortcut_json(&shortcut)?);
+    }
+    Ok(api::write_json(
+        StatusCode::OK,
+        &ShortcutListResponse { items },
+    ))
+}
+
+/// POST `/api/v1/me/shortcuts`.
+async fn create_shortcut(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    request: Request,
+) -> R<Response> {
+    let body: ShortcutCreate = api::decode_json(request).await?;
+    let filter = body.filter.unwrap_or_default();
+    let name = check_shortcut(Some(body.name), Some(&filter), Some(body.position))?;
+    let existing = h
+        .store
+        .list_shortcuts(&user.id)
+        .await
+        .map_err(Failure::internal)?;
+    if existing.len() >= MAX_SHORTCUTS {
+        return Err(api::bad_request(
+            api::ErrorCode::TooManyShortcuts,
+            format!("a user may keep at most {MAX_SHORTCUTS} shortcuts"),
+        )
+        .into());
+    }
+    let mut shortcut = Shortcut {
+        user_id: user.id,
+        name: name.unwrap_or_default(),
+        filter: stored_filter(&filter)?,
+        pinned: body.pinned,
+        position: body.position,
+        ..Shortcut::default()
+    };
+    h.store
+        .create_shortcut(&mut shortcut)
+        .await
+        .map_err(Failure::internal)?;
+    Ok(api::write_json(
+        StatusCode::CREATED,
+        &shortcut_json(&shortcut)?,
+    ))
+}
+
+/// PATCH `/api/v1/me/shortcuts/{id}`.
+async fn patch_shortcut(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+    request: Request,
+) -> R<Response> {
+    let body: ShortcutPatch = api::decode_json(request).await?;
+    if let Some(body_id) = &body.id {
+        if *body_id != id {
+            return Err(
+                api::Invalid::new("id", api::Expected::PathId, api::Got::Mismatch)
+                    .error(
+                        api::ErrorCode::InvalidId,
+                        "the id in the body must match the path",
+                    )
+                    .into(),
+            );
+        }
+    }
+    let name = check_shortcut(body.name, body.filter.as_ref(), body.position)?;
+    let mut shortcut = match h.store.get_shortcut(&user.id, &id).await {
+        Ok(shortcut) => shortcut,
+        Err(Error::NotFound) => return Err(not_found("shortcut", &id)),
+        Err(e) => return Err(Failure::internal(e)),
+    };
+    if let Some(name) = name {
+        shortcut.name = name;
+    }
+    if let Some(filter) = &body.filter {
+        shortcut.filter = stored_filter(filter)?;
+    }
+    if let Some(pinned) = body.pinned {
+        shortcut.pinned = pinned;
+    }
+    if let Some(position) = body.position {
+        shortcut.position = position;
+    }
+    match h.store.save_shortcut(&mut shortcut).await {
+        Ok(()) => {}
+        Err(Error::NotFound) => return Err(not_found("shortcut", &id)),
+        Err(e) => return Err(Failure::internal(e)),
+    }
+    Ok(api::write_json(StatusCode::OK, &shortcut_json(&shortcut)?))
+}
+
+/// DELETE `/api/v1/me/shortcuts/{id}`.
+async fn delete_shortcut(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+) -> R<Response> {
+    match h.store.delete_shortcut(&user.id, &id).await {
+        Ok(()) => {}
+        Err(Error::NotFound) => return Err(not_found("shortcut", &id)),
+        Err(e) => return Err(Failure::internal(e)),
+    }
+    let mut response = Response::new(Body::empty());
+    *response.status_mut() = StatusCode::NO_CONTENT;
+    Ok(response)
+}
+
+/// GET `/images/{kind}/{id}/{image}`.
+async fn serve_image(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+    request: Request,
+    owner_kind: &'static str,
+    image_kind: &'static str,
+) -> R<Response> {
+    h.guard_owner(None, Some(&user), owner_kind, &id, "image")
+        .await?;
+    h.serve_image_of(request, owner_kind, &id, image_kind).await
+}
+
+/// GET `/images/people/{id}/profile`: a cast or crew member's photo. Any
+/// signed-in user may read it: a person's photo is provider data, not
+/// part of any one library.
+async fn serve_person_image(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> R<Response> {
+    h.serve_image_of(request, OWNER_PERSON, &id, IMAGE_PROFILE)
+        .await
+}
+
+/// The episode of a guide image. The numbers are text here, so one that does
+/// not parse is the image's 404.
+#[derive(Deserialize)]
+struct GuideEpisode {
+    id: String,
+    season: String,
+    number: String,
+}
+
+/// GET `/images/series/{id}/episodes/{season}/{number}/thumb` (and
+/// `/still`): the small or full-size still of an episode the provider
+/// lists. The episode row's image when it has one, else the guide row's.
+async fn serve_guide_image(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    Path(GuideEpisode { id, season, number }): Path<GuideEpisode>,
+    request: Request,
+    image_kind: &'static str,
+) -> R<Response> {
+    let (Ok(season), Ok(number)) = (season.parse::<i64>(), number.parse::<i64>()) else {
+        return Err(not_found("image", &id));
+    };
+    h.guard_owner(None, Some(&user), OWNER_SERIES, &id, "image")
+        .await?;
+    // An episode with a row of its own serves its art: its guide row's
+    // stills when linked, else its own.
+    if let Ok(season_row) = h.store.find_season(&id, season).await {
+        if let Ok(episode) = h.store.find_episode(&season_row.id, number).await {
+            let own = h
+                .store
+                .list_art(OWNER_EPISODE, &episode.id)
+                .await
+                .map_err(Failure::internal)?;
+            if !own.is_empty() {
+                return h
+                    .serve_image_of(request, OWNER_EPISODE, &episode.id, image_kind)
+                    .await;
+            }
+        }
+    }
+    let row = h
+        .store
+        .guide_episode_id(&id, season, number)
+        .await
+        .map_err(Failure::internal)?;
+    let Some(row) = row else {
+        return Err(not_found("image", &id));
+    };
+    h.serve_image_of(request, OWNER_METADATA, &row, image_kind)
+        .await
 }
 
 // --- wire shapes -------------------------------------------------------
@@ -1927,27 +2059,27 @@ fn optional(value: &str) -> Option<String> {
     }
 }
 
-fn poster_url(id: &str) -> String {
+pub(crate) fn poster_url(id: &str) -> String {
     format!("/images/movies/{id}/poster")
 }
 
-fn backdrop_url(id: &str) -> String {
+pub(crate) fn backdrop_url(id: &str) -> String {
     format!("/images/movies/{id}/backdrop")
 }
 
-fn logo_url(id: &str) -> String {
+pub(crate) fn logo_url(id: &str) -> String {
     format!("/images/movies/{id}/logo")
 }
 
-fn series_poster_url(id: &str) -> String {
+pub(crate) fn series_poster_url(id: &str) -> String {
     format!("/images/series/{id}/poster")
 }
 
-fn series_backdrop_url(id: &str) -> String {
+pub(crate) fn series_backdrop_url(id: &str) -> String {
     format!("/images/series/{id}/backdrop")
 }
 
-fn series_logo_url(id: &str) -> String {
+pub(crate) fn series_logo_url(id: &str) -> String {
     format!("/images/series/{id}/logo")
 }
 
@@ -1963,27 +2095,15 @@ fn guide_still_url(series_id: &str, season: i64, number: i64) -> String {
     format!("/images/series/{series_id}/episodes/{season}/{number}/still")
 }
 
-fn episode_thumb_url(id: &str) -> String {
+pub(crate) fn episode_thumb_url(id: &str) -> String {
     format!("/images/episodes/{id}/thumb")
 }
 
-fn episode_still_url(id: &str) -> String {
+pub(crate) fn episode_still_url(id: &str) -> String {
     format!("/images/episodes/{id}/still")
 }
 
 // --- request parsing ---------------------------------------------------
-
-fn path_param(request: &Request, name: &str) -> String {
-    crate::http::path_value(request.extensions(), name)
-        .unwrap_or_default()
-        .to_string()
-}
-
-fn signed_in(request: &Request) -> R<identity::User> {
-    identity::user_from(request.extensions())
-        .cloned()
-        .ok_or_else(|| api::error(api::ErrorCode::Unauthenticated, "sign in required").into())
-}
 
 /// A 404 `not_found` for `resource` `id`, with the message "<resource> not
 /// found".
@@ -2378,7 +2498,7 @@ fn shortcut_json(shortcut: &Shortcut) -> R<ShortcutJson> {
 // --- images ------------------------------------------------------------
 
 fn image_content_type(path: &str) -> Option<&'static str> {
-    let extension = Path::new(path)
+    let extension = path::Path::new(path)
         .extension()
         .and_then(|e| e.to_str())
         .unwrap_or("")
@@ -2396,7 +2516,7 @@ fn slash_path(path: &str) -> PathBuf {
 }
 
 /// Go's `filepath.IsLocal`: relative, no `..`, not empty.
-fn is_local(path: &Path) -> bool {
+fn is_local(path: &path::Path) -> bool {
     if path.as_os_str().is_empty() || path.is_absolute() {
         return false;
     }

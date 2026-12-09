@@ -40,6 +40,14 @@ impl Kind {
         }
     }
 
+    /// The columns of the kind's own settings.
+    fn settings_columns(self) -> &'static str {
+        match self {
+            Kind::Series => "series_type, monitor_new_seasons, episode_order",
+            Kind::Movie => "minimum_availability",
+        }
+    }
+
     /// The `title_kind` of `title_tags` and `title_history`.
     fn title_kind(self) -> &'static str {
         match self {
@@ -428,14 +436,11 @@ impl Store {
 
     /// The settings of title `id`.
     pub async fn settings(&self, kind: Kind, id: &str) -> Result<Settings> {
-        let extra = match kind {
-            Kind::Series => "series_type, monitor_new_seasons, episode_order",
-            Kind::Movie => "minimum_availability",
-        };
         let row = self
             .db
             .query(&format!(
-                "SELECT id, library_id, monitored, profile_id, {extra} FROM {} WHERE id = ?",
+                "SELECT id, library_id, monitored, profile_id, {} FROM {} WHERE id = ?",
+                kind.settings_columns(),
                 kind.table()
             ))
             .bind(id)

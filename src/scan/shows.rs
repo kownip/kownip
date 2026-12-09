@@ -3,7 +3,7 @@
 
 use std::collections::HashMap;
 
-use super::parse::{parse_show, sort_title};
+use super::parse::{parse_show, show_folder, sort_title};
 use super::{Owner, ParsedShow};
 use crate::catalog::{self, Store};
 
@@ -20,12 +20,18 @@ pub(crate) struct ShowIndex {
     places: HashMap<String, Vec<catalog::EpisodePlace>>,
     /// The series this index created, for the metadata hand-off.
     pub(crate) created: Vec<String>,
+    /// The store's merge count when the caches above were filled: a merge
+    /// (a metadata refresh that met a row of the same title) deletes rows,
+    /// so the caches start over when it moves.
+    merges: u64,
 }
 
 impl ShowIndex {
     /// A resolver for `library_id`.
     pub(crate) fn new(store: std::sync::Arc<Store>, library_id: &str) -> ShowIndex {
+        let merges = store.merge_count();
         ShowIndex {
+            merges,
             store,
             library_id: library_id.to_string(),
             series: HashMap::new(),
@@ -43,6 +49,14 @@ impl ShowIndex {
         let parsed = parse_show(rel);
         if parsed.episodes.is_empty() || parsed.title.is_empty() {
             return Ok(None);
+        }
+        let merges = self.store.merge_count();
+        if merges != self.merges {
+            self.series.clear();
+            self.seasons.clear();
+            self.episodes.clear();
+            self.places.clear();
+            self.merges = merges;
         }
         let series_id = self.series_for(&parsed, rel).await?;
         let mut first = Owner::default();
@@ -93,8 +107,10 @@ impl ShowIndex {
 
     /// The series of the file at `rel`: the one its folder resolved to
     /// earlier in this scan, else the one its import mark names (the title
-    /// the import was for, whatever the folder is called), else the one its
-    /// folder title names ([`Store::find_series`]), else a new one.
+    /// the import was for, whatever the folder is called), else the one of
+    /// its name that holds files of its show folder already
+    /// ([`Store::series_holding_folder`]), else the one its folder title
+    /// names ([`Store::find_series`]), else a new one.
     async fn series_for(&mut self, parsed: &ParsedShow, rel: &str) -> catalog::Result<String> {
         let key = parsed.key();
         if let Some(id) = self.series.get(&key) {
@@ -103,6 +119,16 @@ impl ShowIndex {
         if let Some(id) = self.store.marked_title(&self.library_id, rel).await? {
             self.series.insert(key, id.clone());
             return Ok(id);
+        }
+        if let Some(folder) = show_folder(rel) {
+            if let Some(id) = self
+                .store
+                .series_holding_folder(&self.library_id, &folder, &parsed.title)
+                .await?
+            {
+                self.series.insert(key, id.clone());
+                return Ok(id);
+            }
         }
         let series = match self
             .store

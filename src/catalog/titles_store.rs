@@ -3,6 +3,7 @@
 //! to them. Port of `internal/catalog/titles.go`.
 
 use super::store::{int_or_null, new_id, nullable, parse_list, str_or_null};
+use super::tables::TitleTable;
 use super::*;
 use crate::platform::db;
 use crate::timestamp::Timestamp;
@@ -220,12 +221,15 @@ impl Store {
             return Ok(refs);
         }
         for (kind, table) in [
-            (OWNER_MOVIE, "movies"),
-            (OWNER_SERIES, "series"),
-            (OWNER_EPISODE, "episodes"),
+            (OWNER_MOVIE, TitleTable::Movies),
+            (OWNER_SERIES, TitleTable::Series),
+            (OWNER_EPISODE, TitleTable::Episodes),
         ] {
             let rows = tx
-                .query(&self.q(&format!("SELECT id FROM {table} WHERE metadata_id = ?")))
+                .query(&self.q(&format!(
+                    "SELECT id FROM {} WHERE metadata_id = ?",
+                    table.as_sql()
+                )))
                 .bind(id.to_string())
                 .fetch_all_tx(tx)
                 .await;
@@ -327,37 +331,34 @@ impl Store {
     /// Points a movie, series, season or episode at a titles_metadata row
     /// (empty unlinks it) and stores `ids` (provider, external id) on the
     /// item in the same transaction, so a provider id is never stored on an
-    /// item without its link.
+    /// item without its link. Returns the id of the row that holds the link:
+    /// a movie or series whose library already holds the title is merged
+    /// with that row into the older of the two ([`Store::join_title_tx`]),
+    /// so the returned id can be the other row's.
     pub async fn link_metadata(
         &self,
         owner_kind: &str,
         owner_id: &str,
         metadata_id: &str,
         ids: &[(&str, &str)],
-    ) -> Result<()> {
-        let table = match owner_kind {
-            OWNER_MOVIE => "movies",
-            OWNER_SERIES => "series",
-            OWNER_SEASON => "seasons",
-            OWNER_EPISODE => "episodes",
-            _ => {
-                return Err(Error::Message(format!(
-                    "catalog: link metadata: unknown owner kind {owner_kind:?}"
-                )))
-            }
+    ) -> Result<String> {
+        let Some(table) = TitleTable::of_owner(owner_kind) else {
+            return Err(Error::Message(format!(
+                "catalog: link metadata: unknown owner kind {owner_kind:?}"
+            )));
         };
-        let mut refs = if owner_kind == OWNER_SEASON {
-            Vec::new()
-        } else {
-            vec![IndexRef {
-                kind: owner_kind.to_string(),
-                id: owner_id.to_string(),
-                tree: false,
-            }]
-        };
+        let mut refs = Vec::new();
         let mut tx = self.db.begin().await?;
         let row = tx
-            .query(&self.q(&format!("SELECT metadata_id FROM {table} WHERE id = ?")))
+            .query(&self.q(&format!(
+                "SELECT metadata_id{} FROM {} WHERE id = ?",
+                if matches!(table, TitleTable::Movies | TitleTable::Series) {
+                    ", library_id"
+                } else {
+                    ""
+                },
+                table.as_sql()
+            )))
             .bind(owner_id.to_string())
             .fetch_optional_tx(&mut tx)
             .await?;
@@ -367,11 +368,39 @@ impl Store {
         let previous: String = row
             .get::<Option<String>>("metadata_id")?
             .unwrap_or_default();
-        tx.query(&self.q(&format!("UPDATE {table} SET metadata_id = ? WHERE id = ?")))
-            .bind(str_or_null(metadata_id))
-            .bind(owner_id.to_string())
-            .execute_tx(&mut tx)
-            .await?;
+        // A library holds one row per title: linking a second one merges.
+        let joined = if metadata_id.is_empty() {
+            None
+        } else {
+            match table {
+                TitleTable::Movies | TitleTable::Series => {
+                    let library_id: String = row.get("library_id")?;
+                    Some(
+                        self.join_title_tx(&mut tx, table, owner_id, &library_id, metadata_id)
+                            .await?,
+                    )
+                }
+                TitleTable::Seasons | TitleTable::Episodes => None,
+            }
+        };
+        let merged = joined.as_ref().is_some_and(|j| j.merged);
+        let owner_id = joined.map_or_else(|| owner_id.to_string(), |j| j.id);
+        let owner_id = owner_id.as_str();
+        if owner_kind != OWNER_SEASON {
+            refs.push(IndexRef {
+                kind: owner_kind.to_string(),
+                id: owner_id.to_string(),
+                tree: false,
+            });
+        }
+        tx.query(&self.q(&format!(
+            "UPDATE {} SET metadata_id = ? WHERE id = ?",
+            table.as_sql()
+        )))
+        .bind(str_or_null(metadata_id))
+        .bind(owner_id.to_string())
+        .execute_tx(&mut tx)
+        .await?;
         for (provider, external_id) in ids {
             tx.query(&self.q(
                 "INSERT INTO external_ids (owner_kind, owner_id, provider, external_id) \
@@ -401,7 +430,10 @@ impl Store {
         }
         self.reindex(&mut tx, &refs).await?;
         tx.commit().await?;
-        Ok(())
+        if merged {
+            self.merged();
+        }
+        Ok(owner_id.to_string())
     }
 
     /// Splits the movie and series titles_metadata rows fetched before the

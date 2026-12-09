@@ -57,6 +57,9 @@ pub struct AuthSession {
     pub expires_at: Timestamp,
     /// When the session was revoked, if it was.
     pub revoked_at: Option<Timestamp>,
+    /// When the user last proved who they are on this session: the sign-in
+    /// that issued it, or a later [`Service::confirm_sign_in`].
+    pub signed_in_at: Timestamp,
 }
 
 /// A users error.
@@ -356,30 +359,36 @@ fn parse_password_hash(hash: &str) -> Option<ArgonParams> {
 
 const USER_COLUMNS: &str =
     "id, username, display_name, is_admin, disabled, created_at, updated_at, email, email_verified";
-const SESSION_COLUMNS: &str = "id, user_id, created_at, last_seen_at, expires_at, revoked_at";
+const SESSION_COLUMNS: &str =
+    "id, user_id, created_at, last_seen_at, expires_at, revoked_at, signed_in_at";
+
+/// A flag column of `users` that [`Store::set_admin`] and
+/// [`Store::set_disabled`] write.
+#[derive(Debug, Clone, Copy)]
+enum UserFlag {
+    Admin,
+    Disabled,
+}
+
+impl UserFlag {
+    const fn as_sql(self) -> &'static str {
+        match self {
+            Self::Admin => "is_admin",
+            Self::Disabled => "disabled",
+        }
+    }
+}
 
 /// Keeps users, credentials and auth sessions.
 #[derive(Clone)]
 pub struct Store {
     db: Db,
-    /// Run after a change that can change which libraries a user may see.
-    access_changed: std::sync::Arc<crate::platform::hooks::Hooks>,
 }
 
 impl Store {
     /// A store over `db`.
     pub fn new(db: Db) -> Store {
-        Store {
-            db,
-            access_changed: std::sync::Arc::default(),
-        }
-    }
-
-    /// Runs `hook` after each committed change that can change which
-    /// libraries a user may see: the admin or the disabled flag. The `.strm`
-    /// export wakes on it.
-    pub fn on_access_change(&self, hook: crate::platform::hooks::Hook) {
-        self.access_changed.add(hook);
+        Store { db }
     }
 
     /// Inserts `user` and its password hash in one transaction, so a user never
@@ -621,29 +630,20 @@ impl Store {
 
     /// Sets the admin flag of `id` and bumps `updated_at`.
     pub async fn set_admin(&self, id: &str, admin: bool) -> Result<()> {
-        self.set_flag("is_admin", id, admin).await
+        self.set_flag(UserFlag::Admin, id, admin).await
     }
 
-    /// Sets the disabled flag of `id` and bumps `updated_at`.
-    /// Disabling also revokes the user's OpenID Connect refresh tokens.
+    /// Sets the disabled flag of `id` and bumps `updated_at`. Only the flag:
+    /// [`Service::update`] ends the user's sessions and other sign-ins.
     pub async fn set_disabled(&self, id: &str, disabled: bool) -> Result<()> {
-        self.set_flag("disabled", id, disabled).await?;
-        if disabled {
-            self.db
-                .query(
-                    "UPDATE oidc_refresh_tokens SET revoked_at = ? \
-                     WHERE user_id = ? AND revoked_at IS NULL",
-                )
-                .bind(Timestamp::now().0)
-                .bind(id.to_string())
-                .execute(&self.db)
-                .await?;
-        }
-        Ok(())
+        self.set_flag(UserFlag::Disabled, id, disabled).await
     }
 
-    async fn set_flag(&self, column: &str, id: &str, value: bool) -> Result<()> {
-        let query = format!("UPDATE users SET {column} = ?, updated_at = ? WHERE id = ?");
+    async fn set_flag(&self, flag: UserFlag, id: &str, value: bool) -> Result<()> {
+        let query = format!(
+            "UPDATE users SET {} = ?, updated_at = ? WHERE id = ?",
+            flag.as_sql()
+        );
         let n = self
             .db
             .query(&query)
@@ -655,7 +655,10 @@ impl Store {
         if n == 0 {
             return Err(Error::NotFound);
         }
-        self.access_changed.fire();
+        // The admin or the disabled flag can change which libraries the user
+        // may see; the exports listen for it.
+        self.db
+            .announce(vec![crate::platform::changes::Change::access()]);
         Ok(())
     }
 
@@ -663,8 +666,8 @@ impl Store {
     pub async fn create_session(&self, session: &AuthSession, token_hash: &str) -> Result<()> {
         self.db
             .query(
-                "INSERT INTO auth_sessions (id, user_id, token_hash, created_at, last_seen_at, expires_at, revoked_at) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO auth_sessions (id, user_id, token_hash, created_at, last_seen_at, expires_at, revoked_at, signed_in_at) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(session.id.clone())
             .bind(session.user_id.clone())
@@ -673,8 +676,25 @@ impl Store {
             .bind(session.last_seen_at.0)
             .bind(session.expires_at.0)
             .bind(session.revoked_at.map(|t| t.0))
+            .bind(session.signed_in_at.0)
             .execute(&self.db)
             .await?;
+        Ok(())
+    }
+
+    /// Sets `signed_in_at` of an open session. A revoked or unknown id
+    /// reports [`Error::NotFound`].
+    pub async fn confirm_sign_in(&self, id: &str, at: Timestamp) -> Result<()> {
+        let changed = self
+            .db
+            .query("UPDATE auth_sessions SET signed_in_at = ? WHERE id = ? AND revoked_at IS NULL")
+            .bind(at.0)
+            .bind(id.to_string())
+            .execute(&self.db)
+            .await?;
+        if changed == 0 {
+            return Err(Error::NotFound);
+        }
         Ok(())
     }
 
@@ -809,6 +829,7 @@ fn scan_session(row: &db::Row) -> Result<AuthSession> {
         last_seen_at: Timestamp(row.get("last_seen_at")?),
         expires_at: Timestamp(row.get("expires_at")?),
         revoked_at: row.get::<Option<i64>>("revoked_at")?.map(Timestamp),
+        signed_in_at: Timestamp(row.get("signed_in_at")?),
     })
 }
 
@@ -1153,30 +1174,26 @@ impl Service {
         result
     }
 
-    /// Runs `hook` after each change of a user's admin or disabled flag
-    /// (see [`Store::on_access_change`]).
-    pub fn on_access_change(&self, hook: crate::platform::hooks::Hook) {
-        self.store.on_access_change(hook);
-    }
-
-    /// Sets the admin flag of `id`.
+    /// Sets the admin flag of `id` through [`Service::update`]: the last
+    /// administrator cannot be demoted, and a demoted one is signed out
+    /// everywhere.
     pub async fn set_admin(&self, id: &str, admin: bool) -> Result<()> {
-        let result = self.store.set_admin(id, admin).await;
-        self.evict_user(id);
-        result
+        let update = Update {
+            is_admin: Some(admin),
+            ..Update::default()
+        };
+        self.update(id, update).await.map(drop)
     }
 
-    /// Sets the disabled flag of `id`.
+    /// Sets the disabled flag of `id` through [`Service::update`]: the last
+    /// administrator cannot be disabled, and a disabled user loses every
+    /// session and every app's refresh token (the [`SessionsRevoked`] hooks).
     pub async fn set_disabled(&self, id: &str, disabled: bool) -> Result<()> {
-        let result = self.store.set_disabled(id, disabled).await;
-        self.evict_user(id);
-        if disabled {
-            self.announce(SessionEnd::User {
-                user_id: id.to_string(),
-                keep: None,
-            });
-        }
-        result
+        let update = Update {
+            disabled: Some(disabled),
+            ..Update::default()
+        };
+        self.update(id, update).await.map(drop)
     }
 
     /// Checks a username and password. An unknown user, a wrong password and a
@@ -1231,6 +1248,7 @@ impl Service {
             last_seen_at: now,
             expires_at: now.add(ttl),
             revoked_at: None,
+            signed_in_at: now,
         };
         self.store
             .create_session(&session, &hash_token(&token))
@@ -1290,6 +1308,21 @@ impl Service {
 
     fn evict_user(&self, id: &str) {
         self.cache().retain(|_, c| c.user.id != id);
+    }
+
+    /// Records that the user of session `id` proved who they are just now.
+    pub async fn confirm_sign_in(&self, id: &str) -> Result<()> {
+        let now = (self.now)();
+        if let Err(e) = self.store.confirm_sign_in(id, now).await {
+            self.evict_session(id);
+            return Err(e);
+        }
+        for c in self.cache().values_mut() {
+            if c.session.id == id {
+                c.session.signed_in_at = now;
+            }
+        }
+        Ok(())
     }
 
     /// Revokes one session. Revoking it again is not an error; an unknown id

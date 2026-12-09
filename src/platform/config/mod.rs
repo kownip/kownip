@@ -55,6 +55,10 @@ pub const DEFAULT_TMDB_BURST: i64 = 40;
 /// Percent of the rate background tasks may use (KOWNIP_METADATA_TMDB_TASK_SHARE).
 pub const DEFAULT_TMDB_TASK_SHARE: i64 = 80;
 
+/// The memory vod may keep parsed media files in, in bytes
+/// (KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES): 1 GiB.
+pub const DEFAULT_MEDIA_CACHE_BYTES: i64 = 1 << 30;
+
 /// The stored log's size cap in MB (KOWNIP_LOGS_MAX_SIZE_MB).
 pub const DEFAULT_LOGS_MAX_SIZE_MB: i64 = 256;
 /// How long debug and trace rows are kept (KOWNIP_LOGS_MAX_AGE_LOW).
@@ -215,6 +219,9 @@ pub struct Config {
     pub transcode_work_dir: String,
     /// KOWNIP_TRANSCODE_CACHE_BYTES. Zero means vod's default.
     pub transcode_cache_bytes: i64,
+    /// KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES, writable, read at start: the byte cap
+    /// of vod's parsed-media cache. At least 1.
+    pub media_cache_bytes: i64,
     /// KOWNIP_TRANSCODE_MAX_CONCURRENT. Zero means unlimited.
     pub transcode_max_concurrent: i64,
     /// KOWNIP_TRANSCODE_HWACCEL: "none" (default) or one backend name.
@@ -351,6 +358,17 @@ pub struct Config {
     /// KOWNIP_SERVER_TRUSTED_PROXIES, writable: the reverse proxies whose
     /// `X-Forwarded-For` is read, in canonical text.
     pub trusted_proxies: String,
+    /// KOWNIP_SERVER_TLS, writable, read at start: serve HTTPS too.
+    pub tls: bool,
+    /// KOWNIP_SERVER_TLS_PORT, writable, read at start.
+    pub tls_port: u16,
+    /// KOWNIP_SERVER_TLS_CERT, writable, read at start: the PEM file.
+    pub tls_cert: String,
+    /// KOWNIP_SERVER_TLS_KEY, writable, read at start: the PEM file.
+    pub tls_key: String,
+    /// KOWNIP_SERVER_TLS_REDIRECT, writable, read at start: the plain port
+    /// sends its clients to HTTPS.
+    pub tls_redirect: bool,
     /// KOWNIP_METRICS_TOKEN or KOWNIP_METRICS_TOKEN_FILE, writable: the bearer
     /// token a scraper on another computer sends to read `/metrics`. Empty
     /// means none.
@@ -417,6 +435,7 @@ impl Default for Config {
             ffmpeg_explicit: false,
             transcode_work_dir: String::new(),
             transcode_cache_bytes: 0,
+            media_cache_bytes: DEFAULT_MEDIA_CACHE_BYTES,
             transcode_max_concurrent: 0,
             hw_accel: String::new(),
             hw_accel_device: String::new(),
@@ -480,6 +499,11 @@ impl Default for Config {
             server_name: String::new(),
             public_url: String::new(),
             trusted_proxies: String::new(),
+            tls: false,
+            tls_port: crate::platform::tls::DEFAULT_PORT,
+            tls_cert: String::new(),
+            tls_key: String::new(),
+            tls_redirect: false,
             metrics_token: Secret::default(),
             library_scan_schedule: String::new(),
             media_dir: String::new(),
@@ -590,6 +614,12 @@ pub fn load_with(env: &dyn Env) -> Result<Config, Error> {
         "KOWNIP_EXPORT_NFS_PORT",
         "KOWNIP_EXPORT_MOUNT_KEY",
         "KOWNIP_EXPORT_MOUNT_PATH",
+        "KOWNIP_SERVER_TLS",
+        "KOWNIP_SERVER_TLS_PORT",
+        "KOWNIP_SERVER_TLS_CERT",
+        "KOWNIP_SERVER_TLS_KEY",
+        "KOWNIP_SERVER_TLS_REDIRECT",
+        "KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES",
     ] {
         if let Some(raw) = non_empty(env, key) {
             let value = lookup_setting(key)
@@ -1441,6 +1471,7 @@ pub(crate) fn config_value(cfg: &Config, key: &str) -> SettingValue {
         "KOWNIP_TRANSCODE_HWACCEL_MAX_SESSIONS" => SettingValue::Integer(cfg.hw_accel_max_sessions),
         "KOWNIP_TRANSCODE_HWACCEL_PREFER" => SettingValue::Text(cfg.hw_accel_prefer.clone()),
         "KOWNIP_TRANSCODE_CACHE_BYTES" => SettingValue::Integer(cfg.transcode_cache_bytes),
+        "KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES" => SettingValue::Integer(cfg.media_cache_bytes),
         "KOWNIP_TRANSCODE_MAX_CONCURRENT" => SettingValue::Integer(cfg.transcode_max_concurrent),
         "KOWNIP_TRANSCODE_MAX_STREAMS" => SettingValue::Integer(cfg.transcode_max_streams),
         "KOWNIP_JOBS_KEEP" => {
@@ -1540,6 +1571,11 @@ pub(crate) fn config_value(cfg: &Config, key: &str) -> SettingValue {
         "KOWNIP_SERVER_NAME" => SettingValue::Text(cfg.server_name.clone()),
         "KOWNIP_SERVER_PUBLIC_URL" => SettingValue::Text(cfg.public_url.clone()),
         "KOWNIP_SERVER_TRUSTED_PROXIES" => SettingValue::Text(cfg.trusted_proxies.clone()),
+        "KOWNIP_SERVER_TLS" => SettingValue::Text(cfg.tls.to_string()),
+        "KOWNIP_SERVER_TLS_PORT" => SettingValue::Integer(i64::from(cfg.tls_port)),
+        "KOWNIP_SERVER_TLS_CERT" => SettingValue::Text(cfg.tls_cert.clone()),
+        "KOWNIP_SERVER_TLS_KEY" => SettingValue::Text(cfg.tls_key.clone()),
+        "KOWNIP_SERVER_TLS_REDIRECT" => SettingValue::Text(cfg.tls_redirect.to_string()),
         "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE" => {
             SettingValue::Text(cfg.library_scan_schedule.clone())
         }

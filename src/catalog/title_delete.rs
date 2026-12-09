@@ -1,6 +1,7 @@
 //! Deleting one movie or series with everything under it, and the scan
 //! exclusions such a delete can leave behind.
 
+use super::tables::{OwnedTable, TitleRowTable, TitleTable};
 use super::*;
 use crate::platform::db;
 
@@ -46,15 +47,18 @@ impl Store {
             self.delete_title_refs(&mut tx, kind, owners, id, watch, &mut out)
                 .await?;
         }
-        for table in ["episodes", "seasons"] {
-            tx.query(&self.q(&format!("DELETE FROM {table} WHERE series_id = ?")))
-                .bind(id.to_string())
-                .execute_tx(&mut tx)
-                .await?;
+        for table in [TitleTable::Episodes, TitleTable::Seasons] {
+            tx.query(&self.q(&format!(
+                "DELETE FROM {} WHERE series_id = ?",
+                table.as_sql()
+            )))
+            .bind(id.to_string())
+            .execute_tx(&mut tx)
+            .await?;
         }
         self.add_exclusions(&mut tx, &library_id, exclude, &title)
             .await?;
-        self.finish_delete(&mut tx, "series", TITLE_SERIES, id, &library_id)
+        self.finish_delete(&mut tx, TitleTable::Series, TITLE_SERIES, id, &library_id)
             .await?;
         tx.commit().await?;
         self.tree_changed();
@@ -84,7 +88,7 @@ impl Store {
             .await?;
         self.add_exclusions(&mut tx, &library_id, exclude, &title)
             .await?;
-        self.finish_delete(&mut tx, "movies", TITLE_MOVIE, id, &library_id)
+        self.finish_delete(&mut tx, TitleTable::Movies, TITLE_MOVIE, id, &library_id)
             .await?;
         tx.commit().await?;
         self.tree_changed();
@@ -148,13 +152,18 @@ impl Store {
                 out.image_paths.push(path);
             }
         }
-        let mut tables = vec!["credits", "external_ids", "images"];
+        let mut tables = vec![
+            OwnedTable::Credits,
+            OwnedTable::ExternalIds,
+            OwnedTable::Images,
+        ];
         if watch {
-            tables.push("watch_progress");
+            tables.push(OwnedTable::WatchProgress);
         }
         for table in tables {
             tx.query(&self.q(&format!(
-                "DELETE FROM {table} WHERE owner_kind = ? AND owner_id IN ({owners})"
+                "DELETE FROM {} WHERE owner_kind = ? AND owner_id IN ({owners})",
+                table.as_sql()
             )))
             .bind(kind)
             .bind(id.to_string())
@@ -168,21 +177,22 @@ impl Store {
     async fn finish_delete(
         &self,
         tx: &mut db::Tx,
-        table: &str,
+        table: TitleTable,
         title_kind: &str,
         id: &str,
         library_id: &str,
     ) -> Result<()> {
-        for owned in ["title_tags", "title_history"] {
+        for owned in [TitleRowTable::TitleTags, TitleRowTable::TitleHistory] {
             tx.query(&self.q(&format!(
-                "DELETE FROM {owned} WHERE title_kind = ? AND title_id = ?"
+                "DELETE FROM {} WHERE title_kind = ? AND title_id = ?",
+                owned.as_sql()
             )))
             .bind(title_kind)
             .bind(id.to_string())
             .execute_tx(tx)
             .await?;
         }
-        tx.query(&self.q(&format!("DELETE FROM {table} WHERE id = ?")))
+        tx.query(&self.q(&format!("DELETE FROM {} WHERE id = ?", table.as_sql())))
             .bind(id.to_string())
             .execute_tx(tx)
             .await?;
@@ -259,17 +269,22 @@ impl Store {
     pub async fn title_live_files(&self, series: bool, id: &str) -> Result<TitleFiles> {
         let (table, owner_kind, owners) = if series {
             (
-                "series",
+                TitleTable::Series,
                 OWNER_EPISODE,
                 "SELECT id FROM episodes WHERE series_id = ?",
             )
         } else {
-            ("movies", OWNER_MOVIE, "SELECT id FROM movies WHERE id = ?")
+            (
+                TitleTable::Movies,
+                OWNER_MOVIE,
+                "SELECT id FROM movies WHERE id = ?",
+            )
         };
         let row = self
             .db
             .query(&format!(
-                "SELECT library_id, title FROM {table} WHERE id = ?"
+                "SELECT library_id, title FROM {} WHERE id = ?",
+                table.as_sql()
             ))
             .bind(id.to_string())
             .fetch_optional(&self.db)

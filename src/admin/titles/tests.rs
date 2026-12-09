@@ -45,6 +45,7 @@ async fn call(
     let mut request = Request::builder()
         .method(method)
         .uri(uri)
+        .header(http::header::CONTENT_TYPE, "application/json")
         .body(Body::from(body.map(|b| b.to_string()).unwrap_or_default()))
         .unwrap();
     if let Some(is_admin) = admin {
@@ -699,9 +700,15 @@ async fn the_tags_route_counts_every_use() {
         tags: vec!["anime".into(), "4k".into()],
         rss: true,
     };
-    acq.create_indexer("i1", &indexer, &Secret::new("k"), Timestamp::now())
-        .await
-        .unwrap();
+    acq.create_indexer(
+        "i1",
+        &indexer,
+        &Secret::new("k"),
+        Some(true),
+        Timestamp::now(),
+    )
+    .await
+    .unwrap();
     let client = ClientSettings {
         name: "SAB".into(),
         kind: "sabnzbd".into(),
@@ -1280,8 +1287,11 @@ async fn a_request_monitors_its_title_once_the_title_arrives() {
     let titles = Store::new(env.db.db().clone());
     assert!(!titles.flags(&series.id).await.unwrap().monitored);
 
-    // The refresh links the series, then adds the guide rows.
-    env.catalog
+    // The refresh links the series, then adds the guide rows. The request
+    // already added the title to the library, so the scanned row joins
+    // that one: a library holds one row per title.
+    let series_id = env
+        .catalog
         .link_metadata(
             crate::catalog::OWNER_SERIES,
             &series.id,
@@ -1290,8 +1300,14 @@ async fn a_request_monitors_its_title_once_the_title_arrives() {
         )
         .await
         .unwrap();
+    assert_ne!(series_id, series.id, "the request's row is older");
+    // Season 2 moved over with the merge.
+    let s2 = Season {
+        series_id: series_id.clone(),
+        ..s2
+    };
     let mut s1 = Season {
-        series_id: series.id.clone(),
+        series_id: series_id.clone(),
         number: 1,
         air_date: day(-400),
         ..Season::default()
@@ -1300,7 +1316,7 @@ async fn a_request_monitors_its_title_once_the_title_arrives() {
     episode(&env.catalog, &s1, 1, &day(-400)).await;
     episode(&env.catalog, &s2, 2, &day(-23)).await;
     episode(&env.catalog, &s2, 4, &day(-9)).await;
-    let flags = titles.flags(&series.id).await.unwrap();
+    let flags = titles.flags(&series_id).await.unwrap();
     assert!(flags.monitored);
     let on: Vec<String> = flags
         .episodes
@@ -1333,7 +1349,7 @@ async fn a_request_monitors_its_title_once_the_title_arrives() {
     assert_eq!(status, StatusCode::OK);
     let e25 = episode(&env.catalog, &s2, 5, &day(30)).await;
     let e26 = episode(&env.catalog, &s2, 6, "").await;
-    let flags = titles.flags(&series.id).await.unwrap();
+    let flags = titles.flags(&series_id).await.unwrap();
     for id in [&e25.id, &e26.id] {
         let e = flags.episodes.iter().find(|e| &e.id == id).unwrap();
         assert!(e.monitored, "S2E{} follows its season", e.number);
@@ -1346,7 +1362,23 @@ async fn a_request_monitors_its_title_once_the_title_arrives() {
         .collect();
     assert_eq!(off, ["1.1", "2.2", "2.4"]);
 
-    // The film: scanned, then linked.
+    // The film: scanned, then linked. The request's own row is gone first
+    // (an admin removed it), so the link itself must monitor the new row
+    // rather than inherit the flag through a merge (one row per title).
+    let held: Vec<String> = env
+        .db
+        .query("SELECT id FROM movies WHERE metadata_id = ?")
+        .bind(movie_meta.id.as_str())
+        .fetch_all(env.db.db())
+        .await
+        .unwrap()
+        .iter()
+        .map(|row| row.get("id").unwrap())
+        .collect();
+    assert_eq!(held.len(), 1, "the request added the film");
+    for id in held {
+        env.catalog.delete_movie(&id, &[]).await.unwrap();
+    }
     let mut movie = Movie {
         library_id: films.id.clone(),
         title: "Later Film".into(),
@@ -1416,6 +1448,22 @@ async fn closed_or_pending_requests_monitor_nothing() {
             .execute(env.db.db())
             .await
             .unwrap();
+        // Each pass starts with no row for the title: the request's own
+        // row, or the last pass's, would take the scanned row in (one row
+        // per title) and bring its monitored flag along.
+        let held: Vec<String> = env
+            .db
+            .query("SELECT id FROM movies WHERE metadata_id = ?")
+            .bind(meta.id.as_str())
+            .fetch_all(env.db.db())
+            .await
+            .unwrap()
+            .iter()
+            .map(|row| row.get("id").unwrap())
+            .collect();
+        for id in held {
+            env.catalog.delete_movie(&id, &[]).await.unwrap();
+        }
         let mut movie = Movie {
             library_id: films.id.clone(),
             title: "Declined".into(),

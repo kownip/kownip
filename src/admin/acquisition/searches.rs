@@ -1,6 +1,8 @@
 //! `POST /api/v1/admin/release-searches`: an administrator's release search.
 
-use axum::extract::Request;
+use std::sync::Arc;
+
+use axum::extract::{Request, State};
 use axum::response::Response;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -307,12 +309,13 @@ impl SearchBody {
     }
 }
 
-impl Handler {
-    pub(super) async fn release_search(&self, request: Request) -> Result<Response, Failure> {
-        let body: SearchBody = api::decode_json(request).await?;
-        let input = body.check()?;
-        release_search_response(&self.searcher, &input).await
-    }
+pub(super) async fn release_search(
+    State(h): State<Arc<Handler>>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let body: SearchBody = api::decode_json(request).await?;
+    let input = body.check()?;
+    release_search_response(&h.searcher, &input).await
 }
 
 /// Runs `input` and answers with a `ReleaseSearchResult`: the path of

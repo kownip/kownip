@@ -1,0 +1,42 @@
+[
+  {
+    "path": "/api/v1/search?q=batman",
+    "status": 200,
+    "body": "{\"items\":[{\"kind\":\"movie\",\"id\":\"360f1179-1e15-42b8-81b4-b92702fd3493\",\"title\":\"Batman\",\"subtitle\":\"1989 · Movies\",\"year\":1989,\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"library_name\":\"Movies\",\"poster_url\":\"/images/movies/360f1179-1e15-42b8-81b4-b92702fd3493/poster\",\"tier\":\"exact\",\"matched\":\"title\"},{\"kind\":\"movie\",\"id\":\"57990635-3ab6-47ff-8e84-2f7df06ad20e\",\"title\":\"Batman Returns\",\"subtitle\":\"1992 · Movies\",\"year\":1992,\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"library_name\":\"Movies\",\"poster_url\":\"/images/movies/57990635-3ab6-47ff-8e84-2f7df06ad20e/poster\",\"tier\":\"title_prefix\",\"matched\":\"title\"}],\"next_cursor\":null}"
+  },
+  {
+    "path": "/api/v1/search?q=am%C3%A9lie",
+    "status": 200,
+    "body": "{\"items\":[{\"kind\":\"movie\",\"id\":\"21d06a27-c7dc-4de1-bee9-c4352ef4376c\",\"title\":\"Amélie\",\"subtitle\":\"2001 · Movies\",\"year\":2001,\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"library_name\":\"Movies\",\"poster_url\":\"/images/movies/21d06a27-c7dc-4de1-bee9-c4352ef4376c/poster\",\"tier\":\"exact\",\"matched\":\"title\"}],\"next_cursor\":null}"
+  },
+  {
+    "path": "/api/v1/search?q=amelie",
+    "status": 200,
+    "body": "{\"items\":[{\"kind\":\"movie\",\"id\":\"21d06a27-c7dc-4de1-bee9-c4352ef4376c\",\"title\":\"Amélie\",\"subtitle\":\"2001 · Movies\",\"year\":2001,\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"library_name\":\"Movies\",\"poster_url\":\"/images/movies/21d06a27-c7dc-4de1-bee9-c4352ef4376c/poster\",\"tier\":\"exact\",\"matched\":\"title\"}],\"next_cursor\":null}"
+  },
+  {
+    "path": "/api/v1/search?q=ocean%27s",
+    "status": 200,
+    "body": "{\"items\":[{\"kind\":\"movie\",\"id\":\"4f58e110-0c1f-496e-88b3-ed7c3113f850\",\"title\":\"Ocean's Eleven\",\"subtitle\":\"2001 · Movies\",\"year\":2001,\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"library_name\":\"Movies\",\"poster_url\":\"/images/movies/4f58e110-0c1f-496e-88b3-ed7c3113f850/poster\",\"tier\":\"title_prefix\",\"matched\":\"title\"}],\"next_cursor\":null}"
+  },
+  {
+    "path": "/api/v1/search?q=dune&limit=1",
+    "status": 200,
+    "body": "{\"items\":[{\"kind\":\"movie\",\"id\":\"c8761f96-3f06-43f0-949a-1c77133122fe\",\"title\":\"Dune\",\"subtitle\":\"2021 · Movies\",\"year\":2021,\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"library_name\":\"Movies\",\"poster_url\":\"/images/movies/c8761f96-3f06-43f0-949a-1c77133122fe/poster\",\"tier\":\"exact\",\"matched\":\"title\"}],\"next_cursor\":null}"
+  },
+  {
+    "path": "/api/v1/search?q=zzz-no-such-title",
+    "status": 200,
+    "body": "{\"items\":[],\"next_cursor\":null}"
+  },
+  {
+    "path": "/api/v1/search?q=%E6%9D%B1%E4%BA%AC",
+    "status": 200,
+    "body": "{\"items\":[],\"next_cursor\":null}"
+  },
+  {
+    "path": "/api/v1/admin/search?q=batman",
+    "status": 200,
+    "body": "{\"items\":[{\"kind\":\"file\",\"id\":\"91011884-ddd4-4bcd-95a4-104e337c6e64\",\"title\":\"Batman (1989).mp4\",\"subtitle\":\"Movies · Batman (1989)\",\"matched\":\"path\"},{\"kind\":\"file\",\"id\":\"3c7338d2-aa92-47ef-b332-3eeacdadc1c6\",\"title\":\"Batman Returns (1992).mp4\",\"subtitle\":\"Movies · .\",\"matched\":\"path\"}]}"
+  }
+]

@@ -217,6 +217,15 @@ impl JobBuf {
     }
 }
 
+/// A timed job while it is active.
+#[derive(Clone, Copy)]
+struct Timed {
+    /// The tasks it was started with.
+    seeded: i64,
+    /// A line went to its stored log.
+    noted: bool,
+}
+
 /// Everything the scheduler guards with one lock, as Go's `mu` does.
 pub(super) struct Inner {
     pub(super) kinds: BTreeMap<String, Arc<Kind>>,
@@ -259,7 +268,25 @@ pub struct Scheduler {
     /// Set while the dispatcher loop is running.
     loop_running: AtomicBool,
     loop_done: Notify,
+    /// The active jobs a timer started: they leave no history when they
+    /// found nothing to do ([`Scheduler::start_timed`]).
+    timed: Mutex<BTreeMap<String, Timed>>,
+    /// Told whenever a job may have ended ([`Scheduler::until_job_done`]).
+    ended: Notify,
+    /// The error of the last timed run of each (kind, key) that failed, until
+    /// one succeeds: the same failure again is not kept.
+    failing: Mutex<BTreeMap<(String, String), String>>,
+    /// Runs in [`Scheduler::start_job`] after the insert found an active job
+    /// and before anything else touches it, with that job's id: tests force
+    /// the job to end in that window.
+    #[cfg(test)]
+    pub(super) after_join: Mutex<Option<AfterJoin>>,
 }
+
+/// See [`Scheduler::after_join`].
+#[cfg(test)]
+pub(super) type AfterJoin =
+    Arc<dyn Fn(String) -> super::futures_future::BoxFuture<()> + Send + Sync>;
 
 impl std::fmt::Debug for Scheduler {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -341,6 +368,11 @@ impl Scheduler {
             closed: AtomicBool::new(false),
             loop_running: AtomicBool::new(false),
             loop_done: Notify::new(),
+            timed: Mutex::new(BTreeMap::new()),
+            ended: Notify::new(),
+            failing: Mutex::new(BTreeMap::new()),
+            #[cfg(test)]
+            after_join: Mutex::new(None),
         }
     }
 
@@ -385,6 +417,9 @@ impl Scheduler {
         lanes[1..].sort();
         if lanes.len() == 1 {
             lanes.push(format!("kind:{kind}"));
+        }
+        if k.upkeep {
+            lanes.remove(0);
         }
         Some(lanes)
     }
@@ -749,10 +784,78 @@ impl Scheduler {
         spec: &JobSpec,
         seed: Vec<NewTask>,
     ) -> Result<(Job, bool)> {
+        self.start_job_as(spec, seed, false).await
+    }
+
+    /// [`Scheduler::start_job`] for a timer, so that a frequent timer does
+    /// not push everything else out of the history.
+    ///
+    /// First, before any job row exists, each seed task's [`Kind::has_work`]
+    /// is asked; a task with nothing to do is dropped, and when no task is
+    /// left no job is created and the answer is `None`.
+    ///
+    /// Then, when the job is new and ends having found nothing to do (it
+    /// succeeded, enqueued nothing more, wrote no line to its stored log and
+    /// no warning) it is deleted: that covers work whose outcome is known only
+    /// by doing it (an RSS sync that grabbed nothing). A failed run is kept,
+    /// but not when the last timed run of the same kind and key failed with
+    /// the same error. A start that is not timed (an admin's "Run now") makes
+    /// the job kept.
+    pub async fn start_timed(
+        self: &Arc<Self>,
+        spec: &JobSpec,
+        seed: Vec<NewTask>,
+    ) -> Result<Option<(Job, bool)>> {
+        let seed = self.with_work(seed).await;
+        if seed.is_empty() {
+            return Ok(None);
+        }
+        self.start_job_as(spec, seed, true).await.map(Some)
+    }
+
+    /// The tasks of `seed` that have work, by their kind's check.
+    async fn with_work(&self, seed: Vec<NewTask>) -> Vec<NewTask> {
+        let mut out = Vec::with_capacity(seed.len());
+        for task in seed {
+            let check = match self.inner.lock() {
+                Ok(inner) => inner.kinds.get(&task.kind).and_then(|k| k.has_work.clone()),
+                Err(_) => None,
+            };
+            let Some(check) = check else {
+                out.push(task);
+                continue;
+            };
+            match check(&task).await {
+                Ok(true) => out.push(task),
+                Ok(false) => {}
+                Err(e) => {
+                    tracing::warn!(kind = %task.kind, key = %task.key, error = %e,
+                        "tasks: cannot tell whether a timed task has work; it runs");
+                    out.push(task);
+                }
+            }
+        }
+        out
+    }
+
+    async fn start_job_as(
+        self: &Arc<Self>,
+        spec: &JobSpec,
+        seed: Vec<NewTask>,
+        timed: bool,
+    ) -> Result<(Job, bool)> {
         let seed = self.prepare(seed)?;
         loop {
             let (job, res, conflict) = self.store.insert_job(spec, &seed).await?;
             let Some(conflict) = conflict else {
+                if timed && !seed.is_empty() {
+                    let seeded = seed.len() as i64;
+                    let timed = Timed {
+                        seeded,
+                        noted: false,
+                    };
+                    self.timed_jobs().insert(job.id.clone(), timed);
+                }
                 self.index_pending(&res.pending);
                 if seed.is_empty() {
                     self.store.complete_empty(&job.id).await?;
@@ -764,14 +867,27 @@ impl Scheduler {
             if !matches!(conflict, Error::JobActive) {
                 return Err(conflict);
             }
+            #[cfg(test)]
+            {
+                let hook = self.after_join.lock().expect("after join").clone();
+                if let Some(hook) = hook {
+                    hook(job.id.clone()).await;
+                }
+            }
+            if !timed {
+                self.timed_jobs().remove(&job.id);
+            }
+            // The active job can end after the insert saw it, and a quiet
+            // timed job is then deleted: either way start over, and the next
+            // insert creates the job.
             match self.promote(&job.id, spec.priority).await {
                 Ok(()) => {}
-                Err(Error::JobInactive) => continue,
+                Err(Error::JobInactive | Error::NotFound) => continue,
                 Err(e) => return Err(e),
             }
             match self.enqueue_job(&job.id, seed.clone()).await {
                 Ok(()) => {}
-                Err(Error::JobInactive) => continue,
+                Err(Error::JobInactive | Error::NotFound) => continue,
                 Err(e) => return Err(e),
             }
             let job = self.store.get_job(&job.id).await?;
@@ -870,6 +986,10 @@ impl Scheduler {
         if let Ok(mut inner) = self.inner.lock() {
             inner.ix.remove_job(id);
             self.interrupt(&inner, &cancellation.running, Cause::Canceled);
+        }
+        if cancellation.running.is_empty() {
+            self.timed_jobs().remove(id);
+            self.ended.notify_waiters();
         }
         self.wake();
         Ok(())
@@ -1302,7 +1422,8 @@ impl Scheduler {
             }
             Steer::Plain => {
                 let attempts = task.attempts + 1;
-                if task.idle_retries == 0 && attempts < run.kind.max_attempts() {
+                if !run.kind.upkeep && task.idle_retries == 0 && attempts < run.kind.max_attempts()
+                {
                     let wait = run.kind.backoff(attempts);
                     let mut attrs = dur_attr;
                     attrs.extend(error_attr);
@@ -1345,7 +1466,7 @@ impl Scheduler {
         };
         let delays = idle_retry_delays();
         let n = run.task.idle_retries;
-        if n >= 0 && (n as usize) < delays.len() {
+        if !run.kind.upkeep && n >= 0 && (n as usize) < delays.len() {
             spec.retry_at = Timestamp(self.clock.now().0 + delays[n as usize].0 / 1_000_000);
         }
         if let Err(e) = self.store.fail(&run.task.id, &spec).await {
@@ -1448,6 +1569,97 @@ impl Scheduler {
         };
         self.flush_job(&buffer).await;
         buffer.released.notify_waiters();
+        self.settle_timed(id).await;
+        self.ended.notify_waiters();
+    }
+
+    /// Returns once job `id` is no longer active (or no longer stored),
+    /// and, for a timed job, once [`Scheduler::start_timed`]'s rule is
+    /// applied.
+    pub async fn until_job_done(&self, id: &str) {
+        loop {
+            let ended = self.ended.notified();
+            tokio::pin!(ended);
+            ended.as_mut().enable();
+            let active = match self.store.get_job(id).await {
+                Ok(job) => job.state.active(),
+                Err(_) => false,
+            };
+            if !active && !self.timed_jobs().contains_key(id) {
+                return;
+            }
+            ended.await;
+        }
+    }
+
+    fn timed_jobs(&self) -> std::sync::MutexGuard<'_, BTreeMap<String, Timed>> {
+        self.timed
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Applies [`Scheduler::start_timed`]'s rule once a timed job is done.
+    async fn settle_timed(self: &Arc<Self>, id: &str) {
+        let Some(timed) = self.timed_jobs().get(id).copied() else {
+            return;
+        };
+        let job = match self.store.get_job(id).await {
+            Ok(job) => job,
+            Err(e) => {
+                tracing::error!(job = %id, error = %e, "tasks: read timed job");
+                self.timed_jobs().remove(id);
+                return;
+            }
+        };
+        if job.state.active() {
+            return;
+        }
+        let failure = if job.state == super::JobState::Failed {
+            Some(job.error.clone())
+        } else if job.tasks_failed > 0 {
+            let failed = self
+                .store
+                .job_tasks(id, TaskState::Failed, 1)
+                .await
+                .unwrap_or_default();
+            Some(
+                failed
+                    .first()
+                    .map(|t| t.last_error.clone())
+                    .unwrap_or_default(),
+            )
+        } else {
+            None
+        };
+        let key = (job.kind.clone(), job.key.clone());
+        let drop = {
+            let mut failing = self
+                .failing
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            match failure {
+                Some(error) if job.state != super::JobState::Canceled => {
+                    failing.insert(key, error.clone()).as_ref() == Some(&error)
+                }
+                Some(_) => false,
+                None => {
+                    failing.remove(&key);
+                    job.state == super::JobState::Completed
+                        && job.tasks_total == timed.seeded
+                        && !timed.noted
+                        && job
+                            .warnings
+                            .as_ref()
+                            .is_none_or(|w| w.as_array().is_none_or(Vec::is_empty))
+                }
+            }
+        };
+        if drop {
+            if let Err(e) = self.store.delete_job(id).await {
+                tracing::error!(job = %id, error = %e, "tasks: delete a quiet timed job");
+            }
+        }
+        self.timed_jobs().remove(id);
     }
 
     /// Returns once no task of job `id` runs: at once when none runs now,
@@ -1626,6 +1838,11 @@ impl Scheduler {
             }
             Some(serde_json::Value::Object(map))
         };
+        if store {
+            if let Some(timed) = self.timed_jobs().get_mut(&run.task.job_id) {
+                timed.noted = true;
+            }
+        }
         self.logs.publish(
             LogEvent {
                 line: LogLine {

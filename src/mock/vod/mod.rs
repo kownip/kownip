@@ -115,6 +115,13 @@ impl Engine {
         self.source.as_ref()
     }
 
+    /// Serves `info` as the probe of `id` from now on.
+    pub fn add(&self, id: &str, info: MediaInfo) {
+        if let Ok(mut probes) = self.probes.lock() {
+            probes.insert(id.to_string(), info);
+        }
+    }
+
     /// The IDs passed to [`Engine::invalidate`], in order, for assertions.
     pub fn invalidated(&self) -> Vec<String> {
         self.invalidated

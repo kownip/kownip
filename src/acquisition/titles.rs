@@ -30,6 +30,7 @@ use super::import::{Target, TargetEpisode};
 use super::search::{Error as SearchError, Found, Outcome, SearchInput, Searcher};
 use crate::admin::acquisition::store::Store as AcquisitionStore;
 use crate::admin::quality::store::{Error as QualityError, Store as QualityStore};
+use crate::catalog::tables::TitleTable;
 use crate::catalog::{OWNER_EPISODE, OWNER_MOVIE, TITLE_MOVIE, TITLE_SERIES};
 use crate::indexer::Query;
 use crate::platform::db::{self, Db, Row};
@@ -547,7 +548,7 @@ impl TitleSearch {
             searcher: Searcher::new(
                 acquisition.clone(),
                 quality.clone(),
-                crate::indexer::client::http_client(),
+                crate::indexer::Outbound::new(),
             ),
             grabber: Grabber::new(
                 acquisition.clone(),
@@ -1008,13 +1009,16 @@ impl TitleSearch {
 
     pub(super) async fn mark_searched(&self, kind: TitleKind, ids: &[String]) -> Result<(), Error> {
         let table = match kind {
-            TitleKind::Movie => "movies",
-            TitleKind::Series => "episodes",
+            TitleKind::Movie => TitleTable::Movies,
+            TitleKind::Series => TitleTable::Episodes,
         };
         let now = Timestamp::now();
         for id in ids {
             self.db
-                .query(&format!("UPDATE {table} SET searched_at = ? WHERE id = ?"))
+                .query(&format!(
+                    "UPDATE {} SET searched_at = ? WHERE id = ?",
+                    table.as_sql()
+                ))
                 .bind(now.0)
                 .bind(id.clone())
                 .execute(&self.db)

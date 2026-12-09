@@ -5,11 +5,16 @@
 //! request's [`http::Extensions`] and passes `Option<&User>` to the functions,
 //! which is the same information without the context plumbing.
 
-use http::Extensions;
 use std::collections::HashSet;
+use std::convert::Infallible;
 use std::error::Error as StdError;
 
 use async_trait::async_trait;
+use axum::extract::{FromRequestParts, OptionalFromRequestParts};
+use http::request::Parts;
+use http::Extensions;
+
+use crate::platform::api::{self, Failure};
 
 /// The error an [`Access`] implementation reports.
 pub type Error = Box<dyn StdError + Send + Sync>;
@@ -28,9 +33,31 @@ pub struct User {
 }
 
 /// The user carried by a request, for everything that reads the identity out of
-/// request extensions.
+/// request extensions. As a handler argument it answers 401 without a signed-in
+/// user; `Option<CurrentUser>` accepts that.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CurrentUser(pub User);
+
+impl<S: Sync> FromRequestParts<S> for CurrentUser {
+    type Rejection = Failure;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Failure> {
+        parts.extensions.get().cloned().ok_or_else(sign_in_required)
+    }
+}
+
+impl<S: Sync> OptionalFromRequestParts<S> for CurrentUser {
+    type Rejection = Infallible;
+
+    async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Option<Self>, Infallible> {
+        Ok(parts.extensions.get().cloned())
+    }
+}
+
+/// The 401 for a request without a signed-in user.
+pub fn sign_in_required() -> Failure {
+    api::error(api::ErrorCode::Unauthenticated, "sign in required").into()
+}
 
 /// Stores `user` in the extensions, as `WithUser` does with a context.
 pub fn with_user(extensions: &mut Extensions, user: User) {
@@ -54,6 +81,21 @@ pub fn with_session(extensions: &mut Extensions, session_id: String) {
 /// The id of the session the request authenticated with, if any.
 pub fn session_from(extensions: &Extensions) -> Option<&str> {
     extensions.get::<CurrentSession>().map(|s| s.0.as_str())
+}
+
+/// When the user of the request's session last proved who they are (see
+/// `users::AuthSession::signed_in_at`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SignedInAt(pub crate::timestamp::Timestamp);
+
+/// Stores when the session's user last signed in.
+pub fn with_signed_in_at(extensions: &mut Extensions, at: crate::timestamp::Timestamp) {
+    extensions.insert(SignedInAt(at));
+}
+
+/// When the session's user last signed in, if the request has a session.
+pub fn signed_in_at_from(extensions: &Extensions) -> Option<crate::timestamp::Timestamp> {
+    extensions.get::<SignedInAt>().map(|s| s.0)
 }
 
 /// A sign-in session ended: signed out, revoked, or its user disabled.
@@ -231,6 +273,45 @@ mod tests {
         let mut extensions = Extensions::new();
         with_user(&mut extensions, want.clone());
         assert_eq!(user_from(&extensions), Some(&want));
+    }
+
+    /// `CurrentUser` as a handler argument: the user, or the 401 the access
+    /// level gives. The optional form never refuses.
+    #[tokio::test]
+    async fn the_current_user_is_a_handler_argument() {
+        use axum::handler::Handler as _;
+        use http_body_util::BodyExt as _;
+
+        async fn name(CurrentUser(user): CurrentUser) -> String {
+            user.username
+        }
+        async fn maybe(user: Option<CurrentUser>) -> String {
+            user.map_or("nobody".to_string(), |CurrentUser(user)| user.username)
+        }
+        let request = |signed_in: bool| {
+            let mut request = axum::extract::Request::new(axum::body::Body::empty());
+            if signed_in {
+                let user = User {
+                    username: "alice".into(),
+                    ..User::default()
+                };
+                with_user(request.extensions_mut(), user);
+            }
+            request
+        };
+        let text = |response: axum::response::Response| async {
+            let body = response.into_body().collect().await.unwrap().to_bytes();
+            String::from_utf8(body.to_vec()).unwrap()
+        };
+
+        assert_eq!(text(name.call(request(true), ()).await).await, "alice");
+        assert_eq!(text(maybe.call(request(true), ()).await).await, "alice");
+        assert_eq!(text(maybe.call(request(false), ()).await).await, "nobody");
+        let refused = name.call(request(false), ()).await;
+        assert_eq!(refused.status(), http::StatusCode::UNAUTHORIZED);
+        let body: serde_json::Value = serde_json::from_str(&text(refused).await).unwrap();
+        assert_eq!(body["error"]["code"], "unauthenticated");
+        assert_eq!(body["error"]["message"], "sign in required");
     }
 
     #[tokio::test]

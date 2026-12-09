@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use super::tables::OwnedTable;
 use super::*;
 use crate::platform::db;
 
@@ -773,9 +774,14 @@ impl Store {
     ) -> Result<Vec<String>> {
         let mut paths = Vec::new();
         for id in ids {
-            for table in ["credits", "external_ids", "watch_progress"] {
+            for table in [
+                OwnedTable::Credits,
+                OwnedTable::ExternalIds,
+                OwnedTable::WatchProgress,
+            ] {
                 tx.query(&self.q(&format!(
-                    "DELETE FROM {table} WHERE owner_kind = ? AND owner_id = ?"
+                    "DELETE FROM {} WHERE owner_kind = ? AND owner_id = ?",
+                    table.as_sql()
                 )))
                 .bind(OWNER_EPISODE)
                 .bind(id.clone())
@@ -801,9 +807,10 @@ impl Store {
             if empty > 0 {
                 continue;
             }
-            for table in ["credits", "external_ids"] {
+            for table in [OwnedTable::Credits, OwnedTable::ExternalIds] {
                 tx.query(&self.q(&format!(
-                    "DELETE FROM {table} WHERE owner_kind = ? AND owner_id = ?"
+                    "DELETE FROM {} WHERE owner_kind = ? AND owner_id = ?",
+                    table.as_sql()
                 )))
                 .bind(OWNER_SEASON)
                 .bind(season.clone())

@@ -4,6 +4,7 @@
 
 pub mod metrics;
 pub mod tasksettings;
+pub mod upkeep;
 
 #[cfg(test)]
 mod contract_tests;
@@ -23,6 +24,7 @@ use crate::catalog::Store;
 use crate::metadata;
 use crate::metadata::tmdb;
 use crate::platform::background::Background;
+use crate::platform::changes;
 use crate::platform::config::{self, Config, SettingValue};
 use crate::platform::db::{self, Db};
 use crate::platform::http::client_addr::{self, TrustedProxies};
@@ -31,7 +33,7 @@ use crate::platform::metrics::scrape::ScrapeAccess;
 use crate::platform::metrics::Registry;
 use crate::platform::secrets::Secret;
 use crate::platform::tasks::{self, Scheduler};
-use crate::platform::timer::{First, Timer, When};
+
 use crate::playback::{activity, admission, mediabytes, progress, selection, sessions, signedlink};
 use crate::scan;
 use crate::search::{self, online::OnlinePolicy};
@@ -172,6 +174,9 @@ pub struct App {
     pub webdav: Arc<crate::export::dav::Switch>,
     /// The NFS export (`KOWNIP_EXPORT_NFS_*`, live).
     pub nfs: Arc<crate::export::nfs::Nfs>,
+    /// Opens on-demand files through the download engines, on this app's
+    /// runtime.
+    pub opener: Arc<dyn crate::storage::stream::Opener>,
     /// Accounts.
     pub users: Arc<users::Service>,
     /// The live sign-in settings: public URL, passkeys, OpenID Connect provider.
@@ -246,6 +251,8 @@ pub struct App {
     server_name: Arc<Live<String>>,
     /// The live trusted proxy list (`KOWNIP_SERVER_TRUSTED_PROXIES`).
     pub trusted_proxies: Arc<TrustedProxies>,
+    /// HTTPS; off until [`App::start_tls`].
+    pub tls: Arc<crate::platform::tls::Tls>,
     /// Who may read `/metrics`, with the live `KOWNIP_METRICS_TOKEN`.
     pub scrape_access: Arc<ScrapeAccess>,
     /// The live new-library scan schedule: an interval, cron text or `manual`.
@@ -295,6 +302,24 @@ impl App {
         if let Err(e) = migrate_with_snapshot(&cfg, &database).await {
             database.close().await;
             return Err(e.into());
+        }
+        // The key that seals indexer and download-client secrets, from
+        // `<data dir>/secret.key`; plain secrets left by an older moss are
+        // sealed now.
+        if let Err(e) =
+            crate::platform::sealed::install(&database, std::path::Path::new(&cfg.data_dir)).await
+        {
+            database.close().await;
+            return Err(format!("app: {e}").into());
+        }
+        // Indexers saved by an older moss: decide once whether each base URL
+        // is on the local network (the indexer outbound rule).
+        if let Err(e) = crate::admin::acquisition::store::Store::new(database.clone())
+            .settle_base_local(&crate::indexer::Outbound::new())
+            .await
+        {
+            database.close().await;
+            return Err(format!("app: {e}").into());
         }
         // 4. the background work, accounts, access and the catalog.
         let background = Background::new();
@@ -472,7 +497,14 @@ impl App {
             }));
         }
 
-        // 15. the vod engine, unless the caller injected one.
+        // 15. the vod engine, unless the caller injected one. It reads an
+        // on-demand file through `opener`, as every other reader does.
+        let opener: Arc<dyn crate::storage::stream::Opener> = Arc::new(
+            crate::acquisition::streams::EngineOpener::new(tokio::runtime::Handle::current())
+                .with_clients(crate::admin::acquisition::store::Store::new(
+                    database.clone(),
+                )),
+        );
         //
         // Building it is blocking work: it opens the index connection and runs
         // vod's own setup queries, and the postgres client's methods drive a
@@ -482,8 +514,10 @@ impl App {
             Some(engine) => (engine, false),
             None => {
                 let engine_cfg = cfg.clone();
+                let opener = Arc::clone(&opener);
                 let built =
-                    tokio::task::spawn_blocking(move || new_vod_engine(&engine_cfg, hooks)).await;
+                    tokio::task::spawn_blocking(move || new_vod_engine(&engine_cfg, hooks, opener))
+                        .await;
                 match built {
                     Ok(Ok((engine, transcode_off))) => {
                         if let Some(reason) = transcode_off {
@@ -868,13 +902,22 @@ impl App {
             )
             .with_access(Arc::clone(&access_service) as Arc<dyn crate::platform::identity::Access>),
         );
-        store.on_tree_change(export_strm.waker());
+        // The export syncs after a tree change, a change of which libraries
+        // a user may see (what the export key's user sees), a scan, and a
+        // revoked key (its `.strm` files must stop pointing at it).
+        changes::listen(
+            database.changes(),
+            &[
+                changes::Kind::Tree,
+                changes::Kind::Access,
+                changes::Kind::Scanned,
+                changes::Kind::KeyRevoked,
+            ],
+            &background,
+            "export.strm.changes",
+            export_strm.waker(),
+        );
         let webdav = Arc::new(crate::export::dav::Switch::new(cfg.export_webdav_enabled));
-        // A change of which libraries a user may see can change what the
-        // export key's user sees.
-        access_service.store().on_change(export_strm.waker());
-        user_service.on_access_change(export_strm.waker());
-        scanner.add_after_scan(export_strm.waker());
         // The NFS export; a tree or access change makes it read the catalog
         // again. It starts listening once the timers' registry exists.
         let nfs = Arc::new(
@@ -882,7 +925,7 @@ impl App {
                 Arc::clone(&store),
                 Some(Arc::clone(&access_service) as Arc<dyn crate::platform::identity::Access>),
                 Arc::clone(&media_bytes),
-                None,
+                Some(Arc::clone(&opener)),
                 crate::export::nfs::Settings::of_config(&cfg),
                 background.clone(),
             )
@@ -893,9 +936,17 @@ impl App {
                 &cfg.data_dir,
             ),
         );
-        store.on_tree_change(nfs.change_hook());
-        access_service.store().on_change(nfs.change_hook());
-        user_service.on_access_change(nfs.change_hook());
+        changes::listen(
+            database.changes(),
+            &[
+                changes::Kind::Tree,
+                changes::Kind::Access,
+                changes::Kind::KeyRevoked,
+            ],
+            &background,
+            "export.nfs.changes",
+            nfs.change_hook(),
+        );
         if let Err(e) = crate::export::strm::register(&scheduler, &export_strm) {
             return Err(fail_engine(
                 e.to_string(),
@@ -932,7 +983,13 @@ impl App {
         let health_wake = Arc::new(tokio::sync::Notify::new());
         {
             let wake = Arc::clone(&health_wake);
-            scanner.add_after_scan(Arc::new(move || wake.notify_one()));
+            changes::listen(
+                database.changes(),
+                &[changes::Kind::Scanned],
+                &background,
+                "usenet.health.scanned",
+                Arc::new(move || wake.notify_one()),
+            );
         }
 
         if let Err(e) = crate::admin::titles::moving::register(
@@ -970,21 +1027,24 @@ impl App {
             true,
         );
         metadata_tasks.set_changes_schedule(cfg.changes_schedule());
+        {
+            let metadata = Arc::clone(&metadata_tasks);
+            schedules.set_runner(
+                "metadata.changes",
+                Arc::new(move |_| {
+                    let metadata = Arc::clone(&metadata);
+                    Box::pin(async move {
+                        metadata
+                            .start_changes_all(tasks::Priority::Requested)
+                            .await
+                            .map_err(crate::admin::schedules::RunError::failed)
+                    })
+                }),
+            );
+        }
         let sweep_live = crate::schedule::Live::new(cfg.sweep_schedule(), Arc::clone(&server_zone));
         let prune_live_schedule =
             crate::schedule::Live::new(cfg.prune_schedule(), Arc::clone(&server_zone));
-        schedules.register(
-            "metadata.sweep",
-            "Stored title data sweep",
-            &sweep_live.get(),
-            false,
-        );
-        schedules.register(
-            "tasks.prune",
-            "Job history prune",
-            &prune_live_schedule.get(),
-            false,
-        );
         {
             let schedules = Arc::clone(&schedules);
             metadata_tasks.set_pass_hook(Arc::new(move || schedules.ran("metadata.changes")));
@@ -999,7 +1059,10 @@ impl App {
         timed.start_changes_now().await;
         {
             let token = background.token();
-            background.spawn(async move { timed.run_timed(token).await });
+            background.spawn(
+                "metadata.changes",
+                async move { timed.run_timed(token).await },
+            );
         }
         if let Some(t) = segments_tasks.clone() {
             let schedule = cfg.segments_schedule();
@@ -1012,7 +1075,13 @@ impl App {
             let scanned = Arc::new(tokio::sync::Notify::new());
             {
                 let scanned = Arc::clone(&scanned);
-                scanner.add_after_scan(Arc::new(move || scanned.notify_one()));
+                changes::listen(
+                    database.changes(),
+                    &[changes::Kind::Scanned],
+                    &background,
+                    "segments.scanned",
+                    Arc::new(move || scanned.notify_one()),
+                );
             }
             t.start_timed(
                 crate::schedule::Live::new(schedule, Arc::clone(&server_zone)),
@@ -1022,30 +1091,28 @@ impl App {
             );
         }
         if let Some(c) = community {
-            let token = background.token();
-            background.spawn(async move { c.run_timed(token).await });
+            c.start_timer(Arc::clone(&schedules), &background);
         }
-        let prune_scheduler = Arc::clone(&scheduler);
-        let prune_live = Arc::clone(&task_live);
-        Timer::new(
-            "tasks.prune",
-            When::Live {
-                live: Arc::clone(&prune_live_schedule),
-                fallback: Scheduler::PRUNE_EVERY.std(),
-            },
-        )
-        .first(First::Now)
-        .spawn(&background, Some(Arc::clone(&schedules)), move |_| {
-            let scheduler = Arc::clone(&prune_scheduler);
-            let policy = prune_live.prune_policy();
-            async move { scheduler.prune_history(policy).await }
-        });
 
         // 23. the scan starter and timer.
         let scans = Arc::new(scan::Starter::new(
             Arc::clone(&scheduler),
             Arc::clone(&store),
         ));
+        {
+            use crate::admin::schedules::RunError;
+            let scans = Arc::clone(&scans);
+            schedules.set_scan_runner(Arc::new(move |library, user| {
+                let scans = Arc::clone(&scans);
+                Box::pin(async move {
+                    match scans.start(&library, &user).await {
+                        Ok(started) => Ok(vec![started]),
+                        Err(crate::catalog::Error::NotFound) => Err(RunError::Unknown),
+                        Err(e) => Err(RunError::failed(e)),
+                    }
+                })
+            }));
+        }
         let mut scan_timer = scan::Timer::new(
             Arc::clone(&store) as Arc<dyn scan::LibraryLister>,
             Arc::clone(&scans) as Arc<dyn scan::TimedStarter>,
@@ -1098,12 +1165,6 @@ impl App {
         crate::download::engine_usenet::configure(
             std::path::Path::new(&cfg.data_dir).join("usenet"),
         );
-        crate::storage::stream::install(Arc::new(
-            crate::acquisition::streams::EngineOpener::new(tokio::runtime::Handle::current())
-                .with_clients(crate::admin::acquisition::store::Store::new(
-                    database.clone(),
-                )),
-        ));
         {
             use crate::acquisition::{blocklist, grab, import, poll};
             let clients = crate::admin::acquisition::store::Store::new(database.clone());
@@ -1126,13 +1187,28 @@ impl App {
                 .with_events(crate::acquisition::redownload::events(
                     Arc::clone(&requests),
                     Arc::clone(&title_search),
+                    background.clone(),
                 )),
             );
             let waker = poller.waker();
             crate::download::engine_usenet::on_settled(move || waker.wake());
-            poller.start(&background);
+            let registered = poller
+                .register(&scheduler)
+                .and_then(|()| requests.register_sweep(&scheduler));
+            if let Err(e) = registered {
+                return Err(fail_engine(
+                    e.to_string(),
+                    &engine,
+                    owns_engine,
+                    &recorder,
+                    &database,
+                    &background,
+                )
+                .await);
+            }
+            poller.start(Arc::clone(&scheduler), Arc::clone(&schedules), &background);
         }
-        Arc::clone(&requests).start_sweep();
+        Arc::clone(&requests).start_sweep(Arc::clone(&scheduler), Arc::clone(&schedules));
         // The wanted engine's timers (missing, cutoff, RSS sync).
         crate::acquisition::wanted::start_timers(
             Arc::clone(&scheduler),
@@ -1212,19 +1288,11 @@ impl App {
         // 27. the metadata max age and the title sweep.
         let metadata_max_age = Arc::new(AtomicI64::new(cfg.title_metadata_max_age.nanos()));
         let metadata_max_size = Arc::new(AtomicI64::new(cfg.title_metadata_max_size));
-        start_title_sweep(
-            Arc::clone(&service),
-            Arc::clone(&metadata_max_age),
-            Arc::clone(&metadata_max_size),
-            Arc::clone(&schedules),
-            Arc::clone(&sweep_live),
-            &background,
-        );
         // Images stored before sizes were recorded: record them once, then
         // apply the still limits.
         {
             let service = Arc::clone(&service);
-            background.spawn(async move {
+            background.spawn("metadata.clean_stills", async move {
                 if let Err(error) = service.clean_stills().await {
                     tracing::warn!(%error, "metadata: still clean-up at start failed");
                 }
@@ -1248,6 +1316,10 @@ impl App {
             .await,
         );
         signin.set_artwork(cfg.signin_artwork);
+        background.spawn(
+            "oidc.cleanup",
+            Arc::clone(&signin).run_cleanup(background.token()),
+        );
         let library_scan_schedule = Arc::new(Live::new(cfg.library_scan_schedule.clone()));
         let playback_ttl = Arc::new(AtomicI64::new(ttl.nanos()));
         let preferences_db = database.clone();
@@ -1291,6 +1363,7 @@ impl App {
             nfs: Arc::clone(&nfs),
             background: background.clone(),
         });
+        let tls = Arc::<crate::platform::tls::Tls>::default();
         let settings_service = Arc::new(Settings::new(
             env_cfg,
             settings_store,
@@ -1309,41 +1382,61 @@ impl App {
                 libraries: Some(Arc::new(LibraryRootsSource {
                     store: Arc::clone(&store),
                 })),
-                export: vec![Arc::clone(&export_strm) as _, Arc::clone(&nfs) as _],
+                checks: vec![
+                    Arc::clone(&export_strm) as _,
+                    Arc::clone(&nfs) as _,
+                    Arc::clone(&tls) as _,
+                ],
             },
         ));
 
-        // 30. the stored log's purge and the end of the debug window.
-        schedules.register(
-            "logs.purge",
-            "Stored log purge",
-            &crate::schedule::Schedule::Every(Duration(crate::timestamp::HOUR.0)),
-            false,
-        );
-        start_logs_maintenance(
-            Arc::clone(&log_handle),
-            Arc::clone(&settings_service),
-            Arc::clone(&schedules),
-            crate::admin::issues::Store::new(database.clone()),
-            debug_window,
+        // 30. the timed upkeep jobs (history prune, title sweep, log purge,
+        // daily snapshot of a SQLite file) and the end of the debug window.
+        let snapshots =
+            snapshots_apply(&cfg).then(|| (database.clone(), db::backup::dir(&cfg.data_dir)));
+        let has_snapshots = snapshots.is_some();
+        if let Err(e) = upkeep::register(
+            &scheduler,
+            upkeep::Deps {
+                tasks: Arc::clone(&task_live),
+                metadata: Arc::clone(&service),
+                max_age: Arc::clone(&metadata_max_age),
+                max_size: Arc::clone(&metadata_max_size),
+                logs: Arc::clone(&log_handle),
+                issues: crate::admin::issues::Store::new(database.clone()),
+                snapshots,
+            },
+        ) {
+            return Err(fail_engine(
+                e.to_string(),
+                &engine,
+                owns_engine,
+                &recorder,
+                &database,
+                &background,
+            )
+            .await);
+        }
+        upkeep::start(
+            &scheduler,
+            &schedules,
+            upkeep::Plans {
+                prune: Arc::clone(&prune_live_schedule),
+                sweep: Arc::clone(&sweep_live),
+            },
+            has_snapshots,
             &background,
         );
-
-        // 31. the daily database snapshot (SQLite files only).
-        if snapshots_apply(&cfg) {
-            schedules.register(
-                SNAPSHOT_TIMER,
-                "Database snapshot",
-                &crate::schedule::Schedule::Every(Duration(crate::timestamp::DAY.0)),
-                false,
-            );
-            start_snapshots(
-                database.clone(),
-                db::backup::dir(&cfg.data_dir),
-                Arc::clone(&schedules),
-                &background,
-            );
-        }
+        let token = background.token();
+        background.spawn(
+            "logs.debug_window",
+            clear_debug_window(
+                Arc::clone(&log_handle),
+                Arc::clone(&settings_service),
+                debug_window,
+                token,
+            ),
+        );
 
         let reindex = Arc::new(search::tasks::Starter::new(Arc::clone(&scheduler)));
         let lounge_deps = Arc::new(crate::lounge::catalog_deps::CatalogDeps::new(
@@ -1382,7 +1475,7 @@ impl App {
         {
             let token = background.token();
             let scheduler = Arc::clone(&scheduler);
-            background.spawn(async move {
+            background.spawn("tasks.scheduler", async move {
                 if let Err(e) = scheduler.run(token).await {
                     tracing::error!(error = %e, "tasks: scheduler stopped");
                 }
@@ -1421,6 +1514,7 @@ impl App {
             activity: recorder,
             metrics: registry,
             media_bytes,
+            opener,
             history,
             sessions: session_reg,
             transcode_limit: limit,
@@ -1432,6 +1526,7 @@ impl App {
             owns_engine,
             server_name,
             trusted_proxies,
+            tls,
             scrape_access,
             library_scan_schedule,
             playback_ttl,
@@ -1451,6 +1546,21 @@ impl App {
             closed: Mutex::new(false),
         });
         Ok(app)
+    }
+
+    /// Opens the HTTPS port when the settings turn it on. The background work
+    /// keeps its certificate up to date.
+    pub async fn start_tls(
+        &self,
+    ) -> std::result::Result<
+        Option<(
+            tokio::net::TcpListener,
+            Arc<crate::platform::tls::Certificate>,
+        )>,
+        crate::platform::tls::Problem,
+    > {
+        let settings = crate::platform::tls::Settings::of_config(&self.config);
+        self.tls.start(&settings, &self.background).await
     }
 
     /// The name the admin dashboard shows; empty for none.
@@ -1495,6 +1605,11 @@ impl App {
         crate::admin::titles::moving::library_moving(self.tasks.store(), library_id).await
     }
 
+    /// The app's tracked background work, for the routes that start some.
+    pub(crate) fn background(&self) -> &Background {
+        &self.background
+    }
+
     /// Stops the background work and releases the database: every loop is
     /// cancelled, the Lounge Rooms, the NFS export and the scheduler stop,
     /// and the remaining background tasks get up to [`SHUTDOWN_GRACE`] to
@@ -1514,10 +1629,10 @@ impl App {
         self.nfs.close().await;
         self.tasks.close().await;
         let left = self.background.close(SHUTDOWN_GRACE).await;
-        if left > 0 {
+        if !left.is_empty() {
             self.log.warn(
                 "shutdown: background tasks still running; closing the database under them",
-                &[("tasks", left.to_string())],
+                &[("tasks", left.join(", "))],
             );
         }
         if self.owns_engine {
@@ -1889,7 +2004,7 @@ impl Applier for SettingsApplier {
                 }
                 self.still_policy.store(policy);
                 let service = Arc::clone(&self.metadata_service);
-                self.background.spawn(async move {
+                self.background.spawn("settings.clean_stills", async move {
                     if let Err(error) = service.clean_stills().await {
                         tracing::warn!(%error, "metadata: still cleanup failed");
                     }
@@ -1900,11 +2015,12 @@ impl Applier for SettingsApplier {
                 self.keep_missing.store(keep);
                 if !keep {
                     let service = Arc::clone(&self.metadata_service);
-                    self.background.spawn(async move {
-                        if let Err(error) = service.clean_episodes_without_files().await {
-                            tracing::warn!(%error, "metadata: episode cleanup failed");
-                        }
-                    });
+                    self.background
+                        .spawn("settings.clean_episodes", async move {
+                            if let Err(error) = service.clean_episodes_without_files().await {
+                                tracing::warn!(%error, "metadata: episode cleanup failed");
+                            }
+                        });
                 }
             }
             "KOWNIP_SEARCH_ONLINE_FOR_USERS" | "KOWNIP_SEARCH_ONLINE_PER_MINUTE" => {
@@ -1925,7 +2041,7 @@ impl Applier for SettingsApplier {
                 let gigabytes = value.integer();
                 self.max_size.store(gigabytes, Ordering::Relaxed);
                 let service = Arc::clone(&self.metadata_service);
-                self.background.spawn(async move {
+                self.background.spawn("settings.cache_size", async move {
                     if let Err(error) = service
                         .sweep_cache_size(gigabytes.saturating_mul(1_000_000_000))
                         .await
@@ -1958,7 +2074,7 @@ impl Applier for SettingsApplier {
         };
         // It applies to streams that start afterwards; a stub engine has
         // nothing to change but accepts the call.
-        self.background.spawn(async move {
+        self.background.spawn("settings.hardware", async move {
             if let Err(e) = engine.set_hardware(&hardware).await {
                 tracing::warn!(error = %e, "hardware settings not applied");
             }
@@ -2030,6 +2146,7 @@ async fn ignore_unusable_work_dir(
 fn new_vod_engine(
     cfg: &Config,
     hooks: vodengine::Hooks,
+    opener: Arc<dyn crate::storage::stream::Opener>,
 ) -> Result<(Arc<dyn vodengine::Engine>, Option<String>)> {
     let index = vodengine::indexdb::open(&cfg.db_driver, &cfg.db_dsn)
         .map_err(|e| format!("app: vod engine: {e}"))?;
@@ -2040,11 +2157,13 @@ fn new_vod_engine(
     };
     let locator = local::DbLocator::new(&cfg.db_driver, &cfg.db_dsn)
         .map_err(|e| format!("app: vod engine: {e}"))?;
-    let source = Arc::new(local::new(Arc::new(locator))) as Arc<dyn vodengine::Source>;
+    let source =
+        Arc::new(local::new(Arc::new(locator)).with_opener(opener)) as Arc<dyn vodengine::Source>;
     let open = |ffmpeg_path: &str| {
         vodengine::adapter::open_engine(vodengine::adapter::EngineOptions {
             source: Arc::clone(&source),
             segment_duration_ms: cfg.segment_duration_ms,
+            media_cache_bytes: cfg.media_cache_bytes,
             index_db: index.clone(),
             index_dialect: dialect.clone(),
             hooks: hooks.clone(),
@@ -2093,95 +2212,6 @@ async fn fail_engine(
     message.into()
 }
 
-/// The title sweep: a minute after start (on an interval schedule), then as
-/// its schedule plans, until cancelled.
-fn start_title_sweep(
-    service: Arc<metadata::Service>,
-    max_age: Arc<AtomicI64>,
-    max_size: Arc<AtomicI64>,
-    schedules: Arc<crate::admin::schedules::Registry>,
-    schedule: Arc<crate::schedule::Live>,
-    background: &Background,
-) {
-    let token = background.token();
-    Timer::new(
-        "metadata.sweep",
-        When::Live {
-            live: schedule,
-            fallback: crate::timestamp::DAY.std(),
-        },
-    )
-    .first(First::After(crate::timestamp::MINUTE.std()))
-    .spawn(background, Some(schedules), move |_| {
-        let service = Arc::clone(&service);
-        let max_age = Arc::clone(&max_age);
-        let max_size = Arc::clone(&max_size);
-        let token = token.clone();
-        async move {
-            let age = Duration(max_age.load(Ordering::Relaxed));
-            let swept = service.sweep_titles(age, &token).await;
-            let gigabytes = max_size.load(Ordering::Relaxed);
-            if let Err(error) = service
-                .sweep_cache_size(gigabytes.saturating_mul(1_000_000_000))
-                .await
-            {
-                tracing::warn!(%error, "metadata: cache size cleanup failed");
-            }
-            if let Err(error) = service.clean_stills().await {
-                tracing::warn!(%error, "metadata: still cleanup failed");
-            }
-            match swept {
-                Ok(result) => {
-                    if result.refreshed + result.deleted + result.failed > 0 {
-                        tracing::info!(
-                            refreshed = result.refreshed,
-                            deleted = result.deleted,
-                            failed = result.failed,
-                            "metadata: swept stored provider data"
-                        );
-                    }
-                }
-                Err(e) => {
-                    if !token.is_cancelled() {
-                        tracing::warn!(error = %e, "metadata: sweep of stored provider data failed");
-                    }
-                }
-            }
-        }
-    });
-}
-
-/// Purges the stored log a minute after start and then an hour after each
-/// purge, and clears `KOWNIP_LOGS_DEBUG_UNTIL` when the window ends. The
-/// filters already drop back on their own; clearing the setting tells the
-/// admin portal. `debug_window` is notified when the setting changes.
-fn start_logs_maintenance(
-    handle: Arc<dyn logging::Handle>,
-    settings: Arc<Settings>,
-    schedules: Arc<crate::admin::schedules::Registry>,
-    issues: crate::admin::issues::Store,
-    debug_window: Arc<tokio::sync::Notify>,
-    background: &Background,
-) {
-    let purger = Arc::clone(&handle);
-    Timer::new("logs.purge", When::Every(crate::timestamp::HOUR.std()))
-        .first(First::After(crate::timestamp::MINUTE.std()))
-        .spawn(background, Some(schedules), move |_| {
-            let purge = Arc::clone(&purger);
-            let issues = issues.clone();
-            async move {
-                let _ = tokio::task::spawn_blocking(move || purge.purge()).await;
-                let before =
-                    Timestamp(Timestamp::now().0 - crate::admin::issues::RESOLVED_MAX_AGE_MS);
-                if let Err(e) = issues.purge_resolved(before).await {
-                    tracing::warn!(error = %e, "issues: purge failed");
-                }
-            }
-        });
-    let token = background.token();
-    background.spawn(clear_debug_window(handle, settings, debug_window, token));
-}
-
 /// Clears the debug window's setting once it has passed, once per window: a
 /// value from the environment cannot be cleared and stays.
 async fn clear_debug_window(
@@ -2219,9 +2249,6 @@ async fn clear_debug_window(
     }
 }
 
-/// The id of the daily snapshot timer on the Schedules page.
-const SNAPSHOT_TIMER: &str = "db.backup";
-
 /// Whether the database is a SQLite file, the only kind the snapshots cover.
 fn snapshots_apply(cfg: &Config) -> bool {
     cfg.db_driver == "sqlite" && !db::is_memory_dsn(&cfg.db_dsn)
@@ -2253,41 +2280,6 @@ async fn migrate_with_snapshot(cfg: &Config, database: &Db) -> std::result::Resu
         }
     }
     db::migrate(database).await.map_err(|e| e.to_string())
-}
-
-/// Writes a database snapshot ten minutes after start and then once a day,
-/// and keeps the newest [`db::backup::KEEP`]. A failed snapshot is a warning;
-/// the next one is tried a day later.
-fn start_snapshots(
-    database: Db,
-    dir: std::path::PathBuf,
-    schedules: Arc<crate::admin::schedules::Registry>,
-    background: &Background,
-) {
-    Timer::new(SNAPSHOT_TIMER, When::Every(crate::timestamp::DAY.std()))
-        .first(First::After(10 * crate::timestamp::MINUTE.std()))
-        .spawn(background, Some(schedules), move |_| {
-            let database = database.clone();
-            let dir = dir.clone();
-            async move {
-                match db::backup::snapshot(
-                    &database,
-                    &dir,
-                    db::backup::LABEL_DAILY,
-                    Timestamp::now(),
-                )
-                .await
-                {
-                    Ok(path) => {
-                        tracing::info!(path = %path.display(), "db: wrote the daily snapshot")
-                    }
-                    Err(e) => tracing::warn!(error = %e, "db: the daily snapshot failed"),
-                }
-                if let Err(e) = db::backup::prune(&dir, db::backup::KEEP) {
-                    tracing::warn!(error = %e, "db: cannot prune old snapshots");
-                }
-            }
-        });
 }
 
 /// A signing key for this run: 32 random bytes in hex. It is kept nowhere, so

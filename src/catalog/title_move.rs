@@ -2,6 +2,7 @@
 //! (`docs/title-management.md`, "Moving a path"). The disk work and the job
 //! are in `admin/titles/moving.rs`; this file only keeps the rows in step.
 
+use super::tables::TitleTable;
 use super::*;
 
 impl Store {
@@ -57,47 +58,71 @@ impl Store {
     /// Puts series (`series` true) or movie `id` in library `library_id`. A
     /// film leaves its collection, which belongs to the old library (a
     /// collection never spans libraries); the next metadata refresh finds
-    /// the new library's one. The search entries follow.
-    pub async fn set_title_library(&self, series: bool, id: &str, library_id: &str) -> Result<()> {
+    /// the new library's one. The search entries follow. When the library
+    /// already holds the title, the two rows merge into the older one
+    /// ([`Store::join_title_tx`]); returns the id of the row that holds the
+    /// title now.
+    pub async fn set_title_library(
+        &self,
+        series: bool,
+        id: &str,
+        library_id: &str,
+    ) -> Result<String> {
         let (table, kind, extra) = if series {
-            ("series", OWNER_SERIES, "")
+            (TitleTable::Series, OWNER_SERIES, "")
         } else {
-            ("movies", OWNER_MOVIE, ", collection_id = NULL")
+            (TitleTable::Movies, OWNER_MOVIE, ", collection_id = NULL")
         };
         let mut tx = self.db.begin().await?;
-        let old: Option<String> = self
+        let row = self
             .db
-            .query(&format!("SELECT library_id FROM {table} WHERE id = ?"))
+            .query(&format!(
+                "SELECT library_id, metadata_id FROM {} WHERE id = ?",
+                table.as_sql()
+            ))
             .bind(id.to_string())
             .fetch_optional_tx(&mut tx)
             .await?
-            .map(|row| row.get("library_id"))
-            .transpose()?;
-        let Some(old) = old else {
-            return Err(Error::NotFound);
+            .ok_or(Error::NotFound)?;
+        let old: String = row.get("library_id")?;
+        let metadata_id: Option<String> = row.get("metadata_id")?;
+        let joined = match metadata_id.filter(|m| !m.is_empty()) {
+            Some(metadata_id) => Some(
+                self.join_title_tx(&mut tx, table, id, library_id, &metadata_id)
+                    .await?,
+            ),
+            None => None,
         };
-        self.db
-            .query(&format!(
-                "UPDATE {table} SET library_id = ?{extra} WHERE id = ?"
-            ))
-            .bind(library_id.to_string())
-            .bind(id.to_string())
-            .execute_tx(&mut tx)
+        let merged = joined.as_ref().is_some_and(|j| j.merged);
+        let holder = joined.map_or_else(|| id.to_string(), |j| j.id);
+        if holder == id {
+            self.db
+                .query(&format!(
+                    "UPDATE {} SET library_id = ?{extra} WHERE id = ?",
+                    table.as_sql()
+                ))
+                .bind(library_id.to_string())
+                .bind(id.to_string())
+                .execute_tx(&mut tx)
+                .await?;
+            self.reindex(
+                &mut tx,
+                &[IndexRef {
+                    kind: kind.to_string(),
+                    id: id.to_string(),
+                    tree: series,
+                }],
+            )
             .await?;
-        self.reindex(
-            &mut tx,
-            &[IndexRef {
-                kind: kind.to_string(),
-                id: id.to_string(),
-                tree: series,
-            }],
-        )
-        .await?;
+        }
         self.touch_library(&mut tx, &old).await?;
         if old != library_id {
             self.touch_library(&mut tx, library_id).await?;
         }
         tx.commit().await?;
-        Ok(())
+        if merged {
+            self.merged();
+        }
+        Ok(holder)
     }
 }

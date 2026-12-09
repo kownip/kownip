@@ -102,8 +102,23 @@ async fn writes_the_error_body() {
                 "the internal error is not reported to the log"
             );
         }
-        // Go's Encoder.Encode ends the body with a newline.
-        assert!(text.ends_with("}\n"), "{}: body {text:?}", case.name);
+    }
+}
+
+/// A value that does not encode is a 500, never the handler's own status.
+#[tokio::test]
+async fn a_value_that_does_not_encode_is_an_internal_error() {
+    let no_string_key = std::collections::BTreeMap::from([((1, 2), 3)]);
+    let request = Request::builder().body(Body::empty()).unwrap();
+    for response in [
+        write_json(StatusCode::CREATED, &no_string_key),
+        finish(write_conditional_json(&request, &no_string_key)),
+    ] {
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let cause = response.extensions().get::<InternalCause>().expect("cause");
+        assert!(format!("{cause:?}").contains("api: encode response"));
+        let (code, _, _) = decode_error_body(&body_bytes(response).await);
+        assert_eq!(code, "internal");
     }
 }
 
@@ -125,7 +140,7 @@ async fn finish_adapts_handler_results() {
         &serde_json::json!({"n": 1}),
     )));
     assert_eq!(response.status(), StatusCode::CREATED);
-    assert_eq!(body_bytes(response).await, b"{\"n\":1}\n");
+    assert_eq!(body_bytes(response).await, b"{\"n\":1}");
 
     // Failure.
     let response = finish(Err(Failure::Api(not_found("library", "x", "nope"))));
@@ -140,11 +155,65 @@ struct NameBody {
 }
 
 fn post(body: impl Into<Body>) -> Request {
-    Request::builder()
-        .method("POST")
-        .uri("/")
-        .body(body.into())
-        .unwrap()
+    post_as(Some("application/json"), body)
+}
+
+fn post_as(content_type: Option<&str>, body: impl Into<Body>) -> Request {
+    let mut builder = Request::builder().method("POST").uri("/");
+    if let Some(content_type) = content_type {
+        builder = builder.header(http::header::CONTENT_TYPE, content_type);
+    }
+    builder.body(body.into()).unwrap()
+}
+
+#[tokio::test]
+async fn a_body_not_sent_as_json_is_415() {
+    let body = r#"{"name":"x"}"#;
+    for json in [
+        "application/json",
+        "application/json; charset=utf-8",
+        "Application/JSON",
+        "application/merge-patch+json",
+    ] {
+        let got = decode_json::<NameBody>(post_as(Some(json), body)).await;
+        assert_eq!(got.expect(json).name, "x");
+    }
+    for other in [
+        None,
+        Some("application/x-www-form-urlencoded"),
+        Some("text/plain"),
+        Some("multipart/form-data; boundary=x"),
+        Some("application/jsonx"),
+        Some("text/json"),
+    ] {
+        let got = decode_json::<NameBody>(post_as(other, body)).await;
+        assert!(
+            matches!(&got, Err(Failure::Api(e)) if e.code == "unsupported_media_type"
+                && e.status == StatusCode::UNSUPPORTED_MEDIA_TYPE),
+            "{other:?}"
+        );
+        let got = decode_optional_json::<Option<NameBody>>(post_as(other, body)).await;
+        assert!(
+            matches!(&got, Err(Failure::Api(e)) if e.code == "unsupported_media_type"),
+            "{other:?}"
+        );
+    }
+    // No body to misread: the optional decoder takes it without a type.
+    let got = decode_optional_json::<Option<NameBody>>(post_as(None, "")).await;
+    assert!(got.expect("no body").is_none());
+}
+
+#[tokio::test]
+async fn an_optional_body_is_missing_or_right() {
+    for blank in ["", " \n"] {
+        let got = decode_optional_json::<Option<NameBody>>(post(blank)).await;
+        assert!(got.expect("no body").is_none());
+    }
+    let got = decode_optional_json::<Option<NameBody>>(post(r#"{"name":"x"}"#)).await;
+    assert_eq!(got.expect("decoded").expect("a body").name, "x");
+    // A body that is there and wrong is not ignored.
+    let got = decode_optional_json::<Option<NameBody>>(post("{")).await;
+    assert!(matches!(got, Err(Failure::Api(e)) if e.code == "invalid_json"));
 }
 
 #[tokio::test]

@@ -16,7 +16,7 @@ pub mod store;
 
 use std::sync::Arc;
 
-use axum::extract::Request;
+use axum::extract::{Path, Request, State};
 use axum::response::Response;
 use http::StatusCode;
 use serde::Serialize;
@@ -24,7 +24,7 @@ use serde::Serialize;
 use self::store::{Error, Store, StoredProfile};
 use crate::platform::api::{self, Failure};
 use crate::release::{Profile, Quality, SizeLimits};
-use crate::server::{add, Level};
+use crate::server::{self, Level};
 use crate::timestamp::Timestamp;
 
 /// One quality as the list route shows it.
@@ -114,77 +114,78 @@ impl Handler {
 
     /// Registers the routes on `mux`.
     pub fn routes(self, mux: &mut api::Mux) {
-        let handler = Arc::new(self);
-        macro_rules! route {
-            ($pattern:literal, $method:ident) => {{
-                let h = Arc::clone(&handler);
-                add(mux, $pattern, Level::Admin, move |request| {
-                    let h = Arc::clone(&h);
-                    async move { api::finish(h.$method(request).await) }
-                });
-            }};
-        }
-        route!("GET /api/v1/admin/qualities", list_qualities);
-        route!("PUT /api/v1/admin/qualities/{key}", put_limits);
-        route!("DELETE /api/v1/admin/qualities/{key}", reset_limits);
-        route!("PUT /api/v1/admin/qualities/{key}/title", put_title);
-        route!("GET /api/v1/admin/quality-profiles", list_profiles);
-        route!("POST /api/v1/admin/quality-profiles", create_profile);
-        route!("GET /api/v1/admin/quality-profiles/{id}", get_profile);
-        route!("PUT /api/v1/admin/quality-profiles/{id}", put_profile);
-        route!("DELETE /api/v1/admin/quality-profiles/{id}", delete_profile);
-        route!("GET /api/v1/admin/custom-formats", list_formats);
-        route!("POST /api/v1/admin/custom-formats", create_format);
-        route!("GET /api/v1/admin/custom-formats/{id}", get_format);
-        route!("PUT /api/v1/admin/custom-formats/{id}", put_format);
-        route!("DELETE /api/v1/admin/custom-formats/{id}", delete_format);
-        route!("POST /api/v1/admin/custom-format-tests", test_release);
-    }
-
-    async fn list_qualities(&self, _request: Request) -> Result<Response, Failure> {
-        let overrides = self.store.size_overrides().await.map_err(map_error)?;
-        let titles = self.store.titles().await.map_err(map_error)?;
-        let items: Vec<QualityBody> = Quality::all()
-            .map(|q| QualityBody {
-                key: q.key(),
-                name: q.name(),
-                title: titles.get(&q).cloned().unwrap_or_else(|| q.name().into()),
-                limits: overrides
-                    .get(&q)
-                    .copied()
-                    .unwrap_or_else(|| q.default_limits()),
-                defaults: q.default_limits(),
-                customized: overrides.contains_key(&q),
-            })
-            .collect();
-        Ok(api::write_json(
-            StatusCode::OK,
-            &serde_json::json!({ "items": items }),
-        ))
-    }
-
-    async fn put_limits(&self, request: Request) -> Result<Response, Failure> {
-        let quality = quality_param(&request)?;
-        let limits: SizeLimits = api::decode_json(request).await?;
-        limits.validate().map_err(|e| {
-            Failure::from(
-                api::Invalid::new("limits", api::Expected::Object, api::Got::Invalid)
-                    .error(api::ErrorCode::InvalidSizeLimits, e.text()),
+        server::routes(mux, Arc::new(self))
+            .add("GET /api/v1/admin/qualities", Level::Admin, list_qualities)
+            .add(
+                "PUT /api/v1/admin/qualities/{key}",
+                Level::Admin,
+                put_limits,
             )
-        })?;
-        // Limits equal to the built-in ones are stored as no change.
-        if limits == quality.default_limits() {
-            self.store.reset_limits(quality).await.map_err(map_error)?;
-        } else {
-            self.store
-                .set_limits(quality, &limits)
-                .await
-                .map_err(map_error)?;
-        }
-        Ok(api::write_json(
-            StatusCode::OK,
-            &self.quality_body(quality).await?,
-        ))
+            .add(
+                "DELETE /api/v1/admin/qualities/{key}",
+                Level::Admin,
+                reset_limits,
+            )
+            .add(
+                "PUT /api/v1/admin/qualities/{key}/title",
+                Level::Admin,
+                put_title,
+            )
+            .add(
+                "GET /api/v1/admin/quality-profiles",
+                Level::Admin,
+                list_profiles,
+            )
+            .add(
+                "POST /api/v1/admin/quality-profiles",
+                Level::Admin,
+                create_profile,
+            )
+            .add(
+                "GET /api/v1/admin/quality-profiles/{id}",
+                Level::Admin,
+                get_profile,
+            )
+            .add(
+                "PUT /api/v1/admin/quality-profiles/{id}",
+                Level::Admin,
+                put_profile,
+            )
+            .add(
+                "DELETE /api/v1/admin/quality-profiles/{id}",
+                Level::Admin,
+                delete_profile,
+            )
+            .add(
+                "GET /api/v1/admin/custom-formats",
+                Level::Admin,
+                formats::list_formats,
+            )
+            .add(
+                "POST /api/v1/admin/custom-formats",
+                Level::Admin,
+                formats::create_format,
+            )
+            .add(
+                "GET /api/v1/admin/custom-formats/{id}",
+                Level::Admin,
+                formats::get_format,
+            )
+            .add(
+                "PUT /api/v1/admin/custom-formats/{id}",
+                Level::Admin,
+                formats::put_format,
+            )
+            .add(
+                "DELETE /api/v1/admin/custom-formats/{id}",
+                Level::Admin,
+                formats::delete_format,
+            )
+            .add(
+                "POST /api/v1/admin/custom-format-tests",
+                Level::Admin,
+                formats::test_release,
+            );
     }
 
     /// One quality as the list route shows it, read from the store.
@@ -207,92 +208,6 @@ impl Handler {
         })
     }
 
-    async fn put_title(&self, request: Request) -> Result<Response, Failure> {
-        let quality = quality_param(&request)?;
-        let body: TitleBody = api::decode_json(request).await?;
-        let title = body.title.trim();
-        if title.chars().count() > MAX_TITLE {
-            return Err(Failure::from(
-                api::Invalid::new("title", api::Expected::String, api::Got::TooLong)
-                    .max(MAX_TITLE)
-                    .error(
-                        api::ErrorCode::InvalidTitle,
-                        "a quality title has at most 100 characters",
-                    ),
-            ));
-        }
-        // An empty title, or the quality's own name, is stored as no change.
-        if title.is_empty() || title == quality.name() {
-            self.store.reset_title(quality).await.map_err(map_error)?;
-        } else {
-            self.store
-                .set_title(quality, title)
-                .await
-                .map_err(map_error)?;
-        }
-        Ok(api::write_json(
-            StatusCode::OK,
-            &self.quality_body(quality).await?,
-        ))
-    }
-
-    async fn reset_limits(&self, request: Request) -> Result<Response, Failure> {
-        let quality = quality_param(&request)?;
-        self.store.reset_limits(quality).await.map_err(map_error)?;
-        Ok(no_content())
-    }
-
-    async fn list_profiles(&self, _request: Request) -> Result<Response, Failure> {
-        let stored = self.store.list_profiles().await.map_err(map_error)?;
-        let items: Vec<ProfileBody> = stored
-            .iter()
-            .map(|s| ProfileBody {
-                id: &s.id,
-                profile: &s.profile,
-                created_at: s.created_at,
-                updated_at: s.updated_at,
-            })
-            .collect();
-        Ok(api::write_json(
-            StatusCode::OK,
-            &serde_json::json!({ "items": items }),
-        ))
-    }
-
-    async fn get_profile(&self, request: Request) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        let stored = self
-            .store
-            .get_profile(&id)
-            .await
-            .map_err(lookup_error("profile", &id))?;
-        Ok(profile_response(StatusCode::OK, &stored))
-    }
-
-    async fn create_profile(&self, request: Request) -> Result<Response, Failure> {
-        let profile = read_profile(request).await?;
-        self.check_scores(&profile).await?;
-        let id = crate::catalog::new_id();
-        let stored = self
-            .store
-            .create_profile(&id, &profile, Timestamp::now())
-            .await
-            .map_err(map_error)?;
-        Ok(profile_response(StatusCode::CREATED, &stored))
-    }
-
-    async fn put_profile(&self, request: Request) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        let profile = read_profile(request).await?;
-        self.check_scores(&profile).await?;
-        let stored = self
-            .store
-            .update_profile(&id, &profile, Timestamp::now())
-            .await
-            .map_err(lookup_error("profile", &id))?;
-        Ok(profile_response(StatusCode::OK, &stored))
-    }
-
     /// A score may name only a custom format that exists.
     async fn check_scores(&self, profile: &Profile) -> Result<(), Failure> {
         if profile.scores.is_empty() {
@@ -308,15 +223,165 @@ impl Handler {
             None => Ok(()),
         }
     }
+}
 
-    async fn delete_profile(&self, request: Request) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        self.store
-            .delete_profile(&id)
+async fn list_qualities(State(h): State<Arc<Handler>>) -> Result<Response, Failure> {
+    let overrides = h.store.size_overrides().await.map_err(map_error)?;
+    let titles = h.store.titles().await.map_err(map_error)?;
+    let items: Vec<QualityBody> = Quality::all()
+        .map(|q| QualityBody {
+            key: q.key(),
+            name: q.name(),
+            title: titles.get(&q).cloned().unwrap_or_else(|| q.name().into()),
+            limits: overrides
+                .get(&q)
+                .copied()
+                .unwrap_or_else(|| q.default_limits()),
+            defaults: q.default_limits(),
+            customized: overrides.contains_key(&q),
+        })
+        .collect();
+    Ok(api::write_json(
+        StatusCode::OK,
+        &serde_json::json!({ "items": items }),
+    ))
+}
+
+async fn put_limits(
+    State(h): State<Arc<Handler>>,
+    Path(key): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let quality = quality_of(&key)?;
+    let limits: SizeLimits = api::decode_json(request).await?;
+    limits.validate().map_err(|e| {
+        Failure::from(
+            api::Invalid::new("limits", api::Expected::Object, api::Got::Invalid)
+                .error(api::ErrorCode::InvalidSizeLimits, e.text()),
+        )
+    })?;
+    // Limits equal to the built-in ones are stored as no change.
+    if limits == quality.default_limits() {
+        h.store.reset_limits(quality).await.map_err(map_error)?;
+    } else {
+        h.store
+            .set_limits(quality, &limits)
             .await
-            .map_err(lookup_error("profile", &id))?;
-        Ok(no_content())
+            .map_err(map_error)?;
     }
+    Ok(api::write_json(
+        StatusCode::OK,
+        &h.quality_body(quality).await?,
+    ))
+}
+
+async fn reset_limits(
+    State(h): State<Arc<Handler>>,
+    Path(key): Path<String>,
+) -> Result<Response, Failure> {
+    let quality = quality_of(&key)?;
+    h.store.reset_limits(quality).await.map_err(map_error)?;
+    Ok(no_content())
+}
+
+async fn put_title(
+    State(h): State<Arc<Handler>>,
+    Path(key): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let quality = quality_of(&key)?;
+    let body: TitleBody = api::decode_json(request).await?;
+    let title = body.title.trim();
+    if title.chars().count() > MAX_TITLE {
+        return Err(Failure::from(
+            api::Invalid::new("title", api::Expected::String, api::Got::TooLong)
+                .max(MAX_TITLE)
+                .error(
+                    api::ErrorCode::InvalidTitle,
+                    "a quality title has at most 100 characters",
+                ),
+        ));
+    }
+    // An empty title, or the quality's own name, is stored as no change.
+    if title.is_empty() || title == quality.name() {
+        h.store.reset_title(quality).await.map_err(map_error)?;
+    } else {
+        h.store.set_title(quality, title).await.map_err(map_error)?;
+    }
+    Ok(api::write_json(
+        StatusCode::OK,
+        &h.quality_body(quality).await?,
+    ))
+}
+
+async fn list_profiles(State(h): State<Arc<Handler>>) -> Result<Response, Failure> {
+    let stored = h.store.list_profiles().await.map_err(map_error)?;
+    let items: Vec<ProfileBody> = stored
+        .iter()
+        .map(|s| ProfileBody {
+            id: &s.id,
+            profile: &s.profile,
+            created_at: s.created_at,
+            updated_at: s.updated_at,
+        })
+        .collect();
+    Ok(api::write_json(
+        StatusCode::OK,
+        &serde_json::json!({ "items": items }),
+    ))
+}
+
+async fn create_profile(
+    State(h): State<Arc<Handler>>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let profile = read_profile(request).await?;
+    h.check_scores(&profile).await?;
+    let id = crate::catalog::new_id();
+    let stored = h
+        .store
+        .create_profile(&id, &profile, Timestamp::now())
+        .await
+        .map_err(map_error)?;
+    Ok(profile_response(StatusCode::CREATED, &stored))
+}
+
+async fn get_profile(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    let stored = h
+        .store
+        .get_profile(&id)
+        .await
+        .map_err(lookup_error("profile", &id))?;
+    Ok(profile_response(StatusCode::OK, &stored))
+}
+
+async fn put_profile(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let profile = read_profile(request).await?;
+    h.check_scores(&profile).await?;
+    let stored = h
+        .store
+        .update_profile(&id, &profile, Timestamp::now())
+        .await
+        .map_err(lookup_error("profile", &id))?;
+    Ok(profile_response(StatusCode::OK, &stored))
+}
+
+async fn delete_profile(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    h.store
+        .delete_profile(&id)
+        .await
+        .map_err(lookup_error("profile", &id))?;
+    Ok(no_content())
 }
 
 fn no_content() -> Response {
@@ -325,14 +390,7 @@ fn no_content() -> Response {
     response
 }
 
-fn id_param(request: &Request) -> String {
-    crate::http::path_value(request.extensions(), "id")
-        .unwrap_or_default()
-        .to_string()
-}
-
-fn quality_param(request: &Request) -> Result<Quality, Failure> {
-    let key = crate::http::path_value(request.extensions(), "key").unwrap_or_default();
+fn quality_of(key: &str) -> Result<Quality, Failure> {
     Quality::from_key(key).ok_or_else(|| api::not_found("quality", key, "no such quality").into())
 }
 

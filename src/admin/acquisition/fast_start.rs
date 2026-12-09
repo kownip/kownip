@@ -5,13 +5,15 @@
 //! clients of one provider share it. Without a running engine the numbers
 //! come from the store's files on disk; the engine is not started.
 
-use axum::extract::Request;
+use std::sync::Arc;
+
+use axum::extract::{Path, State};
 use axum::response::Response;
 use http::StatusCode;
 use serde::Serialize;
 
 use super::store::Stored;
-use super::{id_param, lookup_error, no_content, ClientSettings, Handler, CLIENT_TAKEN};
+use super::{lookup_error, no_content, ClientSettings, Handler, CLIENT_TAKEN};
 use crate::download::engine_usenet::{self, provider_key};
 use crate::download::{fast_start, ClientKind};
 use crate::platform::api::{self, ErrorCode, Failure};
@@ -53,43 +55,49 @@ impl Handler {
         let key = provider_key(&s.host, s.port, &s.username);
         Ok((stored, key))
     }
+}
 
-    pub(super) async fn get_fast_start(&self, request: Request) -> Result<Response, Failure> {
-        let (stored, key) = self.usenet_client(&id_param(&request)).await?;
-        let settings = stored.settings.fast_start_settings();
-        let (stats, running) = engine_usenet::fast_start_stats(&key, settings)
-            .await
-            .unwrap_or_default();
-        let ceiling_bytes = match engine_usenet::folder() {
-            Some(folder) => {
-                let dir = fast_start::store_dir(folder, &key);
-                tokio::task::spawn_blocking(move || fast_start::ceiling(&dir))
-                    .await
-                    .map_err(Failure::internal)?
-            }
-            None => None,
-        };
-        let body = FastStartStats {
-            enabled: settings.fast_start,
-            bytes_used: stats.bytes,
-            bytes_limit: settings.fast_start_bytes,
-            entries: stats.files,
-            full_entries: stats.full_files,
-            ahead_entries: stats.ahead_files,
-            hits_bytes: stats.hit_bytes,
-            miss_bytes: stats.miss_bytes,
-            skipped_bytes: stats.skipped_bytes,
-            ceiling_bytes,
-            running,
-        };
-        Ok(api::write_json(StatusCode::OK, &body))
-    }
+pub(super) async fn get_fast_start(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    let (stored, key) = h.usenet_client(&id).await?;
+    let settings = stored.settings.fast_start_settings();
+    let (stats, running) = engine_usenet::fast_start_stats(&key, settings)
+        .await
+        .unwrap_or_default();
+    let ceiling_bytes = match engine_usenet::folder() {
+        Some(folder) => {
+            let dir = fast_start::store_dir(folder, &key);
+            tokio::task::spawn_blocking(move || fast_start::ceiling(&dir))
+                .await
+                .map_err(Failure::internal)?
+        }
+        None => None,
+    };
+    let body = FastStartStats {
+        enabled: settings.fast_start,
+        bytes_used: stats.bytes,
+        bytes_limit: settings.fast_start_bytes,
+        entries: stats.files,
+        full_entries: stats.full_files,
+        ahead_entries: stats.ahead_files,
+        hits_bytes: stats.hit_bytes,
+        miss_bytes: stats.miss_bytes,
+        skipped_bytes: stats.skipped_bytes,
+        ceiling_bytes,
+        running,
+    };
+    Ok(api::write_json(StatusCode::OK, &body))
+}
 
-    pub(super) async fn clear_fast_start(&self, request: Request) -> Result<Response, Failure> {
-        let (_, key) = self.usenet_client(&id_param(&request)).await?;
-        engine_usenet::clear_fast_start(&key)
-            .await
-            .map_err(Failure::internal)?;
-        Ok(no_content())
-    }
+pub(super) async fn clear_fast_start(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    let (_, key) = h.usenet_client(&id).await?;
+    engine_usenet::clear_fast_start(&key)
+        .await
+        .map_err(Failure::internal)?;
+    Ok(no_content())
 }

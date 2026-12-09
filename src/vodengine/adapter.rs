@@ -46,10 +46,10 @@ impl VodAdapter {
     }
 }
 
-/// Builds a vod engine over a moss [`Source`], for a caller that needs the real
-/// engine (the scan parity test). Everything else uses [`VodAdapter::new`] with
-/// an engine it was handed.
-pub fn engine_over_source(source: Arc<dyn Source>) -> Result<vod::api::Engine> {
+/// Builds a vod engine over a moss [`Source`], for a test that needs the real
+/// engine.
+#[cfg(test)]
+pub(crate) fn engine_over_source(source: Arc<dyn Source>) -> Result<vod::api::Engine> {
     vod::api::new(vod::api::Options {
         source: Some(source),
         ..vod::api::Options::default()
@@ -62,6 +62,10 @@ pub struct EngineOptions {
     pub source: Arc<dyn Source>,
     /// Target segment length; zero means vod's 4000 ms.
     pub segment_duration_ms: u64,
+    /// The byte cap of vod's parsed-media cache (KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES).
+    /// The least recently used files go first; the newest one stays even when
+    /// it alone is over the cap. Zero or less means no byte cap.
+    pub media_cache_bytes: i64,
     /// The O5 index connection, from [`super::indexdb`].
     pub index_db: Option<Arc<vod::database::Database>>,
     /// The database flavour the index uses; required with `index_db`.
@@ -82,6 +86,7 @@ impl Default for EngineOptions {
             // fail the way vod fails a missing source.
             source: Arc::new(MissingSource),
             segment_duration_ms: 0,
+            media_cache_bytes: crate::platform::config::DEFAULT_MEDIA_CACHE_BYTES,
             index_db: None,
             index_dialect: vod::api::IndexDialect::Sqlite,
             hooks: super::Hooks::default(),
@@ -104,12 +109,13 @@ impl Source for MissingSource {
 }
 
 /// Builds and wraps a real engine, as Go's `newVodEngine` did: the source, the
-/// segment length, the O5 index connection, vod's own hooks and the transcode
+/// segment length, the media cache cap, the O5 index connection, vod's own hooks and the transcode
 /// options, with the signed link as `/video/`'s only authority.
 pub fn open_engine(options: EngineOptions) -> Result<VodAdapter> {
     let engine = vod::api::new(vod::api::Options {
         source: Some(options.source),
         segment_duration_ms: options.segment_duration_ms,
+        cache_bytes: options.media_cache_bytes,
         index_db: options.index_db,
         index_dialect: options.index_dialect,
         hooks: options.hooks,

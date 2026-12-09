@@ -1,10 +1,8 @@
-//! Search after upgrading an index Go built.
+//! Search after upgrading the index of an older server.
 //!
-//! `tests/fixtures/go-index/moss.db` was created by Go moss and
-//! `tests/fixtures/go-index/browse-search.json` holds Go's own answers on it
-//! (recorded by the parity harness at step 0). This test copies the database
-//! (the fixture is read-only), rebuilds the index from the catalog, and checks
-//! that every recorded search answer matches Go's byte for byte.
+//! `tests/fixtures/go-index/moss.db` was created by the Go server that moss
+//! replaced. The test copies it, lets moss rebuild the search index from the
+//! catalog, and compares the answers with `tests/fixtures/search-answers.json`.
 
 use std::sync::Arc;
 
@@ -24,34 +22,26 @@ const FIXTURE_DB: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
     "/tests/fixtures/go-index/moss.db"
 );
-const FIXTURE_ANSWERS: &str = concat!(
-    env!("CARGO_MANIFEST_DIR"),
-    "/tests/fixtures/go-index/browse-search.json"
-);
 
-/// One recorded answer: the path, the status and the body Go wrote.
+const QUERIES: [&str; 8] = [
+    "/api/v1/search?q=batman",
+    "/api/v1/search?q=am%C3%A9lie",
+    "/api/v1/search?q=amelie",
+    "/api/v1/search?q=ocean%27s",
+    "/api/v1/search?q=dune&limit=1",
+    "/api/v1/search?q=zzz-no-such-title",
+    "/api/v1/search?q=%E6%9D%B1%E4%BA%AC",
+    "/api/v1/admin/search?q=batman",
+];
+
+#[derive(serde::Serialize)]
 struct Answer {
-    path: String,
+    path: &'static str,
     status: u16,
     body: String,
 }
 
-fn answers() -> Vec<Answer> {
-    let raw = std::fs::read_to_string(FIXTURE_ANSWERS).expect("read browse-search.json");
-    let doc: serde_json::Value = serde_json::from_str(&raw).expect("parse browse-search.json");
-    let mut out = Vec::new();
-    for query in doc["queries"].as_array().expect("queries") {
-        out.push(Answer {
-            path: query["path"].as_str().expect("path").to_string(),
-            status: query["status"].as_u64().expect("status") as u16,
-            body: query["body"].as_str().unwrap_or_default().to_string(),
-        });
-    }
-    out
-}
-
-/// Puts an administrator into every request, as the Go server's session did
-/// (the recording was made signed in as one).
+/// Puts an administrator into every request.
 async fn as_admin(mut request: Request, next: Next) -> Response {
     crate::platform::identity::with_user(
         request.extensions_mut(),
@@ -65,7 +55,7 @@ async fn as_admin(mut request: Request, next: Next) -> Response {
     next.run(request).await
 }
 
-async fn get(router: axum::routing::Router, path: &str) -> (u16, Vec<u8>) {
+async fn get(router: axum::routing::Router, path: &'static str) -> Answer {
     let request = Request::builder()
         .method(Method::GET)
         .uri(path)
@@ -78,9 +68,12 @@ async fn get(router: axum::routing::Router, path: &str) -> (u16, Vec<u8>) {
         .collect()
         .await
         .expect("body")
-        .to_bytes()
-        .to_vec();
-    (status, body)
+        .to_bytes();
+    Answer {
+        path,
+        status,
+        body: String::from_utf8(body.to_vec()).expect("UTF-8"),
+    }
 }
 
 /// The search routes over the rebuilt index.
@@ -105,8 +98,7 @@ fn router(db: &db::Db) -> axum::routing::Router {
     );
     let mut mux = api::Mux::new();
     handler.routes(&mut mux);
-    // The admin site's search box, over the same store's files, as
-    // `internal/server` wires it (Go does not wire a jobs source).
+    // The admin site's search box, over the same store's files.
     let admin = Arc::new(crate::admin::adminsearch::Handler::new(
         crate::admin::adminsearch::Sources {
             settings: Vec::new(),
@@ -147,9 +139,8 @@ fn router(db: &db::Db) -> axum::routing::Router {
     mux.router().layer(axum::middleware::from_fn(as_admin))
 }
 
-/// Upgrading the Go index preserves the recorded search answers.
 #[tokio::test]
-async fn search_answers_match_go_after_index_upgrade() {
+async fn answers_after_an_index_upgrade_match_the_checked_in_file() {
     let dir = tempfile::tempdir().expect("tempdir");
     let copy = dir.path().join("moss.db");
     std::fs::copy(FIXTURE_DB, &copy).expect("copy fixture");
@@ -162,29 +153,11 @@ async fn search_answers_match_go_after_index_upgrade() {
     assert!(rebuilt, "the old search index must be rebuilt");
 
     let router = router(&db);
-    let mut checked = 0;
-    for answer in answers() {
-        if !answer.path.starts_with("/api/v1/search")
-            && !answer.path.starts_with("/api/v1/admin/search")
-        {
-            continue;
-        }
-        let (status, body) = get(router.clone(), &answer.path).await;
-        assert_eq!(
-            status,
-            answer.status,
-            "GET {}: status (body {})",
-            answer.path,
-            String::from_utf8_lossy(&body)
-        );
-        assert_eq!(
-            String::from_utf8_lossy(&body),
-            answer.body,
-            "GET {}: body",
-            answer.path
-        );
-        checked += 1;
+    let mut answers = Vec::new();
+    for path in QUERIES {
+        answers.push(get(router.clone(), path).await);
     }
-    assert!(checked >= 8, "checked {checked} search answers");
+    let text = serde_json::to_string_pretty(&answers).expect("json");
+    crate::platform::golden::check("search-answers.json", &format!("{text}\n"));
     db.close().await;
 }

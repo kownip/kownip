@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use ::http::{Method, Request, StatusCode};
 use axum::body::Body as HttpBody;
+use axum::handler::Handler as _;
 use http_body_util::BodyExt as _;
 use serde_json::Value;
 
@@ -50,13 +51,13 @@ fn handler(sessions: Vec<Session>) -> Handler {
     Handler::new(Arc::new(FakeSource(sessions))).with_now(now)
 }
 
-async fn get(handler: &Handler) -> (StatusCode, Value, String) {
+async fn get(handler: Handler) -> (StatusCode, Value, String) {
     let request = Request::builder()
         .method(Method::GET)
         .uri("/api/v1/admin/streams")
         .body(HttpBody::empty())
         .unwrap();
-    let response = handler.get(request).await;
+    let response = super::http::get.call(request, Arc::new(handler)).await;
     let status = response.status();
     let bytes = response.into_body().collect().await.unwrap().to_bytes();
     let text = String::from_utf8_lossy(&bytes).into_owned();
@@ -122,7 +123,7 @@ async fn endpoint_json() {
         transcode_reason: "burn_subtitle".to_string(),
         ..Session::default()
     };
-    let (status, body, _) = get(&handler(vec![episode])).await;
+    let (status, body, _) = get(handler(vec![episode])).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["active"], 1);
     assert_eq!(body["transcodes"], 1);
@@ -142,7 +143,7 @@ async fn endpoint_json() {
 
 #[tokio::test]
 async fn endpoint_omits_unknown_fields() {
-    let (_, _, raw) = get(&handler(vec![session("a", "remux")])).await;
+    let (_, _, raw) = get(handler(vec![session("a", "remux")])).await;
     for key in [
         r#""season""#,
         r#""episode""#,
@@ -163,7 +164,7 @@ async fn endpoint_omits_unknown_fields() {
 
 #[tokio::test]
 async fn empty_endpoint_lists_nothing() {
-    let (_, _, raw) = get(&handler(Vec::new())).await;
+    let (_, _, raw) = get(handler(Vec::new())).await;
     assert!(
         raw.contains(r#""items":[]"#),
         "empty items must be [], got {raw}"
@@ -276,7 +277,7 @@ async fn stream_facts_json() {
     });
     full.bitrate_bps = Some(3_500_000);
 
-    let (_, body, _) = get(&handler(vec![bare, full])).await;
+    let (_, body, _) = get(handler(vec![bare, full])).await;
     let items = body["items"].as_array().expect("items");
     for key in [
         "protocol",
@@ -311,7 +312,7 @@ async fn client_omitted_when_absent() {
         name: "Living room TV".to_string(),
     });
     let bare = session("b", "remux");
-    let (_, body, _) = get(&handler(vec![named, bare])).await;
+    let (_, body, _) = get(handler(vec![named, bare])).await;
     let items = body["items"].as_array().expect("items");
     assert!(items[1].get("client").is_none());
     let client = &items[0]["client"];

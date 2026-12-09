@@ -1,5 +1,4 @@
-//! What the playback endpoints share: the identity of the user a request
-//! belongs to, and the episode that follows another. Port of
+//! What the playback endpoints share: the episode that follows another. Port of
 //! `internal/playback`.
 
 pub mod activity;
@@ -16,20 +15,9 @@ pub mod start;
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::{self, Store};
-use crate::platform::identity;
 
 #[cfg(test)]
 mod tests;
-
-/// The id of the user making the request, read from the identity the auth
-/// middleware stored in the request. The server only mounts the routes that
-/// call it behind that middleware, so a request without an identity never
-/// reaches them; the empty id it would get is never a real user.
-pub fn user_id(extensions: &http::Extensions) -> String {
-    identity::user_from(extensions)
-        .map(|u| u.id.clone())
-        .unwrap_or_default()
-}
 
 /// The episode that follows another one. It is the shape both the playback
 /// start response and continue-watching expose.

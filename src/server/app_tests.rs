@@ -76,6 +76,16 @@ pub(crate) async fn new_env() -> Env {
 
 /// [`new_env`] with the configuration adjusted first.
 pub(crate) async fn new_env_with(mutate: impl FnOnce(&mut config::Config)) -> Env {
+    let deps = Deps {
+        engine: Some(crate::app::tests::fake_engine()),
+        ..Deps::default()
+    };
+    new_env_from(deps, mutate).await
+}
+
+/// [`new_env_with`] with other dependencies. Without an engine it is the real
+/// one.
+pub(crate) async fn new_env_from(deps: Deps, mutate: impl FnOnce(&mut config::Config)) -> Env {
     let base = tempfile::tempdir().expect("temp dir");
     let data_dir = base.path().join("data");
     let mut cfg = test_config(&data_dir);
@@ -85,9 +95,8 @@ pub(crate) async fn new_env_with(mutate: impl FnOnce(&mut config::Config)) -> En
     let app = App::new(
         cfg,
         Deps {
-            engine: Some(crate::app::tests::fake_engine()),
             log: Some(Arc::clone(&logs) as Arc<dyn crate::app::Log>),
-            ..Deps::default()
+            ..deps
         },
     )
     .await
@@ -321,6 +330,7 @@ async fn routes() {
         "/api/",
         "/video/",
         "/x/",
+        "/dav",
         "/dav/",
         "GET /healthz",
         "GET /metrics",
@@ -412,6 +422,7 @@ async fn routes() {
         "GET /oidc/userinfo",
         "POST /oidc/userinfo",
         "POST /api/v1/auth/password",
+        "POST /api/v1/auth/reauthenticate",
         "GET /api/v1/admin/users",
         "POST /api/v1/admin/users",
         "GET /api/v1/admin/roles",
@@ -433,6 +444,8 @@ async fn routes() {
         "GET /api/v1/admin/fs",
         "GET /api/v1/admin/schedules",
         "POST /api/v1/admin/schedules/check",
+        "POST /api/v1/admin/schedules/{id}/run",
+        "GET /api/v1/admin/server/tls",
         "GET /api/v1/admin/transcode/hardware",
         "GET /api/v1/admin/images/usage",
         "DELETE /api/v1/libraries/{id}",
@@ -595,6 +608,7 @@ async fn routes() {
         "GET /api/v1/lounges/{id}/invitable",
         "GET /api/v1/lounges/{id}/ws",
         "GET /api/v1/admin/lounges",
+        "GET /api/v1/events",
     ]
     .iter()
     .map(|route| (*route).to_string())
@@ -623,6 +637,7 @@ async fn routes_stay_inside_reserved_prefixes() {
             path.starts_with("/api/")
                 || path.starts_with("/video/")
                 || path.starts_with("/x/")
+                || path == "/dav"
                 || path.starts_with("/dav/")
                 || path.starts_with("/images/")
                 || path.starts_with("/.well-known/")
@@ -2119,4 +2134,48 @@ async fn bad_request_folders_are_refused() {
         .await;
     assert_eq!(status, 201, "{body}");
     assert_eq!(body["options"]["folder"], json!("Asked Film (2020)"));
+}
+
+#[tokio::test]
+async fn refreshing_the_metadata_of_an_unknown_library_is_a_404() {
+    let env = new_env().await;
+    let (status, body, _) = env
+        .call(
+            Method::POST,
+            "/api/v1/libraries/no-such-library/metadata/refresh",
+            None,
+        )
+        .await;
+    assert_eq!((status, error_code(&body)), (404, "not_found"), "{body}");
+}
+
+/// Each app opens on-demand files on its own runtime, also after an earlier
+/// app in the process and its runtime are gone.
+#[test]
+fn an_app_opens_on_demand_files_on_its_own_runtime() {
+    use crate::storage::stream::{Marker, OpenError, Unavailable};
+    for _ in 0..2 {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let opened = runtime.block_on(async {
+            let env = new_env().await;
+            let opener = Arc::clone(&env.app.opener);
+            let marker = Marker::Usenet {
+                server: "127.0.0.1:1:nobody".into(),
+                layout: "AAAA".into(),
+                size: 1,
+                name: "a.mkv".into(),
+                job: None,
+            };
+            let opened = tokio::task::spawn_blocking(move || opener.open(&marker).map(|_| ()));
+            opened.await.expect("open task")
+        });
+        assert_eq!(
+            opened,
+            Err(OpenError::Unavailable(Unavailable::ProviderRemoved))
+        );
+    }
 }

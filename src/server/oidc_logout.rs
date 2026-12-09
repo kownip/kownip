@@ -6,20 +6,21 @@
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::extract::Request;
+use axum::extract::{Path, Request, State};
 use axum::response::Response;
 use http::{header, HeaderValue, StatusCode};
 use serde::{Deserialize, Serialize};
 
+use super::oidc::provider_off;
 use super::oidc_flow::{logout_error_page, no_store, read_pairs};
-use super::{add, path_param, Deps, Level};
+use super::{Deps, Level};
 use crate::accounts::oidc::clients::{ClientError, Clients};
 use crate::accounts::oidc::logout::{LogoutError, Pending};
-use crate::accounts::oidc::{tokens, Provider};
+use crate::accounts::oidc::tokens;
 use crate::accounts::signin::SignIn;
 use crate::accounts::{auth, users};
 use crate::platform::api::{self, Failure};
-use crate::platform::identity;
+use crate::platform::identity::CurrentUser;
 use crate::timestamp::Timestamp;
 
 /// What the logout and apps routes need.
@@ -37,62 +38,21 @@ pub(super) fn routes(mux: &mut api::Mux, deps: &Deps) {
         auth: Arc::clone(&deps.auth),
         clients: Arc::clone(&deps.oidc_clients),
     };
-    for pattern in ["GET /oidc/end-session", "POST /oidc/end-session"] {
-        let ctx = ctx.clone();
-        add(mux, pattern, Level::Public, move |request| {
-            let ctx = ctx.clone();
-            async move { end_session(&ctx, request).await }
-        });
-    }
-    let c = ctx.clone();
-    add(
-        mux,
-        "GET /api/v1/oidc/logouts/{id}",
-        Level::User,
-        move |request| {
-            let ctx = c.clone();
-            async move { no_store(api::finish(get_logout(&ctx, request).await)) }
-        },
-    );
-    let c = ctx.clone();
-    add(
-        mux,
-        "POST /api/v1/oidc/logouts/{id}/complete",
-        Level::User,
-        move |request| {
-            let ctx = c.clone();
-            async move { complete_response(&ctx, request).await }
-        },
-    );
-    let c = ctx.clone();
-    add(
-        mux,
-        "GET /api/v1/me/oidc/apps",
-        Level::User,
-        move |request| {
-            let ctx = c.clone();
-            async move { api::finish(list_apps(&ctx, request).await) }
-        },
-    );
-    add(
-        mux,
-        "DELETE /api/v1/me/oidc/apps/{client_id}",
-        Level::User,
-        move |request| {
-            let ctx = ctx.clone();
-            async move { api::finish(delete_app(&ctx, request).await) }
-        },
-    );
-}
-
-fn provider_off() -> Failure {
-    api::not_found("oidc", "", "this server is not an OpenID Connect provider").into()
-}
-
-fn user_id(request: &Request) -> Result<String, Failure> {
-    identity::user_from(request.extensions())
-        .map(|u| u.id.clone())
-        .ok_or_else(|| api::error(api::ErrorCode::Unauthenticated, "sign in required").into())
+    super::routes(mux, ctx)
+        .add("GET /oidc/end-session", Level::Public, end_session)
+        .add("POST /oidc/end-session", Level::Public, end_session)
+        .add("GET /api/v1/oidc/logouts/{id}", Level::User, get_logout)
+        .add(
+            "POST /api/v1/oidc/logouts/{id}/complete",
+            Level::User,
+            complete_logout,
+        )
+        .add("GET /api/v1/me/oidc/apps", Level::User, list_apps)
+        .add(
+            "DELETE /api/v1/me/oidc/apps/{client_id}",
+            Level::User,
+            delete_app,
+        );
 }
 
 /// A redirect that the browser follows with GET, whatever the method was.
@@ -113,29 +73,26 @@ fn failed(issuer: &str, description: &str) -> Response {
 }
 
 impl Ctx {
-    /// Ends the session `headers` carry and expires its cookie.
-    async fn end_session(&self, headers: &http::HeaderMap, response: Response) -> Response {
-        let (token, _) = auth::token_from(headers);
+    /// Ends the session of `token` and expires its `cookie`.
+    async fn end_session(
+        &self,
+        cookie: auth::SessionCookie,
+        token: &str,
+        response: Response,
+    ) -> Response {
         if !token.is_empty() {
-            if let Err(e) = self.auth.logout(&token).await {
+            if let Err(e) = self.auth.logout(token).await {
                 if !matches!(e, auth::Error::Users(users::Error::NotFound)) {
                     return api::finish(Err(Failure::internal(e)));
                 }
             }
         }
-        let cookie = auth::clear_session_cookie(self.auth.config().cookie_secure);
-        auth::with_set_cookie(response, &cookie)
+        auth::with_set_cookie(response, &cookie.clear())
     }
 }
 
-async fn end_session(ctx: &Ctx, request: Request) -> Response {
-    let Some(provider) = ctx.signin.oidc() else {
-        return no_store(api::write_error(provider_off()));
-    };
-    no_store(match end_session_inner(ctx, &provider, request).await {
-        Ok(response) => response,
-        Err(failure) => api::write_error(failure),
-    })
+async fn end_session(State(ctx): State<Ctx>, request: Request) -> Response {
+    no_store(api::finish(end_session_inner(&ctx, request).await))
 }
 
 /// `destination` with `state` appended to its query.
@@ -152,13 +109,11 @@ fn with_state(destination: &str, state: Option<&str>) -> String {
     }
 }
 
-async fn end_session_inner(
-    ctx: &Ctx,
-    provider: &Provider,
-    request: Request,
-) -> Result<Response, Failure> {
+async fn end_session_inner(ctx: &Ctx, request: Request) -> Result<Response, Failure> {
+    let provider = ctx.signin.oidc().ok_or_else(provider_off)?;
     let issuer = provider.issuer();
-    let headers = request.headers().clone();
+    let cookie = ctx.auth.cookie(request.extensions());
+    let (token, _) = cookie.token_from(request.headers());
     let pairs = match read_pairs(request).await {
         Ok(pairs) => pairs,
         Err(why) => return Ok(failed(issuer, why)),
@@ -211,7 +166,6 @@ async fn end_session_inner(
         },
     };
 
-    let (token, _) = auth::token_from(&headers);
     let session = if token.is_empty() {
         None
     } else {
@@ -221,7 +175,9 @@ async fn end_session_inner(
         return Ok(see_other(&destination));
     };
     if hint.is_some_and(|hint| hint.sub == session.user.id) {
-        return Ok(ctx.end_session(&headers, see_other(&destination)).await);
+        return Ok(ctx
+            .end_session(cookie, &token, see_other(&destination))
+            .await);
     }
     let id = match provider.logouts().create(Pending {
         user_id: session.user.id.clone(),
@@ -248,14 +204,20 @@ fn logout_not_found(id: &str) -> Failure {
     api::not_found("oidc_logout", id, "no such sign-out request").into()
 }
 
-async fn get_logout(ctx: &Ctx, request: Request) -> Result<Response, Failure> {
+async fn get_logout(
+    State(ctx): State<Ctx>,
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+) -> Response {
+    no_store(api::finish(get_logout_inner(&ctx, &user.id, &id).await))
+}
+
+async fn get_logout_inner(ctx: &Ctx, user_id: &str, id: &str) -> Result<Response, Failure> {
     let provider = ctx.signin.oidc().ok_or_else(provider_off)?;
-    let user = user_id(&request)?;
-    let id = path_param(&request, "id");
     let pending = provider
         .logouts()
-        .get(&id, &user)
-        .ok_or_else(|| logout_not_found(&id))?;
+        .get(id, user_id)
+        .ok_or_else(|| logout_not_found(id))?;
     let client_name = match &pending.client_id {
         Some(client_id) => match ctx.clients.get(client_id).await {
             Ok(client) => Some(client.name),
@@ -277,44 +239,39 @@ struct RedirectBody {
     redirect_to: String,
 }
 
-async fn complete_response(ctx: &Ctx, request: Request) -> Response {
-    let headers = request.headers().clone();
-    let result = complete_logout(ctx, request).await;
-    match result {
-        // The session ends only after the caller confirmed.
-        Ok((body, true)) => no_store(
-            ctx.end_session(&headers, api::write_json(StatusCode::OK, &body))
-                .await,
-        ),
-        Ok((body, false)) => no_store(api::write_json(StatusCode::OK, &body)),
-        Err(failure) => no_store(api::write_error(failure)),
-    }
+async fn complete_logout(
+    State(ctx): State<Ctx>,
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+    request: Request,
+) -> Response {
+    no_store(api::finish(
+        complete_logout_inner(&ctx, &user.id, &id, request).await,
+    ))
 }
 
-async fn complete_logout(ctx: &Ctx, request: Request) -> Result<(RedirectBody, bool), Failure> {
+async fn complete_logout_inner(
+    ctx: &Ctx,
+    user_id: &str,
+    id: &str,
+    request: Request,
+) -> Result<Response, Failure> {
     let provider = ctx.signin.oidc().ok_or_else(provider_off)?;
-    let user = user_id(&request)?;
-    let id = path_param(&request, "id");
+    let cookie = ctx.auth.cookie(request.extensions());
+    let (token, _) = cookie.token_from(request.headers());
     let body: CompleteRequest = api::decode_json(request).await?;
     let pending = provider
         .logouts()
-        .take(&id, &user)
-        .ok_or_else(|| logout_not_found(&id))?;
-    if body.confirm {
-        Ok((
-            RedirectBody {
-                redirect_to: pending.destination,
-            },
-            true,
-        ))
-    } else {
-        Ok((
-            RedirectBody {
-                redirect_to: format!("{}/app/#/", provider.issuer()),
-            },
-            false,
-        ))
+        .take(id, user_id)
+        .ok_or_else(|| logout_not_found(id))?;
+    let redirect = |redirect_to| api::write_json(StatusCode::OK, &RedirectBody { redirect_to });
+    if !body.confirm {
+        return Ok(redirect(format!("{}/app/#/", provider.issuer())));
     }
+    // The session ends only after the caller confirmed.
+    Ok(ctx
+        .end_session(cookie, &token, redirect(pending.destination))
+        .await)
 }
 
 #[derive(Serialize)]
@@ -331,12 +288,14 @@ struct AppsBody {
     apps: Vec<AppBody>,
 }
 
-async fn list_apps(ctx: &Ctx, request: Request) -> Result<Response, Failure> {
+async fn list_apps(
+    State(ctx): State<Ctx>,
+    CurrentUser(user): CurrentUser,
+) -> Result<Response, Failure> {
     let provider = ctx.signin.oidc().ok_or_else(provider_off)?;
-    let user = user_id(&request)?;
     let apps = provider
         .apps()
-        .list(&user)
+        .list(&user.id)
         .await
         .map_err(Failure::internal)?;
     Ok(no_store(api::write_json(
@@ -356,13 +315,15 @@ async fn list_apps(ctx: &Ctx, request: Request) -> Result<Response, Failure> {
     )))
 }
 
-async fn delete_app(ctx: &Ctx, request: Request) -> Result<Response, Failure> {
+async fn delete_app(
+    State(ctx): State<Ctx>,
+    CurrentUser(user): CurrentUser,
+    Path(client_id): Path<String>,
+) -> Result<Response, Failure> {
     let provider = ctx.signin.oidc().ok_or_else(provider_off)?;
-    let user = user_id(&request)?;
-    let client_id = path_param(&request, "client_id");
     if !provider
         .apps()
-        .remove(&user, &client_id)
+        .remove(&user.id, &client_id)
         .await
         .map_err(Failure::internal)?
     {

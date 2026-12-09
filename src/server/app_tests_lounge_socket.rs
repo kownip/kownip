@@ -6,6 +6,7 @@ use std::time::Duration;
 use futures_util::{SinkExt as _, StreamExt as _};
 use http::HeaderValue;
 use serde_json::{json, Value};
+use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
@@ -13,12 +14,16 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 use crate::catalog;
-use crate::lounge::socket::origin_allowed;
+use crate::server::ws::origin_allowed;
 
 use super::app_tests::{new_env, Env};
 use super::app_tests_lounge::movie;
 
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
+/// What a socket runs over.
+pub(super) trait Io: AsyncRead + AsyncWrite + Unpin {}
+impl<S: AsyncRead + AsyncWrite + Unpin> Io for S {}
+
 type DialError = tokio_tungstenite::tungstenite::Error;
 
 /// Serves the env's router on a free local port.
@@ -67,14 +72,14 @@ async fn dial(addr: SocketAddr, room: &str, token: &str) -> Ws {
         .expect("dial")
 }
 
-async fn send(ws: &mut Ws, frame: Value) {
+pub(super) async fn send<S: Io>(ws: &mut WebSocketStream<S>, frame: Value) {
     ws.send(Message::Text(frame.to_string().into()))
         .await
         .expect("send");
 }
 
 /// The next frame: JSON for a text frame, `Null` for a close or the end.
-async fn recv(ws: &mut Ws) -> Value {
+pub(super) async fn recv<S: Io>(ws: &mut WebSocketStream<S>) -> Value {
     loop {
         let next = tokio::time::timeout(Duration::from_secs(5), ws.next())
             .await
@@ -113,7 +118,7 @@ async fn closed_with(ws: &mut Ws) -> Option<CloseCode> {
     }
 }
 
-async fn hello(ws: &mut Ws, device: &str) {
+pub(super) async fn hello<S: Io>(ws: &mut WebSocketStream<S>, device: &str) {
     send(
         ws,
         json!({"t":"hello","device_id":device,"caps":{"rate":true},"engine":"test"}),
@@ -294,6 +299,22 @@ async fn the_origin_must_be_the_servers_own() {
         Err(DialError::Http(response)) => assert_eq!(response.status(), 401),
         other => panic!("{other:?}"),
     }
+}
+
+/// A request that asks for no upgrade gets the answer of the checks first.
+#[tokio::test]
+async fn the_room_is_checked_before_the_upgrade() {
+    let fx = fixture().await;
+    let get = async |room: &str| {
+        let path = format!("/api/v1/lounges/{room}/ws");
+        let (status, body, _) = fx._env.call(http::Method::GET, &path, None).await;
+        (status, body)
+    };
+    let (status, body) = get("nope").await;
+    assert_eq!(status, 404, "{body}");
+    assert_eq!(body["error"]["details"]["resource"], "lounge_room");
+    let (status, body) = get(&fx.room).await;
+    assert_eq!(status, 400, "{body}");
 }
 
 #[test]
@@ -991,7 +1012,7 @@ async fn the_recheck_closes_a_socket_whose_session_ended_without_a_notice() {
             }
         }
     };
-    tokio::time::timeout(crate::lounge::socket::SESSION_RECHECK * 2, read)
+    tokio::time::timeout(crate::server::ws::SESSION_RECHECK * 2, read)
         .await
         .expect("the recheck did not close the socket");
     assert_eq!(frame["code"], "unauthenticated", "{frame}");

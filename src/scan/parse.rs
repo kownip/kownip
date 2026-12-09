@@ -296,6 +296,30 @@ fn split_title_year(s: &str) -> (String, i64) {
 
 /// The series title and year from the folders above the file, skipping season
 /// folders. The nearest folder wins.
+/// The show folder of the episode file at `rel` (relative to the library
+/// root): its nearest folder that is not a season folder, looking up as far
+/// as [`show_dir_hints`] does. `None` for a file at the root or under season
+/// folders only.
+pub fn show_folder(rel: &str) -> Option<String> {
+    let rel = rel.replace('\\', "/");
+    let mut dir = path_dir(&rel);
+    for _ in 0..3 {
+        let base = path_base(&dir);
+        if base == "." || base == "/" || base.is_empty() {
+            return None;
+        }
+        if !season_dir().is_match(&base) {
+            return Some(dir);
+        }
+        let parent = path_dir(&dir);
+        if parent == dir {
+            return None;
+        }
+        dir = parent;
+    }
+    None
+}
+
 fn show_dir_hints(rel: &str) -> (String, i64) {
     let mut title = String::new();
     let mut year = 0;

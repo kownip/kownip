@@ -9,10 +9,13 @@
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use axum::extract::{Request, State};
+use axum::response::Response;
 use serde::Serialize;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::platform::api;
+use crate::platform::api::{self, Failure};
+use crate::server::{self, Level};
 use crate::timestamp::{Duration, Timestamp};
 use crate::vodengine::{Hooks, LoadEvent, RequestEvent, TranscodeEvent};
 
@@ -515,35 +518,26 @@ struct ActivityResponse {
 impl Recorder {
     /// Registers `GET /api/v1/activity` on `mux`.
     pub fn routes(self: &Arc<Self>, mux: &mut api::Mux) {
-        let recorder = Arc::clone(self);
-        crate::server::add(
-            mux,
-            "GET /api/v1/activity",
-            crate::server::Level::Admin,
-            move |request| {
-                let recorder = Arc::clone(&recorder);
-                async move { api::finish(recorder.handle_activity(&request)) }
-            },
-        );
-    }
-
-    fn handle_activity(
-        &self,
-        request: &axum::extract::Request,
-    ) -> Result<axum::response::Response, api::Failure> {
-        // Parse the query ourselves so a malformed one is a 400 instead of
-        // silently falling back to the default.
-        let query = api::Query::parse(request.uri().query().unwrap_or_default())?;
-        let limit = parse_limit(query.get("limit"))?;
-        let (items, dropped) = self.snapshot(limit);
-        Ok(api::write_json(
-            http::StatusCode::OK,
-            &ActivityResponse { items, dropped },
-        ))
+        server::routes(mux, Arc::clone(self)).add("GET /api/v1/activity", Level::Admin, list);
     }
 }
 
-fn parse_limit(raw: Option<&str>) -> Result<usize, api::Failure> {
+async fn list(
+    State(recorder): State<Arc<Recorder>>,
+    request: Request,
+) -> Result<Response, Failure> {
+    // Parse the query ourselves so a malformed one is a 400 instead of
+    // silently falling back to the default.
+    let query = api::Query::parse(request.uri().query().unwrap_or_default())?;
+    let limit = parse_limit(query.get("limit"))?;
+    let (items, dropped) = recorder.snapshot(limit);
+    Ok(api::write_json(
+        http::StatusCode::OK,
+        &ActivityResponse { items, dropped },
+    ))
+}
+
+fn parse_limit(raw: Option<&str>) -> Result<usize, Failure> {
     let Some(raw) = raw.filter(|v| !v.is_empty()) else {
         return Ok(DEFAULT_LIMIT);
     };

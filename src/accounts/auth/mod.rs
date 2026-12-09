@@ -12,10 +12,20 @@ use thiserror::Error;
 
 use crate::accounts::users;
 use crate::platform::config;
+use crate::platform::http::OverTls;
 use crate::timestamp::{Duration, Timestamp, MINUTE};
 
 /// The session cookie the web client carries.
 pub const COOKIE_NAME: &str = "moss_session";
+/// Its name on moss's own HTTPS port. A host's ports share their cookies, and
+/// a browser refuses to replace a `Secure` cookie over plain HTTP, so with one
+/// name a sign-in on HTTPS would end the sign-in on HTTP. The prefix makes the
+/// browser refuse the cookie from anywhere but this host over HTTPS.
+pub const TLS_COOKIE_NAME: &str = "__Host-moss_session";
+
+/// How recent a sign-in must be for a change that adds a way in (a new
+/// passkey), so a stolen session cannot add one.
+pub const RECENT_SIGN_IN: Duration = Duration(10 * MINUTE.0);
 
 /// The sign-in behaviour the service applies.
 #[derive(Clone)]
@@ -128,6 +138,22 @@ impl Service {
         &self.cfg
     }
 
+    /// The session cookie of a request with `extensions`: each port has its
+    /// own.
+    pub fn cookie(&self, extensions: &http::Extensions) -> SessionCookie {
+        if extensions.get::<OverTls>().is_some() {
+            SessionCookie {
+                name: TLS_COOKIE_NAME,
+                secure: true,
+            }
+        } else {
+            SessionCookie {
+                name: COOKIE_NAME,
+                secure: self.cfg.cookie_secure,
+            }
+        }
+    }
+
     /// The users service.
     pub fn users(&self) -> &std::sync::Arc<users::Service> {
         &self.users
@@ -157,27 +183,56 @@ impl Service {
             Some(address) => format!("{username}@{address}"),
             None => username.to_string(),
         };
-        let account_wait = self.limiter.blocked(&account);
-        let address_wait = address.as_deref().and_then(|a| self.addresses.blocked(a));
-        if let Some(retry_after) = account_wait.max(address_wait) {
-            return Err(Error::TooManyAttempts(retry_after));
-        }
-        let user = match self.users.verify(username, password).await {
-            Ok(user) => user,
-            Err(e) => {
-                if matches!(e, users::Error::InvalidCredentials) {
-                    self.limiter.fail(&account);
-                    if let Some(address) = &address {
-                        self.addresses.fail(address);
-                    }
-                }
-                return Err(e.into());
+        let user = self
+            .verify_limited(username, password, &account, address.as_deref())
+            .await?;
+        self.issue(&user).await
+    }
+
+    /// Checks `password` for `username` with a failure slot held on the
+    /// account key `account` and, when given, on the client `address`, so
+    /// parallel guesses are each counted before any is checked. A wrong
+    /// password keeps both failures; a right one clears the account and
+    /// gives the address its slot back; any other error gives both back.
+    async fn verify_limited(
+        &self,
+        username: &str,
+        password: &str,
+        account: &str,
+        address: Option<&str>,
+    ) -> Result<users::User> {
+        let account_slot = match self.limiter.reserve(account) {
+            Ok(slot) => slot,
+            Err(wait) => {
+                let address_wait = address.and_then(|a| self.addresses.blocked(a));
+                return Err(Error::TooManyAttempts(
+                    address_wait.map_or(wait, |a| a.max(wait)),
+                ));
             }
         };
-        // Only the account starts clean: a client that knows one password must
-        // not clear its address count by signing in between guesses.
-        self.limiter.reset(&account);
-        self.issue(&user).await
+        let address_slot = match address.map(|a| self.addresses.reserve(a)).transpose() {
+            Ok(slot) => slot,
+            Err(wait) => return Err(Error::TooManyAttempts(wait)),
+        };
+        match self.users.verify(username, password).await {
+            Ok(user) => {
+                drop(account_slot);
+                // Only the account starts clean: a client that knows one
+                // password must not clear its address count by signing in
+                // between guesses.
+                self.limiter.reset(account);
+                drop(address_slot);
+                Ok(user)
+            }
+            Err(e @ users::Error::InvalidCredentials) => {
+                account_slot.keep();
+                if let Some(slot) = address_slot {
+                    slot.keep();
+                }
+                Err(e.into())
+            }
+            Err(e) => Err(e.into()),
+        }
     }
 
     /// Starts a session for `user`.
@@ -246,22 +301,32 @@ impl Service {
     /// wrong current password counts toward the same limiter as login.
     pub async fn change_password(&self, token: &str, current: &str, password: &str) -> Result<()> {
         let (session, user) = self.users.lookup_session(token).await?;
-        if let Some(retry_after) = self.limiter.blocked(&user.username) {
-            return Err(Error::TooManyAttempts(retry_after));
-        }
-        match self.users.verify(&user.username, current).await {
-            Ok(_) => {}
-            Err(e) => {
-                if matches!(e, users::Error::InvalidCredentials) {
-                    self.limiter.fail(&user.username);
-                }
-                return Err(e.into());
-            }
-        }
-        self.limiter.reset(&user.username);
+        self.verify_limited(&user.username, current, &user.username, None)
+            .await?;
         self.users
             .change_password(&user.id, password, &session.id)
             .await?;
+        Ok(())
+    }
+
+    /// Whether a sign-in at `signed_in_at` is recent enough: no more than
+    /// [`RECENT_SIGN_IN`] ago.
+    pub fn signed_in_recently(&self, signed_in_at: Timestamp) -> bool {
+        (self.cfg.now)().since_ms(signed_in_at) <= RECENT_SIGN_IN.0 / 1_000_000
+    }
+
+    /// Checks the password of `username`, the user of session `session_id`,
+    /// and records the check as a fresh sign-in on that session. A wrong
+    /// password counts toward the same limiter as a password change.
+    pub async fn confirm_password(
+        &self,
+        session_id: &str,
+        username: &str,
+        password: &str,
+    ) -> Result<()> {
+        self.verify_limited(username, password, username, None)
+            .await?;
+        self.users.confirm_sign_in(session_id).await?;
         Ok(())
     }
 
@@ -372,10 +437,54 @@ impl Limiter {
     /// Records one failed sign-in for `username` and locks it after enough
     /// consecutive failures.
     pub fn fail(&self, username: &str) {
-        let key = username.to_lowercase();
         let mut entries = self.entries();
-        let entry = entries.entry(key).or_default();
+        self.fail_in(&mut entries, username.to_lowercase(), (self.now)());
+    }
+
+    /// Takes a failure slot for `key` before a password is checked: the
+    /// check and the count are one step, so guesses sent at once cannot all
+    /// pass the check before any of them is counted. A locked key gets the
+    /// time left instead. The slot counts as a failure unless it is
+    /// released.
+    pub fn reserve(&self, key: &str) -> std::result::Result<Slot<'_>, Duration> {
+        let key = key.to_lowercase();
+        let mut entries = self.entries();
         let now = (self.now)();
+        if let Some(entry) = entries.get(&key) {
+            if now < entry.locked_until {
+                return Err(Duration((entry.locked_until.0 - now.0) * 1_000_000));
+            }
+        }
+        self.fail_in(&mut entries, key.clone(), now);
+        Ok(Slot {
+            limiter: self,
+            key,
+            held: true,
+        })
+    }
+
+    /// Takes back one failure of `key`, for a reserved slot whose check was
+    /// not a wrong password.
+    fn release(&self, key: &str) {
+        let mut entries = self.entries();
+        let Some(entry) = entries.get_mut(key) else {
+            return;
+        };
+        entry.failures = (entry.failures - 1).max(0);
+        entry.locked_until = if entry.failures >= self.free_failures {
+            Timestamp(entry.last_fail.0 + lock_for(entry.failures - self.free_failures))
+        } else {
+            Timestamp::default()
+        };
+    }
+
+    fn fail_in(
+        &self,
+        entries: &mut std::collections::HashMap<String, Entry>,
+        key: String,
+        now: Timestamp,
+    ) {
+        let entry = entries.entry(key).or_default();
         if now.since_ms(entry.last_fail) > STALE_AFTER_MS && now >= entry.locked_until {
             *entry = Entry::default();
         }
@@ -410,6 +519,29 @@ impl Limiter {
     }
 }
 
+/// A failure slot taken with [`Limiter::reserve`]. Dropped, it is given
+/// back; [`Slot::keep`] leaves the failure counted.
+pub struct Slot<'a> {
+    limiter: &'a Limiter,
+    key: String,
+    held: bool,
+}
+
+impl Slot<'_> {
+    /// Leaves the failure counted: the password was wrong.
+    pub fn keep(mut self) {
+        self.held = false;
+    }
+}
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        if self.held {
+            self.limiter.release(&self.key);
+        }
+    }
+}
+
 /// The limiter key of a client address. An IPv6 client is keyed by its /64,
 /// the block one host is normally given, so it cannot step around the limit by
 /// changing the low bits.
@@ -441,30 +573,58 @@ fn lock_for(over: i64) -> i64 {
 
 // --- cookies -----------------------------------------------------------
 
-/// The `Set-Cookie` text for the session cookie, as Go's `http.Cookie.String`
-/// writes it.
-pub fn session_cookie(secure: bool, token: &str, expires_at: Timestamp) -> String {
-    let mut out = format!(
-        "{COOKIE_NAME}={token}; Path=/; Expires={}",
-        http_time(expires_at)
-    );
-    out.push_str(&format!("; Max-Age={}", max_age(expires_at)));
-    out.push_str("; HttpOnly");
-    if secure {
-        out.push_str("; Secure");
-    }
-    out.push_str("; SameSite=Lax");
-    out
+/// The session cookie on one port.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionCookie {
+    name: &'static str,
+    secure: bool,
 }
 
-/// The `Set-Cookie` text that expires the session cookie.
-pub fn clear_session_cookie(secure: bool) -> String {
-    let mut out = format!("{COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly");
-    if secure {
-        out.push_str("; Secure");
+impl SessionCookie {
+    /// The `Set-Cookie` text that stores `token`, as Go's `http.Cookie.String`
+    /// writes it.
+    pub fn set(&self, token: &str, expires_at: Timestamp) -> String {
+        format!(
+            "{}={token}; Path=/; Expires={}; Max-Age={}; {}",
+            self.name,
+            http_time(expires_at),
+            max_age(expires_at),
+            self.flags()
+        )
     }
-    out.push_str("; SameSite=Lax");
-    out
+
+    /// The `Set-Cookie` text that expires the cookie.
+    pub fn clear(&self) -> String {
+        format!("{}=; Path=/; Max-Age=0; {}", self.name, self.flags())
+    }
+
+    fn flags(&self) -> &'static str {
+        if self.secure {
+            "HttpOnly; Secure; SameSite=Lax"
+        } else {
+            "HttpOnly; SameSite=Lax"
+        }
+    }
+
+    /// The session token a request carries and whether it came from the
+    /// cookie. A `Bearer` header wins over the cookie; a malformed `Bearer`
+    /// header is not retried against the cookie.
+    pub fn token_from(&self, headers: &http::HeaderMap) -> (String, bool) {
+        if let Some(header) = headers.get(http::header::AUTHORIZATION) {
+            if let Ok(text) = header.to_str() {
+                if !text.is_empty() {
+                    let (scheme, rest) = text.split_once(' ').unwrap_or((text, ""));
+                    if scheme.eq_ignore_ascii_case("Bearer") {
+                        return (rest.trim().to_string(), false);
+                    }
+                }
+            }
+        }
+        match cookie_value(headers, self.name) {
+            Some(cookie) if !cookie.is_empty() => (cookie, true),
+            _ => (String::new(), false),
+        }
+    }
 }
 
 /// The whole seconds until `expires_at`, never below one.
@@ -528,28 +688,6 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
 }
 
 // --- HTTP --------------------------------------------------------------
-
-/// The session token a request carries and whether it came from the cookie. A
-/// `Bearer` header wins over the cookie; a malformed `Bearer` header is not
-/// retried against the cookie.
-pub fn token_from(headers: &http::HeaderMap) -> (String, bool) {
-    if let Some(header) = headers.get(http::header::AUTHORIZATION) {
-        if let Ok(text) = header.to_str() {
-            if !text.is_empty() {
-                let (scheme, rest) = text.split_once(' ').unwrap_or((text, ""));
-                if scheme.eq_ignore_ascii_case("Bearer") {
-                    return (rest.trim().to_string(), false);
-                }
-            }
-        }
-    }
-    if let Some(cookie) = cookie_value(headers, COOKIE_NAME) {
-        if !cookie.is_empty() {
-            return (cookie, true);
-        }
-    }
-    (String::new(), false)
-}
 
 /// The value of cookie `name` in the `Cookie` headers.
 fn cookie_value(headers: &http::HeaderMap, name: &str) -> Option<String> {

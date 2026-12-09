@@ -23,11 +23,11 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 use tokio::sync::Notify;
 
-use crate::admin::schedules::{Registry, RunStatus};
+use crate::admin::schedules::{Registry, RunError, RunStatus};
 use crate::admin::settings::workdir::{canonical_dir, contains, resolve_dir, LibraryRoots};
+use crate::platform::changes::Hook;
 use crate::platform::config::{Config, Resolved};
 use crate::platform::db::Db;
-use crate::platform::hooks::Hook;
 use crate::platform::identity;
 use crate::platform::tasks::{self, Job, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure};
 use crate::platform::timer::{First, Timer, When};
@@ -720,31 +720,35 @@ impl Export {
         &self,
         scheduler: &Arc<Scheduler>,
         created_by: &str,
+        priority: Priority,
     ) -> tasks::Result<(Job, bool)> {
-        let n = self.requested.fetch_add(1, Ordering::SeqCst) + 1;
         scheduler
-            .start_job(
-                &JobSpec {
-                    kind: JOB.to_string(),
-                    key: JOB.to_string(),
-                    subject: None,
-                    priority: Priority::Background,
-                    created_by: created_by.to_string(),
-                    params: None,
-                },
-                vec![NewTask::new(KIND, &format!("{JOB}:{n}"))],
-            )
+            .start_job(&spec(priority, created_by), vec![self.next_task()])
             .await
     }
 
+    /// The task of a new request.
+    fn next_task(&self) -> NewTask {
+        let n = self.requested.fetch_add(1, Ordering::SeqCst) + 1;
+        NewTask::new(KIND, &format!("{JOB}:{n}"))
+    }
+
     /// A timer pass: the job when the export is on, else the "off" status.
-    async fn tick(&self, scheduler: &Arc<Scheduler>) {
+    /// A timed pass that wrote and removed nothing leaves no history.
+    async fn tick(&self, scheduler: &Arc<Scheduler>) -> Option<Job> {
         if !self.settings().enabled {
             self.record(&Outcome::off());
-            return;
+            return None;
         }
-        if let Err(e) = self.request(scheduler, "").await {
-            tracing::warn!(error = %e, "strm export: cannot start the job");
+        match scheduler
+            .start_timed(&spec(Priority::Background, ""), vec![self.next_task()])
+            .await
+        {
+            Ok(started) => started.map(|(job, _)| job),
+            Err(e) => {
+                tracing::warn!(error = %e, "strm export: cannot start the job");
+                None
+            }
         }
     }
 
@@ -753,7 +757,7 @@ impl Export {
     }
 }
 
-impl crate::admin::settings::service::ExportCheck for Export {
+impl crate::admin::settings::service::SettingsCheck for Export {
     fn covers(&self, key: &str) -> bool {
         key.starts_with(crate::admin::settings::service::EXPORT_PREFIX)
             || key == crate::admin::settings::service::PUBLIC_URL_KEY
@@ -790,10 +794,22 @@ impl crate::admin::jobsapi::StrmStarter for Starter {
                 return Ok(None);
             }
             self.export
-                .request(&self.scheduler, created_by)
+                .request(&self.scheduler, created_by, Priority::Background)
                 .await
                 .map(Some)
         })
+    }
+}
+
+/// The export job.
+fn spec(priority: Priority, created_by: &str) -> JobSpec {
+    JobSpec {
+        kind: JOB.to_string(),
+        key: JOB.to_string(),
+        subject: None,
+        priority,
+        created_by: created_by.to_string(),
+        params: None,
     }
 }
 
@@ -819,6 +835,18 @@ pub fn register(scheduler: &Arc<Scheduler>, export: &Arc<Export>) -> tasks::Resu
                 if outcome.state == "error" {
                     return Err(TaskFailure::plain(outcome.message));
                 }
+                // A pass that changed no file leaves no history when a timer
+                // started it ([`Scheduler::start_timed`]).
+                if outcome.written + outcome.removed > 0 {
+                    rt.log(
+                        tasks::Level::Info,
+                        "wrote .strm files",
+                        vec![
+                            ("written", serde_json::json!(outcome.written)),
+                            ("removed", serde_json::json!(outcome.removed)),
+                        ],
+                    );
+                }
                 Ok(())
             })
         })
@@ -841,12 +869,39 @@ pub fn start_timer(
         true,
     );
     export.set_schedules(Arc::clone(&schedules));
+    schedules.set_runner(
+        SCHEDULE_ID,
+        run_now(Arc::clone(&export), Arc::clone(&scheduler)),
+    );
     pass_timer(export.wake_signal()).spawn(background, Some(schedules), move |_| {
         let export = Arc::clone(&export);
         let scheduler = Arc::clone(&scheduler);
         async move {
             export.tick(&scheduler).await;
         }
+    })
+}
+
+/// "Run now" for the export: a pass at `requested` for the user.
+fn run_now(export: Arc<Export>, scheduler: Arc<Scheduler>) -> crate::admin::schedules::Runner {
+    Arc::new(move |user| {
+        let (export, scheduler) = (Arc::clone(&export), Arc::clone(&scheduler));
+        Box::pin(async move {
+            if !export.settings().enabled {
+                return Err(RunError::Off(
+                    crate::platform::api::ErrorCode::ExportOff,
+                    "the .strm export is off; turn on KOWNIP_EXPORT_STRM_ENABLED first".to_string(),
+                ));
+            }
+            // One start at `requested`: a start and then a separate promote
+            // failed with "job is not active" when the pass ended between
+            // the two.
+            let started = export
+                .request(&scheduler, &user, Priority::Requested)
+                .await
+                .map_err(RunError::failed)?;
+            Ok(vec![started])
+        })
     })
 }
 

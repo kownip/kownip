@@ -43,7 +43,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use axum::body::Body;
 use axum::extract::Request;
-use axum::response::Response;
+use axum::response::{IntoResponse as _, Redirect, Response};
 use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use http::{header, HeaderMap, HeaderValue, Method, StatusCode};
@@ -196,14 +196,25 @@ impl Dav {
         }
     }
 
-    /// Registers `/dav/` (outside the session gate: it has its own auth).
+    /// Registers `/dav/` (outside the session gate: it has its own auth) and
+    /// the redirect from `/dav`, which people type into WebDAV clients.
     pub fn routes(self: &Arc<Self>, mux: &mut crate::platform::api::Mux) {
         let dav = Arc::clone(self);
-        let router = axum::routing::Router::new().fallback(move |request: Request| {
+        mux.handle(PREFIX, move |request: Request| {
             let dav = Arc::clone(&dav);
             async move { dav.handle(request).await }
         });
-        mux.handle_router(PREFIX, router);
+        let switch = Arc::clone(&self.switch);
+        mux.handle(PREFIX.trim_end_matches('/'), move || {
+            let on = switch.on();
+            async move {
+                if on {
+                    Redirect::temporary(PREFIX).into_response()
+                } else {
+                    crate::http::not_found()
+                }
+            }
+        });
     }
 
     /// Serves one `/dav/` request.

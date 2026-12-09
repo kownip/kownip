@@ -111,7 +111,7 @@ pub fn merge_series_infos(infos: &[SeriesInfo]) -> SeriesInfo {
     m
 }
 
-/// The ratings JSON column, as Go's `json.Marshal` of `[]rating` writes it.
+/// The ratings JSON column.
 fn ratings_json(ratings: &[Rating]) -> crate::catalog::Result<String> {
     #[derive(serde::Serialize)]
     struct RatingJson<'a> {
@@ -127,9 +127,8 @@ fn ratings_json(ratings: &[Rating]) -> crate::catalog::Result<String> {
             votes: r.votes,
         })
         .collect();
-    let bytes = crate::json::marshal(&rows)
-        .map_err(|e| crate::catalog::Error::Message(format!("metadata: ratings: {e}")))?;
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+    serde_json::to_string(&rows)
+        .map_err(|e| crate::catalog::Error::Message(format!("metadata: ratings: {e}")))
 }
 
 /// Turns merged info into the movie write. Title and year fall back to the

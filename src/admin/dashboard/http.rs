@@ -5,7 +5,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
 
-use axum::extract::Request;
+use axum::extract::{Request, State};
 use axum::response::Response;
 use http::StatusCode;
 use serde::Serialize;
@@ -15,7 +15,7 @@ use crate::catalog::libraries::{to_json as library_to_json, LibraryJson};
 use crate::catalog::{Library, LibraryCounts};
 use crate::platform::api::{self, Failure, Query};
 use crate::platform::tasks::RawJson;
-use crate::server::{add, Level};
+use crate::server::{self, Level};
 use crate::timestamp::Timestamp;
 
 use super::resources::Resources;
@@ -151,186 +151,170 @@ impl Handler {
 
     /// Registers the endpoint on `mux`.
     pub fn routes(self, mux: &mut api::Mux) {
-        let handler = Arc::new(self);
-        let h = Arc::clone(&handler);
-        add(
-            mux,
-            "GET /api/v1/admin/dashboard",
-            Level::Admin,
-            move |request| {
-                let h = Arc::clone(&h);
-                async move { h.get(request).await }
-            },
-        );
+        server::routes(mux, Arc::new(self)).add("GET /api/v1/admin/dashboard", Level::Admin, get);
+    }
+}
+
+pub(super) async fn get(
+    State(h): State<Arc<Handler>>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let query = Query::parse(request.uri().query().unwrap_or_default())?;
+    let job_count = parse_count(&query, "jobs")?;
+    let activity_count = parse_count(&query, "activity")?;
+
+    let now = (h.now)();
+    let mut response = ResponseJson {
+        generated_at: now,
+        unavailable: Vec::new(),
+        health: HealthJson { status: "ok" },
+        server: None,
+        libraries: None,
+        library_counts: None,
+        jobs: None,
+        activity: None,
+        resources: None,
+        metadata_providers: None,
+        streams: None,
+    };
+
+    let ping = tokio::time::timeout(PING_TIMEOUT, (h.sources.ping)()).await;
+    match ping {
+        Ok(Ok(())) => {}
+        Ok(Err(e)) => {
+            tracing::warn!(error = %e, "dashboard: database ping");
+            response.health.status = "unhealthy";
+        }
+        Err(_) => {
+            tracing::warn!("dashboard: database ping timed out");
+            response.health.status = "unhealthy";
+        }
     }
 
-    pub(crate) async fn get(&self, request: Request) -> Response {
-        let query = match Query::parse(request.uri().query().unwrap_or_default()) {
-            Ok(query) => query,
-            Err(failure) => return api::write_error(failure),
-        };
-        let job_count = match parse_count(&query, "jobs") {
-            Ok(count) => count,
-            Err(failure) => return api::write_error(failure),
-        };
-        let activity_count = match parse_count(&query, "activity") {
-            Ok(count) => count,
-            Err(failure) => return api::write_error(failure),
-        };
-
-        let now = (self.now)();
-        let mut response = ResponseJson {
-            generated_at: now,
-            unavailable: Vec::new(),
-            health: HealthJson { status: "ok" },
-            server: None,
-            libraries: None,
-            library_counts: None,
-            jobs: None,
-            activity: None,
-            resources: None,
-            metadata_providers: None,
-            streams: None,
-        };
-
-        let ping = tokio::time::timeout(PING_TIMEOUT, (self.sources.ping)()).await;
-        match ping {
-            Ok(Ok(())) => {}
-            Ok(Err(e)) => {
-                tracing::warn!(error = %e, "dashboard: database ping");
-                response.health.status = "unhealthy";
-            }
-            Err(_) => {
-                tracing::warn!("dashboard: database ping timed out");
-                response.health.status = "unhealthy";
-            }
-        }
-
-        if let Some(server) = &self.sources.server {
-            let info = server();
-            let uptime = (now.0 - info.started_at.0) / 1000;
-            response.server = Some(ServerJson {
-                name: info.name,
-                version: info.version,
-                spec_version: info.spec_version,
-                uptime_s: uptime.max(0),
-                started_at: info.started_at,
-            });
-        }
-
-        let mut counts_by_id: std::collections::HashMap<String, LibraryCounts> =
-            std::collections::HashMap::new();
-        if let Some(counts_fn) = &self.sources.library_counts {
-            match counts_fn().await {
-                Err(e) => {
-                    tracing::warn!(error = %e, "dashboard: library counts");
-                    response
-                        .unavailable
-                        .push(SECTION_LIBRARY_COUNTS.to_string());
-                }
-                Ok(counts) => {
-                    let mut items = Vec::with_capacity(counts.len());
-                    for counts in counts {
-                        items.push(LibraryCountJson {
-                            library_id: counts.library_id.clone(),
-                            movies: counts.movies,
-                            series: counts.series,
-                            seasons: counts.seasons,
-                            episodes: counts.episodes,
-                            files: counts.files,
-                            unprobed: counts.unprobed,
-                            unmatched: counts.unmatched,
-                            size_bytes: counts.size_bytes,
-                        });
-                        counts_by_id.insert(counts.library_id.clone(), counts);
-                    }
-                    response.library_counts = Some(items);
-                }
-            }
-        }
-
-        match (self.sources.libraries)().await {
-            Err(e) => {
-                tracing::warn!(error = %e, "dashboard: list libraries");
-                response.unavailable.push(SECTION_LIBRARIES.to_string());
-            }
-            Ok(libraries) => {
-                let mut items = Vec::with_capacity(libraries.len());
-                for library in &libraries {
-                    let counts = counts_by_id.get(&library.id);
-                    items.push(library_to_json(library, counts));
-                }
-                response.libraries = Some(items);
-            }
-        }
-
-        if let Some(jobs_fn) = &self.sources.jobs {
-            match jobs_fn(job_count).await {
-                Err(e) => {
-                    tracing::warn!(error = %e, "dashboard: jobs");
-                    response.unavailable.push(SECTION_JOBS.to_string());
-                }
-                Ok(summary) => {
-                    response.jobs = Some(JobsJson {
-                        running: summary.running,
-                        paused: summary.paused,
-                        queued: summary.queued,
-                        recent: summary.recent,
-                    });
-                }
-            }
-        }
-
-        let (events, dropped) = (self.sources.activity)(activity_count);
-        response.activity = Some(ActivityJson {
-            dropped,
-            recent: events,
+    if let Some(server) = &h.sources.server {
+        let info = server();
+        let uptime = (now.0 - info.started_at.0) / 1000;
+        response.server = Some(ServerJson {
+            name: info.name,
+            version: info.version,
+            spec_version: info.spec_version,
+            uptime_s: uptime.max(0),
+            started_at: info.started_at,
         });
-
-        if let Some(resources_fn) = &self.sources.resources {
-            match resources_fn().await {
-                Err(e) => {
-                    tracing::warn!(error = %e, "dashboard: resources");
-                    response.unavailable.push(SECTION_RESOURCES.to_string());
-                }
-                Ok(resources) => response.resources = Some(to_resources_json(&resources)),
-            }
-        }
-
-        if let Some(providers_fn) = &self.sources.metadata_providers {
-            match providers_fn() {
-                Err(e) => {
-                    tracing::warn!(error = %e, "dashboard: metadata providers");
-                    response
-                        .unavailable
-                        .push(SECTION_METADATA_PROVIDERS.to_string());
-                }
-                Ok(providers) => {
-                    response.metadata_providers = Some(
-                        providers
-                            .into_iter()
-                            .map(|p| MetadataProviderJson {
-                                name: p.name,
-                                configured: p.configured,
-                            })
-                            .collect(),
-                    );
-                }
-            }
-        }
-
-        if let Some(streams_fn) = &self.sources.streams {
-            match streams_fn().await {
-                Err(e) => {
-                    tracing::warn!(error = %e, "dashboard: streams");
-                    response.unavailable.push(SECTION_STREAMS.to_string());
-                }
-                Ok(streams) => response.streams = Some(streams),
-            }
-        }
-
-        api::write_json(StatusCode::OK, &response)
     }
+
+    let mut counts_by_id: std::collections::HashMap<String, LibraryCounts> =
+        std::collections::HashMap::new();
+    if let Some(counts_fn) = &h.sources.library_counts {
+        match counts_fn().await {
+            Err(e) => {
+                tracing::warn!(error = %e, "dashboard: library counts");
+                response
+                    .unavailable
+                    .push(SECTION_LIBRARY_COUNTS.to_string());
+            }
+            Ok(counts) => {
+                let mut items = Vec::with_capacity(counts.len());
+                for counts in counts {
+                    items.push(LibraryCountJson {
+                        library_id: counts.library_id.clone(),
+                        movies: counts.movies,
+                        series: counts.series,
+                        seasons: counts.seasons,
+                        episodes: counts.episodes,
+                        files: counts.files,
+                        unprobed: counts.unprobed,
+                        unmatched: counts.unmatched,
+                        size_bytes: counts.size_bytes,
+                    });
+                    counts_by_id.insert(counts.library_id.clone(), counts);
+                }
+                response.library_counts = Some(items);
+            }
+        }
+    }
+
+    match (h.sources.libraries)().await {
+        Err(e) => {
+            tracing::warn!(error = %e, "dashboard: list libraries");
+            response.unavailable.push(SECTION_LIBRARIES.to_string());
+        }
+        Ok(libraries) => {
+            let mut items = Vec::with_capacity(libraries.len());
+            for library in &libraries {
+                let counts = counts_by_id.get(&library.id);
+                items.push(library_to_json(library, counts));
+            }
+            response.libraries = Some(items);
+        }
+    }
+
+    if let Some(jobs_fn) = &h.sources.jobs {
+        match jobs_fn(job_count).await {
+            Err(e) => {
+                tracing::warn!(error = %e, "dashboard: jobs");
+                response.unavailable.push(SECTION_JOBS.to_string());
+            }
+            Ok(summary) => {
+                response.jobs = Some(JobsJson {
+                    running: summary.running,
+                    paused: summary.paused,
+                    queued: summary.queued,
+                    recent: summary.recent,
+                });
+            }
+        }
+    }
+
+    let (events, dropped) = (h.sources.activity)(activity_count);
+    response.activity = Some(ActivityJson {
+        dropped,
+        recent: events,
+    });
+
+    if let Some(resources_fn) = &h.sources.resources {
+        match resources_fn().await {
+            Err(e) => {
+                tracing::warn!(error = %e, "dashboard: resources");
+                response.unavailable.push(SECTION_RESOURCES.to_string());
+            }
+            Ok(resources) => response.resources = Some(to_resources_json(&resources)),
+        }
+    }
+
+    if let Some(providers_fn) = &h.sources.metadata_providers {
+        match providers_fn() {
+            Err(e) => {
+                tracing::warn!(error = %e, "dashboard: metadata providers");
+                response
+                    .unavailable
+                    .push(SECTION_METADATA_PROVIDERS.to_string());
+            }
+            Ok(providers) => {
+                response.metadata_providers = Some(
+                    providers
+                        .into_iter()
+                        .map(|p| MetadataProviderJson {
+                            name: p.name,
+                            configured: p.configured,
+                        })
+                        .collect(),
+                );
+            }
+        }
+    }
+
+    if let Some(streams_fn) = &h.sources.streams {
+        match streams_fn().await {
+            Err(e) => {
+                tracing::warn!(error = %e, "dashboard: streams");
+                response.unavailable.push(SECTION_STREAMS.to_string());
+            }
+            Ok(streams) => response.streams = Some(streams),
+        }
+    }
+
+    Ok(api::write_json(StatusCode::OK, &response))
 }
 
 #[derive(Serialize)]
