@@ -145,6 +145,8 @@ struct Harvest {
     covered: Vec<(u64, u64)>,
     /// By track position: the blocks by file offset.
     tracks: HashMap<usize, BTreeMap<u64, HarvestBlock>>,
+    /// About the memory of the blocks.
+    bytes: usize,
     /// Tracks a window could not keep the payloads of (over the per-window
     /// payload cap): their segments answer an error.
     unreadable: HashSet<usize>,
@@ -163,8 +165,18 @@ struct WindowSubtitles {
     tracks: Vec<(usize, media::Track)>,
 }
 
+/// The size at which the next window drops what the others left: a
+/// segment reads it again. A 24-hour ASS track has a few MB; compressed blocks
+/// can unpack to a thousand times their size.
+const MAX_HARVEST_BYTES: usize = 64 << 20;
+
 impl Harvest {
     fn add(&mut self, found: WindowSubtitles) {
+        if self.bytes > MAX_HARVEST_BYTES {
+            self.covered.clear();
+            self.tracks.clear();
+            self.bytes = 0;
+        }
         for (pos, track) in found.tracks {
             let payloads = track
                 .subtitle_payloads
@@ -181,10 +193,13 @@ impl Harvest {
             }
             let blocks = self.tracks.entry(pos).or_default();
             for (b, data) in track.subtitle_blocks.into_iter().zip(payloads) {
-                blocks.entry(b.offset).or_insert(HarvestBlock {
-                    start_ms: b.start_ms,
-                    duration_ms: b.duration_ms,
-                    data,
+                blocks.entry(b.offset).or_insert_with(|| {
+                    self.bytes += data.len() + std::mem::size_of::<HarvestBlock>();
+                    HarvestBlock {
+                        start_ms: b.start_ms,
+                        duration_ms: b.duration_ms,
+                        data,
+                    }
                 });
             }
         }
@@ -487,11 +502,8 @@ fn startup(
         let min = window.min_pts_delays.get(i).copied().unwrap_or(0);
         let shift = min.min(0).unsigned_abs();
         tl.min_pts.push(min);
-        tl.offsets.push(
-            (t.timeline_late as i64)
-                .wrapping_sub(shift as i64)
-                .wrapping_sub(t.start_shift as i64),
-        );
+        tl.offsets
+            .push(t.timeline_late as i64 - shift as i64 - t.start_shift as i64);
         tl.first_dts.push(if t.frames.is_empty() {
             0
         } else {
@@ -619,7 +631,7 @@ impl MkvLazy {
             // `start_at_first_video_frame`.
             let scale = track.media_info.timescale;
             for b in &mut track.subtitle_blocks {
-                b.start_ms = subtitle_time(tl, scale, b.start_ms as u64) as u32;
+                b.start_ms = media::frame_ticks(subtitle_time(tl, scale, b.start_ms as u64));
             }
         }
         let docs = super::extract_subtitle_docs(counters, logger, file, id, &tracks);
@@ -650,27 +662,20 @@ impl MkvLazy {
             .iter()
             .enumerate()
             .find(|(_, t)| t.media_info.media_type == media::MediaType::Video)?;
-        let scale = video.media_info.timescale as u64;
+        let scale = video.media_info.timescale;
         let offset = *tl.offsets.get(vi)?;
-        let at = |raw: u64| (raw as i64).wrapping_add(offset).max(0) as u64;
+        let at = |raw: u64| (raw as i64 + offset).max(0) as u64;
+        let at_ms = |raw: u64| media::ticks_to_milliseconds(at(raw), scale);
         let first = *self.cues.key_times.first()?;
         if scale == 0 || at(first) != 0 {
             return None;
         }
-        let bounds: Vec<u64> = self
-            .cues
-            .key_times
-            .iter()
-            .map(|&k| at(k).wrapping_mul(1000) / scale)
-            .collect();
+        let bounds: Vec<u64> = self.cues.key_times.iter().map(|&k| at_ms(k)).collect();
         if bounds.len() < 2 {
             return None;
         }
-        let mut durations: Vec<u32> = bounds
-            .windows(2)
-            .map(|p| p[1].wrapping_sub(p[0]) as u32)
-            .collect();
-        let end = at(self.cues.duration).wrapping_mul(1000) / scale;
+        let mut durations: Vec<u32> = bounds.windows(2).map(|p| (p[1] - p[0]) as u32).collect();
+        let end = at_ms(self.cues.duration);
         durations.push(end.saturating_sub(*bounds.last().unwrap()) as u32);
         Some((durations, bounds[0] as i64))
     }
@@ -852,6 +857,13 @@ impl MkvLazy {
                 track.index + 1
             )));
         }
+        let end = to.min(self.subtitle_end(tl, track));
+        let timescale = track.media_info.timescale;
+        if first_gap(&state.harvest.covered, tl, timescale, from, end).is_some() {
+            return Err(super::unavailable(
+                "the subtitle blocks made room for another segment's",
+            ));
+        }
         let Some(blocks) = state.harvest.tracks.get(&pos) else {
             return Ok(Vec::new());
         };
@@ -907,8 +919,8 @@ impl MkvLazy {
         start_ms: u64,
         end_ms: Option<u64>,
     ) -> Result<(Vec<media::Track>, WindowSubtitles)> {
-        let scale = self.cues.timescale as u64;
-        let to_ticks = |ms: u64| ms.wrapping_mul(scale) / 1000;
+        let scale = self.cues.timescale;
+        let to_ticks = |ms: u64| media::milliseconds_to_ticks(ms, scale);
         let offsets: Vec<i64> = skeleton
             .iter()
             .enumerate()
@@ -918,7 +930,7 @@ impl MkvLazy {
         let max_off = offsets.iter().copied().max().unwrap_or(0);
         let min_off = offsets.iter().copied().min().unwrap_or(0);
         // The earliest raw time any track needs (`to_ticks` rounds down).
-        let s_raw = (to_ticks(start_ms) as i64).wrapping_sub(max_off).max(0) as u64;
+        let s_raw = (to_ticks(start_ms) as i64 - max_off).max(0) as u64;
         let times = &self.cues.times;
         let at = times.iter().rposition(|&t| t <= s_raw);
         // The planner reads up to the first cue at or after the latest raw
@@ -927,8 +939,8 @@ impl MkvLazy {
         let end = match end_ms {
             None => u64::MAX,
             Some(e) => {
-                let ticks = e.wrapping_mul(scale).div_ceil(1000) as i64;
-                ticks.wrapping_sub(min_off).max(0) as u64
+                let ticks = (e * scale as u64).div_ceil(1000) as i64;
+                (ticks - min_off).max(0) as u64
             }
         };
         let end = end.min(self.cues.duration);
@@ -960,10 +972,10 @@ impl MkvLazy {
                 .filter(|(_, (t, _))| av(t))
                 .skip(1)
                 .any(|(i, (_, raw))| {
-                    let need = start.wrapping_sub(tl.offsets.get(i).copied().unwrap_or(0));
+                    let need = start - tl.offsets.get(i).copied().unwrap_or(0);
                     let first = raw.first_frame_time_offset as i64;
                     raw.frames.first().is_some_and(|f| {
-                        (f.duration as i64..scale as i64).contains(&first.wrapping_sub(need))
+                        (f.duration as i64..scale as i64).contains(&(first - need))
                     })
                 })
         };
@@ -1004,21 +1016,18 @@ impl MkvLazy {
             }
             let offset = tl.offsets.get(i).copied().unwrap_or(0);
             let floor = tl.first_dts.get(i).copied().unwrap_or(0);
-            let mut dts = (raw.first_frame_time_offset as i64).wrapping_add(offset);
+            let mut dts = raw.first_frame_time_offset as i64 + offset;
             let mut frames = raw.frames.into_iter().peekable();
             while let Some(f) = frames.peek() {
                 if dts >= floor as i64 {
                     break;
                 }
-                dts = dts.wrapping_add(f.duration as i64);
+                dts += f.duration as i64;
                 frames.next();
             }
             track.frames = frames.collect();
             track.first_frame_time_offset = dts.max(0) as u64;
-            track.total_frames_duration = track
-                .frames
-                .iter()
-                .fold(0u64, |v, f| v.wrapping_add(f.duration as u64));
+            track.total_frames_duration = track.frames.iter().map(|f| f.duration as u64).sum();
             track.frame_count = track.frames.len() as u32;
             track.key_frame_count = track.frames.iter().filter(|f| f.key_frame != 0).count() as u32;
             track.total_frames_size = track.frames.iter().map(|f| f.size as u64).sum();
@@ -1120,5 +1129,24 @@ mod harvest_tests {
         let mut unreadable: Vec<_> = h.unreadable.iter().copied().collect();
         unreadable.sort_unstable();
         assert_eq!(unreadable, vec![3, 4]);
+    }
+
+    #[test]
+    fn a_full_harvest_starts_again() {
+        let window = |from: u64, len: usize| {
+            let mut t = track(&[(from, 0)], Some(1), false);
+            t.subtitle_payloads = Some(vec![vec![0; len]]);
+            WindowSubtitles {
+                covered: (from, from + 10),
+                tracks: vec![(2, t)],
+            }
+        };
+        let mut h = Harvest::default();
+        h.add(window(0, MAX_HARVEST_BYTES));
+        h.add(window(20, 1));
+        assert_eq!(h.covered, [(20, 30)]);
+        h.add(window(40, 1));
+        assert_eq!(h.covered, [(20, 30), (40, 50)]);
+        assert_eq!(h.tracks[&2].len(), 2);
     }
 }

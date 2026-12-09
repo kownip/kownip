@@ -7,7 +7,7 @@ use crate::{
         self, AudioInfo, ByteString, Frame, MediaInfo, Packing, SubtitleBlock, Tags, Track,
         VideoInfo,
     },
-    subtitles::{Cue, Doc},
+    subtitles::{self, Cue, Doc},
 };
 use std::{collections::HashMap, io::Read};
 
@@ -194,9 +194,15 @@ impl Writer {
 /// the load of a file waits for it.
 const COMPRESSION: u32 = 3;
 
+/// The largest field stream. A frame takes about 10 bytes of it.
+const MAX_PAYLOAD: usize = 512 << 20;
+
 /// Encode a Matroska asset.
 pub fn encode_index(asset: &Asset) -> Result<Vec<u8>> {
     let payload = encode_index_payload(asset)?;
+    if payload.len() > MAX_PAYLOAD {
+        return Err(crate::error::Error::new("the index is too large"));
+    }
     let mut compressed = Vec::new();
     flate2::read::ZlibEncoder::new(&payload[..], flate2::Compression::new(COMPRESSION))
         .read_to_end(&mut compressed)
@@ -282,6 +288,23 @@ impl Reader<'_> {
         }
         Err(())
     }
+    /// A varint of at most 32 bits.
+    fn uv32(&mut self) -> PResult<u32> {
+        u32::try_from(self.uv()?).map_err(|_| ())
+    }
+    /// The count of a table whose entries take at least `min` bytes.
+    fn count(&mut self, min: usize) -> PResult<usize> {
+        let count = usize::try_from(self.uv()?).map_err(|_| ())?;
+        (count <= self.remaining() / min).then_some(count).ok_or(())
+    }
+    /// An offset, stored as the distance from `end`, and the size after it. It
+    /// leaves the end of the range in `end`.
+    fn range(&mut self, end: &mut i64) -> PResult<(u64, u32)> {
+        let offset = end.checked_add(self.iv()?).ok_or(())?;
+        let size = self.uv32()?;
+        *end = offset.checked_add(size as i64).ok_or(())?;
+        Ok((u64::try_from(offset).map_err(|_| ())?, size))
+    }
     fn iv(&mut self) -> PResult<i64> {
         let u = self.uv()?;
         Ok(((u >> 1) as i64) ^ -((u & 1) as i64))
@@ -295,6 +318,9 @@ impl Reader<'_> {
     }
     fn info(&mut self) -> PResult<(MediaInfo, bool)> {
         let media_type = media::MediaType(self.u32()?);
+        if media_type.0 as usize >= media::MEDIA_TYPE_COUNT {
+            return Err(());
+        }
         let format = self.u32()?;
         let track_id = self.u32()?;
         let timescale = self.u32()?;
@@ -390,28 +416,20 @@ impl Reader<'_> {
         let container_index = self.u32()? as i64;
         let forced = self.bool()?;
         let frames_present = self.bool()?;
-        let count = usize::try_from(self.uv()?).map_err(|_| ())?;
-        if (!frames_present && count != 0) || count > self.remaining() / 5 {
+        let count = self.count(5)?;
+        if !frames_present && count != 0 {
             return Err(());
         }
         let mut frames = Vec::with_capacity(count);
         let mut end = 0i64;
         for _ in 0..count {
-            let off = end.wrapping_add(self.iv()?);
-            if off < 0 {
-                return Err(());
-            }
-            let size = self.uv()? as u32;
-            let duration = self.uv()? as u32;
-            let pts_delay = self.uv()? as u32;
-            let key_frame = self.bool()? as u32;
-            end = off.wrapping_add(size as i64);
+            let (offset, size) = self.range(&mut end)?;
             frames.push(Frame {
-                offset: off as u64,
+                offset,
                 size,
-                duration,
-                pts_delay,
-                key_frame,
+                duration: self.uv32()?,
+                pts_delay: self.uv32()?,
+                key_frame: self.bool()? as u32,
             });
         }
         let frame_count = self.u32()?;
@@ -424,9 +442,23 @@ impl Reader<'_> {
         let timeline_late = self.u64()?;
         let ffmpeg_skew = self.u64()?;
         let edit_cut = self.bool()?;
+        // The parser bounds the times of a track, and sums and differences of
+        // them rely on it.
+        let times = [
+            first_frame_time_offset,
+            total_frames_duration,
+            start_shift,
+            timeline_late,
+            ffmpeg_skew,
+            media_info.duration,
+            media_info.full_duration,
+        ];
+        if times.iter().any(|&t| t > i64::MAX as u64 / 4) {
+            return Err(());
+        }
         let clip_start_time = self.iv()?;
         let original_clip_time = self.iv()?;
-        let clip_from_frame_offset = self.iv()? as i32;
+        let clip_from_frame_offset = i32::try_from(self.iv()?).map_err(|_| ())?;
         let clip_to = self.u32()?;
         let raw_stsd_present = self.bool()?;
         let raw_stsd = if raw_stsd_present {
@@ -436,26 +468,19 @@ impl Reader<'_> {
         };
         let subtitle_truncated = self.bool()?;
         let subtitle_blocks_present = self.bool()?;
-        let count = usize::try_from(self.uv()?).map_err(|_| ())?;
-        if (!subtitle_blocks_present && count != 0) || count > self.remaining() / 4 {
+        let count = self.count(4)?;
+        if !subtitle_blocks_present && count != 0 {
             return Err(());
         }
         let mut subtitle_blocks = Vec::with_capacity(count);
         end = 0;
         for _ in 0..count {
-            let off = end.wrapping_add(self.iv()?);
-            if off < 0 {
-                return Err(());
-            }
-            let size = self.uv()? as u32;
-            let start_ms = self.uv()? as u32;
-            let duration_ms = self.uv()? as u32;
-            end = off.wrapping_add(size as i64);
+            let (offset, size) = self.range(&mut end)?;
             subtitle_blocks.push(SubtitleBlock {
-                offset: off as u64,
+                offset,
                 size,
-                start_ms,
-                duration_ms,
+                start_ms: self.uv32()?,
+                duration_ms: self.uv32()?,
             });
         }
         Ok((
@@ -494,17 +519,14 @@ impl Reader<'_> {
         ))
     }
     fn docs(&mut self) -> PResult<HashMap<usize, Doc>> {
-        let count = usize::try_from(self.uv()?).map_err(|_| ())?;
-        if count > self.remaining() / 2 {
-            return Err(());
-        }
+        let count = self.count(4)?;
         let mut docs = HashMap::new();
         for _ in 0..count {
-            let key = self.iv()? as usize;
+            let key = usize::try_from(self.iv()?).map_err(|_| ())?;
             let header = self.bytes()?;
             let duration_ms = self.uv()?;
-            let count = usize::try_from(self.uv()?).map_err(|_| ())?;
-            if count > self.remaining() / 4 {
+            let count = self.count(4)?;
+            if count > subtitles::MAX_EVENTS {
                 return Err(());
             }
             let mut cues = Vec::with_capacity(count);
@@ -534,15 +556,13 @@ impl Reader<'_> {
         let doc_type = self.bytes()?;
         let present = self.bool()?;
         let count = usize::try_from(self.uv()?).map_err(|_| ())?;
-        if count > self.remaining() {
-            return Err(());
-        }
         let mut tracks = Vec::new();
         let mut tracks_detail = Vec::new();
         if present {
-            tracks.reserve(count);
-            tracks_detail.reserve(count);
             for _ in 0..count {
+                if media::track_count_exceeded(tracks.len()) {
+                    return Err(());
+                }
                 let (track, presence) = self.track()?;
                 tracks.push(track);
                 tracks_detail.push(presence);
@@ -581,6 +601,12 @@ impl Reader<'_> {
         })
     }
 }
+fn inflate(data: &[u8], limit: usize) -> PResult<Vec<u8>> {
+    let mut raw = Vec::new();
+    let mut decoder = flate2::read::ZlibDecoder::new(data).take(limit as u64 + 1);
+    decoder.read_to_end(&mut raw).map_err(|_| ())?;
+    (raw.len() <= limit).then_some(raw).ok_or(())
+}
 /// Any invalid or stale index is a cache miss.
 pub fn decode_index(blob: &[u8]) -> Result<Asset> {
     fn decode(blob: &[u8]) -> PResult<Asset> {
@@ -597,9 +623,7 @@ pub fn decode_index(blob: &[u8]) -> Result<Asset> {
         if size != payload.len() || crc32fast::hash(payload) != crc {
             return Err(());
         }
-        let mut decoder = flate2::read::ZlibDecoder::new(payload);
-        let mut raw = Vec::new();
-        decoder.read_to_end(&mut raw).map_err(|_| ())?;
+        let raw = inflate(payload, MAX_PAYLOAD)?;
         let mut reader = Reader { buf: &raw, off: 0 };
         let asset = reader.asset()?;
         if reader.remaining() != 0 {
@@ -668,9 +692,8 @@ mod tests {
             .unwrap_err()
             .is(&ERR_INDEX_UNSUPPORTED));
     }
-    #[test]
-    fn rejects_corrupt_headers_and_payloads() {
-        let asset = Asset {
+    fn asset(tracks: Vec<Track>) -> Asset {
+        Asset {
             id: "a".into(),
             version: String::new(),
             file_size: 123,
@@ -681,14 +704,57 @@ mod tests {
             has_stss: false,
             format: media::FormatId::MKV,
             doc_type: b"matroska".to_vec(),
-            tracks: vec![],
+            tracks,
             duration_millis: 0,
             subtitle: None,
             subtitle_docs: HashMap::new(),
             index_presence: Default::default(),
             mkv_lazy: None,
+        }
+    }
+    #[test]
+    fn rejects_numbers_the_parser_cannot_make() {
+        let track = Track {
+            frames: vec![
+                Frame {
+                    offset: 100,
+                    size: 5,
+                    duration: 20,
+                    ..Default::default()
+                };
+                2
+            ],
+            total_frames_duration: 40,
+            ..Default::default()
         };
-        let good = encode_index(&asset).unwrap();
+        let decodes = |tracks| {
+            let blob = encode_index(&asset(tracks)).unwrap();
+            decode_index(&blob).is_ok()
+        };
+        assert!(decodes(vec![track.clone(); 65]));
+        assert!(!decodes(vec![track.clone(); 66]));
+        let changed = |f: &dyn Fn(&mut Track)| {
+            let mut t = track.clone();
+            f(&mut t);
+            decodes(vec![t])
+        };
+        assert!(changed(&|_| ()));
+        assert!(!changed(
+            &|t| t.media_info.media_type = media::MediaType::None
+        ));
+        assert!(!changed(&|t| t.total_frames_duration = u64::MAX));
+        assert!(!changed(&|t| t.first_frame_time_offset = u64::MAX));
+        assert!(!changed(&|t| t.start_shift = 1 << 62));
+        assert!(!changed(&|t| t.frames[1].offset = i64::MAX as u64));
+        assert!(!changed(&|t| t.frames[0].offset = u64::MAX));
+
+        let zeros = crate::mkv::repack::zlib(&[0; 1000]);
+        assert!(inflate(&zeros, 1000).is_ok());
+        assert!(inflate(&zeros, 999).is_err());
+    }
+    #[test]
+    fn rejects_corrupt_headers_and_payloads() {
+        let good = encode_index(&asset(vec![])).unwrap();
         assert_eq!(decode_index(&good).unwrap().id, "a");
         for i in [0, 8, 10, 12, 16, 20] {
             let mut bad = good.clone();

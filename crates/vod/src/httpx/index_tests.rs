@@ -464,7 +464,7 @@ fn close_finishes_the_save_and_its_load_hook() {
     }
 }
 
-fn sample_index_asset() -> Asset {
+pub(super) fn sample_index_asset() -> Asset {
     Asset {
         id: "a.mkv".into(),
         version: String::new(),

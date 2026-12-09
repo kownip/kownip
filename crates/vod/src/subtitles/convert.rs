@@ -228,7 +228,7 @@ struct Event {
 }
 /// The events of one track. A block has one line; a file can put 16 MB of
 /// shortest lines in it.
-const MAX_EVENTS: usize = 10 * super::MAX_CUES;
+pub(crate) const MAX_EVENTS: usize = 10 * super::MAX_CUES;
 
 pub fn from_ass_blocks(blocks: &[Block]) -> Doc {
     let mut events = Vec::new();

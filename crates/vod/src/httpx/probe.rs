@@ -206,7 +206,7 @@ impl AttachmentReader {
         Ok(n)
     }
     pub fn read_to_end(&mut self) -> Result<Vec<u8>> {
-        let mut out = Vec::with_capacity(self.size.max(0) as usize);
+        let mut out = Vec::new();
         let mut buf = vec![0; 64 << 10];
         loop {
             let n = self.read(&mut buf)?;

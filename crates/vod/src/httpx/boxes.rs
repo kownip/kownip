@@ -6,31 +6,28 @@ pub struct BoxInfo<'a> {
     pub payload: &'a [u8],
 }
 
-pub fn walk_boxes(mut buf: &[u8]) -> Vec<BoxInfo<'_>> {
-    let mut boxes = Vec::new();
-    while buf.len() >= 8 {
-        let mut size = u32::from_be_bytes(buf[..4].try_into().unwrap()) as u64;
-        let kind = buf[4..8].try_into().unwrap();
+/// The complete boxes at the start of `buf`.
+pub fn walk_boxes(mut buf: &[u8]) -> impl Iterator<Item = BoxInfo<'_>> {
+    std::iter::from_fn(move || {
+        let mut size = u32::from_be_bytes(buf.get(..4)?.try_into().unwrap()) as u64;
+        let kind = buf.get(4..8)?.try_into().unwrap();
         let mut header = 8;
         if size == 1 {
-            if buf.len() < 16 {
-                break;
-            }
-            size = u64::from_be_bytes(buf[8..16].try_into().unwrap());
+            size = u64::from_be_bytes(buf.get(8..16)?.try_into().unwrap());
             header = 16;
         } else if size == 0 {
             size = buf.len() as u64;
         }
         if size < header || size > buf.len() as u64 {
-            break;
+            return None;
         }
-        boxes.push(BoxInfo {
+        let (this, rest) = buf.split_at(size as usize);
+        buf = rest;
+        Some(BoxInfo {
             kind,
-            payload: &buf[header as usize..size as usize],
-        });
-        buf = &buf[size as usize..];
-    }
-    boxes
+            payload: &this[header as usize..],
+        })
+    })
 }
 
 pub fn find_box(buf: &[u8], wanted: &[u8; 4], containers: &[[u8; 4]], depth: usize) -> bool {
@@ -59,6 +56,6 @@ mod tests {
         ];
         assert!(find_box(&bytes, b"stss", &[*b"trak"], 0));
         assert!(!find_box(&bytes, b"stss", &[], 0));
-        assert!(walk_boxes(&bytes[..12]).is_empty());
+        assert!(walk_boxes(&bytes[..12]).next().is_none());
     }
 }

@@ -221,10 +221,7 @@ pub fn load_container_tracks(
     let mut has_stss = false;
     if !is_mkv {
         for part in &parts {
-            if super::walk_boxes(part)
-                .iter()
-                .any(|b| b.kind == *b"mvhd" || b.kind == *b"trak")
-            {
+            if super::walk_boxes(part).any(|b| b.kind == *b"mvhd" || b.kind == *b"trak") {
                 has_stss =
                     super::find_box(part, b"stss", &[*b"trak", *b"mdia", *b"minf", *b"stbl"], 0);
                 moov = part.clone();

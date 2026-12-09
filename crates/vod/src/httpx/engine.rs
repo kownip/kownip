@@ -826,32 +826,17 @@ impl Engine {
         }
     }
     /// Read exactly one span through the held lease, so versions cannot mix.
-    pub fn sample_buffer(
-        &self,
-        lease: &AssetLease,
-        groups: &[&[crate::media::Frame]],
-    ) -> Result<(Vec<u8>, u64)> {
-        let asset = lease.asset();
-        if !asset.frame_window.is_empty() {
-            return Ok((asset.frame_window.clone(), 0));
-        }
-        if !asset.data.is_empty() {
-            return Ok((asset.data.clone(), 0));
-        }
-        let Some((lo, hi)) = super::sample_span(groups) else {
-            return Ok((Vec::new(), 0));
-        };
-        match self.counters.read_at(lease.file(), lo, hi - lo, true, 0) {
-            Ok(buf) => Ok((buf, lo)),
-            Err(error) if error.is(&source::ERR_CHANGED) => {
-                self.cache.invalidate(&asset.id);
-                Err(super::unavailable(format!(
-                    "source changed while reading {:?}",
-                    asset.id
-                )))
-            }
-            Err(error) => Err(error),
-        }
+    fn read_samples(&self, lease: &AssetLease, (lo, hi): (u64, u64)) -> Result<Vec<u8>> {
+        self.counters
+            .read_at(lease.file(), lo, hi - lo, true, 0)
+            .map_err(|error| {
+                if !error.is(&source::ERR_CHANGED) {
+                    return error;
+                }
+                let id = &lease.asset().id;
+                self.cache.invalidate(id);
+                super::unavailable(format!("source changed while reading {id:?}"))
+            })
     }
 
     /// The bytes of one segment's frames and their base, for `sample_frame`.
@@ -864,7 +849,27 @@ impl Engine {
         sliced: &mut [(Vec<crate::media::Frame>, u64, u32)],
     ) -> Result<(Vec<u8>, u64)> {
         let groups: Vec<_> = sliced.iter().map(|(f, _, _)| f.as_slice()).collect();
-        let (mut src, base) = self.sample_buffer(lease, &groups)?;
+        let ranges = super::sample_ranges(&groups)?;
+        let (mut src, base) = match ranges[..] {
+            [] => (Vec::new(), 0),
+            [range] => (self.read_samples(lease, range)?, range.0),
+            _ => {
+                let mut src = Vec::new();
+                for &(lo, hi) in &ranges {
+                    let part = self.read_samples(lease, (lo, hi))?;
+                    if part.len() as u64 != hi - lo {
+                        return Err(super::not_found(format!(
+                            "frames at offset {lo} beyond the end of the file"
+                        )));
+                    }
+                    src.extend_from_slice(&part);
+                }
+                for (frames, _, _) in sliced.iter_mut() {
+                    super::move_frames(&ranges, frames);
+                }
+                (src, 0)
+            }
+        };
         let mut room = crate::media::MAX_UNPACKED_SEGMENT;
         for (track, (frames, _, _)) in tracks.iter().zip(sliced) {
             let packing = &track.media_info.packing;
@@ -1256,9 +1261,9 @@ mod tests {
             .unwrap();
         engine.invalidate("avc_aac.mp4");
         assert_eq!(tracker.closes(), 0);
-        let (buffer, base) = engine
-            .sample_buffer(&lease, &[std::slice::from_ref(&frame)])
-            .unwrap();
+        let mut sliced = [(vec![frame], 0, 0)];
+        let tracks = &lease.asset().tracks[..1];
+        let (buffer, base) = engine.segment_samples(&lease, tracks, &mut sliced).unwrap();
         assert_eq!(base, frame.offset);
         assert_eq!(buffer.len(), frame.size as usize);
         assert_eq!(

@@ -877,7 +877,9 @@ pub(super) fn parse_metadata(
     let raw =
         parse_tracks(&parts[SECTION_TRACKS]).map_err(|e| wrap("mkv_metadata_parse: tracks", e))?;
     let tracks = build_tracks(&raw, timescale, duration, p, src)?;
-    let cues = parse_cues(&parts[SECTION_CUES]).map_err(|e| wrap("mkv_metadata_parse: cues", e))?;
+    let mut cues =
+        parse_cues(&parts[SECTION_CUES]).map_err(|e| wrap("mkv_metadata_parse: cues", e))?;
+    cues.retain(|c| !media::timeline_exceeded(c.time, timescale));
     let mut layout = FileLayout::default();
     if parts[SECTION_LAYOUT].len() == 16 {
         layout.position_reference =

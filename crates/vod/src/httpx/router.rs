@@ -397,14 +397,11 @@ impl TrackSelection {
 fn skip_dash(s: &[u8]) -> &[u8] {
     s.strip_prefix(b"-").unwrap_or(s)
 }
+/// The number at the start of `s`. It is `None` over 32 bits: the reference cuts
+/// it to 32 bits, and a request for segment 4294967297 gets segment 1.
 fn uint_token(s: &[u8]) -> Option<(u32, &[u8])> {
     let n = s.iter().take_while(|b| b.is_ascii_digit()).count();
-    if n == 0 {
-        return None;
-    }
-    let value = s[..n].iter().fold(0u32, |v, b| {
-        v.wrapping_mul(10).wrapping_add((b - b'0') as u32)
-    });
+    let value = std::str::from_utf8(&s[..n]).ok()?.parse().ok()?;
     Some((value, &s[n..]))
 }
 pub fn parse_segment_index(input: &[u8]) -> Result<(u32, &[u8])> {
@@ -418,7 +415,9 @@ pub fn parse_segment_index(input: &[u8]) -> Result<(u32, &[u8])> {
         let (shift, r) = uint_token(r)
             .filter(|x| x.0 > 0)
             .ok_or_else(|| bad_request("failed to parse segment index shift"))?;
-        segment = segment.wrapping_add(shift);
+        segment = segment
+            .checked_add(shift)
+            .ok_or_else(|| bad_request("failed to parse segment index shift"))?;
         rest = skip_dash(r);
     }
     Ok((segment, rest))
@@ -465,7 +464,11 @@ pub fn parse_track_tokens<'a>(mut s: &'a [u8], selection: &mut TrackSelection) -
                 selection.masks = Default::default();
             }
             s = &s[1..];
-            let (index, rest) = uint_token(s).unwrap_or((0, s));
+            let (index, rest) = if s.first().is_some_and(u8::is_ascii_digit) {
+                uint_token(s).ok_or_else(|| bad_request("the track number is too large"))?
+            } else {
+                (0, s)
+            };
             s = rest;
             if index == 0 {
                 media::track_mask_set_all(&mut selection.masks[mt]);
@@ -496,6 +499,18 @@ mod token_tests {
         );
         assert!(parse_segment_index(b"-0-v1").is_err());
         assert!(parse_segment_index(b"-1-i0").is_err());
+        // 2^32 + 1 is not 1.
+        assert!(parse_segment_index(b"-4294967295-v1").is_ok());
+        assert!(parse_segment_index(b"-4294967297-v1").is_err());
+        assert!(parse_segment_index(b"-4294967295-i4294967295").is_err());
+        let mut selection = TrackSelection::new(false);
+        for tokens in [
+            &b"v4294967297"[..],
+            b"da4294967297",
+            b"a99999999999999999999",
+        ] {
+            assert!(parse_track_tokens(tokens, &mut selection).is_err());
+        }
         assert_eq!(parse_clip_index(b"c2-v1").unwrap(), (1, b"v1".as_slice()));
         assert!(parse_clip_index(b"c0").is_err());
     }

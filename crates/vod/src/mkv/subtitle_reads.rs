@@ -263,7 +263,7 @@ fn cued_blocks(
     // relative time, which the read checks equals the CueTime) in ms,
     // rounded down: the same value picks the cue here.
     let timescale = md.timescale;
-    let cued: Vec<_> = all
+    let mut cued: Vec<_> = all
         .into_iter()
         .filter(|c| match select {
             Select::All => true,
@@ -272,6 +272,16 @@ fn cued_blocks(
             }
         })
         .collect();
+    // In file order, the parser keeps `MAX_SUBTITLE_BLOCKS` of a track and the
+    // next one says that there are more: the others need no read.
+    cued.sort_by_key(|c| (c.cluster_pos, c.relative_pos));
+    cued.dedup_by_key(|c| (c.cluster_pos, c.relative_pos));
+    let mut counts = std::collections::HashMap::new();
+    cued.retain(|c| {
+        let count = counts.entry(c.track).or_insert(0);
+        *count += 1;
+        *count <= MAX_SUBTITLE_BLOCKS + 1
+    });
     let reference = md.layout.position_reference;
     // Cluster start -> (payload start, Timestamp).
     let mut clusters = std::collections::BTreeMap::new();

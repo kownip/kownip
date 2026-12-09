@@ -123,7 +123,12 @@ impl Engine {
                 "no video stream was selected for transcoding",
             ));
         };
-        if video.media_info.video.is_none() {
+        if !video
+            .media_info
+            .video
+            .as_ref()
+            .is_some_and(|v| v.height != 0)
+        {
             return Err(super::not_found(
                 "no video stream was selected for transcoding",
             ));
@@ -836,11 +841,11 @@ pub(super) fn asset_version(asset: &super::Asset) -> String {
 /// (k+1)*D)` clamped to `total_ms`. `None` means k is not a segment of the
 /// stream.
 pub fn transcode_window(total_ms: u64, segment_ms: u64, k: u32) -> Option<(u64, u64)> {
-    if segment_ms == 0 || u64::from(k) >= total_ms.wrapping_add(segment_ms - 1) / segment_ms {
+    if segment_ms == 0 || u64::from(k) >= total_ms.div_ceil(segment_ms) {
         return None;
     }
-    let start = u64::from(k).wrapping_mul(segment_ms);
-    let end = start.wrapping_add(segment_ms).min(total_ms);
+    let start = u64::from(k) * segment_ms;
+    let end = (start + segment_ms).min(total_ms);
     Some((start, end))
 }
 

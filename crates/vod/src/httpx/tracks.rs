@@ -14,28 +14,22 @@ pub fn rescale_track(track: &mut media::Track, new_timescale: u32, pts_delay: u3
             track.media_info.media_type,
             media::MediaType::Video | media::MediaType::Audio
         );
-    let declared = media::rescale_time(
-        dts.wrapping_add(track.total_frames_duration),
-        cur,
-        new_timescale,
-    )
-    .wrapping_sub(clip_start);
+    let end = dts + track.total_frames_duration;
+    let declared = media::rescale_time(end, cur, new_timescale) - clip_start;
     track.total_frames_duration = 0;
     for frame in &mut track.frames {
-        let pts = dts.wrapping_add(frame.pts_delay as u64);
+        let pts = dts + frame.pts_delay as u64;
         let scaled_pts = media::rescale_time(pts, cur, new_timescale);
-        frame.pts_delay = scaled_pts
-            .wrapping_sub(scaled_dts)
-            .wrapping_add(pts_delay as u64) as u32;
-        dts = dts.wrapping_add(frame.duration as u64);
+        frame.pts_delay = media::frame_ticks(scaled_pts - scaled_dts + pts_delay as u64);
+        dts += frame.duration as u64;
         let next = media::rescale_time(dts, cur, new_timescale);
-        frame.duration = next.wrapping_sub(scaled_dts) as u32;
+        frame.duration = media::frame_ticks(next - scaled_dts);
         scaled_dts = next;
     }
     track.total_frames_duration = if skeleton {
         declared
     } else {
-        scaled_dts.wrapping_sub(clip_start)
+        scaled_dts - clip_start
     };
     let info = &mut track.media_info;
     info.duration = media::rescale_time(info.duration, cur, new_timescale);
@@ -44,14 +38,12 @@ pub fn rescale_track(track: &mut media::Track, new_timescale: u32, pts_delay: u3
         return Err(super::not_found("full duration is zero following rescale"));
     }
     if info.media_type == media::MediaType::Video {
+        let ticks = |t: u32| media::frame_ticks(media::rescale_time(t as u64, cur, new_timescale));
         if info.min_frame_duration != 0 {
-            info.min_frame_duration =
-                (media::rescale_time(info.min_frame_duration as u64, cur, new_timescale) as u32)
-                    .max(1);
+            info.min_frame_duration = ticks(info.min_frame_duration).max(1);
         }
         if let Some(video) = info.video.as_mut() {
-            video.initial_pts_delay =
-                media::rescale_time(video.initial_pts_delay as u64, cur, new_timescale) as u32;
+            video.initial_pts_delay = ticks(video.initial_pts_delay);
         }
     }
     info.timescale = new_timescale;
@@ -343,12 +335,11 @@ pub fn presentation_origin_millis(tracks: &[media::Track]) -> u64 {
     let mut dts = v.first_frame_time_offset;
     let mut first = u64::MAX;
     for f in v.frames.iter().take(32) {
-        first = first.min(dts.wrapping_add(f.pts_delay as u64));
-        dts = dts.wrapping_add(f.duration as u64);
+        first = first.min(dts + f.pts_delay as u64);
+        dts += f.duration as u64;
     }
     media::rescale_time(
-        first
-            .wrapping_add(v.start_shift)
+        (first + v.start_shift)
             .saturating_sub(v.timeline_late)
             .saturating_sub(v.ffmpeg_skew),
         v.media_info.timescale,
@@ -365,8 +356,7 @@ pub fn track_set_end_millis(tracks: &[media::Track]) -> u64 {
         .iter()
         .map(|t| {
             media::rescale_time(
-                t.first_frame_time_offset
-                    .wrapping_add(t.total_frames_duration),
+                t.first_frame_time_offset + t.total_frames_duration,
                 t.media_info.timescale,
                 1000,
             )
@@ -389,10 +379,9 @@ pub fn timeline_total_millis(segment_ms: u64, tracks: &[media::Track]) -> u64 {
         .iter()
         .filter(|t| !t.frames.is_empty())
         .map(|t| {
-            let start = t
-                .first_frame_time_offset
-                .wrapping_add(t.total_frames_duration)
-                .wrapping_sub(t.frames.last().map_or(0, |f| f.duration as u64));
+            let last = t.frames.last().map_or(0, |f| f.duration as u64);
+            // The total of a stored index is not checked against its frames.
+            let start = t.first_frame_time_offset + t.total_frames_duration.saturating_sub(last);
             media::rescale_time(start, t.media_info.timescale, 1000)
         })
         .max();
@@ -402,10 +391,12 @@ pub fn timeline_total_millis(segment_ms: u64, tracks: &[media::Track]) -> u64 {
     }
 }
 
-/// Synthesize the single-clip timeline used by local-file manifests.
-pub fn clip_timing(duration_millis: u64) -> media::ClipTiming {
-    let total = duration_millis as u32;
-    media::ClipTiming {
+/// Synthesize the single-clip timeline used by local-file manifests. A clip has
+/// 32 bits of ms (49 days).
+pub fn clip_timing(duration_millis: u64) -> Result<media::ClipTiming> {
+    let total =
+        u32::try_from(duration_millis).map_err(|_| super::not_found("the file is too long"))?;
+    Ok(media::ClipTiming {
         durations: vec![total],
         times: vec![0],
         original_times: vec![0],
@@ -413,7 +404,7 @@ pub fn clip_timing(duration_millis: u64) -> media::ClipTiming {
         total_duration: total as u64,
         first_time: 0,
         ..Default::default()
-    }
+    })
 }
 
 pub fn manifest_durations(
@@ -422,7 +413,7 @@ pub fn manifest_durations(
 ) -> Result<crate::segment::SegmentDurations> {
     crate::segment::estimate_for_set(
         conf,
-        clip_timing(duration_millis),
+        clip_timing(duration_millis)?,
         false,
         0,
         crate::segment::SequenceInfo::default(),
@@ -450,6 +441,12 @@ mod timeline_total_tests {
         t
     }
 
+    #[test]
+    fn a_clip_has_32_bits_of_ms() {
+        let last = u32::MAX as u64;
+        assert_eq!(clip_timing(last).unwrap().total_duration, last);
+        assert!(clip_timing(last + 1).is_err());
+    }
     #[test]
     fn drops_a_trailing_segment_that_no_frame_starts_in() {
         // The last frame starts at 11990 and ends at 12020, just past the

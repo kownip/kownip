@@ -67,6 +67,8 @@ mod logging_tests;
 mod event_tests;
 
 #[cfg(test)]
+mod hostile_tests;
+#[cfg(test)]
 mod request_tests;
 
 #[cfg(test)]

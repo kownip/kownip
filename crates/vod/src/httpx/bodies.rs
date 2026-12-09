@@ -60,7 +60,7 @@ impl Engine {
             super::clip_timing(super::timeline_total_millis(
                 self.segment_conf.segment_duration,
                 &tracks,
-            )),
+            ))?,
             false,
             0,
             seq,
@@ -77,7 +77,7 @@ impl Engine {
                     .frames
                     .iter()
                     .map(|f| media::Frame {
-                        size: f.size.wrapping_add(stripped),
+                        size: f.size + stripped,
                         ..*f
                     })
                     .collect(),
@@ -721,7 +721,7 @@ pub fn key_frame_grid(tracks: &[media::Track]) -> Option<(Vec<u32>, i64)> {
     let video = tracks
         .iter()
         .find(|t| t.media_info.media_type == media::MediaType::Video)?;
-    let scale = video.media_info.timescale as u64;
+    let scale = video.media_info.timescale;
     // A leading empty edit shifts the track; the reference does not align then.
     if scale == 0 || video.frames.is_empty() || video.first_frame_time_offset != 0 {
         return None;
@@ -730,19 +730,17 @@ pub fn key_frame_grid(tracks: &[media::Track]) -> Option<(Vec<u32>, i64)> {
     let mut time = video.first_frame_time_offset;
     for frame in &video.frames {
         if frame.key_frame != 0 {
-            bounds.push(time.wrapping_mul(1000) / scale);
+            bounds.push(media::ticks_to_milliseconds(time, scale));
         }
-        time = time.wrapping_add(frame.duration as u64);
+        time += frame.duration as u64;
     }
     if bounds.len() < 2 {
         return None;
     }
-    let mut durations = Vec::with_capacity(bounds.len());
-    for pair in bounds.windows(2) {
-        durations.push(pair[1].wrapping_sub(pair[0]) as u32);
-    }
-    durations.push((time.wrapping_mul(1000) / scale).wrapping_sub(*bounds.last().unwrap()) as u32);
-    Some((durations, bounds[0] as i64))
+    let first = bounds[0] as i64;
+    bounds.push(media::ticks_to_milliseconds(time, scale));
+    let durations = bounds.windows(2).map(|b| (b[1] - b[0]) as u32).collect();
+    Some((durations, first))
 }
 
 pub fn slice_frames(
@@ -757,7 +755,7 @@ pub fn slice_frames(
     let mut empty_dts = None;
     for (index, frame) in track.frames.iter().enumerate() {
         let start = dts;
-        dts = dts.wrapping_add(frame.duration as u64);
+        dts += frame.duration as u64;
         if start >= start_tick && empty_dts.is_none() {
             empty_dts = Some(start);
         }
@@ -805,7 +803,7 @@ impl Engine {
     ) -> Option<(u64, u64)> {
         let (durations, offset) = grid.map_or((None, 0), |(d, o)| (Some(d), o));
         let aligned = durations.is_some();
-        let mut timing = super::clip_timing(total_millis);
+        let mut timing = super::clip_timing(total_millis).ok()?;
         timing.total_duration = total_millis;
         let params = crate::segment::ClipRangesParams {
             conf: &self.segment_conf,
@@ -914,7 +912,7 @@ impl Engine {
                 super::not_found("no matching streams were found, probably invalid segment index")
             })?;
         let tracks = self.segment_tracks(route, lease, tracks, start, end)?;
-        let start = start.wrapping_mul(route.desc.timescale as u64) / 1000;
+        let start = media::milliseconds_to_ticks(start, route.desc.timescale);
         // The last segment takes every remaining frame, as the reference's
         // (`last_segment_end` ULLONG_MAX, ngx_http_vod_module.c:1625):
         // `segment_range` ends an aligned set's last one at the total only for
@@ -923,7 +921,7 @@ impl Engine {
         let end = if end >= total_millis {
             u64::MAX
         } else {
-            end.wrapping_mul(route.desc.timescale as u64) / 1000
+            media::milliseconds_to_ticks(end, route.desc.timescale)
         };
         let mut sliced: Vec<_> = tracks.iter().map(|t| slice_frames(t, start, end)).collect();
         let (src, base) = self.segment_samples(lease, &tracks, &mut sliced)?;
@@ -941,16 +939,13 @@ impl Engine {
                 } else {
                     0
                 };
+            // A segment can start at a frame that presents before the file's
+            // first one; its time is the start.
             let presentation = frames.first().map_or(0, |f| {
-                dts.wrapping_add(f.pts_delay as u64)
-                    .wrapping_sub(initial as u64)
+                (dts + f.pts_delay as u64).saturating_sub(initial as u64)
             });
-            let total_size = frames
-                .iter()
-                .fold(0u64, |v, f| v.wrapping_add(f.size as u64));
-            let total_duration = frames
-                .iter()
-                .fold(0u64, |v, f| v.wrapping_add(f.duration as u64));
+            let total_size = frames.iter().map(|f| f.size as u64).sum();
+            let total_duration = frames.iter().map(|f| f.duration as u64).sum();
             presentations.push(presentation);
             initials.push(initial);
             fragment_tracks.push(mp4::FragmentTrack {
@@ -1016,24 +1011,15 @@ pub fn video_key_frame_bitrate(asset: &Asset, track: &media::Track) -> u32 {
     if keys.is_empty() {
         return 0;
     }
-    let scale = track.media_info.timescale as u64;
+    let count = keys.len() as u64;
+    let scale = track.media_info.timescale;
     let full = track.media_info.full_duration;
     if keys.iter().all(|f| f.size == keys[0].size) {
-        return (u64::from(keys[0].size)
-            .wrapping_mul(keys.len() as u64)
-            .wrapping_mul(scale)
-            .wrapping_mul(8)
-            / full) as u32;
+        return media::bitrate(keys[0].size as u64 * count, full, scale);
     }
-    let samples = keys.len().min(1000);
-    let total = keys[..samples]
-        .iter()
-        .fold(0u64, |sum, f| sum.wrapping_add(f.size as u64));
-    (total
-        .wrapping_mul(keys.len() as u64)
-        .wrapping_mul(scale)
-        .wrapping_mul(8)
-        / (samples as u64).wrapping_mul(full)) as u32
+    let samples = count.min(1000);
+    let total: u64 = keys.iter().take(1000).map(|f| f.size as u64).sum();
+    media::bitrate(total * count, samples * full, scale)
 }
 
 pub fn hls_tracks(asset: &Asset, tracks: &[media::Track]) -> Vec<crate::hls::Track> {
@@ -1172,7 +1158,7 @@ impl Engine {
         };
         let durations = crate::segment::estimate_for_set(
             &self.segment_conf,
-            super::clip_timing(total),
+            super::clip_timing(total)?,
             false,
             0,
             seq,
@@ -1223,8 +1209,7 @@ impl Engine {
                 let mut info = track.media_info.clone();
                 let mut total_frames_duration = track.total_frames_duration;
                 if track.first_frame_time_offset != 0 {
-                    total_frames_duration =
-                        total_frames_duration.wrapping_add(track.first_frame_time_offset);
+                    total_frames_duration += track.first_frame_time_offset;
                     info.duration_millis = super::timeline_total_millis(
                         self.segment_conf.segment_duration,
                         std::slice::from_ref(track),
@@ -1345,8 +1330,8 @@ impl Engine {
                 super::not_found("no matching streams were found, probably invalid segment index")
             })?;
         let tracks = self.segment_tracks(route, lease, tracks, start, end)?;
-        let start = start.wrapping_mul(route.desc.timescale as u64) / 1000;
-        let end = end.wrapping_mul(route.desc.timescale as u64) / 1000;
+        let start = media::milliseconds_to_ticks(start, route.desc.timescale);
+        let end = media::milliseconds_to_ticks(end, route.desc.timescale);
         let mut sliced: Vec<_> = tracks.iter().map(|t| slice_frames(t, start, end)).collect();
         let (src, base) = self.segment_samples(lease, &tracks, &mut sliced)?;
         let read = |f: &media::Frame| -> Result<Vec<u8>> {
@@ -1462,8 +1447,8 @@ impl Engine {
         let track = &tracks[0];
         let mut sliced = [slice_frames(
             track,
-            start.wrapping_mul(route.desc.timescale as u64) / 1000,
-            end.wrapping_mul(route.desc.timescale as u64) / 1000,
+            media::milliseconds_to_ticks(start, route.desc.timescale),
+            media::milliseconds_to_ticks(end, route.desc.timescale),
         )];
         let (src, base) = self.segment_samples(lease, &tracks, &mut sliced)?;
         let [(frames, dts, _)] = sliced;
@@ -1704,7 +1689,7 @@ mod tests {
             assert_eq!(got, content_type);
             let boxes = super::super::walk_boxes(&body);
             assert_eq!(
-                boxes.iter().map(|b| b.kind).collect::<Vec<_>>(),
+                boxes.map(|b| b.kind).collect::<Vec<_>>(),
                 [*b"ftyp", *b"moov"]
             );
         }
