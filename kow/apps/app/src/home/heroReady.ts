@@ -1,18 +1,12 @@
 // The hero's details for a title: moss's detail, and the backdrop and the clear art loaded and decoded, so a page shows
 // them at once. Shared by the wide billboard and the phone hero.
 import { queryOptions, skipToken, type QueryClient } from '@tanstack/react-query'
-import { getConfig, posterSrc, request, type components } from '@kow/shared'
+import { getConfig, posterSrc } from '@kow/shared'
+import { heroArtQuery } from '../queries/titles'
+import type { Movie, Series } from '../queries/titleCalls'
 import type { Title } from './model'
 
-export type HeroDetail = components['schemas']['Movie'] | components['schemas']['Series']
-export type ReadyHero = { detail?: HeroDetail; art: string; logo?: string; backdrop?: string }
-
-/** A title's detail for the hero. `priority` is only a hint to the network: the answer is the same. */
-export const heroArtQuery = (t: Pick<Title, 'kind' | 'id'>, priority?: RequestPriority) => queryOptions({
-  queryKey: ['home-hero-art', t.kind, t.id],
-  queryFn: () => request<HeroDetail>(`/api/v1/${t.kind === 'movie' ? 'movies' : 'series'}/${encodeURIComponent(t.id)}`, { priority }),
-  staleTime: 60_000,
-})
+export type ReadyHero = { detail?: Movie | Series; art: string; logo?: string; backdrop?: string }
 
 export async function prepareHero(client: QueryClient, t: Title): Promise<ReadyHero> {
   const detail = await client.fetchQuery(heroArtQuery(t, 'high')).catch(() => undefined)

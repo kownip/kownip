@@ -4,7 +4,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, POLL, jobQuery, pollActiveJob, request, useAuth, useErrorToast, useToast, type components } from '@kow/shared'
-import { seriesEpisodesQuery } from './queries'
+import { seriesEpisodesQuery } from '../queries/titles'
 import { isWanted, monitoringQuery } from './Monitoring'
 import { refreshAcquisition } from './acquisition'
 import { expectDownloads, followSearch, jobsChanged } from '../changed'

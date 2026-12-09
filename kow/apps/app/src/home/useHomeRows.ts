@@ -1,8 +1,9 @@
 import { useQueries, useQuery } from '@tanstack/react-query'
-import { ApiError, getRow, librariesQuery, request, type components, type TitleListItem, type TitlePage } from '@kow/shared'
+import { getRow, librariesQuery, request, type components, type TitleListItem, type TitlePage } from '@kow/shared'
 import type { Title } from './model'
 import { cacheRow, readCachedRow } from './deferredRows'
-import { continueKeys } from '../title/queries'
+import { continueQuery } from '../queries/titles'
+import { loadItem, loadSeries, type ContinueItem } from '../queries/titleCalls'
 
 /** The moss rows Home shows, in order: the row id is the endpoint's, the name is what the shelf says. */
 export const HOME_ROWS = [
@@ -71,7 +72,6 @@ export function useHomeRows(storageKey: string): { rows: HomeRow[]; ready: boole
 }
 
 type Library = components['schemas']['Library']
-type ContinueItem = components['schemas']['ContinueItem']
 
 /** The libraries the user may see, in moss's order. */
 export function useLibraries(): Library[] {
@@ -113,25 +113,18 @@ async function resumeCard(c: ContinueItem, priority: RequestPriority): Promise<T
     const genres = t.genres ?? []
     return { id: t.id, title: t.title, year: t.year ?? 0, kind, genres, hue, meta: genres.slice(0, 2).join(', '), poster: still ?? t.poster_url, playId: c.item_id }
   }
-  try {
-    const movie = await request<components['schemas']['Movie']>(`/api/v1/movies/${encodeURIComponent(c.item_id)}`, { priority })
-    // The row is landscape and shows where the user is, so it takes the episode's still (a movie's backdrop) over the series poster.
-    return { ...base(movie, 'movie', movie.backdrop_url), resume: resume('') }
-  } catch (err) {
-    if (!(err instanceof ApiError) || err.status !== 404) throw err
-  }
-  const episode = await request<components['schemas']['Episode']>(`/api/v1/episodes/${encodeURIComponent(c.item_id)}`, { priority })
-  const series = await request<components['schemas']['Series']>(`/api/v1/series/${encodeURIComponent(episode.series_id)}`, { priority })
+  const item = await loadItem(c.item_id, priority)
+  // The row is landscape and shows where the user is, so it takes the episode's still (a movie's backdrop) over the series poster.
+  if (item.kind === 'movie') return { ...base(item.movie, 'movie', item.movie.backdrop_url), resume: resume('') }
+  const { episode } = item
+  const series = await loadSeries(episode.series_id, priority)
   const season = series.seasons.find((x) => x.id === episode.season_id)?.number
   return { ...base(series, 'series', episode.thumb_url ?? series.backdrop_url), resume: resume(`${season ? `S${season} ` : ''}E${episode.number}`) }
 }
 
 /** The list determines row existence; each entry resolves independently and keeps its original position. */
 export function useContinueWatching(): { items: Title[]; slots: { id: string; title?: Title; pending: boolean }[]; ready: boolean; listReady: boolean } {
-  const list = useQuery({
-    queryKey: continueKeys.all,
-    queryFn: () => request<{ items: ContinueItem[] }>('/api/v1/continue-watching?limit=10', { priority: 'high' }),
-  })
+  const list = useQuery(continueQuery())
   const entries = list.data?.items ?? []
   const results = useQueries({ queries: entries.map((entry, index) => ({
     queryKey: ['continue-watching-card', entry.item_id, entry.position_ms, entry.duration_ms],

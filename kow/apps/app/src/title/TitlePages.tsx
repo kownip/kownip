@@ -2,7 +2,7 @@ import { useLocation, useParams } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
 import { Frame } from '../search/SearchPages'
 import { TitleDetail, TitleLoading } from './TitleDetail'
-import { titleQuery } from './queries'
+import { titleQuery } from '../queries/titles'
 import './TitlePages.css'
 
 /** `#/title/:id`: a movie or series in a library the user can see; `?episode=` marks an episode of a series. */

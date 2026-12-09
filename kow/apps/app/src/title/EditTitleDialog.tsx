@@ -7,7 +7,7 @@ import { ConfirmDialog, Select, Switch, TextInput, useToast } from '@kow/shared'
 import { TitleDialog } from './TitleDialog'
 import { TagField } from './TagField'
 import { monitoringKey } from './Monitoring'
-import { continueKeys, seriesEpisodesKeys, seriesProgressKeys, titleKeys } from './queries'
+import { continueKeys, seriesEpisodesKeys, seriesProgressKeys, titleKeys } from '../queries/titles'
 import { refreshAcquisition } from './acquisition'
 import { jobsChanged, markOld } from '../changed'
 import {

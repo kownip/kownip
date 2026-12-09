@@ -7,7 +7,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, Checkbox, ConfirmDialog, Pill, Select, TextInput, type PillTone } from '@kow/shared'
 import { TitleDialog } from './TitleDialog'
 import { useQualityList } from './qualityNames'
-import { seriesEpisodesKeys, titleKeys } from './queries'
+import { seriesEpisodesKeys, titleKeys } from '../queries/titles'
 import { agoText } from '../libraries/model'
 import { titleFilesChanged } from '../changed'
 import {

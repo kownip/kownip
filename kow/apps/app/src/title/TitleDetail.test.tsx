@@ -7,12 +7,12 @@ import { PlayContext, type PlayFn } from '../player/context'
 import { SessionContext, type LoungeSession } from '../lounge/session'
 import { LoungeContext, type Lounge } from '../lounge/useLounge'
 import { expectWire, makeLounge, makeMember, makeRoom } from '../lounge/testing'
-import { TitleDetail, episodeMenu, type LoadedTitle } from './TitleDetail'
-import { loadEpisode, loadSeriesEpisodes, loadSeriesProgress } from './api'
+import { TitleDetail, episodeMenu } from './TitleDetail'
+import { type LoadedTitle, loadEpisode, loadSeriesEpisodes, loadSeriesProgress } from '../queries/titleCalls'
 import { resetWarmed } from '../fast-start/warm'
 
-vi.mock('./api', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./api')>()),
+vi.mock('../queries/titleCalls', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../queries/titleCalls')>()),
   loadSeriesEpisodes: vi.fn(async () => ({
     seasons: [{ number: 1, title: 'Season 1' }],
     items: [

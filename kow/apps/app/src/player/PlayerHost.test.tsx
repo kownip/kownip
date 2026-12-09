@@ -6,7 +6,7 @@ import { findNext } from './upNext'
 import { PlayerProvider } from './PlayerHost'
 import { attachPlayback } from './engine'
 import { requestPlayback } from '../title/playback'
-import { loadFiles } from '../title/api'
+import { loadFiles } from '../queries/titleCalls'
 import { ApiError } from '@kow/shared'
 import { TransportContext, createLocalTransport, type TransportFactory } from './transport'
 import { LoungeContext, type Lounge } from '../lounge/useLounge'
@@ -18,7 +18,7 @@ vi.mock('../lounge/session', async (importOriginal) => {
   return { ...real, useLoungeSession: () => ({ ...real.useLoungeSession(), farewell: farewellState.text }) }
 })
 vi.mock('./engine', async (importOriginal) => ({ ...(await importOriginal<typeof import('./engine')>()), attachPlayback: vi.fn(() => () => {}) }))
-vi.mock('../title/api', () => ({ loadFiles: vi.fn(async () => ({ files: [] })) }))
+vi.mock('../queries/titleCalls', () => ({ loadFiles: vi.fn(async () => ({ files: [] })) }))
 vi.mock('./upNext', () => ({ findNext: vi.fn(async () => null) }))
 vi.mock('../title/playback', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../title/playback')>()),

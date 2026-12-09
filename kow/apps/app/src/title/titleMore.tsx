@@ -5,7 +5,7 @@ import {
   DownloadIcon, DownloadOverviewIcon, InfoIcon, UserIcon,
   useErrorToast, type components, type MenuEntry,
 } from '@kow/shared'
-import type { LoadedTitle } from './TitleDetail'
+import type { LoadedTitle } from '../queries/titleCalls'
 import { downloadFile } from './playback'
 import { fileRows } from './EpisodeFacts'
 import { useTitleActionEntries, type TitleAction } from './TitleActions'

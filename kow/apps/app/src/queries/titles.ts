@@ -1,8 +1,8 @@
 import { queryOptions, skipToken } from '@tanstack/react-query'
-import { loadContinue, loadEpisode, loadSeriesEpisodes, loadSeriesProgress, loadTitle } from './api'
-import { loadItemAudio, loadProgress, loadSubtitle } from './playback'
+import { loadItemAudio, loadProgress, loadSubtitle } from '../title/playback'
+import { loadContinue, loadDetail, loadEpisode, loadFiles, loadLibrary, loadMore, loadSeriesEpisodes, loadSeriesProgress, loadTitle } from './titleCalls'
 
-/* The title page's queries. An id of `undefined` gives a query that does not run. */
+/* The queries of movies, series and episodes. An id of `undefined` gives a query that does not run. */
 
 export const titleKeys = { all: ['title'] as const, one: (id: string) => ['title', id] as const }
 export const titleQuery = (id: string) => queryOptions({ queryKey: titleKeys.one(id), queryFn: () => loadTitle(id) })
@@ -25,7 +25,23 @@ export const episodeQuery = (id: string | undefined) =>
 
 /** `all` is Home's list; `series` is one series page's copy, to open its season at the one to resume. */
 export const continueKeys = { all: ['continue-watching'] as const, series: (id: string) => ['continue-watching', id] as const }
+export const continueQuery = () => queryOptions({ queryKey: continueKeys.all, queryFn: () => loadContinue(10, 'high') })
 export const seriesResumeQuery = (id: string) => queryOptions({ queryKey: continueKeys.series(id), queryFn: () => loadContinue() })
+
+/** A title's detail for the Home hero. `priority` is only a hint to the network: the answer is the same. */
+export const heroArtQuery = ({ kind, id }: { kind: 'movie' | 'series'; id: string }, priority?: RequestPriority) =>
+  queryOptions({ queryKey: ['home-hero-art', kind, id], queryFn: () => loadDetail(kind, id, priority), staleTime: 60_000 })
+
+/** The library that a title page names. */
+export const oneLibraryKeys = { all: ['library'] as const, one: (id: string) => ['library', id] as const }
+export const libraryQuery = (id: string) => queryOptions({ queryKey: oneLibraryKeys.one(id), queryFn: () => loadLibrary(id) })
+
+/** Other titles of a library, for the shelf under a movie. */
+export const moreTitlesQuery = (libraryId: string) => queryOptions({ queryKey: ['more-titles', libraryId], queryFn: () => loadMore(libraryId) })
+
+/** An item's files and kind, for the player: the menus read the files, an error message reads the kind. No retry, even
+    when the server does not answer: the stream waits for this query to end, and it starts without the files. */
+export const filesQuery = (id: string) => queryOptions({ queryKey: ['files', id], queryFn: () => loadFiles(id), retry: false, staleTime: Infinity })
 
 export const itemSubtitleKeys = { one: (id: string) => ['item-subtitle', id] as const }
 export const itemSubtitleQuery = (id: string) => queryOptions({ queryKey: itemSubtitleKeys.one(id), queryFn: () => loadSubtitle(id) })

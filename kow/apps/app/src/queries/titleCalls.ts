@@ -1,0 +1,73 @@
+import { ApiError, api, getConfig, posterSrc, type ApiAnswer, type components } from '@kow/shared'
+
+/* The calls behind `titles.ts`: movies, series and episodes. They are a module of their own so that a test can replace
+   them. */
+
+export type Movie = components['schemas']['Movie']
+export type Series = components['schemas']['Series']
+export type Episode = components['schemas']['Episode']
+export type VideoFile = components['schemas']['VideoFile']
+export type ContinueItem = components['schemas']['ContinueItem']
+export type SeriesEpisodes = ApiAnswer<'get', '/api/v1/series/{id}/episodes'>
+
+/** A title page's answer: the kind is part of it, because moss serves each kind from its own path. */
+export type LoadedTitle = { kind: 'movie'; movie: Movie } | { kind: 'series'; series: Series }
+
+/** moss answers 404 for an id of the other kind. */
+const isNotFound = (err: unknown) => err instanceof ApiError && err.status === 404
+
+export const loadMovie = (id: string, priority?: RequestPriority) => api.get('/api/v1/movies/{id}', { path: { id }, priority })
+export const loadSeries = (id: string, priority?: RequestPriority) => api.get('/api/v1/series/{id}', { path: { id }, priority })
+export const loadEpisode = (id: string, priority?: RequestPriority) => api.get('/api/v1/episodes/{id}', { path: { id }, priority })
+
+/** The detail of a title whose kind is known. */
+export const loadDetail = (kind: 'movie' | 'series', id: string, priority?: RequestPriority) =>
+  api.get(kind === 'movie' ? '/api/v1/movies/{id}' : '/api/v1/series/{id}', { path: { id }, priority })
+
+/** A title id is a movie or a series. */
+export async function loadTitle(id: string): Promise<LoadedTitle> {
+  try {
+    return { kind: 'movie', movie: await loadMovie(id) }
+  } catch (err) {
+    if (!isNotFound(err)) throw err
+    return { kind: 'series', series: await loadSeries(id) }
+  }
+}
+
+/** An item id is a movie or an episode. */
+export async function loadItem(id: string, priority?: RequestPriority): Promise<{ kind: 'movie'; movie: Movie } | { kind: 'episode'; episode: Episode }> {
+  try {
+    return { kind: 'movie', movie: await loadMovie(id, priority) }
+  } catch (err) {
+    if (!isNotFound(err)) throw err
+    return { kind: 'episode', episode: await loadEpisode(id, priority) }
+  }
+}
+
+/** Every season and episode of a series, the ones the server does not hold included. */
+export const loadSeriesEpisodes = (id: string) => api.get('/api/v1/series/{id}/episodes', { path: { id } })
+
+export const loadSeriesProgress = (id: string) => api.get('/api/v1/series/{id}/progress', { path: { id } })
+
+export const loadLibrary = (id: string) => api.get('/api/v1/libraries/{id}', { path: { id } })
+
+export const loadContinue = (limit?: number, priority?: RequestPriority) => api.get('/api/v1/continue-watching', { query: { limit }, priority })
+
+/** A title to offer on another title's page: its id, name, year and the CSS background of its picture. */
+export interface MoreTitle { id: string; title: string; year?: number; art: string; kind: 'movie' | 'series' }
+
+export async function loadMore(libraryId: string): Promise<MoreTitle[]> {
+  const base = getConfig().apiBase
+  const { items } = await api.get('/api/v1/libraries/{id}/titles', { path: { id: libraryId }, query: { limit: 24 } })
+  return items.map((t) => ({ id: t.id, title: t.title, year: t.year, kind: t.kind, art: t.poster_url ? `url("${posterSrc(t.poster_url, base)}") center / cover` : 'var(--surface)' }))
+}
+
+/** The files of a movie or an episode, and which of the two the item is. */
+export interface ItemFiles { kind: 'movie' | 'episode'; files: VideoFile[] }
+
+/** The files of a movie or an episode, for the player's menus and messages. The player is given an item id and not its
+    kind. */
+export async function loadFiles(id: string): Promise<ItemFiles> {
+  const item = await loadItem(id)
+  return item.kind === 'movie' ? { kind: 'movie', files: item.movie.files } : { kind: 'episode', files: item.episode.files }
+}

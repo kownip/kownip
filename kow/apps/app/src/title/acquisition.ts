@@ -6,7 +6,7 @@ import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-quer
 import { ApiError, POLL, clearStored, defineKeys, defineTextKey, request, useAuth, useErrorToast, useStored, useToast, writeStored, type components } from '@kow/shared'
 import { APP_KEYS } from '../storageKeys'
 import { downloadsChanged, titleFilesChanged } from '../changed'
-import { continueKeys, seriesEpisodesKeys, seriesProgressKeys, titleKeys } from './queries'
+import { continueKeys, seriesEpisodesKeys, seriesProgressKeys, titleKeys } from '../queries/titles'
 
 type Schemas = components['schemas']
 /** What the download client says about a grab now. `checking`: the built-in Usenet engine checks the release

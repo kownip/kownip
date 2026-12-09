@@ -1,7 +1,7 @@
 import type { QueryClient } from '@tanstack/react-query'
 import { getConfig, posterSrc } from '@kow/shared'
-import type { LoadedTitle } from './TitleDetail'
-import { titleKeys, titleQuery } from './queries'
+import type { LoadedTitle } from '../queries/titleCalls'
+import { titleKeys, titleQuery } from '../queries/titles'
 
 /** Fetch a title and decode its hero picture, so the title page can open complete. Opening a card morphs it into the
     page's hero, and a page that fills in during the morph (words, then a picture, as the answers arrive) flickers.

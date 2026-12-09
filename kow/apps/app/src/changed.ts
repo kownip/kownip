@@ -4,7 +4,7 @@
    The code that makes a change still invalidates what is on show. */
 import type { QueryClient, QueryKey } from '@tanstack/react-query'
 import { dashboardKeys, jobKeys, jobsKeys, jobTaskKeys, libraryKeys, queueKeys, scanKeys, titleMetadataKeys } from '@kow/shared'
-import { continueKeys, episodeKeys, seriesEpisodesKeys, titleKeys } from './title/queries'
+import { continueKeys, episodeKeys, seriesEpisodesKeys, titleKeys } from './queries/titles'
 
 export function markOld(client: QueryClient, ...keys: QueryKey[]): void {
   for (const queryKey of keys) void client.invalidateQueries({ queryKey, refetchType: 'none' })

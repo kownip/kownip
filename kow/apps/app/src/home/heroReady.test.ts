@@ -1,6 +1,7 @@
 import { QueryClient, skipToken } from '@tanstack/react-query'
 import { expect, test } from 'vitest'
-import { heroArtQuery, heroReadyQuery } from './heroReady'
+import { heroArtQuery } from '../queries/titles'
+import { heroReadyQuery } from './heroReady'
 import type { Title } from './model'
 
 const title = { kind: 'movie', id: 'm1' } as Title

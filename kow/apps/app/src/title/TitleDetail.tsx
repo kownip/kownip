@@ -4,7 +4,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   AudioIcon, BackIcon, CheckIcon, ChevronIcon, DisclosureChevronIcon, DotsIcon, Drawer, Hero, HeroActions, HeroButton, HeroDivider, HeroIconButton, HeroTitle, HeroMenu, HeroSelector, DownloadIcon, InfoIcon, Menu, PlayIcon, RefreshIcon, SearchIcon, SkeletonBar, SubtitlesIcon, UserIcon,
-  getConfig, isKeyboardInput, posterSrc, request, useAuth, useErrorToast, useToast, type components, type MenuEntry,
+  getConfig, isKeyboardInput, posterSrc, useAuth, useErrorToast, useToast, type components, type MenuEntry,
   useOriginName,
 } from '@kow/shared'
 import { TopBar } from '../home/HomePage'
@@ -15,8 +15,8 @@ import { SetItemAnswers, useRoomPlay } from '../lounge/roomPlay'
 import { TITLE_ART, arrivedByCard, closeTitle, titlePeek, toggleTitleHero } from './transition'
 import { useInTitleSheet } from './TitleSheet'
 import { ActionRow, LabelledAction, LabelledMenu, PlayLeft, PlayRow, PlaySide } from './LabelledActions'
-import { loadLibrary, loadMore } from './api'
-import { episodeQuery, itemSubtitleKeys, itemSubtitleQuery, progressKeys, progressQuery, seriesEpisodesQuery, seriesProgressKeys, seriesProgressQuery, seriesResumeQuery } from './queries'
+import { loadSeriesProgress, type LoadedTitle } from '../queries/titleCalls'
+import { episodeQuery, itemSubtitleKeys, itemSubtitleQuery, libraryQuery, moreTitlesQuery, progressKeys, progressQuery, seriesEpisodesQuery, seriesProgressKeys, seriesProgressQuery, seriesResumeQuery } from '../queries/titles'
 import { useFastStart, warm } from '../fast-start/warm'
 import { usePosterTint } from './posterTint'
 import { clock, isPartial, saveSubtitle, resumeAt, setWatched, type Progress, type SubtitlePick } from './playback'
@@ -46,8 +46,6 @@ type EpisodeListItem = components['schemas']['SeriesEpisodeItem']
 type OwnedEpisode = EpisodeListItem & { id: string }
 const isOwned = (e: EpisodeListItem): e is OwnedEpisode => e.availability === 'available' && !!e.id
 type Episode = components['schemas']['Episode']
-
-export type LoadedTitle = { kind: 'movie'; movie: Movie } | { kind: 'series'; series: Series }
 
 type Play = (itemId: string, from: number, label: string, sub?: string, onNavigate?: () => void) => void
 let returningEpisode: { seriesId: string; season: number; episodeId: string } | undefined
@@ -1128,7 +1126,7 @@ function MoreTitles({ libraryId, selfId, library }: { libraryId: string; selfId:
   const start = useRoomPlay()
   const toast = useToast()
   const showError = useErrorToast()
-  const more = useQuery({ queryKey: ['more-titles', libraryId], queryFn: () => loadMore(libraryId) })
+  const more = useQuery(moreTitlesQuery(libraryId))
   const items = (more.data ?? []).filter((t) => t.id !== selfId).slice(0, 20)
   if (!items.length) return null
   return (
@@ -1142,7 +1140,7 @@ function MoreTitles({ libraryId, selfId, library }: { libraryId: string; selfId:
               e.preventDefault()
               void (async () => {
                 try {
-                  const id = t.kind === 'movie' ? t.id : (await request<{ next_episode_id?: string }>(`/api/v1/series/${encodeURIComponent(t.id)}/progress`)).next_episode_id
+                  const id = t.kind === 'movie' ? t.id : (await loadSeriesProgress(t.id)).next_episode_id
                   if (id) start({ id, title: t.title })
                   else toast('Nothing to play in this series yet.')
                 } catch (err) { showError(err, "Couldn't start this") }
@@ -1441,7 +1439,7 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
   // Start at the top unless an expanded series needs to reveal a specific episode.
   const inSheet = useInTitleSheet()
   useLayoutEffect(() => { if (!reveal && !inSheet) window.scrollTo(0, 0) }, [info.id, reveal, inSheet])
-  const lib = useQuery({ queryKey: ['library', info.library_id], queryFn: () => loadLibrary(info.library_id) })
+  const lib = useQuery(libraryQuery(info.library_id))
   // Download ahead: opening the page warms the file Play would start.
   const warmOnOpen = useFastStart()?.title_open
   useEffect(() => { if (warmOnOpen) warm(info.id, 'title_open') }, [info.id, warmOnOpen])

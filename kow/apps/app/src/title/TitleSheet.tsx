@@ -6,7 +6,7 @@ import { useQuery } from '@tanstack/react-query'
 import { Drawer } from '@kow/shared'
 import { TitlePage } from './TitlePages'
 import { arrivedByCard } from './transition'
-import { titleQuery } from './queries'
+import { titleQuery } from '../queries/titles'
 import './TitleSheet.css'
 
 /** True inside the title sheet: the page draws no top bar, and leaves the scroll to the sheet. */

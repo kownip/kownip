@@ -13,7 +13,7 @@ import { SessionContext, type LoungeSession } from '../lounge/session'
 import { requestPlayback, saveProgress } from '../title/playback'
 
 vi.mock('./engine', async (importOriginal) => ({ ...(await importOriginal<typeof import('./engine')>()), attachPlayback: vi.fn(() => () => {}) }))
-vi.mock('../title/api', () => ({ loadFiles: vi.fn(async () => ({ files: [] })) }))
+vi.mock('../queries/titleCalls', () => ({ loadFiles: vi.fn(async () => ({ files: [] })) }))
 vi.mock('../title/playback', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../title/playback')>()),
   requestPlayback: vi.fn(async () => ({ url: '/stream/a.m3u8', mode: 'remux', tracks: { audio: 1 } })),

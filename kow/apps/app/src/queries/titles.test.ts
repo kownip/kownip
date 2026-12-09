@@ -1,10 +1,10 @@
 import { QueryClient, skipToken } from '@tanstack/react-query'
 import { expect, test, vi } from 'vitest'
-import { loadTitle } from './api'
-import { prefetchTitle } from './prefetch'
-import { continueKeys, itemAudioKeys, itemSubtitleKeys, episodeKeys, episodeQuery, progressKeys, progressQuery, seriesEpisodesKeys, seriesProgressKeys, titleKeys, titleQuery } from './queries'
+import { loadTitle } from './titleCalls'
+import { prefetchTitle } from '../title/prefetch'
+import { continueKeys, itemAudioKeys, itemSubtitleKeys, episodeKeys, episodeQuery, progressKeys, progressQuery, seriesEpisodesKeys, seriesProgressKeys, titleKeys, titleQuery } from './titles'
 
-vi.mock('./api', () => ({ loadTitle: vi.fn(async (id: string) => ({ kind: 'movie', movie: { id, title: 'Dune' } })) }))
+vi.mock('./titleCalls', () => ({ loadTitle: vi.fn(async (id: string) => ({ kind: 'movie', movie: { id, title: 'Dune' } })) }))
 
 /* Persisted rows and other screens depend on these key values: change one only on purpose. */
 test('title keys', () => {

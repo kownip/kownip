@@ -8,12 +8,12 @@ import { AuthProvider, ToastProvider } from '@kow/shared'
 import { PlayContext } from '../player/context'
 import { SessionContext, type LoungeSession } from '../lounge/session'
 import { LoungeContext } from '../lounge/useLounge'
-import { TitleDetail, type LoadedTitle } from './TitleDetail'
+import { TitleDetail } from './TitleDetail'
+import { type LoadedTitle, loadSeriesEpisodes } from '../queries/titleCalls'
 import { acquisitionTiming, resetImports, type TitleAcquisition } from './acquisition'
-import { loadSeriesEpisodes } from './api'
 
-vi.mock('./api', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./api')>()),
+vi.mock('../queries/titleCalls', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../queries/titleCalls')>()),
   loadSeriesEpisodes: vi.fn(),
   loadSeriesProgress: vi.fn(async () => ({ items: [] })),
   loadContinue: vi.fn(async () => ({ items: [] })),

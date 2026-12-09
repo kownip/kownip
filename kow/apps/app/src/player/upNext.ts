@@ -1,6 +1,6 @@
 // The episode after the one that plays, for the Up Next prompt outside a Lounge Room. (In a room, moss picks it.)
-import { ApiError, request, type components } from '@kow/shared'
-import { loadEpisode, loadSeriesEpisodes } from '../title/api'
+import { ApiError, type components } from '@kow/shared'
+import { loadEpisode, loadSeries, loadSeriesEpisodes, type Episode } from '../queries/titleCalls'
 
 type EpisodeItem = components['schemas']['SeriesEpisodeItem']
 
@@ -22,7 +22,7 @@ export function pickNext(items: EpisodeItem[], current: { season: number; number
 
 /** The episode after item `id`; null for a movie or the last episode. */
 export async function findNext(id: string): Promise<NextUp | null> {
-  let episode: components['schemas']['Episode']
+  let episode: Episode
   try {
     episode = await loadEpisode(id)
   } catch (err) {
@@ -31,7 +31,7 @@ export async function findNext(id: string): Promise<NextUp | null> {
   }
   const [list, series] = await Promise.all([
     loadSeriesEpisodes(episode.series_id),
-    request<components['schemas']['Series']>(`/api/v1/series/${encodeURIComponent(episode.series_id)}`),
+    loadSeries(episode.series_id),
   ])
   const season = list.items.find((e) => e.id === id)?.season_number
   if (season === undefined) return null

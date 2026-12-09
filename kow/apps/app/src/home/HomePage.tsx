@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {EmptyState, 
   AccountMenu, BrowseIcon, ChevronIcon, GlobeIcon, HeroActions, HeroButton, Hero, HeroTitle, HomeIcon, InfoIcon, Keycap, KownipMark, KownipWordmark, LibrariesIcon, LibraryIcon, PlayIcon, SearchIcon, SettingsIcon, SkeletonBar,
-  PosterArt, clearRecentSearches, getConfig, isKeyboardFocus, isKeyboardInput, placeOn, request, posterSrc, listSettingAreas, recentSearches, rememberSearch, searchHitPath, settingSuggestions,
+  PosterArt, clearRecentSearches, getConfig, isKeyboardFocus, isKeyboardInput, placeOn, posterSrc, listSettingAreas, recentSearches, rememberSearch, searchHitPath, settingSuggestions,
   useAuth, useErrorToast, useMagnifier, useToast, type SearchHit,
 } from '@kow/shared'
 import { ChromeProvider, useChrome, type Chrome } from './chrome'
@@ -25,7 +25,9 @@ import { SetItemAnswers, useRoomPlay } from '../lounge/roomPlay'
 import { useHomeScopes } from './homeScopes'
 import { LoungeWidget } from '../lounge/LoungeWidget'
 import { WindowPhoneChrome, usePhoneLayout } from '../phone/PhoneChrome'
-import { heroArtQuery, heroReadyQuery, type ReadyHero } from './heroReady'
+import { heroReadyQuery, type ReadyHero } from './heroReady'
+import { heroArtQuery } from '../queries/titles'
+import { loadSeriesProgress } from '../queries/titleCalls'
 import { PhoneHero } from './PhoneHero'
 import { useFastStart, warm } from '../fast-start/warm'
 import './HomePage.css'
@@ -48,7 +50,7 @@ function usePlayTitle() {
   const showError = useErrorToast()
   const play = async (t: Title, origin?: Origin, onNavigate?: () => void) => {
     try {
-      const id = t.playId ?? (t.kind === 'movie' ? t.id : (await request<{ next_episode_id?: string }>(`/api/v1/series/${encodeURIComponent(t.id)}/progress`)).next_episode_id)
+      const id = t.playId ?? (t.kind === 'movie' ? t.id : (await loadSeriesProgress(t.id)).next_episode_id)
       if (!id) return toast('Nothing to play in this series yet.')
       start({ id, title: t.title, sub: t.resume?.label || undefined, onNavigate: origin ? () => rememberCardFocus(origin) : onNavigate })
     } catch (err) {

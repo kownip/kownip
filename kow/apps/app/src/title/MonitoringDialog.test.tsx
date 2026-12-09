@@ -10,10 +10,11 @@ import { PlayContext } from '../player/context'
 import { SessionContext, type LoungeSession } from '../lounge/session'
 import { LoungeContext } from '../lounge/useLounge'
 import { EPISODE_BATCH, MovieMonitoringDialog, SeriesMonitoringDialog, monitoringChanges, previewPreset } from './MonitoringDialog'
-import { TitleDetail, type LoadedTitle } from './TitleDetail'
+import { TitleDetail } from './TitleDetail'
+import type { LoadedTitle } from '../queries/titleCalls'
 
-vi.mock('./api', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./api')>()),
+vi.mock('../queries/titleCalls', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../queries/titleCalls')>()),
   loadSeriesEpisodes: vi.fn(async () => ({
     seasons: [{ number: 1, title: 'Season 1' }, { number: 2, title: 'Season 2' }, { number: 0, title: 'Specials' }],
     items: [
