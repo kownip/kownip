@@ -18,9 +18,8 @@ import {
   useSettingSpotlight,
   useStored,
 } from '@kow/shared'
-import { type ServerSetting, type SettingValue } from '../api/client'
+import { type ServerSetting, type SettingValue, usePatchSettings, useSettings, useTranscodeHardware } from '../api/queries/settings'
 import { SETTINGS_ADVANCED } from '../storageKeys'
-import { usePatchSettings, useSettings, useTranscodeHardware } from '../api/hooks'
 import { useParams, useSearchParams } from 'react-router'
 import { Navigate, useNavigate } from '../router'
 import { ScheduleInput } from '../components/ScheduleInput'

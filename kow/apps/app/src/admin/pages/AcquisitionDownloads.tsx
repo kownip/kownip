@@ -9,7 +9,7 @@ import { useLibraryProfiles, useSetLibraryProfile, useQualityProfiles } from '..
 import { useActOnRequest, useCancelRequest, useRequest, useRequests, type RequestAction, type RequestState, type TitleRequest } from '../api/queries/requests'
 import { clientEngineName, kindInfo, useClientItems, useClients, useFastStart, useDeleteMapping, useMappings, useSaveMapping, type DownloadClient } from '../api/queries/downloadClients'
 import { useHistory, usePauseGrab, useDownloadQueue, useRemoveGrab, useResumeGrab, useRetryGrabImport, useBlocklist, useDeleteBlocked, useGrabById, useRequestGrabs, type Grab, type QueueEntry } from '../api/queries/downloads'
-import { usePatchSettings, useSettings } from '../api/hooks'
+import { usePatchSettings, useSettings } from '../api/queries/settings'
 import { useLibraries } from '../api/queries/libraries'
 import { ClientModal } from '../components/ClientModal'
 import { DataTable, type DataTableColumn } from '../components/DataTable'

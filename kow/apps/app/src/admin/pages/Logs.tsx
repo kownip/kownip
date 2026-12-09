@@ -17,7 +17,7 @@ import {
   useErrorToast, EmptyState, PageHeader
 } from '@kow/shared'
 import { EMPTY_FILTER, useLogFile, useLogFiles, useLogStatus, useLogs, type LogFilter, type LogRow } from '../api/diagnostics'
-import { usePatchSettings } from '../api/hooks'
+import { usePatchSettings } from '../api/queries/settings'
 import { DataTable, type DataTableColumn } from '../components/DataTable'
 import { Pagination } from '../components/Pagination'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'

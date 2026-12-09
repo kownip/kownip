@@ -2,7 +2,7 @@
    with its name, text and moss's refusal; a text field that saves on blur or Enter; and the access key picker. */
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Select, SettingsRow, TextInput, isCommitEnter, type MenuEntry } from '@kow/shared'
-import type { ServerSetting } from '../api/client'
+import type { ServerSetting } from '../api/queries/settings'
 import { useAccessKeys } from '../api/otherApps'
 import { ACCESS_KEYS_PATH } from '../components/navItems'
 import { Link } from '../router'

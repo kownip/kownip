@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
-import { ApiError, readEventStream, type SseEvent } from '@kow/shared'
-import type { LiveLogEntry } from './client'
+import { ApiError, readEventStream, type SseEvent, type components } from '@kow/shared'
+
+type LiveLogEntry = components['schemas']['LiveLogEntry']
 
 /** One line of the live log. A job's stream sends plain log entries; the queue stream adds which task wrote it. */
 export interface LiveLine {

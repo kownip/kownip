@@ -1,0 +1,52 @@
+import { queryOptions, useQueryClient, useQuery, useMutation } from '@tanstack/react-query'
+import { api, POLL, pollWhile, serverInfoKeys, type ApiAnswer, type components } from '@kow/shared'
+
+/* The server settings, the schedule check and the transcoding hardware. */
+
+export type ServerSetting = components['schemas']['ConfigSetting']
+export type SettingValue = NonNullable<ServerSetting['value']>
+/** Keys to change; `null` resets a key to its environment value or default. */
+export type SettingsPatch = components['schemas']['ConfigPatch']
+const patchSettings = (body: SettingsPatch) => api.patch('/api/v1/admin/config', { body })
+const settingsQuery = () => queryOptions({ queryKey: ['settings'], queryFn: () => api.get('/api/v1/admin/config') })
+
+export type TranscodeHardware = components['schemas']['TranscodeHardware']
+export type TranscodeBackend = components['schemas']['TranscodeBackend']
+const hardwareQuery = () => queryOptions({ queryKey: ['transcode-hardware'], queryFn: () => api.get('/api/v1/admin/transcode/hardware') })
+
+/** What moss says about a valid schedule: the stored text, its kind, the time zone and the next runs. */
+export type ScheduleCheck = ApiAnswer<'post', '/api/v1/admin/schedules/check'>
+/** Check a schedule text without storing it. A bad text is a 400 whose message says what is wrong. */
+export const checkSchedule = (schedule: string, allowManual: boolean) =>
+  api.post('/api/v1/admin/schedules/check', { body: { schedule, allow_manual: allowManual } })
+
+/** The settings. No timer: they change only when an admin saves them, and each save refetches. */
+export function useSettings() {
+  return useQuery(settingsQuery())
+}
+
+/** What vod's startup probe found. It keeps asking while the probe is still running (the report is empty). */
+export function useTranscodeHardware(enabled = true, watching = false) {
+  return useQuery({
+    ...hardwareQuery(),
+    enabled,
+    refetchInterval: pollWhile<TranscodeHardware>((d) => watching || !!(d?.enabled && d.backends.length === 0), POLL.live, false),
+  })
+}
+
+/** Change settings. moss answers with the whole list, which replaces the cache so every row is current. */
+export function usePatchSettings() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: patchSettings,
+    onSuccess: (settings, patch) => {
+      // Most of what the server answers can depend on a setting, so each screen reads its answers again when it opens.
+      void queryClient.invalidateQueries({ refetchType: 'none' })
+      queryClient.setQueryData(settingsQuery().queryKey, settings)
+      // A hardware setting changes which encoder new streams get, and a new device is probed again.
+      if (Object.keys(patch).some((k) => /^(KOWNIP_TRANSCODE_|MOSS_)HWACCEL/.test(k))) void queryClient.invalidateQueries({ queryKey: hardwareQuery().queryKey })
+      // The public URL and the sign-in settings change what moss offers on the sign-in page.
+      if (['KOWNIP_SERVER_PUBLIC_URL', 'KOWNIP_ACCOUNTS_SIGNIN_METHODS', 'KOWNIP_SIGNIN_ARTWORK'].some((k) => k in patch)) void queryClient.invalidateQueries({ queryKey: serverInfoKeys.all })
+    },
+  })
+}

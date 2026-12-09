@@ -1,7 +1,7 @@
 import { useState, type ReactNode } from 'react'
 import { copyText, DownloadIcon, describeError, getConfig, PageHeader, Segmented, SettingsArea, SettingsGroup, SettingsRow, SettingsSection, SettingsTabs, useQueryTabs, useToast } from '@kow/shared'
 import { useLogStatus } from '../api/diagnostics'
-import { usePatchSettings, useSettings } from '../api/hooks'
+import { usePatchSettings, useSettings, type SettingsPatch } from '../api/queries/settings'
 import { Link } from '../router'
 import './pages.css'
 import './Developer.css'
@@ -53,7 +53,8 @@ function DiagnosticsRows() {
         disabled={!setting?.writable || patch.isPending}
         onChange={(label) => {
           setError(undefined)
-          patch.mutate({ [LOG_KEY]: label.toLowerCase() }, { onError: (err) => setError(`Couldn't change the log level. ${describeError(err, '').message}`) })
+          // The choices are moss's own `options`.
+          patch.mutate({ [LOG_KEY]: label.toLowerCase() as SettingsPatch[typeof LOG_KEY] }, { onError: (err) => setError(`Couldn't change the log level. ${describeError(err, '').message}`) })
         }}
       />
     </Row>

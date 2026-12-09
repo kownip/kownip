@@ -1,4 +1,4 @@
-import type { ServerSetting, SettingValue } from '../api/client'
+import type { ServerSetting, SettingValue } from '../api/queries/settings'
 
 /** moss lists its settings and grows the list, so KOW reads the list and only decides where a key is
     shown. A server key (name, address, data) is shown under General. A key it does not know lands in `maintenance`, with a label made from its name. */
@@ -82,7 +82,7 @@ export function areaOf(setting: Pick<ServerSetting, 'key'>): SettingArea {
 export const BASIC_KEYS: ReadonlySet<string> = new Set(['KOWNIP_METADATA_PROVIDER', 'KOWNIP_METADATA_TMDB_API_KEY', 'KOWNIP_METADATA_TVDB_API_KEY', 'KOWNIP_TRANSCODE_WORK_DIR', 'KOWNIP_TRANSCODE_MAX_STREAMS'])
 
 /** moss's `advanced` flag wins when it sends one; otherwise a key is advanced unless it is in BASIC_KEYS. */
-export const isAdvanced = (setting: Pick<ServerSetting, 'key' | 'advanced'>): boolean =>
+export const isAdvanced = (setting: Pick<ServerSetting, 'key'> & { advanced?: boolean }): boolean =>
   setting.advanced ?? !BASIC_KEYS.has(settingsKey(setting.key))
 
 const WORDS: Record<string, string> = {

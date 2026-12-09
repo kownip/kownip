@@ -3,7 +3,7 @@
    shows under the field it names. The page checks nothing of its own beyond marking the fields the export needs. */
 import { useId, useMemo, useState } from 'react'
 import { ApiError, ErrorPanel, Segmented, SettingsGroup, SettingsSection, Surface, Switch, useNow, useToast } from '@kow/shared'
-import { useSettings } from '../api/hooks'
+import { useSettings } from '../api/queries/settings'
 import { useRebuildStrm, useStrmTimer, type RunStatus } from '../api/otherApps'
 import { Link } from '../router'
 import { ago } from '../../title/acquisition'

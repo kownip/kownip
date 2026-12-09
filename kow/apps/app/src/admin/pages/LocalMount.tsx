@@ -7,7 +7,7 @@
 import { useId, useMemo } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { ErrorPanel, SettingsGroup, SettingsSection, Surface, Switch, useNow } from '@kow/shared'
-import { useSettings } from '../api/hooks'
+import { useSettings } from '../api/queries/settings'
 import { scheduleKeys } from '../api/queries/otherApps'
 import { MOUNT_TIMER, NFS_TIMER, useSchedule, type ListenerStatus, type MountStatus } from '../api/otherApps'
 import { ago } from '../../title/acquisition'

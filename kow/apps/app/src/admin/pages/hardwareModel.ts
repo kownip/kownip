@@ -1,4 +1,4 @@
-import type { TranscodeBackend } from '../api/client'
+import type { TranscodeBackend } from '../api/queries/settings'
 
 /** The backends the probe found usable on this machine. Software is the fallback, never a choice. */
 export const usableBackends = (backends: TranscodeBackend[] | undefined): TranscodeBackend[] =>

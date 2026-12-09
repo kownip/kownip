@@ -2,7 +2,7 @@
    the address is the public URL (or this page's own address) plus /dav/library/. */
 import { Fragment, useMemo } from 'react'
 import { ErrorPanel, SettingsGroup, SettingsSection, Surface, Switch } from '@kow/shared'
-import { useSettings } from '../api/hooks'
+import { useSettings } from '../api/queries/settings'
 import { CopyButton } from '../components/CopyButton'
 import { ACCESS_KEYS_PATH } from '../components/navItems'
 import { Link } from '../router'

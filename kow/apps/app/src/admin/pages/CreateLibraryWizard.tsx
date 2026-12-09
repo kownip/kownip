@@ -2,7 +2,7 @@ import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from 
 import { ApiError, Preview, Checkbox, Segmented, describeError } from '@kow/shared'
 import { scanLibrary } from '../../queries/libraries'
 import { type Library, type LibraryImportPreview, type LibraryImportResults, useCreateLibrary, useDetectFolder, useImportLibraries } from '../api/queries/libraries'
-import { useSettings } from '../api/hooks'
+import { useSettings } from '../api/queries/settings'
 import { settingsKey } from './settingsModel'
 import { FolderPicker } from './FolderPicker'
 import { describeSchedule } from './scheduleModel'

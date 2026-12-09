@@ -1,8 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { ApiError, Checkbox, Drawer, SkeletonBar, describeError } from '@kow/shared'
 import { Link } from '../router'
-import type { RenamePreview, RenameResult } from '../api/client'
-import { useApplyRename, usePreviewRename } from '../api/naming'
+import { type RenamePreview, type RenameResult, useApplyRename, usePreviewRename } from '../api/queries/naming'
 import { STATUS_LABEL, STATUS_TIP, previewSummary, sortItems, splitPath } from '../pages/namingModel'
 import './RenameDialog.css'
 

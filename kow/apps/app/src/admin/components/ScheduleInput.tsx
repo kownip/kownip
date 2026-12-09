@@ -1,7 +1,7 @@
 import { useEffect, useEffectEvent, useId, useState } from 'react'
 import { Select, TextInput } from '@kow/shared'
 import { ApiError } from '@kow/shared'
-import { checkSchedule, type ScheduleCheck } from '../api/client'
+import { checkSchedule, type ScheduleCheck } from '../api/queries/settings'
 import {
   CUSTOM, MANUAL_PRESET, SCHEDULE_PRESETS, presetFor,
 } from '../pages/scheduleModel'
