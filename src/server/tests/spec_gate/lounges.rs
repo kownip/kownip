@@ -11,10 +11,10 @@ use tokio_tungstenite::tungstenite::{Error, Message};
 use super::world::World;
 use super::{get, post, put, Answer, Gate, Report, Req, UNKNOWN};
 
-type Socket =
+pub(super) type Socket =
     tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
-async fn serve(g: &Gate) -> SocketAddr {
+pub(super) async fn serve(g: &Gate) -> SocketAddr {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
         .expect("bind");
@@ -28,7 +28,7 @@ async fn serve(g: &Gate) -> SocketAddr {
 }
 
 /// Opens the socket of `req` and checks the answer to the handshake.
-async fn dial(g: &Gate, addr: SocketAddr, req: Req, status: u16) -> Option<Socket> {
+pub(super) async fn dial(g: &Gate, addr: SocketAddr, req: Req, status: u16) -> Option<Socket> {
     let mut request = format!("ws://{addr}{}", req.path())
         .into_client_request()
         .expect("request");
@@ -52,7 +52,7 @@ async fn dial(g: &Gate, addr: SocketAddr, req: Req, status: u16) -> Option<Socke
 }
 
 /// The next frame of type `t`.
-async fn frame(socket: &mut Socket, t: &str) -> Value {
+pub(super) async fn frame(socket: &mut Socket, t: &str) -> Value {
     loop {
         let next = tokio::time::timeout(Duration::from_secs(5), socket.next()).await;
         let message = next.unwrap_or_else(|_| panic!("no {t} frame in 5 s"));

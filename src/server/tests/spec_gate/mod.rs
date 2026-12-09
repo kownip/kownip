@@ -25,6 +25,7 @@ use crate::server::spec_check::Spec;
 mod access;
 mod accounts;
 mod acquisition;
+mod events;
 mod exports;
 mod images;
 mod jobs;
@@ -92,6 +93,7 @@ areas! {
     catalog: titles::run,
     detection_off: segments::detection_off,
     download_clients: acquisition::download_clients,
+    event_stream: events::run,
     exports: exports::run,
     first_setup: accounts::first_setup,
     grabs: acquisition::grabs,

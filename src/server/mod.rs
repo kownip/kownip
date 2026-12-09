@@ -7,6 +7,7 @@
 //! browser endpoints. Anything else is left for the
 //! web UI.
 
+pub mod events;
 mod https_redirect;
 pub mod listener;
 mod login_codes;
@@ -426,6 +427,9 @@ impl Server {
                 },
             );
         }
+
+        // The event stream: which rows changed, for every signed-in user.
+        events::Handler::new(deps.db.changes().clone(), Arc::clone(&deps.users)).routes(&mut mux);
 
         // The Lounge Rooms routes.
         if let (Some(lounges), Some(store), Some(access)) = (
@@ -1999,6 +2003,8 @@ mod app_tests_access;
 mod app_tests_download;
 #[cfg(test)]
 mod app_tests_enforce;
+#[cfg(test)]
+mod app_tests_events;
 #[cfg(test)]
 mod app_tests_exports;
 #[cfg(test)]

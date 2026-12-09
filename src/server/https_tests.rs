@@ -452,6 +452,69 @@ async fn a_room_opens_over_http2() {
     reader.await.expect("the socket closed");
 }
 
+/// The event stream reaches a client over `ws`: its first frame, then a
+/// change.
+async fn streams<S: super::app_tests_lounge_socket::Io>(env: &Env, ws: &mut WebSocketStream<S>) {
+    assert_eq!(recv(ws).await, json!({"t": "reset", "reason": "connected"}));
+    env.app
+        .db
+        .announce(vec![crate::platform::changes::Change::job("j1")]);
+    assert_eq!(
+        recv(ws).await,
+        json!({"t": "change", "kind": "job", "ids": ["j1"]})
+    );
+}
+
+#[tokio::test]
+async fn the_event_stream_opens_over_https_with_http1() {
+    let server = start().await;
+    let wss = server.url("/api/v1/events").replacen("https", "wss", 1);
+    let mut request = wss.into_client_request().expect("request");
+    let bearer = format!("Bearer {}", server.env.token);
+    let headers = request.headers_mut();
+    headers.insert(header::AUTHORIZATION, bearer.parse().expect("header"));
+    headers.insert(header::ORIGIN, server.url("").parse().expect("header"));
+    let tls = server.connect("http/1.1").await;
+    let (mut ws, _) = tokio_tungstenite::client_async(request, tls)
+        .await
+        .expect("dial");
+    streams(&server.env, &mut ws).await;
+    server.finish().await;
+}
+
+/// RFC 8441, as for the Lounge Room socket.
+#[tokio::test]
+async fn the_event_stream_opens_over_http2() {
+    let server = start().await;
+    let io = TokioIo::new(server.connect("h2").await);
+    let (mut client, connection) = hyper::client::conn::http2::handshake(TokioExecutor::new(), io)
+        .await
+        .expect("http2");
+    tokio::spawn(connection);
+    // The client knows the server's settings after the first answer.
+    let first = Request::get(server.url("/healthz")).body(Body::empty());
+    let first = client.send_request(first.expect("request")).await;
+    assert_eq!(first.expect("answer").status(), 200);
+    let request = Request::connect(server.url("/api/v1/events"))
+        .extension(hyper::ext::Protocol::from_static("websocket"))
+        .header(
+            header::AUTHORIZATION,
+            format!("Bearer {}", server.env.token),
+        )
+        .header(header::SEC_WEBSOCKET_VERSION, "13")
+        .header(header::ORIGIN, server.url(""))
+        .body(Body::empty())
+        .expect("request");
+    let opened = client.send_request(request).await.expect("answer");
+    assert_eq!(opened.status(), 200);
+    let io = hyper::upgrade::on(opened).await.expect("upgrade");
+    let mut ws = WebSocketStream::from_raw_socket(TokioIo::new(io), Role::Client, None).await;
+    streams(&server.env, &mut ws).await;
+    drop(ws);
+    drop(client);
+    server.finish().await;
+}
+
 /// A request that runs when the server stops is answered to its end.
 #[tokio::test]
 async fn an_open_http2_stream_ends_before_the_server() {

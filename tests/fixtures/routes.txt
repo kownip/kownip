@@ -109,6 +109,7 @@ GET /api/v1/collections user
 GET /api/v1/collections/{id} user
 GET /api/v1/continue-watching user
 GET /api/v1/episodes/{id} user
+GET /api/v1/events user
 GET /api/v1/fast-start user
 GET /api/v1/items/{id}/progress user
 GET /api/v1/items/{id}/segments user
