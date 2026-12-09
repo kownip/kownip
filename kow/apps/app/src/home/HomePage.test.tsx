@@ -153,6 +153,17 @@ test('reveals Home artwork when it loads and falls back if it fails', async () =
   expect(card.querySelector('.hm-ph')).toHaveTextContent('Ashfall Tapes')
 })
 
+test('with reduced motion a loaded picture is shown at once and its skeleton goes', async () => {
+  vi.stubGlobal('matchMedia', (query: string) => ({ matches: /reduce|min-width/.test(query), media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {} }))
+  const shelf = await home()
+  await screen.findByRole('heading', { name: 'Continue watching' })
+  const card = await shelf('Continue watching').findByRole('button', { name: /^Ashfall Tapes/ })
+  const image = card.querySelector<HTMLImageElement>('.hm-image')!
+  fireEvent.load(image)
+  expect(image).toHaveAttribute('data-ready', 'shown')
+  expect(card.querySelector('.hm-image-loading')).not.toBeInTheDocument()
+})
+
 test('a series poster has a play control even before its next episode is resolved', async () => {
   const shelf = await home(false, undefined, false, false, false, undefined, false, true)
   await screen.findByRole('heading', { name: 'Just added' })

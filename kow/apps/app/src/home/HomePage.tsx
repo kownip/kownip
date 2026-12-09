@@ -121,7 +121,7 @@ function Card({ t, wide, preview: hoverPreview, reveal, shelf, fade, heroCurrent
             {/* A loaded picture fades in over the skeleton, which fades out under it; then the skeleton goes. */}
             {status !== 'shown' && <span className="hm-image-loading sk" aria-hidden="true" />}
             <img key={poster} ref={imageRef} className="hm-image" src={poster} alt="" loading={wide || heroCurrent ? 'eager' : 'lazy'} data-ready={status === 'loaded' || status === 'shown' ? status : undefined}
-              onLoad={() => setImageState((previous) => previous?.url === poster && previous.status === 'shown' ? previous : { url: poster, status: 'loaded' })}
+              onLoad={() => setImageState((previous) => previous?.url === poster && previous.status === 'shown' ? previous : { url: poster, status: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'shown' : 'loaded' })}
               onAnimationEnd={() => setImageState((previous) => previous?.url === poster && previous.status === 'loaded' ? { url: poster, status: 'shown' } : previous)}
               onError={() => setImageState({ url: poster, status: 'error' })} />
           </>}
