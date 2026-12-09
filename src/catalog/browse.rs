@@ -867,6 +867,12 @@ async fn get_series(
         .list_seasons_on(&mut db, &id)
         .await
         .map_err(Failure::internal)?;
+    // One grouped query counts every season's episodes, so none are loaded.
+    let counts = h
+        .store
+        .season_episode_counts_on(&mut db, &id)
+        .await
+        .map_err(Failure::internal)?;
     let mut season_items = Vec::with_capacity(seasons.len());
     for season in seasons {
         let (cast, crew) = h.credits(&mut db, OWNER_SEASON, &season.id).await?;
@@ -879,14 +885,9 @@ async fn get_series(
                 &season_poster_url(&season.id),
             )
             .await?;
-        let episodes = h
-            .store
-            .list_episodes_on(&mut db, &season.id)
-            .await
-            .map_err(Failure::internal)?;
-        let available_count = episodes.iter().filter(|e| e.has_file).count() as i64;
+        let (episode_count, available_count) = counts.get(&season.id).copied().unwrap_or((0, 0));
         season_items.push(SeasonJson {
-            episode_count: episodes.len() as i64,
+            episode_count,
             available_count,
             cast,
             crew,

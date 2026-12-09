@@ -1217,6 +1217,31 @@ impl Store {
         rows.iter().map(scan_episode).collect()
     }
 
+    /// Per season of a series: how many episodes it has, and how many of them
+    /// have a file. One grouped query; a season without episodes is absent.
+    pub(crate) async fn season_episode_counts_on(
+        &self,
+        db: &mut DbRef<'_>,
+        series_id: &str,
+    ) -> Result<std::collections::HashMap<String, (i64, i64)>> {
+        let rows = db
+            .query(
+                "SELECT season_id, COUNT(*) AS total, COUNT(CASE WHEN has_file THEN 1 END) AS available \
+                 FROM episodes WHERE series_id = ? GROUP BY season_id",
+            )
+            .bind(series_id.to_string())
+            .fetch_all_on(db)
+            .await?;
+        rows.iter()
+            .map(|row| {
+                Ok((
+                    row.get("season_id")?,
+                    (row.get("total")?, row.get("available")?),
+                ))
+            })
+            .collect()
+    }
+
     /// The episode's live files ordered by rel_path.
     pub async fn list_episode_files(&self, episode_id: &str) -> Result<Vec<VideoFile>> {
         let mut db = DbRef::Db(&self.db);
