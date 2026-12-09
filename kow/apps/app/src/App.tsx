@@ -13,6 +13,7 @@ import { PlayerProvider } from './player/PlayerHost'
 import { tokensChrome } from './home/TokensChrome'
 import { AdminRoutes, loadAdmin } from './adminChunk'
 import { LoungeRoot } from './lounge/session'
+import { EventStreamProvider } from './events/EventStream'
 import { LoungeBridge } from './lounge/LoungeBridge'
 import { LoungeGate } from './lounge/LoungeGate'
 import { JoinPage } from './lounge/JoinPage'
@@ -170,15 +171,17 @@ export function App() {
   return (
     <QueryClientProvider client={client}>
       <AuthProvider>
-        <HashRouter useTransitions={false}>
-          <LoungeRoot>
-            <PlayerProvider>
-              {/* The phone top bar's right slot (the account menu; on a phone Lounge Rooms is on the More page) and the header's middle and actions, for the app and the admin portal alike. */}
-              <PhoneBarActions.Provider value={PHONE_BAR_ACTIONS}><ShellBar.Provider value={SYSTEM_BAR}><LoungeBridge><AppRoutes /></LoungeBridge></ShellBar.Provider></PhoneBarActions.Provider>
-              <KeyboardTip />
-            </PlayerProvider>
-          </LoungeRoot>
-        </HashRouter>
+        <EventStreamProvider>
+          <HashRouter useTransitions={false}>
+            <LoungeRoot>
+              <PlayerProvider>
+                {/* The phone top bar's right slot (the account menu; on a phone Lounge Rooms is on the More page) and the header's middle and actions, for the app and the admin portal alike. */}
+                <PhoneBarActions.Provider value={PHONE_BAR_ACTIONS}><ShellBar.Provider value={SYSTEM_BAR}><LoungeBridge><AppRoutes /></LoungeBridge></ShellBar.Provider></PhoneBarActions.Provider>
+                <KeyboardTip />
+              </PlayerProvider>
+            </LoungeRoot>
+          </HashRouter>
+        </EventStreamProvider>
       </AuthProvider>
     </QueryClientProvider>
   )

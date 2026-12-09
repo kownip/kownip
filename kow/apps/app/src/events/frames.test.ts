@@ -1,0 +1,23 @@
+import { expect, test } from 'vitest'
+import { hearsKind, parseFrame } from './frames'
+
+test('reads the frames of the spec', () => {
+  expect(parseFrame('{"t":"reset","reason":"connected"}')).toEqual({ t: 'reset', reason: 'connected' })
+  expect(parseFrame('{"t":"reset","reason":"overflow"}')).toEqual({ t: 'reset', reason: 'overflow' })
+  expect(parseFrame('{"t":"change","kind":"job","ids":["1","2"]}')).toEqual({ t: 'change', kind: 'job', ids: ['1', '2'] })
+  expect(parseFrame('{"t":"error","code":"unauthenticated"}')).toEqual({ t: 'error', code: 'unauthenticated' })
+})
+
+test('ignores what is not a frame of the spec', () => {
+  for (const text of ['', 'nope', 'null', '[]', '{"t":"reset"}', '{"t":"reset","reason":"later"}', '{"t":"change","kind":"preference","ids":["a"]}',
+    '{"t":"change","kind":"job","ids":[1]}', '{"t":"change","kind":"job"}', '{"t":"error","code":"other"}', '{"t":"pong"}']) {
+    expect(parseFrame(text)).toBeNull()
+  }
+})
+
+test('job and grab reach administrators only; request reaches everyone', () => {
+  expect(hearsKind('job', false)).toBe(false)
+  expect(hearsKind('grab', false)).toBe(false)
+  expect(hearsKind('request', false)).toBe(true)
+  expect(hearsKind('job', true) && hearsKind('grab', true) && hearsKind('request', true)).toBe(true)
+})
