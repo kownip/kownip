@@ -1128,7 +1128,7 @@ test('requestTitle: the season, "all seasons" for a series request with no seaso
 })
 
 test('queueStatus: the stage names of the title page, moss\'s import state first', async () => {
-  const { queueStatus, progress } = await import('./AcquisitionDownloads')
+  const { queueStatus, progress } = await import('./acquisition/queueModel')
   type Entry = Parameters<typeof queueStatus>[0]
   const live = { status: 'downloading', total_bytes: 2_000_000_000, remaining_bytes: 500_000_000, eta_seconds: 60, message: null, seeding: false }
   const e = (over: Record<string, unknown>) => ({ state: 'downloading', client_name: 'SAB', client_error: null, live, ...over }) as unknown as Entry
@@ -1153,21 +1153,21 @@ test('queueStatus: the stage names of the title page, moss\'s import state first
 describe('download row helpers', () => {
   const live = { status: 'downloading', total_bytes: 2_200_000_000, remaining_bytes: 800_000_000, eta_seconds: 240, message: null, seeding: false, step: null, step_percent: null }
   const entry = async () => {
-    const mod = await import('./AcquisitionDownloads')
+    const mod = await import('./acquisition/queueModel')
     type Entry = Parameters<typeof mod.statusTone>[0]
     const e = (over: Record<string, unknown>) => ({ state: 'downloading', release_title: 'Rel', target: null, client_name: 'SAB', client_error: null, message: null, live, ...over }) as unknown as Entry
     return { ...mod, e }
   }
 
   test('targetTitle: a film with its year, a show by its name, the release with no target', async () => {
-    const { targetTitle } = await import('./AcquisitionDownloads')
+    const { targetTitle } = await import('./acquisition/queueModel')
     expect(targetTitle({ release_title: 'R', target: { kind: 'movie', library_id: 'l', title: 'Dune', year: 2021 } })).toBe('Dune (2021)')
     expect(targetTitle({ release_title: 'R', target: { kind: 'episode', library_id: 'l', title: 'Ashfall', season: 1 } })).toBe('Ashfall')
     expect(targetTitle({ release_title: 'Some.Release', target: null })).toBe('Some.Release')
   })
 
   test('episodeLabel: one episode, an absolute number, a range, a season pack, a film, no target', async () => {
-    const { episodeLabel } = await import('./AcquisitionDownloads')
+    const { episodeLabel } = await import('./acquisition/queueModel')
     const ep = (season: number | undefined, episodes: { number: number; title?: string; absolute?: number }[]) => ({ kind: 'episode' as const, library_id: 'l', title: 'S', season, episodes })
     expect(episodeLabel(ep(3, [{ number: 12, title: 'The Long Night' }]))).toEqual({ main: '3x12', sub: 'The Long Night' })
     expect(episodeLabel(ep(3, [{ number: 12, absolute: 60 }]))).toEqual({ main: '3x12', absolute: 60 })
@@ -1178,7 +1178,7 @@ describe('download row helpers', () => {
   })
 
   test('titleHref and episodeHref: the row the grab names, its first episode; nothing without the ids', async () => {
-    const { titleHref, episodeHref } = await import('./AcquisitionDownloads')
+    const { titleHref, episodeHref } = await import('./acquisition/queueModel')
     const show = { kind: 'episode' as const, library_id: 'l', title: 'S', title_id: 'se1', season: 2, episodes: [{ number: 5, id: 'ep5' }, { number: 3, id: 'ep3' }] }
     expect(titleHref(show)).toBe('/title/se1')
     expect(episodeHref(show)).toBe('/title/se1?episode=ep3')
@@ -1250,7 +1250,7 @@ describe('download row helpers', () => {
   })
 
   test('shortDate: today, yesterday, this year, another year', async () => {
-    const { shortDate } = await import('./AcquisitionDownloads')
+    const { shortDate } = await import('./acquisition/queueModel')
     const now = new Date(2026, 11, 3, 15, 0)
     expect(shortDate(new Date(2026, 11, 3, 14, 2).toISOString(), now)).toMatch(/^Today, /)
     expect(shortDate(new Date(2026, 11, 2, 9, 10).toISOString(), now)).toMatch(/^Yesterday, /)
@@ -1259,7 +1259,7 @@ describe('download row helpers', () => {
   })
 
   test('bytesOf: the part done in the unit of the whole', async () => {
-    const { bytesOf } = await import('./AcquisitionDownloads')
+    const { bytesOf } = await import('./acquisition/queueModel')
     expect(bytesOf(1_400_000_000, 2_200_000_000)).toBe('1.4 of 2.2 GB')
     expect(bytesOf(300_000_000, 1_600_000_000)).toBe('0.3 of 1.6 GB')
     expect(bytesOf(0, 700_000_000)).toBe('0 of 700 MB')
@@ -1297,7 +1297,7 @@ test('request states use the stage names; a wanted request reads Searching only 
 })
 
 test('queueStatus: a wait for the Usenet provider says when the engine tries again, with no percent and no time left', async () => {
-  const { progress, queueEta, queueStatus } = await import('./AcquisitionDownloads')
+  const { progress, queueEta, queueStatus } = await import('./acquisition/queueModel')
   type Entry = Parameters<typeof queueStatus>[0]
   const e = {
     state: 'downloading', client_name: 'kownip', client_error: null,
