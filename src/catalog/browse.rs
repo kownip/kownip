@@ -879,8 +879,9 @@ async fn get_series(
         .await
         .map_err(Failure::internal)?;
     let mut season_items = Vec::with_capacity(seasons.len());
+    // A season's credits are left out: they made up most of the body, and
+    // `getSeason` serves them for the one season a client shows.
     for season in seasons {
-        let (cast, crew) = h.credits(&mut db, OWNER_SEASON, &season.id).await?;
         let season_poster = h
             .image_url(
                 &mut db,
@@ -890,22 +891,8 @@ async fn get_series(
                 &season_poster_url(&season.id),
             )
             .await?;
-        let (episode_count, available_count) = counts.get(&season.id).copied().unwrap_or((0, 0));
-        season_items.push(SeasonJson {
-            episode_count,
-            available_count,
-            cast,
-            crew,
-            id: season.id,
-            series_id: season.series_id,
-            number: season.number,
-            title: season.title,
-            overview: season.overview,
-            air_date: season.air_date,
-            poster_url: season_poster,
-            added_at: season.added_at,
-            updated_at: season.updated_at,
-        });
+        let count = counts.get(&season.id).copied().unwrap_or((0, 0));
+        season_items.push(season_json(season, season_poster, count));
     }
     let (cast, crew) = h.credits(&mut db, OWNER_SERIES, &id).await?;
     let body = SeriesJson {
@@ -1002,21 +989,11 @@ async fn get_season(
             &season_poster_url(&season.id),
         )
         .await?;
-    let (episode_count, available_count) = counts.get(&season.id).copied().unwrap_or((0, 0));
-    let body = SeasonJson {
-        episode_count,
-        available_count,
+    let count = counts.get(&season.id).copied().unwrap_or((0, 0));
+    let body = SeasonDetailJson {
         cast,
         crew,
-        id: season.id,
-        series_id: season.series_id,
-        number: season.number,
-        title: season.title,
-        overview: season.overview,
-        air_date: season.air_date,
-        poster_url: poster,
-        added_at: season.added_at,
-        updated_at: season.updated_at,
+        season: season_json(season, poster, count),
     };
     api::write_conditional_json(&request, &body)
 }
@@ -1900,8 +1877,6 @@ struct MovieJson {
 
 #[derive(Serialize)]
 struct SeasonJson {
-    cast: Vec<CreditJson>,
-    crew: Vec<CreditJson>,
     id: String,
     series_id: String,
     number: i64,
@@ -1916,6 +1891,37 @@ struct SeasonJson {
     episode_count: i64,
     /// Episodes of the season with a file.
     available_count: i64,
+}
+
+/// One season from `getSeason`: the series detail's season and its credits.
+#[derive(Serialize)]
+struct SeasonDetailJson {
+    cast: Vec<CreditJson>,
+    crew: Vec<CreditJson>,
+    #[serde(flatten)]
+    season: SeasonJson,
+}
+
+/// `(episode_count, available_count)` is the season's entry of
+/// `season_episode_counts_on`; `poster_url` is empty without a poster.
+fn season_json(
+    season: Season,
+    poster_url: String,
+    (episode_count, available_count): (i64, i64),
+) -> SeasonJson {
+    SeasonJson {
+        id: season.id,
+        series_id: season.series_id,
+        number: season.number,
+        title: season.title,
+        overview: season.overview,
+        air_date: season.air_date,
+        poster_url,
+        added_at: season.added_at,
+        updated_at: season.updated_at,
+        episode_count,
+        available_count,
+    }
 }
 
 #[derive(Serialize)]

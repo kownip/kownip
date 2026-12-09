@@ -13912,10 +13912,11 @@ components:
         added_at: { type: string, format: date-time }
     Season:
       type: object
-      required: [cast, crew, id, series_id, number, title, overview, air_date, added_at, updated_at, episode_count, available_count]
+      description: |
+        A season in `getSeries`. It carries no cast or crew; `getSeason` serves
+        one season with its credits.
+      required: [id, series_id, number, title, overview, air_date, added_at, updated_at, episode_count, available_count]
       properties:
-        cast: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Credit' } }
-        crew: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Credit' } }
         id: { type: string }
         series_id: { type: string }
         number: { type: integer }

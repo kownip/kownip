@@ -2176,6 +2176,12 @@ async fn series_detail() {
         ),
         (Some(0), Some(0))
     );
+    for season in seasons {
+        assert!(
+            season.get("cast").is_none() && season.get("crew").is_none(),
+            "season credits in the series detail: {season}"
+        );
+    }
 
     for key in [
         "id",
@@ -2415,9 +2421,10 @@ async fn season_detail() {
 }
 
 /// A show the size of a real one: four seasons, each with the 50 cast and 50
-/// crew credits TMDB caps a list at, and the series' own credits.
+/// crew credits TMDB caps a list at, and the series' own credits. The series
+/// detail keeps its own credits only; each season's come from its route.
 #[tokio::test]
-async fn season_route_carries_the_season_credits_of_a_four_season_show() {
+async fn season_credits_move_from_the_series_detail_to_the_season_route() {
     let env = env().await;
     let library = shows(&env.store).await;
     let series = super::series(&env.store, &library, "Dark", 2017).await;
@@ -2429,6 +2436,16 @@ async fn season_route_carries_the_season_credits_of_a_four_season_show() {
 
     let detail = env.get(&format!("/api/v1/series/{}", series.id)).await;
     assert_eq!(detail.status, 200, "{}", detail.text());
+    let got = detail.json();
+    assert_eq!(got["cast"].as_array().map(Vec::len), Some(50));
+    let seasons = got["seasons"].as_array().expect("seasons");
+    assert_eq!(seasons.len(), 4);
+    for season in seasons {
+        assert!(
+            season.get("cast").is_none() && season.get("crew").is_none(),
+            "season credits in the series detail: {season}"
+        );
+    }
     for number in 1..=4 {
         let reply = env
             .get(&format!("/api/v1/series/{}/seasons/{number}", series.id))
