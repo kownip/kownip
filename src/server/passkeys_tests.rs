@@ -7,7 +7,7 @@ use webauthn_rs::prelude::{
     CreationChallengeResponse, PublicKeyCredential, RequestChallengeResponse, Url, Uuid,
 };
 
-use super::tests::{session_cookie, test_server_with, TestServer};
+use super::tests::{session_cookie, test_server_at, test_server_with, TestServer};
 use crate::accounts::passkeys::tests::{soft, ORIGIN};
 use crate::platform::config::publicurl::PublicUrl;
 
@@ -385,4 +385,166 @@ async fn sign_in_starts_are_limited_per_client_address() {
         proxied.status, 200,
         "a client behind the proxy has its own limit"
     );
+}
+
+// --- a recent sign-in to add a passkey ------------------------------------
+
+/// A server whose clock the test moves, and the clock.
+async fn server_with_clock() -> (
+    TestServer,
+    std::sync::Arc<std::sync::Mutex<crate::timestamp::Timestamp>>,
+) {
+    let clock = std::sync::Arc::new(std::sync::Mutex::new(crate::timestamp::Timestamp(
+        1_772_600_767_000,
+    )));
+    let read = std::sync::Arc::clone(&clock);
+    let server = test_server_at(
+        Some(PublicUrl::parse(ORIGIN).unwrap()),
+        std::sync::Arc::new(move || *read.lock().unwrap()),
+    )
+    .await;
+    (server, clock)
+}
+
+fn advance(clock: &std::sync::Mutex<crate::timestamp::Timestamp>, ms: i64) {
+    let mut now = clock.lock().unwrap();
+    *now = crate::timestamp::Timestamp(now.0 + ms);
+}
+
+async fn register_start(server: &TestServer, token: &str) -> super::tests::TestResponse {
+    server
+        .call(
+            Method::POST,
+            "/api/v1/auth/passkeys/register/start",
+            None,
+            Some(token),
+            None,
+        )
+        .await
+}
+
+const MIN_MS: i64 = 60_000;
+
+#[tokio::test]
+async fn adding_a_passkey_needs_a_sign_in_in_the_last_ten_minutes() {
+    let (server, clock) = server_with_clock().await;
+    server.create_user("alice", false).await;
+    let token = server.token("alice").await;
+
+    // 9 min 59 s after the sign-in: allowed, start and finish.
+    advance(&clock, 10 * MIN_MS - 1_000);
+    let (finish, _) = register(&server, &token, &mut soft(), "Laptop").await;
+    assert_eq!(
+        finish.status,
+        201,
+        "{}",
+        String::from_utf8_lossy(&finish.body)
+    );
+
+    // 10 min 1 s: refused, start and finish alike.
+    advance(&clock, 2_000);
+    let start = register_start(&server, &token).await;
+    assert_eq!(start.status, 403);
+    assert_eq!(start.error_code(), "recent_sign_in_required");
+    let finish = post(
+        &server,
+        "/api/v1/auth/passkeys/register/finish",
+        serde_json::json!({"ceremony_id": "x", "name": "Phone", "credential": {}}),
+        Some(&token),
+    )
+    .await;
+    assert_eq!(finish.status, 403);
+    assert_eq!(finish.error_code(), "recent_sign_in_required");
+
+    // A wrong password does not count.
+    let wrong = post(
+        &server,
+        "/api/v1/auth/reauthenticate",
+        serde_json::json!({"password": "not the password"}),
+        Some(&token),
+    )
+    .await;
+    assert_eq!(wrong.status, 401);
+    assert_eq!(wrong.error_code(), "invalid_credentials");
+    assert_eq!(register_start(&server, &token).await.status, 403);
+
+    // The password again on the same session: allowed for ten more minutes.
+    let again = post(
+        &server,
+        "/api/v1/auth/reauthenticate",
+        serde_json::json!({"password": PASSWORD}),
+        Some(&token),
+    )
+    .await;
+    assert_eq!(
+        again.status,
+        204,
+        "{}",
+        String::from_utf8_lossy(&again.body)
+    );
+    let (finish, _) = register(&server, &token, &mut soft(), "Phone").await;
+    assert_eq!(
+        finish.status,
+        201,
+        "{}",
+        String::from_utf8_lossy(&finish.body)
+    );
+    advance(&clock, 10 * MIN_MS + 1_000);
+    assert_eq!(register_start(&server, &token).await.status, 403);
+}
+
+#[tokio::test]
+async fn a_passkey_reauthenticates_the_session() {
+    let (server, clock) = server_with_clock().await;
+    let alice = server.create_user("alice", false).await;
+    let bobby = server.create_user("bobby", false).await;
+    let token = server.token("alice").await;
+    let bobby_token = server.token("bobby").await;
+    let mut alice_key = soft();
+    let mut bobby_key = soft();
+    let (_, alice_cred) = register(&server, &token, &mut alice_key, "Laptop").await;
+    let (_, bobby_cred) = register(&server, &bobby_token, &mut bobby_key, "Laptop").await;
+    advance(&clock, 10 * MIN_MS + 1_000);
+    assert_eq!(register_start(&server, &token).await.status, 403);
+
+    // Another user's passkey does not confirm alice.
+    let body = answer_login(&server, &mut bobby_key, &bobby.id, &bobby_cred).await;
+    let refused = post(&server, "/api/v1/auth/reauthenticate", body, Some(&token)).await;
+    assert_eq!(refused.status, 401);
+    assert_eq!(refused.error_code(), "invalid_credentials");
+
+    let body = answer_login(&server, &mut alice_key, &alice.id, &alice_cred).await;
+    let ok = post(&server, "/api/v1/auth/reauthenticate", body, Some(&token)).await;
+    assert_eq!(ok.status, 204, "{}", String::from_utf8_lossy(&ok.body));
+    assert_eq!(register_start(&server, &token).await.status, 200);
+}
+
+#[tokio::test]
+async fn reauthenticate_takes_one_kind_of_proof() {
+    let (server, _) = server_with_clock().await;
+    server.create_user("alice", false).await;
+    let token = server.token("alice").await;
+    for body in [
+        serde_json::json!({}),
+        serde_json::json!({"password": PASSWORD, "ceremony_id": "x", "credential": {}}),
+        serde_json::json!({"ceremony_id": "x"}),
+    ] {
+        let response = post(
+            &server,
+            "/api/v1/auth/reauthenticate",
+            body.clone(),
+            Some(&token),
+        )
+        .await;
+        assert_eq!(response.status, 400, "{body}");
+        assert_eq!(response.error_code(), "invalid_json");
+    }
+    let anon = post(
+        &server,
+        "/api/v1/auth/reauthenticate",
+        serde_json::json!({"password": PASSWORD}),
+        None,
+    )
+    .await;
+    assert_eq!(anon.status, 401);
 }

@@ -641,3 +641,89 @@ fn a_full_limiter_keeps_locked_entries() {
         "a locked entry is not dropped to make room"
     );
 }
+
+/// How many failures the limiter holds for `key`.
+fn failures(limiter: &Limiter, key: &str) -> i64 {
+    limiter.entries().get(key).map_or(0, |e| e.failures)
+}
+
+/// Twice the free failures, sent at once: each guess takes its failure slot
+/// before any password is checked, so exactly the free ones are checked and
+/// the rest are refused, and the right password is refused after them.
+#[tokio::test]
+async fn parallel_wrong_guesses_are_each_counted_before_the_check() {
+    let h = Harness::new(ten_hours(), thirty_hours()).await;
+    h.create_user("alice", false).await;
+    let n = 2 * FREE_FAILURES as usize;
+    let peer = ip("203.0.113.9");
+    let guesses = (0..n).map(|_| h.service.login_from("alice", "wrong password", peer));
+    let results = futures_util::future::join_all(guesses).await;
+    let wrong = results
+        .iter()
+        .filter(|r| matches!(r, Err(Error::Users(users::Error::InvalidCredentials))))
+        .count();
+    let blocked = results
+        .iter()
+        .filter(|r| matches!(r, Err(Error::TooManyAttempts(_))))
+        .count();
+    assert_eq!(
+        (wrong, blocked),
+        (FREE_FAILURES as usize, FREE_FAILURES as usize)
+    );
+    assert_eq!(
+        failures(&h.service.limiter, "alice@203.0.113.9"),
+        FREE_FAILURES
+    );
+    assert_eq!(failures(&h.service.addresses, "203.0.113.9"), FREE_FAILURES);
+    assert!(matches!(
+        h.service.login_from("alice", TEST_PASSWORD, peer).await,
+        Err(Error::TooManyAttempts(_))
+    ));
+}
+
+/// The password change and the re-authentication share the same counting.
+#[tokio::test]
+async fn parallel_guesses_at_the_current_password_are_counted() {
+    let h = Harness::new(ten_hours(), thirty_hours()).await;
+    h.create_user("alice", false).await;
+    let login = h
+        .service
+        .login("alice", TEST_PASSWORD)
+        .await
+        .expect("login");
+    let n = FREE_FAILURES as usize;
+    let changes = (0..n).map(|_| {
+        h.service
+            .change_password(&login.token, "wrong password", "a new long password")
+    });
+    let results = futures_util::future::join_all(changes).await;
+    assert!(results
+        .iter()
+        .all(|r| matches!(r, Err(Error::Users(users::Error::InvalidCredentials)))));
+    assert_eq!(failures(&h.service.limiter, "alice"), FREE_FAILURES);
+    let (session, _) = h.users.lookup_session(&login.token).await.unwrap();
+    assert!(matches!(
+        h.service
+            .confirm_password(&session.id, "alice", TEST_PASSWORD)
+            .await,
+        Err(Error::TooManyAttempts(_))
+    ));
+}
+
+#[test]
+fn a_slot_given_back_is_not_a_failure() {
+    let limiter = Limiter::new(Arc::new(|| Timestamp(1_000_000)));
+    let kept = limiter.reserve("alice").expect("open");
+    kept.keep();
+    let given_back = limiter.reserve("alice").expect("open");
+    assert_eq!(failures(&limiter, "alice"), 2);
+    drop(given_back);
+    assert_eq!(failures(&limiter, "alice"), 1);
+    for _ in 1..FREE_FAILURES {
+        limiter.reserve("alice").expect("open").keep();
+    }
+    assert!(
+        limiter.reserve("alice").is_err(),
+        "locked after the free ones"
+    );
+}

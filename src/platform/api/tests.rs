@@ -155,11 +155,52 @@ struct NameBody {
 }
 
 fn post(body: impl Into<Body>) -> Request {
-    Request::builder()
-        .method("POST")
-        .uri("/")
-        .body(body.into())
-        .unwrap()
+    post_as(Some("application/json"), body)
+}
+
+fn post_as(content_type: Option<&str>, body: impl Into<Body>) -> Request {
+    let mut builder = Request::builder().method("POST").uri("/");
+    if let Some(content_type) = content_type {
+        builder = builder.header(http::header::CONTENT_TYPE, content_type);
+    }
+    builder.body(body.into()).unwrap()
+}
+
+#[tokio::test]
+async fn a_body_not_sent_as_json_is_415() {
+    let body = r#"{"name":"x"}"#;
+    for json in [
+        "application/json",
+        "application/json; charset=utf-8",
+        "Application/JSON",
+        "application/merge-patch+json",
+    ] {
+        let got = decode_json::<NameBody>(post_as(Some(json), body)).await;
+        assert_eq!(got.expect(json).name, "x");
+    }
+    for other in [
+        None,
+        Some("application/x-www-form-urlencoded"),
+        Some("text/plain"),
+        Some("multipart/form-data; boundary=x"),
+        Some("application/jsonx"),
+        Some("text/json"),
+    ] {
+        let got = decode_json::<NameBody>(post_as(other, body)).await;
+        assert!(
+            matches!(&got, Err(Failure::Api(e)) if e.code == "unsupported_media_type"
+                && e.status == StatusCode::UNSUPPORTED_MEDIA_TYPE),
+            "{other:?}"
+        );
+        let got = decode_optional_json::<Option<NameBody>>(post_as(other, body)).await;
+        assert!(
+            matches!(&got, Err(Failure::Api(e)) if e.code == "unsupported_media_type"),
+            "{other:?}"
+        );
+    }
+    // No body to misread: the optional decoder takes it without a type.
+    let got = decode_optional_json::<Option<NameBody>>(post_as(None, "")).await;
+    assert!(got.expect("no body").is_none());
 }
 
 #[tokio::test]

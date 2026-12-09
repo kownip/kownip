@@ -54,6 +54,7 @@ async fn call(
     let mut request = Request::builder()
         .method(method)
         .uri(uri)
+        .header(http::header::CONTENT_TYPE, "application/json")
         .body(Body::from(body.map(|b| b.to_string()).unwrap_or_default()))
         .unwrap();
     if let Some(is_admin) = admin {

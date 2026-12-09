@@ -23,6 +23,10 @@ pub const COOKIE_NAME: &str = "moss_session";
 /// browser refuse the cookie from anywhere but this host over HTTPS.
 pub const TLS_COOKIE_NAME: &str = "__Host-moss_session";
 
+/// How recent a sign-in must be for a change that adds a way in (a new
+/// passkey), so a stolen session cannot add one.
+pub const RECENT_SIGN_IN: Duration = Duration(10 * MINUTE.0);
+
 /// The sign-in behaviour the service applies.
 #[derive(Clone)]
 pub struct Config {
@@ -179,27 +183,56 @@ impl Service {
             Some(address) => format!("{username}@{address}"),
             None => username.to_string(),
         };
-        let account_wait = self.limiter.blocked(&account);
-        let address_wait = address.as_deref().and_then(|a| self.addresses.blocked(a));
-        if let Some(retry_after) = account_wait.max(address_wait) {
-            return Err(Error::TooManyAttempts(retry_after));
-        }
-        let user = match self.users.verify(username, password).await {
-            Ok(user) => user,
-            Err(e) => {
-                if matches!(e, users::Error::InvalidCredentials) {
-                    self.limiter.fail(&account);
-                    if let Some(address) = &address {
-                        self.addresses.fail(address);
-                    }
-                }
-                return Err(e.into());
+        let user = self
+            .verify_limited(username, password, &account, address.as_deref())
+            .await?;
+        self.issue(&user).await
+    }
+
+    /// Checks `password` for `username` with a failure slot held on the
+    /// account key `account` and, when given, on the client `address`, so
+    /// parallel guesses are each counted before any is checked. A wrong
+    /// password keeps both failures; a right one clears the account and
+    /// gives the address its slot back; any other error gives both back.
+    async fn verify_limited(
+        &self,
+        username: &str,
+        password: &str,
+        account: &str,
+        address: Option<&str>,
+    ) -> Result<users::User> {
+        let account_slot = match self.limiter.reserve(account) {
+            Ok(slot) => slot,
+            Err(wait) => {
+                let address_wait = address.and_then(|a| self.addresses.blocked(a));
+                return Err(Error::TooManyAttempts(
+                    address_wait.map_or(wait, |a| a.max(wait)),
+                ));
             }
         };
-        // Only the account starts clean: a client that knows one password must
-        // not clear its address count by signing in between guesses.
-        self.limiter.reset(&account);
-        self.issue(&user).await
+        let address_slot = match address.map(|a| self.addresses.reserve(a)).transpose() {
+            Ok(slot) => slot,
+            Err(wait) => return Err(Error::TooManyAttempts(wait)),
+        };
+        match self.users.verify(username, password).await {
+            Ok(user) => {
+                drop(account_slot);
+                // Only the account starts clean: a client that knows one
+                // password must not clear its address count by signing in
+                // between guesses.
+                self.limiter.reset(account);
+                drop(address_slot);
+                Ok(user)
+            }
+            Err(e @ users::Error::InvalidCredentials) => {
+                account_slot.keep();
+                if let Some(slot) = address_slot {
+                    slot.keep();
+                }
+                Err(e.into())
+            }
+            Err(e) => Err(e.into()),
+        }
     }
 
     /// Starts a session for `user`.
@@ -268,22 +301,32 @@ impl Service {
     /// wrong current password counts toward the same limiter as login.
     pub async fn change_password(&self, token: &str, current: &str, password: &str) -> Result<()> {
         let (session, user) = self.users.lookup_session(token).await?;
-        if let Some(retry_after) = self.limiter.blocked(&user.username) {
-            return Err(Error::TooManyAttempts(retry_after));
-        }
-        match self.users.verify(&user.username, current).await {
-            Ok(_) => {}
-            Err(e) => {
-                if matches!(e, users::Error::InvalidCredentials) {
-                    self.limiter.fail(&user.username);
-                }
-                return Err(e.into());
-            }
-        }
-        self.limiter.reset(&user.username);
+        self.verify_limited(&user.username, current, &user.username, None)
+            .await?;
         self.users
             .change_password(&user.id, password, &session.id)
             .await?;
+        Ok(())
+    }
+
+    /// Whether a sign-in at `signed_in_at` is recent enough: no more than
+    /// [`RECENT_SIGN_IN`] ago.
+    pub fn signed_in_recently(&self, signed_in_at: Timestamp) -> bool {
+        (self.cfg.now)().since_ms(signed_in_at) <= RECENT_SIGN_IN.0 / 1_000_000
+    }
+
+    /// Checks the password of `username`, the user of session `session_id`,
+    /// and records the check as a fresh sign-in on that session. A wrong
+    /// password counts toward the same limiter as a password change.
+    pub async fn confirm_password(
+        &self,
+        session_id: &str,
+        username: &str,
+        password: &str,
+    ) -> Result<()> {
+        self.verify_limited(username, password, username, None)
+            .await?;
+        self.users.confirm_sign_in(session_id).await?;
         Ok(())
     }
 
@@ -394,10 +437,54 @@ impl Limiter {
     /// Records one failed sign-in for `username` and locks it after enough
     /// consecutive failures.
     pub fn fail(&self, username: &str) {
-        let key = username.to_lowercase();
         let mut entries = self.entries();
-        let entry = entries.entry(key).or_default();
+        self.fail_in(&mut entries, username.to_lowercase(), (self.now)());
+    }
+
+    /// Takes a failure slot for `key` before a password is checked: the
+    /// check and the count are one step, so guesses sent at once cannot all
+    /// pass the check before any of them is counted. A locked key gets the
+    /// time left instead. The slot counts as a failure unless it is
+    /// released.
+    pub fn reserve(&self, key: &str) -> std::result::Result<Slot<'_>, Duration> {
+        let key = key.to_lowercase();
+        let mut entries = self.entries();
         let now = (self.now)();
+        if let Some(entry) = entries.get(&key) {
+            if now < entry.locked_until {
+                return Err(Duration((entry.locked_until.0 - now.0) * 1_000_000));
+            }
+        }
+        self.fail_in(&mut entries, key.clone(), now);
+        Ok(Slot {
+            limiter: self,
+            key,
+            held: true,
+        })
+    }
+
+    /// Takes back one failure of `key`, for a reserved slot whose check was
+    /// not a wrong password.
+    fn release(&self, key: &str) {
+        let mut entries = self.entries();
+        let Some(entry) = entries.get_mut(key) else {
+            return;
+        };
+        entry.failures = (entry.failures - 1).max(0);
+        entry.locked_until = if entry.failures >= self.free_failures {
+            Timestamp(entry.last_fail.0 + lock_for(entry.failures - self.free_failures))
+        } else {
+            Timestamp::default()
+        };
+    }
+
+    fn fail_in(
+        &self,
+        entries: &mut std::collections::HashMap<String, Entry>,
+        key: String,
+        now: Timestamp,
+    ) {
+        let entry = entries.entry(key).or_default();
         if now.since_ms(entry.last_fail) > STALE_AFTER_MS && now >= entry.locked_until {
             *entry = Entry::default();
         }
@@ -429,6 +516,29 @@ impl Limiter {
     /// Forgets the failures of `username`, so a success starts it clean.
     pub fn reset(&self, username: &str) {
         self.entries().remove(&username.to_lowercase());
+    }
+}
+
+/// A failure slot taken with [`Limiter::reserve`]. Dropped, it is given
+/// back; [`Slot::keep`] leaves the failure counted.
+pub struct Slot<'a> {
+    limiter: &'a Limiter,
+    key: String,
+    held: bool,
+}
+
+impl Slot<'_> {
+    /// Leaves the failure counted: the password was wrong.
+    pub fn keep(mut self) {
+        self.held = false;
+    }
+}
+
+impl Drop for Slot<'_> {
+    fn drop(&mut self) {
+        if self.held {
+            self.limiter.release(&self.key);
+        }
     }
 }
 

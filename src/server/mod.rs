@@ -36,6 +36,7 @@ use crate::platform::api::requestid::RequestId;
 use crate::platform::api::{self, Failure};
 use crate::platform::db::Db;
 use crate::platform::http::client_addr::{self, TrustedProxies};
+use crate::platform::http::origin;
 use crate::platform::identity::{self, CurrentUser};
 use crate::platform::metrics::scrape::ScrapeAccess;
 use crate::platform::metrics::Registry;
@@ -335,6 +336,7 @@ pub struct Server {
     auth: Arc<auth::Service>,
     metrics: Arc<Registry>,
     trusted_proxies: Arc<TrustedProxies>,
+    signin: Arc<crate::accounts::signin::SignIn>,
 }
 
 impl Server {
@@ -686,6 +688,7 @@ impl Server {
             auth,
             metrics: deps.metrics,
             trusted_proxies: deps.trusted_proxies,
+            signin: deps.signin,
         }
     }
 
@@ -712,15 +715,21 @@ impl Server {
         let state = AuthState {
             auth: Arc::clone(&self.auth),
         };
+        let pages = SameOrigin {
+            auth: Arc::clone(&self.auth),
+            signin: Arc::clone(&self.signin),
+        };
         // `.layer` wraps inside-out, so the last one is outermost. The client
         // address is outermost, so every layer and handler can read it. The
         // request id is next, so the metrics, the recoverer, the access log
         // and the gate all run inside it and see the id. Then Go's order:
         // metrics, so a panic answered with a 500 is counted; the recoverer;
-        // the access log; the gate.
+        // the access log; the gate. The page check runs before the session
+        // is looked up: a refused request costs no database read.
         self.mux
             .router()
             .layer(axum::middleware::from_fn_with_state(state, authenticate))
+            .layer(axum::middleware::from_fn_with_state(pages, same_origin))
             .layer(axum::middleware::from_fn_with_state(
                 Arc::clone(&log),
                 access_log,
@@ -1372,6 +1381,48 @@ async fn require(State(level): State<Level>, request: Request, next: Next) -> Re
 }
 
 #[derive(Clone)]
+struct SameOrigin {
+    auth: Arc<auth::Service>,
+    signin: Arc<crate::accounts::signin::SignIn>,
+}
+
+/// Refuses a state-changing API request that a page of another site sent
+/// (cross-site request forgery). A browser sends the session cookie with a
+/// form or `fetch` from a sibling host under the same home domain, so the
+/// cookie alone does not show that moss's own pages sent the request. The
+/// sign-in routes are checked too, so another page cannot sign the browser
+/// in to an account of its choosing. A request with a bearer token is left
+/// alone: a page cannot add that header to a cross-site form, and other
+/// apps send it from anywhere.
+async fn same_origin(State(state): State<SameOrigin>, request: Request, next: Next) -> Response {
+    let changes = matches!(
+        *request.method(),
+        http::Method::POST | http::Method::PUT | http::Method::PATCH | http::Method::DELETE
+    );
+    if !changes || !request.uri().path().starts_with(api::mux::API_PREFIX) {
+        return next.run(request).await;
+    }
+    let (token, from_cookie) = state
+        .auth
+        .cookie(request.extensions())
+        .token_from(request.headers());
+    if !token.is_empty() && !from_cookie {
+        return next.run(request).await;
+    }
+    let public = state.signin.public_url().map(|url| url.origin());
+    if origin::source_allowed(request.headers(), public.as_deref()) {
+        return next.run(request).await;
+    }
+    api::write_error(
+        api::error(
+            api::ErrorCode::ForbiddenOrigin,
+            "the request came from a page of another site",
+        )
+        .into(),
+    )
+}
+
+#[derive(Clone)]
 struct AuthState {
     auth: Arc<auth::Service>,
 }
@@ -1406,6 +1457,7 @@ async fn authenticate(
                 },
             );
             identity::with_session(request.extensions_mut(), resolved.session.id.clone());
+            identity::with_signed_in_at(request.extensions_mut(), resolved.session.signed_in_at);
             let renewed = (resolved.renewed && from_cookie)
                 .then(|| cookie.set(&token, resolved.session.expires_at));
             let mut response = next.run(request).await;
@@ -1979,7 +2031,7 @@ async fn preference_put(
     Path(key): Path<String>,
     request: Request,
 ) -> Result<Response, Failure> {
-    let body = api::read_request_body(request).await?;
+    let body = api::read_json_body(request).await?;
     preferences.put(&user, &key, body).await
 }
 
@@ -2048,6 +2100,8 @@ mod passkeys_tests;
 mod route_table_tests;
 #[cfg(test)]
 mod routing_tests;
+#[cfg(test)]
+mod same_origin_tests;
 #[cfg(test)]
 mod search_tests;
 #[cfg(test)]

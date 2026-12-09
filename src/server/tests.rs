@@ -736,7 +736,7 @@ pub(crate) async fn test_deps() -> DepsFixture {
     }
 }
 
-async fn test_server(secure_cookie: bool) -> TestServer {
+pub(super) async fn test_server(secure_cookie: bool) -> TestServer {
     test_server_with(secure_cookie, None).await
 }
 
@@ -771,6 +771,23 @@ pub(super) async fn test_server_on(
         public_url,
         oidc,
         Arc::new(TracingRequestLog),
+        Arc::new(Timestamp::now),
+    )
+}
+
+/// A server whose sign-in clock is `now`, for tests of session ages.
+pub(super) async fn test_server_at(
+    public_url: Option<config::publicurl::PublicUrl>,
+    now: users::Clock,
+) -> TestServer {
+    let db = dbtest::open_test_db().await;
+    test_server_logging_to(
+        db,
+        false,
+        public_url,
+        None,
+        Arc::new(TracingRequestLog),
+        now,
     )
 }
 
@@ -781,23 +798,22 @@ fn test_server_logging_to(
     public_url: Option<config::publicurl::PublicUrl>,
     oidc: Option<Arc<crate::accounts::oidc::Provider>>,
     log: Arc<dyn RequestLog>,
+    now: users::Clock,
 ) -> TestServer {
-    let users = Arc::new(users::Service::new(users::Store::new(db.db().clone())));
+    let users = Arc::new(users::Service::with_clock(
+        users::Store::new(db.db().clone()),
+        Arc::clone(&now),
+    ));
     let access_service = Arc::new(access::Service::new(
         access::Store::new(db.db().clone()),
         Arc::clone(&users),
     ));
-    let cfg = if secure_cookie {
-        auth::Config::new(
+    let cfg = auth::Config {
+        now: Arc::clone(&now),
+        ..auth::Config::new(
             config::DEFAULT_AUTH_SESSION_TTL,
             config::DEFAULT_AUTH_SESSION_MAX_AGE,
-            true,
-        )
-    } else {
-        auth::Config::new(
-            config::DEFAULT_AUTH_SESSION_TTL,
-            config::DEFAULT_AUTH_SESSION_MAX_AGE,
-            false,
+            secure_cookie,
         )
     };
     let auth_service = Arc::new(auth::Service::new(Arc::clone(&users), cfg));
@@ -810,7 +826,7 @@ fn test_server_logging_to(
         db.db().clone(),
         Arc::clone(&users),
         Arc::clone(&signin),
-        Arc::new(Timestamp::now),
+        Arc::clone(&now),
     ));
     let login_codes_service = Arc::new(crate::accounts::logincodes::Service::new(
         db.db().clone(),
@@ -1869,7 +1885,14 @@ impl RequestLog for InternalErrors {
 async fn internal_errors_do_not_leak() {
     let log = Arc::new(InternalErrors::default());
     let db = dbtest::open_test_db().await;
-    let server = test_server_logging_to(db, false, None, None, Arc::clone(&log) as _);
+    let server = test_server_logging_to(
+        db,
+        false,
+        None,
+        None,
+        Arc::clone(&log) as _,
+        Arc::new(Timestamp::now),
+    );
     let token = server.admin().await;
 
     server._db.db().close().await; // every store call now fails with a driver error

@@ -717,6 +717,7 @@ fn request(method: Method, uri: &str, body: Option<&str>) -> Request<Body> {
     Request::builder()
         .method(method)
         .uri(uri)
+        .header(http::header::CONTENT_TYPE, "application/json")
         .body(Body::from(body.unwrap_or_default().to_string()))
         .unwrap()
 }

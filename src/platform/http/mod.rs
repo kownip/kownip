@@ -2,6 +2,7 @@
 //! what the listener says about a request's connection.
 
 pub mod client_addr;
+pub mod origin;
 pub mod peer;
 
 /// In the extensions of a request that came over moss's own HTTPS port. The

@@ -478,7 +478,7 @@ impl Flow {
         if let Some((_, s)) = &session {
             let too_old = checked
                 .max_age_s
-                .is_some_and(|m| now.since_ms(s.created_at) > m.saturating_mul(1000));
+                .is_some_and(|m| now.since_ms(s.signed_in_at) > m.saturating_mul(1000));
             if checked.force_login || too_old {
                 needs_login = true;
                 forced = true;
@@ -523,7 +523,7 @@ impl Flow {
                         &checked.scope,
                         checked.nonce.as_deref(),
                         checked.code_challenge.as_deref(),
-                        s.created_at,
+                        s.signed_in_at,
                     )
                     .await?;
                 return Ok(Outcome::Code(code));
@@ -710,7 +710,7 @@ impl Flow {
         let Some(i) = self.load_interaction(id).await? else {
             return Err(CompleteError::NotFound);
         };
-        if i.force_login && session.created_at.0 < i.created_at {
+        if i.force_login && session.signed_in_at.0 < i.created_at {
             return Err(CompleteError::ReauthenticationRequired);
         }
         let client = self.clients.get(&i.client_id).await?;
@@ -774,7 +774,7 @@ impl Flow {
                 &i.scope,
                 i.nonce.as_deref(),
                 i.code_challenge.as_deref(),
-                session.created_at,
+                session.signed_in_at,
             )
             .await?;
         Ok(self.code_redirect(&i.redirect_uri, &i.response_mode, &code, i.state.as_deref()))

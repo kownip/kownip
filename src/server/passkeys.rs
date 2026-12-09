@@ -24,6 +24,7 @@ struct Ctx {
     passkeys: Arc<passkeys::Service>,
     auth: Arc<auth::Service>,
     users: Arc<users::Service>,
+    signin: Arc<crate::accounts::signin::SignIn>,
 }
 
 /// Mounts the passkey routes.
@@ -32,6 +33,7 @@ pub(super) fn routes(mux: &mut api::Mux, deps: &Deps) {
         passkeys: Arc::clone(&deps.passkeys),
         auth: Arc::clone(&deps.auth),
         users: Arc::clone(&deps.users),
+        signin: Arc::clone(&deps.signin),
     };
     super::routes(mux, ctx)
         .add(
@@ -53,6 +55,11 @@ pub(super) fn routes(mux: &mut api::Mux, deps: &Deps) {
             "POST /api/v1/auth/passkey/finish",
             Level::Public,
             login_finish,
+        )
+        .add(
+            "POST /api/v1/auth/reauthenticate",
+            Level::User,
+            reauthenticate,
         )
         .add("GET /api/v1/me/passkeys", Level::User, list_mine)
         .add("PATCH /api/v1/me/passkeys/{id}", Level::User, rename_mine)
@@ -126,6 +133,15 @@ struct FinishRegistration {
 struct FinishLogin {
     ceremony_id: String,
     credential: serde_json::Value,
+}
+
+/// A fresh sign-in on the current session: the password, or the answer to a
+/// passkey sign-in ceremony (`POST /api/v1/auth/passkey/start`).
+#[derive(Deserialize)]
+struct ReauthRequest {
+    password: Option<String>,
+    ceremony_id: Option<String>,
+    credential: Option<serde_json::Value>,
 }
 
 #[derive(Deserialize)]
@@ -215,10 +231,28 @@ fn ceremony_response(
     ))
 }
 
+/// Fails with 403 `recent_sign_in_required` unless the session's user signed
+/// in (or re-authenticated) in the last ten minutes. A new passkey is a
+/// lasting way in, so a stolen session must not be able to add one.
+fn require_recent_sign_in(ctx: &Ctx, request: &Request) -> Result<(), Failure> {
+    let recent = identity::signed_in_at_from(request.extensions())
+        .is_some_and(|at| ctx.auth.signed_in_recently(at));
+    if recent {
+        return Ok(());
+    }
+    Err(api::error(
+        api::ErrorCode::RecentSignInRequired,
+        "adding a passkey needs a sign-in in the last 10 minutes; confirm with POST /api/v1/auth/reauthenticate",
+    )
+    .into())
+}
+
 async fn register_start(
     State(ctx): State<Ctx>,
     CurrentUser(user): CurrentUser,
+    request: Request,
 ) -> Result<Response, Failure> {
+    require_recent_sign_in(&ctx, &request)?;
     let user = load_user(&ctx, &user.id).await?;
     ceremony_response(ctx.passkeys.start_registration(&user).await)
 }
@@ -228,6 +262,7 @@ async fn register_finish(
     CurrentUser(user): CurrentUser,
     request: Request,
 ) -> Result<Response, Failure> {
+    require_recent_sign_in(&ctx, &request)?;
     let user = load_user(&ctx, &user.id).await?;
     let body: FinishRegistration = api::decode_json(request).await?;
     let info = ctx
@@ -257,6 +292,81 @@ async fn login_finish(State(ctx): State<Ctx>, request: Request) -> Result<Respon
         .await
         .map_err(Failure::internal)?;
     Ok(signed_in(cookie, result))
+}
+
+/// `POST /api/v1/auth/reauthenticate`: proves again who the signed-in user
+/// is, with the password or a passkey, and records it as a fresh sign-in on
+/// the current session. Answers 204.
+async fn reauthenticate(
+    State(ctx): State<Ctx>,
+    CurrentUser(user): CurrentUser,
+    request: Request,
+) -> Result<Response, Failure> {
+    let Some(session_id) = identity::session_from(request.extensions()).map(str::to_string) else {
+        return Err(identity::sign_in_required());
+    };
+    let body: ReauthRequest = api::decode_json(request).await?;
+    match body {
+        ReauthRequest {
+            password: Some(password),
+            ceremony_id: None,
+            credential: None,
+        } => {
+            if !ctx.signin.password_allowed() {
+                return Err(api::error(
+                    api::ErrorCode::PasswordSigninOff,
+                    "password sign-in is off; confirm with a passkey",
+                )
+                .into());
+            }
+            ctx.auth
+                .confirm_password(&session_id, &user.username, &password)
+                .await
+                .map_err(|e| match e {
+                    auth::Error::TooManyAttempts(wait) => {
+                        auth::too_many_attempts(wait, "too many failed attempts; try again later")
+                    }
+                    auth::Error::Users(users::Error::InvalidCredentials) => {
+                        api::error(api::ErrorCode::InvalidCredentials, "the password is wrong")
+                            .into()
+                    }
+                    auth::Error::Users(users::Error::NotFound) => identity::sign_in_required(),
+                    e => Failure::internal(e),
+                })?;
+        }
+        ReauthRequest {
+            password: None,
+            ceremony_id: Some(ceremony_id),
+            credential: Some(credential),
+        } => {
+            let signed = ctx
+                .passkeys
+                .finish_login(&ceremony_id, credential)
+                .await
+                .map_err(login_failure)?;
+            if signed.id != user.id {
+                tracing::info!("passkey re-authentication with another user's passkey refused");
+                return Err(api::error(
+                    api::ErrorCode::InvalidCredentials,
+                    "passkey sign-in failed",
+                )
+                .into());
+            }
+            ctx.users
+                .confirm_sign_in(&session_id)
+                .await
+                .map_err(|e| match e {
+                    users::Error::NotFound => identity::sign_in_required(),
+                    e => Failure::internal(e),
+                })?;
+        }
+        _ => {
+            return Err(
+                api::malformed_body("send either password, or ceremony_id and credential").into(),
+            )
+        }
+    }
+    Ok(auth::no_content())
 }
 
 async fn list_mine(

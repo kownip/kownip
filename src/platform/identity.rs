@@ -83,6 +83,21 @@ pub fn session_from(extensions: &Extensions) -> Option<&str> {
     extensions.get::<CurrentSession>().map(|s| s.0.as_str())
 }
 
+/// When the user of the request's session last proved who they are (see
+/// `users::AuthSession::signed_in_at`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SignedInAt(pub crate::timestamp::Timestamp);
+
+/// Stores when the session's user last signed in.
+pub fn with_signed_in_at(extensions: &mut Extensions, at: crate::timestamp::Timestamp) {
+    extensions.insert(SignedInAt(at));
+}
+
+/// When the session's user last signed in, if the request has a session.
+pub fn signed_in_at_from(extensions: &Extensions) -> Option<crate::timestamp::Timestamp> {
+    extensions.get::<SignedInAt>().map(|s| s.0)
+}
+
 /// A sign-in session ended: signed out, revoked, or its user disabled.
 /// Long-lived connections opened with the session watch for it.
 #[derive(Debug, Clone, PartialEq, Eq)]
