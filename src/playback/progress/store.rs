@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use super::{Entry, Error, Result};
+use super::{Entry, Error, Result, SaveOrder};
 use crate::platform::db::{Db, DbRef, Row};
 use crate::timestamp::Timestamp;
 
@@ -54,30 +54,49 @@ impl Store {
     /// Stores `entry`, replacing any progress already saved for the same user,
     /// kind and item. `updated_at` is stamped from the store clock.
     pub async fn upsert(&self, entry: Entry) -> Result<()> {
+        self.save(entry, None).await
+    }
+
+    /// As [`Store::upsert`], but changes nothing when the stored progress is from the
+    /// same player and not older than `order`: requests can arrive out of order.
+    pub async fn save(&self, entry: Entry, order: Option<&SaveOrder>) -> Result<()> {
         let updated_at = (self.now)();
         let mut tx = self.conn.begin().await?;
-        tx.execute(
-            tx.query(
-                "INSERT INTO watch_progress
-		(user_id, owner_kind, owner_id, video_file_id, position_ms, duration_ms, watched, updated_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        let saved = tx
+            .execute(
+                tx.query(
+                    "INSERT INTO watch_progress
+		(user_id, owner_kind, owner_id, video_file_id, position_ms, duration_ms, watched, updated_at,
+			player_id, player_seq)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (user_id, owner_kind, owner_id) DO UPDATE SET
 			video_file_id = excluded.video_file_id,
 			position_ms = excluded.position_ms,
 			duration_ms = excluded.duration_ms,
 			watched = excluded.watched,
-			updated_at = excluded.updated_at",
+			updated_at = excluded.updated_at,
+			player_id = excluded.player_id,
+			player_seq = excluded.player_seq
+		WHERE watch_progress.player_id IS NULL
+			OR excluded.player_id IS NULL
+			OR watch_progress.player_id <> excluded.player_id
+			OR watch_progress.player_seq < excluded.player_seq",
+                )
+                .bind(entry.user_id.clone())
+                .bind(entry.owner_kind)
+                .bind(entry.owner_id)
+                .bind(null_string(entry.video_file_id))
+                .bind(entry.position_ms)
+                .bind(entry.duration_ms)
+                .bind(entry.watched)
+                .bind(updated_at.0)
+                .bind(order.map(|o| o.player.as_str().to_string()))
+                .bind(order.map(|o| o.seq)),
             )
-            .bind(entry.user_id.clone())
-            .bind(entry.owner_kind)
-            .bind(entry.owner_id)
-            .bind(null_string(entry.video_file_id))
-            .bind(entry.position_ms)
-            .bind(entry.duration_ms)
-            .bind(entry.watched)
-            .bind(updated_at.0),
-        )
-        .await?;
+            .await?;
+        if saved == 0 {
+            return Ok(());
+        }
         bump_revision(&mut tx, &entry.user_id).await?;
         tx.commit().await?;
         self.saved.notify_one();

@@ -284,6 +284,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0068_drop_one_off_fixups",
         include_str!("../../../migrations/0068_drop_one_off_fixups.sql"),
     ),
+    (
+        "0069_progress_save_order",
+        include_str!("../../../migrations/0069_progress_save_order.sql"),
+    ),
 ];
 
 const CREATE_MIGRATIONS_TABLE: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (\n\tversion    TEXT PRIMARY KEY,\n\tapplied_at TEXT NOT NULL\n)";
