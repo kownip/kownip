@@ -9,8 +9,8 @@ use tokio::task::JoinSet;
 
 use super::{eventually, pool, pool_with, ARTICLE_SIZE};
 use crate::usenet::nntp::downloads::Downloads;
-use crate::usenet::nntp::pool::{Pool, PoolConfig};
-use crate::usenet::nntp::Error;
+use crate::usenet::nntp::pool::{health_reserve, Command, Pool, PoolConfig, Tag};
+use crate::usenet::nntp::{Error, Workload};
 use crate::usenet::testkit::{Corpus, Impairment, LoopbackServer};
 
 const DOWNLOADS: usize = 64;
@@ -47,7 +47,7 @@ async fn pool_stays_within_limits_and_survives_cancellation() {
     let server = LoopbackServer::start(corpus.articles.clone())
         .await
         .unwrap();
-    let downloads = Downloads::new(DOWNLOADS);
+    let downloads = Downloads::new(DOWNLOADS, 0);
     let config = config(3, 4, Duration::from_millis(200));
     let pool = Arc::new(pool_with(
         server.addr().port(),
@@ -111,7 +111,7 @@ async fn pool_pipelines_requests_on_each_connection() {
             }
         }
     });
-    let downloads = Downloads::new(DOWNLOADS);
+    let downloads = Downloads::new(DOWNLOADS, 0);
     let pool = Arc::new(pool_with(
         port,
         config(1, 4, Duration::from_secs(5)),
@@ -132,7 +132,7 @@ async fn pool_retries_requests_lost_to_dropped_connections() {
     let server = LoopbackServer::start_dropping(corpus.articles.clone(), 5)
         .await
         .unwrap();
-    let downloads = Downloads::new(DOWNLOADS);
+    let downloads = Downloads::new(DOWNLOADS, 0);
     let pool = Arc::new(pool(&server, 4, 4, Arc::clone(&downloads)));
 
     fetch_all(&pool, &corpus).await;
@@ -145,7 +145,7 @@ async fn pool_prewarms_up_to_its_limit_and_keeps_its_warm_floor() {
     let server = LoopbackServer::start(corpus.articles.clone())
         .await
         .unwrap();
-    let downloads = Downloads::new(DOWNLOADS);
+    let downloads = Downloads::new(DOWNLOADS, 0);
     let config = PoolConfig {
         min_connections: 2,
         ..config(4, 2, Duration::from_millis(100))
@@ -184,7 +184,7 @@ async fn pool_shares_live_connections_when_the_provider_refuses_more() {
     let server = LoopbackServer::start_limited(corpus.articles.clone(), 2)
         .await
         .unwrap();
-    let downloads = Downloads::new(DOWNLOADS);
+    let downloads = Downloads::new(DOWNLOADS, 0);
     let pool = Arc::new(pool(&server, 6, 2, Arc::clone(&downloads)));
 
     fetch_all(&pool, &corpus).await;
@@ -202,7 +202,7 @@ async fn connects_that_never_reach_the_provider_do_not_shrink_the_pool() {
     let server = LoopbackServer::start(corpus.articles.clone())
         .await
         .unwrap();
-    let downloads = Downloads::new(DOWNLOADS);
+    let downloads = Downloads::new(DOWNLOADS, 0);
     let config = config(4, 2, Duration::from_secs(10));
     let pool = Arc::new(pool_with(
         server.addr().port(),
@@ -279,7 +279,7 @@ async fn connects_that_succeed_after_a_refusal_raise_the_limit_again() {
     let pool = pool_with(
         port,
         config(4, 2, Duration::from_secs(30)),
-        Downloads::new(DOWNLOADS),
+        Downloads::new(DOWNLOADS, 0),
     );
 
     let wait = Duration::from_secs(3);
@@ -310,7 +310,7 @@ async fn cold_start_requests_wait_for_their_own_connection_rather_than_queue() {
     let server = LoopbackServer::start_impaired(corpus.articles.clone(), impairment)
         .await
         .unwrap();
-    let pool = Arc::new(pool(&server, 2, 2, Downloads::new(DOWNLOADS)));
+    let pool = Arc::new(pool(&server, 2, 2, Downloads::new(DOWNLOADS, 0)));
 
     // A stream's prewarm holds every slot while the first segments are requested.
     let prewarm = tokio::spawn({
@@ -334,4 +334,122 @@ async fn cold_start_requests_wait_for_their_own_connection_rather_than_queue() {
         "one request queued behind the other: {:?}",
         started.elapsed()
     );
+}
+
+/// Request slots for one pool as a [`Client`](crate::usenet::nntp::Client) sizes them.
+fn downloads_for(max_connections: usize, pipeline_depth: usize) -> Arc<Downloads> {
+    Downloads::new(
+        max_connections * pipeline_depth,
+        health_reserve(max_connections) * pipeline_depth,
+    )
+}
+
+async fn fetch(pool: &Pool, workload: Workload, message_id: &str) -> bool {
+    pool.fetch(Command::Body, message_id, &Tag::new(workload))
+        .await
+        .is_ok()
+}
+
+#[tokio::test]
+async fn health_checks_finish_while_the_download_queue_saturates_the_pool() {
+    let corpus = Arc::new(Corpus::generate(1025, 48, ARTICLE_SIZE));
+    let server = LoopbackServer::start(corpus.articles.clone())
+        .await
+        .unwrap();
+    let (max_connections, depth) = (4, 1);
+    let downloads = downloads_for(max_connections, depth);
+    let pool = Arc::new(pool(
+        &server,
+        max_connections,
+        depth,
+        Arc::clone(&downloads),
+    ));
+
+    // Every queue request hangs on the provider until released, so the queue holds
+    // every slot and connection it may use, with a long line waiting behind them.
+    let releases: Vec<_> = (0..40)
+        .map(|i| server.hold_article(&corpus.articles[i].message_id).1)
+        .collect();
+    let finished = Arc::new(AtomicUsize::new(0));
+    let mut queue = JoinSet::new();
+    for index in 0..40 {
+        let (pool, corpus, finished) = (
+            Arc::clone(&pool),
+            Arc::clone(&corpus),
+            Arc::clone(&finished),
+        );
+        queue.spawn(async move {
+            let ok = fetch(&pool, Workload::Queue, &corpus.articles[index].message_id).await;
+            finished.fetch_add(1, Ordering::SeqCst);
+            ok
+        });
+    }
+    eventually(Duration::from_secs(5), "the queue fills its share", || {
+        server.body_commands() >= 2 && !downloads.can_acquire(Workload::Queue, 1)
+    })
+    .await;
+
+    let health = tokio::time::timeout(
+        Duration::from_secs(5),
+        fetch(&pool, Workload::Health, &corpus.articles[47].message_id),
+    )
+    .await
+    .expect("the health check does not wait for the download queue");
+    assert!(health);
+    assert_eq!(
+        finished.load(Ordering::SeqCst),
+        0,
+        "the queue is still stuck"
+    );
+
+    for release in releases {
+        release.send(()).unwrap();
+    }
+    while let Some(done) = queue.join_next().await {
+        assert!(done.unwrap());
+    }
+    assert!(server.peak_connections() <= max_connections);
+    assert_eq!(downloads.available_permits(), max_connections * depth);
+}
+
+#[tokio::test]
+async fn mixed_workloads_never_open_more_than_the_maximum() {
+    let corpus = Arc::new(Corpus::generate(1025, 48, ARTICLE_SIZE));
+    let impairment = Impairment {
+        response_delay: Duration::from_millis(20),
+        ..Impairment::default()
+    };
+    for max_connections in [1, 2, 4, 16] {
+        let server = LoopbackServer::start_impaired(corpus.articles.clone(), impairment)
+            .await
+            .unwrap();
+        let depth = 2;
+        let downloads = downloads_for(max_connections, depth);
+        let pool = Arc::new(pool(
+            &server,
+            max_connections,
+            depth,
+            Arc::clone(&downloads),
+        ));
+        let mut tasks = JoinSet::new();
+        for index in 0..corpus.articles.len() {
+            let workload = Workload::ALL[index % Workload::ALL.len()];
+            let (pool, corpus) = (Arc::clone(&pool), Arc::clone(&corpus));
+            tasks.spawn(
+                async move { fetch(&pool, workload, &corpus.articles[index].message_id).await },
+            );
+        }
+        while let Some(done) = tasks.join_next().await {
+            assert!(
+                done.unwrap(),
+                "every request completes ({max_connections} connections)"
+            );
+        }
+        assert!(
+            server.peak_connections() <= max_connections,
+            "{} connections open, limit {max_connections}",
+            server.peak_connections()
+        );
+        assert_eq!(downloads.available_permits(), max_connections * depth);
+    }
 }

@@ -9,6 +9,7 @@ use tokio::net::TcpListener;
 use super::{eventually, new_client, options, provider, slot, Recorder, ARTICLE_SIZE};
 use crate::usenet::nntp::breaker::Outcome as Verdict;
 use crate::usenet::nntp::metrics::{Metrics, Outcome, Reason};
+use crate::usenet::nntp::pool::health_reserve;
 use crate::usenet::nntp::{
     Body, BodyOpts, Client, ClientOptions, Error, Progress, Provider, Stage, Workload,
 };
@@ -1056,8 +1057,16 @@ async fn hung_connects(
     let backup = LoopbackServer::start(corpus.articles.clone())
         .await
         .unwrap();
+    // Three connections, so a download-queue request may still open a second one
+    // beside the health check reserve.
     let (client, _) = new_client(
-        [provider(port(&flaky), 0), provider(port(&backup), 1)],
+        [
+            Provider {
+                max_connections: 3,
+                ..provider(port(&flaky), 0)
+            },
+            provider(port(&backup), 1),
+        ],
         ClientOptions {
             timeout: Duration::from_secs(1),
             ..options(2)
@@ -1263,7 +1272,14 @@ async fn playback_finds_a_connection_background_work_leaves_free() {
             "playback queued behind background BODYs: {elapsed:?}"
         );
         assert_eq!(received.data, small.data);
-        assert_eq!(background_connections, max_connections - 1);
+        // One slot stays free for playback; the download queue also leaves the health
+        // check reserve.
+        let reserve = if workload == Workload::Queue {
+            health_reserve(max_connections)
+        } else {
+            0
+        };
+        assert_eq!(background_connections, max_connections - 1 - reserve);
         tokio::time::timeout(Duration::from_secs(15), async {
             while let Some(task) = busy.join_next().await {
                 task.unwrap().unwrap();
@@ -1284,7 +1300,14 @@ async fn pipelined_requests_count_once_per_connection() {
     let server = LoopbackServer::start_impaired(corpus.articles.clone(), impairment)
         .await
         .unwrap();
-    let (client, _) = new_client([provider(port(&server), 0)], options(2));
+    // Three connections: the download queue leaves one to health checks.
+    let (client, _) = new_client(
+        [Provider {
+            max_connections: 3,
+            ..provider(port(&server), 0)
+        }],
+        options(2),
+    );
     let client = Arc::new(client);
     let mut busy = tokio::task::JoinSet::new();
     for article in &corpus.articles {

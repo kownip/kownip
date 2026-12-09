@@ -13,7 +13,9 @@ use super::connection::{validate_message_id, Endpoint, Progress};
 use super::downloads::Downloads;
 use super::metrics::{Meter, Metrics, Outcome, Unexpected, Workload};
 use super::missing::Missing;
-use super::pool::{join_all, Account, Command, Failure, Pool, PoolConfig, Tag, STREAM_WAIT};
+use super::pool::{
+    health_reserve, join_all, Account, Command, Failure, Pool, PoolConfig, Tag, STREAM_WAIT,
+};
 use super::{ClientOptions, Error, Provider, Stage};
 
 /// Sees every body a request returns, with the message-id, who asked, and whether the
@@ -149,12 +151,17 @@ impl Client {
     pub fn replace(&self, providers: impl IntoIterator<Item = Provider>) -> Result<(), Error> {
         let mut accounts = self.accounts.lock().unwrap_or_else(PoisonError::into_inner);
         let providers: Vec<Provider> = providers.into_iter().collect();
+        let depth = self.options.pipeline_depth;
         let permits = providers
             .iter()
-            .map(|p| p.max_connections.max(1) * self.options.pipeline_depth)
+            .map(|p| p.max_connections.max(1) * depth)
             .sum::<usize>()
             .max(1);
-        let downloads = Downloads::new(permits);
+        let health_reserve = providers
+            .iter()
+            .map(|p| health_reserve(p.max_connections.max(1)) * depth)
+            .sum::<usize>();
+        let downloads = Downloads::new(permits, health_reserve);
         let mut next = Vec::with_capacity(providers.len());
         for provider in providers {
             let endpoint = Endpoint::new(&provider, self.options.timeout)?;
