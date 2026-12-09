@@ -728,7 +728,8 @@ fn first_kept_frame(
     let c_off = |i: u32| be32(&cp[12 + i as usize * 8..16 + i as usize * 8]) as i32 as i64;
     let keys = if video && trak.stss.present() {
         let p = trak.stss.payload(moov);
-        Some((&p[8..], validate_stss(p)?))
+        let count = validate_stss(p)?;
+        Some((&p[8..], count))
     } else {
         None
     };
@@ -1532,6 +1533,19 @@ mod frame_tests {
         assert!(first_kept_frame(&moov, &trak, true, 1 << 30, 60)
             .unwrap()
             .is_none());
+        // An stss shorter than its header.
+        let mut moov = full(b"stts", &[[60, 512]]);
+        moov.extend([0, 0, 0, 12]);
+        moov.extend(b"stss\0\0\0\0");
+        walk_atoms(&moov, 0, true, |a| {
+            if a.name_str() == "stss" {
+                trak.stss = *a;
+            }
+            Ok(())
+        })
+        .unwrap();
+        trak.ctts = Default::default();
+        assert!(first_kept_frame(&moov, &trak, true, 7424, 60).is_err());
     }
     // TestZeroDurationStts from internal/mp4/edge_test.go.
     #[test]
