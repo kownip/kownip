@@ -76,6 +76,16 @@ pub(crate) async fn new_env() -> Env {
 
 /// [`new_env`] with the configuration adjusted first.
 pub(crate) async fn new_env_with(mutate: impl FnOnce(&mut config::Config)) -> Env {
+    let deps = Deps {
+        engine: Some(crate::app::tests::fake_engine()),
+        ..Deps::default()
+    };
+    new_env_from(deps, mutate).await
+}
+
+/// [`new_env_with`] with other dependencies. Without an engine it is the real
+/// one.
+pub(crate) async fn new_env_from(deps: Deps, mutate: impl FnOnce(&mut config::Config)) -> Env {
     let base = tempfile::tempdir().expect("temp dir");
     let data_dir = base.path().join("data");
     let mut cfg = test_config(&data_dir);
@@ -85,9 +95,8 @@ pub(crate) async fn new_env_with(mutate: impl FnOnce(&mut config::Config)) -> En
     let app = App::new(
         cfg,
         Deps {
-            engine: Some(crate::app::tests::fake_engine()),
             log: Some(Arc::clone(&logs) as Arc<dyn crate::app::Log>),
-            ..Deps::default()
+            ..deps
         },
     )
     .await

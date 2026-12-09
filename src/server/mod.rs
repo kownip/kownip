@@ -2006,6 +2006,8 @@ mod app_tests_lounge_api;
 #[cfg(test)]
 mod app_tests_lounge_socket;
 #[cfg(test)]
+mod app_tests_media;
+#[cfg(test)]
 mod app_tests_nfs;
 #[cfg(test)]
 mod app_tests_oidc;
