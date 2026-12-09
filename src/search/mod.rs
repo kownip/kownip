@@ -921,6 +921,22 @@ async fn write(index: &Index, q: &mut Querier<'_>, d: &Doc, fresh: bool) -> Resu
     Ok(())
 }
 
+/// A SQLite full-text table of the index; its rowid is the entry's `doc_id`.
+#[derive(Debug, Clone, Copy)]
+enum FtsTable {
+    Search,
+    SearchTitle,
+}
+
+impl FtsTable {
+    const fn as_sql(self) -> &'static str {
+        match self {
+            Self::Search => "search_fts",
+            Self::SearchTitle => "search_title_fts",
+        }
+    }
+}
+
 /// Removes the entries that match `where` (a condition on `search_docs`) from
 /// the index.
 async fn delete_where(
@@ -930,10 +946,11 @@ async fn delete_where(
     values: &[Value],
 ) -> Result<()> {
     if !index.pg {
-        for table in ["search_fts", "search_title_fts"] {
+        for table in [FtsTable::Search, FtsTable::SearchTitle] {
             let sql = format!(
-                "DELETE FROM {table} WHERE rowid IN
-				(SELECT doc_id FROM search_docs WHERE {condition})"
+                "DELETE FROM {} WHERE rowid IN
+				(SELECT doc_id FROM search_docs WHERE {condition})",
+                table.as_sql()
             );
             q.execute(&sql, values)
                 .await

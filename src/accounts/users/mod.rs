@@ -358,6 +358,23 @@ const USER_COLUMNS: &str =
     "id, username, display_name, is_admin, disabled, created_at, updated_at, email, email_verified";
 const SESSION_COLUMNS: &str = "id, user_id, created_at, last_seen_at, expires_at, revoked_at";
 
+/// A flag column of `users` that [`Store::set_admin`] and
+/// [`Store::set_disabled`] write.
+#[derive(Debug, Clone, Copy)]
+enum UserFlag {
+    Admin,
+    Disabled,
+}
+
+impl UserFlag {
+    const fn as_sql(self) -> &'static str {
+        match self {
+            Self::Admin => "is_admin",
+            Self::Disabled => "disabled",
+        }
+    }
+}
+
 /// Keeps users, credentials and auth sessions.
 #[derive(Clone)]
 pub struct Store {
@@ -621,17 +638,20 @@ impl Store {
 
     /// Sets the admin flag of `id` and bumps `updated_at`.
     pub async fn set_admin(&self, id: &str, admin: bool) -> Result<()> {
-        self.set_flag("is_admin", id, admin).await
+        self.set_flag(UserFlag::Admin, id, admin).await
     }
 
     /// Sets the disabled flag of `id` and bumps `updated_at`. Only the flag:
     /// [`Service::update`] ends the user's sessions and other sign-ins.
     pub async fn set_disabled(&self, id: &str, disabled: bool) -> Result<()> {
-        self.set_flag("disabled", id, disabled).await
+        self.set_flag(UserFlag::Disabled, id, disabled).await
     }
 
-    async fn set_flag(&self, column: &str, id: &str, value: bool) -> Result<()> {
-        let query = format!("UPDATE users SET {column} = ?, updated_at = ? WHERE id = ?");
+    async fn set_flag(&self, flag: UserFlag, id: &str, value: bool) -> Result<()> {
+        let query = format!(
+            "UPDATE users SET {} = ?, updated_at = ? WHERE id = ?",
+            flag.as_sql()
+        );
         let n = self
             .db
             .query(&query)

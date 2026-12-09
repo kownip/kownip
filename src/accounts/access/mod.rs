@@ -160,7 +160,7 @@ impl Store {
             Ok(n) => n,
         };
         if n == 0 {
-            return Err(not_found("roles", id));
+            return Err(not_found(Table::Roles, id));
         }
         let row = self
             .db
@@ -198,7 +198,7 @@ impl Store {
             )
             .await?;
         if n == 0 {
-            return Err(not_found("roles", id));
+            return Err(not_found(Table::Roles, id));
         }
         for statement in [
             "DELETE FROM user_roles WHERE role_id = ?",
@@ -216,7 +216,7 @@ impl Store {
     /// The ids of the roles `user_id` holds. A missing user reports
     /// [`Error::NotFound`].
     pub async fn user_role_ids(&self, user_id: &str) -> Result<Vec<String>> {
-        self.require_one("users", user_id).await?;
+        self.require_one(Table::Users, user_id).await?;
         column(
             &self.db,
             "SELECT role_id FROM user_roles WHERE user_id = ? ORDER BY role_id",
@@ -225,8 +225,8 @@ impl Store {
         .await
     }
 
-    async fn require_one(&self, table: &str, id: &str) -> Result<()> {
-        let query = format!("SELECT 1 FROM {table} WHERE id = ?");
+    async fn require_one(&self, table: Table, id: &str) -> Result<()> {
+        let query = format!("SELECT 1 FROM {} WHERE id = ?", table.as_sql());
         let row = self
             .db
             .query(&query)
@@ -242,8 +242,8 @@ impl Store {
     /// Replaces the roles of `user_id` with `role_ids`.
     pub async fn set_user_roles(&self, user_id: &str, role_ids: &[String]) -> Result<()> {
         let mut tx = self.db.begin().await?;
-        require_all(&mut tx, "users", &[user_id.to_string()]).await?;
-        require_all(&mut tx, "roles", role_ids).await?;
+        require_all(&mut tx, Table::Users, &[user_id.to_string()]).await?;
+        require_all(&mut tx, Table::Roles, role_ids).await?;
         tx.execute(
             tx.query("DELETE FROM user_roles WHERE user_id = ?")
                 .bind(user_id.to_string()),
@@ -265,7 +265,7 @@ impl Store {
 
     /// The roles and users granted `library_id`.
     pub async fn library_access(&self, library_id: &str) -> Result<(Vec<String>, Vec<String>)> {
-        self.require_one("libraries", library_id).await?;
+        self.require_one(Table::Libraries, library_id).await?;
         const BASE: &str = "SELECT principal_id FROM access_grants WHERE scope_type = 'library' \
                             AND scope_id = ? AND principal_type = ? ORDER BY principal_id";
         let roles = column(
@@ -291,9 +291,9 @@ impl Store {
         user_ids: &[String],
     ) -> Result<()> {
         let mut tx = self.db.begin().await?;
-        require_all(&mut tx, "libraries", &[library_id.to_string()]).await?;
-        require_all(&mut tx, "roles", role_ids).await?;
-        require_all(&mut tx, "users", user_ids).await?;
+        require_all(&mut tx, Table::Libraries, &[library_id.to_string()]).await?;
+        require_all(&mut tx, Table::Roles, role_ids).await?;
+        require_all(&mut tx, Table::Users, user_ids).await?;
         tx.execute(
             tx.query("DELETE FROM access_grants WHERE scope_type = 'library' AND scope_id = ?")
                 .bind(library_id.to_string()),
@@ -464,24 +464,45 @@ async fn column_on(db: &mut db::DbRef<'_>, query: &str, args: Vec<String>) -> Re
     Ok(out)
 }
 
+/// A table whose rows the access store checks for by id.
+#[derive(Debug, Clone, Copy)]
+enum Table {
+    Users,
+    Roles,
+    Libraries,
+}
+
+impl Table {
+    const fn as_sql(self) -> &'static str {
+        match self {
+            Self::Users => "users",
+            Self::Roles => "roles",
+            Self::Libraries => "libraries",
+        }
+    }
+
+    /// The resource a missing row is reported as.
+    const fn resource(self) -> &'static str {
+        match self {
+            Self::Users => "user",
+            Self::Roles => "role",
+            Self::Libraries => "library",
+        }
+    }
+}
+
 /// [`Error::NotFound`] for row `id` of `table`.
-fn not_found(table: &str, id: &str) -> Error {
-    let resource = match table {
-        "users" => "user",
-        "roles" => "role",
-        "libraries" => "library",
-        _ => "row",
-    };
+fn not_found(table: Table, id: &str) -> Error {
     Error::NotFound {
-        resource,
+        resource: table.resource(),
         id: id.to_string(),
     }
 }
 
 /// Returns [`Error::NotFound`] unless every id exists in `table`.
-async fn require_all(tx: &mut db::Tx, table: &str, ids: &[String]) -> Result<()> {
+async fn require_all(tx: &mut db::Tx, table: Table, ids: &[String]) -> Result<()> {
     for id in ids {
-        let query = format!("SELECT 1 FROM {table} WHERE id = ?");
+        let query = format!("SELECT 1 FROM {} WHERE id = ?", table.as_sql());
         let row = tx.fetch_optional(tx.query(&query).bind(id.clone())).await?;
         if row.is_none() {
             return Err(not_found(table, id));

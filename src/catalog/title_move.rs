@@ -2,6 +2,7 @@
 //! (`docs/title-management.md`, "Moving a path"). The disk work and the job
 //! are in `admin/titles/moving.rs`; this file only keeps the rows in step.
 
+use super::tables::TitleTable;
 use super::*;
 
 impl Store {
@@ -60,14 +61,17 @@ impl Store {
     /// the new library's one. The search entries follow.
     pub async fn set_title_library(&self, series: bool, id: &str, library_id: &str) -> Result<()> {
         let (table, kind, extra) = if series {
-            ("series", OWNER_SERIES, "")
+            (TitleTable::Series, OWNER_SERIES, "")
         } else {
-            ("movies", OWNER_MOVIE, ", collection_id = NULL")
+            (TitleTable::Movies, OWNER_MOVIE, ", collection_id = NULL")
         };
         let mut tx = self.db.begin().await?;
         let old: Option<String> = self
             .db
-            .query(&format!("SELECT library_id FROM {table} WHERE id = ?"))
+            .query(&format!(
+                "SELECT library_id FROM {} WHERE id = ?",
+                table.as_sql()
+            ))
             .bind(id.to_string())
             .fetch_optional_tx(&mut tx)
             .await?
@@ -78,7 +82,8 @@ impl Store {
         };
         self.db
             .query(&format!(
-                "UPDATE {table} SET library_id = ?{extra} WHERE id = ?"
+                "UPDATE {} SET library_id = ?{extra} WHERE id = ?",
+                table.as_sql()
             ))
             .bind(library_id.to_string())
             .bind(id.to_string())

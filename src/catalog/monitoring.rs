@@ -11,6 +11,7 @@
 //! `latest` is `last_season`): the request's season limits what the preset
 //! monitors.
 
+use super::tables::TitleTable;
 use super::*;
 use crate::platform::db::Tx;
 
@@ -222,10 +223,11 @@ pub(crate) async fn new_episode_flag_tx(
 
 /// Applies every open request for the title row `id` of `table` (`movies`
 /// or `series`), once it is linked to its provider row.
-pub(crate) async fn monitor_requested_tx(tx: &mut Tx, table: &str, id: &str) -> Result<()> {
+pub(crate) async fn monitor_requested_tx(tx: &mut Tx, table: TitleTable, id: &str) -> Result<()> {
     let row = tx
         .query(&format!(
-            "SELECT metadata_id, library_id FROM {table} WHERE id = ?"
+            "SELECT metadata_id, library_id FROM {} WHERE id = ?",
+            table.as_sql()
         ))
         .bind(id.to_string())
         .fetch_optional_tx(tx)
@@ -238,7 +240,7 @@ pub(crate) async fn monitor_requested_tx(tx: &mut Tx, table: &str, id: &str) -> 
         return Ok(());
     };
     let library_id: String = row.get("library_id")?;
-    let movie = table == "movies";
+    let movie = table == TitleTable::Movies;
     for wanted in open_requests_tx(tx, &metadata_id, &library_id).await? {
         if (wanted.kind == "movie") == movie {
             monitor_wanted_tx(tx, &metadata_id, &library_id, &wanted).await?;

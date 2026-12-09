@@ -9,6 +9,7 @@ use super::normalize::{
 };
 use super::{Field, Index, Result, FIELD_SERIES, FIELD_TITLE};
 use crate::catalog;
+use crate::catalog::tables::TitleTable;
 use crate::platform::db::Value;
 
 /// A movie.
@@ -744,10 +745,10 @@ impl Index {
         &self,
         hits: &[Hit],
     ) -> Result<std::collections::HashMap<String, String>> {
-        let mut by_table: [(&str, Vec<String>); 3] = [
-            ("movies", Vec::new()),
-            ("series", Vec::new()),
-            ("episodes", Vec::new()),
+        let mut by_table: [(TitleTable, Vec<String>); 3] = [
+            (TitleTable::Movies, Vec::new()),
+            (TitleTable::Series, Vec::new()),
+            (TitleTable::Episodes, Vec::new()),
         ];
         for h in hits {
             match h.kind.as_str() {
@@ -762,7 +763,7 @@ impl Index {
                 _ => {}
             }
         }
-        let parts: Vec<&(&str, Vec<String>)> =
+        let parts: Vec<&(TitleTable, Vec<String>)> =
             by_table.iter().filter(|(_, ids)| !ids.is_empty()).collect();
         let mut out = std::collections::HashMap::new();
         if parts.is_empty() {
@@ -772,8 +773,9 @@ impl Index {
             .iter()
             .map(|(table, ids)| {
                 format!(
-                    "SELECT id, metadata_id FROM {table} \
+                    "SELECT id, metadata_id FROM {} \
                      WHERE id IN ({}) AND metadata_id IS NOT NULL",
+                    table.as_sql(),
                     placeholders(ids.len())
                 )
             })

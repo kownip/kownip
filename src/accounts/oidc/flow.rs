@@ -980,13 +980,19 @@ impl Flow {
     pub async fn cleanup(&self) -> Result<u64, db::Error> {
         let now = (self.now)().0;
         let mut n = 0;
-        for (table, keep) in [
-            ("oidc_interactions", KEEP_EXPIRED_MS),
-            ("oidc_auth_codes", KEEP_CODES_MS),
+        for (sql, keep) in [
+            (
+                "DELETE FROM oidc_interactions WHERE expires_at < ?",
+                KEEP_EXPIRED_MS,
+            ),
+            (
+                "DELETE FROM oidc_auth_codes WHERE expires_at < ?",
+                KEEP_CODES_MS,
+            ),
         ] {
             n += self
                 .db
-                .query(&format!("DELETE FROM {table} WHERE expires_at < ?"))
+                .query(sql)
                 .bind(now - keep)
                 .execute(&self.db)
                 .await?;

@@ -65,6 +65,24 @@ impl RoomStore for Store {
     }
 }
 
+/// A table of the people of a room, rows of `(lounge_id, user_id)`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PeopleTable {
+    Members,
+    Invites,
+    Passes,
+}
+
+impl PeopleTable {
+    const fn as_sql(self) -> &'static str {
+        match self {
+            Self::Members => "lounge_members",
+            Self::Invites => "lounge_invites",
+            Self::Passes => "lounge_passes",
+        }
+    }
+}
+
 /// Reads and writes saved rooms.
 pub struct Store {
     conn: Db,
@@ -122,10 +140,17 @@ impl Store {
             .bind(room.last_active_at.0),
         )
         .await?;
-        for table in ["lounge_members", "lounge_invites", "lounge_passes"] {
+        for table in [
+            PeopleTable::Members,
+            PeopleTable::Invites,
+            PeopleTable::Passes,
+        ] {
             tx.execute(
-                tx.query(&format!("DELETE FROM {table} WHERE lounge_id = ?"))
-                    .bind(room.id.clone()),
+                tx.query(&format!(
+                    "DELETE FROM {} WHERE lounge_id = ?",
+                    table.as_sql()
+                ))
+                .bind(room.id.clone()),
             )
             .await?;
         }
@@ -151,13 +176,14 @@ impl Store {
             }
         }
         for (table, users) in [
-            ("lounge_invites", &room.invited),
-            ("lounge_passes", &room.passes),
+            (PeopleTable::Invites, &room.invited),
+            (PeopleTable::Passes, &room.passes),
         ] {
             for user in users {
                 tx.execute(
                     tx.query(&format!(
-                        "INSERT INTO {table} (lounge_id, user_id) VALUES (?, ?)"
+                        "INSERT INTO {} (lounge_id, user_id) VALUES (?, ?)",
+                        table.as_sql()
                     ))
                     .bind(room.id.clone())
                     .bind(user.clone()),
@@ -257,11 +283,12 @@ impl Store {
                 });
             }
         }
-        for table in ["lounge_invites", "lounge_passes"] {
+        for table in [PeopleTable::Invites, PeopleTable::Passes] {
             let rows = self
                 .conn
                 .query(&format!(
-                    "SELECT lounge_id, user_id FROM {table} ORDER BY user_id"
+                    "SELECT lounge_id, user_id FROM {} ORDER BY user_id",
+                    table.as_sql()
                 ))
                 .fetch_all(&self.conn)
                 .await?;
@@ -269,7 +296,7 @@ impl Store {
                 let lounge: String = row.get("lounge_id")?;
                 if let Some(&i) = index.get(&lounge) {
                     let user: String = row.get("user_id")?;
-                    if table == "lounge_invites" {
+                    if table == PeopleTable::Invites {
                         rooms[i].invited.push(user);
                     } else {
                         rooms[i].passes.push(user);
