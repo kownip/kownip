@@ -275,7 +275,7 @@ describe('PlayerHost', () => {
       await opened()
       expect(screen.queryByText('The room ended.')).toBeNull()
       farewellState.text = 'The room ended.' // the host ends the room while this viewer watches
-      setTime(video(), 3); await fire(video(), 'timeupdate') // any render picks it up
+      await fire(video(), 'pause') // any render of the player picks it up (a timeupdate draws only the seek bar)
       expect(screen.getByText('The room ended.')).toBeInTheDocument()
     } finally { farewellState.text = null }
   })
