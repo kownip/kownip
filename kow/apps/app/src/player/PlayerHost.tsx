@@ -1,262 +1,36 @@
 import { trackNote } from './trackNote'
-import { useContext, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
+import { useContext, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { matchPath, useLocation, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, OpenPlayerIcon, PauseIcon, PlayIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, Menu, Preview, QualityIcon, SubtitlesIcon, VolumeIcon, usePhoneLayout } from '@kow/shared'
 import { KeyList } from '../help/KeyList'
 import { PROFILE, QUALITIES, requestPlayback, saveProgress, saveSubtitle, saveItemAudio, clearItemAudio, clearItemSubtitle, type Quality, type SubtitlePick } from '../title/playback'
 import { audioChoices, subtitleChoices } from '../title/specs'
-
 import { OpenItemContext, PlayContext, PlayLoadingContext, useRawPlay, type PlayFn } from './context'
 import { nextUpOf } from './upNext'
 import { watchChanged } from '../changed'
 import { MissingNextPrompt, UpNextPrompt } from './UpNextPrompt'
-import { clampBox, heightOf, sizeIndex, sizes, type Box } from './mini'
 import { PlayerController } from './controller/PlayerController'
 import { PREPARING_TEXT } from './preparing'
 import { Subtitles } from './subtitles/Subtitles'
 import { ManifestSubtitles } from './subtitles/ManifestSubtitles'
-import { isStreamSubtitle, streamTrackIndex } from './subtitles/streamTrack'
-import { fraction, nextSpeed, stamp } from './time'
+import { nextSpeed, stamp } from './time'
 import { SyncContext } from './transport'
 import { useLounge } from '../lounge/useLounge'
 import { useLoungeSession } from '../lounge/session'
 import { LoungeWidget } from '../lounge/LoungeWidget'
-import { RoomClock } from '../lounge/RoomClock'
 import { canControl, findMe, sameId } from '../lounge/roster'
 import { MemberStrip, PlayerLounge } from '../lounge/PlayerLounge'
 import { useRoomPresence } from '../lounge/presence'
 import { filesQuery, itemAudioKeys, itemAudioQuery, itemSubtitleKeys, itemSubtitleQuery, progressKeys, seriesProgressKeys, seriesQuery } from '../queries/titles'
 import './PlayerHost.css'
-
-const IDLE_MS = 3000
-const SKIP = 10
-/** The loading screen on every way into the player page, however ready the stream already is: the ring turns for one whole
-    turn (`--dur-loop`), then closes into a circle (`--dur-base`) and the play button takes its place. */
-const TURN_MS = 1100
-const CLOSE_MS = 220
-/** True for a place where keys type text: a text input, a textarea, a select or editable content. Not the volume slider. */
-const isTextEntry = (target: EventTarget | null) => {
-  if (!(target instanceof Element)) return false
-  if (target.closest('textarea, select, [contenteditable]:not([contenteditable="false"])')) return true
-  const input = target.closest('input')
-  return !!input && !['range', 'checkbox', 'radio', 'button', 'submit', 'reset', 'color', 'file'].includes(input.type)
-}
-const ROOM_HOLD_MAX = 15_000 // the longest the loading screen waits for a Lounge Room's sync
-const FADE_MS = 220 // the picture's fade-in (`--dur-base`), before it starts playing
-const HOLD_MS = 300 // how long the play button stays over the picture once it is playing, before it bounces out
-const POP_MS = 380 // the bounce out (`--dur-slow`)
-const TALLY_MS = 900 // taps closer together than this add up in the skipped total
-const TALLY_FADE_MS = 220 // the total's fade-out (`--dur-base`)
-const LATE_MS = 700 // how long a shortcut's animations wait for the controls to come up (`--dur-base`), plus their own time
+import { enterFullscreen, useCast, useNativeFullscreen, useStreamSubtitles, useZoomCompensation } from './host/hooks'
+import { CLOSE_MS, FADE_MS, HOLD_MS, IDLE_MS, LATE_MS, PLAYER_KEYS, POP_MS, ROOM_HOLD_MAX, SHORTCUTS, SKIP, TALLY_FADE_MS, TALLY_MS, TURN_MS, isTextEntry } from './host/constants'
+import { useMiniBox } from './host/useMiniBox'
+import { Btn, CornerLine, SeekBar } from './host/controls'
 
 /** What is playing. The id is moss's item id; the rest is what the page says about it. */
 interface Session { id: string; title: string; sub: string; start: number; subtitle?: SubtitlePick }
-
-/** A round glass button: its own pane floating over the picture, never inside another glass. */
-/** Keys that answer with an animation on the controls. */
-const SHORTCUTS: Record<string, true> = { ' ': true, k: true, j: true, l: true, ArrowLeft: true, ArrowRight: true, m: true, f: true }
-const PLAYER_KEYS: [string, string][] = [
-  ['?', 'Show keyboard shortcuts'], ['Space / K', 'Play or pause'], ['J / L', 'Back or forward 10 seconds'],
-  ['← / →', 'Back or forward 5 seconds'], ['↑ / ↓', 'Adjust volume'], ['M', 'Mute or unmute'],
-  ['F', 'Fullscreen'], ['A', 'Audio'], ['S', 'Subtitles'], ['V', 'Video quality'],
-  ['I', 'Miniplayer'], ['C', 'AirPlay / Cast'], ['⇧P', 'Previous episode · Coming soon'],
-  ['⇧N', 'Next episode · Coming soon'], ['Esc', 'Close a menu or stop playback'],
-]
-
-function Btn({ label, onClick, className = '', ping, tip, disabled, on, children }: { label: string; onClick: () => void; className?: string; ping?: number; tip?: boolean; disabled?: boolean; on?: boolean; children: ReactNode }) {
-  return (
-    <button type="button" className={`kow-glass kow-glass--control pl-btn ${className}`} data-material="control" data-on={on || undefined} aria-label={label} title={disabled ? 'Only the host can do this' : tip ? undefined : label} disabled={disabled} onClick={onClick}>
-      {/* Every use of the button (a click or its shortcut) replays a press: `ping` counts them. */}
-      {ping === undefined ? children : <span key={ping} className="pl-ping" data-on={ping ? '' : undefined}>{children}</span>}
-      {/* `tip`: the name in a tooltip of our own, below the button, shown at once on hover or keyboard focus. */}
-      {tip && <span className="pl-tip" aria-hidden="true" data-material="tip">{label}</span>}
-    </button>
-  )
-}
-
-/** Keeps the controls the same physical size when the browser zoom changes: `--pl-ui` is the pixel density the page
-    opened with over the density now, and the controls' CSS `zoom` cancels the difference. A page that was already
-    zoomed on arrival counts as its own 100%, since the browser does not say what zoom is. */
-function useZoomCompensation(root: RefObject<HTMLDivElement | null>) {
-  useEffect(() => {
-    const base = window.devicePixelRatio
-    const set = () => root.current?.style.setProperty('--pl-ui', String(base / window.devicePixelRatio))
-    set()
-    window.addEventListener('resize', set)
-    return () => window.removeEventListener('resize', set)
-  }, [root])
-}
-
-/** Whether the browser knows a screen to send this video to, and the call that opens its picker: the Remote Playback API
-    (Chrome, Edge) or AirPlay (Safari). Nothing is shown until a screen is found. */
-function useCast(video: RefObject<HTMLVideoElement | null>) {
-  const [can, setCan] = useState(false)
-  const [wireless, setWireless] = useState(false)
-  useEffect(() => {
-    const el = video.current
-    if (!el) return
-    const apple = 'webkitShowPlaybackTargetPicker' in el
-    const onApple = (e: Event) => setCan((e as Event & { availability?: string }).availability === 'available')
-    const onWireless = () => setWireless(!!(el as HTMLVideoElement & { webkitCurrentPlaybackTargetIsWireless?: boolean }).webkitCurrentPlaybackTargetIsWireless)
-    // Safari has both APIs and reports AirPlay screens through its own; the Remote Playback callback there can say
-    // "none" after AirPlay said "available" and hide the button, so Safari listens to AirPlay alone.
-    if (apple) {
-      el.addEventListener('webkitplaybacktargetavailabilitychanged', onApple)
-      el.addEventListener('webkitcurrentplaybacktargetiswirelesschanged', onWireless)
-    }
-    let id: number | undefined
-    if (!apple) el.remote?.watchAvailability(setCan).then((n) => { id = n }).catch(() => {})
-    return () => {
-      if (apple) {
-        el.removeEventListener('webkitplaybacktargetavailabilitychanged', onApple)
-        el.removeEventListener('webkitcurrentplaybacktargetiswirelesschanged', onWireless)
-      }
-      if (id !== undefined) void el.remote?.cancelWatchAvailability(id).catch(() => {})
-    }
-  }, [video])
-  const open = () => {
-    const el = video.current as (HTMLVideoElement & { webkitShowPlaybackTargetPicker?: () => void }) | null
-    if (!el) return
-    if (el.webkitShowPlaybackTargetPicker) el.webkitShowPlaybackTargetPicker()
-    else void el.remote?.prompt().catch(() => {})
-  }
-  // Safari's AirPlay picker: the button then says AirPlay.
-  const airplay = typeof HTMLVideoElement !== 'undefined' && 'webkitShowPlaybackTargetPicker' in HTMLVideoElement.prototype
-  return { can, open, wireless, airplay }
-}
-
-/** While the page's own subtitle layers are not on the screen, the stream's own subtitle rendition shows instead: on an
-    AirPlay screen, and in Safari's own full-screen player on an iPhone (it has no element Fullscreen API). The stream lists
-    every text track the server serves, so the one that matches the viewer's pick (`active`, a file track number; 0 for
-    none) goes to `showing` and the rest to `disabled`. A new pick only changes which one shows; the stream is not reloaded.
-    Everything goes back to `disabled` when the picture returns. Picture tracks need no help: they are burned into the
-    stream whenever they are picked (vod burns in only image subtitles, never text), and are never among `text`. */
-export function useStreamSubtitles(video: RefObject<HTMLVideoElement | null>, away: boolean, text: readonly { number: number; language?: string }[], active: number) {
-  useEffect(() => {
-    const el = video.current
-    if (!el || !away) return
-    const tracks = el.textTracks
-    const show = () => {
-      const list = Array.from(tracks)
-      const at = streamTrackIndex(list, text, active)
-      list.forEach((t, i) => { if (isStreamSubtitle(t)) t.mode = i === at ? 'showing' : 'disabled' })
-    }
-    show()
-    tracks.addEventListener('addtrack', show)
-    return () => {
-      tracks.removeEventListener('addtrack', show)
-      for (const t of Array.from(tracks)) if (isStreamSubtitle(t)) t.mode = 'disabled'
-    }
-  }, [video, away, text, active])
-}
-
-/** True while the video is in Safari's own full-screen player (iPhone: `webkitEnterFullscreen`). */
-export function useNativeFullscreen(video: RefObject<HTMLVideoElement | null>): boolean {
-  const [on, setOn] = useState(false)
-  useEffect(() => {
-    const el = video.current
-    if (!el) return
-    const begin = () => setOn(true)
-    const end = () => setOn(false)
-    el.addEventListener('webkitbeginfullscreen', begin)
-    el.addEventListener('webkitendfullscreen', end)
-    return () => { el.removeEventListener('webkitbeginfullscreen', begin); el.removeEventListener('webkitendfullscreen', end) }
-  }, [video])
-  return on
-}
-
-/** Full screen: the element Fullscreen API on the player (desktop, iPad, Android, with kow's controls), else Safari's
-    own video player on an iPhone, which has no element Fullscreen API. Decided by the APIs, not the browser's name. */
-export function enterFullscreen(root: HTMLElement | null, video: HTMLVideoElement | null): void {
-  if (document.fullscreenEnabled && root && typeof root.requestFullscreen === 'function') { void root.requestFullscreen().catch(() => {}); return }
-  const v = video as (HTMLVideoElement & { webkitEnterFullscreen?: () => void }) | null
-  if (v && typeof v.webkitEnterFullscreen === 'function') v.webkitEnterFullscreen()
-}
-
-/** Where the corner card sits and how big it is; remembered for the rest of the visit. `null` is the default corner. */
-let remembered: Box | null = null
-
-/** Dragging the card by its picture, and stepping it through its three sizes. A drag past a few pixels is not a click, so the
-    picture's click (open the player page) checks `moved` first. */
-function useMiniBox(root: RefObject<HTMLDivElement | null>, on: boolean) {
-  const [box, setBoxState] = useState<Box | null>(remembered)
-  const moved = useRef(false)
-  const setBox = (b: Box | null) => { remembered = b; setBoxState(b) }
-
-  // The window shrinking can leave the card off screen or too big.
-  useEffect(() => {
-    if (!on) return
-    const fit = () => setBoxState((b) => (b ? (remembered = clampBox(b, innerWidth, innerHeight)) : b))
-    window.addEventListener('resize', fit)
-    return () => window.removeEventListener('resize', fit)
-  }, [on])
-
-  const start = (e: ReactPointerEvent) => {
-    if (e.button !== 0 || !root.current) return
-    if ((e.target as HTMLElement).closest('button')) return
-    const r = root.current.getBoundingClientRect()
-    const from: Box = { x: r.left, y: r.top, w: r.width }
-    const x0 = e.clientX, y0 = e.clientY
-    moved.current = false
-    const onMove = (m: PointerEvent) => {
-      const dx = m.clientX - x0, dy = m.clientY - y0
-      if (!moved.current && Math.hypot(dx, dy) < 4) return
-      moved.current = true
-      setBox(clampBox({ ...from, x: from.x + dx, y: from.y + dy }, innerWidth, innerHeight))
-    }
-    const onUp = () => {
-      window.removeEventListener('pointermove', onMove)
-      window.removeEventListener('pointerup', onUp)
-      // The click that follows the release is the drag's own; let it go by before clicks count again.
-      window.setTimeout(() => { moved.current = false }, 0)
-    }
-    window.addEventListener('pointermove', onMove)
-    window.addEventListener('pointerup', onUp)
-  }
-  const size = sizeIndex(box?.w ?? sizes(innerWidth, innerHeight)[1], innerWidth, innerHeight)
-  /** Small, medium, large, then back to small. The bottom-right corner stays where it is, so the card grows up and left. */
-  const cycle = () => {
-    const r = root.current?.getBoundingClientRect()
-    if (!r) return
-    const w = sizes(innerWidth, innerHeight)[(size + 1) % 3]!
-    setBox(clampBox({ w, x: r.right - w, y: r.bottom - heightOf(w) }, innerWidth, innerHeight))
-  }
-  const style: CSSProperties | undefined = box ? { left: box.x, top: box.y, right: 'auto', bottom: 'auto', width: box.w } : undefined
-  return { style, moved, start, size, cycle }
-}
-
-/** The seek bar and the times. Apart from the player, so that only they draw again at each timeupdate. */
-function SeekBar({ controller, hostOnly, room }: { controller: PlayerController; hostOnly: boolean; room: boolean }) {
-  const { time, length, buffered } = useSyncExternalStore(controller.subscribe, controller.timeline)
-  const bar = useRef<HTMLDivElement>(null)
-  const [scrub, setScrub] = useState<number>()
-  const drag = (e: ReactPointerEvent<HTMLDivElement>) => {
-    if (hostOnly) return
-    const r = bar.current!.getBoundingClientRect()
-    const f = fraction(e.clientX, r.left, r.width)
-    setScrub(f)
-    if (e.type === 'pointerup') { controller.seek(f * length, 'user'); setScrub(undefined) }
-  }
-  const shown = scrub !== undefined ? scrub * length : time
-  const css = { '--played': `${length ? (shown / length) * 100 : 0}%`, '--loaded': `${length ? (buffered / length) * 100 : 0}%` } as CSSProperties
-  return (
-    <>
-      <div ref={bar} className="pl-track" style={css} role="slider" tabIndex={0} aria-label="Seek" aria-disabled={hostOnly || undefined} title={hostOnly ? 'Only the host can do this' : undefined} aria-valuemin={0} aria-valuemax={Math.round(length)} aria-valuenow={Math.round(shown)}
-        aria-valuetext={`${stamp(shown)} of ${stamp(length)}`}
-        onPointerDown={(e) => { e.currentTarget.setPointerCapture(e.pointerId); drag(e) }} onPointerMove={(e) => { if (scrub !== undefined) drag(e) }} onPointerUp={drag}>
-        <i className="pl-loaded" /><i className="pl-played" /><em />
-      </div>
-      <div className="pl-times"><span>{stamp(shown)}</span>{room && <RoomClock place="player" />}<span>−{stamp(Math.max(0, length - shown))}</span></div>
-    </>
-  )
-}
-
-/** The corner card's line of the time played. */
-function CornerLine({ controller }: { controller: PlayerController }) {
-  const { time, length } = useSyncExternalStore(controller.subscribe, controller.timeline)
-  return <div className="pl-corner-line" style={{ '--played': `${length ? (time / length) * 100 : 0}%` } as CSSProperties}><i /></div>
-}
 
 interface PlayerProps {
   session: Session

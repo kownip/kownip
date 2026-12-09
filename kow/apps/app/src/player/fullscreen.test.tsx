@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import { act, cleanup, render } from '@testing-library/react'
 import { useRef, useEffect } from 'react'
-import { enterFullscreen, useNativeFullscreen, useStreamSubtitles } from './PlayerHost'
+import { enterFullscreen, useNativeFullscreen, useStreamSubtitles } from './host/hooks'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
