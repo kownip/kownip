@@ -708,6 +708,7 @@ describe('fast start', () => {
 })
 
 test('searches, shows each verdict and grabs a release', async () => {
+  const timeout = vi.spyOn(AbortSignal, 'timeout')
   renderPage('/releases')
   const form = await screen.findByRole('form', { name: 'Search for releases' })
   fireEvent.change(within(form).getByLabelText('Title'), { target: { value: 'The Movie' } })
@@ -718,6 +719,8 @@ test('searches, shows each verdict and grabs a release', async () => {
   expect(screen.getByText(/Other was not asked: the request limit set for the indexer is used up\./)).toBeTruthy()
   expect(screen.getByText(/Saved results from Feed/)).toBeTruthy()
   expect(sent('POST', '/api/v1/admin/release-searches')[0]!.body).toMatchObject({ kind: 'movie', title: 'The Movie', year: 2021, profile_id: 'p1' })
+  expect(timeout).toHaveBeenCalledWith(180_000)
+  timeout.mockRestore()
   expect(screen.getByText('Rank 1')).toBeTruthy()
   expect(screen.getByText('CAM is not allowed in the profile.')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Grab The.Movie.2021.1080p.WEB-DL-GRP' }))

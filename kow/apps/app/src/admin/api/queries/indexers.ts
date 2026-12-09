@@ -1,6 +1,6 @@
 /* Indexers and the release search of the portal (moss `docs/downloaders.md`). */
 import { api, type components } from '@kow/shared'
-import { createGrab, type FoundRelease } from '../../../queries/releases'
+import { SEARCH_TIMEOUT_MS, createGrab, type FoundRelease } from '../../../queries/releases'
 import { useQuery, useMutation } from '@tanstack/react-query'
 import { downloadsChanged } from '../../../changed'
 import { useSaving } from '../useSaving'
@@ -19,7 +19,7 @@ const saveIndexer = (body: IndexerInput, id?: string) =>
 const deleteIndexer = (id: string) => api.delete('/api/v1/admin/indexers/{id}', { path: { id } })
 const resumeIndexer = (id: string) => api.post('/api/v1/admin/indexers/{id}/resume', { path: { id } })
 const testIndexer = (body: IndexerInput) => api.post('/api/v1/admin/indexer-tests', { body })
-const searchReleases = (body: ReleaseSearchInput) => api.post('/api/v1/admin/release-searches', { body })
+const searchReleases = (body: ReleaseSearchInput) => api.post('/api/v1/admin/release-searches', { body, timeoutMs: SEARCH_TIMEOUT_MS })
 
 export const useIndexers = () => useQuery({ queryKey: acquisitionKeys.indexers, queryFn: () => api.get('/api/v1/admin/indexers') })
 
