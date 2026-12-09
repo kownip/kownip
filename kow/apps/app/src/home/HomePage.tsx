@@ -85,6 +85,8 @@ function Card({ t, wide, preview: hoverPreview, reveal, shelf, fade, heroCurrent
     // Already in the cache: show it at once, with no entrance.
     if (poster && image?.complete && image.naturalWidth > 0) setImageState({ url: poster, status: 'shown' })
   }, [poster])
+  // A phone keeps Home under the title sheet, at its own scroll: only the row moves the card into view.
+  const scrollToCard = useEffectEvent((shrink: boolean) => button.current?.scrollIntoView?.(phone ? { block: 'nearest', inline: 'nearest', behavior: 'instant' } : { block: 'center', inline: 'nearest', behavior: shrink ? 'instant' : 'smooth' }))
   // Restore the source card when returning from the title or player. On a phone, Back from a title shrinks the title's
   // header into this card: it takes the shared name, and it is scrolled into place at once, before the browser's
   // "after" snapshot.
@@ -96,10 +98,9 @@ function Card({ t, wide, preview: hoverPreview, reveal, shelf, fade, heroCurrent
     }
     if (restoreCardFocus(shelf, t.id)) {
       button.current?.focus({ preventScroll: true })
-      // A phone keeps Home under the title sheet, at its own scroll: only the row moves the card into view.
-      button.current?.scrollIntoView?.(phone ? { block: 'nearest', inline: 'nearest', behavior: 'instant' } : { block: 'center', inline: 'nearest', behavior: shrink ? 'instant' : 'smooth' })
+      scrollToCard(shrink)
     }
-  }, [shelf, t.id]) // eslint-disable-line react-hooks/exhaustive-deps -- once per card: `phone` only picks the scroll
+  }, [shelf, t.id])
   return (
     <div data-card={`${shelf}:${t.id}`} data-hero-current={heroCurrent || undefined} className={`hm-card${wide ? ' hm-card--wide' : ''}${t.offline ? ' is-offline' : ''}`} onPointerEnter={preview && ((e) => { if (!isKeyboardInput()) { pointerPreview.current = true; preview.enter(t, e) } })} onPointerMove={preview && ((e) => { if (!isKeyboardInput() && !pointerPreview.current) { pointerPreview.current = true; preview.enter(t, e) } })} onPointerLeave={() => { pointerPreview.current = false; if (!isKeyboardInput()) preview?.leave() }} onFocus={preview && (() => preview.now(t))} onBlur={preview && ((e) => { if (!e.currentTarget.contains(e.relatedTarget)) preview.blur() })}>
       <button ref={button} type="button" className="hm-open" onKeyDown={(e) => { if (e.key === 'Enter' && !t.offline && t.playable !== false) { e.preventDefault(); void playTitle(t, { shelf, id: t.id }) } }} onClick={(e) => openTitle(navigate, e.currentTarget, to, { shelf, id: t.id }, prefetchTitle(client, t.id), fade ? 'fade' : 'morph', { id: t.id, title: t.title, year: t.year || undefined, poster: status === 'loaded' || status === 'shown' ? poster : undefined })}>

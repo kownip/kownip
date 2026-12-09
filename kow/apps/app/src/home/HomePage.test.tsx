@@ -5,6 +5,7 @@ import { MemoryRouter, useLocation } from 'react-router'
 import { AuthProvider, createQueryClient, installInputModality } from '@kow/shared'
 import { AppRoutes } from '../App'
 import { deleteTitleNow } from '../title/dropTitle'
+import { rememberCardFocus } from '../title/transition'
 import { PlayerProvider } from '../player/PlayerHost'
 import { seriesAnswer, seriesFixtureAnswer } from '../title/seriesFixture'
 import { resetWarmed } from '../fast-start/warm'
@@ -1351,6 +1352,23 @@ test('a dotted query suggests the settings areas and then the keys, and a sugges
 
 /** A 390px phone: every phone query matches, hover does not. */
 const phoneWidth = () => vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query.includes('max-width') && !query.includes('prefers-reduced-motion'), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
+
+test.each([
+  ['a wide screen', () => {}, { block: 'center', inline: 'nearest', behavior: 'smooth' }],
+  ['a phone', phoneWidth, { block: 'nearest', inline: 'nearest', behavior: 'instant' }],
+] as const)('back on Home, the opened card takes focus and scrolls into view once, on %s', async (_, width, how) => {
+  width()
+  const scrolled: unknown[][] = []
+  const before = Element.prototype.scrollIntoView
+  Element.prototype.scrollIntoView = function (...args) { if (this.matches('.hm-open')) scrolled.push(args) }
+  try {
+    rememberCardFocus({ shelf: 'Just added', id: 't1' })
+    const shelf = await home()
+    await waitFor(() => expect(shelf('Just added').getByRole('button', { name: /^Ashfall Tapes/ })).toHaveFocus())
+    await screen.findByRole('region', { name: /Resume/ }) // Home has rendered again since
+    expect(scrolled).toEqual([[how]])
+  } finally { Element.prototype.scrollIntoView = before }
+})
 
 test('at phone width a poster tap opens its title at once, with no hero preview first', async () => {
   phoneWidth()
