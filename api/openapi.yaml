@@ -10806,7 +10806,7 @@ components:
         directories_removed: { type: integer, description: "Folders removed because the deletion left them empty." }
     SeriesProgress:
       type: object
-      required: [items]
+      required: [items, skipped]
       properties:
         items:
           type: array
@@ -12456,7 +12456,7 @@ components:
           the folder being read.
         - `cleaning`: the walk is done reading and is reconciling the catalog.
         - `walked`: the walk finished; any remaining work is probe tasks.
-      required: [phase, found]
+      required: [phase, found, dir]
       properties:
         phase: { type: string, enum: [walking, cleaning, walked] }
         found: { type: integer }
@@ -12982,7 +12982,7 @@ components:
       description: |
         What one scan did. `failed` is capped at 100 entries; `failed_total`
         counts every failure, including those beyond the cap.
-      required: [found, added, updated, unchanged, restored, removed, purged, failed]
+      required: [found, added, updated, unchanged, restored, removed, purged, failed, failed_total]
       properties:
         found: { type: integer }
         added: { type: integer }
@@ -13004,9 +13004,7 @@ components:
         failed_total:
           type: integer
           description: |
-            Count of all failed files, at least `len(failed)`. Always present in
-            results from this version; older servers omit it, so treat a
-            missing value as `len(failed)`.
+            Count of all failed files, at least `len(failed)`.
         outcome:
           type: string
           enum: [ok, partial, all_failed]
@@ -13029,7 +13027,7 @@ components:
       description: |
         What one metadata refresh did. `errors` is capped at 100 messages;
         `errors_total` counts every error, including those beyond the cap.
-      required: [matched, unmatched, skipped, failed, errors]
+      required: [matched, unmatched, skipped, failed, errors, errors_total]
       properties:
         matched: { type: integer }
         unmatched: { type: integer }
@@ -13048,9 +13046,7 @@ components:
         errors_total:
           type: integer
           description: |
-            Count of all errors, at least `len(errors)`. Always present in
-            results from this version; older servers omit it, so treat a
-            missing value as `len(errors)`.
+            Count of all errors, at least `len(errors)`.
     ActivityEvent:
       type: object
       description: |
@@ -13320,7 +13316,10 @@ components:
       properties:
         id: { type: string }
         name: { type: string }
-        filter: { $ref: "#/components/schemas/ShortcutFilter" }
+        filter:
+          allOf:
+            - $ref: "#/components/schemas/ShortcutFilter"
+            - required: [kind, library_id, tag, genre, year, collection_id]
         pinned: { type: boolean }
         position: { type: integer }
     RowTemplate:
@@ -13356,7 +13355,7 @@ components:
           series: "#/components/schemas/SeriesListItem"
     MovieListItem:
       type: object
-      required: [kind, id, metadata_id, title, genres, playable, added_at]
+      required: [kind, id, metadata_id, library_id, title, genres, playable, available, added_at]
       properties:
         kind: { type: string, const: movie }
         id: { type: string }
@@ -13429,6 +13428,8 @@ components:
     Movie:
       type: object
       required:
+        - cast
+        - crew
         - id
         - library_id
         - title
@@ -13450,6 +13451,7 @@ components:
         - production_countries
         - spoken_languages
         - collection_name
+        - collection_id
         - match_status
         - external_ids
         - added_at
@@ -13501,7 +13503,7 @@ components:
       items: { type: string }
     SeriesListItem:
       type: object
-      required: [kind, id, metadata_id, title, genres, playable, added_at]
+      required: [kind, id, metadata_id, library_id, title, genres, playable, available, added_at]
       properties:
         kind: { type: string, const: series }
         id: { type: string }
@@ -13517,7 +13519,7 @@ components:
         added_at: { type: string, format: date-time }
     Season:
       type: object
-      required: [id, series_id, number, title, overview, air_date, added_at, updated_at]
+      required: [cast, crew, id, series_id, number, title, overview, air_date, added_at, updated_at, episode_count, available_count]
       properties:
         cast: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Credit' } }
         crew: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Credit' } }
@@ -13535,6 +13537,8 @@ components:
     Series:
       type: object
       required:
+        - cast
+        - crew
         - id
         - library_id
         - title
@@ -13645,6 +13649,8 @@ components:
     Episode:
       type: object
       required:
+        - cast
+        - crew
         - id
         - library_id
         - season_id
@@ -13827,7 +13833,7 @@ components:
         not at each use, so that every generator can read it (some do not
         support `oneOf` with a `null` branch).
       type: [object, "null"]
-      required: [id, series_id, season_id, season_number, number, title]
+      required: [id, series_id, season_id, season_number, number, title, skipped]
       properties:
         id: { type: string }
         series_id: { type: string }
@@ -13863,6 +13869,8 @@ components:
         - unavailable
         - resume_position_ms
         - next_episode
+        - next_missing
+        - segments
         - mode
         - processing
       properties:
@@ -14284,6 +14292,7 @@ components:
         - duration_ms
         - updated_at
         - next_episode
+        - next_missing
       properties:
         item_id: { type: string }
         kind:
@@ -14964,7 +14973,7 @@ components:
                  fast_start, fast_start_bytes, fast_start_head_bytes, fast_start_tail_bytes,
                  fast_start_max_age_days, prefetch_continue, prefetch_next_episode, prefetch_hover,
                  prefetch_title_open, prefetch_connections, prefetch_hover_dwell_ms,
-                 prefetch_per_minute, idle_connections,
+                 prefetch_per_minute, idle_connections, seed_ratio, seed_minutes,
                  created_at, updated_at]
       properties:
         id: { type: string }
@@ -15855,6 +15864,7 @@ components:
     TitleRequestOptions:
       type: object
       description: The options a request was made with. Absent fields took the default.
+      required: [search, applied]
       properties:
         client_id: { type: string }
         tags: { type: array, items: { type: string } }
@@ -16315,8 +16325,14 @@ components:
       allOf:
         - $ref: "#/components/schemas/CustomFormatInput"
         - type: object
-          required: [id, created_at, updated_at]
+          required: [id, include_in_name, created_at, updated_at]
           properties:
+            conditions:
+              type: array
+              items:
+                allOf:
+                  - $ref: "#/components/schemas/FormatCondition"
+                  - required: [negate, required]
             id: { type: string }
             created_at: { type: string, format: date-time }
             updated_at: { type: string, format: date-time }
@@ -16532,7 +16548,7 @@ components:
           description: One entry per library, including libraries with no items.
           items:
             type: object
-            required: [library_id, movies, series, episodes, files, unprobed, unmatched]
+            required: [library_id, movies, series, seasons, episodes, files, unprobed, unmatched, size_bytes]
             properties:
               library_id: { type: string }
               movies: { type: integer, description: "Movies in a movie library, 0 otherwise." }
@@ -16545,7 +16561,7 @@ components:
               size_bytes: { type: integer, format: int64, minimum: 0, description: "Bytes of the library's live files." }
         jobs:
           type: object
-          required: [running, recent]
+          required: [running, paused, queued, recent]
           properties:
             running: { type: integer, description: "Jobs in the `running` state." }
             paused:
