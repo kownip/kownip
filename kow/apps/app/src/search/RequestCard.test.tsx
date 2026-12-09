@@ -7,7 +7,8 @@ import { MemoryRouter } from 'react-router'
 import { AuthProvider, ToastProvider, type SearchHit } from '@kow/shared'
 import { RequestActions, RequestCard } from './RequestCard'
 import { RequestDialog } from './RequestDialog'
-import { draftFrom, folderProblem, requestBody, requestStateText, type RequestOptions, type TitleRequest } from './requests'
+import { draftFrom, folderProblem, requestBody, requestStateText } from './requests'
+import type { RequestOptions, TitleRequest } from '../queries/requests'
 
 beforeEach(() => { vi.stubGlobal('scrollTo', vi.fn()) })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })

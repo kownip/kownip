@@ -1,31 +1,13 @@
-// The reads and writes of a title request (the quick info card and the Request dialog), the body the dialog sends,
-// and the text for moss's refusals.
+// The request mutation of the quick info card and the Request dialog, the body the dialog sends, and the text for
+// moss's refusals.
 import { useIsMutating, useMutation, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useNavigate } from 'react-router'
-import { ApiError, getConfig, request, requestWithStatus, titleMetadataKeys, useToast, type components } from '@kow/shared'
+import { ApiError, getConfig, titleMetadataKeys, useToast } from '@kow/shared'
+import { createRequest, myRequestsQuery, type CreateAnswer, type RequestBody, type RequestOptions, type TitleRequest, type TitleRequestCreated } from '../queries/requests'
 import { episodesLine, refreshAcquisition, until } from '../title/acquisition'
 import { refusalText } from '../title/titleAdmin'
 
-export type RequestOptions = components['schemas']['RequestOptions']
-export type TitleRequest = components['schemas']['TitleRequest']
-export type TitleRequestCreated = components['schemas']['TitleRequestCreated']
-/** The body of `POST /requests`. Only `metadata_id` is required (the generated type marks the defaulted fields as required). */
-export type RequestBody = { metadata_id: string } & Partial<Omit<components['schemas']['TitleRequestInput'], 'metadata_id'>>
-export type Monitor = NonNullable<components['schemas']['TitleRequestInput']['monitor']>
-
-export const optionsKey = (metadataId: string) => ['request-options', metadataId] as const
-export const MY_REQUESTS_KEY = ['my-requests'] as const
-
-export const loadRequestOptions = (metadataId: string) =>
-  request<RequestOptions>(`/api/v1/requests/options?metadata_id=${encodeURIComponent(metadataId)}`)
-export const loadMyRequests = () => request<{ items: TitleRequest[] }>('/api/v1/requests')
-/** moss's answer to `POST /requests`. `existing` is true for a 200: an open request already covered everything asked,
-    so nothing new was stored. */
-export type CreateAnswer = { created: TitleRequestCreated; existing: boolean }
-export async function createRequest(body: RequestBody): Promise<CreateAnswer> {
-  const { status, data } = await requestWithStatus<TitleRequestCreated>('/api/v1/requests', { method: 'POST', body })
-  return { created: data, existing: status === 200 }
-}
+export type Monitor = RequestBody['monitor'] & string
 
 /** The key of the request mutation for one title. Every request button for the title is disabled while one runs. */
 export const createRequestKey = (metadataId: string) => ['create-request', metadataId] as const
@@ -39,8 +21,11 @@ export function recordCreated(client: QueryClient, created: TitleRequestCreated)
   const { also_created: more = [], ...first } = created
   const records: TitleRequest[] = [first, ...more]
   const ids = new Set(records.map((r) => r.id))
-  client.setQueryData<{ items: TitleRequest[] }>(MY_REQUESTS_KEY, (old) => ({ items: [...records, ...(old?.items ?? []).filter((r) => !ids.has(r.id))] }))
-  void client.invalidateQueries({ queryKey: MY_REQUESTS_KEY })
+  client.setQueryData(myRequestsQuery().queryKey, (old) => {
+    const items = [...records, ...(old?.items ?? []).filter((r) => !ids.has(r.id))]
+    return { items, total: items.length }
+  })
+  void client.invalidateQueries({ queryKey: myRequestsQuery().queryKey })
   // The card shows "In your library" when moss added the title.
   void client.invalidateQueries({ queryKey: titleMetadataKeys.one(first.metadata_id) })
   // The title page shows the request in its episode rows.
@@ -74,7 +59,7 @@ export function useCreateRequest(metadataId: string) {
     },
     onError: (err) => {
       if (!isRequestExists(err)) return
-      void client.invalidateQueries({ queryKey: MY_REQUESTS_KEY })
+      void client.invalidateQueries({ queryKey: myRequestsQuery().queryKey })
       toast('Already requested.')
     },
   })

@@ -8,13 +8,14 @@ import { useQuery } from '@tanstack/react-query'
 import { getConfig, posterSrc, titleMetadataQuery, type SearchHit } from '@kow/shared'
 import { TitleDialog } from '../title/TitleDialog'
 import { RequestDialog } from './RequestDialog'
-import { MY_REQUESTS_KEY, loadMyRequests, openRequest, requestRefusal, requestStateText, useCreateRequest, useRequestInFlight } from './requests'
+import { openRequest, requestRefusal, requestStateText, useCreateRequest, useRequestInFlight } from './requests'
 import './RequestDialog.css'
+import { myRequestsQuery } from '../queries/requests'
 
 /** The caller's open request for the title, the quick request (only `metadata_id`), and whether any request for the
     title is in flight (from this component or another one). */
 function useRequestFlow(metadataId: string) {
-  const mine = useQuery({ queryKey: MY_REQUESTS_KEY, queryFn: loadMyRequests })
+  const mine = useQuery(myRequestsQuery())
   const quick = useCreateRequest(metadataId)
   const inFlight = useRequestInFlight(metadataId)
   return { open: openRequest(mine.data?.items, metadataId), loading: mine.isPending, quick, inFlight }

@@ -3,7 +3,7 @@ import { act, cleanup, renderHook } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { downloadsChanged, followSearch } from '../../changed'
-import { useRequests } from './acquisition'
+import { useRequests } from './queries/requests'
 import { useClientItems } from './queries/downloadClients'
 import { useDownloadQueue } from './queries/downloads'
 

@@ -5,7 +5,7 @@
 import { useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
 import { CheckIcon, Collapse, EmptyState, ErrorPanel, FoldToggle, Pill, PosterStrip, SkeletonBar, Surface, getConfig, posterSrc, useNow, type PillTone, type PosterItem } from '@kow/shared'
-import { PENDING_REQUESTS, useRequests, type RequestFilter, type RequestState, type TitleRequest } from '../api/acquisition'
+import { PENDING_REQUESTS, useRequests, type RequestFilter, type RequestState, type TitleRequest } from '../api/queries/requests'
 import { REQUESTS_PATH, REQUESTS_SETTINGS, requestDownloadsPath } from '../components/navItems'
 import { PageLead } from '../components/PageLead'
 import { ProgressBar } from '../components/ProgressBar'

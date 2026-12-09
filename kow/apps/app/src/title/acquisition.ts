@@ -3,11 +3,12 @@
 // AcquisitionStatus.tsx.
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { ApiError, POLL, clearStored, defineKeys, defineTextKey, request, useAuth, useErrorToast, useStored, useToast, writeStored, type components } from '@kow/shared'
+import { ApiError, POLL, clearStored, defineKeys, defineTextKey, useAuth, useErrorToast, useStored, useToast, writeStored, type components } from '@kow/shared'
 import { APP_KEYS } from '../storageKeys'
 import { downloadsChanged, titleFilesChanged } from '../changed'
 import { titleAcquisitionKeys, titleAcquisitionQuery, pauseGrab, removeGrab, resumeGrab, retryGrabImport, type TitleAcquisitionList } from '../queries/downloads'
 import { continueKeys, seriesEpisodesKeys, seriesProgressKeys, titleKeys } from '../queries/titles'
+import { cancelRequest, approveRequest, declineRequest, searchRequest } from '../queries/requests'
 
 type Schemas = components['schemas']
 /** What the download client says about a grab now. `checking`: the built-in Usenet engine checks the release
@@ -20,9 +21,6 @@ export type TitleAcquisitionRequest = Schemas['TitleAcquisitionRequest']
 export type TitleAcquisitionGrab = Schemas['TitleAcquisitionGrab']
 /** One request or grab: a whole season or film when `episodes` is empty, else those episodes of the season. */
 export type TitleAcquisition = Schemas['TitleAcquisition']
-
-const at = (id: string) => encodeURIComponent(id)
-const ADMIN = '/api/v1/admin'
 
 /** How often the list is read while something is on the way. Tests make it short. */
 export const acquisitionTiming: { pollMs: number } = { pollMs: POLL.watch }
@@ -356,13 +354,13 @@ export function useAcquisitionActions(titleId: string) {
       markCanceled(grabId)
       return run(async () => {
         await removeGrab(grabId)
-        if (requestId) await request(`/api/v1/requests/${at(requestId)}`, { method: 'DELETE' })
+        if (requestId) await cancelRequest(requestId)
       }, "Couldn't cancel the download", 'Download canceled')
     },
-    cancelRequest: (requestId: string, done = 'Request canceled') => run(() => request(`/api/v1/requests/${at(requestId)}`, { method: 'DELETE' }), "Couldn't cancel the request", done),
-    approve: (requestId: string) => run(() => request(`${ADMIN}/requests/${at(requestId)}/approve`, { method: 'POST' }), "Couldn't approve the request", 'Request approved'),
-    decline: (requestId: string) => run(() => request(`${ADMIN}/requests/${at(requestId)}/decline`, { method: 'POST' }), "Couldn't decline the request", 'Request declined'),
-    searchNow: (requestId: string) => run(() => request(`${ADMIN}/requests/${at(requestId)}/search`, { method: 'POST' }), "Couldn't start the search", 'Searching…'),
+    cancelRequest: (requestId: string, done = 'Request canceled') => run(() => cancelRequest(requestId), "Couldn't cancel the request", done),
+    approve: (requestId: string) => run(() => approveRequest(requestId), "Couldn't approve the request", 'Request approved'),
+    decline: (requestId: string) => run(() => declineRequest(requestId), "Couldn't decline the request", 'Request declined'),
+    searchNow: (requestId: string) => run(() => searchRequest(requestId), "Couldn't start the search", 'Searching…'),
   }
 }
 export type AcquisitionActions = ReturnType<typeof useAcquisitionActions>
