@@ -100,7 +100,7 @@ infinidysk-queue = { git = "https://github.com/infinidysk/infinidysk", rev = "f9
 infinidysk-stream = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
 infinidysk-vfs = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
 rusty-chromaprint = "0.3"
-tower-http = { version = "0.6", default-features = false, features = ["fs"] }
+tower-http = { version = "0.6", default-features = false, features = ["fs", "timeout"] }
 
 # The in-house Usenet engine (src/usenet/, docs/usenet-engine.md).
 aes = "0.9"

@@ -26,7 +26,7 @@ use super::app_tests::{new_env_with, str_at, Env};
 use super::app_tests_download::library_with_file;
 use super::app_tests_lounge::movie;
 use super::app_tests_lounge_socket::{hello, recv, send};
-use super::listener::Listeners;
+use super::listener::{Limits, Listeners};
 use crate::platform::config::Config;
 use crate::platform::tasks::{LogEvent, LogLine};
 use crate::platform::tls::tests::TestCert;
@@ -1046,7 +1046,7 @@ async fn accepted_connections_have_nodelay_on_the_plain_port_too() {
         listener,
         stop.clone(),
         Duration::from_secs(1),
-        8,
+        limits(8, 8),
         move |stream, _| {
             let seen = seen.clone();
             async move {
@@ -1080,7 +1080,7 @@ async fn no_more_connections_run_than_the_limit_and_the_rest_wait() {
         listener,
         stop.clone(),
         Duration::from_secs(1),
-        2,
+        limits(2, 2),
         move |_stream, _| {
             let (r, rel, started) = (Arc::clone(&r), Arc::clone(&rel), started.clone());
             async move {
@@ -1179,4 +1179,298 @@ async fn webdav_on_the_plain_port_works_while_https_is_off() {
     let (status, _, challenged) = dav_on_plain(&env.router(), PEER, "/dav/").await;
     assert_eq!(status, 401);
     assert!(challenged, "the normal sign-in challenge");
+}
+
+// --- limits that hyper has not -------------------------------------------
+
+fn limits(total: usize, per_address: usize) -> Limits {
+    Limits {
+        total,
+        per_address,
+        exempt: Box::new(|_| false),
+    }
+}
+
+/// Sends `head` on a new plain connection and returns it.
+async fn plain_request(server: &Running, head: &str) -> TcpStream {
+    let mut tcp = TcpStream::connect(server.plain).await.expect("connect");
+    tcp.write_all(head.as_bytes()).await.expect("send");
+    tcp
+}
+
+/// A router with the handlers the limit tests need.
+fn stalls() -> (Router, Arc<std::sync::atomic::AtomicBool>) {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    struct Dropped(Arc<AtomicBool>);
+    impl Drop for Dropped {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+    let dropped = Arc::new(AtomicBool::new(false));
+    let flag = Arc::clone(&dropped);
+    let router = Router::new()
+        // Reads its body: a body that stops coming must not hold it for good.
+        .route(
+            "/echo",
+            axum::routing::post(|body: Bytes| async move { body.len().to_string() }),
+        )
+        // An endless answer: a client that does not read must not hold it.
+        .route(
+            "/endless",
+            get(move || {
+                let guard = Dropped(Arc::clone(&flag));
+                async move {
+                    let chunks = futures_util::stream::unfold(guard, |guard| async move {
+                        Some((
+                            Ok::<_, std::io::Error>(Bytes::from(vec![7u8; 64 * 1024])),
+                            guard,
+                        ))
+                    });
+                    Body::from_stream(chunks)
+                }
+            }),
+        )
+        // Silent for longer than every limit between two chunks.
+        .route(
+            "/quiet",
+            get(|| async {
+                let chunks = futures_util::stream::unfold(0, |n| async move {
+                    if n == 2 {
+                        return None;
+                    }
+                    if n == 1 {
+                        tokio::time::sleep(super::idle::IDLE * 2).await;
+                    }
+                    Some((Ok::<_, std::io::Error>(Bytes::from_static(b"x")), n + 1))
+                });
+                Body::from_stream(chunks)
+            }),
+        );
+    (router, dropped)
+}
+
+#[tokio::test]
+async fn a_request_body_that_stops_coming_ends_the_request_and_frees_the_slot() {
+    let (extra, _) = stalls();
+    let server = start_with(extra, LONG).await;
+    let head = format!("POST /echo HTTP/1.1\r\nHost: {HOST}\r\nContent-Length: 1000\r\n\r\nabc");
+    let mut tcp = plain_request(&server, &head).await;
+    tokio::time::pause();
+    let begun = tokio::time::Instant::now();
+    let mut seen = Vec::new();
+    let closed = tokio::time::timeout(super::idle::BODY * 4, tcp.read_to_end(&mut seen)).await;
+    assert!(closed.is_ok(), "the connection stayed open");
+    let waited = begun.elapsed();
+    let limit = super::idle::BODY;
+    assert!(
+        waited >= limit && waited < limit + Duration::from_secs(2),
+        "{waited:?}"
+    );
+    assert!(
+        String::from_utf8_lossy(&seen).starts_with("HTTP/1.1 4"),
+        "{seen:?}"
+    );
+    tokio::time::resume();
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn a_client_that_does_not_read_is_cut_when_a_write_stalls() {
+    let (extra, dropped) = stalls();
+    let server = start_with(extra, LONG).await;
+    let head = format!("GET /endless HTTP/1.1\r\nHost: {HOST}\r\n\r\n");
+    let _silent = plain_request(&server, &head).await;
+    tokio::time::pause();
+    let begun = tokio::time::Instant::now();
+    while !dropped.load(std::sync::atomic::Ordering::SeqCst) {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert!(begun.elapsed() < super::idle::WRITE_STALL * 3, "never cut");
+    }
+    let waited = begun.elapsed();
+    let limit = super::idle::WRITE_STALL;
+    assert!(
+        waited >= limit && waited < limit + Duration::from_secs(5),
+        "{waited:?}"
+    );
+    tokio::time::resume();
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn a_handler_that_is_silent_between_chunks_is_not_cut() {
+    let (extra, _) = stalls();
+    let server = start_with(extra, LONG * 4).await;
+    let head = format!("GET /quiet HTTP/1.1\r\nHost: {HOST}\r\nConnection: close\r\n\r\n");
+    let mut tcp = plain_request(&server, &head).await;
+    tokio::time::pause();
+    let mut seen = Vec::new();
+    let read = tokio::time::timeout(super::idle::IDLE * 4, tcp.read_to_end(&mut seen)).await;
+    read.expect("an answer").expect("read");
+    let text = String::from_utf8_lossy(&seen);
+    assert!(
+        text.starts_with("HTTP/1.1 200") && text.ends_with("0\r\n\r\n"),
+        "{text:?}"
+    );
+    assert_eq!(text.matches("1\r\nx\r\n").count(), 2, "{text:?}");
+    tokio::time::resume();
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn an_http2_connection_without_streams_closes_a_minute_after_the_last_one() {
+    const SETTINGS: u8 = 4;
+    const GOAWAY: u8 = 7;
+    let server = start().await;
+    let mut io = server.connect("h2").await;
+    let mut sent = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".to_vec();
+    sent.extend(frame(SETTINGS, 0, 0, &[]));
+    let mut head = vec![0x82, 0x87, 0x84, 0x41, HOST.len() as u8];
+    head.extend(HOST.as_bytes());
+    sent.extend(frame(1, 0x5, 1, &head));
+    io.write_all(&sent).await.expect("preface and request");
+    // The answer to the one stream, to its end.
+    loop {
+        let (kind, flags, stream, _) = read_frame(&mut io).await;
+        if stream == 1 && (kind == 0 || kind == 1) && flags & 1 != 0 {
+            break;
+        }
+    }
+    tokio::time::pause();
+    let begun = tokio::time::Instant::now();
+    let closed = tokio::time::timeout(super::idle::IDLE * 4, async {
+        loop {
+            let mut head = [0; 9];
+            if io.read_exact(&mut head).await.is_err() || head[3] == GOAWAY {
+                return;
+            }
+            let length = u32::from_be_bytes([0, head[0], head[1], head[2]]);
+            let mut payload = vec![0; length as usize];
+            if io.read_exact(&mut payload).await.is_err() {
+                return;
+            }
+        }
+    })
+    .await;
+    assert!(closed.is_ok(), "the connection stayed open");
+    let waited = begun.elapsed();
+    let limit = super::idle::IDLE;
+    assert!(
+        waited >= limit && waited < limit + Duration::from_secs(2),
+        "{waited:?}"
+    );
+    tokio::time::resume();
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn the_wait_for_a_graceful_close_is_bounded() {
+    use super::idle::Activity;
+    // A connection that never ends, however it is asked to.
+    let mut never = std::pin::pin!(std::future::pending::<()>());
+    let activity = Activity::new(true);
+    let stop = CancellationToken::new();
+    tokio::time::pause();
+    let begun = tokio::time::Instant::now();
+    super::listener::watch(never.as_mut(), |_| {}, &activity, &stop).await;
+    let waited = begun.elapsed();
+    let want = super::idle::IDLE + super::idle::HEAD;
+    assert!(
+        waited >= want && waited < want + Duration::from_secs(1),
+        "{waited:?}"
+    );
+}
+
+#[tokio::test]
+async fn one_address_cannot_take_more_than_its_share() {
+    let accepted = |limits: Limits| async move {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+            .await
+            .expect("bind");
+        let addr = listener.local_addr().expect("addr");
+        let stop = CancellationToken::new();
+        let release = Arc::new(tokio::sync::Notify::new());
+        let (started, mut starts) = mpsc::unbounded_channel();
+        let rel = Arc::clone(&release);
+        let serving = tokio::spawn(super::listener::accept_loop(
+            listener,
+            stop.clone(),
+            Duration::from_secs(1),
+            limits,
+            move |stream, _| {
+                let (rel, started) = (Arc::clone(&rel), started.clone());
+                async move {
+                    let _open = stream;
+                    started.send(()).expect("send");
+                    rel.notified().await;
+                }
+            },
+        ));
+        let mut clients = Vec::new();
+        for _ in 0..3 {
+            clients.push(TcpStream::connect(addr).await.expect("connect"));
+        }
+        let mut served = 0;
+        while tokio::time::timeout(Duration::from_millis(300), starts.recv())
+            .await
+            .is_ok()
+        {
+            served += 1;
+        }
+        // The third, if refused, is closed at once.
+        let mut byte = [0; 1];
+        let refused = tokio::time::timeout(Duration::from_millis(300), clients[2].read(&mut byte))
+            .await
+            .is_ok();
+        // A slot given back is used again.
+        release.notify_waiters();
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        let _again = TcpStream::connect(addr).await.expect("connect");
+        let again = tokio::time::timeout(Duration::from_secs(5), starts.recv())
+            .await
+            .is_ok();
+        release.notify_waiters();
+        stop.cancel();
+        serving.await.expect("ends");
+        (served, refused, again)
+    };
+    assert_eq!(accepted(limits(10, 2)).await, (2, true, true));
+    // A trusted proxy's address is not limited.
+    let proxy = Limits {
+        exempt: Box::new(|_| true),
+        ..limits(10, 2)
+    };
+    assert_eq!(accepted(proxy).await, (3, false, true));
+}
+
+#[tokio::test]
+async fn a_connection_that_ends_at_once_gives_its_slot_back() {
+    // A failed TLS handshake ends its task like this.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let stop = CancellationToken::new();
+    let (started, mut starts) = mpsc::unbounded_channel();
+    let serving = tokio::spawn(super::listener::accept_loop(
+        listener,
+        stop.clone(),
+        Duration::from_secs(1),
+        limits(1, 1),
+        move |_stream, _| {
+            let started = started.clone();
+            async move {
+                started.send(()).expect("send");
+            }
+        },
+    ));
+    for _ in 0..4 {
+        let _client = TcpStream::connect(addr).await.expect("connect");
+        tokio::time::timeout(LONG, starts.recv())
+            .await
+            .expect("served")
+            .expect("open");
+    }
+    stop.cancel();
+    serving.await.expect("ends");
 }

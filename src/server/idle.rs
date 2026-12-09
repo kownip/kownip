@@ -1,15 +1,25 @@
-//! The time limits of an HTTP/1.1 connection, which hyper cannot hold on its
-//! own. Its one `header_read_timeout` runs from the moment it waits for a
-//! request head, so it cannot be short for a slow head and long for an idle
-//! kept-alive connection at once (measured: an idle connection closed at
-//! 10.001 s). The limits here follow what a connection is doing:
+//! The time limits of a connection that hyper cannot hold on its own. Its one
+//! `header_read_timeout` runs from the moment it waits for a request head, so it
+//! cannot be short for a slow head and long for an idle kept-alive connection at
+//! once (measured: an idle connection closed at 10.001 s). A request in flight
+//! has no limit in hyper at all: a body that never comes, or a client that
+//! never reads, holds the socket for good. The limits here close those holes,
+//! and each waits on the socket, never on a handler:
 //!
-//! - a request head must be complete [`HEAD`] after its first byte arrived
-//!   (a client that trickles bytes is cut then, whatever it sends);
-//! - a connection with no request in flight and no traffic for [`IDLE`] is
-//!   closed;
-//! - while a request is in flight (its response, body included, is not
-//!   finished) or after the connection became a WebSocket, neither applies.
+//! - HTTP/1.1: a request head must be complete [`HEAD`] after its first byte
+//!   arrived (a client that trickles bytes is cut then);
+//! - a connection with no request in flight is closed after [`IDLE`]: for
+//!   HTTP/1.1 without traffic, for HTTP/2 counted from the end of its last
+//!   stream (ping answers and trickled header frames are not requests);
+//! - a request body that stops coming for [`BODY`] ends the request
+//!   ([`body`], also over HTTP/2);
+//! - a write that makes no progress for [`WRITE_STALL`] (a client that does not
+//!   read) closes the connection;
+//! - a connection that became a WebSocket has no idle limit. Only the write
+//!   stall applies.
+//!
+//! A handler that is silent (a stream between events, a slow query) is never
+//! waiting on the socket, so none of these limits touch it.
 
 use std::io;
 use std::pin::Pin;
@@ -23,11 +33,20 @@ use tokio::time::Instant;
 
 /// The longest between the first byte of a request head and its end.
 pub(super) const HEAD: Duration = Duration::from_secs(10);
-/// The longest an HTTP/1.1 connection may sit without a request and without
-/// traffic. A client that reuses a connection (a player between two range
-/// requests) is quiet for longer than [`HEAD`], so this is a minute, as long as
-/// the HTTP/2 ping.
+/// The longest a connection may sit without a request in flight. A client that
+/// reuses a connection (a player between two range requests) is quiet for
+/// longer than [`HEAD`], so this is a minute, as long as the HTTP/2 ping.
 pub(super) const IDLE: Duration = Duration::from_secs(60);
+/// The longest a request body may stall while the server waits for it.
+pub(super) const BODY: Duration = Duration::from_secs(30);
+/// The longest a write may make no progress. A slow viewer's answer waits
+/// behind video already on its way, so this is as long as the HTTP/2 ping.
+pub(super) const WRITE_STALL: Duration = Duration::from_secs(60);
+
+/// A request body that ends the request when no data comes for [`BODY`].
+pub(super) fn body<B>(body: B) -> tower_http::timeout::TimeoutBody<B> {
+    tower_http::timeout::TimeoutBody::new(BODY, body)
+}
 
 /// What the connection did last, shared by its socket, its requests and its
 /// watcher.
@@ -38,28 +57,34 @@ pub(super) struct Activity {
 }
 
 struct State {
+    http2: bool,
     in_flight: usize,
+    /// HTTP/1.1: the last traffic. HTTP/2: the last start or end of a stream.
     last: Instant,
     head_since: Option<Instant>,
+    /// Since when the socket has not taken a write.
+    write_stalled: Option<Instant>,
     upgraded: bool,
 }
 
 /// What to do with a connection whose deadline passed.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
 pub(super) enum Cut {
-    /// A slow head: close at once.
-    Head,
+    /// A slow head or a stalled write: close at once.
+    Hard,
     /// Idle: finish and close.
     Idle,
 }
 
 impl Activity {
-    pub(super) fn new() -> Arc<Activity> {
+    pub(super) fn new(http2: bool) -> Arc<Activity> {
         Arc::new(Activity {
             state: Mutex::new(State {
+                http2,
                 in_flight: 0,
                 last: Instant::now(),
                 head_since: None,
+                write_stalled: None,
                 upgraded: false,
             }),
             changed: Notify::new(),
@@ -72,6 +97,9 @@ impl Activity {
 
     fn read(&self) {
         let mut s = self.state();
+        if s.http2 {
+            return;
+        }
         s.last = Instant::now();
         if s.in_flight == 0 && s.head_since.is_none() && !s.upgraded {
             s.head_since = Some(s.last);
@@ -81,7 +109,25 @@ impl Activity {
     }
 
     fn wrote(&self) {
-        self.state().last = Instant::now();
+        let mut s = self.state();
+        s.write_stalled = None;
+        if !s.http2 {
+            s.last = Instant::now();
+        }
+    }
+
+    /// A write could not go on: the socket is full.
+    fn write_pending(&self) {
+        let mut s = self.state();
+        if s.write_stalled.is_none() {
+            s.write_stalled = Some(Instant::now());
+            drop(s);
+            self.changed.notify_one();
+        }
+    }
+
+    fn write_done(&self) {
+        self.state().write_stalled = None;
     }
 
     /// A request head is complete and its handler starts. The guard ends it
@@ -90,6 +136,7 @@ impl Activity {
         let mut s = self.state();
         s.in_flight += 1;
         s.head_since = None;
+        s.last = Instant::now();
         drop(s);
         self.changed.notify_one();
         Flight(Arc::clone(self))
@@ -105,13 +152,20 @@ impl Activity {
     /// The next time to look at the connection, and what then.
     pub(super) fn deadline(&self) -> Option<(Instant, Cut)> {
         let s = self.state();
-        if s.upgraded || s.in_flight > 0 {
-            return None;
-        }
-        Some(match s.head_since {
-            Some(since) => (since + HEAD, Cut::Head),
-            None => (s.last + IDLE, Cut::Idle),
-        })
+        let stall = s
+            .write_stalled
+            .map(|since| (since + WRITE_STALL, Cut::Hard));
+        let other = if s.upgraded || s.in_flight > 0 {
+            None
+        } else if let Some(since) = s.head_since {
+            Some((since + HEAD, Cut::Hard))
+        } else {
+            Some((s.last + IDLE, Cut::Idle))
+        };
+        [stall, other]
+            .into_iter()
+            .flatten()
+            .min_by_key(|(at, _)| *at)
     }
 
     /// Resolves when a deadline may have moved earlier.
@@ -127,6 +181,7 @@ impl Drop for Flight {
     fn drop(&mut self) {
         let mut s = self.0.state();
         s.in_flight = s.in_flight.saturating_sub(1);
+        // A stream that ends is traffic for HTTP/1.1 and the mark for HTTP/2.
         s.last = Instant::now();
         drop(s);
         self.0.changed.notify_one();
@@ -167,14 +222,21 @@ impl<I: AsyncWrite + Unpin> AsyncWrite for Tracked<I> {
         data: &[u8],
     ) -> Poll<io::Result<usize>> {
         let polled = Pin::new(&mut self.inner).poll_write(cx, data);
-        if matches!(polled, Poll::Ready(Ok(n)) if n > 0) {
-            self.activity.wrote();
+        match polled {
+            Poll::Pending => self.activity.write_pending(),
+            Poll::Ready(Ok(n)) if n > 0 => self.activity.wrote(),
+            Poll::Ready(_) => {}
         }
         polled
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
-        Pin::new(&mut self.inner).poll_flush(cx)
+        let polled = Pin::new(&mut self.inner).poll_flush(cx);
+        match polled {
+            Poll::Pending => self.activity.write_pending(),
+            Poll::Ready(_) => self.activity.write_done(),
+        }
+        polled
     }
 
     fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
@@ -191,9 +253,32 @@ impl<I: AsyncWrite + Unpin> AsyncWrite for Tracked<I> {
         bufs: &[io::IoSlice<'_>],
     ) -> Poll<io::Result<usize>> {
         let polled = Pin::new(&mut self.inner).poll_write_vectored(cx, bufs);
-        if matches!(polled, Poll::Ready(Ok(n)) if n > 0) {
-            self.activity.wrote();
+        match polled {
+            Poll::Pending => self.activity.write_pending(),
+            Poll::Ready(Ok(n)) if n > 0 => self.activity.wrote(),
+            Poll::Ready(_) => {}
         }
         polled
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_handler_that_panics_ends_its_request() {
+        let activity = Activity::new(false);
+        let flight = activity.begin();
+        assert_eq!(activity.deadline(), None, "a request is in flight");
+        let handler = tokio::spawn(async move {
+            let _flight = flight;
+            panic!("handler");
+        });
+        assert!(handler.await.is_err());
+        assert!(
+            activity.deadline().is_some(),
+            "the request is still counted"
+        );
     }
 }
