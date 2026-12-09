@@ -248,8 +248,17 @@ type PResult<T> = std::result::Result<T, ()>;
 struct Reader<'a> {
     buf: &'a [u8],
     off: usize,
+    /// How many more frames the tracks can have (see `media::MAX_FRAME_COUNT`).
+    frames_left: usize,
 }
-impl Reader<'_> {
+impl<'a> Reader<'a> {
+    fn new(buf: &'a [u8]) -> Self {
+        Self {
+            buf,
+            off: 0,
+            frames_left: media::MAX_FRAME_COUNT as usize,
+        }
+    }
     fn take(&mut self, len: usize) -> PResult<&[u8]> {
         let end = self.off.checked_add(len).ok_or(())?;
         let slice = self.buf.get(self.off..end).ok_or(())?;
@@ -420,6 +429,7 @@ impl Reader<'_> {
         if !frames_present && count != 0 {
             return Err(());
         }
+        self.frames_left = self.frames_left.checked_sub(count).ok_or(())?;
         let mut frames = Vec::with_capacity(count);
         let mut end = 0i64;
         for _ in 0..count {
@@ -585,7 +595,6 @@ impl Reader<'_> {
             mod_time,
             data: Vec::new(),
             frame_window: Vec::new(),
-            moov: Vec::new(),
             has_stss: false,
             format,
             doc_type,
@@ -624,7 +633,7 @@ pub fn decode_index(blob: &[u8]) -> Result<Asset> {
             return Err(());
         }
         let raw = inflate(payload, MAX_PAYLOAD)?;
-        let mut reader = Reader { buf: &raw, off: 0 };
+        let mut reader = Reader::new(&raw);
         let asset = reader.asset()?;
         if reader.remaining() != 0 {
             return Err(());
@@ -700,7 +709,6 @@ mod tests {
             mod_time: Time::zero(),
             data: vec![],
             frame_window: vec![],
-            moov: vec![],
             has_stss: false,
             format: media::FormatId::MKV,
             doc_type: b"matroska".to_vec(),
@@ -833,19 +841,11 @@ mod tests {
             writer.iv(n);
         }
         assert_eq!(&writer.0[..9], &[0, 2, 1, 126, 127, 128, 1, 129, 1]);
-        let mut reader = Reader {
-            buf: &writer.0,
-            off: 0,
-        };
+        let mut reader = Reader::new(&writer.0);
         for n in values {
             assert_eq!(reader.iv().unwrap(), n);
         }
         assert_eq!(reader.remaining(), 0);
-        assert!(Reader {
-            buf: &[0xff; 10],
-            off: 0
-        }
-        .uv()
-        .is_err());
+        assert!(Reader::new(&[0xff; 10]).uv().is_err());
     }
 }

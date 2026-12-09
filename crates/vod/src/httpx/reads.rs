@@ -179,6 +179,8 @@ pub fn map_demuxer_error(error: Error) -> Error {
 }
 
 /// Identify MP4 first and then MKV, leaving unknown input to the subtitle path.
+/// `max_metadata_size` is for MKV. An MP4 has its frame tables in its metadata
+/// (`mp4::MAX_MOOV_SIZE_DEFAULT`).
 pub fn identify_container(
     head: &[u8],
     max_metadata_size: u64,
@@ -189,8 +191,12 @@ pub fn identify_container(
     )>,
 > {
     use crate::media::Demuxer;
-    for demuxer in [&crate::mp4::Demuxer as &dyn Demuxer, &crate::mkv::Demuxer] {
-        match demuxer.init_metadata_reader(head, max_metadata_size) {
+    let demuxers: [(&dyn Demuxer, u64); 2] = [
+        (&crate::mp4::Demuxer, crate::mp4::MAX_MOOV_SIZE_DEFAULT),
+        (&crate::mkv::Demuxer, max_metadata_size),
+    ];
+    for (demuxer, limit) in demuxers {
+        match demuxer.init_metadata_reader(head, limit) {
             Ok(reader) => return Ok(Some((demuxer.id(), reader))),
             Err(error) if error.same(&crate::media::ERR_NOT_THIS_FORMAT) => {}
             Err(error) => return Err(map_demuxer_error(error)),

@@ -14,7 +14,7 @@
 //! demuxer work can check a boundary without re-deriving it, and so the
 //! boundary itself is pinned by one test table.
 
-use super::{MAX_DURATION_SEC, MAX_FRAME_SIZE};
+use super::{Frame, MAX_DURATION_SEC, MAX_FRAME_SIZE};
 
 // Reference-tuned request caps (ngx_http_vod_conf.c:208-210, the merge
 // defaults for vod_max_frames_size / vod_max_frame_count /
@@ -23,8 +23,20 @@ use super::{MAX_DURATION_SEC, MAX_FRAME_SIZE};
 // (ngx_http_vod_module.c:1578-1602: manifests take max_frame_count,
 // segments take segment_max_frame_count).
 
-/// Ports the vod_max_frame_count default (1024*1024).
+/// Ports the vod_max_frame_count default (1024*1024). The engine uses
+/// [`max_frame_count`].
 pub const DEFAULT_MAX_FRAME_COUNT: u32 = 1024 * 1024;
+/// The memory of the frame tables of one file. 24 hours of 60 fps video and
+/// three 48 kHz AAC tracks have 17.3 million frames, which take 415 MB.
+pub const MAX_FRAME_TABLE_BYTES: usize = 512 << 20;
+/// The frames that fit in [`MAX_FRAME_TABLE_BYTES`].
+pub const MAX_FRAME_COUNT: u32 = (MAX_FRAME_TABLE_BYTES / std::mem::size_of::<Frame>()) as u32;
+/// The frames that all tracks of a file can have together. 48 kHz AAC has the
+/// reference's limit for one track after 6 h 12 min. A frame takes a byte of
+/// the file or more, and the tables of a small file can describe billions.
+pub fn max_frame_count(file_size: u64) -> u32 {
+    file_size.clamp(DEFAULT_MAX_FRAME_COUNT as u64, MAX_FRAME_COUNT as u64) as u32
+}
 /// Ports the vod_segment_max_frame_count default (64*1024).
 pub const DEFAULT_SEGMENT_MAX_FRAME_COUNT: u32 = 64 * 1024;
 /// Ports the vod_max_frames_size default (16MB).

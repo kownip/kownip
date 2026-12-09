@@ -768,7 +768,7 @@ fn parse_with_range(
         codecs_mask: u64::MAX,
         ..Default::default()
     };
-    let base = d.parse_metadata(&p, &parts).unwrap();
+    let base = d.parse_metadata(&p, parts).unwrap();
     let (tracks, _, res) = d.read_frames(&p, base.as_ref(), &Seg(align), &mut Cache, None);
     res.unwrap();
     tracks

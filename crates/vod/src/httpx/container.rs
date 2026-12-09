@@ -12,7 +12,6 @@ use crate::{
 pub struct ContainerTracks {
     pub format: media::FormatId,
     pub doc_type: Vec<u8>,
-    pub moov: Vec<u8>,
     pub has_stss: bool,
     pub tracks: media::TrackArray,
     pub duration_millis: u64,
@@ -132,7 +131,7 @@ pub fn load_container_tracks(
     let demuxer: &dyn Demuxer = if is_mkv { &mkv } else { &mp4 };
     let params = media::ParseParams {
         clip_to: media::UNBOUNDED_CLIP_TO,
-        max_frame_count: media::DEFAULT_MAX_FRAME_COUNT,
+        max_frame_count: media::max_frame_count(file.size().max(0) as u64),
         max_frames_size: 1 << 60,
         parse_type: parse_flags(ignore_edit_list)
             | media::PARSE_FLAG_FRAMES_ALL
@@ -143,8 +142,13 @@ pub fn load_container_tracks(
         codecs_mask: u64::MAX,
         ..Default::default()
     };
+    let stbl = [*b"trak", *b"mdia", *b"minf", *b"stbl"];
+    let has_stss = !is_mkv
+        && parts
+            .get(1)
+            .is_some_and(|moov| super::find_box(moov, b"stss", &stbl, 0));
     let base = demuxer
-        .parse_metadata(&params, &parts)
+        .parse_metadata(&params, parts)
         .map_err(map_demuxer_error)?;
     if is_mkv && file.size().max(0) as u64 >= mkv_cues_min_size {
         if let Some(cues) = mkv.cue_index(base.as_ref()) {
@@ -163,7 +167,6 @@ pub fn load_container_tracks(
             return Ok(Some(ContainerTracks {
                 format,
                 doc_type,
-                moov: Vec::new(),
                 has_stss: false,
                 tracks,
                 duration_millis,
@@ -217,21 +220,9 @@ pub fn load_container_tracks(
         fill_bitrate(track);
     }
     let duration_millis = asset_total_duration(&tracks.tracks);
-    let mut moov = Vec::new();
-    let mut has_stss = false;
-    if !is_mkv {
-        for part in &parts {
-            if super::walk_boxes(part).any(|b| b.kind == *b"mvhd" || b.kind == *b"trak") {
-                has_stss =
-                    super::find_box(part, b"stss", &[*b"trak", *b"mdia", *b"minf", *b"stbl"], 0);
-                moov = part.clone();
-            }
-        }
-    }
     Ok(Some(ContainerTracks {
         format,
         doc_type,
-        moov,
         has_stss,
         tracks,
         duration_millis,

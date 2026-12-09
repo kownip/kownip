@@ -132,15 +132,23 @@ fn frame_count_limit() {
     .unwrap_err()
     .is(&ERR_BAD_DATA));
     let tracks = parse_file(&data, ParseOptions::default()).unwrap();
+    // The limit is for the tracks together.
     let total: u32 = tracks.tracks.iter().map(|t| t.frame_count).sum();
-    assert!(total < media::DEFAULT_MAX_FRAME_COUNT);
+    assert!(tracks.tracks.iter().all(|t| t.frame_count < total - 1));
+    for (max_frame_count, ok) in [(total, true), (total - 1, false)] {
+        let opts = ParseOptions {
+            max_frame_count,
+            ..Default::default()
+        };
+        assert_eq!(parse_file(&data, opts).is_ok(), ok, "{max_frame_count}");
+    }
 }
 #[test]
 fn default_frame_count_limit() {
-    for (count, ok) in [
-        (media::DEFAULT_MAX_FRAME_COUNT, true),
-        (media::DEFAULT_MAX_FRAME_COUNT + 1, false),
-    ] {
+    let tracks = parse_file(&fixture(), ParseOptions::default()).unwrap();
+    let others: u32 = tracks.tracks[1..].iter().map(|t| t.frame_count).sum();
+    let limit = media::max_frame_count(fixture().len() as u64) - others;
+    for (count, ok) in [(limit, true), (limit + 1, false)] {
         let mut data = fixture();
         let stbl = [*b"mdia", *b"minf", *b"stbl"];
         let mut put = |name: &[u8; 4], offset: usize, values: &[u32]| {

@@ -252,6 +252,13 @@ pub struct LazySubtitles {
     pub source: crate::mkv::SubtitleSource,
 }
 
+impl WindowState {
+    fn mem_bytes(&self) -> usize {
+        let tracks = |(_, t): &(WindowKey, Arc<Vec<media::Track>>)| super::track_bytes(t);
+        self.recent.iter().map(tracks).sum::<usize>() + self.harvest.bytes
+    }
+}
+
 impl std::fmt::Debug for MkvLazy {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("MkvLazy")
@@ -516,6 +523,16 @@ fn startup(
 }
 
 impl MkvLazy {
+    /// About the memory of the Cues, the windows and the subtitles.
+    pub fn mem_bytes(&self) -> usize {
+        let windows = self.windows.lock().unwrap_or_else(|e| e.into_inner());
+        self.cues.mem_bytes
+            + windows.mem_bytes()
+            + self.subtitles.get().map_or(0, |s| {
+                super::track_bytes(&s.tracks) + s.docs.values().map(super::doc_bytes).sum::<usize>()
+            })
+    }
+
     /// The timeline constants, parsing the first cue intervals once.
     pub fn timeline(
         &self,

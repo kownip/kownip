@@ -29,6 +29,7 @@ pub use tracks::*;
 
 mod cache;
 pub use cache::*;
+use cache::{doc_bytes, track_bytes};
 
 mod engine;
 pub use engine::*;

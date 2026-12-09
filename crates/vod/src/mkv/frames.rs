@@ -636,7 +636,8 @@ pub(super) struct FrameParser {
     pub state: u8,
     pub start_time: u64,
     pub end_time: u64,
-    pub max_frames: u32,
+    /// How many more frames the tracks can have together.
+    pub frames_left: u32,
     /// The last time a block can have (see `media::timeline_exceeded`).
     pub max_time: u64,
     pub cluster_tcs: Vec<u64>,
@@ -777,9 +778,10 @@ impl FrameParser {
         let tc = &mut self.contexts[idx];
         let mut off = buf_off + c.pos + 3 + header;
         for (i, &size) in sizes.iter().enumerate() {
-            if tc.frame_count >= self.max_frames {
-                return Err(frame_bad("mkv_parse_frame: frame count exceeds the limit"));
-            }
+            self.frames_left = self
+                .frames_left
+                .checked_sub(1)
+                .ok_or_else(|| frame_bad("mkv_parse_frame: frame count exceeds the limit"))?;
             tc.frames.push(crate::media::Frame {
                 offset: self.buf_base + off as u64,
                 size,
@@ -894,7 +896,7 @@ impl FrameParser {
             state: WAIT_START,
             start_time: md.start_time,
             end_time: md.end_time,
-            max_frames: md.max_frame_count,
+            frames_left: md.max_frame_count,
             max_time: crate::media::milliseconds_to_ticks(u32::MAX as u64, md.timescale),
             cluster_tcs: vec![],
             pinned_min: None,
@@ -1004,6 +1006,8 @@ impl FrameParser {
                     frame.pts_delay = (frame.pts_delay as i32 as i64 - min) as u32;
                 }
             }
+            (tc.frame_tcs, tc.block_first) = Default::default();
+            tc.frames.shrink_to_fit();
         }
     }
     pub fn parse_clusters(&mut self, buf: &[u8], default_durs: &[u64]) -> Result<(), Error> {

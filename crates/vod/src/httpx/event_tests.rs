@@ -40,7 +40,6 @@ fn asset_with(tracks: Vec<media::Track>, duration_millis: u64) -> Asset {
         mod_time: crate::gotime::Time::zero(),
         data: Vec::new(),
         frame_window: Vec::new(),
-        moov: Vec::new(),
         has_stss: true,
         format: media::FormatId::MP4,
         doc_type: Vec::new(),

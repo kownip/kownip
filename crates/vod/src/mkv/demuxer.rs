@@ -20,13 +20,13 @@ impl media::BaseMetadata for MkvBaseMetadata {
 fn err_bad(message: &str, kind: &Error) -> Error {
     Error::wrap(format!("{message}: {kind}"), kind)
 }
-fn track_array(md: &reader::BaseMetadata) -> media::TrackArray {
+fn track_array(tracks: Vec<media::Track>) -> media::TrackArray {
     let mut out = media::TrackArray {
-        tracks: md.tracks.clone(),
-        total_track_count: md.tracks.len() as u32,
+        total_track_count: tracks.len() as u32,
+        tracks,
         ..Default::default()
     };
-    for t in &md.tracks {
+    for t in &out.tracks {
         out.track_count[t.media_info.media_type.0 as usize] += 1;
     }
     out
@@ -48,12 +48,12 @@ impl media::Demuxer for Demuxer {
     fn parse_metadata(
         &self,
         p: &media::ParseParams,
-        parts: &[Vec<u8>],
+        parts: Vec<Vec<u8>>,
     ) -> Result<Box<dyn media::BaseMetadata>, Error> {
         Ok(Box::new(MkvBaseMetadata {
             inner: std::sync::Mutex::new(reader::parse_metadata(
                 p,
-                parts,
+                &parts,
                 &reader::SourceTags::default(),
             )?),
         }))
@@ -89,7 +89,7 @@ impl media::Demuxer for Demuxer {
                 return (empty, request, Err(e));
             }
             md.frame_window = window.to_vec();
-            return (track_array(&md), request, Ok(()));
+            return (track_array(md.tracks.clone()), request, Ok(()));
         }
         if md.parse_frames {
             return (
@@ -127,7 +127,7 @@ impl media::Demuxer for Demuxer {
             Err(e) => return (empty, request, Err(e)),
         };
         if !req.has_frames {
-            return (track_array(&md), request, Ok(()));
+            return (track_array(md.tracks.clone()), request, Ok(()));
         }
         md.start_time = req.start_time;
         md.end_time = req.end_time;
@@ -154,6 +154,7 @@ impl media::Demuxer for Demuxer {
     }
 }
 impl Demuxer {
+    /// Takes the tracks out of `base`: their frame tables can have 500 MB.
     pub fn read_frames_window(
         &self,
         base: &dyn media::BaseMetadata,
@@ -168,7 +169,7 @@ impl Demuxer {
         let mut md = base.inner.lock().unwrap();
         md.read_offset = offset;
         window_stream::parse_frame_window_stream(&mut md, r, offset, size, 0)?;
-        Ok(track_array(&md))
+        Ok(track_array(std::mem::take(&mut md.tracks)))
     }
 }
 
@@ -187,6 +188,8 @@ pub struct CueIndex {
     pub key_times: Vec<u64>,
     /// Every cue time, sorted and deduplicated.
     pub times: Vec<u64>,
+    /// The memory of the cue points, here and in the metadata.
+    pub mem_bytes: usize,
 }
 
 /// One planned and parsed cue window (see [`Demuxer::read_cue_window`]).
@@ -238,6 +241,9 @@ impl Demuxer {
             None => times.clone(),
         };
         Some(CueIndex {
+            mem_bytes: size_of_val(&md.cues[..])
+                + size_of_val(&key_times[..])
+                + size_of_val(&times[..]),
             timescale: md.timescale,
             duration: md.duration,
             segment_size: md.layout.segment_size,
@@ -276,7 +282,7 @@ impl Demuxer {
             t.frames.clear();
             t.subtitle_blocks.clear();
         }
-        md.max_frame_count = media::DEFAULT_MAX_FRAME_COUNT;
+        md.max_frame_count = media::max_frame_count(file_size);
         md.parse_frames = true;
         let req = frames::get_read_frames_request(&md, start, end)?;
         if !req.has_frames || req.offset >= file_size {
@@ -401,7 +407,7 @@ mod tests {
             codecs_mask: u64::MAX,
             ..Default::default()
         };
-        let base = d.parse_metadata(&params, &parts).unwrap();
+        let base = d.parse_metadata(&params, parts).unwrap();
         params.max_frames_size = 1 << 30;
         let (_, req, status) = d.read_frames(&params, base.as_ref(), &Seg, &mut Cache, None);
         assert!(status.unwrap_err().is(&media::ERR_AGAIN));
@@ -438,11 +444,11 @@ mod tests {
             max_frames_size: 1024,
             ..Default::default()
         };
-        let base = d.parse_metadata(&p, &parts).unwrap();
+        let base = d.parse_metadata(&p, parts.clone()).unwrap();
         let (_, _, status) = d.read_frames(&p, base.as_ref(), &Seg, &mut Cache, None);
         assert!(status.unwrap_err().is(&ERR_BAD_REQUEST));
         p.max_frames_size = media::DEFAULT_MAX_FRAMES_SIZE;
-        let base = d.parse_metadata(&p, &parts).unwrap();
+        let base = d.parse_metadata(&p, parts).unwrap();
         let (_, req, status) = d.read_frames(&p, base.as_ref(), &Seg, &mut Cache, None);
         assert!(status.unwrap_err().is(&media::ERR_AGAIN));
         assert!(req.size > 0 && req.size <= media::DEFAULT_MAX_FRAMES_SIZE);

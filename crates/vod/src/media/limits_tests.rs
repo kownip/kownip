@@ -49,6 +49,13 @@ fn limit_predicates() {
         "count == max+1 must be rejected"
     );
 
+    // A file has at most a frame for each of its bytes, and 22.4 million.
+    assert_eq!(max_frame_count(0), DEFAULT_MAX_FRAME_COUNT);
+    assert_eq!(max_frame_count(5_000_000), 5_000_000);
+    assert_eq!(max_frame_count(u64::MAX), MAX_FRAME_COUNT);
+    const DAY: u32 = 24 * 3600;
+    const _: () = assert!(MAX_FRAME_COUNT > DAY * 60 + 3 * (DAY * 375 / 8));
+
     // Read size: `read_size > max_frames_size` (mkv_format.c:2176).
     assert!(
         !read_size_exceeded(DEFAULT_MAX_FRAMES_SIZE, DEFAULT_MAX_FRAMES_SIZE),

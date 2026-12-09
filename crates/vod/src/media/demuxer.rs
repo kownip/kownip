@@ -94,7 +94,7 @@ pub trait Demuxer: Send + Sync {
     fn parse_metadata(
         &self,
         p: &ParseParams,
-        parts: &[Vec<u8>],
+        parts: Vec<Vec<u8>>,
     ) -> Result<Box<dyn BaseMetadata>, Error>;
 
     /// Materialises the frame table for the requested range. It may return

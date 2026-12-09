@@ -472,7 +472,6 @@ pub(super) fn sample_index_asset() -> Asset {
         mod_time: crate::gotime::Time::zero(),
         data: Vec::new(),
         frame_window: Vec::new(),
-        moov: Vec::new(),
         has_stss: false,
         format: crate::media::FormatId::MKV,
         doc_type: b"matroska".to_vec(),

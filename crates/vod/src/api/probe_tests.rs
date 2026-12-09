@@ -175,7 +175,6 @@ fn probe_container_name_webm() {
         mod_time: crate::gotime::Time::zero(),
         data: Vec::new(),
         frame_window: Vec::new(),
-        moov: Vec::new(),
         has_stss: false,
         format: media::FormatId::MKV,
         doc_type: Vec::new(),

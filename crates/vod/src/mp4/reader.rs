@@ -13,9 +13,11 @@ pub const META_PART_COUNT: usize = 2;
 
 /// Caps the moov box, mirroring the max_moov_size config checked in
 /// mp4_metadata_reader_read (vod/mp4/mp4_format.c:202-208, "moov size %uD
-/// exceeds the max"). The reference's MOOV_TOO_BIG mutant declares ~500MB; real
-/// moovs are KBs.
-pub const MAX_MOOV_SIZE_DEFAULT: u64 = 64 << 20;
+/// exceeds the max"). ffmpeg writes about 13 bytes for a frame: the moov of 24
+/// hours with 60 fps video and three AAC tracks has 230 to 290 MB.
+pub const MAX_MOOV_SIZE_DEFAULT: u64 = 512 << 20;
+/// Caps a moov that is stored compressed: 64 KB can inflate to this.
+const MAX_INFLATED_MOOV_SIZE: u64 = 64 << 20;
 
 /// Ports mp4_reader_identify_callback + mp4_metadata_reader_init
 /// (vod/mp4/mp4_format.c:23-77): the first buffer must contain an ftyp, moov or
@@ -207,7 +209,7 @@ impl Mp4MetadataReader {
     /// port of mp4_metadata_reader_read done-label (vod/mp4/mp4_format.c:217)
     fn finish(&self, buf: &[u8], moov_off: i64, moov_size: u64) -> ReadOut {
         let mut moov = &buf[moov_off as usize..(moov_off as u64 + moov_size) as usize];
-        let uncomp = match uncompress_moov(moov, self.max_moov_size) {
+        let uncomp = match uncompress_moov(moov, self.max_moov_size.min(MAX_INFLATED_MOOV_SIZE)) {
             Ok(u) => u,
             Err(e) => return fail(e),
         };

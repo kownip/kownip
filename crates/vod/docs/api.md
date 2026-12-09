@@ -194,6 +194,26 @@ bytes, key frames) with timestamps equal up to one constant per track
 (`tests/verifier/verify_goldens.py --timing-tolerant`), and for files with video they may lack the leading audio samples before the first video frame (reported per track). The reason: correct
 audio/video timing is worth more than byte parity with the reference.
 
+### Long files
+
+nginx-vod-module refuses a track with more than 1,048,576 frames
+(`vod_max_frame_count`). 48 kHz AAC has that after 6 h 12 min. vod has the limit
+for another reason and leaves that default on purpose: it bounds the memory of the
+frame tables of a file. All tracks of a file together can have 22.4 million frames
+(`media::MAX_FRAME_COUNT`, 512 MiB at 24 bytes for a frame), but not more than the
+file has bytes, because an MP4 of a few hundred bytes can describe billions. 24
+hours of 60 fps video with three 48 kHz AAC tracks have 17.3 million.
+
+| What | Limit |
+|---|---|
+| The time of a track | 2^32 ms (49 days) |
+| Segments of a playlist | 100,000 (111 hours at 4 s) |
+| The `moov` of an MP4 | 512 MiB, or 64 MiB inflated when the file stores it compressed |
+| The metadata of a Matroska file | 64 MiB (Info, Tracks and Cues) |
+
+A Matroska file of 256 MiB or more with Cues has no frame tables in memory: each
+segment reads its own.
+
 ## 3. MediaInfo
 
 ```go

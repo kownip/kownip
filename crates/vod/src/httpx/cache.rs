@@ -27,7 +27,6 @@ pub struct Asset {
     pub mod_time: Time,
     pub data: Vec<u8>,
     pub frame_window: Vec<u8>,
-    pub moov: Vec<u8>,
     pub has_stss: bool,
     pub format: media::FormatId,
     pub doc_type: Vec<u8>,
@@ -68,7 +67,6 @@ impl Asset {
     pub fn from_loaded(id: Id, file: &dyn File, loaded: LoadedFile) -> Self {
         let (
             data,
-            moov,
             has_stss,
             format,
             doc_type,
@@ -80,7 +78,6 @@ impl Asset {
         ) = match loaded {
             LoadedFile::Container(c) => (
                 Vec::new(),
-                c.moov,
                 c.has_stss,
                 c.format,
                 c.doc_type,
@@ -94,7 +91,6 @@ impl Asset {
                 let duration = track.media_info.duration_millis as u64;
                 (
                     data,
-                    Vec::new(),
                     false,
                     media::FormatId::WebVTT,
                     Vec::new(),
@@ -113,7 +109,6 @@ impl Asset {
             mod_time: file.mod_time(),
             data,
             frame_window: Vec::new(),
-            moov,
             has_stss,
             format,
             doc_type,
@@ -125,24 +120,29 @@ impl Asset {
             mkv_lazy,
         }
     }
-    /// The Go cache's deliberately approximate byte accounting.
+    /// About the memory of the asset. It grows with the requests for an asset
+    /// that is loaded through its Cues.
     pub fn mem_bytes(&self) -> usize {
-        fn doc_bytes(doc: &subtitles::Doc) -> usize {
-            doc.header.len()
-                + doc.cues.len() * 64
-                + doc.cues.iter().map(|cue| cue.tail.len()).sum::<usize>()
-        }
         self.data.len()
             + self.frame_window.len()
-            + self.moov.len()
-            + self
-                .tracks
-                .iter()
-                .map(|t| t.frames.len() * 24 + t.media_info.extra_data.len())
-                .sum::<usize>()
+            + track_bytes(&self.tracks)
             + self.subtitle.as_ref().map_or(0, doc_bytes)
             + self.subtitle_docs.values().map(doc_bytes).sum::<usize>()
+            + self.mkv_lazy.as_ref().map_or(0, |lazy| lazy.mem_bytes())
     }
+}
+pub(super) fn doc_bytes(doc: &subtitles::Doc) -> usize {
+    let text = |c: &subtitles::Cue| c.id.len() + c.tail.len();
+    doc.header.len() + size_of_val(&doc.cues[..]) + doc.cues.iter().map(text).sum::<usize>()
+}
+pub(super) fn track_bytes(tracks: &[media::Track]) -> usize {
+    let tables = |t: &media::Track| {
+        size_of_val(&t.frames[..])
+            + size_of_val(&t.subtitle_blocks[..])
+            + t.media_info.extra_data.len()
+            + t.raw_stsd.len()
+    };
+    tracks.iter().map(tables).sum()
 }
 
 pub fn file_key(host: &str, mapped_uri: &str) -> String {
@@ -220,16 +220,26 @@ impl AssetLease {
 }
 impl Drop for AssetLease {
     fn drop(&mut self) {
-        let mut state = self.cache.state.lock().unwrap();
-        let remove = if let Some(row) = state.rows.get_mut(&self.id) {
+        let grown = self
+            .asset()
+            .mkv_lazy
+            .as_ref()
+            .map(|_| self.asset().mem_bytes());
+        let mut guard = self.cache.state.lock().unwrap();
+        let state = &mut *guard;
+        let mut remove = false;
+        if let Some(row) = state.rows.get_mut(&self.id) {
             row.leases -= 1;
-            row.retired && row.leases == 0
-        } else {
-            false
-        };
+            remove = row.retired && row.leases == 0;
+            if let Some(size) = grown.filter(|_| !row.retired) {
+                state.bytes = state.bytes - row.size + size;
+                row.size = size;
+                evict(state, self.id);
+            }
+        }
         state.leases -= 1;
         if remove {
-            close_row(&mut state, self.id);
+            close_row(state, self.id);
         }
         if state.leases == 0 {
             self.cache.cond.notify_all();
@@ -267,6 +277,18 @@ fn retire(state: &mut State, id: u64) {
     }
     if close {
         close_row(state, id);
+    }
+}
+/// Retire the oldest entries while the cache is over a limit, but not `keep`.
+fn evict(state: &mut State, keep: u64) {
+    while state.items.len() > state.capacity
+        || (state.max_bytes > 0 && state.bytes > state.max_bytes)
+    {
+        let Some(&oldest) = state.order.iter().rev().find(|&&id| id != keep) else {
+            break;
+        };
+        retire(state, oldest);
+        state.evictions += 1;
     }
 }
 impl Drop for CacheInner {
@@ -402,14 +424,7 @@ impl MetadataCache {
             },
         );
         s.order.push_front(id);
-        while s.items.len() > s.capacity || (s.max_bytes > 0 && s.bytes > s.max_bytes) {
-            let Some(&oldest) = s.order.back() else { break };
-            if oldest == id {
-                break;
-            }
-            retire(&mut s, oldest);
-            s.evictions += 1;
-        }
+        evict(&mut s, id);
         Some(id)
     }
     pub fn invalidate(&self, key: &Id) {

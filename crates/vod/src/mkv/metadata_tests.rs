@@ -188,7 +188,7 @@ fn gop_size_limit() {
         state: 0,
         start_time: 0,
         end_time: 0,
-        max_frames: 0,
+        frames_left: 0,
         max_time: u32::MAX as u64,
         cluster_tcs: vec![],
         pinned_min: None,

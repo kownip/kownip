@@ -252,6 +252,7 @@ fn iso_audio_sample_entry(stsd: &[u8]) -> bool {
 #[derive(Default)]
 struct FramesCtx {
     info: media::MediaInfo,
+    /// What the tracks before this one left of the limit.
     max_frame_count: u32,
     clip_from_ms: u32,
     clip_to_ms: u32,
@@ -1095,7 +1096,7 @@ impl media::Demuxer for Demuxer {
     fn parse_metadata(
         &self,
         p: &media::ParseParams,
-        parts: &[Vec<u8>],
+        parts: Vec<Vec<u8>>,
     ) -> Result<Box<dyn media::BaseMetadata>, Error> {
         self.parse_metadata_impl(p, parts)
     }
@@ -1292,6 +1293,7 @@ fn read_frames_impl(
         } else {
             0
         });
+        fc.max_frame_count -= out.frame_count;
         result.track_count[tm.info.media_type.0 as usize] += 1;
         result.tracks.push(out);
     }
@@ -1347,7 +1349,7 @@ pub fn parse_file(data: &[u8], mut opts: ParseOptions) -> Result<media::TrackArr
         opts.codecs_mask = u64::MAX;
     }
     if opts.max_frame_count == 0 {
-        opts.max_frame_count = media::DEFAULT_MAX_FRAME_COUNT;
+        opts.max_frame_count = media::max_frame_count(data.len() as u64);
     }
     if opts.max_frames_size == 0 {
         opts.max_frames_size = 1 << 60;
@@ -1397,7 +1399,7 @@ pub fn parse_file(data: &[u8], mut opts: ParseOptions) -> Result<media::TrackArr
         codecs_mask: opts.codecs_mask,
         ..Default::default()
     };
-    let base = d.parse_metadata(&params, &parts)?;
+    let base = d.parse_metadata(&params, parts)?;
     let (tracks, _, status) = d.read_frames(
         &params,
         base.as_ref(),

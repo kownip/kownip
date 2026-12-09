@@ -237,36 +237,31 @@ impl Demuxer {
     pub fn parse_metadata_impl(
         &self,
         p: &media::ParseParams,
-        parts: &[Vec<u8>],
+        parts: Vec<Vec<u8>>,
     ) -> Result<Box<dyn media::BaseMetadata>, Error> {
-        if parts.len() < 2 {
-            return Err(bad_data!(
-                "expected {} metadata parts, got {}",
-                2,
-                parts.len()
-            ));
-        }
+        let count = parts.len();
+        let [ftyp, moov] = <[Vec<u8>; 2]>::try_from(parts)
+            .map_err(|_| bad_data!("expected {} metadata parts, got {}", 2, count))?;
         let mut b = Mp4BaseMetadata {
             tracks: std::sync::Mutex::new(Vec::new()),
             mvhd_timescale: 0,
-            ftyp: parts[0].clone(),
+            ftyp,
             moov: Vec::new(),
             duration: 0,
             timescale: 0,
         };
-        let moov = &parts[1];
         let mut indexes = [0u32; media::MEDIA_TYPE_COUNT];
         let mut container_index = 0;
-        walk_atoms(moov, 0, true, |a| {
+        walk_atoms(&moov, 0, true, |a| {
             if a.is(b"mvhd") {
-                b.mvhd_timescale = parse_mvhd(moov, a)?;
+                b.mvhd_timescale = parse_mvhd(&moov, a)?;
             } else if a.is(b"trak") {
-                process_trak(p, moov, &mut b, &mut indexes, container_index, a)?;
+                process_trak(p, &moov, &mut b, &mut indexes, container_index, a)?;
                 container_index += 1;
             }
             Ok(())
         })?;
-        b.moov = moov.clone();
+        b.moov = moov;
         if b.mvhd_timescale == 0 {
             return Err(bad_data!("mvhd timescale was not set"));
         }
