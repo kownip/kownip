@@ -336,7 +336,9 @@ impl Outbound {
     /// GETs `url`, following up to [`MAX_REDIRECTS`] redirects, each hop
     /// checked. A redirect to a link that is not `http(s)` (a magnet link)
     /// is not followed: the redirect itself is the answer. `trusted` is the
-    /// indexer's base URL, when the fetch is for a known indexer.
+    /// indexer's base URL, when the fetch is for a known indexer: a hop uses
+    /// the unchecked client only when it and every hop before it are on a
+    /// local base.
     pub async fn get(
         &self,
         url: &str,
@@ -345,8 +347,15 @@ impl Outbound {
         accept: Option<&str>,
     ) -> Result<reqwest::Response, OutboundError> {
         let mut url = url::Url::parse(url).map_err(|_| OutboundError::BadUrl)?;
+        // The local base is trusted only while every hop so far was on it: a
+        // public hop must not lead into it.
+        let mut on_base = true;
         for _ in 0..=MAX_REDIRECTS {
-            let response = self.hop(&url, trusted, timeout, accept).await?;
+            let base = trusted.filter(|t| on_base && t.admits(&url));
+            on_base = base.is_some();
+            let response = self
+                .hop(&url, trusted, base.is_some(), timeout, accept)
+                .await?;
             if !response.status().is_redirection() {
                 return Ok(response);
             }
@@ -367,6 +376,7 @@ impl Outbound {
         &self,
         url: &url::Url,
         trusted: Option<&Trusted>,
+        on_base: bool,
         timeout: Duration,
         accept: Option<&str>,
     ) -> Result<reqwest::Response, OutboundError> {
@@ -379,7 +389,7 @@ impl Outbound {
             Some(t) if !t.local && t.same_host(url) => OutboundError::BaseNowLocal(name),
             _ => OutboundError::Refused(name),
         };
-        let client = if trusted.is_some_and(|t| t.admits(url)) {
+        let client = if on_base {
             &self.trusted
         } else {
             let literal = match host {

@@ -479,3 +479,48 @@ async fn a_public_name_base_never_gets_the_exception() {
         .unwrap_err();
     assert_eq!(err, OutboundError::BaseNowLocal("metadata.test".into()));
 }
+
+#[tokio::test]
+async fn a_public_hop_cannot_lead_into_the_local_base() {
+    // The local base is 127.0.0.1:<base>. A grab link on a public host
+    // redirects into it: the chain did not start on the base, so the hop
+    // goes through the checked client and is refused.
+    let base = stub(vec![("/secret", StatusCode::OK, None)]).await;
+    let public = stub(vec![(
+        "/jump",
+        StatusCode::FOUND,
+        Some(format!("http://127.0.0.1:{}/secret", base.port)),
+    )])
+    .await;
+    let out = outbound_with_public_stub();
+    let trusted = Trusted::of_base_url(&format!("http://127.0.0.1:{}", base.port), true).unwrap();
+    let err = out
+        .get(
+            &format!("http://public.test:{}/jump", public.port),
+            Some(&trusted),
+            WAIT,
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err, OutboundError::Refused("127.0.0.1".into()));
+    assert!(base.seen().is_empty(), "the base was not reached");
+
+    // A chain that starts on the base and stays there is allowed.
+    let s = stub(vec![
+        ("/a", StatusCode::FOUND, Some("/b".into())),
+        ("/b", StatusCode::OK, None),
+    ])
+    .await;
+    let trusted = Trusted::of_base_url(&format!("http://127.0.0.1:{}", s.port), true).unwrap();
+    let response = out
+        .get(
+            &format!("http://127.0.0.1:{}/a", s.port),
+            Some(&trusted),
+            WAIT,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
