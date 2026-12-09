@@ -14,6 +14,10 @@ export type TranscodeHardware = components['schemas']['TranscodeHardware']
 export type TranscodeBackend = components['schemas']['TranscodeBackend']
 const hardwareQuery = () => queryOptions({ queryKey: ['transcode-hardware'], queryFn: () => api.get('/api/v1/admin/transcode/hardware') })
 
+/** Files and bytes the stored pictures use, by kind (`still` is an episode still). */
+export type ImageUsage = components['schemas']['ImageUsage']
+const imageUsageQuery = () => queryOptions({ queryKey: ['image-usage'], queryFn: () => api.get('/api/v1/admin/images/usage') })
+
 /** What moss says about a valid schedule: the stored text, its kind, the time zone and the next runs. */
 export type ScheduleCheck = ApiAnswer<'post', '/api/v1/admin/schedules/check'>
 /** Check a schedule text without storing it. A bad text is a 400 whose message says what is wrong. */
@@ -23,6 +27,11 @@ export const checkSchedule = (schedule: string, allowManual: boolean) =>
 /** The settings. No timer: they change only when an admin saves them, and each save refetches. */
 export function useSettings() {
   return useQuery(settingsQuery())
+}
+
+/** The space stored pictures use. It changes with a scan or a prune, so it is read when the page opens. */
+export function useImageUsage() {
+  return useQuery(imageUsageQuery())
 }
 
 /** What vod's startup probe found. It keeps asking while the probe is still running (the report is empty). */
@@ -43,6 +52,8 @@ export function usePatchSettings() {
       // Most of what the server answers can depend on a setting, so each screen reads its answers again when it opens.
       void queryClient.invalidateQueries({ refetchType: 'none' })
       queryClient.setQueryData(settingsQuery().queryKey, settings)
+      // The stills settings decide which pictures are kept, so the usage line is read again.
+      if (Object.keys(patch).some((k) => k.startsWith('KOWNIP_METADATA_STILLS'))) void queryClient.invalidateQueries({ queryKey: imageUsageQuery().queryKey })
       // A hardware setting changes which encoder new streams get, and a new device is probed again.
       if (Object.keys(patch).some((k) => /^(KOWNIP_TRANSCODE_|MOSS_)HWACCEL/.test(k))) void queryClient.invalidateQueries({ queryKey: hardwareQuery().queryKey })
       // The public URL and the sign-in settings change what moss offers on the sign-in page.
