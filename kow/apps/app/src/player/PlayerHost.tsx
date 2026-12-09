@@ -12,7 +12,6 @@ import { findNext } from './upNext'
 import { watchChanged } from '../changed'
 import { UpNextPrompt } from './UpNextPrompt'
 import { clampBox, heightOf, sizeIndex, sizes, type Box } from './mini'
-import { useScrim } from './useScrim'
 import { PlayerController } from './controller/PlayerController'
 import { PREPARING_TEXT } from './preparing'
 import { Subtitles } from './subtitles/Subtitles'
@@ -460,7 +459,9 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const mini = useMiniBox(root, !full)
   // Entering the player page puts focus on the player, so the keys work without a click first.
   useEffect(() => { if (full) root.current?.focus({ preventScroll: true }) }, [full])
-  useScrim(video, root, full && (up || !playing))
+  // The panes behind the buttons follow the picture while the controls show.
+  const shaded = full && (up || !playing)
+  useEffect(() => { controller.scrim(shaded ? root.current : null) }, [controller, shaded])
   useZoomCompensation(root)
 
   // Mouse, touch and keys bring the controls up, except while the page is opening: its play button has the screen to itself

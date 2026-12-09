@@ -7,6 +7,7 @@ import { mediaFailure, type PlaybackFailure } from '../mediaError'
 import { PREPARING_TEXT, PrepareAborted, PrepareTimeout, startWhenPrepared } from '../preparing'
 import { isSourceUnavailable, sourceUnavailableText, type ItemKind } from '../sourceUnavailable'
 import { absoluteSegments, type SubtitleSegments } from '../subtitles/feed'
+import { sampleScrim } from './scrimSampler'
 import { createLocalTransport, type Origin, type Transport } from '../transport'
 
 const SAVE_EVERY = 10 // seconds of played time between two saves
@@ -109,6 +110,8 @@ export class PlayerController implements EventListenerObject {
   private wantAudio: number | undefined
   private next = false // an episode follows
   private reportFailure: ((reason: string) => void) | undefined
+  private scrimHost: HTMLElement | null = null
+  private stopScrim: (() => void) | null = null
 
   constructor(private readonly options: PlayerOptions) {
     this.state = {
@@ -177,6 +180,7 @@ export class PlayerController implements EventListenerObject {
     this.stopRequest?.abort()
     this.stopRequest = null
     if (this.state.preparing) this.set({ preparing: false })
+    this.scrim(null)
     this.detachEngine?.()
     this.detachEngine = null
     this.el = null
@@ -445,6 +449,16 @@ export class PlayerController implements EventListenerObject {
 
   declineNext(): void {
     this.set({ nextDeclined: true })
+  }
+
+  /** Shades each glass button in `host` from the picture behind it (`--pl-scrim`). Null stops it: call it with the
+      player while its controls show. */
+  scrim(host: HTMLElement | null): void {
+    if (host === this.scrimHost) return
+    this.stopScrim?.()
+    this.stopScrim = null
+    this.scrimHost = host
+    if (host && this.el) this.stopScrim = sampleScrim(this.el, host)
   }
 
   // Progress

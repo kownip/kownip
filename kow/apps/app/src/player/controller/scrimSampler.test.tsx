@@ -1,8 +1,8 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { act, cleanup, render } from '@testing-library/react'
-import { useRef } from 'react'
-import { GRID } from './scrim'
-import { useScrim } from './useScrim'
+import { useEffect, useRef, useState } from 'react'
+import { GRID } from '../scrim'
+import { PlayerController } from './PlayerController'
 
 /** The video that the hook sees: a picture of one grey level, and the frame callbacks that wait for a frame. */
 interface Fake { paused: boolean; currentTime: number; readyState: number; videoWidth: number; videoHeight: number; grey: number; frames: Map<number, () => void>; asked: number }
@@ -52,10 +52,16 @@ afterEach(() => {
   for (const k of ['requestVideoFrameCallback', 'cancelVideoFrameCallback']) Reflect.deleteProperty(HTMLVideoElement.prototype, k)
 })
 
+/** The player as PlayerHost drives the controller: `on` while the controls show. */
 function Player({ on = true, buttons = ['a'], state, at = '600,300,40,40' }: { on?: boolean; buttons?: string[]; state?: string; at?: string }) {
   const video = useRef<HTMLVideoElement>(null)
   const root = useRef<HTMLDivElement>(null)
-  useScrim(video, root, on)
+  const [controller] = useState(() => new PlayerController({ startMs: 0, fetch: () => new Promise(() => {}), kindOf: async () => undefined, save: () => {}, notify: () => {} }))
+  useEffect(() => {
+    controller.start(video.current!)
+    return () => controller.dispose()
+  }, [controller])
+  useEffect(() => { controller.scrim(on ? root.current : null) }, [controller, on])
   return (
     <div ref={root} data-at="0,0,1280,720" data-state={state}>
       <video ref={video} data-at="0,0,1280,720" muted />
@@ -300,7 +306,7 @@ it('a change up to 0.01 is not written, and small steps do not drift from the pi
   await wait(250)
   expect(set).not.toHaveBeenCalled()
   expect(scrim()).toBe(first)
-  const { luminance, scrimFor } = await import('./scrim')
+  const { luminance, scrimFor } = await import('../scrim')
   for (let grey = 202; grey <= 255; grey++) {
     v.grey = grey
     fire('seeked')
