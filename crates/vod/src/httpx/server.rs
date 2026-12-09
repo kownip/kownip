@@ -93,10 +93,7 @@ pub struct Response {
     pub cancelled: bool,
 }
 fn error_response(error: &crate::error::Error) -> Response {
-    // Go's http.Error writes err.Error() plus a newline; the bytes are what
-    // Go would write, including a raw non-UTF-8 path in an *os.PathError.
-    let mut body = error.message_bytes().to_vec();
-    body.push(b'\n');
+    let body = format!("{error}\n").into_bytes();
     let mut response = Response {
         status: super::status_code(error),
         body,
@@ -1257,19 +1254,14 @@ mod tests {
     }
 
     #[test]
-    fn error_bodies_write_the_raw_message_bytes() {
-        // Go's http.Error writes err.Error() and a newline. A *os.PathError
-        // for a name that is not valid UTF-8 carries the raw path bytes.
-        let error =
-            crate::error::Error::new_bytes(b"read /tmp/a\xffb: input/output error".to_vec());
+    fn error_bodies_are_the_message_and_a_newline() {
+        let error = crate::error::Error::new("read failed");
         let response = error_response(&error);
         assert_eq!(response.status, 500);
-        assert_eq!(response.body, b"read /tmp/a\xffb: input/output error\n");
-        // Go's http.Error deletes Content-Length; the transport frames it.
+        assert_eq!(response.body, b"read failed\n");
+        // The transport frames the body.
         assert!(!response.headers.contains_key("content-length"));
         assert!(response.status_error.is_some());
-        // message() stays the lossy text view used by logs and Display.
-        assert_eq!(error.message(), "read /tmp/a\u{fffd}b: input/output error");
     }
 
     #[test]

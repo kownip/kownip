@@ -374,33 +374,6 @@ struct DirFile {
     version: String,
 }
 
-impl DirFile {
-    /// Go's `os.PathError` prints the path as raw bytes. [`DirFile::path_text`]
-    /// is the lossy text view (Windows only, where Go's syscall layer already
-    /// converts to UTF-16 with U+FFFD); diagnostics that end up in a response
-    /// body use [`DirFile::path_bytes`].
-    #[cfg(not(unix))]
-    fn path_text(&self) -> std::borrow::Cow<'_, str> {
-        self.path.to_string_lossy()
-    }
-
-    /// The path as the bytes Go's `*os.PathError` carries. On Unix that is the
-    /// file name exactly as opened, even when it is not valid UTF-8; on
-    /// Windows Go's syscall layer has already replaced invalid bytes with
-    /// U+FFFD.
-    fn path_bytes(&self) -> std::borrow::Cow<'_, [u8]> {
-        #[cfg(unix)]
-        {
-            use std::os::unix::ffi::OsStrExt;
-            std::borrow::Cow::Borrowed(self.path.as_os_str().as_bytes())
-        }
-        #[cfg(not(unix))]
-        {
-            std::borrow::Cow::Owned(self.path_text().into_owned().into_bytes())
-        }
-    }
-}
-
 impl File for DirFile {
     /// `(*os.File).ReadAt`: loops until `buf` is full; EOF when the file ends
     /// first.
@@ -410,10 +383,7 @@ impl File for DirFile {
             return (0, Some(self.closed_err("read")));
         };
         if off < 0 {
-            let mut msg = b"readat ".to_vec();
-            msg.extend_from_slice(&self.path_bytes());
-            msg.extend_from_slice(b": negative offset");
-            return (0, Some(Error::new_bytes(msg)));
+            return (0, Some(errorf!("read {:?}: negative offset", self.path)));
         }
         let mut n = 0usize;
         let mut off = off as u64;
@@ -425,11 +395,8 @@ impl File for DirFile {
                     off += m as u64;
                 }
                 Err(e) => {
-                    let mut msg = b"read ".to_vec();
-                    msg.extend_from_slice(&self.path_bytes());
-                    msg.extend_from_slice(b": ");
-                    msg.extend_from_slice(crate::goos::io_error_text(&e).as_bytes());
-                    return (n, Some(Error::wrap_bytes(msg, &Error::from_io(&e))));
+                    let msg = format!("read {:?}: {e}", self.path);
+                    return (n, Some(Error::wrap(msg, &Error::from_io(&e))));
                 }
             }
         }
@@ -458,11 +425,10 @@ impl File for DirFile {
 
 impl DirFile {
     fn closed_err(&self, op: &str) -> Error {
-        let mut msg = op.as_bytes().to_vec();
-        msg.push(b' ');
-        msg.extend_from_slice(&self.path_bytes());
-        msg.extend_from_slice(b": file already closed");
-        Error::wrap_bytes(msg, &ERR_CLOSED)
+        Error::wrap(
+            format!("{op} {:?}: file already closed", self.path),
+            &ERR_CLOSED,
+        )
     }
 }
 

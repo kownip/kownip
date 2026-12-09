@@ -641,7 +641,7 @@ fn new_transcode_init_cache_wiring() {
 /// is pinned directly.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
-fn new_reports_go_content_root_error() {
+fn new_reports_a_missing_content_root() {
     let directory = tempfile::tempdir().unwrap();
     let missing = directory.path().join("missing");
     let error = match new(Options {
@@ -651,14 +651,9 @@ fn new_reports_go_content_root_error() {
         Ok(_) => panic!("New accepted a missing content root"),
         Err(error) => error,
     };
-    assert_eq!(
-        error.to_string(),
-        format!(
-            "vod: content root: stat {}: no such file or directory",
-            missing.display()
-        ),
-        "Go's *os.PathError text"
-    );
+    assert!(error
+        .message()
+        .starts_with(&format!("vod: content root {missing:?}: ")));
 }
 
 #[test]

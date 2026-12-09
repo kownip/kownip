@@ -21,7 +21,6 @@ pub mod codec;
 pub mod context;
 pub mod ebml;
 pub(crate) mod goflate;
-pub mod goos;
 pub mod gotime;
 pub mod localtime;
 pub(crate) mod lru;

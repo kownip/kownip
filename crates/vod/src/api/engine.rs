@@ -455,19 +455,11 @@ pub fn new(opts: Options) -> Result<Engine> {
                 opts.root
             ))
         })?;
-        let metadata = std::fs::metadata(&absolute).map_err(|error| {
-            // Go's `fmt.Errorf("vod: content root: %w", err)` over the
-            // `*os.PathError` from os.Stat.
-            Error::new(format!(
-                "vod: content root: stat {}: {}",
-                absolute.display(),
-                crate::goos::io_error_text(&error)
-            ))
-        })?;
+        let metadata = std::fs::metadata(&absolute)
+            .map_err(|error| Error::new(format!("vod: content root {absolute:?}: {error}")))?;
         if !metadata.is_dir() {
             return Err(Error::new(format!(
-                "vod: content root {:?} is not a directory",
-                absolute.to_string_lossy()
+                "vod: content root {absolute:?} is not a directory"
             )));
         }
         Arc::new(crate::source::DirSource::new(
@@ -608,8 +600,8 @@ fn new_transcode(
 ) -> Result<NewTranscode> {
     let path = look_path(&options.ffmpeg_path).ok_or_else(|| {
         Error::new(format!(
-            "vod: transcode: ffmpeg {:?}: exec: {:?}: executable file not found in $PATH",
-            options.ffmpeg_path, options.ffmpeg_path
+            "vod: transcode: ffmpeg {:?}: executable file not found in $PATH",
+            options.ffmpeg_path
         ))
     })?;
     let info = ffargs::detect(&crate::context::Context::background(), &path)
