@@ -5,15 +5,16 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::Request;
+use axum::extract::{Path, Request, State};
 use axum::response::Response;
 use http::StatusCode;
 
 use super::fast_start::{FastStart, Reason, WarmError};
 use crate::platform::api::{self, Failure};
-use crate::platform::identity;
+use crate::platform::identity::CurrentUser;
 use crate::platform::ratelimit::{self, SlidingWindow};
 use crate::platform::tasks::Scheduler;
+use crate::server::{self, Level};
 
 /// The rate limit window.
 const WINDOW: Duration = Duration::from_secs(60);
@@ -48,68 +49,57 @@ impl Handler {
 
     /// Registers the routes on `mux`.
     pub fn routes(self: &Arc<Self>, mux: &mut api::Mux) {
-        macro_rules! route {
-            ($pattern:literal, $method:ident) => {{
-                let handler = Arc::clone(self);
-                crate::server::add(mux, $pattern, crate::server::Level::User, move |request| {
-                    let handler = Arc::clone(&handler);
-                    async move { api::finish(handler.$method(request).await) }
-                });
-            }};
-        }
-        route!("GET /api/v1/fast-start", client);
-        route!("POST /api/v1/items/{id}/warm", warm);
+        server::routes(mux, Arc::clone(self))
+            .add("GET /api/v1/fast-start", Level::User, client)
+            .add("POST /api/v1/items/{id}/warm", Level::User, warm);
     }
+}
 
-    async fn client(&self, _request: Request) -> Result<Response, Failure> {
-        let client = self.fast.client().await.map_err(internal)?;
-        Ok(api::write_json(StatusCode::OK, &client))
-    }
+async fn client(State(h): State<Arc<Handler>>) -> Result<Response, Failure> {
+    let client = h.fast.client().await.map_err(internal)?;
+    Ok(api::write_json(StatusCode::OK, &client))
+}
 
-    async fn warm(&self, request: Request) -> Result<Response, Failure> {
-        let id = request
-            .extensions()
-            .get::<crate::http::PathParams>()
-            .and_then(|params| params.get("id"))
-            .unwrap_or_default()
-            .to_string();
-        let query = api::Query::parse(request.uri().query().unwrap_or_default())?;
-        let reason = parse_reason(query.get("reason"))?;
-        let user = identity::user_from(request.extensions());
-        let target = match self.fast.warm_target(user, &id, reason).await {
-            Ok(Some(t)) => t,
-            Ok(None) => return Ok(accepted()),
-            Err(WarmError::Missing) => {
-                return Err(api::not_found("item", &id, format!("item {id:?} not found")).into())
-            }
-            Err(WarmError::Failed(e)) => return Err(internal(e)),
-        };
-        // Queued already: enqueueing again adds nothing, so it is free.
-        let live = self
-            .scheduler
-            .store()
-            .live_task(reason.kind(), &target.queued.key())
-            .await
-            .map_err(internal)?;
-        if live {
-            return Ok(accepted());
+async fn warm(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let query = api::Query::parse(request.uri().query().unwrap_or_default())?;
+    let reason = parse_reason(query.get("reason"))?;
+    let target = match h.fast.warm_target(Some(&user), &id, reason).await {
+        Ok(Some(t)) => t,
+        Ok(None) => return Ok(accepted()),
+        Err(WarmError::Missing) => {
+            return Err(api::not_found("item", &id, format!("item {id:?} not found")).into())
         }
-        let user_id = user.map(|u| u.id.as_str()).unwrap_or_default();
-        let key = (user_id.to_string(), target.client.clone());
-        if let Err(wait) = self.limiter.take(&key, target.per_minute as usize) {
-            return Err(api::error(
-                api::ErrorCode::RateLimited,
-                "too many warm requests, try again later",
-            )
-            .with_retry_after(ratelimit::retry_after_secs(wait))
-            .into());
-        }
-        self.fast
-            .queue_warm(&self.scheduler, &target)
-            .await
-            .map_err(internal)?;
-        Ok(accepted())
+        Err(WarmError::Failed(e)) => return Err(internal(e)),
+    };
+    // Queued already: enqueueing again adds nothing, so it is free.
+    let live = h
+        .scheduler
+        .store()
+        .live_task(reason.kind(), &target.queued.key())
+        .await
+        .map_err(internal)?;
+    if live {
+        return Ok(accepted());
     }
+    let key = (user.id, target.client.clone());
+    if let Err(wait) = h.limiter.take(&key, target.per_minute as usize) {
+        return Err(api::error(
+            api::ErrorCode::RateLimited,
+            "too many warm requests, try again later",
+        )
+        .with_retry_after(ratelimit::retry_after_secs(wait))
+        .into());
+    }
+    h.fast
+        .queue_warm(&h.scheduler, &target)
+        .await
+        .map_err(internal)?;
+    Ok(accepted())
 }
 
 fn accepted() -> Response {

@@ -14,7 +14,7 @@
 
 use std::sync::Arc;
 
-use axum::extract::Request;
+use axum::extract::{Path, Request, State};
 use axum::response::Response;
 use http::StatusCode;
 use serde::Serialize;
@@ -22,8 +22,9 @@ use serde::Serialize;
 use crate::catalog::{self, Store};
 use crate::export::bytes::{self, segment, text_page, Disposition};
 use crate::platform::api::{self, Failure};
-use crate::platform::identity;
+use crate::platform::identity::{self, CurrentUser};
 use crate::playback::signedlink::Signer;
+use crate::server::{self, Level};
 use crate::storage::stream::Opener;
 use crate::timestamp::{Duration, Timestamp};
 
@@ -94,68 +95,11 @@ impl Downloads {
     /// Registers `POST /api/v1/files/{id}/download`. The link it issues is
     /// served by the `/video/` mount.
     pub fn routes(self: &Arc<Self>, mux: &mut api::Mux) {
-        let downloads = Arc::clone(self);
-        crate::server::add(
-            mux,
+        server::routes(mux, Arc::clone(self)).add(
             "POST /api/v1/files/{id}/download",
-            crate::server::Level::User,
-            move |request| {
-                let downloads = Arc::clone(&downloads);
-                async move { api::finish(downloads.start(request).await) }
-            },
+            Level::User,
+            start,
         );
-    }
-
-    /// Answers the link for one file.
-    async fn start(&self, request: Request) -> Result<Response, Failure> {
-        let file_id = request
-            .extensions()
-            .get::<crate::http::PathParams>()
-            .and_then(|params| params.get("id"))
-            .unwrap_or_default()
-            .to_string();
-        let user = identity::user_from(request.extensions()).cloned();
-        let not_found = || -> Failure { api::not_found("file", &file_id, "file not found").into() };
-
-        let Some((file, root)) = self.locate(&file_id).await? else {
-            return Err(not_found());
-        };
-        let visible = identity::can_see(user.as_ref(), self.access.as_deref(), &file.library_id)
-            .await
-            .map_err(|e| Failure::internal(DownloadError(e.to_string())))?;
-        if !visible {
-            return Err(not_found());
-        }
-
-        let rel = file.rel_path.clone();
-        let described = tokio::task::spawn_blocking(move || bytes::describe(&root, &rel))
-            .await
-            .map_err(|e| Failure::internal(DownloadError(e.to_string())))?;
-        let bytes::Described {
-            name: file_name,
-            size,
-            ..
-        } = match described {
-            Ok(described) => described,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(not_found()),
-            Err(e) => {
-                return Err(Failure::internal(DownloadError(format!(
-                    "file {file_id}: {e}"
-                ))))
-            }
-        };
-
-        let token = self.signer.issue(&file.id, (self.ttl)(), (self.now)());
-        let answer = FileDownload {
-            url: format!(
-                "/video/{token}/{PROTOCOL}/{}/{}",
-                segment(&file.id),
-                segment(&file_name)
-            ),
-            file_name,
-            size,
-        };
-        Ok(api::write_json(StatusCode::OK, &answer))
     }
 
     /// The catalog row and library root of a present file, or `None` when the
@@ -196,6 +140,55 @@ impl Downloads {
         )
         .await
     }
+}
+
+/// Answers the link for one file.
+async fn start(
+    State(h): State<Arc<Downloads>>,
+    CurrentUser(user): CurrentUser,
+    Path(file_id): Path<String>,
+) -> Result<Response, Failure> {
+    let not_found = || -> Failure { api::not_found("file", &file_id, "file not found").into() };
+
+    let Some((file, root)) = h.locate(&file_id).await? else {
+        return Err(not_found());
+    };
+    let visible = identity::can_see(Some(&user), h.access.as_deref(), &file.library_id)
+        .await
+        .map_err(|e| Failure::internal(DownloadError(e.to_string())))?;
+    if !visible {
+        return Err(not_found());
+    }
+
+    let rel = file.rel_path.clone();
+    let described = tokio::task::spawn_blocking(move || bytes::describe(&root, &rel))
+        .await
+        .map_err(|e| Failure::internal(DownloadError(e.to_string())))?;
+    let bytes::Described {
+        name: file_name,
+        size,
+        ..
+    } = match described {
+        Ok(described) => described,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(not_found()),
+        Err(e) => {
+            return Err(Failure::internal(DownloadError(format!(
+                "file {file_id}: {e}"
+            ))))
+        }
+    };
+
+    let token = h.signer.issue(&file.id, (h.ttl)(), (h.now)());
+    let answer = FileDownload {
+        url: format!(
+            "/video/{token}/{PROTOCOL}/{}/{}",
+            segment(&file.id),
+            segment(&file_name)
+        ),
+        file_name,
+        size,
+    };
+    Ok(api::write_json(StatusCode::OK, &answer))
 }
 
 /// A failure the client sees as a 500.
