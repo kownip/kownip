@@ -128,21 +128,22 @@ test('the saved shelves stand in until moss has answered for the libraries and t
 
 test('a whole load is one write, and it holds what Home has now: a gone library and an empty row leave the copy', async () => {
   seed(A, doc({ shelves: [{ id: 'l9', name: 'Gone', kind: 'library' }], deferred: { 'library:l9': [card('Stale')] }, fixed: { just_added: [card('Old')], top_rated: [card('Stale2')] } }))
-  mossAnswers({ rows: { just_added: [moss('New')], top_rated: [] }, libraries: [{ id: 'l1', name: 'Films' }] })
+  mossAnswers({ rows: { just_added: Array.from({ length: 12 }, (_, i) => moss(`New${i}`)), top_rated: [] }, libraries: [{ id: 'l1', name: 'Films' }] })
   const set = vi.spyOn(Storage.prototype, 'setItem')
   renderHook(() => useHome(A), { wrapper })
   await waitFor(() => expect(copyWrites(set)).toBe(1))
   await new Promise((resolve) => setTimeout(resolve, 900))
   expect(copyWrites(set)).toBe(1)
   const copy = stored(A)
-  expect(copy.fixed).toEqual({ just_added: [expect.objectContaining({ id: 'New' })], top_rated: [] })
+  expect(copy.fixed.just_added?.map((t) => t.id)).toEqual(Array.from({ length: 8 }, (_, i) => `New${i}`)) // the first eight of the twelve
+  expect(copy.fixed.top_rated).toEqual([])
   expect(copy.shelves).toEqual([{ id: 'l1', name: 'Films', kind: 'library', to: '/library/l1' }])
   expect(copy.deferred).toEqual({})
   expect(JSON.stringify(copy)).not.toContain('Stale')
 })
 
 test('the same answers a second time write nothing', async () => {
-  mossAnswers({ rows: { just_added: [moss('New')] } })
+  mossAnswers({ rows: { just_added: Array.from({ length: 12 }, (_, i) => moss(`New${i}`)) } })
   const first = renderHook(() => useHome(A), { wrapper })
   await waitFor(() => expect(localStorage.getItem(PREFIX + A)).not.toBeNull())
   first.unmount()

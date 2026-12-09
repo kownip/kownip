@@ -1,7 +1,7 @@
 import { useEffect } from 'react'
 import { useQueryClient, type QueryClient, type QueryKey } from '@tanstack/react-query'
 import { librariesQuery } from '@kow/shared'
-import type { Title } from './model'
+import { MAX_ROW, type Title } from './model'
 import { saveHomeCopy, type HomeCopy } from './homeCopy'
 import { DEFERRED_ROW_KEY, HOME_ROWS, deferredRowKey, shelvesOf } from './useHomeRows'
 import { homeCollectionsQuery } from '../queries/rows'
@@ -25,11 +25,11 @@ function collect(client: QueryClient, scope: string): Pick<HomeCopy, 'fixed' | '
   if (!libraries || !collections || fixed.some(([, items]) => !items)) return undefined
   const shelves = shelvesOf(collections.items, libraries.items)
   return {
-    fixed: Object.fromEntries(fixed.map(([id, items]) => [id, items!])),
+    fixed: Object.fromEntries(fixed.map(([id, items]) => [id, items!.slice(0, MAX_ROW)])),
     shelves,
     deferred: Object.fromEntries(shelves.flatMap((shelf) => {
       const items = fresh<Title[]>(deferredRowKey(scope, shelf))
-      return items?.length ? [[`${shelf.kind}:${shelf.id}`, items]] : []
+      return items?.length ? [[`${shelf.kind}:${shelf.id}`, items.slice(0, MAX_ROW)]] : []
     })),
   }
 }
