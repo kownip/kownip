@@ -16,15 +16,16 @@ mod tests;
 use std::sync::Arc;
 
 use axum::body::HttpBody as _;
-use axum::extract::Request;
+use axum::extract::{Path, Request, State};
 use axum::response::Response;
 use http::StatusCode;
 use serde::Serialize;
 
 use crate::catalog::{self, is_zero_timestamp, Library, VideoFile};
 use crate::platform::api::{self, Failure, Query};
-use crate::platform::identity;
+use crate::platform::identity::CurrentUser;
 use crate::platform::tasks::{self, Job, JobState, Priority, RawJson, Scheduler, TaskState};
+use crate::server::{self, Level};
 
 pub use files::{FailedProbe, FileJson, Probes};
 
@@ -276,56 +277,77 @@ impl Handler {
     /// [`routes`](Self::routes) for a caller that keeps the handler to read
     /// [`summary`](Self::summary) too, as the dashboard does.
     pub fn register(self: Arc<Self>, mux: &mut api::Mux) {
-        let handler = self;
-        // Every route is a method on the shared handler, so registration is a
-        // table of pattern -> call.
-        let h = Arc::clone(&handler);
-        macro_rules! route {
-            ($pattern:literal, $method:ident) => {{
-                let h = Arc::clone(&h);
-                crate::server::add(mux, $pattern, crate::server::Level::Admin, move |request| {
-                    let h = Arc::clone(&h);
-                    async move { h.$method(request).await }
-                });
-            }};
-        }
-        route!("GET /api/v1/jobs", list);
-        route!("GET /api/v1/jobs/{id}", get);
-        route!("GET /api/v1/jobs/{id}/logs", logs);
-        route!("GET /api/v1/jobs/{id}/tasks", job_tasks);
-        route!("POST /api/v1/jobs/{id}/cancel", cancel);
-        route!("POST /api/v1/jobs/{id}/pause", pause);
-        route!("POST /api/v1/jobs/{id}/resume", resume);
-        route!("POST /api/v1/jobs/{id}/promote", promote);
-        route!("GET /api/v1/tasks/{id}", get_task);
-        route!("POST /api/v1/tasks/{id}/retry", retry_task);
-        route!("GET /api/v1/admin/queue", queue);
-        route!("GET /api/v1/admin/queue/logs/stream", queue_logs);
-        if handler.scans.is_some() {
-            route!("POST /api/v1/libraries/{id}/scan", start_scan);
-            route!("GET /api/v1/libraries/{id}/scan", latest_scan);
-        }
-        if handler.meta.is_some() {
-            route!(
-                "POST /api/v1/libraries/{id}/metadata/refresh",
-                start_metadata
+        let mut routes = server::routes(mux, Arc::clone(&self));
+        routes
+            .add("GET /api/v1/jobs", Level::Admin, list)
+            .add("GET /api/v1/jobs/{id}", Level::Admin, get)
+            .add("GET /api/v1/jobs/{id}/logs", Level::Admin, logs::logs)
+            .add(
+                "GET /api/v1/jobs/{id}/tasks",
+                Level::Admin,
+                queue::job_tasks,
+            )
+            .add("POST /api/v1/jobs/{id}/cancel", Level::Admin, cancel)
+            .add("POST /api/v1/jobs/{id}/pause", Level::Admin, pause)
+            .add("POST /api/v1/jobs/{id}/resume", Level::Admin, resume)
+            .add("POST /api/v1/jobs/{id}/promote", Level::Admin, promote)
+            .add("GET /api/v1/tasks/{id}", Level::Admin, queue::get_task)
+            .add(
+                "POST /api/v1/tasks/{id}/retry",
+                Level::Admin,
+                queue::retry_task,
+            )
+            .add("GET /api/v1/admin/queue", Level::Admin, queue::queue)
+            .add(
+                "GET /api/v1/admin/queue/logs/stream",
+                Level::Admin,
+                queue::queue_logs,
             );
-            route!(
-                "GET /api/v1/libraries/{id}/metadata/refresh",
-                latest_metadata
-            );
-            if handler.titles.is_some() {
-                route!("POST /api/v1/metadata/{id}/refresh", refresh_title);
+        if self.scans.is_some() {
+            routes
+                .add("POST /api/v1/libraries/{id}/scan", Level::Admin, start_scan)
+                .add("GET /api/v1/libraries/{id}/scan", Level::Admin, latest_scan);
+        }
+        if self.meta.is_some() {
+            routes
+                .add(
+                    "POST /api/v1/libraries/{id}/metadata/refresh",
+                    Level::Admin,
+                    start_metadata,
+                )
+                .add(
+                    "GET /api/v1/libraries/{id}/metadata/refresh",
+                    Level::Admin,
+                    latest_metadata,
+                );
+            if self.titles.is_some() {
+                routes.add(
+                    "POST /api/v1/metadata/{id}/refresh",
+                    Level::Admin,
+                    refresh_title,
+                );
             }
         }
-        if handler.reindex.is_some() {
-            route!("POST /api/v1/admin/search/reindex", start_reindex);
+        if self.reindex.is_some() {
+            routes.add(
+                "POST /api/v1/admin/search/reindex",
+                Level::Admin,
+                start_reindex,
+            );
         }
-        if handler.strm.is_some() {
-            route!("POST /api/v1/admin/exports/strm/rebuild", start_strm);
+        if self.strm.is_some() {
+            routes.add(
+                "POST /api/v1/admin/exports/strm/rebuild",
+                Level::Admin,
+                start_strm,
+            );
         }
-        if handler.libraries.is_some() && handler.probes.is_some() {
-            route!("GET /api/v1/libraries/{id}/files", library_files);
+        if self.libraries.is_some() && self.probes.is_some() {
+            routes.add(
+                "GET /api/v1/libraries/{id}/files",
+                Level::Admin,
+                files::library_files,
+            );
         }
     }
 }
@@ -479,96 +501,16 @@ impl Handler {
         }
     }
 
-    async fn list(&self, request: Request) -> Response {
-        api::finish(self.list_inner(request).await)
-    }
-
-    async fn list_inner(&self, request: Request) -> Result<Response, Failure> {
-        let mut states: Vec<JobState> = Vec::new();
-        if let Some(raw) = query_param(&request, "state")? {
-            if !raw.is_empty() {
-                for part in raw.split(',') {
-                    let part = part.trim();
-                    match JobState::parse(part) {
-                        Some(state) => states.push(state),
-                        None => {
-                            return Err(api::Invalid::new(
-                                "state",
-                                api::Expected::OneOf,
-                                api::Got::Unknown,
-                            )
-                            .allowed([
-                                "queued",
-                                "running",
-                                "paused",
-                                "completed",
-                                "failed",
-                                "canceled",
-                            ])
-                            .error(
-                                api::ErrorCode::InvalidState,
-                                "state must be a comma-separated list of queued, running, paused, completed, failed, canceled",
-                            )
-                            .into())
-                        }
-                    }
-                }
-            }
-        }
-        let jobs = self
-            .sched
-            .store()
-            .list_jobs(&states)
-            .await
-            .map_err(internal)?;
-        let mut items = Vec::with_capacity(jobs.len());
-        for job in &jobs {
-            items.push(self.job(job).await?);
-        }
-        #[derive(Serialize)]
-        struct Body {
-            items: Vec<JobJson>,
-        }
-        Ok(api::write_json(StatusCode::OK, &Body { items }))
-    }
-
-    async fn get(&self, request: Request) -> Response {
-        api::finish(self.get_inner(request).await)
-    }
-
-    async fn get_inner(&self, request: Request) -> Result<Response, Failure> {
-        let job = {
-            let id = path_param(&request, "id");
-            self.load_job_by_id(&id).await?
-        };
-        let out = self.job(&job).await?;
-        Ok(api::write_json(StatusCode::OK, &out))
-    }
-
     /// Runs one of cancel, pause and resume.
     async fn control(
         &self,
-        request: Request,
-        code: api::ErrorCode,
-        message: &'static str,
-        ok: fn(JobState) -> bool,
-        action: ControlAction,
-    ) -> Response {
-        api::finish(self.control_inner(request, code, message, ok, action).await)
-    }
-
-    async fn control_inner(
-        &self,
-        request: Request,
+        id: &str,
         code: api::ErrorCode,
         message: &'static str,
         ok: fn(JobState) -> bool,
         action: ControlAction,
     ) -> Result<Response, Failure> {
-        let job = {
-            let id = path_param(&request, "id");
-            self.load_job_by_id(&id).await?
-        };
+        let job = self.load_job_by_id(id).await?;
         let conflict = |job: &Job| -> Result<Failure, Failure> {
             Ok(conflict_failure(code, message, job.state.as_str()))
         };
@@ -608,96 +550,146 @@ impl Handler {
         let out = self.job(&job).await?;
         Ok(api::write_json(StatusCode::ACCEPTED, &out))
     }
+}
 
-    async fn cancel(&self, request: Request) -> Response {
-        self.control(
-            request,
-            api::ErrorCode::NotRunning,
-            "job is already %s",
-            |state| state.active(),
-            ControlAction::Cancel,
-        )
-        .await
-    }
-
-    async fn pause(&self, request: Request) -> Response {
-        self.control(
-            request,
-            api::ErrorCode::NotRunning,
-            "job is already %s",
-            |state| matches!(state, JobState::Queued | JobState::Running),
-            ControlAction::Pause,
-        )
-        .await
-    }
-
-    async fn resume(&self, request: Request) -> Response {
-        self.control(
-            request,
-            api::ErrorCode::NotPaused,
-            "job is %s, not paused",
-            |state| state == JobState::Paused,
-            ControlAction::Resume,
-        )
-        .await
-    }
-
-    async fn promote(&self, request: Request) -> Response {
-        api::finish(self.promote_inner(request).await)
-    }
-
-    async fn promote_inner(&self, request: Request) -> Result<Response, Failure> {
-        #[derive(serde::Deserialize, Default)]
-        struct PromoteRequest {
-            priority: Option<String>,
-        }
-        let mut wanted = Priority::Requested;
-        let id = path_param(&request, "id");
-        // Go reads `r.ContentLength`; a request built in-process carries its
-        // size in the body, not in a header, so ask the body.
-        let content_length = request.body().size_hint().exact().unwrap_or(1);
-        if content_length != 0 {
-            let body: PromoteRequest = api::decode_json(request).await?;
-            if let Some(priority) = body.priority {
-                if !priority.is_empty() {
-                    wanted = Priority::parse(&priority).ok_or_else(|| {
-                        api::Invalid::new("priority", api::Expected::OneOf, api::Got::Unknown)
-                            .allowed(["idle", "background", "normal", "requested"])
-                            .error(
-                                api::ErrorCode::InvalidPriority,
-                                "priority must be one of idle, background, normal, requested",
-                            )
-                    })?;
+async fn list(State(h): State<Arc<Handler>>, request: Request) -> Result<Response, Failure> {
+    let mut states: Vec<JobState> = Vec::new();
+    if let Some(raw) = query_param(&request, "state")? {
+        if !raw.is_empty() {
+            for part in raw.split(',') {
+                let part = part.trim();
+                match JobState::parse(part) {
+                    Some(state) => states.push(state),
+                    None => {
+                        return Err(api::Invalid::new(
+                            "state",
+                            api::Expected::OneOf,
+                            api::Got::Unknown,
+                        )
+                        .allowed([
+                            "queued",
+                            "running",
+                            "paused",
+                            "completed",
+                            "failed",
+                            "canceled",
+                        ])
+                        .error(
+                            api::ErrorCode::InvalidState,
+                            "state must be a comma-separated list of queued, running, paused, completed, failed, canceled",
+                        )
+                        .into())
+                    }
                 }
             }
         }
-        let job = self.load_job_by_id(&id).await?;
-        if !job.state.active() {
-            let value = self.job(&job).await?;
-            return Err(conflict_failure_with(
-                api::ErrorCode::NotRunning,
-                "job is already %s",
-                job.state.as_str(),
-                &value,
-            ));
-        }
-        match self.sched.promote(&job.id, wanted).await {
-            Err(tasks::Error::NotFound) => {
-                return Err(api::not_found("job", &job.id, "job not found").into())
-            }
-            Err(tasks::Error::JobInactive) => {}
-            Err(e) => return Err(internal(e)),
-            Ok(()) => {}
-        }
-        let job = self
-            .sched
-            .store()
-            .get_job(&job.id)
-            .await
-            .map_err(internal)?;
-        let out = self.job(&job).await?;
-        Ok(api::write_json(StatusCode::OK, &out))
     }
+    let jobs = h.sched.store().list_jobs(&states).await.map_err(internal)?;
+    let mut items = Vec::with_capacity(jobs.len());
+    for job in &jobs {
+        items.push(h.job(job).await?);
+    }
+    #[derive(Serialize)]
+    struct Body {
+        items: Vec<JobJson>,
+    }
+    Ok(api::write_json(StatusCode::OK, &Body { items }))
+}
+
+async fn get(State(h): State<Arc<Handler>>, Path(id): Path<String>) -> Result<Response, Failure> {
+    let job = h.load_job_by_id(&id).await?;
+    let out = h.job(&job).await?;
+    Ok(api::write_json(StatusCode::OK, &out))
+}
+
+async fn cancel(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    h.control(
+        &id,
+        api::ErrorCode::NotRunning,
+        "job is already %s",
+        |state| state.active(),
+        ControlAction::Cancel,
+    )
+    .await
+}
+
+async fn pause(State(h): State<Arc<Handler>>, Path(id): Path<String>) -> Result<Response, Failure> {
+    h.control(
+        &id,
+        api::ErrorCode::NotRunning,
+        "job is already %s",
+        |state| matches!(state, JobState::Queued | JobState::Running),
+        ControlAction::Pause,
+    )
+    .await
+}
+
+async fn resume(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    h.control(
+        &id,
+        api::ErrorCode::NotPaused,
+        "job is %s, not paused",
+        |state| state == JobState::Paused,
+        ControlAction::Resume,
+    )
+    .await
+}
+
+async fn promote(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
+    #[derive(serde::Deserialize, Default)]
+    struct PromoteRequest {
+        priority: Option<String>,
+    }
+    let mut wanted = Priority::Requested;
+    // Go reads `r.ContentLength`; a request built in-process carries its
+    // size in the body, not in a header, so ask the body.
+    let content_length = request.body().size_hint().exact().unwrap_or(1);
+    if content_length != 0 {
+        let body: PromoteRequest = api::decode_json(request).await?;
+        if let Some(priority) = body.priority {
+            if !priority.is_empty() {
+                wanted = Priority::parse(&priority).ok_or_else(|| {
+                    api::Invalid::new("priority", api::Expected::OneOf, api::Got::Unknown)
+                        .allowed(["idle", "background", "normal", "requested"])
+                        .error(
+                            api::ErrorCode::InvalidPriority,
+                            "priority must be one of idle, background, normal, requested",
+                        )
+                })?;
+            }
+        }
+    }
+    let job = h.load_job_by_id(&id).await?;
+    if !job.state.active() {
+        let value = h.job(&job).await?;
+        return Err(conflict_failure_with(
+            api::ErrorCode::NotRunning,
+            "job is already %s",
+            job.state.as_str(),
+            &value,
+        ));
+    }
+    match h.sched.promote(&job.id, wanted).await {
+        Err(tasks::Error::NotFound) => {
+            return Err(api::not_found("job", &job.id, "job not found").into())
+        }
+        Err(tasks::Error::JobInactive) => {}
+        Err(e) => return Err(internal(e)),
+        Ok(()) => {}
+    }
+    let job = h.sched.store().get_job(&job.id).await.map_err(internal)?;
+    let out = h.job(&job).await?;
+    Ok(api::write_json(StatusCode::OK, &out))
 }
 
 enum ControlAction {
@@ -760,175 +752,164 @@ impl Handler {
         Ok(response)
     }
 
-    async fn start_scan(&self, request: Request) -> Response {
-        api::finish(self.start_scan_inner(request).await)
-    }
-
-    async fn start_scan_inner(&self, request: Request) -> Result<Response, Failure> {
-        let Some(scans) = &self.scans else {
-            return Err(api::no_endpoint().into());
-        };
-        let id = path_param(&request, "id");
-        let created_by = created_by(&request);
-        let (job, promoted, error) = match scans.start(&id, &created_by).await {
-            Ok((job, promoted)) => (job, promoted, None),
-            Err(e) => (Job::default(), false, Some(library_failure(&id, e))),
-        };
-        self.accepted(
-            &format!("/api/v1/libraries/{id}/scan"),
-            &job,
-            promoted,
-            error,
-        )
-        .await
-    }
-
-    async fn start_metadata(&self, request: Request) -> Response {
-        api::finish(self.start_metadata_inner(request).await)
-    }
-
-    async fn start_metadata_inner(&self, request: Request) -> Result<Response, Failure> {
-        let Some(meta) = &self.meta else {
-            return Err(api::no_endpoint().into());
-        };
-        let id = path_param(&request, "id");
-        let created_by = created_by(&request);
-        let (job, promoted, error) = match meta
-            .start_library(&id, Priority::Requested, &created_by)
-            .await
-        {
-            Ok((job, promoted)) => (job, promoted, None),
-            Err(e) => (Job::default(), false, Some(library_failure(&id, e))),
-        };
-        self.accepted(
-            &format!("/api/v1/libraries/{id}/metadata/refresh"),
-            &job,
-            promoted,
-            error,
-        )
-        .await
-    }
-
-    async fn start_reindex(&self, request: Request) -> Response {
-        api::finish(self.start_reindex_inner(request).await)
-    }
-
-    async fn start_reindex_inner(&self, request: Request) -> Result<Response, Failure> {
-        let Some(reindex) = &self.reindex else {
-            return Err(api::no_endpoint().into());
-        };
-        let created_by = created_by(&request);
-        let (job, promoted) = reindex.start(&created_by).await.map_err(internal)?;
-        let location = format!("/api/v1/jobs/{}", job.id);
-        self.accepted(&location, &job, promoted, None).await
-    }
-
-    async fn start_strm(&self, request: Request) -> Response {
-        api::finish(self.start_strm_inner(request).await)
-    }
-
-    async fn start_strm_inner(&self, request: Request) -> Result<Response, Failure> {
-        let Some(strm) = &self.strm else {
-            return Err(api::no_endpoint().into());
-        };
-        let created_by = created_by(&request);
-        let Some((job, promoted)) = strm.start(&created_by).await.map_err(internal)? else {
-            return Err(api::conflict(
-                api::ErrorCode::ExportOff,
-                "the .strm export is off; turn on KOWNIP_EXPORT_STRM_ENABLED first",
-            )
-            .into());
-        };
-        let location = format!("/api/v1/jobs/{}", job.id);
-        self.accepted(&location, &job, promoted, None).await
-    }
-
     /// Answers with the newest job of a kind for a library. An unknown library
     /// and a library that never ran one are the same 404.
     async fn latest(
         &self,
-        request: Request,
+        id: &str,
         latest: Latest,
         missing: &'static str,
     ) -> Result<Response, Failure> {
-        let id = path_param(&request, "id");
         let job = match latest {
             Latest::Scan => match &self.scans {
-                Some(scans) => scans.latest(&id).await.map_err(internal)?,
+                Some(scans) => scans.latest(id).await.map_err(internal)?,
                 None => None,
             },
             Latest::Metadata => match &self.meta {
-                Some(meta) => meta.latest_library(&id).await.map_err(internal)?,
+                Some(meta) => meta.latest_library(id).await.map_err(internal)?,
                 None => None,
             },
         };
         let Some(job) = job else {
-            return Err(api::not_found(latest.resource(), &id, missing).into());
+            return Err(api::not_found(latest.resource(), id, missing).into());
         };
         let out = self.job(&job).await?;
         Ok(api::write_json(StatusCode::OK, &out))
     }
+}
 
-    async fn latest_scan(&self, request: Request) -> Response {
-        api::finish(
-            self.latest(request, Latest::Scan, "no scan has run for this library")
-                .await,
+/// Queues one standalone refresh task for every movie or series that uses
+/// the stored provider record, at the requested level.
+async fn refresh_title(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    let (Some(meta), Some(titles)) = (&h.meta, &h.titles) else {
+        return Err(api::no_endpoint().into());
+    };
+    match titles.title_exists(&id).await {
+        Ok(_) => {}
+        Err(crate::catalog::Error::NotFound) => {
+            return Err(api::not_found("title", &id, "title not found").into())
+        }
+        Err(e) => return Err(internal(e)),
+    }
+    let links = titles.title_links(&id).await.map_err(internal)?;
+    let mut queued = 0;
+    for link in links {
+        if link.owner_kind != catalog::OWNER_MOVIE && link.owner_kind != catalog::OWNER_SERIES {
+            continue;
+        }
+        meta.refresh_title(&link.owner_kind, &link.owner_id)
+            .await
+            .map_err(internal)?;
+        queued += 1;
+    }
+    if queued == 0 {
+        return Err(api::conflict(
+            api::ErrorCode::NotInLibrary,
+            "no library holds this title, so there is nothing to refresh",
         )
+        .into());
     }
+    #[derive(Serialize)]
+    struct Body {
+        queued: i64,
+    }
+    Ok(api::write_json(StatusCode::ACCEPTED, &Body { queued }))
+}
 
-    async fn latest_metadata(&self, request: Request) -> Response {
-        api::finish(
-            self.latest(
-                request,
-                Latest::Metadata,
-                "no metadata refresh has run for this library",
-            )
-            .await,
+async fn start_scan(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    let Some(scans) = &h.scans else {
+        return Err(api::no_endpoint().into());
+    };
+    let (job, promoted, error) = match scans.start(&id, &user.id).await {
+        Ok((job, promoted)) => (job, promoted, None),
+        Err(e) => (Job::default(), false, Some(library_failure(&id, e))),
+    };
+    h.accepted(
+        &format!("/api/v1/libraries/{id}/scan"),
+        &job,
+        promoted,
+        error,
+    )
+    .await
+}
+
+async fn latest_scan(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    h.latest(&id, Latest::Scan, "no scan has run for this library")
+        .await
+}
+
+async fn start_metadata(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    let Some(meta) = &h.meta else {
+        return Err(api::no_endpoint().into());
+    };
+    let (job, promoted, error) = match meta.start_library(&id, Priority::Requested, &user.id).await
+    {
+        Ok((job, promoted)) => (job, promoted, None),
+        Err(e) => (Job::default(), false, Some(library_failure(&id, e))),
+    };
+    h.accepted(
+        &format!("/api/v1/libraries/{id}/metadata/refresh"),
+        &job,
+        promoted,
+        error,
+    )
+    .await
+}
+
+async fn latest_metadata(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    h.latest(
+        &id,
+        Latest::Metadata,
+        "no metadata refresh has run for this library",
+    )
+    .await
+}
+
+async fn start_reindex(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+) -> Result<Response, Failure> {
+    let Some(reindex) = &h.reindex else {
+        return Err(api::no_endpoint().into());
+    };
+    let (job, promoted) = reindex.start(&user.id).await.map_err(internal)?;
+    let location = format!("/api/v1/jobs/{}", job.id);
+    h.accepted(&location, &job, promoted, None).await
+}
+
+async fn start_strm(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+) -> Result<Response, Failure> {
+    let Some(strm) = &h.strm else {
+        return Err(api::no_endpoint().into());
+    };
+    let Some((job, promoted)) = strm.start(&user.id).await.map_err(internal)? else {
+        return Err(api::conflict(
+            api::ErrorCode::ExportOff,
+            "the .strm export is off; turn on KOWNIP_EXPORT_STRM_ENABLED first",
         )
-    }
-
-    /// Queues one standalone refresh task for every movie or series that uses
-    /// the stored provider record, at the requested level.
-    async fn refresh_title(&self, request: Request) -> Response {
-        api::finish(self.refresh_title_inner(request).await)
-    }
-
-    async fn refresh_title_inner(&self, request: Request) -> Result<Response, Failure> {
-        let (Some(meta), Some(titles)) = (&self.meta, &self.titles) else {
-            return Err(api::no_endpoint().into());
-        };
-        let id = path_param(&request, "id");
-        match titles.title_exists(&id).await {
-            Ok(_) => {}
-            Err(crate::catalog::Error::NotFound) => {
-                return Err(api::not_found("title", &id, "title not found").into())
-            }
-            Err(e) => return Err(internal(e)),
-        }
-        let links = titles.title_links(&id).await.map_err(internal)?;
-        let mut queued = 0;
-        for link in links {
-            if link.owner_kind != catalog::OWNER_MOVIE && link.owner_kind != catalog::OWNER_SERIES {
-                continue;
-            }
-            meta.refresh_title(&link.owner_kind, &link.owner_id)
-                .await
-                .map_err(internal)?;
-            queued += 1;
-        }
-        if queued == 0 {
-            return Err(api::conflict(
-                api::ErrorCode::NotInLibrary,
-                "no library holds this title, so there is nothing to refresh",
-            )
-            .into());
-        }
-        #[derive(Serialize)]
-        struct Body {
-            queued: i64,
-        }
-        Ok(api::write_json(StatusCode::ACCEPTED, &Body { queued }))
-    }
+        .into());
+    };
+    let location = format!("/api/v1/jobs/{}", job.id);
+    h.accepted(&location, &job, promoted, None).await
 }
 
 enum Latest {
@@ -947,18 +928,6 @@ impl Latest {
 }
 
 // --- helpers -----------------------------------------------------------
-
-pub(crate) fn path_param(request: &Request, name: &str) -> String {
-    crate::http::path_value(request.extensions(), name)
-        .unwrap_or_default()
-        .to_string()
-}
-
-fn created_by(request: &Request) -> String {
-    identity::user_from(request.extensions())
-        .map(|user| user.id.clone())
-        .unwrap_or_default()
-}
 
 /// One query parameter of a request, refusing a malformed query string.
 pub(crate) fn query_param(request: &Request, name: &str) -> Result<Option<String>, Failure> {
