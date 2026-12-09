@@ -3,7 +3,7 @@
 import { useId, useState } from 'react'
 import { useParams, useSearchParams } from 'react-router'
 import { ApiError, BackIcon, Checkbox, Drawer, ErrorPanel, LockIcon, Surface, TextInput, useErrorToast, usePhoneLayout } from '@kow/shared'
-import { useChangeSegmentFile, useItemFiles, useSegmentFile, type AdminSegment, type FileChange, type SegmentFile, type SegmentKind } from '../api/queries/segments'
+import { useChangeSegmentFile, useFileChanging, useItemFiles, useSegmentFile, type AdminSegment, type FileChange, type SegmentFile, type SegmentKind } from '../api/queries/segments'
 import { FormNotice } from '../components/ModalForm'
 import { SEGMENTS_PATH } from '../components/navItems'
 import { Link, Navigate } from '../router'
@@ -31,6 +31,7 @@ export function SegmentsFile() {
   const label = params.get('label') ?? undefined
   const file = useSegmentFile(id)
   const change = useChangeSegmentFile(id)
+  const changing = useFileChanging(id)
   const showError = useErrorToast()
   const on = useDetectionOn()
   const notFound = file.error instanceof ApiError && file.error.status === 404
@@ -49,7 +50,7 @@ export function SegmentsFile() {
             type="button"
             className="btn"
             title="Choose the segments again from the stored candidates. Locked kinds stay."
-            disabled={change.isPending || !file.data}
+            disabled={changing || !file.data}
             onClick={() => change.mutate({ op: 'resolve' }, { onError: (err) => showError(err, "Couldn't resolve the segments again") })}
           >
             Resolve again
@@ -80,6 +81,7 @@ export function SegmentsFile() {
 /** One kind: what the player uses, every source's candidates, and Edit, Lock and Reset. */
 function KindPanel({ file, kind }: { file: SegmentFile; kind: SegmentKind }) {
   const change = useChangeSegmentFile(file.file_id)
+  const changing = useFileChanging(file.file_id)
   const showError = useErrorToast()
   const [editing, setEditing] = useState(false)
   const [error, setError] = useState<string>()
@@ -109,10 +111,10 @@ function KindPanel({ file, kind }: { file: SegmentFile; kind: SegmentKind }) {
         </h2>
         <span className="seg-kind-actions">
           <button type="button" className="btn" aria-label={`Edit ${name}`} onClick={() => { setError(undefined); setEditing(true) }}>Edit</button>
-          <button type="button" className="btn" aria-label={`Lock ${name}`} disabled={locked || change.isPending}
+          <button type="button" className="btn" aria-label={`Lock ${name}`} disabled={locked || changing}
             title={locked ? 'Already locked' : 'Keep these times. No source changes them.'}
             onClick={() => run({ op: 'lock', kind }, `Couldn't lock ${name.toLowerCase()}`)}>Lock</button>
-          <button type="button" className="btn" aria-label={`Reset ${name}`} disabled={!locked || change.isPending}
+          <button type="button" className="btn" aria-label={`Reset ${name}`} disabled={!locked || changing}
             title={locked ? 'Remove the hand edit and the lock. The sources decide again.' : 'Nothing to reset'}
             onClick={() => run({ op: 'delete', kind }, `Couldn't reset ${name.toLowerCase()}`)}>Reset</button>
         </span>
@@ -150,7 +152,7 @@ function KindPanel({ file, kind }: { file: SegmentFile; kind: SegmentKind }) {
           kind={kind}
           durationMs={file.duration_ms}
           start={draftOf(segments)}
-          busy={change.isPending}
+          busy={changing}
           onCancel={() => setEditing(false)}
           onSave={(spans, refused) => change.mutate({ op: 'set', kind, spans }, {
             onSuccess: () => setEditing(false),

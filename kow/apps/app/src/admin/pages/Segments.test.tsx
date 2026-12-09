@@ -160,6 +160,27 @@ test('Resolve again chooses from the candidates, and a locked kind keeps its tim
   expect(within(panel('Intro')).getByRole('list', { name: 'Intro in use' })).toHaveTextContent('0:31 to 1:59IntroDB')
 })
 
+test('while one change to the file runs, the others wait, and the file is read again when it settles', async () => {
+  renderFile()
+  await screen.findByRole('list', { name: 'Intro in use' })
+  const real = server.fetcher.getMockImplementation()!
+  let release!: () => void
+  const held = new Promise<void>((r) => { release = r })
+  let reads = 0
+  server.fetcher.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url.endsWith('/resolve')) await held
+    if (url.split('?')[0] === '/api/v1/admin/segments/files/f1' && (init?.method ?? 'GET') === 'GET') reads++
+    return real(url, init)
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Resolve again' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Lock Intro' })).toBeDisabled())
+  expect(screen.getByRole('button', { name: 'Resolve again' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Lock Credits' })).toBeDisabled()
+  release()
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Lock Intro' })).toBeEnabled())
+  await waitFor(() => expect(reads).toBe(1))
+})
+
 test('a refused save keeps the dialog open with moss\'s reason', async () => {
   renderFile()
   await screen.findByRole('list', { name: 'Intro in use' })

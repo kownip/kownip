@@ -1,6 +1,6 @@
 /* Skip segments in the portal: a file's segments and every source's candidates, the admin edits, what detection reads
    (scope), and "detect now". */
-import { queryOptions, skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { queryOptions, skipToken, useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { api, searchCatalog, type ApiAnswer, type ApiBody, type components } from '@kow/shared'
 import { loadFiles, loadSeries } from '../../../queries/titleCalls'
 
@@ -78,16 +78,28 @@ const changeFile = (id: string, c: FileChange) => {
   }
 }
 
+const changeKey = (id: string) => ['segments', 'change', id] as const
+
+/** Changes one file. The answer replaces the cached file. Every change to a file shares a key: the page holds further
+    changes while one runs (useFileChanging), and each settles by reading the file again, so answers that land out of
+    order cannot leave an older one in the cache. */
 export function useChangeSegmentFile(id: string) {
   const queryClient = useQueryClient()
   return useMutation({
+    mutationKey: changeKey(id),
     mutationFn: (c: FileChange) => changeFile(id, c),
     onSuccess: (file) => {
       queryClient.setQueryData(segmentKeys.file(id), file)
       // A series view lists this file too.
       void queryClient.invalidateQueries({ queryKey: ['segments', 'series'] })
     },
+    onSettled: () => queryClient.invalidateQueries({ queryKey: segmentKeys.file(id) }),
   })
+}
+
+/** True while any change to the file runs, from any part of the page. */
+export function useFileChanging(id: string) {
+  return useIsMutating({ mutationKey: changeKey(id) }) > 0
 }
 
 export function useSegmentScope() {
