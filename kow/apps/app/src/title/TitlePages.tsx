@@ -1,7 +1,8 @@
 import { useLocation, useParams } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
 import { Frame } from '../search/SearchPages'
-import { TitleDetail, TitleLoading } from './TitleDetail'
+import { TitleDetail } from './TitleDetail'
+import { TitleLoading } from './detail/TitleHeader'
 import { titleQuery } from '../queries/titles'
 import './TitlePages.css'
 

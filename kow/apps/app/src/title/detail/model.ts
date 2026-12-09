@@ -1,0 +1,65 @@
+import { type components } from '@kow/shared'
+import { clock, type Progress } from '../playback'
+
+export type Movie = components['schemas']['Movie']
+
+export type Series = components['schemas']['Series']
+
+/** A season chip: the number is its key, since a season only the guide lists has no id. */
+/** A season as the chips and the season details read it. The guide's seasons carry the counts; the series' own carry the rest. */
+export type Season = { number: number; title: string; overview?: string; air_date?: string; poster_url?: string; episode_count?: number; available_count?: number }
+
+export type EpisodeListItem = components['schemas']['SeriesEpisodeItem']
+
+/** An episode the server holds: only these have an id to play, mark watched or ask about. */
+export type OwnedEpisode = EpisodeListItem & { id: string }
+
+export const isOwned = (e: EpisodeListItem): e is OwnedEpisode => e.availability === 'available' && !!e.id
+
+export type Episode = components['schemas']['Episode']
+
+export type Play = (itemId: string, from: number, label: string, sub?: string, onNavigate?: () => void) => void
+
+/* ---- small helpers ---- */
+
+export const hue = (id: string) => [...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7)
+
+// A picture, or the plain ground colour when there is none (no drawn placeholder).
+export const art = (_id: string, url?: string) => (url ? `url("${url}") center / cover` : 'var(--ground)')
+
+/** "Series · S1 E2", or "Series · Special 2" for season 0. */
+export const episodeEyebrow = (series: string, s: Season, e: { number: number }) => `${series} · ${s.number === 0 ? `Special ${e.number}` : `S${s.number} E${e.number}`}`
+
+export const seasonName = (s: Season) => s.title || (s.number === 0 ? 'Specials' : `Season ${s.number}`)
+
+export const left = (p: Progress) => {
+  const min = Math.max(1, Math.round((p.duration_ms - p.position_ms) / 60000))
+  return `${min < 60 ? `${min} min` : clock(p.duration_ms - p.position_ms)} left`
+}
+
+/** How far in a saved position is, 0 to 1. */
+export const share = (p: Progress) => p.position_ms / p.duration_ms
+
+export const minutes = (s?: number) => (s ? `${Math.round(s / 60)} min` : '')
+
+// A bare date (2025-04-18) is read as UTC midnight, so it is shown in UTC too: otherwise a western time zone shows the day before.
+export const airDate = (d?: string) => (d ? new Date(d).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: d.length === 10 ? 'UTC' : undefined }) : '')
+
+/** What an administrator sees of an episode's monitoring: whether the row is dimmed (its series, season or episode is
+    not monitored). The Monitoring dialog changes the flags. */
+export type RowMonitor = { unmonitored: boolean }
+
+/* ---- the phone's episode list: compact rows, and a bottom sheet for the one tapped ---- */
+
+/** "S1 · E4", or "Special 2" for season 0. */
+export const episodePlace = (s: Season, n: number) => (s.number === 0 ? `Special ${n}` : `S${s.number} · E${n}`)
+
+/** A link out of kownip, for the details' foot. */
+export type Link = { label: string; href: string }
+
+/** An episode's key in the list: its id, or "season-number" for one the server does not hold. */
+export const episodeKey = (e: EpisodeListItem) => (isOwned(e) ? e.id : `${e.season_number}-${e.number}`)
+
+/* ---- the movie's details and more from the library ---- */
+
+export const language = (code: string) => { try { return new Intl.DisplayNames(['en'], { type: 'language' }).of(code) ?? code } catch { return code } }
