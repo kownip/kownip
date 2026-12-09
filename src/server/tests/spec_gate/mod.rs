@@ -4,7 +4,10 @@
 //! One file per part of the API, with one or more areas. An area builds an app
 //! with made-up data ([`world::World`] for most), sends its requests with
 //! [`Gate::send`] and returns the [`Report`] of what it sent. An area runs once
-//! per test process, and its own test fails with every problem it found.
+//! per test process: its own test fails with every problem it found, and
+//! [`every_operation_is_covered`] adds the reports of all areas up and fails
+//! when an operation of the spec got no checked success answer, or a documented
+//! error was never seen.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::{Mutex, OnceLock};
@@ -121,6 +124,38 @@ fn block_on(area: impl std::future::Future<Output = Report>) -> Report {
         .build()
         .expect("runtime")
         .block_on(area)
+}
+
+#[test]
+fn every_operation_is_covered() {
+    std::thread::scope(|scope| {
+        for area in &AREAS {
+            scope.spawn(|| area.report());
+        }
+    });
+    let mut seen: BTreeMap<&str, BTreeSet<u16>> = BTreeMap::new();
+    for (op, statuses) in AREAS.iter().flat_map(|area| &area.report().seen) {
+        seen.entry(op).or_default().extend(statuses);
+    }
+    let mut gaps = Vec::new();
+    for (method, template) in Spec::embedded().operations() {
+        let op = format!("{method} {template}");
+        let got = seen.get(op.as_str()).cloned().unwrap_or_default();
+        if !got.iter().any(|status| *status < 400) {
+            gaps.push(format!("{op}: no request got a success answer"));
+        }
+        for status in Spec::embedded().statuses(&method, &template) {
+            if matches!(status, 400 | 401 | 403 | 404 | 409) && !got.contains(&status) {
+                gaps.push(format!("{op}: the documented {status} was never seen"));
+            }
+        }
+    }
+    assert!(
+        gaps.is_empty(),
+        "{} gap(s):\n  {}",
+        gaps.len(),
+        gaps.join("\n  ")
+    );
 }
 
 /// What a client encodes in a path: all but the unreserved characters.
