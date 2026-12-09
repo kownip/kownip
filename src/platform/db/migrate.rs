@@ -300,6 +300,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0072_indexer_base_local",
         include_str!("../../../migrations/0072_indexer_base_local.sql"),
     ),
+    (
+        "0073_drop_prefix_title_indexes",
+        include_str!("../../../migrations/0073_drop_prefix_title_indexes.sql"),
+    ),
 ];
 
 const CREATE_MIGRATIONS_TABLE: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (\n\tversion    TEXT PRIMARY KEY,\n\tapplied_at TEXT NOT NULL\n)";
