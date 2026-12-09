@@ -482,11 +482,16 @@ paths:
       summary: Scheduled work and when it runs next
       description: |
         Every timer kownip runs: the changes feed, the title sweep, the history
-        prune, and one library scan per library. `last_run` is when the pass
-        last ran since start (null if it has not run). `next_run` is the next
-        planned time (null if none is planned). `next_run_reason` says why.
-        `cadence_s` is the period in seconds, or null when the work has none.
-        `runs_as_task` is true when a run shows in the task list.
+        prune, the stored log purge, the download queue refresh, the request
+        retry sweep and the other server timers, and one library scan per
+        library. `last_run` is when the pass last ran since start (null if it
+        has not run). `next_run` is the next planned time (null if none is
+        planned). `next_run_reason` says why. `cadence_s` is the period in
+        seconds, or null when the work has none. `runs_as_task` is true when
+        a run is a job on the Jobs page; `POST /api/v1/admin/schedules/{id}/run`
+        starts one now. A timed run that found nothing to do leaves no job
+        behind, and a failure that repeats the last run's error is not kept
+        again; a run a person started is always kept.
         Server timers come first, then library scans by library name.
       tags: [admin]
       security:
@@ -502,6 +507,64 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Schedules" }
+  /api/v1/admin/schedules/{id}/run:
+    post:
+      operationId: runSchedule
+      summary: Run a schedule's job now
+      description: |
+        "Run now" for a schedule whose `runs_as_task` is true: starts its job
+        at priority `requested`, created by the caller, and returns at once.
+        A job of the schedule that is already queued, running or paused is
+        raised instead and listed with `promoted: true`. Most schedules start
+        one job; the changes feed starts one per provider, intro and credits
+        detection one per library, and the Usenet fast start none when no
+        file is wanted (`jobs` is then empty). The timer keeps its own plan.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The schedule id from `GET /api/v1/admin/schedules`, such as `downloads.refresh` or `scan.<library id>`.
+          schema: { type: string }
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: No schedule has the id (`not_found`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: |
+            The schedule starts no job: it is the NFS export or the library
+            mount (`not_runnable`); or its work is off (`export_off` for
+            `export.strm`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "202":
+          description: The jobs started or raised.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [jobs]
+                properties:
+                  jobs:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [job_id, promoted]
+                      properties:
+                        job_id: { type: string, description: "The job; `GET /api/v1/jobs/{id}` reads it." }
+                        promoted: { type: boolean, description: "The job was already active and was raised." }
   /api/v1/admin/schedules/check:
     post:
       operationId: checkSchedule
@@ -11457,6 +11520,7 @@ components:
         - `not_in_library` (409): No library holds the title.
         - `not_paused` (409): The job is not paused.
         - `not_probed` (409): The file has not been probed.
+        - `not_runnable` (409): The schedule starts no job; it is a listener such as the NFS export.
         - `not_running` (409): The job is no longer active.
         - `not_usenet_client` (409): Fast start is only for the built-in Usenet client.
         - `oidc_unavailable` (409): Signing in to other apps needs KOWNIP_SERVER_PUBLIC_URL set to an https address.
@@ -11607,6 +11671,7 @@ components:
         - not_in_library
         - not_paused
         - not_probed
+        - not_runnable
         - not_running
         - not_usenet_client
         - oidc_unavailable
@@ -14423,7 +14488,7 @@ components:
         last_run: { type: [string, "null"], format: date-time }
         next_run: { type: [string, "null"], format: date-time }
         next_run_reason: { type: string, description: "Why next_run has this value. May be absent." }
-        runs_as_task: { type: boolean }
+        runs_as_task: { type: boolean, description: "A run is a job on the Jobs page, and `POST /api/v1/admin/schedules/{id}/run` starts one." }
         status:
           $ref: "#/components/schemas/RunStatus"
           description: How the last pass went. Only on timers that report it (the `.strm` export, `export.strm`); absent before the first pass.

@@ -186,10 +186,8 @@ async fn serve_on(
     let local = listener.local_addr().map_err(|e| e.to_string())?;
 
     let server = moss::server::from_app(&app).await;
-    let signin = server.signin();
     let router = server.into_router();
     let shutdown = shutdown.unwrap_or_default();
-    tokio::spawn(signin.run_cleanup(shutdown.clone()));
     let signal = shutdown.clone();
     tokio::spawn(async move {
         wait_for_signal().await;

@@ -326,21 +326,13 @@ pub struct Server {
     auth: Arc<auth::Service>,
     metrics: Arc<Registry>,
     trusted_proxies: Arc<TrustedProxies>,
-    signin: Arc<crate::accounts::signin::SignIn>,
 }
 
 impl Server {
-    /// The live sign-in settings. The caller runs the provider's background
-    /// cleanup.
-    pub fn signin(&self) -> Arc<crate::accounts::signin::SignIn> {
-        Arc::clone(&self.signin)
-    }
-
     /// Builds the full route table.
     pub fn new(deps: Deps) -> Server {
         let mut mux = api::Mux::new();
         let auth = Arc::clone(&deps.auth);
-        let signin = Arc::clone(&deps.signin);
 
         // --- health, information and the contract ------------------------
         routes(&mut mux, deps.db.clone()).add("GET /healthz", Level::Public, health);
@@ -675,7 +667,6 @@ impl Server {
             auth,
             metrics: deps.metrics,
             trusted_proxies: deps.trusted_proxies,
-            signin,
         }
     }
 

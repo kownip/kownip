@@ -899,7 +899,7 @@ impl Repairs {
         let file = file.to_string();
         let repairs = Arc::clone(self);
         let cancel = self.background.token();
-        self.background.spawn(async move {
+        self.background.spawn("usenet.repair", async move {
             {
                 let _one = repairs.run.lock().await;
                 job(cancel).await;

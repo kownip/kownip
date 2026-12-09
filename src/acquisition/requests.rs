@@ -166,6 +166,19 @@ struct JobPayload {
 /// How often the sweep looks for wanted requests.
 pub const SWEEP_EVERY: Duration = Duration::from_secs(15 * 60);
 
+/// The sweep timer: at once, then [`SWEEP_EVERY`] after each sweep ends.
+pub fn sweep_timer() -> Timer {
+    Timer::new(SWEEP.job, When::Every(SWEEP_EVERY)).first(First::Now)
+}
+
+/// The sweep as a job: one sweep per run.
+pub const SWEEP: crate::admin::schedules::OneTaskJob = crate::admin::schedules::OneTaskJob {
+    job: "requests.sweep",
+    key: "requests.sweep",
+    task: "requests.sweep",
+    level: Priority::Background,
+};
+
 /// Request states.
 pub mod state {
     /// Waits for an administrator.
@@ -2326,7 +2339,7 @@ impl Requests {
         // request already shows it as searched.
         let marked = self.searches.mark(ids.iter().cloned());
         let this = Arc::clone(self);
-        Some(self.background.spawn(async move {
+        Some(self.background.spawn("requests.follow_up", async move {
             let _marked = marked;
             this.follow_up(&ids, title_added, false).await;
         }))
@@ -3949,6 +3962,12 @@ impl Requests {
 
     /// Searches every wanted request not searched for [`RESEARCH_AFTER`].
     pub async fn sweep_once(&self) -> usize {
+        self.sweep_until(&self.background.token()).await
+    }
+
+    /// [`Requests::sweep_once`], stopping between requests once `stop` is
+    /// cancelled.
+    async fn sweep_until(&self, stop: &CancellationToken) -> usize {
         let before = Timestamp::now().sub(crate::timestamp::Duration::from_std(RESEARCH_AFTER));
         let due = match self.store.due(before).await {
             Ok(due) => due,
@@ -3964,7 +3983,6 @@ impl Requests {
             .filter(|r| r.options.search || r.searched_at.is_some() || r.updated_at < before)
             .collect();
         let n = due.len();
-        let stop = self.background.token();
         // Each request shows as searched while the sweep is on it (marked
         // by `follow_up` and `run_search`), not while it waits its turn.
         for r in due {
@@ -3981,18 +3999,43 @@ impl Requests {
         n
     }
 
-    /// Runs the sweep at once and then [`SWEEP_EVERY`] after each sweep ends,
-    /// until the service's background work is cancelled.
-    pub fn start_sweep(self: Arc<Self>) -> tokio::task::JoinHandle<()> {
-        let background = self.background.clone();
-        Timer::new("", When::Every(SWEEP_EVERY))
-            .first(First::Now)
-            .spawn(&background, None, move |_| {
-                let requests = Arc::clone(&self);
-                async move {
-                    requests.sweep_once().await;
-                }
+    /// Registers the [`SWEEP`] kind. Call it before the scheduler runs.
+    pub fn register_sweep(self: &Arc<Self>, scheduler: &Scheduler) -> tasks::Result<()> {
+        let requests = Arc::clone(self);
+        scheduler.register(
+            Kind::new(SWEEP.task, move |_, rt| {
+                let requests = Arc::clone(&requests);
+                Box::pin(async move {
+                    let n = requests.sweep_until(&rt.cancel_token()).await;
+                    if n > 0 {
+                        rt.log(
+                            tasks::Level::Info,
+                            "searched wanted requests",
+                            vec![("requests", n.into())],
+                        );
+                    }
+                    Ok(())
+                })
             })
+            .upkeep(),
+        )
+    }
+
+    /// Runs the sweep at once and then [`SWEEP_EVERY`] after each sweep ends,
+    /// as the [`SWEEP`] job, until the service's background work is
+    /// cancelled.
+    pub fn start_sweep(
+        self: Arc<Self>,
+        scheduler: Arc<Scheduler>,
+        schedules: Arc<crate::admin::schedules::Registry>,
+    ) -> tokio::task::JoinHandle<()> {
+        schedules.register(
+            SWEEP.job,
+            "Request retry sweep",
+            &crate::schedule::Schedule::Every(crate::timestamp::Duration::from_std(SWEEP_EVERY)),
+            true,
+        );
+        SWEEP.every(sweep_timer(), scheduler, schedules, &self.background)
     }
 }
 

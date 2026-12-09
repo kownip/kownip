@@ -159,7 +159,7 @@ async fn cancel_stops_the_timer() {
     let timer = Timer::new("", When::Every(secs(10))).first(First::Now);
     let (background, runs) = record(timer, Duration::ZERO);
     tokio::time::sleep(secs(1)).await;
-    assert_eq!(background.close(secs(1)).await, 0);
+    assert!(background.close(secs(1)).await.is_empty());
     tokio::time::sleep(secs(60)).await;
     assert_eq!(*runs.lock().unwrap(), vec![0]);
 }

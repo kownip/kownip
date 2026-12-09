@@ -91,6 +91,8 @@ pub(super) async fn run() -> Report {
 
     let rebuild = post("/api/v1/admin/exports/strm/rebuild");
     g.send(rebuild.clone(), 409).await;
+    let run = post("/api/v1/admin/schedules/{id}/run").p("id", "export.strm");
+    g.send(run.clone(), 409).await;
     let folder = g.env.scratch_dir("strm");
     let on = [
         (strm::DIR_KEY, folder.display().to_string()),
@@ -107,6 +109,7 @@ pub(super) async fn run() -> Report {
     )
     .await;
     g.send(rebuild, 202).await;
+    g.send(run, 202).await;
     g.send(get("/api/v1/admin/schedules"), 200).await;
     set(g, json!({strm::ENABLED_KEY: "false"})).await;
     g.send(delete("/api/v1/admin/access-keys/{id}").p("id", &id), 204)

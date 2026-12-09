@@ -429,6 +429,16 @@ impl Tasks {
             .map_err(tasks_error)
     }
 
+    /// Starts the changes job of every feed at `priority`, or raises the
+    /// active ones.
+    pub async fn start_changes_all(&self, priority: Priority) -> Result<Vec<(tasks::Job, bool)>> {
+        let mut started = Vec::new();
+        for feed in &self.feeds {
+            started.push(self.start_changes(feed.name(), priority).await?);
+        }
+        Ok(started)
+    }
+
     /// Starts the timed refresh's first pass now, if it is due.
     ///
     /// Go's `RunTimed` runs its first pass in the goroutine `app.New` starts,

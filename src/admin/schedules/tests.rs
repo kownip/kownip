@@ -154,3 +154,55 @@ fn a_check_lists_cron_runs_and_refuses_bad_text() {
     assert!(Plan::parse("manual", false).is_err());
     assert!(matches!(Plan::parse("manual", true), Ok(Plan::Manual)));
 }
+
+/// A runner that records who asked and starts nothing.
+fn recording(calls: &Arc<Mutex<Vec<String>>>) -> Runner {
+    let calls = Arc::clone(calls);
+    Arc::new(move |user| {
+        calls.lock().unwrap().push(user);
+        Box::pin(async { Ok(Vec::new()) })
+    })
+}
+
+#[tokio::test]
+async fn run_now_starts_a_server_timer_or_says_why_not() {
+    let reg = Arc::new(Registry::with_clock(Arc::new(|| ts(50))));
+    let every = Plan::Every(Duration(HOUR.0));
+    reg.register("downloads.refresh", "Refresh", &every, true);
+    reg.register("export.nfs", "NFS export", &Plan::Manual, false);
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    reg.set_runner("downloads.refresh", recording(&calls));
+    let h = Handler::new(
+        reg,
+        Arc::new(Libs(vec![lib("a", "Films", 0, Timestamp(0))])),
+    );
+
+    assert_eq!(h.run_now("downloads.refresh", "u1").await, Ok(Vec::new()));
+    assert_eq!(*calls.lock().unwrap(), ["u1"]);
+    assert_eq!(
+        h.run_now("export.nfs", "u1").await,
+        Err(RunError::NotRunnable)
+    );
+    assert_eq!(h.run_now("nope", "u1").await, Err(RunError::Unknown));
+    assert_eq!(
+        h.run_now("scan.missing", "u1").await,
+        Err(RunError::Unknown)
+    );
+}
+
+#[tokio::test]
+async fn run_now_starts_a_library_scan() {
+    let reg = Arc::new(Registry::with_clock(Arc::new(|| ts(50))));
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let seen = Arc::clone(&calls);
+    reg.set_scan_runner(Arc::new(move |library, user| {
+        seen.lock().unwrap().push(format!("{library} {user}"));
+        Box::pin(async { Ok(Vec::new()) })
+    }));
+    let h = Handler::new(
+        reg,
+        Arc::new(Libs(vec![lib("a", "Films", 0, Timestamp(0))])),
+    );
+    assert_eq!(h.run_now("scan.a", "u1").await, Ok(Vec::new()));
+    assert_eq!(*calls.lock().unwrap(), ["a u1"]);
+}

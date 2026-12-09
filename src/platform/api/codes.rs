@@ -163,6 +163,7 @@ codes! {
     NotInLibrary = "not_in_library", CONFLICT, "No library holds the title.";
     NotPaused = "not_paused", CONFLICT, "The job is not paused.";
     NotProbed = "not_probed", CONFLICT, "The file has not been probed.";
+    NotRunnable = "not_runnable", CONFLICT, "The schedule starts no job; it is a listener such as the NFS export.";
     NotRunning = "not_running", CONFLICT, "The job is no longer active.";
     NotUsenetClient = "not_usenet_client", CONFLICT, "Fast start is only for the built-in Usenet client.";
     OidcUnavailable = "oidc_unavailable", CONFLICT, "Signing in to other apps needs KOWNIP_SERVER_PUBLIC_URL set to an https address.";

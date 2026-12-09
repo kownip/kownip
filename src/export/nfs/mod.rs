@@ -253,7 +253,8 @@ impl Nfs {
             self.shared.set_key(&settings.key);
         }
         let nfs = Arc::clone(self);
-        self.background.spawn(async move { nfs.apply().await });
+        self.background
+            .spawn("nfs.apply", async move { nfs.apply().await });
     }
 
     /// Something the export shows changed (the tree, library access, a

@@ -102,7 +102,7 @@ impl Timer {
     ) -> tokio::task::JoinHandle<()> {
         let timer = Arc::clone(self);
         let token = background.token();
-        background.spawn(async move { timer.run(token).await })
+        background.spawn("scan.timer", async move { timer.run(token).await })
     }
 
     /// Checks every library once; Go's `scanDue`, which its tests called.

@@ -1849,7 +1849,20 @@ mod imports {
         ));
         let waker = poller.waker();
         let background = crate::platform::background::Background::new();
-        let task = Arc::clone(&poller).start(&background);
+        let scheduler = Arc::new(crate::platform::tasks::Scheduler::new(
+            Arc::new(crate::platform::tasks::Store::new(i.db.db().clone())),
+            crate::platform::tasks::Options::default(),
+        ));
+        poller.register(&scheduler).unwrap();
+        let run = {
+            let (scheduler, token) = (Arc::clone(&scheduler), background.token());
+            tokio::spawn(async move { scheduler.run(token).await })
+        };
+        let task = Arc::clone(&poller).start(
+            Arc::clone(&scheduler),
+            Arc::new(crate::admin::schedules::Registry::new()),
+            &background,
+        );
         // Let the first (immediate) pass run on an empty store.
         tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         // A grab with no client: the next pass loses it.
@@ -1872,6 +1885,8 @@ mod imports {
         }
         background.cancel();
         task.await.unwrap();
+        run.await.unwrap().unwrap();
+        scheduler.close().await;
     }
 
     /// A grab left `importing` (the app stopped mid-import) goes back to

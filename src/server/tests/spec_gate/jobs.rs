@@ -230,6 +230,10 @@ pub(super) async fn run() -> Report {
         400,
     )
     .await;
+    let run = |id: &str| post("/api/v1/admin/schedules/{id}/run").p("id", id);
+    g.send(run("tasks.prune"), 202).await;
+    g.send(run("films-and-more"), 404).await;
+    g.send(run("export.nfs"), 409).await;
     g.send(post("/api/v1/admin/search/reindex"), 202).await;
     w.g.report()
 }

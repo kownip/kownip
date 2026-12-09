@@ -225,7 +225,7 @@ impl Flights {
                 let finished = key.clone();
                 let keep = Arc::new(AtomicBool::new(remember));
                 let keep_failure = Arc::clone(&keep);
-                self.background.spawn(async move {
+                self.background.spawn("probe", async move {
                     let result = tokio::select! {
                         result = work => result,
                         _ = stop.cancelled() => Err(cancelled()),
@@ -278,7 +278,7 @@ impl Flights {
             (flight.seq, flight.outcome.clone())
         };
         let flights = Arc::clone(self);
-        self.background.spawn(async move {
+        self.background.spawn("probe.wait", async move {
             let _leave = Leave {
                 flights: &flights,
                 key: &key,

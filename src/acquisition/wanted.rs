@@ -1258,12 +1258,19 @@ pub fn start_timers(
     schedules: Arc<crate::admin::schedules::Registry>,
     background: &crate::platform::background::Background,
 ) {
-    for (_, id, label, every) in TIMERS {
+    for (job, id, label, every) in TIMERS {
         schedules.register(id, label, &crate::schedule::Schedule::Every(every), true);
+        let run = crate::admin::schedules::OneTaskJob {
+            job,
+            key: job,
+            task: task_kind(job),
+            level: Priority::Background,
+        };
+        schedules.set_runner(id, run.runner(Arc::clone(&scheduler)));
     }
     let token = background.token();
     let background = background.clone();
-    background.clone().spawn(async move {
+    background.clone().spawn("wanted.timers", async move {
         for (job, id, _, every) in TIMERS {
             let now = Timestamp::now();
             let first = match scheduler.store().latest_job(job, job).await {

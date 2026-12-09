@@ -224,6 +224,7 @@ POST /api/v1/admin/requests/{id}/decline admin
 POST /api/v1/admin/requests/{id}/search admin
 POST /api/v1/admin/roles admin
 POST /api/v1/admin/schedules/check admin
+POST /api/v1/admin/schedules/{id}/run admin
 POST /api/v1/admin/search/reindex admin
 POST /api/v1/admin/segments/detect admin
 POST /api/v1/admin/segments/files/{id}/resolve admin

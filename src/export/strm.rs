@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 use tokio::sync::Notify;
 
-use crate::admin::schedules::{Registry, RunStatus};
+use crate::admin::schedules::{Registry, RunError, RunStatus};
 use crate::admin::settings::workdir::{canonical_dir, contains, resolve_dir, LibraryRoots};
 use crate::platform::config::{Config, Resolved};
 use crate::platform::db::Db;
@@ -841,6 +841,33 @@ pub fn start_timer(
         true,
     );
     export.set_schedules(Arc::clone(&schedules));
+    {
+        let (export, scheduler) = (Arc::clone(&export), Arc::clone(&scheduler));
+        schedules.set_runner(
+            SCHEDULE_ID,
+            Arc::new(move |user| {
+                let (export, scheduler) = (Arc::clone(&export), Arc::clone(&scheduler));
+                Box::pin(async move {
+                    if !export.settings().enabled {
+                        return Err(RunError::Off(
+                            crate::platform::api::ErrorCode::ExportOff,
+                            "the .strm export is off; turn on KOWNIP_EXPORT_STRM_ENABLED first"
+                                .to_string(),
+                        ));
+                    }
+                    let (job, promoted) = export
+                        .request(&scheduler, &user)
+                        .await
+                        .map_err(RunError::failed)?;
+                    scheduler
+                        .promote(&job.id, Priority::Requested)
+                        .await
+                        .map_err(RunError::failed)?;
+                    Ok(vec![(job, promoted)])
+                })
+            }),
+        );
+    }
     pass_timer(export.wake_signal()).spawn(background, Some(schedules), move |_| {
         let export = Arc::clone(&export);
         let scheduler = Arc::clone(&scheduler);

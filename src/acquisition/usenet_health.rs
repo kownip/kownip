@@ -1344,7 +1344,14 @@ pub fn start_timer(
         &crate::schedule::Schedule::Every(EVERY),
         true,
     );
-    background.spawn(async move {
+    let run = crate::admin::schedules::OneTaskJob {
+        job: JOB,
+        key: JOB,
+        task: KIND,
+        level: Priority::Background,
+    };
+    schedules.set_runner(SCHEDULE_ID, run.runner(Arc::clone(&scheduler)));
+    background.spawn("usenet.health", async move {
         if let Err(e) = health.seed(Timestamp::now().0).await {
             tracing::warn!(error = %e, "usenet health: cannot seed");
         }

@@ -538,9 +538,21 @@ impl FastStart {
 
     /// Queues [`Self::wanted`]; returns how many tasks it asked for.
     pub async fn queue(&self, scheduler: &Arc<Scheduler>) -> Result<usize, String> {
+        let (n, _) = self.queue_as(scheduler, Priority::Background, "").await?;
+        Ok(n)
+    }
+
+    /// [`Self::queue`] at `priority` for `created_by`, with the job when
+    /// anything was wanted.
+    pub async fn queue_as(
+        &self,
+        scheduler: &Arc<Scheduler>,
+        priority: Priority,
+        created_by: &str,
+    ) -> Result<(usize, Option<(tasks::Job, bool)>), String> {
         let wanted = self.wanted().await?;
         if wanted.is_empty() {
-            return Ok(0);
+            return Ok((0, None));
         }
         let tasks: Vec<NewTask> = wanted
             .iter()
@@ -550,21 +562,21 @@ impl FastStart {
             })
             .collect();
         let n = tasks.len();
-        scheduler
+        let started = scheduler
             .start_job(
                 &JobSpec {
                     kind: JOB.to_string(),
                     key: JOB.to_string(),
                     subject: None,
-                    priority: Priority::Background,
-                    created_by: String::new(),
+                    priority,
+                    created_by: created_by.to_string(),
                     params: None,
                 },
                 tasks,
             )
             .await
             .map_err(|e| e.to_string())?;
-        Ok(n)
+        Ok((n, Some(started)))
     }
 
     /// Fetches ahead one file: checks the switches again (they may have
@@ -737,7 +749,23 @@ pub fn start_timer(
         &crate::schedule::Schedule::Every(every),
         true,
     );
-    background.spawn(async move {
+    {
+        let (fast, scheduler) = (Arc::clone(&fast), Arc::clone(&scheduler));
+        schedules.set_runner(
+            SCHEDULE_ID,
+            Arc::new(move |user| {
+                let (fast, scheduler) = (Arc::clone(&fast), Arc::clone(&scheduler));
+                Box::pin(async move {
+                    let (_, started) = fast
+                        .queue_as(&scheduler, Priority::Requested, &user)
+                        .await
+                        .map_err(crate::admin::schedules::RunError::Failed)?;
+                    Ok(started.into_iter().collect())
+                })
+            }),
+        );
+    }
+    background.spawn("fast_start", async move {
         let mut next = tokio::time::Instant::now() + timing.every;
         let mut quiet: Option<tokio::time::Instant> = None;
         let mut swept: Option<tokio::time::Instant> = None;
