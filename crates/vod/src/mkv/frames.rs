@@ -792,6 +792,73 @@ mod retime_tests {
         let idr_end = window(Some(0));
         assert_eq!(idr_end.total_duration, 57 - 24);
     }
+    /// Two late windows of one track: a CRA at 30 (lead 6) to an IDR at 57,
+    /// then that IDR to a CRA at 84. The first window's end lead is the
+    /// second window's start lead by the same rule (`LeadWalk`), so the
+    /// trimmed first window ends where the second one starts, and both are
+    /// where the whole-file parse decodes those keys (24 and 57).
+    #[test]
+    fn cra_to_idr_window_ends_where_the_next_window_starts() {
+        let track = |frames: &[(u64, bool)], end: u64| {
+            let mut tc = TrackParseCtx::default();
+            for &(n, key) in frames {
+                feed(&mut tc, n, key);
+            }
+            tc.gop.push(entry(end, -1));
+            update_frame_timestamps(&mut tc);
+            retime_presentations(&mut tc);
+            tc.end_tc = Some(end);
+            tc
+        };
+        let cra = [
+            (30, true),
+            (24, false),
+            (27, false),
+            (39, false),
+            (33, false),
+            (36, false),
+            (48, false),
+            (42, false),
+            (45, false),
+            (54, false),
+            (51, false),
+        ];
+        let idr = [
+            (57, true),
+            (63, false),
+            (60, false),
+            (69, false),
+            (66, false),
+            (75, false),
+            (72, false),
+            (81, false),
+            (78, false),
+        ];
+        let next = track(&idr, 84);
+        let next_start = next.first_timecode - open_gop_lead(&next);
+        assert_eq!(next_start, 57);
+        // As `peek_key_lead` reads it past the first window.
+        let mut walk = LeadWalk::new(idr[0].0);
+        for &(n, _) in &idr[1..] {
+            if !walk.next(n) {
+                break;
+            }
+        }
+        let end_lead = walk.lead();
+        assert_eq!(end_lead, open_gop_lead(&next));
+        let mut first = track(&cra, 57);
+        let start = first.first_timecode - open_gop_lead(&first);
+        assert_eq!(start, 24);
+        trim_open_gop_tail(&mut first, true, Some(end_lead));
+        assert_eq!(start + first.total_duration, next_start);
+        // With nothing read past the window (`end_lead` None), the estimate
+        // is the window's own last key's lead (the CRA's 6), not the IDR's:
+        // the window ends 6 early. Only a window parsed without the file at
+        // hand takes it; a served window always reads the end key.
+        let mut estimated = track(&cra, 57);
+        trim_open_gop_tail(&mut estimated, true, None);
+        assert_eq!(start + estimated.total_duration, next_start - 6);
+    }
     // TestRetimeOpenGOPBoundary and TestRetimeOrderedUnchanged.
     #[test]
     fn retime_open_gop_and_ordered() {
