@@ -337,8 +337,9 @@ async fn continue_watching_with_episodes() {
         })
         .await;
     }
-    env.items.remove_episode("gone"); // deleted from the catalog after progress
-                                      // The movie has card art; the episodes have none.
+    // Deleted from the catalog after progress.
+    env.items.remove_episode("gone");
+    // The movie has card art; the episodes have none.
     if let Some(m1) = env.items.movies.lock().expect("movies").get_mut("m1") {
         m1.library_id = "lib-movies".to_string();
         m1.genres = vec!["Drama".to_string()];
