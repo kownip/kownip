@@ -21,19 +21,18 @@ pub mod webapp;
 use std::sync::Arc;
 
 use axum::body::Body;
-use axum::extract::{Request, State};
+use axum::extract::{Path, Request, State};
 use axum::middleware::Next;
 use axum::response::Response;
-use http::{header, HeaderValue, StatusCode};
+use http::{header, HeaderMap, HeaderValue, StatusCode};
 use serde::{Deserialize, Serialize};
 
 use crate::accounts::{auth, preferences, users};
 use crate::platform::api::requestid::RequestId;
 use crate::platform::api::{self, Failure};
-use crate::platform::config::publicurl::Features;
 use crate::platform::db::Db;
 use crate::platform::http::client_addr::{self, TrustedProxies};
-use crate::platform::identity;
+use crate::platform::identity::{self, CurrentUser};
 use crate::platform::metrics::scrape::ScrapeAccess;
 use crate::platform::metrics::Registry;
 use crate::timestamp::Timestamp;
@@ -344,213 +343,74 @@ impl Server {
         let signin = Arc::clone(&deps.signin);
 
         // --- health, information and the contract ------------------------
-        let db = deps.db.clone();
-        add(&mut mux, "GET /healthz", Level::Public, move |_request| {
-            let db = db.clone();
-            async move { health(&db).await }
-        });
-        let name = Arc::clone(&deps.server_name);
-        let version = deps.version.clone();
-        let features = Arc::clone(&deps.signin);
+        routes(&mut mux, deps.db.clone()).add("GET /healthz", Level::Public, health);
         let signin_art = deps
             .catalog
             .clone()
             .map(|store| Arc::new(crate::catalog::signin_art::SigninArt::new(store)));
-        let art = signin_art.clone();
-        let attributions: Arc<Vec<String>> = Arc::new(deps.attributions.clone());
-        add(
-            &mut mux,
-            "GET /api/v1/server",
-            Level::Public,
-            move |_request| {
-                let name = Arc::clone(&name);
-                let version = version.clone();
-                let signin = Arc::clone(&features);
-                let art = art.clone();
-                let attributions = Arc::clone(&attributions);
-                async move {
-                    let info = signin_info(&signin, art.as_deref()).await;
-                    server_info(&name(), &version, signin.features(), info, &attributions)
-                }
-            },
-        );
+        let info = ServerInfo {
+            name: Arc::clone(&deps.server_name),
+            version: deps.version.clone(),
+            signin: Arc::clone(&deps.signin),
+            art: signin_art.clone(),
+            attributions: deps.attributions.clone(),
+        };
+        routes(&mut mux, Arc::new(info)).add("GET /api/v1/server", Level::Public, server_info);
         if let (Some(art), Some(store)) = (signin_art, deps.catalog.clone()) {
-            let browse = Arc::new(crate::catalog::browse::Handler::new(store, &deps.data_dir));
-            let signin = Arc::clone(&deps.signin);
-            add(
-                &mut mux,
+            let posters = SigninPosters {
+                art,
+                browse: crate::catalog::browse::Handler::new(store, &deps.data_dir),
+                signin: Arc::clone(&deps.signin),
+            };
+            routes(&mut mux, Arc::new(posters)).add(
                 "GET /images/signin/{slot}",
                 Level::Public,
-                move |request| {
-                    let art = Arc::clone(&art);
-                    let browse = Arc::clone(&browse);
-                    let artwork = signin.artwork();
-                    async move { signin_poster(&art, &browse, artwork, request).await }
-                },
+                signin_poster,
             );
         }
-        add(
-            &mut mux,
-            "GET /openapi.yaml",
-            Level::Admin,
-            |_request| async move {
-                serve_spec("application/yaml; charset=utf-8", openapi::YAML.as_bytes())
-            },
-        );
-        add(
-            &mut mux,
-            "GET /openapi.json",
-            Level::Admin,
-            |_request| async move {
-                match openapi::json() {
-                    Ok(json) => serve_spec("application/json; charset=utf-8", json),
-                    Err(e) => api::finish(Err(Failure::internal(SpecError(e)))),
-                }
-            },
-        );
-        let registry = Arc::clone(&deps.metrics);
-        let scrape = Arc::clone(&deps.scrape_access);
-        add(&mut mux, "GET /metrics", Level::Public, move |request| {
-            let registry = Arc::clone(&registry);
-            let is_admin =
-                identity::user_from(request.extensions()).is_some_and(|user| user.is_admin);
-            let allowed = scrape.allows(
-                is_admin,
-                client_addr::client_addr(&request),
-                request.headers(),
-            );
-            async move {
-                if !allowed {
-                    return api::write_error(api::no_endpoint().into());
-                }
-                let mut response = Response::new(Body::from(registry.render()));
-                response.headers_mut().insert(
-                    header::CONTENT_TYPE,
-                    HeaderValue::from_static(crate::platform::metrics::CONTENT_TYPE),
-                );
-                response
-            }
-        });
+        routes(&mut mux, ())
+            .add("GET /openapi.yaml", Level::Admin, spec_yaml)
+            .add("GET /openapi.json", Level::Admin, spec_json);
+        let scrape = Scrape {
+            registry: Arc::clone(&deps.metrics),
+            access: Arc::clone(&deps.scrape_access),
+        };
+        routes(&mut mux, scrape).add("GET /metrics", Level::Public, metrics);
 
         // --- sign-in -----------------------------------------------------
-        let auth_svc = Arc::clone(&deps.auth);
-        let login_signin = Arc::clone(&deps.signin);
-        add(
-            &mut mux,
-            "POST /api/v1/auth/login",
-            Level::Public,
-            move |request| {
-                let auth_svc = Arc::clone(&auth_svc);
-                let password_allowed = login_signin.password_allowed();
-                async move {
-                    if !password_allowed {
-                        return api::write_error(
-                            api::error(
-                                api::ErrorCode::PasswordSigninOff,
-                                "password sign-in is off; sign in with a passkey",
-                            )
-                            .into(),
-                        );
-                    }
-                    login(&auth_svc, request).await
-                }
-            },
-        );
-        let auth_svc = Arc::clone(&deps.auth);
-        add(
-            &mut mux,
-            "POST /api/v1/auth/logout",
-            Level::Public,
-            move |request| {
-                let auth_svc = Arc::clone(&auth_svc);
-                async move { logout(&auth_svc, request).await }
-            },
-        );
-        let auth_svc = Arc::clone(&deps.auth);
-        add(
-            &mut mux,
-            "GET /api/v1/auth/me",
-            Level::User,
-            move |request| {
-                let auth_svc = Arc::clone(&auth_svc);
-                async move { me(&auth_svc, request) }
-            },
-        );
-        let auth_svc = Arc::clone(&deps.auth);
-        add(
-            &mut mux,
-            "POST /api/v1/auth/password",
-            Level::User,
-            move |request| {
-                let auth_svc = Arc::clone(&auth_svc);
-                async move { password(&auth_svc, request).await }
-            },
-        );
-        let auth_svc = Arc::clone(&deps.auth);
-        add(
-            &mut mux,
-            "GET /api/v1/auth/setup",
-            Level::Public,
-            move |_request| {
-                let auth_svc = Arc::clone(&auth_svc);
-                async move { setup_state(&auth_svc).await }
-            },
-        );
-        let auth_svc = Arc::clone(&deps.auth);
-        add(
-            &mut mux,
-            "POST /api/v1/auth/setup",
-            Level::Public,
-            move |request| {
-                let auth_svc = Arc::clone(&auth_svc);
-                async move { setup(&auth_svc, request).await }
-            },
-        );
+        let accounts = Accounts {
+            auth: Arc::clone(&deps.auth),
+            signin: Arc::clone(&deps.signin),
+        };
+        routes(&mut mux, accounts)
+            .add("POST /api/v1/auth/login", Level::Public, login)
+            .add("POST /api/v1/auth/logout", Level::Public, logout)
+            .add("GET /api/v1/auth/me", Level::User, me)
+            .add("POST /api/v1/auth/password", Level::User, password)
+            .add("GET /api/v1/auth/setup", Level::Public, setup_state)
+            .add("POST /api/v1/auth/setup", Level::Public, setup);
         passkeys::routes(&mut mux, &deps);
         login_codes::routes(&mut mux, &deps);
         oidc::routes(&mut mux, &deps);
 
         // --- preferences -------------------------------------------------
-        let prefs = Arc::clone(&deps.preferences);
-        add(
-            &mut mux,
-            "GET /api/v1/me/preferences/{key}",
-            Level::User,
-            move |request| {
-                let prefs = Arc::clone(&prefs);
-                async move { preference_get(&prefs, request).await }
-            },
-        );
-        let prefs = Arc::clone(&deps.preferences);
-        add(
-            &mut mux,
-            "PUT /api/v1/me/preferences/{key}",
-            Level::User,
-            move |request| {
-                let prefs = Arc::clone(&prefs);
-                async move { preference_put(&prefs, request).await }
-            },
-        );
-        let prefs = Arc::clone(&deps.preferences);
-        add(
-            &mut mux,
-            "DELETE /api/v1/me/preferences/{key}",
-            Level::User,
-            move |request| {
-                let prefs = Arc::clone(&prefs);
-                async move { preference_delete(&prefs, request).await }
-            },
-        );
-        let prefs = Arc::clone(&deps.preferences);
-        add(
-            &mut mux,
-            "GET /api/v1/me/settings",
-            Level::User,
-            move |request| {
-                let prefs = Arc::clone(&prefs);
-                async move { settings_list(&prefs, request).await }
-            },
-        );
+        routes(&mut mux, Arc::clone(&deps.preferences))
+            .add(
+                "GET /api/v1/me/preferences/{key}",
+                Level::User,
+                preference_get,
+            )
+            .add(
+                "PUT /api/v1/me/preferences/{key}",
+                Level::User,
+                preference_put,
+            )
+            .add(
+                "DELETE /api/v1/me/preferences/{key}",
+                Level::User,
+                preference_delete,
+            )
+            .add("GET /api/v1/me/settings", Level::User, settings_list);
 
         // The catalog, browse, collections and libraries routes.
         if let Some(store) = deps.catalog.clone() {
@@ -806,12 +666,9 @@ impl Server {
 
         // Anything else under /api/ is a JSON 404, never an HTML page. The
         // mux answers a wrong method under /api/ the same way.
-        add(
-            &mut mux,
-            api::mux::API_PREFIX,
-            Level::Public,
-            |_request| async move { api::finish(Err(Failure::Api(api::no_endpoint()))) },
-        );
+        routes(&mut mux, ()).add(api::mux::API_PREFIX, Level::Public, || async {
+            Failure::Api(api::no_endpoint())
+        });
 
         Server {
             mux,
@@ -1568,23 +1425,22 @@ async fn authenticate(
 
 // --- health and information --------------------------------------------
 
-async fn health(db: &Db) -> Response {
+async fn health(State(db): State<Db>) -> Result<Response, Failure> {
     let ping = tokio::time::timeout(
         std::time::Duration::from_secs(2),
-        db.query("SELECT 1").fetch_one(db),
+        db.query("SELECT 1").fetch_one(&db),
     )
     .await;
     match ping {
-        Ok(Ok(_)) => api::write_json(StatusCode::OK, &StatusBody { status: "ok" }),
+        Ok(Ok(_)) => Ok(api::write_json(
+            StatusCode::OK,
+            &StatusBody { status: "ok" },
+        )),
         other => {
             if let Ok(Err(e)) = &other {
                 tracing::error!(error = %e, "health check: database");
             }
-            api::finish(Err(api::error(
-                api::ErrorCode::Unhealthy,
-                "database unavailable",
-            )
-            .into()))
+            Err(api::error(api::ErrorCode::Unhealthy, "database unavailable").into())
         }
     }
 }
@@ -1592,6 +1448,15 @@ async fn health(db: &Db) -> Response {
 #[derive(Serialize)]
 struct StatusBody {
     status: &'static str,
+}
+
+/// What `GET /api/v1/server` answers from.
+struct ServerInfo {
+    name: Arc<dyn Fn() -> String + Send + Sync>,
+    version: String,
+    signin: Arc<crate::accounts::signin::SignIn>,
+    art: Option<Arc<crate::catalog::signin_art::SigninArt>>,
+    attributions: Vec<String>,
 }
 
 #[derive(Serialize)]
@@ -1635,66 +1500,75 @@ async fn signin_info(
     }
 }
 
-fn server_info(
-    name: &str,
-    version: &str,
-    features: Features,
-    signin: SigninInfoBody,
-    attributions: &[String],
-) -> Response {
+async fn server_info(State(info): State<Arc<ServerInfo>>) -> Response {
+    let signin = signin_info(&info.signin, info.art.as_deref()).await;
     api::write_json(
         StatusCode::OK,
         &ServerInfoBody {
-            name: name.to_string(),
-            version: version.to_string(),
+            name: (info.name)(),
+            version: info.version.clone(),
             spec_version: SPEC_VERSION.to_string(),
             signin,
-            oidc_provider: features.oidc_provider,
-            attributions: attributions.to_vec(),
+            oidc_provider: info.signin.features().oidc_provider,
+            attributions: info.attributions.clone(),
         },
     )
+}
+
+/// What the sign-in posters are served from.
+struct SigninPosters {
+    art: Arc<crate::catalog::signin_art::SigninArt>,
+    browse: crate::catalog::browse::Handler,
+    signin: Arc<crate::accounts::signin::SignIn>,
 }
 
 /// `GET /images/signin/{slot}`: one poster of the sign-in pick. 404 unless
 /// the setting is posters and the pick is usable, so no other artwork is
 /// public.
 async fn signin_poster(
-    art: &crate::catalog::signin_art::SigninArt,
-    browse: &crate::catalog::browse::Handler,
-    artwork: crate::platform::config::SigninArtwork,
+    State(posters): State<Arc<SigninPosters>>,
     request: Request,
-) -> Response {
-    let not_found =
-        || api::write_error(api::error(api::ErrorCode::NotFound, "no such sign-in image").into());
-    if artwork != crate::platform::config::SigninArtwork::Posters {
-        return not_found();
+) -> Result<Response, Failure> {
+    let not_found = || {
+        Failure::Api(api::error(
+            api::ErrorCode::NotFound,
+            "no such sign-in image",
+        ))
+    };
+    if posters.signin.artwork() != crate::platform::config::SigninArtwork::Posters {
+        return Err(not_found());
     }
-    let Ok(slot) = request
+    let slot: usize = request
         .uri()
         .path()
         .rsplit('/')
         .next()
         .unwrap_or_default()
-        .parse::<usize>()
-    else {
-        return not_found();
-    };
-    let pick = art.pick().await;
+        .parse()
+        .map_err(|_| not_found())?;
+    let pick = posters.art.pick().await;
     if !pick.usable() {
-        return not_found();
+        return Err(not_found());
     }
-    let Some((kind, id)) = pick.owners.get(slot) else {
-        return not_found();
-    };
+    let (kind, id) = pick.owners.get(slot).ok_or_else(not_found)?;
     let kind = match kind.as_str() {
         "movie" => crate::catalog::OWNER_MOVIE,
         "series" => crate::catalog::OWNER_SERIES,
-        _ => return not_found(),
+        _ => return Err(not_found()),
     };
-    match browse.serve_poster_unchecked(request, kind, id).await {
-        Ok(response) => response,
-        Err(failure) => api::write_error(failure),
-    }
+    posters
+        .browse
+        .serve_poster_unchecked(request, kind, id)
+        .await
+}
+
+async fn spec_yaml() -> Response {
+    serve_spec("application/yaml; charset=utf-8", openapi::YAML.as_bytes())
+}
+
+async fn spec_json() -> Result<Response, Failure> {
+    let json = openapi::json().map_err(|e| Failure::internal(SpecError(e)))?;
+    Ok(serve_spec("application/json; charset=utf-8", json))
 }
 
 /// Serves one format of the contract with Go's headers.
@@ -1713,7 +1587,42 @@ fn serve_spec(content_type: &'static str, body: &[u8]) -> Response {
 #[error("openapi: {0}")]
 struct SpecError(String);
 
+/// What `GET /metrics` needs.
+#[derive(Clone)]
+struct Scrape {
+    registry: Arc<Registry>,
+    access: Arc<ScrapeAccess>,
+}
+
+async fn metrics(
+    State(scrape): State<Scrape>,
+    user: Option<CurrentUser>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let allowed = scrape.access.allows(
+        user.is_some_and(|CurrentUser(user)| user.is_admin),
+        client_addr::client_addr(&request),
+        request.headers(),
+    );
+    if !allowed {
+        return Err(api::no_endpoint().into());
+    }
+    let mut response = Response::new(Body::from(scrape.registry.render()));
+    response.headers_mut().insert(
+        header::CONTENT_TYPE,
+        HeaderValue::from_static(crate::platform::metrics::CONTENT_TYPE),
+    );
+    Ok(response)
+}
+
 // --- sign-in handlers --------------------------------------------------
+
+/// What the sign-in routes need.
+#[derive(Clone)]
+struct Accounts {
+    auth: Arc<auth::Service>,
+    signin: Arc<crate::accounts::signin::SignIn>,
+}
 
 #[derive(Deserialize)]
 struct LoginRequest {
@@ -1766,110 +1675,103 @@ fn login_response(result: auth::LoginResult) -> LoginResponse {
     }
 }
 
-async fn login(service: &auth::Service, request: Request) -> Response {
+/// The answer to a sign-in: the session as JSON and as a cookie.
+fn signed_in(service: &auth::Service, result: auth::LoginResult) -> Response {
+    let cookie = auth::session_cookie(
+        service.config().cookie_secure,
+        &result.token,
+        result.expires_at,
+    );
+    auth::with_set_cookie(
+        api::write_json(StatusCode::OK, &login_response(result)),
+        &cookie,
+    )
+}
+
+async fn login(
+    State(Accounts { auth, signin }): State<Accounts>,
+    request: Request,
+) -> Result<Response, Failure> {
+    if !signin.password_allowed() {
+        return Err(api::error(
+            api::ErrorCode::PasswordSigninOff,
+            "password sign-in is off; sign in with a passkey",
+        )
+        .into());
+    }
     let peer = client_addr::client_addr(&request);
-    let body: LoginRequest = match api::decode_json(request).await {
-        Ok(body) => body,
-        Err(failure) => return api::write_error(failure),
-    };
-    match service
+    let body: LoginRequest = api::decode_json(request).await?;
+    let result = auth
         .login_from(&body.username, &body.password, peer)
         .await
-    {
-        Ok(result) => {
-            let cookie = auth::session_cookie(
-                service.config().cookie_secure,
-                &result.token,
-                result.expires_at,
-            );
-            auth::with_set_cookie(
-                api::write_json(StatusCode::OK, &login_response(result)),
-                &cookie,
-            )
-        }
-        Err(auth::Error::TooManyAttempts(wait)) => api::write_error(auth::too_many_attempts(
-            wait,
-            "too many failed sign-in attempts; try again later",
-        )),
-        Err(auth::Error::Users(users::Error::InvalidCredentials)) => api::write_error(
-            api::error(
+        .map_err(|e| match e {
+            auth::Error::TooManyAttempts(wait) => {
+                auth::too_many_attempts(wait, "too many failed sign-in attempts; try again later")
+            }
+            auth::Error::Users(users::Error::InvalidCredentials) => api::error(
                 api::ErrorCode::InvalidCredentials,
                 "invalid username or password",
             )
             .into(),
-        ),
-        Err(e) => api::finish(Err(Failure::internal(e))),
-    }
+            e => Failure::internal(e),
+        })?;
+    Ok(signed_in(&auth, result))
 }
 
-async fn logout(service: &auth::Service, request: Request) -> Response {
-    let (token, _) = auth::token_from(request.headers());
+async fn logout(
+    State(Accounts { auth, .. }): State<Accounts>,
+    headers: HeaderMap,
+) -> Result<Response, Failure> {
+    let (token, _) = auth::token_from(&headers);
     if !token.is_empty() {
-        if let Err(e) = service.logout(&token).await {
-            if !matches!(e, auth::Error::Users(users::Error::NotFound)) {
-                return api::finish(Err(Failure::internal(e)));
-            }
+        match auth.logout(&token).await {
+            Ok(()) | Err(auth::Error::Users(users::Error::NotFound)) => {}
+            Err(e) => return Err(Failure::internal(e)),
         }
     }
-    let cookie = auth::clear_session_cookie(service.config().cookie_secure);
-    auth::with_set_cookie(auth::no_content(), &cookie)
+    let cookie = auth::clear_session_cookie(auth.config().cookie_secure);
+    Ok(auth::with_set_cookie(auth::no_content(), &cookie))
 }
 
-fn me(_service: &auth::Service, request: Request) -> Response {
-    match identity::user_from(request.extensions()) {
-        Some(user) => api::write_json(StatusCode::OK, &user_body_from_identity(user)),
-        None => api::finish(Err(api::error(
-            api::ErrorCode::Unauthenticated,
-            "sign in required",
-        )
-        .into())),
-    }
+async fn me(CurrentUser(user): CurrentUser) -> Response {
+    api::write_json(
+        StatusCode::OK,
+        &UserBody {
+            id: user.id,
+            username: user.username,
+            display_name: user.display_name,
+            is_admin: user.is_admin,
+        },
+    )
 }
 
-fn user_body_from_identity(user: &identity::User) -> UserBody {
-    UserBody {
-        id: user.id.clone(),
-        username: user.username.clone(),
-        display_name: user.display_name.clone(),
-        is_admin: user.is_admin,
-    }
-}
-
-async fn password(service: &auth::Service, request: Request) -> Response {
+async fn password(
+    State(Accounts { auth, .. }): State<Accounts>,
+    request: Request,
+) -> Result<Response, Failure> {
     let (token, _) = auth::token_from(request.headers());
-    let body: PasswordRequest = match api::decode_json(request).await {
-        Ok(body) => body,
-        Err(failure) => return api::write_error(failure),
-    };
-    match service
-        .change_password(&token, &body.current_password, &body.new_password)
+    let body: PasswordRequest = api::decode_json(request).await?;
+    auth.change_password(&token, &body.current_password, &body.new_password)
         .await
-    {
-        Ok(()) => auth::no_content(),
-        Err(auth::Error::TooManyAttempts(wait)) => api::write_error(auth::too_many_attempts(
-            wait,
-            "too many failed attempts; try again later",
-        )),
-        Err(auth::Error::Users(users::Error::NotFound)) => {
-            api::write_error(api::error(api::ErrorCode::Unauthenticated, "sign in required").into())
-        }
-        Err(auth::Error::Users(users::Error::InvalidCredentials)) => api::write_error(
-            api::error(
+        .map_err(|e| match e {
+            auth::Error::TooManyAttempts(wait) => {
+                auth::too_many_attempts(wait, "too many failed attempts; try again later")
+            }
+            auth::Error::Users(users::Error::NotFound) => identity::sign_in_required(),
+            auth::Error::Users(users::Error::InvalidCredentials) => api::error(
                 api::ErrorCode::InvalidCredentials,
                 "the current password is wrong",
             )
             .into(),
-        ),
-        Err(auth::Error::Users(e @ users::Error::InvalidPassword(_))) => api::write_error(
-            invalid_string(
+            auth::Error::Users(e @ users::Error::InvalidPassword(_)) => invalid_string(
                 "new_password",
                 api::ErrorCode::InvalidPassword,
                 e.to_string(),
             )
             .into(),
-        ),
-        Err(e) => api::finish(Err(Failure::internal(e))),
-    }
+            e => Failure::internal(e),
+        })?;
+    Ok(auth::no_content())
 }
 
 /// A 400 for a text field that breaks a users rule; the message says which.
@@ -2025,117 +1927,74 @@ fn dashboard_sources(
     }
 }
 
-async fn setup_state(service: &auth::Service) -> Response {
-    match service.needs_setup().await {
-        Ok(needs) => api::write_json(StatusCode::OK, &SetupStateBody { needs_setup: needs }),
-        Err(e) => api::finish(Err(Failure::internal(e))),
-    }
+async fn setup_state(State(Accounts { auth, .. }): State<Accounts>) -> Result<Response, Failure> {
+    let needs_setup = auth.needs_setup().await.map_err(Failure::internal)?;
+    Ok(api::write_json(
+        StatusCode::OK,
+        &SetupStateBody { needs_setup },
+    ))
 }
 
-async fn setup(service: &auth::Service, request: Request) -> Response {
-    let body: SetupRequest = match api::decode_json(request).await {
-        Ok(body) => body,
-        Err(failure) => return api::write_error(failure),
-    };
-    match service
+async fn setup(
+    State(Accounts { auth, .. }): State<Accounts>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let body: SetupRequest = api::decode_json(request).await?;
+    let result = auth
         .setup(&body.username, &body.display_name, &body.password)
         .await
-    {
-        Ok(result) => {
-            let cookie = auth::session_cookie(
-                service.config().cookie_secure,
-                &result.token,
-                result.expires_at,
-            );
-            auth::with_set_cookie(
-                api::write_json(StatusCode::OK, &login_response(result)),
-                &cookie,
-            )
-        }
-        Err(auth::Error::AlreadySetUp) => api::write_error(
-            api::conflict(
+        .map_err(|e| match e {
+            auth::Error::AlreadySetUp => api::conflict(
                 api::ErrorCode::AlreadySetUp,
                 "an administrator already exists",
             )
             .into(),
-        ),
-        Err(auth::Error::Users(e @ users::Error::InvalidUsername(_))) => api::write_error(
-            invalid_string("username", api::ErrorCode::InvalidUsername, e.to_string()).into(),
-        ),
-        Err(auth::Error::Users(e @ users::Error::InvalidPassword(_))) => api::write_error(
-            invalid_string("password", api::ErrorCode::InvalidPassword, e.to_string()).into(),
-        ),
-        Err(e) => api::finish(Err(Failure::internal(e))),
-    }
+            auth::Error::Users(e @ users::Error::InvalidUsername(_)) => {
+                invalid_string("username", api::ErrorCode::InvalidUsername, e.to_string()).into()
+            }
+            auth::Error::Users(e @ users::Error::InvalidPassword(_)) => {
+                invalid_string("password", api::ErrorCode::InvalidPassword, e.to_string()).into()
+            }
+            e => Failure::internal(e),
+        })?;
+    Ok(signed_in(&auth, result))
 }
 
 // --- preference handlers -----------------------------------------------
 
 use crate::accounts::preferences::Handler as Preferences;
 
-async fn preference_get(handler: &Preferences, request: Request) -> Response {
-    let Some(user) = current_user(&request) else {
-        return unauthenticated();
-    };
-    let key = path_param(&request, "key");
-    match handler.get(&user, &key).await {
-        Ok(response) => response,
-        Err(failure) => api::write_error(failure),
-    }
+async fn preference_get(
+    State(preferences): State<Arc<Preferences>>,
+    CurrentUser(user): CurrentUser,
+    Path(key): Path<String>,
+) -> Result<Response, Failure> {
+    preferences.get(&user, &key).await
 }
 
-async fn preference_put(handler: &Preferences, request: Request) -> Response {
-    let Some(user) = current_user(&request) else {
-        return unauthenticated();
-    };
-    let key = path_param(&request, "key");
-    let body = match api::read_request_body(request).await {
-        Ok(body) => body,
-        Err(failure) => return api::write_error(failure),
-    };
-    match handler.put(&user, &key, body).await {
-        Ok(response) => response,
-        Err(failure) => api::write_error(failure),
-    }
+async fn preference_put(
+    State(preferences): State<Arc<Preferences>>,
+    CurrentUser(user): CurrentUser,
+    Path(key): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let body = api::read_request_body(request).await?;
+    preferences.put(&user, &key, body).await
 }
 
-async fn preference_delete(handler: &Preferences, request: Request) -> Response {
-    let Some(user) = current_user(&request) else {
-        return unauthenticated();
-    };
-    let key = path_param(&request, "key");
-    match handler.delete(&user, &key).await {
-        Ok(response) => response,
-        Err(failure) => api::write_error(failure),
-    }
+async fn preference_delete(
+    State(preferences): State<Arc<Preferences>>,
+    CurrentUser(user): CurrentUser,
+    Path(key): Path<String>,
+) -> Result<Response, Failure> {
+    preferences.delete(&user, &key).await
 }
 
-async fn settings_list(handler: &Preferences, request: Request) -> Response {
-    let Some(user) = current_user(&request) else {
-        return unauthenticated();
-    };
-    match handler.list_settings(&user).await {
-        Ok(response) => response,
-        Err(failure) => api::write_error(failure),
-    }
-}
-
-fn current_user(request: &Request) -> Option<identity::User> {
-    identity::user_from(request.extensions()).cloned()
-}
-
-fn path_param(request: &Request, name: &str) -> String {
-    crate::http::path_value(request.extensions(), name)
-        .unwrap_or_default()
-        .to_string()
-}
-
-fn unauthenticated() -> Response {
-    api::finish(Err(api::error(
-        api::ErrorCode::Unauthenticated,
-        "sign in required",
-    )
-    .into()))
+async fn settings_list(
+    State(preferences): State<Arc<Preferences>>,
+    CurrentUser(user): CurrentUser,
+) -> Result<Response, Failure> {
+    preferences.list_settings(&user).await
 }
 
 #[cfg(test)]

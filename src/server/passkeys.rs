@@ -9,7 +9,7 @@ use axum::response::Response;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
-use super::{invalid_string, login_response, Deps, Level};
+use super::{invalid_string, signed_in, Deps, Level};
 use crate::accounts::passkeys::{self, Info};
 use crate::accounts::{auth, users};
 use crate::platform::api::{self, Failure};
@@ -255,15 +255,7 @@ async fn login_finish(State(ctx): State<Ctx>, request: Request) -> Result<Respon
         .issue_session(&user)
         .await
         .map_err(Failure::internal)?;
-    let cookie = auth::session_cookie(
-        ctx.auth.config().cookie_secure,
-        &result.token,
-        result.expires_at,
-    );
-    Ok(auth::with_set_cookie(
-        api::write_json(StatusCode::OK, &login_response(result)),
-        &cookie,
-    ))
+    Ok(signed_in(&ctx.auth, result))
 }
 
 async fn list_mine(

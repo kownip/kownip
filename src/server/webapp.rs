@@ -11,14 +11,14 @@
 use std::path::PathBuf;
 
 use axum::body::Body;
-use axum::extract::Request;
+use axum::extract::{Request, State};
 use axum::response::Response;
 use http::{header, HeaderValue, StatusCode};
 use tower::ServiceExt as _;
 use tower_http::services::ServeDir;
 
 use crate::platform::api;
-use crate::server::{add, Level};
+use crate::server::{self, Level};
 
 /// Registers the web app's routes when `dir` is set. An empty `dir` registers
 /// nothing, so a server without `KOWNIP_SERVER_WEB_DIR` is unchanged.
@@ -29,29 +29,27 @@ pub fn mount(mux: &mut api::Mux, dir: &str) {
     let files = ServeDir::new(PathBuf::from(dir))
         .precompressed_br()
         .precompressed_gzip();
-    add(mux, "GET /app/", Level::Public, move |request| {
-        let files = files.clone();
-        async move { serve(files, request).await }
-    });
-    add(mux, "GET /app", Level::Public, |_request| async move {
-        redirect(StatusCode::PERMANENT_REDIRECT, "/app/")
-    });
-    add(mux, "GET /", Level::Public, |_request| async move {
-        redirect(StatusCode::FOUND, "/app/")
-    });
-    add(mux, "GET /admin", Level::Public, |_request| async move {
-        redirect(StatusCode::PERMANENT_REDIRECT, "/app/#/admin/")
-    });
-    add(mux, "GET /admin/", Level::Public, |_request| async move {
-        redirect(StatusCode::PERMANENT_REDIRECT, "/app/#/admin/")
-    });
+    server::routes(mux, files)
+        .add("GET /app/", Level::Public, serve)
+        .add("GET /app", Level::Public, || async {
+            redirect(StatusCode::PERMANENT_REDIRECT, "/app/")
+        })
+        .add("GET /", Level::Public, || async {
+            redirect(StatusCode::FOUND, "/app/")
+        })
+        .add("GET /admin", Level::Public, to_admin)
+        .add("GET /admin/", Level::Public, to_admin);
+}
+
+async fn to_admin() -> Response {
+    redirect(StatusCode::PERMANENT_REDIRECT, "/app/#/admin/")
 }
 
 /// Serves one file under the web directory. Assets under `/app/assets/` have
 /// hashed names and are cached for a year; everything else is revalidated. A
 /// directory path without a trailing slash and `index.html` redirect, and a
 /// missing file is a bare 404 with no cache policy.
-async fn serve(files: ServeDir, request: Request) -> Response {
+async fn serve(State(files): State<ServeDir>, request: Request) -> Response {
     let (mut parts, body) = request.into_parts();
     let path = parts.uri.path().to_string();
     if path.ends_with("/index.html") {
