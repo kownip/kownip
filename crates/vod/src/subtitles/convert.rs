@@ -18,11 +18,11 @@ fn next_start(blocks: &[Block], i: usize) -> i64 {
 }
 fn cue_end(start: i64, duration: i64, next: i64) -> i64 {
     if duration > 0 {
-        start.wrapping_add(duration)
+        start + duration
     } else if next > start {
         next
     } else {
-        start.wrapping_add(2000)
+        start + 2000
     }
 }
 fn push(cues: &mut Vec<Cue>, start: i64, end: i64, settings: bool, payload: &[u8]) {
@@ -70,10 +70,17 @@ fn srt_text(raw: &[u8]) -> (Vec<u8>, bool) {
     let mut out = Vec::new();
     let mut settings = false;
     let mut i = 0;
+    // The last of each closing byte: no search starts after it.
+    let last = |byte| raw.iter().rposition(|&b| b == byte);
+    let (last_brace, last_angle) = (last(b'}'), last(b'>'));
+    let close = |i: usize, byte, last: Option<usize>| {
+        last.filter(|&last| last > i)
+            .and_then(|_| raw[i..].iter().position(|&b| b == byte))
+    };
     while i < raw.len() {
         match raw[i] {
             b'{' => {
-                if let Some(j) = raw[i..].iter().position(|&b| b == b'}') {
+                if let Some(j) = close(i, b'}', last_brace) {
                     if contains(&raw[i + 1..i + j], b"\\an8") {
                         settings = true;
                     }
@@ -84,7 +91,7 @@ fn srt_text(raw: &[u8]) -> (Vec<u8>, bool) {
                 }
             }
             b'<' => {
-                if let Some(j) = raw[i..].iter().position(|&b| b == b'>') {
+                if let Some(j) = close(i, b'>', last_angle) {
                     let tag = String::from_utf8_lossy(&raw[i + 1..i + j]);
                     let name = tag.split_whitespace().next().unwrap_or("").to_lowercase();
                     if matches!(name.as_str(), "i" | "/i" | "b" | "/b" | "u" | "/u") {
@@ -219,6 +226,10 @@ struct Event {
     order: i64,
     text: Vec<u8>,
 }
+/// The events of one track. A block has one line; a file can put 16 MB of
+/// shortest lines in it.
+const MAX_EVENTS: usize = 10 * super::MAX_CUES;
+
 pub fn from_ass_blocks(blocks: &[Block]) -> Doc {
     let mut events = Vec::new();
     for b in blocks {
@@ -236,6 +247,9 @@ pub fn from_ass_blocks(blocks: &[Block]) -> Doc {
             let fields: Vec<_> = line.splitn(9, |&c| c == b',').collect();
             if fields.len() != 9 || whitespace(fields[8]) {
                 continue;
+            }
+            if events.len() == MAX_EVENTS {
+                break;
             }
             let order = std::str::from_utf8(fields[0])
                 .ok()
@@ -302,6 +316,15 @@ mod tests {
             .is_empty());
         let doc = from_srt_blocks(&[block(0, 0, b"a"), block(1500, 0, b"b")]);
         assert_eq!((doc.cues[0].end_ms, doc.cues[1].end_ms), (1500, 3500));
+    }
+    /// 4 MB of open tags: a search from each to the end is 8e12 steps.
+    #[test]
+    fn open_tags_take_one_pass() {
+        let text = b"{<".repeat(2 << 20);
+        let start = std::time::Instant::now();
+        let doc = from_srt_blocks(&[block(0, 1000, &text)]);
+        assert_eq!(doc.cues[0].tail.len(), 1 + 5 * (2 << 20) + 2);
+        assert!(start.elapsed().as_secs() < 20);
     }
     #[test]
     fn ass_conversion() {

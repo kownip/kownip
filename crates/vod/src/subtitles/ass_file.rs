@@ -66,9 +66,8 @@ pub fn ass_events(blocks: &[Block]) -> Vec<u8> {
             block.start_ms.saturating_add(block.duration_ms)
         } else {
             starts
-                .iter()
+                .get(starts.partition_point(|&s| s <= block.start_ms))
                 .copied()
-                .find(|&s| s > block.start_ms)
                 .unwrap_or_else(|| block.start_ms.saturating_add(5000))
         };
         let data = normalized(&block.data);
