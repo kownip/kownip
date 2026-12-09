@@ -9,7 +9,6 @@ pub mod config;
 pub mod db;
 #[cfg(test)]
 pub mod golden;
-pub mod hooks;
 pub mod http;
 pub mod identity;
 pub mod languagecode;
