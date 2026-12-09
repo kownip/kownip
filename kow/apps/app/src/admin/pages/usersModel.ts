@@ -1,5 +1,5 @@
 import { ApiError, describeError } from '@kow/shared'
-import { PASSWORD_HINT, type Role, type User } from '../api/users'
+import { PASSWORD_HINT, type Role, type User } from '../api/queries/users'
 
 /** What a person can see: everything, some roles, or (moss denies by default) nothing yet. */
 export type Access =

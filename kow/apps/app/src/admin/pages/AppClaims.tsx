@@ -1,6 +1,6 @@
 import { useId, useState } from 'react'
 import { ErrorPanel } from '@kow/shared'
-import { useClaimsPreview, useOidcUsers, type OIDCClient } from '../api/oidc'
+import { useClaimsPreview, useOidcUsers, type OIDCClient } from '../api/queries/oidc'
 import { claimRows } from './appsModel'
 
 function Claims({ title, claims }: { title: string; claims: Record<string, unknown> }) {

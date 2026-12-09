@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { ApiError, Segmented, copyText, describeError } from '@kow/shared'
-import { createLoginCode, loginLink, type LoginCode, type User } from '../api/users'
+import { createLoginCode, loginLink, type LoginCode, type User } from '../api/queries/users'
 
 const EXPIRY: Record<string, number> = { '1 hour': 60, '24 hours': 24 * 60, '7 days': 7 * 24 * 60 }
 

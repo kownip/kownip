@@ -6,7 +6,7 @@ import {
   describeError, type MenuEntry,
 } from '@kow/shared'
 import { useAccessKeys, useCreateAccessKey, useRevokeAccessKey, type AccessKey, type AccessKeyCreated } from '../api/otherApps'
-import { useUserList } from '../api/users'
+import { useUserList } from '../api/queries/users'
 import { CopyButton } from '../components/CopyButton'
 import { DataTable, type DataTableColumn } from '../components/DataTable'
 import { Field, FormGroup, FormNotice } from '../components/ModalForm'

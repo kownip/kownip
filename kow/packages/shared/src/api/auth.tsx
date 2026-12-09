@@ -2,26 +2,21 @@
    token in the login response is ignored and nothing is kept in JS storage. AUTH.md has the contract for nip. */
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { request, setUnauthenticatedHandler } from './request'
+import { api, type ApiBody } from './client'
+import { setUnauthenticatedHandler } from './request'
 import type { components } from './schema'
 
 export type AuthUser = components['schemas']['User']
 
-export const getMe = () => request<AuthUser>('/api/v1/auth/me')
-export const login = (username: string, password: string) =>
-  request<components['schemas']['LoginResponse']>('/api/v1/auth/login', { method: 'POST', body: { username, password } })
-export const getSetup = () => request<{ needs_setup: boolean }>('/api/v1/auth/setup')
-export interface SetupBody {
-  username: string
-  display_name: string
-  password: string
-}
-export const setup = (body: SetupBody) =>
-  request<components['schemas']['LoginResponse']>('/api/v1/auth/setup', { method: 'POST', body })
+export const getMe = () => api.get('/api/v1/auth/me')
+export const login = (username: string, password: string) => api.post('/api/v1/auth/login', { body: { username, password } })
+export const getSetup = () => api.get('/api/v1/auth/setup')
+export type SetupBody = ApiBody<'post', '/api/v1/auth/setup'>
+export const setup = (body: SetupBody) => api.post('/api/v1/auth/setup', { body })
 /** Needs the current password; the server ends every other session and keeps this one. */
 export const changePassword = (current_password: string, new_password: string) =>
-  request<void>('/api/v1/auth/password', { method: 'POST', body: { current_password, new_password } })
-export const logout = () => request<void>('/api/v1/auth/logout', { method: 'POST' })
+  api.post('/api/v1/auth/password', { body: { current_password, new_password } })
+export const logout = () => api.post('/api/v1/auth/logout')
 
 export type AuthState =
   | { status: 'loading' }

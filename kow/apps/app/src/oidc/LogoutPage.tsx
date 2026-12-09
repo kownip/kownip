@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { Link, useParams } from 'react-router'
 import { ApiError, AuthCard, AuthPending, describeError, useAuth } from '@kow/shared'
-import { completeLogout, loadLogout } from './api'
+import { completeLogout, loadLogout } from '../queries/oidc'
 import { safeRedirect } from './handoff'
 
 type Phase = { name: 'loading' } | { name: 'expired' } | { name: 'failed'; message: string } | { name: 'ready'; client: string | null } | { name: 'sending'; client: string | null }

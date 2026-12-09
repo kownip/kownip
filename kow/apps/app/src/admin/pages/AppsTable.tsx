@@ -3,7 +3,7 @@ import { DataTable, type DataTableColumn } from '../components/DataTable'
 import { CopyButton } from '../components/CopyButton'
 import { Menu, type MenuEntry, DotsIcon } from '@kow/shared'
 import type { TablePrefsController } from '../components/tablePrefs'
-import type { OIDCClient, Role } from '../api/oidc'
+import type { OIDCClient, Role } from '../api/queries/oidc'
 import { DEFAULT_SORT, accessNames, day, sortValue, type SortKey } from './appsModel'
 
 export type AppColumnId = SortKey | 'client_id' | 'act'

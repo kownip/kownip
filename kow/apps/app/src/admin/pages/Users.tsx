@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { useMe, useRoles, useUpdateUser, useUsers, type UserPatch } from '../api/users'
+import { useMe, useRoles, useUpdateUser, useUsers, type UserPatch } from '../api/queries/users'
 import {
   ConfirmDialog,
   Menu,

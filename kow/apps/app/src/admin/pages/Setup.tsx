@@ -2,7 +2,7 @@ import { useState, type FormEvent } from 'react'
 import { Navigate, useNavigate } from 'react-router'
 import { useAuth, useNeedsSetup, ApiError, describeError, AuthCard, AuthField, AuthPending } from '@kow/shared'
 import { Navigate as AdminNavigate } from '../router'
-import { PASSWORD_MAX_BYTES, PASSWORD_MIN, USERNAME_RULE } from '../api/users'
+import { PASSWORD_MAX_BYTES, PASSWORD_MIN, USERNAME_RULE } from '../api/queries/users'
 import './pages.css'
 
 /** The rules the server states, checked first so a typo costs no request. One line, or null when it is fine. */

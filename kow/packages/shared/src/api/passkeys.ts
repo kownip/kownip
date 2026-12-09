@@ -1,15 +1,14 @@
 /* Passkeys and one-time login codes (`/api/v1/auth/passkey*`, `/api/v1/me/passkeys`, `/api/v1/auth/login-code`). */
 import { useQuery } from '@tanstack/react-query'
 import { describeError } from './errors'
-import { ApiError, request } from './request'
+import { api } from './client'
+import { ApiError } from './request'
 import type { components } from './schema'
-import { createCredential, getCredential, isCancel, type OptionsJson } from './webauthn'
+import { createCredential, getCredential, isCancel, type CredentialJson, type OptionsJson } from './webauthn'
 import type { AuthUser } from './auth'
 import { serverInfoQuery } from './queries/serverInfo'
 
 export type Passkey = components['schemas']['Passkey']
-export type PasskeyCeremony = components['schemas']['PasskeyCeremony']
-type LoginResponse = components['schemas']['LoginResponse']
 export type ServerInfo = components['schemas']['ServerInfo']
 
 /** The sign-in methods the server offers. Undefined while moss has not answered. A reply with no `signin` (an older
@@ -27,18 +26,18 @@ export function useServerInfo() {
   return useQuery(serverInfoQuery())
 }
 
-const post = <T,>(path: string, body?: unknown) => request<T>(path, { method: 'POST', body })
+/** Spec gap: `credential` is an object of any shape, and the generated type is an object without fields. */
+const credentialBody = (credential: CredentialJson) => credential as Record<string, never>
 
-export const startPasskeySignIn = () => post<PasskeyCeremony>('/api/v1/auth/passkey/start')
-export const finishPasskeySignIn = (ceremony_id: string, credential: unknown) =>
-  post<LoginResponse>('/api/v1/auth/passkey/finish', { ceremony_id, credential })
-export const redeemLoginCode = (code: string) => post<LoginResponse>('/api/v1/auth/login-code', { code })
+export const startPasskeySignIn = () => api.post('/api/v1/auth/passkey/start')
+export const finishPasskeySignIn = (ceremony_id: string, credential: CredentialJson) =>
+  api.post('/api/v1/auth/passkey/finish', { body: { ceremony_id, credential: credentialBody(credential) } })
+export const redeemLoginCode = (code: string) => api.post('/api/v1/auth/login-code', { body: { code } })
 
-export const listMyPasskeys = () => request<{ items: Passkey[]; has_password: boolean }>('/api/v1/me/passkeys')
-export const renamePasskey = (id: string, name: string) =>
-  request<Passkey>(`/api/v1/me/passkeys/${encodeURIComponent(id)}`, { method: 'PATCH', body: { name } })
-export const deletePasskey = (id: string) => request<void>(`/api/v1/me/passkeys/${encodeURIComponent(id)}`, { method: 'DELETE' })
-export const removeMyPassword = () => request<void>('/api/v1/auth/password', { method: 'DELETE' })
+export const listMyPasskeys = () => api.get('/api/v1/me/passkeys')
+export const renamePasskey = (id: string, name: string) => api.patch('/api/v1/me/passkeys/{id}', { path: { id }, body: { name } })
+export const deletePasskey = (id: string) => api.delete('/api/v1/me/passkeys/{id}', { path: { id } })
+export const removeMyPassword = () => api.delete('/api/v1/auth/password')
 
 /** The name a passkey gets when the person gives none. */
 export const defaultPasskeyName = () => `Passkey ${new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}`
@@ -57,10 +56,12 @@ export async function signInWithPasskey(
 
 /** Runs a whole registration. Null when the person closed the prompt. */
 export async function registerPasskey(name: string): Promise<Passkey | null> {
-  const ceremony = await post<PasskeyCeremony>('/api/v1/auth/passkeys/register/start')
+  const ceremony = await api.post('/api/v1/auth/passkeys/register/start')
   const result = await createCredential(ceremony.options as OptionsJson)
   if (result.status === 'cancelled') return null
-  return post<Passkey>('/api/v1/auth/passkeys/register/finish', { ceremony_id: ceremony.ceremony_id, name: name.trim() || defaultPasskeyName(), credential: result.credential })
+  return api.post('/api/v1/auth/passkeys/register/finish', {
+    body: { ceremony_id: ceremony.ceremony_id, name: name.trim() || defaultPasskeyName(), credential: credentialBody(result.credential) },
+  })
 }
 
 /** One line for a failed passkey sign-in. `withPassword` is whether the page also takes a password. */

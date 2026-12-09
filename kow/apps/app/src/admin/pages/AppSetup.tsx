@@ -1,4 +1,4 @@
-import { useDiscovery, type OIDCClient } from '../api/oidc'
+import { useDiscovery, type OIDCClient } from '../api/queries/oidc'
 import { CopyButton } from '../components/CopyButton'
 
 function Value({ label, value }: { label: string; value: string | undefined }) {

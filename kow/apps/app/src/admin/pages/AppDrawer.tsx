@@ -1,6 +1,6 @@
 import { useId, useState, type FormEvent } from 'react'
 import { ConfirmDialog, Drawer, Select, Switch, TextInput } from '@kow/shared'
-import { useDeleteClient, useSaveClient, type OIDCClient, type Role } from '../api/oidc'
+import { useDeleteClient, useSaveClient, type OIDCClient, type Role } from '../api/queries/oidc'
 import {
   ACCESS_MAX, ACCESS_MIN, REFRESH_MAX, REFRESH_MIN, TTL_UNITS, draftOf, inputOf, refusalFor, ttlText,
   type Draft, type FieldName, type Refusal, type Ttl,

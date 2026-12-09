@@ -2,9 +2,7 @@ import { useMemo, useState } from 'react'
 import {
   ConfirmDialog, ErrorPanel, Menu, Panel, useToast, AddIcon, GearIcon, KeyIcon, RefreshIcon, type MenuEntry, EmptyState, PageHeader
 } from '@kow/shared'
-import {
-  isProviderOff, useDeleteClient, useOidcClients, useOidcRoles, useProviderOn, useRotateKey, type OIDCClient,
-} from '../api/oidc'
+import { isProviderOff, useDeleteClient, useOidcClients, useOidcRoles, useProviderOn, useRotateKey, type OIDCClient } from '../api/queries/oidc'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
 import { ADMIN_TABLES } from '../storageKeys'
 import { APPS_PATH } from '../components/navItems'
