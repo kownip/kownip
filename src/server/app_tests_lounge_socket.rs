@@ -296,6 +296,22 @@ async fn the_origin_must_be_the_servers_own() {
     }
 }
 
+/// A request that asks for no upgrade gets the answer of the checks first.
+#[tokio::test]
+async fn the_room_is_checked_before_the_upgrade() {
+    let fx = fixture().await;
+    let get = async |room: &str| {
+        let path = format!("/api/v1/lounges/{room}/ws");
+        let (status, body, _) = fx._env.call(http::Method::GET, &path, None).await;
+        (status, body)
+    };
+    let (status, body) = get("nope").await;
+    assert_eq!(status, 404, "{body}");
+    assert_eq!(body["error"]["details"]["resource"], "lounge_room");
+    let (status, body) = get(&fx.room).await;
+    assert_eq!(status, 400, "{body}");
+}
+
 #[test]
 fn origin_rule_compares_host_and_port() {
     let headers = |pairs: &[(&str, &str)]| {
