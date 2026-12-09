@@ -1,5 +1,5 @@
 // `#/lounge/:code`: a link to a room. It shows the room, and joins on one tap.
-import { useEffect, useState } from 'react'
+import { useEffect, useEffectEvent, useState } from 'react'
 import { useNavigate, useParams } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
 import { ApiError } from '@kow/shared'
@@ -19,17 +19,16 @@ export function JoinPage() {
   const trying = !!session.entered
   const [kept, setKept] = useState<string | null>(null)
   const error = lounge?.error ?? null
+  // The text of a failed join is kept here, because leaving the session clears the error in the room.
+  const [seen, setSeen] = useState<string | null>(null)
+  if (error !== seen) { setSeen(error); if (error) setKept(error) }
   const failure = error || kept ? joinErrorText(error ?? kept!) : preview.error ? joinErrorText(preview.error instanceof ApiError ? preview.error.code : 'unknown') : null
   // Once the room answers, the page is done: the player opens on top of it (LoungeBridge).
   const welcomed = !!lounge?.room
   useEffect(() => { if (welcomed) void navigate('/', { replace: true }) }, [welcomed, navigate])
   // A failed join closes the socket; leave the session so the person can try again.
-  // The text is kept here, because leaving the session clears the error in the room.
-  useEffect(() => {
-    if (!error) return
-    setKept(error) // eslint-disable-line react-hooks/set-state-in-effect -- a reaction to the room's answer
-    session.exit()
-  }, [error]) // eslint-disable-line react-hooks/exhaustive-deps -- once per error
+  const leave = useEffectEvent(() => session.exit())
+  useEffect(() => { if (error) leave() }, [error])
 
   return (
     <Frame title="Join a Lounge Room">

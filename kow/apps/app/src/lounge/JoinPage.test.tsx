@@ -57,6 +57,40 @@ test('a refused join shows the reason and ends the try', async () => {
   expect(session.exit).toHaveBeenCalled()
 })
 
+test('a refused join leaves the session once, its text stays when the error clears, and a new try can fail again', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => json(preview)))
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const exit = vi.fn()
+  const enter = vi.fn()
+  const entered = { id: 'r1', code: 'X' }
+  // The handlers are new on every render: the page must not answer the same error again.
+  const tree = (error: string | null, here: boolean) => (
+    <QueryClientProvider client={client}>
+      <SessionContext.Provider value={{ entered: here ? entered : null, enter: () => enter(), claim: () => {}, exit: () => exit(), farewell: null, clearFarewell: () => {} }}>
+        <LoungeContext.Provider value={here ? makeLounge({ error }) : null}>
+          <MemoryRouter initialEntries={['/lounge/X']}><Routes><Route path="/lounge/:code" element={<JoinPage />} /></Routes></MemoryRouter>
+        </LoungeContext.Provider>
+      </SessionContext.Provider>
+    </QueryClientProvider>
+  )
+  const view = render(tree(null, true))
+  await screen.findByText('Dune')
+  expect(exit).not.toHaveBeenCalled()
+  view.rerender(tree('full', true))
+  view.rerender(tree('full', true))
+  expect(exit).toHaveBeenCalledTimes(1)
+  view.rerender(tree(null, false))
+  expect(screen.getByRole('alert').textContent).toBe('This room is full.')
+  fireEvent.click(screen.getByRole('button', { name: 'Join room' }))
+  expect(enter).toHaveBeenCalledTimes(1)
+  expect(screen.queryByRole('alert')).toBeNull()
+  view.rerender(tree(null, true))
+  view.rerender(tree('full', true))
+  view.rerender(tree(null, false))
+  expect(screen.getByRole('alert').textContent).toBe('This room is full.')
+  expect(exit).toHaveBeenCalledTimes(2)
+})
+
 test('pending: the page says it waits for the host', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => json(preview)))
   mount({ session: { entered: { id: 'r1', code: 'X' } }, lounge: makeLounge({ pending: true }) })
