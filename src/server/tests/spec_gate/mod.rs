@@ -162,7 +162,7 @@ fn every_operation_is_covered() {
         if !got.iter().any(|status| *status < 400) {
             gaps.push(format!("{op}: no request got a success answer"));
         }
-        for status in Spec::embedded().statuses(&method, &template) {
+        for status in Spec::embedded().statuses(&method, template) {
             if matches!(status, 400 | 401 | 403 | 404 | 409) && !got.contains(&status) {
                 gaps.push(format!("{op}: the documented {status} was never seen"));
             }
