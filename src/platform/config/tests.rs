@@ -973,13 +973,26 @@ fn still_settings_defaults_and_environment() {
 }
 
 #[test]
+fn a_saved_community_choice_survives_the_new_default() {
+    let home = TempDir::new().unwrap();
+    let off = load_with(&test_env(&[], home.path())).unwrap();
+    assert!(!off.segments_introdb && !off.segments_trust_community);
+    let stored: std::collections::HashMap<String, String> = [
+        ("KOWNIP_SEGMENTS_INTRODB".to_string(), "true".to_string()),
+        (
+            "KOWNIP_SEGMENTS_TRUST_COMMUNITY".to_string(),
+            "true".to_string(),
+        ),
+    ]
+    .into();
+    let on = super::apply_stored(&off, &stored).unwrap();
+    assert!(on.segments_introdb && on.segments_trust_community);
+}
+
+#[test]
 fn release_builds_keep_overflow_checks_in_vod() {
     // A dependency's own profile is ignored, so the manifest says it.
-    let manifest = include_str!("../../../Cargo.toml");
-    let section = manifest
-        .split("[profile.release.package.vod]")
-        .nth(1)
-        .and_then(|rest| rest.split("\n[").next())
-        .expect("a vod release profile");
-    assert!(section.contains("overflow-checks = true"), "{section}");
+    let manifest: toml::Table = include_str!("../../../Cargo.toml").parse().unwrap();
+    let vod = &manifest["profile"]["release"]["package"]["vod"];
+    assert_eq!(vod["overflow-checks"].as_bool(), Some(true));
 }
