@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { ApiError } from '@kow/shared'
 import { attachPlayback } from '../engine'
 import { PlayerController, type PlayerOptions } from './PlayerController'
 
@@ -48,20 +49,29 @@ class FakeVideo extends EventTarget {
 
 let vid: FakeVideo & { listeners: number }
 let saves: [number, number][]
+let notes: string[]
 let controller: PlayerController
 let detaches: number
+let fetch: ReturnType<typeof vi.fn<PlayerOptions['fetch']>>
+const answer = (url: string, o: object = {}) => ({ url, mode: 'remux', tracks: { audio: 1 }, ...o }) as unknown as Awaited<ReturnType<PlayerOptions['fetch']>>
 const make = (o: Partial<PlayerOptions> = {}) => {
-  controller = new PlayerController({ startMs: 0, save: (p, d) => saves.push([p, d]), ...o })
+  controller = new PlayerController({ startMs: 0, fetch, kindOf: async () => 'episode', notify: (t) => notes.push(t), save: (p, d) => saves.push([p, d]), ...o })
   controller.start(vid as unknown as HTMLVideoElement)
   return controller
 }
 const playing = () => { make(); void controller.play('user') }
+const flush = () => vi.advanceTimersByTimeAsync(0)
+/** The first stream is in. */
+const loaded = async (o: Partial<PlayerOptions> = {}) => { make(o); controller.begin({}); await flush() }
+const streams = () => vi.mocked(attachPlayback).mock.calls.map(([, src]) => src)
 
 beforeEach(() => {
   vi.useFakeTimers()
   vid = count(new FakeVideo())
   saves = []
+  notes = []
   detaches = 0
+  fetch = vi.fn(async () => answer('/a.m3u8'))
   vi.mocked(attachPlayback).mockReset().mockImplementation(() => () => { detaches++ })
 })
 afterEach(() => {
@@ -166,10 +176,11 @@ describe('snapshot', () => {
     expect(controller.timeline()).toBe(line)
   })
 
-  it('walks the phases: idle, loading, playing, paused, ended', () => {
+  it('walks the phases: idle, loading, playing, paused, ended, up next', async () => {
     make()
     expect(controller.snapshot().phase).toBe('idle')
-    controller.load('/a.m3u8', false)
+    controller.begin({})
+    await flush()
     expect(controller.snapshot().phase).toBe('loading')
     vid.fire('loadeddata')
     expect(controller.snapshot().phase).toBe('paused')
@@ -177,6 +188,14 @@ describe('snapshot', () => {
     expect(controller.snapshot().phase).toBe('playing')
     vid.fire('ended')
     expect(controller.snapshot().phase).toBe('ended')
+    controller.offerNext(true)
+    expect(controller.snapshot().phase).toBe('upnext')
+    controller.declineNext()
+    expect(controller.snapshot().phase).toBe('ended')
+    vid.paused = true
+    void controller.play('user') // played again: the next end offers it again
+    vid.fire('ended')
+    expect(controller.snapshot().phase).toBe('upnext')
   })
 })
 
@@ -188,33 +207,107 @@ describe('the stream', () => {
     expect(controller.timeline().length).toBe(600)
   })
 
-  it('a new stream goes on where the old one was, and plays only if it played', () => {
-    playing()
-    controller.load('/a.m3u8', false)
+  it('a new quality is a new stream that goes on where the old one was, and plays only if it played', async () => {
+    await loaded()
+    void controller.play('user')
     vid.currentTime = 42
-    controller.load('/b.m3u8', true)
+    fetch.mockResolvedValue(answer('/b.m3u8', { mode: 'transcode' }))
+    controller.setQuality('720p')
+    await flush()
+    expect(fetch).toHaveBeenLastCalledWith({ quality: '720p', subtitle: undefined, audio: undefined })
+    expect(streams()).toEqual(['/a.m3u8', '/b.m3u8'])
     vid.currentTime = 0
     vid.paused = true
     vid.fire('loadedmetadata')
     expect(vid.currentTime).toBe(42)
     expect(vid.play).toHaveBeenCalledTimes(2)
-    controller.load('/c.m3u8', true)
+    fetch.mockResolvedValue(answer('/c.m3u8', { mode: 'transcode' }))
+    controller.setQuality('480p')
+    await flush()
     controller.pauseLoading()
     vid.fire('loadedmetadata')
     expect(vid.play).toHaveBeenCalledTimes(2)
   })
 
-  it('a failure shows until a new stream or a retry', () => {
+  it('waits for the saved choices, which replace the choice where given', async () => {
+    make({ subtitle: { track: 1 } })
+    controller.setQuality('720p')
+    await flush()
+    expect(fetch).not.toHaveBeenCalled()
+    controller.begin({ audio: 'de' })
+    controller.begin({ audio: 'fr' }) // once
+    await flush()
+    expect(fetch.mock.calls).toEqual([[{ quality: '720p', subtitle: { track: 1 }, audio: 'de' }]])
+  })
+
+  it('a text subtitle swaps the subtitle and keeps the stream; a burned-in one is a new stream', async () => {
+    await loaded()
+    fetch.mockResolvedValue(answer('/a2.m3u8', { tracks: { audio: 1, subtitle: 3 }, subtitle: { format: 'vtt', segments: { playlist_url: '/s.m3u8', segment_url: '/s/{index}.vtt', first_index: 0, lookback_ms: 0 } } }))
+    controller.setSubtitle({ track: 2 }, 2)
+    await flush()
+    expect(streams()).toEqual(['/a.m3u8'])
+    expect(controller.snapshot()).toMatchObject({ activeSub: 3, subtitle: { format: 'vtt' } })
+    expect(notes).toEqual(['The server chose another subtitle track'])
+    fetch.mockResolvedValue(answer('/burn.m3u8', { mode: 'transcode', tracks: { audio: 1 } }))
+    controller.setSubtitle({ burn: 4 })
+    await flush()
+    expect(streams()).toEqual(['/a.m3u8', '/burn.m3u8'])
+    expect(controller.snapshot()).toMatchObject({ activeSub: 4, subtitle: null })
+  })
+
+  it('a change that fails or that the server cannot make keeps the stream and the old choice', async () => {
+    await loaded()
+    controller.setQuality('720p') // the server plays only the file as it is
+    await flush()
+    expect(controller.snapshot().choice.quality).toBe('original')
+    fetch.mockRejectedValue(new Error('down'))
+    controller.setAudio('de', 2)
+    await flush()
+    expect(controller.snapshot().choice.audio).toBeUndefined()
+    expect(streams()).toEqual(['/a.m3u8'])
+    expect(notes).toEqual(["This server can't change the quality", "Couldn't change the audio"])
+  })
+
+  it('a file moss declines as it is plays converted, and Original is no longer offered', async () => {
+    fetch.mockRejectedValueOnce(new ApiError(400, 'cannot_play', 'no'))
+    await loaded()
+    expect(fetch.mock.calls.map(([c]) => c.quality)).toEqual(['original', '1080p'])
+    expect(controller.snapshot()).toMatchObject({ noOriginal: true, choice: { quality: '1080p' } })
+    expect(streams()).toEqual(['/a.m3u8'])
+  })
+
+  it('a failure to start says why, tells the room, and Retry asks again', async () => {
+    const report = vi.fn()
+    fetch.mockRejectedValueOnce(new ApiError(503, 'source_unavailable', 'gone', { reason: 'engine_stopped' }))
     make()
-    controller.load('/a.m3u8', false)
+    controller.setReporter(report)
+    controller.begin({})
+    await flush()
+    const text = "The download engine that streams this episode isn't running. Try again after kownip restarts."
+    expect(controller.snapshot().failed).toEqual({ message: text })
+    expect(report).toHaveBeenCalledWith(text)
+    controller.retry()
+    expect(controller.snapshot()).toMatchObject({ failed: undefined, waiting: true })
+    await flush()
+    expect(streams()).toEqual(['/a.m3u8'])
     vid.error = { code: 4, message: '' } as MediaError
     vid.fire('error')
     expect(controller.snapshot().failed?.message).toMatch(/could not use this stream/)
-    controller.retry()
-    expect(controller.snapshot()).toMatchObject({ failed: undefined, waiting: true })
-    controller.fail({ message: 'no' })
-    controller.load('/b.m3u8', false)
-    expect(controller.snapshot().failed).toBeUndefined()
+  })
+
+  it('a file that moss prepares: asked again after Retry-After, and nothing more once disposed', async () => {
+    fetch.mockRejectedValue(new ApiError(503, 'preparing', 'Preparing', undefined, 5))
+    make()
+    controller.begin({})
+    await flush()
+    expect(controller.snapshot().preparing).toBe(true)
+    await vi.advanceTimersByTimeAsync(5000)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    controller.dispose()
+    expect(controller.snapshot().preparing).toBe(false)
+    expect(vi.getTimerCount()).toBe(0)
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(fetch).toHaveBeenCalledTimes(2)
   })
 
   it('the end of the hold plays only a picture that played before it, muted when the browser refuses the sound', async () => {
@@ -235,12 +328,12 @@ describe('the stream', () => {
 })
 
 describe('dispose', () => {
-  it('ends every listener and timer, and drops the stream', () => {
+  it('ends every listener and timer, and drops the stream', async () => {
     const doc = count(document)
     const win = count(window)
     const before = [doc.listeners, win.listeners]
-    playing()
-    controller.load('/a.m3u8', false)
+    await loaded()
+    void controller.play('user')
     vid.seekTo(5) // a save waits
     expect(vid.listeners).toBeGreaterThan(0)
     expect(vi.getTimerCount()).toBe(1)
@@ -253,14 +346,24 @@ describe('dispose', () => {
     expect(saves).toEqual([])
   })
 
-  it("strict mode's mount, unmount, mount leaves one engine and one set of listeners", () => {
-    make()
-    controller.load('/a.m3u8', false)
+  it("strict mode's mount, unmount, mount leaves one engine and one set of listeners", async () => {
+    await loaded()
     const listeners = vid.listeners
     controller.dispose()
     controller.start(vid as unknown as HTMLVideoElement)
     expect(vi.mocked(attachPlayback)).toHaveBeenCalledTimes(2)
     expect(detaches).toBe(1)
     expect(vid.listeners).toBe(listeners)
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('a request cut short by the unmount is asked again by the mount', async () => {
+    make()
+    controller.begin({})
+    controller.dispose()
+    controller.start(vid as unknown as HTMLVideoElement)
+    await flush()
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(streams()).toEqual(['/a.m3u8'])
   })
 })

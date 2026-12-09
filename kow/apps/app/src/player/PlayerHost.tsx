@@ -2,7 +2,7 @@ import { trackNote } from './trackNote'
 import { useContext, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import { matchPath, useLocation, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { ApiError, AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, OpenPlayerIcon, PauseIcon, PlayIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, Menu, Preview, QualityIcon, SubtitlesIcon, VolumeIcon, getConfig, usePhoneLayout } from '@kow/shared'
+import { AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, OpenPlayerIcon, PauseIcon, PlayIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, Menu, Preview, QualityIcon, SubtitlesIcon, VolumeIcon, usePhoneLayout } from '@kow/shared'
 import { KeyList } from '../help/KeyList'
 import { PROFILE, QUALITIES, requestPlayback, saveProgress, saveSubtitle, saveItemAudio, clearItemAudio, clearItemSubtitle, type Quality, type SubtitlePick } from '../title/playback'
 import { audioChoices, subtitleChoices } from '../title/specs'
@@ -14,12 +14,10 @@ import { UpNextPrompt } from './UpNextPrompt'
 import { clampBox, heightOf, sizeIndex, sizes, type Box } from './mini'
 import { useScrim } from './useScrim'
 import { PlayerController } from './controller/PlayerController'
-import { PREPARING_TEXT, PrepareAborted, PrepareTimeout, startWhenPrepared } from './preparing'
-import { isSourceUnavailable, sourceUnavailableText } from './sourceUnavailable'
+import { PREPARING_TEXT } from './preparing'
 import { Subtitles } from './subtitles/Subtitles'
 import { ManifestSubtitles } from './subtitles/ManifestSubtitles'
 import { isStreamSubtitle, streamTrackIndex } from './subtitles/streamTrack'
-import { absoluteSegments, type SubtitleSegments } from './subtitles/feed'
 import { fraction, nextSpeed, stamp } from './time'
 import { TransportContext, createLocalTransport } from './transport'
 import { useLounge } from '../lounge/useLounge'
@@ -54,9 +52,6 @@ const TALLY_FADE_MS = 220 // the total's fade-out (`--dur-base`)
 const LATE_MS = 700 // how long a shortcut's animations wait for the controls to come up (`--dur-base`), plus their own time
 
 /** What is playing. The id is moss's item id; the rest is what the page says about it. */
-/** The subtitle moss chose: a text track (ass, vtt) in segments, or a pgs track as one raw document. */
-interface ShownSubtitle { format: 'ass' | 'pgs' | 'vtt'; segments?: SubtitleSegments; url?: string }
-
 interface Session { id: string; title: string; sub: string; start: number; subtitle?: SubtitlePick }
 
 /** A round glass button: its own pane floating over the picture, never inside another glass. */
@@ -295,12 +290,15 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const roomSession = useLoungeSession()
   const driven = !lounge?.room || (sameId(lounge.room.item_id, session.id) && !roomSession.entered?.auto)
   const make = driven ? inRoom : createLocalTransport
-  const reportFailure = useRef(lounge?.reportFailure)
-  useEffect(() => { reportFailure.current = lounge?.reportFailure })
   // eslint-disable-next-line react-hooks/refs -- the local transport reads the ref only in a command; the room's driver also reads it here, to listen to the element of a player that is already open before any effect or command uses the transport
   const transport = useMemo(() => make(() => video.current), [make])
+  const [toast, setToast] = useState<string | undefined>(() => (session.start > 1000 ? `Resuming at ${stamp(session.start / 1000)}` : undefined))
   const [controller] = useState(() => new PlayerController({
     startMs: session.start,
+    subtitle: session.subtitle,
+    fetch: (choice) => requestPlayback(session.id, choice),
+    kindOf: () => queryClient.fetchQuery(filesQuery(session.id)).then((f) => f.kind, () => undefined),
+    notify: setToast,
     save: (positionMs, durationMs) => void saveProgress(session.id, positionMs, durationMs).then(() => {
       void queryClient.invalidateQueries({ queryKey: progressKeys.item(session.id) })
       void queryClient.invalidateQueries({ queryKey: seriesProgressKeys.all })
@@ -314,17 +312,20 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   }, [controller])
   const passOnly = !!lounge?.passOnly
   useEffect(() => { controller.setSaving(!passOnly) }, [controller, passOnly])
+  const reportFailure = lounge?.reportFailure
+  useEffect(() => { controller.setReporter(reportFailure) }, [controller, reportFailure])
   const snap = useSyncExternalStore(controller.subscribe, controller.snapshot)
-  const { playing, waiting, seeking, started, failed, muted } = snap
+  const { playing, waiting, seeking, started, failed, muted, preparing, stream, activeAudio, subtitle, activeSub } = snap
+  const { quality, audio: audioPick } = snap.choice
   useRoomPresence(session.id, driven)
 
   // Outside a Lounge Room an episode that ends offers the next one (in a room, moss runs Up Next).
   const playTitle = useRawPlay()
   const solo = !(driven && lounge?.room)
   const nextUp = useQuery({ queryKey: ['next-episode', session.id], queryFn: () => findNext(session.id), enabled: solo, staleTime: 60_000 })
+  const hasNext = solo && !!nextUp.data
+  useEffect(() => { controller.offerNext(hasNext) }, [controller, hasNext])
   const playNext = () => { const n = nextUp.data; if (n) { controller.save(); playTitle({ id: n.id, title: n.title, sub: n.sub }) } }
-  const [tries, setTries] = useState(0)
-  const [preparing, setPreparing] = useState(false) // moss answered `preparing`: the file's first probe still runs
   const loading = !started && !failed
   const tellLoading = useEffectEvent(onLoading)
   useEffect(() => { tellLoading(loading); return () => tellLoading(false) }, [loading])
@@ -354,41 +355,22 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const holding = roomHold && !holdOver
   const pouring = intro && started && settled && !holding
   const [speed, setSpeed] = useState(1)
-  // Quality and the subtitle track are choices of a playback request. A new quality is a new stream: the picture keeps playing the
-  // loaded one until the new one is ready, then picks up where it was. `applied` is what the loaded stream was asked for (null
-  // while none is), `handoff` is where to resume. A new subtitle track alone only swaps the subtitle: the stream plays on.
-  const [quality, setQuality] = useState<Quality>('original')
-  const [noOriginal, setNoOriginal] = useState(false) // moss declined the file as it is, so only converted streams are offered
-  const [pick, setPick] = useState<SubtitlePick | undefined>(session.subtitle) // the viewer's pick; until there is one, their saved settings decide
-  const [sessionSubtitle, setSessionSubtitle] = useState(session.subtitle)
-  if (session.subtitle !== sessionSubtitle) {
-    setSessionSubtitle(session.subtitle)
-    if (session.subtitle) setPick(session.subtitle)
-  }
-  const [audioPick, setAudioPick] = useState<string>() // the viewer's audio language; until there is one, their saved settings decide
-  const [stream, setStream] = useState<{ mode: 'remux' | 'transcode'; reason?: string; processing?: { video?: 'remux' | 'transcode'; audio?: 'remux' | 'transcode' } }>() // how moss is serving the loaded stream
-  const [activeAudio, setActiveAudio] = useState(0) // the number of the audio track moss chose for the loaded stream
-  const applied = useRef<{ quality: Quality; pick: SubtitlePick | undefined; audio: string | undefined } | null>(null)
-  const want = useRef<number | undefined>(undefined) // the track number the viewer picked, to tell when moss chose another one
-  const wantAudio = useRef<number | undefined>(undefined)
-  // The subtitle moss chose for this stream (null when it chose none), and the number of the track that shows (0 for none).
-  // A text track (ass, vtt) comes in segments; a pgs track is one raw document at `url`, which kow does not draw.
-  const [subtitle, setSubtitle] = useState<ShownSubtitle | null>(null)
-  const [activeSub, setActiveSub] = useState(0)
   const files = useQuery(filesQuery(session.id))
   const choices = subtitleChoices(files.data?.files.find((f) => f.playable) ?? files.data?.files[0])
   // No retry, as for the files: the stream waits for both, and it starts without a saved choice.
   const savedSubtitle = useQuery({ ...itemSubtitleQuery(session.id), retry: false })
   const savedAudio = useQuery({ ...itemAudioQuery(session.id), retry: false })
-  const [initialPick, setInitialPick] = useState(false)
-  // Once, when both saved choices and the current file have loaded.
-  if (!initialPick && !savedSubtitle.isPending && !savedAudio.isPending && !files.isPending) {
-    setInitialPick(true)
-    if (savedAudio.data) setAudioPick(savedAudio.data)
+  // Once, when both saved choices and the current file have loaded, the first stream is asked for.
+  const [initial, setInitial] = useState<{ audio?: string; subtitle?: SubtitlePick }>()
+  if (!initial && !savedSubtitle.isPending && !savedAudio.isPending && !files.isPending) {
     const saved = savedSubtitle.data
     const file = files.data?.files.find((f) => f.playable) ?? files.data?.files[0]
-    if (!session.subtitle && saved && ('off' in saved.pick || (file?.id === saved.fileId && choices.some((c) => ('track' in saved.pick && !c.picture && c.number === saved.pick.track) || ('burn' in saved.pick && c.picture && c.number === saved.pick.burn))))) setPick(saved.pick)
+    const fits = !session.subtitle && saved && ('off' in saved.pick || (file?.id === saved.fileId && choices.some((c) => ('track' in saved.pick && !c.picture && c.number === saved.pick.track) || ('burn' in saved.pick && c.picture && c.number === saved.pick.burn))))
+    setInitial({ audio: savedAudio.data ?? undefined, subtitle: fits ? saved.pick : undefined })
   }
+  useEffect(() => { if (initial) controller.begin(initial) }, [controller, initial])
+  // A new subtitle in the address (a Play with a track) is the viewer's pick.
+  useEffect(() => { if (session.subtitle) controller.setSubtitle(session.subtitle) }, [controller, session.subtitle])
 
   // Moss picks an audio track by language, so a track without one cannot be asked for. The menu shows only when there is a choice.
   const audios = audioChoices(files.data?.files.find((f) => f.playable) ?? files.data?.files[0])
@@ -400,7 +382,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const audioWhy = stream?.reason === 'codec_unsupported' && !fits(audioCodec, PROFILE.audio_codecs) ? `${audioCodec!.toUpperCase()} isn't supported` : undefined
   const videoNote = trackNote(stream, 'video', videoWhy)
   // A file this client cannot decode as it is has no Original to offer: moss converts it whatever the quality, so the menu starts at the presets.
-  const originalBlocked = noOriginal || stream?.reason === 'codec_unsupported' || !fits(videoCodec, PROFILE.video_codecs) || !fits(audioCodec, PROFILE.audio_codecs)
+  const originalBlocked = snap.noOriginal || stream?.reason === 'codec_unsupported' || !fits(videoCodec, PROFILE.video_codecs) || !fits(audioCodec, PROFILE.audio_codecs)
   const qualities = originalBlocked ? QUALITIES.filter((q) => q.id !== 'original') : QUALITIES
   // The stream moss converted without a preset is the top one on offer, so that is the entry the menu shows as playing.
   const shownQuality = originalBlocked && quality === 'original' ? qualities[0]?.id : quality
@@ -409,7 +391,6 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   // A pause brings the controls up.
   const [seenPlaying, setSeenPlaying] = useState(playing)
   if (playing !== seenPlaying) { setSeenPlaying(playing); if (!playing) setUp(true) }
-  const [toast, setToast] = useState<string | undefined>(() => (session.start > 1000 ? `Resuming at ${stamp(session.start / 1000)}` : undefined))
   // The room closed under this viewer (the host ended it, or they were removed): say so where they are looking. The
   // picture plays on solo.
   const farewell = useLoungeSession().farewell
@@ -433,84 +414,6 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const away = cast.wireless || nativeFull
   const textSubs = useMemo(() => subtitleChoices(file).filter((c) => !c.picture), [file])
   useStreamSubtitles(video, away, textSubs, subtitle ? activeSub : 0)
-  useEffect(() => {
-    const was = applied.current
-    if (!initialPick || (was && was.quality === quality && was.audio === audioPick && JSON.stringify(was.pick) === JSON.stringify(pick))) return
-    let live = true
-    const stop = new AbortController()
-    let told = false
-    const choice = { quality, subtitle: pick, audio: audioPick }
-    startWhenPrepared(() => requestPlayback(session.id, choice), stop.signal, () => {
-      setPreparing(true)
-      if (was && !told) setToast(PREPARING_TEXT) // a stream already plays: the loading screen is not up
-      told = true
-    })
-      .then((res) => {
-        if (!live) return
-        setPreparing(false)
-        // A new quality or a burned-in track is a new picture; a text document only swaps subtitles.
-        const burnOf = (p: SubtitlePick | undefined) => (p && 'burn' in p ? p.burn : undefined)
-        const restream = !was || was.quality !== quality || was.audio !== audioPick || burnOf(was.pick) !== burnOf(pick)
-        // With transcoding off the server plays the file as it is whatever was asked; keep the stream that is loaded.
-        if (was && was.quality !== quality && quality !== 'original' && res.mode === 'remux') {
-          setQuality(was.quality)
-          setToast("This server can't change the quality")
-          return
-        }
-        applied.current = { quality, pick, audio: audioPick }
-        setActiveAudio(res.tracks.audio)
-        setStream({ mode: res.mode, reason: res.transcode_reason, processing: res.processing })
-        if (wantAudio.current && wantAudio.current !== res.tracks.audio) setToast('The server chose another track in that language')
-        wantAudio.current = undefined
-        const base = getConfig().apiBase
-        const s = res.subtitle
-        setSubtitle(!s ? null : s.segments ? { format: s.format, segments: absoluteSegments(s.segments, base) } : { format: s.format, url: s.url === undefined ? undefined : `${base}${s.url}` })
-        const shown = res.tracks.subtitle ?? burnOf(pick) ?? 0
-        setActiveSub(shown)
-        if (want.current && want.current !== shown && burnOf(pick) === undefined) setToast(shown ? 'The server chose another subtitle track' : 'The server has no subtitles it can show for that track')
-        want.current = undefined
-        if (restream) controller.load(`${getConfig().apiBase}${res.url}`, !!was) // a new stream supersedes the error on the old one
-      })
-      .catch((err) => {
-        if (!live || err instanceof PrepareAborted) return
-        setPreparing(false)
-        if (!was) {
-          const code = err instanceof ApiError ? err.code : undefined
-          // Moss declined the file as it is: start a converted stream instead, and stop offering Original. If that is declined too, the
-          // error below says why.
-          if (code === 'cannot_play' && quality === 'original') {
-            setNoOriginal(true)
-            setQuality('1080p')
-            return
-          }
-          const fail = (message: string) => {
-            controller.fail({ message })
-            reportFailure.current?.(message)
-          }
-          // The file's source is gone or down: say why, as an episode or a film. The kind comes with the files, which
-          // are loaded or on their way. No retry: the source comes back only when someone acts.
-          if (isSourceUnavailable(err)) {
-            void queryClient.fetchQuery(filesQuery(session.id))
-              .then((f) => f.kind, () => undefined)
-              .then((kind) => { if (live) fail(sourceUnavailableText(err, kind)) })
-            return
-          }
-          fail(err instanceof PrepareTimeout ? err.message
-            : code === 'probe_failed' ? 'Failed to probe this file. Try again.'
-            : err instanceof ApiError && code === 'cannot_play' ? err.message
-            : "The server didn't start the stream. Check that it is reachable.")
-          return
-        }
-        setQuality(was.quality)
-        setPick(was.pick)
-        setAudioPick(was.audio)
-        wantAudio.current = undefined
-        setToast(was.quality !== quality ? "Couldn't change the quality" : was.audio !== audioPick ? "Couldn't change the audio" : "Couldn't change the subtitles")
-
-      })
-    return () => { live = false; stop.abort(); setPreparing(false) }
-  }, [session.id, tries, quality, pick, audioPick, initialPick, queryClient, controller])
-
   useEffect(() => {
     if (!intro) return
     const t = window.setTimeout(() => setSettled(true), TURN_MS)
@@ -640,27 +543,25 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   }
   const pickQuality = (q: Quality) => {
     if (q === quality || q === shownQuality) return
-    setQuality(q)
+    controller.setQuality(q)
   }
   const pickSub = (c: { number: number; language?: string; picture: boolean } | 'off') => {
     const n = c === 'off' ? 0 : c.number
-    want.current = n === activeSub ? undefined : n || undefined
     const next: SubtitlePick = c === 'off' ? { off: true } : c.picture ? { burn: c.number } : { track: c.number }
-    setPick(next)
+    controller.setSubtitle(next, n === activeSub ? undefined : n || undefined)
     void saveSubtitle(session.id, next, file?.id).then(() => queryClient.invalidateQueries({ queryKey: itemSubtitleKeys.one(session.id) })).catch(() => setToast("Couldn't save subtitle choice"))
   }
   const pickAudio = (a: { number: number; language: string }) => {
     if (a.number === activeAudio && audioPick === a.language) return
     void saveItemAudio(session.id, a.language).then(() => queryClient.invalidateQueries({ queryKey: itemAudioKeys.one(session.id) })).catch(() => setToast("Couldn't save audio choice"))
-    wantAudio.current = a.number
-    setAudioPick(a.language)
+    controller.setAudio(a.language, a.number)
   }
   const useDefaultAudio = () => {
-    setAudioPick(undefined)
+    controller.setAudio(undefined)
     void clearItemAudio(session.id).then(() => queryClient.invalidateQueries({ queryKey: itemAudioKeys.one(session.id) })).catch(() => setToast("Couldn't save audio choice"))
   }
   const useDefaultSubtitle = () => {
-    setPick(undefined)
+    controller.setSubtitle(undefined)
     void clearItemSubtitle(session.id).then(() => queryClient.invalidateQueries({ queryKey: itemSubtitleKeys.one(session.id) })).catch(() => setToast("Couldn't save subtitle choice"))
   }
   const minimize = () => { if (document.fullscreenElement) void document.exitFullscreen(); controller.save(); onMinimize() }
@@ -758,7 +659,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
             {phone && cast.can && <Btn label={cast.airplay ? 'AirPlay' : 'Cast'} className="pl-cast" on={cast.wireless} onClick={cast.open}><CastIcon /></Btn>}
           </div>
           {driven && <PlayerLounge />}
-          {solo && snap.ended && !snap.nextDeclined && nextUp.data && <UpNextPrompt key={nextUp.data.id} next={nextUp.data} onPlay={playNext} onCancel={() => controller.declineNext()} />}
+          {snap.phase === 'upnext' && nextUp.data && <UpNextPrompt key={nextUp.data.id} next={nextUp.data} onPlay={playNext} onCancel={() => controller.declineNext()} />}
 
           {hud && (
             <div className="kow-glass kow-glass--toast pl-hud" data-material="toast" data-done={hud.done || undefined} aria-hidden="true">
@@ -829,7 +730,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
           <div><h2>Can't play this</h2><p>{failed.message}</p>
             {failed.details && <details className="pl-error-details"><summary>Technical details</summary><p>{failed.details}</p></details>}
             <div className="pl-actions">
-              <button type="button" className="btn primary" onClick={() => { controller.retry(); applied.current = null; setTries((n) => n + 1) }}>Retry</button>
+              <button type="button" className="btn primary" onClick={() => controller.retry()}>Retry</button>
               <button type="button" className="btn" onClick={stop}>Close</button>
             </div>
           </div>
