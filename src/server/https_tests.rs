@@ -716,7 +716,7 @@ async fn the_plain_port_sends_its_clients_to_https() {
     let router = listeners.plain_router(&env.app, env.router());
     let to = |host: &str, path: &str| (308, format!("https://{host}:{port}{path}"));
 
-    for path in ["/app/?a=b%20c", "/api/v1/server", "/x/k/m/f.mkv", "/dav/"] {
+    for path in ["/app/?a=b%20c", "/api/v1/server", "/xx/", "/davx/"] {
         let got = plain(&router, PEER, "Media.test:8080", path).await;
         assert_eq!(got, to(HOST, path));
     }
@@ -734,6 +734,15 @@ async fn the_plain_port_sends_its_clients_to_https() {
     ] {
         let got = plain(&router, PEER, host, "//evil.test/").await;
         assert_eq!(got, (421, String::new()), "{host}");
+    }
+
+    // File links (`.strm` files hold them) and WebDAV are never redirected:
+    // players and WebDAV clients do not follow it. Whatever they answer, it is
+    // not a redirect.
+    for path in ["/x/k/m/f.mkv", "/dav", "/dav/", "/dav/library/"] {
+        let (status, location) = plain(&router, PEER, HOST, path).await;
+        assert!(status != 308 && status != 421, "{path}: {status}");
+        assert_eq!(location, "", "{path}");
     }
 
     // Health checks, this computer and a proxy that speaks HTTPS itself.

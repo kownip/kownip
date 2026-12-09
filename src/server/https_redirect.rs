@@ -38,13 +38,20 @@ impl Redirect {
         }
     }
 
-    /// Whether a request stays on the plain port: a health check, a client on
-    /// this computer, and a trusted proxy. The proxy speaks HTTPS to its
-    /// clients, and a redirect would send them back to it without end.
+    /// Whether a request stays on the plain port: a health check, the file
+    /// links (`/x/`, which `.strm` files hold) and the WebDAV share (`/dav`),
+    /// a client on this computer, and a trusted proxy. Players and WebDAV
+    /// clients do not follow a redirect, so a link written for them must
+    /// answer where it points. The proxy speaks HTTPS to its clients, and a
+    /// redirect would send them back to it without end.
     fn exempt(&self, request: &Request) -> bool {
         let peer = request.extensions().get::<ConnectInfo<SocketAddr>>();
         let peer = peer.map(|info| info.0.ip());
-        request.uri().path() == "/healthz"
+        let path = request.uri().path();
+        path == "/healthz"
+            || path.starts_with(crate::export::URL_PREFIX)
+            || path == crate::export::dav::PREFIX.trim_end_matches('/')
+            || path.starts_with(crate::export::dav::PREFIX)
             || peer.is_some_and(|ip| is_loopback(ip) || self.proxies.trusts(ip))
     }
 
