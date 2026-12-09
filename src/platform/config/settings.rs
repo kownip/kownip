@@ -1064,7 +1064,7 @@ fn registry() -> Vec<Setting> {
             "Requests need approval",
             "acquisition",
             SettingType::Enum,
-            "Whether a request from a user who is not an administrator waits for an administrator to approve it before moss searches; an administrator's request never waits.",
+            "Whether a request from a user who is not an administrator waits for an administrator to approve it before kownip searches; an administrator's request never waits.",
         )
         .default_value("true")
         .options(&["true", "false"])
@@ -1074,7 +1074,7 @@ fn registry() -> Vec<Setting> {
             "Write .strm files",
             "export",
             SettingType::Enum,
-            "Whether moss writes a .strm file for each library file into the export folder, so a media server such as Jellyfin, Emby or Kodi can play it through moss. Turning it off leaves the folder as it is.",
+            "Whether kownip writes a .strm file for each library file into the export folder, so a media server such as Jellyfin, Emby or Kodi can play it through kownip. Turning it off leaves the folder as it is.",
         )
         .default_value("false")
         .options(&["true", "false"])
@@ -1084,7 +1084,7 @@ fn registry() -> Vec<Setting> {
             "Export folder",
             "export",
             SettingType::Path,
-            "The absolute folder the .strm files go in. It must not be inside a library folder or the data folder, and no library folder may be inside it. moss only writes into an empty folder or one it made; changing it leaves the old folder as it is.",
+            "The absolute folder the .strm files go in. It must not be inside a library folder or the data folder, and no library folder may be inside it. kownip only writes into an empty folder or one it made; changing it leaves the old folder as it is.",
         )
         .writable(),
         setting(
@@ -1100,7 +1100,7 @@ fn registry() -> Vec<Setting> {
             "Export base URL",
             "export",
             SettingType::Str,
-            "The URL the .strm files start with, as the media server reaches moss. Empty uses the public URL.",
+            "The URL the .strm files start with, as the media server reaches kownip. Empty uses the public URL.",
         )
         .writable(),
         setting(
@@ -1108,7 +1108,7 @@ fn registry() -> Vec<Setting> {
             "Files to export",
             "export",
             SettingType::Enum,
-            "on_demand writes a .strm only for files moss streams on demand (Usenet, torrents); add the library folder and the export folder to one media server library. all writes one for every file, for a media server that cannot reach moss's disks.",
+            "on_demand writes a .strm only for files kownip streams on demand (Usenet, torrents); add the library folder and the export folder to one media server library. all writes one for every file, for a media server that cannot reach kownip's disks.",
         )
         .default_value("on_demand")
         .options(&["on_demand", "all"])
@@ -1118,7 +1118,7 @@ fn registry() -> Vec<Setting> {
             "WebDAV share",
             "export",
             SettingType::Enum,
-            "Whether moss serves the libraries as a read-only WebDAV share at <public URL>/dav/library/, for video players and file managers. Sign in with any user name and an access key's secret as the password; the share shows what the key's user may see. Use it over HTTPS only: over plain HTTP the secret crosses the network readable. Off, /dav/ does not exist.",
+            "Whether kownip serves the libraries as a read-only WebDAV share at <public URL>/dav/library/, for video players and file managers. Sign in with any user name and an access key's secret as the password; the share shows what the key's user may see. Use it over HTTPS only: over plain HTTP the secret crosses the network readable. Off, /dav/ does not exist.",
         )
         .default_value("false")
         .options(&["true", "false"])
@@ -1128,7 +1128,7 @@ fn registry() -> Vec<Setting> {
             "NFS export",
             "export",
             SettingType::Enum,
-            "Whether moss serves the libraries as a read-only NFSv3 export on 127.0.0.1, for a mount on this machine. It shows what the mount key's user may see. Turning it on needs a mount key; turning it off stops the listener and every connection at once.",
+            "Whether kownip serves the libraries as a read-only NFSv3 export on 127.0.0.1, for a mount on this machine. It shows what the mount key's user may see. Turning it on needs a mount key; turning it off stops the listener and every connection at once.",
         )
         .default_value("false")
         .options(&["true", "false"])

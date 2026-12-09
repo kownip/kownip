@@ -12684,7 +12684,7 @@ components:
           description: |
             Debug lines go to the stored log and `moss.log` until this UTC time
             (RFC 3339). A duration such as `1h` means that long from now and is
-            stored as the time it ends. An empty string turns it off; moss clears
+            stored as the time it ends. An empty string turns it off; kownip clears
             it once the time has passed. stderr keeps `KOWNIP_SERVER_LOG_LEVEL`.
         KOWNIP_TRANSCODE_MAX_STREAMS:
           type: [integer, "null"]
@@ -12854,7 +12854,7 @@ components:
         KOWNIP_EXPORT_MOUNT_PATH:
           type: [string, "null"]
           description: |
-            The folder moss mounts the library at, read-only, so apps on
+            The folder kownip mounts the library at, read-only, so apps on
             this computer (Plex, Jellyfin, a file manager) see it as files: the libraries the
             user of `KOWNIP_EXPORT_MOUNT_KEY` may see. Empty (the default)
             mounts nothing. Live: a new folder unmounts the old one and
@@ -12863,13 +12863,13 @@ components:
             folder or the data folder, and must be empty or already a kownip
             mount.
 
-            On macOS moss mounts its own NFS export, so the folder needs
+            On macOS kownip mounts its own NFS export, so the folder needs
             `KOWNIP_EXPORT_NFS_ENABLED` on as well as a key, and turning the
-            export off unmounts it; the folder must be owned by the user moss
+            export off unmounts it; the folder must be owned by the user kownip
             runs as (or be creatable in a folder that user owns), so a folder
-            in `/Volumes`, which root owns, is refused. On Linux moss serves
+            in `/Volumes`, which root owns, is refused. On Linux kownip serves
             the folder itself over FUSE (a build with the `fuse` feature), so
-            it needs a key but not the NFS export; when moss does not run as
+            it needs a key but not the NFS export; when kownip does not run as
             root the folder must be owned by its user, as on macOS. Setting a
             folder while something it needs is missing is `400
             invalid_value` naming what is missing. A Linux build without FUSE,
@@ -12963,7 +12963,7 @@ components:
         KOWNIP_ACQUISITION_REQUIRE_APPROVAL:
           type: [string, "null"]
           enum: ["true", "false", null]
-          description: Whether a request from a user who is not an administrator waits for an administrator to approve it before moss searches; an administrator's request never waits.
+          description: Whether a request from a user who is not an administrator waits for an administrator to approve it before kownip searches; an administrator's request never waits.
         KOWNIP_METADATA_STILLS:
           type: [string, "null"]
           enum: [all, "off", null]
