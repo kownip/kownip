@@ -60,6 +60,12 @@ harness = false
 [profile.release]
 debug = false
 
+# An unintended wrap is a panic (an error answer in moss), not a wrong offset
+# or size. Decided 2026-12-09 (V-N1). Cargo reads profiles only from the root
+# manifest, so moss sets the same line in its own Cargo.toml.
+[profile.release.package.vod]
+overflow-checks = true
+
 [profile.dev]
 # Line tables only: file:line backtraces without full debug info, which on
 # macOS kept every object file and grew target/ to tens of GB (2026-11-16).
