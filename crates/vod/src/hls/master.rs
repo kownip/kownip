@@ -211,16 +211,16 @@ fn stream(
 ) {
     let a = group.or(audio);
     if let Some(v) = video {
-        let mut rate = v.bitrate;
-        let mut avg = v.avg_bitrate;
+        let mut rate = v.bitrate as u64;
+        let mut avg = v.avg_bitrate as u64;
         if let Some(a) = a {
-            rate = rate.wrapping_add(a.bitrate);
+            rate += a.bitrate as u64;
             if avg != 0 {
-                avg = avg.wrapping_add(a.avg_bitrate);
+                avg += a.avg_bitrate as u64;
             }
         }
         if v.bandwidth_override != 0 {
-            rate = v.bandwidth_override as u32;
+            rate = v.bandwidth_override;
             avg = 0;
         }
         let (integer, fraction) = match v.timescale.checked_div(v.min_frame_duration) {

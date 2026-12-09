@@ -81,7 +81,8 @@ pub fn probe_bitrate(size: i64, duration_ms: u64) -> u64 {
     if size <= 0 || duration_ms == 0 {
         return 0;
     }
-    (size as u64).wrapping_mul(8).wrapping_mul(1000) / duration_ms
+    let rate = size as u128 * 8000 / duration_ms as u128;
+    u64::try_from(rate).unwrap_or(u64::MAX)
 }
 
 pub fn probe_track(index: usize, format: media::FormatId, track: &media::Track) -> Track {
@@ -256,7 +257,7 @@ pub fn extra_from_mkv(extra: &mkv::Extra) -> Extra {
                 // Matroska DateUTC counts nanoseconds from 2001-01-01T00:00:00Z
                 // (internal/mkv/extras.go extraDateEpoch), not from 1970.
                 format_rfc3339_utc(crate::gotime::Time::from_unix(
-                    978_307_200i64.wrapping_add(nanos.div_euclid(1_000_000_000)),
+                    978_307_200 + nanos.div_euclid(1_000_000_000),
                     nanos.rem_euclid(1_000_000_000),
                 ))
             })

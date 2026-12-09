@@ -4,11 +4,13 @@ use super::{
 };
 use crate::{
     codec,
-    error::Result,
+    error::{Error, Result},
     media::{self, CodecId, MediaType},
 };
 
 const HLS_DELAY_HALF: u64 = 63000 / 2;
+/// The most bytes of parameter sets that the key frames of one segment repeat.
+const MAX_PARAMETER_SET_BYTES: u64 = 64 << 20;
 const AUDIO_BUFFER_SIZE: usize = 15 * 184 + 170;
 
 pub struct InTrack<'a> {
@@ -38,7 +40,7 @@ fn add_stuffing(pkt: &mut Vec<u8>) {
     if pkt[3] & 0x20 != 0 {
         let base = 5 + pkt[4] as usize;
         pkt.splice(base..base, std::iter::repeat_n(0xff, stuff));
-        pkt[4] = pkt[4].wrapping_add(stuff as u8);
+        pkt[4] += stuff as u8;
     } else {
         let mut adaptation = Vec::with_capacity(stuff);
         adaptation.push((stuff - 1) as u8);
@@ -66,7 +68,7 @@ impl OutStream {
         if self.stream.pid == PCR_PID {
             pkt[3] |= 0x20;
             pkt.extend_from_slice(&[7, 0x10]);
-            write_pcr(&mut pkt, dts.wrapping_add(INITIAL_PCR));
+            write_pcr(&mut pkt, dts + INITIAL_PCR);
         }
         let flags = if video { 0xc0 } else { 0x80 };
         pkt.extend_from_slice(&[
@@ -80,9 +82,9 @@ impl OutStream {
             flags,
             if video { 10 } else { 5 },
         ]);
-        write_pts(&mut pkt, (flags >> 6) as u32, pts.wrapping_add(INITIAL_DTS));
+        write_pts(&mut pkt, (flags >> 6) as u32, pts + INITIAL_DTS);
         if video {
-            write_pts(&mut pkt, 1, dts.wrapping_add(INITIAL_DTS));
+            write_pts(&mut pkt, 1, dts + INITIAL_DTS);
         }
         let mut remaining = payload;
         while !remaining.is_empty() {
@@ -193,7 +195,12 @@ pub fn build_segment(tracks: &[InTrack<'_>], segment_index: u32) -> Result<Vec<u
     let mut enc = Vec::with_capacity(tracks.len());
     for (track, stream) in tracks.iter().zip(streams) {
         let annex = if track.info.media_type == MediaType::Video {
-            Some(AnnexB::new(&track.info)?)
+            let annex = AnnexB::new(&track.info)?;
+            let keys = track.frames.iter().filter(|f| f.key_frame != 0).count();
+            if (annex.extra_len() * keys) as u64 > MAX_PARAMETER_SET_BYTES {
+                return Err(Error::new("mpegts: the parameter sets are too large"));
+            }
+            Some(annex)
         } else {
             None
         };
@@ -224,8 +231,8 @@ pub fn build_segment(tracks: &[InTrack<'_>], segment_index: u32) -> Result<Vec<u
         let Some(i) = selected else { break };
         let f = &tracks[i].frames[indices[i]];
         let dts = next[i];
-        let pts = dts.wrapping_add(f.pts_delay as u64);
-        next[i] = next[i].wrapping_add(f.duration as u64);
+        let pts = dts + f.pts_delay as u64;
+        next[i] += f.duration as u64;
         indices[i] += 1;
         let last = indices[i] >= tracks[i].frames.len();
         if tracks[i].info.media_type == MediaType::Video {
@@ -234,7 +241,7 @@ pub fn build_segment(tracks: &[InTrack<'_>], segment_index: u32) -> Result<Vec<u
                     && tracks[j].info.media_type != MediaType::Video
                     && enc[j].has_group
                     && enc[j].flushed > 0
-                    && dts > enc[j].cur_dts.wrapping_add(HLS_DELAY_HALF)
+                    && dts > enc[j].cur_dts + HLS_DELAY_HALF
                 {
                     enc[j].flush_audio(&mut out, false);
                 }

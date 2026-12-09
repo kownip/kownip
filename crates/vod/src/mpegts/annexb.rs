@@ -49,6 +49,10 @@ impl AnnexB {
             extra,
         })
     }
+    /// The bytes of the parameter sets, which go before each key frame.
+    pub fn extra_len(&self) -> usize {
+        self.extra.len()
+    }
     pub fn transform(&self, frame: &[u8], key: bool) -> Result<Vec<u8>, Error> {
         let mut out = self.aud.to_vec();
         if key {

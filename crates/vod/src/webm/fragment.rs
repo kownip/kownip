@@ -7,16 +7,13 @@ pub struct FragmentParams<'a> {
     pub timescale: u32,
     pub read: &'a dyn Fn(&media::Frame) -> Result<Vec<u8>, Error>,
 }
-fn cluster_timecode(dts: u64, delay: u32, scale: u32) -> u64 {
-    media::rescale_time(dts.wrapping_add(delay as u64), scale, 1000)
-}
-fn block_timecode(dts: u64, delay: u32, scale: u32) -> i16 {
-    media::rescale_time(dts.wrapping_add(delay as u64), scale, 1000) as i16
+fn timecode(dts: u64, delay: u32, scale: u32) -> u64 {
+    media::rescale_time(dts + delay as u64, scale, 1000)
 }
 fn block_header(size: u32, time: i16, key: bool) -> Vec<u8> {
     let mut out = vec![];
     id(&mut out, SIMPLE_BLOCK);
-    num(&mut out, size.wrapping_add(4) as u64, 0);
+    num(&mut out, size as u64 + 4, 0);
     out.push(0x81);
     out.extend_from_slice(&time.to_be_bytes());
     out.push(if key { 0x80 } else { 0 });
@@ -32,23 +29,21 @@ pub fn assemble_fragment(p: &FragmentParams<'_>) -> Result<Vec<u8>, Error> {
     for f in p.frames {
         headers.push(block_header(
             f.size,
-            block_timecode(rel, f.pts_delay, p.timescale),
+            timecode(rel, f.pts_delay, p.timescale) as i16,
             f.key_frame != 0 || audio,
         ));
-        rel = rel.wrapping_add(f.duration as u64);
+        rel += f.duration as u64;
     }
-    let tc = cluster_timecode(
+    let tc = timecode(
         p.first_dts,
         p.frames.first().map_or(0, |f| f.pts_delay),
         p.timescale,
     );
-    let size = p
-        .frames
-        .iter()
-        .zip(&headers)
-        .fold((2 + uint_size(tc)) as u64, |s, (f, h)| {
-            s.wrapping_add(h.len() as u64).wrapping_add(f.size as u64)
-        });
+    let blocks = p.frames.iter().zip(&headers);
+    let size = (2 + uint_size(tc)) as u64
+        + blocks
+            .map(|(f, h)| h.len() as u64 + f.size as u64)
+            .sum::<u64>();
     let mut out = Vec::new();
     id(&mut out, CLUSTER);
     num(&mut out, size, 0);
@@ -173,7 +168,7 @@ mod tests {
         .unwrap();
         assert_eq!(body, [0x1f, 0x43, 0xb6, 0x75, 0x84, 0xe7, 0x82, 0x2e, 0xe0]);
         for (d, w) in [(360000, 4000), (0, 0), (1080000, 12000)] {
-            assert_eq!(cluster_timecode(d, 0, 90000), w);
+            assert_eq!(timecode(d, 0, 90000), w);
         }
     }
 }

@@ -104,8 +104,8 @@ pub fn parse_dts_core_header(frame: &[u8]) -> Result<DtsCoreHeader> {
         err: false,
     };
     bits.skip(1 + 5 + 1); // frame type, samples deficit, CRC present
-    let blocks = bits.get(7).wrapping_add(1);
-    let frame_size = bits.get(14).wrapping_add(1);
+    let blocks = bits.get(7) + 1;
+    let frame_size = bits.get(14) + 1;
     let amode = bits.get(6);
     let sfreq = bits.get(4);
     let rate = bits.get(5);
@@ -132,7 +132,7 @@ pub fn parse_dts_core_header(frame: &[u8]) -> Result<DtsCoreHeader> {
         channels,
         frame_size,
         bit_rate: DTS_BIT_RATES[rate as usize],
-        samples: blocks.wrapping_mul(32),
+        samples: blocks * 32,
     })
 }
 

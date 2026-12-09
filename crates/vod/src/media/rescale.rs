@@ -23,7 +23,7 @@ pub fn rescale_time(time: u64, cur_scale: u32, new_scale: u32) -> u64 {
 /// A frame table ends below 2^32 ms (see `timeline_exceeded`), so a time out of
 /// one always fits the result. `u64::MAX` is the end of an unbounded range, and
 /// stays it.
-fn mul_div(time: u64, mul: u32, add: u32, div: u32) -> u64 {
+pub(crate) fn mul_div(time: u64, mul: u32, add: u32, div: u32) -> u64 {
     if let Some(n) = time
         .checked_mul(mul as u64)
         .and_then(|n| n.checked_add(add as u64))

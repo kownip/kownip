@@ -27,7 +27,8 @@ fn opus_private(info: &media::MediaInfo) -> Vec<u8> {
         .audio
         .as_ref()
         .map_or((0, 0), |a| (a.channels, a.sample_rate));
-    let skip = (info.codec_delay.wrapping_mul(48000) / 1000000000) as u16;
+    let skip = u16::try_from(media::mul_div(info.codec_delay, 48000, 0, 1_000_000_000))
+        .unwrap_or(u16::MAX);
     let mut out = b"OpusHead".to_vec();
     out.extend_from_slice(&[1, channels as u8]);
     out.extend_from_slice(&skip.to_le_bytes());
