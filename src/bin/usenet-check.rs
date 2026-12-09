@@ -5,7 +5,8 @@
 //! usenet-check (<nzb path> | --file <catalog file id>) --db <moss.db>
 //!     [--connections N] [--all]
 //!
-//! It runs no migration and writes no rows. Use a copy of a live database. `--all` counts every missing segment; without it the
+//! It runs no migration and writes no rows. It reads the secret key from
+//! `secret.key` next to the database, as moss keeps it in its data directory. Use a copy of a live database. `--all` counts every missing segment; without it the
 //! check stops at the first.
 
 use std::process::ExitCode;
@@ -32,6 +33,19 @@ async fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    // The provider's password is sealed with the key file next to the
+    // database (`<data dir>/secret.key`).
+    let dir = std::path::Path::new(&cmd.db)
+        .parent()
+        .unwrap_or(std::path::Path::new("."));
+    match moss::platform::sealed::read_key(&moss::platform::sealed::key_path(dir)) {
+        Ok(Some(key)) => db.set_sealing_key(key),
+        Ok(None) => {}
+        Err(e) => {
+            eprintln!("{e}");
+            return ExitCode::FAILURE;
+        }
+    }
     match run(&cmd, &db).await {
         Ok(report) => {
             println!(

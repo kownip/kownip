@@ -1,0 +1,307 @@
+//! Secrets sealed at rest: indexer API keys and download-client passwords
+//! are stored encrypted (AES-256-GCM), with a key that is not in the
+//! database. A copy of the database alone (a backup, a stolen file, a
+//! Postgres dump) then holds no usable key or password.
+//!
+//! The key is 32 random bytes in `<data dir>/secret.key` (hex, mode 0600),
+//! created on the first start. A sealed value is text:
+//! `sealed:v1:` + base64url(nonce ‖ ciphertext ‖ tag). The row it belongs to
+//! (`table/id`) is the associated data, so a sealed value copied into
+//! another row does not open. A value without the prefix is a plain value
+//! from before sealing; [`reseal_all`] seals those once at start.
+
+use std::io::Write as _;
+use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
+use std::path::{Path, PathBuf};
+
+use aws_lc_rs::aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_256_GCM, NONCE_LEN};
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use base64::Engine as _;
+use thiserror::Error;
+
+use super::secrets::Secret;
+
+/// The key file's name in the data directory.
+pub const KEY_FILE: &str = "secret.key";
+
+/// The prefix of a sealed value.
+pub const PREFIX: &str = "sealed:v1:";
+
+const KEY_LEN: usize = 32;
+
+/// A sealing failure. No variant carries a secret or the key.
+#[derive(Debug, Clone, Error, PartialEq, Eq)]
+pub enum SealError {
+    /// The key file could not be read or written.
+    #[error("secret key {path}: {message}")]
+    KeyFile {
+        /// The key file.
+        path: String,
+        /// What went wrong.
+        message: String,
+    },
+    /// No key file, while the database holds sealed secrets: they cannot be
+    /// opened.
+    #[error(
+        "secret key {path} is missing, but the database holds secrets sealed with it; \
+         restore the key file that belongs to this database"
+    )]
+    KeyMissing {
+        /// The key file.
+        path: String,
+    },
+    /// A sealed value does not open with this key: another database's key,
+    /// or a damaged value.
+    #[error(
+        "the stored secret of {row} does not open with this secret key; \
+         restore the key file that belongs to this database, or enter the secret again"
+    )]
+    WrongKey {
+        /// `table/id`.
+        row: String,
+    },
+    /// No key is loaded on this database handle.
+    #[error("no secret key is loaded, so secrets cannot be stored or read")]
+    NoKey,
+}
+
+/// The key that seals and opens secrets.
+pub struct SealingKey {
+    key: LessSafeKey,
+}
+
+impl std::fmt::Debug for SealingKey {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SealingKey([redacted])")
+    }
+}
+
+impl SealingKey {
+    /// A key from 32 bytes.
+    pub fn from_bytes(bytes: &[u8; KEY_LEN]) -> SealingKey {
+        let unbound = UnboundKey::new(&AES_256_GCM, bytes).expect("a 32-byte AES-256 key");
+        SealingKey {
+            key: LessSafeKey::new(unbound),
+        }
+    }
+
+    /// A new random key.
+    pub fn generate() -> SealingKey {
+        SealingKey::from_bytes(&super::random::bytes::<KEY_LEN>())
+    }
+
+    /// `secret` sealed for the row `row` (`table/id`). An empty secret
+    /// stays empty: it means "not set", which the API shows anyway.
+    pub fn seal(&self, row: &str, secret: &Secret) -> String {
+        if !secret.is_set() {
+            return String::new();
+        }
+        let nonce_bytes = super::random::bytes::<NONCE_LEN>();
+        let mut buf = secret.reveal().as_bytes().to_vec();
+        self.key
+            .seal_in_place_append_tag(
+                Nonce::assume_unique_for_key(nonce_bytes),
+                Aad::from(row.as_bytes()),
+                &mut buf,
+            )
+            .expect("AES-GCM sealing of a short value");
+        let mut out = Vec::with_capacity(NONCE_LEN + buf.len());
+        out.extend_from_slice(&nonce_bytes);
+        out.extend_from_slice(&buf);
+        format!("{PREFIX}{}", URL_SAFE_NO_PAD.encode(out))
+    }
+
+    /// The secret in the stored text of row `row`: a sealed value opened,
+    /// a plain one (from before sealing) as it is.
+    pub fn open(&self, row: &str, stored: &str) -> Result<Secret, SealError> {
+        let Some(body) = stored.strip_prefix(PREFIX) else {
+            return Ok(Secret::new(stored));
+        };
+        let wrong = || SealError::WrongKey {
+            row: row.to_string(),
+        };
+        let raw = URL_SAFE_NO_PAD.decode(body).map_err(|_| wrong())?;
+        if raw.len() < NONCE_LEN {
+            return Err(wrong());
+        }
+        let (nonce, sealed) = raw.split_at(NONCE_LEN);
+        let nonce = Nonce::try_assume_unique_for_key(nonce).map_err(|_| wrong())?;
+        let mut buf = sealed.to_vec();
+        let plain = self
+            .key
+            .open_in_place(nonce, Aad::from(row.as_bytes()), &mut buf)
+            .map_err(|_| wrong())?;
+        let text = std::str::from_utf8(plain).map_err(|_| wrong())?;
+        Ok(Secret::new(text))
+    }
+}
+
+/// Whether `stored` is a sealed value.
+pub fn is_sealed(stored: &str) -> bool {
+    stored.starts_with(PREFIX)
+}
+
+/// The key file of the data directory `data_dir`.
+pub fn key_path(data_dir: &Path) -> PathBuf {
+    data_dir.join(KEY_FILE)
+}
+
+/// Reads the key file at `path`; `None` when there is none.
+pub fn read_key(path: &Path) -> Result<Option<SealingKey>, SealError> {
+    let fail = |message: String| SealError::KeyFile {
+        path: path.display().to_string(),
+        message,
+    };
+    let text = match std::fs::read_to_string(path) {
+        Ok(t) => t,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(fail(e.to_string())),
+    };
+    let bytes = hex::decode(text.trim()).map_err(|_| fail("not hex".into()))?;
+    let bytes: [u8; KEY_LEN] = bytes
+        .try_into()
+        .map_err(|_| fail(format!("not {KEY_LEN} bytes")))?;
+    if let Ok(meta) = std::fs::metadata(path) {
+        if meta.permissions().mode() & 0o077 != 0 {
+            tracing::warn!(
+                path = %path.display(),
+                "secret key: the file can be read by other users; set its mode to 0600"
+            );
+        }
+    }
+    Ok(Some(SealingKey::from_bytes(&bytes)))
+}
+
+/// Writes a new random key to `path` (mode 0600; never over an existing
+/// file) and returns it.
+pub fn create_key(path: &Path) -> Result<SealingKey, SealError> {
+    let fail = |message: String| SealError::KeyFile {
+        path: path.display().to_string(),
+        message,
+    };
+    let bytes = super::random::bytes::<KEY_LEN>();
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(path)
+        .map_err(|e| fail(e.to_string()))?;
+    let written = file
+        .write_all(format!("{}\n", hex::encode(bytes)).as_bytes())
+        .and_then(|()| file.sync_all());
+    if let Err(e) = written {
+        let _ = std::fs::remove_file(path);
+        return Err(fail(e.to_string()));
+    }
+    Ok(SealingKey::from_bytes(&bytes))
+}
+
+/// One table whose `secret` column is sealed.
+struct SealedTable {
+    name: &'static str,
+}
+
+/// The tables with a sealed `secret` column, keyed by `id`.
+const TABLES: [SealedTable; 2] = [
+    SealedTable { name: "indexers" },
+    SealedTable {
+        name: "download_clients",
+    },
+];
+
+/// The associated data of a row: `table/id`.
+pub fn row_label(table: &str, id: &str) -> String {
+    format!("{table}/{id}")
+}
+
+/// Whether any row of the sealed tables holds a sealed value.
+async fn any_sealed(db: &super::db::Db) -> Result<bool, String> {
+    for table in TABLES {
+        let rows = db
+            .query(&format!("SELECT secret FROM {}", table.name))
+            .fetch_all(db)
+            .await
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            let secret: String = row.get("secret").map_err(|e| e.to_string())?;
+            if is_sealed(&secret) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+/// Loads the key of `data_dir` (creating it on the first start) and puts it
+/// on `db`, then seals every plain secret left from before sealing. A
+/// sealed value that does not open stops the start with
+/// [`SealError::WrongKey`]: running on would lose the secrets.
+pub async fn install(db: &super::db::Db, data_dir: &Path) -> Result<(), String> {
+    let path = key_path(data_dir);
+    let key = match read_key(&path).map_err(|e| e.to_string())? {
+        Some(key) => key,
+        None => {
+            if any_sealed(db).await? {
+                return Err(SealError::KeyMissing {
+                    path: path.display().to_string(),
+                }
+                .to_string());
+            }
+            create_key(&path).map_err(|e| e.to_string())?
+        }
+    };
+    db.set_sealing_key(key);
+    let sealed = reseal_all(db).await?;
+    if sealed > 0 {
+        tracing::info!(count = sealed, "secrets: sealed the stored plain secrets");
+    }
+    Ok(())
+}
+
+/// Seals every plain secret in the sealed tables with `db`'s key and checks
+/// that every sealed one opens. Returns how many were sealed. Running it
+/// again seals nothing.
+pub async fn reseal_all(db: &super::db::Db) -> Result<usize, String> {
+    let key = db
+        .sealing_key()
+        .ok_or_else(|| SealError::NoKey.to_string())?;
+    let mut count = 0;
+    for table in TABLES {
+        let rows = db
+            .query(&format!("SELECT id, secret FROM {}", table.name))
+            .fetch_all(db)
+            .await
+            .map_err(|e| e.to_string())?;
+        for row in rows {
+            let id: String = row.get("id").map_err(|e| e.to_string())?;
+            let stored: String = row.get("secret").map_err(|e| e.to_string())?;
+            let label = row_label(table.name, &id);
+            if is_sealed(&stored) {
+                key.open(&label, &stored).map_err(|e| e.to_string())?;
+                continue;
+            }
+            if stored.is_empty() {
+                continue;
+            }
+            let sealed = key.seal(&label, &Secret::new(stored.clone()));
+            // Only a row still holding the plain value is changed, so a
+            // secret replaced meanwhile is not overwritten.
+            db.query(&format!(
+                "UPDATE {} SET secret = ? WHERE id = ? AND secret = ?",
+                table.name
+            ))
+            .bind(sealed)
+            .bind(id)
+            .bind(stored)
+            .execute(db)
+            .await
+            .map_err(|e| e.to_string())?;
+            count += 1;
+        }
+    }
+    Ok(count)
+}
+
+#[cfg(test)]
+#[path = "sealed_tests.rs"]
+mod tests;

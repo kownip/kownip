@@ -18,6 +18,7 @@ pub mod metrics;
 pub mod random;
 pub mod ratelimit;
 pub mod registry;
+pub mod sealed;
 pub mod secrets;
 pub mod tasks;
 #[cfg(test)]

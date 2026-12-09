@@ -2,6 +2,8 @@
 //!
 //! Indexers and clients share one layout: a JSON `body` of settings, a
 //! unique lower-case `name_key`, and a `secret` column the API never shows.
+//! The secret is sealed at rest (`platform::sealed`) with the key the
+//! database handle carries.
 
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -10,6 +12,7 @@ use thiserror::Error;
 use super::model::{ClientSettings, IndexerSettings, MappingSettings};
 use crate::indexer::Caps;
 use crate::platform::db::{self, Db, Row};
+use crate::platform::sealed::{self, SealError, SealingKey};
 use crate::platform::secrets::Secret;
 use crate::timestamp::Timestamp;
 
@@ -25,6 +28,9 @@ pub enum Error {
     /// The database failed.
     #[error(transparent)]
     Db(#[from] db::Error),
+    /// A stored secret could not be sealed or opened.
+    #[error("acquisition: {0}")]
+    Sealed(#[from] crate::platform::sealed::SealError),
     /// A stored body is not valid JSON for its type.
     #[error("acquisition: stored row {id}: {message}")]
     Corrupt {
@@ -120,25 +126,35 @@ fn match_key(m: &MappingSettings) -> String {
     format!("{}\n{remote}", m.host.trim().to_lowercase())
 }
 
-fn scan<T: DeserializeOwned>(row: &Row) -> Result<Stored<T>, Error> {
+fn scan<T: DeserializeOwned>(
+    row: &Row,
+    table: Table,
+    key: Option<&SealingKey>,
+) -> Result<Stored<T>, Error> {
     let id: String = row.get("id")?;
     let body: String = row.get("body")?;
     let settings = serde_json::from_str(&body).map_err(|e| Error::Corrupt {
         id: id.clone(),
         message: e.to_string(),
     })?;
-    let secret: String = row.get("secret")?;
+    let stored: String = row.get("secret")?;
+    let secret = match key {
+        Some(key) => key.open(&sealed::row_label(table.name(), &id), &stored)?,
+        None if sealed::is_sealed(&stored) => return Err(SealError::NoKey.into()),
+        // A plain value from before sealing reads as it is.
+        None => Secret::new(stored),
+    };
     Ok(Stored {
         id,
         settings,
-        secret: Secret::new(secret),
+        secret,
         created_at: Timestamp(row.get("created_at")?),
         updated_at: Timestamp(row.get("updated_at")?),
     })
 }
 
-fn scan_indexer(row: &Row) -> Result<StoredIndexer, Error> {
-    let stored = scan(row)?;
+fn scan_indexer(row: &Row, key: Option<&SealingKey>) -> Result<StoredIndexer, Error> {
+    let stored = scan(row, Table::Indexers, key)?;
     let caps: Option<String> = row.get("caps")?;
     // Caps that no longer read (an older layout) count as never read.
     let caps = caps.and_then(|c| serde_json::from_str(&c).ok());
@@ -167,6 +183,12 @@ impl Store {
     /// The database, for stores that sit beside this one.
     pub fn db(&self) -> Db {
         self.db.clone()
+    }
+
+    /// `secret` sealed for the row `id` of `table`.
+    fn seal(&self, table: Table, id: &str, secret: &Secret) -> Result<String, Error> {
+        let key = self.db.sealing_key().ok_or(SealError::NoKey)?;
+        Ok(key.seal(&sealed::row_label(table.name(), id), secret))
     }
 
     async fn rows(&self, table: Table) -> Result<Vec<Row>, Error> {
@@ -202,6 +224,7 @@ impl Store {
         now: Timestamp,
     ) -> Result<(), Error> {
         let body = serde_json::to_string(settings).expect("settings are JSON");
+        let secret = self.seal(table, id, secret)?;
         let sql = format!(
             "INSERT INTO {} (id, name_key, body, secret, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?)",
             table.name()
@@ -212,7 +235,7 @@ impl Store {
             .bind(id)
             .bind(name_key(name))
             .bind(body)
-            .bind(secret.reveal())
+            .bind(secret)
             .bind(now.0)
             .bind(now.0)
             .execute(&self.db)
@@ -240,6 +263,7 @@ impl Store {
         let caps = if clear_caps { ", caps = NULL" } else { "" };
         let result = match secret {
             Some(secret) => {
+                let secret = self.seal(table, id, secret)?;
                 let sql = format!(
                     "UPDATE {} SET name_key = ?, body = ?, secret = ?, updated_at = ?{caps} WHERE id = ?",
                     table.name()
@@ -248,7 +272,7 @@ impl Store {
                     .query(&sql)
                     .bind(name_key(name))
                     .bind(body)
-                    .bind(secret.reveal())
+                    .bind(secret)
                     .bind(now.0)
                     .bind(id)
                     .execute(&self.db)
@@ -290,12 +314,16 @@ impl Store {
     /// Every indexer, ordered by name.
     pub async fn list_indexers(&self) -> Result<Vec<StoredIndexer>, Error> {
         let rows = self.rows(Table::Indexers).await?;
-        rows.iter().map(scan_indexer).collect()
+        let key = self.db.sealing_key();
+        rows.iter()
+            .map(|r| scan_indexer(r, key.as_deref()))
+            .collect()
     }
 
     /// One indexer.
     pub async fn get_indexer(&self, id: &str) -> Result<StoredIndexer, Error> {
-        scan_indexer(&self.row(Table::Indexers, id).await?)
+        let key = self.db.sealing_key();
+        scan_indexer(&self.row(Table::Indexers, id).await?, key.as_deref())
     }
 
     /// Adds an indexer.
@@ -361,12 +389,20 @@ impl Store {
     /// Every download client, ordered by name.
     pub async fn list_clients(&self) -> Result<Vec<Stored<ClientSettings>>, Error> {
         let rows = self.rows(Table::Clients).await?;
-        rows.iter().map(scan).collect()
+        let key = self.db.sealing_key();
+        rows.iter()
+            .map(|r| scan(r, Table::Clients, key.as_deref()))
+            .collect()
     }
 
     /// One download client.
     pub async fn get_client(&self, id: &str) -> Result<Stored<ClientSettings>, Error> {
-        scan(&self.row(Table::Clients, id).await?)
+        let key = self.db.sealing_key();
+        scan(
+            &self.row(Table::Clients, id).await?,
+            Table::Clients,
+            key.as_deref(),
+        )
     }
 
     /// Adds a download client.
