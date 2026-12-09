@@ -1,7 +1,7 @@
 /* Apps that sign in through this server (`/api/v1/admin/oidc/*`): the clients, their secrets, a claims preview and
    the signing key. Secrets are never kept in a query: the create calls return them once to the caller. */
 import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ApiError, api, useServerInfo, type ApiAnswer, type components } from '@kow/shared'
+import { ApiError, api, useServerInfo, type components } from '@kow/shared'
 import { markOld } from '../../../changed'
 
 /** Keys of the apps. A save marks the list and the claims preview old. */
@@ -17,8 +17,6 @@ export type OIDCClient = components['schemas']['OIDCClient']
 export type OIDCClientInput = components['schemas']['OIDCClientInput']
 export type OIDCClientSecret = components['schemas']['OIDCClientSecret']
 export type Role = components['schemas']['Role']
-
-export type ClaimsPreview = ApiAnswer<'get', '/api/v1/admin/oidc/clients/{id}/preview/{user_id}'>
 
 /** moss answers 404 `not_found` with resource `oidc` when it is not an OpenID Connect provider. */
 export function isProviderOff(error: unknown): boolean {

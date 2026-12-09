@@ -1,4 +1,4 @@
-import { ApiError, api, getConfig, imageWidthFor, posterSrc, type ApiAnswer, type components } from '@kow/shared'
+import { ApiError, api, getConfig, imageWidthFor, posterSrc, type components } from '@kow/shared'
 
 /* The calls behind `titles.ts`: movies, series and episodes. They are a module of their own so that a test can replace
    them. */
@@ -8,7 +8,6 @@ export type Series = components['schemas']['Series']
 export type Episode = components['schemas']['Episode']
 export type VideoFile = components['schemas']['VideoFile']
 export type ContinueItem = components['schemas']['ContinueItem']
-export type SeriesEpisodes = ApiAnswer<'get', '/api/v1/series/{id}/episodes'>
 
 /** A title page's answer: the kind is part of it, because moss serves each kind from its own path. */
 export type LoadedTitle = { kind: 'movie'; movie: Movie } | { kind: 'series'; series: Series }
