@@ -73,15 +73,30 @@ function restoreMedia() {
 }
 
 const reduce = (on: boolean) => vi.stubGlobal('matchMedia', (query: string) => ({ matches: on, media: query, addEventListener() {}, removeEventListener() {}, addListener() {}, removeListener() {}, onchange: null, dispatchEvent: () => false }))
-// One act per millisecond: React must render between two timers, or a timer set by an effect would start late.
+/**
+ * Runs the clock `ms` ms forward, from timer to timer, and stops at exactly `ms`. React must render between two timers,
+ * or a timer that an effect sets would start late. So each timer runs in an act of its own, and an act at the current
+ * time comes first, for the work that a promise started. The cost is a few acts per timer, not one act per ms: a test
+ * that costs one act per ms is too slow on a busy machine, and then hits the test timeout.
+ */
 const advance = async (ms: number) => {
-  if (ms === 0) await act(() => vi.advanceTimersByTimeAsync(0))
-  for (let i = 0; i < ms; i++) await act(() => vi.advanceTimersByTimeAsync(1))
+  const end = Date.now() + ms
+  // A timer at `end`, so that the next timer is never after `end`.
+  const stop = setTimeout(() => {}, ms)
+  try {
+    await act(() => vi.advanceTimersByTimeAsync(0))
+    while (Date.now() < end) {
+      await act(() => vi.advanceTimersToNextTimerAsync())
+      await act(() => vi.advanceTimersByTimeAsync(0))
+    }
+  } finally {
+    clearTimeout(stop)
+  }
 }
 /**
  * Runs the clock from timer to timer until `done` holds, and fails after `limit` ms of fake time. One act per timer,
- * so React renders between two timers as with `advance`, and a long wait costs few acts. Setup only: a test of a
- * timing uses `advance`, which stops at an exact time.
+ * so React renders between two timers as with `advance`. Setup only: a test of a timing uses `advance`, which stops
+ * at an exact time.
  */
 const advanceUntil = async (done: () => boolean, limit: number) => {
   const end = Date.now() + limit
