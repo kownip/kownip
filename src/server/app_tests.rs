@@ -373,6 +373,7 @@ async fn routes() {
         "POST /api/v1/items/{id}/warm",
         "GET /api/v1/fast-start",
         "GET /api/v1/continue-watching",
+        "GET /api/v1/events",
         "GET /api/v1/me/preferences/{key}",
         "PUT /api/v1/me/preferences/{key}",
         "DELETE /api/v1/me/preferences/{key}",
