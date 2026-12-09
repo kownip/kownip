@@ -8,12 +8,12 @@ import { AuthProvider, ToastProvider } from '@kow/shared'
 import { PlayContext } from '../player/context'
 import { SessionContext, type LoungeSession } from '../lounge/session'
 import { LoungeContext } from '../lounge/useLounge'
-import { TitleDetail, type LoadedTitle } from './TitleDetail'
+import { TitleDetail } from './TitleDetail'
+import { type LoadedTitle, loadSeriesEpisodes } from '../queries/titleCalls'
 import { acquisitionTiming, resetImports, type TitleAcquisition } from './acquisition'
-import { loadSeriesEpisodes } from './api'
 
-vi.mock('./api', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./api')>()),
+vi.mock('../queries/titleCalls', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../queries/titleCalls')>()),
   loadSeriesEpisodes: vi.fn(),
   loadSeriesProgress: vi.fn(async () => ({ items: [] })),
   loadContinue: vi.fn(async () => ({ items: [] })),
@@ -41,7 +41,7 @@ const guideImported = { ...guide, items: guide.items.map((e) => (e.id === 'e2' ?
 const live = { status: 'downloading', total_bytes: 1_400_000_000, remaining_bytes: 810_000_000, eta_seconds: 240, message: null, seeding: false }
 const grab = (over: object = {}) => ({
   id: 'g1', state: 'downloading', release_title: 'Ashfall.S01E02.1080p.WEB', indexer_name: 'NZBgeek', client_name: 'SABnzbd', protocol: 'usenet',
-  size: 1_400_000_000, quality: 'WEBDL-1080p', created_at: '2026-11-27T11:50:00Z', message: null, live, client_error: null, can_pause: true, researching: false, ...over,
+  size: 1_400_000_000, quality: 'webdl-1080p', quality_name: 'WEBDL-1080p', created_at: '2026-11-27T11:50:00Z', message: null, live, client_error: null, can_pause: true, researching: false, ...over,
 })
 const request = (over: object = {}) => ({ id: 'r1', state: 'grabbed', user_id: 'u1', requested_by: 'Ada', mine: true, created_at: '2026-11-27T11:00:00Z', searched_at: null,
   searching: false, reason: null, next_search_at: null, job_id: null, episodes_total: null, episodes_covered: null, ...over })
@@ -131,10 +131,19 @@ test('an administrator pauses from the selected row; the card shows the release 
   expect(card).toHaveTextContent('Ashfall.S01E02.1080p.WEB')
   expect(card).toHaveTextContent('NZBgeek · SABnzbd')
   expect(card).toHaveTextContent('590 MB of 1.4 GB')
+  expect(card).toHaveTextContent('WEBDL-1080p')
   expect(card).toHaveTextContent('Automatic search')
   expect(within(sel).getByRole('link', { name: 'Open in Downloads' })).toHaveAttribute('href', '/admin/download?grab=g1')
   fireEvent.click(within(sel).getByRole('button', { name: 'Pause download' }))
   await waitFor(() => expect(moss.actions()).toEqual([{ method: 'POST', url: '/api/v1/admin/grabs/g1/pause' }]))
+})
+
+test('the card shows moss\'s quality name, and the key when moss sends no name', async () => {
+  server(true, [{ season: 1, episodes: [2], request: null, grab: grab({ quality: 'odd-key', quality_name: null }) as never }])
+  mount()
+  const card = (await selectRow('1-2')).querySelector('.acq-card')!
+  expect(card).toHaveTextContent('odd-key')
+  expect(card).not.toHaveTextContent('WEBDL-1080p')
 })
 
 test('a paused download offers Resume to an administrator', async () => {

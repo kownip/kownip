@@ -1,7 +1,12 @@
+import { useState } from 'react'
 import { useQueries, useQuery } from '@tanstack/react-query'
-import { ApiError, getRow, listShortcuts, request, type components, type Shortcut, type TitleListItem, type TitlePage } from '@kow/shared'
-import type { Title } from './mock'
-import { cacheRow, readCachedRow } from './deferredRows'
+import { librariesQuery, type components } from '@kow/shared'
+import type { Title } from './model'
+import { readHomeCopy } from './homeCopy'
+import { loadLibraryTitles, type Library } from '../queries/libraries'
+import { homeCollectionsQuery, loadRow } from '../queries/rows'
+import { continueQuery } from '../queries/titles'
+import { loadItem, loadSeries, type ContinueItem } from '../queries/titleCalls'
 
 /** The moss rows Home shows, in order: the row id is the endpoint's, the name is what the shelf says. */
 export const HOME_ROWS = [
@@ -18,19 +23,16 @@ function hueOf(text: string): number {
   return h
 }
 
-/** A moss title as the Home card draws it. Fields moss does not have (tags, a second line) stay empty. */
-export function toCard(t: TitleListItem): Title {
+/** A moss title as the Home card draws it. The second line is its first two genres. */
+export function toCard(t: components['schemas']['Title']): Title {
   const hue = hueOf(t.title)
   return {
     id: t.id,
     title: t.title,
     year: t.year ?? 0,
     kind: t.kind,
-    lib: t.library_id ?? '',
     genres: t.genres,
-    tags: [],
     hue,
-    variant: (hue % 4) as Title['variant'],
     meta: t.genres.slice(0, 2).join(', '),
     poster: t.poster_url,
     playable: t.playable,
@@ -45,60 +47,61 @@ export interface HomeRow {
   to?: string
 }
 
-/** moss `GET /api/v1/rows/{id}`; a row that fails or is empty is left out, so Home never shows an empty shelf. */
-export function useHomeRows(storageKey: string): { rows: HomeRow[]; ready: boolean } {
-  const results = HOME_ROWS.map((row) => {
-    const cached = readCachedRow(storageKey, `fixed:${row.id}`)
-    // eslint-disable-next-line react-hooks/rules-of-hooks -- HOME_ROWS is a constant, so the hook count never changes
-    return useQuery({ queryKey: ['row', row.id], queryFn: async () => {
-      const items = (await getRow(row.id, { limit: ROW_LIMIT }, 'low')).items.map(toCard)
-      cacheRow(storageKey, `fixed:${row.id}`, items.slice(0, 8))
-      return items
-    // The persisted first-page snapshot has fewer items than the full row; refresh it in the background.
-    }, initialData: cached?.items, initialDataUpdatedAt: 0, staleTime: 60_000 })
-  })
-  const rows = HOME_ROWS.flatMap((row, i) => {
+const combineRows = (results: { data: Title[] | undefined; isPending: boolean }[]): { rows: HomeRow[]; ready: boolean } => ({
+  rows: HOME_ROWS.flatMap((row, i) => {
     const items = results[i]?.data ?? []
     return items.length ? [{ ...row, items }] : []
+  }),
+  ready: results.every((result) => !result.isPending),
+})
+
+/** moss `GET /api/v1/rows/{id}`; a row that fails or is empty is left out, so Home never shows an empty shelf. The saved
+    copy of the scope's first cards paints at once and is loaded again in the background. */
+export function useHomeRows(scope: string): { rows: HomeRow[]; ready: boolean } {
+  return useQueries({
+    queries: HOME_ROWS.map((row) => ({
+      queryKey: ['row', row.id],
+      queryFn: async () => (await loadRow(row.id, { limit: ROW_LIMIT }, 'low')).items.map(toCard),
+      initialData: () => readHomeCopy(scope)?.fixed[row.id],
+      initialDataUpdatedAt: 0,
+      staleTime: 60_000,
+    })),
+    combine: combineRows,
   })
-  return { rows, ready: results.every((result) => !result.isPending) }
 }
-
-/** The user's pinned shortcuts, in their order. Empty while loading or if moss fails. */
-export function usePinnedShortcuts(): Shortcut[] {
-  const res = useQuery({ queryKey: ['shortcuts'], queryFn: listShortcuts, staleTime: 60_000 })
-  return (res.data ?? []).filter((s) => s.pinned).sort((a, b) => a.position - b.position)
-}
-
-type Library = components['schemas']['Library']
-type ContinueItem = components['schemas']['ContinueItem']
 
 /** The libraries the user may see, in moss's order. */
 export function useLibraries(): Library[] {
-  const res = useQuery({ queryKey: ['libraries'], queryFn: () => request<{ items: Library[] }>('/api/v1/libraries'), select: (data) => data.items, staleTime: 60_000 })
+  const res = useQuery({ ...librariesQuery(), select: (data) => data.items, staleTime: 60_000 })
   return res.data ?? []
 }
 
 export interface DeferredRow { id: string; name: string; kind: 'library' | 'collection'; to?: string }
 
-/** Discover shelves without fetching each shelf's titles until it approaches the viewport. */
-export function useDeferredRows(): DeferredRow[] {
-  const libraries = useLibraries()
-  const collections = useQuery({
-    queryKey: ['home-collections'],
-    staleTime: 60_000,
-    queryFn: () => request<{ items: components['schemas']['Collection'][] }>('/api/v1/collections?limit=6', { priority: 'low' }),
-  })
-  return [
-    ...(collections.data?.items ?? []).map((c): DeferredRow => ({ id: c.id, name: c.name, kind: 'collection' })),
-    ...libraries.map((l): DeferredRow => ({ id: l.id, name: l.name, kind: 'library', to: `/library/${l.id}` })),
-  ]
+/** The key of a deferred shelf's titles. */
+export const DEFERRED_ROW_KEY = ['home-deferred-row'] as const
+export const deferredRowKey = (scope: string, row: Pick<DeferredRow, 'kind' | 'id'>) => [...DEFERRED_ROW_KEY, scope, row.kind, row.id] as const
+
+/** The shelves Home draws after the fixed rows: the collections, then the libraries. */
+export const shelvesOf = (collections: { id: string; name: string }[], libraries: { id: string; name: string }[]): DeferredRow[] => [
+  ...collections.map((c): DeferredRow => ({ id: c.id, name: c.name, kind: 'collection' })),
+  ...libraries.map((l): DeferredRow => ({ id: l.id, name: l.name, kind: 'library', to: `/library/${l.id}` })),
+]
+
+/** Discover shelves without fetching each shelf's titles until it approaches the viewport. Until moss has answered
+    for the libraries and the collections, the saved copy's shelves stand in; its first answer replaces them. */
+export function useDeferredRows(scope: string): DeferredRow[] {
+  const libraries = useQuery({ ...librariesQuery(), select: (data) => data.items, staleTime: 60_000 })
+  const collections = useQuery(homeCollectionsQuery())
+  const [saved] = useState(() => readHomeCopy(scope)?.shelves)
+  if (saved && (libraries.isPending || collections.isPending)) return saved
+  return shelvesOf(collections.data?.items ?? [], libraries.data ?? [])
 }
 
 export async function fetchDeferredRow(row: DeferredRow, priority: RequestPriority): Promise<Title[]> {
   const page = row.kind === 'library'
-    ? await request<TitlePage>(`/api/v1/libraries/${encodeURIComponent(row.id)}/titles?limit=${ROW_LIMIT}`, { priority })
-    : await getRow('just_added', { limit: ROW_LIMIT, filter: { collection_id: row.id } }, priority)
+    ? await loadLibraryTitles(row.id, { limit: ROW_LIMIT }, priority)
+    : await loadRow('just_added', { limit: ROW_LIMIT, collection_id: row.id }, priority)
   return page.items.slice(0, 8).map(toCard)
 }
 
@@ -111,36 +114,38 @@ async function resumeCard(c: ContinueItem, priority: RequestPriority): Promise<T
   const base = (t: { id: string; library_id: string; title: string; year?: number; genres?: string[]; poster_url?: string }, kind: Title['kind'], still?: string) => {
     const hue = hueOf(t.title)
     const genres = t.genres ?? []
-    return { id: t.id, title: t.title, year: t.year ?? 0, kind, lib: t.library_id, genres, tags: [], hue, variant: (hue % 4) as Title['variant'], meta: genres.slice(0, 2).join(', '), poster: still ?? t.poster_url, playId: c.item_id }
+    return { id: t.id, title: t.title, year: t.year ?? 0, kind, genres, hue, meta: genres.slice(0, 2).join(', '), poster: still ?? t.poster_url, playId: c.item_id }
   }
-  try {
-    const movie = await request<components['schemas']['Movie']>(`/api/v1/movies/${encodeURIComponent(c.item_id)}`, { priority })
-    // The row is landscape and shows where the user is, so it takes the episode's still (a movie's backdrop) over the series poster.
-    return { ...base(movie, 'movie', movie.backdrop_url), resume: resume('') }
-  } catch (err) {
-    if (!(err instanceof ApiError) || err.status !== 404) throw err
-  }
-  const episode = await request<components['schemas']['Episode']>(`/api/v1/episodes/${encodeURIComponent(c.item_id)}`, { priority })
-  const series = await request<components['schemas']['Series']>(`/api/v1/series/${encodeURIComponent(episode.series_id)}`, { priority })
+  const item = await loadItem(c.item_id, priority)
+  // The row is landscape and shows where the user is, so it takes the episode's still (a movie's backdrop) over the series poster.
+  if (item.kind === 'movie') return { ...base(item.movie, 'movie', item.movie.backdrop_url), resume: resume('') }
+  const { episode } = item
+  const series = await loadSeries(episode.series_id, priority)
   const season = series.seasons.find((x) => x.id === episode.season_id)?.number
   return { ...base(series, 'series', episode.thumb_url ?? series.backdrop_url), resume: resume(`${season ? `S${season} ` : ''}E${episode.number}`) }
 }
 
-/** The list determines row existence; each entry resolves independently and keeps its original position. */
-export function useContinueWatching(): { items: Title[]; slots: { id: string; title?: Title; pending: boolean }[]; ready: boolean; listReady: boolean } {
-  const list = useQuery({
-    queryKey: ['continue-watching'], staleTime: 30_000,
-    queryFn: () => request<{ items: ContinueItem[] }>('/api/v1/continue-watching?limit=10', { priority: 'high' }),
-  })
+export const CONTINUE_CARD_KEY = 'continue-watching-card'
+export const continueCardKey = (entry: ContinueItem) => [CONTINUE_CARD_KEY, entry.item_id, entry.position_ms, entry.duration_ms] as const
+
+type Slot = { id: string; title?: Title; pending: boolean }
+
+/** The list determines row existence; each entry resolves independently and keeps its original position. Until moss has
+    answered for the whole list and every card, the cards of the saved copy stand in (marked `saved`); the answer then
+    replaces them all at once, so a finished or removed entry leaves without a card flashing in its place. */
+export function useContinueWatching(scope: string): { items: Title[]; slots: Slot[]; ready: boolean; listReady: boolean } {
+  const [saved] = useState(() => readHomeCopy(scope)?.continue?.map((t): Title => ({ ...t, saved: true })))
+  const list = useQuery(continueQuery())
   const entries = list.data?.items ?? []
   const results = useQueries({ queries: entries.map((entry, index) => ({
-    queryKey: ['continue-watching-card', entry.item_id, entry.position_ms, entry.duration_ms],
-    queryFn: () => resumeCard(entry, index === 0 ? 'high' : 'auto'), staleTime: 30_000,
+    queryKey: continueCardKey(entry),
+    queryFn: () => resumeCard(entry, index === 0 ? 'high' : 'auto'),
   })) })
   const slots = entries.map((entry, index) => ({ id: entry.item_id, title: results[index]?.data, pending: results[index]?.isPending ?? true }))
   const items = slots.flatMap((slot) => slot.title ? [slot.title] : [])
   // Do not choose a later entry as hero while an earlier one is still resolving.
   const firstAvailable = slots.findIndex((slot) => slot.title || slot.pending)
   const ready = !list.isPending && (firstAvailable < 0 || !slots[firstAvailable]?.pending)
+  if (saved && (list.isPending || slots.some((slot) => slot.pending))) return { items: saved, slots: saved.map((t) => ({ id: t.playId ?? t.id, title: t, pending: false })), ready: true, listReady: true }
   return { items, slots, ready, listReady: !list.isPending }
 }

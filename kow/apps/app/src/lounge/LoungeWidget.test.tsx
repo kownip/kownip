@@ -10,7 +10,7 @@ import { SessionContext, type LoungeSession } from './session'
 import { expectWire, makeLounge, makeMember, makeRoom } from './testing'
 import { PlayContext } from '../player/context'
 import { NoticeContext } from './LoungeBridge'
-import { inviteLink } from './LoungeViews'
+import { inviteLink } from './views/Invite'
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 

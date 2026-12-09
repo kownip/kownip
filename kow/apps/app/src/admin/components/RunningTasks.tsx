@@ -1,5 +1,5 @@
 import { Link } from '../router'
-import type { Queue } from '../api/client'
+import type { Queue } from '../api/queries/jobs'
 import './RunningTasks.css'
 
 export type RunningTask = Queue['running_tasks'][number]

@@ -1,10 +1,14 @@
 // A title's downloads and requests, for the title page: what moss is fetching for each episode (or the film), the
 // actions on it, and the pure mapping from the server's list to one episode's status. The components are in
 // AcquisitionStatus.tsx.
-import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
-import { ApiError, request, useAuth, useErrorToast, useToast, type components } from '@kow/shared'
-import { isDemo } from './demo'
+import { ApiError, POLL, clearStored, defineKeys, defineTextKey, useAuth, useErrorToast, useStored, useToast, writeStored, type components } from '@kow/shared'
+import { APP_KEYS } from '../storageKeys'
+import { downloadsChanged, titleFilesChanged } from '../changed'
+import { titleAcquisitionKeys, titleAcquisitionQuery, pauseGrab, removeGrab, resumeGrab, retryGrabImport, type TitleAcquisitionList } from '../queries/downloads'
+import { continueKeys, seriesEpisodesKeys, seriesProgressKeys, titleKeys } from '../queries/titles'
+import { cancelRequest, approveRequest, declineRequest, searchRequest } from '../queries/requests'
 
 type Schemas = components['schemas']
 /** What the download client says about a grab now. `checking`: the built-in Usenet engine checks the release
@@ -17,39 +21,30 @@ export type TitleAcquisitionRequest = Schemas['TitleAcquisitionRequest']
 export type TitleAcquisitionGrab = Schemas['TitleAcquisitionGrab']
 /** One request or grab: a whole season or film when `episodes` is empty, else those episodes of the season. */
 export type TitleAcquisition = Schemas['TitleAcquisition']
-export interface TitleAcquisitionList { items: TitleAcquisition[] }
-
-const at = (id: string) => encodeURIComponent(id)
-const ADMIN = '/api/v1/admin'
-
-export const acquisitionKey = (titleId: string) => ['title-acquisition', titleId] as const
-/** Every title's key, for an action that does not know which title it changed (a grab from Manual Search). */
-export const ACQUISITION_KEY = ['title-acquisition'] as const
 
 /** How often the list is read while something is on the way. Tests make it short. */
-export const acquisitionTiming = { pollMs: 5000 }
-
-export const loadTitleAcquisition = (titleId: string) => request<TitleAcquisitionList>(`/api/v1/titles/${at(titleId)}/acquisition`)
+export const acquisitionTiming: { pollMs: number } = { pollMs: POLL.watch }
 
 /** Read again every few seconds while anything is on the way; stop when nothing is. */
 export const pollInterval = (data: TitleAcquisitionList | undefined): number | false => (data && data.items.length > 0 ? acquisitionTiming.pollMs : false)
 
-/** The title's downloads and requests. Off for an invented title and when nobody is signed in. */
+/** The title's downloads and requests. Off when nobody is signed in. */
 export function useTitleAcquisition(titleId: string | undefined) {
   const { state } = useAuth()
-  const on = !!titleId && !isDemo(titleId) && state.status === 'signedIn'
+  const on = !!titleId && state.status === 'signedIn'
   return useQuery({
-    queryKey: acquisitionKey(titleId ?? ''),
-    queryFn: () => loadTitleAcquisition(titleId!),
+    ...titleAcquisitionQuery(titleId ?? ''),
     enabled: on,
-    retry: false,
     refetchOnWindowFocus: true,
     refetchInterval: (query) => pollInterval(query.state.data),
   })
 }
 
 /** After an action that can start or end a download somewhere. */
-export const refreshAcquisition = (client: QueryClient) => client.invalidateQueries({ queryKey: ACQUISITION_KEY })
+export function refreshAcquisition(client: QueryClient) {
+  downloadsChanged(client)
+  return client.invalidateQueries({ queryKey: titleAcquisitionKeys.all })
+}
 
 /* ---- one episode's status ---- */
 
@@ -337,7 +332,7 @@ export function useAcquisitionActions(titleId: string) {
 
   /** Show the new state at once, before moss answers. */
   const setLive = useCallback((grabId: string, status: DownloadLive['status']) => {
-    client.setQueryData<TitleAcquisitionList>(acquisitionKey(titleId), (old) => old && {
+    client.setQueryData(titleAcquisitionQuery(titleId).queryKey, (old) => old && {
       items: old.items.map((item) => (item.grab?.id === grabId
         ? { ...item, grab: { ...item.grab, live: { total_bytes: null, remaining_bytes: null, eta_seconds: null, message: null, seeding: false, step: null, step_percent: null, ...item.grab.live, status } } }
         : item)),
@@ -345,27 +340,27 @@ export function useAcquisitionActions(titleId: string) {
   }, [client, titleId])
 
   return {
-    pause: (grabId: string) => { setLive(grabId, 'paused'); return run(() => request(`${ADMIN}/grabs/${at(grabId)}/pause`, { method: 'POST' }), "Couldn't pause the download") },
-    resume: (grabId: string) => { setLive(grabId, 'downloading'); return run(() => request(`${ADMIN}/grabs/${at(grabId)}/resume`, { method: 'POST' }), "Couldn't resume the download") },
+    pause: (grabId: string) => { setLive(grabId, 'paused'); return run(() => pauseGrab(grabId), "Couldn't pause the download") },
+    resume: (grabId: string) => { setLive(grabId, 'downloading'); return run(() => resumeGrab(grabId), "Couldn't resume the download") },
     /** Block this release and let moss search for another one. */
     retry: (grabId: string) => {
       markCanceled(grabId)
-      return run(() => request(`${ADMIN}/grabs/${at(grabId)}?blocklist=true`, { method: 'DELETE' }), "Couldn't remove the release", 'Searching for another release…')
+      return run(() => removeGrab(grabId, true), "Couldn't remove the release", 'Searching for another release…')
     },
     /** Try again to import a finished download that moss could not import. */
-    retryImport: (grabId: string) => run(() => request(`${ADMIN}/grabs/${at(grabId)}/import`, { method: 'POST' }), "Couldn't retry the import", 'Trying the import again…'),
+    retryImport: (grabId: string) => run(() => retryGrabImport(grabId), "Couldn't retry the import", 'Trying the import again…'),
     /** Stop the download, and the request it was for, so moss does not search again. */
     cancelDownload: (grabId: string, requestId?: string) => {
       markCanceled(grabId)
       return run(async () => {
-        await request(`${ADMIN}/grabs/${at(grabId)}`, { method: 'DELETE' })
-        if (requestId) await request(`/api/v1/requests/${at(requestId)}`, { method: 'DELETE' })
+        await removeGrab(grabId)
+        if (requestId) await cancelRequest(requestId)
       }, "Couldn't cancel the download", 'Download canceled')
     },
-    cancelRequest: (requestId: string, done = 'Request canceled') => run(() => request(`/api/v1/requests/${at(requestId)}`, { method: 'DELETE' }), "Couldn't cancel the request", done),
-    approve: (requestId: string) => run(() => request(`${ADMIN}/requests/${at(requestId)}/approve`, { method: 'POST' }), "Couldn't approve the request", 'Request approved'),
-    decline: (requestId: string) => run(() => request(`${ADMIN}/requests/${at(requestId)}/decline`, { method: 'POST' }), "Couldn't decline the request", 'Request declined'),
-    searchNow: (requestId: string) => run(() => request(`${ADMIN}/requests/${at(requestId)}/search`, { method: 'POST' }), "Couldn't start the search", 'Searching…'),
+    cancelRequest: (requestId: string, done = 'Request canceled') => run(() => cancelRequest(requestId), "Couldn't cancel the request", done),
+    approve: (requestId: string) => run(() => approveRequest(requestId), "Couldn't approve the request", 'Request approved'),
+    decline: (requestId: string) => run(() => declineRequest(requestId), "Couldn't decline the request", 'Request declined'),
+    searchNow: (requestId: string) => run(() => searchRequest(requestId), "Couldn't start the search", 'Searching…'),
   }
 }
 export type AcquisitionActions = ReturnType<typeof useAcquisitionActions>
@@ -397,6 +392,7 @@ export function useImportRefresh(titleId: string, data: TitleAcquisitionList | u
     const gone = [...seen.current].filter(([id]) => !now.has(id))
     seen.current = now
     if (!gone.length) return
+    titleFilesChanged(client)
     // A failed grab that moss searched again for is gone without an import.
     const imported = gone.filter(([id, item]) => !canceled.has(id) && !item.grab?.researching)
     if (imported.length) {
@@ -408,10 +404,10 @@ export function useImportRefresh(titleId: string, data: TitleAcquisitionList | u
       added.set(titleId, set)
       bump((n) => n + 1)
     }
-    void client.invalidateQueries({ queryKey: ['series-episodes', titleId] })
-    void client.invalidateQueries({ queryKey: ['series-progress', titleId] })
-    void client.invalidateQueries({ queryKey: ['continue-watching', titleId] })
-    void client.invalidateQueries({ queryKey: ['title', titleId] })
+    void client.invalidateQueries({ queryKey: seriesEpisodesKeys.series(titleId) })
+    void client.invalidateQueries({ queryKey: seriesProgressKeys.series(titleId) })
+    void client.invalidateQueries({ queryKey: continueKeys.series(titleId) })
+    void client.invalidateQueries({ queryKey: titleKeys.one(titleId) })
   }, [client, data, titleId])
   return useCallback((season: number | null, number: number | null) => {
     const set = added.get(titleId)
@@ -421,27 +417,19 @@ export function useImportRefresh(titleId: string, data: TitleAcquisitionList | u
 
 /* ---- the Download overview setting, per user on this device ---- */
 
-const overviewKey = (userId: string) => `kownip.title.overview.${userId}`
-const overviewListeners = new Set<() => void>()
-const subscribeOverview = (l: () => void) => { overviewListeners.add(l); return () => { overviewListeners.delete(l) } }
-const readOverview = (userId: string | undefined) => {
-  if (!userId) return false
-  try { return localStorage.getItem(overviewKey(userId)) === 'on' } catch { return false }
-}
+const overviewKey = defineKeys((userId) => defineTextKey(APP_KEYS.titleOverviewPrefix + userId, false, (v) => v === 'on', () => 'on'))
 
 export function setOverviewShown(userId: string, on: boolean): void {
-  try {
-    if (on) localStorage.setItem(overviewKey(userId), 'on')
-    else localStorage.removeItem(overviewKey(userId))
-  } catch { /* storage blocked: nothing is kept */ }
-  for (const l of overviewListeners) l()
+  if (on) writeStored(overviewKey(userId), true)
+  else clearStored(overviewKey(userId))
 }
 
 /** Whether the signed-in user shows the Download overview strip, and the switch. Off when nobody is signed in. */
 export function useOverviewSetting(): { userId?: string; shown: boolean; setShown: (on: boolean) => void } {
   const { state } = useAuth()
   const userId = state.status === 'signedIn' ? state.user.id : undefined
-  const shown = useSyncExternalStore(subscribeOverview, () => readOverview(userId))
+  const [stored] = useStored(overviewKey(userId ?? ''))
+  const shown = !!userId && stored
   const setShown = useCallback((on: boolean) => { if (userId) setOverviewShown(userId, on) }, [userId])
   return { userId, shown, setShown }
 }

@@ -1,7 +1,7 @@
 import { Fragment, useState } from 'react'
-import type { Job, LibraryCounts } from '../api/client'
-import { isActiveState, useUpdateLibrary } from '../api/hooks'
-import { ChevronIcon, Drawer, LibraryIcon, PencilIcon, RefreshIcon, ScanIcon, Switch, Chips, tabPanelId } from '@kow/shared'
+import type { Job, LibraryCounts } from '../api/queries/jobs'
+import { useUpdateLibrary } from '../api/queries/libraries'
+import { ChevronIcon, Drawer, isActiveState, LibraryIcon, PencilIcon, RefreshIcon, ScanIcon, Switch, Chips, tabPanelId } from '@kow/shared'
 import { Dash, StatusPill } from './LibraryStatus'
 import { KIND_LABEL, formatBytes, isScanResult, scheduleOf, when, type LibraryRow } from './librariesModel'
 import { ScheduleInput } from '../components/ScheduleInput'
@@ -34,7 +34,7 @@ function statusNotes(row: LibraryRow, counts: LibraryCounts | undefined, jobs: J
   }
 
   const result = row.scan?.result
-  const failed = isScanResult(result) ? result.failed_total ?? result.failed.length : 0
+  const failed = isScanResult(result) ? result.failed_total : 0
   if (!row.lib.last_scan_at) notes.push('This library has never been scanned.')
   if (failed) notes.push(`The last scan failed to process ${num(failed)} ${failed === 1 ? 'file' : 'files'}.`)
   if (!counts) notes.push(NO_COUNTS)

@@ -1,6 +1,6 @@
 import { useId, useRef, useState, type FocusEvent } from 'react'
 import { ResetIcon, TextInput } from '@kow/shared'
-import type { SizeLimits } from '../api/client'
+import type { SizeLimits } from '../api/queries/qualities'
 import { limitText, perHour, readLimits, sameLimits } from '../pages/acquisitionModel'
 import { SizeSlider } from './SizeSlider'
 import './ProfileSizeRow.css'

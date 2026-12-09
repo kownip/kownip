@@ -9,6 +9,7 @@ const jassub = vi.hoisted(() => ({
   processed: [] as string[],
   fonts: [] as Uint8Array[],
   redrawn: 0,
+  destroyed: 0,
   // The file's fonts: the test hands each one over when it likes.
   onFont: undefined as ((font: Uint8Array) => void) | undefined,
 }))
@@ -21,7 +22,7 @@ vi.mock('jassub', () => ({
     }
     constructor(options: { subContent?: string }) { jassub.made.push(options) }
     resize() { jassub.redrawn++; return Promise.resolve() }
-    destroy() { return Promise.resolve() }
+    destroy() { jassub.destroyed++; return Promise.resolve() }
   },
 }))
 vi.mock('./fonts', () => ({
@@ -78,6 +79,7 @@ beforeEach(() => {
   jassub.processed.length = 0
   jassub.fonts.length = 0
   jassub.redrawn = 0
+  jassub.destroyed = 0
   jassub.onFont = undefined
 })
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
@@ -145,6 +147,21 @@ test('AssLayer reports nothing and stops its requests when it is gone', async ()
   expect(onMissing).not.toHaveBeenCalled()
 })
 
+test('AssLayer keeps libass and its feed when the player renders again', async () => {
+  const fetched = serve([`${HELLO}\n`])
+  const at = video()
+  const segments = track()
+  const layer = () => <AssLayer video={at} segments={segments} onFail={() => {}} onMissing={() => {}} />
+  const view = render(layer())
+  await waitFor(() => expect(jassub.processed).toEqual([HELLO]))
+  const requests = fetched.mock.calls.length
+  view.rerender(layer())
+  await new Promise((r) => setTimeout(r, 0))
+  expect(jassub.made).toHaveLength(1)
+  expect(jassub.destroyed).toBe(0)
+  expect(fetched).toHaveBeenCalledTimes(requests)
+})
+
 test('CueLayer shows a cue fed from a segment', async () => {
   serve([`${HELLO}\n`])
   const onFail = vi.fn()
@@ -158,4 +175,19 @@ test('CueLayer reports a segment that does not load', async () => {
   const onFail = vi.fn()
   render(<CueLayer video={video()} segments={track()} style={{} as never} onFail={onFail} />)
   await waitFor(() => expect(onFail).toHaveBeenCalledTimes(1))
+})
+
+test('CueLayer keeps its feed and its cues when the player renders again', async () => {
+  const fetched = serve([`${HELLO}\n`])
+  const at = video(1.5)
+  const segments = track()
+  const layer = () => <CueLayer video={at} segments={segments} style={{} as never} onFail={() => {}} />
+  const view = render(layer())
+  await waitFor(() => expect(screen.getByTestId('cue').textContent).toBe('Hello'))
+  const requests = fetched.mock.calls.length
+  const signals = fetched.mock.calls.map(([, init]) => init!.signal!)
+  view.rerender(layer())
+  expect(screen.getByTestId('cue').textContent).toBe('Hello')
+  expect(signals.some((s) => s.aborted)).toBe(false)
+  expect(fetched).toHaveBeenCalledTimes(requests)
 })

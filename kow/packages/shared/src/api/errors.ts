@@ -39,6 +39,8 @@ const CODE_MESSAGES: Partial<Record<string, string>> = {
   not_implemented: 'This server does not have this feature.',
   transcode_busy: 'The server is busy. Try again in a moment.',
   preparing: 'The server is preparing this file for its first play.',
+  unsupported_media_type: 'The server could not read the request. Reload the page and try again.',
+  forbidden_origin: 'The server refused a request from this address. Open kownip at its usual address and try again.',
 }
 
 /** Turns any thrown value into what a screen shows. `fallback` is the title, such as "Couldn't load the queue". */

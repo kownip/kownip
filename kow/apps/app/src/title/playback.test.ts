@@ -47,3 +47,11 @@ test('no saved choice (moss answers 404 no_preference) loads as null, not undefi
     expect(await loadItemAudio('episode-2')).toBeNull()
   } finally { vi.unstubAllGlobals() }
 })
+
+test('a failed read of the saved choices rejects, so it is not kept as "no choice"', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch') }))
+  try {
+    await expect(loadSubtitle('episode-3')).rejects.toThrow()
+    await expect(loadItemAudio('episode-3')).rejects.toThrow()
+  } finally { vi.unstubAllGlobals() }
+})

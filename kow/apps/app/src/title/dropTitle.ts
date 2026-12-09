@@ -3,8 +3,9 @@
 import type { Query, QueryClient, QueryKey } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import type { ToastOptions } from '@kow/shared'
-import { dropCachedTitle } from '../home/deferredRows'
-import { deleteTitle, filesNotDeleted, refusalText, type TitleRef } from './titleAdmin'
+import { dropCachedTitle } from '../home/homeCopy'
+import { filesNotDeleted, refusalText } from './titleAdmin'
+import { deleteTitle, type TitleRef } from '../queries/titleAdmin'
 
 /** Titles deleted here whose delete moss has not refused. Home's hero skips them. */
 const dropped = new Set<string>()

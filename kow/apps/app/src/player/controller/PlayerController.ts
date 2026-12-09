@@ -1,0 +1,561 @@
+// The one owner of the player's video element: the engine, the media events, the commands and the saved progress.
+// React reads it with useSyncExternalStore and calls its methods. Every timer and listener it starts ends in dispose().
+import { ApiError, getConfig } from '@kow/shared'
+import type { Quality, SubtitlePick, requestPlayback } from '../../title/playback'
+import { attachPlayback } from '../engine'
+import { mediaFailure, type PlaybackFailure } from '../mediaError'
+import { PREPARING_TEXT, PrepareAborted, PrepareTimeout, startWhenPrepared } from '../preparing'
+import { isSourceUnavailable, sourceUnavailableText, type ItemKind } from '../sourceUnavailable'
+import { absoluteSegments, type SubtitleSegments } from '../subtitles/feed'
+import type { NextEpisode, SkippedEpisode } from '../upNext'
+import { isFinalCredits, segmentEnd, skippableAt, type PlaybackSegment } from '../segments'
+import { elementMs, roomMs, timelineOffsetMs } from '../timelineOffset'
+import { sampleScrim } from './scrimSampler'
+import { seekTo } from '../time'
+import type { Origin, RoomSync } from '../transport'
+
+const SAVE_EVERY = 10 // seconds of played time between two saves
+const SEEK_SAVE_MS = 400 // a seek is saved once no other follows it for this long (a held arrow key, a drag)
+const MAX_STEP = 5 // seconds; a larger move between two timeupdates is not play
+
+export type Phase = 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'upnext' | 'missing'
+
+/** What a stream is asked for: a new quality, audio or burned-in track is a new stream; a text track only swaps the subtitle. */
+export interface Choice { quality: Quality; subtitle: SubtitlePick | undefined; audio: string | undefined }
+
+/** The subtitle moss chose: a text track (ass, vtt) in segments, or a pgs track as one raw document at `url`. */
+export interface ShownSubtitle { format: 'ass' | 'pgs' | 'vtt'; segments?: SubtitleSegments; url?: string }
+
+export interface StreamMode { mode: 'remux' | 'transcode'; reason?: string; processing?: { video?: 'remux' | 'transcode'; audio?: 'remux' | 'transcode' } }
+
+type Answer = Awaited<ReturnType<typeof requestPlayback>>
+
+const burnOf = (p: SubtitlePick | undefined) => (p && 'burn' in p ? p.burn : undefined)
+const sameChoice = (a: Choice, b: Choice) => a.quality === b.quality && a.audio === b.audio && JSON.stringify(a.subtitle) === JSON.stringify(b.subtitle)
+
+export interface PlayerState {
+  readonly phase: Phase
+  /** The video's own `play` came, and no `pause` since. */
+  readonly playing: boolean
+  readonly waiting: boolean
+  /** A seek is under way. */
+  readonly seeking: boolean
+  /** The first picture has arrived. */
+  readonly started: boolean
+  /** The number of `playing` events: the picture moved. */
+  readonly rolls: number
+  readonly ended: boolean
+  /** The episode moss says follows, and when there is none, the first later one that has no file. */
+  readonly next: NextEpisode | null
+  readonly nextMissing: SkippedEpisode | null
+  /** The viewer turned the next episode down; the next play clears it. */
+  readonly nextDeclined: boolean
+  readonly volume: number
+  readonly muted: boolean
+  readonly failed: PlaybackFailure | undefined
+  /** moss answered `preparing`: the file's first probe still runs. */
+  readonly preparing: boolean
+  /** The viewer's choice; until they pick, their saved settings decide. */
+  readonly choice: Choice
+  /** moss declined the file as it is: only converted streams are offered. */
+  readonly noOriginal: boolean
+  /** How moss serves the loaded stream. */
+  readonly stream: StreamMode | undefined
+  /** The audio track moss chose for the loaded stream. */
+  readonly activeAudio: number
+  /** The subtitle moss chose (null: none), and the number of the track that shows (0: none). */
+  readonly subtitle: ShownSubtitle | null
+  readonly activeSub: number
+  /** The skip segments of the loaded file, in time order. */
+  readonly segments: readonly PlaybackSegment[]
+  /** The segment with a skip button that plays now (one of `segments`), or null. */
+  readonly segment: PlaybackSegment | null
+}
+
+export interface Timeline {
+  readonly time: number
+  readonly length: number
+  /** The end of the last buffered range. */
+  readonly buffered: number
+}
+
+export interface PlayerOptions {
+  /** Where the stream starts, in ms. */
+  startMs: number
+  /** The subtitle the page asked for, if any. */
+  subtitle?: SubtitlePick
+  /** Asks moss for a stream. */
+  fetch(choice: Choice): Promise<Answer>
+  /** What the title is, for the words of a failure. */
+  kindOf(): Promise<ItemKind>
+  /** Saves the position. Called only with a known duration. */
+  save(positionMs: number, durationMs: number): void
+  /** A short message for the viewer. */
+  notify(text: string): void
+}
+
+const MEDIA_EVENTS = ['loadedmetadata', 'timeupdate', 'loadeddata', 'play', 'pause', 'ended', 'volumechange', 'waiting', 'seeking', 'seeked', 'playing', 'canplay', 'error'] as const
+
+// The next episode is offered at the end of the file, or from the start of the final credits block (autoplay waits for
+// it). With nothing to start, the "not in your library" note waits for the end.
+const phaseOf = (s: Omit<PlayerState, 'phase'>, src: string | undefined, upNext: boolean): Phase => {
+  if (!src) return 'idle'
+  if (!s.started) return 'loading'
+  const offer = upNext && !s.nextDeclined
+  if (offer && s.next && (s.ended || isFinalCredits(s.segment))) return 'upnext'
+  if (s.ended) return offer && !s.next && s.nextMissing ? 'missing' : 'ended'
+  return s.playing ? 'playing' : 'paused'
+}
+
+export class PlayerController implements EventListenerObject {
+  private el: HTMLVideoElement | null = null
+  private state: PlayerState
+  private line: Timeline = { time: 0, length: 0, buffered: 0 }
+  private readonly listeners = new Set<() => void>()
+  private off: AbortController | null = null
+  private src: string | undefined
+  private detachEngine: (() => void) | null = null
+  private sync: RoomSync | null = null // the room that drives the element
+  private handoff: { at: number; play: boolean } | null = null
+  private resumeAfterHold = true
+  private saving = true
+  private seekSave: ReturnType<typeof setTimeout> | undefined
+  private played = 0 // seconds played since the last save
+  private lastTime: number | undefined
+  private begun = false // the saved choices are in: streams may be asked for
+  private applied: Choice | null = null // what the loaded stream was asked for
+  private stopRequest: AbortController | null = null
+  private wantSub: number | undefined // the track the viewer picked, to tell when moss chose another
+  private wantAudio: number | undefined
+  private upNext = false // the end of the file offers the next episode here (not in a room)
+  private reportFailure: ((reason: string) => void) | undefined
+  private scrimHost: HTMLElement | null = null
+  private stopScrim: (() => void) | null = null
+
+  constructor(private readonly options: PlayerOptions) {
+    this.state = {
+      phase: 'idle', playing: false, waiting: true, seeking: false, started: false, rolls: 0, ended: false, next: null, nextMissing: null, nextDeclined: false, volume: 1, muted: false, failed: undefined,
+      preparing: false, choice: { quality: 'original', subtitle: options.subtitle, audio: undefined }, noOriginal: false, stream: undefined, activeAudio: 0, subtitle: null, activeSub: 0,
+      segments: [], segment: null,
+    }
+  }
+
+  // Reading
+
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.listeners.add(listener)
+    return () => { this.listeners.delete(listener) }
+  }
+
+  /** A stable object: a new one only when a value changes. */
+  readonly snapshot = (): PlayerState => this.state
+
+  /** The position, apart from the state: it changes at every timeupdate. */
+  readonly timeline = (): Timeline => this.line
+
+  get paused(): boolean { return this.el?.paused ?? true }
+
+  private set(patch: Partial<PlayerState>): void {
+    const next = { ...this.state, ...patch }
+    next.phase = phaseOf(next, this.src, this.upNext)
+    if ((Object.keys(next) as (keyof PlayerState)[]).every((k) => next[k] === this.state[k])) return
+    this.state = next
+    this.emit()
+  }
+
+  private setLine(patch: Partial<Timeline>): void {
+    const next = { ...this.line, ...patch }
+    if (next.time === this.line.time && next.length === this.line.length && next.buffered === this.line.buffered) return
+    this.line = next
+    this.emit()
+  }
+
+  private emit(): void {
+    for (const l of this.listeners) l()
+  }
+
+  // The element
+
+  /** Binds the element and starts listening. Called again after dispose() (React's strict mode mounts twice). */
+  start(el: HTMLVideoElement): void {
+    this.dispose()
+    this.el = el
+    this.off = new AbortController()
+    const { signal } = this.off
+    for (const t of MEDIA_EVENTS) el.addEventListener(t, this, { signal })
+    // A phone can drop a hidden page without another event, so hiding it counts as leaving.
+    document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') this.save() }, { signal })
+    window.addEventListener('pagehide', () => this.save(), { signal })
+    el.muted = this.state.muted
+    if (this.src) this.attach(this.src)
+    this.request()
+  }
+
+  /** Ends every listener and timer and drops the stream. */
+  dispose(): void {
+    this.off?.abort()
+    this.off = null
+    clearTimeout(this.seekSave)
+    this.seekSave = undefined
+    this.stopRequest?.abort()
+    this.stopRequest = null
+    if (this.state.preparing) this.set({ preparing: false })
+    this.scrim(null)
+    this.detachSync()
+    this.detachEngine?.()
+    this.detachEngine = null
+    this.el = null
+  }
+
+  handleEvent(e: Event): void {
+    const el = this.el
+    if (!el) return
+    switch (e.type) {
+      case 'loadedmetadata': {
+        this.setLine({ length: el.duration })
+        this.findSegment()
+        const h = this.handoff
+        this.handoff = null
+        const at = h ? h.at : this.options.startMs / 1000
+        if (at > 0) this.seek(at, 'auto')
+        if (h?.play) void this.play('auto').catch(() => {})
+        break
+      }
+      case 'timeupdate': {
+        const t = el.currentTime
+        const b = el.buffered
+        this.setLine({ time: t, buffered: b.length ? b.end(b.length - 1) : 0 })
+        if (!el.paused && !el.seeking && this.lastTime !== undefined) {
+          const step = t - this.lastTime
+          if (step > 0 && step < MAX_STEP) this.played += step
+        }
+        this.lastTime = t
+        this.findSegment()
+        if (this.played >= SAVE_EVERY) this.save()
+        break
+      }
+      case 'loadeddata': this.set({ started: true }); break
+      // Playing again after the end offers the next episode again. A pause and play inside the final credits does not: the
+      // viewer said no to this block (findSegment clears the no when the position leaves it).
+      case 'play': this.lastTime = el.currentTime; this.set({ playing: true, ended: false, ...(this.state.ended ? { nextDeclined: false } : {}) }); break
+      case 'pause': this.set({ playing: false }); this.save(); break
+      case 'ended': this.set({ ended: true }); break
+      case 'volumechange': this.set({ volume: el.volume }); break
+      case 'waiting': this.set({ waiting: true }); break
+      case 'seeking': this.lastTime = undefined; this.set({ seeking: true }); break
+      case 'seeked':
+        this.lastTime = el.currentTime
+        this.set({ seeking: false })
+        clearTimeout(this.seekSave)
+        this.seekSave = setTimeout(() => this.save(), SEEK_SAVE_MS)
+        break
+      case 'playing': this.set({ waiting: false, seeking: false, started: true, rolls: this.state.rolls + 1 }); break
+      case 'canplay': this.set({ waiting: false }); break
+      case 'error': this.set({ failed: mediaFailure(el.error) }); break
+    }
+  }
+
+  // The stream
+
+  /** The saved choices are in: asks for the first stream. `audio` and `subtitle` replace the choice where given. */
+  begin(saved: { audio?: string; subtitle?: SubtitlePick }): void {
+    if (this.begun) return
+    this.begun = true
+    const c = this.state.choice
+    this.set({ choice: { ...c, audio: saved.audio ?? c.audio, subtitle: saved.subtitle ?? c.subtitle } })
+    this.request()
+  }
+
+  setQuality(quality: Quality): void {
+    this.choose({ quality })
+  }
+
+  /** `want`: the track number the viewer picked, to say so when moss shows another one. */
+  setSubtitle(subtitle: SubtitlePick | undefined, want?: number): void {
+    this.wantSub = want
+    this.choose({ subtitle })
+  }
+
+  /** `want`: the audio track the viewer picked in that language. */
+  setAudio(audio: string | undefined, want?: number): void {
+    this.wantAudio = want
+    this.choose({ audio })
+  }
+
+  private choose(patch: Partial<Choice>): void {
+    const choice = { ...this.state.choice, ...patch }
+    if (sameChoice(choice, this.state.choice)) return
+    this.set({ choice })
+    this.request()
+  }
+
+  /** Asks moss for the stream of the choice, unless the loaded one has it. A new request ends the one before. */
+  private request(): void {
+    const was = this.applied
+    const c = this.state.choice
+    if (!this.begun || !this.off || (was && sameChoice(was, c))) return
+    this.stopRequest?.abort()
+    const stop = new AbortController()
+    this.stopRequest = stop
+    this.set({ preparing: false })
+    let told = false
+    startWhenPrepared(() => this.options.fetch(c), stop.signal, () => {
+      this.set({ preparing: true })
+      if (was && !told) this.options.notify(PREPARING_TEXT) // a stream already plays: the loading screen is not up
+      told = true
+    }).then((res) => { if (!stop.signal.aborted) this.answer(res, c, was) }).catch((err) => {
+      if (stop.signal.aborted || err instanceof PrepareAborted) return
+      this.refused(err, c, was, stop.signal) // also an answer that cannot be used
+    })
+  }
+
+  private answer(res: Answer, c: Choice, was: Choice | null): void {
+    this.set({ preparing: false })
+    const restream = !was || was.quality !== c.quality || was.audio !== c.audio || burnOf(was.subtitle) !== burnOf(c.subtitle)
+    // With transcoding off the server plays the file as it is whatever was asked; keep the stream that is loaded.
+    if (was && was.quality !== c.quality && c.quality !== 'original' && res.mode === 'remux') {
+      this.set({ choice: { ...this.state.choice, quality: was.quality } })
+      this.options.notify("This server can't change the quality")
+      return
+    }
+    this.applied = c
+    if (this.wantAudio && this.wantAudio !== res.tracks.audio) this.options.notify('The server chose another track in that language')
+    this.wantAudio = undefined
+    const base = getConfig().apiBase
+    const s = res.subtitle
+    const shown = res.tracks.subtitle ?? burnOf(c.subtitle) ?? 0
+    if (this.wantSub && this.wantSub !== shown && burnOf(c.subtitle) === undefined) this.options.notify(shown ? 'The server chose another subtitle track' : 'The server has no subtitles it can show for that track')
+    this.wantSub = undefined
+    this.set({
+      activeAudio: res.tracks.audio,
+      stream: { mode: res.mode, reason: res.transcode_reason, processing: res.processing },
+      subtitle: !s ? null : s.segments ? { format: s.format, segments: absoluteSegments(s.segments, base) } : { format: s.format, url: s.url === undefined ? undefined : `${base}${s.url}` },
+      activeSub: shown,
+      next: res.next_episode,
+      nextMissing: res.next_missing,
+      segments: res.segments,
+    })
+    this.findSegment()
+    if (restream) this.load(`${base}${res.url}`, !!was) // a new stream supersedes the error on the old one
+  }
+
+  private refused(err: unknown, c: Choice, was: Choice | null, signal: AbortSignal): void {
+    this.set({ preparing: false })
+    if (was) {
+      this.wantAudio = undefined
+      this.set({ choice: was })
+      this.options.notify(was.quality !== c.quality ? "Couldn't change the quality" : was.audio !== c.audio ? "Couldn't change the audio" : "Couldn't change the subtitles")
+      return
+    }
+    const code = err instanceof ApiError ? err.code : undefined
+    // Moss declined the file as it is: start a converted stream instead, and stop offering Original. If that is declined
+    // too, the failure says why.
+    if (code === 'cannot_play' && c.quality === 'original') {
+      this.set({ noOriginal: true })
+      this.choose({ quality: '1080p' })
+      return
+    }
+    const fail = (message: string) => {
+      this.set({ failed: { message } })
+      this.reportFailure?.(message)
+    }
+    // The file's source is gone or down: say why, as an episode or a film. No retry: the source comes back only when
+    // someone acts.
+    if (isSourceUnavailable(err)) {
+      void this.options.kindOf().then((kind) => { if (!signal.aborted) fail(sourceUnavailableText(err, kind)) })
+      return
+    }
+    fail(err instanceof PrepareTimeout ? err.message
+      : code === 'probe_failed' ? 'Failed to probe this file. Try again.'
+      : err instanceof ApiError && code === 'cannot_play' ? err.message
+      : "The server didn't start the stream. Check that it is reachable.")
+  }
+
+  /** Plays `src`. `keepPlace`: a new stream of the same title, which goes on where the old one was. */
+  private load(src: string, keepPlace: boolean): void {
+    const el = this.el
+    if (keepPlace && el) this.handoff = { at: el.currentTime, play: !el.paused }
+    this.src = src
+    this.set({ failed: undefined })
+    if (el) this.attach(src)
+  }
+
+  private attach(src: string): void {
+    this.detachEngine?.()
+    this.detachEngine = attachPlayback(this.el!, src, (failed) => this.set({ failed }))
+  }
+
+  /** After a failure: asks for the stream again, with the ring until it plays. */
+  retry(): void {
+    this.applied = null
+    this.set({ failed: undefined, waiting: true })
+    this.request()
+  }
+
+
+  // Skip segments
+
+  /** The element's time and duration in ms on the stream timeline, where moss's segment times are. */
+  private streamMs(): { at: number; duration: number } | null {
+    const el = this.el
+    if (!el) return null
+    const off = timelineOffsetMs(el)
+    return { at: roomMs(el.currentTime * 1000, off), duration: Number.isFinite(el.duration) ? roomMs(el.duration * 1000, off) : NaN }
+  }
+
+  private findSegment(): void {
+    const now = this.streamMs()
+    const segment = now ? skippableAt(this.state.segments, now.at, now.duration) : null
+    // Leaving the final credits (a seek back, or on into a scene after them) clears a declined Up Next, so the block
+    // offers it again. Running out at the end of the file is not leaving: the end keeps the no.
+    const was = this.state.segment
+    const left = isFinalCredits(was) && !isFinalCredits(segment) && !!now && now.at < now.duration && !this.state.ended
+    this.set({ segment, ...(left ? { nextDeclined: false } : {}) })
+  }
+
+  /** Jumps to the end of the segment that plays now: the scene after a credits block, or the end of the file when the
+      segment runs to it (`end_ms` null). A room seeks for everyone. */
+  skipSegment(): void {
+    const s = this.state.segment
+    const now = this.streamMs()
+    const el = this.el
+    if (!s || !now || !el) return
+    const end = segmentEnd(s, now.duration)
+    if (!Number.isFinite(end)) return
+    const to = elementMs(end, timelineOffsetMs(el)) / 1000
+    this.seek(Number.isFinite(el.duration) ? Math.min(to, el.duration) : to, 'user')
+    this.findSegment() // the button goes at once, not at the next timeupdate
+  }
+
+  // The room
+
+  /** Lets a Lounge Room drive the element. While it drives, the viewer's commands go to the room first, and the
+      player's own (`auto`) play, pause and seek do nothing: the room decides. Returns the call that ends it. */
+  attachSync(sync: RoomSync): () => void {
+    this.detachSync()
+    this.sync = sync
+    sync.attach(() => this.el)
+    return () => { if (this.sync === sync) this.detachSync() }
+  }
+
+  private detachSync(): void {
+    this.sync?.attach(() => null)
+    this.sync = null
+  }
+
+  // Commands
+
+  /** Resolves with the element's own play(), unchanged. */
+  play(origin: Origin): Promise<void> {
+    if (this.sync) return origin === 'user' ? this.sync.userPlay() : Promise.resolve()
+    return this.el!.play()
+  }
+
+  pause(origin: Origin): void {
+    if (this.sync) { if (origin === 'user') this.sync.userPause() }
+    else this.el?.pause()
+  }
+
+  /** A pause while the picture loads: a new stream that is still loading must not start either. */
+  pauseLoading(): void {
+    this.pause('user')
+    if (this.handoff) this.handoff.play = false
+  }
+
+  toggle(): void {
+    if (this.paused) void this.play('user')
+    else this.pause('user')
+  }
+
+  seek(seconds: number, origin: Origin): void {
+    if (this.sync) { if (origin === 'user') this.sync.userSeek(seconds) }
+    else if (this.el) this.el.currentTime = seconds
+    // The bar follows the time, which moves only at the next timeupdate: it stays where the viewer put it.
+    if (origin === 'user') this.setLine({ time: seconds })
+  }
+
+  /** Moves by `by` seconds, kept inside the video. */
+  skip(by: number): void {
+    const el = this.el
+    if (this.sync) this.setLine({ time: this.sync.userSkip(by) })
+    else if (el) {
+      el.currentTime = seekTo(el.currentTime, by, el.duration)
+      this.setLine({ time: el.currentTime })
+    }
+  }
+
+  /** Holds the picture behind the loading screen, and remembers whether it was playing. */
+  hold(): void {
+    const el = this.el
+    if (!el) return
+    if (el.readyState > 0) this.resumeAfterHold = !el.paused
+    this.pause('auto')
+  }
+
+  /** True when the end of the hold plays the picture again. */
+  get resumes(): boolean { return this.resumeAfterHold }
+
+  /** Ends the hold. Calls `held` when the play resolves but the picture stays paused (a paused room decides). A browser
+      that will not start the sound unasked starts the picture muted. */
+  resume(held: () => void): void {
+    const el = this.el
+    if (!el || !el.paused || !this.resumeAfterHold) return
+    this.play('auto').then(() => { if (el.paused) held() }, () => {
+      this.setMuted(true)
+      void this.play('auto').catch(() => {})
+    })
+  }
+
+  setMuted(muted: boolean): void {
+    if (this.el) this.el.muted = muted
+    this.set({ muted })
+  }
+
+  setVolume(volume: number): void {
+    if (this.el) this.el.volume = Math.min(1, Math.max(0, volume))
+  }
+
+  get volume(): number { return this.el?.volume ?? 1 }
+
+  setRate(rate: number): void {
+    if (this.el) this.el.playbackRate = rate
+  }
+
+  /** What the page knows: whether progress is saved (not on a room pass), where a room hears that this player cannot
+      play, and whether the end of the file offers the next episode here. */
+  configure(c: { saving: boolean; reportFailure: ((reason: string) => void) | undefined; upNext: boolean }): void {
+    this.saving = c.saving
+    this.reportFailure = c.reportFailure
+    if (c.upNext === this.upNext) return
+    this.upNext = c.upNext
+    this.set({})
+  }
+
+  declineNext(): void {
+    this.set({ nextDeclined: true })
+  }
+
+  /** Shades each glass button in `host` from the picture behind it (`--pl-scrim`). Null stops it: call it with the
+      player while its controls show. */
+  scrim(host: HTMLElement | null): void {
+    if (host === this.scrimHost) return
+    this.stopScrim?.()
+    this.stopScrim = null
+    this.scrimHost = host
+    if (host && this.el) this.stopScrim = sampleScrim(this.el, host)
+  }
+
+  // Progress
+
+
+  /** Saves the position now. Position 0 counts only after a seek to it: a stream that has not started is at 0 too. */
+  save(): void {
+    const el = this.el
+    const sought = this.seekSave !== undefined
+    clearTimeout(this.seekSave)
+    this.seekSave = undefined
+    this.played = 0
+    if (!el || !this.saving || !el.duration || (!el.currentTime && !sought)) return
+    this.options.save(Math.round(el.currentTime * 1000), Math.round(el.duration * 1000))
+  }
+}

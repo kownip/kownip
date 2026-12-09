@@ -1,5 +1,5 @@
 import { FilterIcon, GlobeIcon, LinkIcon, SearchIcon, ServerIcon, SettingsIcon, ViewListIcon } from '@kow/shared'
-import type { ClientKind } from '../api/acquisition'
+import type { ClientKind } from '../api/queries/downloadClients'
 import delugeIcon from '../assets/download-engines/deluge.png?no-inline'
 import nzbgetIcon from '../assets/download-engines/nzbget.svg?no-inline'
 import qbittorrentIcon from '../assets/download-engines/qbittorrent.svg?no-inline'

@@ -5,16 +5,17 @@
 import { useState } from 'react'
 import { Link } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
-import { getConfig, getTitleMetadata, posterSrc, type SearchHit } from '@kow/shared'
+import { getConfig, imageWidthFor, posterSrc, titleMetadataQuery, type SearchHit } from '@kow/shared'
 import { TitleDialog } from '../title/TitleDialog'
 import { RequestDialog } from './RequestDialog'
-import { MY_REQUESTS_KEY, loadMyRequests, openRequest, requestRefusal, requestStateText, useCreateRequest, useRequestInFlight } from './requests'
+import { openRequest, requestRefusal, requestStateText, useCreateRequest, useRequestInFlight } from './requests'
 import './RequestDialog.css'
+import { myRequestsQuery } from '../queries/requests'
 
 /** The caller's open request for the title, the quick request (only `metadata_id`), and whether any request for the
     title is in flight (from this component or another one). */
 function useRequestFlow(metadataId: string) {
-  const mine = useQuery({ queryKey: MY_REQUESTS_KEY, queryFn: loadMyRequests, retry: false, staleTime: 30_000 })
+  const mine = useQuery(myRequestsQuery())
   const quick = useCreateRequest(metadataId)
   const inFlight = useRequestInFlight(metadataId)
   return { open: openRequest(mine.data?.items, metadataId), loading: mine.isPending, quick, inFlight }
@@ -28,7 +29,7 @@ export function formatRuntime(seconds: number | undefined): string | undefined {
 }
 
 export function RequestCard({ hit, onClose }: { hit: SearchHit; onClose: () => void }) {
-  const meta = useQuery({ queryKey: ['title-metadata', hit.id], queryFn: () => getTitleMetadata(hit.id), retry: false })
+  const meta = useQuery(titleMetadataQuery(hit.id))
   const flow = useRequestFlow(hit.id)
   const [granular, setGranular] = useState(false)
   const t = meta.data
@@ -36,7 +37,7 @@ export function RequestCard({ hit, onClose }: { hit: SearchHit; onClose: () => v
   const kind = t?.kind ?? hit.kind
   const owned = t?.library_items.find((i) => i.kind !== 'episode')
   const state = owned ? 'available' : flow.open ? 'requested' : 'none'
-  const poster = posterSrc(t?.poster_url ?? hit.poster_url, getConfig().apiBase)
+  const poster = posterSrc(t?.poster_url ?? hit.poster_url, getConfig().apiBase, imageWidthFor(120))
 
   if (granular) return <RequestDialog metadataId={hit.id} title={name} onClose={() => setGranular(false)} />
 

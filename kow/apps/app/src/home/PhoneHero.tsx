@@ -2,12 +2,12 @@
 // clear art, facts, buttons). The track follows the finger and slides as one piece, so no page fades out, fades in
 // or mounts again during a swipe or an auto-advance. Each page reads its own details: a page shows its title text and
 // buttons at once, and the backdrop, the clear art and the overview fill in where they are when they arrive.
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { HeroButton, HeroIconButton, InfoIcon, MoreIcon, PlayIcon, mockMessage, useToast } from '@kow/shared'
-import { art, type Title } from './mock'
-import { heroReadyQuery } from './heroReady'
+import { HeroButton, HeroIconButton, InfoIcon, PlayIcon } from '@kow/shared'
+import { art, type Title } from './model'
+import { heroBackdropSrc, heroLogoSrc, heroReadyQuery } from './heroReady'
 import { useHeroSwipe } from './heroSwipe'
 import { useBackdropScroll } from '../phone/backdropScroll'
 import './PhoneHero.css'
@@ -53,14 +53,16 @@ export function PhoneHero({ row, index, sectionRef, onIndex, onPlay }: {
 
   const step = useCallback((direction: number) => {
     const { row: r, index: i, onIndex: go } = live.current
-    sectionRef.current?.removeAttribute('data-wrapping')
     go((i + direction + r.length) % r.length)
-  }, [sectionRef])
+  }, [])
+  const pageKey = `${current.kind}:${current.id}`
+  // The wrapped page shows only while the track turns to it: a new page ends that, also one that came another way.
+  useLayoutEffect(() => { sectionRef.current?.removeAttribute('data-wrapping') }, [sectionRef, pageKey])
   const turn = useHeroSwipe(sectionRef, {
     enabled: swipeable,
     hasPrevious: index > 0,
     hasNext: index < row.length - 1,
-    pageKey: `${current.kind}:${current.id}`,
+    pageKey,
     onStep: step,
     onHold: setHeld,
   })
@@ -94,15 +96,14 @@ export function PhoneHero({ row, index, sectionRef, onIndex, onPlay }: {
 function Page({ t, current, wrap, onPlay, onReading }: { t: Title; current: boolean; wrap?: boolean; onPlay: (t: Title) => void; onReading: (open: boolean) => void }) {
   const client = useQueryClient()
   const navigate = useNavigate()
-  const toast = useToast()
   // Neighbours read theirs too, so they are ready before they slide in.
   const { data: ready } = useQuery(heroReadyQuery(client, t))
   const r = t.resume
   const facts = [r?.label, t.year || undefined, t.genres.join(', ') || undefined].filter(Boolean).join(' · ')
   const overview = ready?.detail?.overview
   const [logoFailed, setLogoFailed] = useState(false)
-  const logo = ready?.logo && !logoFailed ? ready.logo : undefined
-  const backdrop = ready?.backdrop ? `url("${ready.backdrop}")` : art()
+  const logo = ready?.logo && !logoFailed ? heroLogoSrc(ready.logo) : undefined
+  const backdrop = ready?.backdrop ? `url("${heroBackdropSrc(ready.backdrop)}")` : art()
   // A neighbour is hidden from screen readers and out of the tab order, but not inert: some browsers draw inert content
   // dimmed, and the page coming in must look and work as it will once it is current. The heading stays one element, so
   // the clear art is not mounted again when the page becomes current.
@@ -139,7 +140,6 @@ function Page({ t, current, wrap, onPlay, onReading }: { t: Title; current: bool
             </HeroButton>
           )}
           <HeroIconButton label="Details" data-hero-details tabIndex={skip} onClick={() => void navigate(`/title/${t.id}`)}><InfoIcon /></HeroIconButton>
-          <HeroIconButton label="More actions" tabIndex={skip} onClick={() => toast(mockMessage('More actions'))}><MoreIcon /></HeroIconButton>
         </div>
       </div>
     </div>

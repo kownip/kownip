@@ -148,16 +148,6 @@ export function ChoiceList({ label, choices, value, onChange }: { label: string;
   )
 }
 
-/** A single-select list whose options may each render in their own typeface (a font picker). It is a
-    ChoiceList that scrolls past a few rows, so it is a radio group: arrows move and select. */
-export function OptionPicker({ label, options, value, onChange }: { label: string; options: Choice[]; value: string; onChange: (value: string) => void }) {
-  return (
-    <div className="kow-picker">
-      <ChoiceList label={label} choices={options} value={value} onChange={onChange} />
-    </div>
-  )
-}
-
 /** A labelled range slider that shows its value. `format` turns the number into the shown text. */
 export function Slider({
   label, value, min, max, step = 1, unit = '', format, disabled = false, onChange,

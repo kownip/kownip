@@ -1,19 +1,18 @@
 import { createContext, useContext, useEffect, type ReactNode } from 'react'
 import { Outlet, useLocation, useNavigate } from 'react-router'
-import { AccountMenu, BrowseIcon, SearchIcon, SettingsIcon, Shell, ShortcutsIcon, UserIcon, slideTo, useAuth } from '@kow/shared'
+import { AccountMenu, BrowseIcon, SearchIcon, SettingsIcon, Shell, UserIcon, slideTo, useAuth } from '@kow/shared'
 import { loadAdmin } from './adminChunk'
 import { ChromeProvider } from './home/chrome'
 import { tokensChrome } from './home/TokensChrome'
-import { TopNav } from './home/HomePage'
+import { TopNav } from './home/page/TopBar'
 import { LoungeWidget } from './lounge/LoungeWidget'
 import { LibraryTree } from './libraries/LibraryTree'
 import { PhoneChrome } from './phone/PhoneChrome'
 
-/** The client's browse frame: the left side rail (Back to home, then Search, Browse with its libraries underneath and
-    Shortcuts, and below a divider Preferences and System) under the same top nav as Home. Search results, a discovered
-    title, the library pages and Shortcuts all sit in it. The account menu lists the same items. */
-/** The header the admin portal gets through `ShellBar`: the same top nav (Home, Browse, Search, Shortcuts; `/` opens
-    Search) and the same Lounge button as the app. No item is marked as the current page. */
+/** The client's browse frame: the left side rail (Back to home, then Search, Browse with its libraries underneath, and below a
+    divider Preferences and System) under the same top nav as Home. Search results, a discovered title and the library
+    pages all sit in it. The account menu lists the same items. */
+/** The header the admin portal gets through `ShellBar`: the same top nav (Home, Browse, Search; `/` opens Search) and the same Lounge button as the app. No item is marked as the current page. */
 export const SYSTEM_BAR = {
   middle: <ChromeProvider value={tokensChrome}><TopNav current={null} /></ChromeProvider>,
   actions: <LoungeWidget />,
@@ -26,7 +25,7 @@ export function AppShell({ children }: { children: ReactNode }) {
 
 const InFrame = createContext(false)
 
-/** The route that keeps the frame mounted across Search, Browse, a library and Shortcuts, so moving between them does
+/** The route that keeps the frame mounted across Search, Browse, and a library, so moving between them does
     not rebuild the header and side rail (which flickered). The pages still wrap themselves in `AppShell`, which then
     does nothing. */
 export function AppLayout() {
@@ -56,7 +55,6 @@ function AppFrame({ children }: { children: ReactNode }) {
           [
             { to: '/search', label: 'Search', icon: <SearchIcon /> },
             { to: '/library', label: 'Library', icon: <BrowseIcon />, sub: <LibraryTree />, folded: !browsing },
-            { to: '/shortcuts', label: 'Shortcuts', icon: <ShortcutsIcon /> },
           ],
           [
             { to: '/preferences', label: 'Preferences', icon: <UserIcon />, onSelect: () => void slideTo(navigate, '/preferences', 'fade') },

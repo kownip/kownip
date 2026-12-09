@@ -1,14 +1,15 @@
 import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router'
 import { AppLink, Link, libraryPath } from '../router'
-import { ApiError, BackIcon, ErrorPanel, Surface, useNow, useServerInfo } from '@kow/shared'
+import { ApiError, BackIcon, ErrorPanel, isActiveState, Surface, useNow, useServerInfo } from '@kow/shared'
 import { JobReportActions } from '../components/JobReportActions'
-import { isActiveState, useCancelJob, useJob, useJobLogs, useJobTasks, useLibraries, usePromoteJob, useQueue, useRetryTask } from '../api/hooks'
+import { useCancelJob, useJob, useJobLogs, useJobTasks, usePromoteJob, useSchedulerQueue, useRetryTask } from '../api/queries/jobs'
+import { useLibraries } from '../api/queries/libraries'
 import { PageSection } from '../components/PageSection'
 import { grabDownloadsPath } from '../components/navItems'
 import { LiveLogPanel } from '../components/LiveLog'
 import { RunningTaskList, type RunningTask } from '../components/RunningTasks'
-import type { LogTarget } from '../api/logStream'
+import type { LogTarget } from '../api/queries/logStream'
 import { Dash, JobPill } from './LibraryStatus'
 import { Progress } from '../components/JobProgress'
 import { duration, hms, isMetadataResult, isScanResult, when } from './librariesModel'
@@ -236,7 +237,7 @@ export function JobPage() {
   const job = jobQ.data
   const running = job?.state === 'running'
   const active = isActiveState(job?.state)
-  const queue = useQueue(active)
+  const queue = useSchedulerQueue(active)
   const runningTasks = queue.data?.running_tasks.filter((task) => task.job_id === job?.id) ?? []
   const logTarget: LogTarget = taskLog ? { type: 'task', id: taskLog.id } : { type: 'job-live', id: id ?? '' }
   const showStoredLog = !active || storedLog

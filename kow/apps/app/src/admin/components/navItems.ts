@@ -1,13 +1,16 @@
 import type { ComponentType } from 'react'
 import {
-  AppsIcon, DriveIcon, FolderIcon, JobsIcon, KeyIcon, LinkIcon,
+  AppsIcon, DriveIcon, FolderIcon, JobsIcon, KeyIcon, LinkIcon, SkipForwardIcon,
   BlocklistIcon, DownloadIcon, HistoryIcon, LibrariesIcon, RequestsIcon, SettingsIcon, LayersIcon, RadarIcon, RosetteIcon, RulerIcon, SearchIcon, ServerIcon, type IconProps,
 } from '@kow/shared'
 
 export { JOBS_PATH, NAV_GROUPS, NAV_GROUP_LABELS, type NavItem } from '../../systemNav'
-import { JOBS_PATH, NAV_GROUPS } from '../../systemNav'
+import { JOBS_PATH } from '../../systemNav'
 
 export const JOBS_SETTINGS = '/jobs/settings'
+/** The Segments page (skip intro, recap and credits), and its settings view. */
+export const SEGMENTS_PATH = '/segments'
+export const SEGMENTS_SETTINGS = '/segments/settings'
 
 /** The four destinations in the tab bar above 760px (the 761 to 860px rail); everything else is reached from the More
     screen. */
@@ -18,13 +21,6 @@ export const DEFAULT_PRIMARY: string[] = ['/dashboard', '/library', '/requests',
 export const PHONE_PRIMARY: string[] = ['/dashboard']
 
 export const MORE_PATH = '/more'
-
-/** True when the current page is reached through More rather than a tab. */
-export const isMorePath = (pathname: string, primary: ReadonlySet<string>) =>
-  pathname === MORE_PATH ||
-  NAV_GROUPS.flat().some(
-    (item) => !primary.has(item.to) && (pathname === item.to || pathname.startsWith(`${item.to}/`)),
-  )
 
 /** The Library page, and the settings view its gear opens. */
 export const LIBRARY_PATH = '/library'
@@ -80,6 +76,7 @@ export interface SubPage { label: string; icon: ComponentType<IconProps>; to: st
     under the title, and puts the `settings` one behind the gear (SectionNav.tsx). */
 export const SECTION_PAGES: Record<string, SubPage[]> = {
   [JOBS_PATH]: [{ label: 'Jobs', icon: JobsIcon, to: JOBS_PATH }, { label: 'Jobs settings', icon: SettingsIcon, to: JOBS_SETTINGS, settings: true }],
+  [SEGMENTS_PATH]: [{ label: 'Segments', icon: SkipForwardIcon, to: SEGMENTS_PATH }, { label: 'Segments settings', icon: SettingsIcon, to: SEGMENTS_SETTINGS, settings: true }],
   [LIBRARY_PATH]: [{ label: 'Libraries', icon: LibrariesIcon, to: LIBRARY_PATH }, { label: 'Library settings', icon: SettingsIcon, to: LIBRARY_SETTINGS, settings: true }],
   [REQUESTS_PATH]: [
     { label: 'Requests', icon: RequestsIcon, to: REQUESTS_PATH },

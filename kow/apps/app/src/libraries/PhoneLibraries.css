@@ -5,7 +5,6 @@
 .plb-group { display: grid; gap: 8px; }
 .plb-head { display: flex; align-items: baseline; gap: 8px; min-width: 0; margin: 0 16px; color: var(--muted); font-size: var(--fs-xs); font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; }
 .plb-host { overflow: hidden; color: var(--faint); font-weight: 400; letter-spacing: 0; text-transform: none; white-space: nowrap; text-overflow: ellipsis; }
-.plb-note { margin: 0 16px; color: var(--muted); font-size: var(--fs-sm); }
 .plb-list { list-style: none; margin: 0; padding: 0; overflow: hidden; }
 .plb-item { position: relative; display: flex; align-items: center; }
 .plb-item + .plb-item::before { content: ''; position: absolute; top: 0; left: 56px; right: 0; height: 1px; background: var(--surface-line); }

@@ -20,14 +20,3 @@ export function Tile({ label, value, note, tone }: TileProps) {
     </Surface>
   )
 }
-
-/** A figure moss does not provide yet. Listed so the gap is visible (API.md, Requests to moss). */
-export function PendingTile({ label }: { label: string }) {
-  return (
-    <Surface variant="pending" className="kow-tile kow-tile--pending" role="group" aria-label={label}>
-      <span className="kow-tile-label">{label}</span>
-      <span className="kow-tile-value">—</span>
-      <span className="kow-tile-note">Not available yet</span>
-    </Surface>
-  )
-}

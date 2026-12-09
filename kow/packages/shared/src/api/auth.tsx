@@ -2,26 +2,31 @@
    token in the login response is ignored and nothing is kept in JS storage. AUTH.md has the contract for nip. */
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import { request, setUnauthenticatedHandler } from './request'
+import { api, type ApiBody } from './client'
+import { setUnauthenticatedHandler } from './request'
+import { forgetRecentSearches } from './search'
 import type { components } from './schema'
 
 export type AuthUser = components['schemas']['User']
 
-export const getMe = () => request<AuthUser>('/api/v1/auth/me')
-export const login = (username: string, password: string) =>
-  request<components['schemas']['LoginResponse']>('/api/v1/auth/login', { method: 'POST', body: { username, password } })
-export const getSetup = () => request<{ needs_setup: boolean }>('/api/v1/auth/setup')
-export interface SetupBody {
-  username: string
-  display_name: string
-  password: string
+const sessionEndHandlers = new Set<() => void>()
+
+/** Runs `fn` whenever a session ends (sign-out, or moss answering 401 to a session that was live): the place for a screen
+    to remove the saved data of the person who left. Returns a function that stops it. */
+export function onSessionEnd(fn: () => void): () => void {
+  sessionEndHandlers.add(fn)
+  return () => { sessionEndHandlers.delete(fn) }
 }
-export const setup = (body: SetupBody) =>
-  request<components['schemas']['LoginResponse']>('/api/v1/auth/setup', { method: 'POST', body })
+
+export const getMe = () => api.get('/api/v1/auth/me')
+export const login = (username: string, password: string) => api.post('/api/v1/auth/login', { body: { username, password } })
+export const getSetup = () => api.get('/api/v1/auth/setup')
+export type SetupBody = ApiBody<'post', '/api/v1/auth/setup'>
+export const setup = (body: SetupBody) => api.post('/api/v1/auth/setup', { body })
 /** Needs the current password; the server ends every other session and keeps this one. */
 export const changePassword = (current_password: string, new_password: string) =>
-  request<void>('/api/v1/auth/password', { method: 'POST', body: { current_password, new_password } })
-export const logout = () => request<void>('/api/v1/auth/logout', { method: 'POST' })
+  api.post('/api/v1/auth/password', { body: { current_password, new_password } })
+export const logout = () => api.post('/api/v1/auth/logout')
 
 export type AuthState =
   | { status: 'loading' }
@@ -58,6 +63,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   /* Whatever was cached belongs to the previous session. */
   const drop = useCallback(() => {
     queries.clear()
+    forgetRecentSearches() // what the person searched for is theirs, and the key is the same for every user of the browser
+    sessionEndHandlers.forEach((fn) => fn())
     setState({ status: 'signedOut' })
   }, [queries])
 
@@ -114,6 +121,7 @@ export const useAuth = () => useContext(AuthContext)
 
 /** Whether the server has no accounts yet. Settles false on any error, so a broken check never traps the login page. */
 export function useNeedsSetup(): { loading: boolean; needsSetup: boolean } {
+  // No retry, even when the server does not answer: the sign-in form waits for this query.
   const query = useQuery({ queryKey: ['auth', 'setup'], queryFn: getSetup, retry: false, staleTime: 0, gcTime: 0 })
   return { loading: query.isPending, needsSetup: query.data?.needs_setup === true }
 }

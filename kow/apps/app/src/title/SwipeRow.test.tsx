@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, within } from '@testing-library/react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { SwipeRow, swipeStage, type SwipeChoices } from './SwipeRow'
 
@@ -60,4 +60,33 @@ test('a pull released short of the first stage runs nothing', () => {
   const { swipe } = setup(c)
   swipe([[300, 100], [285, 100], [250, 100]])
   expect(c.leftShort.run).not.toHaveBeenCalled()
+})
+
+test('the strip stays until the row is home, and a row removed before that leaves no timer', () => {
+  vi.useFakeTimers()
+  vi.spyOn(window, 'getComputedStyle').mockImplementation(() => ({ transitionProperty: 'translate', transitionDuration: '0.38s', transitionDelay: '0s' }) as CSSStyleDeclaration)
+  const { container, unmount } = render(<ul><SwipeRow choices={{ leftShort: choice('Watched') }}>Episode</SwipeRow></ul>)
+  const row = container.querySelector('li')!
+  const pull = () => {
+    fireEvent.touchStart(row, { touches: [{ clientX: 300, clientY: 100 }] })
+    fireEvent.touchMove(row, { touches: [{ clientX: 200, clientY: 100 }] })
+  }
+  const letGo = () => fireEvent.touchEnd(row, { changedTouches: [{ clientX: 200, clientY: 100 }] })
+  const strip = () => row.querySelector('.sw-under')
+  const pass = (ms: number) => act(() => { vi.advanceTimersByTime(ms) })
+  pull(); letGo()
+  pass(300)
+  expect(strip()).not.toBeNull()
+  // A second pull before the row is home keeps the strip until its own release has ended.
+  pull()
+  pass(1000)
+  expect(strip()).not.toBeNull()
+  letGo()
+  pass(500)
+  expect(strip()).toBeNull()
+  pull(); letGo()
+  unmount()
+  expect(vi.getTimerCount()).toBe(0)
+  vi.restoreAllMocks()
+  vi.useRealTimers()
 })

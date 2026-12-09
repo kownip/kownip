@@ -1,7 +1,9 @@
-import { useEffect, useId, useState } from 'react'
+import { useContext, useEffect, useId, useState } from 'react'
+import { QueryClientContext } from '@tanstack/react-query'
 import { useAuth } from '../api/auth'
 import { copyText, describeError, downloadText, waitText, type ErrorDescription } from '../api/errors'
 import { ApiError } from '../api/request'
+import { issueKeys, issueSummaryKeys, issuesKeys } from '../api/queries/issues'
 import { clientReport, getDiagnosticsReport, reportFileName, sendIssue } from '../api/report'
 import { ConfirmDialog } from './ConfirmDialog'
 import './ErrorDialog.css'
@@ -192,6 +194,8 @@ function SendView({
   const [pending, setPending] = useState(false)
   const [failure, setFailure] = useState<string | null>(null)
   const noteId = useId()
+  // Undefined under the outermost error boundary, which is outside the app's providers.
+  const queries = useContext(QueryClientContext)
 
   const send = () => {
     if (!error.requestId || pending) return
@@ -200,6 +204,8 @@ function SendView({
     sendIssue(error.requestId, note, error.message).then(
       (sent) => {
         setPending(false)
+        // The admin portal lists the issues.
+        for (const key of [issuesKeys.all, issueKeys.all, issueSummaryKeys.all]) void queries?.invalidateQueries({ queryKey: key })
         onSent(sent.updated ? 'Updated the issue for this error.' : admin ? 'Saved as an issue.' : 'Sent to the admin.')
       },
       (err: unknown) => {

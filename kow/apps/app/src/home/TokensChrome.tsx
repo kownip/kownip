@@ -5,8 +5,7 @@ import type { Chrome } from './chrome'
     and the theme's fill), so it always follows what is behind it. */
 export const tokensChrome: Chrome = {
   skin: 'tokens',
-  // `role` on Glass names a material role (see MATERIALS.md), not an ARIA role.
-  /* eslint-disable jsx-a11y/aria-role */
+  /* eslint-disable jsx-a11y/aria-role -- `role` on Glass names a material role (see MATERIALS.md), not an ARIA role */
   Bar: ({ children }) => <Glass as="header" role="bar" className="hm-bar">{children}</Glass>,
   Pane: ({ children, label, wide }) => (
     <Glass role="menu" className={`hm-pane${wide ? ' hm-pane--wide' : ''}`} aria-label={label}>{children}</Glass>

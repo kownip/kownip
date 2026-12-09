@@ -115,7 +115,7 @@ test('More for an admin adds System under Preferences', () => {
 })
 
 test('the Preferences screen lists every preference page', () => {
-  expect(preferenceGroups(vi.fn()).flatMap((g) => g.items.map((i) => i.label))).toEqual(['General', 'Layout', 'Appearance', 'Player', 'Lounge Rooms', 'Shortcuts and Pins', 'Sign-in & security'])
+  expect(preferenceGroups(vi.fn()).flatMap((g) => g.items.map((i) => i.label))).toEqual(['General', 'Layout', 'Appearance', 'Player', 'Lounge Rooms', 'Sign-in & security'])
 })
 
 test('More has no Lounge Rooms card, and Preferences opens its own screen with Back', async () => {
@@ -148,7 +148,7 @@ test('the System screen lists every system page in the side rail groups, each op
   const go = vi.fn()
   const groups = systemGroups(go)
   expect(groups.map((g) => g.label)).toEqual(['Media', 'Server', 'Diagnostics'])
-  expect(groups.flatMap((g) => g.items.map((i) => i.label))).toEqual(['Dashboard', 'Library', 'Requests', 'Releases', 'Download', 'Users', 'Apps', 'Playback', 'Settings', 'Jobs', 'Issues', 'Logs', 'Developer'])
+  expect(groups.flatMap((g) => g.items.map((i) => i.label))).toEqual(['Dashboard', 'Library', 'Requests', 'Releases', 'Download', 'Users', 'Apps', 'Playback', 'Segments', 'Settings', 'Jobs', 'Issues', 'Logs', 'Developer'])
   groups[2]?.items[0]?.onSelect()
   expect(go).toHaveBeenCalledWith('/admin/jobs')
 })

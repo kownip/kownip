@@ -1,8 +1,8 @@
 import { useEffect, useMemo, type ReactNode } from 'react'
 import { useNavigate as useAppNavigate } from 'react-router'
 import { AccountMenu, NavIcon, PhoneTopBar, Shell, usePhoneLayout, ToastProvider, originLabel, originPath, originTarget, goToOrigin, slideTo, type ShellItem } from '@kow/shared'
-import { PENDING_REQUESTS, useRequests } from '../api/acquisition'
-import { useIssueSummary } from '../api/diagnostics'
+import { PENDING_REQUESTS, useRequests } from '../api/queries/requests'
+import { useIssueSummary } from '../api/queries/issues'
 import { useNavPrimary } from '../hooks/useNavPrimary'
 import { adminPath, useLocation, useNavigate } from '../router'
 import { DownloadsButton } from './DownloadsButton'
@@ -11,7 +11,7 @@ import { PhoneBarButtons, PhoneTabs } from '../../phone/PhoneChrome'
 import { LibrarySettingsNav } from './LibrarySettingsNav'
 import { SettingsNav } from './SettingsNav'
 import {
-  APPS_PATH, APPS_VIEWS, DOWNLOAD_PATH, DOWNLOAD_VIEWS, JOBS_PATH, JOBS_SETTINGS, LIBRARY_PATH, LIBRARY_SETTINGS, MORE_PATH, NAV_GROUPS, RELEASE_VIEWS, RELEASES_PATH,
+  APPS_PATH, APPS_VIEWS, DOWNLOAD_PATH, DOWNLOAD_VIEWS, JOBS_PATH, JOBS_SETTINGS, SEGMENTS_PATH, SEGMENTS_SETTINGS, LIBRARY_PATH, LIBRARY_SETTINGS, MORE_PATH, NAV_GROUPS, RELEASE_VIEWS, RELEASES_PATH,
   REQUESTS_PATH, REQUESTS_SETTINGS, SECTION_PAGES,
 } from './navItems'
 
@@ -23,6 +23,7 @@ const SUB_NAVS: { page: string; sub: () => ReactNode }[] = [
   { page: DOWNLOAD_PATH, sub: () => <SettingsNav page={DOWNLOAD_PATH} views={DOWNLOAD_VIEWS} /> },
   { page: APPS_PATH, sub: () => <SettingsNav page={APPS_PATH} views={APPS_VIEWS} /> },
   { page: JOBS_PATH, sub: () => <SettingsNav page={JOBS_PATH} settings={JOBS_SETTINGS} /> },
+  { page: SEGMENTS_PATH, sub: () => <SettingsNav page={SEGMENTS_PATH} settings={SEGMENTS_SETTINGS} /> },
 ]
 
 const isIn = (pathname: string, page: string) => pathname === page || pathname.startsWith(`${page}/`)

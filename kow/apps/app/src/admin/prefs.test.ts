@@ -2,17 +2,17 @@ import { afterEach, beforeEach, expect, test } from 'vitest'
 import { act, cleanup, renderHook } from '@testing-library/react'
 import {
   DEFAULT_PREFS,
-  PREFS_KEY,
-  readPrefs,
-  reloadPrefs,
+  getPrefs as readPrefs,
   setPrefs,
   usePrefs,
   useRefreshInterval,
 } from './prefs'
+import { ADMIN_KEYS } from './storageKeys'
+
+const PREFS_KEY = ADMIN_KEYS.prefs
 
 beforeEach(() => {
   localStorage.clear()
-  reloadPrefs()
 })
 
 afterEach(cleanup)

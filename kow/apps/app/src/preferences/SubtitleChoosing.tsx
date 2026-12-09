@@ -13,7 +13,7 @@ function useDoc() {
   const client = useQueryClient()
   const toast = useToast()
   const saving = useIsMutating({ mutationKey: KEY }) > 0
-  const doc = useQuery({ queryKey: KEY, queryFn: loadPlaybackDoc, retry: false, staleTime: Infinity })
+  const doc = useQuery({ queryKey: KEY, queryFn: loadPlaybackDoc, staleTime: Infinity })
   const save = useMutation({ mutationKey: KEY, mutationFn: (change: { audio: string } | { subtitles: { mode?: SubtitleMode; language?: string } }) =>
     'audio' in change ? saveAudioLanguage(change.audio) : saveSubtitles(change.subtitles),
   onSuccess: (next) => client.setQueryData(KEY, next), onError: () => toast("Couldn't save playback preferences") })

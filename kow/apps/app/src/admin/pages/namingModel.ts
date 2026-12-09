@@ -1,7 +1,7 @@
 /* Pure logic for the file naming settings and the rename preview: the form state, the labels Sonarr and Radarr
    use, and moss's refusals mapped to fields. */
 import { ApiError, describeError } from '@kow/shared'
-import type { NamingConfig, NamingSettings, NamingTest, RenameItem, RenamePreview } from '../api/client'
+import type { NamingConfig, NamingSettings, NamingTest, RenameItem, RenamePreview } from '../api/queries/naming'
 
 export type ColonKind = 'delete' | 'dash' | 'space_dash' | 'space_dash_space' | 'smart' | 'custom'
 export type MultiEpisode = NonNullable<NamingConfig['multi_episode']>

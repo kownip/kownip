@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
 import { Link } from 'react-router'
 import { ChevronIcon, Collapse, FoldToggle, PosterStrip, useStored } from '@kow/shared'
+import { LIBRARIES_PANE } from '../storageKeys'
 import { LibraryActions } from './LibraryActions'
 import { agoText, countText, detailText, titleCount, useRecentTitles, type Group, type Library, type Server } from './model'
 
@@ -53,7 +54,7 @@ function ShelfList({ libs, v }: { libs: Library[]; v: ShelvesProps }) {
   return <div className="lb-shelf-list">{libs.map((l) => <Shelf key={l.id} lib={l} v={v} open={opened.includes(l.id)} onToggle={() => toggle(l.id)} />)}</div>
 }
 
-const PANE = { min: 180, max: 480, start: 240, step: 16 }
+const PANE = { min: 180, max: 480, start: LIBRARIES_PANE.initial, step: 16 }
 const clampPane = (w: number) => Math.min(PANE.max, Math.max(PANE.min, Math.round(w)))
 
 /** The drag handle between the server pane and the shelves: pointer drag, or the arrow keys when focused. */
@@ -76,8 +77,8 @@ function PaneHandle({ width, onChange }: { width: number; onChange: (w: number) 
     e.stopPropagation() // not the page's arrow navigation
     onChange(d ? clampPane(width + d) : PANE.start)
   }
-  // A focusable separator is a widget in ARIA (the window splitter pattern); the lint rules do not know that.
-  /* eslint-disable jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/no-noninteractive-tabindex */
+  /* eslint-disable jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/no-noninteractive-tabindex -- a focusable
+     separator is a widget in ARIA (the window splitter pattern); the rules do not know that */
   return <div className="lb-handle" role="separator" aria-orientation="vertical" aria-label="Resize servers" aria-valuenow={width} aria-valuemin={PANE.min} aria-valuemax={PANE.max} tabIndex={0} onPointerDown={drag} onKeyDown={key} onDoubleClick={() => onChange(PANE.start)} />
   /* eslint-enable jsx-a11y/no-noninteractive-element-interactions, jsx-a11y/no-noninteractive-tabindex */
 }
@@ -86,7 +87,7 @@ function PaneHandle({ width, onChange }: { width: number; onChange: (w: number) 
     servers to choose between (a pinned list, a single server) is the accordions alone. */
 export function LibraryShelves({ v }: { v: ShelvesProps }) {
   const [pick, setPick] = useState<string>()
-  const [width, setWidth] = useStored<number>('kow.libraries.pane', PANE.start)
+  const [width, setWidth] = useStored(LIBRARIES_PANE)
   const servers = v.groups.filter((g) => g.server)
   const split = useRef<HTMLDivElement>(null)
   // The split fills what is left of the canvas below it, so the pane and the shelves each scroll inside it. Measured

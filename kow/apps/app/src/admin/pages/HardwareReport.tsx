@@ -1,6 +1,5 @@
 import { Surface } from '@kow/shared'
-import { useTranscodeHardware } from '../api/hooks'
-import type { TranscodeBackend } from '../api/client'
+import { useTranscodeHardware, type TranscodeBackend } from '../api/queries/settings'
 import { usableBackends } from './hardwareModel'
 
 const REASON: Record<string, string> = {

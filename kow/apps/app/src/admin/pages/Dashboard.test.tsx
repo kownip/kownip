@@ -40,7 +40,7 @@ const library = {
   last_scan_at: '2026-01-01T00:00:00Z',
 }
 
-const counts = { library_id: 'l1', movies: 12, series: 0, episodes: 0, files: 14, unprobed: 0, unmatched: 0 }
+const counts = { library_id: 'l1', movies: 12, series: 0, seasons: 0, episodes: 0, files: 14, unprobed: 0, unmatched: 0, size_bytes: 0 }
 
 const job = {
   id: 'j1', kind: 'scan', key: 'l1', state: 'succeeded', started_at: '2026-01-01T00:00:00Z',
@@ -57,7 +57,7 @@ const body = (over: Record<string, unknown> = {}) => ({
   server: { version: 'dev', spec_version: '0.6.0', uptime_s: 3700, started_at: '2026-01-01T00:00:00Z' },
   libraries: [library],
   library_counts: [counts],
-  jobs: { running: 0, recent: [job] },
+  jobs: { running: 0, paused: 0, queued: 0, recent: [job] },
   activity: { dropped: 0, recent: [] },
   ...over,
 })
@@ -92,7 +92,7 @@ test('a failed job and failed scan files are attention rows that link to the job
     result: { ...job.result, failed: [{ path: '/media/films/a.mkv', message: 'unreadable' }] },
   }
   stub({
-    '/api/v1/admin/dashboard': () => json(body({ jobs: { running: 0, recent: [failed, partial] } })),
+    '/api/v1/admin/dashboard': () => json(body({ jobs: { running: 0, paused: 0, queued: 0, recent: [failed, partial] } })),
   })
   renderDashboard()
   const attention = await screen.findByRole('region', { name: 'Needs attention' })
@@ -128,7 +128,7 @@ test('long lists stop at a few rows and link to the full page', async () => {
   const manyCounts = many.map((l) => ({ ...counts, library_id: l.id }))
   const manyJobs = Array.from({ length: 7 }, (_, n) => ({ ...job, id: `r${n}`, key: 'm0' }))
   stub({
-    '/api/v1/admin/dashboard': () => json(body({ libraries: many, library_counts: manyCounts, jobs: { running: 0, recent: manyJobs } })),
+    '/api/v1/admin/dashboard': () => json(body({ libraries: many, library_counts: manyCounts, jobs: { running: 0, paused: 0, queued: 0, recent: manyJobs } })),
   })
   renderDashboard()
   const libs = await screen.findByRole('region', { name: 'Libraries' })
@@ -160,7 +160,7 @@ test('a running job shows the shared progress bar and links to the job', async (
     progress: { phase: 'probing', found: 10, to_probe: 4, probed: 2 },
   }
   stub({
-    '/api/v1/admin/dashboard': () => json(body({ jobs: { running: 1, recent: [running] } })),
+    '/api/v1/admin/dashboard': () => json(body({ jobs: { running: 1, paused: 0, queued: 0, recent: [running] } })),
   })
   renderDashboard()
   const panel = await screen.findByRole('region', { name: 'Running jobs' })
@@ -189,7 +189,7 @@ test('totals are four figures and the rest of moss waits in one dashed panel', a
   expect(screen.queryByRole('region', { name: 'Playing now' })).not.toBeInTheDocument()
   expect(screen.queryByRole('region', { name: 'Resources' })).not.toBeInTheDocument()
   expect(screen.queryByRole('region', { name: 'Metadata providers' })).not.toBeInTheDocument()
-  expect(screen.queryByRole('group', { name: 'Queued jobs' })).not.toBeInTheDocument()
+  expect(within(tile('Queued jobs')).getByText('0')).toBeInTheDocument()
 })
 
 test('size, queued jobs, resources, providers and streams show what moss sent', async () => {
@@ -229,6 +229,19 @@ test('size, queued jobs, resources, providers and streams show what moss sent', 
   expect(within(streams).getByText('Lost S1E1').closest('li')).toHaveTextContent('Idle')
 })
 
+test('without its jobs the page still renders: the tiles and panels say so and the attention list names the gap', async () => {
+  const withoutJobs = body({ unavailable: ['jobs'], jobs: undefined }) // JSON leaves an undefined field out, as moss does
+  stub({ '/api/v1/admin/dashboard': () => json(withoutJobs) })
+  renderDashboard()
+  await screen.findByText('Films')
+  expect(within(tile('Running jobs')).getByText('—')).toBeInTheDocument()
+  expect(within(tile('Queued jobs')).getByText('Jobs unavailable')).toBeInTheDocument()
+  expect(within(region('Running jobs')).getByRole('alert')).toHaveTextContent('Jobs could not be loaded.')
+  expect(within(region('Recent jobs')).getByRole('alert')).toHaveTextContent('Jobs could not be loaded.')
+  expect(within(region('Needs attention')).getByText('Jobs could not be read')).toBeInTheDocument()
+  expect(within(tile('Video files')).getByText('14')).toBeInTheDocument()
+})
+
 test('an unreadable root, an unconfigured provider and a missing section need attention', async () => {
   stub({
     '/api/v1/admin/dashboard': () =>
@@ -249,7 +262,7 @@ test('counts use thousands separators', async () => {
   const big = { ...counts, movies: 12345, files: 123456, unprobed: 1200, unmatched: 3400 }
   stub({
     '/api/v1/admin/dashboard': () =>
-      json(body({ library_counts: [big], jobs: { running: 1200, recent: [job] } })),
+      json(body({ library_counts: [big], jobs: { running: 1200, paused: 0, queued: 0, recent: [job] } })),
   })
   renderDashboard()
   await screen.findByText('Films')
@@ -301,7 +314,7 @@ test('an unhealthy database is a failed status and an attention row', async () =
 
 test('empty jobs are not reported as nothing ever ran', async () => {
   stub({
-    '/api/v1/admin/dashboard': () => json(body({ libraries: [], library_counts: [], jobs: { running: 0, recent: [] } })),
+    '/api/v1/admin/dashboard': () => json(body({ libraries: [], library_counts: [], jobs: { running: 0, paused: 0, queued: 0, recent: [] } })),
   })
   renderDashboard()
   expect(await screen.findByText('No recent jobs.')).toBeInTheDocument()

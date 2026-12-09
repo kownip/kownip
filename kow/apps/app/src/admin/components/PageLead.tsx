@@ -31,6 +31,7 @@ export const PAGE_LEADS = {
   playback: { description: 'What the server does when a title plays: transcoding and streams.', summary: 'What the server does when a title plays.' },
   jobs: { description: 'The work the server does in the background, and what it did.', summary: 'The work the server does in the background.' },
   'jobs.settings': { description: 'How many background tasks run at once, and how long finished jobs and their logs are kept.', summary: 'How many tasks run at once and how long jobs are kept.' },
+  segments: { description: 'Where each episode and movie has its intro, recap and credits, so the player can skip them. Open a title to see what each source found and to fix a segment by hand.', summary: 'The intros, recaps and credits the player can skip.' },
   issues: { description: 'Problems the server found, and what to do about them.', summary: 'Problems the server found.' },
 } as const satisfies Record<string, { description: string; summary: string }>
 
@@ -43,14 +44,4 @@ export const pageLead = (id: PageLeadId) => ({ lead: PAGE_LEADS[id].description,
     words it with live numbers. */
 export function PageLead({ id, description }: { id: PageLeadId; description?: ReactNode }) {
   return <PageHeaderLead lead={description ?? PAGE_LEADS[id].description} summary={PAGE_LEADS[id].summary} />
-}
-
-/** The lead of each page in the admin nav and each section page (`SECTION_PAGES`), by route. A route here with no entry
-    in PAGE_LEADS would show a title with nothing under it on a phone; a test checks that every route has one. */
-export const ROUTE_LEADS: Record<string, PageLeadId> = {
-  '/dashboard': 'dashboard', '/library': 'library', '/library/settings': 'library.settings',
-  '/requests': 'requests', '/requests/settings': 'requests.settings',
-  '/releases': 'releases.search', '/releases/profiles': 'releases.profiles', '/releases/formats': 'releases.formats', '/releases/sizes': 'releases.sizes',
-  '/download': 'download.queue', '/download/history': 'download.history', '/download/blocklist': 'download.blocklist', '/download/indexers': 'download.indexers', '/download/clients': 'download.clients',
-  '/users': 'users', '/apps': 'apps', '/apps/keys': 'apps.keys', '/apps/strm': 'apps.strm', '/apps/webdav': 'apps.webdav', '/apps/mount': 'apps.mount', '/playback': 'playback', '/settings': 'settings', '/jobs': 'jobs', '/jobs/settings': 'jobs.settings', '/issues': 'issues', '/logs': 'logs', '/developer': 'developer',
 }

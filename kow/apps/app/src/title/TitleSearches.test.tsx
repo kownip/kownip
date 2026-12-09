@@ -8,13 +8,14 @@ import { AuthProvider, ToastProvider } from '@kow/shared'
 import { PlayContext } from '../player/context'
 import { SessionContext, type LoungeSession } from '../lounge/session'
 import { LoungeContext } from '../lounge/useLounge'
-import { TitleDetail, type LoadedTitle } from './TitleDetail'
+import { TitleDetail } from './TitleDetail'
+import { type LoadedTitle, loadSeriesEpisodes } from '../queries/titleCalls'
 import { ReleaseSearch } from './ReleaseSearch'
-import { searchTiming, type FoundRelease, type GrabTarget, type ReleaseSearchResult } from './searches'
-import { loadSeriesEpisodes } from './api'
+import { searchTiming } from './searches'
+import type { FoundRelease, GrabTarget, ReleaseSearchResult } from '../queries/releases'
 
-vi.mock('./api', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./api')>()),
+vi.mock('../queries/titleCalls', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../queries/titleCalls')>()),
   loadSeriesEpisodes: vi.fn(),
   loadSeriesProgress: vi.fn(async () => ({ items: [] })),
   loadContinue: vi.fn(async () => ({ items: [] })),
@@ -390,6 +391,19 @@ test('Manual Search: a refused release asks "Grab anyway?" with its reasons, the
   fireEvent.click(within(ask).getByRole('button', { name: 'Grab' }))
   await screen.findByRole('button', { name: 'Grabbed Ashfall.S01E02.CAM' })
   expect(moss.posts()[0]?.body).toMatchObject({ guid: 'c', title: 'Ashfall.S01E02.CAM', target })
+})
+
+test('Manual Search: a refused address and an unreadable key are shown in plain words', async () => {
+  server(true)
+  mountModal(vi.fn(async () => ({
+    ...found,
+    indexer_errors: [{ indexer_id: 'i3', indexer_name: 'Gamma', code: 'address_refused' as const, message: 'refused 10.0.0.5' }],
+    indexers_skipped: [{ indexer_id: 'i4', indexer_name: 'Delta', reason: 'secret_unreadable' as const, message: 'raw', until: null }],
+  })))
+  const list = await screen.findByRole('list', { name: 'Indexer problems' })
+  expect(list).toHaveTextContent("Gamma failed: This indexer's address now points to your own network, so kownip stopped using it. Open the indexer and test it to allow it again.")
+  expect(list).toHaveTextContent("Delta was skipped: The saved key can't be read. Enter it again.")
+  expect(list).not.toHaveTextContent('10.0.0.5')
 })
 
 test('Manual Search: no releases, and a failed search with Try again', async () => {

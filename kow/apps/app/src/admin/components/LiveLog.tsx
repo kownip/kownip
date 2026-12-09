@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { CloseIcon, Panel } from '@kow/shared'
-import { useLogStream, type LogStreamStatus, type LogTarget, type LiveLine } from '../api/logStream'
+import { useLogStream, type LogStreamStatus, type LogTarget, type LiveLine } from '../api/queries/logStream'
 import { hms } from '../pages/librariesModel'
 import './LiveLog.css'
 

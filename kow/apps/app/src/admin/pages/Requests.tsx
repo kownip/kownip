@@ -4,8 +4,8 @@
    `RequestSettings`. */
 import { useState, type ReactNode } from 'react'
 import { useSearchParams } from 'react-router'
-import { CheckIcon, Collapse, EmptyState, ErrorPanel, FoldToggle, Pill, PosterStrip, SkeletonBar, Surface, getConfig, posterSrc, useNow, type PillTone, type PosterItem } from '@kow/shared'
-import { PENDING_REQUESTS, useRequests, type RequestFilter, type RequestState, type TitleRequest } from '../api/acquisition'
+import { CheckIcon, Collapse, EmptyState, ErrorPanel, FoldToggle, Pill, PosterStrip, SkeletonBar, Surface, getConfig, imageSrcSet, imageWidthFor, posterSrc, useNow, withImageWidth, type PillTone, type PosterItem } from '@kow/shared'
+import { PENDING_REQUESTS, useRequests, type RequestFilter, type RequestState, type TitleRequest } from '../api/queries/requests'
 import { REQUESTS_PATH, REQUESTS_SETTINGS, requestDownloadsPath } from '../components/navItems'
 import { PageLead } from '../components/PageLead'
 import { ProgressBar } from '../components/ProgressBar'
@@ -14,7 +14,10 @@ import { SectionGear } from '../components/SectionNav'
 import { SettingsToggle } from '../components/SettingsToggle'
 import { Link, Navigate } from '../router'
 import { ago } from '../../title/acquisition'
-import { RequestSettingsPanel, RequestsPanel, STATE_LABEL, requestLabel, requestTitle, useRequestActions } from './AcquisitionDownloads'
+import { requestLabel, requestTitle, STATE_LABEL } from './acquisition/requestModel'
+import { RequestSettingsPanel } from './acquisition/RequestSettingsPanel'
+import { RequestsPanel } from './acquisition/RequestsPanel'
+import { useRequestActions } from './acquisition/useRequestActions'
 import './pages.css'
 import './Acquisition.css'
 import './Requests.css'
@@ -184,24 +187,24 @@ function scopeLine(r: TitleRequest): string {
 
 const nameOf = (r: TitleRequest) => r.title ?? r.metadata_id
 /** A request image moss serves, with the API base; none when moss has no such image. */
-const art = (url: string | undefined) => posterSrc(url, getConfig().apiBase)
+const art = (url: string | undefined, width?: number) => posterSrc(url, getConfig().apiBase, width)
 
 /** One request that waits for approval: the backdrop with the logo (or the title) on it, what was asked, who asked and
     when, then Decline and Approve. With no backdrop, a plain block; with no logo, the title as text. */
 function WaitingCard({ r, now, busy, onApprove, onDecline }: { r: TitleRequest; now: number; busy: boolean; onApprove: () => void; onDecline: () => void }) {
   const backdrop = art(r.backdrop_url)
-  const logo = art(r.logo_url)
+  const logo = art(r.logo_url, imageWidthFor(220))
   const name = nameOf(r)
   const scope = scopeLine(r)
   return (
     <Surface as="li" variant="tile" className="rq-card">
       <div className="rq-card-art" data-art={backdrop ? 'backdrop' : 'none'}>
         {backdrop && (
-          <img className="rq-card-backdrop" src={`${backdrop}?w=640`} srcSet={`${backdrop}?w=640 640w, ${backdrop}?w=960 960w`}
+          <img className="rq-card-backdrop" src={art(r.backdrop_url, imageWidthFor(400))} srcSet={imageSrcSet(backdrop)}
             sizes="(max-width: 640px) 100vw, 400px" alt="" loading="lazy" decoding="async" />
         )}
         <h3 className="rq-card-name">
-          {logo ? <img className="rq-card-logo" src={`${logo}?w=480`} alt={name} loading="lazy" decoding="async" /> : name}
+          {logo ? <img className="rq-card-logo" src={logo} alt={name} loading="lazy" decoding="async" /> : name}
         </h3>
       </div>
       <div className="rq-card-body">
@@ -222,7 +225,7 @@ const STAGE_TONE: Record<string, PillTone> = { Searching: 'running', Downloading
 /** One request kownip is getting: poster, name, what part and who asked, the episodes that are here (a series), its
     stage, and Search now (not found yet), the downloads and the job. */
 function ProgressRow({ r, busy, onSearch }: { r: TitleRequest; busy: boolean; onSearch: () => void }) {
-  const poster = art(r.poster_url)
+  const poster = art(r.poster_url, imageWidthFor(36))
   const name = nameOf(r)
   const stage = requestLabel(r)
   const total = r.episodes_total ?? 0
@@ -230,7 +233,7 @@ function ProgressRow({ r, busy, onSearch }: { r: TitleRequest; busy: boolean; on
   return (
     <li className="rq-row">
       <span className="rq-thumb" aria-hidden="true">
-        {poster ? <img src={`${poster}?w=120`} alt="" loading="lazy" decoding="async" /> : name.trim().charAt(0).toUpperCase()}
+        {poster ? <img src={poster} alt="" loading="lazy" decoding="async" /> : name.trim().charAt(0).toUpperCase()}
       </span>
       <span className="rq-row-main">
         <b>{name}</b>
@@ -259,7 +262,7 @@ function addedItem(r: TitleRequest, now: number): PosterItem {
     id: r.id,
     title: nameOf(r),
     detail: [r.requested_by, ago(r.updated_at, now)].filter(Boolean).join(' · '),
-    posterUrl: r.poster_url ? `${r.poster_url}?w=240` : undefined,
+    posterUrl: withImageWidth(r.poster_url ?? undefined, imageWidthFor(110)),
   }
 }
 

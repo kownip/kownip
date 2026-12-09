@@ -1,18 +1,13 @@
 import { useCallback, useEffect, useState } from 'react'
+import { defineTextKey, useStored } from '../storage'
+import { STORAGE_KEYS } from '../storageKeys'
 
-const KEY = 'kow.rail'
-
-function readSaved(): boolean {
-  try {
-    return localStorage.getItem(KEY) !== 'closed' // expanded unless the user collapsed it
-  } catch {
-    return true // storage blocked: the choice lasts for this visit
-  }
-}
+/** Whether the wide side rail is open: it is, unless the person collapsed it. Stored as 'open' or 'closed'. */
+const RAIL = defineTextKey(STORAGE_KEYS.rail, true, (v) => v !== 'closed', (open) => (open ? 'open' : 'closed'))
 
 /** Sidebar state: `open` is the wide side rail (persisted). `animate` turns on after first paint so the saved width does not animate in. */
 export function useSidebar() {
-  const [open, setOpen] = useState(readSaved)
+  const [open, setOpen] = useStored(RAIL)
   const [animate, setAnimate] = useState(false)
 
   useEffect(() => {
@@ -26,17 +21,7 @@ export function useSidebar() {
     }
   }, [])
 
-  const toggle = useCallback(() => {
-    setOpen((prev) => {
-      const next = !prev
-      try {
-        localStorage.setItem(KEY, next ? 'open' : 'closed')
-      } catch {
-        // storage blocked
-      }
-      return next
-    })
-  }, [])
+  const toggle = useCallback(() => setOpen((previous) => !previous), [setOpen])
 
   return { open, animate, toggle }
 }

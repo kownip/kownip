@@ -1,21 +1,6 @@
 import { expect, test } from 'vitest'
-import { EMPTY_FILTER, logQuery, type LogStatus } from '../api/diagnostics'
+import type { LogStatus } from '../api/queries/logs'
 import { age, bytes, statusLines } from './logsModel'
-
-const now = new Date('2026-11-20T12:00:00Z')
-
-test('the filter becomes the query string', () => {
-  expect(logQuery(EMPTY_FILTER, undefined, 100, now)).toBe('limit=100')
-  expect(logQuery({ ...EMPTY_FILTER, level: 'warn', since: '1h', requestId: ' abc ', job: 'j1' }, 'c9', 50, now)).toBe(
-    'level=warn&from=2026-11-20T11%3A00%3A00.000Z&request_id=abc&job=j1&cursor=c9&limit=50',
-  )
-})
-
-test('a text search with no range looks at the last 24 hours', () => {
-  const q = new URLSearchParams(logQuery({ ...EMPTY_FILTER, q: 'boom' }, undefined, 100, now))
-  expect(q.get('q')).toBe('boom')
-  expect(q.get('from')).toBe('2026-11-19T12:00:00.000Z')
-})
 
 test('sizes, ages and the status lines', () => {
   expect(bytes(512)).toBe('512 B')

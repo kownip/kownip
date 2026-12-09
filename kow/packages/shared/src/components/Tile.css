@@ -6,11 +6,3 @@
 .kow-tile-note { font-size: var(--fs-xs); color: var(--muted); }
 .kow-tile--positive .kow-tile-value { color: var(--pill-positive-ink); }
 .kow-tile--negative .kow-tile-value { color: var(--pill-negative-ink); }
-.kow-tile--pending .kow-tile-value { color: var(--faint); }
-
-/* phone: a dashed placeholder tile is one short line, not three stacked ones, so the missing
-   figures do not add a screen of scroll */
-@media (max-width: 860px) {
-  .kow-tile--pending { flex-direction: row; align-items: baseline; gap: 0 10px; padding: 12px 16px; }
-  .kow-tile--pending .kow-tile-note { margin-left: auto; }
-}

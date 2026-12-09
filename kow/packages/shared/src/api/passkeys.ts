@@ -1,14 +1,14 @@
 /* Passkeys and one-time login codes (`/api/v1/auth/passkey*`, `/api/v1/me/passkeys`, `/api/v1/auth/login-code`). */
 import { useQuery } from '@tanstack/react-query'
 import { describeError } from './errors'
-import { ApiError, request } from './request'
+import { api } from './client'
+import { ApiError } from './request'
 import type { components } from './schema'
-import { createCredential, getCredential, isCancel, type OptionsJson } from './webauthn'
+import { createCredential, getCredential, isCancel, type CredentialJson, type OptionsJson } from './webauthn'
 import type { AuthUser } from './auth'
+import { serverInfoQuery } from './queries/serverInfo'
 
 export type Passkey = components['schemas']['Passkey']
-export type PasskeyCeremony = components['schemas']['PasskeyCeremony']
-type LoginResponse = components['schemas']['LoginResponse']
 export type ServerInfo = components['schemas']['ServerInfo']
 
 /** The sign-in methods the server offers. Undefined while moss has not answered. A reply with no `signin` (an older
@@ -23,21 +23,18 @@ export const passwordsOn = (info: ServerInfo | undefined) => methodsOf(info)?.in
 
 /** What the server says it offers. The answer is shared and cached. */
 export function useServerInfo() {
-  return useQuery({ queryKey: ['server-info'], queryFn: () => request<ServerInfo>('/api/v1/server'), staleTime: 300_000 })
+  return useQuery(serverInfoQuery())
 }
 
-const post = <T,>(path: string, body?: unknown) => request<T>(path, { method: 'POST', body })
+export const startPasskeySignIn = () => api.post('/api/v1/auth/passkey/start')
+export const finishPasskeySignIn = (ceremony_id: string, credential: CredentialJson) =>
+  api.post('/api/v1/auth/passkey/finish', { body: { ceremony_id, credential } })
+export const redeemLoginCode = (code: string) => api.post('/api/v1/auth/login-code', { body: { code } })
 
-export const startPasskeySignIn = () => post<PasskeyCeremony>('/api/v1/auth/passkey/start')
-export const finishPasskeySignIn = (ceremony_id: string, credential: unknown) =>
-  post<LoginResponse>('/api/v1/auth/passkey/finish', { ceremony_id, credential })
-export const redeemLoginCode = (code: string) => post<LoginResponse>('/api/v1/auth/login-code', { code })
-
-export const listMyPasskeys = () => request<{ items: Passkey[]; has_password: boolean }>('/api/v1/me/passkeys')
-export const renamePasskey = (id: string, name: string) =>
-  request<Passkey>(`/api/v1/me/passkeys/${encodeURIComponent(id)}`, { method: 'PATCH', body: { name } })
-export const deletePasskey = (id: string) => request<void>(`/api/v1/me/passkeys/${encodeURIComponent(id)}`, { method: 'DELETE' })
-export const removeMyPassword = () => request<void>('/api/v1/auth/password', { method: 'DELETE' })
+export const listMyPasskeys = () => api.get('/api/v1/me/passkeys')
+export const renamePasskey = (id: string, name: string) => api.patch('/api/v1/me/passkeys/{id}', { path: { id }, body: { name } })
+export const deletePasskey = (id: string) => api.delete('/api/v1/me/passkeys/{id}', { path: { id } })
+export const removeMyPassword = () => api.delete('/api/v1/auth/password')
 
 /** The name a passkey gets when the person gives none. */
 export const defaultPasskeyName = () => `Passkey ${new Date().toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })}`
@@ -47,19 +44,54 @@ export const defaultPasskeyName = () => `Passkey ${new Date().toLocaleDateString
 export async function signInWithPasskey(
   options: { conditional?: boolean; signal?: AbortSignal } = {},
 ): Promise<AuthUser | null> {
+  const answer = await passkeyAssertion(options)
+  if (!answer) return null
+  return (await finishPasskeySignIn(answer.ceremony_id, answer.credential)).user
+}
+
+/** Starts a passkey sign-in ceremony and gets the authenticator's answer. Null when the person closed the prompt. */
+async function passkeyAssertion(
+  options: { conditional?: boolean; signal?: AbortSignal } = {},
+): Promise<{ ceremony_id: string; credential: CredentialJson } | null> {
   const ceremony = await startPasskeySignIn()
   if (options.signal?.aborted) return null
   const result = await getCredential(ceremony.options as OptionsJson, options)
   if (result.status === 'cancelled' || options.signal?.aborted) return null
-  return (await finishPasskeySignIn(ceremony.ceremony_id, result.credential)).user
+  return { ceremony_id: ceremony.ceremony_id, credential: result.credential }
+}
+
+/** True when moss refused because the session's last sign-in is too old (adding a passkey needs a recent one). */
+export const needsRecentSignIn = (err: unknown) => err instanceof ApiError && err.code === 'recent_sign_in_required'
+
+/** Confirms who the signed-in person is with their password. The session stays; it counts as freshly signed in. */
+export const reauthenticateWithPassword = (password: string) => api.post('/api/v1/auth/reauthenticate', { body: { password } })
+
+/** Confirms who the signed-in person is with one of their passkeys. False when the person closed the prompt. */
+export async function reauthenticateWithPasskey(): Promise<boolean> {
+  const answer = await passkeyAssertion()
+  if (!answer) return false
+  await api.post('/api/v1/auth/reauthenticate', { body: answer })
+  return true
+}
+
+/** One line for a failed confirmation. `method` is what the person used. */
+export function reauthenticateError(err: unknown, method: 'password' | 'passkey'): string {
+  if (err instanceof ApiError) {
+    if (err.code === 'invalid_credentials') return method === 'password' ? 'That password is not correct.' : 'That passkey did not work. Try again.'
+    if (err.code === 'passkey_rejected') return 'That passkey did not work. Try again.'
+    if (err.code === 'password_signin_off') return 'Password sign-in is off. Use a passkey.'
+  }
+  return describeError(err, '').message
 }
 
 /** Runs a whole registration. Null when the person closed the prompt. */
 export async function registerPasskey(name: string): Promise<Passkey | null> {
-  const ceremony = await post<PasskeyCeremony>('/api/v1/auth/passkeys/register/start')
+  const ceremony = await api.post('/api/v1/auth/passkeys/register/start')
   const result = await createCredential(ceremony.options as OptionsJson)
   if (result.status === 'cancelled') return null
-  return post<Passkey>('/api/v1/auth/passkeys/register/finish', { ceremony_id: ceremony.ceremony_id, name: name.trim() || defaultPasskeyName(), credential: result.credential })
+  return api.post('/api/v1/auth/passkeys/register/finish', {
+    body: { ceremony_id: ceremony.ceremony_id, name: name.trim() || defaultPasskeyName(), credential: result.credential },
+  })
 }
 
 /** One line for a failed passkey sign-in. `withPassword` is whether the page also takes a password. */

@@ -10,11 +10,11 @@
 .list-page .tabs button { position: relative; padding: 10px 0; border: 0; background: none; color: var(--muted); font-weight: 500; cursor: pointer; transition: color var(--dur-fast) var(--ease-soft); }
 .list-page .tabs button:hover, .list-page .tabs button[aria-selected="true"] { color: #fff; }
 .list-page .tabs button[aria-selected="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: #fff; }
-.list-page .tabs .n { margin-left: 6px; color: var(--faint); font-size: 15.5px; }
+.list-page .tabs .n { margin-left: 6px; color: var(--faint); font-size: var(--fs-md); }
 
 /* table: on the ground, no card; 56px pitch; identity column widest */
 .list-page table { table-layout: fixed; width: 100%; border-collapse: collapse; }
-.list-page th { height: 48px; padding: 0 12px; color: var(--faint); font-weight: 400; font-size: 15.5px; text-align: left; border: 0; }
+.list-page th { height: 48px; padding: 0 12px; color: var(--faint); font-weight: 400; font-size: var(--fs-md); text-align: left; border: 0; }
 .list-page th.n { text-align: right; }
 .list-page td { padding: 0 12px; height: 64px; border-bottom: 1px solid var(--rule); vertical-align: middle; font-size: 16.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .list-page tbody tr:last-child td { border-bottom: 0; }
@@ -26,7 +26,6 @@
 .list-page td .dash { color: var(--faint); }
 .list-page td.name .nm { display: block; font-weight: 500; color: #fff; }
 .list-page td.name .p { display: block; color: var(--faint); overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
-.list-page td .sub2 { display: block; font-size: 15.5px; color: var(--faint); }
 .list-page tbody tr[data-selected] td { background: var(--active); }
 .list-page tbody tr[data-selected] td:first-child { border-radius: 14px 0 0 14px; }
 .list-page tbody tr[data-selected] td:last-child { border-radius: 0 14px 14px 0; }
@@ -47,30 +46,14 @@
 .list-page .panel.activity { grid-column: 1 / span 7; } .list-page .panel.jobs { grid-column: 8 / span 5; }
 .list-page .panel header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 12px; }
 .list-page .panel h2 { font-size: 18.5px; font-weight: 600; line-height: 24px; }
-.list-page .panel .meta { color: var(--faint); font-size: 15.5px; }
+.list-page .panel .meta { color: var(--faint); font-size: var(--fs-md); }
 /* nested rows: a darker well inside the glass, so the text keeps its ratio */
 .list-page .nest { padding: 14px 16px; }
 .list-page .nest + .nest { margin-top: 10px; }
-.list-page .frow { display: grid; gap: 3px; }
-.list-page .frow .p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.list-page .frow .m { color: var(--muted); font-size: 15.5px; }
-.list-page .jrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 16px; align-items: center; }
-.list-page .jrow .t { font-weight: 500; }
-.list-page .jrow .s { color: var(--muted); font-size: 15.5px; }
-.list-page .jrow .r { text-align: right; font-variant-numeric: tabular-nums; }
-.list-page .jrow .r2 { text-align: right; color: var(--muted); font-size: 15.5px; font-variant-numeric: tabular-nums; }
-.list-page .jrow .live-bar { grid-column: 1 / -1; }
 .list-page .muted { color: var(--muted); }
-.list-page .note { margin-top: 12px; color: var(--faint); font-size: 15.5px; }
-.list-page .panel .empty { display: flex; align-items: center; justify-content: center; gap: 12px; min-height: 56px; border: 1px dashed var(--control); border-radius: 14px; color: var(--muted); font-size: 15.5px; text-align: center; padding: 12px; }
+.list-page .note { margin-top: 12px; color: var(--faint); font-size: var(--fs-md); }
+.list-page .panel .empty { display: flex; align-items: center; justify-content: center; gap: 12px; min-height: 56px; border: 1px dashed var(--control); border-radius: 14px; color: var(--muted); font-size: var(--fs-md); text-align: center; padding: 12px; }
 
-/* activity: the selected library's jobs, then the failed files from its latest scan. The job rows
-   reuse .jrow; the right column stacks the state pill over the result figures. */
-.list-page .act-list { display: grid; gap: 8px; }
-.list-page .act-res { display: grid; justify-items: end; gap: 4px; }
-.list-page .act-sub { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 18px 0 10px; color: var(--faint); font-size: var(--fs-sm); font-weight: 500; }
-.list-page .act-count { color: var(--muted); font-variant-numeric: tabular-nums; }
-.list-page .act-files .note { margin-top: 10px; }
 
 
 
@@ -99,7 +82,7 @@
   .list-page td.state { grid-column: 2; grid-row: 1; justify-self: end; }
   .list-page td.act { grid-column: 2; grid-row: 2; justify-self: end; }
   .list-page td.strip-c { grid-column: 1 / -1; grid-row: 3; }
-  .list-page .meta2 { display: block; font-size: 15.5px; color: var(--muted); }
+  .list-page .meta2 { display: block; font-size: var(--fs-md); color: var(--muted); }
   .list-page .meta2 .mono { display: block; margin-top: 2px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .list-page .panel { padding: 14px 0 0; border-radius: 0; }
   .list-page .panel.activity, .list-page .panel.jobs { grid-column: 1 / -1; }

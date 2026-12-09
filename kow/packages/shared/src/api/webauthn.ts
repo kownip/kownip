@@ -34,7 +34,8 @@ function inner(json: OptionsJson): OptionsJson {
 const decodeList = (list: unknown): unknown =>
   Array.isArray(list) ? list.map((item: { id: string }) => ({ ...item, id: fromBase64url(item.id) })) : list
 
-/** The options for `navigator.credentials.create()`. */
+/** The options for `navigator.credentials.create()`. The casts below are the JSON boundary: moss sends options of no fixed
+    type, and the browser's own parser (or `create()`) throws on a malformed one. */
 export function toCreationOptions(json: OptionsJson): PublicKeyCredentialCreationOptions {
   const options = inner(json)
   if (typeof PublicKeyCredential !== 'undefined' && 'parseCreationOptionsFromJSON' in PublicKeyCredential) {
@@ -46,7 +47,7 @@ export function toCreationOptions(json: OptionsJson): PublicKeyCredentialCreatio
     challenge: fromBase64url(options.challenge as string),
     user: { ...user, id: fromBase64url(user.id) },
     excludeCredentials: decodeList(options.excludeCredentials),
-  } as unknown as PublicKeyCredentialCreationOptions
+  } as PublicKeyCredentialCreationOptions
 }
 
 /** The options for `navigator.credentials.get()`. */
@@ -59,12 +60,12 @@ export function toRequestOptions(json: OptionsJson): PublicKeyCredentialRequestO
     ...options,
     challenge: fromBase64url(options.challenge as string),
     allowCredentials: decodeList(options.allowCredentials),
-  } as unknown as PublicKeyCredentialRequestOptions
+  } as PublicKeyCredentialRequestOptions
 }
 
 /** A credential from `create()` or `get()` as JSON for moss. */
 export function credentialToJSON(credential: PublicKeyCredential): CredentialJson {
-  if (typeof credential.toJSON === 'function') return credential.toJSON() as unknown as CredentialJson
+  if (typeof credential.toJSON === 'function') return { ...credential.toJSON() }
   const response = credential.response
   const out: Record<string, unknown> = { clientDataJSON: toBase64url(response.clientDataJSON) }
   if ('attestationObject' in response) {

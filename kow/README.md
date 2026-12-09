@@ -47,7 +47,8 @@ One-time setup:
   Chromium cannot play H.264 or HEVC. Without Chrome, run `npx playwright install chromium` too.
 - Build moss: `cargo build -p moss --bin moss` in `../moss`.
 
-The global setup copies the moss data folder (like `./dev clean`; the original is never touched), starts moss
+The global setup copies the moss data folder without its download clients and indexers (like `./dev clean`; the
+original is never touched), starts moss
 and the kow dev server on free ports (never 8080, 5174 or 18080), points kow at that moss, and creates fresh
 users through the admin API. The teardown stops both and deletes the copy. Logs are in `e2e/.state/`.
 
@@ -90,5 +91,5 @@ Supported non-Safari browsers, including Chrome and Firefox, use HLS.js through
 Media Source Extensions. Safari and iOS browsers keep native HLS; browsers without HLS.js
 support also use the native path. Codec capabilities sent to the server are probed
 against the selected transport (MP4/MSE for HLS.js, native HLS otherwise).
-Non-HLS demo clips play directly in the video element. Subtitle documents are
+Subtitle documents are
 still drawn by kownip with the viewer's Preferences styles.

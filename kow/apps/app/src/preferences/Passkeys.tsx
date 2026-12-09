@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
   ApiError, ConfirmDialog, Panel, TextInput, deletePasskey, describeError, listMyPasskeys, passkeyRegisterError, passkeysSupported,
-  registerPasskey, removeMyPassword, renamePasskey, passkeysOn, useAuth, useServerInfo, useToast, type Passkey,
+  needsRecentSignIn, registerPasskey, removeMyPassword, renamePasskey, passkeysOn, useAuth, useServerInfo, useToast, type Passkey,
 } from '@kow/shared'
 import { Link } from 'react-router'
+import { ConfirmItsYou } from './ConfirmItsYou'
 import { day } from './day'
 
 const focusOnce = (el: HTMLInputElement | null) => el?.focus()
@@ -22,6 +23,8 @@ export function Passkeys({ hasPassword, onHasPassword }: { hasPassword: boolean;
   const [name, setName] = useState('')
   const [adding, setAdding] = useState(false)
   const [addError, setAddError] = useState<string | null>(null)
+  // moss wants a recent sign-in before it adds a passkey: the dialog that asks for one is open.
+  const [confirming, setConfirming] = useState(false)
   const [renaming, setRenaming] = useState<{ id: string; value: string } | null>(null)
   const [renameError, setRenameError] = useState<string | null>(null)
   const [asking, setAsking] = useState<Passkey | null>(null)
@@ -52,9 +55,9 @@ export function Passkeys({ hasPassword, onHasPassword }: { hasPassword: boolean;
     )
   }
 
-  const add = async (event: FormEvent) => {
-    event.preventDefault()
-    if (adding) return
+  // `retry` is true for the try the person starts after confirming it's them. If moss still wants a recent sign-in
+  // then, it shows as an error instead of a second dialog.
+  const register = async (retry: boolean) => {
     setAdding(true)
     setAddError(null)
     try {
@@ -65,9 +68,16 @@ export function Passkeys({ hasPassword, onHasPassword }: { hasPassword: boolean;
         toast('Passkey added')
       }
     } catch (err) {
-      setAddError(passkeyRegisterError(err))
+      if (!retry && needsRecentSignIn(err)) setConfirming(true)
+      else setAddError(passkeyRegisterError(err))
     }
     setAdding(false)
+  }
+
+  const add = (event: FormEvent) => {
+    event.preventDefault()
+    if (adding) return
+    void register(false)
   }
 
   const saveName = async (event: FormEvent) => {
@@ -150,7 +160,7 @@ export function Passkeys({ hasPassword, onHasPassword }: { hasPassword: boolean;
       )}
       {removeError && <p className="pf-error" role="alert">{removeError}</p>}
       {passkeysSupported() ? (
-        <form className="pf-form" onSubmit={(e) => void add(e)} aria-label="Add a passkey">
+        <form className="pf-form" onSubmit={add} aria-label="Add a passkey">
           <div className="pf-field">
             <label htmlFor="pf-passkey-name">Name (optional)</label>
             <TextInput id="pf-passkey-name" value={name} maxLength={64} placeholder="For example, Work laptop" autoComplete="off" onChange={(e) => setName(e.target.value)} />
@@ -168,6 +178,10 @@ export function Passkeys({ hasPassword, onHasPassword }: { hasPassword: boolean;
         </div>
       )}
       {!hasPassword && <p className="pf-hint">You have no password. You sign in with a passkey.</p>}
+      {confirming && (
+        <ConfirmItsYou hasPassword={hasPassword} hasPasskey={(items?.length ?? 0) > 0}
+          onAdd={() => { setConfirming(false); void register(true) }} onCancel={() => setConfirming(false)} />
+      )}
       {asking && (
         <ConfirmDialog layer="page" title={`Remove ${asking.name}?`} confirmLabel="Remove" tone="danger" pending={pending}
           onConfirm={() => void remove(asking)} onCancel={() => setAsking(null)}>

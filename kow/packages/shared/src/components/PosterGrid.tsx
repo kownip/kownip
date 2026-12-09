@@ -89,17 +89,3 @@ export function PosterStrip({ items, label, end, focusable = false }: { items: P
     </ul>
   )
 }
-
-/** The grid's loading state: the same cells, quiet. */
-export function PosterGridSkeleton({ count = 12 }: { count?: number }) {
-  return (
-    <ul className="poster-grid" aria-hidden="true">
-      {Array.from({ length: count }, (_, n) => (
-        <li key={n} className="poster-card">
-          <span className="poster poster-sk" />
-          <span className="poster-sk-line" />
-        </li>
-      ))}
-    </ul>
-  )
-}

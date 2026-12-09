@@ -19,9 +19,15 @@ interface Frag {
   elementaryStreams?: { video?: { startPTS?: number | null } | null }
 }
 
-/** The events and payloads this file listens to. */
+/** The payloads of the two events this file listens to. */
+interface HlsData {
+  level?: number
+  details?: { fragments?: Frag[] }
+  frag?: Frag
+}
+
 interface HlsLike {
-  on(event: string, cb: (event: string, data: any) => void): void // eslint-disable-line @typescript-eslint/no-explicit-any
+  on(event: string, cb: (event: string, data: HlsData) => void): void
 }
 
 interface HlsEvents {
@@ -65,13 +71,13 @@ export function trackHlsOffset(hls: HlsLike, events: HlsEvents): TimelineOffset 
   const playlistStart = new Map<string, number>()
   let offsetMs = 0
   hls.on(events.LEVEL_LOADED, (_e, data) => {
-    for (const f of (data?.details?.fragments ?? []) as Frag[]) {
+    for (const f of data.details?.fragments ?? []) {
       const key = `${f.level ?? data.level}/${f.sn}`
       if (!playlistStart.has(key) && Number.isFinite(f.start)) playlistStart.set(key, f.start!)
     }
   })
   hls.on(events.FRAG_PARSED, (_e, data) => {
-    const f = data?.frag as Frag | undefined
+    const f = data.frag
     const video = f?.elementaryStreams?.video?.startPTS
     if (!f || (f.type && f.type !== 'main') || typeof video !== 'number' || !Number.isFinite(video)) return
     const start = playlistStart.get(`${f.level}/${f.sn}`)

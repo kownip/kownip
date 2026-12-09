@@ -7,11 +7,11 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, Checkbox, ConfirmDialog, Pill, Select, TextInput, type PillTone } from '@kow/shared'
 import { TitleDialog } from './TitleDialog'
 import { useQualityList } from './qualityNames'
+import { seriesEpisodesKeys, titleKeys } from '../queries/titles'
 import { agoText } from '../libraries/model'
-import {
-  checkFileHealth, deleteFiles, episodeCode, filesKey, formatSize, loadFiles, refusalText, updateFile,
-  type DeleteFilesResult, type FileHealth, type TitleFile, type TitleRef,
-} from './titleAdmin'
+import { titleFilesChanged } from '../changed'
+import { episodeCode, formatSize, refusalText } from './titleAdmin'
+import { checkFileHealth, deleteFiles, titleFilesQuery, updateFile, type FileHealth, type FilePatch, type TitleFile, type TitleRef } from '../queries/titleAdmin'
 
 const fileName = (path: string) => path.split('/').at(-1) ?? path
 const codes = (f: TitleFile) => f.episodes.map((e) => episodeCode(e.season, e.number)).join(', ')
@@ -48,7 +48,7 @@ function HealthLine({ file, health, checking, note, onCheck }: {
 
 /** The body of a file edit: only the fields that changed. Languages are a comma list; an empty group clears it. */
 export function filePatch(file: TitleFile, draft: { quality: string; languages: string; release_group: string }) {
-  const body: { quality?: string; languages?: string[]; release_group?: string | null } = {}
+  const body: FilePatch = {}
   if (draft.quality && draft.quality !== file.quality?.key) body.quality = draft.quality
   const languages = draft.languages.split(',').map((l) => l.trim()).filter(Boolean)
   if (languages.join() !== file.languages.join()) body.languages = languages
@@ -106,8 +106,8 @@ function FileEditor({ file, onDone }: { file: TitleFile; onDone: (saved: boolean
 
 export function ManageFilesDialog({ title, onClose }: { title: TitleRef; onClose: () => void }) {
   const client = useQueryClient()
-  const key = filesKey(title)
-  const files = useQuery({ queryKey: key, queryFn: () => loadFiles(title), retry: false })
+  const query = titleFilesQuery(title)
+  const files = useQuery(query)
   const [chosen, setChosen] = useState<ReadonlySet<string>>(new Set())
   const [editing, setEditing] = useState<string | null>(null)
   const [asking, setAsking] = useState(false)
@@ -121,9 +121,10 @@ export function ManageFilesDialog({ title, onClose }: { title: TitleRef; onClose
 
   const toggle = (id: string, on: boolean) => setChosen((s) => { const next = new Set(s); if (on) next.add(id); else next.delete(id); return next })
   const refresh = () => {
-    void client.invalidateQueries({ queryKey: key })
-    void client.invalidateQueries({ queryKey: ['title', title.id] })
-    if (title.kind === 'series') void client.invalidateQueries({ queryKey: ['series-episodes', title.id] })
+    titleFilesChanged(client)
+    void client.invalidateQueries({ queryKey: query.queryKey })
+    void client.invalidateQueries({ queryKey: titleKeys.one(title.id) })
+    if (title.kind === 'series') void client.invalidateQueries({ queryKey: seriesEpisodesKeys.series(title.id) })
   }
 
   const note = (fileId: string, text?: string) => setCheckNotes((m) => {
@@ -142,7 +143,7 @@ export function ManageFilesDialog({ title, onClose }: { title: TitleRef; onClose
         refresh()
       } else {
         const health = res.health
-        client.setQueryData<{ items: TitleFile[] }>(key, (old) => old && { ...old, items: old.items.map((f) => (f.id === fileId ? { ...f, health } : f)) })
+        client.setQueryData(query.queryKey, (old) => old && { ...old, items: old.items.map((f) => (f.id === fileId ? { ...f, health } : f)) })
       }
     } catch (err) {
       note(fileId, err instanceof ApiError && err.status === 409 ? 'A check is already running.' : refusalText(err, "Couldn't check the file"))
@@ -154,7 +155,7 @@ export function ManageFilesDialog({ title, onClose }: { title: TitleRef; onClose
   const remove = async () => {
     setPending(true)
     try {
-      const res: DeleteFilesResult = await deleteFiles(picked.map((f) => f.id))
+      const res = await deleteFiles(picked.map((f) => f.id))
       setChosen(new Set())
       setResult(res.failed.length > 0
         ? { text: res.failed.length === 1 ? '1 file could not be deleted.' : `${res.failed.length} files could not be deleted.`, failed: res.failed.map((f) => `${pathOf.get(f.id) ?? f.id}: ${f.reason}`) }

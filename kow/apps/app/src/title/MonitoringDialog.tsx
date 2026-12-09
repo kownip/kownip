@@ -2,17 +2,18 @@
 // episodes, each with a tick box, saved together; for a film one switch. Nothing is sent before Save.
 import { useId, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Checkbox, ChevronIcon, Select, Switch, request, useErrorToast, type components, type operations } from '@kow/shared'
-import { ADMIN, loadSeriesMonitoring, monitoringKey } from './Monitoring'
-import { loadSeriesEpisodes } from './api'
+import { Checkbox, ChevronIcon, Select, Switch, useErrorToast, type components } from '@kow/shared'
+import {
+  applyPreset, monitoringQuery, saveSettings, setEpisodesMonitored, setSeasonMonitored, titleSettingsKey, titleSettingsQuery,
+  type Preset, type SeriesMonitoring,
+} from '../queries/titleAdmin'
+import { seriesEpisodesQuery } from '../queries/titles'
 import { TitleDialog } from './TitleDialog'
+import { markOld } from '../changed'
 import './MonitoringDialog.css'
 
-type SeriesMonitoring = components['schemas']['SeriesMonitoring']
 type EpisodeMonitoring = components['schemas']['EpisodeMonitoring']
 type SeriesEpisodeItem = components['schemas']['SeriesEpisodeItem']
-type MovieSettings = components['schemas']['MovieSettings']
-export type Preset = operations['setSeriesMonitoring']['requestBody']['content']['application/json']['preset']
 
 /** moss's presets, with Sonarr's names. */
 export const PRESETS: Array<{ value: Preset; label: string }> = [
@@ -85,7 +86,6 @@ const isEmpty = (c: MonitoringChanges) => c.series === undefined && c.seasons.le
 const seasonName = (n: number) => (n === 0 ? 'Specials' : `Season ${n}`)
 const episodeName = (season: number, n: number) => (season === 0 ? `Special ${n}` : `Season ${season} episode ${n}`)
 const airDate = (d?: string | null) => (d ? new Date(d).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric', timeZone: d.length === 10 ? 'UTC' : undefined }) : '')
-const id = (s: string) => encodeURIComponent(s)
 
 function Footer({ saving, canSave, onCancel, onSave }: { saving: boolean; canSave: boolean; onCancel: () => void; onSave: () => void }) {
   return (
@@ -101,8 +101,8 @@ function Footer({ saving, canSave, onCancel, onSave }: { saving: boolean; canSav
 export function SeriesMonitoringDialog({ series, onClose }: { series: { id: string; title: string }; onClose: () => void }) {
   const client = useQueryClient()
   const showError = useErrorToast()
-  const flags = useQuery({ queryKey: monitoringKey(series.id), queryFn: () => loadSeriesMonitoring(series.id), retry: false })
-  const guide = useQuery({ queryKey: ['series-episodes', series.id], queryFn: () => loadSeriesEpisodes(series.id), retry: false })
+  const flags = useQuery(monitoringQuery(series.id))
+  const guide = useQuery(seriesEpisodesQuery(series.id))
   const [edits, setEdits] = useState<SeriesMonitoring | null>(null)
   const [preset, setPreset] = useState<{ value: Preset; base: SeriesMonitoring } | null>(null)
   const [open, setOpen] = useState<ReadonlySet<number>>(new Set())
@@ -128,18 +128,20 @@ export function SeriesMonitoringDialog({ series, onClose }: { series: { id: stri
     if (!data || !draft) return
     setSaving(true)
     try {
-      const after = preset
-        ? await request<SeriesMonitoring>(`${ADMIN}/series/${id(series.id)}/monitoring`, { method: 'POST', body: { preset: preset.value } })
-        : data
+      const after = preset ? await applyPreset(series.id, preset.value) : data
       const changes = monitoringChanges(preset?.base ?? data, draft, after)
-      if (changes.series !== undefined) await request(`${ADMIN}/series/${id(series.id)}/settings`, { method: 'PATCH', body: { monitored: changes.series } })
-      for (const s of changes.seasons) await request(`${ADMIN}/seasons/${id(s.id)}`, { method: 'PATCH', body: { monitored: s.monitored } })
-      for (const call of changes.episodes) await request(`${ADMIN}/episodes/monitored`, { method: 'PUT', body: call })
-      await client.invalidateQueries({ queryKey: monitoringKey(series.id) })
+      if (changes.series !== undefined) await saveSettings({ kind: 'series', id: series.id }, { monitored: changes.series })
+      for (const s of changes.seasons) await setSeasonMonitored(s.id, s.monitored)
+      for (const call of changes.episodes) await setEpisodesMonitored(call)
+      // The Edit dialog shows the series' own flag.
+      markOld(client, titleSettingsKey({ kind: 'series', id: series.id }))
+      await client.invalidateQueries({ queryKey: monitoringQuery(series.id).queryKey })
       onClose()
     } catch (err) {
       showError(err, "Couldn't save the monitoring")
-      void client.invalidateQueries({ queryKey: monitoringKey(series.id) })
+      // Some of the calls can be through.
+      markOld(client, titleSettingsKey({ kind: 'series', id: series.id }))
+      void client.invalidateQueries({ queryKey: monitoringQuery(series.id).queryKey })
       setSaving(false)
     }
   }
@@ -208,14 +210,12 @@ export function SeriesMonitoringDialog({ series, onClose }: { series: { id: stri
   return <TitleDialog title="Series Monitoring" description={series.title} footer={footer} onClose={onClose}>{body}</TitleDialog>
 }
 
-export const movieSettingsKey = (movieId: string) => ['movie-settings', movieId] as const
-
 /** The film's Monitoring dialog: one switch, saved through the film's settings. */
 export function MovieMonitoringDialog({ movie, onClose }: { movie: { id: string; title: string }; onClose: () => void }) {
   const client = useQueryClient()
   const showError = useErrorToast()
-  const key = movieSettingsKey(movie.id)
-  const settings = useQuery({ queryKey: key, queryFn: () => request<MovieSettings>(`${ADMIN}/movies/${id(movie.id)}/settings`), retry: false })
+  const ref = { kind: 'movie', id: movie.id } as const
+  const settings = useQuery(titleSettingsQuery(ref))
   const [edited, setEdited] = useState<boolean | null>(null)
   const [saving, setSaving] = useState(false)
   const held = settings.data?.monitored
@@ -225,8 +225,8 @@ export function MovieMonitoringDialog({ movie, onClose }: { movie: { id: string;
     if (monitored === undefined) return
     setSaving(true)
     try {
-      await request(`${ADMIN}/movies/${id(movie.id)}/settings`, { method: 'PATCH', body: { monitored } })
-      await client.invalidateQueries({ queryKey: key })
+      await saveSettings(ref, { monitored })
+      await client.invalidateQueries({ queryKey: titleSettingsKey(ref) })
       onClose()
     } catch (err) {
       showError(err, "Couldn't save the monitoring")

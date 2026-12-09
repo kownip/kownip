@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { fitSpot, getSpot, isMoved, keptResults, resetSpot, setSpot } from './finderSpot'
+import { fitSpot, getSpot, keptResults, resetSpot, setSpot } from './finderSpot'
 
 const view = { width: 1000, height: 800 }
 const rect = { left: 190, right: 810, top: 128 } // 620 wide, centred, at the default spot
@@ -23,16 +23,14 @@ describe('fitSpot', () => {
 })
 
 describe('the spot store', () => {
-  it('counts only a real move as moved, and reset puts it home', () => {
-    expect(isMoved(getSpot())).toBe(false)
-    setSpot({ x: 5, y: 0 })
-    expect(isMoved(getSpot())).toBe(true)
-    setSpot({ x: 0, y: 0 })
-    expect(isMoved(getSpot())).toBe(false)
+  it('reset puts the spot home, and a zero move is home', () => {
     setSpot({ x: 5, y: 7 })
+    expect(getSpot()).toEqual({ x: 5, y: 7 })
     resetSpot()
     expect(getSpot()).toEqual({ x: 0, y: 0 })
-    expect(isMoved(getSpot())).toBe(false)
+    setSpot({ x: 5, y: 0 })
+    setSpot({ x: 0, y: 0 })
+    expect(getSpot()).toEqual({ x: 0, y: 0 })
   })
 })
 

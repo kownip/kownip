@@ -1,9 +1,9 @@
 // Ties the page to the room: the player follows the room's title when this device watches it, a join notice asks when it
 // does not. A member's page enters the room by itself (LoungeRoot), so there is no "member, not entered" state.
-import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, useContext, useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
 import { useOpenItem, useRawPlay } from '../player/context'
-import { LOUNGE_KEYS, currentLounge, useCurrentLounge } from './api'
+import { LOUNGE_KEYS, currentLounge, useCurrentLounge } from '../queries/lounges'
 import { findMe, hostOf, isHostLike, sameId } from './roster'
 import { useLounge } from './useLounge'
 import { useLoungeSession } from './session'
@@ -47,43 +47,39 @@ export function LoungeBridge({ children }: { children?: ReactNode }) {
   const [opening, setOpening] = useState<string | null>(null)
   // Read only: the fetch on each title change below fills it, and the pill keeps it fresh.
   const current = useCurrentLounge(false)
-  // The room's title at the last change: undefined until the page has seen the room once.
-  const seen = useRef<string | null | undefined>(undefined)
-  const opened = useRef<string | null>(null)
   // `play` is a new function on every render of the player host (a join page that goes home re-renders it), so it is read
-  // from a ref: an effect that depended on it would cancel the open in flight and then skip it as already opened.
+  // from a ref: an effect that depended on it would open the title again on each of them.
   const playRef = useRef(play)
-  const latest = useRef({ hostLike, openItem, lounge, autoEntered })
-  useEffect(() => { playRef.current = play; latest.current = { hostLike, openItem, lounge, autoEntered } })
+  useEffect(() => { playRef.current = play })
 
-  const inRoom = !!room
-  useEffect(() => {
-    if (!inRoom) { seen.current = undefined; opened.current = null; setStarted(null); setOpening(null); return } // eslint-disable-line react-hooks/set-state-in-effect -- the room went away: drop its notice
-    const prev = seen.current
-    if (prev === item) return
-    seen.current = item
-    setStarted(null)
-    setOpening(null)
-    if (!item) { opened.current = null; return }
-    const now = latest.current
+  // The room's title (null for none, undefined outside a room) and whether this page opens it by itself. Settled in the
+  // render that brings the title, with who is the host and what the player shows in that render.
+  const place = room ? item : undefined
+  const [turn, setTurn] = useState<{ place: string | null | undefined; auto: boolean }>({ place: undefined, auto: false })
+  if (place !== turn.place) {
+    const prev = turn.place
     // A room the page entered by itself drives nothing until the person joins: only the host's own Play opens a player.
-    const auto = now.autoEntered ? prev !== undefined && now.hostLike
-      : prev === undefined || now.hostLike || (prev !== null && now.openItem === prev) || now.openItem === item
-    const fetched = client.fetchQuery({ queryKey: LOUNGE_KEYS.current, queryFn: currentLounge, staleTime: 0 }).catch(() => null)
-    if (auto) {
-      opened.current = item
-      setOpening(item)
-      void fetched.then((cur) => { if (opened.current === item) playRef.current({ id: item, title: cur?.item?.title ?? '' }) })
-      return
-    }
-    opened.current = null
-    const l = now.lounge
-    const by = l?.room ? (l.members.find((m) => sameId(m.id, l.room!.changed_by))?.name ?? hostOf(l.room, l.members)?.name ?? 'The host') : 'The host'
-    void fetched.then((cur) => {
-      if (seen.current !== item) return
-      setStarted({ item, title: cur?.item?.title ?? '', by })
+    const auto = !!place && (autoEntered ? prev !== undefined && hostLike
+      : prev === undefined || hostLike || (prev !== null && openItem === prev) || openItem === place)
+    setTurn({ place, auto })
+    setStarted(null)
+    setOpening(auto ? place : null)
+  }
+  const starter = useEffectEvent(() => (lounge?.room ? lounge.members.find((m) => sameId(m.id, lounge.room!.changed_by))?.name ?? hostOf(lounge.room, lounge.members)?.name : undefined) ?? 'The host')
+  useEffect(() => {
+    const { place: id, auto } = turn
+    if (!id) return
+    let live = true
+    const by = starter()
+    // No retry, even when moss does not answer: the player waits for this, and it opens without the title's name.
+    void client.fetchQuery({ queryKey: LOUNGE_KEYS.current, queryFn: currentLounge, staleTime: 0, retry: false }).catch(() => null).then((cur) => {
+      if (!live) return
+      const title = cur?.item?.title ?? ''
+      if (auto) playRef.current({ id, title })
+      else setStarted({ item: id, title, by })
     })
-  }, [item, inRoom, client])
+    return () => { live = false }
+  }, [turn, client])
 
   // The person opened the room's title some other way (the Now Playing card): "Sam started Heat" is answered.
   // (A room entered by itself keeps it: the open player of that title is the person's own until they join.)

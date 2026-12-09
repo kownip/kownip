@@ -19,12 +19,9 @@
 .job-page .failed-list { gap: 0; }
 .job-page .failed-list li { padding: 10px 0; }
 .job-page .failed-list li + li { border-top: 1px solid var(--surface-line); }
-.job-page .lane-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
-.job-page .live-open { justify-self: start; }
 
 /* The failed job's error and the cancel action sit under the facts. */
 .job-page .form-error { margin-top: 12px; }
-.job-page .job-cancel { margin-top: 14px; }
 .job-page .job-report-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
 
 /* A search's list: what each search was for, then how it ended. A long release title wraps. */
@@ -105,6 +102,9 @@
 }
 @media (max-width: 860px) {
   .job-detail .kow-page-title { align-items: flex-start; }
+  /* The phone header keeps a title row's extra children at their full width (`flex: none`, one line), so three buttons ran past the
+     screen. These actions shrink to the row and wrap. */
+  .job-detail .kow-page-title:not(:has(.toolbar)) > .job-heading-actions { flex: 0 1 auto; flex-wrap: wrap; min-width: 0; }
   .job-detail .job-overview { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 560px) {

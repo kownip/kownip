@@ -3,9 +3,9 @@ import { act, cleanup, render, screen } from '@testing-library/react'
 import { RoomClock, deltaText } from './RoomClock'
 import { LoungeContext } from './useLounge'
 import { makeLounge, makeRoom } from './testing'
-import { reloadLoungePrefs, setLoungePrefs } from './prefs'
+import { setLoungePrefs } from './prefs'
 
-beforeEach(() => { localStorage.clear(); reloadLoungePrefs() })
+beforeEach(() => { localStorage.clear() })
 afterEach(() => { cleanup() })
 
 const mount = (place: 'player' | 'menu') => render(
@@ -33,6 +33,5 @@ test('off by default; shows the room time and the gap only in the place the devi
 
 test('the device settings stay in storage', () => {
   setLoungePrefs({ nudge: false, showDelta: true, timePlace: 'menu' })
-  reloadLoungePrefs()
   expect(JSON.parse(localStorage.getItem('kownip.lounge.prefs')!)).toMatchObject({ nudge: false, showDelta: true, timePlace: 'menu' })
 })

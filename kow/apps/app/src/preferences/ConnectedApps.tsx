@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { ApiError, ConfirmDialog, Panel, describeError, useToast } from '@kow/shared'
-import { disconnectApp, listConnectedApps, type ConnectedApp } from '../oidc/api'
+import { disconnectApp, listConnectedApps, type ConnectedApp } from '../queries/oidc'
 import { day } from './day'
 import { scopeWords, splitScopes } from '../oidc/scopes'
 

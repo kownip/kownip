@@ -1,5 +1,8 @@
-import { request } from './request'
-import type { components, operations } from './schema'
+import { withImageWidth } from './images'
+import { api, type ApiAnswer } from './client'
+import type { components } from './schema'
+import { clearStored, defineKey, readStored, writeStored } from '../storage'
+import { STORAGE_KEYS } from '../storageKeys'
 
 /* moss search (spec 0.27.0, moss docs/search.md); the shapes come from the pinned spec. */
 
@@ -7,18 +10,7 @@ import type { components, operations } from './schema'
 export type SearchKind = 'movie' | 'series' | 'episode' | 'library' | 'setting'
 
 export type SearchHit = components['schemas']['SearchHit']
-/** How the query matched: the whole title, its start, the start of each word, or another field. */
-export type SearchTier = SearchHit['tier']
-export type SearchSegment = components['schemas']['SnippetSegment']
-export type ProviderStatus = components['schemas']['ProviderStatus']
-export type TitleMetadata = components['schemas']['TitleMetadata']
 export type AdminSearchHit = components['schemas']['AdminSearchHit']
-export type UserSetting = components['schemas']['UserSetting']
-
-export interface SearchPage {
-  items: SearchHit[]
-  next_cursor: string | null
-}
 
 export interface SearchParams {
   q: string
@@ -30,42 +22,30 @@ export interface SearchParams {
 }
 
 /** One page of search hits, best first. moss filters them to what the signed-in user may see. */
-export function searchCatalog({ q, kinds, libraryId, limit, cursor }: SearchParams): Promise<SearchPage> {
-  const params = new URLSearchParams({ q })
-  if (kinds?.length) params.set('kind', kinds.join(','))
-  if (libraryId) params.set('library_id', libraryId)
-  if (limit) params.set('limit', String(limit))
-  if (cursor) params.set('cursor', cursor)
-  return request<SearchPage>(`/api/v1/search?${params}`)
-}
+export const searchCatalog = ({ q, kinds, libraryId, limit, cursor }: SearchParams) =>
+  // The kinds go in one value (`movie,series`).
+  api.get('/api/v1/search', { query: { q, kind: kinds?.length ? [kinds.join(',')] : undefined, library_id: libraryId || undefined, limit: limit || undefined, cursor: cursor || undefined } })
 
-/** A poster URL a page can load: moss paths get the API base, provider URLs (discovery hits) stay as they are. */
-export function posterSrc(url: string | undefined, apiBase: string): string | undefined {
+/** A poster URL a page can load: moss paths get the API base, provider URLs (discovery hits) stay as they are. With
+    `width`, a moss picture is asked for at that width (see images.ts). */
+export function posterSrc(url: string | undefined, apiBase: string, width?: number): string | undefined {
   if (!url) return undefined
-  return /^https?:\/\//.test(url) ? url : `${apiBase}${url}`
+  const src = /^https?:\/\//.test(url) ? url : `${apiBase}${url}`
+  return width ? withImageWidth(src, width) : src
 }
-
-/** `retried_query` is set only when `q` found nothing and moss tried a shorter query that found `items`: that query. */
-export type OnlineSearchPage = operations['searchOnline']['responses'][200]['content']['application/json']
 
 /** Asks moss to search the metadata providers (TMDB) for `q`. moss stores what they return, so later type-ahead
     finds it too. Answers 429 `rate_limited` (with `retryAfter`) and 403 `online_search_disabled` per its policy. */
-export function searchOnline({ q, kinds, year }: { q: string; kinds?: ('movie' | 'series')[]; year?: number }): Promise<OnlineSearchPage> {
-  const params = new URLSearchParams({ q })
-  if (kinds?.length) params.set('kind', kinds.join(','))
-  if (year) params.set('year', String(year))
-  return request<OnlineSearchPage>(`/api/v1/search/online?${params}`)
-}
+export const searchOnline = ({ q, kinds, year }: { q: string; kinds?: ('movie' | 'series')[]; year?: number }) =>
+  api.get('/api/v1/search/online', { query: { q, kind: kinds, year: year || undefined } })
 
-export const getTitleMetadata = (id: string) => request<TitleMetadata>(`/api/v1/metadata/${encodeURIComponent(id)}`)
+export const getTitleMetadata = (id: string) => api.get('/api/v1/metadata/{id}', { path: { id } })
 
-/** One key of a settings area, as `GET /api/v1/search/areas` lists it. The pinned spec does not have this route
-    yet; replace these types with `components['schemas']` when the pin moves. */
-export interface SettingAreaKey { id: string; key: string; label: string; scope: 'user' | 'admin' }
-export interface SettingArea { area: string; keys: SettingAreaKey[] }
+export type SettingArea = ApiAnswer<'get', '/api/v1/search/areas'>['items'][number]
+type SettingAreaKey = SettingArea['keys'][number]
 
 /** The settings areas and keys the signed-in user may search, for suggestions. */
-export const listSettingAreas = () => request<{ items: SettingArea[] }>('/api/v1/search/areas')
+export const listSettingAreas = () => api.get('/api/v1/search/areas')
 
 /** Completions for a query typed in the dotted form (`playback.`, `user.play`). A bare `.`, `user.` or `admin.`
     suggests areas; `<area>.` and `<area>.<start>` suggest keys of that area (`playback.audio_language`). Nothing
@@ -95,32 +75,31 @@ export function settingSuggestions(areas: SettingArea[], query: string, max = 5)
     .slice(0, max)
 }
 
-export const adminSearch = (q: string, limit = 5) =>
-  request<{ items: AdminSearchHit[] }>(`/api/v1/admin/search?${new URLSearchParams({ q, limit: String(limit) })}`)
+export const adminSearch = (q: string, limit = 5) => api.get('/api/v1/admin/search', { query: { q, limit } })
 
-/** Recent searches stay in this browser (moss decision Q24): newest first, de-duplicated, capped. */
-const RECENT_KEY = 'kow.recentSearches'
+/** Recent searches: newest first, de-duplicated, capped. They follow the user (moss key `recent-searches`). */
 export const RECENT_MAX = 8
+export const RECENT_SEARCHES = defineKey<string[]>(STORAGE_KEYS.recentSearches, [], (raw) =>
+  Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string').slice(0, RECENT_MAX) : undefined)
 
-export function recentSearches(): string[] {
-  try {
-    const raw: unknown = JSON.parse(localStorage.getItem(RECENT_KEY) ?? '[]')
-    return Array.isArray(raw) ? raw.filter((x): x is string => typeof x === 'string').slice(0, RECENT_MAX) : []
-  } catch {
-    return []
-  }
-}
+export const recentSearches = (): string[] => readStored(RECENT_SEARCHES)
 
 export function rememberSearch(q: string): string[] {
   const query = q.trim()
   if (!query) return recentSearches()
   const next = [query, ...recentSearches().filter((r) => r.toLowerCase() !== query.toLowerCase())].slice(0, RECENT_MAX)
-  localStorage.setItem(RECENT_KEY, JSON.stringify(next))
+  writeStored(RECENT_SEARCHES, next)
   return next
 }
 
+/** The person clears the list. An empty list, not a removed key: it is a value, and it follows the user to other devices. */
 export function clearRecentSearches() {
-  localStorage.removeItem(RECENT_KEY)
+  writeStored(RECENT_SEARCHES, [])
+}
+
+/** Drops the list from this browser only, when a session ends: it is not sent to moss, so the person's list there stays. */
+export function forgetRecentSearches() {
+  clearStored(RECENT_SEARCHES)
 }
 
 /** Where each user setting is edited: the preferences section, its tab and the row to highlight. */

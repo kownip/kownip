@@ -2,11 +2,10 @@
 // The title page and the library's poster cards show the same menu, so both build it here.
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import {
-  CheckIcon, DownloadIcon, DownloadOverviewIcon, InfoIcon, RefreshIcon, UserIcon,
-  mockMessage, useErrorToast, useToast, type components, type MenuEntry,
+  DownloadIcon, DownloadOverviewIcon, InfoIcon, UserIcon,
+  useErrorToast, type components, type MenuEntry,
 } from '@kow/shared'
-import type { LoadedTitle } from './TitleDetail'
-import { DemoError } from './demo'
+import type { LoadedTitle } from '../queries/titleCalls'
 import { downloadFile } from './playback'
 import { fileRows } from './EpisodeFacts'
 import { useTitleActionEntries, type TitleAction } from './TitleActions'
@@ -15,7 +14,8 @@ import { ManageFilesDialog } from './ManageFilesDialog'
 import { HistoryDialog } from './HistoryDialog'
 import { EditTitleDialog } from './EditTitleDialog'
 import { DeleteTitleDialog } from './DeleteTitleDialog'
-import { movieTarget, searchMovieReleases, useTitleSearch, useWantedCount } from './searches'
+import { movieTarget, useTitleSearch, useWantedCount } from './searches'
+import { searchMovieReleases } from '../queries/releases'
 import { ReleaseSearch } from './ReleaseSearch'
 import { useOverviewSetting } from './acquisition'
 
@@ -26,10 +26,9 @@ export const mainFile = (files: VideoFile[] | undefined) => files?.find((f) => f
 
 /** Download for an item: saves `file` (the one playback picks). Undefined when there is no file, so the action is hidden. */
 export function useDownload() {
-  const toast = useToast()
   const showError = useErrorToast()
-  return (itemId: string, file: VideoFile | undefined) => file && (() => {
-    downloadFile(itemId, file.id).catch((err: unknown) => (err instanceof DemoError ? toast(err.message) : showError(err, "Couldn't start the download")))
+  return (file: VideoFile | undefined) => file && (() => {
+    downloadFile(file.id).catch((err: unknown) => showError(err, "Couldn't start the download"))
   })
 }
 
@@ -62,11 +61,10 @@ export function useTitleMore({ kind, id, name, title, fileId, onDeleted }: {
   fileId?: string
   onDeleted: () => void
 }): { more: MenuEntry[]; dialogs: ReactNode } {
-  const toast = useToast()
   const download = useDownload()
   const movie = title?.kind === 'movie' ? title.movie : undefined
   const movieFile = movie ? movie.files.find((f) => f.id === fileId) ?? mainFile(movie.files) : undefined
-  const downloadMovie = movie ? download(movie.id, movieFile) : undefined
+  const downloadMovie = movie ? download(movieFile) : undefined
   const [showInfo, setShowInfo] = useState(false)
   const startSearch = useTitleSearch()
   const onSearchMonitored = () => void startSearch(kind, id)
@@ -85,7 +83,7 @@ export function useTitleMore({ kind, id, name, title, fileId, onDeleted }: {
     : []
   const baseMore: MenuEntry[] = kind === 'movie'
     ? [{ label: 'File info…', icon: <InfoIcon />, onSelect: () => setShowInfo(true) }, ...(downloadMovie ? [{ label: 'Download', icon: <DownloadIcon />, onSelect: downloadMovie }] : [])]
-    : [{ label: 'Mark all watched', icon: <CheckIcon />, onSelect: () => toast(mockMessage('Mark all watched')) }, { label: 'Refresh metadata', icon: <RefreshIcon />, onSelect: () => toast(mockMessage('Refresh metadata')) }, ...overviewEntry]
+    : overviewEntry
   const manualMovieEntry: MenuEntry = { label: 'Manual Search…', icon: <UserIcon />, onSelect: () => setManualMovie(true) }
   // An administrator finds the title actions at the top, with the general items below them. Search Movie there is the
   // film's one automatic search, with Manual Search after it.

@@ -57,7 +57,6 @@
 
 /* A small tag: a quality inside a group, a quality on a profile card, a condition type on a format card. */
 .acq-chip { display: inline-flex; align-items: center; gap: 6px; padding: 1px 7px; border-radius: 4px; background: var(--well); color: var(--muted); font-size: var(--fs-xs); line-height: 18px; white-space: nowrap; max-width: 100%; min-width: 0; }
-.acq-chip-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 
 /* A condition tag, as in Sonarr: green with a dot when the condition is required, red with a dot when it is negated. */
 .acq-chip[data-kind]::before { content: ''; flex: none; width: 6px; height: 6px; border-radius: 50%; background: currentColor; }

@@ -1,9 +1,9 @@
 import { afterEach, describe, expect, test, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { AuthProvider, ToastProvider } from '@kow/shared'
-import { SearchPage } from './SearchPages'
+import { DiscoverPage, SearchPage } from './SearchPages'
 
 afterEach(() => {
   cleanup()
@@ -251,4 +251,25 @@ describe('at phone width', () => {
     expect(screen.getByRole('button', { name: 'Advanced' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Advanced search' })).toBeNull()
   })
+})
+
+test('the page of a title no library holds asks for its cover at the width it is drawn', async () => {
+  vi.stubGlobal('devicePixelRatio', 3)
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input)
+    if (url.includes('/api/v1/metadata/d1')) return new Response(JSON.stringify(stored({ id: 'd1', kind: 'movie', title: 'Dune', poster_url: '/images/movies/d1/poster' })), { status: 200 })
+    if (url.includes('/api/v1/auth/me')) return new Response(JSON.stringify({ id: 'u', username: 'bob', display_name: '', is_admin: false }), { status: 200 })
+    return new Response('{}', { status: 200 })
+  }))
+  render(
+    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+      <AuthProvider>
+        <MemoryRouter initialEntries={['/discover/d1']}>
+          <ToastProvider><Routes><Route path="discover/:id" element={<DiscoverPage />} /></Routes></ToastProvider>
+        </MemoryRouter>
+      </AuthProvider>
+    </QueryClientProvider>,
+  )
+  const cover = await waitFor(() => { const img = document.querySelector('img.sr-cover'); if (!img) throw new Error('no cover yet'); return img })
+  expect(cover.getAttribute('src')).toBe('/images/movies/d1/poster?w=640') // 160px at 3 times
 })

@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import {
   ChevronIcon, Collapse, DotsIcon, Menu, MovieIcon, SeriesIcon, SkeletonBar, usePhoneLayout, type MenuEntry,
 } from '@kow/shared'
-import type { Job, LibraryCounts } from '../api/client'
+import type { Job, LibraryCounts } from '../api/queries/jobs'
 import { Progress } from '../components/JobProgress'
 import { LibraryDetails, LibrarySheet } from './LibraryDetails'
 import { Dash, StatusPill } from './LibraryStatus'
@@ -22,13 +22,6 @@ export interface LibraryCardActions {
   onRename: (id: string) => void
 }
 
-/** What a row's menu offers when its row is one of several selected: the actions that apply to all. */
-export interface LibraryBulkActions {
-  onScan: () => void
-  onRefreshMetadata: () => void
-  onRemove: () => void
-}
-
 type Modifiers = { shift: boolean; meta: boolean; ctrl: boolean }
 
 interface CardProps {
@@ -43,10 +36,13 @@ interface CardProps {
   onSelect: (id: string, modifiers: Modifiers) => void
   onLongPress: (id: string) => void
   actions: LibraryCardActions
-  bulk: LibraryBulkActions
+  // What a row's menu offers when its row is one of several selected: the actions that apply to all.
+  onScanSelected: () => void
+  onRefreshSelected: () => void
+  onRemoveSelected: () => void
 }
 
-function LibraryCard({ row, counts, jobs, now, open, selecting, selectedIds, onToggle, onSelect, onLongPress, actions, bulk }: CardProps) {
+function LibraryCard({ row, counts, jobs, now, open, selecting, selectedIds, onToggle, onSelect, onLongPress, actions, onScanSelected, onRefreshSelected, onRemoveSelected }: CardProps) {
   const { lib, running } = row
   const panelId = useId()
   const nameId = useId()
@@ -68,10 +64,10 @@ function LibraryCard({ row, counts, jobs, now, open, selecting, selectedIds, onT
   const many = selectedIds.size > 1 && selectedIds.has(lib.id)
   const items: MenuEntry[] = many ? [
     { group: `${selectedIds.size} libraries selected` },
-    { label: 'Scan selected', onSelect: bulk.onScan },
-    { label: 'Refresh metadata of selected', onSelect: bulk.onRefreshMetadata },
+    { label: 'Scan selected', onSelect: onScanSelected },
+    { label: 'Refresh metadata of selected', onSelect: onRefreshSelected },
     'separator',
-    { label: 'Remove selected', onSelect: bulk.onRemove },
+    { label: 'Remove selected', onSelect: onRemoveSelected },
   ] : [
     { label: 'Open library', onSelect: () => actions.onOpen(lib.id) },
     { label: 'Scan library', onSelect: () => actions.onScan(lib.id) },

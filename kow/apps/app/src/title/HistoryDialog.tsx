@@ -4,8 +4,9 @@ import { useState } from 'react'
 import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query'
 import { ConfirmDialog } from '@kow/shared'
 import { TitleDialog } from './TitleDialog'
-import { useQualityName } from './qualityNames'
-import { episodeCode, historyKey, loadHistory, markFailed, refusalText, type HistoryEntry, type TitleRef } from './titleAdmin'
+import { refreshAcquisition } from './acquisition'
+import { episodeCode, refusalText } from './titleAdmin'
+import { markFailed, titleHistoryQuery, type HistoryEntry, type TitleRef } from '../queries/titleAdmin'
 
 export const EVENT_NAMES: Record<HistoryEntry['event'], string> = {
   grabbed: 'Grabbed',
@@ -27,16 +28,9 @@ export const canMarkFailed = (e: HistoryEntry) => (e.event === 'grabbed' || e.ev
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })
 
 export function HistoryDialog({ title, onClose }: { title: TitleRef; onClose: () => void }) {
-  const qualityName = useQualityName()
   const client = useQueryClient()
-  const key = historyKey(title)
-  const history = useInfiniteQuery({
-    queryKey: key,
-    queryFn: ({ pageParam }) => loadHistory(title, pageParam),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (page) => page.next_cursor ?? undefined,
-    retry: false,
-  })
+  const query = titleHistoryQuery(title)
+  const history = useInfiniteQuery(query)
   const [asking, setAsking] = useState<HistoryEntry | null>(null)
   const [pending, setPending] = useState(false)
   const [refusal, setRefusal] = useState<string | null>(null)
@@ -47,7 +41,8 @@ export function HistoryDialog({ title, onClose }: { title: TitleRef; onClose: ()
       await markFailed(entry.id)
       setAsking(null)
       setRefusal(null)
-      await client.invalidateQueries({ queryKey: key })
+      void refreshAcquisition(client)
+      await client.invalidateQueries({ queryKey: query.queryKey })
     } catch (err) {
       setAsking(null)
       setRefusal(refusalText(err, "Couldn't mark the download failed"))
@@ -73,7 +68,7 @@ export function HistoryDialog({ title, onClose }: { title: TitleRef; onClose: ()
           {e.source_title && <p className="tdh-source">{e.source_title}</p>}
           {(e.quality || canMarkFailed(e)) && (
             <div className="tdh-foot">
-              {e.quality && <span className="tdh-quality">{qualityName(e.quality)}</span>}
+              {e.quality && <span className="tdh-quality">{e.quality_name ?? e.quality}</span>}
               {canMarkFailed(e) && <button type="button" className="btn tdh-fail" onClick={() => { setRefusal(null); setAsking(e) }}>Mark failed</button>}
             </div>
           )}

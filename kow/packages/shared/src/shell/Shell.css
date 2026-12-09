@@ -193,8 +193,8 @@
 /* Wide side rail: click a tab under the pointer and its hover box clears first (a quick fade); the capsule then waits
    for that fade before it travels. Only translate and height wait (the first two of the capsule's transitions). */
 @media (min-width: 861px) {
-  .side-rail-list a[data-picked]:hover { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; border-color: transparent; box-shadow: none; transition-duration: 70ms, 70ms, 320ms; }
-  .side-rail[data-picked] .side-rail-pill { transition-delay: 70ms, 70ms, 0s, 0s, 0s, 0s; }
+  .side-rail-list a[data-picked]:hover { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; border-color: transparent; box-shadow: none; transition-duration: var(--dur-instant), var(--dur-instant), var(--dur-slow); }
+  .side-rail[data-picked] .side-rail-pill { transition-delay: var(--dur-instant), var(--dur-instant), 0s, 0s, 0s, 0s; }
 }
 
 /* While scrubbing, the page you are on gives up its green: only the tab under the lens is lit (--mag). */

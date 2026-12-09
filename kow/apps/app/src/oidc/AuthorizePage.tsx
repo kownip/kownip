@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, Navigate, useParams } from 'react-router'
 import { ApiError, AuthCard, AuthField, AuthPending, describeError, loginError, useAuth } from '@kow/shared'
-import { completeInteraction, loadInteraction, type Interaction } from './api'
+import { completeInteraction, loadInteraction, type Interaction } from '../queries/oidc'
 import { leaveForApp } from './handoff'
 import { scopeWords } from './scopes'
 import './oidc.css'

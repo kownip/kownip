@@ -7,7 +7,8 @@ import { MemoryRouter } from 'react-router'
 import { AuthProvider, ToastProvider, type SearchHit } from '@kow/shared'
 import { RequestActions, RequestCard } from './RequestCard'
 import { RequestDialog } from './RequestDialog'
-import { draftFrom, folderProblem, requestBody, requestStateText, type RequestOptions, type TitleRequest } from './requests'
+import { draftFrom, folderProblem, requestBody, requestStateText } from './requests'
+import type { RequestOptions, TitleRequest } from '../queries/requests'
 
 beforeEach(() => { vi.stubGlobal('scrollTo', vi.fn()) })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
@@ -105,6 +106,17 @@ test('card, not requested: shows the facts and both request actions', async () =
   expect(screen.getByRole('status')).toHaveTextContent('Not in your library. Not requested.')
   await waitFor(() => expect(footButton('Quick request')).toBeEnabled())
   expect(footButton('Request…')).toBeEnabled()
+})
+
+test('card: the poster is asked of moss at the width it is drawn, a provider picture stays as it is', async () => {
+  vi.stubGlobal('devicePixelRatio', 2)
+  server({ 'GET /api/v1/metadata/m1': [200, { ...meta('m1', 'movie'), poster_url: '/images/movies/m1/poster' }] })
+  mount(<RequestCard hit={FILM_HIT} onClose={vi.fn()} />)
+  await waitFor(() => expect(document.querySelector('img.rqc-poster')).toHaveAttribute('src', '/images/movies/m1/poster?w=320'))
+  cleanup()
+  server({ 'GET /api/v1/metadata/m1': [200, { ...meta('m1', 'movie'), poster_url: 'https://img.example/p.jpg' }] })
+  mount(<RequestCard hit={FILM_HIT} onClose={vi.fn()} />)
+  await waitFor(() => expect(document.querySelector('img.rqc-poster')).toHaveAttribute('src', 'https://img.example/p.jpg'))
 })
 
 test('card, available: links to the title and has no request actions', async () => {

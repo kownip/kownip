@@ -48,6 +48,7 @@ const standard = (extra: Record<string, () => Response> = {}) =>
   stub({
     'GET /api/v1/libraries': () => json({ items: [lib('a', 'Films'), lib('b', 'Series')] }),
     'GET /api/v1/jobs': () => json({ items: JOBS }),
+    'GET /api/v1/admin/schedules': () => json({ items: [] }),
     'GET /api/v1/jobs/j-run': () => json(JOBS[0]),
     'GET /api/v1/jobs/j-run/logs': () => json({
       items: [{ seq: 1, time: ago(2), level: 'warn', message: 'slow disk' }], next: 1, dropped: 0,
@@ -403,4 +404,23 @@ test('the running-jobs card lists what runs now with a link, and is quiet when n
   standard({ 'GET /api/v1/jobs': () => json({ items: JOBS.slice(1) }) })
   renderJobs()
   expect(await screen.findByText('Nothing is running.')).toBeInTheDocument()
+})
+
+test('the Scheduled section lists the timers, and Run now reads the jobs list again', async () => {
+  let jobsCalls = 0
+  standard({
+    'GET /api/v1/jobs': () => { jobsCalls++; return json({ items: JOBS }) },
+    'GET /api/v1/admin/schedules': () => json({ items: [
+      { id: 'wanted.rss', label: 'RSS sync', scope: 'server', schedule: '6h0m0s', cadence_s: 21600, last_run: null, next_run: null, runs_as_task: true },
+    ] }),
+    'POST /api/v1/admin/schedules/wanted.rss/run': () => json({ jobs: [{ job_id: 'j-run', promoted: true }] }, 202),
+  })
+  renderJobs()
+  const section = await screen.findByRole('region', { name: 'Scheduled' })
+  expect(await within(section).findByText('RSS sync')).toBeInTheDocument()
+  await within(table()).findByText('Scan · Films')
+  const before = jobsCalls
+  fireEvent.click(within(section).getByRole('button', { name: 'Run now: RSS sync' }))
+  expect(await within(section).findByRole('link', { name: 'Open job' })).toHaveAttribute('href', '/admin/jobs/j-run')
+  await waitFor(() => expect(jobsCalls).toBeGreaterThan(before))
 })

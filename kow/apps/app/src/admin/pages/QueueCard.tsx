@@ -1,13 +1,13 @@
 import { Surface, ChevronIcon } from '@kow/shared'
 import { Link } from '../router'
-import { useQueue } from '../api/hooks'
+import { useSchedulerQueue } from '../api/queries/jobs'
 import { WorkerCapacity } from '../components/WorkerCapacity'
 import { PRIORITIES, PRIORITY_LABEL } from './jobsModel'
 import './QueueCard.css'
 
 /** The Jobs page summary links to the task queue. Dashes mark missing counts. */
 export function QueueCard() {
-  const { data } = useQueue()
+  const { data } = useSchedulerQueue()
   const workers = data?.lanes.find((lane) => lane.name === 'workers')
   const byPriority = data ? PRIORITIES.flatMap((priority) => {
     const count = data.pending[priority] ?? 0

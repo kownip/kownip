@@ -1,8 +1,9 @@
 // Which room this page is in. The socket opens when a room is entered and closes when it is left.
 import { useQueryClient } from '@tanstack/react-query'
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useEffectEvent, useMemo, useState, type ReactNode } from 'react'
 import { useAuth } from '@kow/shared'
-import { LOUNGE_KEYS, deviceId, loungeSocketUrl, useCurrentLounge, useRefreshLounges } from './api'
+import { LOUNGE_KEYS, loungeSocketUrl, useCurrentLounge, useRefreshLounges } from '../queries/lounges'
+import { deviceId } from './deviceId'
 import { useLoungeEnabled } from './enabled'
 import { LoungeProvider } from './LoungeProvider'
 import { useLounge } from './useLounge'
@@ -55,11 +56,11 @@ export function LoungeRoot({ children }: { children: ReactNode }) {
   const queries = useQueryClient()
   useEffect(() => {
     if (own.owner === userId) return
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- the owner changed: drop the old user's room state
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- the new user owns the state only together with the removals below: an earlier render would enter the room that the old user's cached answer names
     setOwn({ owner: userId, entered: null, farewell: null })
     queries.removeQueries({ queryKey: LOUNGE_KEYS.list })
     queries.removeQueries({ queryKey: LOUNGE_KEYS.current })
-    queries.removeQueries({ queryKey: ['lounge-invitable'] })
+    queries.removeQueries({ queryKey: LOUNGE_KEYS.invitable })
   }, [own.owner, userId, queries])
   const refresh = useRefreshLounges()
   const [device] = useState(deviceId)
@@ -72,11 +73,7 @@ export function LoungeRoot({ children }: { children: ReactNode }) {
   // (a signed-out request gets a 401, and each 401 clears the cache), and only for the user who owns this state.
   const current = useCurrentLounge(on && !!userId && mine && !entered).data
   const left = mine ? own.left : undefined
-  useEffect(() => {
-    if (!on || !userId || !mine || entered || !current || String(current.id) === left) return
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- moss says this user is a member: enter the room
-    setOwn((o) => (o.owner === userId && !o.entered ? { ...o, entered: { id: String(current.id), auto: true } } : o))
-  }, [on, userId, mine, entered, current, left])
+  if (on && userId && mine && !entered && current && String(current.id) !== left) setOwn({ ...own, entered: { id: String(current.id), auto: true } })
   const clearFarewell = useCallback(() => setOwn((o) => ({ ...o, farewell: null })), [])
   const session = useMemo<LoungeSession>(() => (on ? { entered, enter, claim, exit, farewell, clearFarewell } : none), [on, entered, enter, claim, exit, farewell, clearFarewell])
   const url = on && entered ? loungeSocketUrl(entered.id, entered.code) : null
@@ -96,6 +93,7 @@ const FAREWELL = { removed: 'You were removed from the room.', ended: 'The room 
 function Farewell({ onFarewell }: { onFarewell: (text: string) => void }) {
   const lounge = useLounge()
   const closed = lounge?.closed
-  useEffect(() => { if (closed) onFarewell(FAREWELL[closed.kind]) }, [closed]) // eslint-disable-line react-hooks/exhaustive-deps -- only the news of a closing matters
+  const say = useEffectEvent(onFarewell)
+  useEffect(() => { if (closed) say(FAREWELL[closed.kind]) }, [closed])
   return null
 }

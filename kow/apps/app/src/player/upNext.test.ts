@@ -1,31 +1,35 @@
 import { describe, expect, it } from 'vitest'
-import { episodeLine, pickNext } from './upNext'
-import type { components } from '@kow/shared'
+import { episodeLabel, episodeLine, nextUpOf, notInLibrary } from './upNext'
 
-type Item = components['schemas']['SeriesEpisodeItem']
-const ep = (season: number, number: number, more: Partial<Item> = {}): Item =>
-  ({ id: `s${season}e${number}`, series_id: 'x', season_number: season, number, title: '', availability: 'available', playable: true, files: [], ...more })
+const ep = (season_number: number, number: number) => ({ id: `s${season_number}e${number}`, season_number, number, title: `T${number}` })
+const next = { ...ep(1, 6), series_id: 's', season_id: 'z', skipped: [] }
 
-describe('pickNext', () => {
-  const list = [ep(1, 1), ep(1, 2), ep(1, 3, { id: undefined, playable: false, availability: 'missing' }), ep(1, 4), ep(2, 1), ep(0, 1), ep(0, 2)]
+it('episodeLine and episodeLabel', () => {
+  expect(episodeLine('Show', ep(2, 5))).toBe('Show · S2 E5')
+  expect(episodeLine('Show', ep(0, 3))).toBe('Show · Special 3')
+  expect(episodeLabel(ep(1, 4))).toBe('S1 E4')
+})
 
-  it('takes the next playable episode of the season, past one without a file', () => {
-    expect(pickNext(list, { season: 1, number: 1 })?.id).toBe('s1e2')
-    expect(pickNext(list, { season: 1, number: 2 })?.id).toBe('s1e4')
-  })
-
-  it('goes on to the next season; the last episode has none', () => {
-    expect(pickNext(list, { season: 1, number: 4 })?.id).toBe('s2e1')
-    expect(pickNext(list, { season: 2, number: 1 })).toBeUndefined()
-  })
-
-  it('a special goes to the next special, then to season 1 (as moss)', () => {
-    expect(pickNext(list, { season: 0, number: 1 })?.id).toBe('s0e2')
-    expect(pickNext(list, { season: 0, number: 2 })?.id).toBe('s1e1')
+describe('notInLibrary', () => {
+  it('names one or two episodes and counts more', () => {
+    expect(notInLibrary([ep(1, 4)])).toBe('S1 E4 is not in your library')
+    expect(notInLibrary([ep(1, 4), ep(1, 5)])).toBe('S1 E4 and S1 E5 are not in your library')
+    expect(notInLibrary([ep(1, 4), ep(1, 5), ep(2, 1)])).toBe('3 episodes are not in your library')
   })
 })
 
-it('episodeLine', () => {
-  expect(episodeLine('Show', 2, 5)).toBe('Show · S2 E5')
-  expect(episodeLine('Show', 0, 3)).toBe('Show · Special 3')
+describe('nextUpOf', () => {
+  it('has no note when the next episode follows directly', () => {
+    expect(nextUpOf(next, 'Show')).toEqual({ id: 's1e6', title: 'T6', sub: 'Show · S1 E6' })
+    expect(nextUpOf(next, 'Show')).not.toHaveProperty('note')
+  })
+
+  it('says which episodes were passed over', () => {
+    expect(nextUpOf({ ...next, skipped: [ep(1, 4)] }, 'Show').note).toBe('S1 E4 is not in your library. Up next: S1 E6.')
+    expect(nextUpOf({ ...next, skipped: [ep(1, 4), ep(1, 5)] }, 'Show').note).toBe('S1 E4 and S1 E5 are not in your library. Up next: S1 E6.')
+  })
+
+  it('names an untitled episode by its number, and leaves the line empty until the series is known', () => {
+    expect(nextUpOf({ ...next, title: '' }, undefined)).toMatchObject({ title: 'Episode 6', sub: '' })
+  })
 })

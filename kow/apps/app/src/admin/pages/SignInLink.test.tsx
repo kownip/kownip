@@ -1,7 +1,7 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { SignInLink } from './SignInLink'
-import type { User } from '../api/users'
+import type { User } from '../api/queries/users'
 
 const json = (status: number, body?: unknown) => new Response(body === undefined ? null : JSON.stringify(body), { status })
 const user = { id: 'u-linus', username: 'linus', display_name: 'Linus' } as User

@@ -37,6 +37,9 @@ Spring, Overshoot families), stored as tokens in `packages/shared/src/tokens/kow
 | `--dur-slow` | 380ms | Pills and layout shifts that travel a distance |
 | `--dur-morph` | 700ms | A picture travelling between two layouts (a card growing into the title hero, and back), with `--ease-in-out` |
 | `--dur-loop` | 1100ms | One turn of a loading indicator that repeats while something is awaited, with `--ease-in-out` so it surges and settles instead of spinning at one speed |
+| `--dur-loop-slow` | 1800ms | One pass of a slow sweep across a progress bar (the highlight on a running job), with `--ease-in-out` |
+| `--dur-instant` | 70ms | A hover box clearing before something else moves (the side rail, after a click on the tab under the pointer) |
+| `--stagger-step` | 120ms | The step between rows of a loading list that pulse one after another (a delay, written `calc(var(--stagger-step) * n)`) |
 | `--dur-wash` | 900ms | A colour change across the whole screen (the backdrop moving to a new scheme), with `--ease-soft` |
 
 `--ease-spring` is a hand-approximated spring (replace it with an easingwizard.com export if it looks off) written as a `linear()` easing, so it needs a longer duration than the Béziers

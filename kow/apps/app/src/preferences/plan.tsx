@@ -40,7 +40,6 @@ export const LAYOUT: Tab[] = [
         title: 'Rows',
         rows: [
           toggle('row-continue', 'Continue watching', 'Titles you have started and not finished.', true),
-          toggle('row-shortcuts', 'Shortcuts', 'Your pinned shortcuts bar.', true),
           choice('row-order', 'Row order', 'Drag rows into the order you like. Until then, rows keep their default order.', ['Default', 'Custom']),
         ],
       },

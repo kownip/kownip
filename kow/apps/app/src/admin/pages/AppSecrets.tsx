@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ConfirmDialog, ErrorPanel } from '@kow/shared'
-import { useAddSecret, useClientSecrets, useDeleteSecret, type OIDCClient, type OIDCClientSecret } from '../api/oidc'
+import { useAddSecret, useClientSecrets, useDeleteSecret, type OIDCClient, type OIDCClientSecret } from '../api/queries/oidc'
 import { day, secretRefusal } from './appsModel'
 import { AppSecret } from './AppSecret'
 

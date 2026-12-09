@@ -1,13 +1,15 @@
-import type { ServerSetting, SettingValue } from '../api/client'
+import type { ServerSetting, SettingValue } from '../api/queries/settings'
 
 /** moss lists its settings and grows the list, so KOW reads the list and only decides where a key is
     shown. A server key (name, address, data) is shown under General. A key it does not know lands in `maintenance`, with a label made from its name. */
-export type SettingArea = 'general' | 'signin' | 'defaults' | 'playback' | 'metadata' | 'naming' | 'requests' | 'strm' | 'webdav' | 'mount' | 'tasks' | 'transcoding' | 'logs' | 'maintenance'
+export type SettingArea = 'general' | 'signin' | 'defaults' | 'playback' | 'metadata' | 'naming' | 'requests' | 'strm' | 'webdav' | 'mount' | 'tasks' | 'transcoding' | 'logs' | 'segments' | 'maintenance'
 
 /** The areas shown on the Playback page rather than under Settings. */
 export const PLAYBACK_AREAS: SettingArea[] = ['playback', 'transcoding']
 export const LIBRARY_AREAS: readonly SettingArea[] = ['defaults', 'metadata', 'naming']
 export const JOBS_AREAS: readonly SettingArea[] = ['tasks']
+/** The skip segment settings, on the Segments page's settings view. */
+export const SEGMENTS_AREAS: readonly SettingArea[] = ['segments']
 
 /** Areas shown on another page, not under Settings: the request settings are on Requests, the .strm export, the
     WebDAV share and the local mount on their pages under Apps. */
@@ -27,6 +29,7 @@ export const AREAS: { id: SettingArea; title: string; about: string }[] = [
   { id: 'tasks', title: 'Tasks', about: 'How many background tasks run at once, how long finished jobs and their logs are kept, and how fast kownip may ask TMDB.' },
   { id: 'transcoding', title: 'Transcoding', about: 'How kownip runs FFmpeg and cuts segments.' },
   { id: 'logs', title: 'Logs', about: 'How big the server log may grow, how long it keeps each kind of line, and debug logging. Job logs have their own limits under Tasks. The log itself is on the Logs page.' },
+  { id: 'segments', title: 'Detection', about: 'How kownip finds intros, recaps and credits in the files themselves. It reads files in the quiet hours, and never while someone watches.' },
   { id: 'maintenance', title: 'Maintenance', about: 'Other settings this version of kownip does not yet recognise.' },
 ]
 
@@ -74,6 +77,7 @@ export function areaOf(setting: Pick<ServerSetting, 'key'>): SettingArea {
   if (/^(METADATA_|SEARCH_)/.test(name)) return 'metadata'
   if (name.startsWith('TRANSCODE_')) return 'transcoding'
   if (name.startsWith('LOGS_')) return 'logs'
+  if (name.startsWith('SEGMENTS_')) return 'segments'
   if (name.startsWith('SERVER_')) return 'general'
   return 'maintenance'
 }
@@ -82,7 +86,7 @@ export function areaOf(setting: Pick<ServerSetting, 'key'>): SettingArea {
 export const BASIC_KEYS: ReadonlySet<string> = new Set(['KOWNIP_METADATA_PROVIDER', 'KOWNIP_METADATA_TMDB_API_KEY', 'KOWNIP_METADATA_TVDB_API_KEY', 'KOWNIP_TRANSCODE_WORK_DIR', 'KOWNIP_TRANSCODE_MAX_STREAMS'])
 
 /** moss's `advanced` flag wins when it sends one; otherwise a key is advanced unless it is in BASIC_KEYS. */
-export const isAdvanced = (setting: Pick<ServerSetting, 'key' | 'advanced'>): boolean =>
+export const isAdvanced = (setting: Pick<ServerSetting, 'key'> & { advanced?: boolean }): boolean =>
   setting.advanced ?? !BASIC_KEYS.has(settingsKey(setting.key))
 
 const WORDS: Record<string, string> = {
@@ -102,6 +106,11 @@ const LABELS: Record<string, string> = {
   KOWNIP_SIGNIN_ARTWORK: 'Sign-in Artwork',
   KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE: 'Library Scan Schedule',
   KOWNIP_SERVER_TIMEZONE: 'Time Zone',
+  KOWNIP_SERVER_TLS: 'HTTPS',
+  KOWNIP_SERVER_TLS_PORT: 'HTTPS Port',
+  KOWNIP_SERVER_TLS_CERT: 'Certificate File',
+  KOWNIP_SERVER_TLS_KEY: 'Private Key File',
+  KOWNIP_SERVER_TLS_REDIRECT: 'Redirect HTTP to HTTPS',
   KOWNIP_JOBS_WORKERS: 'Background Workers',
   KOWNIP_JOBS_DISK_SLOTS: 'Disk Tasks at Once',
   KOWNIP_JOBS_CPU_SLOTS: 'CPU Tasks at Once',
@@ -117,10 +126,22 @@ const LABELS: Record<string, string> = {
   KOWNIP_TRANSCODE_HWACCEL_PREFER: 'Prefer',
   KOWNIP_METADATA_CHANGES_SCHEDULE: 'Metadata Change Check Schedule',
   KOWNIP_METADATA_SWEEP_SCHEDULE: 'Stored Title Data Sweep Schedule',
+  KOWNIP_METADATA_STILLS: 'Full-size Episode Stills',
+  KOWNIP_METADATA_STILLS_MAX_SIZE: 'Episode Still Size Limit (GB)',
+  KOWNIP_METADATA_STILLS_MAX_AGE: 'Episode Still Age Limit',
   KOWNIP_JOBS_PRUNE_SCHEDULE: 'Job History Prune Schedule',
   KOWNIP_METADATA_TMDB_RATE: 'TMDB Requests per Second',
   KOWNIP_METADATA_TMDB_BURST: 'TMDB Burst Size',
   KOWNIP_METADATA_TMDB_TASK_SHARE: 'TMDB Share for Background Lookups (%)',
+  KOWNIP_SEGMENTS_DETECT: 'Intro and Credits Detection',
+  KOWNIP_SEGMENTS_QUIET_HOURS: 'Quiet Hours',
+  KOWNIP_SEGMENTS_SCHEDULE: 'Detection Schedule',
+  KOWNIP_SEGMENTS_NEW_ANYTIME: 'Read New Episodes at Once',
+  KOWNIP_SEGMENTS_CREDITS_MODEL: 'Credits Model File',
+  KOWNIP_SEGMENTS_INTRODB: 'IntroDB',
+  KOWNIP_SEGMENTS_THEINTRODB: 'TheIntroDB',
+  KOWNIP_SEGMENTS_ANISKIP: 'AniSkip',
+  KOWNIP_SEGMENTS_TRUST_COMMUNITY: 'Trust Community Times',
 }
 
 /** `KOWNIP_JOBS_WORKERS` becomes "Background Workers"; a key without a label is spelled out ("Job log entries"). */

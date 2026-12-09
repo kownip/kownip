@@ -2,8 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { Checkbox, ErrorPanel, Select, SkeletonBar, Surface, TextInput, useToast } from '@kow/shared'
 import { FormRow } from './FormRow'
 import { FormSection } from './FormSection'
-import type { NamingSettings, NamingTest } from '../api/client'
-import { useNaming, useSaveNaming, useTestNaming } from '../api/naming'
+import { type NamingSettings, type NamingTest, useNaming, useSaveNaming, useTestNaming } from '../api/queries/naming'
 import {
   COLON_CHOICES, EPISODE_FIELDS, GROUP_FIELDS, MOVIE_FIELDS, MULTI_EPISODE_CHOICES,
   fromSettings, insertToken, problemsFrom, sameDraft, toConfig,

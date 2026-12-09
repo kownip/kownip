@@ -1,4 +1,5 @@
-import { useSyncExternalStore } from 'react'
+import { defineKey, readStored, useStored, writeStored } from '@kow/shared'
+import { APP_KEYS } from '../storageKeys'
 
 /** Lounge settings of this device only, for every member (not the room's settings). Kept in localStorage. */
 export interface LoungePrefs {
@@ -12,41 +13,22 @@ export interface LoungePrefs {
   timePlace: 'player' | 'menu'
 }
 
-const KEY = 'kownip.lounge.prefs'
 const DEFAULTS: LoungePrefs = { nudge: true, showRoomTime: false, showDelta: false, timePlace: 'player' }
 
-let current: LoungePrefs = read()
-const listeners = new Set<() => void>()
-
-function read(): LoungePrefs {
-  try {
-    const raw = JSON.parse(localStorage.getItem(KEY) ?? '{}') as Partial<LoungePrefs>
-    return {
-      nudge: typeof raw.nudge === 'boolean' ? raw.nudge : DEFAULTS.nudge,
-      showRoomTime: raw.showRoomTime === true,
-      showDelta: raw.showDelta === true,
-      timePlace: raw.timePlace === 'menu' ? 'menu' : 'player',
-    }
-  } catch {
-    return DEFAULTS
+/** Field by field: anything invalid is replaced by its default. */
+const LOUNGE_PREFS = defineKey<LoungePrefs>(APP_KEYS.loungePrefs, DEFAULTS, (value) => {
+  const raw = (typeof value === 'object' && value !== null ? value : {}) as Partial<LoungePrefs>
+  return {
+    nudge: typeof raw.nudge === 'boolean' ? raw.nudge : DEFAULTS.nudge,
+    showRoomTime: raw.showRoomTime === true,
+    showDelta: raw.showDelta === true,
+    timePlace: raw.timePlace === 'menu' ? 'menu' : 'player',
   }
-}
+})
 
 /** The settings now (for code outside React, such as the driver). */
-export const loungePrefs = (): LoungePrefs => current
+export const loungePrefs = (): LoungePrefs => readStored(LOUNGE_PREFS)
 
-export function setLoungePrefs(patch: Partial<LoungePrefs>): void {
-  current = { ...current, ...patch }
-  try { localStorage.setItem(KEY, JSON.stringify(current)) } catch { /* storage blocked: the change lasts until reload */ }
-  for (const l of listeners) l()
-}
+export const setLoungePrefs = (patch: Partial<LoungePrefs>): void => writeStored(LOUNGE_PREFS, { ...loungePrefs(), ...patch })
 
-/** Tests only: read the storage again. */
-export function reloadLoungePrefs(): void {
-  current = read()
-  for (const l of listeners) l()
-}
-
-const subscribe = (l: () => void) => { listeners.add(l); return () => { listeners.delete(l) } }
-
-export const useLoungePrefs = (): LoungePrefs => useSyncExternalStore(subscribe, loungePrefs)
+export const useLoungePrefs = (): LoungePrefs => useStored(LOUNGE_PREFS)[0]

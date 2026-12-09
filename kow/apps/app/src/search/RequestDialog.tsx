@@ -9,10 +9,8 @@ import { TitleDialog } from '../title/TitleDialog'
 import { TagField } from '../title/TagField'
 import { AVAILABILITY, NEW_SEASONS, Row, SERIES_TYPES } from '../title/EditTitleDialog'
 import { normalizeTag, refusedField, tagProblem } from '../title/titleAdmin'
-import {
-  MONITORS, draftFrom, folderProblem, isRequestExists, knownServers, libraryProfile, librarySeasons, loadRequestOptions, optionsKey,
-  requestBody, requestRefusal, seasonsForLibrary, useCreateRequest, useRequestInFlight, type RequestDraft, type RequestOptions, type TitleRequestCreated,
-} from './requests'
+import { MONITORS, draftFrom, folderProblem, isRequestExists, knownServers, libraryProfile, librarySeasons, requestBody, requestRefusal, seasonsForLibrary, useCreateRequest, useRequestInFlight, type RequestDraft } from './requests'
+import { requestOptionsQuery, type RequestOptions, type TitleRequestCreated } from '../queries/requests'
 import './RequestDialog.css'
 
 const choose = <T extends string>(options: Array<{ value: T; label: string }>, value: T, set: (v: T) => void) =>
@@ -33,7 +31,7 @@ export function RequestDialog({ metadataId, title, onClose, onDone }: {
   /** After moss took the request. */
   onDone?: (created: TitleRequestCreated) => void
 }) {
-  const options = useQuery({ queryKey: optionsKey(metadataId), queryFn: () => loadRequestOptions(metadataId), retry: false })
+  const options = useQuery(requestOptionsQuery(metadataId))
   const create = useCreateRequest(metadataId)
   // A request for this title from any component (the card, the Discover row) blocks this one too.
   const sending = useRequestInFlight(metadataId)

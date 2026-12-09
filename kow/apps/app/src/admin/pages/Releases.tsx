@@ -3,7 +3,7 @@
 import { PageHeader } from '@kow/shared'
 import { RELEASES_PATH } from '../components/navItems'
 import { SectionNav } from '../components/SectionNav'
-import { SearchPanel } from './AcquisitionDownloads'
+import { SearchPanel } from './acquisition/SearchPanel'
 import './pages.css'
 import './Acquisition.css'
 import { pageLead } from '../components/PageLead'

@@ -1,8 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
-import { getConfig, request, useStored, type components, type PosterItem, type TitlePage } from '@kow/shared'
+import { getConfig, librariesQuery, serverInfoQuery, useStored, type PosterItem } from '@kow/shared'
 import { useLibraries } from '../home/useHomeRows'
+import { recentTitlesQuery, type Library } from '../queries/libraries'
+import { PINS } from '../storageKeys'
 
-export type Library = components['schemas']['Library']
+export type { Library }
 
 /** A moss server the person can browse. KOW talks to one moss today (`apiBase`), so there is one; the page is
     written for a list, so a second server only has to arrive here. */
@@ -28,14 +30,14 @@ const LOCAL = 'local'
 export const serverOf = () => LOCAL
 
 export function useServers(): Server[] {
-  const info = useQuery({ queryKey: ['server-info'], queryFn: () => request<components['schemas']['ServerInfo']>('/api/v1/server'), staleTime: 300_000 })
+  const info = useQuery(serverInfoQuery())
   const host = new URL(getConfig().apiBase || '/', window.location.href).host
   return [{ id: LOCAL, name: info.data?.name || 'kownip', host, version: info.data?.version, online: true }]
 }
 
 /** Library ids pinned to Browse, kept in this browser. moss has no key for them yet (`MOSS-REQUESTS.md`). */
 export function usePins() {
-  const [pins, setPins] = useStored<string[]>('kow.pins', [])
+  const [pins, setPins] = useStored(PINS)
   return {
     pins,
     isPinned: (id: string) => pins.includes(id),
@@ -98,10 +100,8 @@ export function agoText(iso: string | undefined, now = Date.now()): string | und
 /** A library's newest titles, for a poster strip. Off until `enabled`, so a folded or unselected library asks nothing. */
 export function useRecentTitles(libraryId: string, limit: number, enabled = true) {
   return useQuery({
-    queryKey: ['library-recent', libraryId, limit],
+    ...recentTitlesQuery(libraryId, limit),
     enabled,
-    staleTime: 60_000,
-    queryFn: () => request<TitlePage>(`/api/v1/libraries/${encodeURIComponent(libraryId)}/titles?sort=added_desc&limit=${limit}`),
     select: (page): PosterItem[] => page.items.map((t) => ({
       id: t.id, title: t.title, detail: t.year ? String(t.year) : undefined, posterUrl: t.poster_url, flag: t.available === false ? 'Requested' : undefined, href: `/title/${t.id}`,
       state: t.kind === 'series' ? { collapseHero: true } : undefined,
@@ -111,7 +111,7 @@ export function useRecentTitles(libraryId: string, limit: number, enabled = true
 
 /** The libraries query itself, for a page that shows its loading and failure. Shares the cache with `useLibraries`. */
 export function useLibraryList() {
-  return useQuery({ queryKey: ['libraries'], queryFn: () => request<{ items: Library[] }>('/api/v1/libraries'), select: (data) => data.items, staleTime: 60_000 })
+  return useQuery({ ...librariesQuery(), select: (data) => data.items, staleTime: 60_000 })
 }
 
 export { useLibraries }

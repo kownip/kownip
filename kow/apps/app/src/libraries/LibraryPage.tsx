@@ -1,9 +1,10 @@
 import { useMemo, useState, type CSSProperties } from 'react'
 import { Link, Navigate, useParams, useSearchParams } from 'react-router'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
-import { CheckIcon, DotsIcon, Drawer, Menu, ErrorPanel, SlidersIcon, Select, SkeletonBar, Surface, getConfig, listAllTitles, posterSrc, request, type MenuEntry, type TitleListItem, type TitleSort, type components } from '@kow/shared'
+import { CheckIcon, DotsIcon, Drawer, Menu, ErrorPanel, SlidersIcon, Select, SkeletonBar, Surface, getConfig, imageWidthFor, posterSrc, type MenuEntry, type components } from '@kow/shared'
 import { AppShell } from '../AppShell'
-import { loadTitle } from '../title/prefetch'
+import { allTitlesQuery, libraryCollectionsQuery, libraryGenresQuery, type TitleSort } from '../queries/libraries'
+import { titleQuery } from '../queries/titles'
 import { useTitleMore } from '../title/titleMore'
 import { LibraryActions } from './LibraryActions'
 import { LibraryInfo } from './LibraryInfo'
@@ -13,6 +14,7 @@ import { usePhoneLayout } from '../phone/PhoneChrome'
 import './LibraryPage.css'
 
 type Collection = components['schemas']['Collection']
+type Title = components['schemas']['Title']
 
 /** The sort choices. `shows` marks a choice that only a shows library offers. */
 const SORTS: { id: TitleSort; label: string; shows?: true }[] = [
@@ -29,8 +31,8 @@ const tint = (text: string, shift = 0) => ({ '--h': (hueOf(text) + shift) % 360 
 const letterOf = (title: string) => (/[a-z]/i.test(title.charAt(0)) ? title.charAt(0).toUpperCase() : '#')
 
 /** A title as a poster card that opens its page. Styled like a home poster; without art it is a tint with the title. */
-function TitleCard({ t }: { t: TitleListItem }) {
-  const art = t.poster_url ? posterSrc(t.poster_url, getConfig().apiBase) : undefined
+function TitleCard({ t }: { t: Title }) {
+  const art = t.poster_url ? posterSrc(t.poster_url, getConfig().apiBase, imageWidthFor(220)) : undefined
   const style = art ? { backgroundImage: `url("${art}")`, backgroundSize: 'cover' } : undefined
   // The full title loads when the pointer or focus reaches the card, so its ⋯ menu is complete by the time it opens.
   const [wanted, setWanted] = useState(false)
@@ -54,9 +56,9 @@ function TitleCard({ t }: { t: TitleListItem }) {
 
 /** The card's ⋯ menu: the same entries as the title page's More (titleMore.tsx). It sits over the poster's bottom
     right corner, outside the card's link, and shows on hover and keyboard focus. */
-function TitleCardMore({ t, load, onOpen }: { t: TitleListItem; load: boolean; onOpen: () => void }) {
+function TitleCardMore({ t, load, onOpen }: { t: Title; load: boolean; onOpen: () => void }) {
   const queryClient = useQueryClient()
-  const title = useQuery({ queryKey: ['title', t.id], queryFn: () => loadTitle(t.id), enabled: load, retry: false })
+  const title = useQuery({ ...titleQuery(t.id), enabled: load })
   const { more, dialogs } = useTitleMore({
     kind: t.kind, id: t.id, name: t.title, title: title.data,
     onDeleted: () => void queryClient.invalidateQueries({ queryKey: ['library-all'] }),
@@ -101,16 +103,10 @@ function Titles({ lib, collections, params, setParams }: { lib: Library; collect
   const [find, setFind] = useState('')
   const phone = usePhoneLayout()
   const [sheet, setSheet] = useState(false)
-  const query = useInfiniteQuery({
-    queryKey: ['library-all', lib.id, sort, genre, collection],
-    initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam }) => listAllTitles({ limit: 50, sort, cursor: pageParam, requested: true, filter: { library_id: [lib.id], genre: genre || undefined, collection_id: collection || undefined } }),
-    getNextPageParam: (page) => page.next_cursor ?? undefined,
-    staleTime: 60_000,
-  })
+  const query = useInfiniteQuery(allTitlesQuery({ id: lib.id, sort, genre, collection }))
   const loaded = useMemo(() => query.data?.pages.flatMap((p) => p.items) ?? [], [query.data])
   // moss has no list of a library's genres, so the menu offers those on the first page of its titles.
-  const seen = useQuery({ queryKey: ['library-genres', lib.id], staleTime: 60_000, queryFn: () => listAllTitles({ limit: 50, requested: true, filter: { library_id: [lib.id] } }) })
+  const seen = useQuery(libraryGenresQuery(lib.id))
   const genres = useMemo(() => [...new Set((seen.data?.items ?? []).flatMap((t) => t.genres))].sort(), [seen.data])
   const needle = find.trim().toLowerCase()
   const shown = needle ? loaded.filter((t) => t.title.toLowerCase().includes(needle)) : loaded
@@ -179,12 +175,7 @@ export function LibraryPage() {
   const { isPinned, toggle } = usePins()
   const [info, setInfo] = useState(false)
   const lib = list.data?.find((l) => l.id === id)
-  const collections = useQuery({
-    queryKey: ['library-collections', id],
-    enabled: lib?.kind === 'movies',
-    staleTime: 60_000,
-    queryFn: () => request<{ items: Collection[] }>(`/api/v1/libraries/${encodeURIComponent(id)}/collections?limit=100`),
-  })
+  const collections = useQuery({ ...libraryCollectionsQuery(id), enabled: lib?.kind === 'movies' })
   if (list.data && !lib) return <Navigate to={scopePath('all')} replace />
   const ago = agoText(lib?.last_scan_at)
   const server = servers[0]!

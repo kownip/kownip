@@ -139,6 +139,9 @@
   --dur-morph: 700ms;  /* a picture travelling between two layouts: a card growing into a hero and back */
   --dur-wash: 900ms;   /* a colour change across the whole screen: the backdrop moving to a new scheme */
   --dur-loop: 1100ms;  /* one turn of a loading indicator, which loops while something is awaited (with --ease-in-out) */
+  --dur-loop-slow: 1800ms; /* one pass of a slow sweep across a bar that fills (with --ease-in-out) */
+  --dur-instant: 70ms;     /* a hover box clearing before something else moves (the side rail, after a click) */
+  --stagger-step: 120ms;   /* the delay between rows of a loading list that pulse one after another */
   --control-height: 36px;
   --control-height-sm: 28px; /* a small text button in a dense row (the Lounge Settings button) */
   --field-h: 40px;           /* a text field or select in a form panel (ModalForm): a little taller than a control, for calm */

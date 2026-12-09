@@ -1,6 +1,6 @@
 /* Pure logic of the pages that let other apps read the library: Access keys, .strm export, WebDAV and the local mount. */
 import { ApiError, describeError } from '@kow/shared'
-import type { AccessKey } from '../api/otherApps'
+import type { AccessKey } from '../api/queries/otherApps'
 
 /** The tab panel element's props, which OtherApps hands to each panel. */
 export interface TabPanelProps { role: 'tabpanel'; id: string; 'aria-labelledby': string; className: string }

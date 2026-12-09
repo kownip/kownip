@@ -1,5 +1,6 @@
 import type { components } from '@kow/shared'
-import type { Job, Library, LibraryCounts } from '../api/client'
+import type { Job, LibraryCounts } from '../api/queries/jobs'
+import type { Library } from '../api/queries/libraries'
 
 export type ScanResult = components['schemas']['ScanResult']
 export type MetadataResult = components['schemas']['MetadataResult']
@@ -21,29 +22,12 @@ export const isScanResult = (r: Job['result']): r is ScanResult => !!r && 'added
 // An RSS sync result also has `matched`, but not `skipped`.
 export const isMetadataResult = (r: Job['result']): r is MetadataResult => !!r && 'matched' in r && 'skipped' in r
 
-/** Scan intervals offered in the forms; 0 is manual only. */
-export const INTERVAL_OPTIONS: [number, string][] = [
-  [0, 'Manual'],
-  [3600, '1 h'],
-  [21600, '6 h'],
-  [43200, '12 h'],
-  [86400, '24 h'],
-]
-
 /** The schedule text of a library: its `scan_schedule`, or the interval as a duration for a moss that predates it. */
 export function scheduleOf(lib: Pick<Library, 'scan_interval_s' | 'scan_schedule'>): string {
   if (lib.scan_schedule) return lib.scan_schedule
   const n = lib.scan_interval_s
   if (n <= 0) return 'manual'
   return n % 3600 === 0 ? `${n / 3600}h` : n % 60 === 0 ? `${n / 60}m` : `${n}s`
-}
-
-/** Scan interval from seconds. 0 means manual only (API.md). */
-export function formatInterval(seconds: number): string {
-  if (seconds <= 0) return 'Manual'
-  if (seconds % 3600 === 0) return `${seconds / 3600} h`
-  if (seconds % 60 === 0) return `${seconds / 60} min`
-  return `${seconds} s`
 }
 
 /** Bytes in binary units with one decimal: "812 B", "4.3 GB", "1.2 TB". */

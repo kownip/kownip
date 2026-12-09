@@ -16,6 +16,7 @@
 
 /* the status band: database tone, moss version and spec, uptime, and the age of the data */
 .dash-status { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; padding: 16px var(--pad); }
+.dash-attributions { flex: 1 1 100%; } /* the licence lines of outside data, under the facts */
 .dash-status time { margin-left: auto; font-size: var(--fs-xs); }
 .dash-facts { display: flex; flex-wrap: wrap; gap: 12px 24px; margin: 0; }
 .dash-facts > div { display: flex; align-items: baseline; gap: 8px; }

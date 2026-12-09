@@ -1,5 +1,5 @@
 import { useMemo, useState } from 'react'
-import { useMe, useRoles, useUpdateUser, useUsers, type UserPatch } from '../api/users'
+import { useMe, useRoles, useUpdateUser, useUsers, type UserPatch } from '../api/queries/users'
 import {
   ConfirmDialog,
   Menu,
@@ -11,6 +11,7 @@ import {
   GearIcon, ErrorPanel, EmptyState
 } from '@kow/shared'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
+import { ADMIN_TABLES } from '../storageKeys'
 import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
 import { UserDrawer } from './UserDrawer'
 import { USER_COLUMNS, UsersTable } from './UsersTable'
@@ -28,7 +29,7 @@ import './pages.css'
 import './Users.css'
 
 /** One prefs key per table; the page owns the instance so the gear menu and the table agree. */
-const TABLE_STORE = localStorageTablePrefs('kow.users.table')
+const TABLE_STORE = localStorageTablePrefs(ADMIN_TABLES.users)
 const DEFAULT_HIDDEN = USER_COLUMNS.filter((column) => column.defaultHidden).map((column) => column.id)
 
 /** What the drawer is open for: a new person, or one person, optionally landing in the password field. */

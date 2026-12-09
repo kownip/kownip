@@ -1,22 +1,16 @@
 import { useQuery } from '@tanstack/react-query'
-import { request, type components } from '@kow/shared'
+import type { components } from '@kow/shared'
+import { fastStartQuery, warmItem, type WarmReason } from '../queries/playback'
 
 /* Download ahead: moss fetches the start and end of the file Play would start (Usenet only), so it plays at once.
    kow asks when the pointer rests on a Continue watching card, and when a title page opens. */
 
 export type FastStartClient = components['schemas']['FastStartClient']
-export type WarmReason = 'hover' | 'title_open'
+export type { WarmReason }
 
-/** When to warm. Off until moss answers, and off when it cannot. `on` false skips the request and keeps it off (demo
-    titles). */
+/** When to warm. Off until moss answers, and off when it cannot. `on` false skips the request and keeps it off. */
 export function useFastStart(on = true): FastStartClient | undefined {
-  const { data } = useQuery({
-    queryKey: ['fast-start'],
-    queryFn: () => request<FastStartClient>('/api/v1/fast-start', { priority: 'low' }),
-    enabled: on,
-    staleTime: 10 * 60_000,
-    retry: false,
-  })
+  const { data } = useQuery({ ...fastStartQuery(), enabled: on })
   // A disabled query still returns a cached answer.
   return on ? data : undefined
 }
@@ -30,7 +24,7 @@ export function warm(id: string, reason: WarmReason): void {
   const key = `${reason}:${id}`
   if (sent.has(key)) return
   sent.add(key)
-  request<void>(`/api/v1/items/${encodeURIComponent(id)}/warm?reason=${reason}`, { method: 'POST', priority: 'low' }).catch(() => {})
+  warmItem(id, reason).catch(() => {})
 }
 
 /** For tests: forget what was sent. */

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from '../router'
-import { useCancelJob, useCancelJobs, useJobs, useLibraries, useRerunJob } from '../api/hooks'
+import { useCancelJob, useCancelJobs, useJobs, useRerunJob } from '../api/queries/jobs'
+import { useLibraries } from '../api/queries/libraries'
 import {
   ChevronIcon,
   CloseIcon,
@@ -16,9 +17,11 @@ import {
 } from '@kow/shared'
 import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
+import { ADMIN_TABLES } from '../storageKeys'
 import { useRowSelection } from '../hooks/useRowSelection'
 import { QueueCard } from './QueueCard'
 import { RunningJobs } from './RunningJobs'
+import { ScheduledJobs } from './ScheduledJobs'
 import { JOB_COLUMNS, JobsTable } from './JobsTable'
 import {
   FILTER_GROUPS,
@@ -35,7 +38,7 @@ import { SectionGear } from '../components/SectionNav'
 import { JOBS_PATH, JOBS_SETTINGS } from '../components/navItems'
 import './Jobs.css'
 
-const TABLE_STORE = localStorageTablePrefs('kow.jobs.table')
+const TABLE_STORE = localStorageTablePrefs(ADMIN_TABLES.jobs)
 const DEFAULT_HIDDEN = JOB_COLUMNS.filter((column) => column.defaultHidden).map((column) => column.id)
 
 /** Jobs on a page: history gets long, so a pager sits under the table. */
@@ -334,6 +337,8 @@ export function Jobs() {
       ) : (
         table(shown)
       )}
+
+      <ScheduledJobs now={now} />
     </div>
   )
 }

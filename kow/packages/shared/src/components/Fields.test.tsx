@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { AngleDial, Checkbox, ChoiceList, ColorField, OptionPicker, Segmented, Slider, Switch } from './Fields'
+import { AngleDial, Checkbox, ChoiceList, ColorField, Segmented, Slider, Switch } from './Fields'
 
 afterEach(cleanup)
 
@@ -111,26 +111,6 @@ test('ColorField disables every control', () => {
   render(<ColorField label="Edge" value="#ffffff" swatches={['#ffffff', '#000000']} disabled onChange={() => {}} />)
   expect(screen.getByRole('radio', { name: '#000000' })).toBeDisabled()
   expect(screen.getByLabelText('Edge custom')).toBeDisabled()
-})
-
-test('OptionPicker is a radio group, draws each option in its face and reports the choice', () => {
-  const onChange = vi.fn()
-  render(
-    <OptionPicker
-      label="Font"
-      options={[
-        { value: 'sans', label: 'Sans', style: { fontFamily: 'Arial' } },
-        { value: 'serif', label: 'Serif', style: { fontFamily: 'Georgia' } },
-      ]}
-      value="sans"
-      onChange={onChange}
-    />,
-  )
-  expect(screen.getByRole('radiogroup', { name: 'Font' })).toBeTruthy()
-  expect(screen.getByText('Serif').style.fontFamily).toBe('Georgia')
-  expect((screen.getByRole('radio', { name: 'Sans' }) as HTMLInputElement).checked).toBe(true)
-  screen.getByRole('radio', { name: 'Serif' }).click()
-  expect(onChange).toHaveBeenCalledWith('serif')
 })
 
 test('AngleDial is a slider that turns by step with the arrows and wraps around', () => {

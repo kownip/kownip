@@ -2,38 +2,11 @@ import { useEffect, useRef } from 'react'
 import './Backdrop.css'
 import { paintBackdrop } from './backdropCanvas'
 
-// Temporary: four ways to draw the glow, switched with ?backdrop=<name> (remembered in localStorage).
-//   blur      three blurred layers (the original)
-//   (canvas is the default)
-//   gradient  three radial gradients, no filter
-//   mask      pre-rendered soft blobs used as masks, with a dither overlay
-//   canvas    one bitmap painted in floating point with dither
-const VARIANTS = ['blur', 'gradient', 'mask', 'canvas'] as const
-type Variant = (typeof VARIANTS)[number]
-const KEY = 'kow.backdrop'
-
-function pickVariant(): Variant {
-  try {
-    const q = new URLSearchParams(window.location.search).get('backdrop')
-    if (q && (VARIANTS as readonly string[]).includes(q)) {
-      localStorage.setItem(KEY, q)
-      return q as Variant
-    }
-    const saved = localStorage.getItem(KEY)
-    if (saved && (VARIANTS as readonly string[]).includes(saved)) return saved as Variant
-  } catch {
-    /* storage unavailable: use the default */
-  }
-  return 'canvas'
-}
-
 /** Three fixed colour fields behind everything. Decorative only. */
 export function Backdrop() {
-  const variant = pickVariant()
   const canvases = useRef<(HTMLCanvasElement | null)[]>([])
 
   useEffect(() => {
-    if (variant !== 'canvas') return
     const all = canvases.current.filter((c): c is HTMLCanvasElement => !!c)
     const [base] = all
     if (!base || all.length < 3) return
@@ -123,23 +96,13 @@ export function Backdrop() {
       watch.disconnect()
       for (const layer of stack) layer.run?.cancel()
     }
-  }, [variant])
+  }, [])
 
   return (
-    <div className="backdrop" data-variant={variant} aria-hidden="true">
-      {variant === 'canvas' ? (
-        <>
-          <canvas ref={(el) => { canvases.current[0] = el }} className="backdrop-canvas" />
-          <canvas ref={(el) => { canvases.current[1] = el }} className="backdrop-canvas" />
-          <canvas ref={(el) => { canvases.current[2] = el }} className="backdrop-canvas" />
-        </>
-      ) : (
-        <>
-          <i />
-          <i />
-          <i />
-        </>
-      )}
+    <div className="backdrop" aria-hidden="true">
+      <canvas ref={(el) => { canvases.current[0] = el }} className="backdrop-canvas" />
+      <canvas ref={(el) => { canvases.current[1] = el }} className="backdrop-canvas" />
+      <canvas ref={(el) => { canvases.current[2] = el }} className="backdrop-canvas" />
     </div>
   )
 }

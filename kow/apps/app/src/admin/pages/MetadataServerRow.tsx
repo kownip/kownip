@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type CSSProperties } from 'react'
 import { DisclosureChevronIcon, Segmented, SettingsRow } from '@kow/shared'
-import type { ServerSetting, SettingValue } from '../api/client'
+import type { ServerSetting, SettingValue } from '../api/queries/settings'
 import { draftOf, OPTION_LABELS, settingLabel } from './settingsModel'
 
 interface Choice {

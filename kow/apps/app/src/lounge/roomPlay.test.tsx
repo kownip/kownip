@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { ToastProvider } from '@kow/shared'
 import { PlayContext, type PlayFn } from '../player/context'
 import { SetItemAnswers, useRoomPlay } from './roomPlay'
@@ -83,4 +83,19 @@ test('an error right after the choice shows as a toast; one that nobody asked fo
   fireEvent.click(screen.getByRole('button', { name: 'go' }))
   rerender({ ...l, problem: { code: 'no_file', n: 2 } })
   expect(screen.getByText('This title has no file to play.')).toBeTruthy()
+})
+
+test('an answer shows once: not again on a render, and not again for a later choice', () => {
+  vi.useFakeTimers({ now: Date.now() + 120_000 }) // earlier tests asked a moment ago
+  const l = inRoom({ item_id: 'm1' })
+  const rerender = mount(l, vi.fn())
+  fireEvent.click(screen.getByRole('button', { name: 'go' }))
+  const problem = { code: 'no_file', n: 1 }
+  rerender({ ...l, problem })
+  expect(screen.getByText('This title has no file to play.')).toBeTruthy()
+  act(() => { vi.advanceTimersByTime(60_000) })
+  expect(screen.queryByText('This title has no file to play.')).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'go' }))
+  rerender({ ...l, problem })
+  expect(screen.queryByText('This title has no file to play.')).toBeNull()
 })

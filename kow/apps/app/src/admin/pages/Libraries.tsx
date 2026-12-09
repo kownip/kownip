@@ -1,22 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate as useAppNavigate, useSearchParams } from 'react-router'
 import { libraryPath } from '../router'
-import type { Library } from '../api/client'
-import {
-  mutationMessage,
-  useCancelJob,
-  useDashboard,
-  useDeleteLibraries,
-  useJobs,
-  useLatestScans,
-  useLibraries,
-  useRefreshLibrariesMetadata,
-  useRefreshLibraryMetadata,
-  useScanAllLibraries,
-  useScanLibraries,
-  useScanLibrary,
-  type BulkFailure,
-} from '../api/hooks'
+import { type Library, useDeleteLibraries, useLatestScans, useLibraries, useRefreshLibrariesMetadata, useRefreshLibraryMetadata, useScanAllLibraries, useScanLibraries, useScanLibrary } from '../api/queries/libraries'
+import { useCancelJob, useDashboard, useJobs } from '../api/queries/jobs'
+import { mutationMessage, type BulkFailure } from '../api/jobActions'
 import {
   ConfirmDialog,
   Checkbox,
@@ -34,7 +21,6 @@ import {
   Menu,
   type MenuEntry,
   useNow,
-  mockMessage,
   useToast, ErrorPanel, EmptyState
 } from '@kow/shared'
 import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
@@ -309,7 +295,6 @@ export function Libraries() {
   const loading = libsQ.isPending
   const failed = libsQ.isError && !libsQ.data
   const stale = libsQ.isError && !!libsQ.data
-  const mock = (action: string) => ({ label: action, onSelect: () => toast(mockMessage(action)) })
   const retry = () => { void libsQ.refetch(); void jobsQ.refetch() }
   const lastGood = libsQ.dataUpdatedAt ? new Date(libsQ.dataUpdatedAt) : undefined
   const count = (id: FilterId) =>
@@ -373,9 +358,9 @@ export function Libraries() {
         onCancel: (id) => cancel.mutate(id),
         onRename: setRenameId,
       }}
-      // The menu calls these handlers after a user selects an action.
-      // eslint-disable-next-line react-hooks/refs
-      bulk={{ onScan: scanSelection, onRefreshMetadata: refreshSelection, onRemove: () => openRemove(selectedIds(), 'many') }}
+      onScanSelected={scanSelection}
+      onRefreshSelected={refreshSelection}
+      onRemoveSelected={() => openRemove(selectedIds(), 'many')}
     />
   )
 
@@ -512,8 +497,6 @@ export function Libraries() {
             phoneAlign="start"
             items={[
               { label: 'Scan all libraries', onSelect: () => scanAll.mutate(libs.map((l) => l.id)) },
-              mock('Refresh metadata'),
-              mock('Clear cache'),
             ]}
           >
             <DotsIcon />

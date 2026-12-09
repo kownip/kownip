@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Clock } from './clock'
-import { Driver, HLSJS_PLAY_DELAY, NATIVE_PLAY_DELAY, type DriverSocket } from './driver'
-import { createLoungeTransport } from './loungeTransport'
+import { Driver, type DriverSocket } from './driver'
+import { HLSJS_PLAY_DELAY, NATIVE_PLAY_DELAY } from './driverTiming'
+import { PlayerController } from '../player/controller/PlayerController'
 import type { ClientMsg, Member, Room } from './protocol'
 import { registerTimelineOffset } from '../player/timelineOffset'
 import { expectWire } from './testing'
-import { reloadLoungePrefs, setLoungePrefs } from './prefs'
+import { setLoungePrefs } from './prefs'
 
 class FakeVideo extends EventTarget {
   paused = true
@@ -49,7 +50,14 @@ const room = (o: Partial<Room> = {}): Room => ({
 })
 const member = (o: Partial<Member> = {}): Member => ({ id: 1, user_id: 7, name: 'a', connected: true, watching: true, gate: 'normal', stalled: false, own_access: true, ...o })
 
-let vid: FakeVideo, sock: FakeSocket, clock: Clock, driver: Driver
+let vid: FakeVideo, sock: FakeSocket, clock: Clock, driver: Driver, player: PlayerController | undefined
+/** The player of this element, driven by the room. */
+const inRoom = () => {
+  player = new PlayerController({ startMs: 0, fetch: () => new Promise(() => {}), kindOf: async () => undefined, save: () => {}, notify: () => {} })
+  player.start(vid as unknown as HTMLVideoElement)
+  player.attachSync(driver)
+  return player
+}
 
 const readyClock = () => {
   const c = new Clock(() => Date.now())
@@ -70,13 +78,14 @@ const state = (r: Room) => driver.handle({ t: 'state', room: r })
 
 beforeEach(() => {
   localStorage.clear()
-  reloadLoungePrefs()
   vi.useFakeTimers()
   vi.setSystemTime(1_000_000)
   vi.stubGlobal('requestAnimationFrame', (cb: () => void) => setTimeout(cb, 16) as unknown as number)
   vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id))
 })
 afterEach(() => {
+  player?.dispose()
+  player = undefined
   driver?.dispose()
   vi.useRealTimers()
   vi.unstubAllGlobals()
@@ -884,7 +893,7 @@ describe('Driver timeline offset', () => {
   it('sends a user seek in room time and seeks the element in its own', () => {
     setup()
     offset(-21)
-    const t = createLoungeTransport(driver)(() => vid as unknown as HTMLVideoElement)
+    const t = inRoom()
     welcome(room())
     t.seek(30.021, 'user')
     expect(sock.of('seek')).toEqual([{ t: 'seek', position_ms: 30_000 }])
@@ -975,11 +984,33 @@ describe('Driver frame samples', () => {
   })
 })
 
-describe('lounge transport', () => {
+describe('the player in a room', () => {
   const make = (members?: Member[]) => {
     setup(members)
-    return createLoungeTransport(driver)(() => vid as unknown as HTMLVideoElement)
+    return inRoom()
   }
+
+  it("gives the room the element of a player that is already open, and the end takes it away", () => {
+    vid = new FakeVideo()
+    sock = new FakeSocket()
+    clock = readyClock()
+    driver = new Driver(sock, clock)
+    driver.warmUp = false
+    driver.handle({ t: 'members', members: [member()] })
+    welcome(room())
+    expect(driver.syncSample()).toBeNull()
+    player = new PlayerController({ startMs: 0, fetch: () => new Promise(() => {}), kindOf: async () => undefined, save: () => {}, notify: () => {} })
+    player.start(vid as unknown as HTMLVideoElement)
+    const detach = player.attachSync(driver)
+    expect(driver.syncSample()).not.toBeNull()
+    detach()
+    vi.advanceTimersByTime(600)
+    expect(driver.syncSample()).toBeNull()
+    player.attachSync(driver)
+    player.dispose() // a player that closes takes it away too
+    vi.advanceTimersByTime(600)
+    expect(driver.syncSample()).toBeNull()
+  })
 
   it('user play sends play with seen_rev and plays locally', async () => {
     const t = make()
@@ -1000,9 +1031,11 @@ describe('lounge transport', () => {
     t.seek(30, 'user')
     expect(sock.of('seek')).toEqual([{ t: 'seek', position_ms: 30_000 }])
     expect(vid.currentTime).toBe(30)
-    expect(t.skip(10, 'user')).toBe(40)
+    t.skip(10)
+    expect(t.timeline().time).toBe(40)
     vid.currentTime = 595
-    expect(t.skip(10, 'user')).toBe(600)
+    t.skip(10)
+    expect(t.timeline().time).toBe(600)
     expect(sock.of('seek')).toHaveLength(3)
   })
 

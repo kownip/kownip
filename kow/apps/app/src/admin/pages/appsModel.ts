@@ -1,6 +1,6 @@
 /* Pure logic for the Apps page: the form draft, the checks that repeat moss's, the lifetimes and the refusals. */
 import { ApiError, describeError } from '@kow/shared'
-import type { OIDCClient, OIDCClientInput, Role } from '../api/oidc'
+import type { OIDCClient, OIDCClientInput, Role } from '../api/queries/oidc'
 
 export const ACCESS_MIN = 60
 export const ACCESS_MAX = 86_400

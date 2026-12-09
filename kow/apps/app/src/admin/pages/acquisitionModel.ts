@@ -2,7 +2,8 @@
    makes to it, the checks moss repeats, and the size figures. A profile on the wire runs worst first (a later item
    ranks higher). The editor shows the best first, so a draft keeps the items best first and `toInput` reverses them. */
 import { ApiError, describeError } from '@kow/shared'
-import type { FormatScore, Quality, QualityProfile, QualityProfileInput, QualityProfileSize, SizeLimits } from '../api/client'
+import type { FormatScore } from '../api/queries/formats'
+import type { Quality, QualityProfile, QualityProfileInput, QualityProfileSize, SizeLimits } from '../api/queries/qualities'
 
 export interface DraftItem {
   /** The group name. Absent for a step with one quality. */

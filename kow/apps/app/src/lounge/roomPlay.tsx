@@ -32,6 +32,6 @@ export function SetItemAnswers() {
     askedAt = 0
     const text = roomErrorText(problem.code)
     if (text) toast(text)
-  }, [problem]) // eslint-disable-line react-hooks/exhaustive-deps -- only a new error matters
+  }, [problem, toast])
   return null
 }

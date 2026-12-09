@@ -19,7 +19,8 @@ function useDesign(): DesignState {
 export function SubtitleDesignProvider({ children }: { children: ReactNode }) {
   const [justSaved, setJustSaved] = useState(false)
   const [saved, setSaved] = useState<SubtitleStyleLayers>(() => localSubtitleStyleStore.get() as SubtitleStyleLayers)
-  const draftStore = useMemo<SubtitleStyleStore>(() => ({ get: () => saved, put: () => undefined }), []) // eslint-disable-line react-hooks/exhaustive-deps
+  // The draft starts from what was saved when the designer opened, and a Save does not start it again.
+  const [draftStore] = useState<SubtitleStyleStore>(() => ({ get: () => saved, put: () => undefined }))
   const design = useSubtitleStyle(draftStore, SUBTITLE_PRESET_TABLE)
   const state = useMemo<DesignState>(() => ({
     ...design,

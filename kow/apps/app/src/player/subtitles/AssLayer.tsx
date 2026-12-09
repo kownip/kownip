@@ -1,4 +1,4 @@
-import { useEffect, type RefObject } from 'react'
+import { useEffect, useEffectEvent, type RefObject } from 'react'
 import JASSUB from 'jassub'
 // Vite does not follow the `new URL(..., import.meta.url)` defaults inside the package, so each file is handed over by name.
 import workerUrl from 'jassub/dist/worker/worker.js?worker&url'
@@ -26,11 +26,13 @@ interface AssLayerProps {
     the file's fonts (a font is redrawn in as it comes, so none of them holds the first line). The canvas is put next to the
     video by JASSUB and follows its box, so it sits under the controls that come after it. */
 export default function AssLayer({ video, segments, onFail, onMissing }: AssLayerProps) {
+  const fail = useEffectEvent(onFail)
+  const missing = useEffectEvent(onMissing)
   useEffect(() => {
     const el = video.current
     if (!el) return
     const headerUrl = segments.header_url
-    if (headerUrl === undefined) { onMissing(); return }
+    if (headerUrl === undefined) { missing(); return }
     const abort = new AbortController()
     let jassub: JASSUB | undefined
     let gone = false
@@ -39,7 +41,7 @@ export default function AssLayer({ video, segments, onFail, onMissing }: AssLaye
     // libass once it has started (or could not): the fonts wait for this, not for the lines.
     let started: (j: JASSUB | undefined) => void = () => {}
     const ready = new Promise<JASSUB | undefined>((resolve) => { started = resolve })
-    const broken = () => { if (!gone) onFail(); return undefined }
+    const broken = () => { if (!gone) fail(); return undefined }
     void streamAttachmentFonts(folderOf(headerUrl), abort.signal, (font) => {
       void ready.then(async (j) => {
         if (!j || gone) return
@@ -55,7 +57,7 @@ export default function AssLayer({ video, segments, onFail, onMissing }: AssLaye
       video: el,
       segments,
       signal: abort.signal,
-      onFail: onMissing,
+      onFail: () => missing(),
       onHeader: (header) => {
         drawing = (async () => {
           try {
@@ -97,6 +99,6 @@ export default function AssLayer({ video, segments, onFail, onMissing }: AssLaye
       abort.abort()
       void jassub?.destroy().catch(() => {})
     }
-  }, [video, segments]) // eslint-disable-line react-hooks/exhaustive-deps -- onFail and onMissing only set state
+  }, [video, segments])
   return null
 }

@@ -246,6 +246,16 @@ export interface paths {
          *     each entry once, a range cut to its network address
          *     (`10.0.3.7/24` becomes `10.0.3.0/24`), joined with `, `. Empty trusts
          *     no proxy. A change applies to the next request.
+         *
+         *     The `KOWNIP_SERVER_TLS*` settings apply at the next restart. While
+         *     HTTPS is on (or the request turns it on), a change of
+         *     `KOWNIP_SERVER_TLS`, `KOWNIP_SERVER_TLS_PORT`,
+         *     `KOWNIP_SERVER_TLS_CERT` or `KOWNIP_SERVER_TLS_KEY` is checked as the
+         *     start would do it: both files can be read and are in PEM form, the key
+         *     belongs to the certificate, the port is free and is not the HTTP port.
+         *     A failed check is `400 invalid_value` with the key and the reason in
+         *     `details`. Send the port and both files in the request that turns HTTPS
+         *     on, or before it.
          */
         patch: operations["patchConfig"];
         trace?: never;
@@ -344,16 +354,47 @@ export interface paths {
         /**
          * Scheduled work and when it runs next
          * @description Every timer kownip runs: the changes feed, the title sweep, the history
-         *     prune, and one library scan per library. `last_run` is when the pass
-         *     last ran since start (null if it has not run). `next_run` is the next
-         *     planned time (null if none is planned). `next_run_reason` says why.
-         *     `cadence_s` is the period in seconds, or null when the work has none.
-         *     `runs_as_task` is true when a run shows in the task list.
+         *     prune, the stored log purge, the download queue refresh, the request
+         *     retry sweep and the other server timers, and one library scan per
+         *     library. `last_run` is when the pass last ran since start (null if it
+         *     has not run). `next_run` is the next planned time (null if none is
+         *     planned). `next_run_reason` says why. `cadence_s` is the period in
+         *     seconds, or null when the work has none. `runs_as_task` is true when
+         *     a run is a job on the Jobs page; `POST /api/v1/admin/schedules/{id}/run`
+         *     starts one now. A timed run that found nothing to do leaves no job
+         *     behind, and a failure that repeats the last run's error is not kept
+         *     again; a run a person started is always kept.
          *     Server timers come first, then library scans by library name.
          */
         get: operations["listSchedules"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/schedules/{id}/run": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Run a schedule's job now
+         * @description "Run now" for a schedule whose `runs_as_task` is true: starts its job
+         *     at priority `requested`, created by the caller, and returns at once.
+         *     A job of the schedule that is already queued, running or paused is
+         *     raised instead and listed with `promoted: true`. Most schedules start
+         *     one job; the changes feed starts one per provider, intro and credits
+         *     detection one per library, and the Usenet fast start none when no
+         *     file is wanted (`jobs` is then empty). The timer keeps its own plan.
+         */
+        post: operations["runSchedule"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2467,6 +2508,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/server/tls": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * HTTPS status
+         * @description What kownip's own HTTPS port does now, and the certificate it uses. It
+         *     describes the running server: a changed `KOWNIP_SERVER_TLS*` setting
+         *     shows here after the restart.
+         *
+         *     kownip reads the certificate and the key again every minute. When the
+         *     files on disk cannot be used, the certificate from before stays in use
+         *     and `load_error` says why; it is null again after the next good read.
+         */
+        get: operations["getServerTls"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/transcode/hardware": {
         parameters: {
             query?: never;
@@ -2653,6 +2720,8 @@ export interface paths {
          *     With only `request_id`, the job the request started is found
          *     through the job's stored request id. Every part is scrubbed again
          *     and the home folder is shown as `~`. Log text sits in fenced blocks.
+         *     A `request_id` with no stored rows still gives a report: the end of
+         *     the log and the system facts are useful without them.
          *
          *     The JSON answer carries the sections and the whole `text`. With
          *     `download=1` the answer is the text as a `text/plain` attachment.
@@ -2970,7 +3039,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Include or exclude a series */
+        /**
+         * Include or exclude a series
+         * @description `null` clears the entry, also that of a series that is gone.
+         */
         put: operations["setSegmentSeriesScope"];
         post?: never;
         delete?: never;
@@ -4366,6 +4438,70 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The event stream (WebSocket)
+         * @description Upgrades to a WebSocket that says which rows changed, so a client
+         *     refetches what it shows instead of polling. It opens over an HTTP/1.1
+         *     Upgrade and over HTTP/2 extended CONNECT (RFC 8441). Before the
+         *     upgrade: a request with an `Origin` header must carry the host and port
+         *     of the request's own `Host` (case-insensitive, scheme ignored, default
+         *     ports 80 and 443 ignored), else 403 `forbidden_origin`; a client
+         *     without `Origin` (not a browser) is allowed.
+         *
+         *     Frames go from the server only, as JSON text with the envelope
+         *     `{"t": "<type>", ...}` (schema `EventFrame`):
+         *
+         *     - `reset {reason}`: refetch everything you show. It is the first frame
+         *       of every socket (`reason: "connected"`), so a client that reconnects
+         *       catches up with what it missed, and it comes again when the socket
+         *       fell more than 256 commits behind and lost changes
+         *       (`reason: "overflow"`). Open the socket before the first fetches, so
+         *       the first `reset` does not fetch twice.
+         *     - `change {kind, ids}`: rows of `kind` were made, changed or deleted.
+         *       Ids only: the client refetches. Only committed changes are sent.
+         *       Changes that arrive while a frame is written are merged, one frame
+         *       per kind, each id once.
+         *     - `error {code: "unauthenticated"}`, then a close with 1008: the
+         *       sign-in session ended (sign-out, OIDC logout, an admin revoking it or
+         *       disabling or demoting the user, a password reset or change, expiry).
+         *
+         *     Kinds and who gets them (decided per recipient by the server):
+         *
+         *     - `job` (administrators): a job was made, deleted, or changed state,
+         *       priority, progress, result, warnings or its tasks (`getJob`,
+         *       `listJobs`, `listJobTasks`).
+         *     - `grab` (administrators): a grab was made or changed state, target,
+         *       request or missed client polls (`getDownloadQueue`, `listGrabs`,
+         *       `getGrab`). A download's live progress comes from its client and
+         *       sends no event.
+         *     - `request` (administrators, and the user who made it): a request was
+         *       made, or changed state, scope, options or search (`listRequests`,
+         *       `getRequest`).
+         *     - `preference` (the signed-in user only, not administrators): the user
+         *       saved or cleared a preference, from any device. The id is the key
+         *       (`getPreference`); refetch it.
+         *
+         *     The client sends no data: a text or binary frame closes the socket
+         *     with 1003, and more than 1 KiB closes it with 1009. The server sends
+         *     a WebSocket Ping frame every 20 s and closes a connection that has been
+         *     silent for 45 s (1001).
+         */
+        get: operations["connectEvents"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/lounges/{id}/ws": {
         parameters: {
             query?: never;
@@ -5283,61 +5419,72 @@ export interface paths {
             header?: never;
             path: {
                 /**
-                 * @description The preference: `subtitle-style`, `appearance`
-                 *     (`{"version": 1, "scheme": "ocean"}`, room for more appearance settings
-                 *     in the same document), `audio-language` or
-                 *     `subtitle-language` (`{"version": 1, "language": "en"}`), or `playback`,
-                 *     the playback document, or `item-subtitle-{item_id}` for a per-item subtitle choice
-                 *     (up to 256 bytes; item IDs contain letters, digits, underscores or hyphens).
-                 *     `series-playback-{series_id}` stores per-user series defaults (up to 256 bytes),
-                 *     for example `{"version":1,"audioLanguage":"ja","subtitleLanguage":"en"}`.
-                 *     Both language fields are optional. They override the account defaults for that
-                 *     series; a subtitle language enables subtitles for its episodes. Explicit
-                 *     playback request choices take precedence. The user settings registry names
-                 *     (`user.settings.subtitles.style`, `user.settings.playback.autoplay_next_episode`, ...;
-                 *     see `listUserSettings`) are accepted as aliases. Any other key answers 404
+                 * @description The preference. Each key has one document shape (the schema named
+                 *     after it, `AppearancePreference` and so on); `putPreference` checks
+                 *     it and refuses anything else (400 `invalid_preference`, with
+                 *     `details.field` naming the field). Any other key answers 404
                  *     `unknown_preference`.
                  *
-                 *     `playback` is one document for the playback settings:
-                 *     `{"version": 1, "audio": {"language": "ja"}, "subtitles": {"mode": "foreign_only", "language": "en"}, "autoplay_next_episode": true}`.
-                 *     It is opaque except for the three fields kownip reads when it picks
-                 *     tracks for playback: `audio.language`, `subtitles.mode` and
-                 *     `subtitles.language`. Those are the only fields kownip acts on. Every
-                 *     other field, including `autoplay_next_episode`, is read by clients, not
-                 *     kownip. Each field is optional.
-                 *     - `audio.language` and `subtitles.language`: an ISO 639 code, or
-                 *       `original`, the language of the file's default audio track (no
-                 *       language when the file has none).
-                 *     - `subtitles.mode`: `off`, `foreign_only` (subtitles show only when the
-                 *       chosen audio is not in `subtitles.language`; with no language they
-                 *       stay off) or `always`.
-                 *     Playback takes the request's own `preferences` first, then this
-                 *     document field by field, then the older `audio-language` and
-                 *     `subtitle-language` keys for a language the document leaves out, then
-                 *     the server defaults. A document kownip cannot read (not an object, a
-                 *     field of the wrong type or value, or no `version` of at least 1) is
-                 *     ignored by playback, which uses the next source instead.
+                 *     | Key | Follows the user | Document (`version` is always 1; every field is optional) |
+                 *     |---|---|---|
+                 *     | `appearance` | yes | `scheme`, `cardSize`, `keyboardHelpButton`, `keyboardTipsDisabled` |
+                 *     | `subtitle-style` | yes (the account layer; a device's own layer stays on the device) | `preset`, `account` |
+                 *     | `playback` | yes | `audio.language`, `subtitles.mode`, `subtitles.language`, `autoplay_next_episode` |
+                 *     | `audio-language`, `subtitle-language` | yes (older than `playback`) | `language` |
+                 *     | `item-subtitle-{item_id}` | yes | `pick`, `fileId`, `audioLanguage` |
+                 *     | `series-playback-{series_id}` | yes | `audioLanguage`, `subtitleLanguage` |
+                 *     | `browse` | yes | `pinnedLibraries`, `searchView` |
+                 *     | `swipe-actions` | yes | `leftShort`, `leftLong`, `rightShort`, `rightLong` |
+                 *     | `recent-searches` | yes | `items` |
+                 *     | `admin-portal` | yes | `refreshSeconds`, `showAdvancedSettings` |
+                 *
+                 *     IDs (`item_id`, `series_id`) contain letters, digits, underscores or
+                 *     hyphens, up to 128 characters. The user settings registry names
+                 *     (`user.settings.subtitles.style`, `user.settings.playback.autoplay_next_episode`, ...;
+                 *     see `listUserSettings`) are accepted as aliases for their keys.
+                 *
+                 *     The documents of one user may hold 2 MiB of characters together.
+                 *
+                 *     Playback reads `playback`, the per-series and per-item keys, and the
+                 *     language keys when it picks tracks: `audio.language` and
+                 *     `subtitles.language` are an ISO 639 code, or `original` (the language
+                 *     of the file's default audio track; no language when the file has
+                 *     none), or `none`; `subtitles.mode` is `off`, `foreign_only`
+                 *     (subtitles show only when the chosen audio is not in
+                 *     `subtitles.language`; with no language they stay off) or `always`.
+                 *     Playback takes the request's own `preferences` first, then the
+                 *     per-item choice, then the series defaults, then `playback`, then the
+                 *     older language keys for a language `playback` leaves out, then the
+                 *     server defaults. A stored document playback cannot read (written
+                 *     before the shapes were checked) is ignored and playback uses the
+                 *     next source.
+                 *
+                 *     A save or a clear sends the event `preference` (id: the key) to the
+                 *     user's own event stream (`connectEvents`), so another device
+                 *     refetches. No other user hears of it, administrators included.
                  */
-                key: string;
+                key: ("appearance" | "subtitle-style" | "playback" | "audio-language" | "subtitle-language" | "browse" | "swipe-actions" | "recent-searches" | "admin-portal" | "user.settings.subtitles.style" | "user.settings.playback.audio_language" | "user.settings.playback.subtitle_language" | "user.settings.playback.autoplay_next_episode" | "user.settings.appearance.scheme") | string;
             };
             cookie?: never;
         };
         /**
          * Get one of the signed-in user's preferences
          * @description The document the user saved under `key`, so it follows them to any
-         *     device. kownip returns it as it was saved and does not read inside it.
+         *     device, as it was saved (its shape is the one `putPreference` checks).
          */
         get: operations["getPreference"];
         /**
          * Save one of the signed-in user's preferences
-         * @description Replaces what was stored. `value` must be a JSON object with a
-         *     whole-number `version` of at least 1, and no larger than 8 KiB for
-         *     `subtitle-style` and `playback`, 2 KiB for `appearance`, and 64 bytes
-         *     for the language keys, and 256 bytes for an `item-subtitle-{item_id}` or `series-playback-{series_id}` key. kownip checks only that; the client that owns the
-         *     document defines the rest, so the shape can change without a kownip
-         *     release. The fields of `playback` that kownip reads are described on the
-         *     `key` parameter; kownip does not check their values when it stores them,
-         *     and playback ignores a document whose fields it cannot use.
+         * @description Replaces what was stored. `value` must be a JSON object that has
+         *     the shape of its key (the `key` parameter lists them; the schemas are
+         *     `AppearancePreference`, `SubtitleStylePreference`, ...): `version` 1,
+         *     and only the fields that shape names, each with its type, range or set
+         *     of values. A field the shape does not name is refused. Size limits:
+         *     256 bytes for `swipe-actions` and the series and item keys, 128 for
+         *     `admin-portal`, 64 for the language keys, 512 for `appearance`, 1 KiB
+         *     for `playback`, 2 KiB for `subtitle-style` and 16 KiB for `browse` and
+         *     `recent-searches`. All of one user's documents together may hold 2 MiB of
+         *     characters.
          */
         put: operations["putPreference"];
         post?: never;
@@ -5486,6 +5633,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/reauthenticate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm who you are on the current session
+         * @description Proves again that the signed-in user holds the account, and records it
+         *     as a fresh sign-in on the session that made the request (no new
+         *     session, no new cookie). Send `password`, or a passkey: start a
+         *     ceremony with `startPasskeySignIn` and send its `ceremony_id` and the
+         *     `credential` from `navigator.credentials.get()`. The passkey must be
+         *     the caller's own. Operations that need a recent sign-in (adding a
+         *     passkey) answer 403 `recent_sign_in_required` until then. A wrong
+         *     password counts toward the same limiter as `changePassword` (429
+         *     `too_many_attempts`).
+         */
+        post: operations["reauthenticate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/passkeys/register/start": {
         parameters: {
             query?: never;
@@ -5499,7 +5674,11 @@ export interface paths {
          * Start registering a passkey
          * @description Returns the WebAuthn creation options for the caller. Pass them to
          *     `navigator.credentials.create()` and send the result to
-         *     `finishPasskeyRegistration`.
+         *     `finishPasskeyRegistration`. A new passkey is a lasting way in, so
+         *     the session's user must have signed in (or confirmed with
+         *     `reauthenticate`) in the last 10 minutes; otherwise 403
+         *     `recent_sign_in_required`. A fresh sign-in, such as a new account's
+         *     first one, is recent.
          */
         post: operations["startPasskeyRegistration"];
         delete?: never;
@@ -5523,7 +5702,8 @@ export interface paths {
          *     and stores the passkey under `name`. A ceremony is single use. A bad
          *     or expired ceremony, or a rejected response, answers 400
          *     `passkey_rejected`. A name of 0 or over 64 characters answers 400
-         *     `invalid_passkey_name`.
+         *     `invalid_passkey_name`. Needs a sign-in in the last 10 minutes, as
+         *     `startPasskeyRegistration` does (403 `recent_sign_in_required`).
          */
         post: operations["finishPasskeyRegistration"];
         delete?: never;
@@ -6568,7 +6748,9 @@ export interface paths {
          *     It exists only while `KOWNIP_EXPORT_WEBDAV_ENABLED` is `true`; off,
          *     every `/dav/` request is a plain 404, as for an unknown path. The
          *     share's address is the server's public URL
-         *     (`KOWNIP_SERVER_PUBLIC_URL`) plus `/dav/library/`.
+         *     (`KOWNIP_SERVER_PUBLIC_URL`) plus `/dav/library/`. `/dav` (no slash)
+         *     redirects to `/dav/` with a 307 while the share is on, without
+         *     sign-in.
          *
          *     **Sign-in.** HTTP Basic: the user name is anything (it is logged),
          *     the password is an access key's secret
@@ -6690,7 +6872,7 @@ export interface components {
             reporter_name: string;
             request_id: string | null;
             job_id: string | null;
-            /** @description The error code of the request */
+            /** @description The error code of the request, or `unknown`. */
             code: string;
             /** @enum {string} */
             status: "open" | "resolved";
@@ -6832,7 +7014,7 @@ export interface components {
              *     `next_episode_id` is absent it holds the first episode without a
              *     file after the last watched one, if any.
              */
-            skipped?: components["schemas"]["SkippedEpisode"][];
+            skipped: components["schemas"]["SkippedEpisode"][];
         };
         LoungeCreate: {
             /** @description The title to play; the room starts with no title (phase `idle`) when omitted. */
@@ -6923,6 +7105,35 @@ export interface components {
             access: "open" | "closed" | "hidden";
             max_members: number;
             gate_timeout_ms: number;
+        };
+        /**
+         * @description One frame of the event stream (`connectEvents`): `reset` (refetch
+         *     everything shown), `change` (rows of one kind changed; ids only) or
+         *     `error` (the session ended; a close with 1008 follows).
+         */
+        EventFrame: {
+            /** @enum {string} */
+            t: "reset";
+            /**
+             * @description `connected`: the first frame of a socket. `overflow`: this socket lost changes.
+             * @enum {string}
+             */
+            reason: "connected" | "overflow";
+        } | {
+            /** @enum {string} */
+            t: "change";
+            /**
+             * @description `job` and `grab` reach administrators only; `request` reaches administrators and the user who made it; `preference` reaches only the user it belongs to.
+             * @enum {string}
+             */
+            kind: "job" | "grab" | "request" | "preference";
+            /** @description The changed rows, each once. */
+            ids: string[];
+        } | {
+            /** @enum {string} */
+            t: "error";
+            /** @enum {string} */
+            code: "unauthenticated";
         };
         /** @description The room state of a `welcome` or `state` frame. */
         LoungeRoom: {
@@ -7050,6 +7261,8 @@ export interface components {
             source_title: string | null;
             /** @description A quality key. */
             quality: string | null;
+            /** @description The quality's display name (`WEBDL-1080p` for `webdl-1080p`). Null when `quality` is null or not a quality moss knows. */
+            quality_name: string | null;
             grab_id: string | null;
             data: {
                 [key: string]: unknown;
@@ -7317,11 +7530,12 @@ export interface components {
          *     - `unauthenticated` (401): No valid session was sent.
          *     - `files_not_writable` (403): The server cannot write to the library folder.
          *     - `forbidden` (403): The operation needs an administrator.
-         *     - `forbidden_origin` (403): The page origin may not open a Lounge Room socket.
+         *     - `forbidden_origin` (403): A page of another site sent the request: a WebSocket, or a POST, PUT, PATCH or DELETE under /api/ without a bearer token.
          *     - `missing_permission` (403): The user lacks a permission the request needs; `details.permission` names it.
          *     - `online_search_disabled` (403): Online search is turned off for users.
          *     - `password_signin_off` (403): Password sign-in is off. Sign in with a passkey or a one-time code.
          *     - `permission_denied` (403): The server may not read the path.
+         *     - `recent_sign_in_required` (403): Adding a passkey needs a sign-in in the last 10 minutes; confirm with POST /api/v1/auth/reauthenticate and retry.
          *     - `file_not_found` (404): The file does not belong to the item.
          *     - `no_preference` (404): Nothing is stored for the preference.
          *     - `no_progress` (404): No progress is stored for the item.
@@ -7355,6 +7569,7 @@ export interface components {
          *     - `not_in_library` (409): No library holds the title.
          *     - `not_paused` (409): The job is not paused.
          *     - `not_probed` (409): The file has not been probed.
+         *     - `not_runnable` (409): The schedule starts no job; it is a listener such as the NFS export.
          *     - `not_running` (409): The job is no longer active.
          *     - `not_usenet_client` (409): Fast start is only for the built-in Usenet client.
          *     - `oidc_unavailable` (409): Signing in to other apps needs KOWNIP_SERVER_PUBLIC_URL set to an https address.
@@ -7372,6 +7587,7 @@ export interface components {
          *     - `username_taken` (409): Another user has that username.
          *     - `user_in_room` (409): The user is already in a Lounge Room.
          *     - `body_too_large` (413): The request body is too large.
+         *     - `unsupported_media_type` (415): The request body is not sent as application/json.
          *     - `bad_name` (422): The Lounge Room name is invalid.
          *     - `cannot_play` (422): No playback plan fits the file and client.
          *     - `no_file` (422): The item has no playable file for a Lounge Room.
@@ -7392,7 +7608,7 @@ export interface components {
          *     - `unhealthy` (503): The database is unreachable.
          * @enum {string}
          */
-        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_client_field" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_reason" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "client_has_dependents" | "client_is_public" | "detection_off" | "download_client_name_taken" | "email_taken" | "export_off" | "format_name_taken" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "folder_taken" | "library_busy" | "library_exists" | "no_download_client" | "no_profile" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_running" | "not_usenet_client" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "pause_unsupported" | "path_mapping_taken" | "profile_name_taken" | "request_exists" | "request_state" | "role_name_taken" | "role_restricts_client" | "reauthentication_required" | "too_many_secrets" | "username_taken" | "user_in_room" | "body_too_large" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "no_providers" | "preparing" | "source_unavailable" | "transcode_busy" | "unhealthy";
+        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_client_field" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_reason" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "recent_sign_in_required" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "client_has_dependents" | "client_is_public" | "detection_off" | "download_client_name_taken" | "email_taken" | "export_off" | "format_name_taken" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "folder_taken" | "library_busy" | "library_exists" | "no_download_client" | "no_profile" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_runnable" | "not_running" | "not_usenet_client" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "pause_unsupported" | "path_mapping_taken" | "profile_name_taken" | "request_exists" | "request_state" | "role_name_taken" | "role_restricts_client" | "reauthentication_required" | "too_many_secrets" | "username_taken" | "user_in_room" | "body_too_large" | "unsupported_media_type" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "no_providers" | "preparing" | "source_unavailable" | "transcode_busy" | "unhealthy";
         User: {
             id: string;
             username: string;
@@ -7462,7 +7678,7 @@ export interface components {
             /** @description The access token's lifetime in seconds. */
             expires_in: number;
             id_token?: string;
-            /** @description The granted scopes */
+            /** @description The granted scopes, space separated. */
             scope: string;
             /** @description A refresh token. Every use returns a new one. */
             refresh_token?: string;
@@ -7485,7 +7701,7 @@ export interface components {
         };
         /** @description A sign-out an app asked for, waiting for the user's answer. */
         OIDCLogout: {
-            /** @description The app that asked */
+            /** @description The app that asked, when it is known. */
             client_name: string | null;
         };
         OIDCLogoutResult: {
@@ -7496,7 +7712,7 @@ export interface components {
         OIDCApp: {
             client_id: string;
             name: string;
-            /** @description The scopes the app holds */
+            /** @description The scopes the app holds, space separated. */
             scope: string;
             /** Format: date-time */
             granted_at: string;
@@ -7550,21 +7766,21 @@ export interface components {
             name: string;
             redirect_uris: string[];
             /** @default [] */
-            post_logout_redirect_uris: string[];
+            post_logout_redirect_uris?: string[];
             /** @default false */
-            is_public: boolean;
+            is_public?: boolean;
             /** @default false */
-            require_pkce: boolean;
+            require_pkce?: boolean;
             /** @default false */
-            skip_consent: boolean;
+            skip_consent?: boolean;
             /** @default false */
-            allow_http_redirects: boolean;
+            allow_http_redirects?: boolean;
             /** @default 3600 */
-            access_token_ttl_s: number;
+            access_token_ttl_s?: number;
             /** @default 2592000 */
-            refresh_token_ttl_s: number;
+            refresh_token_ttl_s?: number;
             /** @default [] */
-            role_ids: string[];
+            role_ids?: string[];
         };
         /** @description A client secret as listed. The secret text is shown once, when it is created, and is never returned again. */
         OIDCClientSecret: {
@@ -7634,6 +7850,31 @@ export interface components {
             /** @description The credential is currently backed up. */
             backup_state: boolean;
         };
+        /** @description The provider metadata of OpenID Connect Discovery 1.0. */
+        OpenIDConfiguration: {
+            issuer: string;
+            authorization_endpoint: string;
+            token_endpoint: string;
+            userinfo_endpoint: string;
+            jwks_uri: string;
+            end_session_endpoint: string;
+            revocation_endpoint: string;
+            introspection_endpoint: string;
+            response_types_supported: string[];
+            response_modes_supported: string[];
+            grant_types_supported: string[];
+            subject_types_supported: string[];
+            id_token_signing_alg_values_supported: string[];
+            token_endpoint_auth_methods_supported: string[];
+            revocation_endpoint_auth_methods_supported: string[];
+            introspection_endpoint_auth_methods_supported: string[];
+            code_challenge_methods_supported: string[];
+            scopes_supported: string[];
+            claims_supported: string[];
+            claims_parameter_supported: boolean;
+            request_parameter_supported: boolean;
+            request_uri_parameter_supported: boolean;
+        };
         /**
          * @description `options` is the WebAuthn options object to pass to
          *     `navigator.credentials.create()` (registration, under `publicKey`) or
@@ -7644,7 +7885,9 @@ export interface components {
          */
         PasskeyCeremony: {
             ceremony_id: string;
-            options: Record<string, never>;
+            options: {
+                [key: string]: unknown;
+            };
         };
         LoginResponse: {
             token: string;
@@ -8126,7 +8369,7 @@ export interface components {
             phase: "walking" | "cleaning" | "walked";
             found: number;
             /** @description The directory being walked, relative to the library root. */
-            dir?: string;
+            dir: string;
         };
         /**
          * @description The server settings, ordered as kownip lists them. The set of keys can
@@ -8305,7 +8548,7 @@ export interface components {
             /**
              * @description Debug lines go to the stored log and `moss.log` until this UTC time
              *     (RFC 3339). A duration such as `1h` means that long from now and is
-             *     stored as the time it ends. An empty string turns it off; moss clears
+             *     stored as the time it ends. An empty string turns it off; kownip clears
              *     it once the time has passed. stderr keeps `KOWNIP_SERVER_LOG_LEVEL`.
              */
             KOWNIP_LOGS_DEBUG_UNTIL?: string | null;
@@ -8335,6 +8578,8 @@ export interface components {
             KOWNIP_PLAYBACK_RESUME_MIN_PERCENT?: number | null;
             /** @description A position at or above this percent of the length counts as watched. */
             KOWNIP_PLAYBACK_RESUME_MAX_PERCENT?: number | null;
+            /** @description The memory, in bytes, that kownip may use to keep parsed media files between requests. The files used least recently go first; a file that alone needs more is still played and is the only one kept. Default 1073741824 (1 GiB). Applies after a restart. */
+            KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES?: number | null;
             /** @description The name of this server, shown on the admin dashboard. Empty for none. */
             KOWNIP_SERVER_NAME?: string | null;
             /**
@@ -8451,7 +8696,7 @@ export interface components {
              */
             KOWNIP_EXPORT_MOUNT_KEY?: string | null;
             /**
-             * @description The folder moss mounts the library at, read-only, so apps on
+             * @description The folder kownip mounts the library at, read-only, so apps on
              *     this computer (Plex, Jellyfin, a file manager) see it as files: the libraries the
              *     user of `KOWNIP_EXPORT_MOUNT_KEY` may see. Empty (the default)
              *     mounts nothing. Live: a new folder unmounts the old one and
@@ -8460,13 +8705,13 @@ export interface components {
              *     folder or the data folder, and must be empty or already a kownip
              *     mount.
              *
-             *     On macOS moss mounts its own NFS export, so the folder needs
+             *     On macOS kownip mounts its own NFS export, so the folder needs
              *     `KOWNIP_EXPORT_NFS_ENABLED` on as well as a key, and turning the
-             *     export off unmounts it; the folder must be owned by the user moss
+             *     export off unmounts it; the folder must be owned by the user kownip
              *     runs as (or be creatable in a folder that user owns), so a folder
-             *     in `/Volumes`, which root owns, is refused. On Linux moss serves
+             *     in `/Volumes`, which root owns, is refused. On Linux kownip serves
              *     the folder itself over FUSE (a build with the `fuse` feature), so
-             *     it needs a key but not the NFS export; when moss does not run as
+             *     it needs a key but not the NFS export; when kownip does not run as
              *     root the folder must be owned by its user, as on macOS. Setting a
              *     folder while something it needs is missing is `400
              *     invalid_value` naming what is missing. A Linux build without FUSE,
@@ -8475,6 +8720,116 @@ export interface components {
              *     `GET /api/v1/admin/schedules` (`mount`).
              */
             KOWNIP_EXPORT_MOUNT_PATH?: string | null;
+            /**
+             * @description Serve HTTPS and HTTP/2 on a port of its own. The HTTP port stays on. Default `false`. Applies after a restart.
+             * @enum {string|null}
+             */
+            KOWNIP_SERVER_TLS?: "true" | "false" | null;
+            /** @description The HTTPS port. It must differ from the HTTP port. Default 8443. Applies after a restart. */
+            KOWNIP_SERVER_TLS_PORT?: number | null;
+            /** @description The absolute path of the certificate, a PEM file with the server's certificate first and the intermediate ones after it. A renewed file is read within a minute; a new path applies after a restart. */
+            KOWNIP_SERVER_TLS_CERT?: string | null;
+            /** @description The absolute path of the certificate's private key, a PEM file without a password. A renewed file is read within a minute; a new path applies after a restart. */
+            KOWNIP_SERVER_TLS_KEY?: string | null;
+            /**
+             * @description Answer requests on the HTTP port with `308` to HTTPS. `/healthz`,
+             *     requests from this computer and from a trusted proxy are still
+             *     served. The address is the HTTPS port of the same host when the
+             *     host is in the certificate or is the server's own IP address, else
+             *     the public URL when it is https; a request for any other host is
+             *     `421`. This also covers `/x/` and `/dav` links of other apps. No
+             *     effect while HTTPS is off. Default `false`. Applies after a restart.
+             * @enum {string|null}
+             */
+            KOWNIP_SERVER_TLS_REDIRECT?: "true" | "false" | null;
+            /** @description The built web app to serve at /app/. Empty serves no web app. Applies after a restart. */
+            KOWNIP_SERVER_WEB_DIR?: string | null;
+            /** @description The transcoded segment length in milliseconds; 0 uses vod's default. Applies after a restart. */
+            KOWNIP_TRANSCODE_SEGMENT_DURATION_MS?: number | null;
+            /** @description The address people use to reach this server, such as https://media.example.com. Passkeys and signing in to other apps need an https address with a host name (or localhost); an IP address cannot have passkeys. Empty for none. A change applies at once. */
+            KOWNIP_SERVER_PUBLIC_URL?: string | null;
+            /** @description The language titles and overviews are fetched in, as a BCP 47 tag such as en-US. Both metadata servers use it; TVDB gets the matching three-letter code. Read at start; restart to change it. */
+            KOWNIP_METADATA_LANGUAGE?: string | null;
+            /** @description The ISO 3166-1 country whose content rating titles are shown with, on either metadata server. Read at start; restart to change it. */
+            KOWNIP_METADATA_COUNTRY?: string | null;
+            /** @description The ffmpeg binary. Unset, kownip uses the ffmpeg on PATH; set it empty to disable transcoding. Applies after a restart. */
+            KOWNIP_TRANSCODE_FFMPEG_PATH?: string | null;
+            /** @description Where vod keeps transcoded segments; defaults to <data dir>/transcode. vod owns the contents. Applies at the next restart. */
+            KOWNIP_TRANSCODE_WORK_DIR?: string | null;
+            /** @description The finished-segment cache size in bytes; 0 uses vod's default. Applies after a restart. */
+            KOWNIP_TRANSCODE_CACHE_BYTES?: number | null;
+            /**
+             * @description The GPU backend streams are encoded with; none turns hardware encoding off. The admin portal offers the backends vod's startup probe found usable (nvenc, amf, rkmpp and v4l2m2m are experimental). Applies to streams that start afterwards.
+             * @enum {string|null}
+             */
+            KOWNIP_TRANSCODE_HWACCEL?: "none" | "videotoolbox" | "qsv" | "vaapi" | "nvenc" | "amf" | "rkmpp" | "v4l2m2m" | null;
+            /** @description The render node or GPU index, for example /dev/dri/renderD128; empty picks one. A new device is probed again in the background, and applies to streams that start afterwards. */
+            KOWNIP_TRANSCODE_HWACCEL_DEVICE?: string | null;
+            /**
+             * @description Decode and scale on the GPU as well as encode. Only VideoToolbox does this today. Applies to streams that start afterwards.
+             * @enum {string|null}
+             */
+            KOWNIP_TRANSCODE_HWACCEL_DECODE?: "on" | "off" | null;
+            /** @description Concurrent hardware encodes before vod falls back to software; 0 means no limit. Applies to streams that start afterwards. */
+            KOWNIP_TRANSCODE_HWACCEL_MAX_SESSIONS?: number | null;
+            /**
+             * @description efficiency prefers hardware to save CPU; speed prefers whichever encodes fastest. Applies to streams that start afterwards.
+             * @enum {string|null}
+             */
+            KOWNIP_TRANSCODE_HWACCEL_PREFER?: "efficiency" | "speed" | null;
+            /** @description How long a sign-in session lasts without activity; activity renews it. Applies after a restart. */
+            KOWNIP_ACCOUNTS_SESSION_TTL?: string | null;
+            /** @description The longest a sign-in session lasts, counted from sign-in, however active. Applies after a restart. */
+            KOWNIP_ACCOUNTS_SESSION_MAX_AGE?: string | null;
+            /**
+             * @description Whether the sign-in cookie of the HTTP port is marked Secure. Set true when a proxy in front of kownip serves HTTPS. The cookie of kownip's own HTTPS port is always Secure. Applies after a restart.
+             * @enum {string|null}
+             */
+            KOWNIP_ACCOUNTS_COOKIE_SECURE?: "true" | "false" | null;
+            /**
+             * @description How people sign in: both (password or passkey), password (passkeys are off and none can be added; saved passkeys are kept), or passkey (password sign-in is refused). Passkeys need a public URL with a host name (https, or localhost). While they cannot work, passwords stay on. One-time sign-in codes work in every mode. You can choose passkey only after you add a passkey to your own account. A change applies at once.
+             * @enum {string|null}
+             */
+            KOWNIP_ACCOUNTS_SIGNIN_METHODS?: "both" | "password" | "passkey" | null;
+            /**
+             * @description The picture beside the sign-in form: forest (a photo that ships with kownip) or posters (up to 5 posters from your libraries, picked again every hour). Posters are shown to people who are not signed in. A library with fewer than 3 posters shows the forest photo. A change applies at once.
+             * @enum {string|null}
+             */
+            KOWNIP_SIGNIN_ARTWORK?: "forest" | "posters" | null;
+            /**
+             * @description Whether users who are not administrators may search the metadata providers online; administrators always may.
+             * @enum {string|null}
+             */
+            KOWNIP_SEARCH_ONLINE_FOR_USERS?: "true" | "false" | null;
+            /** @description Online searches one user may send to the providers per minute; cached answers do not count. 0 means no limit. */
+            KOWNIP_SEARCH_ONLINE_PER_MINUTE?: number | null;
+            /** @description How long stored provider metadata is kept before it is fetched again, or deleted when no library holds it. TMDB allows at most 6 months (4320h); longer values are capped. */
+            KOWNIP_SEARCH_METADATA_MAX_AGE?: string | null;
+            /** @description The most space the images of stored provider data no library holds may use, in GB. The least recently used titles go first. 0 means no limit. */
+            KOWNIP_SEARCH_METADATA_MAX_SIZE?: number | null;
+            /** @description Comma-separated ISO 639-1 languages whose translated titles are searchable, besides each title's original language. Reindex search to apply it to existing titles. */
+            KOWNIP_SEARCH_ALIAS_LANGUAGES?: string | null;
+            /** @description Comma-separated ISO 3166-1 countries whose alternative titles are searchable. Reindex search to apply it to existing titles. */
+            KOWNIP_SEARCH_ALIAS_COUNTRIES?: string | null;
+            /**
+             * @description Whether a request from a user who is not an administrator waits for an administrator to approve it before kownip searches; an administrator's request never waits.
+             * @enum {string|null}
+             */
+            KOWNIP_ACQUISITION_REQUIRE_APPROVAL?: "true" | "false" | null;
+            /**
+             * @description Full-size episode stills, shown in episode details. off keeps only the small ones.
+             * @enum {string|null}
+             */
+            KOWNIP_METADATA_STILLS?: "all" | "off" | null;
+            /** @description The most space full-size stills may use, in GB. The least recently viewed go first. 0 means no limit. */
+            KOWNIP_METADATA_STILLS_MAX_SIZE?: number | null;
+            /** @description Full-size stills not viewed for this long are deleted, and downloaded again when someone opens them. 0 means keep them. */
+            KOWNIP_METADATA_STILLS_MAX_AGE?: string | null;
+            /**
+             * @description keep lists every episode the provider knows, also the ones you do not have, and shows them as missing. off lists only the episodes that have a file, and switching to off deletes the details, stills and credits of the others.
+             * @enum {string|null}
+             */
+            KOWNIP_METADATA_EPISODES_WITHOUT_FILES?: "keep" | "off" | null;
         };
         /**
          * @description What one scan did. `failed` is capped at 100 entries; `failed_total`
@@ -8493,12 +8848,8 @@ export interface components {
                 path: string;
                 message: string;
             }[];
-            /**
-             * @description Count of all failed files, at least `len(failed)`. Always present in
-             *     results from this version; older servers omit it, so treat a
-             *     missing value as `len(failed)`.
-             */
-            failed_total?: number;
+            /** @description Count of all failed files, at least `len(failed)`. */
+            failed_total: number;
             /**
              * @description `ok` = no file failed; `partial` = some files failed and some
              *     succeeded; `all_failed` = every file that was processed failed
@@ -8530,12 +8881,8 @@ export interface components {
             failed: number;
             /** @description The error messages kept for this refresh, at most 100. */
             errors: string[];
-            /**
-             * @description Count of all errors, at least `len(errors)`. Always present in
-             *     results from this version; older servers omit it, so treat a
-             *     missing value as `len(errors)`.
-             */
-            errors_total?: number;
+            /** @description Count of all errors, at least `len(errors)`. */
+            errors_total: number;
         };
         /**
          * @description A request, a load or a transcode. Fields that do not apply to the event
@@ -8818,7 +9165,7 @@ export interface components {
         Shortcut: {
             id: string;
             name: string;
-            filter: components["schemas"]["ShortcutFilter"];
+            filter: components["schemas"]["ShortcutFilter"] & unknown;
             pinned: boolean;
             position: number;
         };
@@ -8845,7 +9192,7 @@ export interface components {
             id: string;
             /** @description Linked metadata record ID, or null when unmatched. */
             metadata_id: string | null;
-            library_id?: string;
+            library_id: string;
             title: string;
             year?: number;
             runtime_s?: number;
@@ -8854,7 +9201,7 @@ export interface components {
             poster_url?: string;
             playable: boolean;
             /** @description True when the title has a live video file. A library's list also holds monitored titles with no file yet (for example a request that is still downloading); those have false. */
-            available?: boolean;
+            available: boolean;
             /** Format: date-time */
             added_at: string;
         };
@@ -8903,8 +9250,8 @@ export interface components {
             episode_count: number;
         };
         Movie: {
-            cast?: components["schemas"]["Credit"][];
-            crew?: components["schemas"]["Credit"][];
+            cast: components["schemas"]["Credit"][];
+            crew: components["schemas"]["Credit"][];
             id: string;
             library_id: string;
             title: string;
@@ -8927,7 +9274,7 @@ export interface components {
             spoken_languages: components["schemas"]["StringList"];
             collection_name: string;
             /** @description The id of the movie's collection (`getCollection`), null when the provider names none. */
-            collection_id?: string | null;
+            collection_id: string | null;
             /** @description How the metadata match was made. */
             match_status: string;
             external_ids: components["schemas"]["ExternalIds"];
@@ -8954,7 +9301,7 @@ export interface components {
             id: string;
             /** @description Linked metadata record ID, or null when unmatched. */
             metadata_id: string | null;
-            library_id?: string;
+            library_id: string;
             title: string;
             year?: number;
             content_rating?: string;
@@ -8962,13 +9309,13 @@ export interface components {
             poster_url?: string;
             playable: boolean;
             /** @description True when the title has a live video file. A library's list also holds monitored titles with no file yet (for example a request that is still downloading); those have false. */
-            available?: boolean;
+            available: boolean;
             /** Format: date-time */
             added_at: string;
         };
         Season: {
-            cast?: components["schemas"]["Credit"][];
-            crew?: components["schemas"]["Credit"][];
+            cast: components["schemas"]["Credit"][];
+            crew: components["schemas"]["Credit"][];
             id: string;
             series_id: string;
             number: number;
@@ -8976,18 +9323,18 @@ export interface components {
             overview: string;
             air_date: string;
             poster_url?: string;
-            /** @description Episodes of the season */
-            episode_count?: number;
+            /** @description Episodes of the season, with or without a file. */
+            episode_count: number;
             /** @description Episodes of the season with a file. */
-            available_count?: number;
+            available_count: number;
             /** Format: date-time */
             added_at: string;
             /** Format: date-time */
             updated_at: string;
         };
         Series: {
-            cast?: components["schemas"]["Credit"][];
-            crew?: components["schemas"]["Credit"][];
+            cast: components["schemas"]["Credit"][];
+            crew: components["schemas"]["Credit"][];
             id: string;
             library_id: string;
             title: string;
@@ -9037,7 +9384,7 @@ export interface components {
             available_count: number;
         };
         SeriesEpisodeItem: {
-            /** @description Absent unless the library holds the episode (a row exists */
+            /** @description Absent unless the library holds the episode (a row exists, with or without a file). */
             id?: string;
             season_id?: string;
             series_id: string;
@@ -9070,8 +9417,8 @@ export interface components {
             added_at?: string;
         };
         Episode: {
-            cast?: components["schemas"]["Credit"][];
-            crew?: components["schemas"]["Credit"][];
+            cast: components["schemas"]["Credit"][];
+            crew: components["schemas"]["Credit"][];
             id: string;
             library_id: string;
             season_id: string;
@@ -9161,7 +9508,7 @@ export interface components {
              * @default original
              * @enum {string}
              */
-            quality: "original" | "1080p" | "720p" | "480p";
+            quality?: "original" | "1080p" | "720p" | "480p";
             /**
              * @description Select a specific subtitle track by its per-file `Track.number`,
              *     overriding subtitle language and mode preferences. An unknown track
@@ -9214,7 +9561,7 @@ export interface components {
              * @description Episodes without a file that lie between the episode just played and
              *     this one, in watch order. Empty when this episode follows directly.
              */
-            skipped?: components["schemas"]["SkippedEpisode"][];
+            skipped: components["schemas"]["SkippedEpisode"][];
         } | null;
         /** @description An episode that the library lists but has no file for. */
         SkippedEpisode: {
@@ -9334,12 +9681,12 @@ export interface components {
              * @description Set only when `next_episode` is null: the first episode after this
              *     one that has no file. Null when no later episode exists.
              */
-            next_missing?: components["schemas"]["SkippedEpisode"] | null;
+            next_missing: components["schemas"]["SkippedEpisode"] | null;
             /**
              * @description Skip segments of the played file, in time order (the same list as
              *     `GET /api/v1/items/{id}/segments`). Empty when none are known.
              */
-            segments?: components["schemas"]["PlaybackSegment"][];
+            segments: components["schemas"]["PlaybackSegment"][];
         };
         /**
          * @description A part of a file a player may offer to skip. `end_ms` null means the
@@ -9474,21 +9821,137 @@ export interface components {
         };
         Preference: {
             key: string;
-            /** @description The saved document. It has a `version`; everything else belongs to the client. */
-            value: {
-                version: number;
-            } & {
-                [key: string]: unknown;
-            };
+            /** @description The saved document, in the shape of its key (see the `key` parameter of `getPreference`). */
+            value: components["schemas"]["AppearancePreference"] | components["schemas"]["SubtitleStylePreference"] | components["schemas"]["PlaybackPreference"] | components["schemas"]["LanguagePreference"] | components["schemas"]["ItemSubtitlePreference"] | components["schemas"]["SeriesPlaybackPreference"] | components["schemas"]["BrowsePreference"] | components["schemas"]["SwipeActionsPreference"] | components["schemas"]["RecentSearchesPreference"] | components["schemas"]["AdminPortalPreference"];
             /** Format: date-time */
             updated_at: string;
         };
         PreferenceUpdate: {
-            value: {
-                version: number;
-            } & {
-                [key: string]: unknown;
+            /** @description The document, in the shape of its key (see the `key` parameter of `putPreference`). */
+            value: components["schemas"]["AppearancePreference"] | components["schemas"]["SubtitleStylePreference"] | components["schemas"]["PlaybackPreference"] | components["schemas"]["LanguagePreference"] | components["schemas"]["ItemSubtitlePreference"] | components["schemas"]["SeriesPlaybackPreference"] | components["schemas"]["BrowsePreference"] | components["schemas"]["SwipeActionsPreference"] | components["schemas"]["RecentSearchesPreference"] | components["schemas"]["AdminPortalPreference"];
+        };
+        /** @description `original`, `none`, or a language code such as `en`, `jpn` or `pt-BR`. */
+        PreferenceLanguage: string;
+        PreferenceColor: string;
+        /** @enum {string} */
+        SwipeAction: "none" | "play" | "restart" | "watched" | "search";
+        /** @description Key `appearance`. */
+        AppearancePreference: {
+            /** @enum {integer} */
+            version: 1;
+            /** @enum {string} */
+            scheme?: "moss" | "ocean" | "canyon" | "nebula" | "blossom";
+            /**
+             * @description The poster size.
+             * @enum {string}
+             */
+            cardSize?: "compact" | "medium" | "large" | "x-large";
+            /** @description Whether the floating keyboard help button shows. */
+            keyboardHelpButton?: boolean;
+            keyboardTipsDisabled?: boolean;
+        };
+        SubtitleStyleOverrides: {
+            /** @description Text height as a percent of the video height. */
+            size?: number;
+            /** @enum {string} */
+            font?: "sans" | "serif" | "rounded" | "mono" | "dyslexia";
+            color?: components["schemas"]["PreferenceColor"];
+            /** @enum {string} */
+            edge?: "none" | "outline" | "outline-shadow" | "shadow" | "raised";
+            edgeColor?: components["schemas"]["PreferenceColor"];
+            edgeSize?: number;
+            edgeAngle?: number;
+            position?: number;
+            overrideEmbedded?: boolean;
+            background?: {
+                color?: components["schemas"]["PreferenceColor"];
+                opacity?: number;
+                padding?: number;
             };
+        };
+        /** @description Key `subtitle-style`. The account's style; the layer of one device is not stored. */
+        SubtitleStylePreference: {
+            /** @enum {integer} */
+            version: 1;
+            preset?: string;
+            account?: components["schemas"]["SubtitleStyleOverrides"];
+        };
+        /** @description Key `playback`. Playback reads `audio.language`, `subtitles.mode` and `subtitles.language`; clients read `autoplay_next_episode`. */
+        PlaybackPreference: {
+            /** @enum {integer} */
+            version: 1;
+            audio?: {
+                language?: components["schemas"]["PreferenceLanguage"];
+            };
+            subtitles?: {
+                /** @enum {string} */
+                mode?: "off" | "foreign_only" | "always";
+                language?: components["schemas"]["PreferenceLanguage"];
+            };
+            autoplay_next_episode?: boolean;
+        };
+        /** @description Keys `audio-language` and `subtitle-language`. */
+        LanguagePreference: {
+            /** @enum {integer} */
+            version: 1;
+            language?: components["schemas"]["PreferenceLanguage"];
+        };
+        /** @description Key `item-subtitle-{item_id}`. `pick` has exactly one of its fields. */
+        ItemSubtitlePreference: {
+            /** @enum {integer} */
+            version: 1;
+            pick?: {
+                /** @enum {boolean} */
+                off?: true;
+                track?: number;
+                burn?: number;
+            };
+            /** @description The file the track numbers belong to. */
+            fileId?: string;
+            audioLanguage?: components["schemas"]["PreferenceLanguage"];
+        };
+        /** @description Key `series-playback-{series_id}`. The defaults for every episode of the series. */
+        SeriesPlaybackPreference: {
+            /** @enum {integer} */
+            version: 1;
+            audioLanguage?: components["schemas"]["PreferenceLanguage"];
+            subtitleLanguage?: components["schemas"]["PreferenceLanguage"];
+        };
+        /** @description Key `browse`. */
+        BrowsePreference: {
+            /** @enum {integer} */
+            version: 1;
+            /** @description The libraries pinned to Browse, in order. */
+            pinnedLibraries?: string[];
+            /** @enum {string} */
+            searchView?: "list" | "cards";
+        };
+        /** @description Key `swipe-actions`. What a swipe across an episode row does. */
+        SwipeActionsPreference: {
+            /** @enum {integer} */
+            version: 1;
+            leftShort?: components["schemas"]["SwipeAction"];
+            leftLong?: components["schemas"]["SwipeAction"];
+            rightShort?: components["schemas"]["SwipeAction"];
+            rightLong?: components["schemas"]["SwipeAction"];
+        };
+        /** @description Key `recent-searches`. */
+        RecentSearchesPreference: {
+            /** @enum {integer} */
+            version: 1;
+            /** @description The searches, newest first. A blank one is refused. */
+            items?: string[];
+        };
+        /** @description Key `admin-portal`. */
+        AdminPortalPreference: {
+            /** @enum {integer} */
+            version: 1;
+            /**
+             * @description Seconds between refreshes of the portal's lists; 0 is off.
+             * @enum {integer}
+             */
+            refreshSeconds?: 0 | 5 | 15 | 60;
+            showAdvancedSettings?: boolean;
         };
         /** @description What a Usenet client's fast start store holds. */
         FastStartStats: {
@@ -9621,7 +10084,7 @@ export interface components {
              * @description Set only when `next_episode` is null for an episode: the first
              *     episode after this one that has no file. Null otherwise.
              */
-            next_missing?: components["schemas"]["SkippedEpisode"] | null;
+            next_missing: components["schemas"]["SkippedEpisode"] | null;
         };
         /**
          * @description Body of `getMetricsHistory`. `samples` is evenly spaced, oldest first,
@@ -9676,6 +10139,33 @@ export interface components {
             /** @description Absolute and symlink-resolved; send it back as root_path. */
             path: string;
         };
+        /** @description Body of `getServerTls`. */
+        ServerTls: {
+            /** @description The server serves HTTPS. */
+            enabled: boolean;
+            /** @description The HTTPS port; null when HTTPS is off. */
+            port: number | null;
+            /** @description The certificate in use; null when HTTPS is off. */
+            certificate: components["schemas"]["ServerCertificate"] | null;
+            /**
+             * @description Why the files on disk are not in use: the setting, the file and the
+             *     reason. Null when the last read was good or HTTPS is off.
+             */
+            load_error: string | null;
+        };
+        ServerCertificate: {
+            /** @description Such as `CN=media.example.com`; empty when the certificate has none. */
+            subject: string;
+            /** @description The host names and IP addresses the certificate is for. */
+            names: string[];
+            /** Format: date-time */
+            expires_at: string;
+            /**
+             * Format: date-time
+             * @description When kownip began to use it.
+             */
+            loaded_at: string;
+        };
         /** @description Body of `getTranscodeHardware`. */
         TranscodeHardware: {
             /** @description Transcoding is on. */
@@ -9722,6 +10212,7 @@ export interface components {
             next_run: string | null;
             /** @description Why next_run has this value. May be absent. */
             next_run_reason?: string;
+            /** @description A run is a job on the Jobs page, and `POST /api/v1/admin/schedules/{id}/run` starts one. */
             runs_as_task: boolean;
             /** @description How the last pass went. Only on timers that report it (the `.strm` export, `export.strm`); absent before the first pass. */
             status?: components["schemas"]["RunStatus"];
@@ -9865,14 +10356,14 @@ export interface components {
         IndexerInput: {
             /** @description Test only. A saved indexer whose key is used when `api_key` is left out. */
             id?: string;
-            /** @description Unique */
+            /** @description Unique, ignoring case. */
             name: string;
             /** @enum {string} */
             kind: "newznab" | "torznab";
             /** @description `http://` or `https://`, a host, no query. A Prowlarr feed works (`http://prowlarr:9696/1`). */
             base_url: string;
             /** @default /api */
-            api_path: string;
+            api_path?: string;
             /** @description Left out on a replace keeps the stored key; empty clears it. */
             api_key?: string;
             /** @description Newznab category numbers searched; empty searches all. */
@@ -9880,21 +10371,21 @@ export interface components {
             /** @description Added to every request (`attrs=poster`). */
             extra_query?: string;
             /** @default 25 */
-            priority: number;
+            priority?: number;
             /** @default true */
-            enable_automatic_search: boolean;
+            enable_automatic_search?: boolean;
             /** @default true */
-            enable_interactive_search: boolean;
+            enable_interactive_search?: boolean;
             /**
              * @description The RSS sync reads this indexer's recent feed every 15 minutes.
              * @default true
              */
-            rss: boolean;
+            rss?: boolean;
             /**
              * @description Torznab only.
              * @default 1
              */
-            minimum_seeders: number;
+            minimum_seeders?: number;
             /**
              * @description At most this many requests to the indexer per `limit_period`; each
              *     result page and caps call is one. Left out: no limit. A search that
@@ -9908,19 +10399,19 @@ export interface components {
              * @default day
              * @enum {string}
              */
-            limit_period: "day" | "hour";
+            limit_period?: "day" | "hour";
             /**
              * @description Result pages one search reads (each is one request).
              * @default 3
              */
-            search_pages: number;
+            search_pages?: number;
             /**
              * @description How long a search's results are reused before the indexer is asked
              *     again (a failed download trying the next release reuses them). 0
              *     turns the cache off.
              * @default 60
              */
-            cache_minutes: number;
+            cache_minutes?: number;
             /**
              * @description Grabs from this indexer go to this client instead of the first one
              *     of the protocol. Must name a client of the indexer's protocol
@@ -9943,6 +10434,14 @@ export interface components {
             base_url: string;
             api_path: string;
             api_key_set: boolean;
+            /**
+             * @description `secret_unreadable`: the stored API key does not open with the
+             *     server's secret key (damaged, or copied from another row). Enter
+             *     the key again; until then searches skip the indexer. Null: no
+             *     problem.
+             * @enum {string|null}
+             */
+            secret_problem: "secret_unreadable" | null;
             categories: number[];
             extra_query: string;
             priority: number;
@@ -9951,16 +10450,16 @@ export interface components {
             /** @description The RSS sync reads this indexer. */
             rss: boolean;
             minimum_seeders: number;
-            /** @description Left out when there is no limit. */
-            query_limit?: number;
-            /** @description Left out when there is no limit. */
-            grab_limit?: number;
+            /** @description `null` is no limit. */
+            query_limit: number | null;
+            /** @description `null` is no limit. */
+            grab_limit: number | null;
             /** @enum {string} */
             limit_period: "day" | "hour";
             search_pages: number;
             cache_minutes: number;
-            /** @description Left out when grabs go to the first client of the protocol. */
-            download_client_id?: string;
+            /** @description `null`: grabs go to the first client of the protocol. */
+            download_client_id: string | null;
             tags: components["schemas"]["TagList"];
             status: components["schemas"]["IndexerStatus"];
             /** @description The last caps a test read for this indexer; null before one. */
@@ -10033,8 +10532,16 @@ export interface components {
             subcategories?: components["schemas"]["IndexerCategory"][];
         };
         TestProblem: {
-            /** @enum {string} */
-            code: "connect" | "auth" | "http" | "limited" | "bad_answer" | "refused" | "too_large" | "unsupported";
+            /**
+             * @description `address_refused`: the indexer, or a redirect from it, points to a
+             *     local network address (loopback, private, link-local). Only a base
+             *     URL that was on the local network when the indexer was saved or
+             *     tested may reach it (scheme, host and port). A base whose name was
+             *     public and now points to the local network is refused until the
+             *     indexer is saved or tested again; the message says so.
+             * @enum {string}
+             */
+            code: "connect" | "address_refused" | "auth" | "http" | "limited" | "bad_answer" | "refused" | "too_large" | "unsupported";
             message: string;
         };
         IndexerTestResult: {
@@ -10055,7 +10562,7 @@ export interface components {
         DownloadClientInput: {
             /** @description Test only. A saved client whose secret is used when `secret` is left out. */
             id?: string;
-            /** @description Unique */
+            /** @description Unique, ignoring case. */
             name: string;
             /** @enum {string} */
             kind: "sabnzbd" | "nzbget" | "qbittorrent" | "transmission" | "deluge" | "usenet_blackhole" | "torrent_blackhole" | "torrent" | "usenet";
@@ -10064,10 +10571,10 @@ export interface components {
             /** @description Default: SABnzbd and qBittorrent 8080, NZBGet 6789, Transmission 9091, Deluge 8112. */
             port?: number;
             /** @default false */
-            use_tls: boolean;
+            use_tls?: boolean;
             /** @description A path prefix behind a reverse proxy (`/sabnzbd`). */
             url_base?: string;
-            /** @description NZBGet */
+            /** @description NZBGet, qBittorrent and Transmission. */
             username?: string;
             /**
              * @description The API key (SABnzbd) or password (the others). Left out on a
@@ -10075,15 +10582,15 @@ export interface components {
              */
             secret?: string;
             /** @default kownip */
-            category: string;
+            category?: string;
             /** @default 1 */
-            priority: number;
+            priority?: number;
             /** @default true */
-            enabled: boolean;
+            enabled?: boolean;
             /** @default true */
-            remove_completed: boolean;
+            remove_completed?: boolean;
             /** @default true */
-            remove_failed: boolean;
+            remove_failed?: boolean;
             /** @description Blackholes; absolute. moss writes the .nzb or .torrent here. */
             watch_folder?: string;
             /** @description Blackholes; absolute. Finished downloads appear here. */
@@ -10094,7 +10601,7 @@ export interface components {
              *     are fetched as they are played.
              * @default false
              */
-            on_demand: boolean;
+            on_demand?: boolean;
             /** @description `torrent` only: stop seeding a finished download at this upload ratio. Unset seeds on. */
             seed_ratio?: number;
             /** @description `torrent` only: stop seeding this many minutes after the download finished. Unset seeds on. */
@@ -10116,7 +10623,7 @@ export interface components {
              * @default full
              * @enum {string}
              */
-            verify: "full" | "sample";
+            verify?: "full" | "sample";
             /**
              * @description `usenet` only: what happens when a stream file misses articles
              *     at two health checks in a row. `research` blocklists the
@@ -10128,7 +10635,7 @@ export interface components {
              * @default research
              * @enum {string}
              */
-            on_unhealthy: "research" | "remove" | "nothing";
+            on_unhealthy?: "research" | "remove" | "nothing";
             /**
              * @description What a finished download that cannot be imported does (any kind).
              *     `wait` keeps the download and sets the grab `import_failed` until
@@ -10139,14 +10646,14 @@ export interface components {
              * @default wait
              * @enum {string}
              */
-            on_import_failure: "wait" | "research";
+            on_import_failure?: "wait" | "research";
             /**
              * @description Search again after a failed download (any kind): the release is
              *     blocklisted and the next one is searched for, also when no
              *     request asked for the grab.
              * @default true
              */
-            redownload_failed: boolean;
+            redownload_failed?: boolean;
             /**
              * @description `usenet` only: whether a stream file that misses articles at two
              *     health checks in a row is first repaired from the release's PAR2
@@ -10157,7 +10664,7 @@ export interface components {
              * @default on
              * @enum {string}
              */
-            repair: "on" | "off";
+            repair?: "on" | "off";
             /**
              * @description The titles whose grabs may use this client (see `listTags`). Left
              *     out: none. A bad tag is `invalid_download_client`, field `tags`.
@@ -10171,72 +10678,72 @@ export interface components {
              *     (`invalid_download_client`, the field named).
              * @default true
              */
-            fast_start: boolean;
+            fast_start?: boolean;
             /**
              * @description `usenet` only: the most bytes the fast start store keeps; the
              *     least recently played files go first. At most the free space of
              *     the data volume plus what the store holds now, less 1 GB.
              * @default 20000000000
              */
-            fast_start_bytes: number;
+            fast_start_bytes?: number;
             /**
              * @description `usenet` only: bytes kept from the start of each file. A smaller value trims stored files; a larger one fills as files are played.
              * @default 33554432
              */
-            fast_start_head_bytes: number;
+            fast_start_head_bytes?: number;
             /**
              * @description `usenet` only: bytes kept from the end of each file. A file no bigger than head and tail together is kept whole.
              * @default 2097152
              */
-            fast_start_tail_bytes: number;
+            fast_start_tail_bytes?: number;
             /**
              * @description `usenet` only: drop stored files not played for this many days. 0 keeps them until the budget needs the room.
              * @default 0
              */
-            fast_start_max_age_days: number;
+            fast_start_max_age_days?: number;
             /**
              * @description `usenet` only: download ahead the head and tail of Continue Watching items.
              * @default true
              */
-            prefetch_continue: boolean;
+            prefetch_continue?: boolean;
             /**
              * @description `usenet` only: download ahead the next episode of shows in Continue Watching.
              * @default true
              */
-            prefetch_next_episode: boolean;
+            prefetch_next_episode?: boolean;
             /**
              * @description `usenet` only: download ahead when a pointer rests on a title.
              * @default true
              */
-            prefetch_hover: boolean;
+            prefetch_hover?: boolean;
             /**
              * @description `usenet` only: download ahead when a title page opens.
              * @default true
              */
-            prefetch_title_open: boolean;
+            prefetch_title_open?: boolean;
             /**
              * @description `usenet` only: connections download ahead may use, out of
              *     `connections`. Fewer than `connections` (1 with a single
              *     connection). Left out, 2, or less to fit.
              * @default 2
              */
-            prefetch_connections: number;
+            prefetch_connections?: number;
             /**
              * @description `usenet` only: how long a pointer rests on a title before download ahead starts, in ms.
              * @default 500
              */
-            prefetch_hover_dwell_ms: number;
+            prefetch_hover_dwell_ms?: number;
             /**
              * @description `usenet` only: download ahead requests each user may make per minute.
              * @default 30
              */
-            prefetch_per_minute: number;
+            prefetch_per_minute?: number;
             /**
              * @description `usenet` only: connections kept open while nothing plays, out of
              *     `connections` (no more than it). Left out, 2, or less to fit.
              * @default 2
              */
-            idle_connections: number;
+            idle_connections?: number;
         };
         DownloadClient: {
             id: string;
@@ -10251,6 +10758,13 @@ export interface components {
             url_base: string;
             username: string;
             secret_set: boolean;
+            /**
+             * @description `secret_unreadable`: the stored password does not open with the
+             *     server's secret key (damaged, or copied from another row). Enter
+             *     it again. Null: no problem.
+             * @enum {string|null}
+             */
+            secret_problem: "secret_unreadable" | null;
             category: string;
             priority: number;
             enabled: boolean;
@@ -10259,8 +10773,8 @@ export interface components {
             watch_folder: string;
             completed_folder: string;
             on_demand: boolean;
-            seed_ratio?: number | null;
-            seed_minutes?: number | null;
+            seed_ratio: number | null;
+            seed_minutes: number | null;
             /** @description `usenet`: connections to the provider. Null for other kinds. */
             connections: number | null;
             /**
@@ -10337,7 +10851,7 @@ export interface components {
             output_dirs?: {
                 /** @description The folder as the client reports it. */
                 remote: string;
-                /** @description The folder as moss sees it */
+                /** @description The folder as moss sees it, through the mappings. */
                 local: string;
                 /** @description Whether moss can list the local folder. */
                 readable: boolean;
@@ -10362,7 +10876,7 @@ export interface components {
             eta_seconds: number | null;
             /** @description As the client sees it. */
             output_path: string | null;
-            /** @description As moss sees it */
+            /** @description As moss sees it, through the mappings. */
             local_path: string | null;
             message: string | null;
             /** @description A completed torrent that is still seeding. */
@@ -10486,7 +11000,7 @@ export interface components {
         WantedJobResult: {
             /** @description Monitored titles looked at. */
             titles: number;
-            /** @description Items to search */
+            /** @description Items to search, once the skips are taken out. */
             wanted: number;
             /** @description Items searched so far. */
             searched: number;
@@ -10527,24 +11041,24 @@ export interface components {
                 /** @description Why it was skipped or failed. */
                 message?: string;
             }[];
-            /** @description Items listed */
+            /** @description Items listed, over every indexer. */
             items: number;
             new_items: number;
             /** @description Items read by an earlier sync. */
             skipped_read: number;
-            /** @description New items that name no monitored title */
+            /** @description New items that name no monitored title, or name one ambiguously. */
             unmatched: number;
             /** @description New items for a monitored title but no wanted item (or not for this indexer's tags). */
             not_wanted: number;
             /** @description New items for a wanted item. */
             matched: number;
-            /** @description Wanted items (a film */
+            /** @description Wanted items (a film, an episode or a season) judged. */
             searched: number;
-            /** @description Of those */
+            /** @description Of those, items a release was grabbed for. */
             grabbed: number;
-            /** @description Of those */
+            /** @description Of those, items no release was accepted for. */
             nothing_accepted: number;
-            /** @description Of those */
+            /** @description Of those, items whose accepted releases all failed to grab. */
             failed: number;
             /** @description Wanted items an open grab is for. */
             skipped_in_flight: number;
@@ -10571,9 +11085,9 @@ export interface components {
             moved: number;
             /** @description Files already in place (an earlier move got them there). */
             unchanged: number;
-            /** @description Files that could not move; at most 1 */
+            /** @description Files that could not move; at most 1, the job stops there. */
             failed: number;
-            /** @description Other files that moved with the videos (subtitles */
+            /** @description Other files that moved with the videos (subtitles, images, NFO, extras). */
             sidecars_moved: number;
             /** @description The old folder was emptied and removed. */
             folder_removed: boolean;
@@ -10620,13 +11134,13 @@ export interface components {
         UsenetHealthJobResult: {
             /** @description Files checked. */
             checked: number;
-            /** @description Of those */
+            /** @description Of those, files whose articles are all there. */
             healthy: number;
-            /** @description Of those */
+            /** @description Of those, files with articles gone (suspect or unhealthy). */
             missing: number;
-            /** @description Of those */
+            /** @description Of those, files the check could not decide. */
             inconclusive: number;
-            /** @description Files due but not checked (time up */
+            /** @description Files due but not checked (time up, or a stream opened). */
             left: number;
             /** @description An open stream stopped the job. */
             yielded: boolean;
@@ -10658,7 +11172,7 @@ export interface components {
              * @enum {string}
              */
             state: "ok" | "error" | "off";
-            /** @description What happened */
+            /** @description What happened, for people. */
             message: string;
             /**
              * Format: int64
@@ -10679,7 +11193,7 @@ export interface components {
              * @description Ask every indexer again, even one whose results are cached.
              * @default false
              */
-            refresh: boolean;
+            refresh?: boolean;
         };
         ReleaseSearchInput: {
             /**
@@ -10707,12 +11221,12 @@ export interface components {
             /** @description The runtime of the film or of one episode, for the size limits. */
             runtime_minutes?: number;
             /** @default false */
-            anime: boolean;
+            anime?: boolean;
             /**
              * @description Ask every indexer even when it has cached results for the search.
              * @default false
              */
-            refresh: boolean;
+            refresh?: boolean;
         };
         ReleaseSearchResult: {
             /** @description Indexers enabled for the search, whether asked, answered from the cache or skipped. */
@@ -10722,7 +11236,7 @@ export interface components {
                 indexer_id: string;
                 indexer_name: string;
                 /** @enum {string} */
-                code: "connect" | "auth" | "http" | "limited" | "bad_answer" | "too_large" | "unsupported";
+                code: "connect" | "address_refused" | "auth" | "http" | "limited" | "bad_answer" | "too_large" | "unsupported";
                 message: string;
             }[];
             /** @description Indexers not asked. */
@@ -10733,13 +11247,14 @@ export interface components {
                  * @description `failing`: paused after failures (automatic searches only).
                  *     `indexer_limit`: it said its request limit is reached.
                  *     `query_limit`: its `query_limit` is used up.
+                 *     `secret_unreadable`: its stored API key does not open; enter it again.
                  * @enum {string}
                  */
-                reason: "failing" | "indexer_limit" | "query_limit";
+                reason: "failing" | "indexer_limit" | "query_limit" | "secret_unreadable";
                 message: string;
                 /**
                  * Format: date-time
-                 * @description When it may be asked again
+                 * @description When it may be asked again, if known.
                  */
                 until: string | null;
             }[];
@@ -10840,7 +11355,10 @@ export interface components {
             guid: string;
             info_hash: string | null;
             size: number | null;
+            /** @description A quality key. */
             quality: string | null;
+            /** @description The quality's display name (`WEBDL-1080p` for `webdl-1080p`). Null when `quality` is null or not a quality moss knows. */
+            quality_name: string | null;
             /** @description The custom formats the release matched when it was grabbed, each with its score then. Empty for a grab made without them. */
             custom_formats: {
                 name: string;
@@ -10848,7 +11366,7 @@ export interface components {
             }[];
             /** @description The audio languages of the release when it was grabbed (language names, as in `FoundRelease.languages`). Empty when none was named. */
             languages: string[];
-            target: components["schemas"]["GrabTarget"] | null;
+            target: components["schemas"]["StoredGrabTarget"] | null;
             /**
              * @description `grabbed` sent; `downloading` in the client; `completed` finished
              *     but not imported (`message` says why); `importing` moss is
@@ -10977,7 +11495,10 @@ export interface components {
             /** @enum {string} */
             protocol: "usenet" | "torrent";
             size: number | null;
+            /** @description A quality key. */
             quality: string | null;
+            /** @description The quality's display name (`WEBDL-1080p` for `webdl-1080p`). Null when `quality` is null or not a quality moss knows. */
+            quality_name: string | null;
             /** Format: date-time */
             created_at: string;
             message: string | null;
@@ -11048,9 +11569,43 @@ export interface components {
             episodes?: {
                 number: number;
                 title?: string;
-                /** @description The absolute number (anime) */
+                /** @description The absolute number (anime), when known. */
                 absolute?: number;
-                /** @description The episode row */
+                /** @description The episode row, when the grab was started from the library. */
+                id?: string;
+            }[];
+        };
+        /** @description What a grab is for, as it is kept with the grab (see `GrabTarget`). */
+        StoredGrabTarget: {
+            /** @enum {string} */
+            kind: "movie" | "episode";
+            library_id: string;
+            title: string;
+            year: number | null;
+            imdb_id: string | null;
+            tmdb_id: number | null;
+            /** @description Episodes only. */
+            tvdb_id?: number | null;
+            /** @description The library row (see `GrabTarget`). */
+            title_id?: string;
+            /** @description The title folder under the library root that a request picked. */
+            folder?: string;
+            tags?: components["schemas"]["TagList"];
+            /** @description The download client that a request picked. */
+            client_id?: string;
+            /** @description Episodes only. */
+            season?: number;
+            /** @description Episodes only. Empty is the whole season. */
+            episodes?: {
+                number: number;
+                /** @description The episode's season, when it is not the season of the target. */
+                season?: number;
+                title: string;
+                /** @description The absolute number (anime), when known. */
+                absolute?: number;
+                /** @description The season and number in the other episode order of the series, when known. */
+                alt?: number[];
+                /** @description The episode row, when the grab was started from the library. */
                 id?: string;
             }[];
         };
@@ -11082,13 +11637,13 @@ export interface components {
              * @description Search when the request is made or approved.
              * @default true
              */
-            search: boolean;
+            search?: boolean;
             /**
              * @description Series: which episodes of the asked seasons to monitor (see `createRequest`).
              * @default all
              * @enum {string}
              */
-            monitor: "all" | "future" | "missing" | "existing" | "first" | "latest" | "none";
+            monitor?: "all" | "future" | "missing" | "existing" | "first" | "latest" | "none";
             /**
              * @description Series: the title's `monitor_new_seasons`.
              * @enum {string}
@@ -11118,9 +11673,9 @@ export interface components {
             series_type?: "standard" | "daily" | "anime";
             /** @enum {string} */
             minimum_availability?: "announced" | "in_cinemas" | "released";
-            search?: boolean;
+            search: boolean;
             /** @description The title settings were written to the title. */
-            applied?: boolean;
+            applied: boolean;
         };
         TitleRequestCreated: components["schemas"]["TitleRequest"] & {
             /** @description The records for the other seasons when the request named several; absent for one. */
@@ -11303,12 +11858,12 @@ export interface components {
              * @description Flip the result of the test.
              * @default false
              */
-            negate: boolean;
+            negate?: boolean;
             /**
              * @description The group of this type matches only if this condition matches.
              * @default false
              */
-            required: boolean;
+            required?: boolean;
         };
         TitleCondition: components["schemas"]["ConditionFlags"] & {
             /** @enum {string} */
@@ -11448,7 +12003,7 @@ export interface components {
          *     condition must match (after `negate`).
          */
         FormatCondition: components["schemas"]["TitleCondition"] | components["schemas"]["GroupCondition"] | components["schemas"]["EditionCondition"] | components["schemas"]["LanguageCondition"] | components["schemas"]["SourceCondition"] | components["schemas"]["ResolutionCondition"] | components["schemas"]["ModifierCondition"] | components["schemas"]["SizeCondition"] | components["schemas"]["YearCondition"] | components["schemas"]["IndexerFlagCondition"] | components["schemas"]["ReleaseTypeCondition"];
-        NamingConfig: {
+        NamingFields: {
             /** @description Replace illegal characters (on) or remove them (off). */
             replace_illegal?: boolean;
             /**
@@ -11474,7 +12029,9 @@ export interface components {
             /** @description The same for episode names. */
             episode_default_group?: string;
         };
-        NamingSettings: components["schemas"]["NamingConfig"] & {
+        /** @description The naming settings to store or to try. A field that is left out takes its default. */
+        NamingConfig: components["schemas"]["NamingFields"];
+        NamingSettings: components["schemas"]["NamingFields"] & {
             tokens: {
                 movie_file: string[];
                 movie_folder: string[];
@@ -11492,9 +12049,9 @@ export interface components {
         };
         RenameItem: {
             file_id: string;
-            /** @description The path now */
+            /** @description The path now, relative to the library root. */
             from: string;
-            /** @description The path after */
+            /** @description The path after, relative to the library root. */
             to: string;
             /** @enum {string} */
             status: "move" | "unchanged" | "collision" | "too_long" | "missing_metadata" | "unsafe";
@@ -11540,9 +12097,10 @@ export interface components {
              *     custom format when renaming".
              * @default false
              */
-            include_in_name: boolean;
+            include_in_name?: boolean;
         };
         CustomFormat: components["schemas"]["CustomFormatInput"] & {
+            conditions?: (Omit<components["schemas"]["FormatCondition"], "type"> & unknown)[];
             id: string;
             /** Format: date-time */
             created_at: string;
@@ -11692,15 +12250,12 @@ export interface components {
         };
         /**
          * @description Body of `getDashboard`. `unavailable` names the sections that could not
-         *     be built; each is then absent. `resources`, `metadata_providers` and
-         *     `streams` are optional sections: a server older than the section simply
-         *     leaves it out without listing it. `jobs.queued` and `jobs.paused` are
-         *     optional for the same reason.
+         *     be built; each is then absent.
          */
         Dashboard: {
             /** Format: date-time */
             generated_at: string;
-            unavailable: ("libraries" | "library_counts" | "resources" | "metadata_providers" | "streams")[];
+            unavailable: ("libraries" | "library_counts" | "jobs" | "resources" | "metadata_providers" | "streams")[];
             health: {
                 /** @enum {string} */
                 status: "ok" | "unhealthy";
@@ -11733,7 +12288,7 @@ export interface components {
                 /** @description Movies in a movie library, 0 otherwise. */
                 movies: number;
                 series: number;
-                seasons?: number;
+                seasons: number;
                 episodes: number;
                 /** @description Live video files. */
                 files: number;
@@ -11745,21 +12300,21 @@ export interface components {
                  * Format: int64
                  * @description Bytes of the library's live files.
                  */
-                size_bytes?: number;
+                size_bytes: number;
             }[];
-            jobs: {
+            jobs?: {
                 /** @description Jobs in the `running` state. */
                 running: number;
                 /**
                  * @description Jobs in the `paused` state. Optional because older servers do
                  *     not send it; this build always does, including as 0.
                  */
-                paused?: number;
+                paused: number;
                 /**
                  * @description Jobs in the `queued` state. Optional because older servers do
                  *     not send it; this build always does, including as 0.
                  */
-                queued?: number;
+                queued: number;
                 /** @description Newest first, at most the `jobs` query value. */
                 recent: components["schemas"]["Job"][];
             };
@@ -12083,6 +12638,13 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description The client's copy is current (`If-None-Match`). Sent with the same `ETag` and `Cache-Control`. */
+        ImageNotModified: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content?: never;
+        };
         /**
          * @description The image. The type follows the stored file, or the resized copy
          *     (`w`). `Cache-Control` is `private, max-age=3600`.
@@ -12158,7 +12720,7 @@ export interface components {
          * @description Only titles in these libraries. Repeat the parameter for more than one;
          *     at most 50. A library the user may not see matches nothing.
          */
-        FilterLibraryId: string;
+        FilterLibraryId: string[];
         /** @description Only titles with this tag, exactly. At most 200 characters. */
         FilterTag: string;
         /** @description Only titles with this genre, exactly. At most 200 characters. */
@@ -12419,6 +12981,8 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
         };
     };
     getStreams: {
@@ -12463,6 +13027,60 @@ export interface operations {
             };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    runSchedule: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The schedule id from `GET /api/v1/admin/schedules`, such as `downloads.refresh` or `scan.<library id>`. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The jobs started or raised. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        jobs: {
+                            /** @description The job; `GET /api/v1/jobs/{id}` reads it. */
+                            job_id: string;
+                            /** @description The job was already active and was raised. */
+                            promoted: boolean;
+                        }[];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            /** @description No schedule has the id (`not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /**
+             * @description The schedule starts no job: it is the NFS export or the library
+             *     mount (`not_runnable`); or its work is off (`export_off` for
+             *     `export.strm`).
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     checkSchedule: {
@@ -12724,6 +13342,7 @@ export interface operations {
                     "application/json": components["schemas"]["RenamePreview"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -12755,6 +13374,7 @@ export interface operations {
                     "application/json": components["schemas"]["RenameResult"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -14351,6 +14971,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     setLibraryQualityProfile: {
@@ -14407,6 +15028,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     deleteSeries: {
@@ -15400,6 +16022,28 @@ export interface operations {
             403: components["responses"]["Forbidden"];
         };
     };
+    getServerTls: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The HTTPS status. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerTls"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
     getTranscodeHardware: {
         parameters: {
             query?: never;
@@ -16199,6 +16843,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     getSegmentScope: {
@@ -16307,6 +16952,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     detectSegmentsNow: {
@@ -16350,6 +16996,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
             /** @description Detection is off (`detection_off`). */
             409: {
                 headers: {
@@ -18248,6 +18895,34 @@ export interface operations {
             };
         };
     };
+    connectEvents: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Switching to the WebSocket protocol. */
+            101: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            /** @description The `Origin` is not the server's own (`forbidden_origin`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     connectLounge: {
         parameters: {
             query?: {
@@ -18381,6 +19056,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            304: components["responses"]["ImageNotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
@@ -18411,6 +19087,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            304: components["responses"]["ImageNotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
@@ -18441,6 +19118,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            304: components["responses"]["ImageNotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
@@ -18471,6 +19149,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            304: components["responses"]["ImageNotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
@@ -18501,6 +19180,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            304: components["responses"]["ImageNotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
@@ -18531,6 +19211,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            304: components["responses"]["ImageNotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
@@ -18561,6 +19242,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            304: components["responses"]["ImageNotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
@@ -18593,6 +19275,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            304: components["responses"]["ImageNotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
@@ -18623,6 +19306,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            304: components["responses"]["ImageNotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
@@ -18655,6 +19339,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            304: components["responses"]["ImageNotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
@@ -18685,6 +19370,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            304: components["responses"]["ImageNotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
@@ -18715,6 +19401,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            304: components["responses"]["ImageNotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
@@ -18745,6 +19432,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            304: components["responses"]["ImageNotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
@@ -18775,6 +19463,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            304: components["responses"]["ImageNotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
@@ -18805,6 +19494,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            304: components["responses"]["ImageNotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
@@ -18836,6 +19526,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            304: components["responses"]["ImageNotModified"];
             400: components["responses"]["BadRequest"];
             404: components["responses"]["NotFound"];
         };
@@ -19189,42 +19880,51 @@ export interface operations {
             header?: never;
             path: {
                 /**
-                 * @description The preference: `subtitle-style`, `appearance`
-                 *     (`{"version": 1, "scheme": "ocean"}`, room for more appearance settings
-                 *     in the same document), `audio-language` or
-                 *     `subtitle-language` (`{"version": 1, "language": "en"}`), or `playback`,
-                 *     the playback document, or `item-subtitle-{item_id}` for a per-item subtitle choice
-                 *     (up to 256 bytes; item IDs contain letters, digits, underscores or hyphens).
-                 *     `series-playback-{series_id}` stores per-user series defaults (up to 256 bytes),
-                 *     for example `{"version":1,"audioLanguage":"ja","subtitleLanguage":"en"}`.
-                 *     Both language fields are optional. They override the account defaults for that
-                 *     series; a subtitle language enables subtitles for its episodes. Explicit
-                 *     playback request choices take precedence. The user settings registry names
-                 *     (`user.settings.subtitles.style`, `user.settings.playback.autoplay_next_episode`, ...;
-                 *     see `listUserSettings`) are accepted as aliases. Any other key answers 404
+                 * @description The preference. Each key has one document shape (the schema named
+                 *     after it, `AppearancePreference` and so on); `putPreference` checks
+                 *     it and refuses anything else (400 `invalid_preference`, with
+                 *     `details.field` naming the field). Any other key answers 404
                  *     `unknown_preference`.
                  *
-                 *     `playback` is one document for the playback settings:
-                 *     `{"version": 1, "audio": {"language": "ja"}, "subtitles": {"mode": "foreign_only", "language": "en"}, "autoplay_next_episode": true}`.
-                 *     It is opaque except for the three fields kownip reads when it picks
-                 *     tracks for playback: `audio.language`, `subtitles.mode` and
-                 *     `subtitles.language`. Those are the only fields kownip acts on. Every
-                 *     other field, including `autoplay_next_episode`, is read by clients, not
-                 *     kownip. Each field is optional.
-                 *     - `audio.language` and `subtitles.language`: an ISO 639 code, or
-                 *       `original`, the language of the file's default audio track (no
-                 *       language when the file has none).
-                 *     - `subtitles.mode`: `off`, `foreign_only` (subtitles show only when the
-                 *       chosen audio is not in `subtitles.language`; with no language they
-                 *       stay off) or `always`.
-                 *     Playback takes the request's own `preferences` first, then this
-                 *     document field by field, then the older `audio-language` and
-                 *     `subtitle-language` keys for a language the document leaves out, then
-                 *     the server defaults. A document kownip cannot read (not an object, a
-                 *     field of the wrong type or value, or no `version` of at least 1) is
-                 *     ignored by playback, which uses the next source instead.
+                 *     | Key | Follows the user | Document (`version` is always 1; every field is optional) |
+                 *     |---|---|---|
+                 *     | `appearance` | yes | `scheme`, `cardSize`, `keyboardHelpButton`, `keyboardTipsDisabled` |
+                 *     | `subtitle-style` | yes (the account layer; a device's own layer stays on the device) | `preset`, `account` |
+                 *     | `playback` | yes | `audio.language`, `subtitles.mode`, `subtitles.language`, `autoplay_next_episode` |
+                 *     | `audio-language`, `subtitle-language` | yes (older than `playback`) | `language` |
+                 *     | `item-subtitle-{item_id}` | yes | `pick`, `fileId`, `audioLanguage` |
+                 *     | `series-playback-{series_id}` | yes | `audioLanguage`, `subtitleLanguage` |
+                 *     | `browse` | yes | `pinnedLibraries`, `searchView` |
+                 *     | `swipe-actions` | yes | `leftShort`, `leftLong`, `rightShort`, `rightLong` |
+                 *     | `recent-searches` | yes | `items` |
+                 *     | `admin-portal` | yes | `refreshSeconds`, `showAdvancedSettings` |
+                 *
+                 *     IDs (`item_id`, `series_id`) contain letters, digits, underscores or
+                 *     hyphens, up to 128 characters. The user settings registry names
+                 *     (`user.settings.subtitles.style`, `user.settings.playback.autoplay_next_episode`, ...;
+                 *     see `listUserSettings`) are accepted as aliases for their keys.
+                 *
+                 *     The documents of one user may hold 2 MiB of characters together.
+                 *
+                 *     Playback reads `playback`, the per-series and per-item keys, and the
+                 *     language keys when it picks tracks: `audio.language` and
+                 *     `subtitles.language` are an ISO 639 code, or `original` (the language
+                 *     of the file's default audio track; no language when the file has
+                 *     none), or `none`; `subtitles.mode` is `off`, `foreign_only`
+                 *     (subtitles show only when the chosen audio is not in
+                 *     `subtitles.language`; with no language they stay off) or `always`.
+                 *     Playback takes the request's own `preferences` first, then the
+                 *     per-item choice, then the series defaults, then `playback`, then the
+                 *     older language keys for a language `playback` leaves out, then the
+                 *     server defaults. A stored document playback cannot read (written
+                 *     before the shapes were checked) is ignored and playback uses the
+                 *     next source.
+                 *
+                 *     A save or a clear sends the event `preference` (id: the key) to the
+                 *     user's own event stream (`connectEvents`), so another device
+                 *     refetches. No other user hears of it, administrators included.
                  */
-                key: string;
+                key: ("appearance" | "subtitle-style" | "playback" | "audio-language" | "subtitle-language" | "browse" | "swipe-actions" | "recent-searches" | "admin-portal" | "user.settings.subtitles.style" | "user.settings.playback.audio_language" | "user.settings.playback.subtitle_language" | "user.settings.playback.autoplay_next_episode" | "user.settings.appearance.scheme") | string;
             };
             cookie?: never;
         };
@@ -19257,42 +19957,51 @@ export interface operations {
             header?: never;
             path: {
                 /**
-                 * @description The preference: `subtitle-style`, `appearance`
-                 *     (`{"version": 1, "scheme": "ocean"}`, room for more appearance settings
-                 *     in the same document), `audio-language` or
-                 *     `subtitle-language` (`{"version": 1, "language": "en"}`), or `playback`,
-                 *     the playback document, or `item-subtitle-{item_id}` for a per-item subtitle choice
-                 *     (up to 256 bytes; item IDs contain letters, digits, underscores or hyphens).
-                 *     `series-playback-{series_id}` stores per-user series defaults (up to 256 bytes),
-                 *     for example `{"version":1,"audioLanguage":"ja","subtitleLanguage":"en"}`.
-                 *     Both language fields are optional. They override the account defaults for that
-                 *     series; a subtitle language enables subtitles for its episodes. Explicit
-                 *     playback request choices take precedence. The user settings registry names
-                 *     (`user.settings.subtitles.style`, `user.settings.playback.autoplay_next_episode`, ...;
-                 *     see `listUserSettings`) are accepted as aliases. Any other key answers 404
+                 * @description The preference. Each key has one document shape (the schema named
+                 *     after it, `AppearancePreference` and so on); `putPreference` checks
+                 *     it and refuses anything else (400 `invalid_preference`, with
+                 *     `details.field` naming the field). Any other key answers 404
                  *     `unknown_preference`.
                  *
-                 *     `playback` is one document for the playback settings:
-                 *     `{"version": 1, "audio": {"language": "ja"}, "subtitles": {"mode": "foreign_only", "language": "en"}, "autoplay_next_episode": true}`.
-                 *     It is opaque except for the three fields kownip reads when it picks
-                 *     tracks for playback: `audio.language`, `subtitles.mode` and
-                 *     `subtitles.language`. Those are the only fields kownip acts on. Every
-                 *     other field, including `autoplay_next_episode`, is read by clients, not
-                 *     kownip. Each field is optional.
-                 *     - `audio.language` and `subtitles.language`: an ISO 639 code, or
-                 *       `original`, the language of the file's default audio track (no
-                 *       language when the file has none).
-                 *     - `subtitles.mode`: `off`, `foreign_only` (subtitles show only when the
-                 *       chosen audio is not in `subtitles.language`; with no language they
-                 *       stay off) or `always`.
-                 *     Playback takes the request's own `preferences` first, then this
-                 *     document field by field, then the older `audio-language` and
-                 *     `subtitle-language` keys for a language the document leaves out, then
-                 *     the server defaults. A document kownip cannot read (not an object, a
-                 *     field of the wrong type or value, or no `version` of at least 1) is
-                 *     ignored by playback, which uses the next source instead.
+                 *     | Key | Follows the user | Document (`version` is always 1; every field is optional) |
+                 *     |---|---|---|
+                 *     | `appearance` | yes | `scheme`, `cardSize`, `keyboardHelpButton`, `keyboardTipsDisabled` |
+                 *     | `subtitle-style` | yes (the account layer; a device's own layer stays on the device) | `preset`, `account` |
+                 *     | `playback` | yes | `audio.language`, `subtitles.mode`, `subtitles.language`, `autoplay_next_episode` |
+                 *     | `audio-language`, `subtitle-language` | yes (older than `playback`) | `language` |
+                 *     | `item-subtitle-{item_id}` | yes | `pick`, `fileId`, `audioLanguage` |
+                 *     | `series-playback-{series_id}` | yes | `audioLanguage`, `subtitleLanguage` |
+                 *     | `browse` | yes | `pinnedLibraries`, `searchView` |
+                 *     | `swipe-actions` | yes | `leftShort`, `leftLong`, `rightShort`, `rightLong` |
+                 *     | `recent-searches` | yes | `items` |
+                 *     | `admin-portal` | yes | `refreshSeconds`, `showAdvancedSettings` |
+                 *
+                 *     IDs (`item_id`, `series_id`) contain letters, digits, underscores or
+                 *     hyphens, up to 128 characters. The user settings registry names
+                 *     (`user.settings.subtitles.style`, `user.settings.playback.autoplay_next_episode`, ...;
+                 *     see `listUserSettings`) are accepted as aliases for their keys.
+                 *
+                 *     The documents of one user may hold 2 MiB of characters together.
+                 *
+                 *     Playback reads `playback`, the per-series and per-item keys, and the
+                 *     language keys when it picks tracks: `audio.language` and
+                 *     `subtitles.language` are an ISO 639 code, or `original` (the language
+                 *     of the file's default audio track; no language when the file has
+                 *     none), or `none`; `subtitles.mode` is `off`, `foreign_only`
+                 *     (subtitles show only when the chosen audio is not in
+                 *     `subtitles.language`; with no language they stay off) or `always`.
+                 *     Playback takes the request's own `preferences` first, then the
+                 *     per-item choice, then the series defaults, then `playback`, then the
+                 *     older language keys for a language `playback` leaves out, then the
+                 *     server defaults. A stored document playback cannot read (written
+                 *     before the shapes were checked) is ignored and playback uses the
+                 *     next source.
+                 *
+                 *     A save or a clear sends the event `preference` (id: the key) to the
+                 *     user's own event stream (`connectEvents`), so another device
+                 *     refetches. No other user hears of it, administrators included.
                  */
-                key: string;
+                key: ("appearance" | "subtitle-style" | "playback" | "audio-language" | "subtitle-language" | "browse" | "swipe-actions" | "recent-searches" | "admin-portal" | "user.settings.subtitles.style" | "user.settings.playback.audio_language" | "user.settings.playback.subtitle_language" | "user.settings.playback.autoplay_next_episode" | "user.settings.appearance.scheme") | string;
             };
             cookie?: never;
         };
@@ -19311,7 +20020,7 @@ export interface operations {
                     "application/json": components["schemas"]["Preference"];
                 };
             };
-            /** @description Not a JSON object with a version (`invalid_preference`), too large, or malformed JSON. */
+            /** @description Not a document of the key's shape (`invalid_preference`, `details.field` names the field), too large, the user's documents together too large, or malformed JSON. */
             400: {
                 headers: {
                     [name: string]: unknown;
@@ -19338,42 +20047,51 @@ export interface operations {
             header?: never;
             path: {
                 /**
-                 * @description The preference: `subtitle-style`, `appearance`
-                 *     (`{"version": 1, "scheme": "ocean"}`, room for more appearance settings
-                 *     in the same document), `audio-language` or
-                 *     `subtitle-language` (`{"version": 1, "language": "en"}`), or `playback`,
-                 *     the playback document, or `item-subtitle-{item_id}` for a per-item subtitle choice
-                 *     (up to 256 bytes; item IDs contain letters, digits, underscores or hyphens).
-                 *     `series-playback-{series_id}` stores per-user series defaults (up to 256 bytes),
-                 *     for example `{"version":1,"audioLanguage":"ja","subtitleLanguage":"en"}`.
-                 *     Both language fields are optional. They override the account defaults for that
-                 *     series; a subtitle language enables subtitles for its episodes. Explicit
-                 *     playback request choices take precedence. The user settings registry names
-                 *     (`user.settings.subtitles.style`, `user.settings.playback.autoplay_next_episode`, ...;
-                 *     see `listUserSettings`) are accepted as aliases. Any other key answers 404
+                 * @description The preference. Each key has one document shape (the schema named
+                 *     after it, `AppearancePreference` and so on); `putPreference` checks
+                 *     it and refuses anything else (400 `invalid_preference`, with
+                 *     `details.field` naming the field). Any other key answers 404
                  *     `unknown_preference`.
                  *
-                 *     `playback` is one document for the playback settings:
-                 *     `{"version": 1, "audio": {"language": "ja"}, "subtitles": {"mode": "foreign_only", "language": "en"}, "autoplay_next_episode": true}`.
-                 *     It is opaque except for the three fields kownip reads when it picks
-                 *     tracks for playback: `audio.language`, `subtitles.mode` and
-                 *     `subtitles.language`. Those are the only fields kownip acts on. Every
-                 *     other field, including `autoplay_next_episode`, is read by clients, not
-                 *     kownip. Each field is optional.
-                 *     - `audio.language` and `subtitles.language`: an ISO 639 code, or
-                 *       `original`, the language of the file's default audio track (no
-                 *       language when the file has none).
-                 *     - `subtitles.mode`: `off`, `foreign_only` (subtitles show only when the
-                 *       chosen audio is not in `subtitles.language`; with no language they
-                 *       stay off) or `always`.
-                 *     Playback takes the request's own `preferences` first, then this
-                 *     document field by field, then the older `audio-language` and
-                 *     `subtitle-language` keys for a language the document leaves out, then
-                 *     the server defaults. A document kownip cannot read (not an object, a
-                 *     field of the wrong type or value, or no `version` of at least 1) is
-                 *     ignored by playback, which uses the next source instead.
+                 *     | Key | Follows the user | Document (`version` is always 1; every field is optional) |
+                 *     |---|---|---|
+                 *     | `appearance` | yes | `scheme`, `cardSize`, `keyboardHelpButton`, `keyboardTipsDisabled` |
+                 *     | `subtitle-style` | yes (the account layer; a device's own layer stays on the device) | `preset`, `account` |
+                 *     | `playback` | yes | `audio.language`, `subtitles.mode`, `subtitles.language`, `autoplay_next_episode` |
+                 *     | `audio-language`, `subtitle-language` | yes (older than `playback`) | `language` |
+                 *     | `item-subtitle-{item_id}` | yes | `pick`, `fileId`, `audioLanguage` |
+                 *     | `series-playback-{series_id}` | yes | `audioLanguage`, `subtitleLanguage` |
+                 *     | `browse` | yes | `pinnedLibraries`, `searchView` |
+                 *     | `swipe-actions` | yes | `leftShort`, `leftLong`, `rightShort`, `rightLong` |
+                 *     | `recent-searches` | yes | `items` |
+                 *     | `admin-portal` | yes | `refreshSeconds`, `showAdvancedSettings` |
+                 *
+                 *     IDs (`item_id`, `series_id`) contain letters, digits, underscores or
+                 *     hyphens, up to 128 characters. The user settings registry names
+                 *     (`user.settings.subtitles.style`, `user.settings.playback.autoplay_next_episode`, ...;
+                 *     see `listUserSettings`) are accepted as aliases for their keys.
+                 *
+                 *     The documents of one user may hold 2 MiB of characters together.
+                 *
+                 *     Playback reads `playback`, the per-series and per-item keys, and the
+                 *     language keys when it picks tracks: `audio.language` and
+                 *     `subtitles.language` are an ISO 639 code, or `original` (the language
+                 *     of the file's default audio track; no language when the file has
+                 *     none), or `none`; `subtitles.mode` is `off`, `foreign_only`
+                 *     (subtitles show only when the chosen audio is not in
+                 *     `subtitles.language`; with no language they stay off) or `always`.
+                 *     Playback takes the request's own `preferences` first, then the
+                 *     per-item choice, then the series defaults, then `playback`, then the
+                 *     older language keys for a language `playback` leaves out, then the
+                 *     server defaults. A stored document playback cannot read (written
+                 *     before the shapes were checked) is ignored and playback uses the
+                 *     next source.
+                 *
+                 *     A save or a clear sends the event `preference` (id: the key) to the
+                 *     user's own event stream (`connectEvents`), so another device
+                 *     refetches. No other user hears of it, administrators included.
                  */
-                key: string;
+                key: ("appearance" | "subtitle-style" | "playback" | "audio-language" | "subtitle-language" | "browse" | "swipe-actions" | "recent-searches" | "admin-portal" | "user.settings.subtitles.style" | "user.settings.playback.audio_language" | "user.settings.playback.subtitle_language" | "user.settings.playback.autoplay_next_episode" | "user.settings.appearance.scheme") | string;
             };
             cookie?: never;
         };
@@ -19633,6 +20351,69 @@ export interface operations {
             };
         };
     };
+    reauthenticate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: password */
+                    password?: string;
+                    ceremony_id?: string;
+                    /** @description The `PublicKeyCredential` from `navigator.credentials.get()`, as JSON. */
+                    credential?: {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description Confirmed; the session counts as freshly signed in. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            /**
+             * @description Not signed in (`unauthenticated`), or the password is wrong or the
+             *     passkey answer was not accepted or is another user's
+             *     (`invalid_credentials`).
+             */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Password sign-in is off; confirm with a passkey (`password_signin_off`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Passkeys are off (`passkeys_unavailable`), for a passkey answer. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["TooManyAttempts"];
+        };
+    };
     startPasskeyRegistration: {
         parameters: {
             query?: never;
@@ -19652,6 +20433,19 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthenticated"];
+            /**
+             * @description The session's last sign-in is over 10 minutes old
+             *     (`recent_sign_in_required`). Confirm with `reauthenticate`, then
+             *     start again.
+             */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description Passkeys are off: `KOWNIP_ACCOUNTS_SIGNIN_METHODS` is `password`, or the server has no https public URL with a host name (`passkeys_unavailable`). */
             409: {
                 headers: {
@@ -19677,7 +20471,9 @@ export interface operations {
                     ceremony_id: string;
                     name: string;
                     /** @description The `PublicKeyCredential` from `navigator.credentials.create()`, as JSON. */
-                    credential: Record<string, never>;
+                    credential: {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };
@@ -19693,6 +20489,19 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
+            /**
+             * @description The session's last sign-in is over 10 minutes old
+             *     (`recent_sign_in_required`). Confirm with `reauthenticate`, then
+             *     start again.
+             */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description Passkeys are off (`passkeys_unavailable`), or the credential is already registered (`passkey_exists`). */
             409: {
                 headers: {
@@ -19760,7 +20569,9 @@ export interface operations {
                 "application/json": {
                     ceremony_id: string;
                     /** @description The `PublicKeyCredential` from `navigator.credentials.get()`, as JSON. */
-                    credential: Record<string, never>;
+                    credential: {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };
@@ -20408,9 +21219,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["OpenIDConfiguration"];
                 };
             };
             404: components["responses"]["NotFound"];
@@ -20432,9 +21241,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["OpenIDConfiguration"];
                 };
             };
             404: components["responses"]["NotFound"];
@@ -20788,15 +21595,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description `invalid_request`: the token was sent in two places. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["OIDCUserinfoError"];
-                };
-            };
             /** @description The token is missing or not accepted. */
             401: {
                 headers: {
@@ -20908,6 +21706,7 @@ export interface operations {
                     "application/json": components["schemas"]["OIDCInteractionResult"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
             /** @description The user must sign in again (`reauthentication_required`). */
@@ -20971,6 +21770,7 @@ export interface operations {
                     "application/json": components["schemas"]["OIDCLogoutResult"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
         };
@@ -21365,40 +22165,80 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Missing, invalid or expired token. */
+            /** @description vod cannot read the path. A plain-text message. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description An invalid or expired token, as a plain-text page. */
             401: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/plain": string;
+                };
             };
-            /** @description The token is valid for another file. */
+            /** @description The token is valid for another file. A plain-text page. */
             403: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/plain": string;
+                };
             };
-            /** @description Not found. */
+            /**
+             * @description No token in the path, an unknown file, or a path vod does not
+             *     serve. The body is a plain-text message, not an `Error`.
+             */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/plain": string;
+                };
             };
-            /** @description The `Range` starts past the end of the original file. */
+            /**
+             * @description The `Range` starts past the end. vod answers `text/html`, an
+             *     original file `text/plain`.
+             */
             416: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/plain": string;
+                    "text/html": string;
+                };
+            };
+            /**
+             * @description The file's bytes could not be read, or the encoder failed. A
+             *     plain-text message; the same request can work later.
+             */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
             };
             /**
              * @description An original on-demand file whose source is not available: a
-             *     plain-text message, and the reason in `X-Kownip-Unavailable`.
+             *     plain-text message, and the reason in `X-Kownip-Unavailable`. From
+             *     vod: the file changed while it was read, or a transcoded segment
+             *     has no free place or is not ready (ask again after `Retry-After`
+             *     seconds).
              */
             503: {
                 headers: {
+                    "Retry-After"?: number;
                     "X-Kownip-Unavailable": components["headers"]["XKownipUnavailable"];
                     [name: string]: unknown;
                 };
@@ -21453,7 +22293,9 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/plain": string;
+                };
             };
             /**
              * @description Unknown or removed file, a file no longer on disk, or a file in a
@@ -21463,14 +22305,18 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/plain": string;
+                };
             };
             /** @description The `Range` starts past the end of the file. */
             416: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/plain": string;
+                };
             };
             /**
              * @description An on-demand file whose source is not available. The body is a
@@ -21539,7 +22385,9 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/plain": string;
+                };
             };
             /** @description No credential, a wrong secret, a revoked key or a key of a disabled user. */
             401: {
@@ -21548,7 +22396,9 @@ export interface operations {
                     "WWW-Authenticate"?: string;
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/plain": string;
+                };
             };
             /** @description A `PROPFIND` of depth infinity (or with no `Depth`). */
             403: {
@@ -21567,7 +22417,9 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/plain": string;
+                };
             };
             /** @description A write method, or `GET`/`HEAD` of a folder. `Allow` lists what is served. */
             405: {
@@ -21575,21 +22427,27 @@ export interface operations {
                     Allow?: string;
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/plain": string;
+                };
             };
             /** @description A `PROPFIND` body over 64 KiB. */
             413: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/plain": string;
+                };
             };
             /** @description The `Range` starts past the end of the file. */
             416: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/plain": string;
+                };
             };
             /**
              * @description An on-demand file whose source is not available. The body is a

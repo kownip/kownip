@@ -3,12 +3,14 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ApiError, Drawer, ErrorPanel, SlidersIcon, describeError, Panel, PosterGrid, SearchIcon, Segmented, ViewCardsIcon, ViewListIcon, getConfig,
-  getTitleMetadata, posterSrc, rememberSearch, searchCatalog, searchHitPath, searchOnline, useStored,
+  imageWidthFor, posterSrc, titleMetadataQuery, rememberSearch, searchHitPath, useStored,
   type SearchHit, type SearchKind,
 } from '@kow/shared'
 import { useLibraries } from '../home/useHomeRows'
 import { AppShell } from '../AppShell'
 import { RequestActions, RequestCard } from './RequestCard'
+import { onlineSearchQuery, searchKeys, searchPageQuery } from '../queries/search'
+import { SEARCH_VIEW } from '../storageKeys'
 import { PHONE_QUERY, usePhoneLayout } from '../phone/PhoneChrome'
 import './SearchPages.css'
 
@@ -38,7 +40,7 @@ function onlineProblem(error: unknown): string {
 }
 
 function Result({ hit, onOpen }: { hit: SearchHit; onOpen: () => void }) {
-  const poster = posterSrc(hit.poster_url, getConfig().apiBase)
+  const poster = posterSrc(hit.poster_url, getConfig().apiBase, imageWidthFor(80))
   return (
     <li>
       <button type="button" className="sr-hit" onClick={onOpen}>
@@ -97,7 +99,7 @@ export function SearchPage() {
   const [draft, setDraft] = useState(q)
   // Open at the start when a filter is set, but not on a phone, where Advanced is a sheet the gear opens.
   const [advanced, setAdvanced] = useState(() => (kinds.length > 0 || !!libraryId || !!year) && !window.matchMedia?.(PHONE_QUERY).matches)
-  const [storedView, setView] = useStored<ResultView>('kow.search.view', 'list')
+  const [storedView, setView] = useStored(SEARCH_VIEW)
   // A phone always shows the list; the saved choice stays for a wider screen.
   const phone = usePhoneLayout()
   const view: ResultView = !phone && storedView === 'cards' ? 'cards' : 'list'
@@ -115,28 +117,14 @@ export function SearchPage() {
   }
   const toggleKind = (id: string) => patch({ kind: (kinds.includes(id) ? kinds.filter((k) => k !== id) : [...kinds, id]).join(',') || undefined })
 
-  const owned = useInfiniteQuery({
-    queryKey: ['search', 'page', q, kinds.join(','), libraryId],
-    queryFn: ({ pageParam }) => searchCatalog({ q, kinds: kinds as SearchKind[], libraryId: libraryId || undefined, limit: 20, cursor: pageParam }),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (last) => last.next_cursor ?? undefined,
-    enabled: q !== '',
-    retry: false,
-    staleTime: 30_000,
-  })
+  const owned = useInfiniteQuery({ ...searchPageQuery(q, kinds as SearchKind[], libraryId), enabled: q !== '' })
   const onlineKinds = kinds.filter((k) => ONLINE_KINDS.includes(k)) as ('movie' | 'series')[]
   const searchProviders = !libraryId && (kinds.length === 0 || onlineKinds.length > 0)
-  const res = useQuery({
-    queryKey: ['search-online', q, onlineKinds.join(','), year],
-    queryFn: () => searchOnline({ q, kinds: onlineKinds, year }),
-    enabled: q !== '' && searchProviders,
-    retry: false,
-    staleTime: 5 * 60_000,
-  })
+  const res = useQuery({ ...onlineSearchQuery(q, onlineKinds, year), enabled: q !== '' && searchProviders })
   // moss stored what the providers returned, so cached type-ahead answers are out of date.
   const client = useQueryClient()
   useEffect(() => {
-    if (res.data) void client.invalidateQueries({ queryKey: ['search'], refetchType: 'none' })
+    if (res.data) void client.invalidateQueries({ queryKey: searchKeys.all, refetchType: 'none' })
   }, [res.data, client])
   // Use the online answer only when this search asks the providers. A disabled query still gives its cached answer.
   const online = searchProviders ? res : undefined
@@ -238,9 +226,9 @@ export function SearchPage() {
 /** `#/discover/:id`: a title no library the user can see holds, as its provider describes it. */
 export function DiscoverPage() {
   const { id = '' } = useParams()
-  const res = useQuery({ queryKey: ['title-metadata', id], queryFn: () => getTitleMetadata(id), retry: false })
+  const res = useQuery(titleMetadataQuery(id))
   const t = res.data
-  const poster = posterSrc(t?.poster_url, getConfig().apiBase)
+  const poster = posterSrc(t?.poster_url, getConfig().apiBase, imageWidthFor(160))
   return (
     <Frame title={t?.title ?? 'Title'}>
       {res.isError && <p className="sr-error" role="alert">This title could not be found.</p>}

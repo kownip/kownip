@@ -1,7 +1,7 @@
 /* The custom format editor's logic with no screen: a format as the editor holds it (every field is text, as typed),
    the changes the editor makes, the checks moss repeats, and the plain-language line for a condition. */
 import { ApiError, describeError } from '@kow/shared'
-import type { CustomFormat, CustomFormatInput, FormatCondition } from '../api/client'
+import type { CustomFormat, CustomFormatInput, FormatCondition } from '../api/queries/formats'
 
 export type ConditionType = FormatCondition['type']
 type SourceKey = Extract<FormatCondition, { type: 'source' }>['value']
@@ -217,13 +217,6 @@ export function ruleText(draft: Draft): string {
 }
 
 // --- edits -------------------------------------------------------------------
-
-/** Adds a condition at the end, of the same type as the last one (a second alternative is the common case). */
-export function addCondition(draft: Draft): Draft {
-  if (draft.conditions.length >= MAX_CONDITIONS) return draft
-  const last = draft.conditions[draft.conditions.length - 1]
-  return { ...draft, conditions: [...draft.conditions, newCondition(last?.type ?? 'title')] }
-}
 
 export function removeCondition(draft: Draft, index: number): Draft {
   return { ...draft, conditions: draft.conditions.filter((_, i) => i !== index) }

@@ -10,7 +10,8 @@ import { HEALTH_LABEL, ManageFilesDialog } from './ManageFilesDialog'
 import { HistoryDialog } from './HistoryDialog'
 import { EditTitleDialog, settingsPatch } from './EditTitleDialog'
 import { DeleteTitleDialog } from './DeleteTitleDialog'
-import { tagProblem, type TitleRef } from './titleAdmin'
+import { tagProblem } from './titleAdmin'
+import type { TitleRef } from '../queries/titleAdmin'
 
 beforeEach(() => { vi.stubGlobal('scrollTo', vi.fn()) })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
@@ -43,7 +44,7 @@ function server(answers: Record<string, Answer> = {}) {
     'POST /api/v1/admin/files/delete': [200, { deleted: ['f1'], missing: [], failed: [] }],
     'PATCH /api/v1/admin/files/f1': [200, file('f1', 'x')],
     'GET /api/v1/admin/series/s1/history': [200, { items: [
-      { id: 'h1', event: 'grabbed', episode: { id: 'e1', season: 1, number: 1 }, source_title: 'Ashfall.S01E01.1080p-GRP', quality: 'webdl-1080p', grab_id: 'g1', data: {}, created_at: '2026-11-01T10:00:00Z' },
+      { id: 'h1', event: 'grabbed', episode: { id: 'e1', season: 1, number: 1 }, source_title: 'Ashfall.S01E01.1080p-GRP', quality: 'webdl-1080p', quality_name: 'WEBDL-1080p', grab_id: 'g1', data: {}, created_at: '2026-11-01T10:00:00Z' },
       { id: 'h2', event: 'file_deleted', episode: null, source_title: 'old.mkv', quality: null, grab_id: null, data: {}, created_at: '2026-10-01T10:00:00Z' },
     ], next_cursor: 'c2' }],
     'GET /api/v1/admin/movies/m1/history': [200, { items: [], next_cursor: null }],
@@ -227,6 +228,9 @@ test('history: lists the events; Mark failed asks, then posts for the row', asyn
   expect(await screen.findByText('Ashfall.S01E01.1080p-GRP')).toBeInTheDocument()
   expect(screen.getByText('Grabbed')).toBeInTheDocument()
   expect(screen.getByText('S01E01')).toBeInTheDocument()
+  // The name is moss's `quality_name`; the key is not shown.
+  expect(screen.getByText('WEBDL-1080p')).toBeInTheDocument()
+  expect(screen.queryByText('webdl-1080p')).toBeNull()
   expect(screen.getByText('File deleted')).toBeInTheDocument()
   // Only the grab can be marked failed.
   expect(screen.getAllByRole('button', { name: 'Mark failed' })).toHaveLength(1)

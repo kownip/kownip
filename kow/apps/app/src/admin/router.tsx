@@ -51,7 +51,6 @@ export function useNavigate() {
   const navigate = useRouterNavigate()
   return (to: string, options?: NavigateOptions) => navigate(adminPath(to), options)
 }
-export type NavigateFunction = ReturnType<typeof useNavigate>
 
 export function useLocation() {
   const location = useRouterLocation()

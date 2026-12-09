@@ -30,7 +30,7 @@ const scanJob = (key: string, result: object, extra: object = {}) => ({
   tasks: { total: 5, done: 5, failed: 0 },
   started_at: hoursAgo(2), finished_at: hoursAgo(1.9), result, ...extra,
 })
-const okResult = { found: 5, added: 5, updated: 0, unchanged: 0, restored: 0, removed: 0, purged: 0, failed: [] }
+const okResult = { found: 5, added: 5, updated: 0, unchanged: 0, restored: 0, removed: 0, purged: 0, failed: [], failed_total: 0 }
 
 const countOf = (libraryId: string, values: { movies?: number; series?: number; seasons?: number; episodes?: number; size_bytes?: number; files?: number; unprobed?: number; unmatched?: number } = {}) => ({
   library_id: libraryId, movies: 0, series: 0, episodes: 0, files: 0, unprobed: 0, unmatched: 0, ...values,
@@ -41,7 +41,7 @@ const dashboard = (counts: unknown[] = []) => ({
   unavailable: [],
   health: { status: 'ok' },
   server: { version: 'dev', spec_version: '0.6.0', uptime_s: 100, started_at: hoursAgo(1) },
-  jobs: { running: 0, recent: [] },
+  jobs: { running: 0, queued: 0, paused: 0, recent: [] },
   activity: { dropped: 0, recent: [] },
   library_counts: counts,
 })
@@ -86,7 +86,7 @@ function renderLibraries() {
 }
 
 const failedScan = scanJob('b', {
-  ...okResult, added: 2, failed: [{ path: 'Dune (2021).mkv', message: 'failed to identify the file format' }],
+  ...okResult, added: 2, failed: [{ path: 'Dune (2021).mkv', message: 'failed to identify the file format' }], failed_total: 1,
 })
 
 const libraryList = () => screen.getByRole('list', { name: 'Libraries' })
@@ -841,6 +841,43 @@ test('a row menu on a multi-selection offers only the actions that apply to all 
     'Refresh metadata of selected',
     'Remove selected',
   ])
+})
+
+test('the row menu of a multi-selection acts on every selected library', async () => {
+  const posted: string[] = []
+  const accept = (what: string, id: string) => () => {
+    posted.push(`${what} ${id}`)
+    return json({ ...scanJob(id, okResult), state: 'running', finished_at: undefined }, 202)
+  }
+  stub(
+    {
+      '/api/v1/libraries': () => json({ items: [lib('a', 'Films'), lib('b', 'Series', { kind: 'shows' })] }),
+      '/api/v1/jobs': () => json({ items: [] }),
+    },
+    {
+      'POST /api/v1/libraries/a/scan': accept('scan', 'a'),
+      'POST /api/v1/libraries/b/scan': accept('scan', 'b'),
+      'POST /api/v1/libraries/a/metadata/refresh': accept('refresh', 'a'),
+      'POST /api/v1/libraries/b/metadata/refresh': accept('refresh', 'b'),
+    },
+  )
+  renderLibraries()
+  await screen.findByText('Films')
+  enterSelectMode()
+  fireEvent.click(bulkButton('Select all 2 libraries'))
+  const pick = (action: string) => {
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Films' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: action }))
+  }
+
+  pick('Scan selected')
+  expect(await screen.findByText('Scanning 2 libraries.')).toBeInTheDocument()
+  expect(posted.sort()).toEqual(['scan a', 'scan b'])
+  pick('Refresh metadata of selected')
+  expect(await screen.findByText('Metadata refresh started for 2 libraries.')).toBeInTheDocument()
+  expect(posted.sort()).toEqual(['refresh a', 'refresh b', 'scan a', 'scan b'])
+  pick('Remove selected')
+  expect(screen.getByRole('alertdialog', { name: 'Remove 2 libraries?' })).toBeInTheDocument()
 })
 
 test('the row menu lists its actions in order with one divider before Edit library', async () => {

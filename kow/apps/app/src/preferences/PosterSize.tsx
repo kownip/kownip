@@ -1,18 +1,17 @@
-import { useState } from 'react'
-import { Segmented } from '@kow/shared'
-import { CARD_SIZES, readSize, saveSize, type CardSize } from '../cardSize'
+import { Segmented, useStored } from '@kow/shared'
+import { CARD_SIZE, CARD_SIZES, type CardSize } from '../cardSize'
 
 const LABELS: Record<CardSize, string> = { compact: 'Compact', medium: 'Medium', large: 'Large', 'x-large': 'X-Large' }
 
-/** The one Appearance setting that works today: the poster size on Home. */
+/** The poster size on Home. It follows the user to other devices. */
 export function PosterSize() {
-  const [size, setSize] = useState<CardSize>(readSize)
+  const [size, setSize] = useStored(CARD_SIZE)
   return (
     <Segmented
       label="Poster size"
       options={CARD_SIZES.map((s) => LABELS[s])}
       value={LABELS[size]}
-      onChange={(v) => { const next = CARD_SIZES.find((s) => LABELS[s] === v)!; setSize(next); saveSize(next) }}
+      onChange={(v) => setSize(CARD_SIZES.find((s) => LABELS[s] === v)!)}
     />
   )
 }

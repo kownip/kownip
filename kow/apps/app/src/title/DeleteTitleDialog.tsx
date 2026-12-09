@@ -6,7 +6,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { Checkbox, useToast } from '@kow/shared'
 import { TitleDialog } from './TitleDialog'
 import { deleteTitleNow } from './dropTitle'
-import type { TitleRef } from './titleAdmin'
+import type { TitleRef } from '../queries/titleAdmin'
 
 /** `onDeleted` runs at once when the person presses Delete, before moss answers: close the dialog and the title. */
 export function DeleteTitleDialog({ title, onClose, onDeleted }: { title: TitleRef; onClose: () => void; onDeleted: () => void }) {

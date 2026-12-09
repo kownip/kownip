@@ -5,6 +5,7 @@ import { MemoryRouter, useLocation } from 'react-router'
 import { AuthProvider } from '@kow/shared'
 import { AppRoutes } from './App'
 import { loungeEnabled, setLoungeEnabled } from './lounge/enabled'
+import { seriesFixtureAnswer } from './title/seriesFixture'
 
 const admin = { id: 'u1', username: 'ada', display_name: 'Ada Lovelace', is_admin: true }
 const viewer = { id: 'u2', username: 'bo', display_name: 'Bo', is_admin: false }
@@ -17,7 +18,7 @@ function moss(routes: Record<string, () => Response>) {
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
       const make = routes[`${init?.method ?? 'GET'} ${url}`]
-      return make ? make() : json(200, { items: [] }) // an empty list is what moss answers for rows and shortcuts
+      return make ? make() : seriesFixtureAnswer(url) ?? json(200, { items: [] }) // an empty list is what moss answers for rows and shortcuts
     }),
   )
 }
@@ -139,7 +140,7 @@ test('the series hero folds to the title and facts while keeping the selected se
   expect(within(summary).getByText('3 seasons')).toBeInTheDocument()
   expect(summary.closest('.td')).toHaveAttribute('data-hero-collapsed')
   expect(document.querySelector('.td-snap')).not.toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: 'My list' })).not.toBeInTheDocument()
+  expect(document.querySelector('.hero-actions')).not.toBeInTheDocument()
   expect(expand).toHaveAttribute('aria-expanded', 'false')
   expect(expand).toHaveFocus()
   expect(season).toHaveAttribute('aria-pressed', 'true')
@@ -149,7 +150,7 @@ test('the series hero folds to the title and facts while keeping the selected se
   expect(restored).toHaveAttribute('aria-expanded', 'true')
   expect(restored).toHaveFocus()
   expect(document.querySelector('.td-snap')).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'My list' })).toBeInTheDocument()
+  expect(document.querySelector('.hero-actions')).toBeInTheDocument()
   expect(season).toHaveAttribute('aria-pressed', 'true')
   fireEvent.keyDown(restored, { key: 'Escape' })
   expect(screen.getByTestId('location')).toHaveTextContent(/^\/$/)
@@ -264,6 +265,36 @@ test('signing out returns to the sign-in page', async () => {
   await openAccount()
   fireEvent.click(await screen.findByRole('menuitem', { name: 'Sign out' }))
   await waitFor(() => expect(screen.getByRole('heading', { name: /^Sign in to/ })).toBeInTheDocument())
+})
+
+/** The saved Home copies of two users of this server, one of another server, and a search of the person who leaves. */
+const savedCopies = () => {
+  const doc = JSON.stringify({ v: 1, at: Date.now(), fixed: {}, shelves: [], deferred: {} })
+  for (const key of [`${location.origin}:u2`, `${location.origin}:u7`, 'https://other.test:u2']) localStorage.setItem(`kow.home.copy:${key}`, doc)
+  localStorage.setItem('kow.recentSearches', JSON.stringify(['dune']))
+}
+const left = () => ({ copies: Object.keys(localStorage).filter((k) => k.startsWith('kow.home.copy:')), searches: localStorage.getItem('kow.recentSearches') })
+
+test('signing out removes every saved Home copy of this server and the recent searches, and no other server\'s copy', async () => {
+  savedCopies()
+  moss({ 'GET /api/v1/auth/me': () => json(200, viewer), 'POST /api/v1/auth/logout': () => new Response(null, { status: 204 }) })
+  renderAt('/')
+  await openAccount()
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Sign out' }))
+  await waitFor(() => expect(screen.getByRole('heading', { name: /^Sign in to/ })).toBeInTheDocument())
+  expect(left()).toEqual({ copies: ['kow.home.copy:https://other.test:u2'], searches: null })
+})
+
+test('moss answering 401 to a live session removes them the same way', async () => {
+  savedCopies()
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url.endsWith('/api/v1/auth/me')) return json(200, viewer)
+    if (url.includes('/api/v1/continue-watching')) return json(401, { error: { code: 'unauthenticated', message: 'session ended' } })
+    return seriesFixtureAnswer(url) ?? json(200, { items: [] })
+  }))
+  renderAt('/')
+  await waitFor(() => expect(screen.getByRole('heading', { name: /^Sign in to/ })).toBeInTheDocument())
+  expect(left()).toEqual({ copies: ['kow.home.copy:https://other.test:u2'], searches: null })
 })
 
 

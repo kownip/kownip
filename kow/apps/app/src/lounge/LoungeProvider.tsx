@@ -1,11 +1,10 @@
 // Puts the page in a room: one socket, one driver, and the lounge transport for the player.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { playbackEngine } from '../player/engine'
-import { TransportContext, createLocalTransport, type TransportFactory } from '../player/transport'
+import { SyncContext, type RoomSync } from '../player/transport'
 import { Clock, now } from './clock'
 import { Driver } from './driver'
 import { resolveJoinPrompt, sameId } from './roster'
-import { createLoungeTransport } from './loungeTransport'
 import { helloFrame, type ClientMsg, type Id, type Member, type Room } from './protocol'
 import { LoungeSocket } from './socket'
 import { LoungeContext, type Lounge } from './useLounge'
@@ -21,13 +20,14 @@ export interface LoungeProviderProps {
   children: ReactNode
 }
 
-// Until the socket exists the player gets a transport that does nothing, never the solo one.
-const idle: TransportFactory = () => ({
-  play: () => Promise.resolve(),
-  pause: () => {},
-  seek: () => {},
-  skip: () => 0,
-})
+// Until the socket exists the player gets a room that does nothing, never the solo player.
+const idle: RoomSync = {
+  attach: () => {},
+  userPlay: () => Promise.resolve(),
+  userPause: () => {},
+  userSeek: () => {},
+  userSkip: () => 0,
+}
 
 export function LoungeProvider({ url, deviceId, passOnly: passOnlyProp, onUnauthenticated, children }: LoungeProviderProps) {
   const [driver, setDriver] = useState<Driver | null>(null)
@@ -101,7 +101,7 @@ export function LoungeProvider({ url, deviceId, passOnly: passOnlyProp, onUnauth
       },
     }
     socket.connect()
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- the runtime exists only after mount
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a driver starts timers and listeners when it is made, so only an effect, which disposes of it, can make it
     setDriver(d)
     return () => {
       d?.dispose()
@@ -126,7 +126,6 @@ export function LoungeProvider({ url, deviceId, passOnly: passOnlyProp, onUnauth
   }, [url, deviceId])
 
   const send = useCallback((msg: ClientMsg) => { driver?.send(msg) }, [driver])
-  const factory = useMemo(() => (driver ? createLoungeTransport(driver) : idle), [driver])
   const joinPrompt = useMemo(() => resolveJoinPrompt(joinIds, members), [joinIds, members])
   const passOnly = passOnlyProp ?? members.find((m) => m.id === memberId)?.own_access === false
   const value = useMemo<Lounge | null>(() => (!url ? null : {
@@ -146,7 +145,7 @@ export function LoungeProvider({ url, deviceId, passOnly: passOnlyProp, onUnauth
 
   return (
     <LoungeContext.Provider value={value}>
-      <TransportContext.Provider value={url ? factory : createLocalTransport}>{children}</TransportContext.Provider>
+      <SyncContext.Provider value={url ? (driver ?? idle) : null}>{children}</SyncContext.Provider>
     </LoungeContext.Provider>
   )
 }

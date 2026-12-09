@@ -4,66 +4,12 @@ import type { Clock } from './clock'
 import { END_MARGIN, LAND_BUFFER, READY_TOL, expectedPosition, initialState, step, type Effect, type LocalPlayer, type State } from './controller'
 import type { ClientMsg, GateState, Id, Member, Room, ServerMsg } from './protocol'
 import { mediaFailure } from '../player/mediaError'
+import { writeStored } from '@kow/shared'
 import { loungePrefs } from './prefs'
 import { seekTo } from '../player/time'
 import { elementMs, hasTimelineOffset, roomMs, timelineOffsetMs } from '../player/timelineOffset'
-
-export const STEP_MS = 500
-export const REPORT_MS = 5000
-export const STALL_MS = 500
-export const HOLD_MS = 2000 // after a user command, wait for the server before the controller corrects
-const EARLY_MS = 20 // setTimeout gets this close, then requestAnimationFrame
-const EXPECT_MS = 1000
-const HAVE_METADATA = 1
-const HAVE_CURRENT_DATA = 2
-const HAVE_FUTURE_DATA = 3
-// An element that is paused, has metadata and no buffered range this long has not started to load by
-// itself (native HLS in iOS Safari loads media only after play(); hls.js loads without it).
-const IDLE_MS = 1000
-const STUCK_PROBE_TIMEOUT = 8000 // a probe of an unloaded element must fetch segments first
-const STUCK_MS = 4000 // an element that should play has no frame data this long: ask for a tap
-const MEDIAN = 5
-const MAX_DISPLAY_LEAD = 100 // ms; a display time further from the callback than this is not trusted
-const RESIDUAL_WAIT = 1000 // after the first frame, before the start error is read
-const MAX_PLAY_DELAY = 1000
-// A start can come early too (native HLS in iOS Safari: 20 to 30 ms): then play() is called after the room's start.
-const MIN_PLAY_DELAY = -100
-// The first start on an element has no learned play delay: engines differ by 80 ms or more (hls.js late, native
-// early), and one tolerance for all starts would leave guests apart by that much. Later starts use START_TOL.
-export const FIRST_START_TOL = 30
-// A new element on a device that has measured a play delay already (the next title of a room): the delay is known, so
-// what is left of the error is the element's own cold start, and a smaller one is worth a re-land. Without this a
-// second title kept up to 30 ms of error on each device, and two devices could end 40 ms apart.
-export const LEARNED_START_TOL = 15
-// Where the play delay starts, before this device has measured one. Measured first-start errors with a
-// zero delay: hls.js 63 to 95 ms late (its media clock starts after play()); native HLS 11 to 29 ms early.
-// The first measured start replaces the seed.
-export const HLSJS_PLAY_DELAY = 70
-export const NATIVE_PLAY_DELAY = -15
-const PROBE_TIMEOUT = 2000 // the warm-up gives up after this and the element counts as warm
-// Inaudible (-60 dB) but not zero: at volume 0 or muted the browser does not start its audio output, and
-// that start (about 100 ms) then lands on the first real play. Measured: first start error 135-146 ms
-// after a muted or volume-0 probe, 56-58 ms after this one.
-const PROBE_VOLUME = 0.001
-const PROBE_PLAY = 0.4 // seconds of media the probe plays: the decoder is warm after some frames, not the first
-const PROBE_SETTLE = 500 // without frame callbacks (hidden tab), pause this long after 'playing'
-
-interface Probe {
-  el: HTMLVideoElement
-  time: number // element time to return to
-  muted: boolean
-  volume: number
-  startedAt: number
-  timeout: ReturnType<typeof setTimeout>
-  settle: ReturnType<typeof setTimeout> | null
-  frame: number | null
-  mutedRetry: boolean
-  loading: boolean // the element had not loaded by itself: a refusal means it cannot be started
-}
-
-const hidden = (): boolean => typeof document !== 'undefined' && document.visibilityState === 'hidden'
-
-export type StreamKind = 'remux' | 'transcode'
+import { Average, EVENTS, type FrameMeta, type Probe, type StreamKind, type VideoFrameElement, hidden, seekAverage, seekKey, takesRate } from './driverSupport'
+import { EARLY_MS, EXPECT_MS, FIRST_START_TOL, HAVE_CURRENT_DATA, HAVE_FUTURE_DATA, HAVE_METADATA, HLSJS_PLAY_DELAY, HOLD_MS, IDLE_MS, LEARNED_START_TOL, MAX_DISPLAY_LEAD, MAX_PLAY_DELAY, MEDIAN, MIN_PLAY_DELAY, NATIVE_PLAY_DELAY, PROBE_PLAY, PROBE_SETTLE, PROBE_TIMEOUT, PROBE_VOLUME, REPORT_MS, RESIDUAL_WAIT, STALL_MS, STEP_MS, STUCK_MS, STUCK_PROBE_TIMEOUT } from './driverTiming'
 
 export interface DriverSocket {
   send(msg: ClientMsg): boolean
@@ -76,62 +22,6 @@ export interface DriverListeners {
   onCannotSync?: () => void
   onMessage?: (msg: ServerMsg) => void // after the driver has taken the room and members
   onInPlace?: (inPlace: boolean) => void // the element shows the room: at its position, and playing when the room plays
-}
-
-// A running average over the last few samples, seeded with one value.
-class Average {
-  private values: number[]
-  private seeded = true
-  constructor(seed: number, private readonly keep = 5, private readonly replaceSeed = false) {
-    this.values = [seed]
-  }
-  add(v: number): void {
-    if (this.replaceSeed && this.seeded) this.values = []
-    this.seeded = false
-    this.values.push(v)
-    if (this.values.length > this.keep) this.values.shift()
-  }
-  get value(): number {
-    return this.values.reduce((a, b) => a + b, 0) / this.values.length
-  }
-}
-
-const EVENTS = [
-  'play', 'pause', 'seeking', 'seeked', 'canplay', 'playing', 'waiting',
-  'loadeddata', 'loadstart', 'emptied', 'error', 'progress',
-] as const
-
-// Some players (TV browsers) keep their own playback rate. Tried once per element, before the rate is needed.
-function takesRate(el: HTMLVideoElement): boolean {
-  try {
-    el.playbackRate = 1.01
-    const ok = Math.abs(el.playbackRate - 1.01) < 0.001
-    el.playbackRate = 1
-    return ok
-  } catch {
-    return false
-  }
-}
-
-// The seek estimate is learned per device and kept: the first landing of the next room uses it, not the seed.
-const SEEK_KEY = 'kownip.lounge.seekMs.'
-function seekAverage(kind: StreamKind, seed: number): Average {
-  let v = seed
-  try {
-    const n = Number(localStorage.getItem(SEEK_KEY + kind))
-    if (Number.isFinite(n) && n > 0) v = n
-  } catch { /* blocked storage keeps the seed */ }
-  return new Average(v, 5, true)
-}
-
-interface FrameMeta {
-  mediaTime: number
-  expectedDisplayTime?: number
-}
-
-type VideoFrameElement = HTMLVideoElement & {
-  requestVideoFrameCallback?: (cb: (now: number, meta: FrameMeta) => void) => number
-  cancelVideoFrameCallback?: (id: number) => void
 }
 
 export class Driver implements EventListenerObject {
@@ -591,7 +481,7 @@ export class Driver implements EventListenerObject {
     const avg = this.seekEstimate[this.kind]
     avg.add(this.clock.now() - this.seekStart)
     this.seekStart = null
-    try { localStorage.setItem(SEEK_KEY + this.kind, String(Math.round(avg.value))) } catch { /* storage blocked */ }
+    writeStored(seekKey(this.kind), avg.value)
   }
 
   private firstFrame(): void {

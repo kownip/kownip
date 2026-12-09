@@ -1,5 +1,5 @@
 import { useRef, type KeyboardEvent, type PointerEvent } from 'react'
-import type { SizeLimits } from '../api/client'
+import type { SizeLimits } from '../api/queries/qualities'
 import './SizeSlider.css'
 
 /** The track ends here, in MB per minute. A maximum or preferred size at the end means no limit. */

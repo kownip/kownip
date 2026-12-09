@@ -41,7 +41,6 @@
 .sr-group select:disabled, .sr-group input:disabled { opacity: 0.5; }
 .sr-check { display: inline-flex; align-items: center; gap: 8px; margin-right: 16px; cursor: pointer; }
 .sr-check[data-off] { opacity: 0.5; cursor: default; }
-.sr-online { margin: 0; }
 
 /* Phone: the top bar's field is the search field (PhoneChrome), so the page keeps only Advanced and the view toggle. */
 @media (max-width: 760px) {

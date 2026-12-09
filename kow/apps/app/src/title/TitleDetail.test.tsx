@@ -7,14 +7,15 @@ import { PlayContext, type PlayFn } from '../player/context'
 import { SessionContext, type LoungeSession } from '../lounge/session'
 import { LoungeContext, type Lounge } from '../lounge/useLounge'
 import { expectWire, makeLounge, makeMember, makeRoom } from '../lounge/testing'
-import { TitleDetail, episodeMenu, type LoadedTitle } from './TitleDetail'
-import { loadEpisode, loadSeriesEpisodes, loadSeriesProgress } from './api'
+import { TitleDetail } from './TitleDetail'
+import { episodeMenu } from './detail/EpisodeRow'
+import { type LoadedTitle, loadEpisode, loadSeriesEpisodes, loadSeriesProgress } from '../queries/titleCalls'
 import { resetWarmed } from '../fast-start/warm'
 
-vi.mock('./api', async (importOriginal) => ({
-  ...(await importOriginal<typeof import('./api')>()),
+vi.mock('../queries/titleCalls', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('../queries/titleCalls')>()),
   loadSeriesEpisodes: vi.fn(async () => ({
-    seasons: [{ number: 1, title: 'Season 1' }],
+    seasons: [{ number: 1, title: 'Season 1', episode_count: 1, available_count: 1 }],
     items: [
       { id: 'e1', series_id: 's1', season_number: 1, number: 1, title: 'Pilot', availability: 'available', playable: true, files: [] },
       { id: 'e2', series_id: 's1', season_number: 1, number: 2, title: 'Second', availability: 'available', playable: true, files: [] },
@@ -35,7 +36,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); resetWarmed() })
 
 const movie = { kind: 'movie', movie: { id: 'm1', library_id: 'l1', title: 'Dune', year: 2021, genres: [], runtime_s: 7000, files: [{ id: 'f1', playable: true, tracks: [] }], spoken_languages: [], production_companies: [], production_countries: [], keywords: [], ratings: [] } } as unknown as LoadedTitle
-const series = { kind: 'series', series: { id: 's1', library_id: 'l1', title: 'Ashfall', year: 2024, genres: [], seasons: [{ id: 'se1', number: 1 }], ratings: [] } } as unknown as LoadedTitle
+const series = { kind: 'series', series: { id: 's1', library_id: 'l1', title: 'Ashfall', year: 2024, genres: [], seasons: [{ id: 'se1', number: 1, cast: [], crew: [] }], ratings: [] } } as unknown as LoadedTitle
 
 const sam = makeMember({ id: 'u2:d2', user_id: 'u2', name: 'Sam' })
 const inRoom = (room = {}, me = makeMember()) => makeLounge({ room: makeRoom(room), memberId: me.id, members: [me, sam], send: vi.fn(expectWire) })
@@ -167,9 +168,9 @@ test('a viewer gets no title actions in More', async () => {
 /* ---- phone width (760px and below) ---- */
 
 const phoneWidth = () => vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query.includes('max-width'), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
-const twoSeasons = { kind: 'series', series: { id: 's1', library_id: 'l1', title: 'Ashfall', year: 2024, genres: ['Drama'], seasons: [{ id: 'se1', number: 1 }, { id: 'se2', number: 2 }], ratings: [] } } as unknown as LoadedTitle
+const twoSeasons = { kind: 'series', series: { id: 's1', library_id: 'l1', title: 'Ashfall', year: 2024, genres: ['Drama'], seasons: [{ id: 'se1', number: 1, cast: [], crew: [] }, { id: 'se2', number: 2, cast: [], crew: [] }], ratings: [] } } as unknown as LoadedTitle
 const guide = {
-  seasons: [{ number: 1, title: 'Season 1' }, { number: 2, title: 'Season 2' }],
+  seasons: [{ number: 1, title: 'Season 1', episode_count: 1, available_count: 1 }, { number: 2, title: 'Season 2', episode_count: 1, available_count: 1 }],
   items: [
     { id: 'e1', series_id: 's1', season_number: 1, number: 1, title: 'Pilot', overview: 'It starts.', air_date: '2024-01-02', runtime_s: 2700, availability: 'available', playable: true, files: [{ id: 'fe1', playable: true, tracks: [] }] },
     { id: 'e2', series_id: 's1', season_number: 1, number: 2, title: 'Second', availability: 'available', playable: true, files: [] },
@@ -286,16 +287,16 @@ test('phone: the episode sheet offers every action of the wide screen episode me
   }
 })
 
-test('phone: the title header has the Play row, then labelled round actions in one row', async () => {
+test('phone: the title header has the Play row, then labelled round actions in one row, and no empty More', async () => {
   phoneWidth()
   vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
   mount(twoSeasons, null)
   const row = await screen.findByRole('group', { name: 'Title actions' })
   const acts = row.querySelectorAll('.la-act')
-  expect(acts.length).toBeGreaterThanOrEqual(2)
+  expect(acts.length).toBeGreaterThanOrEqual(1)
   for (const act of acts) expect(act.querySelector('.la-label')?.textContent?.trim(), act.getAttribute('aria-label') ?? '').toBeTruthy()
-  expect(within(row).getByRole('button', { name: 'My list' })).toHaveTextContent('Watchlist')
-  expect(within(row).getByRole('button', { name: 'More' })).toBeInTheDocument()
+  expect(within(row).queryByRole('button', { name: 'My list' })).toBeNull()
+  expect(within(row).queryByRole('button', { name: 'More' })).toBeNull()
 })
 
 test('phone: a part watched episode shows its progress and time left once, inside Resume', async () => {
@@ -397,7 +398,7 @@ function monitoringServer({ is_admin = true, fail = false, series = true } = {})
   const calls: Call[] = []
   let flags = {
     id: 's1', monitored: series,
-    seasons: [{ id: 'se1', series_id: 's1', number: 1, monitored: true }, { id: 'se2', series_id: 's1', number: 2, monitored: false }],
+    seasons: [{ id: 'se1', series_id: 's1', number: 1, cast: [], crew: [], monitored: true }, { id: 'se2', series_id: 's1', number: 2, cast: [], crew: [], monitored: false }],
     episodes: [
       { id: 'e1', series_id: 's1', season_id: 'se1', season: 1, number: 1, monitored: true },
       { id: 'e2', series_id: 's1', season_id: 'se1', season: 1, number: 2, monitored: false },
@@ -494,7 +495,7 @@ test('phone: an administrator finds the title actions at the top of More, in the
   mount(twoSeasons, null)
   await waitFor(() => expect(fetch).toHaveBeenCalled())
   let menu = await openMore()
-  await waitFor(() => expect(menuLabels(menu)).toEqual(['Search Monitored', 'Manage Episodes', 'History', 'Series Monitoring', 'Edit', 'Delete', 'Mark all watched', 'Refresh metadata']))
+  await waitFor(() => expect(menuLabels(menu)).toEqual(['Search Monitored', 'Manage Episodes', 'History', 'Series Monitoring', 'Edit', 'Delete']))
   expect(menu.querySelectorAll('[role="separator"]').length).toBeGreaterThanOrEqual(3)
   // A click opens the same dialog as on the desktop.
   fireEvent.click(within(menu).getByRole('menuitem', { name: 'History' }))
@@ -525,7 +526,8 @@ test('phone: a viewer gets no title actions in More', async () => {
   mount(twoSeasons, null)
   await waitFor(() => expect(fetch).toHaveBeenCalled())
   const menu = await openMore()
-  expect(menuLabels(menu)).toEqual(['Mark all watched', 'Refresh metadata'])
+  expect(within(menu).getAllByRole('menuitemcheckbox').map((item) => item.textContent?.trim())).toEqual(['Download overview'])
+  expect(within(menu).queryAllByRole('menuitem')).toEqual([])
 })
 
 /* ---- Download: moss signs a link to the file, and an anchor click saves it ---- */
@@ -625,15 +627,6 @@ test('with title open off, opening a title does not warm', async () => {
   expect(warms).toEqual([])
 })
 
-test('a demo title asks nothing', async () => {
-  const warms = stubFastStart({ hover: true, title_open: true })
-  mount({ kind: 'movie', movie: { ...(movie as { movie: object }).movie, id: 't1' } } as unknown as LoadedTitle, null)
-  await screen.findByRole('button', { name: /^Play/ })
-  await new Promise((resolve) => setTimeout(resolve, 50))
-  expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith('/api/v1/fast-start'))).toBe(false)
-  expect(warms).toEqual([])
-})
-
 test('the breadcrumb library name links to the library page', async () => {
   mount(movie, null)
   const link = await screen.findByRole('link', { name: 'Films' })
@@ -652,4 +645,25 @@ test('the episode menu ends with Details and Download, below the searches', () =
     searches: [{ label: 'Search', onSelect: vi.fn() }, { label: 'Manual Search…', onSelect: vi.fn() }] })
   expect(entries.map((e) => (e === 'separator' ? '—' : 'label' in e ? e.label : '?'))).toEqual(
     ['Play from beginning', 'Mark watched', '—', 'Search', 'Manual Search…', '—', 'Details…', 'Download'])
+})
+
+/** jsdom has no layout: the width of a row's actions is a function of how many labels are folded away. */
+function widenActionsBy(rowWidth: number, widths: number[]) {
+  const fold = (el: HTMLElement) => Number(el.dataset.fold ?? 0)
+  const scroll = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockImplementation(function (this: HTMLElement) { return this.classList.contains('td-acts') ? widths[fold(this)]! : 0 })
+  const client = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (this: HTMLElement) { return this.classList.contains('td-acts') ? rowWidth : 0 })
+  onTestFinished(() => { scroll.mockRestore(); client.mockRestore() })
+}
+
+test.each([
+  ['fits as it is', 500, '0'],
+  ['folds Details first', 450, '1'],
+  ['then Subtitles', 380, '2'],
+  ['then Play', 320, '3'],
+  ['stops at the last fold when nothing fits', 100, '3'],
+])('wide: a selected episode row %s', async (_name, rowWidth, fold) => {
+  vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
+  widenActionsBy(rowWidth, [480, 430, 360, 300])
+  mount(twoSeasons, null)
+  await waitFor(() => expect(document.querySelector('.td-ep.is-sel .td-acts')).toHaveAttribute('data-fold', fold))
 })

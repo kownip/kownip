@@ -2,8 +2,7 @@
    saving, which was just saved (the "Saved" stamp), and moss's refusal under the field it names. `onSaved` runs after
    each save that moss accepts, for a page that shows state the change can move (the mount's state). */
 import { useEffect, useState } from 'react'
-import { usePatchSettings } from '../api/hooks'
-import type { SettingValue } from '../api/client'
+import { usePatchSettings, type SettingValue } from '../api/queries/settings'
 import { refusedField } from './otherAppsModel'
 
 export function useSettingSaver({ onSaved }: { onSaved?: (key: string) => void } = {}) {

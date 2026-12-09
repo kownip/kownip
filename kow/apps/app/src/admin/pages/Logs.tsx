@@ -12,15 +12,15 @@ import {
   TextInput,
   copyText,
   downloadText,
-  getConfig,
   tabPanelId,
   useErrorToast, EmptyState, PageHeader
 } from '@kow/shared'
-import { EMPTY_FILTER, useLogFile, useLogFiles, useLogStatus, useLogs, type LogFilter, type LogRow } from '../api/diagnostics'
-import { usePatchSettings } from '../api/hooks'
+import { EMPTY_FILTER, logFileHref, useLogFile, useLogFiles, useLogStatus, useLogs, type LogFilter, type LogRow } from '../api/queries/logs'
+import { usePatchSettings } from '../api/queries/settings'
 import { DataTable, type DataTableColumn } from '../components/DataTable'
 import { Pagination } from '../components/Pagination'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
+import { ADMIN_TABLES } from '../storageKeys'
 import { Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
 import { bytes, levelLabel, rowTime, statusLines } from './logsModel'
 import '../components/ListPage.css'
@@ -117,7 +117,7 @@ function LogStatusPanel() {
 }
 
 type ColumnId = 'time' | 'level' | 'message' | 'request' | 'priority' | 'target' | 'job'
-const TABLE_STORE = localStorageTablePrefs('kow.logs.table')
+const TABLE_STORE = localStorageTablePrefs(ADMIN_TABLES.logs)
 const DEFAULT_HIDDEN: ColumnId[] = ['priority', 'target', 'job']
 const HEADERS: Record<Exclude<ColumnId, 'message'>, string> = {
   time: 'Time', level: 'Level', request: 'Request id', priority: 'Priority', target: 'Source', job: 'Job',
@@ -350,7 +350,7 @@ function FilesView() {
               <button type="button" className="btn" aria-pressed={open === f.name} onClick={() => setOpen(open === f.name ? undefined : f.name)}>
                 {open === f.name ? 'Hide' : 'View'}
               </button>
-              <a className="btn" href={`${getConfig().apiBase}/api/v1/admin/logs/files/${encodeURIComponent(f.name)}?download=1`} download={f.name}>
+              <a className="btn" href={logFileHref(f.name)} download={f.name}>
                 Download
               </a>
             </span>

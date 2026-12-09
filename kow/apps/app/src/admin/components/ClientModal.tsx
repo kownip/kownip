@@ -1,14 +1,13 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
-import { ApiError, Drawer, ExternalIcon, FolderIcon, KownipWordmark, Segmented, SettingsIcon } from '@kow/shared'
-import {
-  CLIENT_KINDS, clientEngineName, kindInfo, useCheckClientDependents, useDeleteClient, useSaveClient, useTestClient,
-  type ClientDependents, type ClientKind, type DependentsChoice, type DownloadClient, type DownloadClientInput, type DownloadClientTestResult,
-} from '../api/acquisition'
+import { ApiError, Drawer, ExternalIcon, KownipWordmark, Segmented, SettingsIcon } from '@kow/shared'
+import { clientEngineName, kindInfo, useCheckClientDependents, useDeleteClient, useSaveClient, useTestClient, type ClientDependents, type ClientKind, type DependentsChoice, type DownloadClient, type DownloadClientInput, type DownloadClientTestResult } from '../api/queries/downloadClients'
 import { ClientDependentsDialog, dependentsOf, hasDependents, type DependentsAction } from './ClientDependentsDialog'
 import { DEFAULT_CONNECTIONS, FAST_START_FIELDS, FastStartGroup, fastStartErrors, useFastStartFields } from './ClientFastStart'
+import { CLIENT_SECRET_UNREADABLE_TEXT } from '../../queries/releases'
 import { Field, FormGroup, FormNotice, FormSections, ToggleList, ToggleRow, type FormSection } from './ModalForm'
 import { ENGINE_DETAILS } from './downloadEngineDetails'
 import './AcquisitionForms.css'
+import { ENGINE_ABOUT, ENGINE_WHAT, type Engine, EngineLogo, NATIVE_DETAILS, type Protocol, enginesFor, needsOf } from './ClientEngines'
 
 interface ClientModalProps {
   /** The client being edited; omit to add one. */
@@ -19,80 +18,20 @@ interface ClientModalProps {
 
 interface Refusal { field?: string; text: string }
 
-type Protocol = 'torrent' | 'usenet'
 /** The Usenet engine's article check: every article, or about 5 %. */
 type Verify = NonNullable<DownloadClientInput['verify']>
+
 /** The Usenet engine's action when a health check finds missing articles twice. */
 type OnUnhealthy = NonNullable<DownloadClientInput['on_unhealthy']>
+
 /** Whether a broken Usenet file is first rebuilt from the release's PAR2 files. */
 type Repair = NonNullable<DownloadClientInput['repair']>
+
 /** What kownip does when a finished download cannot be imported: wait for an admin, or search for another release. */
 type OnImportFailure = NonNullable<DownloadClientInput['on_import_failure']>
-/** The engine choice: a client kind, or kownip's on-demand engine (the built-in kind of the protocol, `on_demand`). */
-type Engine = ClientKind | 'on_demand'
-
-/** What each engine does, in one line. */
-const ENGINE_ABOUT: Partial<Record<Engine, string>> = {
-  usenet_blackhole: 'kownip writes the .nzb file to a folder that another program watches.',
-  torrent_blackhole: 'kownip writes the .torrent file to a folder that another program watches.',
-}
-
-const NATIVE_DETAILS = {
-  torrent: {
-    engineAbout: 'The kownip server downloads the full torrent from peers. When the download finishes, the server imports the media files into your library.',
-    davAbout: 'The kownip server adds a stream link to your library after it reads the torrent metadata. When you play or seek, it fetches the required pieces from peers.',
-    project: 'librqbit',
-    url: 'https://github.com/ikatson/rqbit',
-    technology: 'a Rust BitTorrent library that finds peers, downloads pieces, and checks them against the torrent’s hashes.',
-    storage: 'The kownip server saves the .torrent metadata and stream links. Playback can leave downloaded pieces on disk for reuse.',
-  },
-  usenet: {
-    engineAbout: 'The kownip server reads the .nzb and downloads the full release from your Usenet provider. When the download finishes, the server imports the media files into your library.',
-    davAbout: 'The kownip server reads the .nzb and checks the file layout before adding stream links to your library. Playback fetches the required articles from your Usenet provider.',
-    project: 'InfiniDysk',
-    url: 'https://github.com/infinidysk/infinidysk',
-    technology: 'a set of Rust libraries that read NZBs, map Usenet articles to files, and fetch articles from your provider over NNTP.',
-    storage: 'The kownip server saves the .nzb, file layout, and stream links. During playback, it buffers the articles in memory. The media stays with your Usenet provider as Usenet articles.',
-  },
-}
-
-/** What the engine is: what an engine does, for the Engine heading on the settings step. */
-const ENGINE_WHAT = 'The program that downloads the releases kownip picks.'
-
-function enginesFor(protocol: Protocol): { native: Engine[]; external: Engine[] } {
-  const kinds = CLIENT_KINDS.filter((kind) => kind.protocol === protocol)
-  return {
-    native: [...kinds.filter((kind) => kind.builtin).map((kind) => kind.value), 'on_demand'],
-    external: kinds.filter((kind) => !kind.builtin).map((kind) => kind.value),
-  }
-}
-
-function EngineLogo({ engine, size }: { engine: Engine; size: 'sm' | 'md' | 'lg' }) {
-  const onDemand = engine === 'on_demand'
-  const native = onDemand ? 'dav' : kindInfo(engine).builtin ? 'engine' : undefined
-  const logo = onDemand ? undefined : ENGINE_DETAILS[engine]?.logo
-  return (
-    <span className="acq-logo" data-size={size} data-native={native} aria-hidden="true">
-      {native ? <span className="acq-native-mark" /> : logo ? <img src={logo} alt="" /> : <FolderIcon />}
-    </span>
-  )
-}
-
-function needsOf(kind: ClientKind): string[] {
-  const details = ENGINE_DETAILS[kind]
-  if (details) return [`Install and run ${kindInfo(kind).label} yourself.`, ...details.needs]
-  if (kind === 'usenet') return ["Your provider's host and port", 'Your provider user name and password']
-  if (kindInfo(kind).folders) {
-    return [
-      'Install and run a separate download client that supports a watch folder.',
-      'A watch folder the other program reads',
-      'The folder it puts finished downloads in',
-    ]
-  }
-  return []
-}
 
 type SectionKey = 'connection' | 'faststart' | 'downloads' | 'cleanup'
+
 /** The section of each field moss can refuse, so a refusal opens it. Name, kind and engine are always in view. */
 const SECTION_OF: Record<string, SectionKey> = {
   host: 'connection', port: 'connection', url_base: 'connection', username: 'connection', secret: 'connection',
@@ -598,6 +537,7 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
   return (
     <Drawer title={title} onClose={onClose} variant="modal" className="acq-form-modal acq-client-modal" footer={footer}>
       <form id={formId} className="mform" onSubmit={submit} aria-label={title}>
+        {client?.secret_problem === 'secret_unreadable' && <FormNotice tone="warning">{CLIENT_SECRET_UNREADABLE_TEXT}</FormNotice>}
         <div ref={stepRef} key={step} className="acq-step" data-moved={moved}>
           {step === 'engine'
             ? pick

@@ -1,5 +1,5 @@
 import { useId, useState, type FormEvent } from 'react'
-import { PASSWORD_MIN, USERNAME_RULE, useCreateUser, useUpdateUser, type Role, type User } from '../api/users'
+import { PASSWORD_MIN, USERNAME_RULE, useCreateUser, useUpdateUser, type Role, type User } from '../api/queries/users'
 import { ConfirmDialog, Drawer, Switch } from '@kow/shared'
 import {
   PASSWORD_HINT,

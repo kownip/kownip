@@ -4,7 +4,8 @@
 import { useId, useState, type KeyboardEvent } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import { CloseIcon, TextInput } from '@kow/shared'
-import { MAX_TAGS, TAGS_KEY, loadTags, normalizeTag, tagProblem } from './titleAdmin'
+import { MAX_TAGS, normalizeTag, tagProblem } from './titleAdmin'
+import { tagsQuery } from '../queries/titleAdmin'
 
 /** The most suggestions shown at one time. */
 const SUGGESTIONS = 8
@@ -23,7 +24,7 @@ export function TagField({ label, value, onChange, text, onText, error, known: g
 }) {
   const uid = useId()
   const [problem, setProblem] = useState<string | null>(null)
-  const inUse = useQuery({ queryKey: TAGS_KEY, queryFn: loadTags, retry: false, staleTime: 30_000, enabled: !given })
+  const inUse = useQuery({ ...tagsQuery(), enabled: !given })
   const typed = normalizeTag(text)
   const suggestions = (given ?? inUse.data?.items.map((t) => t.name) ?? [])
     .filter((name) => !value.includes(name) && name.includes(typed))

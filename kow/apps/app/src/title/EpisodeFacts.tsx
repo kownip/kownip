@@ -20,8 +20,7 @@ export function fileRows(file: VideoFile): [string, string][] {
 
 /** The URL of a person's photo, sized for the discs (the largest is 96px, so 320 covers high-density screens). */
 function photoSrc(p: Person): string | undefined {
-  const src = posterSrc(p.photo, getConfig().apiBase)
-  return src && `${src}?w=320`
+  return posterSrc(p.photo, getConfig().apiBase, 320)
 }
 
 /** One row of people that scrolls sideways: a disc with the photo (or initials), the name, then the character. Its

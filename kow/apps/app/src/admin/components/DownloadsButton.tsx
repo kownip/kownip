@@ -4,14 +4,14 @@
 // way to the full page.
 import { useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { ChevronIcon, DotsIcon, DownloadIcon, Drawer, Menu, TrashIcon } from '@kow/shared'
-import { useQueue } from '../api/acquisition'
-import { progress, providerWait, queueEta, queueStatus, useQueueRemove } from '../pages/AcquisitionDownloads'
+import { useDownloadQueue } from '../api/queries/downloads'
+import { progress, providerWait, queueEta, queueStatus } from '../pages/acquisition/queueModel'
+import { useQueueRemove } from '../pages/acquisition/useQueueRemove'
 import { DOWNLOAD_PATH } from './navItems'
-import { useQualityName } from '../../title/qualityNames'
 import { useNavigate } from '../router'
 import './DownloadsButton.css'
 
-type Entry = NonNullable<ReturnType<typeof useQueue>['data']>['items'][number]
+type Entry = NonNullable<ReturnType<typeof useDownloadQueue>['data']>['items'][number]
 
 /** A download that needs a look: the client reports a failure or a warning, or kownip cannot reach the client. */
 export const needsLook = (e: Entry) => e.live?.status === 'failed' || e.live?.status === 'warning' || !!e.client_error
@@ -47,7 +47,6 @@ function useWidth(inner: RefObject<HTMLElement | null>): number | null {
 }
 
 function QueueRow({ e, onRemove }: { e: Entry; onRemove: () => void }) {
-  const qualityName = useQualityName()
   const live = e.live
   const done = live?.total_bytes && !providerWait(live) ? (live.total_bytes - (live.remaining_bytes ?? 0)) / live.total_bytes : undefined
   const facts = [queueStatus(e), progress(e), queueEta(e) && `${queueEta(e)} left`].filter(Boolean).join(' · ')
@@ -55,7 +54,7 @@ function QueueRow({ e, onRemove }: { e: Entry; onRemove: () => void }) {
     <li className="dl-row" data-look={needsLook(e) || undefined}>
       <div className="dl-text">
         <b>{e.release_title}</b>
-        <span>{[qualityName(e.quality), e.client_name].filter(Boolean).join(' · ')}</span>
+        <span>{[e.quality_name ?? e.quality, e.client_name].filter(Boolean).join(' · ')}</span>
         {done !== undefined && <i className="dl-bar" aria-hidden="true"><i style={{ width: `${Math.floor(done * 100)}%` }} /></i>}
         <span className="dl-facts">{facts}</span>
       </div>
@@ -66,7 +65,7 @@ function QueueRow({ e, onRemove }: { e: Entry; onRemove: () => void }) {
 }
 
 export function DownloadsButton() {
-  const queueQ = useQueue()
+  const queueQ = useDownloadQueue()
   const navigate = useNavigate()
   const removal = useQueueRemove()
   const [open, setOpen] = useState(false)

@@ -376,40 +376,6 @@ The Jobs page uses the same one-button select mode as Libraries: the button ente
 selected, then selects every visible job or clears that selection, and the close/× or Escape leaves
 the mode.
 
-## API docs
-
-`apps/app/src/admin/pages/ApiDocs.tsx` (route `/api-docs`) is a long reading page for the pinned moss
-contract: one scrolling column of sections with a sticky outline beside it. It is not a form or a
-table page, so it has no toolbar: a title, a short header band (spec title, version, servers, the
-pinned-contract note), then the reference itself.
-
-- Data comes from `apps/app/src/admin/api/openapi.json`, a JSON copy of `api/moss-openapi.yaml` written by
-  `npm run gen:docs` (`apps/app/scripts/gen-openapi.mjs`, build-time `js-yaml` only). The page never
-  hand-maintains an endpoint list; a changed spec only needs regenerating, and the JSON is committed
-  like `schema.d.ts`. `resolveJsonModule` is on in `tsconfig.app.json` for that import.
-- The pure logic lives in `pages/apiDocsModel.ts` (collect, group, search, `$ref` resolution with
-  cycle protection and a depth cap, schema flattening) and is unit-tested. The page renders from it.
-- Shape: the right column is every operation in turn, grouped by the last resource noun in the path
-  (Health, Metrics, Dashboard, Libraries, Jobs, Activity, Movies, Series, Episodes, Items, Continue
-  watching, Images, Media), each group under an `h2` and each operation an `article` titled by the spec's
-  `summary`. Methods are not merged: each operation keeps its own section, with its method badge and mono
-  path above the title, plus `admin`/`user`/`ops` and `x-status` badges.
-- Outline: the shared `components/Outline` (`Outline`, two levels: group, then one button per operation,
-  labelled by summary with a mono method badge). It sits in a sticky, independently-scrolling column with the
-  filter box above it. `hooks/useScrollSpy` marks the section under the header (`aria-current="location"`),
-  and a click scrolls to it. The filter hides sections and outline items together.
-- Detail: method badge, mono path, operationId, summary, plain-text paragraphs (no markdown renderer),
-  a parameters table, request body, responses (status + description + schema), and auth. Schemas expand
-  `$ref` inline, indented, with required marks (ink vs muted), arrays, enums, formats, defaults and
-  examples.
-- Deep link: the operation being read lives in the query (`#/api-docs?op=getJob`) and follows the scroll
-  (replace, so back does not walk through every section). Opening a link scrolls to that section. An
-  unknown `op` shows an honest not-found note above the sections.
-- Phone (≤860px): one column; the filter and outline fold into a "Jump to" disclosure above the sections.
-  Long paths and schemas wrap inside their own box; there is no horizontal page scroll.
-- The parameters table is a read-only spec table, not a
-  `DataTable`: it has no sort, selection or row actions, so it scrolls inside its own box instead.
-
 ## Users
 
 `apps/app/src/admin/pages/Users.tsx` is a table page: title row, toolbar, `DataTable`. It answers one question,
@@ -433,7 +399,7 @@ people carry a warning "No access" pill (`.pill.warn`, in `ListPage.css`).
   Created leaves the card and stays in table settings.
 - **Not built yet:** the Roles tab (roles, member counts, the libraries each unlocks; `Tabs` with a `?tab=`
   query, as Settings does) and sign-in. Per-library access is edited from the Libraries drawer.
-- **Data:** real admin routes. `apps/app/src/admin/api/users.ts` joins the server's separate lists (users, roles, each
+- **Data:** real admin routes. `apps/app/src/admin/api/queries/users.ts` joins the server's separate lists (users, roles, each
   user's roles, each library's access) into one `User` shape in a single shared `['directory']` query, so
   `useUsers` and `useRoles` never disagree. Create and update make a second call for roles. "Last seen" shows a
   dash until the server reports it (`MOSS-REQUESTS.md` item 15).
@@ -455,6 +421,24 @@ people carry a warning "No access" pill (`.pill.warn`, in `ListPage.css`).
   Copy and Download; an admin's report adds the server log for the request) and "Send to admin" ("Save as
   issue" for an admin). Send is off when the error has no request id.
 - Branch on `error.code`, never on the message. `describeError` turns any thrown value into the title and text.
+
+## Segments
+
+`apps/app/src/admin/pages/Segments*.tsx` (routes `/segments`, `/segments/settings`, `/segments/series/:id`,
+`/segments/items/:id`, `/segments/files/:id`) show and fix the intro, recap and credits times the player's
+skip buttons use. moss resolves the times; this page only shows them and sends hand edits.
+
+- **Segments:** a search for a series, movie or episode, and the series that have their own rule.
+- **Series:** the scheduled-detection rule (As the library, Always, Never), "Detect now", and per season a
+  bar per episode with a block per segment, chips per kind, and "Detect season".
+- **File:** a panel per kind with the spans in use, the source and how sure it is, and "What each source
+  found". Edit opens a modal (bottom drawer on a phone); saving locks the kind. Lock keeps the current times.
+  Reset drops the hand edit and the lock. "Resolve again" asks moss to choose again; locked kinds stay.
+- **Settings:** the detection switch and timing, each library's mode and daily budget, and the community
+  sources with the data licence line moss sends in `ServerInfo.attributions`.
+- **Colours:** fixed status hues per kind, never `--accent` (it follows the theme). Preview is hollow.
+- **Header actions:** text buttons on a title row go in `.kow-page-actions` (shared `PageHeader.css`): at the right
+  on a wide screen, on their own line under the title on a phone. Icon controls stay on the title line.
 
 ## Issues
 
@@ -801,9 +785,6 @@ change. The admin portal keeps its own frame.
   A page's lead is `PageHeader`'s (or `PageLead`'s where a page has its own title row): the full description on a wide
   screen, the one-sentence `summary` from `PAGE_LEADS` on a phone. Shared leads reserve two lines, or three on intermediate widths, so the next row has a consistent starting
   position. The lead can grow when text wraps further. On Settings the "Saved" stamp sits on the setting's title row at the right.
-- **Header actions** (`HeaderActions`, admin components): up to three show as icon buttons; with more, the two most
-  used (the first two given) stay and the rest go into a "More actions" menu; the settings button is always last.
-  No page has more than three yet.
 
 ## Checking a page
 

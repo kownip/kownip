@@ -1,0 +1,31 @@
+export const IDLE_MS = 3000
+export const SKIP = 10
+/** The loading screen on every way into the player page, however ready the stream already is: the ring turns for one whole
+    turn (`--dur-loop`), then closes into a circle (`--dur-base`) and the play button takes its place. */
+export const TURN_MS = 1100
+export const CLOSE_MS = 220
+/** True for a place where keys type text: a text input, a textarea, a select or editable content. Not the volume slider. */
+export const isTextEntry = (target: EventTarget | null) => {
+  if (!(target instanceof Element)) return false
+  if (target.closest('textarea, select, [contenteditable]:not([contenteditable="false"])')) return true
+  const input = target.closest('input')
+  return !!input && !['range', 'checkbox', 'radio', 'button', 'submit', 'reset', 'color', 'file'].includes(input.type)
+}
+export const ROOM_HOLD_MAX = 15_000 // the longest the loading screen waits for a Lounge Room's sync
+export const FADE_MS = 220 // the picture's fade-in (`--dur-base`), before it starts playing
+export const HOLD_MS = 300 // how long the play button stays over the picture once it is playing, before it bounces out
+export const POP_MS = 380 // the bounce out (`--dur-slow`)
+export const TALLY_MS = 900 // taps closer together than this add up in the skipped total
+export const TALLY_FADE_MS = 220 // the total's fade-out (`--dur-base`)
+export const LATE_MS = 700 // how long a shortcut's animations wait for the controls to come up (`--dur-base`), plus their own time
+
+/** A round glass button: its own pane floating over the picture, never inside another glass. */
+/** Keys that answer with an animation on the controls. */
+export const SHORTCUTS: Record<string, true> = { ' ': true, k: true, j: true, l: true, ArrowLeft: true, ArrowRight: true, m: true, f: true }
+export const PLAYER_KEYS: [string, string][] = [
+  ['?', 'Show keyboard shortcuts'], ['Space / K', 'Play or pause'], ['J / L', 'Back or forward 10 seconds'],
+  ['← / →', 'Back or forward 5 seconds'], ['↑ / ↓', 'Adjust volume'], ['M', 'Mute or unmute'],
+  ['F', 'Fullscreen'], ['A', 'Audio'], ['S', 'Subtitles'], ['V', 'Video quality'],
+  ['I', 'Miniplayer'], ['C', 'AirPlay / Cast'], ['⇧P', 'Previous episode · Coming soon'],
+  ['⇧N', 'Next episode · Coming soon'], ['Esc', 'Close a menu or stop playback'],
+]

@@ -1,12 +1,11 @@
-import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { QueryClientProvider } from '@tanstack/react-query'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { HashRouter, Route, Routes, matchPath, useLocation, useNavigate, type Location } from 'react-router'
-import { AuthPending, AuthProvider, Backdrop, ErrorBoundary, Login, PhoneBarActions, RequireAuth, ShellBar, ToastProvider, useAuth, useTrackOrigin, visibleRailLinks } from '@kow/shared'
+import { AuthPending, AuthProvider, Backdrop, createQueryClient, ErrorBoundary, Login, onSessionEnd, PhoneBarActions, RequireAuth, ShellBar, ToastProvider, useAuth, useTrackOrigin, visibleRailLinks } from '@kow/shared'
 import { AppLayout, SYSTEM_BAR } from './AppShell'
 import { HomePage } from './home/HomePage'
 import { PreferencesPage } from './preferences/PreferencesPage'
 import { DiscoverPage, SearchPage } from './search/SearchPages'
-import { ShortcutsPage } from './shortcuts/ShortcutsPage'
 import { LibrariesPage } from './libraries/LibrariesPage'
 import { TitlePage } from './title/TitlePages'
 import { LibraryPage } from './libraries/LibraryPage'
@@ -14,6 +13,7 @@ import { PlayerProvider } from './player/PlayerHost'
 import { tokensChrome } from './home/TokensChrome'
 import { AdminRoutes, loadAdmin } from './adminChunk'
 import { LoungeRoot } from './lounge/session'
+import { EventStreamProvider } from './events/EventStream'
 import { LoungeBridge } from './lounge/LoungeBridge'
 import { LoungeGate } from './lounge/LoungeGate'
 import { JoinPage } from './lounge/JoinPage'
@@ -27,6 +27,7 @@ import { MorePage, MorePreferencesPage, MoreSystemPage } from './phone/MorePage'
 import { LoungePage } from './lounge/LoungePage'
 import { TitleSheet } from './title/TitleSheet'
 import { closeTitle } from './title/transition'
+import { forgetHomeCopies } from './home/homeCopy'
 import { PHONE_BAR_ACTIONS, usePhoneLayout } from './phone/PhoneChrome'
 
 /** The admin portal is its own chunk: a viewer who never opens /admin never downloads it. Once it is loaded (a
@@ -40,6 +41,7 @@ function AdminEntry() {
     portal does its own gate (it also hosts first-run setup, which cannot be behind a sign-in). */
 export function AppRoutes() {
   useTrackOrigin()
+  useEffect(() => onSessionEnd(forgetHomeCopies), [])
   const { state } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
@@ -146,7 +148,6 @@ export function AppRoutes() {
       <Route element={<RequireAuth><ToastProvider><AppLayout /></ToastProvider></RequireAuth>}>
         <Route path="search" element={<SearchPage />} />
         <Route path="discover/:id" element={<DiscoverPage />} />
-        <Route path="shortcuts" element={<ShortcutsPage />} />
         <Route path="library" element={<LibrariesPage />} />
         <Route path="library/:id" element={<LibraryPage />} />
       </Route>
@@ -166,19 +167,21 @@ export function AppRoutes() {
 }
 
 export function App() {
-  const [client] = useState(() => new QueryClient())
+  const [client] = useState(createQueryClient)
   return (
     <QueryClientProvider client={client}>
       <AuthProvider>
-        <HashRouter useTransitions={false}>
-          <LoungeRoot>
-            <PlayerProvider>
-              {/* The phone top bar's right slot (the account menu; on a phone Lounge Rooms is on the More page) and the header's middle and actions, for the app and the admin portal alike. */}
-              <PhoneBarActions.Provider value={PHONE_BAR_ACTIONS}><ShellBar.Provider value={SYSTEM_BAR}><LoungeBridge><AppRoutes /></LoungeBridge></ShellBar.Provider></PhoneBarActions.Provider>
-              <KeyboardTip />
-            </PlayerProvider>
-          </LoungeRoot>
-        </HashRouter>
+        <EventStreamProvider>
+          <HashRouter useTransitions={false}>
+            <LoungeRoot>
+              <PlayerProvider>
+                {/* The phone top bar's right slot (the account menu; on a phone Lounge Rooms is on the More page) and the header's middle and actions, for the app and the admin portal alike. */}
+                <PhoneBarActions.Provider value={PHONE_BAR_ACTIONS}><ShellBar.Provider value={SYSTEM_BAR}><LoungeBridge><AppRoutes /></LoungeBridge></ShellBar.Provider></PhoneBarActions.Provider>
+                <KeyboardTip />
+              </PlayerProvider>
+            </LoungeRoot>
+          </HashRouter>
+        </EventStreamProvider>
       </AuthProvider>
     </QueryClientProvider>
   )

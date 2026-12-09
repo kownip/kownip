@@ -255,6 +255,8 @@ UI change also needs a browser check at 390px and desktop. Each item also gets i
 - [ ] **K-X7. A "Scheduled" section on the admin Jobs page** (Sonnet). Needs moss M-X1 and a re-pinned spec. Each timed job with
   how often it runs, last run, next run and "Run now", like Sonarr's scheduled tasks. Gate: common gate; tests for a schedule
   that never ran, one with no next run, and a failed "Run now".
+  Branch: perf/optimization-high, worktree: /Users/littlerandom/development/kownip-worktrees/optimization-high/kow
+  Status (2026-12-09): committed with the HTTPS settings section; waits for the merge into main.
 - [ ] **K-C4. Switch on the buttons on the Developer page** (Sonnet). Gate: common gate; both files download from the page.
   Branch: perf/optimization-high, worktree: /Users/littlerandom/development/kownip-worktrees/optimization-high/kow
   Status (2026-12-08): committed and reviewed (`494d55f`). Owed: download both files from a real moss.

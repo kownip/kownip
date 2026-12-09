@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import { ApiError } from '@kow/shared'
-import type { NamingConfig, RenamePreview } from '../api/client'
+import type { NamingConfig, RenamePreview } from '../api/queries/naming'
 import { fromSettings, insertToken, previewSummary, problemsFrom, sameDraft, sortItems, splitPath, toConfig } from './namingModel'
 
 const config: NamingConfig = {

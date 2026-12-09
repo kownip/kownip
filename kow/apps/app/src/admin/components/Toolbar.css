@@ -26,7 +26,7 @@
 .toolbar .bulk .icon-btn[disabled] { opacity: 0.45; cursor: default; background: none; box-shadow: none; }
 .toolbar .bulk .icon-btn[disabled]:hover { background: none; }
 .sel-count { color: var(--faint); font-size: var(--fs-sm); white-space: nowrap; padding: 0 2px; }
-.toolbar .count { flex: none; color: var(--faint); font-size: 15.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.toolbar .count { flex: none; color: var(--faint); font-size: var(--fs-md); font-variant-numeric: tabular-nums; white-space: nowrap; }
 /* Page arrows beside the count: small, quiet, and the left one faces left. */
 .toolbar .lead-pager { display: inline-flex; align-items: center; gap: 2px; margin-left: 10px; }
 .toolbar .lead-pager .icon-btn { width: 28px; height: 28px; }

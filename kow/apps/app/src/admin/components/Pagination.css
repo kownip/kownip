@@ -29,8 +29,6 @@
 .pager-size:hover, .pager-size[aria-expanded="true"] { background: var(--raised); color: var(--text); }
 
 /* The honest note when "Unlimited" hits its defensive cap. */
-.pager-note { margin: 0 0 8px; text-align: center; color: var(--faint); font-size: var(--fs-sm); }
-.pager-note .btn { height: 28px; padding: 0 12px; margin-left: 8px; }
 /* Phone: Prev and Next the same width with the page between them; no page-size menu (a phone shows ten rows). */
 @media (max-width: 760px) {
   .pager { gap: 10px; }

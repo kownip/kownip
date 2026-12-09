@@ -158,18 +158,6 @@ export function addCues(track: AssTrack, cues: AssCue[]): AssTrack {
   return { cues: all, longest: cues.reduce((m, c) => Math.max(m, c.end - c.start), track.longest) }
 }
 
-/** A whole script: its header and the `Dialogue:` lines of its `[Events]` section. */
-export function parseAss(doc: string): AssTrack {
-  let section = ''
-  const dialogue: string[] = []
-  for (const line of lines(doc)) {
-    const head = /^\s*\[([^\]]+)\]\s*$/.exec(line)
-    if (head) section = head[1]!.toLowerCase()
-    else if (section === 'events' && /^dialogue:/i.test(line)) dialogue.push(line)
-  }
-  return addCues(NO_CUES, parseDialogue(parseAssHeader(doc), dialogue))
-}
-
 /** What is on screen at `time`: the words of every cue showing, joined by line breaks, once each (typeset files repeat a
     line on several layers), top and bottom apart. */
 export function activeAt(track: AssTrack, time: number): { bottom: string; top: string } {

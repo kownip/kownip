@@ -1,9 +1,10 @@
 import type { ReactNode } from 'react'
 import { AppLink, Link, libraryPath } from '../router'
 import { ApiError, Panel, SkeletonBar, Surface, Tile, useNow } from '@kow/shared'
-import { type ActivityEvent, type Dashboard as DashboardData, type Job, type Library, type LibraryCounts } from '../api/client'
-import { useDashboard } from '../api/hooks'
+import { type ActivityEvent, type Dashboard as DashboardData, type Job, type LibraryCounts, useDashboard } from '../api/queries/jobs'
+import type { Library } from '../api/queries/libraries'
 import { ProgressBar } from '../components/ProgressBar'
+import { Attributions } from '../components/Attributions'
 import { Rows } from '../components/Rows'
 import { jobStateKey, jobStateLabel, jobTarget, KIND_WORD, progressView } from './jobsModel'
 import { formatBytes } from './librariesModel'
@@ -43,7 +44,7 @@ function uptime(seconds: number): string {
   return `${m}m`
 }
 
-function sum(counts: LibraryCounts[], key: 'files' | 'unprobed' | 'unmatched'): number {
+function sum(counts: LibraryCounts[], key: 'files' | 'unprobed' | 'unmatched' | 'size_bytes'): number {
   return counts.reduce((n, c) => n + c[key], 0)
 }
 
@@ -68,7 +69,7 @@ function pillClass(state: Job['state']): string {
   return 'pill neutral'
 }
 
-const SECTION_NAME = { resources: 'Server resources', metadata_providers: 'Metadata providers', streams: 'Active streams' } as const
+const SECTION_NAME = { jobs: 'Jobs', resources: 'Server resources', metadata_providers: 'Metadata providers', streams: 'Active streams' } as const
 
 interface Attention {
   key: string
@@ -93,7 +94,7 @@ function attentionOf(data: DashboardData, libraries: Library[] | undefined): Att
   if (data.health.status !== 'ok') {
     items.push({ key: 'db', tone: 'negative', text: 'Database is not answering' })
   }
-  for (const job of data.jobs.recent) {
+  for (const job of data.jobs?.recent ?? []) {
     const where = jobName(job, libraries)
     if (job.state === 'failed') {
       items.push({ key: `job-${job.id}`, tone: 'negative', text: `${where} failed: ${job.error ?? 'no reason given'}`, to: `/jobs/${job.id}` })
@@ -124,7 +125,7 @@ function attentionOf(data: DashboardData, libraries: Library[] | undefined): Att
       items.push({ key: `provider-${p.name}`, tone: 'warning', text: `Metadata provider ${p.name} is not configured`, to: '/settings' })
     }
   }
-  for (const section of ['resources', 'metadata_providers', 'streams'] as const) {
+  for (const section of ['jobs', 'resources', 'metadata_providers', 'streams'] as const) {
     if (data.unavailable.includes(section)) {
       items.push({ key: `no-${section}`, tone: 'warning', text: `${SECTION_NAME[section]} could not be read` })
     }
@@ -171,9 +172,9 @@ function Totals({ data }: { data: DashboardData }) {
   const figure = (key: 'files' | 'unprobed' | 'unmatched') =>
     counts ? sum(counts, key).toLocaleString() : '—'
   const note = counts ? undefined : 'Counts unavailable'
-  const bytes = counts?.every((c) => c.size_bytes !== undefined)
-    ? formatBytes(counts.reduce((n, c) => n + (c.size_bytes ?? 0), 0))
-    : '—'
+  const bytes = counts ? formatBytes(sum(counts, 'size_bytes')) : '—'
+  const jobs = data.jobs
+  const jobNote = jobs ? undefined : 'Jobs unavailable'
   return (
     <section className="dash-totals" aria-labelledby="dash-totals-title">
       <h2 id="dash-totals-title" className="dash-heading">Totals</h2>
@@ -182,8 +183,8 @@ function Totals({ data }: { data: DashboardData }) {
         <Tile label="Library size" value={bytes} note={note} />
         <Tile label="Not probed" value={figure('unprobed')} note={note} />
         <Tile label="Not matched" value={figure('unmatched')} note={note} />
-        <Tile label="Running jobs" value={data.jobs.running.toLocaleString()} />
-        {data.jobs.queued !== undefined && <Tile label="Queued jobs" value={data.jobs.queued.toLocaleString()} />}
+        <Tile label="Running jobs" value={jobs ? jobs.running.toLocaleString() : '—'} note={jobNote} />
+        <Tile label="Queued jobs" value={jobs ? jobs.queued.toLocaleString() : '—'} note={jobNote} />
       </div>
     </section>
   )
@@ -474,12 +475,17 @@ export function Dashboard() {
                 <dd>{uptime(data.server.uptime_s)}</dd>
               </div>
             </dl>
+            <Attributions className="dash-attributions" />
           </Surface>
           <div className="dash-body">
             <div className="dash-main">
               <AttentionPanel items={attentionOf(data, data.libraries)} />
               <Panel title="Running jobs" className="dash-running">
-                <RunningJobs items={data.jobs.recent.filter((j) => j.state === 'running')} libraries={data.libraries} />
+                {data.jobs ? (
+                  <RunningJobs items={data.jobs.recent.filter((j) => j.state === 'running')} libraries={data.libraries} />
+                ) : (
+                  <p role="alert" className="panel-error">Jobs could not be loaded.</p>
+                )}
               </Panel>
               <Panel title="Libraries" className="dash-libraries">
                 {data.libraries ? (
@@ -489,7 +495,11 @@ export function Dashboard() {
                 )}
               </Panel>
               <Panel title="Recent jobs" className="dash-jobs">
-                <RecentJobs items={data.jobs.recent} libraries={data.libraries} />
+                {data.jobs ? (
+                  <RecentJobs items={data.jobs.recent} libraries={data.libraries} />
+                ) : (
+                  <p role="alert" className="panel-error">Jobs could not be loaded.</p>
+                )}
               </Panel>
             </div>
             <div className="dash-side">

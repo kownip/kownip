@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { Drawer, ErrorPanel, copyText, downloadText, reportFileName, useErrorToast } from '@kow/shared'
-import { useIssue, useSetIssueStatus, type Issue } from '../api/diagnostics'
+import { useIssue, useSetIssueStatus, type Issue } from '../api/queries/issues'
 import { Link } from '../router'
 import { StatusPill } from './Issues'
 

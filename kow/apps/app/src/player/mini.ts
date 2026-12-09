@@ -3,7 +3,6 @@
 export const MIN = 220
 export const SMALL = 260
 export const DEFAULT = 340
-export const GAP = 16
 
 export interface Box { x: number; y: number; w: number }
 

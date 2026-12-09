@@ -1,9 +1,8 @@
 import { useEffect, useId, useRef, useState, type FocusEvent } from 'react'
 import { ResetIcon, TextInput, describeError, isCommitEnter } from '@kow/shared'
-import type { Quality, SizeLimits } from '../api/client'
+import { type Quality, type SizeLimits, useResetQualityLimits, useSetQualityLimits, useSetQualityTitle } from '../api/queries/qualities'
 import './SizeRow.css'
 import { SizeSlider } from './SizeSlider'
-import { useResetQualityLimits, useSetQualityLimits, useSetQualityTitle } from '../api/quality'
 import { EPISODE_MINUTES, FILM_MINUTES, limitByRuntime, limitText, perHour, readLimits, sameLimits, sizeRange } from '../pages/acquisitionModel'
 
 /** One quality's size limits. The three fields save when focus leaves the row, if they changed and read as

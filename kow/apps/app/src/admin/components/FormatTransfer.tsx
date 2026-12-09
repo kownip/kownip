@@ -1,6 +1,6 @@
 import { useId, useState } from 'react'
 import { CloneIcon, DownloadIcon, Drawer } from '@kow/shared'
-import type { CustomFormat } from '../api/client'
+import type { CustomFormat } from '../api/queries/formats'
 import { exportJson, parseImport, type Draft } from '../pages/formatModel'
 import './FormatTransfer.css'
 

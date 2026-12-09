@@ -1,7 +1,7 @@
 // What the room adds to the full player: who is here, what changed, the questions moss asks, and the waiting screen.
-import { useEffect, useRef, useState } from 'react'
-import { Avatar } from '@kow/shared'
-import { useItemTitle } from './api'
+import { useEffect, useState } from 'react'
+import { Avatar, useCountdown } from '@kow/shared'
+import { useItemTitle } from '../queries/lounges'
 import { canControl, diffNotices, roomErrorText, type Snapshot, findMe, isHostLike, upNextSeconds, markOf, MARK_LABEL, namesOf, promptQueue, joinNames, sameId, type PromptKind } from './roster'
 import type { Member } from './protocol'
 import { useLounge, type Lounge } from './useLounge'
@@ -34,51 +34,42 @@ export function MemberStrip({ members, room }: { members: Member[]; room: NonNul
 /** One short line at a time for joins, leaves and play state, each gone after a few seconds. */
 function Notices() {
   const lounge = useLounge()
-  const [line, setLine] = useState<string | null>(null)
-  const last = useRef<Snapshot>({ members: lounge?.members ?? [], room: lounge?.room ?? null })
-  const timer = useRef(0)
+  const [line, setLine] = useState<{ text: string } | null>(null) // a new object for each notice: its time starts again
   const members = lounge?.members
   const room = lounge?.room ?? null
-  const memberId = lounge?.memberId ?? null
   const problem = lounge?.problem
   // `not_shareable` answers the host's "Share with them" here; the title page shows the other answers to its own choice.
+  const [answered, setAnswered] = useState<Lounge['problem']>(null)
+  if (problem && problem !== answered) {
+    setAnswered(problem)
+    const text = problem.code === 'not_shareable' ? roomErrorText(problem.code) : null
+    if (text) setLine({ text })
+  }
+  const [last, setLast] = useState<Snapshot>({ members: members ?? [], room })
+  if (members && (members !== last.members || room !== last.room)) {
+    setLast({ members, room })
+    const lines = diffNotices(last, { members, room }, lounge?.memberId ?? null)
+    if (lines.length) setLine({ text: lines.join(' · ') })
+  }
   useEffect(() => {
-    const text = problem && problem.code === 'not_shareable' ? roomErrorText(problem.code) : null
-    if (!text) return
-    setLine(text) // eslint-disable-line react-hooks/set-state-in-effect -- a reaction to the room's answer
-    window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => setLine(null), NOTICE_MS)
-  }, [problem])
-  useEffect(() => {
-    if (!members) return
-    const lines = diffNotices(last.current, { members, room }, memberId)
-    last.current = { members, room }
-    if (!lines.length) return
-    setLine(lines.join(' · '))
-    window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => setLine(null), NOTICE_MS)
-  }, [members, room, memberId])
-  useEffect(() => () => window.clearTimeout(timer.current), [])
-  return line ? <div className="kow-glass kow-glass--toast pl-notice" data-material="toast" role="status">{line}</div> : null
+    if (!line) return
+    const t = window.setTimeout(() => setLine(null), NOTICE_MS)
+    return () => window.clearTimeout(t)
+  }, [line])
+  return line ? <div className="kow-glass kow-glass--toast pl-notice" data-material="toast" role="status">{line.text}</div> : null
 }
 
 function DriftPrompt({ lounge }: { lounge: Lounge }) {
-  const [left, setLeft] = useState(DRIFT_COUNTDOWN_S)
-  const answered = useRef(false)
-  useEffect(() => {
-    const t = window.setInterval(() => setLeft((n) => n - 1), 1000)
-    return () => window.clearInterval(t)
-  }, [])
-  useEffect(() => {
-    if (left <= 0 && !answered.current) { answered.current = true; lounge.answerPrompt('sync') }
-  }, [left, lounge])
-  const answer = (a: 'sync' | 'stay') => { answered.current = true; lounge.answerPrompt(a) }
+  // The first answer counts, the countdown's or the person's: the prompt can stay a moment after it.
+  const [answered, setAnswered] = useState(false)
+  const answer = (a: 'sync' | 'stay') => { if (!answered) { setAnswered(true); lounge.answerPrompt(a) } }
+  const left = useCountdown(DRIFT_COUNTDOWN_S, () => answer('sync'), !answered)
   const secs = Math.round(Math.abs(lounge.drift ?? 0) / 1000)
   return (
     <div className="kow-glass kow-glass--sheet pl-prompt" data-material="sheet" role="alertdialog" aria-label="You are out of sync">
       <p>You are {secs} s {lounge.drift && lounge.drift < 0 ? 'ahead of' : 'behind'} the room.</p>
       <div className="pl-prompt-row">
-        <button type="button" className="btn primary" onClick={() => answer('sync')}>Sync now ({Math.max(left, 0)})</button>
+        <button type="button" className="btn primary" onClick={() => answer('sync')}>Sync now ({left})</button>
         <button type="button" className="btn" onClick={() => answer('stay')}>Stay here</button>
       </div>
     </div>
@@ -100,7 +91,7 @@ function JoinPrompt({ lounge }: { lounge: Lounge }) {
 }
 
 /** The next episode starts in a few seconds. Anyone sees it; only who may control playback can answer. */
-function NextPrompt({ lounge }: { lounge: Lounge }) {
+function NextPrompt({ lounge, note }: { lounge: Lounge; note?: string }) {
   const room = lounge.room!
   const me = findMe(lounge.members, lounge.memberId)
   const [secs, setSecs] = useState(() => upNextSeconds(room, lounge.serverNow()) ?? 0)
@@ -113,6 +104,7 @@ function NextPrompt({ lounge }: { lounge: Lounge }) {
   const may = canControl(room, me)
   return (
     <div className="kow-glass kow-glass--sheet pl-prompt" data-material="sheet" role="alertdialog" aria-label="Up next">
+      {note && <p>{note}</p>}
       <p>Next episode in {secs} s.</p>
       <div className="pl-prompt-row">
         <button type="button" className="btn primary" disabled={!may} title={may ? undefined : 'Only the host can do this'} onClick={() => lounge.send({ t: 'next_now' })}>Play now</button>
@@ -182,7 +174,7 @@ function SharePrompt({ lounge }: { lounge: Lounge }) {
 }
 
 /** Prompts one at a time. Share and join questions go to the host or acting host; Up Next, catching up and drift go to everyone. */
-export function PromptQueue({ lounge }: { lounge: Lounge }) {
+export function PromptQueue({ lounge, upNextNote }: { lounge: Lounge; upNextNote?: string }) {
   const me = findMe(lounge.members, lounge.memberId)
   const like = !!lounge.room && isHostLike(lounge.room, me)
   const everyone: PromptKind[] = ['drift', 'next', 'catchup']
@@ -192,7 +184,7 @@ export function PromptQueue({ lounge }: { lounge: Lounge }) {
     catchUp: me?.gate === 'catch_up',
   }).filter((k) => everyone.includes(k) || like)
   const first = queue[0]
-  if (first === 'next') return <NextPrompt lounge={lounge} />
+  if (first === 'next') return <NextPrompt lounge={lounge} note={upNextNote} />
   if (first === 'catchup') return <CatchUpPrompt lounge={lounge} />
   if (first === 'share') return <SharePrompt lounge={lounge} />
   if (first === 'join') return <JoinPrompt lounge={lounge} />
@@ -215,7 +207,8 @@ function WaitingScreen({ lounge }: { lounge: Lounge }) {
 }
 
 /** Everything the room puts over the picture. Renders nothing when there is no room. */
-export function PlayerLounge() {
+/** `upNextNote`: which episodes before the room's next one are not in the library, from the stream's answer. */
+export function PlayerLounge({ upNextNote }: { upNextNote?: string }) {
   const lounge = useLounge()
   if (!lounge) return null
   if (lounge.pending) return <div className="kow-glass kow-glass--sheet pl-waiting" data-material="sheet" role="status"><p>Waiting for the host to share this title with you.</p></div>
@@ -224,7 +217,7 @@ export function PlayerLounge() {
     <>
       <Notices />
       {lounge.room.phase === 'waiting' && <WaitingScreen lounge={lounge} />}
-      <PromptQueue lounge={lounge} />
+      <PromptQueue lounge={lounge} upNextNote={upNextNote} />
       {(lounge.mutedFallback || lounge.cannotSync) && (
         <button type="button" className="kow-glass kow-glass--toast pl-tap" data-material="toast" onClick={lounge.userGesture}>
           {lounge.cannotSync ? 'Tap to sync with the room' : 'Tap to unmute'}

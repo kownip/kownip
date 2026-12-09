@@ -98,6 +98,17 @@ test('the drift prompt: stay here answers stay and stops the countdown', () => {
   expect(l.answerPrompt).toHaveBeenCalledWith('stay')
 })
 
+test('the drift prompt: sync now answers once, also after the countdown would have ended', () => {
+  vi.useFakeTimers()
+  const l = room({ drift: 8000 })
+  l.answerPrompt = vi.fn()
+  render(<PromptQueue lounge={l} />)
+  fireEvent.click(screen.getByRole('button', { name: 'Sync now (5)' }))
+  act(() => { vi.advanceTimersByTime(8000) })
+  expect(l.answerPrompt).toHaveBeenCalledTimes(1)
+  expect(l.answerPrompt).toHaveBeenCalledWith('sync')
+})
+
 test('waiting screen names who the room waits for; the host can resume now', () => {
   const l = room({}, { phase: 'waiting', waiting_on: ['u2:d2'] })
   l.send = vi.fn(expectWire)
@@ -226,6 +237,14 @@ test('up next: the buttons are off for a member when only the host controls play
   expect((screen.getByRole('button', { name: 'Play now' }) as HTMLButtonElement).disabled).toBe(false)
 })
 
+test('the room card says which episodes are not in the library, and keeps its text and countdown without a note', () => {
+  const l = room({}, { phase: 'ended', host: 'u2', ...upNext(10_000) })
+  const { rerender } = render(<PromptQueue lounge={l} upNextNote="S1 E4 is not in your library. Up next: S1 E5." />)
+  expect(screen.getByRole('alertdialog', { name: 'Up next' })).toHaveTextContent('S1 E4 is not in your library. Up next: S1 E5.Next episode in')
+  rerender(<PromptQueue lounge={l} />)
+  expect(screen.getByRole('alertdialog', { name: 'Up next' }).querySelectorAll('p')).toHaveLength(1)
+})
+
 test('a room with no countdown shows no up next prompt', () => {
   render(<PromptQueue lounge={room({}, { phase: 'ended', up_next: { item_id: 'm2' } })} />)
   expect(screen.queryByRole('alertdialog', { name: 'Up next' })).toBeNull()
@@ -276,6 +295,35 @@ test('not_shareable shows as a short notice in the player', () => {
   const l = room({ problem: { code: 'not_shareable', n: 1 } })
   show(l)
   expect(screen.getByRole('status').textContent).toBe('This library cannot be shared.')
+})
+
+test('not_shareable shows for a few seconds, again for a new answer, and a join takes its place', () => {
+  vi.useFakeTimers()
+  const first = room()
+  const tree = (l: Partial<Lounge>) => <LoungeContext.Provider value={{ ...first, ...l }}><PlayerLounge /></LoungeContext.Provider>
+  const view = render(tree({}))
+  const text = () => screen.queryByRole('status')?.textContent ?? null
+  const wait = (ms: number) => act(() => { vi.advanceTimersByTime(ms) })
+  const problem = { code: 'not_shareable', n: 1 }
+  view.rerender(tree({ problem }))
+  expect(text()).toBe('This library cannot be shared.')
+  wait(3900)
+  expect(text()).toBe('This library cannot be shared.')
+  view.rerender(tree({ problem })) // a render is not a new answer: the time goes on
+  wait(200)
+  expect(text()).toBeNull()
+  view.rerender(tree({ problem: { code: 'not_shareable', n: 2 } }))
+  wait(3000)
+  view.rerender(tree({ problem: { code: 'not_shareable', n: 3 } })) // the same text again: the time starts again
+  wait(3000)
+  expect(text()).toBe('This library cannot be shared.')
+  const members = [me, sam, makeMember({ id: 'u3:d3', user_id: 'u3', name: 'Kim' })]
+  view.rerender(tree({ problem: { code: 'not_shareable', n: 4 }, members }))
+  expect(text()).toBe('Kim joined')
+  wait(4100)
+  expect(text()).toBeNull()
+  view.rerender(tree({ problem: { code: 'no_file', n: 5 }, members }))
+  expect(text()).toBeNull()
 })
 
 test('a room with no title has no waiting screen and no question about the next episode', () => {

@@ -1,13 +1,6 @@
 import { useQuery } from '@tanstack/react-query'
-import { request, useAuth, type components } from '@kow/shared'
-import { isDemo } from './demo'
-
-type SeriesMonitoring = components['schemas']['SeriesMonitoring']
-
-export const ADMIN = '/api/v1/admin'
-export const monitoringKey = (seriesId: string) => ['series-monitoring', seriesId] as const
-
-export const loadSeriesMonitoring = (seriesId: string) => request<SeriesMonitoring>(`${ADMIN}/series/${encodeURIComponent(seriesId)}/monitoring`)
+import { useAuth } from '@kow/shared'
+import { monitoringQuery, type SeriesMonitoring } from '../queries/titleAdmin'
 
 /** moss's rule: search wants an episode only when the series, its season and the episode are all monitored. */
 export function isWanted(data: SeriesMonitoring, seasonNumber: number, number: number): boolean {
@@ -20,8 +13,8 @@ export function isWanted(data: SeriesMonitoring, seasonNumber: number, number: n
     else `on` is false and nothing is loaded. The Monitoring dialog (MonitoringDialog.tsx) changes the flags. */
 export function useSeriesMonitoring(seriesId: string) {
   const { state } = useAuth()
-  const on = state.status === 'signedIn' && state.user.is_admin && !isDemo(seriesId)
-  const query = useQuery({ queryKey: monitoringKey(seriesId), queryFn: () => loadSeriesMonitoring(seriesId), enabled: on, retry: false })
+  const on = state.status === 'signedIn' && state.user.is_admin
+  const query = useQuery({ ...monitoringQuery(seriesId), enabled: on })
   const data = on ? query.data : undefined
 
   const episode = (seasonNumber: number, number: number) => data?.episodes.find((e) => e.season === seasonNumber && e.number === number)

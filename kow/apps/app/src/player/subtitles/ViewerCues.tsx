@@ -1,4 +1,4 @@
-import { useEffect, useState, type RefObject } from 'react'
+import { useEffect, useEffectEvent, useState, type RefObject } from 'react'
 import { SubtitleCue, type SubtitleStyle } from '@kow/shared'
 import { activeAt, addCues, NO_CUES, type AssCue, type AssTrack } from './ass'
 import { startFeed, type SubtitleSegments } from './feed'
@@ -12,7 +12,8 @@ export interface CueReader {
   read: (text: string) => { fresh: AssCue[]; total: number }
 }
 
-/** The cues of a track fed by segments, growing as the segments arrive. A new `segments` starts again from no cues. */
+/** The cues of a track fed by segments, growing as the segments arrive. A new `segments` starts again from no cues.
+    `reader` is a constant of its module: a new one starts the feed again. */
 export function useFeedTrack(
   video: RefObject<HTMLVideoElement | null>,
   segments: SubtitleSegments,
@@ -20,6 +21,7 @@ export function useFeedTrack(
   onFail: () => void,
 ): AssTrack {
   const [loaded, setLoaded] = useState<{ segments: SubtitleSegments; track: AssTrack }>()
+  const fail = useEffectEvent(onFail)
   useEffect(() => {
     const el = video.current
     if (!el) return
@@ -36,10 +38,10 @@ export function useFeedTrack(
         if (fresh.length) { track = addCues(track, fresh); setLoaded({ segments, track }) }
         return total
       },
-      onFail,
+      onFail: () => fail(),
     })
     return () => abort.abort()
-  }, [video, segments]) // eslint-disable-line react-hooks/exhaustive-deps -- reader is a constant factory, onFail only sets state
+  }, [video, segments, reader])
   return loaded?.segments === segments ? loaded.track : NO_CUES
 }
 

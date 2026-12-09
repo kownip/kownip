@@ -141,6 +141,8 @@ function isMember(v: unknown): v is Member {
   return isObj(v) && isId(v.id) && isStr(v.gate) && GATES.includes(v.gate) && typeof v.watching === 'boolean'
 }
 
+const isShareUser = (u: unknown): u is { user_id: Id; name: string } => isObj(u) && isId(u.user_id) && isStr(u.name)
+
 // Returns null for unknown or malformed text. Never throws.
 export function parseServer(text: string): ServerMsg | null {
   let m: unknown
@@ -153,36 +155,32 @@ export function parseServer(text: string): ServerMsg | null {
   switch (m.t) {
     case 'welcome':
       return isId(m.member_id) && isNum(m.server_now) && isRoom(m.room)
-        ? (m as unknown as ServerMsg)
+        ? { t: 'welcome', member_id: m.member_id, server_now: m.server_now, room: m.room }
         : null
     case 'pong':
-      return isNum(m.c0) && isNum(m.s1) && isNum(m.s2) ? (m as unknown as ServerMsg) : null
+      return isNum(m.c0) && isNum(m.s1) && isNum(m.s2) ? { t: 'pong', c0: m.c0, s1: m.s1, s2: m.s2 } : null
     case 'state':
-      return isRoom(m.room) ? (m as unknown as ServerMsg) : null
+      return isRoom(m.room) ? { t: 'state', room: m.room } : null
     case 'members':
-      return Array.isArray(m.members) && m.members.every(isMember)
-        ? (m as unknown as ServerMsg)
-        : null
+      return Array.isArray(m.members) && m.members.every(isMember) ? { t: 'members', members: m.members } : null
     case 'resync':
       return { t: 'resync' }
     case 'error':
-      return isStr(m.code) ? (m as unknown as ServerMsg) : null
+      return isStr(m.code) ? { t: 'error', code: m.code } : null
     case 'join_prompt':
-      return Array.isArray(m.members) && m.members.every(isId)
-        ? (m as unknown as ServerMsg)
-        : null
+      return Array.isArray(m.members) && m.members.every(isId) ? { t: 'join_prompt', members: m.members } : null
     case 'share_prompt':
       return (m.kind === 'join' || m.kind === 'next' || m.kind === 'item') &&
         Array.isArray(m.users) &&
-        m.users.every((u) => isObj(u) && isId(u.user_id) && isStr(u.name)) &&
+        m.users.every(isShareUser) &&
         isId(m.item_id) &&
         typeof m.shareable === 'boolean'
-        ? (m as unknown as ServerMsg)
+        ? { t: 'share_prompt', kind: m.kind, users: m.users, item_id: m.item_id, shareable: m.shareable }
         : null
     case 'pending':
     case 'removed':
     case 'ended':
-      return isStr(m.reason) ? (m as unknown as ServerMsg) : null
+      return isStr(m.reason) ? { t: m.t, reason: m.reason } : null
     default:
       return null
   }
