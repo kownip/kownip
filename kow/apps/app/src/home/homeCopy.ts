@@ -45,6 +45,12 @@ const homeCopyKey = defineKeys((scope: string) => defineKey<HomeCopy | null>(APP
 /** Whose copy it is: the server and the user. Another user, or another server, has a key of its own. */
 export const homeScope = (userId: string) => `${getConfig().apiBase || location.origin}:${userId}`
 
+/** Removes the saved copies of every user of this server on this browser: the person who signs out may not be the only
+    one who used it. Other servers' copies are not touched. */
+export function forgetHomeCopies() {
+  for (const key of storedKeys(APP_KEYS.homeCopyPrefix + homeScope(''))) clearStored({ key })
+}
+
 /** The saved copy, if there is a whole one that is not too old. */
 export function readHomeCopy(scope: string): HomeCopy | undefined {
   const copy = readStored(homeCopyKey(scope))
