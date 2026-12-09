@@ -19,15 +19,15 @@
 
 use std::sync::Arc;
 
-use axum::extract::Request;
+use axum::extract::{Path, Request, State};
 use axum::response::Response;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid};
 use crate::platform::db::Db;
-use crate::platform::identity;
-use crate::server::{add, Level};
+use crate::platform::identity::CurrentUser;
+use crate::server::{self, Level};
 use crate::timestamp::Timestamp;
 
 use super::scope::{self, LibraryMode};
@@ -58,261 +58,45 @@ impl Handler {
 
     /// Registers the routes, all for admins.
     pub fn routes(self: &Arc<Self>, mux: &mut api::Mux) {
-        let h = Arc::clone(self);
-        macro_rules! route {
-            ($pattern:literal, $method:ident) => {{
-                let h = Arc::clone(&h);
-                add(mux, $pattern, Level::Admin, move |request| {
-                    let h = Arc::clone(&h);
-                    async move { api::finish(h.$method(request).await) }
-                });
-            }};
-        }
-        route!("GET /api/v1/admin/segments/files/{id}", file);
-        route!("PUT /api/v1/admin/segments/files/{id}/{kind}", set_kind);
-        route!("POST /api/v1/admin/segments/files/{id}/{kind}/lock", lock);
-        route!("DELETE /api/v1/admin/segments/files/{id}/{kind}", unlock);
-        route!("POST /api/v1/admin/segments/files/{id}/resolve", resolve);
-        route!("GET /api/v1/admin/segments/series/{id}", series);
-        route!("GET /api/v1/admin/segments/scope", get_scope);
-        route!(
-            "PUT /api/v1/admin/segments/scope/libraries/{id}",
-            put_library
-        );
-        route!("PUT /api/v1/admin/segments/scope/series/{id}", put_series);
-        route!("POST /api/v1/admin/segments/detect", detect);
-    }
-
-    async fn file(&self, request: Request) -> Result<Response, Failure> {
-        let id = path(&request, "id");
-        Ok(api::write_json(StatusCode::OK, &self.file_view(&id).await?))
-    }
-
-    async fn set_kind(&self, request: Request) -> Result<Response, Failure> {
-        let id = path(&request, "id");
-        let kind = path_kind(&request)?;
-        let by = user_id(&request);
-        let body: SetBody = api::decode_json(request).await?;
-        let info = self.file_info(&id).await?;
-        let Some(duration) = info.duration_ms else {
-            return Err(not_probed(&id));
-        };
-        let spans: Vec<Span> = body
-            .spans
-            .iter()
-            .map(|s| Span {
-                start_ms: s.start_ms,
-                end_ms: s.end_ms,
-                is_final: s.is_final,
-            })
-            .collect();
-        if let Err(message) = store::check_spans(&spans, duration) {
-            return Err(Invalid::new("spans", Expected::List, Got::Invalid)
-                .error(ErrorCode::InvalidSegments, message)
-                .into());
-        }
-        store::set_manual(&self.db, &id, kind, &spans, &by)
-            .await
-            .map_err(internal)?
-            .ok_or_else(|| not_probed(&id))?;
-        Ok(api::write_json(StatusCode::OK, &self.file_view(&id).await?))
-    }
-
-    async fn lock(&self, request: Request) -> Result<Response, Failure> {
-        let id = path(&request, "id");
-        let kind = path_kind(&request)?;
-        let by = user_id(&request);
-        self.file_info(&id).await?;
-        store::lock(&self.db, &id, kind, &by)
-            .await
-            .map_err(internal)?
-            .ok_or_else(|| not_probed(&id))?;
-        Ok(api::write_json(StatusCode::OK, &self.file_view(&id).await?))
-    }
-
-    async fn unlock(&self, request: Request) -> Result<Response, Failure> {
-        let id = path(&request, "id");
-        let kind = path_kind(&request)?;
-        self.file_info(&id).await?;
-        store::unlock(&self.db, &id, kind).await.map_err(internal)?;
-        Ok(api::write_json(StatusCode::OK, &self.file_view(&id).await?))
-    }
-
-    async fn resolve(&self, request: Request) -> Result<Response, Failure> {
-        let id = path(&request, "id");
-        self.file_info(&id).await?;
-        store::resolve_file(&self.db, &id).await.map_err(internal)?;
-        Ok(api::write_json(StatusCode::OK, &self.file_view(&id).await?))
-    }
-
-    async fn series(&self, request: Request) -> Result<Response, Failure> {
-        let id = path(&request, "id");
-        let files = store::series_season_files(&self.db, &id)
-            .await
-            .map_err(internal)?;
-        let mut episodes = Vec::with_capacity(files.len());
-        for f in &files {
-            let key = f.content_key();
-            let segments = store::segments(&self.db, &f.file.file_id)
-                .await
-                .map_err(internal)?
-                .into_iter()
-                .filter(|(k, _)| *k == key)
-                .map(|(_, s)| SegmentJson::from(&s))
-                .collect();
-            let locked = store::locked_kinds(&self.db, &f.file.file_id, &key)
-                .await
-                .map_err(internal)?
-                .into_iter()
-                .map(Kind::as_str)
-                .collect();
-            episodes.push(EpisodeJson {
-                season_id: f.season_id.clone(),
-                episode_id: f.episode_id.clone(),
-                episode: f.episode,
-                file_id: f.file.file_id.clone(),
-                duration_ms: f.file.duration_ms,
-                segments,
-                locked_kinds: locked,
-            });
-        }
-        Ok(api::write_json(
-            StatusCode::OK,
-            &SeriesJson {
-                series_id: id,
-                episodes,
-            },
-        ))
-    }
-
-    async fn get_scope(&self, _request: Request) -> Result<Response, Failure> {
-        let scope = scope::load(&self.db).await.map_err(internal)?;
-        let libraries = store::segment_libraries(&self.db).await.map_err(internal)?;
-        let day = scope::today(self.zone(), Timestamp::now());
-        let mut out = ScopeJson::default();
-        for (id, kind) in libraries {
-            let lib = scope.library(&id);
-            let read_today = scope::bytes_read(&self.db, &id, &day)
-                .await
-                .map_err(internal)?;
-            out.libraries.push(LibraryJson {
-                library_id: id,
-                kind,
-                mode: lib.mode.as_str(),
-                since: lib.since,
-                budget_bytes: lib.budget_bytes,
-                read_today_bytes: read_today,
-            });
-        }
-        let mut series: Vec<_> = scope.series.into_iter().collect();
-        series.sort();
-        out.series = series
-            .into_iter()
-            .map(|(series_id, include)| SeriesScopeJson {
-                series_id,
-                include: Some(include),
-            })
-            .collect();
-        Ok(api::write_json(StatusCode::OK, &out))
-    }
-
-    async fn put_library(&self, request: Request) -> Result<Response, Failure> {
-        let id = path(&request, "id");
-        let body: LibraryBody = api::decode_json(request).await?;
-        let Some(mode) = LibraryMode::parse(&body.mode) else {
-            return Err(Invalid::new("mode", Expected::OneOf, Got::Unknown)
-                .allowed(["off", "new", "all"])
-                .error(ErrorCode::InvalidSegments, "mode is not off, new or all")
-                .into());
-        };
-        if body.budget_bytes.is_some_and(|b| b <= 0) {
-            return Err(
-                Invalid::new("budget_bytes", Expected::Integer, Got::OutOfRange)
-                    .min(1)
-                    .error(
-                        ErrorCode::InvalidSegments,
-                        "budget_bytes must be positive or null",
-                    )
-                    .into(),
-            );
-        }
-        let libraries = store::segment_libraries(&self.db).await.map_err(internal)?;
-        let Some((_, kind)) = libraries.into_iter().find(|(l, _)| *l == id) else {
-            return Err(api::not_found("library", &id, "shows or movies library not found").into());
-        };
-        let lib = scope::set_library(&self.db, &id, mode, body.budget_bytes)
-            .await
-            .map_err(internal)?;
-        let day = scope::today(self.zone(), Timestamp::now());
-        let read_today = scope::bytes_read(&self.db, &id, &day)
-            .await
-            .map_err(internal)?;
-        Ok(api::write_json(
-            StatusCode::OK,
-            &LibraryJson {
-                library_id: id,
-                kind,
-                mode: lib.mode.as_str(),
-                since: lib.since,
-                budget_bytes: lib.budget_bytes,
-                read_today_bytes: read_today,
-            },
-        ))
-    }
-
-    async fn put_series(&self, request: Request) -> Result<Response, Failure> {
-        let id = path(&request, "id");
-        let body: SeriesBody = api::decode_json(request).await?;
-        scope::set_series(&self.db, &id, body.include)
-            .await
-            .map_err(internal)?;
-        Ok(api::write_json(
-            StatusCode::OK,
-            &SeriesScopeJson {
-                series_id: id,
-                include: body.include,
-            },
-        ))
-    }
-
-    async fn detect(&self, request: Request) -> Result<Response, Failure> {
-        let by = user_id(&request);
-        let body: DetectBody = api::decode_json(request).await?;
-        let Some(tasks) = &self.tasks else {
-            return Err(api::conflict(
-                ErrorCode::DetectionOff,
-                "detection is switched off (KOWNIP_SEGMENTS_DETECT) or ffmpeg is missing",
+        server::routes(mux, Arc::clone(self))
+            .add("GET /api/v1/admin/segments/files/{id}", Level::Admin, file)
+            .add(
+                "PUT /api/v1/admin/segments/files/{id}/{kind}",
+                Level::Admin,
+                set_kind,
             )
-            .into());
-        };
-        let target = match body.kind.as_str() {
-            "series" => Target::Series(body.id),
-            "season" => Target::Season(body.id),
-            "movie" => Target::Movie(body.id),
-            "file" => Target::File(body.id),
-            _ => {
-                return Err(Invalid::new("kind", Expected::OneOf, Got::Unknown)
-                    .allowed(["series", "season", "movie", "file"])
-                    .error(
-                        ErrorCode::InvalidKind,
-                        "kind is not series, season, movie or file",
-                    )
-                    .into())
-            }
-        };
-        let (job, promoted) = tasks.detect_now(&target, &by).await.map_err(internal)?;
-        let location = format!("/api/v1/jobs/{}", job.id);
-        let mut response = api::write_json(
-            StatusCode::ACCEPTED,
-            &DetectJson {
-                job_id: job.id,
-                promoted,
-            },
-        );
-        if let Ok(value) = http::HeaderValue::from_str(&location) {
-            response.headers_mut().insert(http::header::LOCATION, value);
-        }
-        Ok(response)
+            .add(
+                "POST /api/v1/admin/segments/files/{id}/{kind}/lock",
+                Level::Admin,
+                lock,
+            )
+            .add(
+                "DELETE /api/v1/admin/segments/files/{id}/{kind}",
+                Level::Admin,
+                unlock,
+            )
+            .add(
+                "POST /api/v1/admin/segments/files/{id}/resolve",
+                Level::Admin,
+                resolve,
+            )
+            .add(
+                "GET /api/v1/admin/segments/series/{id}",
+                Level::Admin,
+                series,
+            )
+            .add("GET /api/v1/admin/segments/scope", Level::Admin, get_scope)
+            .add(
+                "PUT /api/v1/admin/segments/scope/libraries/{id}",
+                Level::Admin,
+                put_library,
+            )
+            .add(
+                "PUT /api/v1/admin/segments/scope/series/{id}",
+                Level::Admin,
+                put_series,
+            )
+            .add("POST /api/v1/admin/segments/detect", Level::Admin, detect);
     }
 
     fn zone(&self) -> chrono_tz::Tz {
@@ -379,15 +163,269 @@ impl Handler {
     }
 }
 
-fn path(request: &Request, name: &str) -> String {
-    crate::http::path_value(request.extensions(), name)
-        .unwrap_or_default()
-        .to_string()
+async fn file(State(h): State<Arc<Handler>>, Path(id): Path<String>) -> Result<Response, Failure> {
+    Ok(api::write_json(StatusCode::OK, &h.file_view(&id).await?))
 }
 
-fn path_kind(request: &Request) -> Result<Kind, Failure> {
-    let raw = path(request, "kind");
-    Kind::parse(&raw).ok_or_else(|| {
+async fn set_kind(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    Path(FileKind { id, kind }): Path<FileKind>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let kind = parse_kind(&kind)?;
+    let body: SetBody = api::decode_json(request).await?;
+    let info = h.file_info(&id).await?;
+    let Some(duration) = info.duration_ms else {
+        return Err(not_probed(&id));
+    };
+    let spans: Vec<Span> = body
+        .spans
+        .iter()
+        .map(|s| Span {
+            start_ms: s.start_ms,
+            end_ms: s.end_ms,
+            is_final: s.is_final,
+        })
+        .collect();
+    if let Err(message) = store::check_spans(&spans, duration) {
+        return Err(Invalid::new("spans", Expected::List, Got::Invalid)
+            .error(ErrorCode::InvalidSegments, message)
+            .into());
+    }
+    store::set_manual(&h.db, &id, kind, &spans, &user.id)
+        .await
+        .map_err(internal)?
+        .ok_or_else(|| not_probed(&id))?;
+    Ok(api::write_json(StatusCode::OK, &h.file_view(&id).await?))
+}
+
+async fn lock(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    Path(FileKind { id, kind }): Path<FileKind>,
+) -> Result<Response, Failure> {
+    let kind = parse_kind(&kind)?;
+    h.file_info(&id).await?;
+    store::lock(&h.db, &id, kind, &user.id)
+        .await
+        .map_err(internal)?
+        .ok_or_else(|| not_probed(&id))?;
+    Ok(api::write_json(StatusCode::OK, &h.file_view(&id).await?))
+}
+
+async fn unlock(
+    State(h): State<Arc<Handler>>,
+    Path(FileKind { id, kind }): Path<FileKind>,
+) -> Result<Response, Failure> {
+    let kind = parse_kind(&kind)?;
+    h.file_info(&id).await?;
+    store::unlock(&h.db, &id, kind).await.map_err(internal)?;
+    Ok(api::write_json(StatusCode::OK, &h.file_view(&id).await?))
+}
+
+async fn resolve(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    h.file_info(&id).await?;
+    store::resolve_file(&h.db, &id).await.map_err(internal)?;
+    Ok(api::write_json(StatusCode::OK, &h.file_view(&id).await?))
+}
+
+async fn series(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    let files = store::series_season_files(&h.db, &id)
+        .await
+        .map_err(internal)?;
+    let mut episodes = Vec::with_capacity(files.len());
+    for f in &files {
+        let key = f.content_key();
+        let segments = store::segments(&h.db, &f.file.file_id)
+            .await
+            .map_err(internal)?
+            .into_iter()
+            .filter(|(k, _)| *k == key)
+            .map(|(_, s)| SegmentJson::from(&s))
+            .collect();
+        let locked = store::locked_kinds(&h.db, &f.file.file_id, &key)
+            .await
+            .map_err(internal)?
+            .into_iter()
+            .map(Kind::as_str)
+            .collect();
+        episodes.push(EpisodeJson {
+            season_id: f.season_id.clone(),
+            episode_id: f.episode_id.clone(),
+            episode: f.episode,
+            file_id: f.file.file_id.clone(),
+            duration_ms: f.file.duration_ms,
+            segments,
+            locked_kinds: locked,
+        });
+    }
+    Ok(api::write_json(
+        StatusCode::OK,
+        &SeriesJson {
+            series_id: id,
+            episodes,
+        },
+    ))
+}
+
+async fn get_scope(State(h): State<Arc<Handler>>) -> Result<Response, Failure> {
+    let scope = scope::load(&h.db).await.map_err(internal)?;
+    let libraries = store::segment_libraries(&h.db).await.map_err(internal)?;
+    let day = scope::today(h.zone(), Timestamp::now());
+    let mut out = ScopeJson::default();
+    for (id, kind) in libraries {
+        let lib = scope.library(&id);
+        let read_today = scope::bytes_read(&h.db, &id, &day)
+            .await
+            .map_err(internal)?;
+        out.libraries.push(LibraryJson {
+            library_id: id,
+            kind,
+            mode: lib.mode.as_str(),
+            since: lib.since,
+            budget_bytes: lib.budget_bytes,
+            read_today_bytes: read_today,
+        });
+    }
+    let mut series: Vec<_> = scope.series.into_iter().collect();
+    series.sort();
+    out.series = series
+        .into_iter()
+        .map(|(series_id, include)| SeriesScopeJson {
+            series_id,
+            include: Some(include),
+        })
+        .collect();
+    Ok(api::write_json(StatusCode::OK, &out))
+}
+
+async fn put_library(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let body: LibraryBody = api::decode_json(request).await?;
+    let Some(mode) = LibraryMode::parse(&body.mode) else {
+        return Err(Invalid::new("mode", Expected::OneOf, Got::Unknown)
+            .allowed(["off", "new", "all"])
+            .error(ErrorCode::InvalidSegments, "mode is not off, new or all")
+            .into());
+    };
+    if body.budget_bytes.is_some_and(|b| b <= 0) {
+        return Err(
+            Invalid::new("budget_bytes", Expected::Integer, Got::OutOfRange)
+                .min(1)
+                .error(
+                    ErrorCode::InvalidSegments,
+                    "budget_bytes must be positive or null",
+                )
+                .into(),
+        );
+    }
+    let libraries = store::segment_libraries(&h.db).await.map_err(internal)?;
+    let Some((_, kind)) = libraries.into_iter().find(|(l, _)| *l == id) else {
+        return Err(api::not_found("library", &id, "shows or movies library not found").into());
+    };
+    let lib = scope::set_library(&h.db, &id, mode, body.budget_bytes)
+        .await
+        .map_err(internal)?;
+    let day = scope::today(h.zone(), Timestamp::now());
+    let read_today = scope::bytes_read(&h.db, &id, &day)
+        .await
+        .map_err(internal)?;
+    Ok(api::write_json(
+        StatusCode::OK,
+        &LibraryJson {
+            library_id: id,
+            kind,
+            mode: lib.mode.as_str(),
+            since: lib.since,
+            budget_bytes: lib.budget_bytes,
+            read_today_bytes: read_today,
+        },
+    ))
+}
+
+async fn put_series(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let body: SeriesBody = api::decode_json(request).await?;
+    scope::set_series(&h.db, &id, body.include)
+        .await
+        .map_err(internal)?;
+    Ok(api::write_json(
+        StatusCode::OK,
+        &SeriesScopeJson {
+            series_id: id,
+            include: body.include,
+        },
+    ))
+}
+
+async fn detect(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    request: Request,
+) -> Result<Response, Failure> {
+    let body: DetectBody = api::decode_json(request).await?;
+    let Some(tasks) = &h.tasks else {
+        return Err(api::conflict(
+            ErrorCode::DetectionOff,
+            "detection is switched off (KOWNIP_SEGMENTS_DETECT) or ffmpeg is missing",
+        )
+        .into());
+    };
+    let target = match body.kind.as_str() {
+        "series" => Target::Series(body.id),
+        "season" => Target::Season(body.id),
+        "movie" => Target::Movie(body.id),
+        "file" => Target::File(body.id),
+        _ => {
+            return Err(Invalid::new("kind", Expected::OneOf, Got::Unknown)
+                .allowed(["series", "season", "movie", "file"])
+                .error(
+                    ErrorCode::InvalidKind,
+                    "kind is not series, season, movie or file",
+                )
+                .into())
+        }
+    };
+    let (job, promoted) = tasks
+        .detect_now(&target, &user.id)
+        .await
+        .map_err(internal)?;
+    let location = format!("/api/v1/jobs/{}", job.id);
+    let mut response = api::write_json(
+        StatusCode::ACCEPTED,
+        &DetectJson {
+            job_id: job.id,
+            promoted,
+        },
+    );
+    if let Ok(value) = http::HeaderValue::from_str(&location) {
+        response.headers_mut().insert(http::header::LOCATION, value);
+    }
+    Ok(response)
+}
+
+/// A kind of segments of one file.
+#[derive(Deserialize)]
+struct FileKind {
+    id: String,
+    kind: String,
+}
+
+fn parse_kind(raw: &str) -> Result<Kind, Failure> {
+    Kind::parse(raw).ok_or_else(|| {
         Invalid::new("kind", Expected::OneOf, Got::Unknown)
             .allowed(Kind::ALL.map(Kind::as_str))
             .error(
@@ -396,12 +434,6 @@ fn path_kind(request: &Request) -> Result<Kind, Failure> {
             )
             .into()
     })
-}
-
-fn user_id(request: &Request) -> String {
-    identity::user_from(request.extensions())
-        .map(|u| u.id.clone())
-        .unwrap_or_default()
 }
 
 fn not_probed(id: &str) -> Failure {
