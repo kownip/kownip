@@ -5,7 +5,7 @@
 `api/sync.sh`.
 
 - `info.version`: 0.46.0
-- moss commit: `d22dcc28d1aa9f9bd49ff79346b28a344fa4f717` (`Merge feat/https: HTTPS as an admin setting, with HTTP/2 (M-X11)`)
+- moss commit: `42777a020ff6a93a6285484d7abf8e5fca7b188d` (`feat(server): GET /api/v1/events, a WebSocket that says which rows changed (M-X4)`)
 - Copied: 2026-12-09, from a clean working tree (no uncommitted changes under `api/`)
 - Method: `api/sync.sh` copies the file and rewrites this record, as leaned in C2 of `DISCUSSION.md`.
 
