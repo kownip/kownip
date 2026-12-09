@@ -8,7 +8,7 @@ use std::panic::AssertUnwindSafe;
 use std::time::Duration;
 
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{FromRequestParts, Request};
+use axum::extract::{FromRequestParts, Path, Request, State};
 use axum::response::{IntoResponse, Response};
 use futures_util::FutureExt as _;
 use http::{header, HeaderMap};
@@ -19,7 +19,8 @@ use super::http::Handler;
 use super::registry::normalize_code;
 use super::wire::{ClientMsg, RoomOut, ServerMsg};
 use crate::platform::api::{self, Failure};
-use crate::platform::identity::{self, User};
+use crate::platform::identity::{self, CurrentUser, User};
+use crate::server::{self, Level};
 use crate::timestamp::Timestamp;
 
 /// How long a new socket has to send `hello`.
@@ -188,108 +189,82 @@ fn join_error_code(e: JoinError) -> &'static str {
 impl Handler {
     /// Registers the socket route.
     pub fn socket_route(self: &std::sync::Arc<Self>, mux: &mut api::Mux) {
-        let h = std::sync::Arc::clone(self);
-        crate::server::add(
-            mux,
+        server::routes(mux, std::sync::Arc::clone(self)).add(
             "GET /api/v1/lounges/{id}/ws",
-            crate::server::Level::User,
-            move |r| {
-                let h = std::sync::Arc::clone(&h);
-                async move { h.ws(r).await }
-            },
+            Level::User,
+            ws,
         );
     }
+}
 
-    async fn ws(self: std::sync::Arc<Self>, request: Request) -> Response {
-        match self.upgrade(request).await {
-            Ok(response) => response,
-            Err(failure) => api::write_error(failure),
-        }
+/// Opens the socket. The upgrade is read by hand, after the checks: as an
+/// argument it would answer before them.
+async fn ws(
+    State(h): State<std::sync::Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
+    if !origin_allowed(request.headers()) {
+        return Err(Failure::Api(api::error(
+            api::ErrorCode::ForbiddenOrigin,
+            "this origin may not open a lounge socket",
+        )));
     }
-
-    async fn upgrade(self: std::sync::Arc<Self>, request: Request) -> Result<Response, Failure> {
-        let user = identity::user_from(request.extensions())
-            .cloned()
-            .ok_or_else(|| {
-                Failure::Api(api::error(
-                    api::ErrorCode::Unauthenticated,
-                    "sign in required",
-                ))
-            })?;
-        if !origin_allowed(request.headers()) {
-            return Err(Failure::Api(api::error(
-                api::ErrorCode::ForbiddenOrigin,
-                "this origin may not open a lounge socket",
-            )));
-        }
-        let session_id = identity::session_from(request.extensions())
-            .map(str::to_string)
-            .ok_or_else(|| {
-                Failure::Api(api::error(
-                    api::ErrorCode::Unauthenticated,
-                    "sign in required",
-                ))
-            })?;
-        let id = crate::http::path_value(request.extensions(), "id")
-            .unwrap_or_default()
-            .to_string();
-        let room = self
-            .registry
-            .by_id(&id)
-            .filter(|room| !room.is_closed())
-            .ok_or_else(|| {
-                Failure::Api(api::not_found("lounge_room", &id, "no such lounge room"))
-            })?;
-        let query = api::Query::parse(request.uri().query().unwrap_or(""))?;
-        let has_code = match query.get("code") {
-            Some(code) if !code.is_empty() => {
-                if normalize_code(code) == normalize_code(room.code()) {
-                    true
-                } else {
-                    // A wrong code counts like one at the lookup, so the
-                    // socket is no way around the limit.
-                    if self.code_limited(&user.id) {
-                        return Err(Handler::rate_limited());
-                    }
-                    self.code_missed(&user.id);
-                    false
+    let session_id = identity::session_from(request.extensions())
+        .map(str::to_string)
+        .ok_or_else(identity::sign_in_required)?;
+    let room = h
+        .registry
+        .by_id(&id)
+        .filter(|room| !room.is_closed())
+        .ok_or_else(|| Failure::Api(api::not_found("lounge_room", &id, "no such lounge room")))?;
+    let query = api::Query::parse(request.uri().query().unwrap_or(""))?;
+    let has_code = match query.get("code") {
+        Some(code) if !code.is_empty() => {
+            if normalize_code(code) == normalize_code(room.code()) {
+                true
+            } else {
+                // A wrong code counts like one at the lookup, so the
+                // socket is no way around the limit.
+                if h.code_limited(&user.id) {
+                    return Err(Handler::rate_limited());
                 }
+                h.code_missed(&user.id);
+                false
             }
-            _ => false,
-        };
-        // Subscribe before the check, so a sign-out in between is not missed.
-        let session = Session {
-            id: session_id,
-            user_id: user.id.clone(),
-            users: std::sync::Arc::clone(&self.users),
-            ended: self.users.subscribe_ended(),
-        };
-        if !session.open().await {
-            return Err(Failure::Api(api::error(
-                api::ErrorCode::Unauthenticated,
-                "sign in required",
-            )));
         }
-        let (mut parts, _body) = request.into_parts();
-        let upgrade = match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
-            Ok(upgrade) => upgrade,
-            Err(rejection) => return Ok(rejection.into_response()),
-        };
-        Ok(upgrade
-            .max_message_size(MAX_MESSAGE)
-            .max_frame_size(MAX_MESSAGE)
-            .on_upgrade(move |socket| async move {
-                let task = run(room, user, session, has_code, socket);
-                if let Err(panic) = AssertUnwindSafe(task).catch_unwind().await {
-                    let message = panic
-                        .downcast_ref::<&str>()
-                        .map(|s| (*s).to_string())
-                        .or_else(|| panic.downcast_ref::<String>().cloned())
-                        .unwrap_or_else(|| "panic".to_string());
-                    tracing::error!(panic = %message, "lounge socket task panicked");
-                }
-            }))
+        _ => false,
+    };
+    // Subscribe before the check, so a sign-out in between is not missed.
+    let session = Session {
+        id: session_id,
+        user_id: user.id.clone(),
+        users: std::sync::Arc::clone(&h.users),
+        ended: h.users.subscribe_ended(),
+    };
+    if !session.open().await {
+        return Err(identity::sign_in_required());
     }
+    let (mut parts, _body) = request.into_parts();
+    let upgrade = match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
+        Ok(upgrade) => upgrade,
+        Err(rejection) => return Ok(rejection.into_response()),
+    };
+    Ok(upgrade
+        .max_message_size(MAX_MESSAGE)
+        .max_frame_size(MAX_MESSAGE)
+        .on_upgrade(move |socket| async move {
+            let task = run(room, user, session, has_code, socket);
+            if let Err(panic) = AssertUnwindSafe(task).catch_unwind().await {
+                let message = panic
+                    .downcast_ref::<&str>()
+                    .map(|s| (*s).to_string())
+                    .or_else(|| panic.downcast_ref::<String>().cloned())
+                    .unwrap_or_else(|| "panic".to_string());
+                tracing::error!(panic = %message, "lounge socket task panicked");
+            }
+        }))
 }
 
 /// The first text frame, within [`HELLO_TIMEOUT`]. `None` for anything else.

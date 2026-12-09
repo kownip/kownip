@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use std::time::Duration;
 
-use axum::extract::Request;
+use axum::extract::{Path, Request, State};
 use axum::response::Response;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -17,10 +17,10 @@ use super::wire;
 use crate::accounts::{access, users};
 use crate::catalog;
 use crate::platform::api::{self, Failure};
-use crate::platform::identity::{self, User};
+use crate::platform::identity::CurrentUser;
 use crate::platform::ratelimit::SlidingWindow;
 use crate::playback::start::Items;
-use crate::server::{add, Level};
+use crate::server::{self, Level};
 
 /// Wrong codes a user may try per [`CODE_WINDOW`] (plan 3.5).
 pub const CODE_ATTEMPTS: usize = 5;
@@ -130,17 +130,6 @@ fn items<T: Serialize>(items: Vec<T>) -> Response {
     api::write_json(StatusCode::OK, &Body { items })
 }
 
-fn user_of(request: &Request) -> Result<User, Failure> {
-    identity::user_from(request.extensions())
-        .cloned()
-        .ok_or_else(|| {
-            Failure::Api(api::error(
-                api::ErrorCode::Unauthenticated,
-                "sign in required",
-            ))
-        })
-}
-
 fn room_not_found() -> Failure {
     Failure::Api(api::not_found("lounge_room", "", "no such lounge room"))
 }
@@ -190,47 +179,14 @@ impl Handler {
 
     /// Registers the HTTP routes.
     pub fn routes(self: &Arc<Self>, mux: &mut api::Mux) {
-        let h = Arc::clone(self);
-        add(mux, "POST /api/v1/lounges", Level::User, move |r| {
-            let h = Arc::clone(&h);
-            async move { api::finish(h.create(r).await) }
-        });
-        let h = Arc::clone(self);
-        add(mux, "GET /api/v1/lounges", Level::User, move |r| {
-            let h = Arc::clone(&h);
-            async move { api::finish(h.list(r).await) }
-        });
-        let h = Arc::clone(self);
-        add(mux, "GET /api/v1/lounges/current", Level::User, move |r| {
-            let h = Arc::clone(&h);
-            async move { api::finish(h.current(r).await) }
-        });
-        let h = Arc::clone(self);
-        add(
-            mux,
-            "GET /api/v1/lounges/by-code/{code}",
-            Level::User,
-            move |r| {
-                let h = Arc::clone(&h);
-                async move { api::finish(h.by_code(r).await) }
-            },
-        );
-        let h = Arc::clone(self);
-        add(
-            mux,
-            "GET /api/v1/lounges/{id}/invitable",
-            Level::User,
-            move |r| {
-                let h = Arc::clone(&h);
-                async move { api::finish(h.invitable(r).await) }
-            },
-        );
+        server::routes(mux, Arc::clone(self))
+            .add("POST /api/v1/lounges", Level::User, create)
+            .add("GET /api/v1/lounges", Level::User, list)
+            .add("GET /api/v1/lounges/current", Level::User, current)
+            .add("GET /api/v1/lounges/by-code/{code}", Level::User, by_code)
+            .add("GET /api/v1/lounges/{id}/invitable", Level::User, invitable)
+            .add("GET /api/v1/admin/lounges", Level::Admin, admin_list);
         self.socket_route(mux);
-        let h = Arc::clone(self);
-        add(mux, "GET /api/v1/admin/lounges", Level::Admin, move |r| {
-            let h = Arc::clone(&h);
-            async move { api::finish(h.admin_list(r).await) }
-        });
     }
 
     /// The item as a room shows it: its title and kind.
@@ -304,158 +260,6 @@ impl Handler {
             .map_err(Failure::internal)
     }
 
-    async fn create(&self, request: Request) -> Result<Response, Failure> {
-        let user = user_of(&request)?;
-        let body: CreateBody = api::decode_json(request).await?;
-        if let Some(item_id) = &body.item_id {
-            if !self.item_visible(&user.id, user.is_admin, item_id).await? {
-                return Err(Failure::Api(api::not_found(
-                    "item",
-                    item_id,
-                    "no such item",
-                )));
-            }
-        }
-        let host_name = if user.display_name.is_empty() {
-            user.username.clone()
-        } else {
-            user.display_name.clone()
-        };
-        let handle = self
-            .registry
-            .create(user.id, host_name, body.item_id, body.file_id, body.name)
-            .await
-            .map_err(|e| match e {
-                CreateError::UserInRoom => Failure::Api(api::conflict(
-                    api::ErrorCode::UserInRoom,
-                    "you are already in a lounge room",
-                )),
-                CreateError::NoFile => Failure::Api(api::error(
-                    api::ErrorCode::NoFile,
-                    "the item has no playable file",
-                )),
-                CreateError::BadName(why) => Failure::Api(api::error(
-                    api::ErrorCode::BadName,
-                    format!("bad room name: {why}"),
-                )),
-                CreateError::Store(e) => Failure::internal(e),
-            })?;
-        Ok(api::write_json(
-            StatusCode::CREATED,
-            &Created {
-                id: handle.id().to_string(),
-                code: handle.code().to_string(),
-                name: handle.snapshot_now().name,
-            },
-        ))
-    }
-
-    async fn list(&self, request: Request) -> Result<Response, Failure> {
-        let user = user_of(&request)?;
-        let mut names = BTreeMap::new();
-        let mut out: Vec<(u8, ListEntryOut)> = Vec::new();
-        for (handle, entry) in self.registry.list(&user.id).await {
-            let snap = handle.snapshot_now();
-            let members = handle.members().await;
-            let (rank, join) = match entry.join {
-                ListJoin::Invited => (0, "invited"),
-                ListJoin::Open => (1, "open"),
-                ListJoin::Locked => (2, "locked"),
-            };
-            let item = match &snap.item_id {
-                Some(id) if entry.show_title => Some(self.item_ref(id).await),
-                _ => None,
-            };
-            out.push((
-                rank,
-                ListEntryOut {
-                    id: handle.id().to_string(),
-                    name: snap.name,
-                    host: self.user_ref(&mut names, &snap.host).await,
-                    member_count: member_count(&members),
-                    members: others(&members, &snap.host),
-                    join,
-                    full: entry.full,
-                    item,
-                },
-            ));
-        }
-        out.sort_by(|a, b| (a.0, &a.1.name, &a.1.id).cmp(&(b.0, &b.1.name, &b.1.id)));
-        Ok(items(out.into_iter().map(|(_, e)| e).collect()))
-    }
-
-    /// The users a host of the room can invite.
-    async fn invitable(&self, request: Request) -> Result<Response, Failure> {
-        #[derive(Serialize)]
-        struct Invitable {
-            id: String,
-            name: String,
-            own_access: bool,
-        }
-        let user = user_of(&request)?;
-        let id = crate::http::path_value(request.extensions(), "id")
-            .unwrap_or_default()
-            .to_string();
-        let handle = match self.registry.by_id(&id) {
-            Some(h) if !h.is_closed() => h,
-            _ => return Err(room_not_found()),
-        };
-        let snap = handle.snapshot_now();
-        let members = handle.members().await;
-        let host_like = members.iter().any(|m| {
-            m.user_id == user.id
-                && (user.id == snap.host || snap.acting_host.as_ref() == Some(&m.id))
-        });
-        if !host_like {
-            return Err(room_not_found());
-        }
-        let everyone = self.users.list().await.map_err(Failure::internal)?;
-        let mut out: Vec<Invitable> = Vec::new();
-        for u in everyone {
-            if u.disabled || u.id == user.id || members.iter().any(|m| m.user_id == u.id) {
-                continue;
-            }
-            let own_access = match &snap.item_id {
-                Some(item_id) => self.item_visible(&u.id, u.is_admin, item_id).await?,
-                None => true,
-            };
-            let name = if u.display_name.is_empty() {
-                u.username.clone()
-            } else {
-                u.display_name.clone()
-            };
-            out.push(Invitable {
-                id: u.id,
-                name,
-                own_access,
-            });
-        }
-        out.sort_by_cached_key(|i| (i.name.to_lowercase(), i.id.clone()));
-        Ok(items(out))
-    }
-
-    async fn current(&self, request: Request) -> Result<Response, Failure> {
-        let user = user_of(&request)?;
-        let handle = self
-            .registry
-            .current(&user.id)
-            .await
-            .ok_or_else(room_not_found)?;
-        let snap = handle.snapshot_now();
-        Ok(api::write_json(
-            StatusCode::OK,
-            &Current {
-                id: handle.id().to_string(),
-                code: handle.code().to_string(),
-                name: snap.name,
-                item: match &snap.item_id {
-                    Some(id) => Some(self.item_ref(id).await),
-                    None => None,
-                },
-            },
-        ))
-    }
-
     /// Whether `user` used up their wrong codes for the window.
     pub(crate) fn code_limited(&self, user_id: &str) -> bool {
         self.misses
@@ -477,71 +281,229 @@ impl Handler {
             .with_retry_after(CODE_WINDOW.as_secs() as i64),
         )
     }
+}
 
-    async fn by_code(&self, request: Request) -> Result<Response, Failure> {
-        let user = user_of(&request)?;
-        let code = crate::http::path_value(request.extensions(), "code")
-            .unwrap_or_default()
-            .to_string();
-        if self.code_limited(&user.id) {
-            return Err(Self::rate_limited());
+async fn create(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    request: Request,
+) -> Result<Response, Failure> {
+    let body: CreateBody = api::decode_json(request).await?;
+    if let Some(item_id) = &body.item_id {
+        if !h.item_visible(&user.id, user.is_admin, item_id).await? {
+            return Err(Failure::Api(api::not_found(
+                "item",
+                item_id,
+                "no such item",
+            )));
         }
-        let handle: RoomHandle = match self.registry.by_code(&code) {
-            Some(h) if !h.is_closed() => h,
-            _ => {
-                self.code_missed(&user.id);
-                return Err(room_not_found());
-            }
-        };
+    }
+    let host_name = if user.display_name.is_empty() {
+        user.username.clone()
+    } else {
+        user.display_name.clone()
+    };
+    let handle = h
+        .registry
+        .create(user.id, host_name, body.item_id, body.file_id, body.name)
+        .await
+        .map_err(|e| match e {
+            CreateError::UserInRoom => Failure::Api(api::conflict(
+                api::ErrorCode::UserInRoom,
+                "you are already in a lounge room",
+            )),
+            CreateError::NoFile => Failure::Api(api::error(
+                api::ErrorCode::NoFile,
+                "the item has no playable file",
+            )),
+            CreateError::BadName(why) => Failure::Api(api::error(
+                api::ErrorCode::BadName,
+                format!("bad room name: {why}"),
+            )),
+            CreateError::Store(e) => Failure::internal(e),
+        })?;
+    Ok(api::write_json(
+        StatusCode::CREATED,
+        &Created {
+            id: handle.id().to_string(),
+            code: handle.code().to_string(),
+            name: handle.snapshot_now().name,
+        },
+    ))
+}
+
+async fn list(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+) -> Result<Response, Failure> {
+    let mut names = BTreeMap::new();
+    let mut out: Vec<(u8, ListEntryOut)> = Vec::new();
+    for (handle, entry) in h.registry.list(&user.id).await {
         let snap = handle.snapshot_now();
         let members = handle.members().await;
-        let mut names = BTreeMap::new();
-        Ok(api::write_json(
-            StatusCode::OK,
-            &Preview {
+        let (rank, join) = match entry.join {
+            ListJoin::Invited => (0, "invited"),
+            ListJoin::Open => (1, "open"),
+            ListJoin::Locked => (2, "locked"),
+        };
+        let item = match &snap.item_id {
+            Some(id) if entry.show_title => Some(h.item_ref(id).await),
+            _ => None,
+        };
+        out.push((
+            rank,
+            ListEntryOut {
                 id: handle.id().to_string(),
                 name: snap.name,
-                host: self.user_ref(&mut names, &snap.host).await,
+                host: h.user_ref(&mut names, &snap.host).await,
                 member_count: member_count(&members),
-                item: match &snap.item_id {
-                    Some(id) => Some(self.item_ref(id).await),
-                    None => None,
-                },
+                members: others(&members, &snap.host),
+                join,
+                full: entry.full,
+                item,
             },
-        ))
+        ));
     }
+    out.sort_by(|a, b| (a.0, &a.1.name, &a.1.id).cmp(&(b.0, &b.1.name, &b.1.id)));
+    Ok(items(out.into_iter().map(|(_, e)| e).collect()))
+}
 
-    async fn admin_list(&self, _request: Request) -> Result<Response, Failure> {
-        let mut names = BTreeMap::new();
-        let mut out = Vec::new();
-        for handle in self.registry.all() {
-            let snap = handle.snapshot_now();
-            let mut members: Vec<AdminMember> = Vec::new();
-            for m in handle.members().await {
-                match members.iter_mut().find(|x| x.user_id == m.user_id) {
-                    Some(x) => x.connected |= m.connected,
-                    None => members.push(AdminMember {
-                        user_id: m.user_id,
-                        name: m.name,
-                        connected: m.connected,
-                    }),
-                }
-            }
-            out.push(AdminEntry {
-                id: handle.id().to_string(),
-                name: snap.name.clone(),
-                code: handle.code().to_string(),
-                host: self.user_ref(&mut names, &snap.host).await,
-                item_id: snap.item_id.clone(),
-                access: match snap.settings.access {
-                    Access::Open => "open",
-                    Access::Closed => "closed",
-                    Access::Hidden => "hidden",
-                },
-                phase: wire::phase_name(&snap.phase),
-                members,
-            });
-        }
-        Ok(items(out))
+async fn current(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+) -> Result<Response, Failure> {
+    let handle = h
+        .registry
+        .current(&user.id)
+        .await
+        .ok_or_else(room_not_found)?;
+    let snap = handle.snapshot_now();
+    Ok(api::write_json(
+        StatusCode::OK,
+        &Current {
+            id: handle.id().to_string(),
+            code: handle.code().to_string(),
+            name: snap.name,
+            item: match &snap.item_id {
+                Some(id) => Some(h.item_ref(id).await),
+                None => None,
+            },
+        },
+    ))
+}
+
+async fn by_code(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    Path(code): Path<String>,
+) -> Result<Response, Failure> {
+    if h.code_limited(&user.id) {
+        return Err(Handler::rate_limited());
     }
+    let handle: RoomHandle = match h.registry.by_code(&code) {
+        Some(h) if !h.is_closed() => h,
+        _ => {
+            h.code_missed(&user.id);
+            return Err(room_not_found());
+        }
+    };
+    let snap = handle.snapshot_now();
+    let members = handle.members().await;
+    let mut names = BTreeMap::new();
+    Ok(api::write_json(
+        StatusCode::OK,
+        &Preview {
+            id: handle.id().to_string(),
+            name: snap.name,
+            host: h.user_ref(&mut names, &snap.host).await,
+            member_count: member_count(&members),
+            item: match &snap.item_id {
+                Some(id) => Some(h.item_ref(id).await),
+                None => None,
+            },
+        },
+    ))
+}
+
+/// The users a host of the room can invite.
+async fn invitable(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    #[derive(Serialize)]
+    struct Invitable {
+        id: String,
+        name: String,
+        own_access: bool,
+    }
+    let handle = match h.registry.by_id(&id) {
+        Some(h) if !h.is_closed() => h,
+        _ => return Err(room_not_found()),
+    };
+    let snap = handle.snapshot_now();
+    let members = handle.members().await;
+    let host_like = members.iter().any(|m| {
+        m.user_id == user.id && (user.id == snap.host || snap.acting_host.as_ref() == Some(&m.id))
+    });
+    if !host_like {
+        return Err(room_not_found());
+    }
+    let everyone = h.users.list().await.map_err(Failure::internal)?;
+    let mut out: Vec<Invitable> = Vec::new();
+    for u in everyone {
+        if u.disabled || u.id == user.id || members.iter().any(|m| m.user_id == u.id) {
+            continue;
+        }
+        let own_access = match &snap.item_id {
+            Some(item_id) => h.item_visible(&u.id, u.is_admin, item_id).await?,
+            None => true,
+        };
+        let name = if u.display_name.is_empty() {
+            u.username.clone()
+        } else {
+            u.display_name.clone()
+        };
+        out.push(Invitable {
+            id: u.id,
+            name,
+            own_access,
+        });
+    }
+    out.sort_by_cached_key(|i| (i.name.to_lowercase(), i.id.clone()));
+    Ok(items(out))
+}
+
+async fn admin_list(State(h): State<Arc<Handler>>) -> Result<Response, Failure> {
+    let mut names = BTreeMap::new();
+    let mut out = Vec::new();
+    for handle in h.registry.all() {
+        let snap = handle.snapshot_now();
+        let mut members: Vec<AdminMember> = Vec::new();
+        for m in handle.members().await {
+            match members.iter_mut().find(|x| x.user_id == m.user_id) {
+                Some(x) => x.connected |= m.connected,
+                None => members.push(AdminMember {
+                    user_id: m.user_id,
+                    name: m.name,
+                    connected: m.connected,
+                }),
+            }
+        }
+        out.push(AdminEntry {
+            id: handle.id().to_string(),
+            name: snap.name.clone(),
+            code: handle.code().to_string(),
+            host: h.user_ref(&mut names, &snap.host).await,
+            item_id: snap.item_id.clone(),
+            access: match snap.settings.access {
+                Access::Open => "open",
+                Access::Closed => "closed",
+                Access::Hidden => "hidden",
+            },
+            phase: wire::phase_name(&snap.phase),
+            members,
+        });
+    }
+    Ok(items(out))
 }
