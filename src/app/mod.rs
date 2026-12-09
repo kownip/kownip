@@ -1091,11 +1091,7 @@ impl App {
             );
         }
         if let Some(c) = community {
-            let token = background.token();
-            background.spawn(
-                "segments.community",
-                async move { c.run_timed(token).await },
-            );
+            c.start_timer(Arc::clone(&schedules), &background);
         }
 
         // 23. the scan starter and timer.
