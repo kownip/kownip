@@ -1,5 +1,5 @@
 import { ApiError, ConfirmDialog } from '@kow/shared'
-import type { ClientDependents, DependentsChoice } from '../api/acquisition'
+import type { ClientDependents, DependentsChoice } from '../api/queries/downloadClients'
 
 /** The action that would take the source away: deleting the client, or saving a new provider for it. */
 export type DependentsAction = 'delete' | 'save'

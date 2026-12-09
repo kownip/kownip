@@ -1,6 +1,6 @@
 import { useState } from 'react'
 import { ConfirmDialog, Slider } from '@kow/shared'
-import { useClearFastStart, useFastStart, type DownloadClient, type DownloadClientInput } from '../api/acquisition'
+import { useClearFastStart, useFastStart, type DownloadClient, type DownloadClientInput } from '../api/queries/downloadClients'
 import { gigabytes } from '../pages/acquisitionModel'
 import { Field, FormGroup, ToggleList, ToggleRow } from './ModalForm'
 

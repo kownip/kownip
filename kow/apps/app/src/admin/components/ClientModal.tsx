@@ -1,9 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
 import { ApiError, Drawer, ExternalIcon, FolderIcon, KownipWordmark, Segmented, SettingsIcon } from '@kow/shared'
-import {
-  CLIENT_KINDS, clientEngineName, kindInfo, useCheckClientDependents, useDeleteClient, useSaveClient, useTestClient,
-  type ClientDependents, type ClientKind, type DependentsChoice, type DownloadClient, type DownloadClientInput, type DownloadClientTestResult,
-} from '../api/acquisition'
+import { CLIENT_KINDS, clientEngineName, kindInfo, useCheckClientDependents, useDeleteClient, useSaveClient, useTestClient, type ClientDependents, type ClientKind, type DependentsChoice, type DownloadClient, type DownloadClientInput, type DownloadClientTestResult } from '../api/queries/downloadClients'
 import { ClientDependentsDialog, dependentsOf, hasDependents, type DependentsAction } from './ClientDependentsDialog'
 import { DEFAULT_CONNECTIONS, FAST_START_FIELDS, FastStartGroup, fastStartErrors, useFastStartFields } from './ClientFastStart'
 import { Field, FormGroup, FormNotice, FormSections, ToggleList, ToggleRow, type FormSection } from './ModalForm'

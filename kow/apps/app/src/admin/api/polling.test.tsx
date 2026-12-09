@@ -3,7 +3,9 @@ import { act, cleanup, renderHook } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { downloadsChanged, followSearch } from '../../changed'
-import { useClientItems, useDownloadQueue, useRequests } from './acquisition'
+import { useRequests } from './acquisition'
+import { useClientItems } from './queries/downloadClients'
+import { useDownloadQueue } from './queries/downloads'
 
 let client: QueryClient
 const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider client={client}>{children}</QueryClientProvider>

@@ -4,11 +4,9 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { AddIcon, ApiError, ConfirmDialog, DownloadIcon, Drawer, ErrorPanel, InfoIcon, PauseIcon, PlayIcon, SearchIcon, Segmented, Select, SkeletonBar, Surface, Switch, TextInput, TrashIcon, useErrorToast, useToast, EmptyState } from '@kow/shared'
 import { AppLink, Link } from '../router'
-import {
-  canResume, clientEngineName, indexerPause, kindInfo, useActOnRequest, useHistory, useLibraryProfiles, usePauseGrab, useDownloadQueue, useRemoveGrab, useResumeGrab, useRetryGrabImport, useSetLibraryProfile, useBlocklist, useCancelRequest, useClientItems, useClients, useDeleteBlocked, useFastStart, useDeleteMapping,
-  useGrab, useGrabById, useIndexers, useRequestGrabs, useMappings, useRequest, useRequests, useResumeIndexer, useSaveMapping, useSearchReleases,
-  type DownloadClient, type FoundRelease, type Grab, type Indexer, type QueueEntry, type ReleaseSearchInput, type RequestAction, type RequestState, type TitleRequest,
-} from '../api/acquisition'
+import { canResume, indexerPause, useActOnRequest, useLibraryProfiles, useSetLibraryProfile, useCancelRequest, useGrab, useIndexers, useRequest, useRequests, useResumeIndexer, useSearchReleases, type FoundRelease, type Indexer, type ReleaseSearchInput, type RequestAction, type RequestState, type TitleRequest } from '../api/acquisition'
+import { clientEngineName, kindInfo, useClientItems, useClients, useFastStart, useDeleteMapping, useMappings, useSaveMapping, type DownloadClient } from '../api/queries/downloadClients'
+import { useHistory, usePauseGrab, useDownloadQueue, useRemoveGrab, useResumeGrab, useRetryGrabImport, useBlocklist, useDeleteBlocked, useGrabById, useRequestGrabs, type Grab, type QueueEntry } from '../api/queries/downloads'
 import { usePatchSettings, useSettings } from '../api/hooks'
 import { useLibraries } from '../api/queries/libraries'
 import { useQualityProfiles } from '../api/quality'

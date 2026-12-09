@@ -4,7 +4,7 @@
 // way to the full page.
 import { useLayoutEffect, useRef, useState, type CSSProperties, type RefObject } from 'react'
 import { ChevronIcon, DotsIcon, DownloadIcon, Drawer, Menu, TrashIcon } from '@kow/shared'
-import { useDownloadQueue } from '../api/acquisition'
+import { useDownloadQueue } from '../api/queries/downloads'
 import { progress, providerWait, queueEta, queueStatus, useQueueRemove } from '../pages/AcquisitionDownloads'
 import { DOWNLOAD_PATH } from './navItems'
 import { useQualityName } from '../../title/qualityNames'

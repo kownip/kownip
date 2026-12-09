@@ -6,6 +6,7 @@ import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-quer
 import { ApiError, POLL, clearStored, defineKeys, defineTextKey, request, useAuth, useErrorToast, useStored, useToast, writeStored, type components } from '@kow/shared'
 import { APP_KEYS } from '../storageKeys'
 import { downloadsChanged, titleFilesChanged } from '../changed'
+import { titleAcquisitionKeys, titleAcquisitionQuery, pauseGrab, removeGrab, resumeGrab, retryGrabImport, type TitleAcquisitionList } from '../queries/downloads'
 import { continueKeys, seriesEpisodesKeys, seriesProgressKeys, titleKeys } from '../queries/titles'
 
 type Schemas = components['schemas']
@@ -19,19 +20,12 @@ export type TitleAcquisitionRequest = Schemas['TitleAcquisitionRequest']
 export type TitleAcquisitionGrab = Schemas['TitleAcquisitionGrab']
 /** One request or grab: a whole season or film when `episodes` is empty, else those episodes of the season. */
 export type TitleAcquisition = Schemas['TitleAcquisition']
-export interface TitleAcquisitionList { items: TitleAcquisition[] }
 
 const at = (id: string) => encodeURIComponent(id)
 const ADMIN = '/api/v1/admin'
 
-export const acquisitionKey = (titleId: string) => ['title-acquisition', titleId] as const
-/** Every title's key, for an action that does not know which title it changed (a grab from Manual Search). */
-export const ACQUISITION_KEY = ['title-acquisition'] as const
-
 /** How often the list is read while something is on the way. Tests make it short. */
 export const acquisitionTiming: { pollMs: number } = { pollMs: POLL.watch }
-
-export const loadTitleAcquisition = (titleId: string) => request<TitleAcquisitionList>(`/api/v1/titles/${at(titleId)}/acquisition`)
 
 /** Read again every few seconds while anything is on the way; stop when nothing is. */
 export const pollInterval = (data: TitleAcquisitionList | undefined): number | false => (data && data.items.length > 0 ? acquisitionTiming.pollMs : false)
@@ -41,8 +35,7 @@ export function useTitleAcquisition(titleId: string | undefined) {
   const { state } = useAuth()
   const on = !!titleId && state.status === 'signedIn'
   return useQuery({
-    queryKey: acquisitionKey(titleId ?? ''),
-    queryFn: () => loadTitleAcquisition(titleId!),
+    ...titleAcquisitionQuery(titleId ?? ''),
     enabled: on,
     refetchOnWindowFocus: true,
     refetchInterval: (query) => pollInterval(query.state.data),
@@ -52,7 +45,7 @@ export function useTitleAcquisition(titleId: string | undefined) {
 /** After an action that can start or end a download somewhere. */
 export function refreshAcquisition(client: QueryClient) {
   downloadsChanged(client)
-  return client.invalidateQueries({ queryKey: ACQUISITION_KEY })
+  return client.invalidateQueries({ queryKey: titleAcquisitionKeys.all })
 }
 
 /* ---- one episode's status ---- */
@@ -341,7 +334,7 @@ export function useAcquisitionActions(titleId: string) {
 
   /** Show the new state at once, before moss answers. */
   const setLive = useCallback((grabId: string, status: DownloadLive['status']) => {
-    client.setQueryData<TitleAcquisitionList>(acquisitionKey(titleId), (old) => old && {
+    client.setQueryData(titleAcquisitionQuery(titleId).queryKey, (old) => old && {
       items: old.items.map((item) => (item.grab?.id === grabId
         ? { ...item, grab: { ...item.grab, live: { total_bytes: null, remaining_bytes: null, eta_seconds: null, message: null, seeding: false, step: null, step_percent: null, ...item.grab.live, status } } }
         : item)),
@@ -349,20 +342,20 @@ export function useAcquisitionActions(titleId: string) {
   }, [client, titleId])
 
   return {
-    pause: (grabId: string) => { setLive(grabId, 'paused'); return run(() => request(`${ADMIN}/grabs/${at(grabId)}/pause`, { method: 'POST' }), "Couldn't pause the download") },
-    resume: (grabId: string) => { setLive(grabId, 'downloading'); return run(() => request(`${ADMIN}/grabs/${at(grabId)}/resume`, { method: 'POST' }), "Couldn't resume the download") },
+    pause: (grabId: string) => { setLive(grabId, 'paused'); return run(() => pauseGrab(grabId), "Couldn't pause the download") },
+    resume: (grabId: string) => { setLive(grabId, 'downloading'); return run(() => resumeGrab(grabId), "Couldn't resume the download") },
     /** Block this release and let moss search for another one. */
     retry: (grabId: string) => {
       markCanceled(grabId)
-      return run(() => request(`${ADMIN}/grabs/${at(grabId)}?blocklist=true`, { method: 'DELETE' }), "Couldn't remove the release", 'Searching for another release…')
+      return run(() => removeGrab(grabId, true), "Couldn't remove the release", 'Searching for another release…')
     },
     /** Try again to import a finished download that moss could not import. */
-    retryImport: (grabId: string) => run(() => request(`${ADMIN}/grabs/${at(grabId)}/import`, { method: 'POST' }), "Couldn't retry the import", 'Trying the import again…'),
+    retryImport: (grabId: string) => run(() => retryGrabImport(grabId), "Couldn't retry the import", 'Trying the import again…'),
     /** Stop the download, and the request it was for, so moss does not search again. */
     cancelDownload: (grabId: string, requestId?: string) => {
       markCanceled(grabId)
       return run(async () => {
-        await request(`${ADMIN}/grabs/${at(grabId)}`, { method: 'DELETE' })
+        await removeGrab(grabId)
         if (requestId) await request(`/api/v1/requests/${at(requestId)}`, { method: 'DELETE' })
       }, "Couldn't cancel the download", 'Download canceled')
     },
