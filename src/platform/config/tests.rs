@@ -160,8 +160,6 @@ fn defaults() -> Config {
         metadata_country: "US".into(),
         metadata_provider: "tmdb".into(),
         export_strm_files: "on_demand".into(),
-        segments_introdb: true,
-        segments_trust_community: true,
         ..Config::default()
     }
 }
@@ -743,28 +741,26 @@ fn tmdb_local_key() {
 }
 
 #[test]
-fn introdb_and_trust_community_are_on_unless_set_false() {
+fn community_sources_are_off_unless_set_true() {
     let home = TempDir::new().unwrap();
     let cfg = load_with(&test_env(&[], home.path())).unwrap();
-    assert!(cfg.segments_introdb, "IntroDB import is on by default");
     assert!(
-        cfg.segments_trust_community,
-        "covered seasons are not read by default"
-    );
-    assert!(
-        !cfg.segments_theintrodb && !cfg.segments_aniskip,
-        "lookups that send ids stay off"
+        !cfg.segments_introdb
+            && !cfg.segments_theintrodb
+            && !cfg.segments_aniskip
+            && !cfg.segments_trust_community,
+        "community sources are opt-in"
     );
 
     let cfg = load_with(&test_env(
         &[
-            ("KOWNIP_SEGMENTS_INTRODB", "false"),
-            ("KOWNIP_SEGMENTS_TRUST_COMMUNITY", "false"),
+            ("KOWNIP_SEGMENTS_INTRODB", "true"),
+            ("KOWNIP_SEGMENTS_TRUST_COMMUNITY", "true"),
         ],
         home.path(),
     ))
     .unwrap();
-    assert!(!cfg.segments_introdb && !cfg.segments_trust_community);
+    assert!(cfg.segments_introdb && cfg.segments_trust_community);
 
     // A config built in code stays offline.
     assert!(!Config::default().segments_introdb);

@@ -909,7 +909,7 @@ fn registry() -> Vec<Setting> {
         )
         .startup()
         .writable()
-        .default_value("true")
+        .default_value("false")
         .options(&["true", "false"]),
         setting(
             "admin.settings.segments.theintrodb",
@@ -942,7 +942,7 @@ fn registry() -> Vec<Setting> {
         )
         .startup()
         .writable()
-        .default_value("true")
+        .default_value("false")
         .options(&["true", "false"]),
         setting(
             "admin.settings.segments.credits_model",
