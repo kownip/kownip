@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use axum::extract::Request;
+use axum::extract::{self, Request};
 use axum::response::Response;
 use http::StatusCode;
 use serde::Serialize;
@@ -19,7 +19,7 @@ use super::http::{to_hit_json, HitJson};
 use super::{fold, Handler, Index, KIND_MOVIE, KIND_SERIES, MAX_QUERY_LEN};
 use crate::catalog::{self, Store, TitleMetadata};
 use crate::platform::api::{self, Failure, Query as QueryString};
-use crate::platform::identity;
+use crate::platform::identity::{self, CurrentUser};
 use crate::platform::ratelimit::{self, SlidingWindow};
 use crate::timestamp::Timestamp;
 
@@ -641,128 +641,122 @@ struct OnlineResponse {
     retried_query: Option<String>,
 }
 
-impl Handler {
-    pub(crate) async fn search_online(&self, request: Request) -> Result<Response, Failure> {
-        let Some(online) = &self.online else {
-            return Err(api::no_endpoint().into());
-        };
-        let values = QueryString::parse(request.uri().query().unwrap_or_default())?;
-        let text = values.get("q").unwrap_or_default().trim().to_string();
-        if fold(&text).is_empty() {
-            return Err(
-                api::Invalid::new("q", api::Expected::String, api::Got::Missing)
-                    .error(api::ErrorCode::InvalidQuery, "q is required")
-                    .into(),
-            );
+pub(super) async fn search_online(
+    extract::State(h): extract::State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    request: Request,
+) -> Result<Response, Failure> {
+    let Some(online) = &h.online else {
+        return Err(api::no_endpoint().into());
+    };
+    let values = QueryString::parse(request.uri().query().unwrap_or_default())?;
+    let text = values.get("q").unwrap_or_default().trim().to_string();
+    if fold(&text).is_empty() {
+        return Err(
+            api::Invalid::new("q", api::Expected::String, api::Got::Missing)
+                .error(api::ErrorCode::InvalidQuery, "q is required")
+                .into(),
+        );
+    }
+    if text.chars().count() > MAX_QUERY_LEN {
+        return Err(
+            api::Invalid::new("q", api::Expected::String, api::Got::TooLong)
+                .max(MAX_QUERY_LEN)
+                .error(
+                    api::ErrorCode::InvalidQuery,
+                    format!("q must be at most {MAX_QUERY_LEN} characters"),
+                )
+                .into(),
+        );
+    }
+    let mut kinds = vec![KIND_MOVIE.to_string(), KIND_SERIES.to_string()];
+    if values.has("kind") {
+        kinds = Vec::new();
+        for value in values.all("kind") {
+            for k in value.split(',') {
+                let k = k.trim();
+                if k != KIND_MOVIE && k != KIND_SERIES {
+                    return Err(
+                        api::Invalid::new("kind", api::Expected::OneOf, api::Got::Unknown)
+                            .allowed([KIND_MOVIE, KIND_SERIES])
+                            .error(api::ErrorCode::InvalidKind, "kind must be movie or series")
+                            .into(),
+                    );
+                }
+                if !kinds.iter().any(|x| x == k) {
+                    kinds.push(k.to_string());
+                }
+            }
         }
-        if text.chars().count() > MAX_QUERY_LEN {
-            return Err(
-                api::Invalid::new("q", api::Expected::String, api::Got::TooLong)
-                    .max(MAX_QUERY_LEN)
-                    .error(
-                        api::ErrorCode::InvalidQuery,
-                        format!("q must be at most {MAX_QUERY_LEN} characters"),
+    }
+    let mut year = 0i64;
+    if let Some(raw) = values.get("year") {
+        if !raw.is_empty() {
+            match raw.parse::<i64>() {
+                Ok(n) if (1800..=2200).contains(&n) => year = n,
+                _ => {
+                    return Err(api::Invalid::new(
+                        "year",
+                        api::Expected::Year,
+                        api::Got::of_integer(raw),
                     )
-                    .into(),
-            );
-        }
-        let mut kinds = vec![KIND_MOVIE.to_string(), KIND_SERIES.to_string()];
-        if values.has("kind") {
-            kinds = Vec::new();
-            for value in values.all("kind") {
-                for k in value.split(',') {
-                    let k = k.trim();
-                    if k != KIND_MOVIE && k != KIND_SERIES {
-                        return Err(api::Invalid::new(
-                            "kind",
-                            api::Expected::OneOf,
-                            api::Got::Unknown,
-                        )
-                        .allowed([KIND_MOVIE, KIND_SERIES])
-                        .error(api::ErrorCode::InvalidKind, "kind must be movie or series")
-                        .into());
-                    }
-                    if !kinds.iter().any(|x| x == k) {
-                        kinds.push(k.to_string());
-                    }
+                    .range(1800, 2200)
+                    .error(api::ErrorCode::InvalidYear, "year must be a 4-digit year")
+                    .into())
                 }
             }
         }
-        let mut year = 0i64;
-        if let Some(raw) = values.get("year") {
-            if !raw.is_empty() {
-                match raw.parse::<i64>() {
-                    Ok(n) if (1800..=2200).contains(&n) => year = n,
-                    _ => {
-                        return Err(api::Invalid::new(
-                            "year",
-                            api::Expected::Year,
-                            api::Got::of_integer(raw),
-                        )
-                        .range(1800, 2200)
-                        .error(api::ErrorCode::InvalidYear, "year must be a 4-digit year")
-                        .into())
-                    }
-                }
-            }
-        }
-        let Some(user) = identity::user_from(request.extensions()).cloned() else {
-            return Err(api::error(api::ErrorCode::Unauthenticated, "sign in required").into());
-        };
+    }
 
-        let answer = online.search(&user, &text, &kinds, year).await;
-        match &answer.error {
-            Some(OnlineError::RateLimited(wait)) => {
-                return Err(api::error(
-                    api::ErrorCode::RateLimited,
-                    "too many online searches; try again later",
-                )
-                .with_retry_after(wait / 1000 + 1)
-                .into())
-            }
-            Some(OnlineError::Forbidden) => {
-                return Err(api::error(
-                    api::ErrorCode::OnlineSearchDisabled,
-                    "online search is turned off for users",
-                )
-                .into())
-            }
-            Some(OnlineError::NoProviders) => {
-                return Err(api::error(
-                    api::ErrorCode::NoProviders,
-                    "no metadata provider is configured",
-                )
-                .into())
-            }
-            Some(OnlineError::AllFailed) => {
-                return Err(api::error(
-                    api::ErrorCode::ProviderError,
-                    "no metadata provider answered",
-                )
-                .with_details(&answer.providers)
-                .into());
-            }
-            None => {}
+    let answer = online.search(&user, &text, &kinds, year).await;
+    match &answer.error {
+        Some(OnlineError::RateLimited(wait)) => {
+            return Err(api::error(
+                api::ErrorCode::RateLimited,
+                "too many online searches; try again later",
+            )
+            .with_retry_after(wait / 1000 + 1)
+            .into())
         }
-        let (all, libraries) = identity::visible_libraries(
-            identity::user_from(request.extensions()),
-            self.access.as_deref(),
-        )
+        Some(OnlineError::Forbidden) => {
+            return Err(api::error(
+                api::ErrorCode::OnlineSearchDisabled,
+                "online search is turned off for users",
+            )
+            .into())
+        }
+        Some(OnlineError::NoProviders) => {
+            return Err(api::error(
+                api::ErrorCode::NoProviders,
+                "no metadata provider is configured",
+            )
+            .into())
+        }
+        Some(OnlineError::AllFailed) => {
+            return Err(api::error(
+                api::ErrorCode::ProviderError,
+                "no metadata provider answered",
+            )
+            .with_details(&answer.providers)
+            .into());
+        }
+        None => {}
+    }
+    let (all, libraries) = identity::visible_libraries(Some(&user), h.access.as_deref())
         .await
         .map_err(Failure::Internal)?;
-        let hits = online
-            .index()
-            .hits_for(&answer.ids, &super::Scope { all, libraries })
-            .await
-            .map_err(Failure::internal)?;
-        let mut out = OnlineResponse {
-            items: Vec::with_capacity(hits.len()),
-            providers: answer.providers,
-            retried_query: answer.retried_query,
-        };
-        for hit in &hits {
-            out.items.push(to_hit_json(hit));
-        }
-        Ok(api::write_json(StatusCode::OK, &out))
+    let hits = online
+        .index()
+        .hits_for(&answer.ids, &super::Scope { all, libraries })
+        .await
+        .map_err(Failure::internal)?;
+    let mut out = OnlineResponse {
+        items: Vec::with_capacity(hits.len()),
+        providers: answer.providers,
+        retried_query: answer.retried_query,
+    };
+    for hit in &hits {
+        out.items.push(to_hit_json(hit));
     }
+    Ok(api::write_json(StatusCode::OK, &out))
 }
