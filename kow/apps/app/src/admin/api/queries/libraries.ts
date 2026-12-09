@@ -1,7 +1,7 @@
 /* The libraries as the portal manages them: add, import, change, scan and remove. */
 import { queryOptions, useMutation, useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useEffect, useRef } from 'react'
-import { ApiError, api, dashboardKeys, jobsKeys, librariesQuery, libraryKeys, scanKeys, useToast, type Job, type components } from '@kow/shared'
+import { api, dashboardKeys, jobsKeys, librariesQuery, libraryKeys, on404, scanKeys, useToast, type components } from '@kow/shared'
 import { jobsChanged, librariesChanged } from '../../../changed'
 import { refreshLibraryMetadata, scanLibrary, type Library } from '../../../queries/libraries'
 import { useRefreshInterval } from '../../prefs'
@@ -27,14 +27,7 @@ export const deleteLibrary = (id: string, deleteFiles = false) =>
   api.delete('/api/v1/libraries/{id}', { path: { id }, query: { delete_files: deleteFiles || undefined } })
 
 /** The latest scan job for a library, or null when none has run (moss answers 404 not_found). */
-export async function getLatestScan(id: string): Promise<Job | null> {
-  try {
-    return await api.get('/api/v1/libraries/{id}/scan', { path: { id } })
-  } catch (error) {
-    if (error instanceof ApiError && error.status === 404) return null
-    throw error
-  }
-}
+export const getLatestScan = (id: string) => api.get('/api/v1/libraries/{id}/scan', { path: { id } }).catch(on404(null))
 
 export const latestScanQuery = (libraryId: string) => queryOptions({ queryKey: scanKeys.library(libraryId), queryFn: () => getLatestScan(libraryId) })
 

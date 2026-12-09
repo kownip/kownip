@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, expectTypeOf, it, vi } from 'vitest'
-import { api, apiUrl, apiWithStatus, type ApiAnswer, type ApiBody } from './client'
+import { api, apiUrl, apiWithStatus, on404, type ApiAnswer, type ApiBody } from './client'
+import { ApiError } from './request'
 import type { components } from './schema'
 
 type S = components['schemas']
@@ -82,3 +83,10 @@ export async function types() {
   // @ts-expect-error a text answer is not JSON
   void (await api.get('/api/v1/admin/logs/files/{name}', { path: { name: 'a' } })).length
 }
+
+it('on404 gives its value for a missing thing and throws the rest', async () => {
+  fetchMock.mockResolvedValueOnce(new Response('{}', { status: 404 }))
+  expect(await api.get('/api/v1/movies/{id}', { path: { id: 'm' } }).catch(on404(null))).toBeNull()
+  fetchMock.mockResolvedValueOnce(new Response('{}', { status: 403 }))
+  await expect(api.get('/api/v1/movies/{id}', { path: { id: 'm' } }).catch(on404(null))).rejects.toBeInstanceOf(ApiError)
+})

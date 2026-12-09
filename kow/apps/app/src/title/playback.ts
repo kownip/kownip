@@ -1,8 +1,10 @@
-import { getConfig, request, type components } from '@kow/shared'
+import { getConfig, type components } from '@kow/shared'
+import { deleteProgress, fileDownload, putProgress, startPlayback, type PlaybackRequest, type Progress } from '../queries/playback'
+import { loadPreference, savePreference } from '../queries/preferences'
 import { randomId } from '../randomId'
 import { codecsFor, playbackProbe } from './capabilities'
 
-export type Progress = Pick<components['schemas']['Progress'], 'position_ms' | 'duration_ms' | 'watched'> & Partial<Pick<components['schemas']['Progress'], 'item_id' | 'updated_at'>>
+export type { Progress }
 
 const codecs = codecsFor(playbackProbe())
 
@@ -60,7 +62,7 @@ export const QUALITIES: { id: Quality; label: string }[] = [
 ]
 
 /** The request's own `preferences`, which win over the viewer's saved settings and the server's defaults. */
-export function preferencesOf(choice: PlayChoice): { preferences?: components['schemas']['Preferences']; subtitle_track?: number; burn_subtitle?: number } {
+export function preferencesOf(choice: PlayChoice): Pick<PlaybackRequest, 'preferences' | 'subtitle_track' | 'burn_subtitle'> {
   const sub = choice.subtitle
   const preferences: components['schemas']['Preferences'] = {
     ...(choice.audio ? { audio_languages: [choice.audio] } : {}),
@@ -76,22 +78,19 @@ export function preferencesOf(choice: PlayChoice): { preferences?: components['s
 
 /** Asks moss how to play an item with the viewer's choices. */
 export function requestPlayback(itemId: string, choice: PlayChoice = {}) {
-  return request<components['schemas']['PlaybackResponse']>(`/api/v1/items/${encodeURIComponent(itemId)}/playback`, {
-    method: 'POST',
-    body: {
-      profile: PROFILE,
-      ...(choice.burn === undefined ? {} : { burn_subtitle: choice.burn }),
-      ...(choice.fileId ? { file_id: choice.fileId } : {}),
-      ...preferencesOf(choice),
-      ...(choice.quality && choice.quality !== 'original' ? { quality: choice.quality } : {}),
-    },
+  return startPlayback(itemId, {
+    profile: PROFILE,
+    ...(choice.burn === undefined ? {} : { burn_subtitle: choice.burn }),
+    ...(choice.fileId ? { file_id: choice.fileId } : {}),
+    ...preferencesOf(choice),
+    ...(choice.quality && choice.quality !== 'original' ? { quality: choice.quality } : {}),
   })
 }
 
 /** Saves the original file of a movie or an episode to the device. moss gives a signed link (relative to the server);
     the link answers with `Content-Disposition: attachment`, so a click on an anchor saves the file and the page stays. */
 export async function downloadFile(fileId: string): Promise<void> {
-  const res = await request<components['schemas']['FileDownload']>(`/api/v1/files/${encodeURIComponent(fileId)}/download`, { method: 'POST' })
+  const res = await fileDownload(fileId)
   const link = document.createElement('a')
   link.href = `${getConfig().apiBase}${res.url}`
   link.download = res.file_name
@@ -101,33 +100,20 @@ export async function downloadFile(fileId: string): Promise<void> {
   link.remove()
 }
 
-export async function loadProgress(itemId: string): Promise<Progress | null> {
-  try {
-    return await request<Progress>(`/api/v1/items/${encodeURIComponent(itemId)}/progress`)
-  } catch (err) {
-    if (err && typeof err === 'object' && 'status' in err && err.status === 404) return null
-    throw err
-  }
-}
-
 /** Puts this page's saves in order: they can reach moss out of order, and moss keeps the one with the highest `seq`. */
 const player = { id: randomId(), seq: 0 }
 const nextSave = () => ({ id: player.id, seq: ++player.seq })
 
 /** Marks an item watched, or clears that and its progress when it already was. */
 export function setWatched(itemId: string, watched: boolean, durationMs: number): Promise<unknown> {
-  const path = `/api/v1/items/${encodeURIComponent(itemId)}/progress`
   return watched
-    ? request(path, { method: 'PUT', body: { position_ms: durationMs, duration_ms: durationMs, watched: true, player: nextSave() } })
-    : request(path, { method: 'DELETE' })
+    ? putProgress(itemId, { position_ms: durationMs, duration_ms: durationMs, watched: true, player: nextSave() })
+    : deleteProgress(itemId)
 }
 
 /** Saves where the viewer is in an item, also when the page closes; past nine tenths it counts as watched. */
 export function saveProgress(itemId: string, positionMs: number, durationMs: number): Promise<unknown> {
-  return request(`/api/v1/items/${encodeURIComponent(itemId)}/progress`, {
-    method: 'PUT', keepalive: true,
-    body: { position_ms: positionMs, duration_ms: durationMs, watched: positionMs > durationMs * 0.9, player: nextSave() },
-  })
+  return putProgress(itemId, { position_ms: positionMs, duration_ms: durationMs, watched: positionMs > durationMs * 0.9, player: nextSave() }, true)
 }
 
 /** Per-item track choices. Subtitle track numbers are tied to the selected file. */
@@ -138,13 +124,8 @@ const subtitleWrites = new Map<string, Promise<unknown>>()
 /** Rejects when the read fails, so a failure is not kept as "no saved choice". */
 async function readItemChoices(itemId: string): Promise<ItemChoices | undefined> {
   await subtitleWrites.get(itemId)?.catch(() => {})
-  try {
-    const res = await request<{ value: ItemChoices }>(`/api/v1/me/preferences/${encodeURIComponent(subtitleKey(itemId))}`)
-    return res.value?.version === 1 ? res.value : undefined
-  } catch (err) {
-    if (err && typeof err === 'object' && 'status' in err && err.status === 404) return undefined
-    throw err
-  }
+  const doc = await loadPreference<ItemChoices>(subtitleKey(itemId))
+  return doc?.version === 1 ? doc : undefined
 }
 /** The saved subtitle choice, or `null` when there is none: react-query does not accept `undefined` as data. */
 export async function loadSubtitle(itemId: string): Promise<SavedSubtitle | null> {
@@ -165,10 +146,8 @@ function updateItemChoices(itemId: string, change: Partial<ItemChoices>): Promis
   const previous = subtitleWrites.get(itemId) ?? Promise.resolve()
   const next = previous.catch(() => {}).then(async () => {
     // Read directly: readItemChoices waits for the write queue, which includes this write.
-    let doc: ItemChoices = { version: 1 }
-    try { doc = (await request<{ value: ItemChoices }>(`/api/v1/me/preferences/${encodeURIComponent(subtitleKey(itemId))}`)).value }
-    catch (err) { if (!err || typeof err !== 'object' || !('status' in err) || err.status !== 404) throw err }
-    return request(`/api/v1/me/preferences/${encodeURIComponent(subtitleKey(itemId))}`, { method: 'PUT', body: { value: { ...doc, ...change, version: 1 } } })
+    const doc = await loadPreference<ItemChoices>(subtitleKey(itemId))
+    return savePreference(subtitleKey(itemId), { ...doc, ...change, version: 1 })
   })
   subtitleWrites.set(itemId, next)
   void next.finally(() => { if (subtitleWrites.get(itemId) === next) subtitleWrites.delete(itemId) }).catch(() => {})

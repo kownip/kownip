@@ -1,4 +1,4 @@
-import { requestWithStatus, type MossRequestInit } from './request'
+import { ApiError, requestWithStatus, type MossRequestInit } from './request'
 import type { paths } from './schema'
 
 /* The calls to moss. The types come from the spec (`schema.d.ts`): the path and its method must exist, the parameters
@@ -64,3 +64,13 @@ const call = <M extends Method>(method: M) =>
 /** `api.get('/api/v1/movies/{id}', { path: { id } })`. Array values repeat their query parameter, and an undefined value
     is left out. */
 export const api = { get: call('get'), post: call('post'), put: call('put'), patch: call('patch'), delete: call('delete') }
+
+/** For `.catch`: gives `value` when moss answers 404, and throws any other error again. */
+export const on404 = <T>(value: T) => (err: unknown): T => {
+  if (err instanceof ApiError && err.status === 404) return value
+  throw err
+}
+
+/** A request body in which the fields `K` can be left out. moss gives them a default, but the generator types a field with
+    a `default` as required. */
+export type Defaulted<T, K extends keyof T> = Omit<T, K> & Partial<Pick<T, K>>

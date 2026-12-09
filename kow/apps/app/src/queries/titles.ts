@@ -1,5 +1,6 @@
 import { queryOptions, skipToken } from '@tanstack/react-query'
-import { loadItemAudio, loadProgress, loadSubtitle } from '../title/playback'
+import { loadItemAudio, loadSubtitle } from '../title/playback'
+import { loadProgress } from './playback'
 import { loadContinue, loadDetail, loadEpisode, loadFiles, loadLibrary, loadMore, loadSeriesEpisodes, loadSeriesProgress, loadTitle } from './titleCalls'
 
 /* The queries of movies, series and episodes. An id of `undefined` gives a query that does not run. */
