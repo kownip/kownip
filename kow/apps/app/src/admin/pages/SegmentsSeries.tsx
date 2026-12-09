@@ -27,7 +27,7 @@ export function SegmentsSeries() {
           <Link className="crumb" to={SEGMENTS_PATH}><BackIcon />Segments</Link>
           <h1>{title}</h1>
         </div>
-        <div className="seg-head-actions">
+        <div className="kow-page-actions">
           <DetectNow target={{ kind: 'series', id }} name={title} />
         </div>
       </div>

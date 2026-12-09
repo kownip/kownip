@@ -44,7 +44,7 @@ export function SegmentsFile() {
           <h1>{label ?? 'File'}</h1>
           {file.data && <p className="job-duration">{file.data.duration_ms === null ? 'Length not known' : `Length ${formatTime(file.data.duration_ms)}`}</p>}
         </div>
-        <div className="seg-head-actions">
+        <div className="kow-page-actions">
           <button
             type="button"
             className="btn"
@@ -256,7 +256,7 @@ export function SegmentsItem() {
           <Link className="crumb" to={SEGMENTS_PATH}><BackIcon />Segments</Link>
           <h1>{title}</h1>
         </div>
-        {movie && <div className="seg-head-actions"><DetectNow target={{ kind: 'movie', id: movie }} name={title} /></div>}
+        {movie && <div className="kow-page-actions"><DetectNow target={{ kind: 'movie', id: movie }} name={title} /></div>}
       </div>
       {movie && <p className="drawer-note">{MOVIE_NOTE}</p>}
       {item.isError ? (

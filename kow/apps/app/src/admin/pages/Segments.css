@@ -1,7 +1,9 @@
 :where(html[data-app="admin"]) {
 /* The Segments pages: a search and lists of titles, a bar per file with a block per segment, and a panel per kind on a
    file's page. Content is a quiet Surface, never glass. */
-.seg-page { display: flex; flex-direction: column; gap: 16px; }
+/* stretch: on a phone the Segments page is also a .page-head, whose align-items: center would centre and shrink each panel
+   in this column. */
+.seg-page { display: flex; flex-direction: column; align-items: stretch; gap: 16px; }
 /* Fixed status hues, not --accent: the accent follows the user's theme and would match one of them. Recap and preview
    are both light, so preview is drawn hollow (striped on the bar). */
 .seg-page [data-kind="recap"] { --seg-kind: var(--muted); }
@@ -10,7 +12,6 @@
 .seg-page [data-kind="post_credits"] { --seg-kind: var(--negative); }
 .seg-page [data-kind="preview"] { --seg-kind: var(--text); }
 .seg-muted { color: var(--muted); }
-.seg-head-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; align-items: center; }
 
 /* The search and the title lists */
 .seg-panel { display: grid; gap: 12px; }
@@ -50,10 +51,15 @@
 
 /* A file: a panel per kind */
 .seg-kinds { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; }
-.seg-kind { display: grid; align-content: start; gap: 10px; padding: 16px var(--pad); }
+.seg-kind { display: grid; align-content: start; gap: 10px; padding: 16px var(--pad); container-type: inline-size; }
 .seg-kind-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .seg-kind-head h2 { display: inline-flex; align-items: center; gap: 8px; margin: 0; font-size: var(--fs-md); }
 .seg-kind-actions { display: flex; gap: 6px; margin-left: auto; }
+/* A narrow panel (a phone, or three to a row) puts the buttons on their own line for every kind, not only the long
+   names, so the panels line up. */
+@container (width < 480px) {
+  .seg-kind-actions { flex: 1 1 100%; margin-left: 0; }
+}
 .seg-spans, .seg-source ul { display: grid; gap: 4px; margin: 0; padding: 0; list-style: none; font-size: var(--fs-sm); }
 .seg-spans li, .seg-source li { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 .seg-source li[data-stale] { opacity: 0.6; }
@@ -76,13 +82,12 @@
 .seg-library-name span { font-size: var(--fs-xs); }
 .seg-budget { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: var(--fs-sm); }
 .seg-budget input { width: 7rem; }
-.seg-read { font-size: var(--fs-xs); }
+.seg-read { flex: 1 1 100%; font-size: var(--fs-xs); }
 .seg-library .form-error { flex: 1 1 100%; margin: 0; }
 
 @media (max-width: 760px) {
   .seg-episodes a { grid-template-columns: 3ch minmax(0, 1fr); }
   .seg-episodes .seg-chips, .seg-episodes .seg-none { grid-column: 2; }
   .seg-kinds { grid-template-columns: minmax(0, 1fr); }
-  .seg-head-actions { margin-left: 0; }
 }
 }

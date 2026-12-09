@@ -437,6 +437,8 @@ skip buttons use. moss resolves the times; this page only shows them and sends h
 - **Settings:** the detection switch and timing, each library's mode and daily budget, and the community
   sources with the data licence line moss sends in `ServerInfo.attributions`.
 - **Colours:** fixed status hues per kind, never `--accent` (it follows the theme). Preview is hollow.
+- **Header actions:** text buttons on a title row go in `.kow-page-actions` (shared `PageHeader.css`): at the right
+  on a wide screen, on their own line under the title on a phone. Icon controls stay on the title line.
 
 ## Issues
 

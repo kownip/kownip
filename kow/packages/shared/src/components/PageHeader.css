@@ -2,6 +2,8 @@
    classes. */
 .kow-page-title { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; margin-bottom: 18px; padding-top: 8px; }
 .kow-page-title h1 { font-size: 32px; line-height: 38px; font-weight: 600; letter-spacing: -0.01em; }
+/* Text buttons for the page (Resolve again, Detect now): at the right of the title, and on a phone on their own line under it. */
+.kow-page-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 
 /* The lead keeps the same height across views; it can grow at high zoom or large text. */
 .kow-page-lead { margin: 0 0 var(--space-md); min-block-size: 2lh; max-inline-size: 62ch; color: var(--faint); font-size: var(--fs-md); line-height: 1.5; }
@@ -23,5 +25,9 @@
   .kow-page-title:not(:has(.toolbar)) { flex-direction: row; align-items: center; gap: 8px; width: 100%; min-height: 44px; overflow: visible; align-self: stretch; justify-self: stretch; }
   .kow-page-title:not(:has(.toolbar)) > :is(h1, .title-stack) { flex: 1; min-width: 0; }
   .kow-page-title:not(:has(.toolbar)) > :not(h1, .title-stack) { flex: none; display: flex; align-items: center; gap: 4px; }
+  /* The row above keeps its extras on the title line at full width, which fits a switch or an icon button. Text buttons
+     would squeeze the title to a word per line, so they take a line of their own. */
+  .kow-page-title:not(:has(.toolbar)):has(> .kow-page-actions) { flex-wrap: wrap; row-gap: 12px; }
+  .kow-page-title:not(:has(.toolbar)) > .kow-page-actions { flex: 1 1 100%; flex-wrap: wrap; gap: 8px; }
   .kow-page-lead { min-block-size: 0; }
 }
