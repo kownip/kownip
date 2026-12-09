@@ -47,6 +47,12 @@ let heroGate: Promise<void> | undefined
 const FAST_START_OFF = { hover: false, title_open: false, hover_dwell_ms: 500 }
 let fastStart = FAST_START_OFF
 
+/** moss's answer to starting playback of a file it remuxes, with no subtitle and no skip segments. */
+const PLAYBACK = {
+  processing: { video: 'remux', audio: 'remux' }, mode: 'remux', url: '/video/f1/index.m3u8', expires_at: '2099-01-01T00:00:00Z', file_id: 'f1',
+  protocol: 'hls', packager: 'mpegts', tracks: { video: 1, audio: 1, subtitle: 0 }, subtitle: null, unavailable: [], resume_position_ms: null, next_episode: null, segments: [],
+}
+
 function Where() {
   const { pathname, search } = useLocation()
   return <output data-testid="where">{pathname + search}</output>
@@ -85,7 +91,9 @@ async function home(withPlayer = false, continueGate?: Promise<void>, backdrop =
     if (path.includes('/api/v1/search/online')) return json({ items: [], providers: [] })
     if (path.includes('/api/v1/search?')) return json({ items: [], next_cursor: null })
     if (path.includes('/api/v1/admin/search?')) return json({ items: [{ kind: 'job', id: 'j1', title: 'Scan · Films', subtitle: 'Job · completed', matched: 'name' }] })
-    return json({ id: 'u2', username: 'bo', display_name: 'Bo', is_admin: asAdmin })
+    if (path.endsWith('/api/v1/auth/me')) return json({ id: 'u2', username: 'bo', display_name: 'Bo', is_admin: asAdmin })
+    if (init?.method === 'POST' && /\/api\/v1\/items\/[^/]+\/playback$/.test(path)) return json(PLAYBACK)
+    return new Response(JSON.stringify({ error: { code: 'not_found', message: 'no such path' } }), { status: 404 })
   }))
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   lastClient = client
