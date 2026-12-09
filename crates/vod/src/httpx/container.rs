@@ -195,6 +195,7 @@ pub fn load_container_tracks(
                 offset: req.offset,
                 size,
                 head,
+                kept: None,
             };
             tracks = mkv
                 .read_frames_window(base.as_ref(), &mut window, req.offset, size)

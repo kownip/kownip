@@ -1995,3 +1995,156 @@ fn cues_end_key_peek_error_fails_the_segment() {
     fail.store(false, Ordering::SeqCst);
     assert_eq!(get(&engine, &path).status, 200, "{path}");
 }
+
+/// What one Cues segment request read: every byte, the bytes read more than
+/// once, and the bytes of the end-key peek (`Access::Small`).
+struct SegmentReads {
+    total: u64,
+    twice: u64,
+    small: u64,
+    /// The gaps between the reads that are not the peek's: none when they
+    /// are one window.
+    holes: u64,
+}
+
+fn segment_reads(reads: &[(u64, u64)], access: &[Access]) -> SegmentReads {
+    let mut ranges: Vec<_> = reads.iter().map(|&(off, n)| (off, off + n)).collect();
+    ranges.sort_unstable();
+    let (mut twice, mut reach) = (0, 0);
+    for &(lo, hi) in &ranges {
+        twice += reach.min(hi).saturating_sub(lo);
+        reach = reach.max(hi);
+    }
+    let small = reads
+        .iter()
+        .zip(access)
+        .filter(|(_, &a)| a == Access::Small)
+        .map(|(r, _)| r.1)
+        .sum();
+    let mut window: Vec<_> = reads
+        .iter()
+        .zip(access)
+        .filter(|(_, &a)| a != Access::Small)
+        .map(|(&(off, n), _)| (off, off + n))
+        .collect();
+    window.sort_unstable();
+    let mut holes = 0;
+    let mut reach = window.first().map_or(0, |r| r.0);
+    for &(lo, hi) in &window {
+        holes += lo.saturating_sub(reach);
+        reach = reach.max(hi);
+    }
+    SegmentReads {
+        total: total(reads),
+        twice,
+        small,
+        holes,
+    }
+}
+
+/// Each segment after the first (which also reads the timeline constants)
+/// reads its Cues window once: the parse, the end-key peek and the frames
+/// share one read of each byte. Slack: the end-key peek reads past the
+/// window at most once per video track, `PEEK_READ` (64 KiB) each. The
+/// asset cache's byte count follows the kept bytes as windows add and drop
+/// them. Returns the bytes read over those segments, and whether an older
+/// window lost its bytes to the limit.
+fn cues_segments_read_once(root: &str, name: &str, video_tracks: u64) -> (u64, bool) {
+    let (engine, reads, access) = engine_with_access(root, 0);
+    let playlist = format!("/hlsfmp4/{name}/index-v1-a1.m3u8");
+    let count = segment_count(&engine, &playlist);
+    assert!(count >= 3, "{name}: {count} segments");
+    let seg = |i: usize| format!("/hlsfmp4/{name}/seg-{i}-v1-a1.m4s");
+    assert_eq!(get(&engine, &seg(1)).status, 200);
+    let lease = engine.load_asset(&Context::background(), name).unwrap();
+    let lazy = lease.asset().mkv_lazy.clone().expect("a Cues load");
+    drop(lease);
+    let mut sum = 0;
+    let mut dropped = false;
+    for i in 2..=count {
+        take(&reads);
+        std::mem::take(&mut *access.lock().unwrap());
+        assert_eq!(get(&engine, &seg(i)).status, 200, "{}", seg(i));
+        let got = segment_reads(&take(&reads), &std::mem::take(&mut *access.lock().unwrap()));
+        sum += got.total;
+        assert_eq!(
+            got.twice,
+            0,
+            "{}: {} of {} bytes read twice",
+            seg(i),
+            got.twice,
+            got.total
+        );
+        assert_eq!(
+            got.holes,
+            0,
+            "{}: the window was not read in one piece",
+            seg(i)
+        );
+        assert!(
+            got.small <= video_tracks * (64 << 10),
+            "{}: the end-key peek read {} bytes",
+            seg(i),
+            got.small
+        );
+        // The window keeps what it read (the end-key peek included), within
+        // the limit, and counts it in the asset's memory.
+        let (kept, limit) = lazy.kept_window_bytes();
+        let held: usize = kept.iter().sum();
+        assert!(
+            held <= limit && lazy.mem_bytes() >= held,
+            "{}: {kept:?}",
+            seg(i)
+        );
+        if got.total as usize <= limit {
+            assert_eq!(kept[0] as u64, got.total, "{}", seg(i));
+        }
+        dropped |= kept.iter().skip(1).any(|&k| k == 0);
+        assert_eq!(
+            engine.cache.current_bytes(),
+            lease_free_mem(&engine, name),
+            "{}: the cache does not count the kept bytes",
+            seg(i)
+        );
+        // A retry is served from the kept window: nothing is read.
+        assert_eq!(get(&engine, &seg(i)).status, 200);
+        assert_eq!(total(&take(&reads)), 0, "{}: a retry read the file", seg(i));
+    }
+    eprintln!("{name}: segments 2..={count} read {sum} bytes");
+    (sum, dropped)
+}
+
+/// The asset's memory as the cache last measured it is what it is now: no
+/// request holds the asset, and the last lease to end measured it.
+fn lease_free_mem(engine: &Arc<Engine>, name: &str) -> usize {
+    let lease = engine.load_asset(&Context::background(), name).unwrap();
+    let mem = lease.asset().mem_bytes();
+    drop(lease);
+    assert_eq!(engine.cache.current_bytes(), mem);
+    mem
+}
+
+#[test]
+fn cues_segment_reads_its_window_once() {
+    if let Some(root) = corpus() {
+        cues_segments_read_once(&root, "avc_aac.mkv", 1);
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let name = "hevc_open_gop_once.mkv";
+    if write_open_gop_hevc(dir.path(), name, "1920x1080") {
+        cues_segments_read_once(&dir.path().to_string_lossy(), name, 1);
+    }
+    let path = std::env::var_os("VOD_TEST_REAL")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/corpus/real/real_world_1min.mkv")
+        });
+    if path.is_file() {
+        let root = path.parent().unwrap().to_string_lossy().into_owned();
+        let name = path.file_name().unwrap().to_string_lossy().into_owned();
+        // Its windows (about 26 MB) pass the 64 MiB limit by the third.
+        let (_, dropped) = cues_segments_read_once(&root, &name, 1);
+        assert!(dropped, "no window lost its kept bytes");
+    }
+}

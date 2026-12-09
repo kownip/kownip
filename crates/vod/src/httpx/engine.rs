@@ -898,21 +898,29 @@ impl Engine {
     /// The bytes of one segment's frames and their base, for `sample_frame`.
     /// `sliced` holds the frames of each of `tracks`; those of a packed track
     /// are replaced with unpacked ones, so the writers never see a packing.
-    pub fn segment_samples(
+    /// A range `kept` holds (the bytes its Cues window read) is not read: a
+    /// single range is lent from it, not copied.
+    pub fn segment_samples<'k>(
         &self,
         lease: &AssetLease,
         tracks: &[crate::media::Track],
         sliced: &mut [(Vec<crate::media::Frame>, u64, u32)],
-    ) -> Result<(Vec<u8>, u64)> {
+        kept: Option<&'k super::WindowBytes>,
+    ) -> Result<(std::borrow::Cow<'k, [u8]>, u64)> {
+        use std::borrow::Cow;
         let groups: Vec<_> = sliced.iter().map(|(f, _, _)| f.as_slice()).collect();
         let ranges = super::sample_ranges(&groups)?;
+        let read = |range: (u64, u64)| match kept.and_then(|k| k.get(range.0, range.1)) {
+            Some(held) => Ok(Cow::Borrowed(held)),
+            None => self.read_samples(lease, range).map(Cow::Owned),
+        };
         let (mut src, base) = match ranges[..] {
-            [] => (Vec::new(), 0),
-            [range] => (self.read_samples(lease, range)?, range.0),
+            [] => (Cow::Borrowed(&[][..]), 0),
+            [range] => (read(range)?, range.0),
             _ => {
                 let mut src = Vec::new();
                 for &(lo, hi) in &ranges {
-                    let part = self.read_samples(lease, (lo, hi))?;
+                    let part = read((lo, hi))?;
                     if part.len() as u64 != hi - lo {
                         return Err(super::not_found(format!(
                             "frames at offset {lo} beyond the end of the file"
@@ -923,13 +931,15 @@ impl Engine {
                 for (frames, _, _) in sliced.iter_mut() {
                     super::move_frames(&ranges, frames);
                 }
-                (src, 0)
+                (Cow::Owned(src), 0)
             }
         };
         let mut room = crate::media::MAX_UNPACKED_SEGMENT;
         for (track, (frames, _, _)) in tracks.iter().zip(sliced) {
             let packing = &track.media_info.packing;
-            super::unpack_frames(packing, frames, &mut src, base, &mut room)?;
+            if *packing != crate::media::Packing::None {
+                super::unpack_frames(packing, frames, src.to_mut(), base, &mut room)?;
+            }
         }
         Ok((src, base))
     }
@@ -1352,7 +1362,9 @@ mod tests {
         assert_eq!(tracker.closes(), 0);
         let mut sliced = [(vec![frame], 0, 0)];
         let tracks = &lease.asset().tracks[..1];
-        let (buffer, base) = engine.segment_samples(&lease, tracks, &mut sliced).unwrap();
+        let (buffer, base) = engine
+            .segment_samples(&lease, tracks, &mut sliced, None)
+            .unwrap();
         assert_eq!(base, frame.offset);
         assert_eq!(buffer.len(), frame.size as usize);
         assert_eq!(
