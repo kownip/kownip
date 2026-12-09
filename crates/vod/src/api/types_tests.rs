@@ -559,22 +559,6 @@ fn track_verdict_mode_keys() {
 }
 
 #[test]
-fn default_transcode_bitrate_by_height() {
-    for (height, want) in [
-        (240, 1_500_000),
-        (480, 1_500_000),
-        (481, 4_000_000),
-        (720, 4_000_000),
-        (721, 8_000_000),
-        (1080, 8_000_000),
-        (1081, 20_000_000),
-        (2160, 20_000_000),
-    ] {
-        assert_eq!(default_transcode_bitrate(height), want, "{height}");
-    }
-}
-
-#[test]
 fn transcode_hook_recovers() {
     let zero = Hooks::default();
     zero.transcode(TranscodeEvent::default());

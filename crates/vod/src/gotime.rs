@@ -85,34 +85,6 @@ impl Time {
     pub fn add(&self, d: Duration) -> Time {
         self.add_nanos(d.as_nanos() as i64)
     }
-
-    pub fn sub_duration(&self, d: Duration) -> Time {
-        self.add_nanos(-(d.as_nanos() as i64))
-    }
-
-    /// `t.Truncate(d)` for a whole-second `d` (the only form vod uses).
-    pub fn truncate_secs(&self, secs: i64) -> Time {
-        if secs <= 0 {
-            return *self;
-        }
-        // Go truncates relative to the zero time, which is a whole number of
-        // seconds before the epoch; for day-multiple periods this equals the
-        // unix-relative result. Use the zero-time origin as Go does.
-        let since_zero = self.sec - ZERO_UNIX_SEC;
-        let r = since_zero.rem_euclid(secs);
-        Time {
-            sec: self.sec - r,
-            nsec: 0,
-        }
-    }
-
-    pub fn to_system_time(&self) -> SystemTime {
-        if self.sec >= 0 {
-            UNIX_EPOCH + Duration::new(self.sec as u64, self.nsec as u32)
-        } else {
-            UNIX_EPOCH - Duration::new((-self.sec) as u64, 0) + Duration::new(0, self.nsec as u32)
-        }
-    }
 }
 
 impl From<SystemTime> for Time {
@@ -142,7 +114,5 @@ mod tests {
         assert_eq!(t.unix_nano(), 1_700_000_000_000_000_005);
         assert!(!t.is_zero());
         assert!(t.equal(&Time::from_unix_nano(1_700_000_000_000_000_005)));
-        assert_eq!(t.truncate_secs(1).nanosecond(), 0);
-        assert!(t.sub_duration(Duration::from_secs(3600)).before(&t));
     }
 }

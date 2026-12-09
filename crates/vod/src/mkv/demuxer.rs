@@ -482,11 +482,11 @@ mod tests {
         let base = d.parse_metadata(&p, parts.clone()).unwrap();
         let (_, _, status) = d.read_frames(&p, base.as_ref(), &Seg, &mut Cache, None);
         assert!(status.unwrap_err().is(&ERR_BAD_REQUEST));
-        p.max_frames_size = media::DEFAULT_MAX_FRAMES_SIZE;
+        p.max_frames_size = 16 << 20;
         let base = d.parse_metadata(&p, parts).unwrap();
         let (_, req, status) = d.read_frames(&p, base.as_ref(), &Seg, &mut Cache, None);
         assert!(status.unwrap_err().is(&media::ERR_AGAIN));
-        assert!(req.size > 0 && req.size <= media::DEFAULT_MAX_FRAMES_SIZE);
+        assert!(req.size > 0 && req.size <= 16 << 20);
     }
     // TestMemoryReader from mkv_test.go.
     #[test]

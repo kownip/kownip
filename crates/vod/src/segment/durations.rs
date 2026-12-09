@@ -17,6 +17,7 @@ pub struct SegmentDurations {
     pub end_time: u64,
     pub duration: u64,
 }
+#[cfg(test)]
 impl SegmentDurations {
     pub fn expand(&self) -> (Vec<u64>, Vec<u64>) {
         let (mut a, mut b) = (vec![], vec![]);

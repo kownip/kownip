@@ -290,7 +290,6 @@ pub fn lookup_codec(id: &[u8]) -> Option<&'static CodecType> {
         .iter()
         .find(|entry| entry.mkv_codec_id.as_bytes() == id)
 }
-pub const MAX_GOP_FRAMES: usize = 600;
 pub const MAX_LACES: usize = 256;
 pub const READ_FRAMES_EXTRA_SIZE: u64 = 51;
 pub const MAX_SUBTITLE_BLOCKS: usize = 20000;

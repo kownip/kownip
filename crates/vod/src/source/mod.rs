@@ -16,6 +16,7 @@ use crate::context::Context;
 use crate::error::{Error, Result, EOF, ERR_CLOSED};
 use crate::gotime::Time;
 
+#[cfg(any(test, feature = "test-support"))]
 pub mod sourcetest;
 
 thread_local! {

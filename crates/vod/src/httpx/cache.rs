@@ -467,6 +467,7 @@ impl MetadataCache {
         let s = self.inner.state.lock().unwrap();
         (s.hits, s.misses, s.evictions)
     }
+    #[cfg(any(test, feature = "test-support"))]
     pub fn current_bytes(&self) -> usize {
         self.inner.state.lock().unwrap().bytes
     }

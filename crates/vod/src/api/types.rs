@@ -289,12 +289,6 @@ impl TranscodeSpec {
     }
 }
 
-/// DefaultTranscodeBitrate is the video bitrate used when `max_bitrate_bps` is
-/// 0, by output height.
-pub fn default_transcode_bitrate(height: i64) -> u64 {
-    crate::transcode::spec::default_bitrate(height)
-}
-
 /// Verdict answers whether (and how) a Target can serve an item.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]

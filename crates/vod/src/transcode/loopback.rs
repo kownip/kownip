@@ -219,6 +219,7 @@ impl Server {
         self.addr
     }
 
+    #[cfg(test)]
     pub fn addr_url(&self) -> String {
         format!("http://{}", self.addr)
     }

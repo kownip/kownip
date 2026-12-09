@@ -1,6 +1,6 @@
 use std::path::Path;
 use std::sync::Arc;
-use std::time::{Duration, SystemTime};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::*;
 use crate::error::EOF;
@@ -33,8 +33,8 @@ fn sid(id: &str) -> Id {
 
 /// `time.Now().Add(-d).Truncate(time.Second)`.
 fn ago_truncated(d: Duration) -> SystemTime {
-    let t = Time::now().sub_duration(d).truncate_secs(1);
-    t.to_system_time()
+    let t = SystemTime::now() - d;
+    UNIX_EPOCH + Duration::from_secs(t.duration_since(UNIX_EPOCH).unwrap().as_secs())
 }
 
 #[test]

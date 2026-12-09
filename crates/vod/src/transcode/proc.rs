@@ -31,9 +31,6 @@ pub static ERR_PAUSE_UNSUPPORTED: std::sync::LazyLock<Error> =
 pub static ERR_PROCESS_DONE: std::sync::LazyLock<Error> =
     std::sync::LazyLock::new(|| Error::new("os: process already finished"));
 
-/// `CanPause` reports whether Pause and Resume work on this platform.
-pub const CAN_PAUSE: bool = cfg!(unix);
-
 /// Starter launches a process. The interface exists so that the session manager
 /// can be tested without ffmpeg.
 pub trait Starter: Send + Sync {
@@ -73,15 +70,10 @@ pub struct ExecStarter;
 /// How the process ended.
 #[derive(Clone, Debug)]
 pub struct ExitError {
-    code: Option<i32>,
     signal: Option<i32>,
 }
 
 impl ExitError {
-    pub fn exit_code(&self) -> i32 {
-        self.code.unwrap_or(-1)
-    }
-
     pub fn signaled(&self) -> Option<i32> {
         self.signal
     }
@@ -114,19 +106,13 @@ fn status_error(status: ExitStatus) -> Option<Error> {
         }
         return Some(Error::value(
             format!("exit status {}", code),
-            ExitError {
-                code: Some(code),
-                signal: None,
-            },
+            ExitError { signal: None },
         ));
     }
     let sig = status.signal().unwrap_or(0);
     Some(Error::value(
         format!("signal: {}", ExitError::signal_name(sig)),
-        ExitError {
-            code: None,
-            signal: Some(sig),
-        },
+        ExitError { signal: Some(sig) },
     ))
 }
 
@@ -543,6 +529,8 @@ fn resume_group(pid: i32) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    /// Whether Pause and Resume work on this platform.
+    const CAN_PAUSE: bool = cfg!(unix);
     use super::*;
     use std::path::PathBuf;
 
@@ -686,7 +674,8 @@ mod tests {
         let ee = err
             .downcast_ref::<ExitError>()
             .expect("want *exec.ExitError");
-        assert_eq!(ee.exit_code(), 3);
+        assert_eq!(ee.signaled(), None);
+        assert_eq!(err.message(), "exit status 3");
         let err2 = p.wait().expect("second Wait");
         assert_eq!(err2.message(), err.message());
     }

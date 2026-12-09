@@ -1,7 +1,4 @@
-//! DASH manifest and fragment construction.
-mod fragment;
-pub use fragment::*;
-
+//! DASH manifest construction.
 mod mpd;
 pub use mpd::*;
 

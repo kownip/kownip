@@ -467,6 +467,7 @@ impl Cache {
             closed: false,
         })
     }
+    #[cfg(test)]
     pub fn drop_stream(&self, stream: &str) {
         let mut s = self.inner.state.lock().unwrap();
         let keys: Vec<_> = s

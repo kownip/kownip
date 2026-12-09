@@ -225,6 +225,8 @@ pub fn eac3_channel_config(layout: u64) -> u32 {
         }
     })
 }
+/// A client's expansion of a SegmentTemplate URL, for the tests.
+#[cfg(test)]
 pub fn expand_segment_template(tmpl: &str, number: u32, rep_id: &str) -> String {
     tmpl.replace("$Number$", &number.to_string())
         .replace("$RepresentationID$", rep_id)

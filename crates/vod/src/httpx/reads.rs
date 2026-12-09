@@ -83,12 +83,14 @@ impl ReadCounters {
             .fetch_add(head.len() as u64, Ordering::Relaxed);
         Ok(head)
     }
+    #[cfg(test)]
     pub fn read_bytes(&self) -> (u64, u64) {
         (
             self.metadata.load(Ordering::Relaxed),
             self.sample.load(Ordering::Relaxed),
         )
     }
+    #[cfg(test)]
     pub fn reset(&self) {
         self.metadata.store(0, Ordering::Relaxed);
         self.sample.store(0, Ordering::Relaxed);

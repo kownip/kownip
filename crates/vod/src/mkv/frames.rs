@@ -787,7 +787,7 @@ impl FrameParser {
         let flags = buf[c.pos + 2];
         let frame_tc = self.block_time(&buf[c.pos..], cluster_tc)?;
         let tc = &mut self.contexts[idx];
-        if tc.gop.len() > super::MAX_GOP_FRAMES {
+        if crate::media::gop_size_exceeded(tc.gop.len()) {
             return Err(frame_bad("mkv_parse_frame: gop size exceeds the limit"));
         }
         tc.gop.push(GopEntry {

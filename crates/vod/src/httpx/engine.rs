@@ -365,21 +365,25 @@ impl Engine {
     pub fn invalidate(&self, id: impl AsRef<[u8]>) {
         self.cache.invalidate(&Id::new(id.as_ref()));
     }
+    #[cfg(any(test, feature = "test-support"))]
     pub fn load_count(&self) -> u64 {
         self.loads.load(Ordering::Relaxed)
     }
     pub fn set_index_store(&mut self, store: Arc<dyn crate::indexstore::IndexStore>) {
         self.index = Some(store);
     }
+    #[cfg(any(test, feature = "test-support"))]
     pub fn index_stats(&self) -> (u64, u64) {
         (
             self.index_hits.load(Ordering::Relaxed),
             self.index_misses.load(Ordering::Relaxed),
         )
     }
+    #[cfg(any(test, feature = "test-support"))]
     pub fn index_parse_count(&self) -> u64 {
         self.index_parses.load(Ordering::Relaxed)
     }
+    #[cfg(any(test, feature = "test-support"))]
     pub fn flush_index_writes(&self) {
         let _ = self.wait_index_writes(None);
     }

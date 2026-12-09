@@ -16,15 +16,11 @@
 
 use super::{Frame, MAX_DURATION_SEC, MAX_FRAME_SIZE};
 
-// Reference-tuned request caps (ngx_http_vod_conf.c:208-210, the merge
-// defaults for vod_max_frames_size / vod_max_frame_count /
-// vod_segment_max_frame_count). max_frame_count is the manifest-path cap and
-// segment_max_frame_count the segment-path cap
-// (ngx_http_vod_module.c:1578-1602: manifests take max_frame_count,
-// segments take segment_max_frame_count).
-
-/// Ports the vod_max_frame_count default (1024*1024). The engine uses
-/// [`max_frame_count`].
+/// Ports the vod_max_frame_count default (1024*1024, ngx_http_vod_conf.c:209).
+/// The engine uses [`max_frame_count`]. vod parses a file once for every
+/// request, so the reference's segment caps (vod_segment_max_frame_count,
+/// vod_max_frames_size) have no counterpart; a segment is bounded by
+/// `httpx::samples` instead.
 pub const DEFAULT_MAX_FRAME_COUNT: u32 = 1024 * 1024;
 /// The memory of the frame tables of one file. 24 hours of 60 fps video and
 /// three 48 kHz AAC tracks have 17.3 million frames, which take 415 MB.
@@ -37,11 +33,6 @@ pub const MAX_FRAME_COUNT: u32 = (MAX_FRAME_TABLE_BYTES / std::mem::size_of::<Fr
 pub fn max_frame_count(file_size: u64) -> u32 {
     file_size.clamp(DEFAULT_MAX_FRAME_COUNT as u64, MAX_FRAME_COUNT as u64) as u32
 }
-/// Ports the vod_segment_max_frame_count default (64*1024).
-pub const DEFAULT_SEGMENT_MAX_FRAME_COUNT: u32 = 64 * 1024;
-/// Ports the vod_max_frames_size default (16MB).
-pub const DEFAULT_MAX_FRAMES_SIZE: u64 = 16 * 1024 * 1024;
-
 /// Ports the track-count guard shared by both demuxers:
 /// `result->base.tracks.nelts > MAX_TRACK_COUNT`, checked BEFORE pushing the
 /// next track (vod/mp4/mp4_parser.c:2949, vod/mkv/mkv_format.c:884). Both
@@ -90,30 +81,6 @@ pub fn duration_exceeded(duration: u64, timescale: u32) -> bool {
 /// and wraps.
 pub fn timeline_exceeded(time: u64, timescale: u32) -> bool {
     time as u128 * 1000 > u32::MAX as u128 * timescale as u128
-}
-
-/// Ports the frame-count guards against parse_params.max_frame_count, all
-/// returning VOD_BAD_DATA (HTTP 404):
-///
-/// ```text
-/// mp4 stts initial alloc (vod/mp4/mp4_parser.c:962)
-/// mp4 stts emit loops   (vod/mp4/mp4_parser.c:993,1079)
-/// mkv per-lace emit     (vod/mkv/mkv_format.c:1798)
-/// ```
-///
-/// `count` is the table size AFTER the pending push; `max` is the request's
-/// max_frame_count (manifests: DEFAULT_MAX_FRAME_COUNT, segments:
-/// DEFAULT_SEGMENT_MAX_FRAME_COUNT).
-pub fn frame_count_exceeded(count: u32, max: u32) -> bool {
-    count > max
-}
-
-/// Ports the MKV frame-window cap `read_req->read_size >
-/// parse_params->max_frames_size` (vod/mkv/mkv_format.c:2176-2181). It returns
-/// VOD_BAD_REQUEST (HTTP 400): the window the Cues index demands does not fit
-/// the request's budget.
-pub fn read_size_exceeded(size: u64, max: u64) -> bool {
-    size > max
 }
 
 /// Ports the MKV GOP guard `track_context->gop_frames.nelts > MAX_GOP_FRAMES`

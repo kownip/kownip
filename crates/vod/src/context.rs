@@ -1,5 +1,5 @@
 //! Go's `context.Context`, reduced to what vod uses: cancellation, deadlines,
-//! `WithoutCancel` and `AfterFunc`. Requests carry one through the blocking
+//! and `WithoutCancel`. Requests carry one through the blocking
 //! `File` reads and the async server code alike.
 //!
 //! # Cancellation notification: locking invariants
@@ -313,62 +313,6 @@ impl Context {
     pub fn cancel_token(&self) -> CancellationToken {
         self.inner.token.child_token()
     }
-
-    /// `context.AfterFunc`: runs `f` on its own task once the context is done.
-    /// The returned handle's `stop` reports whether it stopped `f` from running.
-    ///
-    /// # Tokio runtime required
-    ///
-    /// Unlike Go's `context.AfterFunc` (which starts a goroutine), this calls
-    /// `tokio::spawn`, so it **panics on a thread with no Tokio runtime** in
-    /// scope — a plain `std::thread`, or the synchronous entry points a
-    /// non-Tokio embedder uses. A blocking-only consumer (`Handler::handle`
-    /// from its own thread) must not call it; it should release its resource
-    /// with `Drop` when the request path returns, as the engine's
-    /// `AssetLease` does. Inside `spawn_blocking` a runtime handle is in
-    /// scope, so it is safe there. Go also fires the callback at the context's
-    /// *deadline*; this port's `with_timeout` only reports
-    /// [`Context::err`]/[`Context::done`] once the deadline passes, so an
-    /// `AfterFunc` on a timeout context does not run on its own — pair it with
-    /// `done()` or rely on the deadline in the caller. Cancellation, the
-    /// common case, wakes the task at once.
-    pub fn after_func<F: FnOnce() + Send + 'static>(&self, f: F) -> AfterFunc {
-        let stopped = CancellationToken::new();
-        let ran = Arc::new(Mutex::new(false));
-        let (ctx, st, r) = (self.clone(), stopped.clone(), ran.clone());
-        tokio::spawn(async move {
-            tokio::select! {
-                _ = ctx.done() => {
-                    let mut g = r.lock().unwrap();
-                    if !st.is_cancelled() {
-                        *g = true;
-                        drop(g);
-                        f();
-                    }
-                }
-                _ = st.cancelled() => {}
-            }
-        });
-        AfterFunc { stopped, ran }
-    }
-}
-
-pub struct AfterFunc {
-    stopped: CancellationToken,
-    ran: Arc<Mutex<bool>>,
-}
-
-impl AfterFunc {
-    /// True when the call stopped `f` before it started.
-    pub fn stop(&self) -> bool {
-        let g = self.ran.lock().unwrap();
-        if *g {
-            return false;
-        }
-        let already = self.stopped.is_cancelled();
-        self.stopped.cancel();
-        !already
-    }
 }
 
 #[cfg(test)]
@@ -427,35 +371,10 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn done_and_after_func() {
+    async fn done_resolves_after_cancel() {
         let (c, cancel) = Context::background().with_cancel();
-        let (tx, rx) = tokio::sync::oneshot::channel();
-        let _af = c.after_func(move || {
-            let _ = tx.send(());
-        });
         cancel.cancel();
-        rx.await.unwrap();
         c.done().await;
-
-        let (c2, _cancel2) = Context::background().with_cancel();
-        let af = c2.after_func(|| panic!("must not run"));
-        assert!(af.stop());
-    }
-
-    /// `after_func` is `tokio::spawn`, not a goroutine: on a thread with no
-    /// runtime it must panic rather than silently never run, and that panic is
-    /// what a blocking-only embedder has to avoid (see its doc).
-    #[test]
-    fn after_func_panics_without_a_runtime() {
-        let c = Context::background();
-        let panicked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let _af = c.after_func(|| {});
-        }))
-        .is_err();
-        assert!(
-            panicked,
-            "after_func must not claim to schedule work with no runtime"
-        );
     }
 
     /// A child's deadline error survives a later ancestor cancellation: Go's
@@ -494,27 +413,6 @@ mod tests {
             child.err().unwrap().is(&CONTEXT_CANCELED),
             "the child's passed deadline replaced the earlier parent cancel"
         );
-    }
-
-    /// The other half of the contract: a `spawn_blocking` task has the runtime
-    /// in scope, so a blocking handler may register an `AfterFunc` there.
-    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-    async fn after_func_is_callable_from_a_blocking_task() {
-        let (ctx, cancel) = Context::background().with_cancel();
-        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
-        let (ran_tx, ran_rx) = tokio::sync::oneshot::channel();
-        let join = tokio::task::spawn_blocking(move || {
-            let _af = ctx.after_func(move || {
-                let _ = ran_tx.send(());
-            });
-            let _ = started_tx.send(());
-            // Keep the registration alive until the async side cancels.
-            std::thread::sleep(Duration::from_millis(200));
-        });
-        started_rx.await.unwrap();
-        cancel.cancel();
-        join.await.unwrap();
-        assert!(ran_rx.await.is_ok(), "the callback runs on the runtime");
     }
 
     /// The synchronous embedder's wakeup: `on_done` runs on the cancelling

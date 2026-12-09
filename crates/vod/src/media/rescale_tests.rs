@@ -104,7 +104,6 @@ fn track_mask() {
 fn parse_flag_groups_match_the_c() {
     // Group definitions, vod/media_format.h:69-74.
     assert_eq!(PARSE_FLAG_FRAMES_ALL, 0x1F0000);
-    assert_eq!(PARSE_FLAG_RELATIVE_TIMESTMPS, 0x00800000);
     assert_eq!(PARSE_FLAG_DURATION_LIMITS_AND_TOTAL_SIZE, 0x00600000);
     assert_eq!(
         PARSE_FLAG_PARSED_EXTRA_DATA,
