@@ -858,14 +858,17 @@ impl Scheduler {
             if !timed {
                 self.timed_jobs().remove(&job.id);
             }
+            // The active job can end after the insert saw it, and a quiet
+            // timed job is then deleted: either way start over, and the next
+            // insert creates the job.
             match self.promote(&job.id, spec.priority).await {
                 Ok(()) => {}
-                Err(Error::JobInactive) => continue,
+                Err(Error::JobInactive | Error::NotFound) => continue,
                 Err(e) => return Err(e),
             }
             match self.enqueue_job(&job.id, seed.clone()).await {
                 Ok(()) => {}
-                Err(Error::JobInactive) => continue,
+                Err(Error::JobInactive | Error::NotFound) => continue,
                 Err(e) => return Err(e),
             }
             let job = self.store.get_job(&job.id).await?;

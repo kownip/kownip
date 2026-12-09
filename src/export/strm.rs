@@ -720,12 +720,10 @@ impl Export {
         &self,
         scheduler: &Arc<Scheduler>,
         created_by: &str,
+        priority: Priority,
     ) -> tasks::Result<(Job, bool)> {
         scheduler
-            .start_job(
-                &spec(Priority::Background, created_by),
-                vec![self.next_task()],
-            )
+            .start_job(&spec(priority, created_by), vec![self.next_task()])
             .await
     }
 
@@ -796,7 +794,7 @@ impl crate::admin::jobsapi::StrmStarter for Starter {
                 return Ok(None);
             }
             self.export
-                .request(&self.scheduler, created_by)
+                .request(&self.scheduler, created_by, Priority::Background)
                 .await
                 .map(Some)
         })
@@ -871,39 +869,39 @@ pub fn start_timer(
         true,
     );
     export.set_schedules(Arc::clone(&schedules));
-    {
-        let (export, scheduler) = (Arc::clone(&export), Arc::clone(&scheduler));
-        schedules.set_runner(
-            SCHEDULE_ID,
-            Arc::new(move |user| {
-                let (export, scheduler) = (Arc::clone(&export), Arc::clone(&scheduler));
-                Box::pin(async move {
-                    if !export.settings().enabled {
-                        return Err(RunError::Off(
-                            crate::platform::api::ErrorCode::ExportOff,
-                            "the .strm export is off; turn on KOWNIP_EXPORT_STRM_ENABLED first"
-                                .to_string(),
-                        ));
-                    }
-                    let (job, promoted) = export
-                        .request(&scheduler, &user)
-                        .await
-                        .map_err(RunError::failed)?;
-                    scheduler
-                        .promote(&job.id, Priority::Requested)
-                        .await
-                        .map_err(RunError::failed)?;
-                    Ok(vec![(job, promoted)])
-                })
-            }),
-        );
-    }
+    schedules.set_runner(
+        SCHEDULE_ID,
+        run_now(Arc::clone(&export), Arc::clone(&scheduler)),
+    );
     pass_timer(export.wake_signal()).spawn(background, Some(schedules), move |_| {
         let export = Arc::clone(&export);
         let scheduler = Arc::clone(&scheduler);
         async move {
             export.tick(&scheduler).await;
         }
+    })
+}
+
+/// "Run now" for the export: a pass at `requested` for the user.
+fn run_now(export: Arc<Export>, scheduler: Arc<Scheduler>) -> crate::admin::schedules::Runner {
+    Arc::new(move |user| {
+        let (export, scheduler) = (Arc::clone(&export), Arc::clone(&scheduler));
+        Box::pin(async move {
+            if !export.settings().enabled {
+                return Err(RunError::Off(
+                    crate::platform::api::ErrorCode::ExportOff,
+                    "the .strm export is off; turn on KOWNIP_EXPORT_STRM_ENABLED first".to_string(),
+                ));
+            }
+            // One start at `requested`: a start and then a separate promote
+            // failed with "job is not active" when the pass ended between
+            // the two.
+            let started = export
+                .request(&scheduler, &user, Priority::Requested)
+                .await
+                .map_err(RunError::failed)?;
+            Ok(vec![started])
+        })
     })
 }
 
