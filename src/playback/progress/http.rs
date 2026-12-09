@@ -370,6 +370,21 @@ pub(crate) struct ContinueItem {
     episode_number: Option<i64>,
     title: String,
     year: i64,
+    /// The movie's or series' library.
+    library_id: String,
+    /// The movie's or series' genres.
+    genres: Vec<String>,
+    /// What a card draws, so a client needs no further request. Each is
+    /// omitted when the image does not exist. `still_url` is the episode's
+    /// still, else its thumbnail (episodes only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    poster_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    still_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    backdrop_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    logo_url: Option<String>,
     position_ms: i64,
     duration_ms: i64,
     updated_at: Timestamp,
@@ -390,12 +405,22 @@ fn continue_item(entry: &super::Entry, summary: &Summary, lookup: NextLookup) ->
         episode_number: episode.then_some(summary.episode_number),
         title: summary.title.clone(),
         year: summary.year,
+        library_id: summary.library_id.clone(),
+        genres: summary.genres.clone(),
+        poster_url: present(&summary.poster_url),
+        still_url: present(&summary.still_url),
+        backdrop_url: present(&summary.backdrop_url),
+        logo_url: present(&summary.logo_url),
         position_ms: entry.position_ms,
         duration_ms: entry.duration_ms,
         updated_at: entry.updated_at,
         next_missing: lookup.missing(),
         next_episode: lookup.next,
     }
+}
+
+fn present(url: &str) -> Option<String> {
+    (!url.is_empty()).then(|| url.to_string())
 }
 
 #[derive(Debug, Serialize)]

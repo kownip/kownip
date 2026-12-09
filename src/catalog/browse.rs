@@ -2059,27 +2059,27 @@ fn optional(value: &str) -> Option<String> {
     }
 }
 
-fn poster_url(id: &str) -> String {
+pub(crate) fn poster_url(id: &str) -> String {
     format!("/images/movies/{id}/poster")
 }
 
-fn backdrop_url(id: &str) -> String {
+pub(crate) fn backdrop_url(id: &str) -> String {
     format!("/images/movies/{id}/backdrop")
 }
 
-fn logo_url(id: &str) -> String {
+pub(crate) fn logo_url(id: &str) -> String {
     format!("/images/movies/{id}/logo")
 }
 
-fn series_poster_url(id: &str) -> String {
+pub(crate) fn series_poster_url(id: &str) -> String {
     format!("/images/series/{id}/poster")
 }
 
-fn series_backdrop_url(id: &str) -> String {
+pub(crate) fn series_backdrop_url(id: &str) -> String {
     format!("/images/series/{id}/backdrop")
 }
 
-fn series_logo_url(id: &str) -> String {
+pub(crate) fn series_logo_url(id: &str) -> String {
     format!("/images/series/{id}/logo")
 }
 
@@ -2095,11 +2095,11 @@ fn guide_still_url(series_id: &str, season: i64, number: i64) -> String {
     format!("/images/series/{series_id}/episodes/{season}/{number}/still")
 }
 
-fn episode_thumb_url(id: &str) -> String {
+pub(crate) fn episode_thumb_url(id: &str) -> String {
     format!("/images/episodes/{id}/thumb")
 }
 
-fn episode_still_url(id: &str) -> String {
+pub(crate) fn episode_still_url(id: &str) -> String {
     format!("/images/episodes/{id}/still")
 }
 

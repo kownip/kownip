@@ -4,7 +4,14 @@
 use async_trait::async_trait;
 
 use super::{KIND_EPISODE, KIND_MOVIE};
-use crate::catalog::{self, Store};
+use crate::catalog::browse::{
+    backdrop_url, episode_still_url, episode_thumb_url, logo_url, poster_url, series_backdrop_url,
+    series_logo_url, series_poster_url,
+};
+use crate::catalog::{
+    self, Store, IMAGE_BACKDROP, IMAGE_LOGO, IMAGE_POSTER, IMAGE_STILL, IMAGE_THUMB, OWNER_EPISODE,
+    OWNER_MOVIE, OWNER_SERIES,
+};
 use crate::playback::{NextLookup, SkippedEpisode};
 
 /// The item data continue-watching needs to render a card. For an episode it is
@@ -24,6 +31,19 @@ pub struct Summary {
     pub season_number: i64,
     /// The episode number within its season; 0 for movies.
     pub episode_number: i64,
+    /// The library of the movie or series.
+    pub library_id: String,
+    /// The movie's or series' genres.
+    pub genres: Vec<String>,
+    /// The movie's or series' poster URL; empty when it has none.
+    pub poster_url: String,
+    /// The episode's still, else its thumbnail, as `getEpisode` gives it; empty
+    /// for movies and for an episode with neither.
+    pub still_url: String,
+    /// The movie's or series' backdrop URL; empty when it has none.
+    pub backdrop_url: String,
+    /// The movie's or series' clear logo URL; empty when it has none.
+    pub logo_url: String,
 }
 
 /// The catalog view the progress handler needs. It is deliberately
@@ -58,6 +78,27 @@ impl CatalogItems {
     pub fn new(store: std::sync::Arc<Store>) -> CatalogItems {
         CatalogItems { store }
     }
+
+    /// The image kinds a title has (poster, backdrop...), read as the detail
+    /// routes read them: from its metadata row when it has one. One query.
+    async fn art_kinds(&self, owner_kind: &str, row_id: &str) -> catalog::Result<Vec<String>> {
+        Ok(self
+            .store
+            .list_art(owner_kind, row_id)
+            .await?
+            .into_iter()
+            .map(|i| i.kind)
+            .collect())
+    }
+}
+
+/// `url` when `kinds` holds `kind`, else empty (the card leaves it out).
+fn url_if(kinds: &[String], kind: &str, url: impl FnOnce() -> String) -> String {
+    if kinds.iter().any(|k| k == kind) {
+        url()
+    } else {
+        String::new()
+    }
 }
 
 #[async_trait]
@@ -88,10 +129,16 @@ impl Items for CatalogItems {
         match kind {
             KIND_MOVIE => {
                 let movie = self.store.get_movie(id).await?;
+                let art = self.art_kinds(OWNER_MOVIE, &movie.id).await?;
                 Ok(Summary {
+                    poster_url: url_if(&art, IMAGE_POSTER, || poster_url(&movie.id)),
+                    backdrop_url: url_if(&art, IMAGE_BACKDROP, || backdrop_url(&movie.id)),
+                    logo_url: url_if(&art, IMAGE_LOGO, || logo_url(&movie.id)),
                     id: movie.id,
                     title: movie.title,
                     year: movie.year,
+                    library_id: movie.library_id,
+                    genres: movie.genres,
                     ..Summary::default()
                 })
             }
@@ -99,13 +146,28 @@ impl Items for CatalogItems {
                 let episode = self.store.get_episode(id).await?;
                 let series = self.store.get_series(&episode.series_id).await?;
                 let season = self.store.get_season(&episode.season_id).await?;
+                let art = self.art_kinds(OWNER_SERIES, &series.id).await?;
+                // As `getEpisode`: the still, else the thumbnail.
+                let shots = self.art_kinds(OWNER_EPISODE, &episode.id).await?;
+                let still = match url_if(&shots, IMAGE_STILL, || episode_still_url(&episode.id)) {
+                    still if still.is_empty() => {
+                        url_if(&shots, IMAGE_THUMB, || episode_thumb_url(&episode.id))
+                    }
+                    still => still,
+                };
                 Ok(Summary {
+                    poster_url: url_if(&art, IMAGE_POSTER, || series_poster_url(&series.id)),
+                    backdrop_url: url_if(&art, IMAGE_BACKDROP, || series_backdrop_url(&series.id)),
+                    logo_url: url_if(&art, IMAGE_LOGO, || series_logo_url(&series.id)),
+                    still_url: still,
                     id: episode.id,
                     series_id: series.id,
                     title: series.title,
                     year: series.year,
                     season_number: season.number,
                     episode_number: episode.number,
+                    library_id: series.library_id,
+                    genres: series.genres,
                 })
             }
             _ => Err(catalog::Error::Message(format!(
@@ -150,3 +212,7 @@ impl Items for CatalogItems {
         Ok(out)
     }
 }
+
+#[cfg(test)]
+#[path = "items_tests.rs"]
+mod tests;

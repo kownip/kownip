@@ -14799,8 +14799,9 @@ components:
       type: object
       description: |
         One card of `listContinueWatching`. `kind` names the catalog route for
-        `item_id`; the episode fields are null for movies, so a client can draw
-        the card without calling `getEpisode`.
+        `item_id`; the episode fields are null for movies. The card and image
+        fields let a client draw the card (and a hero) without calling
+        `getMovie`, `getEpisode` or `getSeries`.
       required:
         - item_id
         - kind
@@ -14814,8 +14815,29 @@ components:
         - updated_at
         - next_episode
         - next_missing
+        - library_id
+        - genres
       properties:
         item_id: { type: string }
+        library_id:
+          description: The library of the movie, or of the episode's series.
+          type: string
+        genres:
+          description: The movie's genres, or the series' genres for an episode.
+          type: array
+          items: { type: string }
+        poster_url:
+          description: The movie or series poster. Omitted when there is none.
+          type: string
+        still_url:
+          description: The episode's still, else its thumbnail (as `getEpisode` gives it). Omitted for movies and when there is neither.
+          type: string
+        backdrop_url:
+          description: The movie or series backdrop. Omitted when there is none.
+          type: string
+        logo_url:
+          description: The movie or series logo. Omitted when there is none.
+          type: string
         kind:
           description: Which catalog route `item_id` belongs to (`getMovie` or `getEpisode`).
           type: string

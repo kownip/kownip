@@ -337,6 +337,13 @@ async fn continue_watching_with_episodes() {
         .await;
     }
     env.items.remove_episode("gone"); // deleted from the catalog after progress
+                                      // The movie has card art; the episodes have none.
+    if let Some(m1) = env.items.movies.lock().expect("movies").get_mut("m1") {
+        m1.library_id = "lib-movies".to_string();
+        m1.genres = vec!["Drama".to_string()];
+        m1.poster_url = "/images/movies/m1/poster".to_string();
+        m1.logo_url = "/images/movies/m1/logo".to_string();
+    }
 
     let (status, raw) = env.do_request("GET", "/api/v1/continue-watching", "").await;
     assert_eq!(status, 200, "body = {}", String::from_utf8_lossy(&raw));
@@ -356,6 +363,18 @@ async fn continue_watching_with_episodes() {
     assert_eq!(items[0]["episode_number"], 2);
     assert_eq!(items[1]["kind"], "movie");
     assert_eq!(items[1]["series_id"], Value::Null);
+    // The card fields are always there; an image the item lacks is left out.
+    assert_eq!(items[0]["genres"], serde_json::json!([]));
+    assert!(items[0].get("library_id").is_some());
+    for url in ["poster_url", "still_url", "backdrop_url", "logo_url"] {
+        assert!(items[0].get(url).is_none(), "{url} without an image");
+    }
+    assert_eq!(items[1]["library_id"], "lib-movies");
+    assert_eq!(items[1]["genres"], serde_json::json!(["Drama"]));
+    assert_eq!(items[1]["poster_url"], "/images/movies/m1/poster");
+    assert_eq!(items[1]["logo_url"], "/images/movies/m1/logo");
+    assert!(items[1].get("backdrop_url").is_none());
+    assert!(items[1].get("still_url").is_none());
     assert_eq!(items[0]["next_episode"], Value::Null);
     assert_eq!(items[1]["next_episode"], Value::Null);
     assert!(

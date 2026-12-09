@@ -63,6 +63,7 @@ impl FakeItems {
                     year: 2010,
                     season_number: 1,
                     episode_number: number,
+                    ..Summary::default()
                 },
             );
         }
