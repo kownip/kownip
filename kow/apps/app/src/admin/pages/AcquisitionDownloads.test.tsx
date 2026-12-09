@@ -767,7 +767,7 @@ test('the queue shows live progress, and a download can be removed and blocked',
   expect(within(table).getByText('Downloading')).toHaveClass('tone-positive')
   expect(within(table).getByText('75%')).toBeTruthy()
   expect(within(table).getByText('1.5 of 2.0 GB · 1 h 5 min left')).toBeTruthy()
-  expect(within(table).getByText('webdl-1080p').closest('.pill')).toHaveClass('pill', 'neutral')
+  expect(within(table).getByText('WEBDL-1080p').closest('.pill')).toHaveClass('pill', 'neutral')
   expect(screen.getByText('in the queue', { exact: false }).closest('.dl-summary')).toHaveTextContent('1 in the queue1 downloading500 MB left')
   fireEvent.click(within(table).getByRole('button', { name: 'Remove Busy.Release' }))
   const dialog = await screen.findByRole('alertdialog')

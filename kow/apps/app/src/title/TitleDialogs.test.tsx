@@ -228,6 +228,9 @@ test('history: lists the events; Mark failed asks, then posts for the row', asyn
   expect(await screen.findByText('Ashfall.S01E01.1080p-GRP')).toBeInTheDocument()
   expect(screen.getByText('Grabbed')).toBeInTheDocument()
   expect(screen.getByText('S01E01')).toBeInTheDocument()
+  // The name is moss's `quality_name`; the key is not shown.
+  expect(screen.getByText('WEBDL-1080p')).toBeInTheDocument()
+  expect(screen.queryByText('webdl-1080p')).toBeNull()
   expect(screen.getByText('File deleted')).toBeInTheDocument()
   // Only the grab can be marked failed.
   expect(screen.getAllByRole('button', { name: 'Mark failed' })).toHaveLength(1)

@@ -66,7 +66,7 @@ export function GrabsPanel({ request, grab }: { request?: string; grab?: string 
   const columns: DataTableColumn<Grab, GrabColumn>[] = [
     { ...TITLE_COLUMN, render: (g) => <TitleCell g={g} />, cellTitle: (g) => g.release_title, sortValue: (g) => targetTitle(g).toLowerCase() },
     { ...EPISODE_COLUMN, render: (g) => <EpisodeCell target={g.target} />, cellTitle: (g) => episodeLabel(g.target)?.sub, sortValue: (g) => episodeSort(g.target) },
-    { ...QUALITY_COLUMN, render: (g) => <QualityCell quality={g.quality} />, cellTitle: (g) => g.quality ?? undefined, sortValue: (g) => g.quality ?? '' },
+    { ...QUALITY_COLUMN, render: (g) => <QualityCell g={g} />, cellTitle: (g) => g.quality_name ?? g.quality ?? undefined, sortValue: (g) => g.quality_name ?? g.quality ?? '' },
     { ...FORMATS_COLUMN, render: (g) => <FormatsCell g={g} />, cellTitle: (g) => formatsTitle(g), sortValue: (g) => formatScore(g) },
     {
       id: 'status',

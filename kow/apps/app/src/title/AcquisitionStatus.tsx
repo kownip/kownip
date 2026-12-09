@@ -9,7 +9,6 @@ import {
   type MenuEntry,
 } from '@kow/shared'
 import { ActionRow, LabelledAction, LabelledMenu } from './LabelledActions'
-import { useQualityName } from './qualityNames'
 import {
   activityLabel, ago, barMode, detailLine, downloadedLine, episodesLine, etaLine, laneText, notFoundLine, percent, requestedLine, scopeLine, speedLine, duration, until,
   type AcquisitionActions, type EpisodeActivity,
@@ -277,7 +276,6 @@ export function FilmAcquisitionCard({ a }: { a: EpisodeActivity }) {
 /** The facts of a request or download, in a well under the selected row: the release and where it comes from, then
     small labelled cells. The percent is on the button only. `header` names it on an owned row ("Upgrading 42%"). */
 export function AcquisitionCard({ a, header, compact }: { a: EpisodeActivity; header?: string; compact?: boolean }) {
-  const qualityName = useQualityName()
   const req = a.request
   const cls = `acq-card${compact ? ' is-compact' : ''}`
   if (!a.grab && a.kind === 'searching') {
@@ -331,7 +329,7 @@ export function AcquisitionCard({ a, header, compact }: { a: EpisodeActivity; he
       <dl className="acq-cells">
         <Cell label="Downloaded">{downloadedLine(a)}</Cell>
         <Cell label="Speed">{a.kind === 'downloading' ? speedLine(a) : '—'}</Cell>
-        <Cell label="Quality">{qualityName(grab?.quality) || '—'}</Cell>
+        <Cell label="Quality">{grab?.quality_name ?? grab?.quality ?? '—'}</Cell>
         <Cell label="Requested">{requestedLine(a)}</Cell>
       </dl>
     </div>

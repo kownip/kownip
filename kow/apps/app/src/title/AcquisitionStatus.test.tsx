@@ -131,10 +131,19 @@ test('an administrator pauses from the selected row; the card shows the release 
   expect(card).toHaveTextContent('Ashfall.S01E02.1080p.WEB')
   expect(card).toHaveTextContent('NZBgeek · SABnzbd')
   expect(card).toHaveTextContent('590 MB of 1.4 GB')
+  expect(card).toHaveTextContent('WEBDL-1080p')
   expect(card).toHaveTextContent('Automatic search')
   expect(within(sel).getByRole('link', { name: 'Open in Downloads' })).toHaveAttribute('href', '/admin/download?grab=g1')
   fireEvent.click(within(sel).getByRole('button', { name: 'Pause download' }))
   await waitFor(() => expect(moss.actions()).toEqual([{ method: 'POST', url: '/api/v1/admin/grabs/g1/pause' }]))
+})
+
+test('the card shows moss\'s quality name, and the key when moss sends no name', async () => {
+  server(true, [{ season: 1, episodes: [2], request: null, grab: grab({ quality: 'odd-key', quality_name: null }) as never }])
+  mount()
+  const card = (await selectRow('1-2')).querySelector('.acq-card')!
+  expect(card).toHaveTextContent('odd-key')
+  expect(card).not.toHaveTextContent('WEBDL-1080p')
 })
 
 test('a paused download offers Resume to an administrator', async () => {
