@@ -94,6 +94,23 @@ fn media_info_json_round_trip() {
     assert!(output.tracks[0].video.is_some() && output.tracks[1].audio.is_some());
 }
 
+/// The media server stores the JSON, also from before `frame_rate` had a
+/// fraction for whole numbers.
+#[test]
+fn frame_rate_json_reads_back_exactly() {
+    let rate = |text: &str| serde_json::from_str::<VideoInfo>(text).unwrap().frame_rate;
+    assert_eq!(rate(r#"{"frame_rate":30}"#), 30.0);
+    assert_eq!(rate(r#"{"frame_rate":0}"#), 0.0);
+    for duration in 1..20_000 {
+        let input = VideoInfo {
+            frame_rate: 90_000.0 / duration as f64,
+            ..Default::default()
+        };
+        let text = serde_json::to_string(&input).unwrap();
+        assert_eq!(rate(&text), input.frame_rate, "{text}");
+    }
+}
+
 #[test]
 fn verdict_json_round_trip() {
     let input = Verdict {

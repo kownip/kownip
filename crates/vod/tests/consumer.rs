@@ -19,14 +19,15 @@ use std::sync::{mpsc, Arc};
 use std::time::Duration;
 
 use vod::api::{
-    json, new, Engine, Hooks, IndexDialect, LoadEvent, MediaInfo, Options, Request, Response,
-    Target, ERR_CLOSE_TIMEOUT, ERR_NOT_FOUND, MODE_REMUX, PACKAGER_FMP4, PACKAGER_MPEGTS,
-    PACKAGER_WEBM, PROTOCOL_DASH, PROTOCOL_HLS, TRACK_AUDIO,
+    new, Engine, Hooks, IndexDialect, LoadEvent, MediaInfo, Options, Request, Response, Target,
+    ERR_CLOSE_TIMEOUT, ERR_NOT_FOUND, MODE_REMUX, PACKAGER_FMP4, PACKAGER_MPEGTS, PACKAGER_WEBM,
+    PROTOCOL_DASH, PROTOCOL_HLS, TRACK_AUDIO,
 };
 use vod::context::Context;
 use vod::database::Database;
 use vod::error::Error;
 use vod::gotime::Time;
+use vod::test_support::json_numbers_as_f64;
 use vod::{File, Id, Source};
 
 // ---------------------------------------------------------------------------
@@ -468,17 +469,19 @@ fn public_output_matches_go_recordings() {
     );
     let ctx = Context::background();
 
-    // Probe JSON: byte-for-byte the golden Go wrote with encoding/json. The
-    // version is the File's (size, mtime) fingerprint, which a golden must not
-    // depend on, so it is normalised exactly as api::probe_tests does.
+    // The version is the File's (size, mtime) fingerprint, which a golden must
+    // not depend on.
     let mut info = engine
         .probe(&ctx, "avc_aac_2audio.mp4")
         .expect("Probe avc_aac_2audio");
     info.version = "normalised".into();
-    let mut got = json::to_string_pretty(&info).expect("encode MediaInfo");
-    got.push('\n');
+    let got = serde_json::to_value(&info).expect("encode MediaInfo");
     let golden = include_str!("../testdata/probe/avc_aac_2audio.mp4.json");
-    assert_eq!(got, golden, "MediaInfo JSON differs from the Go recording");
+    assert_eq!(
+        json_numbers_as_f64(got),
+        json_numbers_as_f64(serde_json::from_str(golden).unwrap()),
+        "MediaInfo JSON differs from the recording"
+    );
 
     // Handler bodies: the manifests Go served for the same URLs.
     let recordings: [(&str, &[u8]); 3] = [

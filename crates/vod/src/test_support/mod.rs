@@ -308,6 +308,20 @@ fn file_slot(name: &str, limit: usize) -> Option<std::fs::File> {
     }
 }
 
+/// Makes `30` and `30.0` equal, to compare JSON documents by value.
+pub fn json_numbers_as_f64(value: serde_json::Value) -> serde_json::Value {
+    use serde_json::Value;
+    match value {
+        Value::Number(n) => n.as_f64().into(),
+        Value::Array(a) => a.into_iter().map(json_numbers_as_f64).collect(),
+        Value::Object(o) => o
+            .into_iter()
+            .map(|(key, v)| (key, json_numbers_as_f64(v)))
+            .collect(),
+        other => other,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::{child_slot, child_slot_limit, prompt_bound, serial_slot, wait_until};

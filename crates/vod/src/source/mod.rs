@@ -187,28 +187,13 @@ impl fmt::Display for Id {
     }
 }
 
-/// Id serializes exactly as Go's `encoding/json` encodes a string ID: a valid
-/// ID is written as itself (with Go's `<`, `>`, `&`, U+2028 and U+2029
-/// escapes), and each invalid UTF-8 byte becomes the escape `\ufffd`.
+/// A JSON string. Invalid UTF-8 is replaced, as in [`fmt::Display`].
 impl serde::Serialize for Id {
     fn serialize<S: serde::Serializer>(
         &self,
         serializer: S,
     ) -> std::result::Result<S::Ok, S::Error> {
-        match self.as_str() {
-            // Valid text goes through the serializer normally, so it also
-            // gets whatever escaping the formatter applies (GoFormatter).
-            Some(text) => serializer.serialize_str(text),
-            None => {
-                // An invalid ID needs byte-level escaping, which no `&str`
-                // can carry. `json_string` already emitted Go's exact JSON
-                // string literal, so it is passed through as a raw fragment.
-                let literal = crate::gofmt::json_string(self.as_bytes());
-                let raw = serde_json::value::RawValue::from_string(literal)
-                    .map_err(serde::ser::Error::custom)?;
-                serde::Serialize::serialize(&raw, serializer)
-            }
-        }
+        serializer.serialize_str(&String::from_utf8_lossy(&self.0))
     }
 }
 

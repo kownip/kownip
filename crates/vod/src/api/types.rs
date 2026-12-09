@@ -1,36 +1,21 @@
 //! Public DTOs (docs/api.md §3-§5).
 //!
-//! These are flat structs with the same JSON shape as the Go ones, deliberately
-//! not re-exports of `internal/media`: the wire representation is a contract of
-//! its own. Enumerations that Go models as strings (`Protocol`, `Packager`,
-//! `Mode`, `Reason`, `TrackType`) stay strings so an unknown value round-trips
-//! exactly as it does in Go.
+//! These are flat structs, deliberately not re-exports of `crate::media`: the
+//! media server stores their JSON, so its shape is a contract of its own.
+//! Enumerations (`Protocol`, `Packager`, `Mode`, `Reason`, `TrackType`) are
+//! strings so an unknown value survives a round trip.
 use crate::source::Id;
-use serde::ser::SerializeStruct;
-use serde::{Deserialize, Serialize, Serializer};
+use serde::{Deserialize, Serialize};
 use std::sync::Arc;
 use std::time::Duration;
-
-/// Go's `encoding/json` float formatting: an integral value prints without a
-/// fractional part ("30", not "30.0"); everything else uses the shortest
-/// round-trip form.
-fn go_float<S: Serializer>(value: &f64, serializer: S) -> Result<S::Ok, S::Error> {
-    if value.is_finite() && value.fract() == 0.0 && value.abs() < 1e15 {
-        if *value >= 0.0 {
-            return serializer.serialize_u64(*value as u64);
-        }
-        return serializer.serialize_i64(*value as i64);
-    }
-    serializer.serialize_f64(*value)
-}
 
 /// MediaInfo is one probed media item: container facts plus the track list a
 /// library page needs, keyed to the content version it was read from.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MediaInfo {
-    /// The item ID bytes. Serializes as Go's JSON string: invalid UTF-8 bytes
-    /// become U+FFFD. Use `id.as_bytes()` when the exact name matters.
+    /// JSON replaces bytes that are not UTF-8. Use `id.as_bytes()` when the
+    /// exact name matters.
     pub id: Id,
     /// "mp4", "matroska", "webm", "webvtt".
     pub container: String,
@@ -94,7 +79,6 @@ pub const TRACK_SUBTITLE: &str = "subtitle";
 pub struct VideoInfo {
     pub width: i64,
     pub height: i64,
-    #[serde(serialize_with = "go_float")]
     pub frame_rate: f64,
     /// "" (SDR) | "hdr10" | "hlg" | "dolby_vision".
     pub hdr: String,
@@ -389,9 +373,8 @@ pub struct CapabilityEntry {
     pub mode: String,
 }
 
-/// HWBackendStatus is one row of the hardware report. Go's struct carries no
-/// JSON tags, so the wire keys are the exported field names.
-#[derive(Clone, Debug, Default, PartialEq, Deserialize)]
+/// HWBackendStatus is one row of the hardware report.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HWBackendStatus {
     #[serde(rename = "Name")]
@@ -419,29 +402,6 @@ pub struct HWBackendStatus {
     /// Grid only reachable with a fixed GOP.
     #[serde(rename = "FixedGOP")]
     pub fixed_gop: bool,
-}
-impl Serialize for HWBackendStatus {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        let mut s = serializer.serialize_struct("HWBackendStatus", 9)?;
-        s.serialize_field("Name", &self.name)?;
-        s.serialize_field("Usable", &self.usable)?;
-        s.serialize_field("Reason", &self.reason)?;
-        s.serialize_field("Detail", &self.detail)?;
-        s.serialize_field("Experimental", &self.experimental)?;
-        s.serialize_field("Codecs", &self.codecs)?;
-        s.serialize_field("Speed", &GoFloat(self.speed))?;
-        s.serialize_field("FirstSegment", &GoFloat(self.first_segment))?;
-        s.serialize_field("FixedGOP", &self.fixed_gop)?;
-        s.end()
-    }
-}
-
-/// GoFloat serialises a float64 the way Go's encoding/json does.
-pub struct GoFloat(pub f64);
-impl Serialize for GoFloat {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        go_float(&self.0, serializer)
-    }
 }
 
 /// Authorizer runs on every request the handler serves, including segments,

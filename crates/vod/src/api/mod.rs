@@ -35,8 +35,6 @@ pub use crate::context::{CancelFunc, Context};
 pub mod types;
 pub use types::*;
 
-pub mod json;
-
 pub mod capability;
 pub use capability::*;
 

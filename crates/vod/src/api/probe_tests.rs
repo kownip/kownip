@@ -6,6 +6,7 @@ use crate::context::Context;
 use crate::httpx;
 use crate::media;
 use crate::source::{sourcetest, DirSource, Source};
+use crate::test_support::json_numbers_as_f64;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 use std::process::Command;
@@ -46,10 +47,12 @@ fn probe_corpus_goldens() {
         // Version is the File's (size, mtime, inode) fingerprint; a golden must
         // not depend on checkout metadata.
         info.version = "normalised".into();
-        let mut text = serde_json::to_string_pretty(&info).unwrap();
-        text.push('\n');
         let want = std::fs::read_to_string(golden_dir().join(&name)).unwrap();
-        assert_eq!(text, want, "golden {name} differs");
+        assert_eq!(
+            json_numbers_as_f64(serde_json::to_value(&info).unwrap()),
+            json_numbers_as_f64(serde_json::from_str(&want).unwrap()),
+            "golden {name} differs"
+        );
         checked += 1;
     }
     assert!(checked > 0, "VOD_TEST_CORPUS set but no golden matched");
