@@ -31,6 +31,7 @@ export const PAGE_LEADS = {
   playback: { description: 'What the server does when a title plays: transcoding and streams.', summary: 'What the server does when a title plays.' },
   jobs: { description: 'The work the server does in the background, and what it did.', summary: 'The work the server does in the background.' },
   'jobs.settings': { description: 'How many background tasks run at once, and how long finished jobs and their logs are kept.', summary: 'How many tasks run at once and how long jobs are kept.' },
+  segments: { description: 'Where each episode and movie has its intro, recap and credits, so the player can skip them. Open a title to see what each source found and to fix a segment by hand.', summary: 'The intros, recaps and credits the player can skip.' },
   issues: { description: 'Problems the server found, and what to do about them.', summary: 'Problems the server found.' },
 } as const satisfies Record<string, { description: string; summary: string }>
 

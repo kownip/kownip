@@ -28,6 +28,7 @@ export const NAV_GROUPS: NavItem[][] = [
     { icon: 'users', label: 'Users', to: '/users' },
     { icon: 'apps', label: 'Apps', to: '/apps' },
     { icon: 'playback', label: 'Playback', to: '/playback' },
+    { icon: 'segments', label: 'Segments', to: '/segments' },
     { icon: 'settings', label: 'Settings', to: '/settings' },
   ],
   [
