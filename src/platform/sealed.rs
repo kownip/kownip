@@ -72,6 +72,17 @@ pub enum SealError {
         /// `table/id`.
         row: String,
     },
+    /// Sealed values exist and not one opens: the key file is not the one
+    /// of this database.
+    #[error(
+        "no stored secret opens with this secret key ({row} does not open, nor any other); \
+         the key file is not the one of this database: restore the key file that belongs \
+         to it"
+    )]
+    NoneOpens {
+        /// The first `table/id` that did not open.
+        row: String,
+    },
     /// No key is loaded on this database handle.
     #[error("no secret key is loaded, so secrets cannot be stored or read")]
     NoKey,
@@ -287,9 +298,11 @@ async fn any_sealed(db: &super::db::Db) -> Result<bool, String> {
 }
 
 /// Loads the key of `data_dir` (creating it on the first start) and puts it
-/// on `db`, then seals every plain secret left from before sealing. A
-/// sealed value that does not open stops the start with
-/// [`SealError::WrongKey`]: running on would lose the secrets.
+/// on `db`, then seals every plain secret left from before sealing. When
+/// sealed values exist and none opens, the key file is the wrong one and
+/// the start stops ([`SealError::NoneOpens`]): running on would lose every
+/// secret. One damaged value (or one copied from another row) does not
+/// stop it: that row is logged and shows as needing its secret again.
 pub async fn install(db: &super::db::Db, data_dir: &Path) -> Result<(), String> {
     let path = key_path(data_dir);
     let read = match read_key(&path) {
@@ -321,13 +334,16 @@ pub async fn install(db: &super::db::Db, data_dir: &Path) -> Result<(), String> 
 }
 
 /// Seals every plain secret in the sealed tables with `db`'s key and checks
-/// that every sealed one opens. Returns how many were sealed. Running it
+/// the sealed ones: an error when some exist and none opens, a warning for
+/// each one that does not open. Returns how many were sealed. Running it
 /// again seals nothing.
 pub async fn reseal_all(db: &super::db::Db) -> Result<usize, String> {
     let key = db
         .sealing_key()
         .ok_or_else(|| SealError::NoKey.to_string())?;
     let mut count = 0;
+    let mut opened = 0;
+    let mut unreadable: Vec<String> = Vec::new();
     for table in TABLES {
         let rows = db
             .query(&format!("SELECT id, secret FROM {}", table.name))
@@ -339,7 +355,10 @@ pub async fn reseal_all(db: &super::db::Db) -> Result<usize, String> {
             let stored: String = row.get("secret").map_err(|e| e.to_string())?;
             let label = row_label(table.name, &id);
             if is_sealed(&stored) {
-                key.open(&label, &stored).map_err(|e| e.to_string())?;
+                match key.open(&label, &stored) {
+                    Ok(_) => opened += 1,
+                    Err(_) => unreadable.push(label),
+                }
                 continue;
             }
             if stored.is_empty() {
@@ -359,6 +378,18 @@ pub async fn reseal_all(db: &super::db::Db) -> Result<usize, String> {
             .await
             .map_err(|e| e.to_string())?;
             count += 1;
+        }
+    }
+    if let Some(first) = unreadable.first() {
+        if opened == 0 {
+            return Err(SealError::NoneOpens { row: first.clone() }.to_string());
+        }
+        for row in &unreadable {
+            tracing::warn!(
+                row = %row,
+                "secrets: the stored secret does not open (damaged, or copied from another \
+                 row); it shows as needing to be entered again"
+            );
         }
     }
     Ok(count)

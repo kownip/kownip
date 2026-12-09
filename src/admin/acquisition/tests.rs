@@ -3083,3 +3083,39 @@ async fn indexers_from_an_older_moss_are_decided_once_at_start() {
     // Still undecided: tried again at the next start.
     assert_eq!(store.get_indexer("i2").await.unwrap().base_local, None);
 }
+
+#[tokio::test]
+async fn a_secret_that_does_not_open_shows_as_needing_input() {
+    let fake = FakeHttp::start(indexer_responder).await;
+    let (app, db) = app().await;
+    let id = fake_indexer(&app, &fake).await;
+    let uri = format!("/api/v1/admin/indexers/{id}");
+    let (_, got) = call(&app, Method::GET, &uri, None, ADMIN).await;
+    assert_eq!(got["secret_problem"], Value::Null);
+
+    db.db()
+        .query("UPDATE indexers SET secret = ? WHERE id = ?")
+        .bind("sealed:v1:AAAA")
+        .bind(id.as_str())
+        .execute(db.db())
+        .await
+        .unwrap();
+    let (status, got) = call(&app, Method::GET, &uri, None, ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(got["secret_problem"], "secret_unreadable");
+    assert_eq!(got["api_key_set"], false);
+    let (status, list) = call(&app, Method::GET, "/api/v1/admin/indexers", None, ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "the list still reads: {list}");
+
+    // Entering the key again clears it.
+    let (_, got) = call(
+        &app,
+        Method::PUT,
+        &uri,
+        Some(indexer("Fake", &fake.url())),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(got["secret_problem"], Value::Null);
+    assert_eq!(got["api_key_set"], true);
+}

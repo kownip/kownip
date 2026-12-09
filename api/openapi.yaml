@@ -15199,7 +15199,7 @@ components:
             out: none. A bad tag is `invalid_indexer`, field `tags`.
     Indexer:
       type: object
-      required: [id, name, kind, protocol, base_url, api_path, api_key_set, categories, extra_query,
+      required: [id, name, kind, protocol, base_url, api_path, api_key_set, secret_problem, categories, extra_query,
                  priority, enable_automatic_search, enable_interactive_search, rss, minimum_seeders,
                  query_limit, grab_limit, limit_period, search_pages, cache_minutes, download_client_id,
                  tags, caps, status, created_at, updated_at]
@@ -15211,6 +15211,15 @@ components:
         base_url: { type: string }
         api_path: { type: string }
         api_key_set: { type: boolean }
+        secret_problem:
+          type: string
+          nullable: true
+          enum: [secret_unreadable]
+          description: |
+            `secret_unreadable`: the stored API key does not open with the
+            server's secret key (damaged, or copied from another row). Enter
+            the key again; until then searches skip the indexer. Null: no
+            problem.
         categories: { type: array, items: { type: integer } }
         extra_query: { type: string }
         priority: { type: integer }
@@ -15524,7 +15533,7 @@ components:
             `connections` (no more than it). Left out, 2, or less to fit.
     DownloadClient:
       type: object
-      required: [id, name, kind, protocol, host, port, use_tls, url_base, username, secret_set,
+      required: [id, name, kind, protocol, host, port, use_tls, url_base, username, secret_set, secret_problem,
                  category, priority, enabled, remove_completed, remove_failed, watch_folder,
                  completed_folder, on_demand, connections, verify, on_unhealthy, on_import_failure, redownload_failed, repair, tags,
                  fast_start, fast_start_bytes, fast_start_head_bytes, fast_start_tail_bytes,
@@ -15545,6 +15554,14 @@ components:
         url_base: { type: string }
         username: { type: string }
         secret_set: { type: boolean }
+        secret_problem:
+          type: string
+          nullable: true
+          enum: [secret_unreadable]
+          description: |
+            `secret_unreadable`: the stored password does not open with the
+            server's secret key (damaged, or copied from another row). Enter
+            it again. Null: no problem.
         category: { type: string }
         priority: { type: integer }
         enabled: { type: boolean }
@@ -15992,11 +16009,12 @@ components:
               indexer_name: { type: string }
               reason:
                 type: string
-                enum: [failing, indexer_limit, query_limit]
+                enum: [failing, indexer_limit, query_limit, secret_unreadable]
                 description: |
                   `failing`: paused after failures (automatic searches only).
                   `indexer_limit`: it said its request limit is reached.
                   `query_limit`: its `query_limit` is used up.
+                  `secret_unreadable`: its stored API key does not open; enter it again.
               message: { type: string }
               until: { type: string, format: date-time, nullable: true, description: "When it may be asked again, if known." }
         indexers_cached:

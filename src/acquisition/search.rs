@@ -117,6 +117,8 @@ pub enum SkipReason {
     IndexerLimit,
     /// Its `query_limit` for the window is used up.
     QueryLimit,
+    /// Its stored API key does not open: it must be entered again.
+    SecretUnreadable,
 }
 
 impl SkipReason {
@@ -126,6 +128,7 @@ impl SkipReason {
             SkipReason::Failing => "failing",
             SkipReason::IndexerLimit => "indexer_limit",
             SkipReason::QueryLimit => "query_limit",
+            SkipReason::SecretUnreadable => "secret_unreadable",
         }
     }
 
@@ -135,6 +138,9 @@ impl SkipReason {
             SkipReason::Failing => "the indexer failed recently and is paused",
             SkipReason::IndexerLimit => "the indexer said its request limit is reached",
             SkipReason::QueryLimit => "the request limit set for the indexer is used up",
+            SkipReason::SecretUnreadable => {
+                "the indexer's stored API key could not be read; enter it again"
+            }
         }
     }
 }
@@ -292,6 +298,9 @@ impl Searcher {
         let limited = Reply::Skipped(SkipReason::QueryLimit, usage.frees_at);
         if left == Some(0) {
             return limited;
+        }
+        if indexer.row.secret_unreadable {
+            return Reply::Skipped(SkipReason::SecretUnreadable, None);
         }
         let feed = settings.feed(&indexer.row.secret, indexer.base_local == Some(true));
         let caps: Caps = match &indexer.caps {

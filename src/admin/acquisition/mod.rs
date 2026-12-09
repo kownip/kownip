@@ -80,6 +80,8 @@ struct IndexerBody<'a> {
     settings: &'a IndexerSettings,
     protocol: &'static str,
     api_key_set: bool,
+    /// `secret_unreadable`: the stored key does not open; enter it again.
+    secret_problem: Option<&'static str>,
     caps: Option<&'a Caps>,
     status: StatusBody,
     created_at: Timestamp,
@@ -115,6 +117,7 @@ fn indexer_body(s: &StoredIndexer, status: StatusBody) -> IndexerBody<'_> {
         settings: &s.row.settings,
         protocol: protocol_key(s.row.settings.indexer_kind().protocol()),
         api_key_set: s.row.secret.is_set(),
+        secret_problem: secret_problem(s.row.secret_unreadable),
         caps: s.caps.as_ref(),
         status,
         created_at: s.row.created_at,
@@ -130,8 +133,16 @@ struct ClientBody<'a> {
     settings: ClientSettings,
     protocol: &'static str,
     secret_set: bool,
+    /// `secret_unreadable`: the stored password does not open; enter it
+    /// again.
+    secret_problem: Option<&'static str>,
     created_at: Timestamp,
     updated_at: Timestamp,
+}
+
+/// The problem code of a stored secret that does not open.
+fn secret_problem(unreadable: bool) -> Option<&'static str> {
+    unreadable.then_some("secret_unreadable")
 }
 
 fn client_body(s: &Stored<ClientSettings>) -> ClientBody<'_> {
@@ -153,6 +164,7 @@ fn client_body(s: &Stored<ClientSettings>) -> ClientBody<'_> {
         settings,
         protocol: protocol_key(s.settings.client_kind().protocol()),
         secret_set: s.secret.is_set(),
+        secret_problem: secret_problem(s.secret_unreadable),
         created_at: s.created_at,
         updated_at: s.updated_at,
     }
@@ -979,6 +991,7 @@ async fn put_client(
         let after = Stored {
             settings: settings.clone(),
             secret: secret.clone().unwrap_or_else(|| b.secret.clone()),
+            secret_unreadable: secret.is_none() && b.secret_unreadable,
             ..b.clone()
         };
         stream_sources::gone_on_update(&clients, &id, &after)

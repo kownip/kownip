@@ -301,6 +301,35 @@ async fn an_automatic_search_asks_only_automatic_indexers() {
 }
 
 #[tokio::test]
+async fn an_indexer_whose_key_does_not_open_is_skipped() {
+    let nzb = FakeHttp::start(newznab).await;
+    let s = setup().await;
+    s.indexers
+        .create_indexer(
+            "i1",
+            &settings("Usenet", "newznab", &nzb.url()),
+            &Secret::new("k"),
+            Some(true),
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
+    // A damaged sealed value.
+    s._db
+        .db()
+        .query("UPDATE indexers SET secret = ? WHERE id = ?")
+        .bind("sealed:v1:AAAA")
+        .bind("i1")
+        .execute(s._db.db())
+        .await
+        .unwrap();
+    let outcome = s.searcher.search(&movie_input()).await.unwrap();
+    assert_eq!(outcome.skipped.len(), 1);
+    assert_eq!(outcome.skipped[0].reason, SkipReason::SecretUnreadable);
+    assert!(nzb.seen().is_empty(), "not asked with an empty key");
+}
+
+#[tokio::test]
 async fn an_unknown_profile_is_refused() {
     let s = setup().await;
     let mut input = movie_input();

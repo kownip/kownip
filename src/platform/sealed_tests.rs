@@ -1,6 +1,6 @@
 use super::*;
 use crate::admin::acquisition::model::IndexerSettings;
-use crate::admin::acquisition::store::{Error as StoreError, Store};
+use crate::admin::acquisition::store::Store;
 use crate::platform::db::{dbtest, Db};
 use crate::timestamp::Timestamp;
 
@@ -159,7 +159,7 @@ async fn the_store_keeps_secrets_sealed_and_reads_them_back() {
 }
 
 #[tokio::test]
-async fn a_store_without_a_key_refuses_sealed_values() {
+async fn a_store_with_another_key_reads_the_secret_as_unreadable() {
     let db = dbtest::open_test_db().await;
     let store = Store::new(db.db().clone());
     store
@@ -174,11 +174,76 @@ async fn a_store_without_a_key_refuses_sealed_values() {
         .unwrap();
     // The same rows read with another key.
     db.set_sealing_key(SealingKey::generate());
-    let err = store.get_indexer("i1").await.unwrap_err();
-    assert!(
-        matches!(err, StoreError::Sealed(SealError::WrongKey { .. })),
-        "{err}"
+    let read = store.get_indexer("i1").await.unwrap();
+    assert!(read.row.secret_unreadable);
+    assert!(!read.row.secret.is_set());
+}
+
+#[tokio::test]
+async fn one_damaged_secret_does_not_stop_the_start() {
+    let db = dbtest::open_test_db().await;
+    let dir = tempfile::tempdir().unwrap();
+    install(&db, dir.path()).await.unwrap();
+    let store = Store::new(db.db().clone());
+    for (id, name, key) in [("i1", "One", "key-one"), ("i2", "Two", KEY)] {
+        store
+            .create_indexer(
+                id,
+                &indexer_settings(name),
+                &Secret::new(key),
+                Some(true),
+                Timestamp::now(),
+            )
+            .await
+            .unwrap();
+    }
+    // i2's value copied into i1 (it does not open there), then a start.
+    let i2 = raw_secret(&db, "indexers", "i2").await;
+    set_raw_secret(&db, "indexers", "i1", &i2).await;
+    install(&db, dir.path()).await.unwrap();
+
+    let i1 = store.get_indexer("i1").await.unwrap();
+    assert!(i1.row.secret_unreadable && !i1.row.secret.is_set());
+    let i2 = store.get_indexer("i2").await.unwrap();
+    assert!(!i2.row.secret_unreadable);
+    assert_eq!(i2.row.secret.reveal(), KEY);
+    assert_eq!(
+        store.list_indexers().await.unwrap().len(),
+        2,
+        "the list reads"
     );
+
+    // A save without a new key keeps the problem; entering it clears it.
+    let settings = i1.row.settings.clone();
+    let kept = store
+        .update_indexer("i1", &settings, None, Some(true), Timestamp::now())
+        .await
+        .unwrap();
+    assert!(kept.row.secret_unreadable);
+    let fixed = store
+        .update_indexer(
+            "i1",
+            &settings,
+            Some(&Secret::new("key-one")),
+            Some(true),
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
+    assert!(!fixed.row.secret_unreadable);
+    assert_eq!(fixed.row.secret.reveal(), "key-one");
+}
+
+#[tokio::test]
+async fn the_start_stops_only_when_no_sealed_secret_opens() {
+    let db = dbtest::open_test_db().await;
+    let dir = tempfile::tempdir().unwrap();
+    insert_plain_client(&db, "c1", "client-password").await;
+    install(&db, dir.path()).await.unwrap();
+    // The only sealed value is damaged: nothing opens.
+    set_raw_secret(&db, "download_clients", "c1", "sealed:v1:AAAA").await;
+    let err = install(&db, dir.path()).await.unwrap_err();
+    assert!(err.contains("no stored secret opens"), "{err}");
 }
 
 #[tokio::test]

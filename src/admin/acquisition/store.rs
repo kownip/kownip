@@ -48,8 +48,12 @@ pub struct Stored<T> {
     pub id: String,
     /// The settings.
     pub settings: T,
-    /// The API key or password.
+    /// The API key or password; empty when it could not be read.
     pub secret: Secret,
+    /// The stored secret does not open with the key (damaged, or copied
+    /// from another row): it must be entered again. The rest of the row
+    /// reads as usual.
+    pub secret_unreadable: bool,
     /// When it was created.
     pub created_at: Timestamp,
     /// When it last changed.
@@ -141,16 +145,28 @@ fn scan<T: DeserializeOwned>(
         message: e.to_string(),
     })?;
     let stored: String = row.get("secret")?;
-    let secret = match key {
-        Some(key) => key.open(&sealed::row_label(table.name(), &id), &stored)?,
+    let label = sealed::row_label(table.name(), &id);
+    let (secret, secret_unreadable) = match key {
+        Some(key) => match key.open(&label, &stored) {
+            Ok(secret) => (secret, false),
+            // One row that does not open must not hide the others: it
+            // shows as needing its secret again (`sealed::install` already
+            // stopped the start when none opens).
+            Err(SealError::WrongKey { .. }) => {
+                tracing::warn!(row = %label, "secrets: the stored secret does not open");
+                (Secret::default(), true)
+            }
+            Err(e) => return Err(e.into()),
+        },
         None if sealed::is_sealed(&stored) => return Err(SealError::NoKey.into()),
         // A plain value from before sealing reads as it is.
-        None => Secret::new(stored),
+        None => (Secret::new(stored), false),
     };
     Ok(Stored {
         id,
         settings,
         secret,
+        secret_unreadable,
         created_at: Timestamp(row.get("created_at")?),
         updated_at: Timestamp(row.get("updated_at")?),
     })
