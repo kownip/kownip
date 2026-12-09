@@ -6,7 +6,7 @@ import { useEffect, useId, useRef, useState, type CSSProperties } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, CheckIcon, ConfirmDialog, Drawer, ErrorIcon, RefreshIcon, Segmented, useErrorToast, usePhoneLayout, useToast } from '@kow/shared'
 import { sendGrab } from './searches'
-import type { FoundRelease, GrabTarget, ReleaseSearchResult } from '../queries/releases'
+import { indexerErrorText, skippedText, type FoundRelease, type GrabTarget, type ReleaseSearchResult } from '../queries/releases'
 import { refreshAcquisition } from './acquisition'
 import { useQualityName } from './qualityNames'
 import './ReleaseSearch.css'
@@ -212,8 +212,8 @@ export function ReleaseSearch({ what, queryKey, load, target, onClose }: Release
           </div>
           {(result.indexer_errors.length > 0 || result.indexers_skipped.length > 0) && (
             <ul className="rs-failures" aria-label="Indexer problems">
-              {result.indexer_errors.map((e) => <li key={`e-${e.indexer_id}`}><b>{e.indexer_name}</b> failed: {e.message}</li>)}
-              {result.indexers_skipped.map((s) => <li key={`s-${s.indexer_id}`}><b>{s.indexer_name}</b> was skipped: {s.message}</li>)}
+              {result.indexer_errors.map((e) => <li key={`e-${e.indexer_id}`}><b>{e.indexer_name}</b> failed: {indexerErrorText(e)}</li>)}
+              {result.indexers_skipped.map((s) => <li key={`s-${s.indexer_id}`}><b>{s.indexer_name}</b> was skipped: {skippedText(s)}</li>)}
             </ul>
           )}
           {all.length === 0 && <p className="rs-state">No releases found.</p>}

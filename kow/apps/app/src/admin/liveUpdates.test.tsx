@@ -248,7 +248,7 @@ test('sign-out closes the socket, and it does not connect again', async () => {
 const QUEUE = '/api/v1/admin/download-queue'
 const grab = (id: string, title: string, live: string) => ({
   id, client_id: 'c1', client_name: 'SAB', client_item_id: `nzo_${id}`, protocol: 'usenet', indexer_id: 'i1', release_title: title, guid: id,
-  info_hash: null, size: 1_000_000_000, quality: 'webdl-1080p', custom_formats: [], languages: [], target: null, state: 'downloading', message: null,
+  info_hash: null, size: 1_000_000_000, quality: 'webdl-1080p', quality_name: 'WEBDL-1080p', custom_formats: [], languages: [], target: null, state: 'downloading', message: null,
   created_at: T, updated_at: T, can_pause: true, client_error: null,
   live: { status: live, total_bytes: 2_000_000_000, remaining_bytes: 500_000_000, eta_seconds: 3900, message: null, seeding: false, step: null, step_percent: null },
 })

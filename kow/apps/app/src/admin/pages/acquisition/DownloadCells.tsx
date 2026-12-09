@@ -2,7 +2,6 @@ import { type ReactNode } from 'react'
 import { PauseIcon, PlayIcon, TrashIcon, useErrorToast, useToast } from '@kow/shared'
 import { AppLink } from '../../router'
 import { usePauseGrab, useResumeGrab, useRetryGrabImport, type Grab, type QueueEntry } from '../../api/queries/downloads'
-import { useQualityName } from '../../../title/qualityNames'
 import { type StatusTone, episodeHref, episodeLabel, progressPercent, statusDetail, statusTone, statusWord, targetTitle, titleHref } from './queueModel'
 
 /** The Title cell: the title (with the film's year), linked to its title page, then the release name, faint, on one
@@ -41,9 +40,9 @@ export function EpisodeCell({ target }: { target: Grab['target'] }) {
   )
 }
 
-export function QualityCell({ quality }: { quality: string | null }) {
-  const qualityName = useQualityName()
-  return quality ? <span className="pill neutral"><span className="pill-label">{qualityName(quality)}</span></span> : null
+/** moss sends the display name with the key; it leaves the name out only for a key it does not know, and then the key shows. */
+export function QualityCell({ g }: { g: Pick<Grab, 'quality' | 'quality_name'> }) {
+  return g.quality ? <span className="pill neutral"><span className="pill-label">{g.quality_name ?? g.quality}</span></span> : null
 }
 
 /** `+1200`, `-50`, `0`. */

@@ -393,6 +393,19 @@ test('Manual Search: a refused release asks "Grab anyway?" with its reasons, the
   expect(moss.posts()[0]?.body).toMatchObject({ guid: 'c', title: 'Ashfall.S01E02.CAM', target })
 })
 
+test('Manual Search: a refused address and an unreadable key are shown in plain words', async () => {
+  server(true)
+  mountModal(vi.fn(async () => ({
+    ...found,
+    indexer_errors: [{ indexer_id: 'i3', indexer_name: 'Gamma', code: 'address_refused' as const, message: 'refused 10.0.0.5' }],
+    indexers_skipped: [{ indexer_id: 'i4', indexer_name: 'Delta', reason: 'secret_unreadable' as const, message: 'raw', until: null }],
+  })))
+  const list = await screen.findByRole('list', { name: 'Indexer problems' })
+  expect(list).toHaveTextContent("Gamma failed: This indexer's address now points to your own network, so kownip stopped using it. Open the indexer and test it to allow it again.")
+  expect(list).toHaveTextContent("Delta was skipped: The saved key can't be read. Enter it again.")
+  expect(list).not.toHaveTextContent('10.0.0.5')
+})
+
 test('Manual Search: no releases, and a failed search with Try again', async () => {
   server(true)
   mountModal(vi.fn(async () => ({ ...found, releases: [], indexer_errors: [] })))

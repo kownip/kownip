@@ -21,7 +21,7 @@ export function QueuePanel() {
   const columns: DataTableColumn<QueueEntry, QueueColumn>[] = [
     { ...TITLE_COLUMN, render: (e) => <TitleCell g={e} />, cellTitle: (e) => e.release_title, sortValue: (e) => targetTitle(e).toLowerCase() },
     { ...EPISODE_COLUMN, render: (e) => <EpisodeCell target={e.target} />, cellTitle: (e) => episodeLabel(e.target)?.sub, sortValue: (e) => episodeSort(e.target) },
-    { ...QUALITY_COLUMN, render: (e) => <QualityCell quality={e.quality} />, cellTitle: (e) => e.quality ?? undefined, sortValue: (e) => e.quality ?? '' },
+    { ...QUALITY_COLUMN, render: (e) => <QualityCell g={e} />, cellTitle: (e) => e.quality_name ?? e.quality ?? undefined, sortValue: (e) => e.quality_name ?? e.quality ?? '' },
     { ...FORMATS_COLUMN, render: (e) => <FormatsCell g={e} />, cellTitle: (e) => formatsTitle(e), sortValue: (e) => formatScore(e) },
     {
       id: 'status',

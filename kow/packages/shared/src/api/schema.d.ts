@@ -7261,6 +7261,8 @@ export interface components {
             source_title: string | null;
             /** @description A quality key. */
             quality: string | null;
+            /** @description The quality's display name (`WEBDL-1080p` for `webdl-1080p`). Null when `quality` is null or not a quality moss knows. */
+            quality_name: string | null;
             grab_id: string | null;
             data: {
                 [key: string]: unknown;
@@ -10432,6 +10434,14 @@ export interface components {
             base_url: string;
             api_path: string;
             api_key_set: boolean;
+            /**
+             * @description `secret_unreadable`: the stored API key does not open with the
+             *     server's secret key (damaged, or copied from another row). Enter
+             *     the key again; until then searches skip the indexer. Null: no
+             *     problem.
+             * @enum {string|null}
+             */
+            secret_problem: "secret_unreadable" | null;
             categories: number[];
             extra_query: string;
             priority: number;
@@ -10522,8 +10532,16 @@ export interface components {
             subcategories?: components["schemas"]["IndexerCategory"][];
         };
         TestProblem: {
-            /** @enum {string} */
-            code: "connect" | "auth" | "http" | "limited" | "bad_answer" | "refused" | "too_large" | "unsupported";
+            /**
+             * @description `address_refused`: the indexer, or a redirect from it, points to a
+             *     local network address (loopback, private, link-local). Only a base
+             *     URL that was on the local network when the indexer was saved or
+             *     tested may reach it (scheme, host and port). A base whose name was
+             *     public and now points to the local network is refused until the
+             *     indexer is saved or tested again; the message says so.
+             * @enum {string}
+             */
+            code: "connect" | "address_refused" | "auth" | "http" | "limited" | "bad_answer" | "refused" | "too_large" | "unsupported";
             message: string;
         };
         IndexerTestResult: {
@@ -10740,6 +10758,13 @@ export interface components {
             url_base: string;
             username: string;
             secret_set: boolean;
+            /**
+             * @description `secret_unreadable`: the stored password does not open with the
+             *     server's secret key (damaged, or copied from another row). Enter
+             *     it again. Null: no problem.
+             * @enum {string|null}
+             */
+            secret_problem: "secret_unreadable" | null;
             category: string;
             priority: number;
             enabled: boolean;
@@ -11211,7 +11236,7 @@ export interface components {
                 indexer_id: string;
                 indexer_name: string;
                 /** @enum {string} */
-                code: "connect" | "auth" | "http" | "limited" | "bad_answer" | "too_large" | "unsupported";
+                code: "connect" | "address_refused" | "auth" | "http" | "limited" | "bad_answer" | "too_large" | "unsupported";
                 message: string;
             }[];
             /** @description Indexers not asked. */
@@ -11222,9 +11247,10 @@ export interface components {
                  * @description `failing`: paused after failures (automatic searches only).
                  *     `indexer_limit`: it said its request limit is reached.
                  *     `query_limit`: its `query_limit` is used up.
+                 *     `secret_unreadable`: its stored API key does not open; enter it again.
                  * @enum {string}
                  */
-                reason: "failing" | "indexer_limit" | "query_limit";
+                reason: "failing" | "indexer_limit" | "query_limit" | "secret_unreadable";
                 message: string;
                 /**
                  * Format: date-time
@@ -11329,7 +11355,10 @@ export interface components {
             guid: string;
             info_hash: string | null;
             size: number | null;
+            /** @description A quality key. */
             quality: string | null;
+            /** @description The quality's display name (`WEBDL-1080p` for `webdl-1080p`). Null when `quality` is null or not a quality moss knows. */
+            quality_name: string | null;
             /** @description The custom formats the release matched when it was grabbed, each with its score then. Empty for a grab made without them. */
             custom_formats: {
                 name: string;
@@ -11466,7 +11495,10 @@ export interface components {
             /** @enum {string} */
             protocol: "usenet" | "torrent";
             size: number | null;
+            /** @description A quality key. */
             quality: string | null;
+            /** @description The quality's display name (`WEBDL-1080p` for `webdl-1080p`). Null when `quality` is null or not a quality moss knows. */
+            quality_name: string | null;
             /** Format: date-time */
             created_at: string;
             message: string | null;

@@ -5,7 +5,6 @@ import { useInfiniteQuery, useQueryClient } from '@tanstack/react-query'
 import { ConfirmDialog } from '@kow/shared'
 import { TitleDialog } from './TitleDialog'
 import { refreshAcquisition } from './acquisition'
-import { useQualityName } from './qualityNames'
 import { episodeCode, refusalText } from './titleAdmin'
 import { markFailed, titleHistoryQuery, type HistoryEntry, type TitleRef } from '../queries/titleAdmin'
 
@@ -29,7 +28,6 @@ export const canMarkFailed = (e: HistoryEntry) => (e.event === 'grabbed' || e.ev
 const when = (iso: string) => new Date(iso).toLocaleString(undefined, { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })
 
 export function HistoryDialog({ title, onClose }: { title: TitleRef; onClose: () => void }) {
-  const qualityName = useQualityName()
   const client = useQueryClient()
   const query = titleHistoryQuery(title)
   const history = useInfiniteQuery(query)
@@ -70,7 +68,7 @@ export function HistoryDialog({ title, onClose }: { title: TitleRef; onClose: ()
           {e.source_title && <p className="tdh-source">{e.source_title}</p>}
           {(e.quality || canMarkFailed(e)) && (
             <div className="tdh-foot">
-              {e.quality && <span className="tdh-quality">{qualityName(e.quality)}</span>}
+              {e.quality && <span className="tdh-quality">{e.quality_name ?? e.quality}</span>}
               {canMarkFailed(e) && <button type="button" className="btn tdh-fail" onClick={() => { setRefusal(null); setAsking(e) }}>Mark failed</button>}
             </div>
           )}

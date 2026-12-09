@@ -8,7 +8,6 @@ import { useDownloadQueue } from '../api/queries/downloads'
 import { progress, providerWait, queueEta, queueStatus } from '../pages/acquisition/queueModel'
 import { useQueueRemove } from '../pages/acquisition/useQueueRemove'
 import { DOWNLOAD_PATH } from './navItems'
-import { useQualityName } from '../../title/qualityNames'
 import { useNavigate } from '../router'
 import './DownloadsButton.css'
 
@@ -48,7 +47,6 @@ function useWidth(inner: RefObject<HTMLElement | null>): number | null {
 }
 
 function QueueRow({ e, onRemove }: { e: Entry; onRemove: () => void }) {
-  const qualityName = useQualityName()
   const live = e.live
   const done = live?.total_bytes && !providerWait(live) ? (live.total_bytes - (live.remaining_bytes ?? 0)) / live.total_bytes : undefined
   const facts = [queueStatus(e), progress(e), queueEta(e) && `${queueEta(e)} left`].filter(Boolean).join(' · ')
@@ -56,7 +54,7 @@ function QueueRow({ e, onRemove }: { e: Entry; onRemove: () => void }) {
     <li className="dl-row" data-look={needsLook(e) || undefined}>
       <div className="dl-text">
         <b>{e.release_title}</b>
-        <span>{[qualityName(e.quality), e.client_name].filter(Boolean).join(' · ')}</span>
+        <span>{[e.quality_name ?? e.quality, e.client_name].filter(Boolean).join(' · ')}</span>
         {done !== undefined && <i className="dl-bar" aria-hidden="true"><i style={{ width: `${Math.floor(done * 100)}%` }} /></i>}
         <span className="dl-facts">{facts}</span>
       </div>

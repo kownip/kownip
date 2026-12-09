@@ -10,7 +10,7 @@ const T = '2026-01-01T00:00:00Z'
 
 const clientBase = {
   id: 'c1', name: 'SAB', kind: 'sabnzbd', protocol: 'usenet', host: 'sab.lan', port: 8080, use_tls: false, url_base: '', username: '',
-  secret_set: true, category: 'kownip', priority: 1, enabled: true, remove_completed: true, remove_failed: true,
+  secret_set: true, secret_problem: null as string | null, category: 'kownip', priority: 1, enabled: true, remove_completed: true, remove_failed: true,
   watch_folder: '', completed_folder: '', on_demand: false, seed_ratio: null, seed_minutes: null, connections: null as number | null, verify: null as 'full' | 'sample' | null,
   on_unhealthy: null as 'research' | 'remove' | 'nothing' | null, repair: null as 'on' | 'off' | null, created_at: T, updated_at: T,
 }
@@ -21,10 +21,10 @@ const NO_DEPENDENTS: Dependents = { files: 0, episodes: 0, movies: 0, open_grabs
 
 /** `dependents`: what `GET .../dependents` answers. `conflict`: the counts of a 409 `client_has_dependents` that a
     DELETE or PUT without `?dependents=` gets. */
-function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: unknown[] = [], extraRequests: Record<string, unknown>[] = [], opts: { dependents?: Dependents; conflict?: Dependents; fastStart?: Record<string, Record<string, unknown>>; requestsOnly?: boolean } = {}) {
+function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: unknown[] = [], extraRequests: Record<string, unknown>[] = [], opts: { dependents?: Dependents; conflict?: Dependents; fastStart?: Record<string, Record<string, unknown>>; requestsOnly?: boolean; indexer?: Record<string, unknown>; search?: Record<string, unknown>; indexerTest?: Record<string, unknown> } = {}) {
   const calls: { method: string; path: string; url: string; body: Record<string, unknown> }[] = []
   let indexers = [{
-    id: 'i1', name: 'Feed', kind: 'newznab', protocol: 'usenet', base_url: 'https://feed.example', api_path: '/api', api_key_set: true,
+    id: 'i1', name: 'Feed', kind: 'newznab', protocol: 'usenet', base_url: 'https://feed.example', api_path: '/api', api_key_set: true, secret_problem: null as string | null,
     categories: [2000], extra_query: '', priority: 25, enable_automatic_search: true, enable_interactive_search: true,
     minimum_seeders: 1, limit_period: 'day', search_pages: 3, cache_minutes: 60, query_limit: 100 as number | undefined, caps: null,
     status: {
@@ -32,6 +32,7 @@ function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: un
       last_failure_at: T, queries_used: 40, queries_free_at: T, grabs_used: 0, grabs_free_at: null,
     },
     created_at: T, updated_at: T,
+    ...opts.indexer,
   }]
   const clients = [clientBase, ...extraClients.map((extra) => ({ ...clientBase, ...extra }))]
   let mappings: { id: string; host: string; remote_path: string; local_path: string; created_at: string; updated_at: string }[] = []
@@ -47,7 +48,7 @@ function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: un
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
   const grab = (id: string, title: string, state: string, message: string | null) => ({
     id, client_id: 'c1', client_name: 'SAB', client_item_id: `nzo_${id}`, protocol: 'usenet', indexer_id: 'i1', release_title: title, guid: id,
-    info_hash: null, size: 1_000_000_000, quality: 'webdl-1080p', custom_formats: [], languages: [], target: null, state, message, created_at: T, updated_at: T,
+    info_hash: null, size: 1_000_000_000, quality: 'webdl-1080p', quality_name: 'WEBDL-1080p', custom_formats: [], languages: [], target: null, state, message, created_at: T, updated_at: T,
   })
   let queue = [{
     ...grab('q1', 'Busy.Release', 'downloading', null),
@@ -81,11 +82,16 @@ function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: un
       indexers = [...indexers, made]
       return json(201, made)
     }
+    if (path === '/api/v1/admin/indexers/i1' && method === 'PUT') {
+      // A key sent with the save makes the stored one readable again.
+      indexers = indexers.map((i) => (i.id === 'i1' ? { ...i, ...body, secret_problem: body.api_key ? null : i.secret_problem } : i))
+      return json(200, indexers[0])
+    }
     if (path === '/api/v1/admin/indexers/i1/resume') {
       indexers = indexers.map((i) => (i.id === 'i1' ? { ...i, status: { ...i.status, state: 'ok', failures: 0, paused_until: null } } : i))
       return json(200, indexers[0])
     }
-    if (path === '/api/v1/admin/indexer-tests') return json(200, { ok: true, caps: { server_title: 'Example', limit_max: 100, limit_default: 50, search: { available: true, params: ['q'] }, tv_search: { available: false, params: [] }, movie_search: { available: false, params: [] }, categories: [] } })
+    if (path === '/api/v1/admin/indexer-tests') return json(200, opts.indexerTest ?? { ok: true, caps: { server_title: 'Example', limit_max: 100, limit_default: 50, search: { available: true, params: ['q'] }, tv_search: { available: false, params: [] }, movie_search: { available: false, params: [] }, categories: [] } })
     if (path === '/api/v1/admin/download-clients' && method === 'POST') return json(201, { ...clients[0]!, ...body, id: 'c2' })
     if (path === '/api/v1/admin/download-clients') return json(200, { items: clients })
     if (path.startsWith('/api/v1/admin/download-clients/') && path.endsWith('/dependents')) return json(200, opts.dependents ?? NO_DEPENDENTS)
@@ -103,7 +109,10 @@ function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: un
     }
     if (path.startsWith('/api/v1/admin/download-clients/') && method === 'DELETE') return new Response(null, { status: 204 })
     if (path.startsWith('/api/v1/admin/download-clients/') && method === 'PUT') {
-      return json(200, { ...clients.find((c) => path.endsWith(`/${String(c.id)}`)), ...body })
+      const saved = clients.find((c) => path.endsWith(`/${String(c.id)}`))
+      // A password sent with the save makes the stored one readable again.
+      if (saved && body.secret) saved.secret_problem = null
+      return json(200, { ...saved, ...body })
     }
     if (path === '/api/v1/admin/download-clients/c1/items') return json(200, { items: [{ id: 'n1', title: 'Some.Download', category: 'kownip', status: 'downloading', total_bytes: 2_000_000_000, remaining_bytes: 1_000_000_000, eta_seconds: 60, output_path: null, local_path: null, message: null, seeding: false }] })
     if (path === '/api/v1/admin/remote-path-mappings' && method === 'GET') return json(200, { items: mappings })
@@ -117,6 +126,7 @@ function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: un
         indexers_asked: 2, indexer_errors: [], releases: [release('The.Movie.2021.1080p.WEB-DL-GRP', true, 1), release('The.Movie.2021.CAM', false, null)],
         indexers_skipped: [{ indexer_id: 'i9', indexer_name: 'Other', reason: 'query_limit', message: 'the request limit set for the indexer is used up', until: null }],
         indexers_cached: body.refresh ? [] : [{ indexer_id: 'i1', indexer_name: 'Feed', fetched_at: T }],
+        ...opts.search,
       })
     }
     if (path === '/api/v1/admin/grabs' && method === 'POST') return json(201, { id: 'g1', client_id: 'c1', client_name: 'SAB', client_item_id: 'n2', protocol: 'usenet', indexer_id: 'i1', release_title: body.title, guid: body.guid, info_hash: null, size: body.size, quality: body.quality, custom_formats: [], languages: [], target: null, state: 'grabbed', message: null, created_at: T, updated_at: T })
@@ -220,6 +230,67 @@ test('lists the indexers, tests a new one and adds it', async () => {
   await waitFor(() => expect(sent('POST', '/api/v1/admin/indexers')).toHaveLength(1))
   expect(sent('POST', '/api/v1/admin/indexers')[0]!.body).toMatchObject({ name: 'Second', kind: 'newznab', categories: [], priority: 25 })
   expect(await screen.findByRole('button', { name: 'Edit Second' })).toBeTruthy()
+})
+
+test('an indexer with an unreadable key shows a warning on its card and in its form', async () => {
+  server = fakeServer([], [], [], { indexer: { secret_problem: 'secret_unreadable' } })
+  vi.stubGlobal('fetch', server.fetcher)
+  renderPage('/download/indexers')
+  const list = await screen.findByRole('list', { name: 'Indexers' })
+  // One warning on the card, as its status line, with the warning dot.
+  expect(within(list).getAllByText("The saved key can't be read. Enter it again.")).toHaveLength(1)
+  expect(list.querySelector('.settings-card-dot')).toHaveAttribute('data-dot', 'warning')
+  fireEvent.click(within(list).getByRole('button', { name: 'Edit Feed' }))
+  const form = await screen.findByRole('form', { name: 'Edit Feed' })
+  expect(within(form).getByText("The saved key can't be read. Enter it again.")).toBeTruthy()
+  // Saving a new key clears it: moss answers `secret_problem: null` on the next read.
+  fireEvent.change(within(form).getByLabelText('API key'), { target: { value: 'fresh' } })
+  fireEvent.click(within(screen.getByRole('dialog', { name: 'Edit Feed' })).getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(screen.queryByRole('form', { name: 'Edit Feed' })).toBeNull())
+  await waitFor(() => expect(screen.queryByText("The saved key can't be read. Enter it again.")).toBeNull())
+})
+
+test('a client with an unreadable password shows a warning on its card and in its form', async () => {
+  server = fakeServer([{ id: 'c9', name: 'Locked', secret_problem: 'secret_unreadable' }])
+  vi.stubGlobal('fetch', server.fetcher)
+  renderPage('/download/clients')
+  const list = await screen.findByRole('list', { name: 'Download Clients' })
+  const text = "The saved password or key can't be read. Enter it again."
+  expect(within(list).getAllByText(text)).toHaveLength(1)
+  expect(within(list).getByText(text).closest('li')!.querySelector('.settings-card-dot')).toHaveAttribute('data-dot', 'warning')
+  fireEvent.click(within(list).getByRole('button', { name: 'Edit Locked' }))
+  const form = await screen.findByRole('form', { name: 'Edit Locked' })
+  expect(within(form).getByText(text)).toBeTruthy()
+  fireEvent.change(within(form).getByLabelText('API key'), { target: { value: 'fresh' } })
+  fireEvent.click(within(screen.getByRole('dialog', { name: 'Edit Locked' })).getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(screen.queryByRole('form', { name: 'Edit Locked' })).toBeNull())
+  await waitFor(() => expect(screen.queryByText(text)).toBeNull())
+})
+
+test('a refused address shows a plain message in the indexer test and in a search', async () => {
+  server = fakeServer([], [], [], {
+    indexerTest: { ok: false, caps: null, error: { code: 'address_refused', message: 'refused 10.0.0.5' } },
+    search: {
+      indexer_errors: [{ indexer_id: 'i1', indexer_name: 'Feed', code: 'address_refused', message: 'refused 10.0.0.5' }],
+      indexers_skipped: [{ indexer_id: 'i2', indexer_name: 'Locked', reason: 'secret_unreadable', message: 'raw', until: null }],
+    },
+  })
+  vi.stubGlobal('fetch', server.fetcher)
+  renderPage('/download/indexers')
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit Feed' }))
+  const panel = within(await screen.findByRole('dialog', { name: 'Edit Feed' }))
+  fireEvent.click(panel.getByRole('button', { name: 'Test' }))
+  expect(await panel.findByText('The test failed. kownip refused this address because it is on your own network or a reserved range.')).toBeTruthy()
+  expect(panel.queryByText(/10\.0\.0\.5/)).toBeNull()
+  cleanup()
+  renderPage('/releases')
+  const form = await screen.findByRole('form', { name: 'Search for releases' })
+  fireEvent.change(within(form).getByLabelText('Title'), { target: { value: 'The Movie' } })
+  fireEvent.change(within(form).getByLabelText('Year'), { target: { value: '2021' } })
+  await waitFor(() => expect((within(form).getByRole('button', { name: 'Search' }) as HTMLButtonElement).disabled).toBe(false))
+  fireEvent.click(within(form).getByRole('button', { name: 'Search' }))
+  expect(await screen.findByText(/Feed: This indexer's address now points to your own network, so kownip stopped using it\. Open the indexer and test it/)).toBeTruthy()
+  expect(screen.getByText(/Locked was not asked: The saved key can't be read\. Enter it again\./)).toBeTruthy()
 })
 
 test('shows a paused indexer, resumes it, and saves its limits', async () => {
@@ -767,7 +838,7 @@ test('the queue shows live progress, and a download can be removed and blocked',
   expect(within(table).getByText('Downloading')).toHaveClass('tone-positive')
   expect(within(table).getByText('75%')).toBeTruthy()
   expect(within(table).getByText('1.5 of 2.0 GB · 1 h 5 min left')).toBeTruthy()
-  expect(within(table).getByText('webdl-1080p').closest('.pill')).toHaveClass('pill', 'neutral')
+  expect(within(table).getByText('WEBDL-1080p').closest('.pill')).toHaveClass('pill', 'neutral')
   expect(screen.getByText('in the queue', { exact: false }).closest('.dl-summary')).toHaveTextContent('1 in the queue1 downloading500 MB left')
   fireEvent.click(within(table).getByRole('button', { name: 'Remove Busy.Release' }))
   const dialog = await screen.findByRole('alertdialog')
@@ -778,9 +849,17 @@ test('the queue shows live progress, and a download can be removed and blocked',
   expect(server.fetcher.mock.calls.some(([u]) => String(u).includes('/grabs/q1?blocklist=true'))).toBe(true)
 })
 
+test('the queue shows the quality key when moss sends no name for it', async () => {
+  server = fakeServer([], [{ ...{ id: 'q9', client_id: 'c1', client_name: 'SAB', client_item_id: 'nzo_q9', protocol: 'usenet', indexer_id: 'i1', release_title: 'Odd.Release', guid: 'q9', info_hash: null, size: 1, quality: 'odd-key', quality_name: null, custom_formats: [], languages: [], target: null, state: 'downloading', message: null, created_at: T, updated_at: T }, live: { status: 'downloading', total_bytes: 100, remaining_bytes: 50, eta_seconds: 10, message: null, seeding: false }, client_error: null, can_pause: true }])
+  vi.stubGlobal('fetch', server.fetcher)
+  renderPage('/download')
+  const table = await screen.findByRole('table', { name: 'Queue' })
+  expect(await within(table).findByText('odd-key')).toBeTruthy()
+})
+
 test('the queue shows a failed import with its reason, and Retry import calls moss', async () => {
   server = fakeServer([], [{
-    ...{ id: 'q2', client_id: 'c1', client_name: 'SAB', client_item_id: 'nzo_q2', protocol: 'usenet', indexer_id: 'i1', release_title: 'Stuck.Release', guid: 'q2', info_hash: null, size: 1, quality: 'webdl-1080p', custom_formats: [], languages: [], target: null, created_at: T, updated_at: T },
+    ...{ id: 'q2', client_id: 'c1', client_name: 'SAB', client_item_id: 'nzo_q2', protocol: 'usenet', indexer_id: 'i1', release_title: 'Stuck.Release', guid: 'q2', info_hash: null, size: 1, quality: 'webdl-1080p', quality_name: 'WEBDL-1080p', custom_formats: [], languages: [], target: null, created_at: T, updated_at: T },
     state: 'import_failed', message: 'No episode matches', live: null, client_error: null,
   }])
   vi.stubGlobal('fetch', server.fetcher)
@@ -800,7 +879,7 @@ test('the queue shows a failed import with its reason, and Retry import calls mo
 
 test('a queue row links its title and episode to the title page, and shows its formats and languages', async () => {
   server = fakeServer([], [{
-    ...{ id: 'q3', client_id: 'c1', client_name: 'SAB', client_item_id: 'nzo_q3', protocol: 'usenet', indexer_id: 'i1', release_title: 'Slime.S03E12.1080p.BluRay', guid: 'q3', info_hash: null, size: 1, quality: 'bluray-1080p', created_at: T, updated_at: T },
+    ...{ id: 'q3', client_id: 'c1', client_name: 'SAB', client_item_id: 'nzo_q3', protocol: 'usenet', indexer_id: 'i1', release_title: 'Slime.S03E12.1080p.BluRay', guid: 'q3', info_hash: null, size: 1, quality: 'bluray-1080p', quality_name: 'Bluray-1080p', created_at: T, updated_at: T },
     custom_formats: [{ name: 'Anime BD Tier 03', score: 1200 }, { name: 'Bad group', score: -5 }], languages: ['Japanese'],
     target: { kind: 'episode', library_id: 'l1', title: 'Slime', title_id: 'se1', season: 3, episodes: [{ number: 12, id: 'ep12', title: 'Fury' }] },
     state: 'downloading', message: null, live: null, client_error: null,
@@ -1289,7 +1368,7 @@ test('the queue shows a checking release as Verifying', async () => {
   cleanup()
   server = fakeServer([], [{
     id: 'q2', client_id: 'c1', client_name: 'SAB', client_item_id: 'nzo_q2', protocol: 'usenet', indexer_id: 'i1', release_title: 'Check.Release', guid: 'q2',
-    info_hash: null, size: 1_000_000_000, quality: 'webdl-1080p', custom_formats: [], languages: [], target: null, state: 'downloading', message: null, created_at: T, updated_at: T,
+    info_hash: null, size: 1_000_000_000, quality: 'webdl-1080p', quality_name: 'WEBDL-1080p', custom_formats: [], languages: [], target: null, state: 'downloading', message: null, created_at: T, updated_at: T,
     live: { status: 'checking', total_bytes: 1_000_000_000, remaining_bytes: 0, eta_seconds: null, message: null, seeding: false, step: 'Checking articles', step_percent: 72 },
     client_error: null,
   }])
