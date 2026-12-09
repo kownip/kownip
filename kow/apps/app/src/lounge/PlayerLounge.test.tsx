@@ -289,6 +289,35 @@ test('not_shareable shows as a short notice in the player', () => {
   expect(screen.getByRole('status').textContent).toBe('This library cannot be shared.')
 })
 
+test('not_shareable shows for a few seconds, again for a new answer, and a join takes its place', () => {
+  vi.useFakeTimers()
+  const first = room()
+  const tree = (l: Partial<Lounge>) => <LoungeContext.Provider value={{ ...first, ...l }}><PlayerLounge /></LoungeContext.Provider>
+  const view = render(tree({}))
+  const text = () => screen.queryByRole('status')?.textContent ?? null
+  const wait = (ms: number) => act(() => { vi.advanceTimersByTime(ms) })
+  const problem = { code: 'not_shareable', n: 1 }
+  view.rerender(tree({ problem }))
+  expect(text()).toBe('This library cannot be shared.')
+  wait(3900)
+  expect(text()).toBe('This library cannot be shared.')
+  view.rerender(tree({ problem })) // a render is not a new answer: the time goes on
+  wait(200)
+  expect(text()).toBeNull()
+  view.rerender(tree({ problem: { code: 'not_shareable', n: 2 } }))
+  wait(3000)
+  view.rerender(tree({ problem: { code: 'not_shareable', n: 3 } })) // the same text again: the time starts again
+  wait(3000)
+  expect(text()).toBe('This library cannot be shared.')
+  const members = [me, sam, makeMember({ id: 'u3:d3', user_id: 'u3', name: 'Kim' })]
+  view.rerender(tree({ problem: { code: 'not_shareable', n: 4 }, members }))
+  expect(text()).toBe('Kim joined')
+  wait(4100)
+  expect(text()).toBeNull()
+  view.rerender(tree({ problem: { code: 'no_file', n: 5 }, members }))
+  expect(text()).toBeNull()
+})
+
 test('a room with no title has no waiting screen and no question about the next episode', () => {
   show(room({}, { item_id: null, file_id: null, phase: 'idle' }))
   expect(screen.queryByRole('alertdialog')).toBeNull()

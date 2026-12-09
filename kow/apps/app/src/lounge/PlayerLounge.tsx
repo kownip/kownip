@@ -1,5 +1,5 @@
 // What the room adds to the full player: who is here, what changed, the questions moss asks, and the waiting screen.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Avatar, useCountdown } from '@kow/shared'
 import { useItemTitle } from '../queries/lounges'
 import { canControl, diffNotices, roomErrorText, type Snapshot, findMe, isHostLike, upNextSeconds, markOf, MARK_LABEL, namesOf, promptQueue, joinNames, sameId, type PromptKind } from './roster'
@@ -34,32 +34,29 @@ export function MemberStrip({ members, room }: { members: Member[]; room: NonNul
 /** One short line at a time for joins, leaves and play state, each gone after a few seconds. */
 function Notices() {
   const lounge = useLounge()
-  const [line, setLine] = useState<string | null>(null)
-  const last = useRef<Snapshot>({ members: lounge?.members ?? [], room: lounge?.room ?? null })
-  const timer = useRef(0)
+  const [line, setLine] = useState<{ text: string } | null>(null) // a new object for each notice: its time starts again
   const members = lounge?.members
   const room = lounge?.room ?? null
-  const memberId = lounge?.memberId ?? null
   const problem = lounge?.problem
   // `not_shareable` answers the host's "Share with them" here; the title page shows the other answers to its own choice.
+  const [answered, setAnswered] = useState<Lounge['problem']>(null)
+  if (problem && problem !== answered) {
+    setAnswered(problem)
+    const text = problem.code === 'not_shareable' ? roomErrorText(problem.code) : null
+    if (text) setLine({ text })
+  }
+  const [last, setLast] = useState<Snapshot>({ members: members ?? [], room })
+  if (members && (members !== last.members || room !== last.room)) {
+    setLast({ members, room })
+    const lines = diffNotices(last, { members, room }, lounge?.memberId ?? null)
+    if (lines.length) setLine({ text: lines.join(' · ') })
+  }
   useEffect(() => {
-    const text = problem && problem.code === 'not_shareable' ? roomErrorText(problem.code) : null
-    if (!text) return
-    setLine(text) // eslint-disable-line react-hooks/set-state-in-effect -- a reaction to the room's answer
-    window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => setLine(null), NOTICE_MS)
-  }, [problem])
-  useEffect(() => {
-    if (!members) return
-    const lines = diffNotices(last.current, { members, room }, memberId)
-    last.current = { members, room }
-    if (!lines.length) return
-    setLine(lines.join(' · '))
-    window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => setLine(null), NOTICE_MS)
-  }, [members, room, memberId])
-  useEffect(() => () => window.clearTimeout(timer.current), [])
-  return line ? <div className="kow-glass kow-glass--toast pl-notice" data-material="toast" role="status">{line}</div> : null
+    if (!line) return
+    const t = window.setTimeout(() => setLine(null), NOTICE_MS)
+    return () => window.clearTimeout(t)
+  }, [line])
+  return line ? <div className="kow-glass kow-glass--toast pl-notice" data-material="toast" role="status">{line.text}</div> : null
 }
 
 function DriftPrompt({ lounge }: { lounge: Lounge }) {
