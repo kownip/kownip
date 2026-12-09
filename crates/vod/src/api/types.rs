@@ -405,7 +405,7 @@ pub struct HWBackendStatus {
 }
 
 /// Authorizer runs on every request the handler serves, including segments,
-/// Range and HEAD. Return a non-nil error to refuse: ERR_UNAUTHORIZED => 401,
+/// Range and HEAD. Return an error to refuse: ERR_UNAUTHORIZED => 401,
 /// ERR_FORBIDDEN => 403, ERR_NOT_FOUND => 404, anything else => 500.
 pub type Authorizer =
     Arc<dyn Fn(&crate::httpx::AuthorizerRequest, &Id) -> crate::error::Result<()> + Send + Sync>;
@@ -561,7 +561,7 @@ pub const STORAGE_MEMORY: &str = "memory";
 pub enum IndexDialect {
     Sqlite,
     Postgres,
-    /// The Go zero value and anything unknown.
+    /// Anything unknown.
     Other(String),
 }
 impl Default for IndexDialect {

@@ -19,8 +19,8 @@ pub struct Config {
     pub ttl: i64,
     pub max_rows: i64,
     pub now: Option<Arc<dyn Fn() -> i64 + Send + Sync>>,
-    /// Receives the sweep and corrupt-row lines; `None` is Go's
-    /// `slog.Default()` (stderr at Info), not silence.
+    /// Receives the sweep and corrupt-row lines; `None` is the default logger
+    /// (stderr at Info), not silence.
     pub logger: Option<Logger>,
 }
 pub struct Sql {
@@ -178,7 +178,6 @@ impl Store for Sql {
                 d.placeholder(1),
                 d.placeholder(2)
             );
-            // Go logs the failed delete at Debug and still reports a miss.
             if let Err(error) = conn.execute(&sql, &[Value::Text(hash), Value::Int(cutoff)]) {
                 self.logger.debug(
                     "initcache: delete expired init",
@@ -428,8 +427,6 @@ mod tests {
     }
     #[test]
     fn corrupt_rows_are_logged_at_debug() {
-        // Go's SQLConfig.Logger receives "initcache: corrupt init row" with
-        // the key and byte count; the tiered cache treats it as a miss.
         let db = Arc::new(Database::sqlite_memory().unwrap());
         let time = Arc::new(AtomicI64::new(10_000));
         let logs = Arc::new(std::sync::Mutex::new(Vec::new()));

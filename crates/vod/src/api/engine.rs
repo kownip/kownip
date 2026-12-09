@@ -1,4 +1,4 @@
-//! The public embedding API (Go's package `vod`, docs/api.md).
+//! The public embedding API (docs/api.md).
 //!
 //! `Engine::new` builds the whole stack: the source, the metadata cache, the
 //! HTTP front end and, when configured, transcoding with its segment cache,
@@ -27,14 +27,11 @@ sentinel!(
 );
 
 sentinel!(
-    /// ErrCloseTimeout reports that Close gave up waiting for in-flight leases
-    /// and background index writes (Go's `vod.ErrCloseTimeout`).
+    /// `close` gave up waiting for leases in use and background index writes.
     pub ERR_CLOSE_TIMEOUT, "vod: close timeout"
 );
 
-/// closeTimeoutError is Go's `fmt.Errorf("%w: %v", ErrCloseTimeout,
-/// httpx.ErrCloseTimeout)`: the same text, and ErrCloseTimeout is reachable
-/// through `Error::is`.
+/// [`ERR_CLOSE_TIMEOUT`] with the text of the engine's own timeout.
 pub(crate) fn close_timeout_error() -> Error {
     Error::wrap(
         format!("{}: httpx: close timed out", ERR_CLOSE_TIMEOUT.message()),
@@ -42,10 +39,9 @@ pub(crate) fn close_timeout_error() -> Error {
     )
 }
 
-/// closeError is Go's `vod.Engine.Close` result: the cache/index timeout wins
-/// when both fail, and a manager error is only reported when the cache close
-/// succeeded — `vod: close transcode: <err>`, wrapping the manager's error so
-/// `Error::is` still finds it.
+/// The error of `close`: the cache/index timeout wins when both fail, and a
+/// manager error is only reported when the cache close succeeded. It wraps the
+/// manager's error, so `Error::is` still finds it.
 pub(crate) fn close_error(report: Option<httpx::CloseError>) -> Option<Error> {
     match report? {
         httpx::CloseError::TimedOut => Some(close_timeout_error()),
@@ -66,10 +62,10 @@ pub const DEFAULT_TRANSCODE_DIR: &str = "vod-transcode";
 /// Revalidate describes the staleness window of the metadata cache.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Revalidate {
-    /// Go's zero value: the default 2 s.
+    /// 2 s.
     #[default]
     Default,
-    /// Re-check on every request (Go's negative duration).
+    /// Re-check on every request.
     Every,
     /// Re-check once the cached entry is older than this.
     After(Duration),
@@ -99,9 +95,8 @@ pub struct Options {
     pub authorizer: Option<Authorizer>,
     /// Hooks report what the handler did.
     pub hooks: Hooks,
-    /// Receives vod's own diagnostics. None is Go's `slog.Default()`: lines
-    /// at Info and above go to stderr, Debug is filtered out. Use
-    /// `Logger::discard()` to silence the library explicitly.
+    /// Receives vod's own diagnostics. `None` writes lines at Info and above to
+    /// stderr. Use `Logger::discard()` for no lines.
     pub logger: Option<session::Logger>,
     /// Bounds how long close waits for in-flight leases and index writes.
     pub close_timeout: Duration,
@@ -380,9 +375,8 @@ impl Engine {
     /// Close stops serving: it refuses new loads, waits for in-flight leases
     /// and background index writes, and closes their Files.
     ///
-    /// The error matches Go's `vod.Engine.Close`: a cache/index timeout first
-    /// (wrapping `ErrCloseTimeout`), then the transcode manager's own error,
-    /// which Go reports as `vod: close transcode: <err>`.
+    /// A cache/index timeout (`ERR_CLOSE_TIMEOUT`) is reported before the
+    /// transcode manager's own error.
     pub fn close(&self) -> Result<()> {
         if let Some(hw) = &self.hw {
             hw.close();
@@ -393,15 +387,13 @@ impl Engine {
         }
     }
 
-    /// The running segment cache, for the Close-order test (Go reads
-    /// `e.segments.Bytes()`); no public caller needs it.
+    /// The running segment cache, for the close-order test.
     #[cfg(test)]
     pub(crate) fn transcode_segments(&self) -> Option<Arc<store::Cache>> {
         self.engine.transcode.as_ref().map(|t| t.cache.clone())
     }
 
-    /// The session manager's running count, for the Close-order test (Go's
-    /// `e.transcode.Running()`).
+    /// The session manager's running count, for the close-order test.
     #[cfg(test)]
     pub(crate) fn transcode_running(&self) -> i64 {
         self.engine
@@ -504,9 +496,7 @@ pub fn new(opts: Options) -> Result<Engine> {
     }
 
     let logger = Some(opts.logger.clone().unwrap_or_default());
-    // Go's `engine.SetLogger(logger)` covers the engine's own problem lines
-    // and the HTTP front end's request line. The handler and the engine share
-    // one logger, so a request is logged once.
+    // The handler and the engine share one logger, so a request is logged once.
     if let Some(logger) = &logger {
         engine.set_logger(logger.clone());
     }
@@ -786,7 +776,6 @@ pub(crate) fn transcode_event_from_session(event: &session::Event) -> TranscodeE
     }
 }
 
-/// look_path is Go's `exec.LookPath`.
 pub(crate) fn look_path(name: &str) -> Option<String> {
     if name.contains('/') {
         return std::path::Path::new(name)

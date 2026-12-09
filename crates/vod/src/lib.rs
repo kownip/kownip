@@ -25,8 +25,6 @@ pub mod localtime;
 pub(crate) mod lru;
 pub mod media;
 pub mod source;
-/// Go's package-level aliases: `vod.Source`, `vod.File` (and the byte-oriented
-/// `vod.Id` that replaces Go's `string` ID).
 pub use source::{File, Id, Source};
 pub mod verr;
 

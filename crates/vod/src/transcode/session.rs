@@ -1,4 +1,4 @@
-//! Port of `internal/transcode/session`: decides which ffmpeg process produces
+//! Decides which ffmpeg process produces
 //! which segment. A media request is answered by one Segment call: it returns a
 //! cached segment, waits for a run that is about to produce it, or starts a run
 //! there. The rest of the package keeps that cheap without leaving encoders
@@ -84,7 +84,6 @@ impl Registrar for loopback::Server {
 pub type Opener =
     Arc<dyn Fn(&Context) -> Result<(Arc<dyn File>, Time, Box<dyn FnOnce() + Send>)> + Send + Sync>;
 
-/// Logger is the small subset of slog the manager uses.
 pub use super::log::Logger;
 
 /// Event is the internal mirror of vod.TranscodeEvent.
@@ -125,7 +124,7 @@ pub struct Config {
     pub starter: Option<Arc<dyn proc::Starter>>,
     pub loopback: Option<Arc<dyn Registrar>>,
     pub logger: Option<Logger>,
-    /// Event sink (Go's `Config.OnEvent`). Events arrive in order and never
+    /// Event sink. Events arrive in order and never
     /// concurrently: delivery is serialised, and a caller returns only after the
     /// events it queued have been delivered, so a `close` that returned has
     /// delivered every `"end"`.
@@ -134,7 +133,7 @@ pub struct Config {
     /// call [`Manager::running`]. It must not call [`Manager::segment`],
     /// [`Manager::init`] or [`Manager::close`]: those deliver through the same
     /// slot the callback is running in, and a non-reentrant mutex makes that a
-    /// deadlock (Go has the same restriction, and says so).
+    /// deadlock.
     pub on_event: Option<Arc<dyn Fn(&Event) + Send + Sync>>,
     pub now: Option<Arc<dyn Fn() -> SystemTime + Send + Sync>>,
     pub reap_interval: Duration,
@@ -496,7 +495,7 @@ pub struct Manager {
     /// can stop and join it at once instead of waiting out `reap_interval`.
     reap: Arc<ReapControl>,
     reap_join: Mutex<Option<std::thread::JoinHandle<()>>>,
-    /// Supervisors alive, Go's `sync.WaitGroup`; `close` waits here.
+    /// Supervisors alive; `close` waits here.
     wg: Arc<Wake<i64>>,
 }
 
@@ -1076,7 +1075,7 @@ impl Manager {
             .collect()
     }
 
-    /// Supervisors alive, Go's `wg` counter (`Close` waits for it to reach 0).
+    /// Supervisors alive (`close` waits for it to reach 0).
     #[cfg(test)]
     pub(crate) fn test_supervisors(&self) -> i64 {
         *self.wg.lock()
@@ -1201,9 +1200,8 @@ impl Manager {
                 self.stop_locked(&mut state, &r, REASON_CLOSED);
             }
         }
-        // Go closes `reapStop` and waits for `<-reapDone` before it waits on the
-        // supervisors. The reaper parks on this condvar instead of sleeping out
-        // one interval, so the join is its own exit, not a tick of latency.
+        // The reaper parks on this condvar instead of sleeping out one
+        // interval, so the join is its own exit, not a tick of latency.
         {
             let mut stop = self.reap.stop.lock().unwrap();
             *stop = true;
@@ -1217,8 +1215,7 @@ impl Manager {
         if let Some(join) = join {
             let _ = join.join();
         }
-        // Go runs `m.wg.Wait()` in a goroutine and selects on it against
-        // `ctx.Done()`, so a cancelled or expired context ends the wait at once.
+        // A cancelled or expired context ends the wait at once.
         let drained = self.wg.wait(ctx.deadline(), ctx, |n| *n == 0);
         self.flush();
         if !drained {
@@ -2046,8 +2043,7 @@ pub(crate) mod wait_hooks {
 /// - reading `gen` *after* the predicate (this port's earlier shape) misses a
 ///   signal that landed in between: the snapshot already includes it, nothing
 ///   changes again, and the waiter sleeps out its deadline with the answer
-///   already published. Go has no such window because it snapshots
-///   `r.s.changed` under the manager mutex that the state change also holds.
+///   already published.
 ///
 /// The predicate passed to [`Wake::wait`] reads only the generation. It must not
 /// lock the manager state or a run's fields: `signal` runs with the state lock

@@ -52,10 +52,8 @@ fn mask(ids: &[CodecId]) -> u64 {
     ids.iter().fold(0, |v, &id| v | media::codec_flag(id))
 }
 
-/// Go's selectHLSDescriptor/selectDASHDescriptor take the file name as a Go
-/// string, so a name that is not valid UTF-8 still matches every ASCII prefix
-/// and suffix and reaches the tokenizer as raw bytes. The name is therefore a
-/// byte slice here too, and the error messages quote its bytes with `%q`.
+/// `name` is bytes: one that is not valid UTF-8 still matches the ASCII
+/// prefixes and suffixes.
 pub fn select_descriptor(proto: Proto, name: &[u8]) -> Result<(Kind, &[u8], u32, RequestDesc)> {
     if proto != Proto::Dash {
         use hls::RequestKind as H;
@@ -799,12 +797,9 @@ mod tokenizer_tests {
     }
 }
 
-/// percent_decode decodes `%XX` escapes in a whole request path the way Go's
-/// `url.PathUnescape`/`URL.Path` do: separators stay separators, and `%2F`
-/// decodes to a literal `/` (Go keeps the still-escaped form in `RawPath`).
-/// A malformed escape is left verbatim here; net/http rejects such a request
-/// with 400 before a handler sees it, and the route parser answers 404 first
-/// in this layer, so the Authorizer never observes one.
+/// Decodes the `%XX` escapes of a whole request path: separators stay
+/// separators, and `%2F` becomes a literal `/`. A malformed escape stays as it
+/// is; `handle_request` refuses such a path before.
 pub fn percent_decode(path: &str) -> Vec<u8> {
     let input = path.as_bytes();
     let mut out = Vec::with_capacity(input.len());
@@ -832,11 +827,8 @@ fn hex_digit(b: Option<&u8>) -> Option<u8> {
     }
 }
 
-/// Whether a request path carries a `%` that is not followed by two hex
-/// digits. Go's net/http refuses such a request target (400) before
-/// `ServeHTTP` runs, so the route parser never sees one; the port is a library
-/// whose caller's transport accepts the byte sequence, so `handle_request`
-/// answers the same 400 (see `httpx::server`).
+/// Whether a request path carries a `%` that is not followed by two hex digits.
+/// `handle_request` answers 400 for it.
 pub fn invalid_percent_escape(path: &str) -> bool {
     let input = path.as_bytes();
     let mut i = 0;
@@ -853,9 +845,8 @@ pub fn invalid_percent_escape(path: &str) -> bool {
     false
 }
 
-/// Go's `url.QueryUnescape`: `+` becomes a space and `%XX` is decoded; a
-/// malformed escape fails the whole string. Unlike [`percent_decode`], this
-/// treats `+` as a space, because Go only uses that rule for query strings.
+/// Decodes a part of a query: `+` becomes a space and `%XX` is decoded; a
+/// malformed escape fails the whole string.
 pub fn query_unescape(input: &[u8]) -> Option<Vec<u8>> {
     let mut out = Vec::with_capacity(input.len());
     let mut i = 0;
@@ -880,11 +871,9 @@ pub fn query_unescape(input: &[u8]) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// Go's `url.ParseQuery` on the raw query bytes (`r.URL.Query()`): split on
-/// `&`, a pair containing `;` is rejected (Go 1.17+), the key and value are
-/// percent-decoded (`+` is a space) and a pair whose key or value has a
-/// malformed escape is dropped, not the whole query. A missing `=` is an empty
-/// value; a repeated key appends in order.
+/// Splits a raw query on `&`. A pair that contains `;` or has a malformed
+/// escape is dropped, not the whole query. A missing `=` is an empty value; a
+/// repeated key appends in order.
 pub fn parse_query(query: &[u8]) -> std::collections::BTreeMap<Vec<u8>, Vec<Vec<u8>>> {
     let mut out = std::collections::BTreeMap::new();
     for pair in query.split(|&b| b == b'&') {
@@ -981,8 +970,6 @@ mod query_tests {
     use super::*;
     use std::collections::BTreeMap;
 
-    /// A `%` not followed by two hex digits is exactly what net/http refuses
-    /// before the handler runs (Go answers 400 `400 Bad Request`).
     #[test]
     fn malformed_percent_escapes_are_detected() {
         for path in [
@@ -1015,11 +1002,9 @@ mod query_tests {
             .collect()
     }
 
-    /// The expected rows are Go's `r.URL.Query()` (`url.ParseQuery`, go1.26.2),
-    /// captured from the supplied Go server with the same queries. The quirks
-    /// are Go's: a pair with `;` or a malformed escape is dropped (not the
-    /// whole query), `+` is a space, a missing `=` means an empty value, a
-    /// repeated key appends, and an invalid UTF-8 value stays raw bytes.
+    /// A pair with `;` or a malformed escape is dropped (not the whole query),
+    /// `+` is a space, a missing `=` means an empty value, a repeated key
+    /// appends, and an invalid UTF-8 value stays raw bytes.
     #[test]
     fn query_parsing_matches_go_url_values() {
         for (query, want) in [
@@ -1087,10 +1072,6 @@ pub struct Route {
 }
 pub fn parse_route(escaped_path: &str) -> Result<Route> {
     let (proto, id, name) = split_path(escaped_path)?;
-    // Every recognized filename token is ASCII, but Go matches them on a byte
-    // string: a name that is not valid UTF-8 matches the same prefixes and
-    // suffixes and reaches the tokenizer as bytes, whose errors quote them
-    // with `%q` (see the non-UTF-8 rows in `route_tests`).
     if let Some(rest) = match_name(&name, b"sub", b"-head.ass") {
         return Ok(Route {
             proto,

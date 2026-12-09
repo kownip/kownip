@@ -1,23 +1,17 @@
 //! The supported embedding entry point: `Engine`, its options, the public DTOs
-//! and the capability rules (Go's package `vod`).
+//! and the capability rules.
 //!
-//! Everything else in this crate mirrors `internal/`, which Go's import rules
-//! keep unreachable from another module. This module is what a caller (moss)
+//! This module is what a caller (moss)
 //! uses: `Engine::new` returns an engine whose handler serves the same URL
 //! grammar that the tests check.
 pub use crate::source::{File, Id, Source};
 
-// Go's root package aliases these values, so an embedder writes
-// `vod.ErrUnauthorized` rather than reaching into an internal error package.
-// The Rust spelling is `vod::api::ERR_UNAUTHORIZED`; `Error::is` is `errors.Is`.
 pub use crate::source::ERR_NOT_FOUND;
 pub use crate::verr::{
     ERR_FORBIDDEN, ERR_UNAUTHORIZED, ERR_UNSUPPORTED_CODEC, ERR_UNSUPPORTED_FORMAT,
 };
 
-/// The request and response values `Handler::handle` takes and returns (Go's
-/// `*http.Request` / `http.ResponseWriter`); re-exported so an embedder never
-/// has to name the engine's internal `httpx` module.
+/// The request and response values `Handler::handle` takes and returns.
 pub use crate::httpx::{AuthorizerRequest, Headers, Request, Response};
 
 /// How far before a seek target a client fetches the segmented subtitles
@@ -25,11 +19,9 @@ pub use crate::httpx::{AuthorizerRequest, Headers, Request, Response};
 /// segment holds the cues that start in it.
 pub use crate::httpx::SUBTITLE_LOOKBACK_MS;
 
-/// Go's `context.Context` and the `context.CancelFunc` pair, re-exported
-/// because a request carries one: Go's server hands `ServeHTTP` a request
-/// whose context it cancels when the client disconnects, and an embedding
-/// server does the same by putting a cancelable child in
-/// [`Request::context`]. See [`Handler::handle`](engine::Handler::handle).
+/// A request carries a context: the embedding server puts a cancelable child in
+/// [`Request::context`] and cancels it when the client disconnects. See
+/// [`Handler::handle`](engine::Handler::handle).
 pub use crate::context::{CancelFunc, Context};
 
 pub mod types;

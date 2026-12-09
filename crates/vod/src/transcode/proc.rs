@@ -1,6 +1,4 @@
-//! Port of `internal/transcode/proc`: one ffmpeg process and its control.
-//!
-//! Package proc starts one ffmpeg process and controls it: stop with a grace
+//! Starts one ffmpeg process and controls it: stop with a grace
 //! period, pause and resume, and the tail of its stderr. The session manager
 //! sees only the Starter and Process interfaces, so its tests can substitute a
 //! fake process.
@@ -72,8 +70,7 @@ pub fn exec_starter() -> Arc<dyn Starter> {
 
 pub struct ExecStarter;
 
-/// The Go test harness inspects `*exec.ExitError` with `errors.As` and
-/// `ExitCode`; the Rust port keeps the same payload shape.
+/// How the process ended.
 #[derive(Clone, Debug)]
 pub struct ExitError {
     code: Option<i32>,
@@ -89,7 +86,6 @@ impl ExitError {
         self.signal
     }
 
-    /// Go's `syscall.Signal.String` for the signals this package sends or sees.
     fn signal_name(sig: i32) -> String {
         match sig {
             1 => "hangup".to_string(),
@@ -149,8 +145,8 @@ fn start_inner(ctx: &Context, argv: &[String], dir: &str) -> Result<Arc<Inner>> 
     if !dir.is_empty() {
         cmd.current_dir(dir);
     }
-    // A nil stdin is /dev/null and a nil stdout is discarded. ffmpeg also
-    // gets -nostdin, so it never waits on a read that cannot be answered.
+    // ffmpeg also gets -nostdin, so it never waits on a read that cannot be
+    // answered.
     cmd.stdin(Stdio::null());
     cmd.stdout(Stdio::null());
     cmd.stderr(Stdio::piped());
@@ -397,8 +393,6 @@ impl Process for RealProcess {
     fn stderr_tail(&self) -> String {
         let buf = self.inner.tail.lock().unwrap();
         let start = buf.len().saturating_sub(TAIL_SIZE);
-        // Go's string(bytes) keeps arbitrary bytes; a lossy conversion matches
-        // what a log line can display.
         String::from_utf8_lossy(&buf[start..]).into_owned()
     }
 
@@ -500,7 +494,7 @@ fn read_stderr(
 }
 
 // ---------------------------------------------------------------------------
-// Unix signal helpers, port of proc_unix.go / proc_linux.go.
+// Unix signal helpers.
 
 fn signal_error(pid: i32, sig: Signal, err: rustix::io::Errno) -> Error {
     if err == rustix::io::Errno::SRCH {
@@ -556,9 +550,8 @@ mod tests {
     const SAFETY_NET: Duration = Duration::from_secs(120);
 
     fn helper_argv(mode: &str, args: &[&str]) -> Vec<String> {
-        // The Go test binary re-executes itself; a shell script plays the same
-        // fake ffmpeg here. The behaviours (exit code, flood, ignore or handle
-        // SIGTERM, spawn a grandchild) are the ones the Go helper acts out.
+        // A shell script plays ffmpeg: exit code, flood, ignore or handle
+        // SIGTERM, spawn a grandchild.
         let script = match mode {
             "exit" => format!("echo 'fake ffmpeg: exiting' >&2; exit {}", args[0]),
             "flood" => "head -c 20000 /dev/zero | tr '\\0' x >&2; printf 'END\\n' >&2".to_string(),
@@ -672,8 +665,7 @@ mod tests {
 
     #[test]
     fn test_normal_exit() {
-        // Spawns a child process (Go oracle, helper or ffmpeg): one slot from
-        // the shared child pool for the test's whole body.
+        // One slot from the shared child pool for the test's whole body.
         let _slot = crate::test_support::child_slot();
         let p = start_helper("exit", &["0"]);
         assert!(wait_within(&p).is_none());
@@ -687,8 +679,7 @@ mod tests {
 
     #[test]
     fn test_non_zero_exit() {
-        // Spawns a child process (Go oracle, helper or ffmpeg): one slot from
-        // the shared child pool for the test's whole body.
+        // One slot from the shared child pool for the test's whole body.
         let _slot = crate::test_support::child_slot();
         let p = start_helper("exit", &["3"]);
         let err = wait_within(&p).expect("want an error");
@@ -702,8 +693,7 @@ mod tests {
 
     #[test]
     fn test_stop_sigterm() {
-        // Spawns a child process (Go oracle, helper or ffmpeg): one slot from
-        // the shared child pool for the test's whole body.
+        // One slot from the shared child pool for the test's whole body.
         let _slot = crate::test_support::child_slot();
         let p = start_helper("sleep", &[]);
         p.stop(SAFETY_NET).unwrap();
@@ -712,8 +702,7 @@ mod tests {
 
     #[test]
     fn test_stop_falls_back_to_sigkill() {
-        // Spawns a child process (Go oracle, helper or ffmpeg): one slot from
-        // the shared child pool for the test's whole body.
+        // One slot from the shared child pool for the test's whole body.
         let _slot = crate::test_support::child_slot();
         let p = start_helper("ignore-term", &[]);
         wait_for("helper to ignore SIGTERM", || {
@@ -732,8 +721,7 @@ mod tests {
 
     #[test]
     fn test_pause_resume() {
-        // Spawns a child process (Go oracle, helper or ffmpeg): one slot from
-        // the shared child pool for the test's whole body.
+        // One slot from the shared child pool for the test's whole body.
         let _slot = crate::test_support::child_slot();
         let p = start_helper("sleep", &[]);
         let err = p.pause();
@@ -748,8 +736,7 @@ mod tests {
 
     #[test]
     fn test_stop_while_paused() {
-        // Spawns a child process (Go oracle, helper or ffmpeg): one slot from
-        // the shared child pool for the test's whole body.
+        // One slot from the shared child pool for the test's whole body.
         let _slot = crate::test_support::child_slot();
         let p = start_helper("handle-term", &[]);
         wait_for("helper to install its SIGTERM handler", || {
@@ -775,8 +762,7 @@ mod tests {
 
     #[test]
     fn test_stderr_tail_truncation() {
-        // Spawns a child process (Go oracle, helper or ffmpeg): one slot from
-        // the shared child pool for the test's whole body.
+        // One slot from the shared child pool for the test's whole body.
         let _slot = crate::test_support::child_slot();
         let p = start_helper("flood", &[]);
         assert!(wait_within(&p).is_none());
@@ -792,8 +778,7 @@ mod tests {
 
     #[test]
     fn test_grandchild_killed_with_group() {
-        // Spawns a child process (Go oracle, helper or ffmpeg): one slot from
-        // the shared child pool for the test's whole body.
+        // One slot from the shared child pool for the test's whole body.
         let _slot = crate::test_support::child_slot();
         let dir = tempfile::tempdir().unwrap();
         let pid_file: PathBuf = dir.path().join("pid");
@@ -868,8 +853,7 @@ mod tests {
 
     #[test]
     fn test_context_cancel_kills() {
-        // Spawns a child process (Go oracle, helper or ffmpeg): one slot from
-        // the shared child pool for the test's whole body.
+        // One slot from the shared child pool for the test's whole body.
         let _slot = crate::test_support::child_slot();
         let ctx = Context::background();
         let (ctx2, cancel) = ctx.with_cancel();

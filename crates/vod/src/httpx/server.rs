@@ -6,47 +6,36 @@ use std::collections::BTreeMap;
 #[derive(Clone, Default)]
 pub struct Request {
     pub method: String,
-    /// The request target's path as sent, still percent-encoded (Go's
-    /// `r.URL.EscapedPath()`); the route grammar is parsed from it. An
-    /// Authorizer sees the decoded bytes instead (`AuthorizerRequest::path`).
+    /// The request target's path as sent, still percent-encoded; the route
+    /// grammar is parsed from it. An Authorizer sees the decoded bytes instead
+    /// (`AuthorizerRequest::path`).
     pub path: String,
-    /// The raw query bytes without the `?` (Go's `r.URL.RawQuery`). The
-    /// router ignores it; an Authorizer reads it (`AuthorizerRequest::query`).
+    /// The raw query bytes without the `?`. The router ignores it; an
+    /// Authorizer reads it (`AuthorizerRequest::query`).
     pub query: Vec<u8>,
-    /// Go's `r.Header`: lower-case names, byte-string values in wire order,
-    /// and `get` returning the first value (`Header.Get`).
+    /// Lower-case names, byte-string values in wire order.
     pub headers: super::Headers,
-    /// Go's `r.Context()`: the request's own lifetime, not the work it starts.
+    /// The request's own lifetime, not the work it starts.
     ///
     /// A transport fills this with a cancelable child
     /// ([`Context::with_cancel`](crate::context::Context::with_cancel)) and
-    /// cancels it when the client goes away — net/http cancels `r.Context()`
-    /// from the connection's background read (`connReader.backgroundRead` →
-    /// `handleReadError` → `cancelCtx`) while the handler runs, and again when
-    /// `ServeHTTP` returns. The engine observes it in exactly Go's two places:
-    /// the transcode waiter ([`Engine::handle_request`]) and the "did the request's own
-    /// context cause this error" test after dispatch. A cold metadata parse is
-    /// **not** aborted (Go detaches the source open and the parse from the
-    /// request with `context.WithoutCancel`), so a cancelled request still
-    /// finishes a parse it had already started and its lease is released when
-    /// the request path returns.
-    ///
-    /// [`Context::with_cancel`]: crate::context::Context::with_cancel
+    /// cancels it when the client goes away. It ends the wait for a transcode
+    /// segment. A cold metadata parse is **not** aborted: a cancelled request
+    /// still finishes a parse it had already started, and its lease is released
+    /// when the request path returns.
     pub context: Context,
 }
 impl Request {
-    /// Go's `r.Header.Get`: the first value as bytes, empty when absent.
+    /// The first value as bytes, empty when absent.
     fn header(&self, name: &str) -> &[u8] {
         self.headers.get(name).unwrap_or_default()
     }
 
-    /// The first value as text, None when absent or not UTF-8 (Go's parsers
-    /// fail on bytes they cannot interpret).
+    /// The first value as text, None when absent or not UTF-8.
     fn header_str(&self, name: &str) -> Option<&str> {
         self.headers.get_str(name)
     }
 
-    /// Go's `r.Context()`.
     pub fn context(&self) -> &Context {
         &self.context
     }
@@ -61,33 +50,24 @@ impl Request {
 #[derive(Default, Debug)]
 pub struct Response {
     pub status: u16,
-    /// Go's handler header map (`w.Header()`) before net/http's implicit wire
-    /// framing: success responses carry the `Content-Length` `writeResponse`
-    /// sets (and the 416 page the one it sets), but an `http.Error` page has
-    /// none: the HTTP server sets it, and `Date`.
+    /// An error page has no `Content-Length`: the HTTP server sets it, and
+    /// `Date`.
     pub headers: BTreeMap<String, String>,
     pub body: Vec<u8>,
-    /// The typed error behind a status >= 400 (Go's RequestEvent.Err).
+    /// The typed error behind a status >= 400.
     pub status_error: Option<crate::error::Error>,
     /// Media time the response covers, for the request hook: a segment or
     /// fragment fills it when its body is built, every other kind leaves it
-    /// zero. Go carries the same pair on its `response` struct, so a failed
-    /// dispatch reports no window at all (see `handle_request`).
+    /// zero.
     pub start_ms: u64,
     pub end_ms: u64,
-    /// Go's `failBody`: a payload read failed after `writeResponse` had set
-    /// the success headers. The failure answers the error page, but Go
-    /// discards `http.Error`'s write result and returns `0, err`, so the
-    /// request hook reports **0** bytes for this page where a dispatch error
-    /// reports `len(err.Error())+1`. Nothing else in the engine sets it.
+    /// A payload read failed after the success headers were set. The answer is
+    /// the error page, but the request hook reports **0** bytes for it.
     pub fail_body: bool,
-    /// Go's `emit(0, 0, nil, err)` followed by a return from `ServeHTTP`
-    /// without `writeResponse`: the request's own context ended it before any
-    /// response was written (the client went away while a transcode segment
-    /// was being produced, plan §8, or a handler error *is* the context's
-    /// error). No header was chosen and no body was built; the hook sees one
-    /// event with status 0, zero bytes, no media window and the context's
-    /// error, and no request line is written.
+    /// The request's own context ended it before any response was written (the
+    /// client went away while a transcode segment was being produced). The hook
+    /// sees one event with status 0, zero bytes, no media window and the
+    /// context's error, and no request line is written.
     ///
     /// `status` stays 200. Nobody reads this response: the client is gone.
     pub cancelled: bool,
@@ -106,11 +86,7 @@ fn error_response(error: &crate::error::Error) -> Response {
     response
         .headers
         .insert("x-content-type-options".into(), "nosniff".into());
-    // http.Error deletes Content-Length before writing the page; net/http's
-    // chunkWriter decides the wire framing (Content-Length for a page that
-    // fits its 2048-byte buffer, chunked above it, close-delimited on
-    // HTTP/1.0). Setting it here was a transport-only divergence for pages
-    // over 2048 bytes.
+    // The HTTP server sets Content-Length.
     let retry = super::retry_after(error);
     if retry > 0 {
         response
@@ -119,22 +95,14 @@ fn error_response(error: &crate::error::Error) -> Response {
     }
     response
 }
-/// Go's `failBody` (`internal/httpx/server/server.go:535`): the payload read
-/// inside `writeResponse` failed *after* the success headers were set. The
-/// answer is the read error's own page, with the headers `writeResponse` had
-/// already placed that `http.Error` does not overwrite kept (the CORS header),
-/// and the ETag of the body that was not sent withdrawn. The event reports 0
-/// bytes (`failBody` returns `0, err`, discarding `http.Error`'s write result)
-/// so [`Response::fail_body`] carries that distinction.
+/// The answer when the payload read failed after the success headers were set:
+/// the error page, with the CORS header kept and the ETag of the body that was
+/// not sent withdrawn.
 fn fail_body_response(mut response: Response, error: &crate::error::Error) -> Response {
-    // `writeResponse` sets these only after a successful read, so a body that
-    // failed never has them on the wire; http.Error owns the rest.
     response.headers.remove("etag");
     response.headers.remove("accept-ranges");
     response.headers.remove("content-range");
     let mut page = error_response(error);
-    // The CORS header was set before the read and http.Error leaves it alone,
-    // so Go's page carries it. Everything else the error page owns.
     if let Some(cors) = response.headers.remove("access-control-allow-origin") {
         page.headers
             .insert("access-control-allow-origin".into(), cors);
@@ -142,10 +110,8 @@ fn fail_body_response(mut response: Response, error: &crate::error::Error) -> Re
     page.fail_body = true;
     page
 }
-/// The answer net/http writes when a request target's path has a malformed
-/// percent escape: the request is refused before any handler runs, with a
-/// fixed short body, `Connection: close` and no `X-Content-Type-Options`
-/// (unlike `http.Error`). hyper passes such a target through.
+/// The answer for a malformed percent escape in the path: a fixed short body
+/// and `Connection: close`. hyper passes such a target through.
 fn bad_request_target() -> Response {
     let mut response = Response {
         status: 400,
@@ -158,13 +124,7 @@ fn bad_request_target() -> Response {
     response.headers.insert("connection".into(), "close".into());
     response
 }
-/// The answer of a request its own context ended: Go's `emit(0, 0, nil, err)`
-/// followed by a return from `ServeHTTP` before `writeResponse`, so no header
-/// was chosen and no body was built. net/http's `finishRequest` then writes
-/// `200` with an empty body for the handler that wrote nothing, which is why
-/// [`Response::status`] stays 200 while [`Response::cancelled`] carries the
-/// observation: the hook reports status 0, no bytes, no window and this error,
-/// and the request line is suppressed (Go's `logRequest` returns on status 0).
+/// The answer of a request its own context ended, see [`Response::cancelled`].
 fn cancelled_response(error: &crate::error::Error) -> Response {
     Response {
         status: 200,
@@ -267,11 +227,9 @@ where
             Some(Err(())) => {
                 response.status = 416;
                 response.body = RANGE_ERROR.to_vec();
-                // Go's writeResponse returns RangeNotSatisfiable() with the
-                // 416, and the request hook and line report that typed error
-                // even though the page was written. It is not an error page
-                // (http.Error never wrote it), so the status is 416 and the
-                // body is the whole range page.
+                // The hook and the request line report the typed error, but
+                // this is not an error page: the status is 416 and the body is
+                // the whole range page.
                 response.status_error = Some(super::range_not_satisfiable());
                 response.headers.remove("etag");
                 response
@@ -305,9 +263,7 @@ where
     if request.method == "GET" && response.status != 416 {
         match read(span.0, span.1) {
             Ok(body) => response.body = body,
-            // Go reads the body inside writeResponse, after the success
-            // headers are set: a failed read answers through failBody, not
-            // through the dispatch error path.
+            // The success headers are already set.
             Err(error) => return Ok(fail_body_response(response, &error)),
         }
     }
@@ -325,8 +281,6 @@ impl Engine {
         route: &super::Route,
     ) -> Result<Response> {
         let id = Id::new(route.id.as_slice());
-        // Go's ServeHTTP loads the asset with `r.Context()`: the lease is the
-        // request's, and the source open/parse stays detached from it.
         let lease = self.load_asset_id(ctx, &id)?;
         let file = lease.file();
         if lease.asset().format != crate::media::FormatId::MKV {
@@ -387,9 +341,7 @@ impl Engine {
             .tokens
             .as_ref()
             .is_some_and(|t| t.transcode.is_some() || t.audio_transcode.is_some());
-        // Go has one gate for both kinds (`route.Transcode != nil ||
-        // route.AudioTranscode != nil`) with one message, so a `-qa` request on
-        // an engine without transcoding answers exactly like a `-q` one.
+        // One gate and one message for `-q` and `-qa`.
         if transcode_token && self.transcode.is_none() {
             return Err(super::unsupported_transcode("transcoding is not enabled"));
         }
@@ -447,10 +399,9 @@ impl Engine {
                 self.fragment_body(&route, &lease)
             }
             Kind::HlsTs => {
-                // The window follows the resolved container, not the muxer:
-                // a .ts URL on the hlsfmp4 location reports the aligned grid
-                // while the body itself is muxed on the nominal one, exactly
-                // like Go's withWindow + TSBody pairing.
+                // The window follows the resolved container, not the muxer: a
+                // .ts URL on the hlsfmp4 location reports the aligned grid
+                // while the body itself is muxed on the nominal one.
                 window = self.segment_window(&route, asset);
                 self.ts_body(&route, &lease)
             }
@@ -500,9 +451,8 @@ impl Engine {
         request: &Request,
     ) -> (Response, Option<super::RequestEvent>) {
         let started = std::time::Instant::now();
-        // net/http validates the request target before ServeHTTP: a malformed
-        // percent escape in the path is a transport-level 400, not a route
-        // error, and no hook event is emitted because no item was parsed.
+        // A malformed percent escape is not a route error: no item was parsed,
+        // so no hook event is emitted.
         if super::invalid_percent_escape(&request.path) {
             return (bad_request_target(), None);
         }
@@ -546,7 +496,7 @@ impl Engine {
             // The request line still goes out, with the error's status.
             Err(error) => {
                 let mut response = error_response(&error);
-                // Go reports 0 bytes here although the page goes out.
+                // The event reports 0 bytes although the page goes out.
                 if request.method == "HEAD" {
                     response.body.clear();
                 }
@@ -585,14 +535,8 @@ impl Engine {
         } else {
             self.dispatch_parsed(request, &route)
         };
-        // Go's ServeHTTP: a handler error *caused by the request's own
-        // context* is not a server error. The client went away, so nothing is
-        // written: the event carries status 0 and the context's error, and the
-        // request line is suppressed. The transcode waiter returns the
-        // context's error; a remux parse never does, because Go detaches the
-        // source open and the parse from the request (`context.WithoutCancel`
-        // in openSource), so a cancelled request still finishes a parse it had
-        // already started.
+        // An error *caused by the request's own context* is not a server error:
+        // the client went away, so nothing is written.
         let context_error = request.context.err();
         if let Some(context_error) = context_error {
             if response
@@ -603,12 +547,9 @@ impl Engine {
                 response = cancelled_response(&context_error);
             }
         }
-        // Go's error path reports the byte count of the page it built
-        // (`len(err.Error())+1`), even for HEAD, while a success HEAD reports
-        // 0 because no body is written. Keep the intended length across the
-        // HEAD body suppression for the error case. A failBody page is the
-        // exception: Go discards http.Error's write result there and reports
-        // 0 bytes with the read error.
+        // The event of an error page has the byte count of the page, even for
+        // HEAD, while a success HEAD reports 0. A `fail_body` page also reports
+        // 0.
         let intended = response.body.len() as i64;
         if request.method == "HEAD" {
             response.body.clear();
@@ -621,7 +562,6 @@ impl Engine {
             response.body.len() as i64
         };
         let (start_ms, end_ms) = if response.cancelled {
-            // Go's `emit(0, 0, nil, err)` passes no response at all.
             (0, 0)
         } else {
             (response.start_ms, response.end_ms)
@@ -748,7 +688,7 @@ fn deny_response(error: &crate::error::Error) -> Response {
     response
 }
 
-/// Go's `http.StatusText` for the codes of an Authorizer refusal.
+/// The status text for the codes of an Authorizer refusal.
 fn status_text(code: u16) -> &'static str {
     match code {
         400 => "Bad Request",
@@ -771,13 +711,9 @@ impl Engine {
         route: &super::Route,
     ) -> Response {
         if self.transcode.is_none() {
-            // Go's ServeHTTP answers this before any engine work, with
-            // UnsupportedTranscode (404 wrapping ErrUnsupportedFormat).
             return error_response(&super::unsupported_transcode("transcoding is not enabled"));
         }
         let id = Id::new(route.id.as_slice());
-        // Go's ServeHTTP: the lease belongs to the request, and the transcode
-        // opener detaches its own open from it below.
         let lease = match self.load_asset_id(request.context(), &id) {
             Ok(lease) => lease,
             Err(err) => return error_response(&err),
@@ -940,11 +876,10 @@ mod tests {
     }
     #[test]
     fn failed_body_read_answers_go_fail_body() {
-        // Go's writeResponse sets the success headers, then reads the payload.
-        // A read that fails there answers failBody: the read error's page with
-        // the CORS header that was already set kept, the ETag withdrawn, and no
-        // header the successful path would have added later. The event reports
-        // 0 bytes because http.Error's write result is discarded.
+        // A read that fails after the success headers were set answers the read
+        // error's page with the CORS header kept, the ETag withdrawn, and no
+        // header that the successful path would have added later. The event
+        // reports 0 bytes.
         let request = Request {
             method: "GET".into(),
             ..Default::default()
@@ -1016,8 +951,7 @@ mod tests {
         );
         assert!(!response.headers.contains_key("content-range"));
 
-        // A body the server never sends (HEAD) is not read, so it still answers
-        // the 200 head Go writes.
+        // A body the server never sends (HEAD) is not read.
         let head = Request {
             method: "HEAD".into(),
             ..Default::default()
@@ -1109,13 +1043,8 @@ mod tests {
                     "content-range",
                     "access-control-allow-origin",
                 ] {
-                    // `http.Error` deletes Content-Length; net/http's
-                    // chunkWriter adds it back for a page that fits its
-                    // 2048-byte buffer, and the transport owns that framing.
-                    // The DTO must not carry one; Go's wire value is the page
-                    // it built (close-delimited above the buffer, and for a
-                    // HEAD request the transport derives the length from the
-                    // event).
+                    // The HTTP server sets Content-Length of an error page, so
+                    // the response must not carry one.
                     if name == "content-length"
                         && actual.status_error.is_some()
                         && actual.status != 416
@@ -1220,8 +1149,8 @@ mod tests {
             )
             .unwrap(),
         );
-        // net/http refuses the target before ServeHTTP: even a method that
-        // would be a 405, and a preflight, get this answer, and no hook fires.
+        // Even a method that would be a 405, and a preflight, get this answer,
+        // and no hook fires.
         for (method, path) in [
             ("GET", "/hls/%zz/master.m3u8"),
             ("POST", "/hls/%zz/master.m3u8"),

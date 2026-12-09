@@ -1,6 +1,4 @@
-//! Ports of the public-engine behaviour tests: CORS, the Authorizer, hooks, and
-//! the transcode wiring matrix (cors_preflight_test.go, transcode_wiring_test.go,
-//! transcode_initcache_test.go).
+//! The public engine: CORS, the Authorizer, hooks, and the transcode wiring.
 use super::capability::{capability_matrix, transcode_targets};
 use super::engine::*;
 use super::types::*;
@@ -164,12 +162,9 @@ fn authorizer_status_mapping() {
     }
 }
 
-/// Ports `testdata/consumer`'s `TestAuthorizerAndMountedHandler` at the library
-/// boundary: an HMAC-signed token in the QUERY (Go's `r.URL.Query().Get`), a
-/// mounted handler, every relative manifest URL followed with the same token,
-/// and a Range segment that still authorises. The HTTP mux/client and the
-/// custom public `Source` in the Go test are transport/API-shape details the
-/// port covers elsewhere (`httpx::non_utf8_tests` implements `Source`).
+/// An HMAC-signed token in the query, a mounted handler, every relative
+/// manifest URL followed with the same token, and a Range segment that still
+/// authorises.
 #[test]
 fn authorizer_sees_the_signed_query_token() {
     use sha2::{Digest, Sha256};
@@ -260,8 +255,7 @@ fn authorizer_sees_the_signed_query_token() {
     let response = get(&engine, &master, signed_query.as_bytes(), false);
     assert_eq!(response.status, 200);
 
-    // Follow every relative URL the master and the media playlist list, the
-    // way the Go test does (relative names, same query token).
+    // Follow every relative URL that the master and the media playlist list.
     let mut fetched = 0;
     let mut queue: Vec<(String, String)> =
         vec![(master.clone(), String::from_utf8(response.body).unwrap())];
@@ -283,7 +277,7 @@ fn authorizer_sees_the_signed_query_token() {
     }
     assert!(fetched > 0, "the master lists no relative URLs");
 
-    // A Range request on a segment also passes the Authorizer (Go's 206).
+    // A Range request on a segment also passes the Authorizer.
     let segment = format!("/hls/{id}/seg-1-v1-a1.ts");
     assert_eq!(
         get(&engine, &segment, signed_query.as_bytes(), false).status,
@@ -548,7 +542,7 @@ fn init_table_exists(db: &Arc<Database>) -> bool {
     matches!(row.as_deref(), Some([Value::Int(1)]))
 }
 
-/// Port of `TestNewInitCacheMemoryOnly`: without IndexDB the cache is the
+/// Without IndexDB the cache is the
 /// memory tier only, and the first init of a key wins.
 #[test]
 fn new_init_cache_memory_only() {
@@ -567,7 +561,7 @@ fn new_init_cache_memory_only() {
     assert_eq!(pinned, b"init-bytes");
 }
 
-/// Port of `TestNewInitCacheSQLiteTier`: IndexDB adds the database tier, whose
+/// IndexDB adds the database tier, whose
 /// table the constructor creates, and the first init survives a restart.
 #[test]
 fn new_init_cache_sqlite_tier() {
@@ -591,7 +585,7 @@ fn new_init_cache_sqlite_tier() {
     );
 }
 
-/// Port of `TestNewTranscodeInitCacheWiring`: an engine without IndexDB builds
+/// An engine without IndexDB builds
 /// memory-only; with IndexDB the init table exists before the first request.
 #[test]
 fn new_transcode_init_cache_wiring() {
@@ -634,11 +628,8 @@ fn new_transcode_init_cache_wiring() {
     with_db.close().unwrap();
 }
 
-/// Go's public `ErrCloseTimeout` sentinel: `Engine.Close` wraps it with the
-/// httpx timeout's text (`fmt.Errorf("%w: %v", ...)`), so an embedder can both
-/// print the Go bytes and test with `errors.Is`. The timeout itself needs an
-/// in-flight lease, which the public API does not expose, so the construction
-/// is pinned directly.
+/// The timeout needs a lease in use, which the public API does not expose, so
+/// the error is built directly.
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 #[test]
 fn new_reports_a_missing_content_root() {
@@ -658,16 +649,15 @@ fn new_reports_a_missing_content_root() {
 
 #[test]
 fn close_error_matches_go() {
-    // A cache/index timeout wins over a transcode error, exactly as in Go's
-    // Engine.Close (the CloseWithTimeout branch returns first).
+    // A cache/index timeout wins over a transcode error.
     let error = super::engine::close_error(Some(crate::httpx::CloseError::TimedOut)).unwrap();
     assert!(error.is(&ERR_CLOSE_TIMEOUT));
     assert_eq!(
         error.to_string(),
         "vod: close timeout: httpx: close timed out"
     );
-    // Otherwise the manager's error is reported as `vod: close transcode: <err>`
-    // and stays reachable through `Error::is` (Go's %w).
+    // Otherwise the manager's error is reported and stays reachable through
+    // `Error::is`.
     let cause = crate::error::DEADLINE_EXCEEDED.clone();
     let error =
         super::engine::close_error(Some(crate::httpx::CloseError::Transcode(cause.clone())))
@@ -694,7 +684,7 @@ fn close_timeout_error_matches_go() {
     assert_eq!(ERR_CLOSE_TIMEOUT.to_string(), "vod: close timeout");
 }
 
-/// Port of `TestCloseClosesManagerBeforeSegmentCache`: the plan's Close order
+/// The plan's Close order
 /// proven with a real run. The transcode hook fires while the Manager is
 /// closing and reads the segment cache: a cache closed first would report zero
 /// bytes. Afterwards no run is left and the work directory holds only its
@@ -808,11 +798,9 @@ fn close_closes_manager_before_segment_cache() {
         [std::ffi::OsString::from(".vod-transcode")],
         "work dir still holds leftovers after Close"
     );
-    // Go's `assertNoFFmpegChildren` scans the process table for children of
-    // the test process. Rust's harness runs tests in one process in parallel,
-    // so an unrelated test's live ffmpeg would be indistinguishable from this
-    // run's; the manager's end event and the empty work directory are the
-    // portable half. (Recorded in docs/rust-port-notes.md.)
+    // Other tests of this process can have an ffmpeg of their own, so the
+    // process table says nothing here; the manager's end event and the empty
+    // work directory do.
 }
 
 #[test]
@@ -829,10 +817,9 @@ fn close_without_transcode_returns() {
     engine.close().unwrap();
 }
 
-/// Ports the window rows of `tests/api/hooks_test.go`
-/// (`TestHookEventOrderAndFields`): a segment event carries the media time its
-/// body covers, a master carries none, and a request that never produced a
-/// body (a missing item, a segment past the end) carries none either.
+/// A segment event carries the media time its body covers, a master carries
+/// none, and a request that never produced a body (a missing item, a segment
+/// past the end) carries none either.
 #[test]
 fn hook_reports_the_segment_media_window() {
     let Some(_) = corpus_dir() else {
@@ -871,8 +858,7 @@ fn hook_reports_the_segment_media_window() {
     engine.close().unwrap();
 }
 
-/// A level-and-message capture sink, the Rust spelling of Go's
-/// `newCaptureLog` handler.
+/// Keeps the level and the message of each line.
 #[derive(Clone, Default)]
 struct CaptureLog {
     lines: Arc<Mutex<Vec<(String, String)>>>,
@@ -887,7 +873,7 @@ impl CaptureLog {
                 .push((level.to_string(), message.to_string()));
         }))
     }
-    /// Records at or above `minimum`, like a slog handler's `Enabled` gate.
+    /// Records at or above `minimum`.
     fn at_least(&self, minimum: &str) -> Vec<(String, String)> {
         fn rank(level: &str) -> u8 {
             match level {
@@ -907,7 +893,7 @@ impl CaptureLog {
     }
 }
 
-/// Ports `TestWarnLevelPlaybackIsSilent`: at Warn a full playback session
+/// At Warn a full playback session
 /// produces nothing, because every line it emits is Info or Debug.
 #[test]
 fn warn_level_playback_is_silent() {
@@ -939,7 +925,7 @@ fn warn_level_playback_is_silent() {
     engine.close().unwrap();
 }
 
-/// Ports `TestDebugLogsOneLinePerSegment`: at Debug each served segment has
+/// At Debug each served segment has
 /// exactly one request line, and it is the segment kind.
 #[test]
 fn debug_logs_one_line_per_segment() {
@@ -981,10 +967,8 @@ fn debug_logs_one_line_per_segment() {
     engine.close().unwrap();
 }
 
-/// Ports the index half of Go's `TestGlobalLogSilentDuringIndexRead`: closing
-/// the index database before the first request makes both the index read and
-/// the queued save fail, and both reach the embedder's logger at Warn (through
-/// `Options.logger`, never a global log).
+/// Closing the index database before the first request makes both the index
+/// read and the queued save fail, and both reach the embedder's logger at Warn.
 #[test]
 fn index_failures_reach_the_options_logger() {
     let Some(_) = corpus_dir() else {

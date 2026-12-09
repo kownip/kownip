@@ -1,5 +1,4 @@
-//! Ports of probe_test.go: the Probe mapper's corpus facts, goldens and
-//! ownership contract.
+//! The corpus facts, goldens and ownership contract of the probe.
 use super::probe::*;
 use super::types::*;
 use crate::context::Context;
@@ -289,8 +288,7 @@ fn probe_mp4_webvtt_is_not_servable() {
 /// tracks carry their format, language, title and flags.
 #[test]
 fn probe_embedded_subtitles() {
-    // Spawns a child process (Go oracle, helper or ffmpeg): one slot from
-    // the shared child pool for the test's whole body.
+    // One slot from the shared child pool for the test's whole body.
     let _slot = crate::test_support::child_slot();
     // A real encoder: one at a time across the whole suite, so the machine is
     // never running several ffmpeg encodes beside everything else.
@@ -386,7 +384,6 @@ fn probe_embedded_subtitles() {
         .output()
         .unwrap();
     if !status.status.success() {
-        // Go skips when ffmpeg cannot mux the fixture.
         return;
     }
     let engine = httpx::Engine::new(
@@ -424,9 +421,7 @@ fn probe_embedded_subtitles() {
     }
 }
 
-/// The public Probe mapper must keep the Go DTO's pinned corpus facts; the
-/// goldens above cover the same fields, and this pins the values the audit
-/// recorded for the engine to read.
+/// The pinned corpus facts; the goldens above cover the same fields.
 #[test]
 fn probe_public_engine_matches_goldens() {
     let Some(dir) = corpus_dir() else {
@@ -468,8 +463,7 @@ fn probe_public_engine_matches_goldens() {
     assert!(mkv.extra.is_some());
 }
 
-/// The remaining pinned corpus rows, transcribed from audit §4.1/§4.2. These are
-/// the same facts the Go table asserts; the goldens pin the full JSON.
+/// The remaining pinned corpus rows; the goldens pin the full JSON.
 #[test]
 fn probe_corpus_pins() {
     let Some(dir) = corpus_dir() else {
@@ -743,7 +737,7 @@ fn edit_list_file(name: &str) -> bool {
     )
 }
 
-/// Port of `TestProbeMatchesFFprobe`: codec_name, dimensions, channels, sample
+/// Codec_name, dimensions, channels, sample
 /// rate and duration against ffprobe (§4.2 methodology). ffprobe is an oracle
 /// only; without it the test returns.
 #[test]
@@ -761,8 +755,8 @@ fn probe_matches_ffprobe() {
     })
     .unwrap();
     let ctx = Context::background();
-    // The Go table is the same set as the committed probe goldens; iterate
-    // those so the file list cannot silently shrink.
+    // Iterate the committed probe goldens, so the file list cannot silently
+    // shrink.
     let mut names: Vec<_> = std::fs::read_dir(golden_dir())
         .unwrap()
         .filter_map(|entry| entry.ok())
@@ -872,7 +866,7 @@ fn meta_item_pairs(tags: &[Tag], track: i64) -> Vec<String> {
     out
 }
 
-/// Port of `TestProbeMetaMatchesFFprobe`: the B1 metadata oracle, including the
+/// The B1 metadata oracle, including the
 /// other corpus Matroska/WebM files.
 #[test]
 fn probe_meta_matches_ffprobe() {
@@ -1088,9 +1082,7 @@ fn check_other_corpus_meta(
     }
 }
 
-/// Matroska DateUTC counts nanoseconds from 2001-01-01T00:00:00Z. Expected
-/// strings come from Go: time.Date(2001,1,1,0,0,0,0,time.UTC).Add(
-/// time.Duration(n)).UTC().Format(time.RFC3339).
+/// Matroska DateUTC counts nanoseconds from 2001-01-01T00:00:00Z.
 #[test]
 fn extra_from_mkv_date_utc_uses_2001_epoch() {
     let table: [(i64, &str); 10] = [

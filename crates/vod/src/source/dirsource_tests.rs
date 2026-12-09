@@ -317,10 +317,9 @@ fn dir_source_version_sees_replacement_with_same_size_and_mtime() {
     );
 }
 
-/// Go's `DirSource` passes the ID string to `os.Open`, so a Unix name that is
-/// not valid UTF-8 is served normally. Rust must open the same bytes instead of
-/// answering 404. APFS refuses such names; the test skips there (Go cannot open
-/// one either), and runs on Linux and other byte-name filesystems.
+/// A Unix name that is not valid UTF-8 is served normally. APFS refuses such
+/// names; the test skips there, and runs on Linux and other byte-name
+/// filesystems.
 #[cfg(unix)]
 #[test]
 fn dir_source_serves_non_utf8_names() {
@@ -344,8 +343,8 @@ fn dir_source_serves_non_utf8_names() {
     assert!(!f.version().is_empty());
     let _ = f.close();
 
-    // A non-UTF-8 name that does not exist is still Go's ErrNotFound, quoted
-    // with the invalid byte escaped exactly as `%q` does.
+    // A non-UTF-8 name that does not exist is ERR_NOT_FOUND, with the invalid
+    // byte escaped.
     let e = d
         .open(&Context::background(), &Id::from(&b"missing-\xff.mp4"[..]))
         .err()

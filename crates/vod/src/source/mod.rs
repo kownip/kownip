@@ -54,16 +54,11 @@ pub fn read_context() -> Option<Context> {
     READ_CONTEXT.with(|slot| slot.borrow().clone())
 }
 
-/// Id is an opaque media item ID: the exact bytes the request path carried.
+/// An opaque media item ID: the exact bytes the request path carried. A Unix
+/// file name can be non-UTF-8, so it is not a `String`.
 ///
-/// Go's `string` is a byte string, so `Source.Open(ctx, id)` can pass a
-/// non-UTF-8 file name through unchanged on Unix. Rust's `String` cannot hold
-/// those bytes, so the public source boundary takes this byte-oriented type
-/// instead. It is the Rust spelling of Go's ID string: comparison, hashing and
-/// ordering use the raw bytes.
-///
-/// The ID is still opaque: vod never interprets it, and a `Source` decides
-/// what it means. [`DirSource`] treats it as one Unix file name.
+/// vod never interprets it, and a `Source` decides what it means. [`DirSource`]
+/// treats it as one Unix file name.
 #[derive(Clone, Default, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct Id(Box<[u8]>);
 
@@ -240,12 +235,12 @@ pub enum Access {
 }
 
 /// File is one opened media item. Implementations must be safe for concurrent
-/// `read_at`, and `read_at` must return an error on a short read (io.ReaderAt
-/// contract: n < buf.len() implies an error; EOF at end of file is the
-/// expected form). vod never serves a truncated segment.
+/// `read_at`, and `read_at` must return an error on a short read (n < buf.len()
+/// implies an error; EOF at end of file is the expected form). vod never serves
+/// a truncated segment.
 ///
-/// `read_at` returns Go's `(n, err)` pair: bytes can be delivered together with
-/// an error (`n == buf.len()` with EOF at the end of the file, or a short read).
+/// `read_at` can deliver bytes together with an error (`n == buf.len()` with
+/// EOF at the end of the file, or a short read).
 pub trait File: Send + Sync {
     fn read_at(&self, buf: &mut [u8], off: i64) -> (usize, Option<Error>);
     /// `read_at` with what the read is for. A source that reads ahead reads
@@ -297,9 +292,8 @@ impl Source for DirSource {
         if !valid_id(id.as_bytes()) {
             return Err(not_found(format!("bad id {id:?}")));
         }
-        // Go also checks that filepath.Rel(Root, Join(Root, id)) does not
-        // escape Root. valid_id leaves a single clean path element, so the
-        // joined path is always directly under Root and the check cannot fire.
+        // valid_id leaves a single clean path element, so the joined path is
+        // always directly under Root.
         let path = self.path_for(id);
         let f = match std::fs::File::open(&path) {
             Ok(f) => f,
@@ -325,9 +319,7 @@ impl Source for DirSource {
 
 impl DirSource {
     /// Join Root with the raw ID bytes. Unix filesystems allow names that are
-    /// not UTF-8, and Go passes those through. Windows names are UTF-16, and
-    /// Go's syscall layer converts an invalid UTF-8 byte to U+FFFD before the
-    /// call, so the same conversion is used here.
+    /// not UTF-8.
     fn path_for(&self, id: &Id) -> PathBuf {
         #[cfg(unix)]
         {
@@ -353,8 +345,7 @@ fn valid_id(id: &[u8]) -> bool {
     if id.contains(&b'/') || id.contains(&b'\\') {
         return false;
     }
-    // Windows `filepath.VolumeName("C:foo")` is "C:", so Go rejects a drive
-    // prefix even without a separator. Unix has no volume names.
+    // A drive prefix counts even without a separator.
     #[cfg(windows)]
     if id.len() >= 2 && id[1] == b':' && id[0].is_ascii_alphabetic() {
         return false;

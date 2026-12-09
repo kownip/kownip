@@ -1,4 +1,4 @@
-//! Ports of api_types_test.go: the serialised contract of the public DTOs.
+//! The serialised contract of the public DTOs.
 use super::engine::{new, validate_transcode, Options, TranscodeOptions};
 use super::types::*;
 use crate::verr;
@@ -640,8 +640,6 @@ fn validate_transcode_options() {
     ] {
         validate_transcode(&good).unwrap_or_else(|error| panic!("{good:?}: {error}"));
     }
-    // A negative Rust Duration cannot be expressed, so the Go test's negative
-    // IdleTimeout/SegmentTimeout rows have no counterpart (recorded in notes).
     for bad in [
         TranscodeOptions {
             storage: "ram".into(),

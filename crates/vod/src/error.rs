@@ -1,16 +1,10 @@
-//! A Go-shaped error value.
+//! The crate's error: a text, its causes and an optional typed payload. The text
+//! ends up in response bodies.
 //!
-//! The Go code builds errors with `errors.New` (package-level sentinels compared
-//! by identity), wraps them with `fmt.Errorf("...: %w", err)` and tests them with
-//! `errors.Is` / `errors.As`. The same shape is kept here so that the port of
-//! each package reads like the Go and so that error strings, which end up in
-//! response bodies, are byte-identical.
-//!
-//! * [`Error::new`] is `errors.New`: every call is a distinct identity.
-//! * [`Error::wrap`] is `fmt.Errorf("%s: %w", ...)`: the message is supplied
-//!   already formatted, the cause stays reachable through [`Error::is`].
-//! * [`Error::value`] attaches a typed payload (Go's `errors.As` on a concrete
-//!   type); read it back with [`Error::downcast_ref`].
+//! * [`Error::new`] makes a distinct identity at every call; a `sentinel!` is compared
+//!   by it.
+//! * [`Error::wrap`] takes the whole text; the cause stays reachable through [`Error::is`].
+//! * [`Error::value`] attaches a typed payload; read it back with [`Error::downcast_ref`].
 
 use std::any::Any;
 use std::fmt;
@@ -28,7 +22,7 @@ struct Inner {
 pub type Result<T> = std::result::Result<T, Error>;
 
 impl Error {
-    /// `errors.New(msg)`.
+    /// A new error; every call is a distinct identity.
     pub fn new(msg: impl Into<String>) -> Error {
         Error(Arc::new(Inner {
             msg: msg.into(),
@@ -42,7 +36,7 @@ impl Error {
         Error::new(String::from_utf8_lossy(&msg.into()))
     }
 
-    /// `fmt.Errorf(msg)` with one `%w` operand: `msg` is the fully formatted text.
+    /// `msg` is the whole text; `cause` stays reachable through [`Error::is`].
     pub fn wrap(msg: impl Into<String>, cause: &Error) -> Error {
         Error(Arc::new(Inner {
             msg: msg.into(),
@@ -51,8 +45,7 @@ impl Error {
         }))
     }
 
-    /// `fmt.Errorf` with several `%w` operands, or `errors.Join` when given the
-    /// joined text.
+    /// [`Error::wrap`] with several causes.
     pub fn wrap_all(msg: impl Into<String>, causes: &[Error]) -> Error {
         Error(Arc::new(Inner {
             msg: msg.into(),
@@ -61,7 +54,7 @@ impl Error {
         }))
     }
 
-    /// An error carrying a typed payload for `errors.As`.
+    /// An error with a typed payload, see [`Error::downcast_ref`].
     pub fn value<T: Any + Send + Sync>(msg: impl Into<String>, v: T) -> Error {
         Error(Arc::new(Inner {
             msg: msg.into(),
@@ -84,7 +77,7 @@ impl Error {
         Arc::ptr_eq(&self.0, &other.0)
     }
 
-    /// `errors.Is(self, target)`.
+    /// Whether `target` is this error or one of its causes.
     pub fn is(&self, target: &Error) -> bool {
         if Arc::ptr_eq(&self.0, &target.0) {
             return true;
@@ -97,7 +90,7 @@ impl Error {
         self.0.value.as_ref()?.downcast_ref::<T>()
     }
 
-    /// `errors.As` for a payload type.
+    /// The payload of this error or of one of its causes.
     pub fn downcast_ref<T: Any>(&self) -> Option<&T> {
         if let Some(v) = &self.0.value {
             if let Some(t) = v.downcast_ref::<T>() {
@@ -107,7 +100,7 @@ impl Error {
         self.0.wrapped.iter().find_map(|w| w.downcast_ref::<T>())
     }
 
-    /// `errors.Unwrap` (first wrapped error).
+    /// The first cause.
     pub fn unwrap_one(&self) -> Option<&Error> {
         self.0.wrapped.first()
     }
@@ -142,14 +135,14 @@ macro_rules! sentinel {
     };
 }
 
-/// `fmt.Errorf("...")` without `%w`.
+/// `Error::new` with a format string.
 #[macro_export]
 macro_rules! errorf {
     ($($arg:tt)*) => { $crate::error::Error::new(format!($($arg)*)) };
 }
 
-/// `fmt.Errorf("... %w ...", ..., cause)`: `errorf_w!(cause; "fmt {}", args)`.
-/// The formatted message is built by the caller (it contains the cause text).
+/// `errorf_w!(cause; "fmt {}", args)`: [`Error::wrap`] with a format string,
+/// which must contain the text of the cause.
 #[macro_export]
 macro_rules! errorf_w {
     ($cause:expr; $($arg:tt)*) => { $crate::error::Error::wrap(format!($($arg)*), &$cause) };
@@ -176,7 +169,6 @@ sentinel!(
     pub ERR_PERMISSION, "permission denied"
 );
 sentinel!(
-    /// `context.Canceled`.
     pub CONTEXT_CANCELED, "context canceled"
 );
 sentinel!(

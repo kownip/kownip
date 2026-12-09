@@ -273,9 +273,8 @@ pub fn extract_subtitle_docs(
         if blocks.is_empty() {
             continue;
         }
-        // The dropped-track lines are the engine's diagnostics, at Warn, with
-        // the same reason strings Go uses. The track stays in the track list
-        // (Probe still lists it); it is only not offered.
+        // The track stays in the track list (the probe still lists it); it is
+        // only not offered.
         let dropped = |reason: &str, limit: Option<u32>| {
             let mut attrs = format!(
                 "{} {} {}",
@@ -426,8 +425,8 @@ pub fn enrich_mkv_tracks(
                 });
                 match completed {
                     Ok(extra) => track.media_info.extra_data = extra,
-                    // Go logs a failed recovery and serves the track with its
-                    // original (empty) configuration.
+                    // The track is served with its original (empty)
+                    // configuration.
                     Err(error) => logger.warn(
                         "vod: HEVC decoder configuration recovery failed",
                         &format!(
@@ -442,7 +441,7 @@ pub fn enrich_mkv_tracks(
     }
 }
 
-/// Estimate absent bitrates from the full frame table, with Go's wrapping arithmetic.
+/// Estimate absent bitrates from the full frame table.
 pub fn fill_bitrate(track: &mut media::Track) {
     let info = &mut track.media_info;
     if info.bitrate == 0 && info.full_duration != 0 {

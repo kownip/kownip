@@ -1,7 +1,6 @@
 //! Shared bounds for the vod test suite.
 //!
-//! The suite drives a lot of child processes: the Go oracles (each test binary
-//! builds them once), the Rust children (the test binary re-executed through a
+//! The suite drives a lot of child processes: the Rust children (the test binary re-executed through a
 //! filtered `#[test]`), the test server, and ffmpeg (real for a few
 //! encoding tests, a script that sleeps for the rest). libtest starts as many
 //! tests as the machine has cores, so at default parallelism a run can have

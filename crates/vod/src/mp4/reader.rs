@@ -95,12 +95,9 @@ pub fn scan_saw_moof(buf: &[u8]) -> bool {
 }
 
 /// Reports whether [off, off+size) fits inside buf WITHOUT overflow. A 64-bit
-/// atom size can be arbitrarily large: the fuzz corpus produced
-/// 0x8b00000000000000 for a 16-byte file, and `off+int64(size)` then wraps
-/// negative, so a naive `off+size <= len(buf)` guard passes and the subsequent
-/// slice panics with a negative bound (measured: reader.go ftyp capture, "slice
-/// bounds out of range [:-8417174720030429136]"). Comparing size against
-/// len(buf) FIRST keeps the subtraction safe.
+/// atom size can be arbitrarily large (the fuzz corpus produced
+/// 0x8b00000000000000 for a 16-byte file), so `off + size` can wrap. Comparing
+/// size against len(buf) FIRST keeps the subtraction safe.
 pub fn atom_within(buf: &[u8], off: i64, size: i64) -> bool {
     size >= 0 && off >= 0 && size <= buf.len() as i64 && off <= buf.len() as i64 - size
 }

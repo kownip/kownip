@@ -58,11 +58,9 @@ impl File for ProbeContextFile<'_> {
 /// deliberately not cached - it is already a single large read.
 const MAX_CACHED_READ: usize = 1 << 20;
 
-/// headCachedFile serves reads covered by memoised ranges from memory and the
-/// gaps from the File, so a range read twice by the parse path (the head, then
-/// the frame window that contains it) crosses the wire once. Probe uses it
-/// sequentially in Go; the Rust File trait takes `&self`, so the ranges sit
-/// behind a mutex.
+/// Serves reads covered by memoised ranges from memory and the gaps from the
+/// File, so a range read twice by the parse path (the head, then the frame
+/// window that contains it) crosses the wire once.
 struct HeadCachedFile<'a> {
     file: &'a dyn File,
     /// Sorted by offset, non-overlapping.
@@ -172,9 +170,8 @@ impl File for HeadCachedFile<'_> {
     }
 }
 
-/// AttachmentReader reads one attachment payload and releases the File on
-/// Close. Ports `attachmentReader` (internal/httpx/probe.go:166): the payload
-/// is never cached.
+/// Reads one attachment payload, which is never cached, and releases the File
+/// on close.
 pub struct AttachmentReader {
     file: std::sync::Arc<dyn File>,
     cancel: CancelFunc,

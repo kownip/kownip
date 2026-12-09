@@ -827,7 +827,7 @@ impl Engine {
         ranges.ranges.first().map(|r| (r.start, r.end))
     }
 
-    /// segment_window is Go's `(*Engine).SegmentWindow`: the media time a
+    /// The media time a
     /// segment or fragment response covers, reported to the request hook.
     ///
     /// It is computed from the REQUEST's tracks (`request_tracks`, not the
@@ -839,8 +839,7 @@ impl Engine {
     /// to everything else.
     ///
     /// A route whose tracks cannot be selected, or an index past the end, has
-    /// no window: both report `(0, 0)`, as Go does when it has no response to
-    /// take the window from.
+    /// no window: both report `(0, 0)`.
     pub fn segment_window(&self, route: &Route, asset: &Asset) -> (u64, u64) {
         let Ok(tracks) =
             super::request_tracks(route, asset.format, &asset.tracks, &asset.subtitle_offer())
@@ -1410,9 +1409,8 @@ impl Engine {
         } else {
             String::new()
         };
-        // Go builds the canonical URI from the raw ID string and hashes its
-        // bytes; a String here would replace a non-UTF-8 ID and change the
-        // TrackUID embedded in the init segment.
+        // The TrackUID in the init segment is a hash of these bytes, and an ID
+        // can be non-UTF-8.
         let mut uri = format!("/local/{directory}/content/").into_bytes();
         uri.extend_from_slice(asset.id.as_bytes());
         uri.extend_from_slice(

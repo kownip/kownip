@@ -55,7 +55,6 @@ impl ReadCounters {
         }
         Ok(buf)
     }
-    /// Reads the identification head with the Go engine's short-read handling.
     pub fn read_head(&self, file: &dyn File, id: &crate::source::Id) -> Result<Vec<u8>> {
         let mut head = vec![0; file.size().min(64 << 10) as usize];
         if !head.is_empty() {
@@ -157,7 +156,6 @@ impl crate::mkv::WindowReader for FrameWindowReader<'_> {
     }
 }
 
-/// Classifies errors from either container demuxer as the Go engine does.
 pub fn map_demuxer_error(error: Error) -> Error {
     if error.direct_value::<super::StatusError>().is_some() {
         error

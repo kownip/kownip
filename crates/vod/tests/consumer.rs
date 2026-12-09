@@ -1,13 +1,8 @@
-//! Port of `testdata/consumer/consumer_test.go`: the out-of-module embedding
-//! test for the public `vod` API.
+//! The embedding test for the public `vod` API: a separate crate that can name
+//! only `vod`'s public items.
 //!
-//! Go keeps this in a separate package that imports only `github.com/kownip/vod`
-//! and the standard library, so anything that needs `internal/` to compile is a
-//! broken public API. A Cargo integration test gives the same guarantee: it is
-//! a separate crate that can name only `vod`'s public items.
-//!
-//! Unlike the in-crate ports in `src/api/*_tests.rs`, this file deliberately
-//! builds its own `Source`/`File` (like the Go test's `corpusSource`/`osFile`)
+//! Unlike the tests in `src/api/*_tests.rs`, this file deliberately
+//! builds its own `Source`/`File`
 //! and opens its own index database, so the public surface is exercised the way
 //! a media server uses it. The byte-oracle test at the bottom compares the
 //! public output with recordings captured from the Go implementation
@@ -30,10 +25,6 @@ use vod::gotime::Time;
 use vod::test_support::json_numbers_as_f64;
 use vod::{File, Id, Source};
 
-// ---------------------------------------------------------------------------
-// Corpus plumbing (Go's corpusDir and corpusSource).
-// ---------------------------------------------------------------------------
-
 /// corpusDir resolves the repository corpus, two levels above this crate.
 fn corpus_dir() -> Option<PathBuf> {
     let dir = std::env::var_os("VOD_TEST_CORPUS")
@@ -43,8 +34,8 @@ fn corpus_dir() -> Option<PathBuf> {
 }
 
 /// corpusSource is a media server's own Source: the test implements the public
-/// interface rather than using `DirSource`. It mirrors the Go test's checks
-/// (`""`, `.`, `..` and anything that is not a base name are not found).
+/// interface rather than using `DirSource`.
+/// `""`, `.`, `..` and anything that is not a base name are not found.
 struct CorpusSource {
     root: PathBuf,
 }
@@ -78,8 +69,7 @@ impl Source for CorpusSource {
     }
 }
 
-/// osFile is the Go test's `osFile`: an `*os.File` plus the size and mtime the
-/// media server captured at open time.
+/// A file plus the size and mtime the media server captured at open time.
 struct OsFile {
     file: std::fs::File,
     size: i64,
@@ -102,7 +92,6 @@ impl File for OsFile {
             self.file.seek_read(buf, off as u64)
         };
         match result {
-            // Go's os.File.ReadAt: a short read is EOF, a full one no error.
             Ok(n) if n < buf.len() => (n, Some(vod::error::EOF.clone())),
             Ok(n) => (n, None),
             Err(error) => (0, Some(Error::from_io(&error))),
@@ -136,8 +125,6 @@ fn engine_over(source: Arc<dyn Source>, options: Options) -> Engine {
 }
 
 /// serveLocal sends one request through the handler and returns the response.
-/// Go cancels the request context when the handler returns; the Rust handler
-/// takes no context, so there is nothing to release.
 fn serve_local(engine: &Engine, target: &str) -> Response {
     engine.handler().handle(&Request {
         method: "GET".into(),
@@ -150,7 +137,7 @@ fn status(engine: &Engine, target: &str) -> u16 {
     serve_local(engine, target).status
 }
 
-/// Go's `newEngine` cleanup: Close must succeed, and the one tolerated error is
+/// Close must succeed, and the one tolerated error is
 /// ErrCloseTimeout (a lease outlived the timeout and was force-closed).
 fn close_engine(engine: &Engine) {
     match engine.close() {
@@ -166,8 +153,7 @@ fn close_engine(engine: &Engine) {
 
 /// An out-of-module consumer builds `Request::headers` from the `(name, value)`
 /// lines its own HTTP front end parsed. Collecting must keep every value in
-/// wire order so `get` (Go's `Header.Get`) returns the *first* one: Go's
-/// `Header.Add` semantics, not `Header.Set`. Collecting with set semantics made
+/// wire order so `get` returns the *first* one. Collecting with set semantics made
 /// the last `Authorization` win, which flips an accept to a reject.
 #[test]
 fn request_headers_for_embedding() {
@@ -483,7 +469,6 @@ fn public_output_matches_go_recordings() {
         "MediaInfo JSON differs from the recording"
     );
 
-    // Handler bodies: the manifests Go served for the same URLs.
     let recordings: [(&str, &[u8]); 3] = [
         (
             "/hls/avc_aac_2audio.mp4/master.m3u8",

@@ -420,8 +420,8 @@ impl HWState {
 
 #[cfg(test)]
 impl HWState {
-    /// test_state builds a state the way the Go tests do: no background probe,
-    /// an explicit goos and a fake runner/grid.
+    /// A state with no background probe, an explicit OS and a fake runner and
+    /// grid.
     pub(crate) fn test_state(
         mode: &str,
         goos: &str,
@@ -453,7 +453,7 @@ impl HWState {
             threads: Mutex::new(Vec::new()),
         })
     }
-    /// run_once runs one probe synchronously (the Go tests call run directly).
+    /// Runs one probe synchronously.
     pub(crate) fn run_once(self: &Arc<Self>, ctx: &Context) {
         let generation = self.state.lock().unwrap().generation;
         self.clone().run(ctx.clone(), generation);

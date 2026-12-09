@@ -160,12 +160,11 @@ impl source::File for CountingFile<'_> {
     }
 }
 
-/// Why [`Engine::close_report`] failed, in the order Go's `vod.Engine.Close`
-/// reports them.
+/// Why [`Engine::close_report`] failed.
 #[derive(Debug)]
 pub enum CloseError {
     /// The metadata cache, or a pending background index write, did not settle
-    /// inside the close timeout (Go's `httpx.ErrCloseTimeout`).
+    /// inside the close timeout.
     TimedOut,
     /// The transcode session manager's close returned an error: its context was
     /// cancelled or had expired while a supervisor was still exiting.
@@ -201,10 +200,8 @@ pub struct Engine {
     load_hook: Option<LoadHook>,
     pub(crate) authorizer: Option<AuthorizerFn>,
     pub(crate) on_request: Option<RequestHook>,
-    /// Go's `Engine.logger`: the engine's own problem lines (an index read,
-    /// encode or write failure; a subtitle track dropped) and the HTTP front
-    /// end's request line. `Logger::default()` is Go's nil logger, i.e.
-    /// `slog.Default()`.
+    /// For the engine's own problem lines (an index read, encode or write
+    /// failure; a subtitle track dropped) and the request line.
     pub(crate) logger: crate::transcode::log::Logger,
 }
 impl Engine {
@@ -245,9 +242,8 @@ impl Engine {
             logger: crate::transcode::log::Logger::default(),
         })
     }
-    /// SetLogger installs the logger for the engine's own lines and for the
-    /// HTTP front end's request line. Call it before serving starts; the
-    /// default is Go's `slog.Default()`.
+    /// Sets the logger for the engine's own lines and for the request line.
+    /// Call it before serving starts.
     pub fn set_logger(&mut self, logger: crate::transcode::log::Logger) {
         self.logger = logger;
     }
@@ -363,26 +359,22 @@ impl Engine {
         }
         true
     }
-    /// Go's `Engine.Close` order and error precedence: the transcode stack first
-    /// (so every ffmpeg run stops and its source lease is released), then the
-    /// metadata cache and the background index writes. Go returns the cache
-    /// timeout when that expires and only reports the transcode error when the
-    /// cache close succeeded; [`Engine::close_report`] keeps that precedence.
+    /// Closes the transcode stack first (so every ffmpeg run stops and its
+    /// source lease is released), then the metadata cache and the background
+    /// index writes.
     pub fn close(&self, timeout: Option<Duration>) -> bool {
         matches!(self.close_report(timeout), Some(CloseError::TimedOut))
     }
 
-    /// Close, reporting what went wrong in Go's precedence order: a metadata
-    /// cache or index-write timeout first, then the transcode session manager's
-    /// own error (`vod: close transcode: <err>` at the public layer).
+    /// Close, reporting what went wrong: a metadata cache or index-write
+    /// timeout first, then the transcode session manager's own error.
     pub fn close_report(&self, timeout: Option<Duration>) -> Option<CloseError> {
         let timeout = timeout.filter(|d| !d.is_zero());
         let mut transcode_err = None;
         if let Some(t) = &self.transcode {
-            // Go's Engine.Close gives the session Manager the same close
-            // timeout (`context.WithTimeout(context.Background(),
-            // e.closeTimeout)`, vod.go:553-557), so a wedged ffmpeg cannot hold
-            // shutdown past it; a zero timeout waits forever.
+            // The session manager gets the same close timeout, so a wedged
+            // ffmpeg cannot hold shutdown past it; a zero timeout waits
+            // forever.
             let ctx;
             let _cancel;
             match timeout {
@@ -399,12 +391,8 @@ impl Engine {
             }
             transcode_err = t.close(&ctx);
         }
-        // One deadline for both waits, taken before the cache close exactly as
-        // Go's `CloseWithTimeout` does (`deadline := now+d` at entry, then
-        // `closeAllUntil(deadline)` and `waitGroupUntil(deadline)`). The cache
-        // spends part of it, so the index wait only gets what is left: the two
-        // do NOT each get a full timeout. Do not "fix" this into a second
-        // `now+d` without a Go oracle — it would double the close budget.
+        // One deadline for both waits: the index wait only gets what the cache
+        // close left.
         let deadline = timeout.and_then(|d| Instant::now().checked_add(d));
         if self.cache.close(timeout) {
             return Some(CloseError::TimedOut);
@@ -677,9 +665,8 @@ impl Engine {
                     if let Ok(mut asset) = super::decode_index(&blob) {
                         if asset.file_size == file.size() {
                             asset.id = id.clone();
-                            // Go's AssetVersion is the live File's Version; the
-                            // blob does not carry it (size/mtime/inode are only
-                            // compared through the row key).
+                            // The blob does not carry the version; it is in the
+                            // row key.
                             asset.version = file.version();
                             self.index_hits.fetch_add(1, Ordering::Relaxed);
                             self.remember_format(memo_key.clone(), crate::media::FormatId::MKV);
@@ -694,8 +681,7 @@ impl Engine {
                     }
                 }
                 Ok(None) => {}
-                // A cancelled request is not a store failure: Go stays silent
-                // when its context is already done.
+                // A cancelled request is not a store failure.
                 Err(error) => {
                     if ctx.err().is_none() {
                         self.logger.warn(
@@ -741,8 +727,7 @@ impl Engine {
                         });
                     }
                     Err(error) => {
-                        // Go skips the line for a format the blob cannot carry:
-                        // only MKV reaches here, so this is a real encoder
+                        // Only MKV reaches here, so this is a real encoder
                         // failure.
                         if !error.is(&super::ERR_INDEX_UNSUPPORTED) {
                             self.logger.warn(

@@ -84,7 +84,7 @@ impl Tiered {
     pub fn new(memory: Option<Arc<dyn Store>>, database: Option<Arc<dyn Store>>) -> Self {
         Self::with_logger(memory, database, None)
     }
-    /// Go's `NewTiered(mem, db, logger)`; `None` means `slog.Default()`.
+    /// `None` is the default logger.
     pub fn with_logger(
         memory: Option<Arc<dyn Store>>,
         database: Option<Arc<dyn Store>>,
@@ -369,7 +369,6 @@ mod tests {
             Some(logger.clone()),
         );
         let k = key("db-down");
-        // Go: a database error is a logged miss, never an error to the caller.
         assert_eq!(rail.get(&k).unwrap(), None);
         {
             let logs = logs.lock().unwrap();

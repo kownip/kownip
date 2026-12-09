@@ -24,9 +24,8 @@ const MARKER: &str = ".vod-transcode";
 const MARKER_TEXT: &[u8] =
     b"vod transcode work directory: its contents are deleted at start and at close\n";
 
-/// Statfs is Go's `Config.statfs`: filesystem size, whether it is RAM-backed,
-/// and the error. It is overridable so the startup-line test can measure a
-/// synthetic filesystem, like the Go test does.
+/// Filesystem size, whether it is RAM-backed, and the error. It is overridable
+/// so the startup-line test can measure a synthetic filesystem.
 pub type Statfs = fn(&Path) -> (u64, bool, Option<io::Error>);
 
 #[derive(Clone, Debug, Default)]
@@ -53,8 +52,8 @@ struct State {
     entries: LruMap<Key, Entry>,
     bytes: i64,
     closed: bool,
-    /// Set while over the cap with nothing evictable, so the warning fires
-    /// once per crossing (Go's `Cache.over`).
+    /// Set while over the cap with nothing evictable, so the warning fires once
+    /// per crossing.
     over: bool,
     next_generation: u64,
 }
@@ -190,10 +189,7 @@ fn disk_default_cap(total: Option<u64>) -> i64 {
         .unwrap_or(DISK_CACHE_MAX)
 }
 
-/// slogValue is `slog`'s text-handler quoting: empty, and any value holding a
-/// space, `=` or `"`, is Go-quoted.
 fn slog_value(value: &str) -> String {
-    // slog's TextHandler value rules, shared with the default logger line.
     crate::transcode::log::text_value(value.as_bytes())
 }
 /// Filesystem magic numbers from linux/magic.h. Some distributions mount /tmp
@@ -204,7 +200,7 @@ const TMPFS_MAGIC: i64 = 0x0102_1994;
 const RAMFS_MAGIC: i64 = 0x8584_58f6;
 
 /// statfs reports the size of the filesystem holding path and whether it is
-/// RAM-backed. Only Linux sets the RAM flag, like Go's statfs_linux.go.
+/// RAM-backed. Only Linux sets the RAM flag.
 #[cfg(unix)]
 fn filesystem_stat(dir: &Path) -> (u64, bool, Option<io::Error>) {
     match rustix::fs::statfs(dir) {
@@ -487,9 +483,7 @@ impl Cache {
     pub fn bytes(&self) -> i64 {
         self.inner.state.lock().unwrap().bytes
     }
-    /// Test hook for Go's direct `c.capBytes` write in
-    /// `TestOverCapWhenAllReferenced`: the cap cannot be lowered through the
-    /// public API.
+    /// The cap cannot be lowered through the public API.
     #[cfg(test)]
     fn set_cap(&self, bytes: i64) {
         self.inner.cap_bytes.store(bytes, Ordering::Relaxed);
@@ -539,8 +533,8 @@ impl Inner {
             match key {
                 Some(k) => self.remove(state, &k),
                 None => {
-                    // A reader must not lose a segment it is using; staying over
-                    // the cap logs once for the crossing, as Go does.
+                    // A reader must not lose a segment it is using; staying
+                    // over the cap logs once for the crossing.
                     if !state.over {
                         state.over = true;
                         self.logger.warn(
@@ -971,7 +965,7 @@ mod tests {
         assert_eq!(mem.inner.cap_bytes.load(Ordering::Relaxed), 7);
     }
 
-    /// Port of `TestStartupLogLine`: the line names the storage, the directory,
+    /// The line names the storage, the directory,
     /// whether the filesystem is RAM-backed and the effective cap.
     #[test]
     fn startup_log_line() {
@@ -1032,7 +1026,7 @@ mod tests {
         }
     }
 
-    /// Port of `TestOverCapWhenAllReferenced`: referenced segments stay, the
+    /// Referenced segments stay, the
     /// cache remains over its cap, and the warning fires once per crossing.
     #[test]
     fn over_cap_when_all_referenced() {

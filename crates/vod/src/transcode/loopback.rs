@@ -1,4 +1,4 @@
-//! Port of `internal/transcode/loopback`: the two halves of one transcode run
+//! The two halves of one transcode run
 //! on 127.0.0.1, the source file ffmpeg reads (GET with Range) and the segments
 //! ffmpeg uploads (PUT). ffmpeg reaches vod only through this listener, so every
 //! byte it reads still goes through File::read_at under the caller's lease, and
@@ -10,11 +10,7 @@
 //! under a process that cannot notice, so connections end only when their run is
 //! unregistered or the server is closed.
 //!
-//! Only a request head is bounded, and by Go's value: `loopback.New` sets
-//! `ReadHeaderTimeout: 10 * time.Second` and leaves ReadTimeout, WriteTimeout
-//! and IdleTimeout zero (`internal/transcode/loopback/loopback.go:88-91`).
-//! hyper's default header bound is 30 s, so the port sets
-//! [`HEADER_READ_TIMEOUT`] explicitly rather than inheriting it.
+//! Only a request head is bounded, see [`HEADER_READ_TIMEOUT`].
 
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -41,8 +37,7 @@ use crate::source::File;
 /// below it; the bound stops a runaway upload from filling the disk.
 pub const MAX_UPLOAD: u64 = 64 << 20;
 
-/// How long a client has to send a request head: Go's `ReadHeaderTimeout`
-/// (`internal/transcode/loopback/loopback.go:90`). Past the head there is no
+/// How long a client has to send a request head. Past the head there is no
 /// read, write or idle timeout at all, because a paused ffmpeg holds both
 /// connections open and cannot answer a timer (see the module docs).
 pub const HEADER_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
@@ -70,9 +65,8 @@ struct Entry {
     inflight: Mutex<usize>,
     inflight_cv: Condvar,
     /// The run's connections, so unregister can close them once no request is
-    /// in flight. Go guards these with the server's `mu`; this port gives the
-    /// list its own mutex. Only `acquire` holds the entries lock and this one at
-    /// the same time, and always in that order; `unregister` and `close` take it
+    /// in flight. Only `acquire` holds the entries lock and this one at the
+    /// same time, and always in that order; `unregister` and `close` take it
     /// with no other lock held.
     conns: Mutex<Option<HashSet<u64>>>,
     once: Mutex<OnceState>,
@@ -144,13 +138,12 @@ fn full(bytes: Vec<u8>) -> BodyBox {
 
 impl Server {
     /// New starts a listener on 127.0.0.1 with an ephemeral port, with the
-    /// default logger (Go's `loopback.New(slog.Default())`).
+    /// default logger.
     pub fn new() -> Result<Server, Error> {
         Server::new_with_logger(crate::transcode::log::Logger::default())
     }
 
-    /// `new` with the embedder's logger: Go's `loopback.New(logger)` logs a
-    /// failing serve loop as `loopback: serve`.
+    /// `new` with the embedder's logger.
     pub fn new_with_logger(logger: crate::transcode::log::Logger) -> Result<Server, Error> {
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0))
             .map_err(|e| Error::new(format!("loopback: listen: {}", e)))?;
@@ -181,10 +174,7 @@ impl Server {
                         return;
                     }
                 };
-                // Go's `http.Server.Serve` retries a temporary accept error with
-                // a 5ms..1s backoff through its error log and returns on a
-                // permanent one, which `loopback.New` logs as `loopback: serve`
-                // and stops accepting. `accept_error` is that branch.
+                // `accept_error` decides between a retry and the end.
                 let mut backoff = std::time::Duration::ZERO;
                 tokio::pin!(stop_rx);
                 loop {
@@ -315,13 +305,10 @@ impl Server {
     }
 }
 
-/// One `TcpListener::accept` failure, as Go's `http.Server.Serve` handles it.
-/// Go retries a *temporary* error (`net.Error.Temporary()`: EINTR, EMFILE,
-/// ENFILE, EAGAIN/EWOULDBLOCK/ETIMEDOUT, and an accept-time ECONNRESET or
-/// ECONNABORTED) with a 5 ms..1 s doubling backoff and logs it through the
-/// server's error log; a permanent error ends `Serve`, which `loopback.New`
-/// reports as `loopback: serve` and stops accepting. Returns the next backoff
-/// to retry after, or `None` when the accept loop must stop.
+/// One `TcpListener::accept` failure. A *temporary* error is logged and retried
+/// with a 5 ms..1 s doubling backoff; a permanent one is logged and ends the
+/// loop. Returns the next backoff to retry after, or `None` when the accept
+/// loop must stop.
 fn accept_error(
     backoff: std::time::Duration,
     error: &std::io::Error,
@@ -341,7 +328,6 @@ fn accept_error(
     } else {
         (backoff * 2).min(std::time::Duration::from_secs(1))
     };
-    // Go writes this through ErrorLog, not slog: one text line, no attrs.
     logger.error(
         &format!("http: Accept error: {text}; retrying in {next:?}"),
         "",
@@ -349,10 +335,8 @@ fn accept_error(
     Some(next)
 }
 
-/// Go's `net.Error.Temporary()` for an accept error (see [`accept_error`]).
-/// The Unix errno checks are the ones `syscall.Errno.Temporary` makes; a
-/// platform without a temporary/permanent split falls back to the portable
-/// `ErrorKind` words.
+/// Whether an accept error can go away (see [`accept_error`]). A platform
+/// without these errno values falls back to the portable `ErrorKind` words.
 fn temporary_accept_error(error: &std::io::Error) -> bool {
     use std::io::ErrorKind;
     if matches!(
@@ -471,8 +455,8 @@ async fn serve_connection(stream: tokio::net::TcpStream, conn_id: u64, state: Ar
     });
     let _ = hyper::server::conn::http1::Builder::new()
         .title_case_headers(true)
-        // Go's ReadHeaderTimeout needs hyper's timer, which only hyper-util's
-        // TokioTimer supplies (`hyper` alone has no runtime clock).
+        // `header_read_timeout` needs a timer; `hyper` alone has no runtime
+        // clock.
         .timer(hyper_util::rt::TokioTimer::new())
         .header_read_timeout(HEADER_READ_TIMEOUT)
         .serve_connection(io, service)
@@ -748,8 +732,8 @@ impl Read for BodyReader {
     }
 }
 
-/// A single byte range from a Range header, mirroring Go's parseRange for the
-/// forms ServeContent accepts. None means ignore; Err means unsatisfiable.
+/// A single byte range from a Range header. None means ignore; Err means
+/// unsatisfiable.
 fn single_range(header: &str, len: u64) -> Option<Result<(u64, u64), ()>> {
     if len == 0 {
         return Some(Err(()));
@@ -786,8 +770,6 @@ fn single_range(header: &str, len: u64) -> Option<Result<(u64, u64), ()>> {
 
 #[cfg(test)]
 mod tests {
-    // Tests use a tiny direct HTTP/1.1 client so that range, chunked and
-    // streaming behaviour is visible; the Go tests use net/http.
     use super::*;
     use std::io::Write as _;
     use std::sync::Mutex as StdMutex;
@@ -1092,13 +1074,9 @@ mod tests {
 
     #[test]
     fn test_no_timeouts_except_header() {
-        // Go's TestNoTimeoutsExceptHeader asserts the server config
-        // (`ReadTimeout/WriteTimeout/IdleTimeout == 0`, `ReadHeaderTimeout ==
-        // 10s`); hyper exposes no getter, so the port checks the behaviour that
-        // config buys: a head that arrives in pieces over more than a second is
-        // still served, because only the header read is bounded and by 10 s.
-        // The 10 s value itself is [`HEADER_READ_TIMEOUT`], used directly by the
-        // connection builder above.
+        // hyper exposes no getter for its timeouts, so this checks the
+        // behaviour: a head that arrives in pieces over more than a second is
+        // still served.
         let s = server();
         let (run, _u) = register_bytes(&s, b"x".to_vec());
         let path = run.input_url.strip_prefix(&s.addr_url()).unwrap();
@@ -1371,17 +1349,9 @@ mod tests {
         unregister_handle.join().unwrap();
     }
 
-    /// The test Go has (`loopback_test.go:470`): a registered run's connection
-    /// that is sitting idle is closed by `Close`. Go then also dials the closed
-    /// listener's address and fails on a successful connect; that half is not
-    /// ported, because it asserts on machine-wide socket state rather than on
-    /// this server: `Close` releases an ephemeral port that a parallel test in
-    /// the same process can be handed immediately, and the connect then lands on
-    /// *that* listener and gets a reset (observed ~2 in 12 runs of the transcode
-    /// tests, which is the intermittent failure this test used to show). What
-    /// replaces it is deterministic and is what the test's name claims: the idle
-    /// connection the server had accepted is closed, and the accept loop — the
-    /// only owner of the listening socket — has exited.
+    /// `close` closes a registered run's idle connection, and the accept loop,
+    /// the only owner of the listening socket, has exited. The test does not
+    /// dial the old address: a parallel test can get the same port at once.
     #[test]
     fn test_close_closes_idle_connections() {
         let s = server();
@@ -1416,7 +1386,6 @@ mod tests {
         );
         assert!(s.state.closed.load(Ordering::SeqCst));
         assert!(s.state.entries.lock().unwrap().is_empty());
-        // A run registered after Close is refused, as Go's Register is.
         let (late, unregister) = register_bytes(&s, b"x".to_vec());
         assert!(late.input_url.is_empty() && late.output_base.is_empty());
         unregister();
@@ -1625,8 +1594,7 @@ mod tests {
             let error = Error::from_raw_os_error(errno.raw_os_error());
             assert!(temporary_accept_error(&error), "{error:?}");
         }
-        // A closed listener ("use of closed network connection") and any other
-        // OS error end Serve in Go.
+        // Any other OS error ends the loop.
         for error in [
             Error::from(ErrorKind::PermissionDenied),
             Error::from(ErrorKind::InvalidInput),
@@ -1640,15 +1608,14 @@ mod tests {
         let (logger, lines) = capture_logger();
         let addr: SocketAddr = "127.0.0.1:43210".parse().unwrap();
         // A temporary error doubles the backoff and is retried, logged as one
-        // Error text line (Go's http: Accept error through ErrorLog).
+        // Error line.
         let mut backoff = Duration::ZERO;
         for want in [5, 10, 20] {
             let error = std::io::Error::from(std::io::ErrorKind::WouldBlock);
             backoff = accept_error(backoff, &error, addr, &logger).unwrap();
             assert_eq!(backoff, Duration::from_millis(want));
         }
-        // A permanent error is logged as loopback: serve with Go's OpError text
-        // and stops the loop (None).
+        // A permanent error is logged and stops the loop (None).
         let error = std::io::Error::from(std::io::ErrorKind::PermissionDenied);
         assert!(accept_error(backoff, &error, addr, &logger).is_none());
         let lines = lines.lock().unwrap();

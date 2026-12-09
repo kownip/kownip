@@ -1,27 +1,17 @@
 //! A small level-plus-message logger shared by the engine and the transcode
 //! stack.
 //!
-//! Go's packages take a `*slog.Logger`; the port passes this sink type instead,
-//! because the crate has no slog dependency. [`Logger::default`] is Go's
-//! `slog.Default()`: a `slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
-//! Level: slog.LevelInfo})`, so Debug records are filtered out and the line is
+//! [`Logger::default`] writes lines at Info and above to stderr, as
 //! `time=<RFC3339 millis in the local zone> level=INFO msg="…" key=value …`.
-//! [`Logger::text`] takes another threshold.
-//! [`Logger::discard`] is the explicit "drop every line" sink
-//! (`slog.New(slog.NewTextHandler(io.Discard, nil))`).
+//! [`Logger::text`] takes another threshold, and [`Logger::discard`] drops
+//! every line.
 //!
-//! Embedders that want Go's exact bytes inject their own sink through
-//! [`Logger::new`]. That sink keeps the original contract: it receives the
-//! level name (`DEBUG`, `INFO`, `WARN`) and one preformatted string holding the
-//! message and, after one space, the attributes. It is not level-filtered, and
-//! it is not reformatted by this module — a sink that wraps a `slog.Logger`
-//! parses the pair itself, exactly as before the default format changed.
+//! An embedder gives its own sink to [`Logger::new`]. It receives every line:
+//! the level name (`DEBUG`, `INFO`, `WARN`) and one string with the message
+//! and, after one space, the attributes.
 //!
 //! The attribute helpers ([`attr`], [`attr_bytes`], [`attr_int`],
-//! [`attr_bool`], [`attr_duration`]) produce slog `TextHandler` pairs: the
-//! value is quoted with Go's `strconv.Quote` only when slog's `needsQuoting`
-//! says so. `text_line_at` is the default handler's formatter, kept separate
-//! so a test can pin it with a fixed time and zone.
+//! [`attr_bool`], [`attr_duration`]) quote a value only when it needs it.
 use std::ffi::OsStr;
 use std::os::unix::ffi::OsStrExt;
 use std::sync::Arc;
@@ -60,8 +50,7 @@ impl Level {
 
 #[derive(Clone)]
 enum Sink {
-    /// Go's default `TextHandler` on stderr at Info: the same shape, the same
-    /// threshold.
+    /// Lines at `level` and above on stderr.
     Text { level: Level },
     /// An embedder's handler: every level, message and attributes as one pair.
     Custom(Arc<dyn Fn(&str, &str) + Send + Sync>),
@@ -75,7 +64,7 @@ pub struct Logger {
 }
 
 impl Default for Logger {
-    /// `slog.Default()`: `time=… level=INFO msg=…` on stderr, Debug dropped.
+    /// Info and above on stderr.
     fn default() -> Logger {
         Logger::text(Level::Info)
     }
@@ -92,24 +81,20 @@ impl std::fmt::Debug for Logger {
 }
 
 impl Logger {
-    /// An embedder's handler. It sees every level (Go's handler decides its own
-    /// filtering through `Enabled`) and one string: the message, then a space
-    /// and the attributes when there are any.
+    /// An embedder's handler. It sees every level and one string: the message,
+    /// then a space and the attributes when there are any.
     pub fn new(sink: Arc<dyn Fn(&str, &str) + Send + Sync>) -> Logger {
         Logger {
             sink: Sink::Custom(sink),
         }
     }
-    /// Go's `slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{
-    /// Level: level}))`: one line per record at or above `level`, with a local
-    /// RFC3339 millisecond timestamp, the level name, the quoted message and
-    /// the attribute pairs.
+    /// One line on stderr per record at or above `level`.
     pub fn text(level: Level) -> Logger {
         Logger {
             sink: Sink::Text { level },
         }
     }
-    /// A logger that drops every line, like `slog.New(slog.NewTextHandler(io.Discard, nil))`.
+    /// A logger that drops every line.
     pub fn discard() -> Logger {
         Logger {
             sink: Sink::Discard,
@@ -149,10 +134,8 @@ impl Logger {
     }
 }
 
-/// One default-handler line. The shape is slog's `TextHandler`: `time=…
-/// level=… msg=…` then ` key=value` for each attribute, already formatted by
-/// the callers' [`attr`] helpers. `offset_secs` is the local zone offset at
-/// `now`; Go prints `time.Now()` in `time.Local`.
+/// One line of the default handler. The callers' [`attr`] helpers already
+/// formatted the attributes. `offset_secs` is the local zone offset at `now`.
 pub(crate) fn text_line_at(
     level: &str,
     message: &str,
@@ -173,9 +156,8 @@ pub(crate) fn text_line_at(
     line
 }
 
-/// slog's `TextHandler` time: RFC3339 with millisecond precision, in the
-/// process's local zone (Go's `time.Now()`). A zero offset prints `Z`, exactly
-/// as `time.RFC3339Nano`'s `Z07:00` format does.
+/// RFC3339 with millisecond precision, in the process's local zone. A zero
+/// offset prints `Z`.
 fn format_time(t: &crate::gotime::Time, offset_secs: i32) -> String {
     format_rfc3339_millis(t.unix(), t.nanosecond(), offset_secs)
 }
@@ -207,23 +189,23 @@ pub fn text_value(value: &[u8]) -> String {
     }
 }
 
-/// One `key=value` slog attribute with a string value.
+/// One `key=value` attribute with a string value.
 pub fn attr(key: &str, value: &str) -> String {
     attr_bytes(key, value.as_bytes())
 }
 
-/// One `key=value` slog attribute with an arbitrary byte string (a non-UTF-8
-/// source ID is a real value on Unix).
+/// One `key=value` attribute with an arbitrary byte string (a non-UTF-8 source
+/// ID is a real value on Unix).
 pub fn attr_bytes(key: &str, value: &[u8]) -> String {
     format!("{key}={}", text_value(value))
 }
 
-/// One `key=value` slog attribute with an integer value (never quoted).
+/// One `key=value` attribute with an integer value (never quoted).
 pub fn attr_int(key: &str, value: i64) -> String {
     format!("{key}={value}")
 }
 
-/// One `key=value` slog attribute with a boolean value (never quoted).
+/// One `key=value` attribute with a boolean value (never quoted).
 pub fn attr_bool(key: &str, value: bool) -> String {
     format!("{key}={value}")
 }
@@ -236,10 +218,8 @@ pub fn attr_duration(key: &str, value: Duration) -> String {
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
-    // Go's slog.Default() is a TextHandler on stderr at LevelInfo: Debug
-    // records never reach the handler, Info/Warn/Error do. The prefix and the
-    // attribute pairs match slog's text format; the local zone comes from the
-    // process, so the tests pin the formatter with an explicit offset.
+    // The local zone comes from the process, so the tests pin the formatter
+    // with an explicit offset.
     use super::{format_rfc3339_millis, text_line_at, text_value, Level};
 
     #[test]
@@ -311,8 +291,7 @@ mod tests {
     #[test]
     fn default_time_is_rfc3339_with_milliseconds() {
         assert_eq!(format_rfc3339_millis(0, 0, 0), "1970-01-01T00:00:00.000Z");
-        // Milliseconds are truncated, never rounded (slog adds 100µs and drops
-        // the 4th digit).
+        // Milliseconds are truncated, never rounded.
         assert_eq!(
             format_rfc3339_millis(0, 123_456_789, 0),
             "1970-01-01T00:00:00.123Z"
@@ -331,8 +310,7 @@ mod tests {
             "2024-02-29T00:00:00.000Z"
         );
         assert_eq!(format_rfc3339_millis(-1, 0, 0), "1969-12-31T23:59:59.000Z");
-        // Go formats a local time with its offset (`Z07:00`), including a
-        // negative half-hour zone and a day rollover.
+        // A negative half-hour zone and a day rollover.
         assert_eq!(
             format_rfc3339_millis(1_700_000_000, 123_456_789, 7200),
             "2023-11-15T00:13:20.123+02:00"
@@ -345,9 +323,8 @@ mod tests {
             format_rfc3339_millis(0, 0, 3600),
             "1970-01-01T01:00:00.000+01:00"
         );
-        // The civil-date helpers are inverses (a Go time.Time can be any year);
-        // the round trip itself lives in `localtime`, and this pins a few
-        // calendar answers through the shared helper.
+        // The round trip itself lives in `localtime`; this pins a few calendar
+        // answers.
         for (unix, offset, want) in [
             (0, 0, (1970, 1, 1, 0, 0, 0)),
             (1_709_164_800, 0, (2024, 2, 29, 0, 0, 0)),
