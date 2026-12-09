@@ -13245,7 +13245,7 @@ components:
             served. The address is the HTTPS port of the same host when the
             host is in the certificate or is the server's own IP address, else
             the public URL when it is https; a request for any other host is
-            `421`. `/x/` links (file links of other apps, `.strm` files) are served on the plain port and are not redirected. `/dav` on the plain port is refused with `403 dav_needs_https`, redirect or not (see `getDavLibraryFile`). No
+            `421`. `/x/` links (file links of other apps, `.strm` files) are served on the plain port and are not redirected. `/dav` on the plain port is refused with `403 dav_needs_https`, redirect or not (see `getDavLibraryFile`); a client that sends its WebDAV credentials before it is asked (rclone, Finder with saved credentials) has already sent them over plain HTTP when it gets that 403. A trusted proxy on another computer reaches the server over plain HTTP. No
             effect while HTTPS is off. Default `false`. Applies after a restart.
         KOWNIP_SERVER_WEB_DIR:
           type: [string, "null"]
