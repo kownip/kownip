@@ -12,7 +12,7 @@ import { findNext } from './upNext'
 import { watchChanged } from '../changed'
 import { UpNextPrompt } from './UpNextPrompt'
 import { clampBox, heightOf, sizeIndex, sizes, type Box } from './mini'
-import { luminance, scrimFor } from './scrim'
+import { useScrim } from './useScrim'
 import { attachPlayback } from './engine'
 import { PREPARING_TEXT, PrepareAborted, PrepareTimeout, startWhenPrepared } from './preparing'
 import { mediaFailure, type PlaybackFailure } from './mediaError'
@@ -82,53 +82,6 @@ function Btn({ label, onClick, className = '', ping, tip, disabled, on, children
       {tip && <span className="pl-tip" aria-hidden="true" data-material="tip">{label}</span>}
     </button>
   )
-}
-
-/** Sets `--pl-scrim` on each glass button from the picture right behind it, a few times a second while the controls
-    show: a bright or loud picture gets a darker pane under the glass, a dark one keeps the floor. A picture the page
-    may not read (a cross-origin stream) leaves the CSS default in place. */
-function useScrim(video: RefObject<HTMLVideoElement | null>, root: RefObject<HTMLDivElement | null>, on: boolean) {
-  useEffect(() => {
-    if (!on) return
-    const W = 64, H = 36
-    const canvas = document.createElement('canvas')
-    canvas.width = W; canvas.height = H
-    const ctx = canvas.getContext('2d', { willReadFrequently: true })
-    if (!ctx) return
-    let skippedHighResolution = false
-    const measure = () => {
-      const v = video.current, host = root.current
-      if (!v || !host || v.readyState < 2 || !v.videoWidth) return
-      // Safari can spend hundreds of milliseconds reading back a 4K video frame even into a tiny canvas.
-      // Keep the CSS scrim instead of blocking player controls on high-resolution video.
-      if (v.videoWidth * v.videoHeight > 1920 * 1080) {
-        if (!skippedHighResolution) host.querySelectorAll<HTMLElement>('.pl-btn').forEach((el) => el.style.removeProperty('--pl-scrim'))
-        skippedHighResolution = true
-        return
-      }
-      skippedHighResolution = false
-      try { ctx.drawImage(v, 0, 0, W, H) } catch { return }
-      let px: Uint8ClampedArray
-      try { px = ctx.getImageData(0, 0, W, H).data } catch { return }
-      // The picture sits letterboxed inside the element (object-fit: contain); find where.
-      const box = v.getBoundingClientRect()
-      const k = Math.min(box.width / v.videoWidth, box.height / v.videoHeight)
-      const pw = v.videoWidth * k, ph = v.videoHeight * k
-      const pl = box.left + (box.width - pw) / 2, pt = box.top + (box.height - ph) / 2
-      host.querySelectorAll<HTMLElement>('.pl-btn').forEach((el) => {
-        const r = el.getBoundingClientRect()
-        const x0 = Math.max(0, Math.floor(((r.left - pl) / pw) * W)), x1 = Math.min(W, Math.ceil(((r.right - pl) / pw) * W))
-        const y0 = Math.max(0, Math.floor(((r.top - pt) / ph) * H)), y1 = Math.min(H, Math.ceil(((r.bottom - pt) / ph) * H))
-        let sum = 0, n = 0
-        for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const i = (y * W + x) * 4; sum += luminance(px[i]!, px[i + 1]!, px[i + 2]!); n++ }
-        // Off the picture (the black bars) is dark: leave the floor.
-        el.style.setProperty('--pl-scrim', String(scrimFor(n ? sum / n : 0)))
-      })
-    }
-    measure()
-    const t = window.setInterval(measure, 250)
-    return () => window.clearInterval(t)
-  }, [video, root, on])
 }
 
 /** Keeps the controls the same physical size when the browser zoom changes: `--pl-ui` is the pixel density the page

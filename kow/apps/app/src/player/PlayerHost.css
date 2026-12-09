@@ -18,7 +18,7 @@
 
 /* ---- the glass buttons ---- */
 @property --pl-scrim { syntax: '<number>'; inherits: false; initial-value: 0.22; }
-/* Black under the glass fill, set per button from the picture behind it (PlayerHost useScrim). */
+/* Black under the glass fill, set per button from the picture behind it (useScrim). */
 .pl-btn[data-material="control"] {
   --pl-scrim: 0.22; transition: --pl-scrim var(--dur-slow) var(--ease-soft), transform var(--dur-fast) var(--ease-elastic), scale var(--dur-base) var(--ease-overshoot);
   background: linear-gradient(color-mix(in srgb, var(--ground) calc(var(--pl-scrim) * 100%), transparent), color-mix(in srgb, var(--ground) calc(var(--pl-scrim) * 100%), transparent)),

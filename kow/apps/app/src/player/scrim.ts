@@ -17,3 +17,22 @@ export function scrimFor(l: number): number {
   if (!(l > LIMIT)) return FLOOR
   return Math.min(CEIL, Math.max(FLOOR, 1 - (LIMIT / l) ** (1 / 2.2)))
 }
+
+/** The picture is read into a canvas of this size. */
+export const GRID = { w: 64, h: 36 }
+
+export interface Picture { px: Uint8ClampedArray; w: number; h: number }
+type Edges = Pick<DOMRectReadOnly, 'left' | 'top' | 'right' | 'bottom'>
+
+/** The scrim for a button at `button`, from the mean luminance of the cells behind it. The picture sits letterboxed inside
+    the video element at `box` (object-fit: contain). Off the picture (the black bars) is dark: the floor. */
+export function scrimAt({ px, w, h }: Picture, box: DOMRectReadOnly, button: Edges): number {
+  const k = Math.min(box.width / w, box.height / h)
+  const pw = w * k, ph = h * k
+  const pl = box.left + (box.width - pw) / 2, pt = box.top + (box.height - ph) / 2
+  const x0 = Math.max(0, Math.floor(((button.left - pl) / pw) * GRID.w)), x1 = Math.min(GRID.w, Math.ceil(((button.right - pl) / pw) * GRID.w))
+  const y0 = Math.max(0, Math.floor(((button.top - pt) / ph) * GRID.h)), y1 = Math.min(GRID.h, Math.ceil(((button.bottom - pt) / ph) * GRID.h))
+  let sum = 0, n = 0
+  for (let y = y0; y < y1; y++) for (let x = x0; x < x1; x++) { const i = (y * GRID.w + x) * 4; sum += luminance(px[i]!, px[i + 1]!, px[i + 2]!); n++ }
+  return scrimFor(n ? sum / n : 0)
+}
