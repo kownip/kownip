@@ -1,16 +1,19 @@
-import { useEffect } from 'react'
+import { StrictMode, useEffect } from 'react'
 import { afterEach, expect, test, vi } from 'vitest'
 import { act, cleanup, render, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { LOUNGE_KEYS } from '../queries/lounges'
 import { LoungeRoot, useLoungeSession, type LoungeSession } from './session'
+import { makeLounge } from './testing'
+import { LoungeContext, type Lounge } from './useLounge'
 
 const auth = vi.hoisted(() => ({ state: { status: 'signedIn', user: { id: 1 } } as unknown }))
-const provider = vi.hoisted(() => ({ url: null as string | null, onUnauthenticated: undefined as undefined | (() => void) }))
+const provider = vi.hoisted(() => ({ url: null as string | null, urls: [] as (string | null)[], onUnauthenticated: undefined as undefined | (() => void) }))
 vi.mock('@kow/shared', async (orig) => ({ ...(await orig<object>()), useAuth: () => ({ state: auth.state }) }))
 vi.mock('./LoungeProvider', () => ({
   LoungeProvider: (p: { url: string | null; onUnauthenticated?: () => void; children: React.ReactNode }) => {
     provider.url = p.url
+    if (provider.urls.at(-1) !== p.url) provider.urls.push(p.url)
     provider.onUnauthenticated = p.onUnauthenticated
     return <>{p.children}</>
   },
@@ -23,7 +26,7 @@ const client = new QueryClient()
 const tree = () => <QueryClientProvider client={client}><LoungeRoot><Probe /></LoungeRoot></QueryClientProvider>
 const signedIn = (id: number) => ({ status: 'signedIn', user: { id } })
 
-afterEach(() => { cleanup(); auth.state = signedIn(1); provider.url = null; client.clear() })
+afterEach(() => { cleanup(); auth.state = signedIn(1); provider.url = null; provider.urls = []; client.clear() })
 
 test('a room does not outlive its user: sign-out and another sign-in leave no room, socket or cached room', () => {
   auth.state = signedIn(1)
@@ -114,5 +117,49 @@ test('signed out, nothing is asked and nothing is entered', async () => {
   await new Promise((r) => setTimeout(r, 30))
   expect(session.entered ?? null).toBeNull()
   expect(fetch).not.toHaveBeenCalled()
+  vi.unstubAllGlobals()
+})
+
+test("another user never enters the room that the last user's cached answer names", async () => {
+  member(null)
+  const view = render(tree())
+  await waitFor(() => expect(fetch).toHaveBeenCalled())
+  act(() => session.exit())
+  auth.state = signedIn(2)
+  client.setQueryData(LOUNGE_KEYS.current, { id: 'r1', code: 'C', name: 'weebers', item: null })
+  view.rerender(tree())
+  await new Promise((r) => setTimeout(r, 30))
+  expect(session.entered).toBeNull()
+  expect(provider.urls).toEqual([null])
+  vi.unstubAllGlobals()
+})
+
+test('strict mode: the room is entered once and its socket address stays', async () => {
+  member({ id: 'r1' })
+  const view = render(<StrictMode>{tree()}</StrictMode>)
+  await waitFor(() => expect(session.entered).toEqual({ id: 'r1', auto: true }))
+  view.rerender(<StrictMode>{tree()}</StrictMode>)
+  await new Promise((r) => setTimeout(r, 30))
+  expect(provider.urls).toEqual([null, expect.stringContaining('/lounges/r1/ws')])
+  vi.unstubAllGlobals()
+})
+
+test('a room that closes says its farewell once and ends the session', async () => {
+  member(null)
+  const asked = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith('/lounges/current')).length
+  const room = (value: Lounge) => <LoungeContext.Provider value={value}>{tree()}</LoungeContext.Provider>
+  const view = render(room(makeLounge()))
+  act(() => session.enter({ id: 'r1' }))
+  const closed = { kind: 'ended', reason: 'host_ended' } as const
+  view.rerender(room(makeLounge({ closed })))
+  expect(session.farewell).toBe('The room ended.')
+  expect(session.entered).toBeNull()
+  await waitFor(() => expect(asked()).toBeGreaterThan(0))
+  act(() => session.clearFarewell())
+  view.rerender(room(makeLounge({ closed })))
+  view.rerender(room(makeLounge({ closed })))
+  expect(session.farewell).toBeNull()
+  view.rerender(room(makeLounge({ closed: { kind: 'removed', reason: 'kicked' } })))
+  expect(session.farewell).toBe('You were removed from the room.')
   vi.unstubAllGlobals()
 })
