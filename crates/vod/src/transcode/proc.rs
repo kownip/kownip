@@ -552,6 +552,9 @@ mod tests {
     use super::*;
     use std::path::PathBuf;
 
+    /// Only ends a test that hangs. No result may depend on its value.
+    const SAFETY_NET: Duration = Duration::from_secs(120);
+
     fn helper_argv(mode: &str, args: &[&str]) -> Vec<String> {
         // The Go test binary re-executes itself; a shell script plays the same
         // fake ffmpeg here. The behaviours (exit code, flood, ignore or handle
@@ -572,7 +575,10 @@ mod tests {
                  echo orphan >&2 || { echo closed > \"$1\"; exit; }; i=$((i+1)); sleep 0.05; \
                  done) & echo leader >&2; exit 0"
                 .to_string(),
-            "orphan-silent" => "sleep 1000 & echo $! > \"$1\"; echo leader >&2; exit 0".to_string(),
+            // The leader exits when the test creates the file "$2".
+            "orphan-silent" => "sleep 1000 & echo $! > \"$1\"; echo leader >&2; \
+                 until [ -e \"$2\" ]; do sleep 0.05; done; exit 0"
+                .to_string(),
             _ => panic!("unknown helper mode {}", mode),
         };
         let mut argv = vec![
@@ -609,25 +615,50 @@ mod tests {
         inner
     }
 
-    fn wait_within(p: &Arc<dyn Process>, d: Duration) -> Option<Error> {
+    fn wait_within(p: &Arc<dyn Process>) -> Option<Error> {
         let (tx, rx) = std::sync::mpsc::channel();
         let p2 = p.clone();
         std::thread::spawn(move || {
             let _ = tx.send(p2.wait());
         });
-        match rx.recv_timeout(d) {
+        match rx.recv_timeout(SAFETY_NET) {
             Ok(e) => e,
-            Err(_) => panic!("process {} still running after {:?}", p.pid(), d),
+            Err(_) => panic!("process {} still running after {:?}", p.pid(), SAFETY_NET),
         }
     }
 
-    fn wait_for(d: Duration, what: &str, mut ok: impl FnMut() -> bool) {
-        let deadline = Instant::now() + d;
+    fn wait_for(what: &str, mut ok: impl FnMut() -> bool) {
+        let deadline = Instant::now() + SAFETY_NET;
         while !ok() {
             if Instant::now() > deadline {
-                panic!("timed out after {:?} waiting for {}", d, what);
+                panic!("timed out after {:?} waiting for {}", SAFETY_NET, what);
             }
             std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// The signal that ended the process.
+    fn end_signal(p: &Arc<dyn Process>) -> Option<i32> {
+        wait_within(p)?.downcast_ref::<ExitError>()?.signaled()
+    }
+
+    fn read_pid(file: &std::path::Path) -> i32 {
+        let mut pid = None;
+        wait_for("the pid file", || {
+            pid = std::fs::read_to_string(file)
+                .ok()
+                .filter(|s| s.ends_with('\n'))
+                .and_then(|s| s.trim().parse().ok());
+            pid.is_some()
+        });
+        pid.unwrap()
+    }
+
+    struct KillOnDrop(i32);
+
+    impl Drop for KillOnDrop {
+        fn drop(&mut self) {
+            let _ = rustix::process::kill_process(Pid::from_raw(self.0).unwrap(), Signal::KILL);
         }
     }
 
@@ -645,7 +676,7 @@ mod tests {
         // the shared child pool for the test's whole body.
         let _slot = crate::test_support::child_slot();
         let p = start_helper("exit", &["0"]);
-        assert!(wait_within(&p, Duration::from_secs(10)).is_none());
+        assert!(wait_within(&p).is_none());
         assert!(p.wait().is_none());
         assert!(
             p.stderr_tail().contains("fake ffmpeg: exiting"),
@@ -660,7 +691,7 @@ mod tests {
         // the shared child pool for the test's whole body.
         let _slot = crate::test_support::child_slot();
         let p = start_helper("exit", &["3"]);
-        let err = wait_within(&p, Duration::from_secs(10)).expect("want an error");
+        let err = wait_within(&p).expect("want an error");
         let ee = err
             .downcast_ref::<ExitError>()
             .expect("want *exec.ExitError");
@@ -675,16 +706,8 @@ mod tests {
         // the shared child pool for the test's whole body.
         let _slot = crate::test_support::child_slot();
         let p = start_helper("sleep", &[]);
-        let start = Instant::now();
-        p.stop(Duration::from_secs(10)).unwrap();
-        // SIGTERM ends a plain process at once. Taking near the 10 s grace
-        // would mean the signal was not delivered and only SIGKILL ended it.
-        assert!(
-            start.elapsed() <= Duration::from_secs(5),
-            "Stop took {:?}, want SIGTERM to end the process at once",
-            start.elapsed()
-        );
-        assert!(wait_within(&p, Duration::from_secs(1)).is_some());
+        p.stop(SAFETY_NET).unwrap();
+        assert_eq!(end_signal(&p), Some(Signal::TERM.as_raw()));
     }
 
     #[test]
@@ -693,7 +716,7 @@ mod tests {
         // the shared child pool for the test's whole body.
         let _slot = crate::test_support::child_slot();
         let p = start_helper("ignore-term", &[]);
-        wait_for(Duration::from_secs(10), "helper to ignore SIGTERM", || {
+        wait_for("helper to ignore SIGTERM", || {
             p.stderr_tail().contains("ready")
         });
         let start = Instant::now();
@@ -703,7 +726,7 @@ mod tests {
             "Stop returned after {:?}, before the 200ms grace ended",
             start.elapsed()
         );
-        assert!(wait_within(&p, Duration::from_secs(1)).is_some());
+        assert_eq!(end_signal(&p), Some(Signal::KILL.as_raw()));
         assert!(!alive(p.pid()), "pid {} still exists after Stop", p.pid());
     }
 
@@ -729,32 +752,24 @@ mod tests {
         // the shared child pool for the test's whole body.
         let _slot = crate::test_support::child_slot();
         let p = start_helper("handle-term", &[]);
-        wait_for(
-            Duration::from_secs(10),
-            "helper to install its SIGTERM handler",
-            || p.stderr_tail().contains("ready"),
-        );
+        wait_for("helper to install its SIGTERM handler", || {
+            p.stderr_tail().contains("ready")
+        });
         if CAN_PAUSE {
             p.pause().unwrap();
             // The handler cannot run while the process is stopped, so the
             // SIGTERM is only acted on after SIGCONT.
-            let start = Instant::now();
-            p.stop(Duration::from_secs(5)).unwrap();
-            assert!(
-                start.elapsed() < Duration::from_secs(4),
-                "Stop while paused took {:?}, want SIGCONT then SIGTERM to end it at once",
-                start.elapsed()
-            );
+            p.stop(SAFETY_NET).unwrap();
             assert!(
                 p.stderr_tail().contains("handled SIGTERM"),
                 "StderrTail = {:?}, want the handler to have run",
                 p.stderr_tail()
             );
-            assert!(wait_within(&p, Duration::from_secs(1)).is_none());
+            assert!(wait_within(&p).is_none());
         } else {
             assert!(p.pause().unwrap_err().is(&ERR_PAUSE_UNSUPPORTED));
             p.stop(Duration::from_secs(1)).unwrap();
-            assert!(wait_within(&p, Duration::from_secs(1)).is_some());
+            assert!(wait_within(&p).is_some());
         }
     }
 
@@ -764,7 +779,7 @@ mod tests {
         // the shared child pool for the test's whole body.
         let _slot = crate::test_support::child_slot();
         let p = start_helper("flood", &[]);
-        assert!(wait_within(&p, Duration::from_secs(10)).is_none());
+        assert!(wait_within(&p).is_none());
         let want = format!("{}END\n", "x".repeat(TAIL_SIZE - 4));
         assert_eq!(
             p.stderr_tail(),
@@ -783,28 +798,10 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let pid_file: PathBuf = dir.path().join("pid");
         let p = start_helper("grandchild", &[pid_file.to_str().unwrap()]);
-        let mut gpid = 0;
-        wait_for(
-            Duration::from_secs(10),
-            "grandchild pid file",
-            || match std::fs::read_to_string(&pid_file) {
-                Ok(s) => match s.trim().parse::<i32>() {
-                    Ok(n) => {
-                        gpid = n;
-                        true
-                    }
-                    Err(_) => false,
-                },
-                Err(_) => false,
-            },
-        );
+        let gpid = read_pid(&pid_file);
         p.stop(Duration::from_millis(200)).unwrap();
         // The grandchild is reparented to init, which reaps it, so allow a moment.
-        wait_for(
-            Duration::from_secs(5),
-            &format!("grandchild {} to die", gpid),
-            || !alive(gpid),
-        );
+        wait_for(&format!("grandchild {} to die", gpid), || !alive(gpid));
     }
 
     #[test]
@@ -827,26 +824,22 @@ mod tests {
     fn test_orphan_holding_stderr_ends_after_wait_delay() {
         let _slot = crate::test_support::child_slot();
         let dir = tempfile::tempdir().unwrap();
-        let pid_file = dir.path().join("pid");
-        let start = Instant::now();
-        let inner = start_inner_argv(&helper_argv("orphan-silent", &[pid_file.to_str().unwrap()]));
-        let process = RealProcess {
+        let (pid_file, go) = (dir.path().join("pid"), dir.path().join("go"));
+        let inner = start_inner_argv(&helper_argv(
+            "orphan-silent",
+            &[pid_file.to_str().unwrap(), go.to_str().unwrap()],
+        ));
+        let orphan = KillOnDrop(read_pid(&pid_file));
+        let process: Arc<dyn Process> = Arc::new(RealProcess {
             inner: inner.clone(),
-        };
-        assert!(process.wait().is_none());
+        });
+        let start = Instant::now();
+        std::fs::write(&go, "").unwrap();
+        assert!(wait_within(&process).is_none());
         let took = start.elapsed();
-        let orphan: i32 = std::fs::read_to_string(&pid_file)
-            .unwrap()
-            .trim()
-            .parse()
-            .unwrap();
-        let _ = rustix::process::kill_process(Pid::from_raw(orphan).unwrap(), Signal::KILL);
-        assert!(
-            took >= WAIT_DELAY && took < WAIT_DELAY + Duration::from_secs(2),
-            "Wait took {:?}, want about {:?}",
-            took,
-            WAIT_DELAY
-        );
+        // The orphan still holds stderr, so only the delay can have ended Wait.
+        assert!(alive(orphan.0), "the orphan ended before Wait did");
+        assert!(took >= WAIT_DELAY, "Wait took only {took:?}");
         assert!(
             process.stderr_tail().ends_with("leader\n"),
             "StderrTail = {:?}",
@@ -866,15 +859,11 @@ mod tests {
         let process = RealProcess { inner };
         assert!(process.wait().is_none());
         assert!(process.stderr_tail().contains("leader\n"));
-        wait_for(Duration::from_secs(10), "stderr to be closed", || {
-            closed.exists()
-        });
+        wait_for("stderr to be closed", || closed.exists());
         drop(process);
-        wait_for(
-            Duration::from_secs(10),
-            "the reader thread to release inner",
-            || weak.upgrade().is_none(),
-        );
+        wait_for("the reader thread to release inner", || {
+            weak.upgrade().is_none()
+        });
     }
 
     #[test]
@@ -893,7 +882,7 @@ mod tests {
             )
             .unwrap();
         cancel.cancel();
-        assert!(wait_within(&p, Duration::from_secs(10)).is_some());
+        assert!(wait_within(&p).is_some());
     }
 
     #[test]
@@ -908,7 +897,7 @@ mod tests {
         std::thread::sleep(Duration::from_millis(100));
         assert!(alive(process.pid()), "child died with its caller thread");
         process.stop(Duration::from_secs(1)).unwrap();
-        assert!(wait_within(&process, Duration::from_secs(10)).is_some());
+        assert!(wait_within(&process).is_some());
         cleanup.0 = None;
     }
 
@@ -923,11 +912,7 @@ mod tests {
         drop(inner);
         assert!(process.wait().is_none());
         drop(process);
-        wait_for(
-            Duration::from_secs(10),
-            "sync watcher to release inner",
-            || weak.upgrade().is_none(),
-        );
+        wait_for("sync watcher to release inner", || weak.upgrade().is_none());
     }
 
     #[tokio::test]
@@ -941,7 +926,7 @@ mod tests {
         drop(inner);
         assert!(process.wait().is_none());
         drop(process);
-        tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::time::timeout(SAFETY_NET, async {
             loop {
                 if weak.upgrade().is_none() {
                     break;
@@ -971,7 +956,7 @@ mod tests {
         if let Some(pid_file) = std::env::var_os(HELPER_ENV) {
             let process = start_argv(&["/bin/sh".into(), "-c".into(), "exec sleep 1000".into()]);
             std::fs::write(pid_file, process.pid().to_string()).expect("write child pid");
-            std::thread::sleep(Duration::from_secs(20));
+            std::thread::sleep(SAFETY_NET);
             let _ = process.stop(Duration::ZERO);
             let _ = process.wait();
             return;
@@ -993,7 +978,7 @@ mod tests {
             parent: Some(parent),
             child_pid: None,
         };
-        let deadline = Instant::now() + Duration::from_secs(10);
+        let deadline = Instant::now() + SAFETY_NET;
         let child_pid = loop {
             if let Ok(value) = std::fs::read_to_string(&pid_file) {
                 if let Ok(pid) = value.trim().parse::<i32>() {
@@ -1018,9 +1003,7 @@ mod tests {
             .unwrap()
             .wait()
             .expect("wait helper parent");
-        wait_for(Duration::from_secs(10), "parent-death child exit", || {
-            !linux_pid_alive(child_pid)
-        });
+        wait_for("parent-death child exit", || !linux_pid_alive(child_pid));
         cleanup.child_pid = None;
     }
 
