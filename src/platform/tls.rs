@@ -345,6 +345,12 @@ impl Tls {
         Ok(Some((listener, certificate)))
     }
 
+    /// The certificate in use.
+    #[cfg(test)]
+    pub(crate) fn certificate(&self) -> Option<&Arc<Certificate>> {
+        self.running.get().map(|(_, certificate)| certificate)
+    }
+
     /// What HTTPS does now. The setting can differ until the next restart.
     pub fn status(&self) -> Status {
         let Some((port, certificate)) = self.running.get() else {

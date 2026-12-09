@@ -10,6 +10,7 @@ use crate::platform::testlog;
 pub(crate) struct TestCert {
     pub(crate) cert: String,
     pub(crate) key: String,
+    pub(crate) pem: String,
 }
 
 impl TestCert {
@@ -37,6 +38,7 @@ impl TestCert {
         TestCert {
             cert: file("cert.pem", &chain),
             key: file("key.pem", &pem("PRIVATE KEY", &key.serialize_der())),
+            pem: chain,
         }
     }
 }

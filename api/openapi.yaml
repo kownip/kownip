@@ -10290,7 +10290,9 @@ components:
       name: moss_session
       description: |
         The session cookie `login` sets (HttpOnly, SameSite=Lax, Path=/). The
-        web UI uses this. `Secure` follows `KOWNIP_ACCOUNTS_COOKIE_SECURE`.
+        web UI uses this. `Secure` follows `KOWNIP_ACCOUNTS_COOKIE_SECURE`. On
+        kownip's own HTTPS port the cookie is named `__Host-moss_session` and
+        is always `Secure`; each port reads only its own cookie.
   parameters:
     ImageWidth:
       name: w
@@ -12966,7 +12968,7 @@ components:
         KOWNIP_ACCOUNTS_COOKIE_SECURE:
           type: [string, "null"]
           enum: ["true", "false", null]
-          description: Whether the sign-in cookie is marked Secure; set true behind a TLS proxy. Applies after a restart.
+          description: Whether the sign-in cookie of the HTTP port is marked Secure. Set true when a proxy in front of kownip serves HTTPS. The cookie of kownip's own HTTPS port is always Secure. Applies after a restart.
         KOWNIP_ACCOUNTS_SIGNIN_METHODS:
           type: [string, "null"]
           enum: [both, password, passkey, null]

@@ -75,9 +75,11 @@ async fn serve_test(
     tokio::task::JoinHandle<Result<(), String>>,
     CancellationToken,
 ) {
-    let listener = TcpListener::bind(addr).await.expect("listen");
     let dir = tempfile::tempdir().expect("temp dir");
-    let cfg = test_config(dir.path());
+    let cfg = Config {
+        http_addr: addr.to_string(),
+        ..test_config(dir.path())
+    };
     let notes = Notes::default();
     let shutdown = CancellationToken::new();
     let note = notes.note();
@@ -85,7 +87,7 @@ async fn serve_test(
     let handle = tokio::spawn(async move {
         // The temp directory lives with the task.
         let _dir = dir;
-        serve_on(cfg, Arc::new(NoLevel), note, Some(listener), Some(token)).await
+        serve_until(cfg, Arc::new(NoLevel), note, token).await
     });
     (notes, handle, shutdown)
 }

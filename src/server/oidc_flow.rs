@@ -51,8 +51,12 @@ pub(super) fn routes(mux: &mut api::Mux, deps: &Deps) {
 impl Ctx {
     /// The signed-in user and session the request carries. A missing or
     /// invalid token is "not signed in", not an error.
-    async fn session(&self, headers: &HeaderMap) -> Option<(users::User, users::AuthSession)> {
-        let (token, _) = auth::token_from(headers);
+    async fn session(
+        &self,
+        extensions: &http::Extensions,
+        headers: &HeaderMap,
+    ) -> Option<(users::User, users::AuthSession)> {
+        let (token, _) = self.auth.cookie(extensions).token_from(headers);
         if token.is_empty() {
             return None;
         }
@@ -146,7 +150,7 @@ async fn authorize_inner(ctx: &Ctx, request: Request) -> Result<Response, Failur
     let provider = ctx.signin.oidc().ok_or_else(provider_off)?;
     let issuer = provider.issuer();
     let flow = provider.flow();
-    let session = ctx.session(request.headers()).await;
+    let session = ctx.session(request.extensions(), request.headers()).await;
     let pairs = match read_pairs(request).await {
         Ok(pairs) => pairs,
         Err(why) => return Ok(error_page(issuer, why)),
@@ -268,10 +272,12 @@ struct InteractionBody {
 async fn get_interaction(
     State(ctx): State<Ctx>,
     Path(id): Path<String>,
+    extensions: http::Extensions,
     headers: HeaderMap,
 ) -> Result<Response, Failure> {
     let provider = ctx.signin.oidc().ok_or_else(provider_off)?;
-    let user = ctx.session(&headers).await.map(|(user, _)| user);
+    let session = ctx.session(&extensions, &headers).await;
+    let user = session.map(|(user, _)| user);
     let view = provider
         .flow()
         .get_interaction(&id, user.as_ref())
@@ -314,7 +320,8 @@ async fn complete_interaction(
     request: Request,
 ) -> Result<Response, Failure> {
     let provider = ctx.signin.oidc().ok_or_else(provider_off)?;
-    let Some((user, session)) = ctx.session(request.headers()).await else {
+    let session = ctx.session(request.extensions(), request.headers()).await;
+    let Some((user, session)) = session else {
         return Err(sign_in_required());
     };
     let body: CompleteRequest = api::decode_json(request).await?;

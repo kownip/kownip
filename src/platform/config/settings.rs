@@ -1003,7 +1003,7 @@ fn registry() -> Vec<Setting> {
             "Secure sign-in cookie",
             "accounts",
             SettingType::Enum,
-            "Whether the sign-in cookie is marked Secure; set true behind a TLS proxy.",
+            "Whether the sign-in cookie of the HTTP port is marked Secure. Set true when a proxy in front of kownip serves HTTPS. The cookie of kownip's own HTTPS port is always Secure.",
         )
         .startup()
         .writable()

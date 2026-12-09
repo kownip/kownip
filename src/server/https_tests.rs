@@ -1,0 +1,851 @@
+//! HTTPS over real sockets: both ports of one app, HTTP/1.1 and HTTP/2.
+
+use std::net::SocketAddr;
+use std::sync::Arc;
+use std::time::Duration;
+
+use axum::body::{Body, Bytes};
+use axum::extract::connect_info::ConnectInfo;
+use axum::routing::{get, Router};
+use http::{header, HeaderMap, Method, Request, StatusCode, Uri, Version};
+use hyper_util::rt::{TokioExecutor, TokioIo};
+use rustls::pki_types::{pem::PemObject as _, CertificateDer, ServerName};
+use serde_json::{json, Value};
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::TcpStream;
+use tokio::sync::mpsc;
+use tokio::task::JoinHandle;
+use tokio_rustls::client::TlsStream;
+use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
+use tokio_tungstenite::tungstenite::protocol::Role;
+use tokio_tungstenite::WebSocketStream;
+use tokio_util::sync::CancellationToken;
+use tower::ServiceExt as _;
+
+use super::app_tests::{new_env_with, str_at, Env};
+use super::app_tests_download::library_with_file;
+use super::app_tests_lounge::movie;
+use super::app_tests_lounge_socket::{hello, recv, send};
+use super::listener::Listeners;
+use crate::platform::config::Config;
+use crate::platform::tasks::{LogEvent, LogLine};
+use crate::platform::tls::tests::TestCert;
+use crate::timestamp::Timestamp;
+
+const HOST: &str = "media.test";
+/// Far longer than anything here takes.
+const LONG: Duration = Duration::from_secs(60);
+
+/// An app that serves both ports.
+struct Running {
+    env: Env,
+    plain: SocketAddr,
+    https: SocketAddr,
+    files: TestCert,
+    stop: CancellationToken,
+    served: JoinHandle<Result<(), String>>,
+}
+
+/// The settings of an HTTPS server on free ports, with its files in the data
+/// folder.
+fn https_on(cfg: &mut Config) -> TestCert {
+    std::fs::create_dir_all(&cfg.data_dir).expect("data dir");
+    let files = TestCert::write(std::path::Path::new(&cfg.data_dir), &[HOST]);
+    cfg.http_addr = "127.0.0.1:0".into();
+    cfg.tls = true;
+    cfg.tls_port = 0;
+    cfg.tls_cert = files.cert.clone();
+    cfg.tls_key = files.key.clone();
+    files
+}
+
+async fn https_env(mutate: impl FnOnce(&mut Config)) -> (Env, TestCert) {
+    let mut files = None;
+    let env = new_env_with(|cfg| {
+        files = Some(https_on(cfg));
+        mutate(cfg);
+    })
+    .await;
+    (env, files.expect("files"))
+}
+
+/// Serves the app and `extra` routes; open connections have `grace` at the end.
+async fn start_with(extra: Router, grace: Duration) -> Running {
+    let (env, files) = https_env(|_| {}).await;
+    let listeners = Listeners::bind(&env.app).await.expect("bind");
+    let plain = listeners.plain_addr().expect("addr");
+    let https = listeners.https_addr().expect("https is on");
+    let stop = CancellationToken::new();
+    let (app, token) = (Arc::clone(&env.app), stop.clone());
+    let router = env.router().merge(extra);
+    let served = tokio::spawn(async move { listeners.serve(&app, router, token, grace).await });
+    Running {
+        env,
+        plain,
+        https,
+        files,
+        stop,
+        served,
+    }
+}
+
+async fn start() -> Running {
+    start_with(Router::new(), LONG).await
+}
+
+impl Running {
+    /// A client that trusts the test certificate. It reuses its connections.
+    fn client(&self, version: Version) -> reqwest::Client {
+        let root = reqwest::Certificate::from_pem(self.files.pem.as_bytes()).expect("root");
+        let builder = reqwest::Client::builder()
+            .no_proxy()
+            .redirect(reqwest::redirect::Policy::none())
+            .tls_built_in_root_certs(false)
+            .add_root_certificate(root)
+            .resolve(HOST, self.https);
+        match version {
+            Version::HTTP_2 => builder,
+            _ => builder.http1_only(),
+        }
+        .build()
+        .expect("client")
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("https://{HOST}:{}{path}", self.https.port())
+    }
+
+    /// A TLS connection that offers the protocol `alpn`.
+    async fn connect(&self, alpn: &str) -> TlsStream<TcpStream> {
+        let mut roots = rustls::RootCertStore::empty();
+        let der = CertificateDer::from_pem_slice(self.files.pem.as_bytes()).expect("pem");
+        roots.add(der).expect("root");
+        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+        let mut config = rustls::ClientConfig::builder_with_provider(provider)
+            .with_safe_default_protocol_versions()
+            .expect("versions")
+            .with_root_certificates(roots)
+            .with_no_client_auth();
+        config.alpn_protocols = vec![alpn.as_bytes().to_vec()];
+        let tcp = TcpStream::connect(self.https).await.expect("connect");
+        tokio_rustls::TlsConnector::from(Arc::new(config))
+            .connect(ServerName::try_from(HOST).expect("name"), tcp)
+            .await
+            .expect("handshake")
+    }
+
+    async fn finish(self) {
+        self.stop.cancel();
+        let served = tokio::time::timeout(LONG, self.served).await;
+        served.expect("serve ends").expect("join").expect("served");
+        self.env.app.close().await.expect("close");
+    }
+}
+
+fn cookie_of(headers: &HeaderMap) -> String {
+    let cookie = headers.get(header::SET_COOKIE).expect("a cookie");
+    cookie.to_str().expect("text").to_string()
+}
+
+#[tokio::test]
+async fn the_client_chooses_the_http_version() {
+    let server = start().await;
+    for version in [Version::HTTP_11, Version::HTTP_2] {
+        let answer = server.client(version).get(server.url("/healthz")).send();
+        let answer = answer.await.expect("answer");
+        assert_eq!((answer.status().as_u16(), answer.version()), (200, version));
+    }
+    // The plain port stays what it was.
+    let plain = format!("http://{}/healthz", server.plain);
+    let answer = server.client(Version::HTTP_2).get(plain).send().await;
+    let answer = answer.expect("answer");
+    assert_eq!(answer.version(), Version::HTTP_11);
+    assert_eq!(answer.status(), 200);
+    server.finish().await;
+}
+
+/// The handler sees one form of request, whatever the version.
+#[tokio::test]
+async fn over_http2_the_host_is_the_authority() {
+    async fn seen(uri: Uri, headers: HeaderMap) -> String {
+        let hosts = headers.get_all(header::HOST).iter();
+        let hosts: Vec<_> = hosts.map(|h| h.to_str().expect("text")).collect();
+        format!("{uri} {}", hosts.join(","))
+    }
+    let extra = Router::new().route("/test/seen", get(seen));
+    let server = start_with(extra, LONG).await;
+    let client = server.client(Version::HTTP_2);
+    let request = client.get(server.url("/test/seen?a=1"));
+    let plain = request.try_clone().expect("clone").send().await;
+    let faked = request.header(header::HOST, "evil.test").send().await;
+    let want = format!("/test/seen?a=1 {HOST}:{}", server.https.port());
+    for answer in [plain, faked] {
+        assert_eq!(answer.expect("answer").text().await.expect("text"), want);
+    }
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn each_port_has_its_own_cookie() {
+    let server = start().await;
+    let client = server.client(Version::HTTP_2);
+    let http = format!("http://{}", server.plain);
+    let https = server.url("");
+    let body = json!({"username": "admin", "password": "correct horse battery"});
+    let login = async |base: &str| {
+        let answer = client
+            .post(format!("{base}/api/v1/auth/login"))
+            // A client cannot claim HTTPS.
+            .header("x-forwarded-proto", "https")
+            .header("forwarded", "proto=https")
+            .json(&body)
+            .send()
+            .await
+            .expect("answer");
+        assert_eq!(answer.status(), 200);
+        cookie_of(answer.headers())
+    };
+    let plain_cookie = login(&http).await;
+    assert!(plain_cookie.starts_with("moss_session="), "{plain_cookie}");
+    assert!(!plain_cookie.contains("Secure"), "{plain_cookie}");
+    let tls_cookie = login(&https).await;
+    assert!(
+        tls_cookie.starts_with("__Host-moss_session="),
+        "{tls_cookie}"
+    );
+    assert!(
+        tls_cookie.ends_with("; HttpOnly; Secure; SameSite=Lax")
+            && tls_cookie.contains("; Path=/;"),
+        "{tls_cookie}"
+    );
+
+    let pair = |cookie: &str| cookie.split(';').next().expect("pair").to_string();
+    let me = async |base: &str, cookies: &[&str]| {
+        let mut request = client.get(format!("{base}/api/v1/auth/me"));
+        // HTTP/2 clients may send each cookie in a field of its own.
+        for cookie in cookies {
+            request = request.header(header::COOKIE, pair(cookie));
+        }
+        request.send().await.expect("answer").status().as_u16()
+    };
+    for (base, own, other) in [
+        (&http, &plain_cookie, &tls_cookie),
+        (&https, &tls_cookie, &plain_cookie),
+    ] {
+        assert_eq!(me(base, &[own]).await, 200, "{base}");
+        assert_eq!(me(base, &["theme=dark", own]).await, 200, "{base}");
+        assert_eq!(me(base, &[other]).await, 401, "{base}");
+    }
+
+    // Signing out on one port leaves the other signed in.
+    let out = client
+        .post(format!("{https}/api/v1/auth/logout"))
+        .header(header::COOKIE, pair(&tls_cookie));
+    let out = out.send().await.expect("answer");
+    assert_eq!(
+        cookie_of(out.headers()),
+        "__Host-moss_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax"
+    );
+    assert_eq!(me(&https, &[&tls_cookie]).await, 401);
+    assert_eq!(me(&http, &[&plain_cookie]).await, 200);
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn a_range_of_a_file_comes_over_both_versions() {
+    let server = start().await;
+    let bytes: Vec<u8> = (0..300_000u32).map(|i| (i % 251) as u8).collect();
+    let (_, file) = library_with_file(&server.env, "Heat (1995).mkv", &bytes).await;
+    let path = format!("/api/v1/files/{file}/download");
+    let (_, link, _) = server.env.call(Method::POST, &path, None).await;
+    let url = server.url(str_at(&link, &["url"]));
+    for version in [Version::HTTP_11, Version::HTTP_2] {
+        let request = server.client(version).get(&url);
+        let request = request.header(header::RANGE, "bytes=1000-201000");
+        let answer = request.send().await.expect("answer");
+        assert_eq!((answer.status().as_u16(), answer.version()), (206, version));
+        assert_eq!(
+            answer.headers()[header::CONTENT_RANGE],
+            "bytes 1000-201000/300000"
+        );
+        assert!(answer.bytes().await.expect("body") == bytes[1000..=201_000]);
+    }
+    server.finish().await;
+}
+
+/// A body that the test feeds, and a receiver that closes when the server
+/// drops it.
+fn fed() -> (Router, mpsc::Sender<Bytes>) {
+    let (feed, body) = mpsc::channel::<Bytes>(1);
+    let body = Arc::new(std::sync::Mutex::new(Some(body)));
+    let handler = move || {
+        let body = body.lock().expect("lock").take().expect("one request");
+        let chunks = futures_util::stream::unfold(body, |mut body| async move {
+            let chunk = body.recv().await?;
+            Some((Ok::<_, std::io::Error>(chunk), body))
+        });
+        async move { Body::from_stream(chunks) }
+    };
+    (Router::new().route("/test/fed", get(handler)), feed)
+}
+
+#[tokio::test]
+async fn an_event_stream_arrives_while_it_is_written() {
+    let server = start().await;
+    for version in [Version::HTTP_11, Version::HTTP_2] {
+        let request = server
+            .client(version)
+            .get(server.url("/api/v1/admin/queue/logs/stream"))
+            .bearer_auth(&server.env.token);
+        let answer = request.send().await.expect("answer");
+        assert_eq!(answer.version(), version);
+        assert_eq!(answer.headers()[header::CONTENT_TYPE], "text/event-stream");
+        let mut answer = answer;
+        let line = LogEvent {
+            line: LogLine {
+                seq: 0,
+                at: Timestamp::now(),
+                level: "info".into(),
+                message: "walking".into(),
+                attrs: None,
+            },
+            job_id: "job".into(),
+            task_id: "task".into(),
+            kind: "scan.walk".into(),
+            key: "films".into(),
+        };
+        server.env.app.tasks.publish_for_test(line, false).await;
+        let mut text = String::new();
+        while !text.contains("walking") {
+            let chunk = tokio::time::timeout(LONG, answer.chunk()).await;
+            let chunk = chunk.expect("an event").expect("open").expect("chunk");
+            text.push_str(std::str::from_utf8(&chunk).expect("text"));
+        }
+    }
+    server.stop.cancel();
+    server.env.app.close().await.expect("close");
+}
+
+/// A client that stops reading a video still gets its other answers.
+#[tokio::test]
+async fn a_slow_stream_does_not_hold_up_the_others() {
+    async fn peer(ConnectInfo(peer): ConnectInfo<SocketAddr>) -> String {
+        peer.port().to_string()
+    }
+    async fn video(
+        ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    ) -> ([(&'static str, String); 1], Body) {
+        let chunks = futures_util::stream::repeat_with(|| {
+            Ok::<_, std::io::Error>(Bytes::from(vec![0u8; 64 * 1024]))
+        });
+        let port = [("x-peer", peer.port().to_string())];
+        (port, Body::from_stream(chunks))
+    }
+    let extra = Router::new()
+        .route("/test/video", get(video))
+        .route("/test/peer", get(peer));
+    let server = start_with(extra, Duration::ZERO).await;
+    let client = server.client(Version::HTTP_2);
+    let video = client.get(server.url("/test/video")).send().await;
+    let video = video.expect("video");
+    let connection = video.headers()["x-peer"]
+        .to_str()
+        .expect("text")
+        .to_string();
+    for _ in 0..20 {
+        let answer = client.get(server.url("/test/peer")).send();
+        let answer = tokio::time::timeout(LONG, answer).await.expect("in time");
+        let text = answer.expect("answer").text().await.expect("text");
+        assert_eq!(text, connection, "the same connection");
+    }
+    drop(video);
+    server.finish().await;
+}
+
+/// A room of the admin.
+async fn room(env: &Env) -> String {
+    let library = env
+        .create_library("Films", crate::catalog::KIND_MOVIES)
+        .await;
+    let heat = movie(env, &library, "Heat").await;
+    let body = Some(json!({"item_id": heat}));
+    let (status, made, _) = env.call(Method::POST, "/api/v1/lounges", body).await;
+    assert_eq!(status, 201, "{made}");
+    str_at(&made, &["id"]).to_string()
+}
+
+/// Joins the room and gets an answer to a message.
+async fn joins<S: super::app_tests_lounge_socket::Io>(ws: &mut WebSocketStream<S>) {
+    hello(ws, "tv").await;
+    assert_eq!(recv(ws).await["t"], "welcome");
+    send(ws, json!({"t": "ping", "c0": 1})).await;
+    loop {
+        let frame = recv(ws).await;
+        assert_ne!(frame, Value::Null);
+        if frame["t"] == "pong" {
+            return;
+        }
+    }
+}
+
+#[tokio::test]
+async fn a_room_opens_over_https_with_http1() {
+    let server = start().await;
+    let url = format!("/api/v1/lounges/{}/ws", room(&server.env).await);
+    let dial = async |origin: String| {
+        let wss = server.url(&url).replacen("https", "wss", 1);
+        let mut request = wss.into_client_request().expect("request");
+        let bearer = format!("Bearer {}", server.env.token);
+        let headers = request.headers_mut();
+        headers.insert(header::AUTHORIZATION, bearer.parse().expect("header"));
+        headers.insert(header::ORIGIN, origin.parse().expect("header"));
+        let tls = server.connect("http/1.1").await;
+        tokio_tungstenite::client_async(request, tls).await
+    };
+    assert!(dial("https://evil.test".into()).await.is_err());
+    let (mut ws, _) = dial(server.url("")).await.expect("dial");
+    joins(&mut ws).await;
+    server.finish().await;
+}
+
+/// RFC 8441. The open socket does not hold up the end of the server.
+#[tokio::test]
+async fn a_room_opens_over_http2() {
+    let server = start().await;
+    let room = room(&server.env).await;
+    let io = TokioIo::new(server.connect("h2").await);
+    let (mut client, connection) = hyper::client::conn::http2::handshake(TokioExecutor::new(), io)
+        .await
+        .expect("http2");
+    tokio::spawn(connection);
+    // The client knows the server's settings after the first answer.
+    let first = Request::get(server.url("/healthz")).body(Body::empty());
+    let first = client.send_request(first.expect("request")).await;
+    assert_eq!(first.expect("answer").status(), 200);
+
+    let request = |origin: &str| {
+        Request::connect(server.url(&format!("/api/v1/lounges/{room}/ws")))
+            .extension(hyper::ext::Protocol::from_static("websocket"))
+            .header(
+                header::AUTHORIZATION,
+                format!("Bearer {}", server.env.token),
+            )
+            .header(header::SEC_WEBSOCKET_VERSION, "13")
+            .header(header::ORIGIN, origin)
+            .body(Body::empty())
+            .expect("request")
+    };
+    let refused = client.send_request(request("https://evil.test")).await;
+    assert_eq!(refused.expect("answer").status(), 403);
+    let opened = client.send_request(request(&server.url(""))).await;
+    let opened = opened.expect("answer");
+    assert_eq!(opened.status(), 200);
+    let io = hyper::upgrade::on(opened).await.expect("upgrade");
+    let mut ws = WebSocketStream::from_raw_socket(TokioIo::new(io), Role::Client, None).await;
+    joins(&mut ws).await;
+
+    let closing = std::time::Instant::now();
+    let reader = tokio::spawn(async move { while recv(&mut ws).await != Value::Null {} });
+    drop(client);
+    server.finish().await;
+    assert!(closing.elapsed() < LONG / 2, "{:?}", closing.elapsed());
+    reader.await.expect("the socket closed");
+}
+
+/// A request that runs when the server stops is answered to its end.
+#[tokio::test]
+async fn an_open_http2_stream_ends_before_the_server() {
+    let (extra, feed) = fed();
+    let mut server = start_with(extra, LONG).await;
+    let client = server.client(Version::HTTP_2);
+    let answer = client.get(server.url("/test/fed")).send().await;
+    let answer = answer.expect("answer");
+    server.stop.cancel();
+    // New clients are refused while the open one goes on.
+    let mut waiting = Vec::new();
+    let refused = tokio::time::timeout(LONG, async {
+        while let Ok(tcp) = TcpStream::connect(server.https).await {
+            waiting.push(tcp);
+        }
+    });
+    refused.await.expect("new clients are refused");
+    // The port is closed, not full: who got in just before is let go.
+    for mut tcp in waiting {
+        let read = tokio::time::timeout(LONG, tcp.read(&mut [0])).await;
+        assert!(read.expect("let go").unwrap_or(0) == 0);
+    }
+    for _ in 0..3 {
+        feed.send(Bytes::from_static(b"abc")).await.expect("feed");
+    }
+    assert!(!server.served.is_finished());
+    drop(feed);
+    assert_eq!(answer.bytes().await.expect("body"), "abcabcabc");
+    let served = tokio::time::timeout(LONG, &mut server.served).await;
+    served.expect("serve ends").expect("join").expect("served");
+}
+
+/// A stream that does not end is cut, and nothing of it stays behind.
+#[tokio::test]
+async fn the_grace_ends_an_endless_http2_stream() {
+    let (extra, feed) = fed();
+    let server = start_with(extra, Duration::from_millis(20)).await;
+    let client = server.client(Version::HTTP_2);
+    let answer = client.get(server.url("/test/fed")).send().await;
+    let answer = answer.expect("answer");
+    server.finish().await;
+    assert!(feed.is_closed(), "the server still holds the body");
+    assert!(answer.bytes().await.is_err());
+}
+
+#[tokio::test]
+async fn a_client_that_sends_nothing_is_closed() {
+    let server = start().await;
+    let mut silent = TcpStream::connect(server.https).await.expect("connect");
+    let mut no_preface = server.connect("h2").await;
+    // Neither holds up another client.
+    let answer = server.client(Version::HTTP_2).get(server.url("/healthz"));
+    assert_eq!(answer.send().await.expect("answer").status(), 200);
+
+    tokio::time::pause();
+    let begun = tokio::time::Instant::now();
+    let closed = async |io: &mut (dyn tokio::io::AsyncRead + Unpin + Send)| {
+        let read = tokio::time::timeout(LONG, io.read(&mut [0])).await;
+        assert_eq!(read.expect("closed in time").unwrap_or(0), 0);
+    };
+    closed(&mut silent).await;
+    closed(&mut no_preface).await;
+    let waited = begun.elapsed();
+    let limit = Duration::from_secs(9)..Duration::from_secs(20);
+    assert!(limit.contains(&waited), "{waited:?}");
+}
+
+/// One HTTP/2 frame: its type, flags, stream and payload.
+async fn read_frame(io: &mut TlsStream<TcpStream>) -> (u8, u8, u32, Vec<u8>) {
+    let mut head = [0; 9];
+    io.read_exact(&mut head).await.expect("frame head");
+    let length = u32::from_be_bytes([0, head[0], head[1], head[2]]);
+    let mut payload = vec![0; length as usize];
+    io.read_exact(&mut payload).await.expect("frame payload");
+    let stream = u32::from_be_bytes([head[5], head[6], head[7], head[8]]);
+    (head[3], head[4], stream, payload)
+}
+
+fn frame(kind: u8, flags: u8, stream: u32, payload: &[u8]) -> Vec<u8> {
+    let mut out = (payload.len() as u32).to_be_bytes()[1..].to_vec();
+    out.extend([kind, flags]);
+    out.extend(stream.to_be_bytes());
+    out.extend(payload);
+    out
+}
+
+/// The limits the server states, and the end of a client that opens streams
+/// only to reset them (CVE-2023-44487).
+#[tokio::test]
+async fn http2_has_limits() {
+    const SETTINGS: u8 = 4;
+    const GOAWAY: u8 = 7;
+    const ENHANCE_YOUR_CALM: u32 = 11;
+    let server = start().await;
+    let mut io = server.connect("h2").await;
+    let mut sent = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".to_vec();
+    sent.extend(frame(SETTINGS, 0, 0, &[]));
+    io.write_all(&sent).await.expect("preface");
+    let (kind, _, _, settings) = read_frame(&mut io).await;
+    assert_eq!(kind, SETTINGS);
+    let mut stated: Vec<(u16, u32)> = settings
+        .chunks(6)
+        .map(|s| {
+            let value = u32::from_be_bytes([s[2], s[3], s[4], s[5]]);
+            (u16::from_be_bytes([s[0], s[1]]), value)
+        })
+        .collect();
+    stated.sort_unstable();
+    // Streams, a stream's window, the request head, extended CONNECT.
+    for want in [(3, 100), (4, 256 * 1024), (6, 32 * 1024), (8, 1)] {
+        assert!(stated.contains(&want), "{want:?} in {stated:?}");
+    }
+
+    // `GET / https` from the static table, then the authority.
+    let mut head = vec![0x82, 0x87, 0x84, 0x41, HOST.len() as u8];
+    head.extend(HOST.as_bytes());
+    let mut resets = Vec::new();
+    for stream in (1..2_000).step_by(2) {
+        resets.extend(frame(1, 0x5, stream, &head));
+        resets.extend(frame(3, 0, stream, &8u32.to_be_bytes()));
+    }
+    // The server may close before it has read all.
+    let _ = io.write_all(&resets).await;
+    let goaway = tokio::time::timeout(LONG, async {
+        loop {
+            let (kind, _, _, payload) = read_frame(&mut io).await;
+            if kind == GOAWAY {
+                return u32::from_be_bytes([payload[4], payload[5], payload[6], payload[7]]);
+            }
+        }
+    });
+    let code = goaway.await.expect("a GOAWAY");
+    assert_eq!(code, ENHANCE_YOUR_CALM);
+    server.finish().await;
+}
+
+/// A new connection gets the renewed certificate.
+#[tokio::test]
+async fn a_renewed_certificate_needs_no_restart() {
+    let server = start().await;
+    let before = server.client(Version::HTTP_2);
+    let health = server.url("/healthz");
+    assert!(before.get(&health).send().await.is_ok());
+    let data_dir = server.env.app.config.data_dir.clone();
+    let renewed = TestCert::write(std::path::Path::new(&data_dir), &[HOST]);
+    server.env.app.tls.certificate().expect("on").reload();
+
+    // The open connection goes on; a new one needs the new root.
+    assert!(before.get(&health).send().await.is_ok());
+    assert!(server
+        .client(Version::HTTP_2)
+        .get(&health)
+        .send()
+        .await
+        .is_err());
+    let server = Running {
+        files: renewed,
+        ..server
+    };
+    let answer = server.client(Version::HTTP_2).get(&health).send().await;
+    assert_eq!(answer.expect("answer").status(), 200);
+    server.finish().await;
+}
+
+// --- the redirect --------------------------------------------------------
+
+/// What the plain port answers to a client at `peer` that asks `host` for
+/// `path`: the status and the `Location`.
+async fn plain(router: &Router, peer: &str, host: &str, path: &str) -> (u16, String) {
+    let mut request = Request::get(path)
+        .header(header::HOST, host)
+        .body(Body::empty())
+        .expect("request");
+    let peer: SocketAddr = peer.parse().expect("peer");
+    let local = crate::platform::http::LocalAddr("192.0.2.1:8080".parse().expect("addr"));
+    request.extensions_mut().insert(ConnectInfo(peer));
+    request.extensions_mut().insert(local);
+    let answer = router.clone().oneshot(request).await.expect("answer");
+    let status = answer.status();
+    let location = answer.headers().get(header::LOCATION);
+    let location = location.map(|l| l.to_str().expect("text").to_string());
+    if status == StatusCode::PERMANENT_REDIRECT || status == StatusCode::MISDIRECTED_REQUEST {
+        assert_eq!(answer.headers()[header::CACHE_CONTROL], "no-store");
+    }
+    (status.as_u16(), location.unwrap_or_default())
+}
+
+const PEER: &str = "198.51.100.7:40000";
+
+#[tokio::test]
+async fn the_plain_port_sends_its_clients_to_https() {
+    let (env, _) = https_env(|cfg| {
+        cfg.tls_redirect = true;
+        cfg.trusted_proxies = "198.51.100.200".into();
+    })
+    .await;
+    let listeners = Listeners::bind(&env.app).await.expect("bind");
+    let port = listeners.https_addr().expect("https").port();
+    let router = listeners.plain_router(&env.app, env.router());
+    let to = |host: &str, path: &str| (308, format!("https://{host}:{port}{path}"));
+
+    for path in ["/app/?a=b%20c", "/api/v1/server", "/x/k/m/f.mkv", "/dav/"] {
+        let got = plain(&router, PEER, "Media.test:8080", path).await;
+        assert_eq!(got, to(HOST, path));
+    }
+    // The server's own address, which the certificate need not name.
+    let got = plain(&router, PEER, "192.0.2.1:8080", "/").await;
+    assert_eq!(got, to("192.0.2.1", "/"));
+
+    // A name the client made up gets no link.
+    for host in [
+        "evil.test",
+        "media.test.evil.test",
+        "192.0.2.9",
+        "a@evil.test",
+        "",
+    ] {
+        let got = plain(&router, PEER, host, "//evil.test/").await;
+        assert_eq!(got, (421, String::new()), "{host}");
+    }
+
+    // Health checks, this computer and a proxy that speaks HTTPS itself.
+    for (peer, path) in [
+        (PEER, "/healthz"),
+        ("127.0.0.1:40000", "/api/v1/server"),
+        ("[::1]:40000", "/api/v1/server"),
+        ("198.51.100.200:40000", "/api/v1/server"),
+    ] {
+        let got = plain(&router, peer, HOST, path).await;
+        assert_eq!(got, (200, String::new()), "{peer} {path}");
+    }
+}
+
+#[tokio::test]
+async fn the_redirect_prefers_the_public_url() {
+    let (env, _) = https_env(|cfg| {
+        cfg.tls_redirect = true;
+        cfg.public_url = "https://media.test".into();
+    })
+    .await;
+    let listeners = Listeners::bind(&env.app).await.expect("bind");
+    let router = listeners.plain_router(&env.app, env.router());
+    for host in ["media.test:8080", "evil.test"] {
+        let got = plain(&router, PEER, host, "/app/").await;
+        assert_eq!(got, (308, "https://media.test/app/".into()), "{host}");
+    }
+}
+
+#[tokio::test]
+async fn without_the_setting_the_plain_port_serves() {
+    let (env, _) = https_env(|_| {}).await;
+    let listeners = Listeners::bind(&env.app).await.expect("bind");
+    let router = listeners.plain_router(&env.app, env.router());
+    let got = plain(&router, PEER, HOST, "/api/v1/server").await;
+    assert_eq!(got, (200, String::new()));
+}
+
+// --- wrong settings ------------------------------------------------------
+
+/// The start stops and says what to change. After that change it starts.
+#[tokio::test]
+async fn a_start_error_says_how_to_turn_https_off() {
+    let write = |cfg: &Config, on: bool| {
+        std::fs::create_dir_all(&cfg.data_dir).expect("data dir");
+        let path = std::path::Path::new(&cfg.data_dir).join("settings.toml");
+        let text = format!("[server]\ntls = \"{on}\"\ntls_cert = \"/no/such/cert.pem\"\n");
+        std::fs::write(path, text).expect("write");
+    };
+    let env = new_env_with(|cfg| {
+        cfg.http_addr = "127.0.0.1:0".into();
+        write(cfg, true);
+    })
+    .await;
+    let error = Listeners::bind(&env.app).await.err().expect("an error");
+    let file = format!("{}/settings.toml", env.app.config.data_dir);
+    assert_eq!(
+        error,
+        format!(
+            "HTTPS is on but cannot start. KOWNIP_SERVER_TLS_CERT: /no/such/cert.pem: \
+             No such file or directory (os error 2). To start without HTTPS, set \
+             tls = \"false\" under [server] in {file}."
+        )
+    );
+
+    let env = new_env_with(|cfg| {
+        cfg.http_addr = "127.0.0.1:0".into();
+        write(cfg, false);
+    })
+    .await;
+    let listeners = Listeners::bind(&env.app).await.expect("bind");
+    assert_eq!(listeners.https_addr(), None);
+
+    // Turned on outside the file.
+    let (env, _) = https_env(|cfg| cfg.tls_key = String::new()).await;
+    let error = Listeners::bind(&env.app).await.err().expect("an error");
+    assert!(
+        error.contains("KOWNIP_SERVER_TLS_KEY: is empty")
+            && error.ends_with("set KOWNIP_SERVER_TLS=false in the environment."),
+        "{error}"
+    );
+}
+
+/// What the next start would refuse is not stored.
+#[tokio::test]
+async fn a_wrong_setup_is_refused_when_it_is_saved() {
+    let env = new_env_with(|cfg| cfg.http_addr = "127.0.0.1:8080".into()).await;
+    let files = TestCert::write(&env.scratch_dir("new"), &[HOST]);
+    let other = TestCert::write(&env.scratch_dir("other"), &[HOST]);
+    let taken = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let taken = taken.local_addr().unwrap().port();
+    let free = {
+        let probe = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        probe.local_addr().unwrap().port()
+    };
+    let patch = async |body: Value| {
+        let (status, body, _) = env
+            .call(Method::PATCH, "/api/v1/admin/config", Some(body))
+            .await;
+        (status, body)
+    };
+    let wrong = [
+        (json!({}), "KOWNIP_SERVER_TLS_CERT"),
+        (
+            json!({"KOWNIP_SERVER_TLS_CERT": "/no/cert.pem"}),
+            "KOWNIP_SERVER_TLS_CERT",
+        ),
+        (
+            json!({"KOWNIP_SERVER_TLS_CERT": "cert.pem"}),
+            "KOWNIP_SERVER_TLS_CERT",
+        ),
+        (
+            json!({"KOWNIP_SERVER_TLS_KEY": other.key}),
+            "KOWNIP_SERVER_TLS_KEY",
+        ),
+        (
+            json!({"KOWNIP_SERVER_TLS_PORT": 8080}),
+            "KOWNIP_SERVER_TLS_PORT",
+        ),
+        (
+            json!({"KOWNIP_SERVER_TLS_PORT": taken}),
+            "KOWNIP_SERVER_TLS_PORT",
+        ),
+    ];
+    for (i, (change, blamed)) in wrong.into_iter().enumerate() {
+        let mut body = json!({"KOWNIP_SERVER_TLS": "true"});
+        if i > 0 {
+            body["KOWNIP_SERVER_TLS_CERT"] = json!(files.cert);
+            body["KOWNIP_SERVER_TLS_KEY"] = json!(files.key);
+            body["KOWNIP_SERVER_TLS_PORT"] = json!(free);
+        }
+        for (key, value) in change.as_object().expect("object") {
+            body[key] = value.clone();
+        }
+        let (status, answer) = patch(body).await;
+        assert_eq!(status, 400, "{answer}");
+        assert_eq!(str_at(&answer, &["error", "code"]), "invalid_value");
+        let message = str_at(&answer, &["error", "message"]);
+        assert!(message.starts_with(blamed), "{message}");
+    }
+    let stored = env.app.settings.get().await.expect("settings");
+    let on = stored.iter().find(|r| r.key() == "KOWNIP_SERVER_TLS");
+    assert_eq!(on.expect("setting").value.text(), "false");
+
+    let (status, answer) = patch(json!({
+        "KOWNIP_SERVER_TLS": "true",
+        "KOWNIP_SERVER_TLS_CERT": files.cert,
+        "KOWNIP_SERVER_TLS_KEY": files.key,
+        "KOWNIP_SERVER_TLS_PORT": free,
+    }))
+    .await;
+    assert_eq!(status, 200, "{answer}");
+    // Off is always possible, also when the files are gone.
+    std::fs::remove_file(&files.cert).expect("remove");
+    let (status, answer) = patch(json!({"KOWNIP_SERVER_TLS": "false"})).await;
+    assert_eq!(status, 200, "{answer}");
+}
+
+/// The port that the server uses now is not "in use".
+#[tokio::test]
+async fn the_running_port_can_be_saved_again() {
+    let server = start().await;
+    let (status, answer, _) = server
+        .env
+        .call(
+            Method::PATCH,
+            "/api/v1/admin/config",
+            Some(json!({
+                "KOWNIP_SERVER_TLS": "true",
+                "KOWNIP_SERVER_TLS_CERT": server.files.cert,
+                "KOWNIP_SERVER_TLS_KEY": server.files.key,
+                "KOWNIP_SERVER_TLS_PORT": server.https.port(),
+            })),
+        )
+        .await;
+    assert_eq!(status, 200, "{answer}");
+    server.finish().await;
+}

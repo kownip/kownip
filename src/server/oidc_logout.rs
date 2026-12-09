@@ -73,18 +73,21 @@ fn failed(issuer: &str, description: &str) -> Response {
 }
 
 impl Ctx {
-    /// Ends the session `headers` carry and expires its cookie.
-    async fn end_session(&self, headers: &http::HeaderMap, response: Response) -> Response {
-        let (token, _) = auth::token_from(headers);
+    /// Ends the session of `token` and expires its `cookie`.
+    async fn end_session(
+        &self,
+        cookie: auth::SessionCookie,
+        token: &str,
+        response: Response,
+    ) -> Response {
         if !token.is_empty() {
-            if let Err(e) = self.auth.logout(&token).await {
+            if let Err(e) = self.auth.logout(token).await {
                 if !matches!(e, auth::Error::Users(users::Error::NotFound)) {
                     return api::finish(Err(Failure::internal(e)));
                 }
             }
         }
-        let cookie = auth::clear_session_cookie(self.auth.config().cookie_secure);
-        auth::with_set_cookie(response, &cookie)
+        auth::with_set_cookie(response, &cookie.clear())
     }
 }
 
@@ -109,7 +112,8 @@ fn with_state(destination: &str, state: Option<&str>) -> String {
 async fn end_session_inner(ctx: &Ctx, request: Request) -> Result<Response, Failure> {
     let provider = ctx.signin.oidc().ok_or_else(provider_off)?;
     let issuer = provider.issuer();
-    let headers = request.headers().clone();
+    let cookie = ctx.auth.cookie(request.extensions());
+    let (token, _) = cookie.token_from(request.headers());
     let pairs = match read_pairs(request).await {
         Ok(pairs) => pairs,
         Err(why) => return Ok(failed(issuer, why)),
@@ -162,7 +166,6 @@ async fn end_session_inner(ctx: &Ctx, request: Request) -> Result<Response, Fail
         },
     };
 
-    let (token, _) = auth::token_from(&headers);
     let session = if token.is_empty() {
         None
     } else {
@@ -172,7 +175,9 @@ async fn end_session_inner(ctx: &Ctx, request: Request) -> Result<Response, Fail
         return Ok(see_other(&destination));
     };
     if hint.is_some_and(|hint| hint.sub == session.user.id) {
-        return Ok(ctx.end_session(&headers, see_other(&destination)).await);
+        return Ok(ctx
+            .end_session(cookie, &token, see_other(&destination))
+            .await);
     }
     let id = match provider.logouts().create(Pending {
         user_id: session.user.id.clone(),
@@ -252,7 +257,8 @@ async fn complete_logout_inner(
     request: Request,
 ) -> Result<Response, Failure> {
     let provider = ctx.signin.oidc().ok_or_else(provider_off)?;
-    let headers = request.headers().clone();
+    let cookie = ctx.auth.cookie(request.extensions());
+    let (token, _) = cookie.token_from(request.headers());
     let body: CompleteRequest = api::decode_json(request).await?;
     let pending = provider
         .logouts()
@@ -264,7 +270,7 @@ async fn complete_logout_inner(
     }
     // The session ends only after the caller confirmed.
     Ok(ctx
-        .end_session(&headers, redirect(pending.destination))
+        .end_session(cookie, &token, redirect(pending.destination))
         .await)
 }
 
