@@ -1497,3 +1497,27 @@ async fn a_removed_provider_reopens_nothing_and_closes_after_its_read() {
     open_now(&server, 0).await;
     assert_eq!(server.peak_connections(), 2);
 }
+
+#[tokio::test]
+async fn a_provider_removed_and_added_again_still_counts_its_old_connections() {
+    let corpus = Corpus::generate(10, 2, 16 * 1024);
+    let server = LoopbackServer::start(corpus.articles.clone())
+        .await
+        .unwrap();
+    let (client, _) = new_client([kept(&server, 1, 0)], options(1));
+    let client = Arc::new(client);
+    let (read, release) = held_read(&client, &server, &corpus, 0).await;
+
+    client.replace([]).unwrap();
+    client.replace([kept(&server, 1, 0)]).unwrap();
+    let (reader, id) = (Arc::clone(&client), corpus.articles[1].message_id.clone());
+    let second = tokio::spawn(async move { body(&reader, &id).await.map(drop) });
+    // Time for the second read to open a connection, if the pool lets it.
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let peak = server.peak_connections();
+
+    release.send(()).unwrap();
+    read.await.unwrap().unwrap();
+    second.await.unwrap().unwrap();
+    assert_eq!(peak, 1, "max_connections is 1 and the old read holds it");
+}

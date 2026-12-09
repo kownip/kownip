@@ -79,8 +79,8 @@ pub(crate) struct Pool {
 
 /// What the pools of one provider account share across a
 /// [`Client::replace`](super::Client::replace): one connection count, held to
-/// the newest pool's limit, so connections a replaced pool still has count too.
-struct Account {
+/// the newest pool's limit, so connections an older pool still has count too.
+pub(crate) struct Account {
     /// Connections open or connecting, across the pools.
     slots: AtomicUsize,
     /// `max_connections` of the newest pool; replaced ones open within it too.
@@ -367,15 +367,18 @@ impl Pool {
         self.meter = meter;
     }
 
-    /// Takes over the connection count of `old`, the same provider account's
-    /// pool this one replaces: connections `old` still has count against this
-    /// pool's limit until they close. Retires `old`.
-    pub(crate) fn succeed(&mut self, old: &Self) {
-        self.account = Arc::clone(&old.account);
-        self.account
+    /// The connection count, alive while a pool or a connection still uses it.
+    pub(crate) const fn account(&self) -> &Arc<Account> {
+        &self.account
+    }
+
+    /// Takes over the connection count of the provider account's older pools:
+    /// connections they still have count against this pool's limit until they close.
+    pub(crate) fn join_account(&mut self, account: Arc<Account>) {
+        account
             .max
             .store(self.config.max_connections, Ordering::SeqCst);
-        old.retire();
+        self.account = account;
     }
 
     /// Keeps no connection idle any more, warm floor or not: idle ones close
@@ -842,10 +845,10 @@ impl Pool {
             let load = Arc::new(AtomicUsize::new(0));
             let acquired = Load::watched(&load, &connecting.changed);
             tokio::spawn(run(
+                Live::acquire(&live, connecting.slot.take()),
                 conn,
                 rx,
                 config,
-                Live::acquire(&live, connecting.slot.take()),
                 Retiring {
                     pool: retired,
                     load: Arc::clone(&load),
@@ -951,19 +954,26 @@ struct Retiring {
     released: Arc<Notify>,
 }
 
-/// One running connection task; counted in its pool and holding its account
-/// slot until it exits or retires itself.
-struct Live(Option<(Arc<AtomicUsize>, Option<Arc<Account>>)>);
+/// One running connection task: counted in its pool until it exits or retires
+/// itself, and holding its account slot until this is dropped.
+struct Live {
+    live: Option<Arc<AtomicUsize>>,
+    slot: Option<Arc<Account>>,
+}
 
 impl Live {
     fn acquire(live: &Arc<AtomicUsize>, slot: Option<Arc<Account>>) -> Self {
         live.fetch_add(1, Ordering::Relaxed);
-        Self(Some((Arc::clone(live), slot)))
+        Self {
+            live: Some(Arc::clone(live)),
+            slot,
+        }
     }
 
-    /// Leaves the count when more than `floor` remain; `false` keeps this one alive.
+    /// Leaves the pool's count when more than `floor` remain; `false` keeps this one
+    /// alive. The slot stays: the socket is still open.
     fn retire(&mut self, floor: usize) -> bool {
-        let Some((live, _)) = &self.0 else {
+        let Some(live) = &self.live else {
             return true;
         };
         let retired = live
@@ -972,9 +982,7 @@ impl Live {
             })
             .is_ok();
         if retired {
-            if let Some((_, Some(account))) = self.0.take() {
-                account.release();
-            }
+            self.live = None;
         }
         retired
     }
@@ -982,11 +990,11 @@ impl Live {
 
 impl Drop for Live {
     fn drop(&mut self) {
-        if let Some((live, slot)) = self.0.take() {
+        if let Some(live) = self.live.take() {
             live.fetch_sub(1, Ordering::Relaxed);
-            if let Some(account) = slot {
-                account.release();
-            }
+        }
+        if let Some(account) = self.slot.take() {
+            account.release();
         }
     }
 }
@@ -996,11 +1004,14 @@ impl Drop for Live {
 /// request holds it (`load`) once the pool is `retired`, or on a connection-level
 /// error; any requests still queued are dropped, which callers see as unanswered and
 /// retry.
+///
+/// `live` comes before `conn`: parameters drop last to first, so the socket is closed
+/// before its slot is free for another connection.
 async fn run(
+    mut live: Live,
     mut conn: Connection,
     mut rx: mpsc::Receiver<Request>,
     config: PoolConfig,
-    mut live: Live,
     retiring: Retiring,
     host: String,
 ) {
@@ -1164,5 +1175,80 @@ mod tests {
         }
         let backoff = state.backoff.map(|b| (b.delay, b.failures));
         assert_eq!(backoff, Some((MAX_CONNECT_BACKOFF, 7)));
+    }
+
+    /// Looks at the socket from the other end at the moment it is woken.
+    struct SocketProbe {
+        peer: std::net::TcpStream,
+        was_open: Mutex<Option<bool>>,
+    }
+
+    impl std::task::Wake for SocketProbe {
+        fn wake(self: Arc<Self>) {
+            let until = Instant::now() + Duration::from_millis(200);
+            let mut buf = [0; 64];
+            let open = loop {
+                match std::io::Read::read(&mut &self.peer, &mut buf) {
+                    Ok(0) => break false,
+                    Ok(_) => {}
+                    Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                        if Instant::now() >= until {
+                            break true;
+                        }
+                        std::thread::sleep(Duration::from_millis(1));
+                    }
+                    Err(_) => break false,
+                }
+            };
+            self.was_open.lock().unwrap().get_or_insert(open);
+        }
+    }
+
+    #[tokio::test]
+    async fn a_closing_connection_keeps_its_slot_until_its_socket_is_closed() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let config = PoolConfig {
+            max_connections: 1,
+            pipeline_depth: 1,
+            idle_timeout: Duration::from_secs(5),
+            min_connections: 0,
+        };
+        let port = listener.local_addr().unwrap().port();
+        let pool = crate::usenet::nntp::tests::pool_with(port, config, Downloads::new(1));
+        let (opened, peer) = tokio::join!(pool.worker(true, false, None), async {
+            let (mut peer, _) = listener.accept().await.unwrap();
+            tokio::io::AsyncWriteExt::write_all(&mut peer, b"200 ready\r\n")
+                .await
+                .unwrap();
+            peer
+        });
+        let Ok((tx, load)) = opened else {
+            panic!("the connection opens");
+        };
+        drop((tx, load));
+        assert_eq!(pool.account.used(), 1);
+
+        let probe = Arc::new(SocketProbe {
+            peer: peer.into_std().unwrap(),
+            was_open: Mutex::new(None),
+        });
+        let waker = std::task::Waker::from(Arc::clone(&probe));
+        let mut released = pin!(pool.account.changed.notified());
+        assert!(released
+            .as_mut()
+            .poll(&mut std::task::Context::from_waker(&waker))
+            .is_pending());
+        // Ends run(); the next notification is its slot going back.
+        pool.close_idle();
+        let until = Instant::now() + Duration::from_secs(2);
+        while probe.was_open.lock().unwrap().is_none() && Instant::now() < until {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        assert_eq!(pool.account.used(), 0);
+        assert_eq!(
+            *probe.was_open.lock().unwrap(),
+            Some(false),
+            "the socket was still open when its slot was free again"
+        );
     }
 }
