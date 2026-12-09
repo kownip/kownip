@@ -2,6 +2,7 @@ import { createPortal } from 'react-dom'
 import {
   useCallback,
   useEffect,
+  useEffectEvent,
   useId,
   useLayoutEffect,
   useRef,
@@ -146,15 +147,16 @@ export function Menu({
   navigationHint,
 }: MenuProps) {
   const [open, setOpen] = useState(false)
-  useEffect(() => {
-    // The global navigation sequence opens and dismisses this otherwise independent menu.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
+  // The global navigation sequence opens and dismisses this otherwise independent menu: only a change of the hint counts.
+  const [hint, setHint] = useState<boolean>()
+  if (hint !== navigationHint) {
+    setHint(navigationHint)
     if (navigationHint !== undefined) setOpen(navigationHint)
-  }, [navigationHint])
+  }
   // Close an open menu when its host disables the trigger.
-  // eslint-disable-next-line react-hooks/set-state-in-effect
-  useEffect(() => { if (disabled) setOpen(false) }, [disabled])
-  useEffect(() => { onOpenChange?.(open) }, [open]) // eslint-disable-line react-hooks/exhaustive-deps -- only a change of `open` is news
+  if (disabled && open) setOpen(false)
+  const openChanged = useEffectEvent((next: boolean) => { onOpenChange?.(next) })
+  useEffect(() => { openChanged(open) }, [open])
   const wrap = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
@@ -340,7 +342,7 @@ export function Menu({
           </span>
         )}
       </button>
-      {open && !disabled && createPortal(
+      {open && createPortal(
         // The panel is portalled out of the trigger's place: to <body>, or into the open modal dialog that holds the
         // menu (outside it the page is inert). No ancestor (the table's scroller or its masked cells) can clip or
         // contain it, and page CSS for the trigger's ancestors does not reach it. React events still bubble to the

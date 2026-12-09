@@ -288,3 +288,66 @@ test('a toggle entry in a menu of actions is a menuitemcheckbox with a check mar
   fireEvent.click(on)
   expect(onSelect).toHaveBeenCalledTimes(1)
 })
+
+/** A menu whose host renders again with new props, and what `onOpenChange` was told (a new function on each render). */
+function hosted(first: Partial<Parameters<typeof Menu>[0]> = {}) {
+  const told: boolean[] = []
+  const menu = (props: Partial<Parameters<typeof Menu>[0]>) => (
+    <Menu label="Panel" triggerClassName="icon-btn" items={plain} onOpenChange={(open) => told.push(open)} {...props}>Open panel</Menu>
+  )
+  const view = render(menu(first))
+  return { told, trigger: screen.getByRole('button', { name: 'Open panel' }), host: (props: Partial<Parameters<typeof Menu>[0]>) => view.rerender(menu(props)) }
+}
+const isOpen = () => screen.queryByRole('menu') !== null
+
+test('onOpenChange is told once on mount and once per change, and not on a render of the host', () => {
+  const { told, trigger, host } = hosted()
+  expect(told).toEqual([false])
+  host({})
+  expect(told).toEqual([false])
+  fireEvent.click(trigger)
+  expect(told).toEqual([false, true])
+  host({})
+  expect(told).toEqual([false, true])
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Rename' }))
+  expect(told).toEqual([false, true, false])
+})
+
+test('a menu closed by its host stays closed when the trigger is enabled again, and says so once', () => {
+  const { told, trigger, host } = hosted()
+  fireEvent.click(trigger)
+  host({ disabled: true })
+  expect(isOpen()).toBe(false)
+  expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  host({ disabled: false })
+  expect(isOpen()).toBe(false)
+  expect(told).toEqual([false, true, false])
+  fireEvent.click(trigger)
+  expect(isOpen()).toBe(true)
+})
+
+test('a change of the navigation hint opens and closes the menu and leaves focus alone', () => {
+  const { told, trigger, host } = hosted()
+  host({ navigationHint: true })
+  expect(isOpen()).toBe(true)
+  expect(document.body).toHaveFocus()
+  host({ navigationHint: false })
+  expect(isOpen()).toBe(false)
+  expect(told).toEqual([false, true, false])
+
+  // Between two changes the menu is the person's.
+  fireEvent.click(trigger)
+  host({ navigationHint: false })
+  expect(isOpen()).toBe(true)
+  host({ navigationHint: true })
+  fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' })
+  expect(trigger).toHaveFocus()
+  host({ navigationHint: true })
+  expect(isOpen()).toBe(false)
+
+  // No hint is no news.
+  fireEvent.click(trigger)
+  host({})
+  expect(isOpen()).toBe(true)
+  expect(told).toEqual([false, true, false, true, false, true])
+})
