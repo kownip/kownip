@@ -9,6 +9,7 @@
 
 pub mod events;
 mod https_redirect;
+mod idle;
 pub mod listener;
 mod login_codes;
 mod oidc;

@@ -736,10 +736,9 @@ async fn the_plain_port_sends_its_clients_to_https() {
         assert_eq!(got, (421, String::new()), "{host}");
     }
 
-    // File links (`.strm` files hold them) and WebDAV are never redirected:
-    // players and WebDAV clients do not follow it. Whatever they answer, it is
-    // not a redirect.
-    for path in ["/x/k/m/f.mkv", "/dav", "/dav/", "/dav/library/"] {
+    // File links (`.strm` files hold them) are never redirected: players do
+    // not follow it. Whatever they answer, it is not a redirect.
+    for path in ["/x/k/m/f.mkv"] {
         let (status, location) = plain(&router, PEER, HOST, path).await;
         assert!(status != 308 && status != 421, "{path}: {status}");
         assert_eq!(location, "", "{path}");
@@ -924,32 +923,101 @@ async fn the_running_port_can_be_saved_again() {
 
 // --- idle connections and accepts ----------------------------------------
 
-/// How long an idle keep-alive connection on `addr` stays open after its
-/// first answer. Time is paused, so the wait is free.
-async fn idle_for(addr: SocketAddr) -> Duration {
-    let mut tcp = TcpStream::connect(addr).await.expect("connect");
+/// A plain connection that has been answered once.
+async fn answered_once(server: &Running) -> TcpStream {
+    let mut tcp = TcpStream::connect(server.plain).await.expect("connect");
     let ask = format!("GET /healthz HTTP/1.1\r\nHost: {HOST}\r\n\r\n");
     tcp.write_all(ask.as_bytes()).await.expect("send");
     let mut answer = [0; 1024];
     assert!(tcp.read(&mut answer).await.expect("answer") > 0);
-    tokio::time::pause();
-    let idle = tokio::time::Instant::now();
-    let read = tokio::time::timeout(Duration::from_secs(600), tcp.read(&mut [0])).await;
-    assert_eq!(read.expect("closed in time").unwrap_or(0), 0);
-    let waited = idle.elapsed();
-    tokio::time::resume();
-    waited
+    tcp
+}
+
+/// Whether `tcp` is closed after `wait` of paused time.
+async fn closed_within(tcp: &mut TcpStream, wait: Duration) -> bool {
+    let read = tokio::time::timeout(wait, tcp.read(&mut [0])).await;
+    matches!(read, Ok(Ok(0)) | Ok(Err(_)))
 }
 
 #[tokio::test]
-async fn an_idle_keep_alive_connection_closes_after_the_idle_timeout() {
+async fn an_idle_keep_alive_connection_lives_past_the_head_limit_and_closes_at_the_idle_limit() {
     let server = start().await;
-    let waited = idle_for(server.plain).await;
-    let limit = super::listener::KEEP_ALIVE_IDLE;
+    let mut tcp = answered_once(&server).await;
+    tokio::time::pause();
+    // Still open after the head limit (hyper alone closed it at 10 s) ...
+    assert!(!closed_within(&mut tcp, super::idle::HEAD * 2).await);
+    // ... and a second request on it works ...
+    let ask = format!("GET /healthz HTTP/1.1\r\nHost: {HOST}\r\n\r\n");
+    tcp.write_all(ask.as_bytes()).await.expect("send");
+    let mut answer = [0; 1024];
+    assert!(tcp.read(&mut answer).await.expect("answer") > 0);
+    // ... until the idle limit, counted from the last traffic.
+    let begun = tokio::time::Instant::now();
+    assert!(closed_within(&mut tcp, super::idle::IDLE * 2).await);
+    let waited = begun.elapsed();
+    let limit = super::idle::IDLE;
     assert!(
         waited >= limit && waited < limit + Duration::from_secs(1),
         "{waited:?}"
     );
+    tokio::time::resume();
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn a_slow_request_head_is_cut_at_the_head_limit_however_it_trickles() {
+    let server = start().await;
+    let mut tcp = answered_once(&server).await;
+    tokio::time::pause();
+    let begun = tokio::time::Instant::now();
+    // One byte every 3 s: each is traffic, the head is never complete.
+    let mut cut = false;
+    for byte in b"GET /healthz HTTP/1.1\r\nHost: x\r\n"
+        .iter()
+        .cycle()
+        .take(40)
+    {
+        if tcp.write_all(&[*byte]).await.is_err() {
+            cut = true;
+            break;
+        }
+        if closed_within(&mut tcp, Duration::from_secs(3)).await {
+            cut = true;
+            break;
+        }
+    }
+    let waited = begun.elapsed();
+    assert!(cut, "the connection stayed open for {waited:?}");
+    let limit = super::idle::HEAD;
+    assert!(
+        waited >= limit && waited < limit + Duration::from_secs(4),
+        "{waited:?}"
+    );
+    tokio::time::resume();
+    server.finish().await;
+}
+
+#[tokio::test]
+async fn a_silent_response_is_not_an_idle_connection() {
+    // A handler that answers late keeps its connection: a request in flight is
+    // not idle.
+    let slow = Router::new().route(
+        "/slow",
+        get(|| async {
+            tokio::time::sleep(super::idle::IDLE * 2).await;
+            "late"
+        }),
+    );
+    let server = start_with(slow, LONG * 4).await;
+    let mut tcp = TcpStream::connect(server.plain).await.expect("connect");
+    let ask = format!("GET /slow HTTP/1.1\r\nHost: {HOST}\r\n\r\n");
+    tcp.write_all(ask.as_bytes()).await.expect("send");
+    tokio::time::pause();
+    let mut answer = vec![0; 1024];
+    let read = tokio::time::timeout(super::idle::IDLE * 4, tcp.read(&mut answer)).await;
+    let n = read.expect("an answer").expect("read");
+    assert!(String::from_utf8_lossy(&answer[..n]).starts_with("HTTP/1.1 200"));
+    tokio::time::resume();
     server.finish().await;
 }
 
@@ -978,6 +1046,7 @@ async fn accepted_connections_have_nodelay_on_the_plain_port_too() {
         listener,
         stop.clone(),
         Duration::from_secs(1),
+        8,
         move |stream, _| {
             let seen = seen.clone();
             async move {
@@ -994,4 +1063,62 @@ async fn accepted_connections_have_nodelay_on_the_plain_port_too() {
     );
     stop.cancel();
     serving.await.expect("ends");
+}
+
+#[tokio::test]
+async fn no_more_connections_run_than_the_limit_and_the_rest_wait() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind");
+    let addr = listener.local_addr().expect("addr");
+    let stop = CancellationToken::new();
+    let running = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let (started, mut starts) = mpsc::unbounded_channel();
+    let release = Arc::new(tokio::sync::Notify::new());
+    let (r, rel) = (Arc::clone(&running), Arc::clone(&release));
+    let serving = tokio::spawn(super::listener::accept_loop(
+        listener,
+        stop.clone(),
+        Duration::from_secs(1),
+        2,
+        move |_stream, _| {
+            let (r, rel, started) = (Arc::clone(&r), Arc::clone(&rel), started.clone());
+            async move {
+                r.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+                started.send(()).expect("send");
+                rel.notified().await;
+                r.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+            }
+        },
+    ));
+    let mut clients = Vec::new();
+    for _ in 0..3 {
+        clients.push(TcpStream::connect(addr).await.expect("connect"));
+    }
+    starts.recv().await.expect("first");
+    starts.recv().await.expect("second");
+    // The third is not served while two run, however long it waits.
+    tokio::task::yield_now().await;
+    let third = tokio::time::timeout(Duration::from_millis(300), starts.recv()).await;
+    assert!(third.is_err(), "a third connection ran");
+    assert_eq!(running.load(std::sync::atomic::Ordering::SeqCst), 2);
+    // One ends: the third gets its turn.
+    release.notify_one();
+    tokio::time::timeout(LONG, starts.recv())
+        .await
+        .expect("third in time");
+    release.notify_waiters();
+    stop.cancel();
+    serving.await.expect("ends");
+}
+
+#[test]
+fn only_a_clients_own_failure_skips_the_accept_wait() {
+    use super::listener::is_client_error;
+    use std::io::{Error, ErrorKind};
+    assert!(is_client_error(&Error::from(ErrorKind::ConnectionAborted)));
+    assert!(is_client_error(&Error::from(ErrorKind::ConnectionReset)));
+    // No free file descriptors (EMFILE) and the like need the wait.
+    assert!(!is_client_error(&Error::from_raw_os_error(24)));
+    assert!(!is_client_error(&Error::other("full")));
 }

@@ -12,12 +12,14 @@ use axum::body::Body;
 use axum::extract::connect_info::ConnectInfo;
 use axum::middleware::from_fn_with_state;
 use axum::routing::Router;
-use http::{header, HeaderValue, Request, Uri, Version};
+use http::{header, HeaderValue, Request, StatusCode, Uri, Version};
+use http_body_util::BodyExt as _;
 use hyper::body::Incoming;
 use hyper::server::conn::{http1, http2};
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
 use tokio_rustls::rustls::ServerConnection;
 use tokio_rustls::server::TlsStream;
@@ -31,19 +33,18 @@ use crate::platform::http::{LocalAddr, OverTls};
 use crate::platform::tls::{self, Certificate};
 
 use super::https_redirect::{to_https, Redirect};
+use super::idle::{Activity, Cut, Tracked};
 
 /// The longest a client may take for the TLS handshake and, over HTTP/2, its
-/// first bytes.
+/// first bytes. The HTTP/1.1 limits are in [`super::idle`].
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
-/// The one HTTP/1.1 idle limit, on both ports. hyper has a single timer for
-/// "wait for the next request head": it runs while a client is slow with a head
-/// and while a kept-alive connection is idle, and it closes the connection
-/// when it ends. Measured 2026-12-09: with 10 s, an idle connection closed at
-/// 10.001 s. A client that reuses a connection (a player between two range
-/// requests) is idle for longer than that, so the limit is a minute, as long as
-/// the HTTP/2 ping. HTTP/2 has its own timers ([`PING`]).
-pub(super) const KEEP_ALIVE_IDLE: Duration = Duration::from_secs(60);
+/// The most connections one port serves at once. At the limit the port stops
+/// accepting: new clients wait in the kernel's queue until a connection ends
+/// (an idle one ends within [`super::idle::IDLE`]), and are not refused. Each
+/// connection holds a file descriptor, so a lower process limit (`ulimit -n`)
+/// is reached first.
+pub(super) const MAX_CONNECTIONS: usize = 1024;
 
 /// What an HTTP/2 client sends first.
 const PREFACE: &[u8] = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n";
@@ -119,23 +120,29 @@ impl Listeners {
         stop: CancellationToken,
         grace: Duration,
     ) -> Result<(), String> {
-        let mut http1 = http1::Builder::new();
-        http1
-            .timer(TokioTimer::new())
-            .header_read_timeout(KEEP_ALIVE_IDLE);
+        // No `header_read_timeout`: hyper would also apply it to an idle
+        // connection. `idle` holds the head and idle limits.
+        let http1 = http1::Builder::new();
 
         let plain_router = self.plain_router(app, router.clone());
         let plain = {
             let (http1, stop) = (http1.clone(), stop.clone());
-            accept_loop(self.plain, stop.clone(), grace, move |stream, peer| {
-                let client = Client {
-                    router: plain_router.clone(),
-                    peer,
-                    local: stream.local_addr().ok(),
-                    tls: false,
-                };
-                serve_http1(http1.clone(), TokioIo::new(stream), client, stop.clone())
-            })
+            accept_loop(
+                self.plain,
+                stop.clone(),
+                grace,
+                MAX_CONNECTIONS,
+                move |stream, peer| {
+                    let client = Client {
+                        router: plain_router.clone(),
+                        peer,
+                        local: stream.local_addr().ok(),
+                        tls: false,
+                        activity: None,
+                    };
+                    serve_http1(http1.clone(), stream, client, stop.clone())
+                },
+            )
         };
         // A room's sockets end first: one over HTTP/2 keeps its connection
         // open, and the others' requests with it.
@@ -163,28 +170,37 @@ impl Listeners {
             .keep_alive_timeout(PING);
         let https = {
             let stop = stop.clone();
-            accept_loop(listener, stop.clone(), grace, move |stream, peer| {
-                let client = Client {
-                    router: router.clone(),
-                    peer,
-                    local: stream.local_addr().ok(),
-                    tls: true,
-                };
-                let (acceptor, http1, http2) = (acceptor.clone(), http1.clone(), http2.clone());
-                let stop = stop.clone();
-                async move {
-                    let opened = tokio::select! {
-                        opened = tokio::time::timeout(HANDSHAKE_TIMEOUT, handshake(acceptor, stream)) => opened,
-                        _ = stop.cancelled() => return,
+            accept_loop(
+                listener,
+                stop.clone(),
+                grace,
+                MAX_CONNECTIONS,
+                move |stream, peer| {
+                    let client = Client {
+                        router: router.clone(),
+                        peer,
+                        local: stream.local_addr().ok(),
+                        tls: true,
+                        activity: None,
                     };
-                    match opened {
-                        Ok(Ok((io, true))) => serve_http2(http2, io, client, stop).await,
-                        Ok(Ok((io, false))) => serve_http1(http1, io, client, stop).await,
-                        Ok(Err(e)) => tracing::debug!(%peer, "https: handshake: {e}"),
-                        Err(_) => tracing::debug!(%peer, "https: handshake: too slow"),
+                    let (acceptor, http1, http2) = (acceptor.clone(), http1.clone(), http2.clone());
+                    let stop = stop.clone();
+                    async move {
+                        let opened = tokio::select! {
+                            opened = tokio::time::timeout(HANDSHAKE_TIMEOUT, handshake(acceptor, stream)) => opened,
+                            _ = stop.cancelled() => return,
+                        };
+                        match opened {
+                            Ok(Ok((io, true))) => {
+                                serve_http2(http2, TokioIo::new(io), client, stop).await
+                            }
+                            Ok(Ok((io, false))) => serve_http1(http1, io, client, stop).await,
+                            Ok(Err(e)) => tracing::debug!(%peer, "https: handshake: {e}"),
+                            Err(_) => tracing::debug!(%peer, "https: handshake: too slow"),
+                        }
                     }
-                }
-            })
+                },
+            )
         };
         tokio::join!(plain, https, rooms);
         Ok(())
@@ -206,21 +222,30 @@ async fn turn_off(app: &App) -> String {
 }
 
 /// Accepts connections until `stop`, each on a task of its own, then waits up
-/// to `grace` for them and ends the rest.
+/// to `grace` for them and ends the rest. At most `limit` run at once.
 pub(super) async fn accept_loop<F>(
     listener: TcpListener,
     stop: CancellationToken,
     grace: Duration,
+    limit: usize,
     connection: impl Fn(TcpStream, SocketAddr) -> F,
 ) where
     F: Future<Output = ()> + Send + 'static,
 {
     let mut connections = JoinSet::new();
+    let room = Arc::new(Semaphore::new(limit));
     let mut backoff = Backoff::default();
     loop {
-        let accepted = tokio::select! {
+        // Wait for room before accepting, so the clients over the limit queue
+        // in the kernel and not here.
+        let permit = tokio::select! {
             _ = stop.cancelled() => break,
             // Ended connections do not pile up.
+            Some(_) = connections.join_next() => continue,
+            permit = Arc::clone(&room).acquire_owned() => permit.expect("the semaphore is never closed"),
+        };
+        let accepted = tokio::select! {
+            _ = stop.cancelled() => break,
             Some(_) = connections.join_next() => continue,
             accepted = listener.accept() => accepted,
         };
@@ -232,11 +257,20 @@ pub(super) async fn accept_loop<F>(
                 if let Err(e) = stream.set_nodelay(true) {
                     tracing::debug!(%peer, "accept: nodelay: {e}");
                 }
-                connections.spawn(connection(stream, peer));
+                let served = connection(stream, peer);
+                connections.spawn(async move {
+                    served.await;
+                    drop(permit);
+                });
             }
-            // A failed accept is not fatal: the next one may work. Some do
-            // not end by themselves (no free file descriptors), and the
-            // listener then fails again at once, so wait before the next try.
+            // One client gave up while it waited in the queue: the next one
+            // may be fine, and nothing is wrong with this server.
+            Err(e) if is_client_error(&e) => {
+                tracing::debug!("accept: {e}");
+            }
+            // Others may not end by themselves (no free file descriptors),
+            // and the listener then fails again at once, so wait before the
+            // next try.
             Err(e) => {
                 let wait = backoff.next();
                 tracing::warn!("accept: {e}; trying again in {wait:?}");
@@ -253,6 +287,14 @@ pub(super) async fn accept_loop<F>(
     if tokio::time::timeout(grace, finished).await.is_err() {
         connections.shutdown().await;
     }
+}
+
+/// Whether a failed accept is one client's doing, not the server's.
+pub(super) fn is_client_error(e: &io::Error) -> bool {
+    matches!(
+        e.kind(),
+        io::ErrorKind::ConnectionAborted | io::ErrorKind::ConnectionReset
+    )
 }
 
 /// The wait after failed accepts: 5 ms, doubling for each failure in a row up
@@ -280,14 +322,14 @@ impl Backoff {
 async fn handshake(
     acceptor: TlsAcceptor,
     stream: TcpStream,
-) -> io::Result<(TokioIo<TlsStream<TcpStream>>, bool)> {
+) -> io::Result<(TlsStream<TcpStream>, bool)> {
     let mut stream = acceptor.accept(stream).await?;
     let (io, session) = stream.get_mut();
     let http2 = session.alpn_protocol() == Some(b"h2");
     if http2 {
         read_preface(io, session).await?;
     }
-    Ok((TokioIo::new(stream), http2))
+    Ok((stream, http2))
 }
 
 async fn read_preface(io: &TcpStream, session: &mut ServerConnection) -> io::Result<()> {
@@ -322,6 +364,8 @@ struct Client {
     peer: SocketAddr,
     local: Option<SocketAddr>,
     tls: bool,
+    /// The HTTP/1.1 limits of this connection; `None` over HTTP/2.
+    activity: Option<Arc<Activity>>,
 }
 
 impl Client {
@@ -340,7 +384,23 @@ impl Client {
         if self.tls {
             request.extensions_mut().insert(OverTls);
         }
-        self.router.oneshot(request.map(Body::new)).await
+        let Some(activity) = self.activity else {
+            return self.router.oneshot(request.map(Body::new)).await;
+        };
+        let flight = activity.begin();
+        let response = self.router.oneshot(request.map(Body::new)).await;
+        response.map(|response| {
+            if response.status() == StatusCode::SWITCHING_PROTOCOLS {
+                activity.upgraded();
+            }
+            // The request lasts until its body is sent or dropped.
+            response.map(|body| {
+                Body::new(body.map_frame(move |frame| {
+                    let _ = &flight;
+                    frame
+                }))
+            })
+        })
     }
 }
 
@@ -358,17 +418,37 @@ fn to_http1_form<B>(request: &mut Request<B>) {
     *request.uri_mut() = path.map(Uri::from).unwrap_or_default();
 }
 
-async fn serve_http1<I>(builder: http1::Builder, io: I, client: Client, stop: CancellationToken)
+/// `io` is the connection's socket; `idle` limits it (see there).
+async fn serve_http1<I>(builder: http1::Builder, io: I, mut client: Client, stop: CancellationToken)
 where
-    I: hyper::rt::Read + hyper::rt::Write + Unpin + Send + 'static,
+    I: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
 {
+    let activity = Activity::new();
+    client.activity = Some(Arc::clone(&activity));
+    let io = TokioIo::new(Tracked::new(io, Arc::clone(&activity)));
     let service = service_fn(move |request| client.clone().call(request));
     // `with_upgrades` lets the Lounge Room socket take over the stream.
     let mut connection = std::pin::pin!(builder.serve_connection(io, service).with_upgrades());
-    tokio::select! {
-        _ = connection.as_mut() => return,
-        _ = stop.cancelled() => connection.as_mut().graceful_shutdown(),
+    loop {
+        let at = activity.deadline().map(|(at, _)| at);
+        let wait = async {
+            match at {
+                Some(at) => tokio::time::sleep_until(at).await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            _ = connection.as_mut() => return,
+            _ = stop.cancelled() => break,
+            _ = activity.changed() => {}
+            _ = wait => match activity.deadline() {
+                Some((at, Cut::Head)) if at <= tokio::time::Instant::now() => return,
+                Some((at, Cut::Idle)) if at <= tokio::time::Instant::now() => break,
+                _ => {}
+            },
+        }
     }
+    connection.as_mut().graceful_shutdown();
     let _ = connection.await;
 }
 
