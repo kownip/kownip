@@ -843,6 +843,43 @@ test('a row menu on a multi-selection offers only the actions that apply to all 
   ])
 })
 
+test('the row menu of a multi-selection acts on every selected library', async () => {
+  const posted: string[] = []
+  const accept = (what: string, id: string) => () => {
+    posted.push(`${what} ${id}`)
+    return json({ ...scanJob(id, okResult), state: 'running', finished_at: undefined }, 202)
+  }
+  stub(
+    {
+      '/api/v1/libraries': () => json({ items: [lib('a', 'Films'), lib('b', 'Series', { kind: 'shows' })] }),
+      '/api/v1/jobs': () => json({ items: [] }),
+    },
+    {
+      'POST /api/v1/libraries/a/scan': accept('scan', 'a'),
+      'POST /api/v1/libraries/b/scan': accept('scan', 'b'),
+      'POST /api/v1/libraries/a/metadata/refresh': accept('refresh', 'a'),
+      'POST /api/v1/libraries/b/metadata/refresh': accept('refresh', 'b'),
+    },
+  )
+  renderLibraries()
+  await screen.findByText('Films')
+  enterSelectMode()
+  fireEvent.click(bulkButton('Select all 2 libraries'))
+  const pick = (action: string) => {
+    fireEvent.click(screen.getByRole('button', { name: 'Actions for Films' }))
+    fireEvent.click(screen.getByRole('menuitem', { name: action }))
+  }
+
+  pick('Scan selected')
+  expect(await screen.findByText('Scanning 2 libraries.')).toBeInTheDocument()
+  expect(posted.sort()).toEqual(['scan a', 'scan b'])
+  pick('Refresh metadata of selected')
+  expect(await screen.findByText('Metadata refresh started for 2 libraries.')).toBeInTheDocument()
+  expect(posted.sort()).toEqual(['refresh a', 'refresh b', 'scan a', 'scan b'])
+  pick('Remove selected')
+  expect(screen.getByRole('alertdialog', { name: 'Remove 2 libraries?' })).toBeInTheDocument()
+})
+
 test('the row menu lists its actions in order with one divider before Edit library', async () => {
   standard()
   renderLibraries()

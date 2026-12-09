@@ -371,9 +371,9 @@ export function Libraries() {
         onCancel: (id) => cancel.mutate(id),
         onRename: setRenameId,
       }}
-      // The menu calls these handlers after a user selects an action.
-      // eslint-disable-next-line react-hooks/refs
-      bulk={{ onScan: scanSelection, onRefreshMetadata: refreshSelection, onRemove: () => openRemove(selectedIds(), 'many') }}
+      onScanSelected={scanSelection}
+      onRefreshSelected={refreshSelection}
+      onRemoveSelected={() => openRemove(selectedIds(), 'many')}
     />
   )
 
