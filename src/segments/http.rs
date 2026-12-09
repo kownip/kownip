@@ -113,6 +113,20 @@ impl Handler {
             .ok_or_else(|| api::not_found("file", id, "file not found").into())
     }
 
+    async fn known_series(&self, id: &str) -> Result<(), Failure> {
+        let row = self
+            .db
+            .query("SELECT id FROM series WHERE id = ?")
+            .bind(id)
+            .fetch_optional(&self.db)
+            .await
+            .map_err(internal)?;
+        match row {
+            Some(_) => Ok(()),
+            None => Err(api::not_found("series", id, "series not found").into()),
+        }
+    }
+
     async fn file_view(&self, id: &str) -> Result<FileJson, Failure> {
         let info = self.file_info(id).await?;
         let key = info.content_key();
@@ -237,6 +251,7 @@ async fn series(
     State(h): State<Arc<Handler>>,
     Path(id): Path<String>,
 ) -> Result<Response, Failure> {
+    h.known_series(&id).await?;
     let files = store::series_season_files(&h.db, &id)
         .await
         .map_err(internal)?;
@@ -359,6 +374,10 @@ async fn put_series(
     request: Request,
 ) -> Result<Response, Failure> {
     let body: SeriesBody = api::decode_json(request).await?;
+    // The entry of a series that is gone can still be cleared.
+    if body.include.is_some() {
+        h.known_series(&id).await?;
+    }
     scope::set_series(&h.db, &id, body.include)
         .await
         .map_err(internal)?;
