@@ -102,6 +102,9 @@
 }
 @media (max-width: 860px) {
   .job-detail .kow-page-title { align-items: flex-start; }
+  /* The phone header keeps a title row's extra children at their full width (`flex: none`, one line), so three buttons ran past the
+     screen. These actions shrink to the row and wrap. */
+  .job-detail .kow-page-title:not(:has(.toolbar)) > .job-heading-actions { flex: 0 1 auto; flex-wrap: wrap; min-width: 0; }
   .job-detail .job-overview { grid-template-columns: minmax(0, 1fr); }
 }
 @media (max-width: 560px) {
