@@ -16498,19 +16498,16 @@ components:
     Dashboard:
       description: |
         Body of `getDashboard`. `unavailable` names the sections that could not
-        be built; each is then absent. `resources`, `metadata_providers` and
-        `streams` are optional sections: a server older than the section simply
-        leaves it out without listing it. `jobs.queued` and `jobs.paused` are
-        optional for the same reason.
+        be built; each is then absent.
       type: object
-      required: [generated_at, unavailable, health, server, jobs, activity]
+      required: [generated_at, unavailable, health, server, activity]
       properties:
         generated_at: { type: string, format: date-time }
         unavailable:
           type: array
           items:
             type: string
-            enum: [libraries, library_counts, resources, metadata_providers, streams]
+            enum: [libraries, library_counts, jobs, resources, metadata_providers, streams]
         health:
           type: object
           required: [status]
