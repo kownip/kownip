@@ -29,15 +29,19 @@ export interface FollowedDoc {
   /** Puts the local keys of this document back to their defaults, so the screens show the defaults until moss answers. */
   forget(): void
   /** Reads the stored document and writes what it holds into the local keys. `begin` is called once the answer is here,
-      just before the writes, and gives the fields to leave alone; `end` is called after them. False when moss has no
-      document for the key (404 `no_preference`). */
-  pull(begin: () => ReadonlySet<string>, end: () => void): Promise<boolean>
+      just before the writes, and gives the fields to leave alone; `end` is called after them. Gives the stored document, or
+      `undefined` when moss has none for the key (404 `no_preference`). */
+  pull(begin: () => ReadonlySet<string>, end: () => void): Promise<StoredDoc | undefined>
   /** Saves the fields in `names` (read now) into the stored document. The fields of other settings in it stay. */
   patch(names: ReadonlySet<string>): Promise<void>
-  /** Saves the fields this device holds and the stored document lacks (all of them when moss has no document yet). A field
-      moss already holds is never changed. False when there was nothing to add. */
-  upload(): Promise<boolean>
+  /** Saves the fields this device holds and `stored` lacks (all of them when moss has no document yet). `stored` is what the
+      pull just before gave, so the document is not read twice. A field moss already holds is never changed. False when
+      there was nothing to add. */
+  upload(stored: StoredDoc | undefined): Promise<boolean>
 }
+
+/** A stored document as the follower sees it: it only hands it from `pull` to `upload`. */
+export type StoredDoc = Readonly<Record<string, unknown>>
 
 export function followDoc<D extends PreferenceDoc>(key: string, empty: D, parts: readonly Part<D>[]): FollowedDoc {
   const read = (): Fields<D> => Object.assign({}, ...parts.map((part) => part.read()))
@@ -48,14 +52,14 @@ export function followDoc<D extends PreferenceDoc>(key: string, empty: D, parts:
     forget: () => parts.forEach((part) => part.forget()),
     pull: async (begin, end) => {
       const doc = await loadFollowedPreference<D>(key)
-      if (doc === undefined) return false
+      if (doc === undefined) return undefined
       const skipped = begin()
       try {
         for (const part of parts) part.apply(doc, skipped)
       } finally {
         end()
       }
-      return true
+      return doc
     },
     patch: async (names) => {
       const mine = read()
@@ -64,12 +68,11 @@ export function followDoc<D extends PreferenceDoc>(key: string, empty: D, parts:
       const current = (await loadFollowedPreference<D>(key)) ?? empty
       await savePreference(key, { ...current, ...changed, version: 1 })
     },
-    upload: async () => {
-      const current = await loadFollowedPreference<D>(key)
-      const held = (current ?? {}) as Record<string, unknown>
+    upload: async (stored) => {
+      const held = stored ?? {}
       const missing = Object.entries(read()).filter(([name]) => held[name] === undefined)
       if (missing.length === 0) return false
-      await savePreference(key, { ...empty, ...current, ...Object.fromEntries(missing), version: 1 })
+      await savePreference(key, { ...empty, ...held, ...Object.fromEntries(missing), version: 1 })
       return true
     },
   }
