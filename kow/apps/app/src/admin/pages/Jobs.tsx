@@ -21,6 +21,7 @@ import { ADMIN_TABLES } from '../storageKeys'
 import { useRowSelection } from '../hooks/useRowSelection'
 import { QueueCard } from './QueueCard'
 import { RunningJobs } from './RunningJobs'
+import { ScheduledJobs } from './ScheduledJobs'
 import { JOB_COLUMNS, JobsTable } from './JobsTable'
 import {
   FILTER_GROUPS,
@@ -336,6 +337,8 @@ export function Jobs() {
       ) : (
         table(shown)
       )}
+
+      <ScheduledJobs now={now} />
     </div>
   )
 }

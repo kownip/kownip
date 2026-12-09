@@ -1,5 +1,5 @@
 import { queryOptions, skipToken, useQueryClient, useQuery, useMutation } from '@tanstack/react-query'
-import { POLL, api, dashboardKeys, jobKeys, jobTaskKeys, jobsKeys, queueKeys, useJob as useSharedJob, useToast, type Job, type JobStarted, type components } from '@kow/shared'
+import { POLL, api, dashboardKeys, jobKeys, jobTaskKeys, jobsKeys, queueKeys, useJob as useSharedJob, useToast, type Job, type JobStarted, type ApiAnswer, type components } from '@kow/shared'
 import { jobsChanged } from '../../../changed'
 import { scanLibrary, refreshLibraryMetadata } from '../../../queries/libraries'
 import { useRefreshInterval } from '../../prefs'
@@ -185,4 +185,31 @@ export function useRetryTask() {
 export function useSchedulerQueue(enabled = true) {
   const refresh = useRefreshInterval()
   return useQuery({ ...schedulerQueueQuery(), refetchInterval: refresh, enabled })
+}
+
+export type Schedule = components['schemas']['Schedule']
+export type ScheduleRun = ApiAnswer<'post', '/api/v1/admin/schedules/{id}/run'>
+
+export const schedulesKey = ['schedules'] as const
+/** Every timer the server runs, and one scan for each library, with when each ran and runs next. */
+export const schedulesQuery = () => queryOptions({ queryKey: schedulesKey, queryFn: () => api.get('/api/v1/admin/schedules') })
+
+export function useSchedules() {
+  const refresh = useRefreshInterval()
+  return useQuery({ ...schedulesQuery(), refetchInterval: refresh })
+}
+
+/** "Run now" on a schedule: starts its job at `requested`, or raises the one that is already active.
+    The jobs list, the queue and the schedules (their last run) are read again. */
+export function useRunSchedule() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => api.post('/api/v1/admin/schedules/{id}/run', { path: { id } }),
+    onSettled: () => {
+      jobsChanged(queryClient)
+      void queryClient.invalidateQueries({ queryKey: jobsKeys.all })
+      void queryClient.invalidateQueries({ queryKey: queueKeys.all })
+      void queryClient.invalidateQueries({ queryKey: schedulesKey })
+    },
+  })
 }

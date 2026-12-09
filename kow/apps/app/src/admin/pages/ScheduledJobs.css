@@ -1,0 +1,25 @@
+:where(html[data-app="admin"]) {
+/* The timers on the Jobs page. A row: what it is and how often, when it ran and runs next, then "Run now". */
+.scheduled-jobs { display: grid; gap: 12px; margin-top: 32px; min-width: 0; }
+.scheduled-jobs h2 { margin: 0; font-size: var(--fs-lg); font-weight: 600; }
+.scheduled-jobs .sj-none { margin: 0; color: var(--faint); font-size: var(--fs-sm); }
+.scheduled-jobs .sj-panel { padding: 4px 18px; }
+.scheduled-jobs ul { list-style: none; margin: 0; padding: 0; display: grid; }
+.scheduled-jobs .sj-row + .sj-row { border-top: 1px solid var(--surface-line); }
+.scheduled-jobs .sj-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; align-items: center; gap: 4px 24px; padding: 12px 0; }
+.scheduled-jobs .sj-what { display: grid; gap: 2px; min-width: 0; }
+.scheduled-jobs .sj-name { overflow-wrap: anywhere; }
+.scheduled-jobs .sj-often { color: var(--faint); font-size: var(--fs-sm); }
+.scheduled-jobs .sj-times { margin: 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 16px; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.scheduled-jobs .sj-times dt { color: var(--faint); }
+.scheduled-jobs .sj-times dd { margin: 0; overflow-wrap: anywhere; }
+.scheduled-jobs .sj-run { justify-self: end; }
+.scheduled-jobs .sj-result { grid-column: 1 / -1; margin: 0; display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: var(--fs-sm); color: var(--muted); }
+.scheduled-jobs .sj-result a { color: var(--text); }
+.scheduled-jobs .sj-error { color: var(--pill-negative-ink); }
+@media (max-width: 860px) {
+  .scheduled-jobs .sj-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .scheduled-jobs .sj-times { grid-column: 1 / -1; grid-row: 2; }
+  .scheduled-jobs .sj-run { grid-row: 1; grid-column: 2; }
+}
+}
