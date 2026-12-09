@@ -1,7 +1,7 @@
 #!/bin/sh
 # Refresh the pinned moss spec from a local moss checkout and rewrite PIN.md.
 # Usage: api/sync.sh [path-to-moss]   (default: ../moss relative to this repo)
-# Afterwards run `npm run gen:api` in web/, then typecheck and test.
+# Afterwards run `npm run gen:api` in the repo root, then typecheck and test.
 set -eu
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -31,7 +31,7 @@ cat > "$here/PIN.md" <<PIN
 - Copied: $(date +%Y-%m-%d), from a clean working tree (no uncommitted changes under \`api/\`)
 - Method: \`api/sync.sh\` copies the file and rewrites this record, as leaned in C2 of \`DISCUSSION.md\`.
 
-To refresh: run \`api/sync.sh\`, then \`npm run gen:api\` in \`web/\`, check the
+To refresh: run \`api/sync.sh\`, then \`npm run gen:api\` in the repo root, check the
 build and tests, and commit the three changed files together.
 PIN
 echo "pinned moss spec $version at $commit"
