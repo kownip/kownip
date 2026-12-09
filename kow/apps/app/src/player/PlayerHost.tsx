@@ -350,17 +350,14 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const savedSubtitle = useQuery({ ...itemSubtitleQuery(session.id), retry: false })
   const savedAudio = useQuery({ ...itemAudioQuery(session.id), retry: false })
   const [initialPick, setInitialPick] = useState(false)
-  useEffect(() => {
-    if (initialPick || savedSubtitle.isPending || savedAudio.isPending || files.isPending) return
-    // Initialize once after both the saved choice and the current file have loaded.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
+  // Once, when both saved choices and the current file have loaded.
+  if (!initialPick && !savedSubtitle.isPending && !savedAudio.isPending && !files.isPending) {
     setInitialPick(true)
     if (savedAudio.data) setAudioPick(savedAudio.data)
-    if (session.subtitle || !savedSubtitle.data) return
     const saved = savedSubtitle.data
     const file = files.data?.files.find((f) => f.playable) ?? files.data?.files[0]
-    if ('off' in saved.pick || (file?.id === saved.fileId && choices.some((c) => ('track' in saved.pick && !c.picture && c.number === saved.pick.track) || ('burn' in saved.pick && c.picture && c.number === saved.pick.burn)))) setPick(saved.pick)
-  }, [savedSubtitle.isPending, savedSubtitle.data, savedAudio.isPending, savedAudio.data, files.isPending, files.data, session.subtitle]) // eslint-disable-line react-hooks/exhaustive-deps
+    if (!session.subtitle && saved && ('off' in saved.pick || (file?.id === saved.fileId && choices.some((c) => ('track' in saved.pick && !c.picture && c.number === saved.pick.track) || ('burn' in saved.pick && c.picture && c.number === saved.pick.burn))))) setPick(saved.pick)
+  }
 
   // Moss picks an audio track by language, so a track without one cannot be asked for. The menu shows only when there is a choice.
   const audios = audioChoices(files.data?.files.find((f) => f.playable) ?? files.data?.files[0])
