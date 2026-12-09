@@ -52,6 +52,9 @@ pub const REASON_INIT: &str = "init";
 pub const REASON_FINISHED: &str = "finished";
 pub const REASON_ERROR: &str = "error";
 pub const REASON_BUSY: &str = "busy";
+/// End reason of a run whose source open or ffmpeg start failed (or panicked)
+/// before it ran. Internal: such a run has no start event, so no end event.
+const START_FAILED: &str = "start_failed";
 
 pub const STOP_GRACE: Duration = Duration::from_secs(2);
 pub const FAILURE_MEMO: Duration = Duration::from_secs(10);
@@ -603,12 +606,20 @@ impl Manager {
         loop {
             let plan = {
                 let mut state = self.state.lock().unwrap();
-                match self.plan_locked(&mut state, ctx, &key, &hash, &open, k) {
+                match self.plan_locked(&mut state, &key, &hash, k) {
                     Plan::Segment(seg) => PlanDone::Segment(seg),
                     Plan::Error(err) => PlanDone::Error(err),
                     Plan::Busy(done) => PlanDone::Busy(done),
+                    Plan::Start(r) => PlanDone::Start(r),
                     Plan::Run(r) => PlanDone::Run(r),
                 }
+            };
+            let plan = match plan {
+                PlanDone::Start(r) => match self.launch(ctx, &key, &r, &open) {
+                    Ok(()) => PlanDone::Run(r),
+                    Err(err) => PlanDone::Error(err),
+                },
+                plan => plan,
             };
             self.flush();
             let r = match plan {
@@ -624,9 +635,11 @@ impl Manager {
                     continue;
                 }
                 PlanDone::Run(r) => r,
+                PlanDone::Start(_) => unreachable!("launched above"),
             };
             match self.await_segment(ctx, deadline, &hash, k, &r) {
                 Await::Segment(seg) => return Ok(seg),
+                Await::StartFailed(err) => return Err(err),
                 Await::Error(err) => {
                     if err.is(&ERR_ENCODER) {
                         if let Some(sw) = self.downgrade(&key, &hash) {
@@ -650,10 +663,8 @@ impl Manager {
     fn plan_locked(
         self: &Arc<Self>,
         state: &mut State,
-        ctx: &Context,
         key: &StreamKey,
         hash: &str,
-        open: &Opener,
         k: i64,
     ) -> Plan {
         if state.closed {
@@ -699,17 +710,15 @@ impl Manager {
             }
         }
 
-        self.start_locked(state, ctx, key, hash, &s, open, k, false)
+        self.start_locked(state, key, hash, &s, k, false)
     }
 
     fn start_locked(
         self: &Arc<Self>,
         state: &mut State,
-        ctx: &Context,
         key: &StreamKey,
         hash: &str,
         s: &Arc<Stream>,
-        open: &Opener,
         k: i64,
         init_only: bool,
     ) -> Plan {
@@ -758,19 +767,12 @@ impl Manager {
             return Plan::Error(ERR_BUSY.clone());
         }
 
+        // Reserve the run and return: opening the source and starting ffmpeg
+        // are slow (a network mount, a process spawn) and run caller code, so
+        // they happen in `launch`, without the lock. The reserved run is in
+        // both run lists, so a request for the same segment joins it (single
+        // flight) and `max_concurrent` counts it.
         let now = self.now();
-        let (f, mod_time, release) = match open(ctx) {
-            Ok(v) => v,
-            Err(err) => {
-                if ctx.err().is_some() {
-                    return Plan::Error(ctx.err().unwrap());
-                }
-                return Plan::Error(Error::wrap_all(
-                    format!("{}: open source: {}", ERR_ENCODER.message(), err.message()),
-                    &[ERR_ENCODER.clone(), err],
-                ));
-            }
-        };
         state.next_run += 1;
         let id = state.next_run;
         let r = Arc::new(Run {
@@ -781,7 +783,7 @@ impl Manager {
             proc: Mutex::new(None),
             token: Mutex::new(String::new()),
             unregister: Mutex::new(None),
-            release: Mutex::new(Some(release)),
+            release: Mutex::new(None),
             done: Done::new(),
             started_at: now,
             fmp4: key.fmp4,
@@ -813,23 +815,72 @@ impl Manager {
                 last_mark: now,
             }),
         });
-        let upload = self.upload_func(&r);
+        state.runs.push(r.clone());
+        s.runs.lock().unwrap().push(r.clone());
+        // `close` waits for a launch as for a supervisor; a launched run hands
+        // this count to its supervisor.
+        self.wg_add(1);
+        Plan::Start(r)
+    }
+
+    /// Opens the source and starts ffmpeg for a run that `start_locked`
+    /// reserved, then publishes the process and the start event under the
+    /// lock. On an error or a panic the reservation is undone: waiters that
+    /// joined the run get the error, and nothing stays registered or open.
+    fn launch(
+        self: &Arc<Self>,
+        ctx: &Context,
+        key: &StreamKey,
+        r: &Arc<Run>,
+        open: &Opener,
+    ) -> Result<()> {
+        let mut guard = Launching {
+            m: self,
+            r,
+            settled: false,
+        };
+        #[cfg(test)]
+        launch_hooks::hit(key);
+        let res = self.launch_unlocked(ctx, key, r, open);
+        guard.settled = true;
+        if let Err(err) = &res {
+            self.abandon(r, err.clone());
+        }
+        res
+    }
+
+    fn launch_unlocked(
+        self: &Arc<Self>,
+        ctx: &Context,
+        key: &StreamKey,
+        r: &Arc<Run>,
+        open: &Opener,
+    ) -> Result<()> {
+        let (f, mod_time, release) = open(ctx).map_err(|err| {
+            ctx.err().unwrap_or_else(|| {
+                Error::wrap_all(
+                    format!("{}: open source: {}", ERR_ENCODER.message(), err.message()),
+                    &[ERR_ENCODER.clone(), err],
+                )
+            })
+        })?;
+        *r.release.lock().unwrap() = Some(release);
+        let upload = self.upload_func(r);
         let (lr, unregister) = self.registrar.register(f, mod_time, Some(upload));
+        *r.unregister.lock().unwrap() = Some(unregister);
+        *r.token.lock().unwrap() = last_element(&lr.input_url);
+        let k = r.fields().start;
         let argv = self.argv_for(key, k, &lr.input_url, &lr.output_base);
-        let p = match self.starter.start(&Context::background(), &argv, "") {
-            Ok(p) => p,
-            Err(err) => {
-                unregister();
-                if let Some(release) = r.release.lock().unwrap().take() {
-                    release();
-                }
-                s.failed_at.lock().unwrap().insert(k, now);
-                return Plan::Error(Error::wrap_all(
+        let p = self
+            .starter
+            .start(&Context::background(), &argv, "")
+            .map_err(|err| {
+                r.s.failed_at.lock().unwrap().insert(k, self.now());
+                Error::wrap_all(
                     format!("{}: start ffmpeg: {}", ERR_ENCODER.message(), err.message()),
                     &[ERR_ENCODER.clone(), err],
-                ));
-            }
-        };
+                )
+            })?;
         self.logger.debug(
             "transcode: ffmpeg started",
             &format!(
@@ -840,12 +891,17 @@ impl Manager {
                 super::log::attr_int("pid", p.pid() as i64)
             ),
         );
-        *r.proc.lock().unwrap() = Some(p);
-        *r.unregister.lock().unwrap() = Some(unregister);
-        *r.token.lock().unwrap() = last_element(&lr.input_url);
-        state.runs.push(r.clone());
-        s.runs.lock().unwrap().push(r.clone());
-        self.wg_add(1);
+        let mut state = self.state.lock().unwrap();
+        *r.proc.lock().unwrap() = Some(p.clone());
+        // A stop while the run was launching (close, a seek, an upload that
+        // found it ahead) saw no process to end; end it now. `stop_locked`
+        // runs under this lock too, so it either saw the process or left the
+        // flag for this check.
+        if r.fields().stopping {
+            std::thread::spawn(move || {
+                let _ = p.stop(STOP_GRACE);
+            });
+        }
         {
             let manager = self.clone();
             let r2 = r.clone();
@@ -854,17 +910,41 @@ impl Manager {
         let ev = Event {
             kind: "start".into(),
             id: key.id.clone(),
-            stream: hash.into(),
+            stream: r.hash.clone(),
             encoder: key.encoder.backend.clone(),
-            encoder_why: self.why_locked(state, key),
+            encoder_why: self.why_locked(&state, key),
             run_id: r.id,
             spec: key.spec.clone(),
             start_segment: k + 1,
             running: state.runs.len() as i64,
             ..Default::default()
         };
-        self.emit_locked(state, ev);
-        Plan::Run(r)
+        self.emit_locked(&mut state, ev);
+        Ok(())
+    }
+
+    /// Undoes a reservation whose launch failed or panicked: releases what the
+    /// launch took, ends the run with `START_FAILED` so its waiters return
+    /// `err`, and drops the launch's count in `wg`.
+    fn abandon(&self, r: &Arc<Run>, err: Error) {
+        if let Some(unregister) = r.unregister.lock().unwrap().take() {
+            unregister();
+        }
+        if let Some(release) = r.release.lock().unwrap().take() {
+            release();
+        }
+        let mut state = self.state.lock().unwrap();
+        {
+            let mut f = r.fields();
+            f.ended = true;
+            f.end_reason = START_FAILED.into();
+            f.err = Some(err);
+        }
+        forget_locked(&mut state, r);
+        r.s.signal();
+        r.done.close();
+        drop(state);
+        self.wg_done();
     }
 
     fn job_for(
@@ -923,46 +1003,54 @@ impl Manager {
             }
         };
         let base = key.hash();
-        let mut state = self.state.lock().unwrap();
-        let p = match state.pinned.get(&base) {
-            Some(p) => p,
-            None => {
-                let mut inp = match &self.cfg.policy_base {
-                    Some(f) => f(),
-                    None => policy::Input::default(),
-                };
-                inp.intent = key.intent.clone();
-                inp.burn = key.burn_pos >= 0;
-                inp.codec = key.spec.video_codec.clone();
-                inp.source.hdr = key.hdr;
-                inp.segment_ms = key.segment_ms;
-                inp.source.width = key.src_width;
-                inp.source.height = key.src_height;
-                inp.degraded = state.health.degraded(self.now());
-                inp.hw_in_use = state
+        let (degraded, hw_in_use) = {
+            let state = self.state.lock().unwrap();
+            if let Some(p) = state.pinned.get(&base) {
+                key.encoder = p.profile.clone();
+                key.tone_map = p.tone_map.clone();
+                return Ok(key);
+            }
+            (
+                state.health.degraded(self.now()),
+                state
                     .pinned
                     .values()
                     .filter(|e| e.profile.hardware())
-                    .count() as i64;
-                let d = policy(&inp);
-                if d.reason == policy::REASON_CODEC_UNAVAILABLE {
-                    return Err(ERR_CODEC_UNAVAILABLE.clone());
-                }
-                if key.hdr && d.tone_map.is_empty() {
-                    return Err(ERR_HDR_UNAVAILABLE.clone());
-                }
-                state.pinned.insert(
-                    base.clone(),
-                    PinnedEncoder {
-                        profile: d.profile,
-                        reason: d.reason,
-                        tone_map: d.tone_map,
-                        sw_tm: inp.tone_map.get("software").cloned().unwrap_or_default(),
-                    },
-                );
-                state.pinned.get(&base).unwrap()
-            }
+                    .count() as i64,
+            )
         };
+        // The policy and its base are caller code (the host's hardware report
+        // and choice): they run without the lock, so a slow or panicking
+        // policy cannot stall or poison every other stream (V-R2).
+        let mut inp = match &self.cfg.policy_base {
+            Some(f) => f(),
+            None => policy::Input::default(),
+        };
+        inp.intent = key.intent.clone();
+        inp.burn = key.burn_pos >= 0;
+        inp.codec = key.spec.video_codec.clone();
+        inp.source.hdr = key.hdr;
+        inp.segment_ms = key.segment_ms;
+        inp.source.width = key.src_width;
+        inp.source.height = key.src_height;
+        inp.degraded = degraded;
+        inp.hw_in_use = hw_in_use;
+        let d = policy(&inp);
+        if d.reason == policy::REASON_CODEC_UNAVAILABLE {
+            return Err(ERR_CODEC_UNAVAILABLE.clone());
+        }
+        if key.hdr && d.tone_map.is_empty() {
+            return Err(ERR_HDR_UNAVAILABLE.clone());
+        }
+        // Two first requests for one stream can both decide; the first pin
+        // wins and both use it, so a stream keeps one encoder.
+        let mut state = self.state.lock().unwrap();
+        let p = state.pinned.entry(base).or_insert_with(|| PinnedEncoder {
+            profile: d.profile,
+            reason: d.reason,
+            tone_map: d.tone_map,
+            sw_tm: inp.tone_map.get("software").cloned().unwrap_or_default(),
+        });
         key.encoder = p.profile.clone();
         key.tone_map = p.tone_map.clone();
         Ok(key)
@@ -1254,6 +1342,11 @@ impl Manager {
                 drop(f);
                 let mut out = None;
                 match reason.as_str() {
+                    START_FAILED => {
+                        // The launch already memoised what it had to.
+                        self.flush();
+                        return Await::StartFailed(err.unwrap_or_else(|| ERR_ENCODER.clone()));
+                    }
                     REASON_CLOSED => {
                         out = Some(ERR_CLOSED.clone());
                     }
@@ -1830,7 +1923,9 @@ impl Manager {
     }
 
     fn flush(&self) {
-        let _deliver = self.deliver.lock().unwrap();
+        // A panic in `on_event` (caller code) must not poison delivery for
+        // the rest of the process: the event was already taken off the queue.
+        let _deliver = crate::poison::lock_or_reset(&self.deliver);
         loop {
             let e = {
                 let mut state = self.state.lock().unwrap();
@@ -2139,12 +2234,20 @@ impl Manager {
             let plan = {
                 let mut state = self.state.lock().unwrap();
                 let s = stream_locked(&mut state, &key, &hash);
-                match self.init_plan_locked(&mut state, ctx, &key, &hash, &s, &open) {
+                match self.init_plan_locked(&mut state, &key, &hash, &s) {
                     Plan::Error(err) => PlanDone::Error(err),
                     Plan::Busy(done) => PlanDone::Busy(done),
+                    Plan::Start(r) => PlanDone::Start(r),
                     Plan::Run(r) => PlanDone::Run(r),
                     Plan::Segment(_) => PlanDone::Error(Error::new("unreachable")),
                 }
+            };
+            let plan = match plan {
+                PlanDone::Start(r) => match self.launch(ctx, &key, &r, &open) {
+                    Ok(()) => PlanDone::Run(r),
+                    Err(err) => PlanDone::Error(err),
+                },
+                plan => plan,
             };
             self.flush();
             let r = match plan {
@@ -2165,6 +2268,7 @@ impl Manager {
             };
             match self.await_init(ctx, deadline, &ik, &r) {
                 InitAwait::Init(init) => return Ok(init),
+                InitAwait::StartFailed(err) => return Err(err),
                 InitAwait::Error(err) => {
                     if err.is(&ERR_ENCODER) {
                         if let Some(sw) = self.downgrade(&key, &hash) {
@@ -2193,11 +2297,9 @@ impl Manager {
     fn init_plan_locked(
         self: &Arc<Self>,
         state: &mut State,
-        ctx: &Context,
         key: &StreamKey,
         hash: &str,
         s: &Arc<Stream>,
-        open: &Opener,
     ) -> Plan {
         if !s.runs.lock().unwrap().is_empty() {
             let r = s.runs.lock().unwrap()[0].clone();
@@ -2205,7 +2307,7 @@ impl Manager {
             r.fields().last_used = self.now();
             return Plan::Run(r);
         }
-        self.start_locked(state, ctx, key, hash, s, open, 0, true)
+        self.start_locked(state, key, hash, s, 0, true)
     }
 
     fn await_init(
@@ -2238,6 +2340,9 @@ impl Manager {
             if ended {
                 r.fields().init_waiters -= 1;
                 match reason.as_str() {
+                    START_FAILED => {
+                        return InitAwait::StartFailed(err.unwrap_or_else(|| ERR_ENCODER.clone()))
+                    }
                     REASON_CLOSED => return InitAwait::Error(ERR_CLOSED.clone()),
                     REASON_ERROR => {
                         let cause = err.clone().unwrap_or_else(|| ERR_ENCODER.clone());
@@ -2275,13 +2380,76 @@ impl Manager {
     }
 }
 
+/// Undoes a launch that panicked (V-R2): without it the reserved run would
+/// stay in the run lists, its waiters would wait out their deadline, and
+/// `close` would wait for a launch that ended.
+struct Launching<'a> {
+    m: &'a Arc<Manager>,
+    r: &'a Arc<Run>,
+    settled: bool,
+}
+impl Drop for Launching<'_> {
+    fn drop(&mut self) {
+        if !self.settled {
+            self.m.abandon(
+                self.r,
+                Error::wrap(
+                    format!("{}: start panicked", ERR_ENCODER.message()),
+                    &ERR_ENCODER,
+                ),
+            );
+        }
+    }
+}
+
+/// Test-only fault injection for `launch`: a hook armed for a stream id runs
+/// at the start of each launch of that id, outside the state lock, where the
+/// source open and the ffmpeg start run. Tests use it to make one launch
+/// panic or block while another file transcodes.
+#[cfg(test)]
+pub(crate) mod launch_hooks {
+    use super::StreamKey;
+    use std::collections::HashMap;
+    use std::sync::{Arc, Mutex};
+
+    type Hook = Arc<dyn Fn() + Send + Sync>;
+    static ARMED: Mutex<Option<HashMap<String, Hook>>> = Mutex::new(None);
+
+    /// Arms `hook` for launches of stream `id` (ids are unique per test).
+    pub(crate) fn arm(id: &str, hook: impl Fn() + Send + Sync + 'static) {
+        crate::poison::lock_or_reset(&ARMED)
+            .get_or_insert_with(HashMap::new)
+            .insert(id.into(), Arc::new(hook));
+    }
+
+    pub(crate) fn disarm(id: &str) {
+        if let Some(m) = crate::poison::lock_or_reset(&ARMED).as_mut() {
+            m.remove(id);
+        }
+    }
+
+    pub(crate) fn hit(key: &StreamKey) {
+        let hook = crate::poison::lock_or_reset(&ARMED).as_ref().and_then(|m| {
+            m.get(String::from_utf8_lossy(key.id.as_bytes()).as_ref())
+                .cloned()
+        });
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+}
+
 enum Plan {
+    /// A run reserved under the lock; the caller launches it after the lock
+    /// is dropped (`Manager::launch`).
+    Start(Arc<Run>),
     Run(Arc<Run>),
     Busy(Arc<Done>),
     Segment(store::Segment),
     Error(Error),
 }
 enum PlanDone {
+    Start(Arc<Run>),
     Run(Arc<Run>),
     Busy(Arc<Done>),
     Segment(store::Segment),
@@ -2290,11 +2458,15 @@ enum PlanDone {
 enum Await {
     Segment(store::Segment),
     Error(Error),
+    /// The run this request joined never started; the error is the launch's,
+    /// returned as the request that launched it returns it (no downgrade).
+    StartFailed(Error),
     Replan,
 }
 enum InitAwait {
     Init(Vec<u8>),
     Error(Error),
+    StartFailed(Error),
     Replan,
 }
 
