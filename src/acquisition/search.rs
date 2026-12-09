@@ -198,7 +198,7 @@ pub struct Searcher {
     quality: QualityStore,
     blocklist: super::blocklist::Blocklist,
     health: super::health::Health,
-    http: reqwest::Client,
+    http: indexer::Outbound,
 }
 
 /// What came of one indexer.
@@ -218,7 +218,7 @@ struct Answer {
 
 impl Searcher {
     /// A searcher over the stores, fetching with `http`.
-    pub fn new(indexers: IndexerStore, quality: QualityStore, http: reqwest::Client) -> Searcher {
+    pub fn new(indexers: IndexerStore, quality: QualityStore, http: indexer::Outbound) -> Searcher {
         Searcher {
             blocklist: super::blocklist::Blocklist::new(indexers.db()),
             health: super::health::Health::new(indexers.db()),

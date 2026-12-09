@@ -11,6 +11,7 @@
 pub mod client;
 mod feed;
 pub mod newznab;
+pub mod outbound;
 
 #[cfg(test)]
 mod tests;
@@ -21,6 +22,7 @@ use crate::timestamp::Timestamp;
 pub use client::{fetch_caps, fetch_results, FetchError};
 pub use feed::{parse_caps, parse_results, ParseError};
 pub use newznab::{check_base_url, search_url, Feed, Query, UrlError, MAX_PAGE};
+pub use outbound::{Outbound, Trusted};
 
 /// The feed protocol an indexer speaks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

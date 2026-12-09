@@ -400,7 +400,9 @@ async fn indexer_calls_send_the_kownip_user_agent() {
         base_url: server.url(),
         ..feed()
     };
-    let err = fetch_caps(&client::http_client(), &feed).await.unwrap_err();
+    let err = fetch_caps(&crate::indexer::Outbound::new(), &feed)
+        .await
+        .unwrap_err();
     assert_eq!(err.to_string(), "indexer: error 109: Invalid User Agent");
     let seen = server.seen();
     assert_eq!(

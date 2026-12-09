@@ -15297,7 +15297,11 @@ components:
       properties:
         code:
           type: string
-          enum: [connect, auth, http, limited, bad_answer, refused, too_large, unsupported]
+          enum: [connect, address_refused, auth, http, limited, bad_answer, refused, too_large, unsupported]
+          description: |
+            `address_refused`: the indexer, or a redirect from it, points to a
+            local network address (loopback, private, link-local) other than
+            the host and port of the indexer's own base URL.
         message: { type: string }
     IndexerTestResult:
       type: object
@@ -15971,7 +15975,7 @@ components:
               indexer_name: { type: string }
               code:
                 type: string
-                enum: [connect, auth, http, limited, bad_answer, too_large, unsupported]
+                enum: [connect, address_refused, auth, http, limited, bad_answer, too_large, unsupported]
               message: { type: string }
         indexers_skipped:
           type: array

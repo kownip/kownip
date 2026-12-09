@@ -226,6 +226,7 @@ pub(super) fn indexer_problem(e: &FetchError) -> Problem {
     let code = match e {
         FetchError::Url(_) => "unsupported",
         FetchError::Connect(_) => "connect",
+        FetchError::AddressRefused(_) => "address_refused",
         FetchError::Auth => "auth",
         FetchError::Http(_) => "http",
         FetchError::Limited { .. } => "limited",
@@ -283,7 +284,7 @@ pub struct Handler {
     grabber: crate::acquisition::grab::Grabber,
     grab_store: crate::acquisition::grab::GrabStore,
     blocklist: crate::acquisition::blocklist::Blocklist,
-    indexer_http: reqwest::Client,
+    indexer_http: indexer::Outbound,
     client_http: reqwest::Client,
     scheduler: Option<Arc<crate::platform::tasks::Scheduler>>,
     clients_changed: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -331,7 +332,7 @@ impl Handler {
         quality: crate::admin::quality::store::Store,
         waker: crate::acquisition::poll::PollWaker,
     ) -> Handler {
-        let indexer_http = indexer::client::http_client();
+        let indexer_http = indexer::Outbound::new();
         let grab_store = crate::acquisition::grab::GrabStore::new(store.db());
         Handler {
             events: None,

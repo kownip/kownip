@@ -203,11 +203,7 @@ async fn setup(edit: impl FnOnce(&mut IndexerSettings)) -> Setup {
         .await
         .unwrap();
     Setup {
-        searcher: Searcher::new(
-            store.clone(),
-            quality,
-            crate::indexer::client::http_client(),
-        ),
+        searcher: Searcher::new(store.clone(), quality, crate::indexer::Outbound::new()),
         grabber: Grabber::new(
             store.clone(),
             GrabStore::new(db.db().clone()),

@@ -97,6 +97,8 @@ pub(super) struct Shop {
     pub market: FakeHttp,
     pub profile: String,
     pub client: String,
+    /// The indexer "Feed", whose base URL is the fake market.
+    pub indexer: String,
 }
 
 impl Shop {
@@ -114,7 +116,7 @@ impl Shop {
         .await;
         let mut plain = indexer("Feed", &market);
         plain["tags"] = json!([]);
-        made(g, "/api/v1/admin/indexers", plain).await;
+        let indexer = made(g, "/api/v1/admin/indexers", plain).await;
         let client = made(
             g,
             "/api/v1/admin/download-clients",
@@ -126,12 +128,14 @@ impl Shop {
             market,
             profile,
             client,
+            indexer,
         }
     }
 
-    /// A grab of the release `guid` that the fake indexer lists.
+    /// A grab of the release `guid` that the fake indexer lists. Its link is
+    /// on the indexer's base URL, which may be on loopback.
     pub(super) fn release(&self, guid: &str, title: &str) -> Value {
-        json!({"title": title, "guid": guid, "protocol": "usenet", "size": 4_294_967_296_u64,
+        json!({"indexer_id": self.indexer, "title": title, "guid": guid, "protocol": "usenet", "size": 4_294_967_296_u64,
                "download_url": format!("{}/get/{guid}", self.market.url()), "quality": "webdl-1080p",
                "languages": ["English"], "custom_formats": [{"name": "x264", "score": 5}]})
     }

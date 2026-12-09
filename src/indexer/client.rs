@@ -5,6 +5,7 @@ use std::time::Duration;
 
 use thiserror::Error;
 
+use super::outbound::{Outbound, OutboundError, Trusted};
 use super::{parse_caps, parse_results, search_url, Caps, Feed, IndexerRelease, ParseError, Query};
 use super::{UrlError, MAX_PAGE};
 
@@ -24,6 +25,10 @@ pub enum FetchError {
     /// The indexer could not be reached.
     #[error("indexer: cannot connect: {0}")]
     Connect(String),
+    /// The request or one of its redirects went to a local network address
+    /// that is not the indexer's base URL (`super::outbound`).
+    #[error("indexer: {0}")]
+    AddressRefused(String),
     /// The indexer refused the API key or the account.
     #[error("indexer: the API key was refused")]
     Auth,
@@ -58,15 +63,6 @@ impl From<ParseError> for FetchError {
     }
 }
 
-/// The HTTP client for indexer calls.
-pub fn http_client() -> reqwest::Client {
-    reqwest::Client::builder()
-        .timeout(REQUEST_TIMEOUT)
-        .user_agent(crate::USER_AGENT)
-        .build()
-        .unwrap_or_default()
-}
-
 /// The `Retry-After` header in seconds: a number of seconds, or an HTTP
 /// date.
 pub fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<u64> {
@@ -83,16 +79,21 @@ pub fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<u64> {
     Some(u64::try_from(ms / 1000).unwrap_or(0))
 }
 
-async fn fetch(http: &reqwest::Client, url: &str) -> Result<String, FetchError> {
+async fn fetch(http: &Outbound, feed: &Feed, url: &str) -> Result<String, FetchError> {
+    let trusted = Trusted::of_base_url(&feed.base_url);
     let response = http
-        .get(url)
-        .header(
-            reqwest::header::ACCEPT,
-            "application/rss+xml, application/xml, text/xml",
+        .get(
+            url,
+            trusted.as_ref(),
+            REQUEST_TIMEOUT,
+            Some("application/rss+xml, application/xml, text/xml"),
         )
-        .send()
         .await
-        .map_err(|e| FetchError::Connect(e.without_url().to_string()))?;
+        .map_err(|e| match e {
+            OutboundError::Refused(_) => FetchError::AddressRefused(e.to_string()),
+            OutboundError::BadUrl => FetchError::Url(UrlError::BadBaseUrl),
+            e => FetchError::Connect(e.to_string()),
+        })?;
     let status = response.status();
     if status == reqwest::StatusCode::UNAUTHORIZED || status == reqwest::StatusCode::FORBIDDEN {
         return Err(FetchError::Auth);
@@ -122,16 +123,16 @@ async fn fetch(http: &reqwest::Client, url: &str) -> Result<String, FetchError> 
 }
 
 /// Asks `feed` what it supports.
-pub async fn fetch_caps(http: &reqwest::Client, feed: &Feed) -> Result<Caps, FetchError> {
+pub async fn fetch_caps(http: &Outbound, feed: &Feed) -> Result<Caps, FetchError> {
     let url = search_url(feed, &Caps::default(), &Query::Caps, 0)?;
-    Ok(parse_caps(&fetch(http, &url).await?)?)
+    Ok(parse_caps(&fetch(http, feed, &url).await?)?)
 }
 
 /// Runs `query` against `feed` and reads up to `pages` pages of results.
 /// Reading stops early at a page shorter than the page size. `calls` counts
 /// every request sent, failed ones too.
 pub async fn fetch_results(
-    http: &reqwest::Client,
+    http: &Outbound,
     feed: &Feed,
     caps: &Caps,
     query: &Query,
@@ -143,7 +144,7 @@ pub async fn fetch_results(
     for page in 0..pages.max(1) {
         let url = search_url(feed, caps, query, page * page_size)?;
         *calls += 1;
-        let items = parse_results(&fetch(http, &url).await?)?;
+        let items = parse_results(&fetch(http, feed, &url).await?)?;
         let short = (items.len() as u32) < page_size;
         out.extend(items);
         if short {

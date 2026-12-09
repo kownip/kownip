@@ -123,11 +123,7 @@ async fn setup() -> Setup {
         .await
         .unwrap();
     Setup {
-        searcher: Searcher::new(
-            indexers.clone(),
-            quality,
-            crate::indexer::client::http_client(),
-        ),
+        searcher: Searcher::new(indexers.clone(), quality, crate::indexer::Outbound::new()),
         indexers,
         _db: db,
     }
@@ -385,6 +381,17 @@ mod grabs {
         let fake = FakeHttp::start(responder).await;
         let db = dbtest::open_test_db().await;
         let store = IndexerStore::new(db.db().clone());
+        // The indexer that lists the releases: its base URL is the fake, so
+        // its grab links may reach it on loopback (`indexer::outbound`).
+        store
+            .create_indexer(
+                "i1",
+                &settings("Indexer", "newznab", &fake.url()),
+                &Secret::new("key"),
+                Timestamp::now(),
+            )
+            .await
+            .unwrap();
         for (n, c) in clients.iter().enumerate() {
             let mut c = c.clone();
             c.port = fake.port;
@@ -485,6 +492,49 @@ mod grabs {
             "{body}"
         );
         assert!(body.contains("<nzb"));
+    }
+
+    #[tokio::test]
+    async fn a_grab_link_reaches_the_local_network_only_on_the_indexers_base_url() {
+        let g = setup(&[client("SAB", "sabnzbd", 0, 1, true)]).await;
+        // On the base URL's host and port (127.0.0.1): allowed.
+        g.grabber
+            .grab(&request(&g, Protocol::Usenet, Some("/get/nzb")))
+            .await
+            .unwrap();
+
+        // Another port on the same host: refused, nothing fetched.
+        let other = FakeHttp::start(responder).await;
+        let mut req = request(&g, Protocol::Usenet, None);
+        req.guid = "guid-other-port".into();
+        req.download_url = Some(format!("{}/get/nzb", other.url()));
+        let err = g.grabber.grab(&req).await.unwrap_err();
+        assert!(
+            matches!(err, GrabError::Fetch(ref m) if m.contains("local network")),
+            "{err:?}"
+        );
+        assert!(other.seen().is_empty(), "the other port saw nothing");
+
+        // The cloud metadata address, and the fake from a grab with no
+        // indexer: refused.
+        let mut req = request(&g, Protocol::Usenet, None);
+        req.guid = "guid-metadata".into();
+        req.download_url = Some("http://169.254.169.254/latest/meta-data/".into());
+        let err = g.grabber.grab(&req).await.unwrap_err();
+        assert!(matches!(err, GrabError::Fetch(_)), "{err:?}");
+        let mut req = request(&g, Protocol::Usenet, Some("/get/nzb"));
+        req.guid = "guid-no-indexer".into();
+        req.indexer_id = None;
+        let err = g.grabber.grab(&req).await.unwrap_err();
+        assert!(
+            matches!(err, GrabError::Fetch(ref m) if m.contains("local network")),
+            "{err:?}"
+        );
+        assert_eq!(
+            g.grabs.list(10).await.unwrap().len(),
+            1,
+            "only the first grab"
+        );
     }
 
     #[tokio::test]
@@ -2720,11 +2770,7 @@ mod request_flow {
                 films: films.path().to_str().unwrap().into(),
             }),
             quality.clone(),
-            Searcher::new(
-                clients.clone(),
-                quality,
-                crate::indexer::client::http_client(),
-            ),
+            Searcher::new(clients.clone(), quality, crate::indexer::Outbound::new()),
             Grabber::new(
                 clients,
                 grabs.clone(),
@@ -4388,11 +4434,7 @@ mod request_settings {
             Arc::new(OneTitle),
             Arc::new(Lib),
             quality.clone(),
-            Searcher::new(
-                clients.clone(),
-                quality,
-                crate::indexer::client::http_client(),
-            ),
+            Searcher::new(clients.clone(), quality, crate::indexer::Outbound::new()),
             Grabber::new(
                 clients.clone(),
                 GrabStore::new(db.db().clone()),

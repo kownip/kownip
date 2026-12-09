@@ -77,6 +77,21 @@ fn indexer(name: &str, base_url: &str) -> Value {
     })
 }
 
+/// Adds the indexer whose base URL is `fake`, so grab links on the fake may
+/// reach it on loopback (`indexer::outbound`), and returns its id.
+async fn fake_indexer(app: &axum::Router, fake: &FakeHttp) -> String {
+    let (status, made) = call(
+        app,
+        Method::POST,
+        "/api/v1/admin/indexers",
+        Some(indexer("Fake", &fake.url())),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    made["id"].as_str().unwrap().to_string()
+}
+
 fn sab(name: &str, port: u16) -> Value {
     json!({
         "name": name,
@@ -1047,8 +1062,20 @@ async fn grabs_are_sent_listed_and_refused() {
     .await;
     let (app, _db) = app().await;
     let uri = "/api/v1/admin/grabs";
+    // The indexer that listed the releases: its base URL is the fake, so its
+    // links may reach it on loopback (`indexer::outbound`).
+    let (status, made) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/indexers",
+        Some(indexer("Fake", &fake.url())),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let indexer_id = made["id"].as_str().unwrap().to_string();
     let release = |path: &str| {
-        json!({"indexer_id": "i1", "title": "The.Movie.2021.1080p.WEB-DL-GRP", "guid": format!("g1{path}"),
+        json!({"indexer_id": indexer_id, "title": "The.Movie.2021.1080p.WEB-DL-GRP", "guid": format!("g1{path}"),
                "protocol": "usenet", "download_url": format!("{}{path}", fake.url()),
                "size": 4294967296u64, "quality": "webdl-1080p"})
     };
@@ -1207,8 +1234,9 @@ async fn the_queue_shows_live_progress_and_a_download_can_be_removed() {
         ADMIN,
     )
     .await;
-    let release = json!({"title": "Release", "guid": "g1", "protocol": "usenet",
-                         "download_url": format!("{}/get/1", fake.url())});
+    let indexer_id = fake_indexer(&app, &fake).await;
+    let release = json!({"indexer_id": indexer_id, "title": "Release", "guid": "g1",
+                         "protocol": "usenet", "download_url": format!("{}/get/1", fake.url())});
     let (status, grab) = call(
         &app,
         Method::POST,
@@ -1367,8 +1395,9 @@ async fn a_release_already_being_downloaded_is_refused() {
         ADMIN,
     )
     .await;
-    let release = json!({"title": "Release", "guid": "g1", "protocol": "usenet",
-                         "download_url": format!("{}/get/1", fake.url())});
+    let indexer_id = fake_indexer(&app, &fake).await;
+    let release = json!({"indexer_id": indexer_id, "title": "Release", "guid": "g1",
+                         "protocol": "usenet", "download_url": format!("{}/get/1", fake.url())});
     let post = || {
         call(
             &app,
@@ -1417,8 +1446,9 @@ async fn a_download_pauses_and_resumes() {
         ADMIN,
     )
     .await;
-    let release = json!({"title": "Release", "guid": "g1", "protocol": "usenet",
-                         "download_url": format!("{}/get/1", fake.url())});
+    let indexer_id = fake_indexer(&app, &fake).await;
+    let release = json!({"indexer_id": indexer_id, "title": "Release", "guid": "g1",
+                         "protocol": "usenet", "download_url": format!("{}/get/1", fake.url())});
     let (status, grab) = call(
         &app,
         Method::POST,

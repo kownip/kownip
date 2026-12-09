@@ -1,0 +1,340 @@
+use std::collections::HashMap;
+use std::net::IpAddr;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use axum::http::{header, StatusCode, Uri};
+use axum::response::IntoResponse;
+
+use super::{is_refused, Lookup, Outbound, OutboundError, Trusted};
+
+const WAIT: Duration = Duration::from_secs(10);
+
+fn ip(s: &str) -> IpAddr {
+    s.parse().unwrap()
+}
+
+#[test]
+fn every_local_address_class_is_refused() {
+    for addr in [
+        "127.0.0.1",
+        "127.9.9.9",
+        "0.0.0.0",
+        "0.1.2.3",
+        "10.0.0.5",
+        "172.16.0.1",
+        "172.31.255.255",
+        "192.168.1.1",
+        "169.254.169.254",
+        "169.254.0.1",
+        "100.64.0.1",
+        "100.127.255.255",
+        "255.255.255.255",
+        "224.0.0.1",
+        "::1",
+        "::",
+        "fc00::1",
+        "fd12:3456::1",
+        "fe80::1",
+        "fec0::1",
+        "ff02::1",
+        "::ffff:127.0.0.1",
+        "::ffff:10.0.0.1",
+        "::ffff:169.254.169.254",
+        "::ffff:100.64.0.1",
+        "::127.0.0.1",
+        "64:ff9b::a00:1",
+    ] {
+        assert!(is_refused(ip(addr)), "{addr} is refused");
+    }
+}
+
+#[test]
+fn public_addresses_pass() {
+    for addr in [
+        "8.8.8.8",
+        "1.1.1.1",
+        "100.63.255.255",
+        "100.128.0.1",
+        "172.32.0.1",
+        "192.169.0.1",
+        "2606:4700:4700::1111",
+        "::ffff:8.8.8.8",
+        "64:ff9b::808:808",
+    ] {
+        assert!(!is_refused(ip(addr)), "{addr} passes");
+    }
+}
+
+/// Names answered from a table.
+struct Table(HashMap<&'static str, Vec<IpAddr>>);
+
+#[async_trait::async_trait]
+impl Lookup for Table {
+    async fn lookup(&self, host: &str) -> std::io::Result<Vec<IpAddr>> {
+        self.0
+            .get(host)
+            .cloned()
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotFound, "no such host"))
+    }
+}
+
+/// `public.test` is the stub on loopback, treated as a public host; the
+/// other names resolve to local addresses.
+fn outbound() -> Outbound {
+    let table = Table(HashMap::from([
+        ("public.test", vec![ip("127.0.0.1")]),
+        ("loop.test", vec![ip("127.0.0.1")]),
+        ("localhost", vec![ip("127.0.0.1"), ip("::1")]),
+        ("lan.test", vec![ip("10.0.0.5")]),
+        ("metadata.test", vec![ip("169.254.169.254")]),
+        ("ula.test", vec![ip("fd00::1")]),
+        ("mapped.test", vec![ip("::ffff:192.168.0.1")]),
+        ("cgnat.test", vec![ip("100.64.0.1")]),
+    ]));
+    Outbound::with_lookup(Arc::new(table), Vec::new())
+}
+
+fn outbound_with_public_stub() -> Outbound {
+    let table = Table(HashMap::from([
+        ("public.test", vec![ip("127.0.0.1")]),
+        ("lan.test", vec![ip("10.0.0.5")]),
+    ]));
+    Outbound::with_lookup(Arc::new(table), vec![ip("127.0.0.1")])
+}
+
+/// A stub on 127.0.0.1 that answers by path, whatever the Host header, and
+/// records the paths it saw. `{port}` in a location is its own port.
+struct Stub {
+    port: u16,
+    seen: Arc<Mutex<Vec<String>>>,
+}
+
+async fn stub(routes: Vec<(&'static str, StatusCode, Option<String>)>) -> Stub {
+    let seen: Arc<Mutex<Vec<String>>> = Arc::default();
+    let routes = Arc::new(routes);
+    let log = Arc::clone(&seen);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let app = axum::Router::new().fallback(move |uri: Uri| {
+        let routes = Arc::clone(&routes);
+        let log = Arc::clone(&log);
+        async move {
+            log.lock().unwrap().push(uri.path().to_string());
+            match routes.iter().find(|(p, ..)| *p == uri.path()) {
+                Some((_, status, Some(location))) => {
+                    let location = location.replace("{port}", &port.to_string());
+                    (*status, [(header::LOCATION, location)], "").into_response()
+                }
+                Some((_, status, None)) => (*status, "hello").into_response(),
+                None => StatusCode::NOT_FOUND.into_response(),
+            }
+        }
+    });
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    Stub { port, seen }
+}
+
+impl Stub {
+    fn seen(&self) -> Vec<String> {
+        self.seen.lock().unwrap().clone()
+    }
+}
+
+#[tokio::test]
+async fn names_that_resolve_to_local_addresses_are_refused() {
+    let out = outbound();
+    for host in [
+        "loop.test",
+        "lan.test",
+        "metadata.test",
+        "ula.test",
+        "mapped.test",
+        "cgnat.test",
+    ] {
+        let err = out
+            .get(&format!("http://{host}:9/x.nzb"), None, WAIT, None)
+            .await
+            .unwrap_err();
+        assert_eq!(err, OutboundError::Refused(host.into()), "{host}");
+    }
+}
+
+#[tokio::test]
+async fn local_ip_literals_are_refused() {
+    let s = stub(vec![("/x.nzb", StatusCode::OK, None)]).await;
+    let out = outbound();
+    for url in [
+        format!("http://127.0.0.1:{}/x.nzb", s.port),
+        format!("http://localhost:{}/x.nzb", s.port),
+        format!("http://[::1]:{}/x.nzb", s.port),
+        format!("http://[::ffff:127.0.0.1]:{}/x.nzb", s.port),
+        "http://169.254.169.254/latest/meta-data/".to_string(),
+        "http://192.168.1.1/".to_string(),
+        "http://[fd00::1]/".to_string(),
+    ] {
+        let err = out.get(&url, None, WAIT, None).await.unwrap_err();
+        assert!(matches!(err, OutboundError::Refused(_)), "{url}: {err:?}");
+    }
+    assert!(s.seen().is_empty(), "nothing reached the stub");
+}
+
+#[tokio::test]
+async fn a_redirect_from_a_public_host_to_a_local_address_is_refused() {
+    let s = stub(vec![
+        ("/plain", StatusCode::OK, None),
+        (
+            "/to-loopback",
+            StatusCode::FOUND,
+            Some("http://127.0.0.1:{port}/secret".into()),
+        ),
+        (
+            "/to-lan",
+            StatusCode::TEMPORARY_REDIRECT,
+            Some("http://lan.test/secret".into()),
+        ),
+        ("/secret", StatusCode::OK, None),
+    ])
+    .await;
+    let out = outbound_with_public_stub();
+    let plain = out
+        .get(
+            &format!("http://public.test:{}/plain", s.port),
+            None,
+            WAIT,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(
+        plain.status(),
+        StatusCode::OK,
+        "the public host itself is fine"
+    );
+
+    let err = out
+        .get(
+            &format!("http://public.test:{}/to-loopback", s.port),
+            None,
+            WAIT,
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err, OutboundError::Refused("127.0.0.1".into()));
+    let err = out
+        .get(
+            &format!("http://public.test:{}/to-lan", s.port),
+            None,
+            WAIT,
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err, OutboundError::Refused("lan.test".into()));
+    assert!(
+        !s.seen().iter().any(|p| p == "/secret"),
+        "the redirect target was never fetched: {:?}",
+        s.seen()
+    );
+}
+
+#[tokio::test]
+async fn the_admins_base_url_on_loopback_is_allowed() {
+    let s = stub(vec![
+        ("/api", StatusCode::OK, None),
+        ("/get/1", StatusCode::OK, None),
+    ])
+    .await;
+    let out = outbound();
+    let base = format!("http://127.0.0.1:{}", s.port);
+    let trusted = Trusted::of_base_url(&base).unwrap();
+    for path in ["/api?t=caps", "/get/1"] {
+        let response = out
+            .get(&format!("{base}{path}"), Some(&trusted), WAIT, None)
+            .await
+            .unwrap();
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+    }
+}
+
+#[tokio::test]
+async fn the_exception_is_the_base_urls_host_and_port_only() {
+    let other = stub(vec![("/secret", StatusCode::OK, None)]).await;
+    let base = stub(vec![(
+        "/jump",
+        StatusCode::FOUND,
+        Some(format!("http://127.0.0.1:{}/secret", other.port)),
+    )])
+    .await;
+    let out = outbound();
+    let trusted = Trusted::of_base_url(&format!("http://127.0.0.1:{}/", base.port)).unwrap();
+    let err = out
+        .get(
+            &format!("http://127.0.0.1:{}/jump", base.port),
+            Some(&trusted),
+            WAIT,
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err, OutboundError::Refused("127.0.0.1".into()));
+    assert!(other.seen().is_empty(), "another local port is not reached");
+    // Another local host on the base URL's port is refused too.
+    let err = out
+        .get(
+            &format!("http://lan.test:{}/x", base.port),
+            Some(&trusted),
+            WAIT,
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err, OutboundError::Refused("lan.test".into()));
+}
+
+#[tokio::test]
+async fn a_redirect_to_a_magnet_link_is_the_answer() {
+    let s = stub(vec![(
+        "/t",
+        StatusCode::FOUND,
+        Some("magnet:?xt=urn:btih:abc".into()),
+    )])
+    .await;
+    let out = outbound();
+    let trusted = Trusted::of_base_url(&format!("http://127.0.0.1:{}", s.port)).unwrap();
+    let response = out
+        .get(
+            &format!("http://127.0.0.1:{}/t", s.port),
+            Some(&trusted),
+            WAIT,
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::FOUND);
+    assert_eq!(
+        response.headers()[header::LOCATION],
+        "magnet:?xt=urn:btih:abc"
+    );
+}
+
+#[tokio::test]
+async fn a_redirect_loop_stops() {
+    let s = stub(vec![("/loop", StatusCode::FOUND, Some("/loop".into()))]).await;
+    let out = outbound();
+    let trusted = Trusted::of_base_url(&format!("http://127.0.0.1:{}", s.port)).unwrap();
+    let err = out
+        .get(
+            &format!("http://127.0.0.1:{}/loop", s.port),
+            Some(&trusted),
+            WAIT,
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err, OutboundError::TooManyRedirects);
+    assert_eq!(s.seen().len(), super::MAX_REDIRECTS + 1);
+}

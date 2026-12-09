@@ -2130,11 +2130,7 @@ impl Requests {
             Arc::clone(&catalog) as Arc<dyn Titles>,
             catalog as Arc<dyn Libraries>,
             quality.clone(),
-            Searcher::new(
-                clients.clone(),
-                quality,
-                crate::indexer::client::http_client(),
-            ),
+            Searcher::new(clients.clone(), quality, crate::indexer::Outbound::new()),
             Grabber::new(clients.clone(), super::grab::GrabStore::new(db), waker),
             background,
         )
