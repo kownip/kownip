@@ -4,7 +4,7 @@ import { AccountMenu, BrowseIcon, SearchIcon, SettingsIcon, Shell, UserIcon, sli
 import { loadAdmin } from './adminChunk'
 import { ChromeProvider } from './home/chrome'
 import { tokensChrome } from './home/TokensChrome'
-import { TopNav } from './home/HomePage'
+import { TopNav } from './home/page/TopBar'
 import { LoungeWidget } from './lounge/LoungeWidget'
 import { LibraryTree } from './libraries/LibraryTree'
 import { PhoneChrome } from './phone/PhoneChrome'

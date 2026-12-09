@@ -4,7 +4,7 @@
 // The actions (Join with code and Create room, or Leave and End) stay at the foot of the screen, above the tab bar on a phone.
 import type { ReactNode } from 'react'
 import { useNavigate } from 'react-router'
-import { TopBar } from '../home/HomePage'
+import { TopBar } from '../home/page/TopBar'
 import { ChromeProvider } from '../home/chrome'
 import { tokensChrome } from '../home/TokensChrome'
 import { useRawPlay } from '../player/context'
