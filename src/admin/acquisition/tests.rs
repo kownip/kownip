@@ -1050,6 +1050,80 @@ async fn a_release_search_shows_every_release_with_its_verdict() {
 }
 
 #[tokio::test]
+async fn the_same_release_from_two_indexers_is_listed_twice() {
+    // Decided 2026-12-09 (night question 18): no merge across indexers; the
+    // indexer tells the two apart. Both indexers here read one feed, as an
+    // indexer and its Prowlarr feed would.
+    let fake = FakeHttp::start(|seen: &Seen| match seen.q("t") {
+        "caps" => ok(CAPS),
+        _ => ok(r#"<rss><channel>
+            <item><title>The.Movie.2021.1080p.WEB-DL.H.264-GRP</title><guid>g1</guid>
+              <link>https://feed.example/get/1</link>
+              <enclosure url="https://feed.example/get/1" length="4294967296"/></item>
+            </channel></rss>"#),
+    })
+    .await;
+    let (app, db) = app().await;
+    let profile: crate::release::Profile = serde_json::from_value(json!({
+        "name": "HD",
+        "items": [{"qualities": ["webdl-1080p"], "allowed": true}],
+        "cutoff": 0,
+        "upgrade_allowed": false,
+        "formats": {"min": 0, "cutoff": 0, "min_upgrade": 1},
+    }))
+    .unwrap();
+    crate::admin::quality::store::Store::new(db.db().clone())
+        .create_profile("p1", &profile, Timestamp::now())
+        .await
+        .unwrap();
+    let mut ids = Vec::new();
+    for name in ["Direct", "Prowlarr"] {
+        let (status, made) = call(
+            &app,
+            Method::POST,
+            "/api/v1/admin/indexers",
+            Some(indexer(name, &fake.url())),
+            ADMIN,
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{made}");
+        ids.push(made["id"].as_str().unwrap().to_string());
+    }
+
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/release-searches",
+        Some(json!({"kind": "movie", "title": "The Movie", "year": 2021,
+                    "runtime_minutes": 100, "profile_id": "p1"})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let releases = body["releases"].as_array().unwrap();
+    assert_eq!(releases.len(), 2, "{body}");
+    let mut seen: Vec<(String, String)> = releases
+        .iter()
+        .map(|r| {
+            assert_eq!(r["title"], "The.Movie.2021.1080p.WEB-DL.H.264-GRP");
+            assert_eq!(r["accepted"], true);
+            (
+                r["indexer_name"].as_str().unwrap().to_string(),
+                r["indexer_id"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    seen.sort();
+    assert_eq!(
+        seen,
+        [
+            ("Direct".to_string(), ids[0].clone()),
+            ("Prowlarr".to_string(), ids[1].clone()),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn grabs_are_sent_listed_and_refused() {
     let fake = FakeHttp::start(|seen: &Seen| match seen.path.as_str() {
         "/get/1" => ok(r#"<?xml version="1.0"?><nzb></nzb>"#),
