@@ -67,7 +67,8 @@ jobs:
       - name: Each target for 60 s
         run: |
           failed=0
-          for target in $(cargo +nightly fuzz list); do
+          # fuzz_smoke is the stable-toolchain driver, not a libFuzzer target.
+          for target in $(cargo +nightly fuzz list | grep -vx fuzz_smoke); do
             mkdir -p "corpus/$target"
             cargo +nightly fuzz run "$target" "corpus/$target" "seeds/$target" -- \
               -max_total_time=60 -rss_limit_mb=512 -timeout=5 -max_len=65536 || failed=1
