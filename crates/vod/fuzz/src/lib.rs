@@ -210,7 +210,8 @@ const EXTRA_MAX_DEPTH: usize = 8;
 
 fn check_mkv_extra(data: &[u8]) -> Result<(), String> {
     let extra = vod::mkv::read_extra(data.len() as i64, |off, dst| {
-        let (Ok(start), Ok(len)) = (usize::try_from(off), usize::try_from(dst.len())) else {
+        let len = dst.len();
+        let Ok(start) = usize::try_from(off) else {
             return false;
         };
         let Some(end) = start.checked_add(len) else {
@@ -829,7 +830,8 @@ mod tests {
         // seeds into an unrelated (still parseable) file.
         let full = files.first().expect("the full seed");
         let extra = vod::mkv::read_extra(full.len() as i64, |off, dst| {
-            let (Ok(start), Ok(len)) = (usize::try_from(off), usize::try_from(dst.len())) else {
+            let len = dst.len();
+            let Ok(start) = usize::try_from(off) else {
                 return false;
             };
             let Some(end) = start.checked_add(len) else {
