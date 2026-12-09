@@ -1039,13 +1039,24 @@ impl Store {
 
     /// The season with `number` in the series.
     pub async fn find_season(&self, series_id: &str, number: i64) -> Result<Season> {
+        let mut db = DbRef::Db(&self.db);
+        self.find_season_on(&mut db, series_id, number).await
+    }
+
+    /// As [`Self::find_season`], on one held connection.
+    pub(crate) async fn find_season_on(
+        &self,
+        db: &mut DbRef<'_>,
+        series_id: &str,
+        number: i64,
+    ) -> Result<Season> {
         let query = format!("SELECT {SEASON_COLS} FROM seasons WHERE series_id = ? AND number = ?");
         let row = self
             .db
             .query(&query)
             .bind(series_id.to_string())
             .bind(number)
-            .fetch_optional(&self.db)
+            .fetch_optional_on(db)
             .await?;
         match row {
             Some(row) => scan_season(&row),

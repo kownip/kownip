@@ -2176,6 +2176,12 @@ async fn series_detail() {
         ),
         (Some(0), Some(0))
     );
+    for season in seasons {
+        assert!(
+            season.get("cast").is_none() && season.get("crew").is_none(),
+            "season credits in the series detail: {season}"
+        );
+    }
 
     for key in [
         "id",
@@ -2277,6 +2283,229 @@ async fn series_detail_not_found() {
         (reply.status, reply.error_code().as_str()),
         (404, "not_found")
     );
+}
+
+// --- one season --------------------------------------------------------
+
+/// `cast` cast and `crew` crew credits from TMDB for `owner`.
+async fn seed_credits(env: &Env, owner: &str, owner_id: &str, cast: usize, crew: usize) {
+    let credit = |i: usize, kind: &str| Credit {
+        provider: "tmdb".to_string(),
+        provider_id: format!("{kind}{i}"),
+        credit_id: format!("{owner_id}-{kind}{i}"),
+        name: format!("Person {kind} {i}"),
+        original_name: format!("Person {kind} {i}"),
+        known_for_department: "Acting".to_string(),
+        popularity: 4.2,
+        profile_url: format!("https://img.example/w185/{kind}{i}.jpg"),
+        kind: kind.to_string(),
+        character: if kind == "cast" {
+            format!("Character {i}")
+        } else {
+            String::new()
+        },
+        department: if kind == "crew" {
+            "Writing".to_string()
+        } else {
+            String::new()
+        },
+        job: if kind == "crew" {
+            "Writer".to_string()
+        } else {
+            String::new()
+        },
+        order: Some(i as i64),
+        ..Credit::default()
+    };
+    let credits: Vec<Credit> = (0..cast)
+        .map(|i| credit(i, "cast"))
+        .chain((0..crew).map(|i| credit(i, "crew")))
+        .collect();
+    env.store
+        .replace_credits(owner, owner_id, "tmdb", &credits)
+        .await
+        .expect("credits");
+}
+
+#[tokio::test]
+async fn season_detail() {
+    let env = env().await;
+    let library = shows(&env.store).await;
+    let series = super::series(&env.store, &library, "Dark", 2017).await;
+    let mut season1 = Season {
+        series_id: series.id.clone(),
+        number: 1,
+        title: "Season 1".to_string(),
+        overview: "A child goes missing.".to_string(),
+        air_date: "2017-12-01".to_string(),
+        ..Season::default()
+    };
+    env.store
+        .create_season(&mut season1)
+        .await
+        .expect("season 1");
+    let season2 = super::season(&env.store, &series, 2).await;
+    let with_file = super::episode(&env.store, &season1, 1, "Secrets").await;
+    super::episode(&env.store, &season1, 2, "Lies").await;
+    file_of(
+        &env.store,
+        OWNER_EPISODE,
+        &with_file.id,
+        &library,
+        "dark-s01e01.mkv",
+        true,
+    )
+    .await;
+    insert_image(
+        &env.db,
+        OWNER_SEASON,
+        &season1.id,
+        IMAGE_POSTER,
+        &format!("images/{}/poster.jpg", season1.id),
+    )
+    .await;
+    seed_credits(&env, OWNER_SEASON, &season1.id, 2, 1).await;
+    // The series' own credits stay out of a season's answer.
+    seed_credits(&env, OWNER_SERIES, &series.id, 5, 5).await;
+
+    let reply = env
+        .get(&format!("/api/v1/series/{}/seasons/1", series.id))
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    let got = reply.json();
+    assert_eq!(got["id"], season1.id);
+    assert_eq!(got["series_id"], series.id);
+    assert_eq!(got["number"], 1);
+    assert_eq!(got["title"], "Season 1");
+    assert_eq!(got["overview"], "A child goes missing.");
+    assert_eq!(got["air_date"], "2017-12-01");
+    assert_eq!(
+        got["poster_url"],
+        format!("/images/seasons/{}/poster", season1.id)
+    );
+    assert_eq!(
+        (
+            got["episode_count"].as_i64(),
+            got["available_count"].as_i64()
+        ),
+        (Some(2), Some(1))
+    );
+    let cast = got["cast"].as_array().expect("cast");
+    let crew = got["crew"].as_array().expect("crew");
+    assert_eq!((cast.len(), crew.len()), (2, 1));
+    assert_eq!(cast[0]["name"], "Person cast 0");
+    assert_eq!(cast[0]["character"], "Character 0");
+    assert_eq!(crew[0]["job"], "Writer");
+    for key in ["added_at", "updated_at"] {
+        assert!(got[key].as_str().is_some_and(|s| !s.is_empty()), "{key}");
+    }
+
+    // A season with no credits, episodes or poster: empty lists, zero counts.
+    let reply = env
+        .get(&format!("/api/v1/series/{}/seasons/2", series.id))
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    let text = reply.text();
+    assert!(text.contains(r#""cast":[]"#), "cast: {text}");
+    assert!(text.contains(r#""crew":[]"#), "crew: {text}");
+    let got = reply.json();
+    assert_eq!(got["id"], season2.id);
+    assert_eq!(
+        (
+            got["episode_count"].as_i64(),
+            got["available_count"].as_i64()
+        ),
+        (Some(0), Some(0))
+    );
+    assert!(got.get("poster_url").is_none(), "poster: {text}");
+}
+
+/// A show the size of a real one: four seasons, each with the 50 cast and 50
+/// crew credits TMDB caps a list at, and the series' own credits. The series
+/// detail keeps its own credits only; each season's come from its route.
+#[tokio::test]
+async fn season_credits_move_from_the_series_detail_to_the_season_route() {
+    let env = env().await;
+    let library = shows(&env.store).await;
+    let series = super::series(&env.store, &library, "Dark", 2017).await;
+    seed_credits(&env, OWNER_SERIES, &series.id, 50, 50).await;
+    for number in 1..=4 {
+        let season = super::season(&env.store, &series, number).await;
+        seed_credits(&env, OWNER_SEASON, &season.id, 50, 50).await;
+    }
+
+    let detail = env.get(&format!("/api/v1/series/{}", series.id)).await;
+    assert_eq!(detail.status, 200, "{}", detail.text());
+    let got = detail.json();
+    assert_eq!(got["cast"].as_array().map(Vec::len), Some(50));
+    let seasons = got["seasons"].as_array().expect("seasons");
+    assert_eq!(seasons.len(), 4);
+    for season in seasons {
+        assert!(
+            season.get("cast").is_none() && season.get("crew").is_none(),
+            "season credits in the series detail: {season}"
+        );
+    }
+    for number in 1..=4 {
+        let reply = env
+            .get(&format!("/api/v1/series/{}/seasons/{number}", series.id))
+            .await;
+        assert_eq!(reply.status, 200, "{}", reply.text());
+        let got = reply.json();
+        assert_eq!(got["number"], number);
+        assert_eq!(got["cast"].as_array().map(Vec::len), Some(50));
+        assert_eq!(got["crew"].as_array().map(Vec::len), Some(50));
+    }
+}
+
+#[tokio::test]
+async fn season_detail_not_found() {
+    let env = env().await;
+    let library = shows(&env.store).await;
+    let series = super::series(&env.store, &library, "Dark", 2017).await;
+    super::season(&env.store, &series, 1).await;
+
+    for target in [
+        "/api/v1/series/no-such-series/seasons/1".to_string(),
+        format!("/api/v1/series/{}/seasons/9", series.id),
+    ] {
+        let reply = env.get(&target).await;
+        assert_eq!(
+            (reply.status, reply.error_code().as_str()),
+            (404, "not_found"),
+            "{target}"
+        );
+    }
+    let reply = env
+        .get(&format!("/api/v1/series/{}/seasons/one", series.id))
+        .await;
+    assert_eq!(
+        (reply.status, reply.error_code().as_str()),
+        (400, "invalid_season")
+    );
+}
+
+#[tokio::test]
+async fn season_detail_follows_library_access() {
+    let access = FixedAccess::default();
+    let env = env_with(Some(Arc::new(access.clone()))).await;
+    let library = shows(&env.store).await;
+    let other = films(&env.store).await;
+    let series = super::series(&env.store, &library, "Dark", 2017).await;
+    super::season(&env.store, &series, 1).await;
+    access.set("u1", vec![other.id.clone()]);
+    access.set("u2", vec![library.id.clone()]);
+
+    let target = format!("/api/v1/series/{}/seasons/1", series.id);
+    let reply = env.get_as("u1", &target).await;
+    assert_eq!(
+        (reply.status, reply.error_code().as_str()),
+        (404, "not_found"),
+        "a hidden library's season: {}",
+        reply.text()
+    );
+    let reply = env.get_as("u2", &target).await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
 }
 
 // --- episodes ----------------------------------------------------------

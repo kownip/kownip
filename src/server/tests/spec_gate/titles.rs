@@ -137,6 +137,10 @@ pub(super) async fn run() -> Report {
     .await;
     g.send(get("/api/v1/series/{id}/languages").p("id", &w.series), 200)
         .await;
+    let season = get("/api/v1/series/{id}/seasons/{number}").p("id", &w.series);
+    g.send(season.clone().p("number", "1"), 200).await;
+    g.send(season.clone().p("number", "99"), 404).await;
+    g.send(season.p("number", "one"), 400).await;
     g.send(get("/api/v1/series/{id}/progress").p("id", &w.series), 200)
         .await;
     g.send(get("/api/v1/episodes/{id}").p("id", &w.episode), 200)

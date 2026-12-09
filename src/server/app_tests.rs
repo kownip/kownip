@@ -356,6 +356,7 @@ async fn routes() {
         "GET /api/v1/movies/{id}",
         "GET /api/v1/series/{id}",
         "GET /api/v1/series/{id}/languages",
+        "GET /api/v1/series/{id}/seasons/{number}",
         "GET /api/v1/series/{id}/progress",
         "GET /api/v1/series/{id}/episodes",
         "GET /api/v1/episodes/{id}",
