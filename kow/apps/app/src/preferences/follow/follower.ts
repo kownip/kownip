@@ -1,6 +1,6 @@
 import { ApiError, defineKey, readStored, subscribeStored, writeStored } from '@kow/shared'
 import { APP_KEYS } from '../../storageKeys'
-import type { FollowedDoc } from './followDoc'
+import type { FollowedDoc, StoredDoc } from './followDoc'
 
 /** Makes the settings of `FOLLOWED` follow the user. localStorage is the first answer and the cache: kow reads it first and
     never waits for moss. This class reads each document from moss (at sign-in, on a `preference` change of the event
@@ -77,9 +77,9 @@ export class PreferenceFollower {
     this.enqueue(doc.key, async () => {
       this.lastPull.set(doc.key, ++this.counter)
       this.changedSince.set(doc.key, new Set())
-      let found: boolean
+      let stored: StoredDoc | undefined
       try {
-        found = await doc.pull(
+        stored = await doc.pull(
           () => { this.applying = true; return this.changedSince.get(doc.key) ?? new Set() },
           () => { this.applying = false },
         )
@@ -88,21 +88,21 @@ export class PreferenceFollower {
         return
       }
       this.seen.set(doc.key, snapshot(doc))
-      await this.seed(doc, found)
+      await this.seed(doc, stored)
     })
   }
 
   /** The first time this browser meets a key, the local fields that moss does not have go to moss (all of them when moss has no
       document). What moss holds wins. Once only per browser and user, and never values of another user (those are forgotten). */
-  private async seed(doc: FollowedDoc, found: boolean): Promise<void> {
+  private async seed(doc: FollowedDoc, stored: StoredDoc | undefined): Promise<void> {
     if (readStored(this.seededKey).includes(doc.key)) return
     if (this.forgotten.has(doc.key)) {
       // What this browser holds is nobody's choice, so nothing goes up; a document that moss has needs no further look.
-      if (found) this.markSeeded(doc.key)
+      if (stored !== undefined) this.markSeeded(doc.key)
       return
     }
     try {
-      await doc.upload()
+      await doc.upload(stored)
     } catch (error) {
       this.log(`kow could not save the preference ${doc.key} to moss; it keeps the value of this device`, error)
       return
