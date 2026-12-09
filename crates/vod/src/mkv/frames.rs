@@ -1174,7 +1174,11 @@ impl FrameParser {
             let end_lead = self.end_lead.filter(|_| self.av.first() == Some(&i));
             trim_open_gop_tail(tc, self.starts_late || self.raw, end_lead);
             if self.starts_late {
-                tc.first_timecode -= open_gop_lead(tc);
+                // The lead is the first frame's time less a later frame's,
+                // and the first frame's time is `first_timecode`.
+                let lead = open_gop_lead(tc);
+                debug_assert!(lead <= tc.first_timecode);
+                tc.first_timecode -= lead;
             }
             if let Some(pinned) = &self.pinned_min {
                 // Never above the window's own minimum: a delay below the

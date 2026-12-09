@@ -1106,7 +1106,7 @@ impl MkvLazy {
             let floor = tl.first_dts.get(i).copied().unwrap_or(0);
             if keys.is_none() && base.media_info.media_type == media::MediaType::Video {
                 let min = mins.get(i).copied().unwrap_or(0);
-                keys = Some(KeyBounds::of(&raw, offset, min, start_ms, end_ms));
+                keys = Some(KeyBounds::of(&raw, offset, min, start_ms, end_ms)?);
             }
             let mut dts = raw.first_frame_time_offset as i64 + offset;
             let mut frames = raw.frames.into_iter().peekable();
@@ -1162,27 +1162,49 @@ impl KeyBounds {
     /// `min`, the delay the window took off every frame. A window ends just
     /// before its end key, so when that key is not in it, its decode time is
     /// where the window's frames end (`trim_open_gop_tail`).
-    fn of(raw: &media::Track, offset: i64, min: i64, start_ms: u64, end_ms: Option<u64>) -> Self {
+    /// Times that do not fit an `i64` come from a broken file: a bad-data
+    /// error.
+    fn of(
+        raw: &media::Track,
+        offset: i64,
+        min: i64,
+        start_ms: u64,
+        end_ms: Option<u64>,
+    ) -> Result<Self> {
+        let bad = || {
+            super::map_demuxer_error(crate::error::Error::wrap(
+                format!(
+                    "mkv window: a key frame time overflows: {}",
+                    *crate::mkv::ERR_BAD_DATA
+                ),
+                &crate::mkv::ERR_BAD_DATA,
+            ))
+        };
         let scale = raw.media_info.timescale;
         let ms = |t: i64| media::ticks_to_milliseconds(t.max(0) as u64, scale);
         let mut out = Self::default();
-        let mut dts = raw.first_frame_time_offset as i64;
+        let mut dts = i64::try_from(raw.first_frame_time_offset).map_err(|_| bad())?;
         for f in &raw.frames {
             if f.key_frame != 0 {
-                let at = ms(dts + f.pts_delay as i32 as i64 + min + offset);
-                let decode = ms(dts + offset);
+                let pts = dts
+                    .checked_add(f.pts_delay as i32 as i64)
+                    .and_then(|t| t.checked_add(min))
+                    .and_then(|t| t.checked_add(offset))
+                    .ok_or_else(bad)?;
+                let decode = dts.checked_add(offset).ok_or_else(bad)?;
+                let (at, decode) = (ms(pts), ms(decode));
                 if at == start_ms && out.start.is_none() {
                     out.start = Some(decode);
                 } else if Some(at) == end_ms && out.end.is_none() {
                     out.end = Some(decode);
                 }
             }
-            dts += f.duration as i64;
+            dts = dts.checked_add(f.duration as i64).ok_or_else(bad)?;
         }
         if out.start.is_some() && out.end.is_none() && end_ms.is_some() {
-            out.end = Some(ms(dts + offset));
+            out.end = Some(ms(dts.checked_add(offset).ok_or_else(bad)?));
         }
-        out
+        Ok(out)
     }
 }
 
@@ -1227,6 +1249,25 @@ mod harvest_tests {
     /// timeline from 0, also when the late-start move maps raw 0 past 0 (the
     /// first segment of such a file used to report a gap at 0 ms); a hole
     /// between two windows is still a gap.
+    /// A key frame time past `i64` (a broken file) is a bad-data error, not
+    /// an overflow panic.
+    #[test]
+    fn key_bounds_overflow_is_bad_data() {
+        let mut raw = media::Track::default();
+        raw.media_info.timescale = 1000;
+        raw.frames = vec![media::Frame {
+            key_frame: 1,
+            duration: 40,
+            ..Default::default()
+        }];
+        raw.first_frame_time_offset = i64::MAX as u64;
+        assert!(KeyBounds::of(&raw, 1, 0, 0, None).is_err());
+        raw.first_frame_time_offset = u64::MAX;
+        assert!(KeyBounds::of(&raw, 0, 0, 0, None).is_err());
+        raw.first_frame_time_offset = 1000;
+        let keys = KeyBounds::of(&raw, 0, 0, 1000, Some(2000)).unwrap();
+        assert_eq!((keys.start, keys.end), (Some(1000), Some(1040)));
+    }
     #[test]
     fn gap_from_the_start_of_the_file() {
         let tl = LazyTimeline {
