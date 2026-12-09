@@ -3211,6 +3211,7 @@ dependencies = [
  "postgres",
  "quick-xml 0.42.0",
  "quick_cache",
+ "rcgen",
  "regex",
  "reqwest 0.12.28",
  "roxmltree",

@@ -120,6 +120,8 @@ rustix = { version = "1", features = ["mount"] }
 infinidysk-testkit = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
 tokio = { version = "1", features = ["test-util"] }
 tempfile = "3"
+# Certificates for the TLS tests.
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 # The test PAR2 encoder (src/acquisition/usenet_repair_tests.rs).
 md-5 = "0.11"
 # The yEnc decoder's differential oracle (src/usenet/yenc/tests.rs).
