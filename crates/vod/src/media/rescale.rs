@@ -11,6 +11,17 @@
 ///
 /// i.e. round-half-up on the half-scaling addition, which is NOT the same as
 /// rounding to nearest at the end: the bias is added before the division.
+/// The frame rate of a video track in thousandths of a frame per second,
+/// truncated (the reference's `%u.%03u` of timescale / min_frame_duration).
+/// A declared nanosecond frame duration wins over the rounded tick one; see
+/// `MediaInfo::frame_duration_ns`. 0 when neither is known.
+pub fn frame_rate_milli(timescale: u32, min_frame_duration: u32, frame_duration_ns: u64) -> u64 {
+    1_000_000_000_000u64
+        .checked_div(frame_duration_ns)
+        .or_else(|| (timescale as u64 * 1000).checked_div(min_frame_duration as u64))
+        .unwrap_or(0)
+}
+
 pub fn rescale_time(time: u64, cur_scale: u32, new_scale: u32) -> u64 {
     if cur_scale == 0 {
         return 0;

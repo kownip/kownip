@@ -602,6 +602,7 @@ pub(super) fn build_tracks(
                 return Err(bad("mkv_metadata_parse: min frame duration is zero"));
             }
             info.min_frame_duration = media::frame_ticks(min_dur);
+            info.frame_duration_ns = t.default_duration;
             let (Ok(width), Ok(height)) =
                 (u16::try_from(t.pixel_width), u16::try_from(t.pixel_height))
             else {

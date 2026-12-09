@@ -16,6 +16,15 @@ fn uint(v: u64) -> Vec<u8> {
     b[p..].to_vec()
 }
 fn video(default: Option<u64>, name: Option<&str>, forced: u64, transfer: u64) -> Vec<u8> {
+    video_at(default, name, forced, transfer, 33333333)
+}
+fn video_at(
+    default: Option<u64>,
+    name: Option<&str>,
+    forced: u64,
+    transfer: u64,
+    default_duration: u64,
+) -> Vec<u8> {
     let mut v = elem(ID_VIDEO_PIXEL_WIDTH, &uint(640));
     v.extend(elem(ID_VIDEO_PIXEL_HEIGHT, &uint(360)));
     v.extend(elem(
@@ -27,7 +36,7 @@ fn video(default: Option<u64>, name: Option<&str>, forced: u64, transfer: u64) -
         (ID_TRACK_TYPE, uint(1)),
         (ID_TRACK_CODEC_ID, b"V_MPEG4/ISO/AVC".to_vec()),
         (ID_TRACK_CODEC_PRIVATE, vec![1]),
-        (ID_TRACK_DEFAULT_DURATION, uint(33333333)),
+        (ID_TRACK_DEFAULT_DURATION, uint(default_duration)),
         (ID_TRACK_LANGUAGE, b"und".to_vec()),
         (ID_TRACK_FLAG_FORCED, uint(forced)),
         (ID_TRACK_VIDEO, v),
@@ -493,4 +502,39 @@ fn packing_follows_the_content_encoding() {
     assert_eq!(tracks[0].media_info.packing, Packing::Zlib);
     let tracks = build(&[encoded_track(1, 2, "A_AAC", &[])]).unwrap();
     assert_eq!(tracks[0].media_info.packing, Packing::None);
+}
+
+/// V-S2: a 23.976 fps Matroska track declares DefaultDuration 41708333 ns. Its
+/// 1 ms timescale rounds that to 42 ticks, and FRAME-RATE taken from the
+/// ticks said 23.809 (the reference says the same). ffprobe and the
+/// declaration say 24000/1001, so the rate comes from the nanoseconds.
+#[test]
+fn frame_rate_comes_from_the_declared_nanosecond_duration() {
+    for (ns, ticks, want) in [
+        (41_708_333u64, 42u32, "23.976"),
+        (33_333_333, 33, "30.000"),
+        (40_000_000, 40, "25.000"),
+        (16_683_333, 17, "59.940"),
+    ] {
+        let entry = video_at(None, None, 0, 1, ns);
+        let raw = parse_tracks(&entry).unwrap();
+        let tracks = build_tracks(&raw, 1000, 12021, &params(), &SourceTags::default()).unwrap();
+        let info = &tracks[0].media_info;
+        assert_eq!(
+            (info.min_frame_duration, info.frame_duration_ns),
+            (ticks, ns)
+        );
+        let milli = media::frame_rate_milli(
+            info.timescale,
+            info.min_frame_duration,
+            info.frame_duration_ns,
+        );
+        assert_eq!(
+            format!("{}.{:03}", milli / 1000, milli % 1000),
+            want,
+            "{ns} ns"
+        );
+        let track = crate::hls::track_from_media_info(info, 0, "avc1.42c01e", false);
+        assert_eq!(track.frame_duration_ns, ns);
+    }
 }

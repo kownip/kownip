@@ -502,6 +502,7 @@ fn fixture_asset() -> Asset {
     });
     asset.tracks[0].frames = frames.collect();
     asset.tracks[0].frame_count = 40;
+    asset.tracks[0].media_info.frame_duration_ns = 41_708_333;
     asset.tracks[0].uri = "film é.mkv".into();
     asset.duration_millis = 5338;
     asset.subtitle_docs.insert(
@@ -520,12 +521,20 @@ fn fixture_asset() -> Asset {
     asset
 }
 
-/// The zlib stream of this blob comes from the writer before `flate2`, like the
-/// rows of existing databases. A new format or parser version makes it stale.
+/// A stored blob of this format and parser version: the reader must keep
+/// reading it until a version changes, and the writer must keep writing the
+/// same payload. A new format or parser version makes it stale: record it
+/// again with `RECORD_INDEX_FIXTURE=1 cargo test reads_a_stored_blob`. (Format
+/// 4, V-S2, replaced the fixture of the writer before `flate2`: rows of format
+/// 3 are re-parsed anyway.)
 #[test]
-fn reads_a_blob_of_the_first_writer() {
+fn reads_a_stored_blob_of_this_format() {
     let want = fixture_asset();
-    let got = decode_index(include_bytes!("../../testdata/index/first-writer.bin")).unwrap();
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/index/stored.bin");
+    if std::env::var_os("RECORD_INDEX_FIXTURE").is_some() {
+        std::fs::write(path, encode_index(&want).unwrap()).unwrap();
+    }
+    let got = decode_index(&std::fs::read(path).unwrap()).unwrap();
     assert_eq!(got.id, want.id);
     assert_eq!(got.duration_millis, want.duration_millis);
     assert_eq!(got.tracks, want.tracks);

@@ -223,13 +223,8 @@ fn stream(
             rate = v.bandwidth_override;
             avg = 0;
         }
-        let (integer, fraction) = match v.timescale.checked_div(v.min_frame_duration) {
-            Some(integer) => (
-                integer,
-                ((v.timescale as u64 * 1000 / v.min_frame_duration as u64) % 1000) as u32,
-            ),
-            None => (0, 0),
-        };
+        let milli = media::frame_rate_milli(v.timescale, v.min_frame_duration, v.frame_duration_ns);
+        let (integer, fraction) = (milli / 1000, milli % 1000);
         append(out,&format!("#EXT-X-STREAM-INF:PROGRAM-ID=1,BANDWIDTH={rate},RESOLUTION={}x{},FRAME-RATE={integer}.{fraction:03},CODECS=\"",v.width,v.height));
         if !v.codecs_override.is_empty() {
             append(out, &v.codecs_override)

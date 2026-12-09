@@ -178,10 +178,11 @@ pub fn probe_default(format: media::FormatId, track: &media::Track) -> bool {
     }
 }
 
-/// probeFrameRate is timescale/min_frame_duration, or 0 when the frame table
-/// proves the rate is variable. Matroska gets one tick of tolerance: its
-/// timescale is 1 ms, so a 33 1/3 ms frame is stored as alternating 33/34-tick
-/// durations.
+/// probeFrameRate is timescale/min_frame_duration (or the rate of the declared
+/// nanosecond frame duration, `MediaInfo::frame_duration_ns`), or 0 when the
+/// frame table proves the rate is variable. Matroska gets one tick of
+/// tolerance: its timescale is 1 ms, so a 33 1/3 ms frame is stored as
+/// alternating 33/34-tick durations.
 pub fn probe_frame_rate(format: media::FormatId, track: &media::Track) -> f64 {
     let info = &track.media_info;
     if info.min_frame_duration == 0 || info.timescale == 0 || track.frames.is_empty() {
@@ -196,6 +197,9 @@ pub fn probe_frame_rate(format: media::FormatId, track: &media::Track) -> f64 {
     }
     if hi - lo > tol {
         return 0.0;
+    }
+    if info.frame_duration_ns != 0 {
+        return 1e9 / info.frame_duration_ns as f64;
     }
     f64::from(info.timescale) / f64::from(info.min_frame_duration)
 }

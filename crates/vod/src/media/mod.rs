@@ -314,6 +314,12 @@ pub struct MediaInfo {
     pub avg_bitrate: u32,
     /// Video only.
     pub min_frame_duration: u32,
+    /// Video only: the frame duration the container declares, in
+    /// nanoseconds (Matroska DefaultDuration), or 0. A Matroska timescale is
+    /// usually 1 ms, so `min_frame_duration` is rounded to whole milliseconds
+    /// and a rate taken from it is wrong (V-S2: 41.708 ms becomes 42 ms, and
+    /// 23.976 fps becomes 23.809).
+    pub frame_duration_ns: u64,
 
     pub codec_id: CodecId,
     /// RFC 6381, e.g. avc1.64001f.

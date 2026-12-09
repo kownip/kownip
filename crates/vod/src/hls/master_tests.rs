@@ -235,3 +235,26 @@ fn same_codec_labeled_audio_groups() {
     assert_eq!(s.matches("#EXT-X-STREAM-INF").count(), 1);
     assert!(!s.contains("index-v1-a1.m3u8"));
 }
+
+/// V-S2: FRAME-RATE uses a declared nanosecond frame duration (Matroska) over
+/// the frame duration rounded to the track's timescale; without one it stays
+/// timescale / min_frame_duration, as the reference writes it.
+#[test]
+fn frame_rate_prefers_the_declared_nanosecond_duration() {
+    let conf = Config::default();
+    let rate = |frame_duration_ns: u64| {
+        let video = Track {
+            timescale: 1000,
+            min_frame_duration: 42,
+            frame_duration_ns,
+            ..v()
+        };
+        let tracks = [Some(video)];
+        let out =
+            String::from_utf8(build_master_playlist(&params(&conf, &tracks)).unwrap()).unwrap();
+        let at = out.find("FRAME-RATE=").unwrap() + "FRAME-RATE=".len();
+        out[at..at + 6].to_string()
+    };
+    assert_eq!(rate(41_708_333), "23.976");
+    assert_eq!(rate(0), "23.809");
+}

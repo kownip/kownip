@@ -112,6 +112,8 @@ pub struct Track {
     pub height: u16,
     pub timescale: u32,
     pub min_frame_duration: u32,
+    /// `MediaInfo::frame_duration_ns`.
+    pub frame_duration_ns: u64,
     pub key_frame_bitrate: u32,
     pub transfer_chr: u8,
     pub is_dovi: bool,
@@ -144,6 +146,7 @@ pub fn track_from_media_info(
         avg_bitrate: info.avg_bitrate,
         timescale: info.timescale,
         min_frame_duration: info.min_frame_duration,
+        frame_duration_ns: info.frame_duration_ns,
         label: info.tags.label.clone(),
         lang_str: info.tags.lang_str.clone(),
         default_set: container_defaults,
