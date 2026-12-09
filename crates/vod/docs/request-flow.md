@@ -474,7 +474,7 @@ Read in this order; it matches the flow above.
 
 | File | Job |
 |---|---|
-| `cmd/vod/main.go` | Flags (`-root`, `-listen`, `-segment-duration`, `-revalidate`, `-index-db`, `-close-timeout`, `-pprof`), the `/local/` compatibility shim, and process startup. |
+| `src/bin/vod-test-server.rs` | The HTTP server of the tests: it turns a request into the engine call that moss makes. |
 | `vod.go` | The public `Engine`/`Options`, `Handler`, `Probe`, `Close`, and the `Source` aliases. |
 | `internal/httpx/server/server.go` | HTTP entry point: method check, route dispatch, Authorizer, hooks, response headers. |
 | `internal/httpx/router.go` | URL grammar: `/<proto>/<id>/<artifact>`, `-v`/`-a`/`-da`/`-x` tokens. |
@@ -503,7 +503,8 @@ Read in this order; it matches the flow above.
 The repository ships a small test corpus. Start the server on it:
 
 ```bash
-go run ./cmd/vod -root tests/corpus/files -listen 127.0.0.1:8000
+make test-server
+target/release/vod-test-server -root tests/corpus/files -listen 127.0.0.1:8000
 ```
 
 Then, from another terminal, make the same requests a player would:
@@ -515,9 +516,8 @@ curl -o init.mp4     http://127.0.0.1:8000/hls/avc_aac.mp4/init-v1-a1.mp4
 curl -o segment1.m4s http://127.0.0.1:8000/hls/avc_aac.mp4/seg-1-v1-a1.m4s
 ```
 
-The binary also accepts the pre-library form
-`/local/hls/content/avc_aac.mp4/master.m3u8` as a compatibility shim (see
-`rewriteLegacyPath`); the library handler does not.
+The test server also accepts the form that the goldens use,
+`/local/hls/content/avc_aac.mp4/master.m3u8`; the library handler does not.
 
 `bash tests/player/run.sh` goes one step further: it feeds the generated
 manifests to ffmpeg and checks that the bytes actually decode.

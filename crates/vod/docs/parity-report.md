@@ -148,7 +148,8 @@ Each is an entry in `docs/backlog.md`.
 
 ```bash
 # oracles (assumed running): :8001 reference, :8002 MKV reference, :18080 ffmpeg
-go run ./cmd/vod -root tests/corpus/files -listen 127.0.0.1:8004   # the port
+make test-server
+target/release/vod-test-server -root tests/corpus/files -listen 127.0.0.1:8004 -ignore-edit-list   # the port
 
 make -C tests record-parity                       # re-record from :8001 (only after corpus changes)
 make -C tests check-parity BASE=http://127.0.0.1:8004

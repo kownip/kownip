@@ -151,7 +151,7 @@ duration or count, and a `Preset` that is not an x264 name are also errors.
 ### Edit lists
 
 An MP4 `elst` box can start a track later than its first sample. vod honours
-it unless `-ignore-edit-list` is set (Options `IgnoreEditList`, the same switch
+it unless `ignore_edit_list` is set in the options (the same switch
 as nginx-vod-module's `vod_ignore_edit_list`). A leading empty edit is handled
 as in nginx-vod-module (the track starts later by the empty duration). A first
 non-empty edit with `media_time > 0` and no empty edit before it is handled
@@ -698,8 +698,8 @@ The handler serves paths **without** a prefix:
   DASH BaseURL/SegmentTemplate). There is no scheme, host, leading slash or ID
   in any manifest, so the mount path and TLS terminator are entirely the media
   server's business.
-- `cmd/vod` alone keeps a `/local/<proto>/content/<id>/<artifact>` rewrite shim
-  for the old developer commands; the library handler does 404 on it.
+- Only `vod-test-server` also accepts `/local/<proto>/content/<id>/<artifact>`,
+  the form that the goldens use; the library handler does not.
 
 ### Raw subtitle files
 
@@ -764,22 +764,11 @@ For id `9f3a`, video 1, audio 2, 720p, 3 Mbps:
   ffmpeg fails (including an init that differs from the pinned one), 404 past
   the end of the grid. A client that disconnects while waiting gets no response.
 
-## 7. What changes for `cmd/vod`
+## 7. The test server
 
-It builds `e, _ := vod.New(Options{Source: DirSource{Root}})` and serves
-`e.Handler()` at `/local/` with `StripPrefix`, plus a small shim that rewrites
-`/local/<proto>/content/<file>/<x>` to `/<proto>/<file>/<x>`, so the dev curl
-commands in `docs/request-flow.md` keep working. Library-only for now.
-
-Flags: `-root`, `-listen`, `-segment-duration`, `-revalidate`, `-index-db
-<path>` (a SQLite file; the command, unlike the library, imports the driver),
-`-close-timeout`, `-pprof`, `-ignore-edit-list` (off by default, so MP4 edit lists are honoured; see "Edit lists" in section 2), `-log-level` (`debug`, `info`, `warn` or `error`;
-`debug` logs every request), and the transcode flags: `-ffmpeg <path>` (empty
-disables transcoding; a bare name is resolved through `PATH`),
-`-transcode-storage disk|memory`, `-transcode-dir <path>`,
-`-transcode-cache <bytes>` and `-transcode-max <n>`. On SIGINT/SIGTERM it shuts
-the HTTP server down and then calls `Engine.Close()` with the configured
-timeout.
+There is no stand-alone server. `vod-test-server` (`src/bin/vod-test-server.rs`)
+serves the engine's handler for the tests; run it without arguments for its
+options.
 
 ## 8. Not in this API (deferred, logged)
 
