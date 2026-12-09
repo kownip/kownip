@@ -5,7 +5,7 @@
 `api/sync.sh`.
 
 - `info.version`: 0.46.0
-- moss commit: `818b522efe282ce97c5b0ef95fbffe1d449310f2` (`feat(passkeys): adding a passkey needs a sign-in in the last 10 minutes`)
+- moss commit: `f5e64d45cf08587efade3c16fa7413e9a692b0fc` (`fix(acquisition): start when one sealed secret does not open`)
 - Copied: 2026-12-09, from a clean working tree (no uncommitted changes under `api/`)
 - Method: `api/sync.sh` copies the file and rewrites this record, as leaned in C2 of `DISCUSSION.md`.
 

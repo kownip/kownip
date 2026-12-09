@@ -47,7 +47,7 @@ function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: un
   const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
   const grab = (id: string, title: string, state: string, message: string | null) => ({
     id, client_id: 'c1', client_name: 'SAB', client_item_id: `nzo_${id}`, protocol: 'usenet', indexer_id: 'i1', release_title: title, guid: id,
-    info_hash: null, size: 1_000_000_000, quality: 'webdl-1080p', custom_formats: [], languages: [], target: null, state, message, created_at: T, updated_at: T,
+    info_hash: null, size: 1_000_000_000, quality: 'webdl-1080p', quality_name: 'WEBDL-1080p', custom_formats: [], languages: [], target: null, state, message, created_at: T, updated_at: T,
   })
   let queue = [{
     ...grab('q1', 'Busy.Release', 'downloading', null),
@@ -780,7 +780,7 @@ test('the queue shows live progress, and a download can be removed and blocked',
 
 test('the queue shows a failed import with its reason, and Retry import calls moss', async () => {
   server = fakeServer([], [{
-    ...{ id: 'q2', client_id: 'c1', client_name: 'SAB', client_item_id: 'nzo_q2', protocol: 'usenet', indexer_id: 'i1', release_title: 'Stuck.Release', guid: 'q2', info_hash: null, size: 1, quality: 'webdl-1080p', custom_formats: [], languages: [], target: null, created_at: T, updated_at: T },
+    ...{ id: 'q2', client_id: 'c1', client_name: 'SAB', client_item_id: 'nzo_q2', protocol: 'usenet', indexer_id: 'i1', release_title: 'Stuck.Release', guid: 'q2', info_hash: null, size: 1, quality: 'webdl-1080p', quality_name: 'WEBDL-1080p', custom_formats: [], languages: [], target: null, created_at: T, updated_at: T },
     state: 'import_failed', message: 'No episode matches', live: null, client_error: null,
   }])
   vi.stubGlobal('fetch', server.fetcher)
@@ -800,7 +800,7 @@ test('the queue shows a failed import with its reason, and Retry import calls mo
 
 test('a queue row links its title and episode to the title page, and shows its formats and languages', async () => {
   server = fakeServer([], [{
-    ...{ id: 'q3', client_id: 'c1', client_name: 'SAB', client_item_id: 'nzo_q3', protocol: 'usenet', indexer_id: 'i1', release_title: 'Slime.S03E12.1080p.BluRay', guid: 'q3', info_hash: null, size: 1, quality: 'bluray-1080p', created_at: T, updated_at: T },
+    ...{ id: 'q3', client_id: 'c1', client_name: 'SAB', client_item_id: 'nzo_q3', protocol: 'usenet', indexer_id: 'i1', release_title: 'Slime.S03E12.1080p.BluRay', guid: 'q3', info_hash: null, size: 1, quality: 'bluray-1080p', quality_name: 'Bluray-1080p', created_at: T, updated_at: T },
     custom_formats: [{ name: 'Anime BD Tier 03', score: 1200 }, { name: 'Bad group', score: -5 }], languages: ['Japanese'],
     target: { kind: 'episode', library_id: 'l1', title: 'Slime', title_id: 'se1', season: 3, episodes: [{ number: 12, id: 'ep12', title: 'Fury' }] },
     state: 'downloading', message: null, live: null, client_error: null,
@@ -1289,7 +1289,7 @@ test('the queue shows a checking release as Verifying', async () => {
   cleanup()
   server = fakeServer([], [{
     id: 'q2', client_id: 'c1', client_name: 'SAB', client_item_id: 'nzo_q2', protocol: 'usenet', indexer_id: 'i1', release_title: 'Check.Release', guid: 'q2',
-    info_hash: null, size: 1_000_000_000, quality: 'webdl-1080p', custom_formats: [], languages: [], target: null, state: 'downloading', message: null, created_at: T, updated_at: T,
+    info_hash: null, size: 1_000_000_000, quality: 'webdl-1080p', quality_name: 'WEBDL-1080p', custom_formats: [], languages: [], target: null, state: 'downloading', message: null, created_at: T, updated_at: T,
     live: { status: 'checking', total_bytes: 1_000_000_000, remaining_bytes: 0, eta_seconds: null, message: null, seeding: false, step: 'Checking articles', step_percent: 72 },
     client_error: null,
   }])

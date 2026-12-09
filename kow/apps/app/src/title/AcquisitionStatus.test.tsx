@@ -41,7 +41,7 @@ const guideImported = { ...guide, items: guide.items.map((e) => (e.id === 'e2' ?
 const live = { status: 'downloading', total_bytes: 1_400_000_000, remaining_bytes: 810_000_000, eta_seconds: 240, message: null, seeding: false }
 const grab = (over: object = {}) => ({
   id: 'g1', state: 'downloading', release_title: 'Ashfall.S01E02.1080p.WEB', indexer_name: 'NZBgeek', client_name: 'SABnzbd', protocol: 'usenet',
-  size: 1_400_000_000, quality: 'WEBDL-1080p', created_at: '2026-11-27T11:50:00Z', message: null, live, client_error: null, can_pause: true, researching: false, ...over,
+  size: 1_400_000_000, quality: 'webdl-1080p', quality_name: 'WEBDL-1080p', created_at: '2026-11-27T11:50:00Z', message: null, live, client_error: null, can_pause: true, researching: false, ...over,
 })
 const request = (over: object = {}) => ({ id: 'r1', state: 'grabbed', user_id: 'u1', requested_by: 'Ada', mine: true, created_at: '2026-11-27T11:00:00Z', searched_at: null,
   searching: false, reason: null, next_search_at: null, job_id: null, episodes_total: null, episodes_covered: null, ...over })
