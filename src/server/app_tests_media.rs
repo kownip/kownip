@@ -37,6 +37,7 @@ pub(super) async fn scanned() -> (Env, String) {
     assert_eq!(status, 202, "{job}");
     let job = format!("/api/v1/jobs/{}", str_at(&job, &["id"]));
     let job = env.wait_state(&job, "completed").await;
+    assert_eq!(job["result"]["found"], 2, "{job}");
     assert_eq!(job["result"]["added"], 2, "{job}");
     assert_eq!(job["result"]["failed_total"], 0, "{job}");
     (env, library)
@@ -59,6 +60,38 @@ async fn a_scan_stores_what_the_files_hold() {
             ("Two Audio", "two audio", 2018)
         ]
     );
+
+    let db = &env.app.db;
+    let row = db
+        .query("SELECT storage_type, scan_interval_s, auto_metadata FROM libraries WHERE id = ?")
+        .bind(library.clone())
+        .fetch_one(db)
+        .await
+        .expect("library");
+    let defaults = (
+        row.get::<String>("storage_type").expect("storage_type"),
+        row.get::<i64>("scan_interval_s").expect("scan_interval_s"),
+        row.get::<i64>("auto_metadata").expect("auto_metadata"),
+    );
+    assert_eq!(defaults, ("local".to_string(), 0, 1));
+    // A film that no provider matched has nothing but its name.
+    let empty = "original_title, original_language, release_date, status, overview, tagline, \
+        homepage, content_rating, ratings, genres, keywords, production_companies, \
+        production_countries, spoken_languages, collection_name, locked_fields, runtime_s";
+    for movie in &movies {
+        let sql = format!("SELECT match_status, adult, {empty} FROM movies WHERE id = ?");
+        let row = db.query(&sql).bind(movie.id.clone()).fetch_one(db).await;
+        let row = row.expect("movie");
+        assert_eq!(
+            row.get::<String>("match_status").expect("status"),
+            "unmatched"
+        );
+        assert_eq!(row.get::<i64>("adult").expect("adult"), 0);
+        for column in empty.split(", ") {
+            let value = row.get::<Option<String>>(column.trim());
+            assert!(matches!(value, Ok(None)), "{column}: {value:?}");
+        }
+    }
 
     let files = store.list_video_files(&library).await.expect("files");
     assert_eq!(files.len(), 2);

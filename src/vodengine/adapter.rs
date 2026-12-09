@@ -46,10 +46,10 @@ impl VodAdapter {
     }
 }
 
-/// Builds a vod engine over a moss [`Source`], for a caller that needs the real
-/// engine (the scan parity test). Everything else uses [`VodAdapter::new`] with
-/// an engine it was handed.
-pub fn engine_over_source(source: Arc<dyn Source>) -> Result<vod::api::Engine> {
+/// Builds a vod engine over a moss [`Source`], for a test that needs the real
+/// engine.
+#[cfg(test)]
+pub(crate) fn engine_over_source(source: Arc<dyn Source>) -> Result<vod::api::Engine> {
     vod::api::new(vod::api::Options {
         source: Some(source),
         ..vod::api::Options::default()

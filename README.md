@@ -100,12 +100,14 @@ docs/               notes; the code is the source of truth
 
 ## Tests
 
-`cargo test` runs the unit and integration tests on SQLite. Corpus-backed tests
-need `KOWNIP_TEST_CORPUS` pointing at the absolute `vod/tests/corpus/files`
-directory of the sibling vod checkout:
+`cargo test` runs the unit and integration tests on SQLite. The contract gate
+(`cargo test --lib spec_gate`) sends a request for every operation of
+`api/openapi.yaml` through the router and checks each answer against it.
+`app::contract_tests` need `KOWNIP_TEST_CORPUS` pointing at the absolute
+`vod/tests/corpus/files` directory of the sibling vod checkout:
 
 ```bash
-KOWNIP_TEST_CORPUS=/absolute/path/to/vod/tests/corpus/files cargo test --test scan_parity --test playback_parity
+KOWNIP_TEST_CORPUS=/absolute/path/to/vod/tests/corpus/files cargo test --lib app::contract_tests
 ```
 
 Postgres tests are separate: start a disposable Postgres database and set
