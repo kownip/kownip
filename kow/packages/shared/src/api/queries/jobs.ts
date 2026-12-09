@@ -11,6 +11,8 @@ export const jobTaskKeys = {
   all: ['job-tasks'] as const,
   list: (jobId: string | undefined, state: string) => ['job-tasks', jobId, state] as const,
 }
+/** One task by id. A task's changes come as changes of its job. */
+export const taskKeys = { all: ['task'] as const, one: (id: string | undefined) => ['task', id] as const }
 export const scanKeys = { all: ['scan'] as const, library: (libraryId: string) => ['scan', libraryId] as const }
 export const queueKeys = { all: ['queue'] as const }
 export const dashboardKeys = { all: ['dashboard'] as const }

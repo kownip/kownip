@@ -1,6 +1,7 @@
 // The Lounge Room calls to moss. The socket itself is in lounge/socket.ts.
 import { skipToken, useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { markOld } from '../changed'
+import { socketUrl } from './sockets'
 import { api, apiUrl, getConfig, imageWidthFor, on404, posterSrc, type components } from '@kow/shared'
 import { loadEpisode, loadItem, loadMovie, type Episode, type Movie } from './titleCalls'
 
@@ -95,9 +96,5 @@ export function useRefreshLounges() {
 }
 
 /** The socket address of a room. The scheme follows the API base (or the page when the base is empty). */
-export function loungeSocketUrl(id: string, code?: string, base = getConfig().apiBase, page: Pick<Location, 'protocol' | 'host'> = location): string {
-  const origin = base ? new URL(base, `${page.protocol}//${page.host}`) : new URL(`${page.protocol}//${page.host}`)
-  const scheme = origin.protocol === 'https:' || origin.protocol === 'wss:' ? 'wss:' : 'ws:'
-  const prefix = origin.pathname.replace(/\/+$/, '')
-  return `${scheme}//${origin.host}${prefix}${apiUrl('/api/v1/lounges/{id}/ws', { path: { id }, query: { code: code || undefined } })}`
-}
+export const loungeSocketUrl = (id: string, code?: string, base?: string, page?: Pick<Location, 'protocol' | 'host'>): string =>
+  socketUrl(apiUrl('/api/v1/lounges/{id}/ws', { path: { id }, query: { code: code || undefined } }), base, page)
