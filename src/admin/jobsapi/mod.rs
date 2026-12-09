@@ -511,9 +511,6 @@ impl Handler {
         action: ControlAction,
     ) -> Result<Response, Failure> {
         let job = self.load_job_by_id(id).await?;
-        let conflict = |job: &Job| -> Result<Failure, Failure> {
-            Ok(conflict_failure(code, message, job.state.as_str()))
-        };
         if !ok(job.state) {
             let value = self.job(&job).await?;
             return Err(conflict_failure_with(
@@ -544,7 +541,6 @@ impl Handler {
             Err(e) => return Err(internal(e)),
             Ok(()) => {}
         }
-        let _ = conflict;
         // The work stops asynchronously, so the body is the job as it was when
         // the request arrived.
         let out = self.job(&job).await?;
@@ -696,10 +692,6 @@ enum ControlAction {
     Cancel,
     Pause,
     Resume,
-}
-
-fn conflict_failure(code: api::ErrorCode, message: &'static str, state: &str) -> Failure {
-    api::conflict(code, format_message(message, state)).into()
 }
 
 fn conflict_failure_with(
