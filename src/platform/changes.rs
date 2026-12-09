@@ -47,6 +47,10 @@ pub enum Kind {
     KeyRevoked,
     /// Server only: a library scan finished; the id is the library.
     Scanned,
+    /// A preference of the signed-in user was saved or cleared; the id is the
+    /// preference key. Only that user hears of it (not administrators), so
+    /// their other devices refetch.
+    Preference,
 }
 
 impl Kind {
@@ -60,6 +64,7 @@ impl Kind {
             Kind::Access => "access",
             Kind::KeyRevoked => "key_revoked",
             Kind::Scanned => "scanned",
+            Kind::Preference => "preference",
         }
     }
 }
@@ -71,6 +76,8 @@ pub enum Audience {
     Admins,
     /// Administrators and the user who owns the row.
     Owner(String),
+    /// Only this user, not administrators: what belongs to them alone.
+    User(String),
     /// No client: only listeners inside the server ([`listen`]).
     Server,
 }
@@ -81,6 +88,7 @@ impl Audience {
         match self {
             Audience::Admins => is_admin,
             Audience::Owner(owner) => is_admin || owner == user_id,
+            Audience::User(owner) => owner == user_id,
             Audience::Server => false,
         }
     }
@@ -127,6 +135,15 @@ impl Change {
 }
 
 impl Change {
+    /// Preference `key` of `user_id`; that user only.
+    pub fn preference(user_id: impl Into<String>, key: impl Into<String>) -> Change {
+        Change {
+            kind: Kind::Preference,
+            id: key.into(),
+            audience: Audience::User(user_id.into()),
+        }
+    }
+
     fn server(kind: Kind, id: impl Into<String>) -> Change {
         Change {
             kind,

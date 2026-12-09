@@ -7152,6 +7152,9 @@ paths:
         - `request` (administrators, and the user who made it): a request was
           made, or changed state, scope, options or search (`listRequests`,
           `getRequest`).
+        - `preference` (the signed-in user only, not administrators): the user
+          saved or cleared a preference, from any device. The id is the key
+          (`getPreference`); refetch it.
 
         The client sends no data: a text or binary frame closes the socket
         with 1003, and more than 1 KiB closes it with 1009. The server sends
@@ -8041,47 +8044,76 @@ paths:
         in: path
         required: true
         description: |
-          The preference: `subtitle-style`, `appearance`
-          (`{"version": 1, "scheme": "ocean"}`, room for more appearance settings
-          in the same document), `audio-language` or
-          `subtitle-language` (`{"version": 1, "language": "en"}`), or `playback`,
-          the playback document, or `item-subtitle-{item_id}` for a per-item subtitle choice
-          (up to 256 bytes; item IDs contain letters, digits, underscores or hyphens).
-          `series-playback-{series_id}` stores per-user series defaults (up to 256 bytes),
-          for example `{"version":1,"audioLanguage":"ja","subtitleLanguage":"en"}`.
-          Both language fields are optional. They override the account defaults for that
-          series; a subtitle language enables subtitles for its episodes. Explicit
-          playback request choices take precedence. The user settings registry names
-          (`user.settings.subtitles.style`, `user.settings.playback.autoplay_next_episode`, ...;
-          see `listUserSettings`) are accepted as aliases. Any other key answers 404
+          The preference. Each key has one document shape (the schema named
+          after it, `AppearancePreference` and so on); `putPreference` checks
+          it and refuses anything else (400 `invalid_preference`, with
+          `details.field` naming the field). Any other key answers 404
           `unknown_preference`.
 
-          `playback` is one document for the playback settings:
-          `{"version": 1, "audio": {"language": "ja"}, "subtitles": {"mode": "foreign_only", "language": "en"}, "autoplay_next_episode": true}`.
-          It is opaque except for the three fields kownip reads when it picks
-          tracks for playback: `audio.language`, `subtitles.mode` and
-          `subtitles.language`. Those are the only fields kownip acts on. Every
-          other field, including `autoplay_next_episode`, is read by clients, not
-          kownip. Each field is optional.
-          - `audio.language` and `subtitles.language`: an ISO 639 code, or
-            `original`, the language of the file's default audio track (no
-            language when the file has none).
-          - `subtitles.mode`: `off`, `foreign_only` (subtitles show only when the
-            chosen audio is not in `subtitles.language`; with no language they
-            stay off) or `always`.
-          Playback takes the request's own `preferences` first, then this
-          document field by field, then the older `audio-language` and
-          `subtitle-language` keys for a language the document leaves out, then
-          the server defaults. A document kownip cannot read (not an object, a
-          field of the wrong type or value, or no `version` of at least 1) is
-          ignored by playback, which uses the next source instead.
-        schema: { type: string, examples: [subtitle-style, audio-language, playback, user.settings.playback.audio_language] }
+          | Key | Follows the user | Document (`version` is always 1; every field is optional) |
+          |---|---|---|
+          | `appearance` | yes | `scheme`, `cardSize`, `keyboardHelpButton`, `keyboardTipsDisabled` |
+          | `subtitle-style` | yes (the account layer; a device's own layer stays on the device) | `preset`, `account` |
+          | `playback` | yes | `audio.language`, `subtitles.mode`, `subtitles.language`, `autoplay_next_episode` |
+          | `audio-language`, `subtitle-language` | yes (older than `playback`) | `language` |
+          | `item-subtitle-{item_id}` | yes | `pick`, `fileId`, `audioLanguage` |
+          | `series-playback-{series_id}` | yes | `audioLanguage`, `subtitleLanguage` |
+          | `browse` | yes | `pinnedLibraries`, `searchView` |
+          | `swipe-actions` | yes | `leftShort`, `leftLong`, `rightShort`, `rightLong` |
+          | `recent-searches` | yes | `items` |
+          | `admin-portal` | yes | `refreshSeconds`, `showAdvancedSettings` |
+
+          IDs (`item_id`, `series_id`) contain letters, digits, underscores or
+          hyphens, up to 128 characters. The user settings registry names
+          (`user.settings.subtitles.style`, `user.settings.playback.autoplay_next_episode`, ...;
+          see `listUserSettings`) are accepted as aliases for their keys.
+
+          The documents of one user may hold 2 MiB of characters together.
+
+          Playback reads `playback`, the per-series and per-item keys, and the
+          language keys when it picks tracks: `audio.language` and
+          `subtitles.language` are an ISO 639 code, or `original` (the language
+          of the file's default audio track; no language when the file has
+          none), or `none`; `subtitles.mode` is `off`, `foreign_only`
+          (subtitles show only when the chosen audio is not in
+          `subtitles.language`; with no language they stay off) or `always`.
+          Playback takes the request's own `preferences` first, then the
+          per-item choice, then the series defaults, then `playback`, then the
+          older language keys for a language `playback` leaves out, then the
+          server defaults. A stored document playback cannot read (written
+          before the shapes were checked) is ignored and playback uses the
+          next source.
+
+          A save or a clear sends the event `preference` (id: the key) to the
+          user's own event stream (`connectEvents`), so another device
+          refetches. No other user hears of it, administrators included.
+        schema:
+          anyOf:
+            - type: string
+              enum:
+                - appearance
+                - subtitle-style
+                - playback
+                - audio-language
+                - subtitle-language
+                - browse
+                - swipe-actions
+                - recent-searches
+                - admin-portal
+                - user.settings.subtitles.style
+                - user.settings.playback.audio_language
+                - user.settings.playback.subtitle_language
+                - user.settings.playback.autoplay_next_episode
+                - user.settings.appearance.scheme
+            - { type: string, pattern: "^item-subtitle-[A-Za-z0-9_-]{1,128}$" }
+            - { type: string, pattern: "^series-playback-[A-Za-z0-9_-]{1,128}$" }
+          examples: [appearance, audio-language, playback, user.settings.playback.audio_language]
     get:
       operationId: getPreference
       summary: Get one of the signed-in user's preferences
       description: |
         The document the user saved under `key`, so it follows them to any
-        device. kownip returns it as it was saved and does not read inside it.
+        device, as it was saved (its shape is the one `putPreference` checks).
       tags: [admin, user]
       security:
         - bearerAuth: []
@@ -8103,14 +8135,16 @@ paths:
       operationId: putPreference
       summary: Save one of the signed-in user's preferences
       description: |
-        Replaces what was stored. `value` must be a JSON object with a
-        whole-number `version` of at least 1, and no larger than 8 KiB for
-        `subtitle-style` and `playback`, 2 KiB for `appearance`, and 64 bytes
-        for the language keys, and 256 bytes for an `item-subtitle-{item_id}` or `series-playback-{series_id}` key. kownip checks only that; the client that owns the
-        document defines the rest, so the shape can change without a kownip
-        release. The fields of `playback` that kownip reads are described on the
-        `key` parameter; kownip does not check their values when it stores them,
-        and playback ignores a document whose fields it cannot use.
+        Replaces what was stored. `value` must be a JSON object that has
+        the shape of its key (the `key` parameter lists them; the schemas are
+        `AppearancePreference`, `SubtitleStylePreference`, ...): `version` 1,
+        and only the fields that shape names, each with its type, range or set
+        of values. A field the shape does not name is refused. Size limits:
+        256 bytes for `swipe-actions` and the series and item keys, 128 for
+        `admin-portal`, 64 for the language keys, 512 for `appearance`, 1 KiB
+        for `playback`, 2 KiB for `subtitle-style` and 16 KiB for `browse` and
+        `recent-searches`. All of one user's documents together may hold 2 MiB of
+        characters.
       tags: [admin, user]
       security:
         - bearerAuth: []
@@ -8129,7 +8163,7 @@ paths:
             application/json:
               schema: { $ref: "#/components/schemas/Preference" }
         "400":
-          description: Not a JSON object with a version (`invalid_preference`), too large, or malformed JSON.
+          description: Not a document of the key's shape (`invalid_preference`, `details.field` names the field), too large, the user's documents together too large, or malformed JSON.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -11132,8 +11166,8 @@ components:
             t: { type: string, enum: [change] }
             kind:
               type: string
-              enum: [job, grab, request]
-              description: "`job` and `grab` reach administrators only; `request` reaches administrators and the user who made it."
+              enum: [job, grab, request, preference]
+              description: "`job` and `grab` reach administrators only; `request` reaches administrators and the user who made it; `preference` reaches only the user it belongs to."
             ids:
               type: array
               minItems: 1
@@ -14378,12 +14412,18 @@ components:
       properties:
         key: { type: string }
         value:
-          type: object
-          description: The saved document. It has a `version`; everything else belongs to the client.
-          required: [version]
-          properties:
-            version: { type: integer, minimum: 1 }
-          additionalProperties: true
+          description: The saved document, in the shape of its key (see the `key` parameter of `getPreference`).
+          anyOf:
+            - $ref: "#/components/schemas/AppearancePreference"
+            - $ref: "#/components/schemas/SubtitleStylePreference"
+            - $ref: "#/components/schemas/PlaybackPreference"
+            - $ref: "#/components/schemas/LanguagePreference"
+            - $ref: "#/components/schemas/ItemSubtitlePreference"
+            - $ref: "#/components/schemas/SeriesPlaybackPreference"
+            - $ref: "#/components/schemas/BrowsePreference"
+            - $ref: "#/components/schemas/SwipeActionsPreference"
+            - $ref: "#/components/schemas/RecentSearchesPreference"
+            - $ref: "#/components/schemas/AdminPortalPreference"
         updated_at: { type: string, format: date-time }
     PreferenceUpdate:
       type: object
@@ -14391,11 +14431,169 @@ components:
       required: [value]
       properties:
         value:
+          description: The document, in the shape of its key (see the `key` parameter of `putPreference`).
+          anyOf:
+            - $ref: "#/components/schemas/AppearancePreference"
+            - $ref: "#/components/schemas/SubtitleStylePreference"
+            - $ref: "#/components/schemas/PlaybackPreference"
+            - $ref: "#/components/schemas/LanguagePreference"
+            - $ref: "#/components/schemas/ItemSubtitlePreference"
+            - $ref: "#/components/schemas/SeriesPlaybackPreference"
+            - $ref: "#/components/schemas/BrowsePreference"
+            - $ref: "#/components/schemas/SwipeActionsPreference"
+            - $ref: "#/components/schemas/RecentSearchesPreference"
+            - $ref: "#/components/schemas/AdminPortalPreference"
+    PreferenceLanguage:
+      type: string
+      minLength: 1
+      maxLength: 32
+      pattern: "^(original|none|[A-Za-z]{2,3}([-_][A-Za-z0-9]{1,8})*)$"
+      description: "`original`, `none`, or a language code such as `en`, `jpn` or `pt-BR`."
+    PreferenceColor:
+      type: string
+      pattern: "^#[0-9A-Fa-f]{6}$"
+    SwipeAction:
+      type: string
+      enum: [none, play, restart, watched, search]
+    AppearancePreference:
+      type: object
+      description: Key `appearance`.
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: { type: integer, enum: [1] }
+        scheme: { type: string, enum: [moss, ocean, canyon, nebula, blossom] }
+        cardSize: { type: string, enum: [compact, medium, large, x-large], description: The poster size. }
+        keyboardHelpButton: { type: boolean, description: Whether the floating keyboard help button shows. }
+        keyboardTipsDisabled: { type: boolean }
+    SubtitleStyleOverrides:
+      type: object
+      additionalProperties: false
+      properties:
+        size: { type: number, minimum: 2, maximum: 12, description: Text height as a percent of the video height. }
+        font: { type: string, enum: [sans, serif, rounded, mono, dyslexia] }
+        color: { $ref: "#/components/schemas/PreferenceColor" }
+        edge: { type: string, enum: [none, outline, outline-shadow, shadow, raised] }
+        edgeColor: { $ref: "#/components/schemas/PreferenceColor" }
+        edgeSize: { type: number, minimum: 0.5, maximum: 3 }
+        edgeAngle: { type: number, minimum: 0, maximum: 360 }
+        position: { type: number, minimum: 0, maximum: 80 }
+        overrideEmbedded: { type: boolean }
+        background:
           type: object
-          required: [version]
+          additionalProperties: false
           properties:
-            version: { type: integer, minimum: 1 }
-          additionalProperties: true
+            color: { $ref: "#/components/schemas/PreferenceColor" }
+            opacity: { type: number, minimum: 0, maximum: 1 }
+            padding: { type: number, minimum: 0, maximum: 1 }
+    SubtitleStylePreference:
+      type: object
+      description: Key `subtitle-style`. The account's style; the layer of one device is not stored.
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: { type: integer, enum: [1] }
+        preset: { type: string, minLength: 1, maxLength: 64 }
+        account: { $ref: "#/components/schemas/SubtitleStyleOverrides" }
+    PlaybackPreference:
+      type: object
+      description: Key `playback`. Playback reads `audio.language`, `subtitles.mode` and `subtitles.language`; clients read `autoplay_next_episode`.
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: { type: integer, enum: [1] }
+        audio:
+          type: object
+          additionalProperties: false
+          properties:
+            language: { $ref: "#/components/schemas/PreferenceLanguage" }
+        subtitles:
+          type: object
+          additionalProperties: false
+          properties:
+            mode: { type: string, enum: [off, foreign_only, always] }
+            language: { $ref: "#/components/schemas/PreferenceLanguage" }
+        autoplay_next_episode: { type: boolean }
+    LanguagePreference:
+      type: object
+      description: Keys `audio-language` and `subtitle-language`.
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: { type: integer, enum: [1] }
+        language: { $ref: "#/components/schemas/PreferenceLanguage" }
+    ItemSubtitlePreference:
+      type: object
+      description: Key `item-subtitle-{item_id}`. `pick` has exactly one of its fields.
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: { type: integer, enum: [1] }
+        pick:
+          type: object
+          additionalProperties: false
+          minProperties: 1
+          maxProperties: 1
+          properties:
+            off: { type: boolean, enum: [true] }
+            track: { type: integer, minimum: 1, maximum: 4096 }
+            burn: { type: integer, minimum: 1, maximum: 4096 }
+        fileId: { type: string, minLength: 1, maxLength: 128, pattern: "^[A-Za-z0-9_-]+$", description: The file the track numbers belong to. }
+        audioLanguage: { $ref: "#/components/schemas/PreferenceLanguage" }
+    SeriesPlaybackPreference:
+      type: object
+      description: Key `series-playback-{series_id}`. The defaults for every episode of the series.
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: { type: integer, enum: [1] }
+        audioLanguage: { $ref: "#/components/schemas/PreferenceLanguage" }
+        subtitleLanguage: { $ref: "#/components/schemas/PreferenceLanguage" }
+    BrowsePreference:
+      type: object
+      description: Key `browse`.
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: { type: integer, enum: [1] }
+        pinnedLibraries:
+          type: array
+          maxItems: 100
+          items: { type: string, minLength: 1, maxLength: 128, pattern: "^[A-Za-z0-9_-]+$" }
+          description: The libraries pinned to Browse, in order.
+        searchView: { type: string, enum: [list, cards] }
+    SwipeActionsPreference:
+      type: object
+      description: Key `swipe-actions`. What a swipe across an episode row does.
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: { type: integer, enum: [1] }
+        leftShort: { $ref: "#/components/schemas/SwipeAction" }
+        leftLong: { $ref: "#/components/schemas/SwipeAction" }
+        rightShort: { $ref: "#/components/schemas/SwipeAction" }
+        rightLong: { $ref: "#/components/schemas/SwipeAction" }
+    RecentSearchesPreference:
+      type: object
+      description: Key `recent-searches`.
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: { type: integer, enum: [1] }
+        items:
+          type: array
+          maxItems: 20
+          items: { type: string, minLength: 1, maxLength: 200 }
+          description: The searches, newest first. A blank one is refused.
+    AdminPortalPreference:
+      type: object
+      description: Key `admin-portal`.
+      additionalProperties: false
+      required: [version]
+      properties:
+        version: { type: integer, enum: [1] }
+        refreshSeconds: { type: integer, enum: [0, 5, 15, 60], description: Seconds between refreshes of the portal's lists; 0 is off. }
+        showAdvancedSettings: { type: boolean }
     FastStartStats:
       type: object
       description: What a Usenet client's fast start store holds.

@@ -19,6 +19,20 @@ fn an_admin_hears_everything_and_a_user_only_their_own() {
 }
 
 #[test]
+fn a_preference_reaches_its_user_and_nobody_else() {
+    let change = Change::preference("u1", "appearance");
+    assert_eq!(
+        (change.kind, change.id.as_str()),
+        (Kind::Preference, "appearance")
+    );
+    assert!(change.audience.reaches("u1", false));
+    assert!(change.audience.reaches("u1", true));
+    // Not another user, and not an administrator who is another user.
+    assert!(!change.audience.reaches("u2", false));
+    assert!(!change.audience.reaches("a", true));
+}
+
+#[test]
 fn a_batch_names_each_change_once() {
     let bus = Bus::new();
     let mut rx = bus.subscribe();

@@ -1,6 +1,10 @@
 //! Per-user preferences that follow a person across devices. moss stores each
 //! one as a JSON document and returns it as it was saved; the client that owns
 //! the document decides what is inside. Port of `internal/accounts/preferences`.
+//!
+//! Every key has a value shape that moss checks when it stores a document
+//! ([`shapes`]), and a person's documents together are bounded
+//! ([`MAX_USER_BYTES`]).
 
 use axum::response::Response;
 use http::StatusCode;
@@ -8,10 +12,17 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use thiserror::Error;
 
-use crate::platform::api;
+use crate::platform::api::{self, Expected, Got};
+use crate::platform::changes::Change;
 use crate::platform::db::{self, Db, DbRef};
 use crate::platform::identity;
 use crate::timestamp::Timestamp;
+
+mod shapes;
+use shapes::Shape;
+
+/// The most characters all of one user's preference documents may hold together.
+pub const MAX_USER_BYTES: usize = 2 << 20;
 
 /// The keys moss accepts.
 pub mod keys {
@@ -25,6 +36,14 @@ pub mod keys {
     pub const APPEARANCE: &str = "appearance";
     /// The playback document.
     pub const PLAYBACK: &str = "playback";
+    /// Library pins and the search results view.
+    pub const BROWSE: &str = "browse";
+    /// What each swipe across an episode row does.
+    pub const SWIPE_ACTIONS: &str = "swipe-actions";
+    /// The person's recent searches, newest first.
+    pub const RECENT_SEARCHES: &str = "recent-searches";
+    /// How the admin portal behaves for this person.
+    pub const ADMIN_PORTAL: &str = "admin-portal";
 }
 
 /// One user setting in the registry.
@@ -92,29 +111,31 @@ pub fn resolve(key: &str) -> String {
     key.to_string()
 }
 
-/// The largest document accepted per key. A key not listed is unknown.
-fn max_bytes(key: &str) -> Option<usize> {
+/// The largest document accepted for `key` and its shape, or `None` for a key
+/// moss does not know.
+fn spec(key: &str) -> Option<(usize, Shape)> {
     Some(match key {
-        keys::SUBTITLE_STYLE => 8 << 10,
-        keys::AUDIO_LANGUAGE => 64,
-        keys::SUBTITLE_LANGUAGE => 64,
-        keys::APPEARANCE => 2 << 10,
-        keys::PLAYBACK => 8 << 10,
+        keys::SUBTITLE_STYLE => (2 << 10, Shape::SubtitleStyle),
+        keys::AUDIO_LANGUAGE | keys::SUBTITLE_LANGUAGE => (64, Shape::Language),
+        keys::APPEARANCE => (512, Shape::Appearance),
+        keys::PLAYBACK => (1 << 10, Shape::Playback),
+        keys::BROWSE => (16 << 10, Shape::Browse),
+        keys::SWIPE_ACTIONS => (256, Shape::SwipeActions),
+        keys::RECENT_SEARCHES => (16 << 10, Shape::RecentSearches),
+        keys::ADMIN_PORTAL => (128, Shape::AdminPortal),
         _ => {
-            if item_key(key) {
-                return Some(256);
+            if key.strip_prefix("item-subtitle-").is_some_and(valid_suffix) {
+                return Some((256, Shape::ItemSubtitle));
+            }
+            if key
+                .strip_prefix("series-playback-")
+                .is_some_and(valid_suffix)
+            {
+                return Some((256, Shape::SeriesPlayback));
             }
             return None;
         }
     })
-}
-
-/// Whether `key` is a per-item subtitle preference.
-fn item_key(key: &str) -> bool {
-    key.strip_prefix("item-subtitle-").is_some_and(valid_suffix)
-        || key
-            .strip_prefix("series-playback-")
-            .is_some_and(valid_suffix)
 }
 
 fn valid_suffix(rest: &str) -> bool {
@@ -130,6 +151,9 @@ pub enum Error {
     /// The user stored nothing under a key.
     #[error("preference not found")]
     NotFound,
+    /// The user's documents would pass [`MAX_USER_BYTES`].
+    #[error("the preferences of one user may hold {MAX_USER_BYTES} characters")]
+    TooMuch,
     /// The database failed.
     #[error(transparent)]
     Db(#[from] db::Error),
@@ -170,11 +194,18 @@ impl Store {
         }
     }
 
-    /// Stores `value` for the user and key, replacing what was there.
+    /// Stores `value` for the user and key, replacing what was there, and
+    /// tells the user's other devices. The documents of one user may not pass
+    /// [`MAX_USER_BYTES`] characters together (this one replacing its old
+    /// self): [`Error::TooMuch`] otherwise, and nothing is stored. The check
+    /// and the write are one statement.
     pub async fn put(&self, user_id: &str, key: &str, value: &str) -> Result<()> {
-        self.conn
+        let changed = self
+            .conn
             .query(
-                "INSERT INTO user_preferences (user_id, key, value, updated_at) VALUES (?, ?, ?, ?) \
+                "INSERT INTO user_preferences (user_id, key, value, updated_at) \
+                 SELECT ?, ?, ?, ? WHERE (SELECT COALESCE(SUM(LENGTH(value)), 0) \
+                 FROM user_preferences WHERE user_id = ? AND key <> ?) + ? <= ? \
                  ON CONFLICT (user_id, key) DO UPDATE SET value = excluded.value, \
                  updated_at = excluded.updated_at",
             )
@@ -182,8 +213,16 @@ impl Store {
             .bind(key.to_string())
             .bind(value.to_string())
             .bind((self.now)().0)
+            .bind(user_id.to_string())
+            .bind(key.to_string())
+            .bind(value.chars().count() as i64)
+            .bind(MAX_USER_BYTES as i64)
             .execute(&self.conn)
             .await?;
+        if changed == 0 {
+            return Err(Error::TooMuch);
+        }
+        self.conn.announce(vec![Change::preference(user_id, key)]);
         Ok(())
     }
 
@@ -256,15 +295,19 @@ impl Store {
         Ok(out)
     }
 
-    /// Removes what the user stored under `key`. Deleting nothing is not an
-    /// error.
+    /// Removes what the user stored under `key` and tells the user's other
+    /// devices. Deleting nothing is not an error and tells nobody.
     pub async fn delete(&self, user_id: &str, key: &str) -> Result<()> {
-        self.conn
+        let removed = self
+            .conn
             .query("DELETE FROM user_preferences WHERE user_id = ? AND key = ?")
             .bind(user_id.to_string())
             .bind(key.to_string())
             .execute(&self.conn)
             .await?;
+        if removed > 0 {
+            self.conn.announce(vec![Change::preference(user_id, key)]);
+        }
         Ok(())
     }
 }
@@ -296,10 +339,10 @@ struct SettingsResponse<'a> {
     items: Vec<SettingJson<'a>>,
 }
 
-/// The size limit for `key`, or a 404 `unknown_preference`.
-fn known(key: &str) -> std::result::Result<usize, api::Failure> {
+/// The size limit and shape of `key`, or a 404 `unknown_preference`.
+fn known(key: &str) -> std::result::Result<(usize, Shape), api::Failure> {
     let key = resolve(key);
-    max_bytes(&key).ok_or_else(|| {
+    spec(&key).ok_or_else(|| {
         api::Failure::Api(api::error(
             api::ErrorCode::UnknownPreference,
             format!("no preference named {key:?}"),
@@ -308,8 +351,8 @@ fn known(key: &str) -> std::result::Result<usize, api::Failure> {
 }
 
 /// Checks a document: within the size limit, a JSON object, with a whole-number
-/// `version` of at least 1. Nothing else inside is read.
-fn validate(value: &str, limit: usize) -> std::result::Result<(), api::Failure> {
+/// `version` of at least 1, and the fields of the key's shape.
+fn validate(value: &str, limit: usize, shape: Shape) -> std::result::Result<(), api::Failure> {
     if value.is_empty() {
         return Err(api::Failure::Api(value_required()));
     }
@@ -350,7 +393,7 @@ fn validate(value: &str, limit: usize) -> std::result::Result<(), api::Failure> 
                 ),
         ));
     }
-    Ok(())
+    shape.check(&object).map_err(api::Failure::Api)
 }
 
 /// A 400 `invalid_preference` for an empty or missing value.
@@ -444,15 +487,28 @@ impl Handler {
         body: Vec<u8>,
     ) -> std::result::Result<Response, api::Failure> {
         let key = resolve(key);
-        let limit = known(&key)?;
+        let (limit, shape) = known(&key)?;
         let body: PutBody = decode(body)?;
         let value = body
             .value
             .ok_or_else(|| api::Failure::Api(value_required()))?;
-        validate(value.get(), limit)?;
+        validate(value.get(), limit, shape)?;
         let compacted = compact(value.get());
-        if let Err(e) = self.store.put(&user.id, &key, &compacted).await {
-            return Err(api::Failure::internal(e));
+        match self.store.put(&user.id, &key, &compacted).await {
+            Ok(()) => {}
+            Err(Error::TooMuch) => {
+                return Err(api::Failure::Api(
+                    api::Invalid::new("value", Expected::Object, Got::TooLong)
+                        .max(MAX_USER_BYTES)
+                        .error(
+                            api::ErrorCode::InvalidPreference,
+                            format!(
+                                "the preferences of one user may hold {MAX_USER_BYTES} characters"
+                            ),
+                        ),
+                ))
+            }
+            Err(e) => return Err(api::Failure::internal(e)),
         }
         let entry = self
             .store
@@ -535,5 +591,7 @@ fn decode<T: serde::de::DeserializeOwned>(body: Vec<u8>) -> std::result::Result<
     Ok(value)
 }
 
+#[cfg(test)]
+mod shape_tests;
 #[cfg(test)]
 mod tests;

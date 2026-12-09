@@ -294,3 +294,59 @@ async fn a_client_that_sends_data_is_closed() {
         .expect("send");
     assert_eq!(closed_with(&mut alice).await, Some(CloseCode::Unsupported));
 }
+
+#[tokio::test]
+async fn a_saved_preference_reaches_that_users_devices_and_nobody_else() {
+    let fx = fixture().await;
+    let mut admin = open(fx.addr, &fx.env.token).await;
+    let mut phone = open(fx.addr, &fx.alice).await;
+    let mut bob = open(fx.addr, &fx.bob).await;
+    // A second device of alice, with its own session.
+    let other = fx
+        .env
+        .app
+        .users
+        .create_session(&fx.alice_id, crate::timestamp::HOUR)
+        .await
+        .expect("second session");
+    let mut tablet = open(fx.addr, &other.token).await;
+    let (status, body, _) = fx
+        .env
+        .call_with(
+            Some(&fx.alice),
+            http::Method::PUT,
+            "/api/v1/me/preferences/appearance",
+            Some(json!({"value": {"version": 1, "scheme": "ocean"}})),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let heard = json!({"t": "change", "kind": "preference", "ids": ["appearance"]});
+    assert_eq!(recv(&mut phone).await, heard);
+    assert_eq!(recv(&mut tablet).await, heard);
+    // A refused document announces nothing; the clear is announced.
+    let (status, _, _) = fx
+        .env
+        .call_with(
+            Some(&fx.alice),
+            http::Method::PUT,
+            "/api/v1/me/preferences/appearance",
+            Some(json!({"value": {"version": 1, "scheme": "amber"}})),
+        )
+        .await;
+    assert_eq!(status, 400);
+    let (status, _, _) = fx
+        .env
+        .call_with(
+            Some(&fx.alice),
+            http::Method::DELETE,
+            "/api/v1/me/preferences/appearance",
+            None,
+        )
+        .await;
+    assert_eq!(status, 204);
+    assert_eq!(recv(&mut phone).await, heard);
+    // Neither another user nor an administrator heard any of it: their
+    // first frame is the marker that was published after everything.
+    marker(&fx.env, &mut bob, &fx.bob_id).await;
+    marker(&fx.env, &mut admin, "anyone").await;
+}

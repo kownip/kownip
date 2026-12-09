@@ -4,7 +4,7 @@ use super::*;
 use crate::platform::api::Failure;
 use crate::platform::db::dbtest;
 
-const STYLE: &str = r#"{"version":1,"preset":"cinema","size":5,"overrides":{"font":"serif"}}"#;
+const STYLE: &str = r#"{"version":1,"preset":"cinema","account":{"font":"serif"}}"#;
 
 fn new_store(db: &dbtest::TestDb) -> Store {
     Store::new(db.db().clone(), None)
@@ -89,7 +89,7 @@ async fn handler_save_read_clear() {
     .await;
     assert_eq!((status, code(&value)), (404, "no_preference"));
 
-    let put = r#"{"value": {"version": 1, "preset": "cinema", "size": 5, "overrides": {"font": "serif"}}}"#;
+    let put = r#"{"value": {"version": 1, "preset": "cinema", "account": {"font": "serif"}}}"#;
     let (status, value) = body(
         handler
             .put(&u1, "subtitle-style", put.as_bytes().to_vec())
@@ -110,7 +110,7 @@ async fn handler_save_read_clear() {
         .expect("get");
     assert_eq!(
         stored.value,
-        r#"{"version":1,"preset":"cinema","size":5,"overrides":{"font":"serif"}}"#
+        r#"{"version":1,"preset":"cinema","account":{"font":"serif"}}"#
     );
 
     let (status, value) = body(handler.get(&u1, "subtitle-style").await.expect("get")).await;
@@ -302,7 +302,7 @@ async fn handler_playback_document() {
     let db = dbtest::open_test_db().await;
     let handler = Handler::new(new_store(&db));
     let u1 = user();
-    let doc = r#"{"value": {"version": 1, "audio": {"language": "ja"}, "subtitles": {"mode": "foreign_only", "language": "en"}, "autoplay_next_episode": true, "some_client_field": [1, 2]}}"#;
+    let doc = r#"{"value": {"version": 1, "audio": {"language": "ja"}, "subtitles": {"mode": "foreign_only", "language": "en"}, "autoplay_next_episode": true}}"#;
     let (status, _) = body(
         handler
             .put(&u1, "playback", doc.as_bytes().to_vec())
@@ -313,7 +313,6 @@ async fn handler_playback_document() {
     assert_eq!(status, 200);
     let (_, value) = body(handler.get(&u1, "playback").await.expect("get")).await;
     assert_eq!(value["value"]["autoplay_next_episode"], true);
-    assert!(value["value"]["some_client_field"].is_array());
     let (status, value) = body(
         handler
             .get(&u1, "user.settings.playback.autoplay_next_episode")
