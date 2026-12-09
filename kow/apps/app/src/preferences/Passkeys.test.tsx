@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { ToastProvider } from '@kow/shared'
@@ -47,12 +47,14 @@ function view() {
 }
 
 const create = vi.fn()
+const get = vi.fn()
 beforeEach(() => {
   hasPassword = true
   mock()
   vi.stubGlobal('PublicKeyCredential', function () {})
   create.mockReset().mockResolvedValue({ toJSON: () => ({ id: 'new-cred' }) })
-  vi.stubGlobal('navigator', { credentials: { create } })
+  get.mockReset().mockResolvedValue({ toJSON: () => ({ id: 'p1-cred' }) })
+  vi.stubGlobal('navigator', { credentials: { create, get } })
   routes['POST /api/v1/auth/passkeys/register/start'] = () => json(200, { ceremony_id: 'c1', options: { publicKey: { challenge: 'AQI', user: { id: 'AQ' } } } })
 })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
@@ -173,4 +175,107 @@ test('removing the password hides both', async () => {
   fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Remove password' }))
   expect(await screen.findByText('You have no password. You sign in with a passkey.')).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Change password' })).toBeNull()
+})
+
+describe('a session whose sign-in is too old', () => {
+  const START = 'POST /api/v1/auth/passkeys/register/start'
+  const REAUTH = 'POST /api/v1/auth/reauthenticate'
+  let starts = 0
+  beforeEach(() => {
+    starts = 0
+    // The first start is refused; once confirmed, moss lets the registration through.
+    routes[START] = () => (++starts === 1
+      ? err(403, 'recent_sign_in_required')
+      : json(200, { ceremony_id: 'c2', options: { publicKey: { challenge: 'AQI', user: { id: 'AQ' } } } }))
+    routes['POST /api/v1/auth/passkeys/register/finish'] = (body) => json(201, key('p3', (body as { name: string }).name))
+    routes['POST /api/v1/auth/passkey/start'] = () => json(200, { ceremony_id: 's1', options: { publicKey: { challenge: 'AQI' } } })
+  })
+
+  const askToAdd = async (name = 'Tablet') => {
+    fireEvent.change(await screen.findByLabelText('Name (optional)'), { target: { value: name } })
+    fireEvent.click(screen.getByRole('button', { name: 'Add a passkey' }))
+    return screen.findByRole('dialog', { name: "Confirm it's you" })
+  }
+
+  test('asks the person to confirm it is them, with no error on the page', async () => {
+    view()
+    const dialog = await askToAdd()
+    expect(within(dialog).getByLabelText('Password')).toBeInTheDocument()
+    expect(within(dialog).getByRole('button', { name: 'Use a passkey' })).toBeInTheDocument()
+    expect(create).not.toHaveBeenCalled()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
+
+  test('a correct password confirms, then the passkey is added without a second click', async () => {
+    routes[REAUTH] = () => json(204)
+    view()
+    const dialog = await askToAdd()
+    fireEvent.change(within(dialog).getByLabelText('Password'), { target: { value: 'secret' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
+    expect(await screen.findByText('Tablet')).toBeInTheDocument()
+    expect(screen.queryByRole('dialog', { name: "Confirm it's you" })).toBeNull()
+    expect(calls.find((c) => c.key === REAUTH)?.body).toEqual({ password: 'secret' })
+    expect(calls.map((c) => c.key).filter((k) => k.startsWith('POST'))).toEqual([
+      START, REAUTH, START, 'POST /api/v1/auth/passkeys/register/finish',
+    ])
+    expect(await screen.findByText('Passkey added')).toBeInTheDocument()
+  })
+
+  test('a wrong password shows the error and keeps the dialog open', async () => {
+    routes[REAUTH] = () => err(401, 'invalid_credentials')
+    view()
+    const dialog = await askToAdd()
+    fireEvent.change(within(dialog).getByLabelText('Password'), { target: { value: 'wrong' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
+    expect(await within(dialog).findByRole('alert')).toHaveTextContent('That password is not correct.')
+    expect(screen.getByRole('dialog', { name: "Confirm it's you" })).toBeInTheDocument()
+    expect(within(dialog).getByLabelText('Password')).toHaveValue('')
+    expect(starts).toBe(1)
+  })
+
+  test('a passkey confirms with a sign-in ceremony, then the passkey is added', async () => {
+    routes[REAUTH] = () => json(204)
+    view()
+    const dialog = await askToAdd()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Use a passkey' }))
+    expect(await screen.findByText('Tablet')).toBeInTheDocument()
+    expect(get).toHaveBeenCalledTimes(1)
+    expect(calls.map((c) => c.key).filter((k) => k.startsWith('POST'))).toEqual([
+      START, 'POST /api/v1/auth/passkey/start', REAUTH, START, 'POST /api/v1/auth/passkeys/register/finish',
+    ])
+    expect(calls.find((c) => c.key === REAUTH)?.body).toEqual({ ceremony_id: 's1', credential: { id: 'p1-cred' } })
+  })
+
+  test('Cancel closes the dialog and changes nothing', async () => {
+    view()
+    const dialog = await askToAdd()
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: "Confirm it's you" })).toBeNull())
+    expect(screen.queryByRole('alert')).toBeNull()
+    expect(screen.getByLabelText('Name (optional)')).toHaveValue('Tablet')
+    expect(screen.getByRole('button', { name: 'Add a passkey' })).toBeEnabled()
+    expect(screen.queryByText('Passkey added')).toBeNull()
+    expect(calls.map((c) => c.key)).not.toContain(REAUTH)
+    expect(calls.map((c) => c.key)).not.toContain('POST /api/v1/auth/passkeys/register/finish')
+  })
+
+  test('with password sign-in off, only the passkey is offered', async () => {
+    routes['GET /api/v1/server'] = () => json(200, { name: '', version: 'dev', spec_version: '1', signin: { methods: ['passkey'], artwork: 'forest' }, oidc_provider: false })
+    view()
+    const dialog = await askToAdd()
+    expect(within(dialog).queryByLabelText('Password')).toBeNull()
+    expect(within(dialog).queryByRole('button', { name: 'Confirm' })).toBeNull()
+    expect(within(dialog).getByRole('button', { name: 'Use a passkey' })).toBeInTheDocument()
+  })
+
+  test('if moss still wants a recent sign-in after the confirmation, it shows as an error, not a second dialog', async () => {
+    routes[START] = () => err(403, 'recent_sign_in_required', 'Adding a passkey needs a recent sign-in.')
+    routes[REAUTH] = () => json(204)
+    view()
+    const dialog = await askToAdd()
+    fireEvent.change(within(dialog).getByLabelText('Password'), { target: { value: 'secret' } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Confirm' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent('Adding a passkey needs a recent sign-in.')
+    expect(screen.queryByRole('dialog', { name: "Confirm it's you" })).toBeNull()
+  })
 })

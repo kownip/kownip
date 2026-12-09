@@ -44,11 +44,44 @@ export const defaultPasskeyName = () => `Passkey ${new Date().toLocaleDateString
 export async function signInWithPasskey(
   options: { conditional?: boolean; signal?: AbortSignal } = {},
 ): Promise<AuthUser | null> {
+  const answer = await passkeyAssertion(options)
+  if (!answer) return null
+  return (await finishPasskeySignIn(answer.ceremony_id, answer.credential)).user
+}
+
+/** Starts a passkey sign-in ceremony and gets the authenticator's answer. Null when the person closed the prompt. */
+async function passkeyAssertion(
+  options: { conditional?: boolean; signal?: AbortSignal } = {},
+): Promise<{ ceremony_id: string; credential: CredentialJson } | null> {
   const ceremony = await startPasskeySignIn()
   if (options.signal?.aborted) return null
   const result = await getCredential(ceremony.options as OptionsJson, options)
   if (result.status === 'cancelled' || options.signal?.aborted) return null
-  return (await finishPasskeySignIn(ceremony.ceremony_id, result.credential)).user
+  return { ceremony_id: ceremony.ceremony_id, credential: result.credential }
+}
+
+/** True when moss refused because the session's last sign-in is too old (adding a passkey needs a recent one). */
+export const needsRecentSignIn = (err: unknown) => err instanceof ApiError && err.code === 'recent_sign_in_required'
+
+/** Confirms who the signed-in person is with their password. The session stays; it counts as freshly signed in. */
+export const reauthenticateWithPassword = (password: string) => api.post('/api/v1/auth/reauthenticate', { body: { password } })
+
+/** Confirms who the signed-in person is with one of their passkeys. False when the person closed the prompt. */
+export async function reauthenticateWithPasskey(): Promise<boolean> {
+  const answer = await passkeyAssertion()
+  if (!answer) return false
+  await api.post('/api/v1/auth/reauthenticate', { body: answer })
+  return true
+}
+
+/** One line for a failed confirmation. `method` is what the person used. */
+export function reauthenticateError(err: unknown, method: 'password' | 'passkey'): string {
+  if (err instanceof ApiError) {
+    if (err.code === 'invalid_credentials') return method === 'password' ? 'That password is not correct.' : 'That passkey did not work. Try again.'
+    if (err.code === 'passkey_rejected') return 'That passkey did not work. Try again.'
+    if (err.code === 'password_signin_off') return 'Password sign-in is off. Use a passkey.'
+  }
+  return describeError(err, '').message
 }
 
 /** Runs a whole registration. Null when the person closed the prompt. */
