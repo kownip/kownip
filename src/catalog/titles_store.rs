@@ -3,6 +3,7 @@
 //! to them. Port of `internal/catalog/titles.go`.
 
 use super::store::{int_or_null, new_id, nullable, parse_list, str_or_null};
+use super::tables::TitleTable;
 use super::*;
 use crate::platform::db;
 use crate::timestamp::Timestamp;
@@ -220,12 +221,15 @@ impl Store {
             return Ok(refs);
         }
         for (kind, table) in [
-            (OWNER_MOVIE, "movies"),
-            (OWNER_SERIES, "series"),
-            (OWNER_EPISODE, "episodes"),
+            (OWNER_MOVIE, TitleTable::Movies),
+            (OWNER_SERIES, TitleTable::Series),
+            (OWNER_EPISODE, TitleTable::Episodes),
         ] {
             let rows = tx
-                .query(&self.q(&format!("SELECT id FROM {table} WHERE metadata_id = ?")))
+                .query(&self.q(&format!(
+                    "SELECT id FROM {} WHERE metadata_id = ?",
+                    table.as_sql()
+                )))
                 .bind(id.to_string())
                 .fetch_all_tx(tx)
                 .await;
@@ -335,16 +339,10 @@ impl Store {
         metadata_id: &str,
         ids: &[(&str, &str)],
     ) -> Result<()> {
-        let table = match owner_kind {
-            OWNER_MOVIE => "movies",
-            OWNER_SERIES => "series",
-            OWNER_SEASON => "seasons",
-            OWNER_EPISODE => "episodes",
-            _ => {
-                return Err(Error::Message(format!(
-                    "catalog: link metadata: unknown owner kind {owner_kind:?}"
-                )))
-            }
+        let Some(table) = TitleTable::of_owner(owner_kind) else {
+            return Err(Error::Message(format!(
+                "catalog: link metadata: unknown owner kind {owner_kind:?}"
+            )));
         };
         let mut refs = if owner_kind == OWNER_SEASON {
             Vec::new()
@@ -357,7 +355,10 @@ impl Store {
         };
         let mut tx = self.db.begin().await?;
         let row = tx
-            .query(&self.q(&format!("SELECT metadata_id FROM {table} WHERE id = ?")))
+            .query(&self.q(&format!(
+                "SELECT metadata_id FROM {} WHERE id = ?",
+                table.as_sql()
+            )))
             .bind(owner_id.to_string())
             .fetch_optional_tx(&mut tx)
             .await?;
@@ -367,11 +368,14 @@ impl Store {
         let previous: String = row
             .get::<Option<String>>("metadata_id")?
             .unwrap_or_default();
-        tx.query(&self.q(&format!("UPDATE {table} SET metadata_id = ? WHERE id = ?")))
-            .bind(str_or_null(metadata_id))
-            .bind(owner_id.to_string())
-            .execute_tx(&mut tx)
-            .await?;
+        tx.query(&self.q(&format!(
+            "UPDATE {} SET metadata_id = ? WHERE id = ?",
+            table.as_sql()
+        )))
+        .bind(str_or_null(metadata_id))
+        .bind(owner_id.to_string())
+        .execute_tx(&mut tx)
+        .await?;
         for (provider, external_id) in ids {
             tx.query(&self.q(
                 "INSERT INTO external_ids (owner_kind, owner_id, provider, external_id) \

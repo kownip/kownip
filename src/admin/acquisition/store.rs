@@ -86,6 +86,14 @@ impl Table {
             Table::Clients => "download_clients",
         }
     }
+
+    /// The columns past the shared layout that a read selects.
+    fn extra_columns(self) -> &'static str {
+        match self {
+            Table::Indexers => ", caps",
+            Table::Clients => "",
+        }
+    }
 }
 
 /// Keeps indexers, download clients and mappings.
@@ -161,17 +169,19 @@ impl Store {
         self.db.clone()
     }
 
-    async fn rows(&self, table: Table, extra: &str) -> Result<Vec<Row>, Error> {
+    async fn rows(&self, table: Table) -> Result<Vec<Row>, Error> {
         let sql = format!(
-            "SELECT id, body, secret, created_at, updated_at{extra} FROM {} ORDER BY name_key, id",
+            "SELECT id, body, secret, created_at, updated_at{} FROM {} ORDER BY name_key, id",
+            table.extra_columns(),
             table.name()
         );
         Ok(self.db.query(&sql).fetch_all(&self.db).await?)
     }
 
-    async fn row(&self, table: Table, extra: &str, id: &str) -> Result<Row, Error> {
+    async fn row(&self, table: Table, id: &str) -> Result<Row, Error> {
         let sql = format!(
-            "SELECT id, body, secret, created_at, updated_at{extra} FROM {} WHERE id = ?",
+            "SELECT id, body, secret, created_at, updated_at{} FROM {} WHERE id = ?",
+            table.extra_columns(),
             table.name()
         );
         self.db
@@ -279,13 +289,13 @@ impl Store {
 
     /// Every indexer, ordered by name.
     pub async fn list_indexers(&self) -> Result<Vec<StoredIndexer>, Error> {
-        let rows = self.rows(Table::Indexers, ", caps").await?;
+        let rows = self.rows(Table::Indexers).await?;
         rows.iter().map(scan_indexer).collect()
     }
 
     /// One indexer.
     pub async fn get_indexer(&self, id: &str) -> Result<StoredIndexer, Error> {
-        scan_indexer(&self.row(Table::Indexers, ", caps", id).await?)
+        scan_indexer(&self.row(Table::Indexers, id).await?)
     }
 
     /// Adds an indexer.
@@ -350,13 +360,13 @@ impl Store {
 
     /// Every download client, ordered by name.
     pub async fn list_clients(&self) -> Result<Vec<Stored<ClientSettings>>, Error> {
-        let rows = self.rows(Table::Clients, "").await?;
+        let rows = self.rows(Table::Clients).await?;
         rows.iter().map(scan).collect()
     }
 
     /// One download client.
     pub async fn get_client(&self, id: &str) -> Result<Stored<ClientSettings>, Error> {
-        scan(&self.row(Table::Clients, "", id).await?)
+        scan(&self.row(Table::Clients, id).await?)
     }
 
     /// Adds a download client.

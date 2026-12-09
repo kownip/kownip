@@ -36,6 +36,7 @@ use super::requests::{
     RESEARCH_AFTER, SERIES_TYPES,
 };
 use crate::accounts::permissions::{self, REQUEST_ADVANCED};
+use crate::catalog::tables::TitleTable;
 use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid};
 use crate::platform::identity::{CurrentUser, User};
 use crate::server::{self, Level};
@@ -611,17 +612,26 @@ impl Handler {
     async fn resolve_title(&self, id: &str) -> Result<Option<(Option<String>, TitleIds)>, Failure> {
         let db = self.requests.store().db();
         let tables = [
-            ("movies", crate::catalog::OWNER_MOVIE, true),
-            ("series", crate::catalog::OWNER_SERIES, false),
+            (TitleTable::Movies, crate::catalog::OWNER_MOVIE, true),
+            (TitleTable::Series, crate::catalog::OWNER_SERIES, false),
         ];
         // The catalog row: by its own id, else by its guide row.
         let mut catalog: Option<(String, &str, bool, Option<String>)> = None;
-        for column in ["id", "metadata_id"] {
+        for by_guide_row in [false, true] {
             for (table, owner, movie) in tables {
+                let sql = if by_guide_row {
+                    format!(
+                        "SELECT id, metadata_id FROM {} WHERE metadata_id = ? ORDER BY id LIMIT 1",
+                        table.as_sql()
+                    )
+                } else {
+                    format!(
+                        "SELECT id, metadata_id FROM {} WHERE id = ? ORDER BY id LIMIT 1",
+                        table.as_sql()
+                    )
+                };
                 let row = db
-                    .query(&format!(
-                        "SELECT id, metadata_id FROM {table} WHERE {column} = ? ORDER BY id LIMIT 1"
-                    ))
+                    .query(&sql)
                     .bind(id)
                     .fetch_optional(&db)
                     .await

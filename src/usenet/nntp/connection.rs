@@ -128,11 +128,20 @@ impl Endpoint {
     /// `timeout` bounds the whole connect and login, and every later single read or
     /// write.
     pub(crate) fn new(provider: &Provider, timeout: Duration) -> Result<Self, Error> {
+        Self::with_tls(provider, timeout, tls::client_config)
+    }
+
+    /// [`new`](Self::new), with TLS (when the provider uses it) configured by `config`.
+    pub(super) fn with_tls(
+        provider: &Provider,
+        timeout: Duration,
+        config: impl FnOnce() -> Result<rustls::ClientConfig, rustls::Error>,
+    ) -> Result<Self, Error> {
         let host = provider.host.trim().to_owned();
         let tls = if provider.tls {
             let name =
                 ServerName::try_from(host.clone()).map_err(|_| Error::InvalidArgument("host"))?;
-            Some((TlsConnector::from(Arc::new(tls::client_config()?)), name))
+            Some((TlsConnector::from(Arc::new(config()?)), name))
         } else {
             None
         };

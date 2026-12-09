@@ -11,6 +11,7 @@
 
 use serde_json::{json, Map, Value as Json};
 
+use super::tables::TitleTable;
 use super::{new_id, OWNER_EPISODE, OWNER_MOVIE, TITLE_MOVIE, TITLE_SERIES};
 use crate::acquisition::grab::GrabRecord;
 use crate::platform::db::{self, Db, Row};
@@ -146,8 +147,8 @@ pub async fn targets(db: &Db, target: &Json) -> Result<Vec<TitleRef>, db::Error>
         return Ok(Vec::new());
     };
     let (table, title_kind) = match kind {
-        "movie" => ("movies", TITLE_MOVIE),
-        "episode" => ("series", TITLE_SERIES),
+        "movie" => (TitleTable::Movies, TITLE_MOVIE),
+        "episode" => (TitleTable::Series, TITLE_SERIES),
         _ => return Ok(Vec::new()),
     };
     let text = |key: &str| match target.get(key) {
@@ -159,7 +160,8 @@ pub async fn targets(db: &Db, target: &Json) -> Result<Vec<TitleRef>, db::Error>
     if let Some(id) = text("title_id") {
         let row = db
             .query(&format!(
-                "SELECT id FROM {table} WHERE id = ? AND library_id = ?"
+                "SELECT id FROM {} WHERE id = ? AND library_id = ?",
+                table.as_sql()
             ))
             .bind(id)
             .bind(library_id)
@@ -178,11 +180,12 @@ pub async fn targets(db: &Db, target: &Json) -> Result<Vec<TitleRef>, db::Error>
         };
         let rows = db
             .query(&format!(
-                "SELECT t.id FROM {table} t WHERE t.library_id = ? AND (\
+                "SELECT t.id FROM {} t WHERE t.library_id = ? AND (\
                  t.metadata_id IN (SELECT id FROM titles_metadata WHERE kind = ? AND provider = ? AND provider_id = ?) \
                  OR t.metadata_id IN (SELECT owner_id FROM external_ids WHERE owner_kind = ? AND provider = ? AND external_id = ?) \
                  OR t.id IN (SELECT owner_id FROM external_ids WHERE owner_kind = ? AND provider = ? AND external_id = ?)) \
-                 ORDER BY t.id"
+                 ORDER BY t.id",
+                table.as_sql()
             ))
             .bind(library_id)
             .bind(title_kind)

@@ -24,6 +24,7 @@ use axum::response::Response;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
+use crate::catalog::tables::TitleTable;
 use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid};
 use crate::platform::db::Db;
 use crate::platform::identity::CurrentUser;
@@ -114,14 +115,19 @@ impl Handler {
     }
 
     async fn known_series(&self, id: &str) -> Result<(), Failure> {
-        self.known("series", "series", id).await
+        self.known(TitleTable::Series, "series", id).await
     }
 
     /// A 404 for `resource` unless a row of `table` has `id`.
-    async fn known(&self, table: &str, resource: &'static str, id: &str) -> Result<(), Failure> {
+    async fn known(
+        &self,
+        table: TitleTable,
+        resource: &'static str,
+        id: &str,
+    ) -> Result<(), Failure> {
         let row = self
             .db
-            .query(&format!("SELECT id FROM {table} WHERE id = ?"))
+            .query(&format!("SELECT id FROM {} WHERE id = ?", table.as_sql()))
             .bind(id)
             .fetch_optional(&self.db)
             .await
@@ -425,8 +431,8 @@ async fn detect(
     };
     match &target {
         Target::Series(id) => h.known_series(id).await?,
-        Target::Season(id) => h.known("seasons", "season", id).await?,
-        Target::Movie(id) => h.known("movies", "movie", id).await?,
+        Target::Season(id) => h.known(TitleTable::Seasons, "season", id).await?,
+        Target::Movie(id) => h.known(TitleTable::Movies, "movie", id).await?,
         Target::File(id) => h.file_info(id).await.map(drop)?,
     }
     let (job, promoted) = tasks

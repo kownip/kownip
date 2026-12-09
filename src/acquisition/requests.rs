@@ -28,6 +28,7 @@ use super::poll::GrabEvents;
 use super::search::{SearchInput, Searcher};
 use super::titles::{JobResult, OutcomeKind, RequestScope, RequestTarget, TitleKind, TitleSearch};
 use crate::admin::quality::store::Store as QualityStore;
+use crate::catalog::tables::TitleTable;
 use crate::indexer::Query;
 use crate::platform::db::{self, Db, Row};
 use crate::platform::tasks::{self, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure};
@@ -493,11 +494,12 @@ impl Titles for crate::catalog::Store {
         metadata_id: &str,
         library_id: &str,
     ) -> Result<Option<String>, String> {
-        for (table, series) in [("movies", false), ("series", true)] {
+        for (table, series) in [(TitleTable::Movies, false), (TitleTable::Series, true)] {
             let rows = self
                 .db()
                 .query(&format!(
-                    "SELECT id FROM {table} WHERE metadata_id = ? AND library_id = ?"
+                    "SELECT id FROM {} WHERE metadata_id = ? AND library_id = ?",
+                    table.as_sql()
                 ))
                 .bind(metadata_id)
                 .bind(library_id)
@@ -3699,10 +3701,15 @@ impl Requests {
     ) -> Result<Option<Coverage>, db::Error> {
         let db = self.store.db();
         let movie = r.kind == "movie";
-        let table = if movie { "movies" } else { "series" };
+        let table = if movie {
+            TitleTable::Movies
+        } else {
+            TitleTable::Series
+        };
         let Some(row) = db
             .query(&format!(
-                "SELECT id FROM {table} WHERE metadata_id = ? AND library_id = ? ORDER BY id LIMIT 1"
+                "SELECT id FROM {} WHERE metadata_id = ? AND library_id = ? ORDER BY id LIMIT 1",
+                table.as_sql()
             ))
             .bind(r.metadata_id.as_str())
             .bind(r.library_id.as_str())

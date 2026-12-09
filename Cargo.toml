@@ -123,7 +123,7 @@ infinidysk-testkit = { git = "https://github.com/infinidysk/infinidysk", rev = "
 tokio = { version = "1", features = ["test-util"] }
 tempfile = "3"
 hyper = { version = "1", features = ["client"] }
-# Certificates for the HTTPS tests.
+# Certificates for the HTTPS and TLS tests.
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 # The test PAR2 encoder (src/acquisition/usenet_repair_tests.rs).
 md-5 = "0.11"

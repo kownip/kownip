@@ -41,6 +41,40 @@ pub(crate) const STREAM_WAIT: Duration = Duration::from_secs(30);
 const STREAM_CONNECT_WAIT: Duration = Duration::from_secs(3);
 /// From this effective limit up, background work leaves one connection slot for playback.
 const STREAM_HEADROOM_MIN_CONNECTIONS: usize = 4;
+/// From this effective limit up, the download queue leaves two connection slots for
+/// health checks instead of one.
+const HEALTH_RESERVE_TWO_CONNECTIONS: usize = 16;
+
+/// Connection slots of a pool limited to `limit` that the download queue leaves to
+/// health checks, so they never starve behind it: none for a single connection, two
+/// from [`HEALTH_RESERVE_TWO_CONNECTIONS`] up, else one. Part of the limit, never
+/// added to it.
+pub(crate) const fn health_reserve(limit: usize) -> usize {
+    if limit <= 1 {
+        0
+    } else if limit < HEALTH_RESERVE_TWO_CONNECTIONS {
+        1
+    } else {
+        2
+    }
+}
+
+/// Connection slots a request of `workload` leaves idle or unopened for more urgent
+/// work in a pool limited to `limit`: playback takes any; background work leaves one
+/// for playback from [`STREAM_HEADROOM_MIN_CONNECTIONS`] up, and the download queue
+/// also leaves the [`health_reserve`].
+const fn headroom(workload: Workload, limit: usize) -> usize {
+    let stream = if limit >= STREAM_HEADROOM_MIN_CONNECTIONS {
+        1
+    } else {
+        0
+    };
+    match workload {
+        Workload::Stream | Workload::Probe => 0,
+        Workload::Health => stream,
+        Workload::Queue => stream + health_reserve(limit),
+    }
+}
 
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PoolConfig {
@@ -569,7 +603,7 @@ impl Pool {
             }
             .ok_or(Failure::Request(Error::Closed))?;
             tag.stage(Stage::Connection);
-            let (tx, load) = self.worker(stream, tag.fresh, deadline).await?;
+            let (tx, load) = self.worker(tag.workload, tag.fresh, deadline).await?;
             budget = budget.saturating_sub(admitted.elapsed());
             tag.stage(Stage::Pipeline);
             let ticket = Ticket {
@@ -605,19 +639,21 @@ impl Pool {
     }
 
     /// An idle connection, else a new one while the limit allows, else the least loaded;
-    /// with the requests already on it and its id. A `stream` request that tires of a
-    /// connect leaves it running in its own task and pipelines on a live connection
+    /// with the requests already on it and its id. An interactive request that tires of
+    /// a connect leaves it running in its own task and pipelines on a live connection
     /// instead. A `fresh` request never pipelines: it waits for an idle connection instead.
-    /// For limits of four or more, background work leaves one idle or unopened slot for
-    /// playback and waits for pending connections before pipelining.
+    /// Background work leaves its [`headroom`] of idle or unopened slots (for playback,
+    /// and from the download queue for health checks) and waits for pending connections
+    /// before pipelining.
     /// Past the admission `deadline` it fails as [`Error::Unavailable`], except that a
     /// cold connect it started itself runs on, so a hung provider is blamed for it.
     async fn worker(
         &self,
-        stream: bool,
+        workload: Workload,
         fresh: bool,
         deadline: Option<tokio::time::Instant>,
     ) -> Result<(mpsc::Sender<Request>, Load), Failure> {
+        let stream = workload.interactive();
         let (mut impatient, mut first) = (false, true);
         loop {
             // A spent budget still takes a connection that is free right away.
@@ -636,13 +672,14 @@ impl Pool {
                 let held = state.held(open);
                 // Counts the connections replaced pools of the account still have.
                 let used = open.max(self.account.used());
-                let hold_headroom = !stream && limit >= STREAM_HEADROOM_MIN_CONNECTIONS && {
+                let headroom = headroom(workload, limit);
+                let hold_headroom = headroom > 0 && {
                     let idle = state
                         .workers
                         .iter()
                         .filter(|worker| worker.load.load(Ordering::Relaxed) == 0)
                         .count();
-                    idle + limit.saturating_sub(used) <= 1
+                    idle + limit.saturating_sub(used) <= headroom
                 };
                 let spare = used < limit && !hold_headroom && held.is_none();
                 let live = !state.workers.is_empty();
@@ -1141,20 +1178,20 @@ mod tests {
         let server = crate::usenet::testkit::LoopbackServer::start(Vec::new())
             .await
             .unwrap();
-        let pool = crate::usenet::nntp::tests::pool(&server, 2, 2, Downloads::new(4));
+        let pool = crate::usenet::nntp::tests::pool(&server, 2, 2, Downloads::new(4, 0));
         let deadline = Some(tokio::time::Instant::now());
         assert!(matches!(
-            pool.worker(true, false, deadline).await,
+            pool.worker(Workload::Stream, false, deadline).await,
             Err(Failure::Request(Error::Unavailable))
         ));
         assert_eq!(server.peak_connections(), 0);
         assert_eq!(pool.lock().connecting, 0);
 
-        let Ok((first, load)) = pool.worker(true, false, None).await else {
+        let Ok((first, load)) = pool.worker(Workload::Stream, false, None).await else {
             panic!("a connection opens before admission expires");
         };
         drop(load);
-        let Ok((reused, load)) = pool.worker(true, false, deadline).await else {
+        let Ok((reused, load)) = pool.worker(Workload::Stream, false, deadline).await else {
             panic!("an idle connection is reusable after admission expires");
         };
         assert!(reused.same_channel(&first));
@@ -1214,8 +1251,8 @@ mod tests {
             min_connections: 0,
         };
         let port = listener.local_addr().unwrap().port();
-        let pool = crate::usenet::nntp::tests::pool_with(port, config, Downloads::new(1));
-        let (opened, peer) = tokio::join!(pool.worker(true, false, None), async {
+        let pool = crate::usenet::nntp::tests::pool_with(port, config, Downloads::new(1, 0));
+        let (opened, peer) = tokio::join!(pool.worker(Workload::Stream, false, None), async {
             let (mut peer, _) = listener.accept().await.unwrap();
             tokio::io::AsyncWriteExt::write_all(&mut peer, b"200 ready\r\n")
                 .await

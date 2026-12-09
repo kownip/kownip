@@ -742,6 +742,9 @@ async fn counts_and_helpers() {
 #[tokio::test]
 async fn set_admin_disabled() {
     let (service, _db) = service().await;
+    // Another administrator, so alice is never the last one.
+    let other = create_user(&service, "root").await;
+    service.set_admin(&other.id, true).await.expect("set admin");
     let user = create_user(&service, "alice").await;
 
     service.set_admin(&user.id, true).await.expect("set admin");
@@ -773,6 +776,36 @@ async fn set_admin_disabled() {
     ] {
         assert!(matches!(error, Err(Error::NotFound)), "{error:?}");
     }
+}
+
+#[tokio::test]
+async fn set_admin_and_set_disabled_keep_the_last_admin() {
+    let (service, _db) = service().await;
+    let user = create_user(&service, "alice").await;
+    service.set_admin(&user.id, true).await.expect("set admin");
+    assert!(matches!(
+        service.set_disabled(&user.id, true).await,
+        Err(Error::LastAdmin)
+    ));
+    assert!(matches!(
+        service.set_admin(&user.id, false).await,
+        Err(Error::LastAdmin)
+    ));
+}
+
+#[tokio::test]
+async fn set_disabled_ends_the_users_sessions_and_runs_the_hooks() {
+    let (service, _db) = service().await;
+    let user = create_user(&service, "alice").await;
+    let hook = std::sync::Arc::new(Revoked::default());
+    service.on_sessions_revoked(hook.clone());
+    let session = service
+        .create_session(&user.id, HOUR)
+        .await
+        .expect("session");
+    service.set_disabled(&user.id, true).await.expect("disable");
+    assert!(service.lookup_session(&session.token).await.is_err());
+    assert_eq!(*hook.users.lock().unwrap(), vec![user.id.clone()]);
 }
 
 #[tokio::test]

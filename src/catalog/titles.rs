@@ -1,6 +1,7 @@
 //! Title lists across libraries: one sort, a flat AND of filters and a page of
 //! movies and series the caller may see. Port of `internal/catalog/titles_list.go`.
 
+use super::tables::TitleTable;
 use super::*;
 use crate::platform::db::{self, DbRef};
 
@@ -119,8 +120,8 @@ impl Store {
     ) -> Result<(String, Vec<db::Value>)> {
         let key = title_sort_key(sort, &branch.kind);
         let (columns, owner_kind, owner_table) = match branch.kind.as_str() {
-            TITLE_MOVIE => (MOVIE_SELECT_COLS_PUB, OWNER_MOVIE, "movies"),
-            TITLE_SERIES => (SERIES_SELECT_COLS_PUB, OWNER_SERIES, "series"),
+            TITLE_MOVIE => (MOVIE_SELECT_COLS_PUB, OWNER_MOVIE, TitleTable::Movies),
+            TITLE_SERIES => (SERIES_SELECT_COLS_PUB, OWNER_SERIES, TitleTable::Series),
             other => {
                 return Err(Error::Message(format!(
                     "list titles: unknown kind {other:?}"
@@ -131,7 +132,7 @@ impl Store {
         let mut args: Vec<db::Value> = Vec::new();
         // A library's own list also holds monitored titles with no file yet.
         let wanted = if q.filter.include_wanted {
-            format!(" OR {owner_table}.monitored")
+            format!(" OR {}.monitored", owner_table.as_sql())
         } else {
             String::new()
         };
@@ -229,7 +230,8 @@ impl Store {
         if !q.filter.tag.is_empty() {
             add(
                 format!(
-                    "EXISTS (SELECT 1 FROM title_tags t WHERE t.title_kind = ? AND t.title_id = {owner_table}.id AND t.tag = ?)"
+                    "EXISTS (SELECT 1 FROM title_tags t WHERE t.title_kind = ? AND t.title_id = {}.id AND t.tag = ?)",
+                    owner_table.as_sql()
                 ),
                 vec![branch.kind.clone().into(), q.filter.tag.clone().into()],
             );

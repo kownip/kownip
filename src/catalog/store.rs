@@ -4,6 +4,7 @@
 
 use std::sync::Arc;
 
+use super::tables::{LibraryRowTable, TitleTable};
 use super::*;
 use crate::platform::db::{self, Db, DbRef, Tx};
 use crate::timestamp::Timestamp;
@@ -172,12 +173,18 @@ impl Store {
     }
 
     /// Moves the stamp of the library that holds row `id` of `table`.
-    pub(crate) async fn touch_row_library(&self, tx: &mut Tx, table: &str, id: &str) -> Result<()> {
+    pub(crate) async fn touch_row_library(
+        &self,
+        tx: &mut Tx,
+        table: LibraryRowTable,
+        id: &str,
+    ) -> Result<()> {
         const TOUCH: &str = "updated_at = CASE WHEN updated_at >= ? THEN updated_at + 1 ELSE ? END";
         let now = self.now();
         tx.execute(
             tx.query(&format!(
-                "UPDATE libraries SET {TOUCH} WHERE id = (SELECT library_id FROM {table} WHERE id = ?)"
+                "UPDATE libraries SET {TOUCH} WHERE id = (SELECT library_id FROM {} WHERE id = ?)",
+                table.as_sql()
             ))
             .bind(now)
             .bind(now)
@@ -530,7 +537,10 @@ impl Store {
     /// of 0 finds the title of any year: a title with no year first, then the
     /// oldest. A folder year finds titles of that year, oldest first.
     pub async fn find_movie(&self, library_id: &str, title: &str, year: i64) -> Result<Movie> {
-        match self.find_title("movies", library_id, title, year).await? {
+        match self
+            .find_title(TitleTable::Movies, library_id, title, year)
+            .await?
+        {
             Some(id) => self.get_movie(&id).await,
             None => Err(Error::NotFound),
         }
@@ -540,13 +550,15 @@ impl Store {
     /// that [`Self::find_movie`] and [`Self::find_series`] pick.
     async fn find_title(
         &self,
-        table: &str,
+        table: TitleTable,
         library_id: &str,
         title: &str,
         year: i64,
     ) -> Result<Option<String>> {
-        let mut query =
-            format!("SELECT id, title, original_title FROM {table} WHERE library_id = ?");
+        let mut query = format!(
+            "SELECT id, title, original_title FROM {} WHERE library_id = ?",
+            table.as_sql()
+        );
         // A folder with no year finds the title of any year (once metadata
         // sets the year, a year-less folder still belongs to it).
         if year == 0 {
@@ -815,7 +827,10 @@ impl Store {
     /// The oldest series in the library a folder title names; the same
     /// rules as [`Self::find_movie`].
     pub async fn find_series(&self, library_id: &str, title: &str, year: i64) -> Result<Series> {
-        match self.find_title("series", library_id, title, year).await? {
+        match self
+            .find_title(TitleTable::Series, library_id, title, year)
+            .await?
+        {
             Some(id) => self.get_series(&id).await,
             None => Err(Error::NotFound),
         }
@@ -1550,7 +1565,8 @@ impl Store {
         if n == 0 {
             return Err(Error::NotFound);
         }
-        self.touch_row_library(&mut tx, "video_files", id).await?;
+        self.touch_row_library(&mut tx, LibraryRowTable::VideoFiles, id)
+            .await?;
         let owner = tx
             .fetch_one(
                 tx.query("SELECT owner_kind, owner_id FROM video_files WHERE id = ?")
@@ -1730,15 +1746,16 @@ impl Store {
         owner_kind: &str,
         row_id: &str,
     ) -> Result<Vec<Image>> {
-        let Some(table) = super::image_owner::row_table(owner_kind) else {
+        let Some(table) = TitleTable::of_owner(owner_kind) else {
             return self.list_images_on(db, owner_kind, row_id).await;
         };
         let rows = db
             .query(&format!(
                 "SELECT id, owner_kind, owner_id, kind, file_path, source_url, created_at, last_viewed_at, size_bytes \
-                 FROM images WHERE (owner_kind = ? AND owner_id = (SELECT metadata_id FROM {table} WHERE id = ?)) \
+                 FROM images WHERE (owner_kind = ? AND owner_id = (SELECT metadata_id FROM {} WHERE id = ?)) \
                  OR (owner_kind = ? AND owner_id = ?) \
-                 ORDER BY kind, CASE WHEN owner_kind = ? THEN 0 ELSE 1 END, created_at, id"
+                 ORDER BY kind, CASE WHEN owner_kind = ? THEN 0 ELSE 1 END, created_at, id",
+                table.as_sql()
             ))
             .bind(OWNER_METADATA)
             .bind(row_id.to_string())

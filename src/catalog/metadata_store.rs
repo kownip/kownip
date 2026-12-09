@@ -10,6 +10,7 @@ use super::store::{
     int_or_null, list_json, new_id, placeholders, rating_score, scan_file, str_or_null, FILE_BATCH,
     FILE_COLS,
 };
+use super::tables::{OwnedTable, TitleTable};
 use super::*;
 use crate::platform::db;
 use crate::platform::db::DbRef;
@@ -128,7 +129,7 @@ fn valid_match_status(status: &str) -> bool {
 #[allow(clippy::too_many_arguments)]
 async fn apply_update(
     store: &Store,
-    table: &str,
+    table: TitleTable,
     id: &str,
     what: &str,
     status: &str,
@@ -171,7 +172,8 @@ async fn apply_update(
     }
     args.push(db::Value::Text(id.to_string()));
     let query = store.q(&format!(
-        "UPDATE {table} SET {} WHERE id = ?",
+        "UPDATE {} SET {} WHERE id = ?",
+        table.as_sql(),
         sets.join(", ")
     ));
     let mut statement = tx.query(&query);
@@ -184,7 +186,7 @@ async fn apply_update(
     }
     store.reindex(&mut tx, &refs).await?;
     if touch {
-        store.touch_row_library(&mut tx, table, id).await?;
+        store.touch_row_library(&mut tx, table.into(), id).await?;
     }
     tx.commit().await?;
     Ok(())
@@ -271,7 +273,8 @@ impl Store {
             }],
         )
         .await?;
-        self.touch_row_library(&mut tx, "movies", movie_id).await?;
+        self.touch_row_library(&mut tx, TitleTable::Movies.into(), movie_id)
+            .await?;
         tx.commit().await?;
         Ok(())
     }
@@ -296,13 +299,19 @@ impl Store {
                 "catalog: set match status: invalid status {status:?}"
             )));
         }
-        self.set_match_status_row("movies", OWNER_MOVIE, movie_id, status, "set match status")
-            .await
+        self.set_match_status_row(
+            TitleTable::Movies,
+            OWNER_MOVIE,
+            movie_id,
+            status,
+            "set match status",
+        )
+        .await
     }
 
     async fn set_match_status_row(
         &self,
-        table: &str,
+        table: TitleTable,
         owner_kind: &str,
         id: &str,
         status: &str,
@@ -311,7 +320,8 @@ impl Store {
         let mut tx = self.db.begin().await?;
         let affected = tx
             .query(&self.q(&format!(
-                "UPDATE {table} SET match_status = ?, updated_at = ? WHERE id = ?"
+                "UPDATE {} SET match_status = ?, updated_at = ? WHERE id = ?",
+                table.as_sql()
             )))
             .bind(status)
             .bind(self.now())
@@ -663,7 +673,7 @@ impl Store {
             u.match_status.as_str()
         };
         let locked = self
-            .locked_fields_read("series", series_id, "apply series metadata")
+            .locked_fields_read(TitleTable::Series, series_id, "apply series metadata")
             .await?;
         let columns = series_update_columns()
             .into_iter()
@@ -675,7 +685,7 @@ impl Store {
         }
         apply_update(
             self,
-            "series",
+            TitleTable::Series,
             series_id,
             "apply series metadata",
             status,
@@ -712,7 +722,7 @@ impl Store {
             )));
         }
         self.set_match_status_row(
-            "series",
+            TitleTable::Series,
             OWNER_SERIES,
             series_id,
             status,
@@ -735,7 +745,7 @@ impl Store {
             .collect();
         apply_update(
             self,
-            "episodes",
+            TitleTable::Episodes,
             episode_id,
             "apply episode metadata",
             status,
@@ -776,7 +786,7 @@ impl Store {
             )));
         }
         self.set_match_status_row(
-            "episodes",
+            TitleTable::Episodes,
             OWNER_EPISODE,
             episode_id,
             status,
@@ -1235,12 +1245,15 @@ impl Store {
     async fn locked_fields(
         &self,
         tx: &mut db::Tx,
-        table: &str,
+        table: TitleTable,
         id: &str,
         what: &str,
     ) -> Result<Option<Vec<String>>> {
         let row = tx
-            .query(&self.q(&format!("SELECT locked_fields FROM {table} WHERE id = ?")))
+            .query(&self.q(&format!(
+                "SELECT locked_fields FROM {} WHERE id = ?",
+                table.as_sql()
+            )))
             .bind(id.to_string())
             .fetch_optional_tx(tx)
             .await?;
@@ -1256,7 +1269,12 @@ impl Store {
     }
 
     /// [`Store::locked_fields`] outside a transaction.
-    async fn locked_fields_read(&self, table: &str, id: &str, what: &str) -> Result<Vec<String>> {
+    async fn locked_fields_read(
+        &self,
+        table: TitleTable,
+        id: &str,
+        what: &str,
+    ) -> Result<Vec<String>> {
         let mut tx = self.db.begin().await?;
         let out = self.locked_fields(&mut tx, table, id, what).await?;
         tx.rollback().await?;
@@ -1460,10 +1478,21 @@ impl Store {
             let episode = db::Value::Text(OWNER_EPISODE.to_string());
 
             let mut steps: Vec<(String, Vec<db::Value>)> = Vec::new();
-            for table in ["external_ids", "images", "credits"] {
+            for table in [
+                OwnedTable::ExternalIds,
+                OwnedTable::Images,
+                OwnedTable::Credits,
+            ] {
                 steps.push((
-                    format!("DELETE FROM {table} WHERE owner_kind = ? AND owner_id IN ({episode_empty})"),
-                    vec![db::Value::Text(OWNER_EPISODE.to_string()), season.clone(), episode.clone()],
+                    format!(
+                        "DELETE FROM {} WHERE owner_kind = ? AND owner_id IN ({episode_empty})",
+                        table.as_sql()
+                    ),
+                    vec![
+                        db::Value::Text(OWNER_EPISODE.to_string()),
+                        season.clone(),
+                        episode.clone(),
+                    ],
                 ));
             }
             steps.push((
@@ -1476,10 +1505,15 @@ impl Store {
                 format!("DELETE FROM episodes WHERE id IN ({episode_empty})"),
                 vec![season.clone(), episode.clone()],
             ));
-            for table in ["external_ids", "images", "credits"] {
+            for table in [
+                OwnedTable::ExternalIds,
+                OwnedTable::Images,
+                OwnedTable::Credits,
+            ] {
                 steps.push((
                     format!(
-                        "DELETE FROM {table} WHERE owner_kind = ? AND owner_id IN ({season_empty})"
+                        "DELETE FROM {} WHERE owner_kind = ? AND owner_id IN ({season_empty})",
+                        table.as_sql()
                     ),
                     vec![db::Value::Text(OWNER_SEASON.to_string()), season.clone()],
                 ));
@@ -1490,10 +1524,15 @@ impl Store {
                     .to_string(),
                 vec![season],
             ));
-            for table in ["external_ids", "images", "credits"] {
+            for table in [
+                OwnedTable::ExternalIds,
+                OwnedTable::Images,
+                OwnedTable::Credits,
+            ] {
                 steps.push((
                     format!(
-                        "DELETE FROM {table} WHERE owner_kind = ? AND owner_id IN ({series_empty})"
+                        "DELETE FROM {} WHERE owner_kind = ? AND owner_id IN ({series_empty})",
+                        table.as_sql()
                     ),
                     vec![
                         db::Value::Text(OWNER_SERIES.to_string()),

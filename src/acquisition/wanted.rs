@@ -40,6 +40,7 @@ use super::titles::{
     TitleKind, TitleSearch,
 };
 use crate::admin::acquisition::store::{Store as AcquisitionStore, StoredIndexer};
+use crate::catalog::tables::TitleTable;
 use crate::catalog::{TITLE_MOVIE, TITLE_SERIES};
 use crate::indexer::IndexerRelease;
 use crate::platform::db::{self, Db};
@@ -396,11 +397,15 @@ impl Wanted {
 
     async fn monitored_titles(&self) -> Result<Vec<(TitleKind, String)>, Error> {
         let mut out = Vec::new();
-        for (kind, table) in [(TitleKind::Movie, "movies"), (TitleKind::Series, "series")] {
+        for (kind, table) in [
+            (TitleKind::Movie, TitleTable::Movies),
+            (TitleKind::Series, TitleTable::Series),
+        ] {
             let rows = self
                 .db()
                 .query(&format!(
-                    "SELECT id FROM {table} WHERE monitored = ? ORDER BY sort_title, id"
+                    "SELECT id FROM {} WHERE monitored = ? ORDER BY sort_title, id",
+                    table.as_sql()
                 ))
                 .bind(true)
                 .fetch_all(self.db())
