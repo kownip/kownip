@@ -338,3 +338,14 @@ async fn a_redirect_loop_stops() {
     assert_eq!(err, OutboundError::TooManyRedirects);
     assert_eq!(s.seen().len(), super::MAX_REDIRECTS + 1);
 }
+
+#[tokio::test]
+async fn the_production_client_carries_the_address_check() {
+    // `Outbound::new` has no fallback to an unchecked client: a name that
+    // the system resolves to loopback is refused.
+    let err = Outbound::new()
+        .get("http://localhost:9/x.nzb", None, WAIT, None)
+        .await
+        .unwrap_err();
+    assert_eq!(err, OutboundError::Refused("localhost".into()));
+}

@@ -207,7 +207,9 @@ impl Default for Outbound {
 }
 
 impl Outbound {
-    /// The client with the system resolver.
+    /// The client with the system resolver. It panics when the HTTP client
+    /// cannot be built (no TLS backend): moss is built at start, so the start
+    /// stops rather than run without the address check.
     pub fn new() -> Outbound {
         Outbound::build(GuardResolver {
             lookup: Arc::new(SystemLookup),
@@ -234,12 +236,13 @@ impl Outbound {
             .no_proxy()
             .dns_resolver(Arc::new(resolver))
             .build()
-            .unwrap_or_default();
+            // A default client would have no address check: never fall back.
+            .expect("indexer outbound: cannot build the checked HTTP client (TLS setup failed)");
         let trusted = reqwest::Client::builder()
             .user_agent(crate::USER_AGENT)
             .redirect(reqwest::redirect::Policy::none())
             .build()
-            .unwrap_or_default();
+            .expect("indexer outbound: cannot build the HTTP client (TLS setup failed)");
         Outbound { guarded, trusted }
     }
 
