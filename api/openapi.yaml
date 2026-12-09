@@ -7722,6 +7722,10 @@ paths:
       description: |
         Idempotent heartbeat. Unless `watched` is given, reaching 90% of the
         duration marks the item watched.
+
+        Requests can arrive out of order. With `player`, a save that is not
+        newer than the stored one from the same player changes nothing, and the
+        answer is the stored progress.
       tags: [user]
       security:
         - bearerAuth: []
@@ -13988,6 +13992,22 @@ components:
         watched:
           type: boolean
           description: Overrides the 90% rule.
+        player:
+          type: object
+          description: Where this save stands among the saves of one player.
+          additionalProperties: false
+          required: [id, seq]
+          properties:
+            id:
+              type: string
+              minLength: 1
+              maxLength: 64
+              pattern: "^[!-~]+$"
+              description: A random id that the player makes when it loads.
+            seq:
+              type: integer
+              format: int64
+              description: Goes up with each save of this player.
     ContinueItem:
       type: object
       description: |

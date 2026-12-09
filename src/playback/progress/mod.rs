@@ -39,6 +39,40 @@ pub enum Error {
 /// The result of a progress operation.
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// Where a save stands among the saves of one player.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+pub struct SaveOrder {
+    /// The player that sent the save.
+    #[serde(rename = "id")]
+    pub player: PlayerId,
+    /// Counts up with each save of that player.
+    pub seq: i64,
+}
+
+/// A player's own id: 1 to 64 visible ASCII characters.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(try_from = "String")]
+pub struct PlayerId(String);
+
+impl PlayerId {
+    /// The id as text.
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl TryFrom<String> for PlayerId {
+    type Error = &'static str;
+
+    fn try_from(id: String) -> std::result::Result<Self, Self::Error> {
+        if (1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_graphic()) {
+            Ok(Self(id))
+        } else {
+            Err("a player id is 1 to 64 visible ASCII characters")
+        }
+    }
+}
+
 /// One stored progress row.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Entry {
