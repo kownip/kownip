@@ -740,7 +740,7 @@ impl MkvLazy {
         let scale = video.media_info.timescale;
         let offset = *tl.offsets.get(vi)?;
         let at = |raw: u64| (raw as i64 + offset).max(0) as u64;
-        let at_ms = |raw: u64| media::ticks_to_milliseconds(at(raw), scale);
+        let at_ms = |raw: u64| grid_ms(raw, offset, scale);
         let first = *self.cues.key_times.first()?;
         if scale == 0 || at(first) != 0 {
             return None;
@@ -753,6 +753,18 @@ impl MkvLazy {
         let end = at_ms(self.cues.duration);
         durations.push(end.saturating_sub(*bounds.last().unwrap()) as u32);
         Some((durations, bounds[0] as i64))
+    }
+
+    /// The key cue (raw ticks) whose key-frame grid boundary is `ms`, for the
+    /// video track with timeline offset `offset`: `ms` comes from the grid,
+    /// which rounds each cue the same way, so a grid boundary always finds
+    /// its cue. `None` for a time that is not a grid boundary.
+    fn grid_key(&self, offset: i64, scale: u32, ms: u64) -> Option<u64> {
+        let keys = &self.cues.key_times;
+        let at = keys.partition_point(|&k| grid_ms(k, offset, scale) < ms);
+        keys.get(at)
+            .copied()
+            .filter(|&k| grid_ms(k, offset, scale) == ms)
     }
 
     /// The frames of `[start_ms, end_ms)` (`None`: to the end) for every
@@ -1106,7 +1118,17 @@ impl MkvLazy {
             let floor = tl.first_dts.get(i).copied().unwrap_or(0);
             if keys.is_none() && base.media_info.media_type == media::MediaType::Video {
                 let min = mins.get(i).copied().unwrap_or(0);
-                keys = Some(KeyBounds::of(&raw, offset, min, start_ms, end_ms)?);
+                let scale = base.media_info.timescale;
+                let start_key = self.grid_key(offset, scale, start_ms);
+                let end_key = end_ms.and_then(|e| self.grid_key(offset, scale, e));
+                keys = Some(KeyBounds::of(
+                    &raw,
+                    offset,
+                    min,
+                    start_key,
+                    end_key,
+                    end_ms.is_some(),
+                )?);
             }
             let mut dts = raw.first_frame_time_offset as i64 + offset;
             let mut frames = raw.frames.into_iter().peekable();
@@ -1135,6 +1157,12 @@ impl MkvLazy {
     }
 }
 
+/// A raw cue time (ticks of `scale`) on the key-frame grid, in ms: plus the
+/// video track's timeline offset, never below 0.
+fn grid_ms(raw: u64, offset: i64, scale: u32) -> u64 {
+    media::ticks_to_milliseconds((raw as i64 + offset).max(0) as u64, scale)
+}
+
 /// The frames of one Cues window ([`MkvLazy::window`]), and the decode
 /// times (ms, on the final timeline) of the video key frames at its start and
 /// end key cues: where the whole-file key-frame grid bounds the same segment.
@@ -1154,12 +1182,12 @@ struct KeyBounds {
 }
 
 impl KeyBounds {
-    /// Find the key frames of a raw video window whose key-frame grid
-    /// boundary (`MkvLazy::key_frame_grid`: the cue time, a key's
-    /// presentation time, plus `offset`, in ms) is `start_ms` or `end_ms`,
-    /// and return their decode times in ms. A key's raw presentation time,
-    /// the cluster time its cue holds, is its decode time plus its delay plus
-    /// `min`, the delay the window took off every frame. A window ends just
+    /// Find the key frames of a raw video window whose presentation time is
+    /// the key cue `start_key` or `end_key` (raw ticks, `MkvLazy::grid_key`),
+    /// and return their decode times in ms on the final timeline (`offset`
+    /// added). The match is on ticks, so no rounding can miss it. A key's raw
+    /// presentation time, the cluster time its cue holds, is its decode time
+    /// plus its delay plus `min`, the delay the window took off every frame. A window ends just
     /// before its end key, so when that key is not in it, its decode time is
     /// where the window's frames end (`trim_open_gop_tail`).
     /// Times that do not fit an `i64` come from a broken file: a bad-data
@@ -1168,8 +1196,9 @@ impl KeyBounds {
         raw: &media::Track,
         offset: i64,
         min: i64,
-        start_ms: u64,
-        end_ms: Option<u64>,
+        start_key: Option<u64>,
+        end_key: Option<u64>,
+        bounded: bool,
     ) -> Result<Self> {
         let bad = || {
             super::map_demuxer_error(crate::error::Error::wrap(
@@ -1189,19 +1218,18 @@ impl KeyBounds {
                 let pts = dts
                     .checked_add(f.pts_delay as i32 as i64)
                     .and_then(|t| t.checked_add(min))
-                    .and_then(|t| t.checked_add(offset))
                     .ok_or_else(bad)?;
-                let decode = dts.checked_add(offset).ok_or_else(bad)?;
-                let (at, decode) = (ms(pts), ms(decode));
-                if at == start_ms && out.start.is_none() {
+                let pts = u64::try_from(pts).ok();
+                let decode = ms(dts.checked_add(offset).ok_or_else(bad)?);
+                if pts.is_some() && pts == start_key && out.start.is_none() {
                     out.start = Some(decode);
-                } else if Some(at) == end_ms && out.end.is_none() {
+                } else if pts.is_some() && pts == end_key && out.end.is_none() {
                     out.end = Some(decode);
                 }
             }
             dts = dts.checked_add(f.duration as i64).ok_or_else(bad)?;
         }
-        if out.start.is_some() && out.end.is_none() && end_ms.is_some() {
+        if out.start.is_some() && out.end.is_none() && bounded {
             out.end = Some(ms(dts.checked_add(offset).ok_or_else(bad)?));
         }
         Ok(out)
@@ -1249,6 +1277,34 @@ mod harvest_tests {
     /// timeline from 0, also when the late-start move maps raw 0 past 0 (the
     /// first segment of such a file used to report a gap at 0 ms); a hole
     /// between two windows is still a gap.
+    /// A TimecodeScale of 1/90000 s: the start and end keys are found by
+    /// their cue ticks, though each lies between two grid milliseconds.
+    #[test]
+    fn key_bounds_match_cue_ticks() {
+        let mut raw = media::Track::default();
+        raw.media_info.timescale = 90_000;
+        // Key at 90_045 (1000.5 ms) with a delay of 3_003 over the window's
+        // minimum (1_001), then frames to the next key at 180_090.
+        raw.first_frame_time_offset = 90_045 - 3_003 - 1_001;
+        raw.frames = vec![
+            media::Frame {
+                key_frame: 1,
+                duration: 45_045,
+                pts_delay: 3_003,
+                ..Default::default()
+            },
+            media::Frame {
+                duration: 45_045,
+                ..Default::default()
+            },
+        ];
+        let keys = KeyBounds::of(&raw, 0, 1_001, Some(90_045), Some(180_090), true).unwrap();
+        // Decode time 86_041 ticks is 956 ms; the window ends at 176_131
+        // (1957 ms, rounded as the grid rounds).
+        assert_eq!((keys.start, keys.end), (Some(956), Some(1957)));
+        let none = KeyBounds::of(&raw, 0, 1_001, Some(90_044), None, false).unwrap();
+        assert_eq!((none.start, none.end), (None, None));
+    }
     /// A key frame time past `i64` (a broken file) is a bad-data error, not
     /// an overflow panic.
     #[test]
@@ -1261,11 +1317,11 @@ mod harvest_tests {
             ..Default::default()
         }];
         raw.first_frame_time_offset = i64::MAX as u64;
-        assert!(KeyBounds::of(&raw, 1, 0, 0, None).is_err());
+        assert!(KeyBounds::of(&raw, 1, 0, None, None, false).is_err());
         raw.first_frame_time_offset = u64::MAX;
-        assert!(KeyBounds::of(&raw, 0, 0, 0, None).is_err());
+        assert!(KeyBounds::of(&raw, 0, 0, None, None, false).is_err());
         raw.first_frame_time_offset = 1000;
-        let keys = KeyBounds::of(&raw, 0, 0, 1000, Some(2000)).unwrap();
+        let keys = KeyBounds::of(&raw, 0, 0, Some(1000), Some(2000), true).unwrap();
         assert_eq!((keys.start, keys.end), (Some(1000), Some(1040)));
     }
     #[test]
