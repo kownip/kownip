@@ -21,9 +21,15 @@ use crate::server::spec_check::Spec;
 
 mod access;
 mod accounts;
+mod images;
+mod libraries;
+mod lounges;
 mod me;
 mod oidc;
+mod playback;
+mod segments;
 mod service;
+mod titles;
 mod world;
 
 /// What an area sent.
@@ -69,11 +75,19 @@ macro_rules! areas {
 
 areas! {
     access: access::every_route,
+    catalog: titles::run,
+    detection_off: segments::detection_off,
     first_setup: accounts::first_setup,
+    images: images::run,
+    library_administration: libraries::run,
+    lounges: lounges::run,
     own_settings: me::run,
     passkeys: accounts::passkeys,
     passkeys_off: accounts::passkeys_off,
+    playback_and_progress: playback::run,
+    segments: segments::run,
     service_routes: service::run,
+    real_engine: playback::real_engine,
     sign_in: accounts::sign_in,
     sign_in_to_apps: oidc::run,
     sign_in_to_apps_off: oidc::provider_off,

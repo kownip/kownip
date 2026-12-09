@@ -1,0 +1,109 @@
+//! Intros and credits: what a file has, edits by hand, what is read, and
+//! detection on request.
+
+use serde_json::json;
+
+use super::world::World;
+use super::{delete, get, post, put, Report};
+
+pub(super) async fn run() -> Report {
+    // Detection needs an ffmpeg path to be on; no file is read here.
+    let w = World::build_with(|cfg| cfg.ffmpeg_path = "/nonexistent/ffmpeg".into()).await;
+    let g = &w.g;
+    crate::segments::store::import_chapters(&g.env.app.db)
+        .await
+        .expect("chapters");
+    let file = "/api/v1/admin/segments/files/{id}";
+    let kind = "/api/v1/admin/segments/files/{id}/{kind}";
+    let lock = "/api/v1/admin/segments/files/{id}/{kind}/lock";
+    let resolved = g
+        .send(
+            post("/api/v1/admin/segments/files/{id}/resolve").p("id", &w.episode_file),
+            200,
+        )
+        .await;
+    assert!(
+        resolved.json["segments"]
+            .as_array()
+            .is_some_and(|s| s.len() == 2),
+        "{}",
+        resolved.json
+    );
+    g.send(get(file).p("id", &w.episode_file), 200).await;
+    let intro = |template: &'static str, method: fn(&'static str) -> super::Req| {
+        method(template).p("id", &w.episode_file).p("kind", "intro")
+    };
+    let nonsense = |template: &'static str, method: fn(&'static str) -> super::Req| {
+        method(template)
+            .p("id", &w.episode_file)
+            .p("kind", "nonsense")
+    };
+    let spans = json!({"spans": [{"start_ms": 2_000, "end_ms": 50_000, "final": false}]});
+    g.send(intro(kind, put).json(spans.clone()), 200).await;
+    g.send(nonsense(kind, put).json(spans.clone()), 400).await;
+    g.send(
+        get("/api/v1/admin/segments/series/{id}").p("id", &w.series),
+        200,
+    )
+    .await;
+    g.send(intro(kind, delete), 200).await;
+    g.send(nonsense(kind, delete), 400).await;
+    g.send(intro(lock, post), 200).await;
+    g.send(nonsense(lock, post), 400).await;
+    // Segments need the file's length.
+    let db = &g.env.app.db;
+    db.query("UPDATE video_files SET duration_ms = NULL WHERE id = ?")
+        .bind(w.batman_file.clone())
+        .execute(db)
+        .await
+        .expect("no length");
+    g.send(
+        put(kind)
+            .p("id", &w.batman_file)
+            .p("kind", "intro")
+            .json(spans),
+        409,
+    )
+    .await;
+    g.send(post(lock).p("id", &w.batman_file).p("kind", "intro"), 409)
+        .await;
+
+    let library = put("/api/v1/admin/segments/scope/libraries/{id}").p("id", &w.shows);
+    g.send(
+        library
+            .clone()
+            .json(json!({"mode": "new", "budget_bytes": 1_000_000})),
+        200,
+    )
+    .await;
+    g.send(library.json(json!({"mode": "sometimes"})), 400)
+        .await;
+    let series = put("/api/v1/admin/segments/scope/series/{id}").p("id", &w.series);
+    g.send(series.clone().json(json!({"include": false})), 200)
+        .await;
+    g.send(series.json(json!({"include": "no"})), 400).await;
+    g.send(get("/api/v1/admin/segments/scope"), 200).await;
+
+    let detect = post("/api/v1/admin/segments/detect");
+    g.send(
+        detect
+            .clone()
+            .json(json!({"kind": "series", "id": w.series})),
+        202,
+    )
+    .await;
+    g.send(detect.json(json!({"kind": "library", "id": w.shows})), 400)
+        .await;
+    g.send(get("/api/v1/items/{id}/segments").p("id", &w.episode2), 200)
+        .await;
+    w.g.report()
+}
+
+/// Without detection there is nothing to start.
+pub(super) async fn detection_off() -> Report {
+    let g = super::Gate::new().await;
+    let detect = post("/api/v1/admin/segments/detect");
+    g.send(detect.json(json!({"kind": "series", "id": "s"})), 409)
+        .await;
+    g.report()
+}
