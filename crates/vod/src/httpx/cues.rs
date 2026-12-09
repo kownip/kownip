@@ -132,7 +132,7 @@ type WindowKey = (u64, Option<u64>);
 #[derive(Default)]
 struct WindowState {
     running: HashSet<WindowKey>,
-    recent: VecDeque<(WindowKey, Arc<Vec<media::Track>>)>,
+    recent: VecDeque<(WindowKey, Arc<CueSegment>)>,
     harvest: Harvest,
     /// The cued subtitle reads running ([`MkvLazy::read_cued_span`]), by raw
     /// ms range.
@@ -288,7 +288,7 @@ pub struct LazySubtitles {
 
 impl WindowState {
     fn mem_bytes(&self) -> usize {
-        let tracks = |(_, t): &(WindowKey, Arc<Vec<media::Track>>)| super::track_bytes(t);
+        let tracks = |(_, w): &(WindowKey, Arc<CueSegment>)| super::track_bytes(&w.tracks);
         self.recent.iter().map(tracks).sum::<usize>() + self.harvest.bytes
     }
 }
@@ -771,7 +771,7 @@ impl MkvLazy {
         start_ms: u64,
         end_ms: Option<u64>,
         deadline: Option<Instant>,
-    ) -> Result<Arc<Vec<media::Track>>> {
+    ) -> Result<Arc<CueSegment>> {
         let key = (start_ms, end_ms);
         let mut state = self.windows();
         loop {
@@ -807,14 +807,14 @@ impl MkvLazy {
         let mut state = self.windows();
         state.running.remove(&key);
         mark.mark = None;
-        let out = result.map(|(tracks, found)| {
+        let out = result.map(|(segment, found)| {
             #[cfg(test)]
             crate::poison::hooks::fire("mkv window harvest");
             state.harvest.add(found);
-            let tracks = Arc::new(tracks);
-            state.recent.push_front((key, tracks.clone()));
+            let segment = Arc::new(segment);
+            state.recent.push_front((key, segment.clone()));
             state.recent.truncate(RECENT_WINDOWS);
-            tracks
+            segment
         });
         drop(state);
         self.window_read.notify_all();
@@ -987,6 +987,13 @@ impl MkvLazy {
     /// Read and normalise the frames of `[start_ms, end_ms)` (`None`: to the
     /// end) for every track. Tracks keep the metadata of `skeleton`; the text
     /// subtitle blocks of the clusters read come back apart.
+    ///
+    /// `start_ms` and `end_ms` are key cue times (on the key-frame grid) or
+    /// nominal times. The key-frame grid puts a boundary at a key's
+    /// presentation time (its cue); the whole-file grid puts it at the key's
+    /// decode time, earlier by the key's open-GOP lead. The segment also
+    /// carries the decode times of the keys at `start_ms` and `end_ms` (see
+    /// [`CueSegment`]).
     fn read_window(
         &self,
         counters: &ReadCounters,
@@ -995,7 +1002,7 @@ impl MkvLazy {
         skeleton: &[media::Track],
         start_ms: u64,
         end_ms: Option<u64>,
-    ) -> Result<(Vec<media::Track>, WindowSubtitles)> {
+    ) -> Result<(CueSegment, WindowSubtitles)> {
         let scale = self.cues.timescale;
         let to_ticks = |ms: u64| media::milliseconds_to_ticks(ms, scale);
         #[cfg(test)]
@@ -1077,6 +1084,8 @@ impl MkvLazy {
             tracks: Vec::new(),
         };
         let mut out = Vec::with_capacity(skeleton.len());
+        let mut keys = None;
+        let mins = std::mem::take(&mut window.min_pts_delays);
         for (i, (base, raw)) in skeleton.iter().zip(window.tracks).enumerate() {
             let mut track = base.clone();
             track.frames.clear();
@@ -1095,6 +1104,10 @@ impl MkvLazy {
             }
             let offset = tl.offsets.get(i).copied().unwrap_or(0);
             let floor = tl.first_dts.get(i).copied().unwrap_or(0);
+            if keys.is_none() && base.media_info.media_type == media::MediaType::Video {
+                let min = mins.get(i).copied().unwrap_or(0);
+                keys = Some(KeyBounds::of(&raw, offset, min, start_ms, end_ms));
+            }
             let mut dts = raw.first_frame_time_offset as i64 + offset;
             let mut frames = raw.frames.into_iter().peekable();
             while let Some(f) = frames.peek() {
@@ -1112,7 +1125,64 @@ impl MkvLazy {
             track.total_frames_size = track.frames.iter().map(|f| f.size as u64).sum();
             out.push(track);
         }
-        Ok((out, found))
+        let keys = keys.unwrap_or_default();
+        let segment = CueSegment {
+            tracks: out,
+            key_start_ms: keys.start,
+            key_end_ms: keys.end,
+        };
+        Ok((segment, found))
+    }
+}
+
+/// The frames of one Cues window ([`MkvLazy::window`]), and the decode
+/// times (ms, on the final timeline) of the video key frames at its start and
+/// end key cues: where the whole-file key-frame grid bounds the same segment.
+/// `None` when the window holds no such key (`start_ms` and `end_ms` were not
+/// key cue times); `key_end_ms` is also `None` for a window to the end.
+#[derive(Debug, Default)]
+pub struct CueSegment {
+    pub tracks: Vec<media::Track>,
+    pub key_start_ms: Option<u64>,
+    pub key_end_ms: Option<u64>,
+}
+
+#[derive(Default)]
+struct KeyBounds {
+    start: Option<u64>,
+    end: Option<u64>,
+}
+
+impl KeyBounds {
+    /// Find the key frames of a raw video window whose key-frame grid
+    /// boundary (`MkvLazy::key_frame_grid`: the cue time, a key's
+    /// presentation time, plus `offset`, in ms) is `start_ms` or `end_ms`,
+    /// and return their decode times in ms. A key's raw presentation time,
+    /// the cluster time its cue holds, is its decode time plus its delay plus
+    /// `min`, the delay the window took off every frame. A window ends just
+    /// before its end key, so when that key is not in it, its decode time is
+    /// where the window's frames end (`trim_open_gop_tail`).
+    fn of(raw: &media::Track, offset: i64, min: i64, start_ms: u64, end_ms: Option<u64>) -> Self {
+        let scale = raw.media_info.timescale;
+        let ms = |t: i64| media::ticks_to_milliseconds(t.max(0) as u64, scale);
+        let mut out = Self::default();
+        let mut dts = raw.first_frame_time_offset as i64;
+        for f in &raw.frames {
+            if f.key_frame != 0 {
+                let at = ms(dts + f.pts_delay as i32 as i64 + min + offset);
+                let decode = ms(dts + offset);
+                if at == start_ms && out.start.is_none() {
+                    out.start = Some(decode);
+                } else if Some(at) == end_ms && out.end.is_none() {
+                    out.end = Some(decode);
+                }
+            }
+            dts += f.duration as i64;
+        }
+        if out.start.is_some() && out.end.is_none() && end_ms.is_some() {
+            out.end = Some(ms(dts + offset));
+        }
+        out
     }
 }
 

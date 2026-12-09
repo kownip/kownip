@@ -27,10 +27,11 @@ fn window(data: &[u8], full: &BaseMetadata, start: u64, end: u64) -> (ReadReques
     md.end_time = req.end_time;
     md.max_frame_count = u32::MAX;
     let end = (req.offset + req.size).min(data.len() as u64);
-    parse_frame_window(
+    parse_frame_window_in(
         &data[req.offset as usize..end as usize],
         &mut md,
         req.offset,
+        Some(data),
     )
     .unwrap();
     (req, md)
@@ -188,18 +189,20 @@ fn presentations(track: &media::Track) -> Vec<(u64, i64)> {
         .collect()
 }
 /// A window that starts later in the file puts its frames on the whole-file
-/// timeline: same presentation time per frame, same `timeline_late`. The last
-/// frames of a window lack their successor (or lose an open-GOP lead) and are
-/// skipped. The windows must start at a closed-GOP key: one that starts at an
-/// open-GOP key presents its whole window that key's lead later than the
-/// whole-file parse (a separate, window-local dts origin issue).
-fn assert_windows_on_file_timeline(data: &[u8], windows: &[(u64, u64)]) {
+/// timeline: same presentation time per frame, same `timeline_late`, and its
+/// video ends where the whole-file parse decodes the end key. Windows may
+/// start at a closed-GOP (IDR) or an open-GOP (CRA) key: the latter's decode
+/// origin moves back by its lead (`open_gop_lead`), and the end key's lead,
+/// read past the window, comes off the tail (`trim_open_gop_tail`). Returns
+/// each window's first video key lead.
+fn assert_windows_on_file_timeline(data: &[u8], windows: &[(u64, u64)]) -> Vec<i64> {
     let full = parse_all_impl(data, &params(), &SourceTags::default()).unwrap();
     let audio = full
         .tracks
         .iter()
         .position(|t| t.media_info.media_type == media::MediaType::Audio)
         .unwrap();
+    let mut leads = Vec::new();
     for &(start, end) in windows {
         let (req, partial) = window(data, &full, start, end);
         assert!(req.start_time > full.cues[0].time);
@@ -208,7 +211,7 @@ fn assert_windows_on_file_timeline(data: &[u8], windows: &[(u64, u64)]) {
                 presentations(&full.tracks[i]).into_iter().collect();
             let got = presentations(&partial.tracks[i]);
             assert!(got.len() > 8, "window {start}-{end} track {i}");
-            for &(offset, at) in &got[..got.len() - 8] {
+            for &(offset, at) in &got {
                 assert_eq!(
                     want.get(&offset),
                     Some(&at),
@@ -220,10 +223,50 @@ fn assert_windows_on_file_timeline(data: &[u8], windows: &[(u64, u64)]) {
                 "window {start}-{end} track {i}"
             );
         }
+        let (whole, part) = (&full.tracks[0], &partial.tracks[0]);
+        let dts = |t: &media::Track| {
+            let mut at = t.first_frame_time_offset;
+            t.frames
+                .iter()
+                .map(|f| {
+                    let d = at;
+                    at += f.duration as u64;
+                    (f.offset, d)
+                })
+                .collect::<Vec<_>>()
+        };
+        let all = dts(whole);
+        let first = part.frames[0].offset;
+        let k = all.iter().position(|f| f.0 == first).unwrap();
+        // The file starts on an IDR (lead 0): a key's delay over the first.
+        leads.push(
+            whole.frames[k].pts_delay as i32 as i64 - whole.frames[0].pts_delay as i32 as i64,
+        );
+        let last = part.frames.last().unwrap().offset;
+        let next = all.iter().position(|f| f.0 == last).unwrap() + 1;
+        let end_dts = part.first_frame_time_offset
+            + part.frames.iter().map(|f| f.duration as u64).sum::<u64>();
+        assert_eq!(
+            Some(end_dts),
+            all.get(next).map(|f| f.1),
+            "window {start}-{end} end"
+        );
     }
+    leads
 }
+/// Windows of 4 s from 8 s to 48 s. 8, 20 and 36 s start on IDR keys, the
+/// others (12, 24 and 40 s among them) on CRA keys with a lead of 83 or 84 ms
+/// (the 1 ms timecodes round): before the fix those windows presented one
+/// lead later than the whole-file parse.
 #[test]
 fn real_fixture_windows_on_file_timeline() {
     let Some(data) = real_fixture() else { return };
-    assert_windows_on_file_timeline(&data, &[(8000, 12000), (20000, 24000), (36000, 40000)]);
+    let windows: Vec<(u64, u64)> = (2..=11).map(|i| (i * 4000, i * 4000 + 4000)).collect();
+    let leads = assert_windows_on_file_timeline(&data, &windows);
+    let open: Vec<bool> = leads.iter().map(|&l| l > 0).collect();
+    assert_eq!(
+        open,
+        [false, true, true, false, true, true, true, false, true, true],
+        "{leads:?}"
+    );
 }

@@ -107,6 +107,34 @@ fn bad(msg: &str) -> Error {
     Error::wrap(format!("{msg}: {}", *ERR_BAD_DATA), &ERR_BAD_DATA)
 }
 
+/// The bytes `StreamPeek` wants left in the window buffer at a read's
+/// offset before it answers from the buffer: more than an element or block
+/// header (`frames::peek_key_lead` asks for at most 12).
+const PEEK_FROM_BUFFER_MIN: usize = 16;
+
+/// The end-key peek (`FrameParser::peek_end_lead`) over a window stream: the
+/// cluster head and the blocks before the end key are in the window, which
+/// the stream has read already, so only the bytes past it are read again
+/// (small reads).
+struct StreamPeek<'s, 'r>(&'s mut WindowStream<'r>);
+impl WindowReader for StreamPeek<'_, '_> {
+    fn read_window(&mut self, dst: &mut [u8], offset: u64) -> Result<usize, Error> {
+        self.read_small(dst, offset)
+    }
+    fn read_small(&mut self, dst: &mut [u8], offset: u64) -> Result<usize, Error> {
+        let s = &mut *self.0;
+        if let Some(rel) = offset.checked_sub(s.buf_off) {
+            let rel = usize::try_from(rel).unwrap_or(usize::MAX);
+            if rel < s.buf_len && s.buf_len - rel >= PEEK_FROM_BUFFER_MIN {
+                let n = dst.len().min(s.buf_len - rel);
+                dst[..n].copy_from_slice(&s.buf[rel..rel + n]);
+                return Ok(n);
+            }
+        }
+        s.reader.read_small(dst, offset)
+    }
+}
+
 pub(super) fn parse_frame_window_stream(
     md: &mut BaseMetadata,
     reader: &mut dyn WindowReader,
@@ -151,6 +179,9 @@ pub(super) fn parse_frame_window_stream_with(
         }
         pos = payload + size;
     }
+    // The end key's leading pictures lie past the window: a reader bounded to
+    // the window fails the read, and the tail keeps its estimate.
+    parser.peek_end_lead(md, &mut StreamPeek(&mut stream));
     parser.finish_tracks(&md.default_durs);
     let mins = parser.min_pts_delays();
     let late_us = parser.apply_to(md);

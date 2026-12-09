@@ -202,6 +202,8 @@ fn gop_size_limit() {
         cluster_tcs: vec![],
         pinned_min: None,
         raw: false,
+        starts_late: false,
+        end_lead: None,
     };
     let block = [0x81, 0, 0, 0];
     for _ in 0..601 {

@@ -602,13 +602,13 @@ fn cues_open_gop_hevc_keeps_every_frame() {
             let first_pts = pts.iter().map(|p| p.0).min().unwrap();
             if let Some((dts_end, last_end)) = prev {
                 assert_eq!(tfdt as i64, dts_end, "{label} {path}: decode time");
-                // Never an overlap (beyond the 1 ms Matroska timecodes round
-                // to): the next segment's RASL pictures reference this one's
-                // last presented frame. After the IDR window a Cues load
-                // leaves a gap of the next key's lead (2 frames), which
-                // Chromium bridges.
+                // Neither an overlap nor a gap (beyond the 1 ms Matroska
+                // timecodes round to): the next segment's RASL pictures
+                // reference this one's last presented frame. After the IDR
+                // window a Cues load used to leave a gap of the next key's
+                // lead (2 frames).
                 assert!(
-                    (-90..=2 * 3780 + 90).contains(&(first_pts - last_end)),
+                    (-90..=90).contains(&(first_pts - last_end)),
                     "{label} {path}: presentation {last_end} -> {first_pts}"
                 );
             }
@@ -720,6 +720,7 @@ fn cues_open_gop_hevc_audio_is_contiguous() {
     let root = dir.path().to_string_lossy().into_owned();
     for name in &names {
         audio_runs_on(&root, name);
+        cues_timeline_matches_whole_file(&root, name);
     }
 }
 
@@ -1674,4 +1675,117 @@ fn segmented_subtitle_errors() {
             assert_eq!(get(&engine, path).status, status, "{min} {path}");
         }
     }
+}
+
+/// Each fMP4 segment of `name` through the Cues path carries the whole-file
+/// path's track runs: per track the same tfdt and the same sample durations
+/// and composition offsets, so video and audio start where the whole-file
+/// output starts them. Open GOPs: a window that starts on a CRA used to take
+/// the key's own time as its decode origin (and the Cues grid's boundary, the
+/// key's presentation time, as its slice start), one lead (its leading
+/// pictures) later than the whole-file timeline, so its video ran that much
+/// behind its audio and segments did not hold the whole-file frames. The last
+/// segment is skipped (the Info duration against the last frame, see
+/// `cues_segments_match_whole_file`), and so is the duration of the last
+/// sample before it, which can be the file's last frame of a track (no
+/// successor: the whole-file parse estimates it, a window takes the Info
+/// duration).
+fn cues_runs_match_whole_file(root: &str, name: &str) {
+    let playlist = format!("/hlsfmp4/{name}/index-v1-a1.m3u8");
+    let (full, _) = engine(root, u64::MAX);
+    let (lazy, _) = engine(root, 0);
+    let count = segment_count(&full, &playlist).min(segment_count(&lazy, &playlist));
+    assert!(count >= 3, "{name}: {count} segments");
+    let mut diffs = Vec::new();
+    for i in 1..count {
+        let path = format!("/hlsfmp4/{name}/seg-{i}-v1-a1.m4s");
+        let (a, b) = (get(&full, &path), get(&lazy, &path));
+        assert_eq!((a.status, b.status), (200, 200), "{path}");
+        let (a, b) = (fragment_runs(&a.body), fragment_runs(&b.body));
+        assert_eq!(a.len(), b.len(), "{path}: tracks");
+        for ((id, tfdt, want), (got_id, got_tfdt, got)) in a.into_iter().zip(b) {
+            let mut same = (id, tfdt, want.len()) == (got_id, got_tfdt, got.len());
+            if same && i + 1 == count {
+                let n = want.len() - 1;
+                same = want[..n] == got[..n] && want[n].1 == got[n].1;
+            } else {
+                same &= want == got;
+            }
+            if !same {
+                let first = want.iter().zip(&got).position(|(x, y)| x != y);
+                diffs.push(format!(
+                    "{path} track {id}: tfdt {tfdt} against {got_tfdt}, {} against {} samples, \
+                     first difference at {first:?}",
+                    want.len(),
+                    got.len(),
+                ));
+            }
+        }
+    }
+    assert!(diffs.is_empty(), "{name}:\n{}", diffs.join("\n"));
+}
+
+/// Every sample of `name`, served through the Cues path, sits where the
+/// whole-file path serves it: per track the same decode time, duration and
+/// composition offset, so video and audio play in sync. Segment by segment
+/// the two can differ: the Cues grid bounds segments at the keys'
+/// presentation times, the whole-file grid at their decode times (earlier by
+/// an open-GOP key's lead), and the segmenter groups the key intervals by
+/// those durations. The last sample of a track (no successor) is compared
+/// without its duration.
+fn cues_timeline_matches_whole_file(root: &str, name: &str) {
+    let playlist = format!("/hlsfmp4/{name}/index-v1-a1.m3u8");
+    let timeline = |min| {
+        let (e, _) = engine(root, min);
+        let mut out: std::collections::BTreeMap<u32, Vec<(u64, u32, i32)>> = Default::default();
+        for i in 1..=segment_count(&e, &playlist) {
+            let resp = get(&e, &format!("/hlsfmp4/{name}/seg-{i}-v1-a1.m4s"));
+            assert_eq!(resp.status, 200, "{name} segment {i}");
+            for (id, tfdt, samples) in fragment_runs(&resp.body) {
+                let mut dts = tfdt;
+                let run = out.entry(id).or_default();
+                for (dur, cto) in samples {
+                    run.push((dts, dur, cto));
+                    dts += dur as u64;
+                }
+            }
+        }
+        for run in out.values_mut() {
+            if let Some(last) = run.last_mut() {
+                last.1 = 0;
+            }
+        }
+        out
+    };
+    let (want, got) = (timeline(u64::MAX), timeline(0));
+    assert_eq!(want.len(), got.len(), "{name}: tracks");
+    for ((id, want), got) in want.iter().zip(got.values()) {
+        let first = want.iter().zip(got).position(|(x, y)| x != y);
+        assert!(
+            first.is_none() && want.len() == got.len(),
+            "{name} track {id}: {} against {} samples, first difference at {first:?}: {:?} against {:?}",
+            want.len(),
+            got.len(),
+            first.map(|i| want[i]),
+            first.map(|i| got[i]),
+        );
+    }
+}
+
+/// The real-world open-GOP HEVC fixture (CRA keys with an 83 ms lead between
+/// IDRs; see `mkv::c1_tests`) through the Cues path.
+#[test]
+fn cues_open_gop_real_fixture_matches_whole_file() {
+    let path = std::env::var_os("VOD_TEST_REAL")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/corpus/real/real_world_1min.mkv")
+        });
+    if !path.is_file() {
+        return;
+    }
+    let root = path.parent().unwrap().to_string_lossy().into_owned();
+    let name = path.file_name().unwrap().to_string_lossy().into_owned();
+    cues_runs_match_whole_file(&root, &name);
 }
