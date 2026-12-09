@@ -1082,3 +1082,83 @@ async fn redeem_refuses_an_expired_code() {
     h.advance_ms(CODE_TTL_MS);
     invalid_grant(h.flow.redeem_code(&code, &client.id, Some(CB), None).await);
 }
+
+/// A session issued `created_ms` ago whose user last proved who they are
+/// `signed_in_ms` ago (a re-authentication on the same session).
+fn reauthenticated(
+    h: &Harness,
+    user: &users::User,
+    created_ms: i64,
+    signed_in_ms: i64,
+) -> (users::User, users::AuthSession) {
+    let (user, mut session) = h.session(user, created_ms);
+    session.signed_in_at = Timestamp(h.now().0 - signed_in_ms);
+    (user, session)
+}
+
+#[tokio::test]
+async fn max_age_counts_from_the_last_sign_in() {
+    let h = Harness::new().await;
+    let client = h.client(true).await;
+    let user = h.user("alice").await;
+    let c = checked(&client, "openid", None, Some("10"));
+    // Issued 20 s ago, confirmed 5 s ago: young enough.
+    let out = h
+        .flow
+        .decide(
+            &client,
+            &c,
+            Some(reauthenticated(&h, &user, 20_000, 5_000)),
+            &[],
+        )
+        .await
+        .unwrap();
+    assert!(matches!(out, Outcome::Code(_)), "{out:?}");
+    // Confirmed 11 s ago: too old.
+    let out = h
+        .flow
+        .decide(
+            &client,
+            &c,
+            Some(reauthenticated(&h, &user, 20_000, 11_000)),
+            &[],
+        )
+        .await
+        .unwrap();
+    assert!(matches!(out, Outcome::Interaction(_)), "{out:?}");
+}
+
+#[tokio::test]
+async fn a_reauthentication_satisfies_prompt_login_and_sets_auth_time() {
+    let h = Harness::new().await;
+    let client = h.client(false).await;
+    let user = h.user("alice").await;
+    let c = checked(&client, "openid profile", Some("login"), None);
+    let (_, old) = h.session(&user, 5_000);
+    let Outcome::Interaction(id) = h
+        .flow
+        .decide(&client, &c, Some((user.clone(), old.clone())), &[])
+        .await
+        .unwrap()
+    else {
+        panic!("want an interaction");
+    };
+    h.advance_ms(60_000);
+    // The same session, confirmed again after the app asked.
+    let mut confirmed = old.clone();
+    confirmed.signed_in_at = h.now();
+    h.flow
+        .complete(&id, &user, &confirmed, &[], true)
+        .await
+        .unwrap();
+    let row =
+        h.db.query("SELECT auth_time FROM oidc_auth_codes")
+            .fetch_one(&h.db)
+            .await
+            .unwrap();
+    assert_eq!(
+        row.get::<i64>("auth_time").unwrap(),
+        confirmed.signed_in_at.0
+    );
+    assert_ne!(confirmed.signed_in_at, confirmed.created_at);
+}
