@@ -350,6 +350,9 @@ pub(super) struct TrackParseCtx {
     /// Where the cluster that holds `end_tc`'s block starts (the file offset
     /// of its element ID).
     pub end_cluster: Option<u64>,
+    /// The lead of `end_tc`'s key frame, read past the window
+    /// (`FrameParser::peek_end_lead`); `None` estimates it.
+    pub end_lead: Option<u64>,
     pub subtitle: bool,
     pub md_index: usize,
     pub sub_blocks: Vec<crate::media::SubtitleBlock>,
@@ -867,9 +870,6 @@ pub(super) struct FrameParser {
     /// decode origin moves back by its first key's open-GOP lead
     /// (`open_gop_lead`).
     pub starts_late: bool,
-    /// The lead of the key frame that ended the first track's window, read
-    /// past the window (`peek_end_lead`); `None` estimates it.
-    pub end_lead: Option<u64>,
 }
 fn frame_bad(s: &str) -> Error {
     Error::wrap(format!("{s}: {}", *ERR_BAD_DATA), &ERR_BAD_DATA)
@@ -1129,7 +1129,6 @@ impl FrameParser {
             pinned_min: None,
             raw: false,
             starts_late: window_starts_late(md),
-            end_lead: None,
         }
     }
     pub(super) fn parse_block_group(
@@ -1222,8 +1221,7 @@ impl FrameParser {
                 update_frame_timestamps(tc);
             }
             retime_presentations(tc);
-            let end_lead = self.end_lead.filter(|_| self.av.first() == Some(&i));
-            trim_open_gop_tail(tc, self.starts_late || self.raw, end_lead);
+            trim_open_gop_tail(tc, self.starts_late || self.raw, tc.end_lead);
             if self.starts_late {
                 // The lead is the first frame's time less a later frame's,
                 // and the first frame's time is `first_timecode`.
@@ -1252,12 +1250,13 @@ impl FrameParser {
         self.finish_tracks(default_durs);
         Ok(())
     }
-    /// Read the lead of the key frame that ended the first track's window
+    /// Read the lead of the key frame that ended each video track's window
     /// (see `trim_open_gop_tail`) from the block headers after it. `window`
     /// holds the bytes at `window_off` already read (the window, or the whole
     /// file); `r` reads the rest. Call it before `finish_tracks`. Only a
     /// window that starts past the first cue, or a cue window, loses that
-    /// lead.
+    /// lead. Every video track ends on its own key (the first track can be
+    /// audio, or another video track); audio has no leading frames.
     pub(super) fn peek_end_lead(
         &mut self,
         md: &BaseMetadata,
@@ -1268,14 +1267,18 @@ impl FrameParser {
         if !self.starts_late && !self.raw {
             return Ok(());
         }
-        let Some(tc) = self.av.first().map(|&i| &self.contexts[i]) else {
-            return Ok(());
-        };
-        let (Some(key), Some(cluster)) = (tc.end_tc, tc.end_cluster) else {
-            return Ok(());
-        };
         let mut p = Peek::new(md, window, window_off, r);
-        self.end_lead = peek_key_lead(&mut p, cluster, tc.track_number, key)?;
+        for &i in &self.av {
+            let tc = &mut self.contexts[i];
+            let video = md
+                .tracks
+                .get(tc.md_index)
+                .is_some_and(|t| t.media_info.media_type == crate::media::MediaType::Video);
+            let (true, Some(key), Some(cluster)) = (video, tc.end_tc, tc.end_cluster) else {
+                continue;
+            };
+            tc.end_lead = peek_key_lead(&mut p, cluster, tc.track_number, key)?;
+        }
         Ok(())
     }
     fn parse_cluster_elements(&mut self, buf: &[u8]) -> Result<(), Error> {

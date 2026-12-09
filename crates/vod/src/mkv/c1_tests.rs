@@ -270,3 +270,100 @@ fn real_fixture_windows_on_file_timeline() {
         "{leads:?}"
     );
 }
+fn find_bin(name: &str) -> Option<std::path::PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(name))
+        .find(|p| p.is_file())
+}
+/// Two HEVC encodes joined in one stream (keys: an IDR at 0, a CRA at 4 s,
+/// an IDR at 8 s, a CRA at 12 s), muxed twice as two video tracks with FLAC.
+/// `None` without ffmpeg (with libx265) or mkvmerge.
+fn mixed_gop_two_video(dir: &std::path::Path) -> Option<Vec<u8>> {
+    let (ffmpeg, mkvmerge) = (find_bin("ffmpeg")?, find_bin("mkvmerge")?);
+    let mut stream = Vec::new();
+    for seconds in ["8", "6"] {
+        let out = std::process::Command::new(&ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i"])
+            .arg(format!("testsrc2=size=320x180:rate=24:duration={seconds}"))
+            .args([
+                "-c:v",
+                "libx265",
+                "-preset",
+                "ultrafast",
+                "-x265-params",
+                "open-gop=1:keyint=96:min-keyint=96:scenecut=0:bframes=2:b-adapt=0:log-level=error",
+                "-f",
+                "hevc",
+                "-",
+            ])
+            .output()
+            .unwrap();
+        if !out.status.success() {
+            return None;
+        }
+        stream.extend_from_slice(&out.stdout);
+    }
+    std::fs::write(dir.join("v.hevc"), stream).unwrap();
+    let out = std::process::Command::new(&ffmpeg)
+        .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i"])
+        .arg("sine=frequency=440:sample_rate=48000:duration=14")
+        .arg(dir.join("a.flac"))
+        .output()
+        .unwrap();
+    assert!(out.status.success());
+    let out = std::process::Command::new(&mkvmerge)
+        .current_dir(dir)
+        .args(["-q", "-o", "m.mkv"])
+        .args(["--default-duration", "0:24fps", "v.hevc"])
+        .args(["--default-duration", "0:24fps", "v.hevc", "a.flac"])
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stdout)
+    );
+    Some(std::fs::read(dir.join("m.mkv")).unwrap())
+}
+/// A ranged window ends each video track on its own next key, and each
+/// key's lead is read past the window. Before, only the first track's was,
+/// and the second video track took the estimate: the lead of its window's
+/// own key, the CRA's 83 ms against the end IDR's 0, so it ended 83 ms early.
+#[test]
+fn second_video_track_window_ends_where_the_file_decodes_the_end_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let Some(data) = mixed_gop_two_video(dir.path()) else {
+        return;
+    };
+    let full = parse_all_impl(&data, &params(), &SourceTags::default()).unwrap();
+    let video = |i: usize| full.tracks[i].media_info.media_type == media::MediaType::Video;
+    assert!(video(0) && video(1));
+    let dts = |t: &media::Track| {
+        let mut at = t.first_frame_time_offset;
+        t.frames
+            .iter()
+            .map(|f| {
+                let d = at;
+                at += f.duration as u64;
+                (f.offset, d)
+            })
+            .collect::<Vec<_>>()
+    };
+    for (start, end) in [(4000, 8000), (8000, 12000)] {
+        let (_, partial) = window(&data, &full, start, end);
+        for v in [0, 1] {
+            let all = dts(&full.tracks[v]);
+            let part = &partial.tracks[v];
+            let last = part.frames.last().unwrap().offset;
+            let next = all.iter().position(|f| f.0 == last).unwrap() + 1;
+            let end_dts = part.first_frame_time_offset
+                + part.frames.iter().map(|f| f.duration as u64).sum::<u64>();
+            assert_eq!(
+                Some(end_dts),
+                all.get(next).map(|f| f.1),
+                "window {start}-{end} track {v} end"
+            );
+        }
+    }
+}

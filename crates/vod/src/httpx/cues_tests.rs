@@ -722,6 +722,68 @@ fn cues_open_gop_hevc_audio_is_contiguous() {
         audio_runs_on(&root, name);
         cues_timeline_matches_whole_file(&root, name);
     }
+    // Two encodes joined in one stream, so the keys are an IDR at 0, a CRA
+    // at 4 s, an IDR at 8 s and a CRA at 12 s: a key's lead is not the one of
+    // the key before it. With the audio track first, the audio ends a cue
+    // window; the video's end key is then stored before the window's end,
+    // and the segment cuts the video at that key's decode time.
+    if let Some(mkvmerge) = find_bin("mkvmerge") {
+        let mut stream = Vec::new();
+        for seconds in ["8", "6"] {
+            let out = std::process::Command::new(&ffmpeg)
+                .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i"])
+                .arg(format!("testsrc2=size=320x180:rate=24:duration={seconds}"))
+                .args([
+                    "-c:v",
+                    "libx265",
+                    "-preset",
+                    "ultrafast",
+                    "-x265-params",
+                    "open-gop=1:keyint=96:min-keyint=96:scenecut=0:bframes=2:b-adapt=0:log-level=error",
+                    "-f",
+                    "hevc",
+                    "-",
+                ])
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            stream.extend_from_slice(&out.stdout);
+        }
+        std::fs::write(dir.path().join("mixed.hevc"), stream).unwrap();
+        let out = std::process::Command::new(&ffmpeg)
+            .args(["-hide_banner", "-loglevel", "error", "-f", "lavfi", "-i"])
+            .arg("sine=frequency=440:sample_rate=48000:duration=14")
+            .arg(dir.path().join("mixed.flac"))
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        let merge = |out_name: &str, order: &str| {
+            let out = std::process::Command::new(&mkvmerge)
+                .current_dir(dir.path())
+                .args(["-q", "-o", out_name, "--default-duration", "0:24fps"])
+                .args(["mixed.hevc", "mixed.flac", "--track-order", order])
+                .output()
+                .unwrap();
+            assert!(
+                out.status.success(),
+                "{}",
+                String::from_utf8_lossy(&out.stdout)
+            );
+        };
+        merge("mixed.mkv", "0:0,1:0");
+        merge("mixed_audio_first.mkv", "1:0,0:0");
+        for name in ["mixed.mkv", "mixed_audio_first.mkv"] {
+            cues_timeline_matches_whole_file(&root, name);
+        }
+    }
 }
 
 /// Every track of `name` starts each fragment where the previous one ended,
@@ -1743,9 +1805,17 @@ fn cues_timeline_matches_whole_file(root: &str, name: &str) {
     let timeline = |min| {
         let (e, _) = engine(root, min);
         let mut out: std::collections::BTreeMap<u32, Vec<(u64, u32, i32)>> = Default::default();
-        for i in 1..=segment_count(&e, &playlist) {
-            let resp = get(&e, &format!("/hlsfmp4/{name}/seg-{i}-v1-a1.m4s"));
-            assert_eq!(resp.status, 200, "{name} segment {i}");
+        // Segments are numbered by the grid: a key interval longer than
+        // the segment duration leaves a number out.
+        let body = get(&e, &playlist).body;
+        let uris = String::from_utf8_lossy(&body)
+            .lines()
+            .filter(|l| l.starts_with("seg-"))
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        for uri in uris {
+            let resp = get(&e, &format!("/hlsfmp4/{name}/{uri}"));
+            assert_eq!(resp.status, 200, "{name} {uri}");
             for (id, tfdt, samples) in fragment_runs(&resp.body) {
                 let mut dts = tfdt;
                 let run = out.entry(id).or_default();
