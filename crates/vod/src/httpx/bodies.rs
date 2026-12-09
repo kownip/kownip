@@ -880,7 +880,11 @@ impl Engine {
         lease: &super::AssetLease,
         fragment: bool,
         check: impl FnOnce(&[super::SegmentTrack<'_>]) -> Result<()>,
-    ) -> Result<(Vec<media::Track>, Vec<SlicedFrames>)> {
+    ) -> Result<(
+        Vec<media::Track>,
+        Vec<SlicedFrames>,
+        Option<std::sync::Arc<super::WindowBytes>>,
+    )> {
         let asset = lease.asset();
         let served = super::serve_segment_tracks(route, asset)?;
         check(&served)?;
@@ -916,9 +920,9 @@ impl Engine {
                 .iter()
                 .map(|t| t.window(start_tick, end_tick))
                 .collect();
-            return Ok((served.into_iter().map(|t| t.track).collect(), sliced));
+            return Ok((served.into_iter().map(|t| t.track).collect(), sliced, None));
         }
-        let segment = self.lazy_segment_tracks(lease, start, end)?;
+        let super::LazyWindow { segment, bytes } = self.lazy_segment_tracks(lease, start, end)?;
         let tracks =
             super::serve_tracks(route, asset.format, &segment.tracks, &asset.subtitle_docs)?;
         // A Cues-loaded asset's key-frame grid bounds segments at the keys'
@@ -944,7 +948,7 @@ impl Engine {
             .iter()
             .map(|t| slice_frames(t, start_tick, end_tick))
             .collect();
-        Ok((tracks, sliced))
+        Ok((tracks, sliced, bytes))
     }
 
     /// The frames of one segment `[start_ms, end_ms)` of a Cues-loaded
@@ -954,7 +958,7 @@ impl Engine {
         lease: &super::AssetLease,
         start_ms: u64,
         end_ms: u64,
-    ) -> Result<std::sync::Arc<super::CueSegment>> {
+    ) -> Result<super::LazyWindow> {
         let asset = lease.asset();
         let lazy = asset.mkv_lazy.as_ref().expect("a Cues-loaded asset");
         let timeline = lazy.timeline(&self.counters, lease.file(), self.ignore_edit_list)?;
@@ -977,8 +981,8 @@ impl Engine {
         lease: &super::AssetLease,
     ) -> Result<(Vec<u8>, &'static str)> {
         let tokens = route.tokens.as_ref().expect("routable fragment has tokens");
-        let (tracks, mut sliced) = self.segment_frames(route, lease, true, |_| Ok(()))?;
-        let (src, base) = self.segment_samples(lease, &tracks, &mut sliced)?;
+        let (tracks, mut sliced, kept) = self.segment_frames(route, lease, true, |_| Ok(()))?;
+        let (src, base) = self.segment_samples(lease, &tracks, &mut sliced, kept.as_deref())?;
         let mut fragment_tracks = Vec::with_capacity(tracks.len());
         let mut presentations = Vec::with_capacity(tracks.len());
         let mut initials = Vec::with_capacity(tracks.len());
@@ -1374,8 +1378,8 @@ impl Engine {
             .as_ref()
             .expect("segment has tokens")
             .segment_index;
-        let (tracks, mut sliced) = self.segment_frames(route, lease, false, |_| Ok(()))?;
-        let (src, base) = self.segment_samples(lease, &tracks, &mut sliced)?;
+        let (tracks, mut sliced, kept) = self.segment_frames(route, lease, false, |_| Ok(()))?;
+        let (src, base) = self.segment_samples(lease, &tracks, &mut sliced, kept.as_deref())?;
         let read = |f: &media::Frame| -> Result<&[u8]> { super::sample_frame(&src, base, f) };
         let input: Vec<_> = tracks
             .iter()
@@ -1454,7 +1458,7 @@ impl Engine {
         route: &Route,
         lease: &super::AssetLease,
     ) -> Result<(Vec<u8>, &'static str)> {
-        let (tracks, mut sliced) = self.segment_frames(route, lease, false, |tracks| {
+        let (tracks, mut sliced, kept) = self.segment_frames(route, lease, false, |tracks| {
             if tracks.len() != 1 {
                 return Err(super::bad_request(format!(
                     "got {} streams while only a single stream is supported",
@@ -1469,7 +1473,7 @@ impl Engine {
         } else {
             "audio/webm"
         };
-        let (src, base) = self.segment_samples(lease, &tracks, &mut sliced)?;
+        let (src, base) = self.segment_samples(lease, &tracks, &mut sliced, kept.as_deref())?;
         let [(frames, dts, _)]: [SlicedFrames; 1] =
             sliced.try_into().expect("one track, checked above");
         let read = |f: &media::Frame| -> Result<Vec<u8>> {

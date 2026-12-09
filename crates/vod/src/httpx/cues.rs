@@ -21,6 +21,9 @@
 //!   the first cue at or after its end, plus the planner's extra bytes, planned
 //!   through the Cues (`mkv_get_read_frames_request`). The extra bytes reach
 //!   the frames after the end, which give the last frames their durations.
+//!   The bytes the window read are kept with it (`WindowBytes`, within
+//!   `MAX_KEPT_WINDOW_BYTES`): the end-key peek and the segment's frames come
+//!   from them, so a streamed source sends the window once.
 //!
 //! Policy for the files this cannot serve exactly:
 //!
@@ -74,7 +77,7 @@
 //! - Exactness assumes every key frame of the first track starts a cue, closed
 //!   GOPs, and the same minimum presentation delay as in the first two GOPs;
 //!   a file that breaks these still plays, with boundaries on cue times.
-use super::{FrameWindowReader, ReadCounters};
+use super::{FrameWindowReader, ReadCounters, WindowBytes};
 use crate::{
     error::Result,
     media,
@@ -125,6 +128,17 @@ pub struct MkvLazy {
 /// requests of the same segment (and a player's retry) share one read.
 const RECENT_WINDOWS: usize = 4;
 
+/// The most file bytes one window read holds while it runs. A larger window
+/// (Cues far apart) keeps nothing and its segment reads its frames from the
+/// source again: holding it would cost far more memory than the segment.
+const MAX_WINDOW_READ_BYTES: usize = 128 << 20;
+
+/// The most file bytes the recent windows of one asset keep together (they
+/// count in `MkvLazy::mem_bytes`, so the asset cache's byte cap sees them).
+/// The newest window is kept first; a window over this alone is served to
+/// the requests of its read and then dropped.
+const MAX_KEPT_WINDOW_BYTES: usize = 64 << 20;
+
 /// A window: its start and end in ms on the whole-file timeline (`None`: to
 /// the end), as `segment_tracks` asks for it.
 type WindowKey = (u64, Option<u64>);
@@ -132,7 +146,7 @@ type WindowKey = (u64, Option<u64>);
 #[derive(Default)]
 struct WindowState {
     running: HashSet<WindowKey>,
-    recent: VecDeque<(WindowKey, Arc<CueSegment>)>,
+    recent: VecDeque<(WindowKey, LazyWindow)>,
     harvest: Harvest,
     /// The cued subtitle reads running ([`MkvLazy::read_cued_span`]), by raw
     /// ms range.
@@ -288,8 +302,28 @@ pub struct LazySubtitles {
 
 impl WindowState {
     fn mem_bytes(&self) -> usize {
-        let tracks = |(_, w): &(WindowKey, Arc<CueSegment>)| super::track_bytes(&w.tracks);
-        self.recent.iter().map(tracks).sum::<usize>() + self.harvest.bytes
+        let window = |(_, w): &(WindowKey, LazyWindow)| {
+            super::track_bytes(&w.segment.tracks) + w.bytes.as_ref().map_or(0, |b| b.len())
+        };
+        self.recent.iter().map(window).sum::<usize>() + self.harvest.bytes
+    }
+
+    /// Keep a window read as the newest, within `RECENT_WINDOWS` and, for
+    /// the bytes, `limit`: older windows lose theirs first.
+    fn keep(&mut self, key: WindowKey, window: LazyWindow, limit: usize) {
+        self.recent.push_front((key, window));
+        self.recent.truncate(RECENT_WINDOWS);
+        let mut total = 0;
+        for (_, w) in &mut self.recent {
+            let Some(len) = w.bytes.as_ref().map(|b| b.len()) else {
+                continue;
+            };
+            if total + len > limit {
+                w.bytes = None;
+            } else {
+                total += len;
+            }
+        }
     }
 }
 
@@ -495,6 +529,7 @@ fn reader<'a>(counters: &'a ReadCounters, file: &'a dyn File) -> FrameWindowRead
         offset: 0,
         size: file.size().max(0) as u64,
         head: &[],
+        kept: None,
     }
 }
 
@@ -783,7 +818,7 @@ impl MkvLazy {
         start_ms: u64,
         end_ms: Option<u64>,
         deadline: Option<Instant>,
-    ) -> Result<Arc<CueSegment>> {
+    ) -> Result<LazyWindow> {
         let key = (start_ms, end_ms);
         let mut state = self.windows();
         loop {
@@ -819,18 +854,29 @@ impl MkvLazy {
         let mut state = self.windows();
         state.running.remove(&key);
         mark.mark = None;
-        let out = result.map(|(segment, found)| {
+        let out = result.map(|(segment, found, bytes)| {
             #[cfg(test)]
             crate::poison::hooks::fire("mkv window harvest");
             state.harvest.add(found);
-            let segment = Arc::new(segment);
-            state.recent.push_front((key, segment.clone()));
-            state.recent.truncate(RECENT_WINDOWS);
-            segment
+            let window = LazyWindow {
+                segment: Arc::new(segment),
+                bytes: bytes.map(Arc::new),
+            };
+            state.keep(key, window.clone(), MAX_KEPT_WINDOW_BYTES);
+            window
         });
         drop(state);
         self.window_read.notify_all();
         out
+    }
+
+    /// The bytes each recent window keeps, newest first, and their limit.
+    #[cfg(test)]
+    pub fn kept_window_bytes(&self) -> (Vec<usize>, usize) {
+        let state = self.windows();
+        let kept = state.recent.iter();
+        let kept = kept.map(|(_, w)| w.bytes.as_ref().map_or(0, |b| b.len()));
+        (kept.collect(), MAX_KEPT_WINDOW_BYTES)
     }
 
     /// Whether a read of the window `[start_ms, end_ms)` is running.
@@ -1014,7 +1060,7 @@ impl MkvLazy {
         skeleton: &[media::Track],
         start_ms: u64,
         end_ms: Option<u64>,
-    ) -> Result<(CueSegment, WindowSubtitles)> {
+    ) -> Result<(CueSegment, WindowSubtitles, Option<WindowBytes>)> {
         let scale = self.cues.timescale;
         let to_ticks = |ms: u64| media::milliseconds_to_ticks(ms, scale);
         #[cfg(test)]
@@ -1042,7 +1088,12 @@ impl MkvLazy {
             }
         };
         let end = end.min(self.cues.duration);
-        let mut r = reader(counters, file);
+        // One read of the window serves the parse, the end-key peek and the
+        // segment's frames (and the second parse of a late start).
+        let mut r = FrameWindowReader {
+            kept: Some(WindowBytes::new(MAX_WINDOW_READ_BYTES)),
+            ..reader(counters, file)
+        };
         let mut read = |start| {
             crate::mkv::Demuxer
                 .read_cue_window(
@@ -1081,6 +1132,7 @@ impl MkvLazy {
             read_from = times[i - 1];
             window = read(read_from)?;
         }
+        let bytes = r.kept.take().filter(|b| !b.is_empty());
         // The planner reads every cluster up to the first cue at or after
         // `end`: those clusters are parsed whole, so the harvest is complete
         // for the raw range from the start cue to that cue.
@@ -1153,7 +1205,7 @@ impl MkvLazy {
             key_start_ms: keys.start,
             key_end_ms: keys.end,
         };
-        Ok((segment, found))
+        Ok((segment, found, bytes))
     }
 }
 
@@ -1168,6 +1220,13 @@ fn grid_ms(raw: u64, offset: i64, scale: u32) -> u64 {
 /// end key cues: where the whole-file key-frame grid bounds the same segment.
 /// `None` when the window holds no such key (`start_ms` and `end_ms` were not
 /// key cue times); `key_end_ms` is also `None` for a window to the end.
+/// A window read: its frames and, while kept, the file bytes it read.
+#[derive(Clone, Debug)]
+pub struct LazyWindow {
+    pub segment: Arc<CueSegment>,
+    pub bytes: Option<Arc<WindowBytes>>,
+}
+
 #[derive(Debug, Default)]
 pub struct CueSegment {
     pub tracks: Vec<media::Track>,
@@ -1324,6 +1383,66 @@ mod harvest_tests {
         let keys = KeyBounds::of(&raw, 0, 0, Some(1000), Some(2000), true).unwrap();
         assert_eq!((keys.start, keys.end), (Some(1000), Some(1040)));
     }
+    fn window(bytes: usize) -> LazyWindow {
+        let mut kept = WindowBytes::new(usize::MAX);
+        kept.add(0, &vec![0; bytes]);
+        LazyWindow {
+            segment: Arc::new(CueSegment::default()),
+            bytes: Some(Arc::new(kept)),
+        }
+    }
+
+    /// The kept bytes count in the memory of the windows; the newest window
+    /// keeps its bytes first, older ones lose theirs past the limit, and a
+    /// window over the limit alone keeps none (its read served them).
+    #[test]
+    fn kept_window_bytes_stay_in_the_limit() {
+        let kept = |s: &WindowState| -> Vec<usize> {
+            let lens = s.recent.iter();
+            lens.map(|(_, w)| w.bytes.as_ref().map_or(0, |b| b.len()))
+                .collect()
+        };
+        let mut s = WindowState::default();
+        s.keep((0, Some(1)), window(40), 100);
+        s.keep((1, Some(2)), window(50), 100);
+        assert_eq!(kept(&s), [50, 40]);
+        assert_eq!(s.mem_bytes(), 90);
+        s.keep((2, Some(3)), window(30), 100);
+        assert_eq!(kept(&s), [30, 50, 0]);
+        assert_eq!(s.mem_bytes(), 80);
+        s.keep((3, Some(4)), window(101), 100);
+        assert_eq!(kept(&s), [0, 30, 50, 0]);
+        s.keep((4, Some(5)), window(10), 100);
+        assert_eq!(kept(&s), [10, 0, 30, 50]);
+        assert_eq!(s.mem_bytes(), 90);
+        // The windows past `RECENT_WINDOWS` go with their bytes.
+        s.keep((5, Some(6)), window(10), 100);
+        assert_eq!(kept(&s), [10, 10, 0, 30]);
+    }
+
+    /// Kept spans merge where they touch; a read past the limit keeps
+    /// nothing.
+    #[test]
+    fn window_bytes_spans() {
+        let mut b = WindowBytes::new(10);
+        b.add(4, b"ef");
+        b.add(0, b"ab");
+        assert_eq!(b.get(0, 2), Some(&b"ab"[..]));
+        assert_eq!(b.get(1, 3), None);
+        assert_eq!(b.next_start(2), Some(4));
+        b.add(2, b"cd");
+        assert_eq!(b.spans.len(), 1);
+        assert_eq!(b.get(1, 6), Some(&b"bcdef"[..]));
+        assert_eq!(b.len(), 6);
+        b.add(8, b"ij");
+        b.add(6, b"gh");
+        assert_eq!((b.spans.len(), b.get(0, 10)), (1, Some(&b"abcdefghij"[..])));
+        b.add(10, b"k");
+        assert!(b.is_empty() && b.get(0, 1).is_none());
+        b.add(20, b"x");
+        assert!(b.is_empty());
+    }
+
     #[test]
     fn gap_from_the_start_of_the_file() {
         let tl = LazyTimeline {
