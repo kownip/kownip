@@ -167,6 +167,7 @@ async fn env() -> Env {
             rss: true,
         },
         &Secret::new("k"),
+        Some(true),
         Timestamp::now(),
     )
     .await
@@ -743,7 +744,7 @@ async fn a_release_search_refresh_asks_the_indexer_again() {
     let mut settings = env.acq.get_indexer("i1").await.unwrap().row.settings;
     settings.cache_minutes = 30;
     env.acq
-        .update_indexer("i1", &settings, None, Timestamp::now())
+        .update_indexer("i1", &settings, None, Some(true), Timestamp::now())
         .await
         .unwrap();
     env.list(&["The.Movie.2021.720p.WEB-DL.H.264-GRP"]);
@@ -1247,7 +1248,7 @@ impl Env {
         let mut s = self.acq.get_indexer("i1").await.unwrap().row.settings;
         s.tags = tags.iter().map(|t| t.to_string()).collect();
         self.acq
-            .update_indexer("i1", &s, None, Timestamp::now())
+            .update_indexer("i1", &s, None, Some(true), Timestamp::now())
             .await
             .unwrap();
     }
@@ -1415,7 +1416,7 @@ async fn a_manual_grab_for_a_title_needs_a_client_its_tags_allow() {
     let mut s = env.acq.get_indexer("i1").await.unwrap().row.settings;
     s.download_client_id = Some("c1".into());
     env.acq
-        .update_indexer("i1", &s, None, Timestamp::now())
+        .update_indexer("i1", &s, None, Some(true), Timestamp::now())
         .await
         .unwrap();
     let (status, body) = call_with(

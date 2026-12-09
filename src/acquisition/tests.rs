@@ -168,11 +168,23 @@ async fn a_search_merges_judges_and_ranks_every_indexer() {
     let key = Secret::new("k");
     let now = Timestamp::now();
     s.indexers
-        .create_indexer("i1", &settings("Usenet", "newznab", &nzb.url()), &key, now)
+        .create_indexer(
+            "i1",
+            &settings("Usenet", "newznab", &nzb.url()),
+            &key,
+            Some(true),
+            now,
+        )
         .await
         .unwrap();
     s.indexers
-        .create_indexer("i2", &settings("Tracker", "torznab", &tor.url()), &key, now)
+        .create_indexer(
+            "i2",
+            &settings("Tracker", "torznab", &tor.url()),
+            &key,
+            Some(true),
+            now,
+        )
         .await
         .unwrap();
     s.indexers
@@ -180,6 +192,7 @@ async fn a_search_merges_judges_and_ranks_every_indexer() {
             "i3",
             &settings("Down", "newznab", &format!("http://127.0.0.1:{down}")),
             &key,
+            Some(true),
             now,
         )
         .await
@@ -187,7 +200,7 @@ async fn a_search_merges_judges_and_ranks_every_indexer() {
     let mut disabled = settings("Off", "newznab", &off.url());
     disabled.enable_interactive_search = false;
     s.indexers
-        .create_indexer("i4", &disabled, &key, now)
+        .create_indexer("i4", &disabled, &key, Some(true), now)
         .await
         .unwrap();
 
@@ -270,7 +283,13 @@ async fn an_automatic_search_asks_only_automatic_indexers() {
     let mut manual_only = settings("Manual", "newznab", &nzb.url());
     manual_only.enable_automatic_search = false;
     s.indexers
-        .create_indexer("i1", &manual_only, &Secret::new("k"), Timestamp::now())
+        .create_indexer(
+            "i1",
+            &manual_only,
+            &Secret::new("k"),
+            Some(true),
+            Timestamp::now(),
+        )
         .await
         .unwrap();
     let mut input = movie_input();
@@ -388,6 +407,7 @@ mod grabs {
                 "i1",
                 &settings("Indexer", "newznab", &fake.url()),
                 &Secret::new("key"),
+                Some(true),
                 Timestamp::now(),
             )
             .await
@@ -1852,6 +1872,7 @@ mod imports {
                 "i1",
                 &settings("Usenet", "newznab", &nzb.url()),
                 &Secret::new("k"),
+                Some(true),
                 Timestamp::now(),
             )
             .await
@@ -2719,6 +2740,7 @@ mod request_flow {
                 "i1",
                 &settings("Feed", "newznab", &fake.url()),
                 &Secret::new("k"),
+                Some(true),
                 Timestamp::now(),
             )
             .await
@@ -3254,6 +3276,7 @@ mod request_flow {
                 "i2",
                 &settings("Broken", "newznab", &other.url()),
                 &Secret::new("k"),
+                Some(true),
                 Timestamp::now(),
             )
             .await
@@ -3356,7 +3379,7 @@ mod request_flow {
         let mut indexer = store.get_indexer("i1").await.unwrap().row.settings;
         indexer.tags = vec!["kids".into()];
         store
-            .update_indexer("i1", &indexer, None, Timestamp::now())
+            .update_indexer("i1", &indexer, None, Some(true), Timestamp::now())
             .await
             .unwrap();
         // The film is not in the library yet: it has no tags, so the tagged

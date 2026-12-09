@@ -293,7 +293,7 @@ impl Searcher {
         if left == Some(0) {
             return limited;
         }
-        let feed = settings.feed(&indexer.row.secret);
+        let feed = settings.feed(&indexer.row.secret, indexer.base_local == Some(true));
         let caps: Caps = match &indexer.caps {
             Some(caps) => caps.clone(),
             None => {

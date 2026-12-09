@@ -10,9 +10,10 @@
 //! request. Redirects are followed here, one hop at a time, each checked the
 //! same way.
 //!
-//! One exception: the host and port of the base URL the admin typed for the
-//! indexer (a home Prowlarr on the LAN is normal). Download clients the admin
-//! configured do not use this client at all.
+//! One exception: the origin of the base URL the admin typed for the
+//! indexer, when that base is on the local network (a home Prowlarr on the
+//! LAN is normal); see [`Trusted`]. Download clients the admin configured do
+//! not use this client at all.
 
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
@@ -22,6 +23,9 @@ use thiserror::Error;
 
 /// The most redirects one fetch follows.
 pub const MAX_REDIRECTS: usize = 10;
+
+/// How long deciding whether a base URL is local waits for DNS.
+const LOOKUP_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// Whether moss refuses to connect to `ip` for an indexer.
 ///
@@ -100,30 +104,49 @@ fn embedded_v4(ip: Ipv6Addr) -> Vec<Ipv4Addr> {
     }
 }
 
-/// The host and port of the base URL the admin typed for an indexer: the
-/// one place an indexer fetch may reach on the local network.
+/// The origin (scheme, host and port) of the base URL the admin typed for an
+/// indexer, and whether that base is on the local network.
+///
+/// Only a local base is an exception to the address rule: it was local when
+/// the admin saved or tested the indexer (an IP literal that is local, or a
+/// name that resolved only to local addresses), so the admin chose a local
+/// server. A base with a public name always goes through the checked
+/// client: if its name later points to a local address, the fetch is
+/// refused until the admin saves or tests the indexer again.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Trusted {
+    scheme: String,
     host: String,
     port: u16,
+    local: bool,
 }
 
 impl Trusted {
-    /// The host and port of `base_url`, if it is an `http(s)` URL.
-    pub fn of_base_url(base_url: &str) -> Option<Trusted> {
+    /// The origin of `base_url`, if it is an `http(s)` URL; `local` is what
+    /// the last save or test found ([`Outbound::base_is_local`]).
+    pub fn of_base_url(base_url: &str, local: bool) -> Option<Trusted> {
         let url = url::Url::parse(base_url.trim()).ok()?;
         if !matches!(url.scheme(), "http" | "https") {
             return None;
         }
         Some(Trusted {
+            scheme: url.scheme().to_string(),
             host: url.host_str()?.to_ascii_lowercase(),
             port: url.port_or_known_default()?,
+            local,
         })
     }
 
-    fn matches(&self, url: &url::Url) -> bool {
+    fn same_host(&self, url: &url::Url) -> bool {
         url.host_str()
             .is_some_and(|h| h.eq_ignore_ascii_case(&self.host))
+    }
+
+    /// Whether `url` is on this origin and the origin is a local base.
+    fn admits(&self, url: &url::Url) -> bool {
+        self.local
+            && url.scheme() == self.scheme
+            && self.same_host(url)
             && url.port_or_known_default() == Some(self.port)
     }
 }
@@ -135,9 +158,16 @@ pub enum OutboundError {
     #[error("the link is not an http or https URL")]
     BadUrl,
     /// The address is on the local network (or another refused class) and
-    /// is not the indexer's own base URL.
+    /// is not the indexer's own local base URL.
     #[error("the link points to a local network address ({0}), which is not allowed")]
     Refused(String),
+    /// The indexer's base URL has a name that was public when the indexer
+    /// was saved or tested and now points to a local address.
+    #[error(
+        "the indexer's address {0} now points to the local network; \
+         save or test the indexer again to allow a local server"
+    )]
+    BaseNowLocal(String),
     /// More than [`MAX_REDIRECTS`] redirects.
     #[error("too many redirects")]
     TooManyRedirects,
@@ -171,11 +201,12 @@ impl Lookup for SystemLookup {
     }
 }
 
-/// The resolver of the guarded client: it hands reqwest only the allowed
-/// addresses, so reqwest connects to an address that was checked.
+/// The resolver of both clients. With `filter`, it hands reqwest only the
+/// allowed addresses, so reqwest connects to an address that was checked.
 #[derive(Clone)]
 struct GuardResolver {
     lookup: Arc<dyn Lookup>,
+    filter: bool,
     /// Addresses tests treat as public (a stub server on loopback).
     #[cfg(test)]
     pretend_public: Vec<IpAddr>,
@@ -199,7 +230,7 @@ impl reqwest::dns::Resolve for GuardResolver {
             let found = this.lookup.lookup(&host).await?;
             let allowed: Vec<SocketAddr> = found
                 .into_iter()
-                .filter(|ip| !this.refused(*ip))
+                .filter(|ip| !this.filter || !this.refused(*ip))
                 .map(|ip| SocketAddr::new(ip, 0))
                 .collect();
             if allowed.is_empty() {
@@ -213,12 +244,13 @@ impl reqwest::dns::Resolve for GuardResolver {
 /// The HTTP client for indexer-given addresses. Cheap to clone.
 #[derive(Clone)]
 pub struct Outbound {
-    /// Every address but the indexer's base URL: refuses local addresses.
-    /// It sends no request through an environment proxy, because a proxy
-    /// would connect to the target itself, past the check.
+    /// Every address but a local base URL: refuses local addresses. It
+    /// sends no request through an environment proxy, because a proxy would
+    /// connect to the target itself, past the check.
     guarded: reqwest::Client,
-    /// The base URL the admin typed: any address, as the admin chose it.
+    /// A local base URL the admin typed: any address, as the admin chose it.
     trusted: reqwest::Client,
+    resolver: GuardResolver,
 }
 
 impl Default for Outbound {
@@ -234,6 +266,7 @@ impl Outbound {
     pub fn new() -> Outbound {
         Outbound::build(GuardResolver {
             lookup: Arc::new(SystemLookup),
+            filter: true,
             #[cfg(test)]
             pretend_public: Vec::new(),
         })
@@ -246,6 +279,7 @@ impl Outbound {
     pub fn with_lookup(lookup: Arc<dyn Lookup>, pretend_public: Vec<IpAddr>) -> Outbound {
         Outbound::build(GuardResolver {
             lookup,
+            filter: true,
             pretend_public,
         })
     }
@@ -255,16 +289,48 @@ impl Outbound {
             .user_agent(crate::USER_AGENT)
             .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
-            .dns_resolver(Arc::new(resolver))
+            .dns_resolver(Arc::new(resolver.clone()))
             .build()
             // A default client would have no address check: never fall back.
             .expect("indexer outbound: cannot build the checked HTTP client (TLS setup failed)");
+        let plain = GuardResolver {
+            filter: false,
+            ..resolver.clone()
+        };
         let trusted = reqwest::Client::builder()
             .user_agent(crate::USER_AGENT)
             .redirect(reqwest::redirect::Policy::none())
+            .dns_resolver(Arc::new(plain))
             .build()
             .expect("indexer outbound: cannot build the HTTP client (TLS setup failed)");
-        Outbound { guarded, trusted }
+        Outbound {
+            guarded,
+            trusted,
+            resolver,
+        }
+    }
+
+    /// Whether `base_url` is on the local network: an IP literal that is
+    /// refused by the address rule, or a name whose every address is. A name
+    /// that resolves to any public address is not. `None` when the name does
+    /// not resolve (in [`LOOKUP_TIMEOUT`]): undecided, so treated as public.
+    /// Decided when an indexer is saved or tested, and stored.
+    pub async fn base_is_local(&self, base_url: &str) -> Option<bool> {
+        let url = url::Url::parse(base_url.trim()).ok()?;
+        match url.host()? {
+            url::Host::Ipv4(ip) => Some(is_refused(IpAddr::V4(ip))),
+            url::Host::Ipv6(ip) => Some(is_refused(IpAddr::V6(ip))),
+            url::Host::Domain(name) => {
+                let found = tokio::time::timeout(LOOKUP_TIMEOUT, self.resolver.lookup.lookup(name))
+                    .await
+                    .ok()?
+                    .ok()?;
+                if found.is_empty() {
+                    return None;
+                }
+                Some(found.iter().all(|ip| self.resolver.refused(*ip)))
+            }
+        }
     }
 
     /// GETs `url`, following up to [`MAX_REDIRECTS`] redirects, each hop
@@ -308,7 +374,12 @@ impl Outbound {
             return Err(OutboundError::BadUrl);
         }
         let host = url.host().ok_or(OutboundError::BadUrl)?;
-        let client = if trusted.is_some_and(|t| t.matches(url)) {
+        // A refusal on the host of a base that was public when saved.
+        let refused = |name: String| match trusted {
+            Some(t) if !t.local && t.same_host(url) => OutboundError::BaseNowLocal(name),
+            _ => OutboundError::Refused(name),
+        };
+        let client = if trusted.is_some_and(|t| t.admits(url)) {
             &self.trusted
         } else {
             let literal = match host {
@@ -317,7 +388,7 @@ impl Outbound {
                 url::Host::Domain(_) => None,
             };
             if literal.is_some_and(is_refused) {
-                return Err(OutboundError::Refused(host.to_string()));
+                return Err(refused(host.to_string()));
             }
             &self.guarded
         };
@@ -327,7 +398,7 @@ impl Outbound {
         }
         request.send().await.map_err(|e| {
             if let Some(name) = refused_name(&e) {
-                OutboundError::Refused(name)
+                refused(name)
             } else {
                 OutboundError::Request(e.without_url().to_string())
             }

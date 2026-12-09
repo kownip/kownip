@@ -63,6 +63,9 @@ pub struct StoredIndexer {
     pub row: Stored<IndexerSettings>,
     /// The last caps answer, if one was read.
     pub caps: Option<Caps>,
+    /// Whether the base URL was on the local network when last saved or
+    /// tested; `None` when that could not be decided (treated as public).
+    pub base_local: Option<bool>,
 }
 
 /// A stored mapping.
@@ -96,7 +99,7 @@ impl Table {
     /// The columns past the shared layout that a read selects.
     fn extra_columns(self) -> &'static str {
         match self {
-            Table::Indexers => ", caps",
+            Table::Indexers => ", caps, base_local",
             Table::Clients => "",
         }
     }
@@ -158,7 +161,11 @@ fn scan_indexer(row: &Row, key: Option<&SealingKey>) -> Result<StoredIndexer, Er
     let caps: Option<String> = row.get("caps")?;
     // Caps that no longer read (an older layout) count as never read.
     let caps = caps.and_then(|c| serde_json::from_str(&c).ok());
-    Ok(StoredIndexer { row: stored, caps })
+    Ok(StoredIndexer {
+        row: stored,
+        caps,
+        base_local: row.get("base_local")?,
+    })
 }
 
 fn scan_mapping(row: &Row) -> Result<StoredMapping, Error> {
@@ -332,21 +339,25 @@ impl Store {
         id: &str,
         settings: &IndexerSettings,
         secret: &Secret,
+        base_local: Option<bool>,
         now: Timestamp,
     ) -> Result<StoredIndexer, Error> {
         self.insert(Table::Indexers, id, &settings.name, settings, secret, now)
             .await?;
+        self.set_base_local(id, base_local).await?;
         self.get_indexer(id).await
     }
 
     /// Replaces an indexer's settings, and its key when `secret` is `Some`.
     /// A change of base URL, API path or key drops the stored caps: they
-    /// may belong to another server.
+    /// may belong to another server. `base_local` is decided anew on every
+    /// save.
     pub async fn update_indexer(
         &self,
         id: &str,
         settings: &IndexerSettings,
         secret: Option<&Secret>,
+        base_local: Option<bool>,
         now: Timestamp,
     ) -> Result<StoredIndexer, Error> {
         let old = self.get_indexer(id).await?;
@@ -364,6 +375,7 @@ impl Store {
             now,
         )
         .await?;
+        self.set_base_local(id, base_local).await?;
         self.get_indexer(id).await
     }
 
@@ -376,6 +388,41 @@ impl Store {
             .bind(id)
             .execute(&self.db)
             .await?;
+        Ok(())
+    }
+
+    /// Stores whether an indexer's base URL is on the local network.
+    pub async fn set_base_local(&self, id: &str, local: Option<bool>) -> Result<(), Error> {
+        self.db
+            .query("UPDATE indexers SET base_local = ? WHERE id = ?")
+            .bind(local)
+            .bind(id)
+            .execute(&self.db)
+            .await?;
+        Ok(())
+    }
+
+    /// Decides, for each indexer not decided yet, whether its base URL is
+    /// on the local network (an indexer saved by an older moss, or whose
+    /// name did not resolve when saved). Run at start. A name that still
+    /// does not resolve stays undecided, and so is treated as public.
+    pub async fn settle_base_local(&self, http: &crate::indexer::Outbound) -> Result<(), Error> {
+        let rows = self
+            .db
+            .query("SELECT id, body FROM indexers WHERE base_local IS NULL")
+            .fetch_all(&self.db)
+            .await?;
+        for row in rows {
+            let id: String = row.get("id")?;
+            let body: String = row.get("body")?;
+            let Ok(settings) = serde_json::from_str::<IndexerSettings>(&body) else {
+                continue;
+            };
+            let local = http.base_is_local(&settings.base_url).await;
+            if local.is_some() {
+                self.set_base_local(&id, local).await?;
+            }
+        }
         Ok(())
     }
 

@@ -3017,3 +3017,69 @@ async fn an_on_demand_builtin_torrent_test_reports_no_folder() {
     assert_eq!(result["ok"], true, "{result}");
     assert_eq!(result["output_dirs"], json!([]), "{result}");
 }
+
+#[tokio::test]
+async fn saving_or_testing_an_indexer_decides_whether_its_base_is_local() {
+    let fake = FakeHttp::start(indexer_responder).await;
+    let (app, db) = app().await;
+    let store = Store::new(db.db().clone());
+
+    // Saved on a loopback address: a local base.
+    let id = fake_indexer(&app, &fake).await;
+    assert_eq!(store.get_indexer(&id).await.unwrap().base_local, Some(true));
+
+    // Moved to a name that does not resolve: undecided (treated as public).
+    let uri = format!("/api/v1/admin/indexers/{id}");
+    let mut moved = indexer("Fake", "https://nowhere.invalid");
+    moved.as_object_mut().unwrap().remove("api_key");
+    let (status, _) = call(&app, Method::PUT, &uri, Some(moved), ADMIN).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(store.get_indexer(&id).await.unwrap().base_local, None);
+
+    // A test of the saved indexer decides it again and stores it.
+    store.set_base_local(&id, Some(false)).await.unwrap();
+    let mut back = indexer("Fake", &fake.url());
+    back.as_object_mut().unwrap().remove("api_key");
+    let (_, _) = call(&app, Method::PUT, &uri, Some(back.clone()), ADMIN).await;
+    store.set_base_local(&id, Some(false)).await.unwrap();
+    back["id"] = json!(id);
+    let (_, result) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/indexer-tests",
+        Some(back),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(store.get_indexer(&id).await.unwrap().base_local, Some(true));
+}
+
+#[tokio::test]
+async fn indexers_from_an_older_moss_are_decided_once_at_start() {
+    let (_app, db) = app().await;
+    let store = Store::new(db.db().clone());
+    let input: IndexerInput =
+        serde_json::from_value(indexer("Old", "http://127.0.0.1:9696")).unwrap();
+    let (mut settings, _) = input.check().unwrap();
+    store
+        .create_indexer("i1", &settings, &Default::default(), None, Timestamp::now())
+        .await
+        .unwrap();
+    settings.name = "Gone".into();
+    settings.base_url = "https://nowhere.invalid".into();
+    store
+        .create_indexer("i2", &settings, &Default::default(), None, Timestamp::now())
+        .await
+        .unwrap();
+    store
+        .settle_base_local(&crate::indexer::Outbound::new())
+        .await
+        .unwrap();
+    assert_eq!(
+        store.get_indexer("i1").await.unwrap().base_local,
+        Some(true)
+    );
+    // Still undecided: tried again at the next start.
+    assert_eq!(store.get_indexer("i2").await.unwrap().base_local, None);
+}

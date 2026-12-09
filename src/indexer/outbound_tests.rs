@@ -273,7 +273,7 @@ async fn the_admins_base_url_on_loopback_is_allowed() {
     .await;
     let out = outbound();
     let base = format!("http://127.0.0.1:{}", s.port);
-    let trusted = Trusted::of_base_url(&base).unwrap();
+    let trusted = Trusted::of_base_url(&base, true).unwrap();
     for path in ["/api?t=caps", "/get/1"] {
         let response = out
             .get(&format!("{base}{path}"), Some(&trusted), WAIT, None)
@@ -293,7 +293,7 @@ async fn the_exception_is_the_base_urls_host_and_port_only() {
     )])
     .await;
     let out = outbound();
-    let trusted = Trusted::of_base_url(&format!("http://127.0.0.1:{}/", base.port)).unwrap();
+    let trusted = Trusted::of_base_url(&format!("http://127.0.0.1:{}/", base.port), true).unwrap();
     let err = out
         .get(
             &format!("http://127.0.0.1:{}/jump", base.port),
@@ -327,7 +327,7 @@ async fn a_redirect_to_a_magnet_link_is_the_answer() {
     )])
     .await;
     let out = outbound();
-    let trusted = Trusted::of_base_url(&format!("http://127.0.0.1:{}", s.port)).unwrap();
+    let trusted = Trusted::of_base_url(&format!("http://127.0.0.1:{}", s.port), true).unwrap();
     let response = out
         .get(
             &format!("http://127.0.0.1:{}/t", s.port),
@@ -348,7 +348,7 @@ async fn a_redirect_to_a_magnet_link_is_the_answer() {
 async fn a_redirect_loop_stops() {
     let s = stub(vec![("/loop", StatusCode::FOUND, Some("/loop".into()))]).await;
     let out = outbound();
-    let trusted = Trusted::of_base_url(&format!("http://127.0.0.1:{}", s.port)).unwrap();
+    let trusted = Trusted::of_base_url(&format!("http://127.0.0.1:{}", s.port), true).unwrap();
     let err = out
         .get(
             &format!("http://127.0.0.1:{}/loop", s.port),
@@ -371,4 +371,111 @@ async fn the_production_client_carries_the_address_check() {
         .await
         .unwrap_err();
     assert_eq!(err, OutboundError::Refused("localhost".into()));
+}
+
+#[tokio::test]
+async fn a_base_is_local_by_its_addresses_not_its_name() {
+    let table = Table(HashMap::from([
+        ("lan.test", vec![ip("10.0.0.5")]),
+        ("both.test", vec![ip("8.8.8.8"), ip("10.0.0.5")]),
+        ("public.test", vec![ip("8.8.8.8")]),
+    ]));
+    let out = Outbound::with_lookup(Arc::new(table), Vec::new());
+    for (base, local) in [
+        ("http://127.0.0.1:9696", Some(true)),
+        ("http://[::1]:9696", Some(true)),
+        ("http://192.168.1.2/prowlarr/1", Some(true)),
+        ("https://8.8.8.8", Some(false)),
+        ("http://lan.test:9696", Some(true)),
+        // One public address: the name is public, so it is checked.
+        ("http://both.test", Some(false)),
+        ("https://public.test", Some(false)),
+        // Does not resolve: undecided, treated as public.
+        ("https://nowhere.test", None),
+        ("not a url", None),
+    ] {
+        assert_eq!(out.base_is_local(base).await, local, "{base}");
+    }
+}
+
+#[tokio::test]
+async fn a_public_base_that_turns_local_is_refused_until_tested_again() {
+    let s = stub(vec![("/api", StatusCode::OK, None)]).await;
+    // `indexer.test` resolves to the stub on loopback, first treated as a
+    // public address.
+    let table = || {
+        Arc::new(Table(HashMap::from([(
+            "indexer.test",
+            vec![ip("127.0.0.1")],
+        )])))
+    };
+    let before = Outbound::with_lookup(table(), vec![ip("127.0.0.1")]);
+    let base = format!("http://indexer.test:{}", s.port);
+    let url = format!("{base}/api");
+
+    // Saved while public: fetched through the checked client.
+    let saved = before.base_is_local(&base).await;
+    assert_eq!(saved, Some(false));
+    let trusted = Trusted::of_base_url(&base, saved == Some(true)).unwrap();
+    let response = before.get(&url, Some(&trusted), WAIT, None).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+
+    // Its DNS now points to the local network (a new client: no pooled
+    // connection from before): refused, with advice.
+    let out = Outbound::with_lookup(table(), Vec::new());
+    let err = out.get(&url, Some(&trusted), WAIT, None).await.unwrap_err();
+    assert_eq!(err, OutboundError::BaseNowLocal("indexer.test".into()));
+    assert!(err.to_string().contains("save or test the indexer again"));
+    assert_eq!(s.seen().len(), 1, "the local address was not reached");
+
+    // The admin tests it again: now a local base, allowed.
+    let tested = out.base_is_local(&base).await;
+    assert_eq!(tested, Some(true));
+    let trusted = Trusted::of_base_url(&base, true).unwrap();
+    let response = out.get(&url, Some(&trusted), WAIT, None).await.unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_local_base_that_turns_public_is_still_fetched() {
+    // Saved while local; its name now gives a (pretend) public address.
+    // The trusted client reaches it as before: the admin chose this server.
+    let s = stub(vec![("/api", StatusCode::OK, None)]).await;
+    let table = Table(HashMap::from([("indexer.test", vec![ip("127.0.0.1")])]));
+    let out = Outbound::with_lookup(Arc::new(table), vec![ip("127.0.0.1")]);
+    let base = format!("http://indexer.test:{}", s.port);
+    let trusted = Trusted::of_base_url(&base, true).unwrap();
+    let response = out
+        .get(&format!("{base}/api"), Some(&trusted), WAIT, None)
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    // A test now finds it public, and it stays reachable through the
+    // checked client.
+    assert_eq!(out.base_is_local(&base).await, Some(false));
+    let trusted = Trusted::of_base_url(&base, false).unwrap();
+    let response = out
+        .get(&format!("{base}/api"), Some(&trusted), WAIT, None)
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+}
+
+#[tokio::test]
+async fn a_public_name_base_never_gets_the_exception() {
+    // The old rule trusted the base by its name: a hostile indexer could
+    // point its own name at the metadata address and be fetched. Saved
+    // public, it goes through the checked client and is refused.
+    let out = outbound();
+    let trusted = Trusted::of_base_url("http://metadata.test", false).unwrap();
+    let err = out
+        .get(
+            "http://metadata.test/latest/meta-data/",
+            Some(&trusted),
+            WAIT,
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert_eq!(err, OutboundError::BaseNowLocal("metadata.test".into()));
 }

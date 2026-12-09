@@ -777,12 +777,14 @@ async fn create_indexer(
     let input: IndexerInput = api::decode_json(request).await?;
     let (settings, secret) = input.check()?;
     h.check_pinned_client(&settings).await?;
+    let base_local = h.indexer_http.base_is_local(&settings.base_url).await;
     let stored = h
         .store
         .create_indexer(
             &crate::catalog::new_id(),
             &settings,
             &secret.unwrap_or_default(),
+            base_local,
             Timestamp::now(),
         )
         .await
@@ -810,9 +812,16 @@ async fn put_indexer(
     let input: IndexerInput = api::decode_json(request).await?;
     let (settings, secret) = input.check()?;
     h.check_pinned_client(&settings).await?;
+    let base_local = h.indexer_http.base_is_local(&settings.base_url).await;
     let stored = h
         .store
-        .update_indexer(&id, &settings, secret.as_ref(), Timestamp::now())
+        .update_indexer(
+            &id,
+            &settings,
+            secret.as_ref(),
+            base_local,
+            Timestamp::now(),
+        )
         .await
         .map_err(lookup_error("indexer", &id, INDEXER_TAKEN))?;
     h.indexer_response(StatusCode::OK, &stored).await
@@ -862,7 +871,20 @@ async fn test_indexer(
     let secret = secret
         .or_else(|| saved.as_ref().map(|s| s.row.secret.clone()))
         .unwrap_or_default();
-    match indexer::fetch_caps(&h.indexer_http, &settings.feed(&secret)).await {
+    // Decided afresh: a test is how an admin allows a base whose name now
+    // points to the local network.
+    let base_local = h.indexer_http.base_is_local(&settings.base_url).await;
+    if let Some(saved) = saved
+        .as_ref()
+        .filter(|s| s.row.settings.base_url == settings.base_url)
+    {
+        h.store
+            .set_base_local(&saved.row.id, base_local)
+            .await
+            .map_err(map_error(INDEXER_TAKEN))?;
+    }
+    let feed = settings.feed(&secret, base_local == Some(true));
+    match indexer::fetch_caps(&h.indexer_http, &feed).await {
         Ok(caps) => {
             // Keep the caps when they belong to the saved indexer as it
             // is stored (same server and key).

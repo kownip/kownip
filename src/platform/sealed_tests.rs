@@ -140,6 +140,7 @@ async fn the_store_keeps_secrets_sealed_and_reads_them_back() {
             "i1",
             &indexer_settings("One"),
             &Secret::new(KEY),
+            Some(true),
             Timestamp::now(),
         )
         .await
@@ -166,6 +167,7 @@ async fn a_store_without_a_key_refuses_sealed_values() {
             "i1",
             &indexer_settings("One"),
             &Secret::new(KEY),
+            Some(true),
             Timestamp::now(),
         )
         .await
@@ -189,6 +191,7 @@ async fn the_first_start_creates_the_key_and_seals_old_plain_values() {
             "i1",
             &indexer_settings("One"),
             &Secret::new(""),
+            Some(true),
             Timestamp::now(),
         )
         .await
@@ -198,6 +201,7 @@ async fn the_first_start_creates_the_key_and_seals_old_plain_values() {
             "i2",
             &indexer_settings("Two"),
             &Secret::new(""),
+            Some(true),
             Timestamp::now(),
         )
         .await

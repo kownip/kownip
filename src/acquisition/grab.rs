@@ -727,8 +727,12 @@ impl Grabber {
                 GrabError::BadRelease("the download link is not http or https".into()).into(),
             );
         }
-        let trusted =
-            indexer.and_then(|i| crate::indexer::Trusted::of_base_url(&i.row.settings.base_url));
+        let trusted = indexer.and_then(|i| {
+            crate::indexer::Trusted::of_base_url(
+                &i.row.settings.base_url,
+                i.base_local == Some(true),
+            )
+        });
         let response = self
             .fetch_http
             .get(url, trusted.as_ref(), FETCH_TIMEOUT, None)

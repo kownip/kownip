@@ -118,7 +118,13 @@ async fn setup() -> Setup {
         rss: true,
     };
     clients
-        .create_indexer("i1", &indexer, &Secret::new("k"), Timestamp::now())
+        .create_indexer(
+            "i1",
+            &indexer,
+            &Secret::new("k"),
+            Some(true),
+            Timestamp::now(),
+        )
         .await
         .unwrap();
     clients

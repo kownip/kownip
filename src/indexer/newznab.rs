@@ -33,6 +33,9 @@ pub struct Feed {
     /// Extra query text added to every request (`attrs=poster`), without the
     /// leading `&`.
     pub extra_query: Option<String>,
+    /// Whether the base URL was on the local network when the indexer was
+    /// saved or tested: only then may its fetches reach the local network.
+    pub base_local: bool,
 }
 
 /// What to ask an indexer.

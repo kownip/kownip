@@ -264,6 +264,8 @@ fn feed() -> Feed {
         api_key: Secret::new("k3y"),
         categories: vec![2000, 2040],
         extra_query: None,
+        // The tests point the base URL at a stub on loopback.
+        base_local: true,
     }
 }
 

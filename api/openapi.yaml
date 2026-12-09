@@ -15301,8 +15301,11 @@ components:
           enum: [connect, address_refused, auth, http, limited, bad_answer, refused, too_large, unsupported]
           description: |
             `address_refused`: the indexer, or a redirect from it, points to a
-            local network address (loopback, private, link-local) other than
-            the host and port of the indexer's own base URL.
+            local network address (loopback, private, link-local). Only a base
+            URL that was on the local network when the indexer was saved or
+            tested may reach it (scheme, host and port). A base whose name was
+            public and now points to the local network is refused until the
+            indexer is saved or tested again; the message says so.
         message: { type: string }
     IndexerTestResult:
       type: object

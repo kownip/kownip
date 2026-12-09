@@ -80,7 +80,7 @@ pub fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<u64> {
 }
 
 async fn fetch(http: &Outbound, feed: &Feed, url: &str) -> Result<String, FetchError> {
-    let trusted = Trusted::of_base_url(&feed.base_url);
+    let trusted = Trusted::of_base_url(&feed.base_url, feed.base_local);
     let response = http
         .get(
             url,
@@ -90,7 +90,9 @@ async fn fetch(http: &Outbound, feed: &Feed, url: &str) -> Result<String, FetchE
         )
         .await
         .map_err(|e| match e {
-            OutboundError::Refused(_) => FetchError::AddressRefused(e.to_string()),
+            OutboundError::Refused(_) | OutboundError::BaseNowLocal(_) => {
+                FetchError::AddressRefused(e.to_string())
+            }
             OutboundError::BadUrl => FetchError::Url(UrlError::BadBaseUrl),
             e => FetchError::Connect(e.to_string()),
         })?;
