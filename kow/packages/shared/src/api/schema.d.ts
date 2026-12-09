@@ -5633,6 +5633,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/reauthenticate": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Confirm who you are on the current session
+         * @description Proves again that the signed-in user holds the account, and records it
+         *     as a fresh sign-in on the session that made the request (no new
+         *     session, no new cookie). Send `password`, or a passkey: start a
+         *     ceremony with `startPasskeySignIn` and send its `ceremony_id` and the
+         *     `credential` from `navigator.credentials.get()`. The passkey must be
+         *     the caller's own. Operations that need a recent sign-in (adding a
+         *     passkey) answer 403 `recent_sign_in_required` until then. A wrong
+         *     password counts toward the same limiter as `changePassword` (429
+         *     `too_many_attempts`).
+         */
+        post: operations["reauthenticate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/passkeys/register/start": {
         parameters: {
             query?: never;
@@ -5646,7 +5674,11 @@ export interface paths {
          * Start registering a passkey
          * @description Returns the WebAuthn creation options for the caller. Pass them to
          *     `navigator.credentials.create()` and send the result to
-         *     `finishPasskeyRegistration`.
+         *     `finishPasskeyRegistration`. A new passkey is a lasting way in, so
+         *     the session's user must have signed in (or confirmed with
+         *     `reauthenticate`) in the last 10 minutes; otherwise 403
+         *     `recent_sign_in_required`. A fresh sign-in, such as a new account's
+         *     first one, is recent.
          */
         post: operations["startPasskeyRegistration"];
         delete?: never;
@@ -5670,7 +5702,8 @@ export interface paths {
          *     and stores the passkey under `name`. A ceremony is single use. A bad
          *     or expired ceremony, or a rejected response, answers 400
          *     `passkey_rejected`. A name of 0 or over 64 characters answers 400
-         *     `invalid_passkey_name`.
+         *     `invalid_passkey_name`. Needs a sign-in in the last 10 minutes, as
+         *     `startPasskeyRegistration` does (403 `recent_sign_in_required`).
          */
         post: operations["finishPasskeyRegistration"];
         delete?: never;
@@ -7495,11 +7528,12 @@ export interface components {
          *     - `unauthenticated` (401): No valid session was sent.
          *     - `files_not_writable` (403): The server cannot write to the library folder.
          *     - `forbidden` (403): The operation needs an administrator.
-         *     - `forbidden_origin` (403): The page origin may not open a WebSocket (Lounge Room socket or event stream).
+         *     - `forbidden_origin` (403): A page of another site sent the request: a WebSocket, or a POST, PUT, PATCH or DELETE under /api/ without a bearer token.
          *     - `missing_permission` (403): The user lacks a permission the request needs; `details.permission` names it.
          *     - `online_search_disabled` (403): Online search is turned off for users.
          *     - `password_signin_off` (403): Password sign-in is off. Sign in with a passkey or a one-time code.
          *     - `permission_denied` (403): The server may not read the path.
+         *     - `recent_sign_in_required` (403): Adding a passkey needs a sign-in in the last 10 minutes; confirm with POST /api/v1/auth/reauthenticate and retry.
          *     - `file_not_found` (404): The file does not belong to the item.
          *     - `no_preference` (404): Nothing is stored for the preference.
          *     - `no_progress` (404): No progress is stored for the item.
@@ -7551,6 +7585,7 @@ export interface components {
          *     - `username_taken` (409): Another user has that username.
          *     - `user_in_room` (409): The user is already in a Lounge Room.
          *     - `body_too_large` (413): The request body is too large.
+         *     - `unsupported_media_type` (415): The request body is not sent as application/json.
          *     - `bad_name` (422): The Lounge Room name is invalid.
          *     - `cannot_play` (422): No playback plan fits the file and client.
          *     - `no_file` (422): The item has no playable file for a Lounge Room.
@@ -7571,7 +7606,7 @@ export interface components {
          *     - `unhealthy` (503): The database is unreachable.
          * @enum {string}
          */
-        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_client_field" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_reason" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "client_has_dependents" | "client_is_public" | "detection_off" | "download_client_name_taken" | "email_taken" | "export_off" | "format_name_taken" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "folder_taken" | "library_busy" | "library_exists" | "no_download_client" | "no_profile" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_runnable" | "not_running" | "not_usenet_client" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "pause_unsupported" | "path_mapping_taken" | "profile_name_taken" | "request_exists" | "request_state" | "role_name_taken" | "role_restricts_client" | "reauthentication_required" | "too_many_secrets" | "username_taken" | "user_in_room" | "body_too_large" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "no_providers" | "preparing" | "source_unavailable" | "transcode_busy" | "unhealthy";
+        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_client_field" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_reason" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "recent_sign_in_required" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "client_has_dependents" | "client_is_public" | "detection_off" | "download_client_name_taken" | "email_taken" | "export_off" | "format_name_taken" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "folder_taken" | "library_busy" | "library_exists" | "no_download_client" | "no_profile" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_runnable" | "not_running" | "not_usenet_client" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "pause_unsupported" | "path_mapping_taken" | "profile_name_taken" | "request_exists" | "request_state" | "role_name_taken" | "role_restricts_client" | "reauthentication_required" | "too_many_secrets" | "username_taken" | "user_in_room" | "body_too_large" | "unsupported_media_type" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "no_providers" | "preparing" | "source_unavailable" | "transcode_busy" | "unhealthy";
         User: {
             id: string;
             username: string;
@@ -8541,6 +8576,8 @@ export interface components {
             KOWNIP_PLAYBACK_RESUME_MIN_PERCENT?: number | null;
             /** @description A position at or above this percent of the length counts as watched. */
             KOWNIP_PLAYBACK_RESUME_MAX_PERCENT?: number | null;
+            /** @description The memory, in bytes, that kownip may use to keep parsed media files between requests. The files used least recently go first; a file that alone needs more is still played and is the only one kept. Default 1073741824 (1 GiB). Applies after a restart. */
+            KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES?: number | null;
             /** @description The name of this server, shown on the admin dashboard. Empty for none. */
             KOWNIP_SERVER_NAME?: string | null;
             /**
@@ -20282,6 +20319,69 @@ export interface operations {
             };
         };
     };
+    reauthenticate: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** Format: password */
+                    password?: string;
+                    ceremony_id?: string;
+                    /** @description The `PublicKeyCredential` from `navigator.credentials.get()`, as JSON. */
+                    credential?: {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+        responses: {
+            /** @description Confirmed; the session counts as freshly signed in. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            /**
+             * @description Not signed in (`unauthenticated`), or the password is wrong or the
+             *     passkey answer was not accepted or is another user's
+             *     (`invalid_credentials`).
+             */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Password sign-in is off; confirm with a passkey (`password_signin_off`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Passkeys are off (`passkeys_unavailable`), for a passkey answer. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            429: components["responses"]["TooManyAttempts"];
+        };
+    };
     startPasskeyRegistration: {
         parameters: {
             query?: never;
@@ -20301,6 +20401,19 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthenticated"];
+            /**
+             * @description The session's last sign-in is over 10 minutes old
+             *     (`recent_sign_in_required`). Confirm with `reauthenticate`, then
+             *     start again.
+             */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description Passkeys are off: `KOWNIP_ACCOUNTS_SIGNIN_METHODS` is `password`, or the server has no https public URL with a host name (`passkeys_unavailable`). */
             409: {
                 headers: {
@@ -20344,6 +20457,19 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
+            /**
+             * @description The session's last sign-in is over 10 minutes old
+             *     (`recent_sign_in_required`). Confirm with `reauthenticate`, then
+             *     start again.
+             */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
             /** @description Passkeys are off (`passkeys_unavailable`), or the credential is already registered (`passkey_exists`). */
             409: {
                 headers: {

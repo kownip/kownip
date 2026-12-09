@@ -5,7 +5,7 @@
 `api/sync.sh`.
 
 - `info.version`: 0.46.0
-- moss commit: `0ef9ae8537aea4bf15b9b408e54d76cd17237d53` (`feat(preferences): strict value shapes for every key, new keys for kow settings, per-user total, preference events (K-X6)`)
+- moss commit: `818b522efe282ce97c5b0ef95fbffe1d449310f2` (`feat(passkeys): adding a passkey needs a sign-in in the last 10 minutes`)
 - Copied: 2026-12-09, from a clean working tree (no uncommitted changes under `api/`)
 - Method: `api/sync.sh` copies the file and rewrites this record, as leaned in C2 of `DISCUSSION.md`.
 
