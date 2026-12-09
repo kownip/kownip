@@ -53,6 +53,10 @@ vod = { path = ".", features = ["test-support", "test-server"] }
 name = "index_bench"
 harness = false
 
+[[bench]]
+name = "segment_bench"
+harness = false
+
 [profile.release]
 debug = false
 

@@ -269,12 +269,12 @@ pub fn write_fragment(
     w.write(&header)?;
     if p.tracks.len() == 1 {
         for f in &p.tracks[0].frames {
-            w.write(&r.read_frame(f)?)?;
+            w.write(r.read_frame(f)?)?;
         }
     } else {
         let (_, order, _) = interleave(&p.tracks);
         for (t, i) in order {
-            w.write(&r.read_frame(&p.tracks[t].frames[i])?)?;
+            w.write(r.read_frame(&p.tracks[t].frames[i])?)?;
         }
     }
     Ok(())

@@ -179,9 +179,14 @@ fn single_range(header: &str, len: usize) -> Option<std::result::Result<(usize, 
     Some(Ok((start, (end as usize).min(len - 1))))
 }
 const RANGE_ERROR: &[u8] = b"<html>\r\n<head><title>416 Requested Range Not Satisfiable</title></head>\r\n<body><center><h1>416 Requested Range Not Satisfiable</h1>cannot satisfy the requested byte range</center></body>\r\n</html>\r\n";
-fn success(request: &Request, body: Vec<u8>, content_type: &str) -> Response {
-    success_from_reader(request, body.len(), content_type, |start, len| {
-        Ok(body[start..start + len].to_vec())
+fn success(request: &Request, mut body: Vec<u8>, content_type: &str) -> Response {
+    let size = body.len();
+    // The body moves into the response; a range keeps only its bytes.
+    success_from_reader(request, size, content_type, |start, len| {
+        let mut body = std::mem::take(&mut body);
+        body.truncate(start + len);
+        body.drain(..start);
+        Ok(body)
     })
     .unwrap()
 }

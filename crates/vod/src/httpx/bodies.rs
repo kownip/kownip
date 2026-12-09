@@ -1008,8 +1008,8 @@ impl Engine {
             base: u64,
         }
         impl mp4::SampleReader for Reader<'_> {
-            fn read_frame(&self, frame: &media::Frame) -> Result<Vec<u8>> {
-                Ok(super::sample_frame(self.src, self.base, frame)?.to_vec())
+            fn read_frame(&self, frame: &media::Frame) -> Result<&[u8]> {
+                super::sample_frame(self.src, self.base, frame)
             }
         }
         let params = mp4::FragmentParams {
@@ -1020,7 +1020,10 @@ impl Engine {
             earliest_presentation_time,
             initial_pts_delay: initials[0],
         };
-        let mut body = Vec::new();
+        // The samples and about the size of the moof (a trun entry is at most 16 bytes).
+        let samples: u64 = params.tracks.iter().map(|t| t.total_frame_size).sum();
+        let frames: usize = params.tracks.iter().map(|t| t.frames.len()).sum();
+        let mut body = Vec::with_capacity(samples as usize + frames * 16 + 4096);
         {
             let mut writer = media::SegmentWriter::with_tail(|p| {
                 body.extend_from_slice(p);
@@ -1354,9 +1357,7 @@ impl Engine {
             .segment_index;
         let (tracks, mut sliced) = self.segment_frames(route, lease, false, |_| Ok(()))?;
         let (src, base) = self.segment_samples(lease, &tracks, &mut sliced)?;
-        let read = |f: &media::Frame| -> Result<Vec<u8>> {
-            Ok(super::sample_frame(&src, base, f)?.to_vec())
-        };
+        let read = |f: &media::Frame| -> Result<&[u8]> { super::sample_frame(&src, base, f) };
         let input: Vec<_> = tracks
             .iter()
             .zip(sliced)

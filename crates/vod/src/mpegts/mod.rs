@@ -65,7 +65,7 @@ mod mux_tests {
             info,
             frames: vec![frame],
             base: 0,
-            read: Box::new(|_| Ok(vec![0x11, 0x22, 0x33])),
+            read: Box::new(|_| Ok(&[0x11, 0x22, 0x33][..])),
         }];
         let segment = build_segment(&tracks, 3).unwrap();
         assert_eq!(segment.len(), 18 * PACKET_SIZE);
@@ -102,7 +102,7 @@ mod mux_tests {
                     info,
                     frames: vec![frame; keys],
                     base: 0,
-                    read: Box::new(|_| Ok(Vec::new())),
+                    read: Box::new(|_| Ok(&[][..])),
                 }],
                 0,
             )
@@ -162,7 +162,7 @@ mod mux_tests {
                 info,
                 frames: vec![frame],
                 base: 0,
-                read: Box::new(|_| Ok(vec![0, 0, 0, 3, 0x65, 0x11, 0x22])),
+                read: Box::new(|_| Ok(&[0, 0, 0, 3, 0x65, 0x11, 0x22][..])),
             }],
             0,
         )
