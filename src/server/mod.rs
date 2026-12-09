@@ -2033,6 +2033,10 @@ mod route_table_tests;
 mod routing_tests;
 #[cfg(test)]
 mod search_tests;
+#[cfg(test)]
+mod spec_check;
+#[cfg(test)]
+mod spec_check_tests;
 
 #[cfg(test)]
 mod tests;

@@ -129,6 +129,7 @@ tokio-tungstenite = "0.29"
 openidconnect = { version = "4", default-features = false }
 # Lets tests/, benches/ and examples/ use src/mock/ without a feature flag.
 moss = { path = ".", features = ["mock"] }
+jsonschema = { version = "0.65.0", default-features = false }
 
 # Our InfiniDysk fork (branch `kownip` of ../infinidysk), on top of the pinned rev
 # above: it adds `Vfs::open_meta_stream`. Offer it upstream, then drop this.
