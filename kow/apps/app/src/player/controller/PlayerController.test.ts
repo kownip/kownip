@@ -299,6 +299,36 @@ describe('skip segments', () => {
     expect(controller.snapshot().phase).toBe('ended')
   })
 
+  it('keeps a declined Up Next through pause and play in the final credits, and offers it again after leaving the block', async () => {
+    await playingWith([seg('credits', 560_000, null, true)], { next_episode: NEXT })
+    at(570)
+    controller.declineNext()
+    vid.pause()
+    void controller.play('user')
+    expect(controller.snapshot().phase).toBe('playing')
+    at(580)
+    expect(controller.snapshot().phase).toBe('playing')
+    at(300) // back into the episode
+    expect(controller.snapshot().phase).toBe('playing')
+    at(565)
+    expect(controller.snapshot().phase).toBe('upnext')
+  })
+
+  it('keeps the no when the credits run out at the end, and offers again after playing from the end', async () => {
+    await playingWith([seg('credits', 560_000, null, true)], { next_episode: NEXT })
+    at(570)
+    controller.declineNext()
+    vid.currentTime = 600
+    vid.fire('timeupdate')
+    vid.fire('ended')
+    expect(controller.snapshot().phase).toBe('ended')
+    vid.pause()
+    vid.currentTime = 0
+    void controller.play('user')
+    at(570)
+    expect(controller.snapshot().phase).toBe('upnext')
+  })
+
   it('leaves the next episode to the room in a room', async () => {
     await playingWith([seg('credits', 560_000, null, true)], { next_episode: NEXT })
     controller.configure({ saving: true, reportFailure: undefined, upNext: false })

@@ -235,7 +235,9 @@ export class PlayerController implements EventListenerObject {
         break
       }
       case 'loadeddata': this.set({ started: true }); break
-      case 'play': this.lastTime = el.currentTime; this.set({ playing: true, ended: false, nextDeclined: false }); break
+      // Playing again after the end offers the next episode again. A pause and play inside the final credits does not: the
+      // viewer said no to this block (findSegment clears the no when the position leaves it).
+      case 'play': this.lastTime = el.currentTime; this.set({ playing: true, ended: false, ...(this.state.ended ? { nextDeclined: false } : {}) }); break
       case 'pause': this.set({ playing: false }); this.save(); break
       case 'ended': this.set({ ended: true }); break
       case 'volumechange': this.set({ volume: el.volume }); break
@@ -403,7 +405,12 @@ export class PlayerController implements EventListenerObject {
 
   private findSegment(): void {
     const now = this.streamMs()
-    this.set({ segment: now ? skippableAt(this.state.segments, now.at, now.duration) : null })
+    const segment = now ? skippableAt(this.state.segments, now.at, now.duration) : null
+    // Leaving the final credits (a seek back, or on into a scene after them) clears a declined Up Next, so the block
+    // offers it again. Running out at the end of the file is not leaving: the end keeps the no.
+    const was = this.state.segment
+    const left = isFinalCredits(was) && !isFinalCredits(segment) && !!now && now.at < now.duration && !this.state.ended
+    this.set({ segment, ...(left ? { nextDeclined: false } : {}) })
   }
 
   /** Jumps to the end of the segment that plays now: the scene after a credits block, or the end of the file when the
