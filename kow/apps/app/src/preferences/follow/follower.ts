@@ -21,13 +21,23 @@ export class PreferenceFollower {
   private unsubscribe: (() => void)[] = []
   /** Which keys this browser has already moved to moss for this user: not repeated after a key is cleared elsewhere. */
   private readonly seededKey
+  /** Documents whose local keys were put back to the defaults for this user: what they hold now is nobody's choice, so it is not uploaded. A change made here ends that. */
+  private readonly forgotten = new Set<string>()
+  private readonly ownerKey = defineKey<string | null>(APP_KEYS.prefsOwner, null, (raw) => (typeof raw === 'string' ? raw : undefined))
 
-  constructor(private readonly docs: readonly FollowedDoc[], userId: string, private readonly log: (message: string, error: unknown) => void = (message, error) => console.warn(message, error)) {
+  constructor(private readonly docs: readonly FollowedDoc[], private readonly userId: string, private readonly log: (message: string, error: unknown) => void = (message, error) => console.warn(message, error)) {
     this.seededKey = defineKey<string[]>(`${APP_KEYS.prefsSeededPrefix}${userId}`, [], (raw) => (Array.isArray(raw) ? raw.filter((k): k is string => typeof k === 'string') : undefined))
   }
 
   /** Starts to watch the local keys. A change of one is written to moss. */
   start(): void {
+    // The local keys are not per user. When they hold the settings of someone else, they go back to the defaults before
+    // anything is read or sent: moss's values for this user then replace them, and none of them is uploaded as this user's.
+    const owner = readStored(this.ownerKey)
+    if (owner !== null && owner !== this.userId) {
+      for (const doc of this.docs) { doc.forget(); this.forgotten.add(doc.key) }
+    }
+    this.claim()
     for (const doc of this.docs) {
       this.seen.set(doc.key, snapshot(doc))
       for (const local of doc.locals) this.unsubscribe.push(subscribeStored(local, () => this.localChanged(doc)))
@@ -85,7 +95,7 @@ export class PreferenceFollower {
 
   /** The first time this browser meets a key that moss does not have, its local values go to moss. Once only. */
   private async seed(doc: FollowedDoc): Promise<void> {
-    if (readStored(this.seededKey).includes(doc.key)) return
+    if (this.forgotten.has(doc.key) || readStored(this.seededKey).includes(doc.key)) return
     try {
       await doc.upload()
     } catch (error) {
@@ -95,6 +105,11 @@ export class PreferenceFollower {
     this.markSeeded(doc.key)
   }
 
+  /** The followed local keys hold this user's settings from now on. */
+  private claim(): void {
+    if (readStored(this.ownerKey) !== this.userId) writeStored(this.ownerKey, this.userId)
+  }
+
   private markSeeded(key: string): void {
     const known = readStored(this.seededKey)
     if (!known.includes(key)) writeStored(this.seededKey, [...known, key])
@@ -102,6 +117,8 @@ export class PreferenceFollower {
 
   private localChanged(doc: FollowedDoc): void {
     if (this.applying || this.stopped) return
+    this.claim()
+    this.forgotten.delete(doc.key)
     const before = this.seen.get(doc.key) ?? new Map<string, string>()
     const now = snapshot(doc)
     this.seen.set(doc.key, now)

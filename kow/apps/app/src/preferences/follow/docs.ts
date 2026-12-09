@@ -1,4 +1,4 @@
-import { SCHEME, applyScheme, normalizeLayers, normalizeOverrides, readStored, writeStored, RECENT_MAX, RECENT_SEARCHES, SUBTITLE_STYLE, type components } from '@kow/shared'
+import { SCHEME, applyScheme, clearStored, normalizeLayers, normalizeOverrides, readStored, writeStored, RECENT_MAX, RECENT_SEARCHES, SUBTITLE_STYLE, type components } from '@kow/shared'
 import { CARD_SIZE } from '../../cardSize'
 import { PREFS, SETTINGS_ADVANCED, isRefresh } from '../../portalPrefs'
 import { PINS, SEARCH_VIEW } from '../../storageKeys'
@@ -51,6 +51,7 @@ const swipes: Part<Schemas['SwipeActionsPreference']> = {
     }
     if (SLOTS.some((slot) => next[slot] !== saved[slot])) writeStored(SWIPES, next)
   },
+  forget: () => clearStored(SWIPES),
 }
 const swipeActions = followDoc<Schemas['SwipeActionsPreference']>('swipe-actions', { version: 1 }, [swipes])
 
@@ -76,6 +77,12 @@ const subtitles: Part<Schemas['SubtitleStylePreference']> = {
     const account = !skip.has('account') && doc.account !== undefined ? normalizeOverrides(doc.account) : saved.account
     if (preset === saved.preset && JSON.stringify(account) === JSON.stringify(saved.account)) return
     writeStored(SUBTITLE_STYLE, normalizeLayers({ ...saved, preset, account }))
+  },
+  // The device layer is this device's alone, whoever signs in: only the account layer goes back to its default.
+  forget: () => {
+    if (!isStored(SUBTITLE_STYLE)) return
+    const { preset, account } = SUBTITLE_STYLE.initial
+    writeStored(SUBTITLE_STYLE, normalizeLayers({ ...readStored(SUBTITLE_STYLE), preset, account }))
   },
 }
 const subtitleStyle = followDoc<Schemas['SubtitleStylePreference']>('subtitle-style', { version: 1 }, [subtitles])

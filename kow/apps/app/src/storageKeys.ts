@@ -28,6 +28,8 @@ export const APP_KEYS = {
   legacyHomeRowsPrefix: 'kow.home.rows.v1:',
   /** The moss keys that this browser has already moved to moss for a user (one key for each user id). Device only. */
   prefsSeededPrefix: 'kow.prefs.seeded.',
+  /** The user id whose settings the followed local keys hold (the last person who signed in or changed one here). Device only. */
+  prefsOwner: 'kow.prefs.owner',
   loungePrefs: 'kownip.lounge.prefs',
   loungeEnabledPrefix: 'kownip.lounge.enabled.',
   loungePlacePrefix: 'kownip.lounge.place.',

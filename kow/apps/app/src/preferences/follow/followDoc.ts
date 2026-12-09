@@ -1,5 +1,5 @@
 import type { StoredKey } from '@kow/shared'
-import { readRaw, readStored, writeStored } from '@kow/shared'
+import { clearStored, readRaw, readStored, writeStored } from '@kow/shared'
 import { loadFollowedPreference, savePreference, type PreferenceDoc } from '../../queries/preferences'
 
 /* A preference document of moss that follows the user: which localStorage keys it covers, how to read their values as the
@@ -16,6 +16,8 @@ export interface Part<D> {
   read(): Fields<D>
   /** Writes the fields of `doc` into the local keys, except the fields in `skip`. A field that moss lacks, or that does not fit, changes nothing. */
   apply(doc: D, skip: ReadonlySet<string>): void
+  /** Puts the local keys back to their defaults (what another person left on this browser is not this person's). */
+  forget(): void
 }
 
 /** A followed document, with its type closed over: the follower handles all of them alike. */
@@ -24,6 +26,8 @@ export interface FollowedDoc {
   readonly locals: readonly { readonly key: string }[]
   /** The fields that this device holds, by field name. */
   read(): Record<string, unknown>
+  /** Puts the local keys of this document back to their defaults, so the screens show the defaults until moss answers. */
+  forget(): void
   /** Reads the stored document and writes what it holds into the local keys. `begin` is called once the answer is here,
       just before the writes, and gives the fields to leave alone; `end` is called after them. False when moss has no
       document for the key (404 `no_preference`). */
@@ -40,6 +44,7 @@ export function followDoc<D extends PreferenceDoc>(key: string, empty: D, parts:
     key,
     locals: parts.flatMap((part) => part.locals),
     read,
+    forget: () => parts.forEach((part) => part.forget()),
     pull: async (begin, end) => {
       const doc = await loadFollowedPreference<D>(key)
       if (doc === undefined) return false
@@ -92,6 +97,11 @@ export function scalar<D, L, F extends keyof Fields<D> & string>(
       if (next === undefined || JSON.stringify(next) === JSON.stringify(readStored(local))) return
       writeStored(local, next)
       after?.(next)
+    },
+    forget: () => {
+      if (!isStored(local)) return
+      clearStored(local)
+      after?.(local.initial)
     },
   }
 }

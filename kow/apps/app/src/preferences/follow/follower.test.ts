@@ -124,6 +124,8 @@ test('an error that is not 404 no_preference uploads nothing and keeps the local
 
 test('the old scheme names are sent as the new ones, and stored as the new ones', async () => {
   for (const [old, now] of [['amber', 'canyon'], ['violet', 'nebula'], ['rose', 'blossom']] as const) {
+    // The browser starts over: the follower of the last round is gone before the keys change.
+    followers.forEach((f) => f.stop())
     localStorage.clear()
     moss.docs.clear()
     moss.requests.length = 0
@@ -131,7 +133,6 @@ test('the old scheme names are sent as the new ones, and stored as the new ones'
     installScheme()
     expect(localStorage.getItem('kow-scheme')).toBe(now)
     expect(document.documentElement.getAttribute('data-scheme')).toBe(now)
-    followers.forEach((f) => f.stop())
     await signIn(`u-${old}`)
     expect(moss.puts('appearance').map((r) => r.body)).toEqual([{ version: 1, scheme: now }])
   }
@@ -148,7 +149,7 @@ test('a setting changed on this device is saved into the stored document, keepin
   moss.docs.set('appearance', { version: 1, scheme: 'ocean', keyboardHelpButton: false, keyboardTipsDisabled: true })
   await signIn()
   writeStored(CARD_SIZE, 'large')
-  await followers[0]!.idle()
+  await followers.at(-1)!.idle()
   expect(moss.puts('appearance').map((r) => r.body)).toEqual([{ version: 1, scheme: 'ocean', keyboardHelpButton: false, keyboardTipsDisabled: true, cardSize: 'large' }])
 })
 
@@ -166,7 +167,7 @@ test('each setting is sent as the field that moss names', async () => {
   writeStored(PREFS, { refreshSeconds: 15 } satisfies Prefs)
   writeStored(SETTINGS_ADVANCED, true)
   writeStored(SUBTITLE_STYLE, { version: 1, preset: 'bold', account: { size: 5 }, device: { size: 8 } })
-  await followers[0]!.idle()
+  await followers.at(-1)!.idle()
   expect(moss.docs.get('browse')).toEqual({ version: 1, pinnedLibraries: ['x', 'y'], searchView: 'cards' })
   expect(moss.docs.get('swipe-actions')).toEqual({ version: 1, leftShort: 'play', leftLong: 'none', rightShort: 'watched', rightLong: 'search' })
   expect(moss.docs.get('recent-searches')).toEqual({ version: 1, items: ['dune'] })
@@ -186,7 +187,7 @@ test('the settings of the device are never sent, and no other key is written', a
     window.dispatchEvent(new StorageEvent('storage', { key }))
   }
   writeStored(SUBTITLE_STYLE, { version: 1, preset: 'default', account: {}, device: { size: 8 } })
-  await followers[0]!.idle()
+  await followers.at(-1)!.idle()
   // Only the device layer changed, so nothing moss holds changed.
   expect(moss.puts()).toEqual([])
   for (const request of moss.requests) expect(['appearance', 'browse', 'swipe-actions', 'recent-searches', 'subtitle-style', 'admin-portal']).toContain(request.key)
@@ -197,12 +198,12 @@ test('a value moss refuses keeps the local value, is logged, and does not stop l
   await signIn()
   moss.refuse.set('appearance', 400)
   writeStored(CARD_SIZE, 'large')
-  await followers[0]!.idle()
+  await followers.at(-1)!.idle()
   expect(readStored(CARD_SIZE)).toBe('large')
   expect(log).toHaveBeenCalledWith(expect.stringContaining('refused the preference appearance'), expect.anything())
   moss.refuse.delete('appearance')
   writeStored(SCHEME, 'ocean')
-  await followers[0]!.idle()
+  await followers.at(-1)!.idle()
   // The refused field is not sent again: a refusal is a bug of this client, and the value stays on this device.
   expect(moss.docs.get('appearance')).toEqual({ version: 1, scheme: 'ocean' })
   expect(readStored(CARD_SIZE)).toBe('large')
@@ -226,7 +227,7 @@ test('the limits: at most 100 pins of valid ids, at most 20 searches of 200 char
   await signIn()
   writeStored(PINS, [...Array.from({ length: 120 }, (_, i) => `lib-${i}`), 'has space'])
   writeStored(RECENT_SEARCHES, ['  ', 'x'.repeat(201), 'ok'])
-  await followers[0]!.idle()
+  await followers.at(-1)!.idle()
   expect(log).not.toHaveBeenCalled()
   const pins = (moss.docs.get('browse') as { pinnedLibraries: string[] }).pinnedLibraries
   expect(pins).toHaveLength(100)
@@ -239,7 +240,7 @@ test('a clear of the recent searches follows the user as an empty list', async (
   await signIn()
   expect(readStored(RECENT_SEARCHES)).toEqual(['a'])
   clearRecentSearches()
-  await followers[0]!.idle()
+  await followers.at(-1)!.idle()
   expect(moss.docs.get('recent-searches')).toEqual({ version: 1, items: [] })
 })
 
@@ -306,8 +307,85 @@ test('signing out drops the recent searches from this browser and does not clear
   moss.docs.set('recent-searches', { version: 1, items: ['a'] })
   await signIn()
   forgetRecentSearches()
-  await followers[0]!.idle()
+  await followers.at(-1)!.idle()
   expect(localStorage.getItem('kow.recentSearches')).toBeNull()
   expect(moss.puts()).toEqual([])
   expect(moss.docs.get('recent-searches')).toEqual({ version: 1, items: ['a'] })
+})
+
+/* Two accounts on one browser: the local keys are not per user, so what A left there must not become B's. Each account
+   has its own moss documents (its own FakeMoss); the browser's localStorage is the one shared thing. */
+async function signInAs(user: string, account: FakeMoss) {
+  followers.forEach((f) => f.stop())
+  vi.stubGlobal('fetch', account.fetch)
+  const follower = new PreferenceFollower(FOLLOWED, user, log)
+  followers.push(follower)
+  follower.start()
+  follower.pullAll()
+  await follower.idle()
+  return follower
+}
+
+test('another account on this browser never uploads the first account\'s values, and does not show them', async () => {
+  const mossA = new FakeMoss()
+  const mossB = new FakeMoss()
+  writeStored(SCHEME, 'ocean')
+  writeStored(PINS, ['a'])
+  await signInAs('a', mossA)
+  expect(mossA.docs.get('appearance')).toEqual({ version: 1, scheme: 'ocean' })
+
+  // B has nothing on moss: B gets the defaults and uploads nothing.
+  await signInAs('b', mossB)
+  expect(mossB.puts()).toEqual([])
+  expect(mossB.docs.size).toBe(0)
+  expect(readStored(SCHEME)).toBe('moss')
+  expect(document.documentElement.getAttribute('data-scheme')).toBe('moss')
+  expect(readStored(PINS)).toEqual([])
+
+  // B chooses a scheme: that is B's, and goes to B's document only.
+  writeStored(SCHEME, 'canyon')
+  await followers.at(-1)!.idle()
+  expect(mossB.docs.get('appearance')).toEqual({ version: 1, scheme: 'canyon' })
+  expect(mossA.docs.get('appearance')).toEqual({ version: 1, scheme: 'ocean' })
+
+  // A signs back in: A's values come from moss, over B's.
+  await signInAs('a', mossA)
+  expect(readStored(SCHEME)).toBe('ocean')
+  expect(document.documentElement.getAttribute('data-scheme')).toBe('ocean')
+  expect(readStored(PINS)).toEqual(['a'])
+  expect(mossA.puts()).toHaveLength(2)
+})
+
+test('another account takes moss\'s values, and the defaults for what moss lacks', async () => {
+  const mossB = new FakeMoss()
+  mossB.docs.set('appearance', { version: 1, cardSize: 'large' })
+  writeStored(SCHEME, 'ocean')
+  writeStored(CARD_SIZE, 'compact')
+  writeStored(RECENT_SEARCHES, ['secret'])
+  writeStored(SUBTITLE_STYLE, { version: 1, preset: 'bold', account: { size: 6 }, device: { size: 9 } })
+  await signInAs('a', new FakeMoss())
+  await signInAs('b', mossB)
+  expect(readStored(CARD_SIZE)).toBe('large')
+  expect(readStored(SCHEME)).toBe('moss')
+  expect(readStored(RECENT_SEARCHES)).toEqual([])
+  // The device layer of the subtitle style stays; the account layer is A's and goes.
+  expect(readStored(SUBTITLE_STYLE)).toEqual({ version: 1, preset: SUBTITLE_STYLE.initial.preset, account: SUBTITLE_STYLE.initial.account, device: { size: 9 } })
+  expect(mossB.puts()).toEqual([])
+})
+
+test('the same account signing in again still uploads nothing new and keeps its local values', async () => {
+  const mossA = new FakeMoss()
+  writeStored(SCHEME, 'ocean')
+  await signInAs('a', mossA)
+  mossA.docs.delete('appearance')
+  await signInAs('a', mossA)
+  expect(readStored(SCHEME)).toBe('ocean')
+  expect(mossA.puts()).toHaveLength(1)
+})
+
+test('a browser with no recorded owner (settings from before the record) goes to the first account that signs in', async () => {
+  writeStored(SCHEME, 'ocean')
+  const mossA = new FakeMoss()
+  await signInAs('a', mossA)
+  expect(mossA.docs.get('appearance')).toEqual({ version: 1, scheme: 'ocean' })
 })
