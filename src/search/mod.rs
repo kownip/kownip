@@ -16,10 +16,10 @@ pub mod query;
 pub mod tasks;
 
 #[cfg(test)]
-mod fold_parity;
+mod fold_table_tests;
 
 #[cfg(test)]
-mod parity;
+mod old_index_tests;
 
 #[cfg(test)]
 mod tests;

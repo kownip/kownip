@@ -336,8 +336,8 @@ fn hmac_sha256_matches_rfc_4231() {
     }
 }
 
-/// Every link the Go oracle issued verifies here, and Rust issues the identical
-/// token for the same inputs.
+/// Compatibility data, never regenerated: every link that the old Go server
+/// issued verifies here, and the same inputs still give the same token.
 #[test]
 fn go_issued_links_verify_and_rust_issues_the_same_token() {
     let path = concat!(

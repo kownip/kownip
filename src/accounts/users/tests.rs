@@ -55,9 +55,9 @@ fn hashes_written_by_go_verify() {
     }
 }
 
-/// The port's own copy of Go's answers: `tests/fixtures/passwords.json` holds
-/// 29 (password, hash) candidates over 10 hashes Go wrote, and 8 damaged or
-/// foreign hashes, each with Go's `verifyPassword` answer.
+/// Compatibility data, never regenerated: real accounts can have a hash that the
+/// old Go server wrote. `tests/fixtures/passwords.json` holds 29 (password, hash)
+/// candidates over 10 such hashes, and 8 damaged or foreign hashes.
 #[test]
 fn go_password_fixtures_verify_or_are_refused() {
     let path =
