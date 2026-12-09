@@ -37,7 +37,7 @@ mod tests;
 
 use std::sync::Arc;
 
-use axum::extract::Request;
+use axum::extract::{Path, Request, State};
 use axum::response::Response;
 use http::StatusCode;
 use serde::{Deserialize, Deserializer, Serialize};
@@ -48,7 +48,8 @@ use self::store::{
     MONITOR_NEW_SEASONS, PRESETS, SERIES_TYPES,
 };
 use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid};
-use crate::server::{add, Level};
+use crate::platform::identity::CurrentUser;
+use crate::server::{self, Level};
 use crate::timestamp::{Timestamp, DAY};
 
 /// The most episode ids one bulk change takes.
@@ -188,12 +189,6 @@ fn store_error<'a>(kind: &'static str, id: &'a str) -> impl Fn(Error) -> Failure
     }
 }
 
-fn id_param(request: &Request) -> String {
-    crate::http::path_value(request.extensions(), "id")
-        .unwrap_or_default()
-        .to_string()
-}
-
 /// The dates the presets compare air dates with, today in UTC.
 fn dates_now() -> Dates {
     let now = Timestamp::now();
@@ -296,349 +291,413 @@ impl Handler {
 
     /// Registers the routes on `mux`.
     pub fn routes(self, mux: &mut api::Mux) {
-        let handler = Arc::new(self);
-        macro_rules! route {
-            ($pattern:literal, $method:ident $(, $arg:expr)?) => {{
-                let h = Arc::clone(&handler);
-                add(mux, $pattern, Level::Admin, move |request| {
-                    let h = Arc::clone(&h);
-                    async move { api::finish(h.$method(request $(, $arg)?).await) }
-                });
-            }};
-        }
-        route!(
-            "GET /api/v1/admin/series/{id}/settings",
-            get_settings,
-            Kind::Series
+        type H = State<Arc<Handler>>;
+        type Id = Path<String>;
+        let (catalog, health, search) = (
+            self.catalog.is_some(),
+            self.health.is_some(),
+            self.search.is_some(),
         );
-        route!(
-            "PATCH /api/v1/admin/series/{id}/settings",
-            patch_settings,
-            Kind::Series
-        );
-        route!(
-            "GET /api/v1/admin/movies/{id}/settings",
-            get_settings,
-            Kind::Movie
-        );
-        route!(
-            "PATCH /api/v1/admin/movies/{id}/settings",
-            patch_settings,
-            Kind::Movie
-        );
-        route!("GET /api/v1/admin/series/{id}/monitoring", get_monitoring);
-        route!("POST /api/v1/admin/series/{id}/monitoring", apply_preset);
-        route!("PATCH /api/v1/admin/seasons/{id}", patch_season);
-        route!("PATCH /api/v1/admin/episodes/{id}", patch_episode);
-        route!("PUT /api/v1/admin/episodes/monitored", put_episodes);
-        route!("GET /api/v1/admin/tags", list_tags);
-        if handler.catalog.is_some() {
-            route!(
-                "GET /api/v1/admin/series/{id}/files",
-                list_files,
-                Kind::Series
+        let mut routes = server::routes(mux, Arc::new(self));
+        routes
+            .add(
+                "GET /api/v1/admin/series/{id}/settings",
+                Level::Admin,
+                |h: H, id: Id| get_settings(h, id, Kind::Series),
+            )
+            .add(
+                "PATCH /api/v1/admin/series/{id}/settings",
+                Level::Admin,
+                |h: H, user: CurrentUser, id: Id, r: Request| {
+                    patch_settings(h, user, id, r, Kind::Series)
+                },
+            )
+            .add(
+                "GET /api/v1/admin/movies/{id}/settings",
+                Level::Admin,
+                |h: H, id: Id| get_settings(h, id, Kind::Movie),
+            )
+            .add(
+                "PATCH /api/v1/admin/movies/{id}/settings",
+                Level::Admin,
+                |h: H, user: CurrentUser, id: Id, r: Request| {
+                    patch_settings(h, user, id, r, Kind::Movie)
+                },
+            )
+            .add(
+                "GET /api/v1/admin/series/{id}/monitoring",
+                Level::Admin,
+                get_monitoring,
+            )
+            .add(
+                "POST /api/v1/admin/series/{id}/monitoring",
+                Level::Admin,
+                apply_preset,
+            )
+            .add(
+                "PATCH /api/v1/admin/seasons/{id}",
+                Level::Admin,
+                patch_season,
+            )
+            .add(
+                "PATCH /api/v1/admin/episodes/{id}",
+                Level::Admin,
+                patch_episode,
+            )
+            .add(
+                "PUT /api/v1/admin/episodes/monitored",
+                Level::Admin,
+                put_episodes,
+            )
+            .add("GET /api/v1/admin/tags", Level::Admin, tags::list_tags)
+            .add(
+                "GET /api/v1/admin/series/{id}/history",
+                Level::Admin,
+                |h: H, id: Id, r: Request| files::list_history(h, id, r, Kind::Series),
+            )
+            .add(
+                "GET /api/v1/admin/movies/{id}/history",
+                Level::Admin,
+                |h: H, id: Id, r: Request| files::list_history(h, id, r, Kind::Movie),
+            )
+            .add(
+                "POST /api/v1/admin/history/{id}/failed",
+                Level::Admin,
+                files::mark_failed,
             );
-            route!(
-                "GET /api/v1/admin/movies/{id}/files",
-                list_files,
-                Kind::Movie
+        if catalog {
+            routes
+                .add(
+                    "GET /api/v1/admin/series/{id}/files",
+                    Level::Admin,
+                    |h: H, id: Id| files::list_files(h, id, Kind::Series),
+                )
+                .add(
+                    "GET /api/v1/admin/movies/{id}/files",
+                    Level::Admin,
+                    |h: H, id: Id| files::list_files(h, id, Kind::Movie),
+                )
+                .add(
+                    "PATCH /api/v1/admin/files/{id}",
+                    Level::Admin,
+                    files::patch_file,
+                )
+                .add(
+                    "POST /api/v1/admin/files/delete",
+                    Level::Admin,
+                    files::delete_files,
+                );
+        }
+        if health {
+            routes.add(
+                "POST /api/v1/admin/files/{id}/health-check",
+                Level::Admin,
+                files::health_check,
             );
-            route!("PATCH /api/v1/admin/files/{id}", patch_file);
-            route!("POST /api/v1/admin/files/delete", delete_files);
         }
-        if handler.health.is_some() {
-            route!("POST /api/v1/admin/files/{id}/health-check", health_check);
-        }
-        route!(
-            "GET /api/v1/admin/series/{id}/history",
-            list_history,
-            Kind::Series
-        );
-        route!(
-            "GET /api/v1/admin/movies/{id}/history",
-            list_history,
-            Kind::Movie
-        );
-        route!("POST /api/v1/admin/history/{id}/failed", mark_failed);
-        if handler.search.is_some() {
+        if search {
             use crate::acquisition::titles::TitleKind;
-            route!(
-                "POST /api/v1/admin/series/{id}/search",
-                start_search,
-                TitleKind::Series
-            );
-            route!(
-                "POST /api/v1/admin/movies/{id}/search",
-                start_search,
-                TitleKind::Movie
-            );
-            route!("POST /api/v1/admin/episodes/{id}/search", search_episode);
-            route!(
-                "POST /api/v1/admin/episodes/{id}/release-search",
-                release_search,
-                TitleKind::Series
-            );
-            route!(
-                "POST /api/v1/admin/movies/{id}/release-search",
-                release_search,
-                TitleKind::Movie
-            );
+            routes
+                .add(
+                    "POST /api/v1/admin/series/{id}/search",
+                    Level::Admin,
+                    |h: H, user: CurrentUser, id: Id| {
+                        search::start_search(h, user, id, TitleKind::Series)
+                    },
+                )
+                .add(
+                    "POST /api/v1/admin/movies/{id}/search",
+                    Level::Admin,
+                    |h: H, user: CurrentUser, id: Id| {
+                        search::start_search(h, user, id, TitleKind::Movie)
+                    },
+                )
+                .add(
+                    "POST /api/v1/admin/episodes/{id}/search",
+                    Level::Admin,
+                    search::search_episode,
+                )
+                .add(
+                    "POST /api/v1/admin/episodes/{id}/release-search",
+                    Level::Admin,
+                    |h: H, id: Id, r: Request| search::release_search(h, id, r, TitleKind::Series),
+                )
+                .add(
+                    "POST /api/v1/admin/movies/{id}/release-search",
+                    Level::Admin,
+                    |h: H, id: Id, r: Request| search::release_search(h, id, r, TitleKind::Movie),
+                );
         }
     }
 
     // --- settings --------------------------------------------------------
 
-    async fn get_settings(&self, request: Request, kind: Kind) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        let settings = self
-            .store
-            .settings(kind, &id)
-            .await
-            .map_err(store_error(kind.resource(), &id))?;
-        Ok(api::write_json(StatusCode::OK, &settings_body(&settings)))
-    }
-
-    async fn patch_settings(&self, request: Request, kind: Kind) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        let created_by = crate::platform::identity::user_from(request.extensions())
-            .map(|u| u.id.clone())
-            .unwrap_or_default();
-        let common: PatchBody = api::decode_json(request).await?;
-        let wrong_kind = match kind {
-            Kind::Series => common
-                .minimum_availability
-                .is_some()
-                .then_some("minimum_availability"),
-            Kind::Movie => {
-                if common.series_type.is_some() {
-                    Some("series_type")
-                } else if common.monitor_new_seasons.is_some() {
-                    Some("monitor_new_seasons")
-                } else if common.episode_order.is_some() {
-                    Some("episode_order")
-                } else {
-                    None
-                }
-            }
-        };
-        if let Some(field) = wrong_kind {
-            return Err(api::unknown_field(field.to_string()).into());
-        }
-        check_enum("series_type", &common.series_type, SERIES_TYPES)?;
-        check_enum(
-            "monitor_new_seasons",
-            &common.monitor_new_seasons,
-            MONITOR_NEW_SEASONS,
-        )?;
-        check_enum(
-            "minimum_availability",
-            &common.minimum_availability,
-            MINIMUM_AVAILABILITY,
-        )?;
-        check_enum("episode_order", &common.episode_order, EPISODE_ORDERS)?;
-        let mut change = Change {
-            series_type: common.series_type.clone(),
-            monitor_new_seasons: common.monitor_new_seasons.clone(),
-            episode_order: common.episode_order.clone(),
-            minimum_availability: common.minimum_availability.clone(),
-            ..Change::default()
-        };
-        let current = self
-            .store
-            .settings(kind, &id)
-            .await
-            .map_err(store_error(kind.resource(), &id))?;
-        if let Some(tags) = &common.tags {
-            let tags = crate::acquisition::tags::check(ErrorCode::InvalidRequest, "tags", tags)?;
-            if tags != current.tags {
-                change.tags = Some(tags);
-            }
-        }
-        if let Some(profile) = &common.profile_id {
-            let profile = profile.as_deref().map(str::trim);
-            match profile {
-                Some("") => {
-                    return Err(Invalid::new("profile_id", Expected::String, Got::Missing)
-                        .error(
-                            ErrorCode::InvalidRequest,
-                            "profile_id is a profile id, or null for the library default",
-                        )
-                        .into())
-                }
-                Some(p) => {
-                    let exists = self
-                        .store
-                        .profile_exists(p)
-                        .await
-                        .map_err(Failure::internal)?;
-                    if !exists {
-                        return Err(Invalid::new("profile_id", Expected::String, Got::Unknown)
-                            .error(ErrorCode::InvalidRequest, "no quality profile has that id")
-                            .into());
-                    }
-                }
-                None => {}
-            }
-            change.profile_id = Some(profile.map(str::to_string));
-        }
-        change.monitored = common.monitored;
-        let plan = self.check_move(kind, &common, &current).await?;
-        let reorder = change
-            .episode_order
-            .as_ref()
-            .is_some_and(|o| current.episode_order.as_ref() != Some(o));
-        self.store
-            .update(kind, &id, &change)
-            .await
-            .map_err(store_error(kind.resource(), &id))?;
-        if reorder {
-            // The rows move now, so the answer and the next page load show
-            // the new seasons. A failed refresh keeps the setting: the next
-            // metadata refresh moves them.
-            if let Some(regroup) = &self.regroup {
-                if let Err(error) = regroup.regroup(&id).await {
-                    tracing::warn!(series = %id, %error, "titles: cannot regroup the episodes now");
-                }
-            }
-        }
-        if let Some(plan) = plan {
-            return self.start_move(&plan, &created_by).await;
-        }
-        let settings = self
-            .store
-            .settings(kind, &id)
-            .await
-            .map_err(store_error(kind.resource(), &id))?;
-        Ok(api::write_json(StatusCode::OK, &settings_body(&settings)))
-    }
-
     // --- monitoring ------------------------------------------------------
+}
 
-    async fn get_monitoring(&self, request: Request) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        let flags = self
-            .store
-            .flags(&id)
-            .await
-            .map_err(store_error("series", &id))?;
-        Ok(api::write_json(StatusCode::OK, &flags))
-    }
+async fn get_settings(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+    kind: Kind,
+) -> Result<Response, Failure> {
+    let settings = h
+        .store
+        .settings(kind, &id)
+        .await
+        .map_err(store_error(kind.resource(), &id))?;
+    Ok(api::write_json(StatusCode::OK, &settings_body(&settings)))
+}
 
-    async fn apply_preset(&self, request: Request) -> Result<Response, Failure> {
-        #[derive(Deserialize)]
-        struct Body {
-            #[serde(default)]
-            preset: String,
-        }
-        let id = id_param(&request);
-        let body: Body = api::decode_json(request).await?;
-        let Some(preset) = Preset::parse(body.preset.trim()) else {
-            let got = if body.preset.trim().is_empty() {
-                Got::Missing
+async fn patch_settings(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+    request: Request,
+    kind: Kind,
+) -> Result<Response, Failure> {
+    let common: PatchBody = api::decode_json(request).await?;
+    let wrong_kind = match kind {
+        Kind::Series => common
+            .minimum_availability
+            .is_some()
+            .then_some("minimum_availability"),
+        Kind::Movie => {
+            if common.series_type.is_some() {
+                Some("series_type")
+            } else if common.monitor_new_seasons.is_some() {
+                Some("monitor_new_seasons")
+            } else if common.episode_order.is_some() {
+                Some("episode_order")
             } else {
-                Got::Unknown
-            };
-            return Err(Invalid::new("preset", Expected::OneOf, got)
-                .allowed(PRESETS.iter().copied())
-                .error(
-                    ErrorCode::InvalidRequest,
-                    format!("preset must be one of {}", PRESETS.join(", ")),
-                )
-                .into());
-        };
-        self.store
-            .apply_preset(&id, preset, &dates_now())
-            .await
-            .map_err(store_error("series", &id))?;
-        let flags = self
-            .store
-            .flags(&id)
-            .await
-            .map_err(store_error("series", &id))?;
-        Ok(api::write_json(StatusCode::OK, &flags))
-    }
-
-    async fn patch_season(&self, request: Request) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        let monitored = decode_monitored(request).await?;
-        let season = self
-            .store
-            .set_season(&id, monitored)
-            .await
-            .map_err(store_error("season", &id))?;
-        Ok(api::write_json(StatusCode::OK, &season))
-    }
-
-    async fn patch_episode(&self, request: Request) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        let monitored = decode_monitored(request).await?;
-        let mut episodes = self
-            .store
-            .set_episodes(std::slice::from_ref(&id), monitored)
-            .await
-            .map_err(|e| match e {
-                Error::UnknownEpisodes(_) => not_found("episode", &id),
-                other => store_error("episode", &id)(other),
-            })?;
-        let episode = episodes.pop().ok_or_else(|| not_found("episode", &id))?;
-        Ok(api::write_json(StatusCode::OK, &episode))
-    }
-
-    async fn put_episodes(&self, request: Request) -> Result<Response, Failure> {
-        #[derive(Deserialize)]
-        struct Body {
-            #[serde(default)]
-            ids: Vec<String>,
-            #[serde(default)]
-            monitored: Option<bool>,
-        }
-        let body: Body = api::decode_json(request).await?;
-        let Some(monitored) = body.monitored else {
-            return Err(missing_monitored());
-        };
-        let mut ids: Vec<String> = Vec::with_capacity(body.ids.len());
-        for id in body.ids {
-            let id = id.trim().to_string();
-            if !id.is_empty() && !ids.contains(&id) {
-                ids.push(id);
+                None
             }
         }
-        if ids.is_empty() || ids.len() > MAX_BULK_EPISODES {
-            let got = if ids.is_empty() {
-                Got::Missing
-            } else {
-                Got::TooLong
-            };
-            return Err(Invalid::new("ids", Expected::List, got)
-                .range(1, MAX_BULK_EPISODES)
-                .error(
-                    ErrorCode::InvalidRequest,
-                    format!("ids must hold 1 to {MAX_BULK_EPISODES} episode ids"),
-                )
-                .into());
-        }
-        let items = self
-            .store
-            .set_episodes(&ids, monitored)
-            .await
-            .map_err(|e| -> Failure {
-                match e {
-                    Error::UnknownEpisodes(unknown) => api::bad_request(
-                        ErrorCode::InvalidRequest,
-                        format!("no episode has the id {}", unknown.join(", ")),
-                    )
-                    .with_details(json!({
-                        "field": "ids",
-                        "expected": "list",
-                        "got_kind": "unknown",
-                        "unknown_ids": unknown,
-                    }))
-                    .into(),
-                    other => Failure::internal(other),
-                }
-            })?;
-        Ok(api::write_json(StatusCode::OK, &json!({ "items": items })))
+    };
+    if let Some(field) = wrong_kind {
+        return Err(api::unknown_field(field.to_string()).into());
     }
+    check_enum("series_type", &common.series_type, SERIES_TYPES)?;
+    check_enum(
+        "monitor_new_seasons",
+        &common.monitor_new_seasons,
+        MONITOR_NEW_SEASONS,
+    )?;
+    check_enum(
+        "minimum_availability",
+        &common.minimum_availability,
+        MINIMUM_AVAILABILITY,
+    )?;
+    check_enum("episode_order", &common.episode_order, EPISODE_ORDERS)?;
+    let mut change = Change {
+        series_type: common.series_type.clone(),
+        monitor_new_seasons: common.monitor_new_seasons.clone(),
+        episode_order: common.episode_order.clone(),
+        minimum_availability: common.minimum_availability.clone(),
+        ..Change::default()
+    };
+    let current = h
+        .store
+        .settings(kind, &id)
+        .await
+        .map_err(store_error(kind.resource(), &id))?;
+    if let Some(tags) = &common.tags {
+        let tags = crate::acquisition::tags::check(ErrorCode::InvalidRequest, "tags", tags)?;
+        if tags != current.tags {
+            change.tags = Some(tags);
+        }
+    }
+    if let Some(profile) = &common.profile_id {
+        let profile = profile.as_deref().map(str::trim);
+        match profile {
+            Some("") => {
+                return Err(Invalid::new("profile_id", Expected::String, Got::Missing)
+                    .error(
+                        ErrorCode::InvalidRequest,
+                        "profile_id is a profile id, or null for the library default",
+                    )
+                    .into())
+            }
+            Some(p) => {
+                let exists = h.store.profile_exists(p).await.map_err(Failure::internal)?;
+                if !exists {
+                    return Err(Invalid::new("profile_id", Expected::String, Got::Unknown)
+                        .error(ErrorCode::InvalidRequest, "no quality profile has that id")
+                        .into());
+                }
+            }
+            None => {}
+        }
+        change.profile_id = Some(profile.map(str::to_string));
+    }
+    change.monitored = common.monitored;
+    let plan = h.check_move(kind, &common, &current).await?;
+    let reorder = change
+        .episode_order
+        .as_ref()
+        .is_some_and(|o| current.episode_order.as_ref() != Some(o));
+    h.store
+        .update(kind, &id, &change)
+        .await
+        .map_err(store_error(kind.resource(), &id))?;
+    if reorder {
+        // The rows move now, so the answer and the next page load show
+        // the new seasons. A failed refresh keeps the setting: the next
+        // metadata refresh moves them.
+        if let Some(regroup) = &h.regroup {
+            if let Err(error) = regroup.regroup(&id).await {
+                tracing::warn!(series = %id, %error, "titles: cannot regroup the episodes now");
+            }
+        }
+    }
+    if let Some(plan) = plan {
+        return h.start_move(&plan, &user.id).await;
+    }
+    let settings = h
+        .store
+        .settings(kind, &id)
+        .await
+        .map_err(store_error(kind.resource(), &id))?;
+    Ok(api::write_json(StatusCode::OK, &settings_body(&settings)))
+}
+
+async fn get_monitoring(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    let flags = h
+        .store
+        .flags(&id)
+        .await
+        .map_err(store_error("series", &id))?;
+    Ok(api::write_json(StatusCode::OK, &flags))
+}
+
+async fn apply_preset(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
+    #[derive(Deserialize)]
+    struct Body {
+        #[serde(default)]
+        preset: String,
+    }
+    let body: Body = api::decode_json(request).await?;
+    let Some(preset) = Preset::parse(body.preset.trim()) else {
+        let got = if body.preset.trim().is_empty() {
+            Got::Missing
+        } else {
+            Got::Unknown
+        };
+        return Err(Invalid::new("preset", Expected::OneOf, got)
+            .allowed(PRESETS.iter().copied())
+            .error(
+                ErrorCode::InvalidRequest,
+                format!("preset must be one of {}", PRESETS.join(", ")),
+            )
+            .into());
+    };
+    h.store
+        .apply_preset(&id, preset, &dates_now())
+        .await
+        .map_err(store_error("series", &id))?;
+    let flags = h
+        .store
+        .flags(&id)
+        .await
+        .map_err(store_error("series", &id))?;
+    Ok(api::write_json(StatusCode::OK, &flags))
+}
+
+async fn patch_season(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let monitored = decode_monitored(request).await?;
+    let season = h
+        .store
+        .set_season(&id, monitored)
+        .await
+        .map_err(store_error("season", &id))?;
+    Ok(api::write_json(StatusCode::OK, &season))
+}
+
+async fn patch_episode(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let monitored = decode_monitored(request).await?;
+    let mut episodes = h
+        .store
+        .set_episodes(std::slice::from_ref(&id), monitored)
+        .await
+        .map_err(|e| match e {
+            Error::UnknownEpisodes(_) => not_found("episode", &id),
+            other => store_error("episode", &id)(other),
+        })?;
+    let episode = episodes.pop().ok_or_else(|| not_found("episode", &id))?;
+    Ok(api::write_json(StatusCode::OK, &episode))
+}
+
+async fn put_episodes(
+    State(h): State<Arc<Handler>>,
+    request: Request,
+) -> Result<Response, Failure> {
+    #[derive(Deserialize)]
+    struct Body {
+        #[serde(default)]
+        ids: Vec<String>,
+        #[serde(default)]
+        monitored: Option<bool>,
+    }
+    let body: Body = api::decode_json(request).await?;
+    let Some(monitored) = body.monitored else {
+        return Err(missing_monitored());
+    };
+    let mut ids: Vec<String> = Vec::with_capacity(body.ids.len());
+    for id in body.ids {
+        let id = id.trim().to_string();
+        if !id.is_empty() && !ids.contains(&id) {
+            ids.push(id);
+        }
+    }
+    if ids.is_empty() || ids.len() > MAX_BULK_EPISODES {
+        let got = if ids.is_empty() {
+            Got::Missing
+        } else {
+            Got::TooLong
+        };
+        return Err(Invalid::new("ids", Expected::List, got)
+            .range(1, MAX_BULK_EPISODES)
+            .error(
+                ErrorCode::InvalidRequest,
+                format!("ids must hold 1 to {MAX_BULK_EPISODES} episode ids"),
+            )
+            .into());
+    }
+    let items = h
+        .store
+        .set_episodes(&ids, monitored)
+        .await
+        .map_err(|e| -> Failure {
+            match e {
+                Error::UnknownEpisodes(unknown) => api::bad_request(
+                    ErrorCode::InvalidRequest,
+                    format!("no episode has the id {}", unknown.join(", ")),
+                )
+                .with_details(json!({
+                    "field": "ids",
+                    "expected": "list",
+                    "got_kind": "unknown",
+                    "unknown_ids": unknown,
+                }))
+                .into(),
+                other => Failure::internal(other),
+            }
+        })?;
+    Ok(api::write_json(StatusCode::OK, &json!({ "items": items })))
 }
 
 fn missing_monitored() -> Failure {

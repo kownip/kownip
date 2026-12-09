@@ -8,17 +8,19 @@
 //!   `/movies/{id}/release-search`: the administrator's release search with
 //!   the input filled from the title.
 
-use axum::extract::Request;
+use std::sync::Arc;
+
+use axum::extract::{Path, Request, State};
 use axum::response::Response;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
-use super::{id_param, not_found, Handler};
+use super::{not_found, Handler};
 use crate::acquisition::titles::{Error, OutcomeKind, Reason, TitleKind};
 use crate::admin::acquisition::{grab_failure, grab_view, release_search_response, GrabView};
 use crate::admin::jobsapi::StartedJson;
 use crate::platform::api::{self, ErrorCode, Failure};
-use crate::platform::identity;
+use crate::platform::identity::CurrentUser;
 
 /// What `POST /admin/episodes/{id}/search` answers.
 #[derive(Serialize)]
@@ -52,89 +54,86 @@ fn no_search() -> Failure {
     .into()
 }
 
-impl Handler {
-    /// `POST /admin/{series,movies}/{id}/search`.
-    pub(super) async fn start_search(
-        &self,
-        request: Request,
-        kind: TitleKind,
-    ) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        let resource = match kind {
-            TitleKind::Series => "series",
-            TitleKind::Movie => "movie",
-        };
-        let (Some(search), Some(starter)) = (&self.search, &self.starter) else {
-            return Err(no_search());
-        };
-        let subject = search
-            .check(kind, &id)
-            .await
-            .map_err(search_failure(resource, &id))?;
-        let created_by = identity::user_from(request.extensions())
-            .map(|u| u.id.clone())
-            .unwrap_or_default();
-        let (job, promoted) = starter
-            .start(kind, &id, &subject, &created_by)
-            .await
-            .map_err(Failure::internal)?;
-        let job = crate::admin::jobsapi::Handler::new(starter.scheduler().clone())
-            .job(&job)
-            .await?;
-        let location = format!("/api/v1/jobs/{}", job.id);
-        let mut response = api::write_json(StatusCode::ACCEPTED, &StartedJson { job, promoted });
-        if let Ok(value) = http::HeaderValue::from_str(&location) {
-            response.headers_mut().insert(http::header::LOCATION, value);
-        }
-        Ok(response)
+/// `POST /admin/{series,movies}/{id}/search`.
+pub(super) async fn start_search(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+    kind: TitleKind,
+) -> Result<Response, Failure> {
+    let resource = match kind {
+        TitleKind::Series => "series",
+        TitleKind::Movie => "movie",
+    };
+    let (Some(search), Some(starter)) = (&h.search, &h.starter) else {
+        return Err(no_search());
+    };
+    let subject = search
+        .check(kind, &id)
+        .await
+        .map_err(search_failure(resource, &id))?;
+    let (job, promoted) = starter
+        .start(kind, &id, &subject, &user.id)
+        .await
+        .map_err(Failure::internal)?;
+    let job = crate::admin::jobsapi::Handler::new(starter.scheduler().clone())
+        .job(&job)
+        .await?;
+    let location = format!("/api/v1/jobs/{}", job.id);
+    let mut response = api::write_json(StatusCode::ACCEPTED, &StartedJson { job, promoted });
+    if let Ok(value) = http::HeaderValue::from_str(&location) {
+        response.headers_mut().insert(http::header::LOCATION, value);
     }
+    Ok(response)
+}
 
-    /// `POST /admin/episodes/{id}/search`.
-    pub(super) async fn search_episode(&self, request: Request) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        let Some(search) = &self.search else {
-            return Err(no_search());
-        };
-        let outcome = search
-            .search_episode(&id)
-            .await
-            .map_err(search_failure("episode", &id))?;
-        Ok(api::write_json(
-            StatusCode::OK,
-            &EpisodeSearchBody {
-                outcome: outcome.kind,
-                grab: outcome.grab.as_ref().map(grab_view),
-                reasons: &outcome.reasons,
-                releases_found: outcome.releases,
-                indexers_asked: outcome.indexers_asked,
-            },
-        ))
-    }
+/// `POST /admin/episodes/{id}/search`.
+pub(super) async fn search_episode(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    let Some(search) = &h.search else {
+        return Err(no_search());
+    };
+    let outcome = search
+        .search_episode(&id)
+        .await
+        .map_err(search_failure("episode", &id))?;
+    Ok(api::write_json(
+        StatusCode::OK,
+        &EpisodeSearchBody {
+            outcome: outcome.kind,
+            grab: outcome.grab.as_ref().map(grab_view),
+            reasons: &outcome.reasons,
+            releases_found: outcome.releases,
+            indexers_asked: outcome.indexers_asked,
+        },
+    ))
+}
 
-    /// `POST /admin/{episodes,movies}/{id}/release-search`.
-    pub(super) async fn release_search(
-        &self,
-        request: Request,
-        kind: TitleKind,
-    ) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        let Some(search) = &self.search else {
-            return Err(no_search());
-        };
-        let options = release_search_options(request).await?;
-        let mut input = match kind {
-            TitleKind::Series => search
-                .episode_input(&id)
-                .await
-                .map_err(search_failure("episode", &id))?,
-            TitleKind::Movie => search
-                .movie_input(&id)
-                .await
-                .map_err(search_failure("movie", &id))?,
-        };
-        input.refresh = options.refresh;
-        release_search_response(search.searcher(), &input).await
-    }
+/// `POST /admin/{episodes,movies}/{id}/release-search`.
+pub(super) async fn release_search(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+    request: Request,
+    kind: TitleKind,
+) -> Result<Response, Failure> {
+    let Some(search) = &h.search else {
+        return Err(no_search());
+    };
+    let options = release_search_options(request).await?;
+    let mut input = match kind {
+        TitleKind::Series => search
+            .episode_input(&id)
+            .await
+            .map_err(search_failure("episode", &id))?,
+        TitleKind::Movie => search
+            .movie_input(&id)
+            .await
+            .map_err(search_failure("movie", &id))?,
+    };
+    input.refresh = options.refresh;
+    release_search_response(search.searcher(), &input).await
 }
 
 /// The optional body of `POST /admin/{episodes,movies}/{id}/release-search`
