@@ -26,6 +26,7 @@ afterEach(() => {
   for (const key of Object.keys(localStorage)) if (key.startsWith('kow.home.')) localStorage.removeItem(key)
   rowGate = undefined
   rowDelay = 0
+  heroGate = undefined
 })
 
 /** Whether `home()` signs in an admin (who also gets admin hits in Search). */
@@ -40,6 +41,8 @@ const gone = new Set<string>()
 let rowGate: Promise<void> | undefined
 /** How long moss takes to answer each of those, in ms. */
 let rowDelay = 0
+/** While set, moss does not answer for the series Ashfall Tapes (the hero's detail). */
+let heroGate: Promise<void> | undefined
 /** The answer to `GET /fast-start`. */
 const FAST_START_OFF = { hover: false, title_open: false, hover_dwell_ms: 500 }
 let fastStart = FAST_START_OFF
@@ -62,13 +65,13 @@ async function home(withPlayer = false, continueGate?: Promise<void>, backdrop =
     if (path.includes('/warm?')) return new Response(null, { status: 202 })
     // Continue watching: an episode of Ashfall Tapes (S2 E4) and the movie Saltmarsh.
     if (path.includes('/api/v1/continue-watching')) { await continueGate; return json({ items: [
-      { item_id: 'e1', title: 'Ep four', year: 2024, position_ms: 600_000, duration_ms: 2_400_000, updated_at: '2026-11-04T00:00:00Z', next_episode: null },
-      { item_id: 't2', title: 'Saltmarsh', year: 2023, position_ms: 1_000_000, duration_ms: 6_800_000, updated_at: '2026-11-03T00:00:00Z', next_episode: null },
+      { item_id: 'e1', kind: 'episode', series_id: 't1', season_number: 2, episode_number: 4, title: 'Ep four', year: 2024, position_ms: 600_000, duration_ms: 2_400_000, updated_at: '2026-11-04T00:00:00Z', next_episode: null },
+      { item_id: 't2', kind: 'movie', series_id: null, season_number: null, episode_number: null, title: 'Saltmarsh', year: 2023, position_ms: 1_000_000, duration_ms: 6_800_000, updated_at: '2026-11-03T00:00:00Z', next_episode: null },
     ].filter((entry) => !gone.has(entry.item_id === 'e1' ? 't1' : entry.item_id)) }) }
     if (path.includes('/api/v1/movies/e1')) return new Response(JSON.stringify({ error: { code: 'not_found', message: 'no such movie' } }), { status: 404 })
     if (path.includes('/api/v1/movies/t2')) { await laterCardGate; return json({ id: 't2', library_id: 'l1', title: 'Saltmarsh', year: 2023, genres: ['Thriller'], overview: 'A long synopsis.', ratings: [], files: [], keywords: [], production_companies: [], production_countries: [], spoken_languages: [], poster_url: '/api/v1/images/t2', ...(backdrop ? { backdrop_url: '/api/v1/images/backdrop' } : {}), ...(withLogo ? { logo_url: '/api/v1/images/logo' } : {}) }) }
     if (path.includes('/api/v1/episodes/e1')) return json({ id: 'e1', series_id: 't1', season_id: 't1-s2', number: 4, files: [] })
-    if (path.endsWith('/api/v1/series/t1')) return json(seriesAnswer({ overview: 'A box of tapes turns up in the ash.', genres: ['Drama'], ...(initialBackdrop ? { backdrop_url: '/api/v1/images/initial' } : {}) }))
+    if (path.endsWith('/api/v1/series/t1')) { await heroGate; return json(seriesAnswer({ overview: 'A box of tapes turns up in the ash.', genres: ['Drama'], ...(initialBackdrop ? { backdrop_url: '/api/v1/images/initial' } : {}) })) }
     if (path.includes('/acquisition')) return json({ items: [] })
     const fixture = seriesFixtureAnswer(path)
     if (fixture) return fixture
@@ -1517,7 +1520,7 @@ test('a library that moss no longer lists leaves Home with its first answer, and
   expect(localStorage.getItem(`kow.home.copy:${mine()}`)).not.toContain('Hidden')
 })
 
-test('what Home loaded is saved in one write: the fixed rows, the shelves and the cards of the shelves', async () => {
+test('what Home loaded is saved in one write: the fixed rows, the shelves, their cards, Continue watching and the hero', async () => {
   rowDelay = 60 // the shelves' cards load after the shelves, so a write at each answer would be two
   const set = vi.spyOn(Storage.prototype, 'setItem')
   await home()
@@ -1528,5 +1531,86 @@ test('what Home loaded is saved in one write: the fixed rows, the shelves and th
   expect(Object.keys(copy.fixed)).toEqual(['just_added', 'top_rated'])
   expect(copy.shelves.map((s: { name: string }) => s.name)).toEqual(['Slow-burn mysteries', 'Films'])
   expect(Object.keys(copy.deferred)).toEqual(['collection:c1', 'library:l1'])
-  expect(JSON.stringify(copy)).not.toContain('Saltmarsh') // Continue watching is not saved
+  expect(copy.continue.map((t: { title: string; playId: string }) => [t.title, t.playId])).toEqual([['Ashfall Tapes', 'e1'], ['Saltmarsh', 't2']])
+  expect(Object.keys(copy.heroes)).toEqual(['series:t1'])
+})
+
+const savedContinue = (id: string, title: string, playId: string, label: string, kind: 'movie' | 'series' = 'series') => ({
+  ...savedCard(id), title, kind, playId, resume: { label, pos: 0.9, left: '1 min left' },
+})
+/** The player needs a text track list, which jsdom does not have. */
+async function withPlayer(run: () => Promise<void>) {
+  const tracks = Object.assign([], { addEventListener: vi.fn(), removeEventListener: vi.fn() })
+  const original = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'textTracks')
+  Object.defineProperty(HTMLMediaElement.prototype, 'textTracks', { configurable: true, get: () => tracks })
+  try { await run() } finally {
+    if (original) Object.defineProperty(HTMLMediaElement.prototype, 'textTracks', original)
+    else Reflect.deleteProperty(HTMLMediaElement.prototype, 'textTracks')
+  }
+}
+
+test('a second visit paints Continue watching and the hero before moss answers, then the answers replace them', async () => {
+  savedHome(mine(), { continue: [savedContinue('t1', 'Ashfall Tapes', 'e0', 'S1 E1')], heroes: { 'series:t1': { tagline: 'Saved tagline' } } })
+  let open!: () => void
+  const gate = new Promise<void>((resolve) => { open = resolve })
+  let openHero!: () => void
+  heroGate = new Promise((resolve) => { openHero = resolve })
+  const shelf = await home(false, gate)
+  const hero = await screen.findByRole('region', { name: 'Resume Ashfall Tapes' })
+  expect(within(hero).getByText('Saved tagline')).toBeInTheDocument()
+  expect(shelf('Continue watching').getByText('S1 E1 · 1 min left')).toBeInTheDocument()
+  open()
+  openHero()
+  await waitFor(() => expect(shelf('Continue watching').getByText(/S2 E4/)).toBeInTheDocument())
+  expect(shelf('Continue watching').getAllByText('Saltmarsh').length).toBeGreaterThan(0)
+  expect(screen.queryByText('Saved tagline')).toBeNull()
+})
+
+test('Play on a saved card never plays the saved item: it waits for moss and plays the one it names now', async () => {
+  savedHome(mine(), { continue: [savedContinue('t1', 'Ashfall Tapes', 'e0', 'S1 E1')] })
+  let open!: () => void
+  const gate = new Promise<void>((resolve) => { open = resolve })
+  await withPlayer(async () => {
+    const shelf = await home(true, gate)
+    fireEvent.click(await waitFor(() => shelf('Continue watching').getByRole('button', { name: 'Play Ashfall Tapes' })))
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(where()).toBe('/') // moss has not answered: nothing plays, and not the saved item
+    open()
+    await waitFor(() => expect(where()).toMatch(/^\/watch\/e1/))
+    expect(fetched.some((call) => call.includes('/e0'))).toBe(false)
+  })
+})
+
+test('Resume in the hero never plays the saved item either', async () => {
+  savedHome(mine(), { continue: [savedContinue('t1', 'Ashfall Tapes', 'e0', 'S1 E1')] })
+  let open!: () => void
+  const gate = new Promise<void>((resolve) => { open = resolve })
+  await withPlayer(async () => {
+    await home(true, gate)
+    const hero = await screen.findByRole('region', { name: 'Resume Ashfall Tapes' })
+    fireEvent.click(within(hero).getByRole('button', { name: 'Resume S1 E1' }))
+    await new Promise((resolve) => setTimeout(resolve, 100))
+    expect(where()).toBe('/')
+    open()
+    await waitFor(() => expect(where()).toMatch(/^\/watch\/e1/))
+  })
+})
+
+test('a card that moss no longer lists leaves with the answer, and the hero follows the first card that is left', async () => {
+  savedHome(mine(), { continue: [savedContinue('gone', 'Finished Show', 'g1', 'S3 E9'), savedContinue('t1', 'Ashfall Tapes', 'e1', 'S2 E4')], heroes: { 'series:gone': {} } })
+  let open!: () => void
+  const gate = new Promise<void>((resolve) => { open = resolve })
+  const shelf = await home(false, gate)
+  expect(await screen.findByRole('region', { name: 'Resume Finished Show' })).toBeInTheDocument()
+  expect(shelf('Continue watching').getAllByText('Finished Show').length).toBeGreaterThan(0)
+  let openCards!: () => void
+  heroGate = new Promise((resolve) => { openCards = resolve }) // the cards of moss's list need the series
+  open()
+  await waitFor(() => expect(fetched.some((call) => call.includes('/api/v1/continue-watching'))).toBe(true))
+  await new Promise((resolve) => setTimeout(resolve, 100))
+  expect(shelf('Continue watching').getAllByText('Finished Show').length).toBeGreaterThan(0) // the list has answered, its cards have not: no half-replaced row
+  openCards()
+  await waitFor(() => expect(shelf('Continue watching').queryAllByText('Finished Show')).toEqual([]))
+  expect(await screen.findByRole('region', { name: 'Resume Ashfall Tapes' })).toBeInTheDocument()
+  expect(screen.queryByRole('region', { name: 'Resume Finished Show' })).toBeNull()
 })

@@ -125,12 +125,20 @@ async function resumeCard(c: ContinueItem, priority: RequestPriority): Promise<T
   return { ...base(series, 'series', episode.thumb_url ?? series.backdrop_url), resume: resume(`${season ? `S${season} ` : ''}E${episode.number}`) }
 }
 
-/** The list determines row existence; each entry resolves independently and keeps its original position. */
-export function useContinueWatching(): { items: Title[]; slots: { id: string; title?: Title; pending: boolean }[]; ready: boolean; listReady: boolean } {
+export const CONTINUE_CARD_KEY = 'continue-watching-card'
+export const continueCardKey = (entry: ContinueItem) => [CONTINUE_CARD_KEY, entry.item_id, entry.position_ms, entry.duration_ms] as const
+
+type Slot = { id: string; title?: Title; pending: boolean }
+
+/** The list determines row existence; each entry resolves independently and keeps its original position. Until moss has
+    answered for the whole list and every card, the cards of the saved copy stand in (marked `saved`); the answer then
+    replaces them all at once, so a finished or removed entry leaves without a card flashing in its place. */
+export function useContinueWatching(scope: string): { items: Title[]; slots: Slot[]; ready: boolean; listReady: boolean } {
+  const [saved] = useState(() => readHomeCopy(scope)?.continue?.map((t): Title => ({ ...t, saved: true })))
   const list = useQuery(continueQuery())
   const entries = list.data?.items ?? []
   const results = useQueries({ queries: entries.map((entry, index) => ({
-    queryKey: ['continue-watching-card', entry.item_id, entry.position_ms, entry.duration_ms],
+    queryKey: continueCardKey(entry),
     queryFn: () => resumeCard(entry, index === 0 ? 'high' : 'auto'),
   })) })
   const slots = entries.map((entry, index) => ({ id: entry.item_id, title: results[index]?.data, pending: results[index]?.isPending ?? true }))
@@ -138,5 +146,6 @@ export function useContinueWatching(): { items: Title[]; slots: { id: string; ti
   // Do not choose a later entry as hero while an earlier one is still resolving.
   const firstAvailable = slots.findIndex((slot) => slot.title || slot.pending)
   const ready = !list.isPending && (firstAvailable < 0 || !slots[firstAvailable]?.pending)
+  if (saved && (list.isPending || slots.some((slot) => slot.pending))) return { items: saved, slots: saved.map((t) => ({ id: t.playId ?? t.id, title: t, pending: false })), ready: true, listReady: true }
   return { items, slots, ready, listReady: !list.isPending }
 }

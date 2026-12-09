@@ -15,6 +15,9 @@ export interface Title {
   /** For a continue-watching card: the item to play (the movie, or the episode it is on). */
   playId?: string
   resume?: { label: string; pos: number; left: string }
+  /** Set on a card that came from the saved copy of Home. What it says (the item, the place, the time left) is from the
+      last visit: Play asks moss again before it plays. */
+  saved?: boolean
 }
 
 /** How many cards a row shows before it ends in the "Browse all" card. */

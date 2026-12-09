@@ -27,10 +27,10 @@ import { SetItemAnswers, useRoomPlay } from '../lounge/roomPlay'
 import { useHomeScopes } from './homeScopes'
 import { LoungeWidget } from '../lounge/LoungeWidget'
 import { WindowPhoneChrome, usePhoneLayout } from '../phone/PhoneChrome'
-import { heroReadyQuery, type ReadyHero } from './heroReady'
-import { heroArtQuery } from '../queries/titles'
+import { heroReadyQuery, seedHeroes, type ReadyHero } from './heroReady'
+import { continueQuery, heroArtQuery } from '../queries/titles'
 import { settingAreasQuery } from '../queries/search'
-import { loadSeriesProgress } from '../queries/titleCalls'
+import { loadSeriesProgress, type ContinueItem } from '../queries/titleCalls'
 import { PhoneHero } from './PhoneHero'
 import { useFastStart, warm } from '../fast-start/warm'
 import './HomePage.css'
@@ -44,18 +44,25 @@ const SAFARI_FOCUS_DWELL_MS = 350
 type Preview = ReturnType<typeof useHeroIntent<Title>>
 let returningHero: { title: Title; target: 'hero' | 'play' } | undefined
 
+/** The entry of moss's Continue watching list that a card stands for: the movie, or an episode of the series. */
+const continueEntryOf = (list: { items: ContinueItem[] }, t: Title) => list.items.find((i) => (t.kind === 'movie' ? i.kind === 'movie' && i.item_id === t.id : i.series_id === t.id))
+
 /** What playing a title plays: a movie itself, a continue-watching card the item it is on, any other series the
     episode moss says to watch next (`next_episode_id`). */
 function usePlayTitle() {
+  const client = useQueryClient()
   const start = useRoomPlay()
   const loadingId = useLoadingId()
   const toast = useToast()
   const showError = useErrorToast()
   const play = async (t: Title, origin?: Origin, onNavigate?: () => void) => {
     try {
-      const id = t.playId ?? (t.kind === 'movie' ? t.id : (await loadSeriesProgress(t.id)).next_episode_id)
+      // A card from the saved copy names the item and the place of the last visit: wait for moss's list and play what it says now.
+      const entry = t.saved ? continueEntryOf(await client.fetchQuery({ ...continueQuery(), staleTime: 30_000 }), t) : undefined
+      const id = entry?.item_id ?? (t.saved ? undefined : t.playId) ?? (t.kind === 'movie' ? t.id : (await loadSeriesProgress(t.id)).next_episode_id)
       if (!id) return toast('Nothing to play in this series yet.')
-      start({ id, title: t.title, sub: t.resume?.label || undefined, onNavigate: origin ? () => rememberCardFocus(origin) : onNavigate })
+      const label = entry ? (entry.kind === 'episode' ? `${entry.season_number ? `S${entry.season_number} ` : ''}E${entry.episode_number}` : '') : t.saved ? undefined : t.resume?.label
+      start({ id, title: t.title, sub: label || undefined, onNavigate: origin ? () => rememberCardFocus(origin) : onNavigate })
     } catch (err) {
       showError(err, "Couldn't start this")
     }
@@ -1035,10 +1042,12 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
 /** The post-sign-in front page: everything on it comes from moss. `chrome` decides how the glass pieces are drawn. */
 export function HomePage({ chrome }: { chrome: Chrome }) {
   const { state } = useAuth()
+  const client = useQueryClient()
   const scope = homeScope(state.status === 'signedIn' ? state.user.id : '')
-  const { items: resuming, slots: resumeSlots, ready: resumeReady, listReady: resumeListReady } = useContinueWatching()
+  const { items: resuming, slots: resumeSlots, ready: resumeReady, listReady: resumeListReady } = useContinueWatching(scope)
   const { rows, ready: rowsReady } = useHomeRows(scope)
   const deferredRows = useDeferredRows(scope)
+  useState(() => seedHeroes(client, scope))
   useSaveHomeCopy(scope)
   return <><SetItemAnswers /><HomeBody chrome={chrome} top={<TopBar />} data={{ resuming, resumeSlots, resumeListReady, resumeReady, rows, rowsReady, deferredRows, scope }} /></>
 }

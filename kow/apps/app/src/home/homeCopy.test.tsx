@@ -5,7 +5,7 @@ import type { ReactNode } from 'react'
 import { forgetUnsaved } from '@kow/shared'
 import { dropCachedTitle, homeScope, readHomeCopy, saveHomeCopy, type HomeCopy } from './homeCopy'
 import type { Title } from './model'
-import { useDeferredRows, useHomeRows } from './useHomeRows'
+import { useContinueWatching, useDeferredRows, useHomeRows } from './useHomeRows'
 import { useSaveHomeCopy } from './useSaveHomeCopy'
 
 const PREFIX = 'kow.home.copy:'
@@ -16,7 +16,7 @@ const wrapper = ({ children }: { children: ReactNode }) => <QueryClientProvider 
 const card = (id: string, extra: Partial<Title> = {}): Title => ({ id, title: id, year: 2020, kind: 'movie', genres: [], hue: 1, meta: '', ...extra })
 const moss = (id: string) => ({ id, title: id, kind: 'movie', genres: [], playable: true })
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } })
-const doc = (over: Partial<HomeCopy> = {}): HomeCopy => ({ v: 1, at: Date.now(), fixed: { just_added: [card('Old')], top_rated: [] }, shelves: [], deferred: {}, ...over })
+const doc = (over: Partial<HomeCopy> = {}): HomeCopy => ({ v: 1, at: Date.now(), fixed: { just_added: [card('Old')], top_rated: [] }, shelves: [], deferred: {}, heroes: {}, ...over })
 const seed = (scope: string, value: unknown) => localStorage.setItem(PREFIX + scope, typeof value === 'string' ? value : JSON.stringify(value))
 const stored = (scope: string): HomeCopy => JSON.parse(localStorage.getItem(PREFIX + scope)!)
 const copyWrites = (set: { mock: { calls: unknown[][] } }) => set.mock.calls.filter(([key]) => String(key).startsWith(PREFIX)).length
@@ -26,6 +26,7 @@ function mossAnswers(over: { rows?: Record<string, unknown[]>; libraries?: { id:
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     const path = String(url)
     if (over.fail) return json({}, 500)
+    if (path.includes('/continue-watching')) return json({ items: [] })
     if (path.includes('/rows/')) return json({ items: over.rows?.[/rows\/(\w+)/.exec(path)![1]!] ?? [], next_cursor: null })
     if (path.includes('/collections')) return json({ items: [] })
     if (path.includes('/libraries')) return json({ items: over.libraries ?? [] })
@@ -36,7 +37,8 @@ function mossAnswers(over: { rows?: Record<string, unknown[]>; libraries?: { id:
 /** What Home's top level does with the copy. */
 const useHome = (scope: string) => {
   useSaveHomeCopy(scope)
-  return { ...useHomeRows(scope), shelves: useDeferredRows(scope) }
+  const resuming = useContinueWatching(scope)
+  return { ...useHomeRows(scope), shelves: useDeferredRows(scope), resuming }
 }
 
 beforeEach(() => { client = new QueryClient({ defaultOptions: { queries: { retry: false } } }) })
@@ -178,4 +180,38 @@ test('a title that is dropped leaves every saved copy, and comes back when the d
   restore()
   expect(readHomeCopy(A)?.fixed.just_added?.map((t) => t.id)).toEqual(['t1', 't2'])
   expect(readHomeCopy('https://moss.test:bob')?.fixed.just_added?.map((t) => t.id)).toEqual(['t1'])
+})
+
+const resuming = (id: string, playId: string): Title => card(id, { kind: 'series', playId, resume: { label: 'S1 E2', pos: 0.5, left: '10 min left' } })
+
+test('Continue watching and the heroes read back checked: a card without its item or place is not shown, a bad hero is left out', () => {
+  seed(A, { ...doc(), continue: [resuming('s1', 'e1')], heroes: { 'series:s1': { tagline: 'T', logo: '/l.png' }, 'movie:m1': { tagline: 7 }, 'movie:m2': 'x' } })
+  expect(readHomeCopy(A)?.continue?.[0]?.playId).toBe('e1')
+  expect(readHomeCopy(A)?.heroes).toEqual({ 'series:s1': { tagline: 'T', logo: '/l.png' } })
+  seed(A, { ...doc(), continue: [resuming('s1', 'e1'), card('m1')] })
+  expect(readHomeCopy(A)?.continue).toBeUndefined() // a list with one bad card is not used: Home waits for moss
+  seed(A, doc()) // a copy from before Continue watching was saved
+  expect(readHomeCopy(A)?.continue).toBeUndefined()
+  expect(readHomeCopy(A)?.heroes).toEqual({})
+})
+
+test('a long overview is cut, and the heroes go before Continue watching when the copy is too big', () => {
+  saveHomeCopy(A, { fixed: {}, shelves: [], deferred: {}, continue: [resuming('s1', 'e1')], heroes: { 'series:s1': { overview: 'x'.repeat(5_000) } } })
+  expect(stored(A).heroes['series:s1']?.overview).toHaveLength(600)
+  const heroes = Object.fromEntries(Array.from({ length: 16 }, (_, i) => [`movie:m${i}`, { overview: 'y'.repeat(600), tagline: 'z'.repeat(20_000) }]))
+  saveHomeCopy(A, { fixed: {}, shelves: [], deferred: {}, continue: [resuming('s1', 'e1')], heroes })
+  expect(localStorage.getItem(PREFIX + A)!.length * 2).toBeLessThanOrEqual(256 * 1024)
+  expect(stored(A).continue).toHaveLength(1)
+  expect(Object.keys(stored(A).heroes).length).toBeLessThan(16)
+})
+
+test('a dropped title leaves the saved Continue watching, as the title or as the item it plays, and its hero', () => {
+  saveHomeCopy(A, { fixed: {}, shelves: [], deferred: {}, continue: [resuming('s1', 'e1'), resuming('s2', 'e2')], heroes: { 'series:s1': { tagline: 'a' }, 'series:s2': { tagline: 'b' } } })
+  const restore = dropCachedTitle('s1')
+  expect(readHomeCopy(A)?.continue?.map((t) => t.id)).toEqual(['s2'])
+  expect(Object.keys(readHomeCopy(A)?.heroes ?? {})).toEqual(['series:s2'])
+  restore()
+  expect(readHomeCopy(A)?.continue?.map((t) => t.id)).toEqual(['s1', 's2'])
+  dropCachedTitle('e2')
+  expect(readHomeCopy(A)?.continue?.map((t) => t.id)).toEqual(['s1'])
 })
