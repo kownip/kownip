@@ -5,7 +5,7 @@ import {
   ApiError, ConfirmDialog, Drawer, EmptyState, ErrorPanel, Menu, useNow, usePhoneLayout, useToast, AddIcon, DotsIcon, RefreshIcon,
   describeError, type MenuEntry,
 } from '@kow/shared'
-import { useAccessKeys, useCreateAccessKey, useRevokeAccessKey, type AccessKey, type AccessKeyCreated } from '../api/otherApps'
+import { useAccessKeys, useCreateAccessKey, useRevokeAccessKey, type AccessKey, type AccessKeyCreated } from '../api/queries/otherApps'
 import { useUserList } from '../api/queries/users'
 import { CopyButton } from '../components/CopyButton'
 import { DataTable, type DataTableColumn } from '../components/DataTable'

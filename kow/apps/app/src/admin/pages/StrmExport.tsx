@@ -4,7 +4,7 @@
 import { useId, useMemo, useState } from 'react'
 import { ApiError, ErrorPanel, Segmented, SettingsGroup, SettingsSection, Surface, Switch, useNow, useToast } from '@kow/shared'
 import { useSettings } from '../api/queries/settings'
-import { useRebuildStrm, useStrmTimer, type RunStatus } from '../api/otherApps'
+import { useRebuildStrm, useStrmTimer, type RunStatus } from '../api/queries/otherApps'
 import { Link } from '../router'
 import { ago } from '../../title/acquisition'
 import { PUBLIC_URL_KEY, STRM_KEYS, type TabPanelProps } from './otherAppsModel'
