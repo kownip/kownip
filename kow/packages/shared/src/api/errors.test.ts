@@ -1,5 +1,5 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { ApiError, NetworkError, recentFailures, request, requestInfo } from './request'
+import { ApiError, NetworkError, recentFailures, requestInfo, requestWithStatus } from './request'
 import { describeError, waitText } from './errors'
 import { readEventStream } from './sse'
 
@@ -12,7 +12,7 @@ function respond(status: number, body: unknown, headers: Record<string, string> 
 
 test('an error body gives code, details and the request id from the body', async () => {
   respond(404, { error: { code: 'not_found', message: 'movie not found', details: { resource: 'movie', id: '7' }, request_id: 'abc123' } }, { 'X-Request-Id': 'header-id' })
-  const err = await request('/api/v1/movies/7?fields=a&fields=b&q=secret').catch((e: unknown) => e)
+  const err = await requestWithStatus('/api/v1/movies/7?fields=a&fields=b&q=secret').catch((e: unknown) => e)
   expect(err).toBeInstanceOf(ApiError)
   const api = err as ApiError
   expect(api.code).toBe('not_found')
@@ -26,16 +26,16 @@ test('an error body gives code, details and the request id from the body', async
 
 test('a body without request_id falls back to the header', async () => {
   respond(404, 'not found', { 'X-Request-Id': 'header-id' })
-  const err = (await request('/api/v1/nope').catch((e: unknown) => e)) as ApiError
+  const err = (await requestWithStatus('/api/v1/nope').catch((e: unknown) => e)) as ApiError
   expect(err.code).toBe('unknown')
   expect(err.requestId).toBe('header-id')
 })
 
 test('a failed fetch and a proxy 502 without a moss body are network errors', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('Failed to fetch') }))
-  expect(await request('/api/v1/x').catch((e: unknown) => e)).toBeInstanceOf(NetworkError)
+  expect(await requestWithStatus('/api/v1/x').catch((e: unknown) => e)).toBeInstanceOf(NetworkError)
   respond(502, '<html>Bad Gateway</html>')
-  const proxy = (await request('/api/v1/x').catch((e: unknown) => e)) as NetworkError
+  const proxy = (await requestWithStatus('/api/v1/x').catch((e: unknown) => e)) as NetworkError
   expect(proxy).toBeInstanceOf(NetworkError)
   expect(proxy.status).toBe(502)
   expect(describeError(proxy, "Couldn't load").kind).toBe('network')
@@ -43,7 +43,7 @@ test('a failed fetch and a proxy 502 without a moss body are network errors', as
 
 test('a moss 503 with an error body stays an api error', async () => {
   respond(503, { error: { code: 'unhealthy', message: 'database unreachable', request_id: 'r1' } })
-  const err = (await request('/api/v1/x').catch((e: unknown) => e)) as ApiError
+  const err = (await requestWithStatus('/api/v1/x').catch((e: unknown) => e)) as ApiError
   expect(err).toBeInstanceOf(ApiError)
   expect(describeError(err, 'x').message).toContain('cannot reach its database')
 })
@@ -75,15 +75,15 @@ test('waitText and requestInfo', () => {
 test('a request carries a timeout signal; timeoutMs 0 sends none', async () => {
   const fetchMock = vi.fn<typeof fetch>(async () => new Response('{}', { status: 200 }))
   vi.stubGlobal('fetch', fetchMock)
-  await request('/api/v1/x')
+  await requestWithStatus('/api/v1/x')
   expect(fetchMock.mock.calls[0]?.[1]?.signal).toBeInstanceOf(AbortSignal)
-  await request('/api/v1/x', { timeoutMs: 0 })
+  await requestWithStatus('/api/v1/x', { timeoutMs: 0 })
   expect(fetchMock.mock.calls[1]?.[1]?.signal).toBeUndefined()
 })
 
 test('no answer in time is a NetworkError that says so', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => { throw new DOMException('signal timed out', 'TimeoutError') }))
-  const err = (await request('/api/v1/slow').catch((e: unknown) => e)) as NetworkError
+  const err = (await requestWithStatus('/api/v1/slow').catch((e: unknown) => e)) as NetworkError
   expect(err).toBeInstanceOf(NetworkError)
   expect(err.timedOut).toBe(true)
   expect(describeError(err, "Couldn't load").message).toBe('The server did not answer in time. Try again.')
@@ -94,14 +94,14 @@ test('a body that stalls past the timeout is a timed-out NetworkError', async ()
   const res = new Response('{}', { status: 200 })
   vi.spyOn(res, 'text').mockRejectedValue(new DOMException('signal timed out', 'TimeoutError'))
   vi.stubGlobal('fetch', vi.fn(async () => res))
-  const err = (await request('/api/v1/slow-body').catch((e: unknown) => e)) as NetworkError
+  const err = (await requestWithStatus('/api/v1/slow-body').catch((e: unknown) => e)) as NetworkError
   expect(err).toBeInstanceOf(NetworkError)
   expect(err.timedOut).toBe(true)
 })
 
 test('an abort by the caller stays an abort', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => { throw new DOMException('aborted', 'AbortError') }))
-  const err = await request('/api/v1/x').catch((e: unknown) => e)
+  const err = await requestWithStatus('/api/v1/x').catch((e: unknown) => e)
   expect(err).toBeInstanceOf(DOMException)
   expect((err as DOMException).name).toBe('AbortError')
 })

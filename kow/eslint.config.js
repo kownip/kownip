@@ -16,7 +16,7 @@ const adminChunk = {
 }
 // Everything that sends a call to moss or builds the address of one.
 const mossCalls = {
-  importNames: ['api', 'apiUrl', 'apiWithStatus', 'request', 'requestWithStatus', 'fetchOrNetworkError', 'readEventStream'],
+  importNames: ['api', 'apiUrl', 'apiWithStatus', 'requestWithStatus', 'fetchOrNetworkError', 'readEventStream'],
   message: 'Call moss from a queries/ folder (or packages/shared/src/api), and import the query or the function from there.',
 }
 const appCalls = { name: '@kow/shared', ...mossCalls }

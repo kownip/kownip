@@ -25,7 +25,7 @@ export function notInLibrary(episodes: SkippedEpisode[]): string {
 
 /** The next episode to open. Without a loaded series title the line under the name stays empty. */
 export function nextUpOf(next: NextEpisode, series: string | undefined): NextUp {
-  const skipped = next.skipped ?? []
+  const { skipped } = next
   return {
     id: next.id,
     title: next.title || `Episode ${next.number}`,

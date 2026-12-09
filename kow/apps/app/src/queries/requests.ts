@@ -1,12 +1,12 @@
 import { queryOptions } from '@tanstack/react-query'
-import { api, apiWithStatus, type Defaulted, type components } from '@kow/shared'
+import { api, apiWithStatus, type components } from '@kow/shared'
 
 /* Title requests: what a user asks for, and the actions on a request. The portal uses the actions too. */
 
 export type RequestOptions = components['schemas']['RequestOptions']
 export type TitleRequest = components['schemas']['TitleRequest']
 export type TitleRequestCreated = components['schemas']['TitleRequestCreated']
-export type RequestBody = Defaulted<components['schemas']['TitleRequestInput'], 'search' | 'monitor'>
+export type RequestBody = components['schemas']['TitleRequestInput']
 
 export const requestOptionsQuery = (metadataId: string) =>
   queryOptions({ queryKey: ['request-options', metadataId], queryFn: () => api.get('/api/v1/requests/options', { query: { metadata_id: metadataId } }) })
@@ -16,8 +16,7 @@ export const myRequestsQuery = () => queryOptions({ queryKey: ['my-requests'], q
     so nothing new was stored. */
 export type CreateAnswer = { created: TitleRequestCreated; existing: boolean }
 export async function createRequest(body: RequestBody): Promise<CreateAnswer> {
-  // Spec gap: `search` and `monitor` have a default, so the generated body type requires them.
-  const { status, data } = await apiWithStatus('post', '/api/v1/requests', { body: body as components['schemas']['TitleRequestInput'] })
+  const { status, data } = await apiWithStatus('post', '/api/v1/requests', { body })
   return { created: data, existing: status === 200 }
 }
 

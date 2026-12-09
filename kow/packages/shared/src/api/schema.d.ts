@@ -2653,6 +2653,8 @@ export interface paths {
          *     With only `request_id`, the job the request started is found
          *     through the job's stored request id. Every part is scrubbed again
          *     and the home folder is shown as `~`. Log text sits in fenced blocks.
+         *     A `request_id` with no stored rows still gives a report: the end of
+         *     the log and the system facts are useful without them.
          *
          *     The JSON answer carries the sections and the whole `text`. With
          *     `download=1` the answer is the text as a `text/plain` attachment.
@@ -2970,7 +2972,10 @@ export interface paths {
             cookie?: never;
         };
         get?: never;
-        /** Include or exclude a series */
+        /**
+         * Include or exclude a series
+         * @description `null` clears the entry, also that of a series that is gone.
+         */
         put: operations["setSegmentSeriesScope"];
         post?: never;
         delete?: never;
@@ -6568,7 +6573,9 @@ export interface paths {
          *     It exists only while `KOWNIP_EXPORT_WEBDAV_ENABLED` is `true`; off,
          *     every `/dav/` request is a plain 404, as for an unknown path. The
          *     share's address is the server's public URL
-         *     (`KOWNIP_SERVER_PUBLIC_URL`) plus `/dav/library/`.
+         *     (`KOWNIP_SERVER_PUBLIC_URL`) plus `/dav/library/`. `/dav` (no slash)
+         *     redirects to `/dav/` with a 307 while the share is on, without
+         *     sign-in.
          *
          *     **Sign-in.** HTTP Basic: the user name is anything (it is logged),
          *     the password is an access key's secret
@@ -6690,7 +6697,7 @@ export interface components {
             reporter_name: string;
             request_id: string | null;
             job_id: string | null;
-            /** @description The error code of the request */
+            /** @description The error code of the request, or `unknown`. */
             code: string;
             /** @enum {string} */
             status: "open" | "resolved";
@@ -6832,7 +6839,7 @@ export interface components {
              *     `next_episode_id` is absent it holds the first episode without a
              *     file after the last watched one, if any.
              */
-            skipped?: components["schemas"]["SkippedEpisode"][];
+            skipped: components["schemas"]["SkippedEpisode"][];
         };
         LoungeCreate: {
             /** @description The title to play; the room starts with no title (phase `idle`) when omitted. */
@@ -7462,7 +7469,7 @@ export interface components {
             /** @description The access token's lifetime in seconds. */
             expires_in: number;
             id_token?: string;
-            /** @description The granted scopes */
+            /** @description The granted scopes, space separated. */
             scope: string;
             /** @description A refresh token. Every use returns a new one. */
             refresh_token?: string;
@@ -7485,7 +7492,7 @@ export interface components {
         };
         /** @description A sign-out an app asked for, waiting for the user's answer. */
         OIDCLogout: {
-            /** @description The app that asked */
+            /** @description The app that asked, when it is known. */
             client_name: string | null;
         };
         OIDCLogoutResult: {
@@ -7496,7 +7503,7 @@ export interface components {
         OIDCApp: {
             client_id: string;
             name: string;
-            /** @description The scopes the app holds */
+            /** @description The scopes the app holds, space separated. */
             scope: string;
             /** Format: date-time */
             granted_at: string;
@@ -7550,21 +7557,21 @@ export interface components {
             name: string;
             redirect_uris: string[];
             /** @default [] */
-            post_logout_redirect_uris: string[];
+            post_logout_redirect_uris?: string[];
             /** @default false */
-            is_public: boolean;
+            is_public?: boolean;
             /** @default false */
-            require_pkce: boolean;
+            require_pkce?: boolean;
             /** @default false */
-            skip_consent: boolean;
+            skip_consent?: boolean;
             /** @default false */
-            allow_http_redirects: boolean;
+            allow_http_redirects?: boolean;
             /** @default 3600 */
-            access_token_ttl_s: number;
+            access_token_ttl_s?: number;
             /** @default 2592000 */
-            refresh_token_ttl_s: number;
+            refresh_token_ttl_s?: number;
             /** @default [] */
-            role_ids: string[];
+            role_ids?: string[];
         };
         /** @description A client secret as listed. The secret text is shown once, when it is created, and is never returned again. */
         OIDCClientSecret: {
@@ -7634,6 +7641,31 @@ export interface components {
             /** @description The credential is currently backed up. */
             backup_state: boolean;
         };
+        /** @description The provider metadata of OpenID Connect Discovery 1.0. */
+        OpenIDConfiguration: {
+            issuer: string;
+            authorization_endpoint: string;
+            token_endpoint: string;
+            userinfo_endpoint: string;
+            jwks_uri: string;
+            end_session_endpoint: string;
+            revocation_endpoint: string;
+            introspection_endpoint: string;
+            response_types_supported: string[];
+            response_modes_supported: string[];
+            grant_types_supported: string[];
+            subject_types_supported: string[];
+            id_token_signing_alg_values_supported: string[];
+            token_endpoint_auth_methods_supported: string[];
+            revocation_endpoint_auth_methods_supported: string[];
+            introspection_endpoint_auth_methods_supported: string[];
+            code_challenge_methods_supported: string[];
+            scopes_supported: string[];
+            claims_supported: string[];
+            claims_parameter_supported: boolean;
+            request_parameter_supported: boolean;
+            request_uri_parameter_supported: boolean;
+        };
         /**
          * @description `options` is the WebAuthn options object to pass to
          *     `navigator.credentials.create()` (registration, under `publicKey`) or
@@ -7644,7 +7676,9 @@ export interface components {
          */
         PasskeyCeremony: {
             ceremony_id: string;
-            options: Record<string, never>;
+            options: {
+                [key: string]: unknown;
+            };
         };
         LoginResponse: {
             token: string;
@@ -8126,7 +8160,7 @@ export interface components {
             phase: "walking" | "cleaning" | "walked";
             found: number;
             /** @description The directory being walked, relative to the library root. */
-            dir?: string;
+            dir: string;
         };
         /**
          * @description The server settings, ordered as kownip lists them. The set of keys can
@@ -8475,6 +8509,94 @@ export interface components {
              *     `GET /api/v1/admin/schedules` (`mount`).
              */
             KOWNIP_EXPORT_MOUNT_PATH?: string | null;
+            /** @description The built web app to serve at /app/. Empty serves no web app. Applies after a restart. */
+            KOWNIP_SERVER_WEB_DIR?: string | null;
+            /** @description The transcoded segment length in milliseconds; 0 uses vod's default. Applies after a restart. */
+            KOWNIP_TRANSCODE_SEGMENT_DURATION_MS?: number | null;
+            /** @description The address people use to reach this server, such as https://media.example.com. Passkeys and signing in to other apps need an https address with a host name (or localhost); an IP address cannot have passkeys. Empty for none. A change applies at once. */
+            KOWNIP_SERVER_PUBLIC_URL?: string | null;
+            /** @description The language titles and overviews are fetched in, as a BCP 47 tag such as en-US. Both metadata servers use it; TVDB gets the matching three-letter code. Read at start; restart to change it. */
+            KOWNIP_METADATA_LANGUAGE?: string | null;
+            /** @description The ISO 3166-1 country whose content rating titles are shown with, on either metadata server. Read at start; restart to change it. */
+            KOWNIP_METADATA_COUNTRY?: string | null;
+            /** @description The ffmpeg binary. Unset, kownip uses the ffmpeg on PATH; set it empty to disable transcoding. Applies after a restart. */
+            KOWNIP_TRANSCODE_FFMPEG_PATH?: string | null;
+            /** @description Where vod keeps transcoded segments; defaults to <data dir>/transcode. vod owns the contents. Applies at the next restart. */
+            KOWNIP_TRANSCODE_WORK_DIR?: string | null;
+            /** @description The finished-segment cache size in bytes; 0 uses vod's default. Applies after a restart. */
+            KOWNIP_TRANSCODE_CACHE_BYTES?: number | null;
+            /**
+             * @description The GPU backend streams are encoded with; none turns hardware encoding off. The admin portal offers the backends vod's startup probe found usable (nvenc, amf, rkmpp and v4l2m2m are experimental). Applies to streams that start afterwards.
+             * @enum {string|null}
+             */
+            KOWNIP_TRANSCODE_HWACCEL?: "none" | "videotoolbox" | "qsv" | "vaapi" | "nvenc" | "amf" | "rkmpp" | "v4l2m2m" | null;
+            /** @description The render node or GPU index, for example /dev/dri/renderD128; empty picks one. A new device is probed again in the background, and applies to streams that start afterwards. */
+            KOWNIP_TRANSCODE_HWACCEL_DEVICE?: string | null;
+            /**
+             * @description Decode and scale on the GPU as well as encode. Only VideoToolbox does this today. Applies to streams that start afterwards.
+             * @enum {string|null}
+             */
+            KOWNIP_TRANSCODE_HWACCEL_DECODE?: "on" | "off" | null;
+            /** @description Concurrent hardware encodes before vod falls back to software; 0 means no limit. Applies to streams that start afterwards. */
+            KOWNIP_TRANSCODE_HWACCEL_MAX_SESSIONS?: number | null;
+            /**
+             * @description efficiency prefers hardware to save CPU; speed prefers whichever encodes fastest. Applies to streams that start afterwards.
+             * @enum {string|null}
+             */
+            KOWNIP_TRANSCODE_HWACCEL_PREFER?: "efficiency" | "speed" | null;
+            /** @description How long a sign-in session lasts without activity; activity renews it. Applies after a restart. */
+            KOWNIP_ACCOUNTS_SESSION_TTL?: string | null;
+            /** @description The longest a sign-in session lasts, counted from sign-in, however active. Applies after a restart. */
+            KOWNIP_ACCOUNTS_SESSION_MAX_AGE?: string | null;
+            /**
+             * @description Whether the sign-in cookie is marked Secure; set true behind a TLS proxy. Applies after a restart.
+             * @enum {string|null}
+             */
+            KOWNIP_ACCOUNTS_COOKIE_SECURE?: "true" | "false" | null;
+            /**
+             * @description How people sign in: both (password or passkey), password (passkeys are off and none can be added; saved passkeys are kept), or passkey (password sign-in is refused). Passkeys need a public URL with a host name (https, or localhost). While they cannot work, passwords stay on. One-time sign-in codes work in every mode. You can choose passkey only after you add a passkey to your own account. A change applies at once.
+             * @enum {string|null}
+             */
+            KOWNIP_ACCOUNTS_SIGNIN_METHODS?: "both" | "password" | "passkey" | null;
+            /**
+             * @description The picture beside the sign-in form: forest (a photo that ships with kownip) or posters (up to 5 posters from your libraries, picked again every hour). Posters are shown to people who are not signed in. A library with fewer than 3 posters shows the forest photo. A change applies at once.
+             * @enum {string|null}
+             */
+            KOWNIP_SIGNIN_ARTWORK?: "forest" | "posters" | null;
+            /**
+             * @description Whether users who are not administrators may search the metadata providers online; administrators always may.
+             * @enum {string|null}
+             */
+            KOWNIP_SEARCH_ONLINE_FOR_USERS?: "true" | "false" | null;
+            /** @description Online searches one user may send to the providers per minute; cached answers do not count. 0 means no limit. */
+            KOWNIP_SEARCH_ONLINE_PER_MINUTE?: number | null;
+            /** @description How long stored provider metadata is kept before it is fetched again, or deleted when no library holds it. TMDB allows at most 6 months (4320h); longer values are capped. */
+            KOWNIP_SEARCH_METADATA_MAX_AGE?: string | null;
+            /** @description The most space the images of stored provider data no library holds may use, in GB. The least recently used titles go first. 0 means no limit. */
+            KOWNIP_SEARCH_METADATA_MAX_SIZE?: number | null;
+            /** @description Comma-separated ISO 639-1 languages whose translated titles are searchable, besides each title's original language. Reindex search to apply it to existing titles. */
+            KOWNIP_SEARCH_ALIAS_LANGUAGES?: string | null;
+            /** @description Comma-separated ISO 3166-1 countries whose alternative titles are searchable. Reindex search to apply it to existing titles. */
+            KOWNIP_SEARCH_ALIAS_COUNTRIES?: string | null;
+            /**
+             * @description Whether a request from a user who is not an administrator waits for an administrator to approve it before moss searches; an administrator's request never waits.
+             * @enum {string|null}
+             */
+            KOWNIP_ACQUISITION_REQUIRE_APPROVAL?: "true" | "false" | null;
+            /**
+             * @description Full-size episode stills, shown in episode details. off keeps only the small ones.
+             * @enum {string|null}
+             */
+            KOWNIP_METADATA_STILLS?: "all" | "off" | null;
+            /** @description The most space full-size stills may use, in GB. The least recently viewed go first. 0 means no limit. */
+            KOWNIP_METADATA_STILLS_MAX_SIZE?: number | null;
+            /** @description Full-size stills not viewed for this long are deleted, and downloaded again when someone opens them. 0 means keep them. */
+            KOWNIP_METADATA_STILLS_MAX_AGE?: string | null;
+            /**
+             * @description keep lists every episode the provider knows, also the ones you do not have, and shows them as missing. off lists only the episodes that have a file, and switching to off deletes the details, stills and credits of the others.
+             * @enum {string|null}
+             */
+            KOWNIP_METADATA_EPISODES_WITHOUT_FILES?: "keep" | "off" | null;
         };
         /**
          * @description What one scan did. `failed` is capped at 100 entries; `failed_total`
@@ -8493,12 +8615,8 @@ export interface components {
                 path: string;
                 message: string;
             }[];
-            /**
-             * @description Count of all failed files, at least `len(failed)`. Always present in
-             *     results from this version; older servers omit it, so treat a
-             *     missing value as `len(failed)`.
-             */
-            failed_total?: number;
+            /** @description Count of all failed files, at least `len(failed)`. */
+            failed_total: number;
             /**
              * @description `ok` = no file failed; `partial` = some files failed and some
              *     succeeded; `all_failed` = every file that was processed failed
@@ -8530,12 +8648,8 @@ export interface components {
             failed: number;
             /** @description The error messages kept for this refresh, at most 100. */
             errors: string[];
-            /**
-             * @description Count of all errors, at least `len(errors)`. Always present in
-             *     results from this version; older servers omit it, so treat a
-             *     missing value as `len(errors)`.
-             */
-            errors_total?: number;
+            /** @description Count of all errors, at least `len(errors)`. */
+            errors_total: number;
         };
         /**
          * @description A request, a load or a transcode. Fields that do not apply to the event
@@ -8818,7 +8932,7 @@ export interface components {
         Shortcut: {
             id: string;
             name: string;
-            filter: components["schemas"]["ShortcutFilter"];
+            filter: components["schemas"]["ShortcutFilter"] & unknown;
             pinned: boolean;
             position: number;
         };
@@ -8845,7 +8959,7 @@ export interface components {
             id: string;
             /** @description Linked metadata record ID, or null when unmatched. */
             metadata_id: string | null;
-            library_id?: string;
+            library_id: string;
             title: string;
             year?: number;
             runtime_s?: number;
@@ -8854,7 +8968,7 @@ export interface components {
             poster_url?: string;
             playable: boolean;
             /** @description True when the title has a live video file. A library's list also holds monitored titles with no file yet (for example a request that is still downloading); those have false. */
-            available?: boolean;
+            available: boolean;
             /** Format: date-time */
             added_at: string;
         };
@@ -8903,8 +9017,8 @@ export interface components {
             episode_count: number;
         };
         Movie: {
-            cast?: components["schemas"]["Credit"][];
-            crew?: components["schemas"]["Credit"][];
+            cast: components["schemas"]["Credit"][];
+            crew: components["schemas"]["Credit"][];
             id: string;
             library_id: string;
             title: string;
@@ -8927,7 +9041,7 @@ export interface components {
             spoken_languages: components["schemas"]["StringList"];
             collection_name: string;
             /** @description The id of the movie's collection (`getCollection`), null when the provider names none. */
-            collection_id?: string | null;
+            collection_id: string | null;
             /** @description How the metadata match was made. */
             match_status: string;
             external_ids: components["schemas"]["ExternalIds"];
@@ -8954,7 +9068,7 @@ export interface components {
             id: string;
             /** @description Linked metadata record ID, or null when unmatched. */
             metadata_id: string | null;
-            library_id?: string;
+            library_id: string;
             title: string;
             year?: number;
             content_rating?: string;
@@ -8962,13 +9076,13 @@ export interface components {
             poster_url?: string;
             playable: boolean;
             /** @description True when the title has a live video file. A library's list also holds monitored titles with no file yet (for example a request that is still downloading); those have false. */
-            available?: boolean;
+            available: boolean;
             /** Format: date-time */
             added_at: string;
         };
         Season: {
-            cast?: components["schemas"]["Credit"][];
-            crew?: components["schemas"]["Credit"][];
+            cast: components["schemas"]["Credit"][];
+            crew: components["schemas"]["Credit"][];
             id: string;
             series_id: string;
             number: number;
@@ -8976,18 +9090,18 @@ export interface components {
             overview: string;
             air_date: string;
             poster_url?: string;
-            /** @description Episodes of the season */
-            episode_count?: number;
+            /** @description Episodes of the season, with or without a file. */
+            episode_count: number;
             /** @description Episodes of the season with a file. */
-            available_count?: number;
+            available_count: number;
             /** Format: date-time */
             added_at: string;
             /** Format: date-time */
             updated_at: string;
         };
         Series: {
-            cast?: components["schemas"]["Credit"][];
-            crew?: components["schemas"]["Credit"][];
+            cast: components["schemas"]["Credit"][];
+            crew: components["schemas"]["Credit"][];
             id: string;
             library_id: string;
             title: string;
@@ -9037,7 +9151,7 @@ export interface components {
             available_count: number;
         };
         SeriesEpisodeItem: {
-            /** @description Absent unless the library holds the episode (a row exists */
+            /** @description Absent unless the library holds the episode (a row exists, with or without a file). */
             id?: string;
             season_id?: string;
             series_id: string;
@@ -9070,8 +9184,8 @@ export interface components {
             added_at?: string;
         };
         Episode: {
-            cast?: components["schemas"]["Credit"][];
-            crew?: components["schemas"]["Credit"][];
+            cast: components["schemas"]["Credit"][];
+            crew: components["schemas"]["Credit"][];
             id: string;
             library_id: string;
             season_id: string;
@@ -9161,7 +9275,7 @@ export interface components {
              * @default original
              * @enum {string}
              */
-            quality: "original" | "1080p" | "720p" | "480p";
+            quality?: "original" | "1080p" | "720p" | "480p";
             /**
              * @description Select a specific subtitle track by its per-file `Track.number`,
              *     overriding subtitle language and mode preferences. An unknown track
@@ -9214,7 +9328,7 @@ export interface components {
              * @description Episodes without a file that lie between the episode just played and
              *     this one, in watch order. Empty when this episode follows directly.
              */
-            skipped?: components["schemas"]["SkippedEpisode"][];
+            skipped: components["schemas"]["SkippedEpisode"][];
         } | null;
         /** @description An episode that the library lists but has no file for. */
         SkippedEpisode: {
@@ -9334,12 +9448,12 @@ export interface components {
              * @description Set only when `next_episode` is null: the first episode after this
              *     one that has no file. Null when no later episode exists.
              */
-            next_missing?: components["schemas"]["SkippedEpisode"] | null;
+            next_missing: components["schemas"]["SkippedEpisode"] | null;
             /**
              * @description Skip segments of the played file, in time order (the same list as
              *     `GET /api/v1/items/{id}/segments`). Empty when none are known.
              */
-            segments?: components["schemas"]["PlaybackSegment"][];
+            segments: components["schemas"]["PlaybackSegment"][];
         };
         /**
          * @description A part of a file a player may offer to skip. `end_ms` null means the
@@ -9621,7 +9735,7 @@ export interface components {
              * @description Set only when `next_episode` is null for an episode: the first
              *     episode after this one that has no file. Null otherwise.
              */
-            next_missing?: components["schemas"]["SkippedEpisode"] | null;
+            next_missing: components["schemas"]["SkippedEpisode"] | null;
         };
         /**
          * @description Body of `getMetricsHistory`. `samples` is evenly spaced, oldest first,
@@ -9865,14 +9979,14 @@ export interface components {
         IndexerInput: {
             /** @description Test only. A saved indexer whose key is used when `api_key` is left out. */
             id?: string;
-            /** @description Unique */
+            /** @description Unique, ignoring case. */
             name: string;
             /** @enum {string} */
             kind: "newznab" | "torznab";
             /** @description `http://` or `https://`, a host, no query. A Prowlarr feed works (`http://prowlarr:9696/1`). */
             base_url: string;
             /** @default /api */
-            api_path: string;
+            api_path?: string;
             /** @description Left out on a replace keeps the stored key; empty clears it. */
             api_key?: string;
             /** @description Newznab category numbers searched; empty searches all. */
@@ -9880,21 +9994,21 @@ export interface components {
             /** @description Added to every request (`attrs=poster`). */
             extra_query?: string;
             /** @default 25 */
-            priority: number;
+            priority?: number;
             /** @default true */
-            enable_automatic_search: boolean;
+            enable_automatic_search?: boolean;
             /** @default true */
-            enable_interactive_search: boolean;
+            enable_interactive_search?: boolean;
             /**
              * @description The RSS sync reads this indexer's recent feed every 15 minutes.
              * @default true
              */
-            rss: boolean;
+            rss?: boolean;
             /**
              * @description Torznab only.
              * @default 1
              */
-            minimum_seeders: number;
+            minimum_seeders?: number;
             /**
              * @description At most this many requests to the indexer per `limit_period`; each
              *     result page and caps call is one. Left out: no limit. A search that
@@ -9908,19 +10022,19 @@ export interface components {
              * @default day
              * @enum {string}
              */
-            limit_period: "day" | "hour";
+            limit_period?: "day" | "hour";
             /**
              * @description Result pages one search reads (each is one request).
              * @default 3
              */
-            search_pages: number;
+            search_pages?: number;
             /**
              * @description How long a search's results are reused before the indexer is asked
              *     again (a failed download trying the next release reuses them). 0
              *     turns the cache off.
              * @default 60
              */
-            cache_minutes: number;
+            cache_minutes?: number;
             /**
              * @description Grabs from this indexer go to this client instead of the first one
              *     of the protocol. Must name a client of the indexer's protocol
@@ -9951,16 +10065,16 @@ export interface components {
             /** @description The RSS sync reads this indexer. */
             rss: boolean;
             minimum_seeders: number;
-            /** @description Left out when there is no limit. */
-            query_limit?: number;
-            /** @description Left out when there is no limit. */
-            grab_limit?: number;
+            /** @description `null` is no limit. */
+            query_limit: number | null;
+            /** @description `null` is no limit. */
+            grab_limit: number | null;
             /** @enum {string} */
             limit_period: "day" | "hour";
             search_pages: number;
             cache_minutes: number;
-            /** @description Left out when grabs go to the first client of the protocol. */
-            download_client_id?: string;
+            /** @description `null`: grabs go to the first client of the protocol. */
+            download_client_id: string | null;
             tags: components["schemas"]["TagList"];
             status: components["schemas"]["IndexerStatus"];
             /** @description The last caps a test read for this indexer; null before one. */
@@ -10055,7 +10169,7 @@ export interface components {
         DownloadClientInput: {
             /** @description Test only. A saved client whose secret is used when `secret` is left out. */
             id?: string;
-            /** @description Unique */
+            /** @description Unique, ignoring case. */
             name: string;
             /** @enum {string} */
             kind: "sabnzbd" | "nzbget" | "qbittorrent" | "transmission" | "deluge" | "usenet_blackhole" | "torrent_blackhole" | "torrent" | "usenet";
@@ -10064,10 +10178,10 @@ export interface components {
             /** @description Default: SABnzbd and qBittorrent 8080, NZBGet 6789, Transmission 9091, Deluge 8112. */
             port?: number;
             /** @default false */
-            use_tls: boolean;
+            use_tls?: boolean;
             /** @description A path prefix behind a reverse proxy (`/sabnzbd`). */
             url_base?: string;
-            /** @description NZBGet */
+            /** @description NZBGet, qBittorrent and Transmission. */
             username?: string;
             /**
              * @description The API key (SABnzbd) or password (the others). Left out on a
@@ -10075,15 +10189,15 @@ export interface components {
              */
             secret?: string;
             /** @default kownip */
-            category: string;
+            category?: string;
             /** @default 1 */
-            priority: number;
+            priority?: number;
             /** @default true */
-            enabled: boolean;
+            enabled?: boolean;
             /** @default true */
-            remove_completed: boolean;
+            remove_completed?: boolean;
             /** @default true */
-            remove_failed: boolean;
+            remove_failed?: boolean;
             /** @description Blackholes; absolute. moss writes the .nzb or .torrent here. */
             watch_folder?: string;
             /** @description Blackholes; absolute. Finished downloads appear here. */
@@ -10094,7 +10208,7 @@ export interface components {
              *     are fetched as they are played.
              * @default false
              */
-            on_demand: boolean;
+            on_demand?: boolean;
             /** @description `torrent` only: stop seeding a finished download at this upload ratio. Unset seeds on. */
             seed_ratio?: number;
             /** @description `torrent` only: stop seeding this many minutes after the download finished. Unset seeds on. */
@@ -10116,7 +10230,7 @@ export interface components {
              * @default full
              * @enum {string}
              */
-            verify: "full" | "sample";
+            verify?: "full" | "sample";
             /**
              * @description `usenet` only: what happens when a stream file misses articles
              *     at two health checks in a row. `research` blocklists the
@@ -10128,7 +10242,7 @@ export interface components {
              * @default research
              * @enum {string}
              */
-            on_unhealthy: "research" | "remove" | "nothing";
+            on_unhealthy?: "research" | "remove" | "nothing";
             /**
              * @description What a finished download that cannot be imported does (any kind).
              *     `wait` keeps the download and sets the grab `import_failed` until
@@ -10139,14 +10253,14 @@ export interface components {
              * @default wait
              * @enum {string}
              */
-            on_import_failure: "wait" | "research";
+            on_import_failure?: "wait" | "research";
             /**
              * @description Search again after a failed download (any kind): the release is
              *     blocklisted and the next one is searched for, also when no
              *     request asked for the grab.
              * @default true
              */
-            redownload_failed: boolean;
+            redownload_failed?: boolean;
             /**
              * @description `usenet` only: whether a stream file that misses articles at two
              *     health checks in a row is first repaired from the release's PAR2
@@ -10157,7 +10271,7 @@ export interface components {
              * @default on
              * @enum {string}
              */
-            repair: "on" | "off";
+            repair?: "on" | "off";
             /**
              * @description The titles whose grabs may use this client (see `listTags`). Left
              *     out: none. A bad tag is `invalid_download_client`, field `tags`.
@@ -10171,72 +10285,72 @@ export interface components {
              *     (`invalid_download_client`, the field named).
              * @default true
              */
-            fast_start: boolean;
+            fast_start?: boolean;
             /**
              * @description `usenet` only: the most bytes the fast start store keeps; the
              *     least recently played files go first. At most the free space of
              *     the data volume plus what the store holds now, less 1 GB.
              * @default 20000000000
              */
-            fast_start_bytes: number;
+            fast_start_bytes?: number;
             /**
              * @description `usenet` only: bytes kept from the start of each file. A smaller value trims stored files; a larger one fills as files are played.
              * @default 33554432
              */
-            fast_start_head_bytes: number;
+            fast_start_head_bytes?: number;
             /**
              * @description `usenet` only: bytes kept from the end of each file. A file no bigger than head and tail together is kept whole.
              * @default 2097152
              */
-            fast_start_tail_bytes: number;
+            fast_start_tail_bytes?: number;
             /**
              * @description `usenet` only: drop stored files not played for this many days. 0 keeps them until the budget needs the room.
              * @default 0
              */
-            fast_start_max_age_days: number;
+            fast_start_max_age_days?: number;
             /**
              * @description `usenet` only: download ahead the head and tail of Continue Watching items.
              * @default true
              */
-            prefetch_continue: boolean;
+            prefetch_continue?: boolean;
             /**
              * @description `usenet` only: download ahead the next episode of shows in Continue Watching.
              * @default true
              */
-            prefetch_next_episode: boolean;
+            prefetch_next_episode?: boolean;
             /**
              * @description `usenet` only: download ahead when a pointer rests on a title.
              * @default true
              */
-            prefetch_hover: boolean;
+            prefetch_hover?: boolean;
             /**
              * @description `usenet` only: download ahead when a title page opens.
              * @default true
              */
-            prefetch_title_open: boolean;
+            prefetch_title_open?: boolean;
             /**
              * @description `usenet` only: connections download ahead may use, out of
              *     `connections`. Fewer than `connections` (1 with a single
              *     connection). Left out, 2, or less to fit.
              * @default 2
              */
-            prefetch_connections: number;
+            prefetch_connections?: number;
             /**
              * @description `usenet` only: how long a pointer rests on a title before download ahead starts, in ms.
              * @default 500
              */
-            prefetch_hover_dwell_ms: number;
+            prefetch_hover_dwell_ms?: number;
             /**
              * @description `usenet` only: download ahead requests each user may make per minute.
              * @default 30
              */
-            prefetch_per_minute: number;
+            prefetch_per_minute?: number;
             /**
              * @description `usenet` only: connections kept open while nothing plays, out of
              *     `connections` (no more than it). Left out, 2, or less to fit.
              * @default 2
              */
-            idle_connections: number;
+            idle_connections?: number;
         };
         DownloadClient: {
             id: string;
@@ -10259,8 +10373,8 @@ export interface components {
             watch_folder: string;
             completed_folder: string;
             on_demand: boolean;
-            seed_ratio?: number | null;
-            seed_minutes?: number | null;
+            seed_ratio: number | null;
+            seed_minutes: number | null;
             /** @description `usenet`: connections to the provider. Null for other kinds. */
             connections: number | null;
             /**
@@ -10337,7 +10451,7 @@ export interface components {
             output_dirs?: {
                 /** @description The folder as the client reports it. */
                 remote: string;
-                /** @description The folder as moss sees it */
+                /** @description The folder as moss sees it, through the mappings. */
                 local: string;
                 /** @description Whether moss can list the local folder. */
                 readable: boolean;
@@ -10362,7 +10476,7 @@ export interface components {
             eta_seconds: number | null;
             /** @description As the client sees it. */
             output_path: string | null;
-            /** @description As moss sees it */
+            /** @description As moss sees it, through the mappings. */
             local_path: string | null;
             message: string | null;
             /** @description A completed torrent that is still seeding. */
@@ -10486,7 +10600,7 @@ export interface components {
         WantedJobResult: {
             /** @description Monitored titles looked at. */
             titles: number;
-            /** @description Items to search */
+            /** @description Items to search, once the skips are taken out. */
             wanted: number;
             /** @description Items searched so far. */
             searched: number;
@@ -10527,24 +10641,24 @@ export interface components {
                 /** @description Why it was skipped or failed. */
                 message?: string;
             }[];
-            /** @description Items listed */
+            /** @description Items listed, over every indexer. */
             items: number;
             new_items: number;
             /** @description Items read by an earlier sync. */
             skipped_read: number;
-            /** @description New items that name no monitored title */
+            /** @description New items that name no monitored title, or name one ambiguously. */
             unmatched: number;
             /** @description New items for a monitored title but no wanted item (or not for this indexer's tags). */
             not_wanted: number;
             /** @description New items for a wanted item. */
             matched: number;
-            /** @description Wanted items (a film */
+            /** @description Wanted items (a film, an episode or a season) judged. */
             searched: number;
-            /** @description Of those */
+            /** @description Of those, items a release was grabbed for. */
             grabbed: number;
-            /** @description Of those */
+            /** @description Of those, items no release was accepted for. */
             nothing_accepted: number;
-            /** @description Of those */
+            /** @description Of those, items whose accepted releases all failed to grab. */
             failed: number;
             /** @description Wanted items an open grab is for. */
             skipped_in_flight: number;
@@ -10571,9 +10685,9 @@ export interface components {
             moved: number;
             /** @description Files already in place (an earlier move got them there). */
             unchanged: number;
-            /** @description Files that could not move; at most 1 */
+            /** @description Files that could not move; at most 1, the job stops there. */
             failed: number;
-            /** @description Other files that moved with the videos (subtitles */
+            /** @description Other files that moved with the videos (subtitles, images, NFO, extras). */
             sidecars_moved: number;
             /** @description The old folder was emptied and removed. */
             folder_removed: boolean;
@@ -10620,13 +10734,13 @@ export interface components {
         UsenetHealthJobResult: {
             /** @description Files checked. */
             checked: number;
-            /** @description Of those */
+            /** @description Of those, files whose articles are all there. */
             healthy: number;
-            /** @description Of those */
+            /** @description Of those, files with articles gone (suspect or unhealthy). */
             missing: number;
-            /** @description Of those */
+            /** @description Of those, files the check could not decide. */
             inconclusive: number;
-            /** @description Files due but not checked (time up */
+            /** @description Files due but not checked (time up, or a stream opened). */
             left: number;
             /** @description An open stream stopped the job. */
             yielded: boolean;
@@ -10658,7 +10772,7 @@ export interface components {
              * @enum {string}
              */
             state: "ok" | "error" | "off";
-            /** @description What happened */
+            /** @description What happened, for people. */
             message: string;
             /**
              * Format: int64
@@ -10679,7 +10793,7 @@ export interface components {
              * @description Ask every indexer again, even one whose results are cached.
              * @default false
              */
-            refresh: boolean;
+            refresh?: boolean;
         };
         ReleaseSearchInput: {
             /**
@@ -10707,12 +10821,12 @@ export interface components {
             /** @description The runtime of the film or of one episode, for the size limits. */
             runtime_minutes?: number;
             /** @default false */
-            anime: boolean;
+            anime?: boolean;
             /**
              * @description Ask every indexer even when it has cached results for the search.
              * @default false
              */
-            refresh: boolean;
+            refresh?: boolean;
         };
         ReleaseSearchResult: {
             /** @description Indexers enabled for the search, whether asked, answered from the cache or skipped. */
@@ -10739,7 +10853,7 @@ export interface components {
                 message: string;
                 /**
                  * Format: date-time
-                 * @description When it may be asked again
+                 * @description When it may be asked again, if known.
                  */
                 until: string | null;
             }[];
@@ -10848,7 +10962,7 @@ export interface components {
             }[];
             /** @description The audio languages of the release when it was grabbed (language names, as in `FoundRelease.languages`). Empty when none was named. */
             languages: string[];
-            target: components["schemas"]["GrabTarget"] | null;
+            target: components["schemas"]["StoredGrabTarget"] | null;
             /**
              * @description `grabbed` sent; `downloading` in the client; `completed` finished
              *     but not imported (`message` says why); `importing` moss is
@@ -11048,9 +11162,43 @@ export interface components {
             episodes?: {
                 number: number;
                 title?: string;
-                /** @description The absolute number (anime) */
+                /** @description The absolute number (anime), when known. */
                 absolute?: number;
-                /** @description The episode row */
+                /** @description The episode row, when the grab was started from the library. */
+                id?: string;
+            }[];
+        };
+        /** @description What a grab is for, as it is kept with the grab (see `GrabTarget`). */
+        StoredGrabTarget: {
+            /** @enum {string} */
+            kind: "movie" | "episode";
+            library_id: string;
+            title: string;
+            year: number | null;
+            imdb_id: string | null;
+            tmdb_id: number | null;
+            /** @description Episodes only. */
+            tvdb_id?: number | null;
+            /** @description The library row (see `GrabTarget`). */
+            title_id?: string;
+            /** @description The title folder under the library root that a request picked. */
+            folder?: string;
+            tags?: components["schemas"]["TagList"];
+            /** @description The download client that a request picked. */
+            client_id?: string;
+            /** @description Episodes only. */
+            season?: number;
+            /** @description Episodes only. Empty is the whole season. */
+            episodes?: {
+                number: number;
+                /** @description The episode's season, when it is not the season of the target. */
+                season?: number;
+                title: string;
+                /** @description The absolute number (anime), when known. */
+                absolute?: number;
+                /** @description The season and number in the other episode order of the series, when known. */
+                alt?: number[];
+                /** @description The episode row, when the grab was started from the library. */
                 id?: string;
             }[];
         };
@@ -11082,13 +11230,13 @@ export interface components {
              * @description Search when the request is made or approved.
              * @default true
              */
-            search: boolean;
+            search?: boolean;
             /**
              * @description Series: which episodes of the asked seasons to monitor (see `createRequest`).
              * @default all
              * @enum {string}
              */
-            monitor: "all" | "future" | "missing" | "existing" | "first" | "latest" | "none";
+            monitor?: "all" | "future" | "missing" | "existing" | "first" | "latest" | "none";
             /**
              * @description Series: the title's `monitor_new_seasons`.
              * @enum {string}
@@ -11118,9 +11266,9 @@ export interface components {
             series_type?: "standard" | "daily" | "anime";
             /** @enum {string} */
             minimum_availability?: "announced" | "in_cinemas" | "released";
-            search?: boolean;
+            search: boolean;
             /** @description The title settings were written to the title. */
-            applied?: boolean;
+            applied: boolean;
         };
         TitleRequestCreated: components["schemas"]["TitleRequest"] & {
             /** @description The records for the other seasons when the request named several; absent for one. */
@@ -11303,12 +11451,12 @@ export interface components {
              * @description Flip the result of the test.
              * @default false
              */
-            negate: boolean;
+            negate?: boolean;
             /**
              * @description The group of this type matches only if this condition matches.
              * @default false
              */
-            required: boolean;
+            required?: boolean;
         };
         TitleCondition: components["schemas"]["ConditionFlags"] & {
             /** @enum {string} */
@@ -11448,7 +11596,7 @@ export interface components {
          *     condition must match (after `negate`).
          */
         FormatCondition: components["schemas"]["TitleCondition"] | components["schemas"]["GroupCondition"] | components["schemas"]["EditionCondition"] | components["schemas"]["LanguageCondition"] | components["schemas"]["SourceCondition"] | components["schemas"]["ResolutionCondition"] | components["schemas"]["ModifierCondition"] | components["schemas"]["SizeCondition"] | components["schemas"]["YearCondition"] | components["schemas"]["IndexerFlagCondition"] | components["schemas"]["ReleaseTypeCondition"];
-        NamingConfig: {
+        NamingFields: {
             /** @description Replace illegal characters (on) or remove them (off). */
             replace_illegal?: boolean;
             /**
@@ -11474,7 +11622,9 @@ export interface components {
             /** @description The same for episode names. */
             episode_default_group?: string;
         };
-        NamingSettings: components["schemas"]["NamingConfig"] & {
+        /** @description The naming settings to store or to try. A field that is left out takes its default. */
+        NamingConfig: components["schemas"]["NamingFields"];
+        NamingSettings: components["schemas"]["NamingFields"] & {
             tokens: {
                 movie_file: string[];
                 movie_folder: string[];
@@ -11492,9 +11642,9 @@ export interface components {
         };
         RenameItem: {
             file_id: string;
-            /** @description The path now */
+            /** @description The path now, relative to the library root. */
             from: string;
-            /** @description The path after */
+            /** @description The path after, relative to the library root. */
             to: string;
             /** @enum {string} */
             status: "move" | "unchanged" | "collision" | "too_long" | "missing_metadata" | "unsafe";
@@ -11540,9 +11690,10 @@ export interface components {
              *     custom format when renaming".
              * @default false
              */
-            include_in_name: boolean;
+            include_in_name?: boolean;
         };
         CustomFormat: components["schemas"]["CustomFormatInput"] & {
+            conditions?: (Omit<components["schemas"]["FormatCondition"], "type"> & unknown)[];
             id: string;
             /** Format: date-time */
             created_at: string;
@@ -11692,15 +11843,12 @@ export interface components {
         };
         /**
          * @description Body of `getDashboard`. `unavailable` names the sections that could not
-         *     be built; each is then absent. `resources`, `metadata_providers` and
-         *     `streams` are optional sections: a server older than the section simply
-         *     leaves it out without listing it. `jobs.queued` and `jobs.paused` are
-         *     optional for the same reason.
+         *     be built; each is then absent.
          */
         Dashboard: {
             /** Format: date-time */
             generated_at: string;
-            unavailable: ("libraries" | "library_counts" | "resources" | "metadata_providers" | "streams")[];
+            unavailable: ("libraries" | "library_counts" | "jobs" | "resources" | "metadata_providers" | "streams")[];
             health: {
                 /** @enum {string} */
                 status: "ok" | "unhealthy";
@@ -11733,7 +11881,7 @@ export interface components {
                 /** @description Movies in a movie library, 0 otherwise. */
                 movies: number;
                 series: number;
-                seasons?: number;
+                seasons: number;
                 episodes: number;
                 /** @description Live video files. */
                 files: number;
@@ -11745,21 +11893,21 @@ export interface components {
                  * Format: int64
                  * @description Bytes of the library's live files.
                  */
-                size_bytes?: number;
+                size_bytes: number;
             }[];
-            jobs: {
+            jobs?: {
                 /** @description Jobs in the `running` state. */
                 running: number;
                 /**
                  * @description Jobs in the `paused` state. Optional because older servers do
                  *     not send it; this build always does, including as 0.
                  */
-                paused?: number;
+                paused: number;
                 /**
                  * @description Jobs in the `queued` state. Optional because older servers do
                  *     not send it; this build always does, including as 0.
                  */
-                queued?: number;
+                queued: number;
                 /** @description Newest first, at most the `jobs` query value. */
                 recent: components["schemas"]["Job"][];
             };
@@ -12083,6 +12231,13 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /** @description The client's copy is current (`If-None-Match`). Sent with the same `ETag` and `Cache-Control`. */
+        ImageNotModified: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content?: never;
+        };
         /**
          * @description The image. The type follows the stored file, or the resized copy
          *     (`w`). `Cache-Control` is `private, max-age=3600`.
@@ -12158,7 +12313,7 @@ export interface components {
          * @description Only titles in these libraries. Repeat the parameter for more than one;
          *     at most 50. A library the user may not see matches nothing.
          */
-        FilterLibraryId: string;
+        FilterLibraryId: string[];
         /** @description Only titles with this tag, exactly. At most 200 characters. */
         FilterTag: string;
         /** @description Only titles with this genre, exactly. At most 200 characters. */
@@ -12419,6 +12574,8 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
         };
     };
     getStreams: {
@@ -12724,6 +12881,7 @@ export interface operations {
                     "application/json": components["schemas"]["RenamePreview"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -12755,6 +12913,7 @@ export interface operations {
                     "application/json": components["schemas"]["RenameResult"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
@@ -14351,6 +14510,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     setLibraryQualityProfile: {
@@ -14407,6 +14567,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     deleteSeries: {
@@ -16199,6 +16360,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     getSegmentScope: {
@@ -16307,6 +16469,7 @@ export interface operations {
             };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     detectSegmentsNow: {
@@ -18381,6 +18544,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            304: components["responses"]["ImageNotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
@@ -18411,6 +18575,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            304: components["responses"]["ImageNotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
@@ -18441,6 +18606,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            304: components["responses"]["ImageNotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
@@ -18471,6 +18637,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            304: components["responses"]["ImageNotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
@@ -18501,6 +18668,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            304: components["responses"]["ImageNotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
@@ -18531,6 +18699,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            304: components["responses"]["ImageNotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
@@ -18561,6 +18730,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            304: components["responses"]["ImageNotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
@@ -18593,6 +18763,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            304: components["responses"]["ImageNotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
@@ -18623,6 +18794,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            304: components["responses"]["ImageNotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
@@ -18655,6 +18827,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            304: components["responses"]["ImageNotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
@@ -18685,6 +18858,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            304: components["responses"]["ImageNotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
@@ -18715,6 +18889,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            304: components["responses"]["ImageNotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
@@ -18745,6 +18920,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            304: components["responses"]["ImageNotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
@@ -18775,6 +18951,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            304: components["responses"]["ImageNotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
@@ -18805,6 +18982,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            304: components["responses"]["ImageNotModified"];
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
@@ -18836,6 +19014,7 @@ export interface operations {
         requestBody?: never;
         responses: {
             200: components["responses"]["Image"];
+            304: components["responses"]["ImageNotModified"];
             400: components["responses"]["BadRequest"];
             404: components["responses"]["NotFound"];
         };
@@ -19677,7 +19856,9 @@ export interface operations {
                     ceremony_id: string;
                     name: string;
                     /** @description The `PublicKeyCredential` from `navigator.credentials.create()`, as JSON. */
-                    credential: Record<string, never>;
+                    credential: {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };
@@ -19760,7 +19941,9 @@ export interface operations {
                 "application/json": {
                     ceremony_id: string;
                     /** @description The `PublicKeyCredential` from `navigator.credentials.get()`, as JSON. */
-                    credential: Record<string, never>;
+                    credential: {
+                        [key: string]: unknown;
+                    };
                 };
             };
         };
@@ -20408,9 +20591,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["OpenIDConfiguration"];
                 };
             };
             404: components["responses"]["NotFound"];
@@ -20432,9 +20613,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["OpenIDConfiguration"];
                 };
             };
             404: components["responses"]["NotFound"];
@@ -20788,15 +20967,6 @@ export interface operations {
                     };
                 };
             };
-            /** @description `invalid_request`: the token was sent in two places. */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["OIDCUserinfoError"];
-                };
-            };
             /** @description The token is missing or not accepted. */
             401: {
                 headers: {
@@ -20908,6 +21078,7 @@ export interface operations {
                     "application/json": components["schemas"]["OIDCInteractionResult"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
             /** @description The user must sign in again (`reauthentication_required`). */
@@ -20971,6 +21142,7 @@ export interface operations {
                     "application/json": components["schemas"]["OIDCLogoutResult"];
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
         };
@@ -21365,40 +21537,80 @@ export interface operations {
                 };
                 content?: never;
             };
-            /** @description Missing, invalid or expired token. */
+            /** @description vod cannot read the path. A plain-text message. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
+            };
+            /** @description An invalid or expired token, as a plain-text page. */
             401: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/plain": string;
+                };
             };
-            /** @description The token is valid for another file. */
+            /** @description The token is valid for another file. A plain-text page. */
             403: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/plain": string;
+                };
             };
-            /** @description Not found. */
+            /**
+             * @description No token in the path, an unknown file, or a path vod does not
+             *     serve. The body is a plain-text message, not an `Error`.
+             */
             404: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/plain": string;
+                };
             };
-            /** @description The `Range` starts past the end of the original file. */
+            /**
+             * @description The `Range` starts past the end. vod answers `text/html`, an
+             *     original file `text/plain`.
+             */
             416: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/plain": string;
+                    "text/html": string;
+                };
+            };
+            /**
+             * @description The file's bytes could not be read, or the encoder failed. A
+             *     plain-text message; the same request can work later.
+             */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/plain": string;
+                };
             };
             /**
              * @description An original on-demand file whose source is not available: a
-             *     plain-text message, and the reason in `X-Kownip-Unavailable`.
+             *     plain-text message, and the reason in `X-Kownip-Unavailable`. From
+             *     vod: the file changed while it was read, or a transcoded segment
+             *     has no free place or is not ready (ask again after `Retry-After`
+             *     seconds).
              */
             503: {
                 headers: {
+                    "Retry-After"?: number;
                     "X-Kownip-Unavailable": components["headers"]["XKownipUnavailable"];
                     [name: string]: unknown;
                 };
@@ -21453,7 +21665,9 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/plain": string;
+                };
             };
             /**
              * @description Unknown or removed file, a file no longer on disk, or a file in a
@@ -21463,14 +21677,18 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/plain": string;
+                };
             };
             /** @description The `Range` starts past the end of the file. */
             416: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/plain": string;
+                };
             };
             /**
              * @description An on-demand file whose source is not available. The body is a
@@ -21539,7 +21757,9 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/plain": string;
+                };
             };
             /** @description No credential, a wrong secret, a revoked key or a key of a disabled user. */
             401: {
@@ -21548,7 +21768,9 @@ export interface operations {
                     "WWW-Authenticate"?: string;
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/plain": string;
+                };
             };
             /** @description A `PROPFIND` of depth infinity (or with no `Depth`). */
             403: {
@@ -21567,7 +21789,9 @@ export interface operations {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/plain": string;
+                };
             };
             /** @description A write method, or `GET`/`HEAD` of a folder. `Allow` lists what is served. */
             405: {
@@ -21575,21 +21799,27 @@ export interface operations {
                     Allow?: string;
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/plain": string;
+                };
             };
             /** @description A `PROPFIND` body over 64 KiB. */
             413: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/plain": string;
+                };
             };
             /** @description The `Range` starts past the end of the file. */
             416: {
                 headers: {
                     [name: string]: unknown;
                 };
-                content?: never;
+                content: {
+                    "text/plain": string;
+                };
             };
             /**
              * @description An on-demand file whose source is not available. The body is a

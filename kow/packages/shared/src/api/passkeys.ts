@@ -26,12 +26,9 @@ export function useServerInfo() {
   return useQuery(serverInfoQuery())
 }
 
-/** Spec gap: `credential` is an object of any shape, and the generated type is an object without fields. */
-const credentialBody = (credential: CredentialJson) => credential as Record<string, never>
-
 export const startPasskeySignIn = () => api.post('/api/v1/auth/passkey/start')
 export const finishPasskeySignIn = (ceremony_id: string, credential: CredentialJson) =>
-  api.post('/api/v1/auth/passkey/finish', { body: { ceremony_id, credential: credentialBody(credential) } })
+  api.post('/api/v1/auth/passkey/finish', { body: { ceremony_id, credential } })
 export const redeemLoginCode = (code: string) => api.post('/api/v1/auth/login-code', { body: { code } })
 
 export const listMyPasskeys = () => api.get('/api/v1/me/passkeys')
@@ -60,7 +57,7 @@ export async function registerPasskey(name: string): Promise<Passkey | null> {
   const result = await createCredential(ceremony.options as OptionsJson)
   if (result.status === 'cancelled') return null
   return api.post('/api/v1/auth/passkeys/register/finish', {
-    body: { ceremony_id: ceremony.ceremony_id, name: name.trim() || defaultPasskeyName(), credential: credentialBody(result.credential) },
+    body: { ceremony_id: ceremony.ceremony_id, name: name.trim() || defaultPasskeyName(), credential: result.credential },
   })
 }
 

@@ -11,7 +11,7 @@
   "scripts": {
     "typecheck": "tsc -b",
     "test": "vitest run",
-    "gen:api": "openapi-typescript ../../api/moss-openapi.yaml -o src/api/schema.d.ts"
+    "gen:api": "openapi-typescript ../../api/moss-openapi.yaml --default-non-nullable=false -o src/api/schema.d.ts"
   },
   "peerDependencies": {
     "@tanstack/react-query": "^5.105.0",

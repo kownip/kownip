@@ -31,15 +31,17 @@ export const seriesAnswer = (extra: object = {}) => ({
   overview: OVERVIEW, tagline: '', homepage: '', content_rating: 'TV-MA', adult: false, ratings: [], genres: ['Drama', 'Mystery'], keywords: [],
   production_companies: [], production_countries: [], spoken_languages: [], match_status: 'matched', external_ids: {}, added_at: '',
   first_air_date: '', networks: [], poster_url: `/api/v1/images/${SERIES_ID}`,
-  seasons: Array.from({ length: SEASONS }, (_, i) => ({ id: `${SERIES_ID}-s${i + 1}`, series_id: SERIES_ID, number: i + 1, title: '', overview: '', air_date: '', added_at: '', updated_at: '' })),
+  seasons: Array.from({ length: SEASONS }, (_, i) => ({ id: `${SERIES_ID}-s${i + 1}`, series_id: SERIES_ID, number: i + 1, cast: [], crew: [], episode_count: 10, available_count: 10, title: '', overview: '', air_date: '', added_at: '', updated_at: '' })),
   ...extra,
 })
 
-const episode = (season: number, number: number): SeriesEpisode => ({
+const episodeFields = (season: number, number: number) => ({
   id: `${SERIES_ID}-s${season}-e${number}`, season_id: `${SERIES_ID}-s${season}`, series_id: SERIES_ID, season_number: season, number,
   title: NAMES[(number - 1) % NAMES.length]!, overview: OVERVIEW, air_date: '2024-03-14', runtime_s: (MINUTES + number) * 60,
-  match_status: 'matched', availability: 'available', playable: true, files: [seriesFile], added_at: '',
+  match_status: 'matched', files: [seriesFile], added_at: '',
 })
+
+const episode = (season: number, number: number): SeriesEpisode => ({ ...episodeFields(season, number), availability: 'available', playable: true })
 
 const episodes = (season: number) => Array.from({ length: 10 }, (_, i) => episode(season, i + 1))
 
@@ -72,7 +74,7 @@ export function seriesFixtureAnswer(path: string): Response | undefined {
   if (path.includes(`/api/v1/series/${SERIES_ID}/languages`)) return json({ audio: ['en'], subtitle: ['en', 'es'] })
   if (/\/api\/v1\/me\/preferences\/[^/?]*t1/.test(path)) return json({ error: { code: 'not_found', message: 'no saved choice' } }, 404)
   const ep = /\/api\/v1\/episodes\/(t1-s(\d+)-e(\d+))(?:\?|$)/.exec(path)
-  if (ep) return json({ ...episode(Number(ep[2]), Number(ep[3])), library_id: 'l1', absolute_number: 1, external_ids: {}, metadata_updated_at: '' } as Episode)
+  if (ep) return json({ ...episodeFields(Number(ep[2]), Number(ep[3])), library_id: 'l1', absolute_number: 1, cast: [], crew: [], external_ids: {}, metadata_updated_at: '' } satisfies Episode)
   const item = /\/api\/v1\/items\/(t1-s\d+-e\d+)\/progress/.exec(path)
   if (item) { const p = progress(item[1]!); return p ? json(p) : json({ error: { code: 'not_found', message: 'no progress' } }, 404) }
   return undefined

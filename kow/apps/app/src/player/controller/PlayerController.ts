@@ -313,7 +313,7 @@ export class PlayerController implements EventListenerObject {
       subtitle: !s ? null : s.segments ? { format: s.format, segments: absoluteSegments(s.segments, base) } : { format: s.format, url: s.url === undefined ? undefined : `${base}${s.url}` },
       activeSub: shown,
       next: res.next_episode,
-      nextMissing: res.next_missing ?? null,
+      nextMissing: res.next_missing,
     })
     if (restream) this.load(`${base}${res.url}`, !!was) // a new stream supersedes the error on the old one
   }

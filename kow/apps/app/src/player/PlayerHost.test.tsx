@@ -27,7 +27,7 @@ vi.mock('../title/playback', async (importOriginal) => ({
   saveProgress: vi.fn(async () => ({})),
 }))
 
-const NEXT = { id: 'e2', series_id: 's1', season_id: 'z1', season_number: 1, number: 2, title: 'Two' }
+const NEXT = { id: 'e2', series_id: 's1', season_id: 'z1', season_number: 1, number: 2, title: 'Two', skipped: [] }
 const MISSING = { id: 'e4', season_number: 1, number: 4, title: 'Four' }
 /** What moss says with the stream of every item this test plays. */
 const answerWith = (more: object) => vi.mocked(requestPlayback).mockImplementation(async () => ({ url: '/stream/a.m3u8', mode: 'remux', tracks: { audio: 1 }, next_episode: null, next_missing: null, ...more }) as never)
