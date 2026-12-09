@@ -1135,7 +1135,9 @@ async fn login_cookie_secure_when_configured() {
 
 #[tokio::test]
 async fn login_failures_are_identical_and_limited() {
-    let server = test_server(false).await;
+    // A fixed clock: the lock's time left is then exactly its length,
+    // however long the password checks take.
+    let server = test_server_at(None, Arc::new(|| Timestamp(1_772_600_767_000))).await;
     server.create_user("alice", false).await;
     let bob = server.create_user("bob", false).await;
     server
