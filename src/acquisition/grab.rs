@@ -758,19 +758,14 @@ impl Grabber {
         if !status.is_success() {
             return Err(GrabError::Fetch(format!("HTTP {}", status.as_u16())).into());
         }
-        if response
-            .content_length()
-            .is_some_and(|l| l > MAX_FILE as u64)
-        {
-            return Err(GrabError::Fetch("the file is larger than 20 MiB".into()).into());
-        }
-        let bytes = response
-            .bytes()
+        let bytes = crate::indexer::read_body(response, MAX_FILE)
             .await
-            .map_err(|e| GrabError::Fetch(e.without_url().to_string()))?;
-        if bytes.len() > MAX_FILE {
-            return Err(GrabError::Fetch("the file is larger than 20 MiB".into()).into());
-        }
+            .map_err(|e| match e {
+                crate::indexer::BodyError::TooLarge => {
+                    GrabError::Fetch("the file is larger than 20 MiB".into())
+                }
+                crate::indexer::BodyError::Read(m) => GrabError::Fetch(m),
+            })?;
         match req.protocol {
             Protocol::Usenet => {
                 let head = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]).to_lowercase();

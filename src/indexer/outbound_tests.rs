@@ -546,3 +546,93 @@ fn an_https_redirect_may_not_drop_to_http_off_the_local_base() {
         );
     }
 }
+
+/// A server on loopback whose `/endless` answers a chunked body that never
+/// ends, and whose `/slow/<n>` waits 150 ms, then redirects to
+/// `/slow/<n-1>` (`/slow/0` answers).
+async fn endless_and_slow() -> u16 {
+    use axum::extract::Path;
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let app = axum::Router::new()
+        .route(
+            "/endless",
+            axum::routing::get(|| async {
+                let chunk = bytes::Bytes::from(vec![b'x'; 64 * 1024]);
+                let stream = futures_util::stream::repeat_with(move || {
+                    Ok::<_, std::convert::Infallible>(chunk.clone())
+                });
+                axum::body::Body::from_stream(stream)
+            }),
+        )
+        .route(
+            "/slow/{n}",
+            axum::routing::get(|Path(n): Path<u32>| async move {
+                tokio::time::sleep(Duration::from_millis(150)).await;
+                if n == 0 {
+                    (StatusCode::OK, "done").into_response()
+                } else {
+                    let next = format!("/slow/{}", n - 1);
+                    (StatusCode::FOUND, [(header::LOCATION, next)], "").into_response()
+                }
+            }),
+        );
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    port
+}
+
+#[tokio::test]
+async fn an_endless_chunked_body_stops_at_the_limit() {
+    let port = endless_and_slow().await;
+    let base = format!("http://127.0.0.1:{port}");
+    let trusted = Trusted::of_base_url(&base, true).unwrap();
+    let response = outbound()
+        .get(&format!("{base}/endless"), Some(&trusted), WAIT, None)
+        .await
+        .unwrap();
+    assert_eq!(response.content_length(), None, "no length is given");
+    let started = std::time::Instant::now();
+    let err = super::read_body(response, 1024 * 1024).await.unwrap_err();
+    assert_eq!(err, super::BodyError::TooLarge);
+    assert!(
+        started.elapsed() < WAIT,
+        "stopped at the limit, not the timeout"
+    );
+}
+
+#[tokio::test]
+async fn one_deadline_covers_the_whole_redirect_chain() {
+    let port = endless_and_slow().await;
+    let base = format!("http://127.0.0.1:{port}");
+    let trusted = Trusted::of_base_url(&base, true).unwrap();
+    let out = outbound();
+    // Each hop takes 150 ms: one hop fits in 400 ms, but four do not.
+    let response = out
+        .get(
+            &format!("{base}/slow/0"),
+            Some(&trusted),
+            Duration::from_millis(400),
+            None,
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let started = std::time::Instant::now();
+    let err = out
+        .get(
+            &format!("{base}/slow/3"),
+            Some(&trusted),
+            Duration::from_millis(400),
+            None,
+        )
+        .await
+        .unwrap_err();
+    assert!(matches!(err, OutboundError::Request(_)), "{err:?}");
+    assert!(
+        started.elapsed() < Duration::from_millis(550),
+        "{:?}",
+        started.elapsed()
+    );
+}

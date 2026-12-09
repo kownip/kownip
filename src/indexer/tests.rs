@@ -536,3 +536,27 @@ async fn an_indexer_that_ignores_the_offset_is_read_once() {
     assert_eq!(calls, 2);
     assert_eq!(items.len(), 50, "each result once");
 }
+
+#[tokio::test]
+async fn an_endless_answer_is_too_large_not_buffered() {
+    // A chunked body that never ends: the read stops at the limit.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let app = axum::Router::new().fallback(|| async {
+        let chunk = bytes::Bytes::from(vec![b'<'; 256 * 1024]);
+        axum::body::Body::from_stream(futures_util::stream::repeat_with(move || {
+            Ok::<_, std::convert::Infallible>(chunk.clone())
+        }))
+    });
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let feed = Feed {
+        base_url: format!("http://127.0.0.1:{port}"),
+        ..feed()
+    };
+    let err = fetch_caps(&crate::indexer::Outbound::new(), &feed)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, FetchError::TooLarge), "{err:?}");
+}

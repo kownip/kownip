@@ -108,19 +108,12 @@ async fn fetch(http: &Outbound, feed: &Feed, url: &str) -> Result<String, FetchE
     if !status.is_success() {
         return Err(FetchError::Http(status.as_u16()));
     }
-    if response
-        .content_length()
-        .is_some_and(|len| len > MAX_BODY as u64)
-    {
-        return Err(FetchError::TooLarge);
-    }
-    let bytes = response
-        .bytes()
+    let bytes = super::read_body(response, MAX_BODY)
         .await
-        .map_err(|e| FetchError::Connect(e.without_url().to_string()))?;
-    if bytes.len() > MAX_BODY {
-        return Err(FetchError::TooLarge);
-    }
+        .map_err(|e| match e {
+            super::BodyError::TooLarge => FetchError::TooLarge,
+            super::BodyError::Read(m) => FetchError::Connect(m),
+        })?;
     Ok(String::from_utf8_lossy(&bytes).into_owned())
 }
 

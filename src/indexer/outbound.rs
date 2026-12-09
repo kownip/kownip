@@ -337,7 +337,8 @@ impl Outbound {
     }
 
     /// GETs `url`, following up to [`MAX_REDIRECTS`] redirects, each hop
-    /// checked. A redirect to a link that is not `http(s)` (a magnet link)
+    /// checked, all within `timeout` (reading the body with [`read_body`]
+    /// included). A redirect to a link that is not `http(s)` (a magnet link)
     /// is not followed: the redirect itself is the answer. `trusted` is the
     /// indexer's base URL, when the fetch is for a known indexer: a hop uses
     /// the unchecked client only when it and every hop before it are on a
@@ -350,14 +351,22 @@ impl Outbound {
         accept: Option<&str>,
     ) -> Result<reqwest::Response, OutboundError> {
         let mut url = url::Url::parse(url).map_err(|_| OutboundError::BadUrl)?;
+        // One deadline for the whole chain, the body read included (the
+        // last hop's request timeout covers its body): ten slow hops must
+        // not take ten times as long.
+        let deadline = tokio::time::Instant::now() + timeout;
         // The local base is trusted only while every hop so far was on it: a
         // public hop must not lead into it.
         let mut on_base = true;
         for _ in 0..=MAX_REDIRECTS {
             let base = trusted.filter(|t| on_base && t.admits(&url));
             on_base = base.is_some();
+            let left = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if left.is_zero() {
+                return Err(OutboundError::Request("timed out".into()));
+            }
             let response = self
-                .hop(&url, trusted, base.is_some(), timeout, accept)
+                .hop(&url, trusted, base.is_some(), left, accept)
                 .await?;
             if !response.status().is_redirection() {
                 return Ok(response);
@@ -427,6 +436,41 @@ impl Outbound {
             }
         })
     }
+}
+
+/// A body that could not be read.
+#[derive(Debug, Clone, Error, PartialEq, Eq)]
+pub enum BodyError {
+    /// The body is longer than the limit.
+    #[error("the answer is larger than the limit")]
+    TooLarge,
+    /// The read failed or timed out. The text never holds the URL.
+    #[error("{0}")]
+    Read(String),
+}
+
+/// Reads `response`'s body, stopping as soon as it passes `max` bytes: a
+/// body without `Content-Length` (chunked, or endless) is never buffered
+/// past the limit.
+pub async fn read_body(mut response: reqwest::Response, max: usize) -> Result<Vec<u8>, BodyError> {
+    if response
+        .content_length()
+        .is_some_and(|len| len > max as u64)
+    {
+        return Err(BodyError::TooLarge);
+    }
+    let mut body = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|e| BodyError::Read(e.without_url().to_string()))?
+    {
+        if body.len() + chunk.len() > max {
+            return Err(BodyError::TooLarge);
+        }
+        body.extend_from_slice(&chunk);
+    }
+    Ok(body)
 }
 
 /// Whether a redirect from `from` to `to` drops from `https` to `http`
