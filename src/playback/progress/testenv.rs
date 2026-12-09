@@ -13,7 +13,7 @@ use serde_json::Value;
 use tower::ServiceExt as _;
 
 use super::http::Handler;
-use super::items::{Items, Summary};
+use super::items::{CardArt, Items, Summary};
 use super::{Entry, Store, KIND_EPISODE, KIND_MOVIE};
 use crate::catalog;
 use crate::platform::api;
@@ -33,6 +33,10 @@ pub(crate) struct FakeItems {
     next: Mutex<BTreeMap<String, NextEpisode>>,
     /// series id -> episode ids in watch order.
     pub(crate) series: Mutex<BTreeMap<String, Vec<String>>>,
+    /// item id -> its card art.
+    pub(crate) art: Mutex<BTreeMap<String, CardArt>>,
+    /// The item ids of each `card_art` call, to show which items had art read.
+    pub(crate) art_reads: Mutex<Vec<Vec<String>>>,
 }
 
 impl FakeItems {
@@ -63,6 +67,7 @@ impl FakeItems {
                     year: 2010,
                     season_number: 1,
                     episode_number: number,
+                    ..Summary::default()
                 },
             );
         }
@@ -154,6 +159,18 @@ impl Items for FakeItems {
             .get(id)
             .cloned()
             .ok_or(catalog::Error::NotFound)
+    }
+
+    async fn card_art(&self, cards: &[&Summary]) -> catalog::Result<Vec<CardArt>> {
+        self.art_reads
+            .lock()
+            .expect("art reads")
+            .push(cards.iter().map(|c| c.id.clone()).collect());
+        let art = self.art.lock().expect("art");
+        Ok(cards
+            .iter()
+            .map(|c| art.get(&c.id).cloned().unwrap_or_default())
+            .collect())
     }
 
     async fn next_episode(&self, episode_id: &str) -> catalog::Result<NextLookup> {

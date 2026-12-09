@@ -2063,6 +2063,18 @@ async fn series_detail() {
     // Created out of order to prove the detail sorts seasons by number.
     let season2 = super::season(&env.store, &series, 2).await;
     let season1 = super::season(&env.store, &series, 1).await;
+    // Season 1: two episodes, one with a file. Season 2 has none.
+    let with_file = super::episode(&env.store, &season1, 1, "Secrets").await;
+    super::episode(&env.store, &season1, 2, "Lies").await;
+    file_of(
+        &env.store,
+        OWNER_EPISODE,
+        &with_file.id,
+        &library,
+        "dark-s01e01.mkv",
+        true,
+    )
+    .await;
     for (owner, id, kind, rel) in [
         (
             OWNER_SERIES,
@@ -2149,6 +2161,20 @@ async fn series_detail() {
         seasons[1].get("poster_url").is_none(),
         "season 2 poster: {}",
         reply.text()
+    );
+    assert_eq!(
+        (
+            seasons[0]["episode_count"].as_i64(),
+            seasons[0]["available_count"].as_i64()
+        ),
+        (Some(2), Some(1))
+    );
+    assert_eq!(
+        (
+            seasons[1]["episode_count"].as_i64(),
+            seasons[1]["available_count"].as_i64()
+        ),
+        (Some(0), Some(0))
     );
 
     for key in [

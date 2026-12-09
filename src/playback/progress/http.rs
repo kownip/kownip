@@ -8,7 +8,7 @@ use axum::response::Response;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
-use super::items::{Items, Summary};
+use super::items::{CardArt, Items, Summary};
 use super::row::{self, MAX_CONTINUE_SCAN};
 use super::series::series_progress;
 use super::thresholds::{self, Thresholds};
@@ -291,11 +291,19 @@ async fn continue_watching(
         visible: &visible,
         owners: h.owners.as_deref(),
     });
-    let items = row::continue_row(entries, &*h.items, &thresholds, limit as usize, viewer)
+    let row = row::continue_row(entries, &*h.items, &thresholds, limit as usize, viewer)
         .await
-        .map_err(|e| Failure::internal(ProgressError(e.to_string())))?
+        .map_err(|e| Failure::internal(ProgressError(e.to_string())))?;
+    let summaries: Vec<&Summary> = row.iter().map(|r| &r.summary).collect();
+    let art = h
+        .items
+        .card_art(&summaries)
+        .await
+        .map_err(catalog_internal)?;
+    let items = row
         .into_iter()
-        .map(|r| continue_item(&r.entry, &r.summary, r.next))
+        .zip(art)
+        .map(|(r, art)| continue_item(&r.entry, &r.summary, art, r.next))
         .collect();
     api::write_conditional_json(&request, &ContinueResponse { items })
 }
@@ -370,6 +378,21 @@ pub(crate) struct ContinueItem {
     episode_number: Option<i64>,
     title: String,
     year: i64,
+    /// The movie's or series' library.
+    library_id: String,
+    /// The movie's or series' genres.
+    genres: Vec<String>,
+    /// What a card draws, so a client needs no further request. Each is
+    /// omitted when the image does not exist. `still_url` is the episode's
+    /// still, else its thumbnail (episodes only).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    poster_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    still_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    backdrop_url: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    logo_url: Option<String>,
     position_ms: i64,
     duration_ms: i64,
     updated_at: Timestamp,
@@ -380,7 +403,12 @@ pub(crate) struct ContinueItem {
     next_missing: Option<SkippedEpisode>,
 }
 
-fn continue_item(entry: &super::Entry, summary: &Summary, lookup: NextLookup) -> ContinueItem {
+fn continue_item(
+    entry: &super::Entry,
+    summary: &Summary,
+    art: CardArt,
+    lookup: NextLookup,
+) -> ContinueItem {
     let episode = entry.owner_kind == KIND_EPISODE;
     ContinueItem {
         item_id: entry.owner_id.clone(),
@@ -390,12 +418,22 @@ fn continue_item(entry: &super::Entry, summary: &Summary, lookup: NextLookup) ->
         episode_number: episode.then_some(summary.episode_number),
         title: summary.title.clone(),
         year: summary.year,
+        library_id: summary.library_id.clone(),
+        genres: summary.genres.clone(),
+        poster_url: present(art.poster_url),
+        still_url: present(art.still_url),
+        backdrop_url: present(art.backdrop_url),
+        logo_url: present(art.logo_url),
         position_ms: entry.position_ms,
         duration_ms: entry.duration_ms,
         updated_at: entry.updated_at,
         next_missing: lookup.missing(),
         next_episode: lookup.next,
     }
+}
+
+fn present(url: String) -> Option<String> {
+    (!url.is_empty()).then_some(url)
 }
 
 #[derive(Debug, Serialize)]

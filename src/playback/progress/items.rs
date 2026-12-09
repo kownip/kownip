@@ -1,10 +1,19 @@
 //! The catalog view the progress handler needs. Port of
 //! `internal/playback/progress/items.go`.
 
+use std::collections::HashSet;
+
 use async_trait::async_trait;
 
 use super::{KIND_EPISODE, KIND_MOVIE};
-use crate::catalog::{self, Store};
+use crate::catalog::browse::{
+    backdrop_url, episode_still_url, episode_thumb_url, logo_url, poster_url, series_backdrop_url,
+    series_logo_url, series_poster_url,
+};
+use crate::catalog::{
+    self, Store, IMAGE_BACKDROP, IMAGE_LOGO, IMAGE_POSTER, IMAGE_STILL, IMAGE_THUMB, OWNER_EPISODE,
+    OWNER_MOVIE, OWNER_SERIES,
+};
 use crate::playback::{NextLookup, SkippedEpisode};
 
 /// The item data continue-watching needs to render a card. For an episode it is
@@ -24,6 +33,26 @@ pub struct Summary {
     pub season_number: i64,
     /// The episode number within its season; 0 for movies.
     pub episode_number: i64,
+    /// The library of the movie or series.
+    pub library_id: String,
+    /// The movie's or series' genres.
+    pub genres: Vec<String>,
+}
+
+/// The images a card and the hero draw. Each URL is empty when the image does
+/// not exist. Read only for the items a row keeps, in one batch (see
+/// [`Items::card_art`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CardArt {
+    /// The movie's or series' poster.
+    pub poster_url: String,
+    /// The episode's still, else its thumbnail, as `getEpisode` gives it; empty
+    /// for movies.
+    pub still_url: String,
+    /// The movie's or series' backdrop.
+    pub backdrop_url: String,
+    /// The movie's or series' clear logo.
+    pub logo_url: String,
 }
 
 /// The catalog view the progress handler needs. It is deliberately
@@ -36,6 +65,9 @@ pub trait Items: Send + Sync {
     async fn file_exists(&self, kind: &str, item_id: &str, file_id: &str) -> catalog::Result<bool>;
     /// The card data for an item.
     async fn summary(&self, kind: &str, id: &str) -> catalog::Result<Summary>;
+    /// The art of each card, in the order of `cards`. One call for the whole
+    /// row, so the entries a row drops cost no image reads.
+    async fn card_art(&self, cards: &[&Summary]) -> catalog::Result<Vec<CardArt>>;
     /// The episode that follows `episode_id`.
     async fn next_episode(&self, episode_id: &str) -> catalog::Result<NextLookup>;
     /// The ids of every episode of a series in watch order: seasons by number,
@@ -57,6 +89,15 @@ impl CatalogItems {
     /// Wraps the catalog store.
     pub fn new(store: std::sync::Arc<Store>) -> CatalogItems {
         CatalogItems { store }
+    }
+}
+
+/// `url` when `kinds` holds `kind`, else empty (the card leaves it out).
+fn url_if(kinds: Option<&HashSet<String>>, kind: &str, url: impl FnOnce() -> String) -> String {
+    if kinds.is_some_and(|k| k.contains(kind)) {
+        url()
+    } else {
+        String::new()
     }
 }
 
@@ -92,6 +133,8 @@ impl Items for CatalogItems {
                     id: movie.id,
                     title: movie.title,
                     year: movie.year,
+                    library_id: movie.library_id,
+                    genres: movie.genres,
                     ..Summary::default()
                 })
             }
@@ -106,12 +149,61 @@ impl Items for CatalogItems {
                     year: series.year,
                     season_number: season.number,
                     episode_number: episode.number,
+                    library_id: series.library_id,
+                    genres: series.genres,
                 })
             }
             _ => Err(catalog::Error::Message(format!(
                 "progress: summary: unknown owner kind {kind:?}"
             ))),
         }
+    }
+
+    async fn card_art(&self, cards: &[&Summary]) -> catalog::Result<Vec<CardArt>> {
+        // A movie draws its own art; an episode its series' art and its own
+        // still or thumbnail.
+        let mut owners: Vec<(&str, &str)> = Vec::with_capacity(cards.len() * 2);
+        for card in cards {
+            if card.series_id.is_empty() {
+                owners.push((OWNER_MOVIE, &card.id));
+            } else {
+                owners.push((OWNER_SERIES, &card.series_id));
+                owners.push((OWNER_EPISODE, &card.id));
+            }
+        }
+        let art = self.store.art_kinds(&owners).await?;
+        let kinds = |owner: &str, id: &str| art.get(&(owner.to_string(), id.to_string()));
+        Ok(cards
+            .iter()
+            .map(|card| {
+                if card.series_id.is_empty() {
+                    let own = kinds(OWNER_MOVIE, &card.id);
+                    return CardArt {
+                        poster_url: url_if(own, IMAGE_POSTER, || poster_url(&card.id)),
+                        backdrop_url: url_if(own, IMAGE_BACKDROP, || backdrop_url(&card.id)),
+                        logo_url: url_if(own, IMAGE_LOGO, || logo_url(&card.id)),
+                        still_url: String::new(),
+                    };
+                }
+                let show = kinds(OWNER_SERIES, &card.series_id);
+                let shots = kinds(OWNER_EPISODE, &card.id);
+                // As `getEpisode`: the still, else the thumbnail.
+                let still = match url_if(shots, IMAGE_STILL, || episode_still_url(&card.id)) {
+                    still if still.is_empty() => {
+                        url_if(shots, IMAGE_THUMB, || episode_thumb_url(&card.id))
+                    }
+                    still => still,
+                };
+                CardArt {
+                    poster_url: url_if(show, IMAGE_POSTER, || series_poster_url(&card.series_id)),
+                    backdrop_url: url_if(show, IMAGE_BACKDROP, || {
+                        series_backdrop_url(&card.series_id)
+                    }),
+                    logo_url: url_if(show, IMAGE_LOGO, || series_logo_url(&card.series_id)),
+                    still_url: still,
+                }
+            })
+            .collect())
     }
 
     async fn next_episode(&self, episode_id: &str) -> catalog::Result<NextLookup> {
@@ -150,3 +242,7 @@ impl Items for CatalogItems {
         Ok(out)
     }
 }
+
+#[cfg(test)]
+#[path = "items_tests.rs"]
+mod tests;
