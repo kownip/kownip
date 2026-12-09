@@ -23,12 +23,21 @@ use thiserror::Error;
 /// The most redirects one fetch follows.
 pub const MAX_REDIRECTS: usize = 10;
 
-/// Whether moss refuses to connect to `ip` for an indexer: loopback,
-/// unspecified (`0.0.0.0/8`, `::`), private (RFC 1918, `fc00::/7`, the old
-/// site-local `fec0::/10`), link-local (`169.254/16` with the cloud metadata
-/// address, `fe80::/10`), shared CGNAT (`100.64/10`), broadcast and
-/// multicast. IPv6 forms that carry an IPv4 address (mapped `::ffff:a.b.c.d`,
-/// compatible `::a.b.c.d`, NAT64 `64:ff9b::/96`) are judged by that address.
+/// Whether moss refuses to connect to `ip` for an indexer.
+///
+/// IPv4: loopback, unspecified (`0.0.0.0/8`), private (RFC 1918), link-local
+/// (`169.254/16` with the cloud metadata address), shared CGNAT
+/// (`100.64/10`), IETF protocol assignments (`192.0.0.0/24`), benchmarking
+/// (`198.18/15`), reserved `240/4` with broadcast, and multicast.
+///
+/// IPv6: loopback, unspecified, unique local (`fc00::/7`), link-local
+/// (`fe80::/10`), old site-local (`fec0::/10`), multicast, documentation
+/// (`2001:db8::/32`) and local-use NAT64 (`64:ff9b:1::/48`, whose prefix
+/// length the operator picks, so it is refused whole). Forms that carry an
+/// IPv4 address are judged by that address: mapped (`::ffff:a.b.c.d`),
+/// translated (`::ffff:0:a.b.c.d`), compatible (`::a.b.c.d`), NAT64
+/// (`64:ff9b::/96`), 6to4 (`2002::/16`) and Teredo (`2001::/32`, the
+/// server and the client address).
 pub fn is_refused(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => v4_refused(v4),
@@ -37,46 +46,58 @@ pub fn is_refused(ip: IpAddr) -> bool {
 }
 
 fn v4_refused(ip: Ipv4Addr) -> bool {
-    let [a, b, ..] = ip.octets();
+    let [a, b, c, _] = ip.octets();
     ip.is_loopback()
         || ip.is_private()
         || ip.is_link_local()
-        || ip.is_broadcast()
         || ip.is_multicast()
         || a == 0
+        || a >= 240
         || (a == 100 && (b & 0xc0) == 64)
+        || (a == 192 && b == 0 && c == 0)
+        || (a == 198 && (b & 0xfe) == 18)
 }
 
 fn v6_refused(ip: Ipv6Addr) -> bool {
-    if let Some(v4) = embedded_v4(ip) {
-        return v4_refused(v4);
+    let embedded = embedded_v4(ip);
+    if !embedded.is_empty() {
+        return embedded.into_iter().any(v4_refused);
     }
-    let first = ip.segments()[0];
+    let s = ip.segments();
     ip.is_loopback()
         || ip.is_unspecified()
         || ip.is_multicast()
-        || (first & 0xfe00) == 0xfc00
-        || (first & 0xffc0) == 0xfe80
-        || (first & 0xffc0) == 0xfec0
+        || (s[0] & 0xfe00) == 0xfc00
+        || (s[0] & 0xffc0) == 0xfe80
+        || (s[0] & 0xffc0) == 0xfec0
+        || (s[0] == 0x2001 && s[1] == 0x0db8)
+        || (s[0] == 0x64 && s[1] == 0xff9b && s[2] == 1)
 }
 
-/// The IPv4 address an IPv6 address stands for, when it is one of the forms
-/// that reach an IPv4 host.
-fn embedded_v4(ip: Ipv6Addr) -> Option<Ipv4Addr> {
-    if let Some(v4) = ip.to_ipv4_mapped() {
-        return Some(v4);
-    }
+fn v4_of(high: u16, low: u16) -> Ipv4Addr {
+    Ipv4Addr::new((high >> 8) as u8, high as u8, (low >> 8) as u8, low as u8)
+}
+
+/// The IPv4 addresses an IPv6 address stands for, when it is one of the
+/// forms that reach an IPv4 host; empty otherwise.
+fn embedded_v4(ip: Ipv6Addr) -> Vec<Ipv4Addr> {
     let s = ip.segments();
-    let low = Ipv4Addr::new((s[6] >> 8) as u8, s[6] as u8, (s[7] >> 8) as u8, s[7] as u8);
-    // IPv4-compatible (`::a.b.c.d`, deprecated); `::` and `::1` are not.
-    if s[..6].iter().all(|&x| x == 0) && !(s[6] == 0 && s[7] <= 1) {
-        return Some(low);
+    let last = v4_of(s[6], s[7]);
+    match s {
+        // Mapped `::ffff:a.b.c.d`.
+        [0, 0, 0, 0, 0, 0xffff, _, _] => vec![last],
+        // Translated `::ffff:0:a.b.c.d` (SIIT).
+        [0, 0, 0, 0, 0xffff, 0, _, _] => vec![last],
+        // Compatible `::a.b.c.d` (deprecated); `::` and `::1` are not.
+        [0, 0, 0, 0, 0, 0, hi, lo] if !(hi == 0 && lo <= 1) => vec![last],
+        // NAT64, the well-known prefix (RFC 6052).
+        [0x64, 0xff9b, 0, 0, 0, 0, _, _] => vec![last],
+        // 6to4: `2002:aabb:ccdd::/48`.
+        [0x2002, hi, lo, ..] => vec![v4_of(hi, lo)],
+        // Teredo: the server in bits 32..64, the client inverted at the end.
+        [0x2001, 0, hi, lo, ..] => vec![v4_of(hi, lo), v4_of(!s[6], !s[7])],
+        _ => Vec::new(),
     }
-    // NAT64, the well-known prefix (RFC 6052).
-    if s[..6] == [0x64, 0xff9b, 0, 0, 0, 0] {
-        return Some(low);
-    }
-    None
 }
 
 /// The host and port of the base URL the admin typed for an indexer: the

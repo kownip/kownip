@@ -15,54 +15,77 @@ fn ip(s: &str) -> IpAddr {
 }
 
 #[test]
-fn every_local_address_class_is_refused() {
-    for addr in [
-        "127.0.0.1",
-        "127.9.9.9",
-        "0.0.0.0",
-        "0.1.2.3",
-        "10.0.0.5",
-        "172.16.0.1",
-        "172.31.255.255",
-        "192.168.1.1",
-        "169.254.169.254",
-        "169.254.0.1",
-        "100.64.0.1",
-        "100.127.255.255",
-        "255.255.255.255",
-        "224.0.0.1",
-        "::1",
-        "::",
-        "fc00::1",
-        "fd12:3456::1",
-        "fe80::1",
-        "fec0::1",
-        "ff02::1",
-        "::ffff:127.0.0.1",
-        "::ffff:10.0.0.1",
-        "::ffff:169.254.169.254",
-        "::ffff:100.64.0.1",
-        "::127.0.0.1",
-        "64:ff9b::a00:1",
-    ] {
-        assert!(is_refused(ip(addr)), "{addr} is refused");
-    }
-}
-
-#[test]
-fn public_addresses_pass() {
-    for addr in [
-        "8.8.8.8",
-        "1.1.1.1",
-        "100.63.255.255",
-        "100.128.0.1",
-        "172.32.0.1",
-        "192.169.0.1",
-        "2606:4700:4700::1111",
-        "::ffff:8.8.8.8",
-        "64:ff9b::808:808",
-    ] {
-        assert!(!is_refused(ip(addr)), "{addr} passes");
+fn every_address_class_is_judged() {
+    // (address, refused)
+    let table: &[(&str, bool)] = &[
+        // IPv4 local and special ranges.
+        ("127.0.0.1", true),
+        ("127.9.9.9", true),
+        ("0.0.0.0", true),
+        ("0.1.2.3", true),
+        ("10.0.0.5", true),
+        ("172.16.0.1", true),
+        ("172.31.255.255", true),
+        ("192.168.1.1", true),
+        ("169.254.169.254", true),
+        ("169.254.0.1", true),
+        ("100.64.0.1", true),
+        ("100.127.255.255", true),
+        ("192.0.0.1", true),
+        ("192.0.0.255", true),
+        ("198.18.0.1", true),
+        ("198.19.255.255", true),
+        ("240.0.0.1", true),
+        ("255.255.255.255", true),
+        ("224.0.0.1", true),
+        // IPv4 public, at the edges of the ranges above.
+        ("8.8.8.8", false),
+        ("1.1.1.1", false),
+        ("100.63.255.255", false),
+        ("100.128.0.1", false),
+        ("172.32.0.1", false),
+        ("192.169.0.1", false),
+        ("192.0.1.1", false),
+        ("198.17.255.255", false),
+        ("198.20.0.1", false),
+        ("239.255.255.255", true),
+        ("223.255.255.255", false),
+        // IPv6 local and special ranges.
+        ("::1", true),
+        ("::", true),
+        ("fc00::1", true),
+        ("fd12:3456::1", true),
+        ("fe80::1", true),
+        ("fec0::1", true),
+        ("ff02::1", true),
+        ("2001:db8::1", true),
+        ("64:ff9b:1::808:808", true),
+        // IPv6 forms judged by their IPv4 address.
+        ("::ffff:127.0.0.1", true),
+        ("::ffff:10.0.0.1", true),
+        ("::ffff:169.254.169.254", true),
+        ("::ffff:100.64.0.1", true),
+        ("::ffff:8.8.8.8", false),
+        ("::ffff:0:127.0.0.1", true),
+        ("::ffff:0:8.8.8.8", false),
+        ("::127.0.0.1", true),
+        ("64:ff9b::a00:1", true),
+        ("64:ff9b::808:808", false),
+        ("2002:a00:1::1", true),
+        ("2002:a9fe:a9fe::1", true),
+        ("2002:808:808::1", false),
+        // Teredo: server 8.8.8.8, client 10.0.0.1 inverted (f5ff:fffe).
+        ("2001:0:808:808:0:0:f5ff:fffe", true),
+        // Teredo: server 10.0.0.1, client 8.8.8.8 inverted.
+        ("2001:0:a00:1:0:0:f7f7:f7f7", true),
+        // Teredo: both public.
+        ("2001:0:808:808:0:0:f7f7:f7f7", false),
+        // IPv6 public.
+        ("2606:4700:4700::1111", false),
+        ("2001:4860:4860::8888", false),
+    ];
+    for (addr, refused) in table {
+        assert_eq!(is_refused(ip(addr)), *refused, "{addr}");
     }
 }
 
