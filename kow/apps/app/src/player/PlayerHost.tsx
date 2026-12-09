@@ -269,8 +269,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const make = driven ? inRoom : createLocalTransport
   const reportFailure = useRef(lounge?.reportFailure)
   useEffect(() => { reportFailure.current = lounge?.reportFailure })
-  // The transport only reads the ref when a command runs, never during render.
-  // eslint-disable-next-line react-hooks/refs
+  // eslint-disable-next-line react-hooks/refs -- the local transport reads the ref only in a command; the room's driver also reads it here, to listen to the element of a player that is already open before any effect or command uses the transport
   const transport = useMemo(() => make(() => video.current), [make])
   useRoomPresence(session.id, driven)
 
@@ -746,12 +745,11 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const css = { '--played': `${pct}%`, '--loaded': `${length ? (buffered / length) * 100 : 0}%` } as CSSProperties
 
   return (
-    // eslint-disable-next-line jsx-a11y/no-static-element-interactions
+    // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- it holds the controls and is not one itself: the handlers wake them, take the shortcuts and drag the corner card
     <div ref={root} className="pl" data-mode={full ? 'full' : 'mini'} data-up={!!failed || up || !playing || (opening && opening !== 'gone') || undefined} data-opening={opening || undefined} data-locked={locked || undefined} data-hush={hush || undefined} data-late={late || undefined} data-boot={started && !intro ? undefined : ''} data-pour={pouring ? '' : undefined} data-failed={failed ? '' : undefined}
       style={full ? undefined : mini.style} onPointerDown={full ? undefined : mini.start}
       onPointerMove={full ? (e) => { if (e.pointerType === 'mouse') wake() } : undefined} onKeyDown={full ? key : undefined} onKeyUp={full ? spaceUp : undefined} tabIndex={-1} aria-label="Player">
-      {/* Subtitles are drawn by their own layer, never as a native track. */}
-      {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
+      {/* eslint-disable-next-line jsx-a11y/media-has-caption -- the page draws the subtitles in its own layer */}
       <video ref={video} className="pl-video" playsInline preload="auto" muted={muted}
         onPointerDown={full ? (e) => { tap.current = { touch: e.pointerType === 'touch' || e.pointerType === 'pen', wasUp: up } } : undefined}
         onClick={full ? onPicture : () => { if (!mini.moved.current) onExpand(time * 1000) }}

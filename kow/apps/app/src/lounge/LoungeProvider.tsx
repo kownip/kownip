@@ -101,7 +101,7 @@ export function LoungeProvider({ url, deviceId, passOnly: passOnlyProp, onUnauth
       },
     }
     socket.connect()
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- the driver belongs to the socket of this effect: one made during render would open a socket for a render that React drops
+    // eslint-disable-next-line react-hooks/set-state-in-effect -- a driver starts timers and listeners when it is made, so only an effect, which disposes of it, can make it
     setDriver(d)
     return () => {
       d?.dispose()
