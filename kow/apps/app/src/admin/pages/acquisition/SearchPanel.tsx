@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react'
 import { ApiError, InfoIcon, SearchIcon, Segmented, Select, Surface, TextInput, useErrorToast, useToast } from '@kow/shared'
 import { Link } from '../../router'
 import { useGrab, useSearchReleases, type FoundRelease, type ReleaseSearchInput } from '../../api/queries/indexers'
+import { indexerErrorText, skippedText } from '../../../queries/releases'
 import { useQualityProfiles } from '../../api/queries/qualities'
 import { DataTable, type DataTableColumn } from '../../components/DataTable'
 import { useTablePrefs } from '../../components/tablePrefs'
@@ -150,11 +151,11 @@ export function SearchPanel() {
               : `${result.releases.filter((r) => r.accepted).length} accepted of ${result.releases.length} releases from ${result.indexers_asked} indexers.`}
           </p>
           {result.indexer_errors.map((e) => (
-            <p key={e.indexer_id} className="form-error" role="alert">{e.indexer_name}: {e.message}</p>
+            <p key={e.indexer_id} className="form-error" role="alert">{e.indexer_name}: {indexerErrorText(e)}</p>
           ))}
           {result.indexers_skipped.map((s) => (
             <p key={s.indexer_id} className="acq-help">
-              {s.indexer_name} was not asked: {s.message}{s.until ? `, until ${when(s.until)}` : ''}.
+              {s.indexer_name} was not asked: {skippedText(s)}{s.until ? `, until ${when(s.until)}` : ''}.
             </p>
           ))}
           {result.indexers_cached.length > 0 && (

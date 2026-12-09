@@ -3,6 +3,7 @@ import { ApiError, Drawer, ExternalIcon, KownipWordmark, Segmented, SettingsIcon
 import { clientEngineName, kindInfo, useCheckClientDependents, useDeleteClient, useSaveClient, useTestClient, type ClientDependents, type ClientKind, type DependentsChoice, type DownloadClient, type DownloadClientInput, type DownloadClientTestResult } from '../api/queries/downloadClients'
 import { ClientDependentsDialog, dependentsOf, hasDependents, type DependentsAction } from './ClientDependentsDialog'
 import { DEFAULT_CONNECTIONS, FAST_START_FIELDS, FastStartGroup, fastStartErrors, useFastStartFields } from './ClientFastStart'
+import { SECRET_UNREADABLE_TEXT } from '../../queries/releases'
 import { Field, FormGroup, FormNotice, FormSections, ToggleList, ToggleRow, type FormSection } from './ModalForm'
 import { ENGINE_DETAILS } from './downloadEngineDetails'
 import './AcquisitionForms.css'
@@ -536,6 +537,7 @@ export function ClientModal({ client, onClose, onSaved }: ClientModalProps) {
   return (
     <Drawer title={title} onClose={onClose} variant="modal" className="acq-form-modal acq-client-modal" footer={footer}>
       <form id={formId} className="mform" onSubmit={submit} aria-label={title}>
+        {client?.secret_problem === 'secret_unreadable' && <FormNotice tone="warning">{SECRET_UNREADABLE_TEXT}</FormNotice>}
         <div ref={stepRef} key={step} className="acq-step" data-moved={moved}>
           {step === 'engine'
             ? pick

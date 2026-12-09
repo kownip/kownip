@@ -9,6 +9,16 @@ export type ReleaseSearchResult = S['ReleaseSearchResult']
 export type GrabInput = S['GrabInput']
 export type GrabTarget = S['GrabTarget']
 
+/** Shown on an indexer or client whose saved key or password moss cannot open. */
+export const SECRET_UNREADABLE_TEXT = "The saved key can't be read. Enter it again."
+const ADDRESS_REFUSED_TEXT = "The indexer's address is on your own network, or it changed. Save or test the indexer again."
+
+/** An indexer failure in plain words. moss's message for `address_refused` is technical, so it is replaced. */
+export const indexerErrorText = (e: { code: string; message: string }) => (e.code === 'address_refused' ? ADDRESS_REFUSED_TEXT : e.message)
+
+/** Why a search did not ask an indexer. An unreadable key gets the same words as the indexer's own card. */
+export const skippedText = (s: { reason: string; message: string }) => (s.reason === 'secret_unreadable' ? SECRET_UNREADABLE_TEXT : s.message)
+
 /** Searches ask every indexer and can take a while, so they wait longer than the usual request. */
 export const SEARCH_TIMEOUT_MS = 180_000
 

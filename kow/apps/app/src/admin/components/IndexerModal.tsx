@@ -2,6 +2,7 @@ import { useId, useState, type FormEvent } from 'react'
 import { ApiError, ConfirmDialog, Drawer } from '@kow/shared'
 import { indexerPause, useDeleteIndexer, useSaveIndexer, useTestIndexer, type Indexer, type IndexerInput, type IndexerTestResult } from '../api/queries/indexers'
 import { kindInfo, useClients } from '../api/queries/downloadClients'
+import { SECRET_UNREADABLE_TEXT, indexerErrorText } from '../../queries/releases'
 import { Field, FormGroup, FormNotice, ToggleList, ToggleRow } from './ModalForm'
 import './AcquisitionForms.css'
 
@@ -113,7 +114,7 @@ export function IndexerModal({ indexer, onClose, onSaved }: IndexerModalProps) {
     ? <FormNotice tone={result.ok ? 'positive' : 'negative'}>
         {result.ok
           ? `The indexer answered.${result.caps?.server_title ? ` ${result.caps.server_title}.` : ''}`
-          : `The test failed: ${result.error?.message ?? 'no answer'}`}
+          : `The test failed: ${result.error ? indexerErrorText(result.error) : 'no answer'}`}
       </FormNotice>
     : refusal && !refusal.field && <FormNotice tone="negative">{refusal.text}</FormNotice>
 
@@ -130,6 +131,7 @@ export function IndexerModal({ indexer, onClose, onSaved }: IndexerModalProps) {
   return (
     <Drawer title={title} description="kownip searches this feed for releases." onClose={onClose} variant="modal" className="acq-form-modal" footer={footer}>
       <form id={formId} className="mform" onSubmit={submit} aria-label={title}>
+        {indexer?.secret_problem === 'secret_unreadable' && <FormNotice tone="warning">{SECRET_UNREADABLE_TEXT}</FormNotice>}
         {pause && (
           <FormNotice tone="warning">
             {pause}.{indexer?.status.last_error ? ` ${indexer.status.last_error}.` : ''} A passing test resumes it.
