@@ -12,10 +12,16 @@ use thiserror::Error;
 
 use crate::accounts::users;
 use crate::platform::config;
+use crate::platform::http::OverTls;
 use crate::timestamp::{Duration, Timestamp, MINUTE};
 
 /// The session cookie the web client carries.
 pub const COOKIE_NAME: &str = "moss_session";
+/// Its name on moss's own HTTPS port. A host's ports share their cookies, and
+/// a browser refuses to replace a `Secure` cookie over plain HTTP, so with one
+/// name a sign-in on HTTPS would end the sign-in on HTTP. The prefix makes the
+/// browser refuse the cookie from anywhere but this host over HTTPS.
+pub const TLS_COOKIE_NAME: &str = "__Host-moss_session";
 
 /// The sign-in behaviour the service applies.
 #[derive(Clone)]
@@ -126,6 +132,22 @@ impl Service {
     /// The configured sign-in behaviour.
     pub fn config(&self) -> &Config {
         &self.cfg
+    }
+
+    /// The session cookie of a request with `extensions`: each port has its
+    /// own.
+    pub fn cookie(&self, extensions: &http::Extensions) -> SessionCookie {
+        if extensions.get::<OverTls>().is_some() {
+            SessionCookie {
+                name: TLS_COOKIE_NAME,
+                secure: true,
+            }
+        } else {
+            SessionCookie {
+                name: COOKIE_NAME,
+                secure: self.cfg.cookie_secure,
+            }
+        }
     }
 
     /// The users service.
@@ -441,30 +463,58 @@ fn lock_for(over: i64) -> i64 {
 
 // --- cookies -----------------------------------------------------------
 
-/// The `Set-Cookie` text for the session cookie, as Go's `http.Cookie.String`
-/// writes it.
-pub fn session_cookie(secure: bool, token: &str, expires_at: Timestamp) -> String {
-    let mut out = format!(
-        "{COOKIE_NAME}={token}; Path=/; Expires={}",
-        http_time(expires_at)
-    );
-    out.push_str(&format!("; Max-Age={}", max_age(expires_at)));
-    out.push_str("; HttpOnly");
-    if secure {
-        out.push_str("; Secure");
-    }
-    out.push_str("; SameSite=Lax");
-    out
+/// The session cookie on one port.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SessionCookie {
+    name: &'static str,
+    secure: bool,
 }
 
-/// The `Set-Cookie` text that expires the session cookie.
-pub fn clear_session_cookie(secure: bool) -> String {
-    let mut out = format!("{COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly");
-    if secure {
-        out.push_str("; Secure");
+impl SessionCookie {
+    /// The `Set-Cookie` text that stores `token`, as Go's `http.Cookie.String`
+    /// writes it.
+    pub fn set(&self, token: &str, expires_at: Timestamp) -> String {
+        format!(
+            "{}={token}; Path=/; Expires={}; Max-Age={}; {}",
+            self.name,
+            http_time(expires_at),
+            max_age(expires_at),
+            self.flags()
+        )
     }
-    out.push_str("; SameSite=Lax");
-    out
+
+    /// The `Set-Cookie` text that expires the cookie.
+    pub fn clear(&self) -> String {
+        format!("{}=; Path=/; Max-Age=0; {}", self.name, self.flags())
+    }
+
+    fn flags(&self) -> &'static str {
+        if self.secure {
+            "HttpOnly; Secure; SameSite=Lax"
+        } else {
+            "HttpOnly; SameSite=Lax"
+        }
+    }
+
+    /// The session token a request carries and whether it came from the
+    /// cookie. A `Bearer` header wins over the cookie; a malformed `Bearer`
+    /// header is not retried against the cookie.
+    pub fn token_from(&self, headers: &http::HeaderMap) -> (String, bool) {
+        if let Some(header) = headers.get(http::header::AUTHORIZATION) {
+            if let Ok(text) = header.to_str() {
+                if !text.is_empty() {
+                    let (scheme, rest) = text.split_once(' ').unwrap_or((text, ""));
+                    if scheme.eq_ignore_ascii_case("Bearer") {
+                        return (rest.trim().to_string(), false);
+                    }
+                }
+            }
+        }
+        match cookie_value(headers, self.name) {
+            Some(cookie) if !cookie.is_empty() => (cookie, true),
+            _ => (String::new(), false),
+        }
+    }
 }
 
 /// The whole seconds until `expires_at`, never below one.
@@ -528,28 +578,6 @@ fn civil_from_days(z: i64) -> (i64, i64, i64) {
 }
 
 // --- HTTP --------------------------------------------------------------
-
-/// The session token a request carries and whether it came from the cookie. A
-/// `Bearer` header wins over the cookie; a malformed `Bearer` header is not
-/// retried against the cookie.
-pub fn token_from(headers: &http::HeaderMap) -> (String, bool) {
-    if let Some(header) = headers.get(http::header::AUTHORIZATION) {
-        if let Ok(text) = header.to_str() {
-            if !text.is_empty() {
-                let (scheme, rest) = text.split_once(' ').unwrap_or((text, ""));
-                if scheme.eq_ignore_ascii_case("Bearer") {
-                    return (rest.trim().to_string(), false);
-                }
-            }
-        }
-    }
-    if let Some(cookie) = cookie_value(headers, COOKIE_NAME) {
-        if !cookie.is_empty() {
-            return (cookie, true);
-        }
-    }
-    (String::new(), false)
-}
 
 /// The value of cookie `name` in the `Cookie` headers.
 fn cookie_value(headers: &http::HeaderMap, name: &str) -> Option<String> {

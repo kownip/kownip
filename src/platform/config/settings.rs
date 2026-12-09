@@ -500,6 +500,60 @@ fn registry() -> Vec<Setting> {
         .default_value(crate::platform::http::client_addr::DEFAULT_TRUSTED_PROXIES)
         .writable(),
         setting(
+            "admin.settings.server.tls",
+            "HTTPS",
+            "server",
+            SettingType::Enum,
+            "Serve HTTPS and HTTP/2 on a port of its own, with your certificate. The HTTP port stays on. Browsers show a warning, and passkeys do not work, when the browser does not trust the certificate. Applies after a restart.",
+        )
+        .startup()
+        .writable()
+        .default_value("false")
+        .options(&["true", "false"]),
+        setting(
+            "admin.settings.server.tls_port",
+            "HTTPS port",
+            "server",
+            SettingType::Integer,
+            "The port HTTPS uses. It must differ from the HTTP port. Applies after a restart.",
+        )
+        .startup()
+        .writable()
+        .default_value("8443")
+        .min(1)
+        .max(65535),
+        setting(
+            "admin.settings.server.tls_cert",
+            "Certificate file",
+            "server",
+            SettingType::Path,
+            "The full path of the certificate, a PEM file with the server's certificate first and the intermediate ones after it. kownip reads a renewed file within a minute. A new path applies after a restart.",
+        )
+        .startup()
+        .writable()
+        .default_value(""),
+        setting(
+            "admin.settings.server.tls_key",
+            "Private key file",
+            "server",
+            SettingType::Path,
+            "The full path of the certificate's private key, a PEM file without a password. kownip reads a renewed file within a minute. A new path applies after a restart.",
+        )
+        .startup()
+        .writable()
+        .default_value(""),
+        setting(
+            "admin.settings.server.tls_redirect",
+            "Send HTTP to HTTPS",
+            "server",
+            SettingType::Enum,
+            "Answer requests on the HTTP port with a redirect to HTTPS. This computer and trusted proxies still use HTTP. Other apps with an http:// link to this server need a certificate they trust, or a new https:// link. No effect while HTTPS is off. Applies after a restart.",
+        )
+        .startup()
+        .writable()
+        .default_value("false")
+        .options(&["true", "false"]),
+        setting(
             "admin.settings.metrics.token",
             "Metrics token",
             "server",
@@ -949,7 +1003,7 @@ fn registry() -> Vec<Setting> {
             "Secure sign-in cookie",
             "accounts",
             SettingType::Enum,
-            "Whether the sign-in cookie is marked Secure; set true behind a TLS proxy.",
+            "Whether the sign-in cookie of the HTTP port is marked Secure. Set true when a proxy in front of kownip serves HTTPS. The cookie of kownip's own HTTPS port is always Secure.",
         )
         .startup()
         .writable()
@@ -1276,7 +1330,9 @@ impl Setting {
             }
             SettingType::Path
                 if self.key == "KOWNIP_EXPORT_STRM_DIR"
-                    || self.key == "KOWNIP_EXPORT_MOUNT_PATH" =>
+                    || self.key == "KOWNIP_EXPORT_MOUNT_PATH"
+                    || self.key == crate::platform::tls::CERT
+                    || self.key == crate::platform::tls::KEY =>
             {
                 let dir = raw.trim();
                 if !dir.is_empty() && !std::path::Path::new(dir).is_absolute() {
@@ -1533,6 +1589,13 @@ pub(super) fn apply_value(cfg: &mut Config, key: &str, v: &SettingValue) {
         "KOWNIP_SERVER_NAME" => cfg.server_name = text.to_string(),
         "KOWNIP_SERVER_PUBLIC_URL" => cfg.public_url = text.to_string(),
         "KOWNIP_SERVER_TRUSTED_PROXIES" => cfg.trusted_proxies = text.to_string(),
+        "KOWNIP_SERVER_TLS" => cfg.tls = text == "true",
+        "KOWNIP_SERVER_TLS_PORT" => {
+            cfg.tls_port = u16::try_from(int).unwrap_or(crate::platform::tls::DEFAULT_PORT)
+        }
+        "KOWNIP_SERVER_TLS_CERT" => cfg.tls_cert = text.to_string(),
+        "KOWNIP_SERVER_TLS_KEY" => cfg.tls_key = text.to_string(),
+        "KOWNIP_SERVER_TLS_REDIRECT" => cfg.tls_redirect = text == "true",
         "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE" => cfg.library_scan_schedule = text.to_string(),
         "KOWNIP_MEDIA_DIR" => cfg.media_dir = text.to_string(),
         "KOWNIP_EXPORT_STRM_ENABLED" => cfg.export_strm_enabled = text == "true",
@@ -1728,6 +1791,11 @@ mod tests {
             "KOWNIP_SERVER_NAME",
             "KOWNIP_SERVER_PUBLIC_URL",
             "KOWNIP_SERVER_TRUSTED_PROXIES",
+            "KOWNIP_SERVER_TLS",
+            "KOWNIP_SERVER_TLS_PORT",
+            "KOWNIP_SERVER_TLS_CERT",
+            "KOWNIP_SERVER_TLS_KEY",
+            "KOWNIP_SERVER_TLS_REDIRECT",
             "KOWNIP_METRICS_TOKEN",
             "KOWNIP_SERVER_TIMEZONE",
             "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE",
@@ -1833,6 +1901,11 @@ mod tests {
             "KOWNIP_METADATA_TMDB_API_KEY",
             "KOWNIP_METADATA_TVDB_API_KEY",
             "KOWNIP_SERVER_TRUSTED_PROXIES",
+            "KOWNIP_SERVER_TLS",
+            "KOWNIP_SERVER_TLS_PORT",
+            "KOWNIP_SERVER_TLS_CERT",
+            "KOWNIP_SERVER_TLS_KEY",
+            "KOWNIP_SERVER_TLS_REDIRECT",
             "KOWNIP_METRICS_TOKEN",
             "KOWNIP_EXPORT_STRM_ENABLED",
             "KOWNIP_EXPORT_STRM_DIR",
@@ -2064,7 +2137,7 @@ mod tests {
         // The public URL applies live, so it is not a start-up setting. The
         // intro and credits settings (detection, new episodes and the three community
         // sources) are read at start.
-        assert_eq!(settings().iter().filter(|s| s.startup).count(), 18);
+        assert_eq!(settings().iter().filter(|s| s.startup).count(), 23);
     }
 
     #[test]
@@ -2080,6 +2153,11 @@ mod tests {
             ("KOWNIP_ACCOUNTS_SESSION_MAX_AGE", "48h"),
             ("KOWNIP_ACCOUNTS_COOKIE_SECURE", "true"),
             ("KOWNIP_SERVER_PUBLIC_URL", "https://media.example.com"),
+            ("KOWNIP_SERVER_TLS", "true"),
+            ("KOWNIP_SERVER_TLS_PORT", "9443"),
+            ("KOWNIP_SERVER_TLS_CERT", "/etc/ssl/cert.pem"),
+            ("KOWNIP_SERVER_TLS_KEY", "/etc/ssl/key.pem"),
+            ("KOWNIP_SERVER_TLS_REDIRECT", "true"),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -2096,6 +2174,10 @@ mod tests {
         assert_eq!(got.auth_session_max_age, 48 * HOUR);
         assert!(got.cookie_secure);
         assert_eq!(got.public_url, "https://media.example.com");
+        assert!(got.tls && got.tls_redirect);
+        assert_eq!(got.tls_port, 9443);
+        assert_eq!(got.tls_cert, "/etc/ssl/cert.pem");
+        assert_eq!(got.tls_key, "/etc/ssl/key.pem");
     }
 
     #[test]

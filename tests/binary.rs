@@ -167,6 +167,32 @@ fn binary() {
     );
 }
 
+/// HTTPS that cannot start stops the start, and the message says what is wrong
+/// and how to start without it.
+#[test]
+fn https_that_cannot_start_stops_the_start() {
+    let data_dir = tempfile::tempdir().expect("data dir");
+    let cert = data_dir.path().join("cert.pem");
+    let output = Command::new(env!("CARGO_BIN_EXE_moss"))
+        .env_clear()
+        .env("KOWNIP_SERVER_HTTP_ADDR", "127.0.0.1:0")
+        .env("KOWNIP_SERVER_DATA_DIR", data_dir.path())
+        .env("KOWNIP_SERVER_TLS", "true")
+        .env("KOWNIP_SERVER_TLS_CERT", &cert)
+        .env("PATH", std::env::var("PATH").unwrap_or_default())
+        .output()
+        .expect("run");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert_eq!(output.status.code(), Some(1), "{stderr}");
+    let problem = format!("KOWNIP_SERVER_TLS_CERT: {}: No such file", cert.display());
+    assert!(stderr.contains(&problem), "{stderr}");
+    assert!(
+        stderr.contains("set KOWNIP_SERVER_TLS=false in the environment"),
+        "{stderr}"
+    );
+    assert!(!stderr.contains("server listening"), "{stderr}");
+}
+
 /// A POST with a bearer token.
 fn post_with_token(url: &str, body: &str, token: Option<&str>) -> Option<(u16, Vec<u8>)> {
     let rest = url.strip_prefix("http://")?;

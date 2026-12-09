@@ -69,6 +69,15 @@ impl Harness {
     }
 }
 
+const PLAIN: SessionCookie = SessionCookie {
+    name: COOKIE_NAME,
+    secure: false,
+};
+const SECURE: SessionCookie = SessionCookie {
+    name: COOKIE_NAME,
+    secure: true,
+};
+
 fn ten_hours() -> Duration {
     10 * HOUR
 }
@@ -93,7 +102,7 @@ async fn login_ok() {
     assert_eq!(result.user.username, "alice");
     assert!(result.user.is_admin);
     // The session cookie carries Go's attributes.
-    let cookie = session_cookie(false, &result.token, result.expires_at);
+    let cookie = PLAIN.set(&result.token, result.expires_at);
     assert!(cookie.starts_with(&format!("{COOKIE_NAME}={}", result.token)));
     assert!(cookie.contains("; Path=/"));
     assert!(cookie.contains("; Expires="));
@@ -114,9 +123,9 @@ async fn login_cookie_secure() {
         .login("alice", TEST_PASSWORD)
         .await
         .expect("login");
-    let cookie = session_cookie(true, &result.token, result.expires_at);
+    let cookie = SECURE.set(&result.token, result.expires_at);
     assert!(cookie.contains("; Secure"));
-    let cleared = clear_session_cookie(true);
+    let cleared = SECURE.clear();
     assert_eq!(
         cleared,
         "moss_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax"
@@ -444,22 +453,22 @@ fn cookie_text_matches_go() {
     // A session that has already expired: the whole text is fixed, because
     // Max-Age floors at one whatever the clock says.
     assert_eq!(
-        session_cookie(false, "tok", expires),
+        PLAIN.set("tok", expires),
         "moss_session=tok; Path=/; Expires=Wed, 04 Mar 2026 05:06:07 GMT; \
          Max-Age=1; HttpOnly; SameSite=Lax"
     );
     assert_eq!(
-        session_cookie(true, "tok", expires),
+        SECURE.set("tok", expires),
         "moss_session=tok; Path=/; Expires=Wed, 04 Mar 2026 05:06:07 GMT; \
          Max-Age=1; HttpOnly; Secure; SameSite=Lax"
     );
-    // A live session. `session_cookie` reads the clock once, so the TTL is the
+    // A live session. `set` reads the clock once, so the TTL is the
     // whole seconds left, and the read can cross a millisecond boundary after
     // the test's own read of the clock: 3599 or 3600 for an hour, as Go's
     // `time.Until(expiresAt).Seconds()` truncates the same way. Every other
     // byte is exact.
     let future = Timestamp::now().add(HOUR);
-    let cookie = session_cookie(false, "tok", future);
+    let cookie = PLAIN.set("tok", future);
     let head = format!(
         "moss_session=tok; Path=/; Expires={}; Max-Age=",
         http_time(future)
@@ -475,11 +484,11 @@ fn cookie_text_matches_go() {
         "Max-Age = {ttl:?} for a one-hour session: {cookie}"
     );
     assert_eq!(
-        clear_session_cookie(false),
+        PLAIN.clear(),
         "moss_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"
     );
     assert_eq!(
-        clear_session_cookie(true),
+        SECURE.clear(),
         "moss_session=; Path=/; Max-Age=0; HttpOnly; Secure; SameSite=Lax"
     );
 }

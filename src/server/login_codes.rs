@@ -92,6 +92,7 @@ async fn create(
 }
 
 async fn redeem(State(ctx): State<Ctx>, request: Request) -> Result<Response, Failure> {
+    let cookie = ctx.auth.cookie(request.extensions());
     let body: RedeemRequest = api::decode_json(request).await?;
     let user = ctx.codes.redeem(&body.code).await.map_err(|e| match e {
         Error::Invalid => {
@@ -109,5 +110,5 @@ async fn redeem(State(ctx): State<Ctx>, request: Request) -> Result<Response, Fa
         .issue_session(&user)
         .await
         .map_err(Failure::internal)?;
-    Ok(signed_in(&ctx.auth, result))
+    Ok(signed_in(cookie, result))
 }

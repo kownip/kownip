@@ -7,7 +7,7 @@ use moss::app::{App, Deps, SHUTDOWN_GRACE};
 use moss::platform::config::{self, Config};
 use moss::platform::logging::Handle;
 use moss::platform::logs;
-use tokio::net::TcpListener;
+use moss::server::listener::Listeners;
 use tokio_util::sync::CancellationToken;
 
 /// The global allocator; its stats feed the dashboard (handoff O20).
@@ -17,9 +17,6 @@ mod tests;
 
 #[global_allocator]
 static ALLOC: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
-
-/// Go's `ReadHeaderTimeout`.
-const HEADER_READ_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
 
 fn main() {
     if let Err(error) = run(std::env::args().skip(1).collect()) {
@@ -154,17 +151,15 @@ pub type Note = Arc<dyn Fn(&str, bool) + Send + Sync>;
 /// Serves HTTP until `shutdown` ends, then shuts down in order: stop taking
 /// requests, then stop the engine and the database.
 async fn serve(cfg: Config, handle: Arc<dyn Handle>, note: Note) -> Result<(), String> {
-    serve_on(cfg, handle, note, None, None).await
+    serve_until(cfg, handle, note, CancellationToken::new()).await
 }
 
-/// [`serve`] over a listener the caller bound, as Go's `serve(ctx, cfg,
-/// logger, ln)` took one in its tests.
-async fn serve_on(
+/// [`serve`], also until `shutdown` is cancelled.
+async fn serve_until(
     cfg: Config,
     handle: Arc<dyn Handle>,
     note: Note,
-    listener: Option<TcpListener>,
-    shutdown: Option<CancellationToken>,
+    shutdown: CancellationToken,
 ) -> Result<(), String> {
     let app = App::new(
         cfg.clone(),
@@ -177,104 +172,37 @@ async fn serve_on(
     .await
     .map_err(|e| e.to_string())?;
 
-    let listener = match listener {
-        Some(listener) => listener,
-        None => TcpListener::bind(&cfg.http_addr)
-            .await
-            .map_err(|e| format!("listen {}: {e}", cfg.http_addr))?,
+    let listeners = match Listeners::bind(&app).await {
+        Ok(listeners) => listeners,
+        Err(e) => {
+            app.close().await?;
+            return Err(e);
+        }
     };
-    let local = listener.local_addr().map_err(|e| e.to_string())?;
 
     let server = moss::server::from_app(&app).await;
     let router = server.into_router();
-    let shutdown = shutdown.unwrap_or_default();
     let signal = shutdown.clone();
     tokio::spawn(async move {
         wait_for_signal().await;
         signal.cancel();
     });
 
+    let local = listeners.plain_addr().map_err(|e| e.to_string())?;
     note(
         &format!("server listening addr={local} data_dir={}", cfg.data_dir),
         false,
     );
-    let served = accept_loop(listener, router, shutdown.clone()).await;
+    if let Some(local) = listeners.https_addr() {
+        note(&format!("https listening addr={local}"), false);
+    }
+    let served = listeners
+        .serve(&app, router, shutdown, SHUTDOWN_GRACE)
+        .await;
 
     note("shutting down", false);
     app.close().await?;
     served
-}
-
-/// Accepts connections until `shutdown` fires, then waits up to
-/// [`SHUTDOWN_GRACE`] for them to finish and force-closes the rest (long
-/// media streams outlive the grace period).
-async fn accept_loop(
-    listener: TcpListener,
-    router: axum::routing::Router,
-    shutdown: CancellationToken,
-) -> Result<(), String> {
-    use hyper::service::service_fn;
-    use hyper_util::rt::{TokioIo, TokioTimer};
-    use tower::ServiceExt as _;
-
-    let mut connections = tokio::task::JoinSet::new();
-    let mut builder = hyper::server::conn::http1::Builder::new();
-    builder
-        .timer(TokioTimer::new())
-        .header_read_timeout(HEADER_READ_TIMEOUT);
-
-    loop {
-        let accepted = tokio::select! {
-            _ = shutdown.cancelled() => break,
-            accepted = listener.accept() => accepted,
-        };
-        let (stream, peer) = match accepted {
-            Ok(accepted) => accepted,
-            Err(e) => {
-                if shutdown.is_cancelled() {
-                    break;
-                }
-                // A failed accept is not fatal: the next one may work.
-                tracing::warn!("accept: {e}");
-                continue;
-            }
-        };
-        let io = TokioIo::new(stream);
-        let router = router.clone();
-        let builder = builder.clone();
-        let service = service_fn(move |mut request: hyper::Request<hyper::body::Incoming>| {
-            let router = router.clone();
-            async move {
-                // The client address resolver reads the socket peer.
-                request
-                    .extensions_mut()
-                    .insert(axum::extract::connect_info::ConnectInfo(peer));
-                router.oneshot(request.map(axum::body::Body::new)).await
-            }
-        });
-        // `with_upgrades` lets the Lounge Room socket take over the stream.
-        // hyper-util's `GracefulShutdown` does not watch such a connection,
-        // so each one starts its own graceful shutdown.
-        let mut connection = Box::pin(builder.serve_connection(io, service).with_upgrades());
-        let stop = shutdown.clone();
-        connections.spawn(async move {
-            tokio::select! {
-                _ = connection.as_mut() => return,
-                _ = stop.cancelled() => connection.as_mut().graceful_shutdown(),
-            }
-            let _ = connection.await;
-        });
-    }
-
-    tokio::select! {
-        _ = async { while connections.join_next().await.is_some() {} } => {}
-        _ = tokio::time::sleep(SHUTDOWN_GRACE) => {
-            // Long streams outlived the grace period.
-            connections.abort_all();
-        }
-    }
-    while connections.join_next().await.is_some() {}
-    Ok(())
 }
 
 /// Waits for SIGINT or SIGTERM.

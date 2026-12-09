@@ -149,10 +149,10 @@ pub struct HardwareSettings {
     pub prefer: String,
 }
 
-/// Checks the settings of one export a patch would put in effect, before
-/// anything is stored. [`crate::export::strm::Export`] and
-/// [`crate::export::nfs::Nfs`] implement it.
-pub trait ExportCheck: Send + Sync {
+/// Checks the settings of one feature that a patch would put in effect, before
+/// anything is stored. [`crate::export::strm::Export`],
+/// [`crate::export::nfs::Nfs`] and [`crate::platform::tls::Tls`] implement it.
+pub trait SettingsCheck: Send + Sync {
     /// Whether a change to `key` needs this check.
     fn covers(&self, key: &str) -> bool;
     /// `Ok` when the settings among `resolved` may be stored; else the key
@@ -178,9 +178,9 @@ pub struct Options {
     /// environment name and in canonical text form. A setting with a different
     /// value in effect needs a restart. Empty means nothing to compare.
     pub running: HashMap<String, String>,
-    /// The export checks; a patch runs each one that covers a changed key.
+    /// The checks; a patch runs each one that covers a changed key.
     /// Empty checks nothing.
-    pub export: Vec<std::sync::Arc<dyn ExportCheck>>,
+    pub checks: Vec<std::sync::Arc<dyn SettingsCheck>>,
 }
 
 /// Merges stored values, the environment and defaults, and applies changes
@@ -194,7 +194,7 @@ pub struct Service {
     ignored_work_dir: String,
     libraries: Option<std::sync::Arc<dyn LibraryRoots>>,
     running: HashMap<String, String>,
-    export: Vec<std::sync::Arc<dyn ExportCheck>>,
+    checks: Vec<std::sync::Arc<dyn SettingsCheck>>,
     /// Serialises patches so a later one sees the earlier one.
     mu: tokio::sync::Mutex<()>,
 }
@@ -217,7 +217,7 @@ impl Service {
             ignored_work_dir: opts.ignored_work_dir,
             libraries: opts.libraries,
             running: opts.running,
-            export: opts.export,
+            checks: opts.checks,
             mu: tokio::sync::Mutex::new(()),
         }
     }
@@ -345,7 +345,7 @@ impl Service {
                 set.insert(change.key.clone(), change.setting.format(value));
             }
         }
-        self.check_export(&changes, &set, &remove).await?;
+        self.run_checks(&changes, &set, &remove).await?;
 
         self.store
             .apply(set, remove)
@@ -413,17 +413,16 @@ impl Service {
         }
     }
 
-    /// Checks the export settings the patch (`changes`, as `set` and
-    /// `remove`) would put in effect, with each export check that covers a
-    /// changed key. Nothing is stored when it returns an error.
-    async fn check_export(
+    /// Checks the settings the patch (`changes`, as `set` and `remove`) would
+    /// put in effect, with each check that covers a changed key. Nothing is stored when it returns an error.
+    async fn run_checks(
         &self,
         changes: &[Change],
         set: &BTreeMap<String, String>,
         remove: &[String],
     ) -> Result<(), Failure> {
-        let checks: Vec<&std::sync::Arc<dyn ExportCheck>> = self
-            .export
+        let checks: Vec<&std::sync::Arc<dyn SettingsCheck>> = self
+            .checks
             .iter()
             .filter(|check| changes.iter().any(|c| check.covers(&c.key)))
             .collect();

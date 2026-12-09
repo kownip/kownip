@@ -35,7 +35,7 @@ vod = { path = "../vod" }
 argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
 async-trait = "0.1"
 aws-lc-rs = "1"
-axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json", "query", "ws"] }
+axum = { version = "0.8", default-features = false, features = ["http1", "http2", "tokio", "json", "query", "ws"] }
 base64 = "0.22"
 flate2 = "1"
 futures-util = "0.3"
@@ -44,8 +44,8 @@ hex = "0.4"
 hmac = "0.12"
 http = "1"
 http-body-util = "0.1"
-hyper = { version = "1", features = ["http1", "server"] }
-hyper-util = { version = "0.1", features = ["server", "server-graceful", "tokio"] }
+hyper = { version = "1", features = ["http1", "http2", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
 image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp"] }
 ipnet = "2"
 itoa = "1"
@@ -74,6 +74,8 @@ unicode-normalization = "0.1"
 url = "2"
 webauthn-rs = { version = "0.6.2", default-features = false, features = ["conditional-ui"] }
 webauthn-rs-proto = "0.6.2"
+# Reads the HTTPS certificate's names and expiry (webauthn-rs uses it too).
+x509-parser = "0.18"
 
 # The global allocator (handoff O20): jemalloc's stats feed the dashboard's
 # memory section through the library's MemoryStats trait.
@@ -120,6 +122,9 @@ rustix = { version = "1", features = ["mount"] }
 infinidysk-testkit = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
 tokio = { version = "1", features = ["test-util"] }
 tempfile = "3"
+hyper = { version = "1", features = ["client"] }
+# Certificates for the HTTPS tests.
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 # The test PAR2 encoder (src/acquisition/usenet_repair_tests.rs).
 md-5 = "0.11"
 # The yEnc decoder's differential oracle (src/usenet/yenc/tests.rs).

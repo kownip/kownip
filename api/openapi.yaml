@@ -356,6 +356,16 @@ paths:
         each entry once, a range cut to its network address
         (`10.0.3.7/24` becomes `10.0.3.0/24`), joined with `, `. Empty trusts
         no proxy. A change applies to the next request.
+
+        The `KOWNIP_SERVER_TLS*` settings apply at the next restart. While
+        HTTPS is on (or the request turns it on), a change of
+        `KOWNIP_SERVER_TLS`, `KOWNIP_SERVER_TLS_PORT`,
+        `KOWNIP_SERVER_TLS_CERT` or `KOWNIP_SERVER_TLS_KEY` is checked as the
+        start would do it: both files can be read and are in PEM form, the key
+        belongs to the certificate, the port is free and is not the HTTP port.
+        A failed check is `400 invalid_value` with the key and the reason in
+        `details`. Send the port and both files in the request that turns HTTPS
+        on, or before it.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -3981,6 +3991,30 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ImageUsage" }
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+  /api/v1/admin/server/tls:
+    get:
+      operationId: getServerTls
+      summary: HTTPS status
+      description: |
+        What kownip's own HTTPS port does now, and the certificate it uses. It
+        describes the running server: a changed `KOWNIP_SERVER_TLS*` setting
+        shows here after the restart.
+
+        kownip reads the certificate and the key again every minute. When the
+        files on disk cannot be used, the certificate from before stays in use
+        and `load_error` says why; it is null again after the next good read.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The HTTPS status.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServerTls" }
         "401": { $ref: "#/components/responses/Unauthenticated" }
         "403": { $ref: "#/components/responses/Forbidden" }
   /api/v1/admin/transcode/hardware:
@@ -10343,7 +10377,9 @@ components:
       name: moss_session
       description: |
         The session cookie `login` sets (HttpOnly, SameSite=Lax, Path=/). The
-        web UI uses this. `Secure` follows `KOWNIP_ACCOUNTS_COOKIE_SECURE`.
+        web UI uses this. `Secure` follows `KOWNIP_ACCOUNTS_COOKIE_SECURE`. On
+        kownip's own HTTPS port the cookie is named `__Host-moss_session` and
+        is always `Secure`; each port reads only its own cookie.
   parameters:
     ImageWidth:
       name: w
@@ -12941,6 +12977,32 @@ components:
             and every other platform, shows the state `unsupported`. The
             mount's state is the `export.mount` entry of
             `GET /api/v1/admin/schedules` (`mount`).
+        KOWNIP_SERVER_TLS:
+          type: [string, "null"]
+          enum: ["true", "false", null]
+          description: Serve HTTPS and HTTP/2 on a port of its own. The HTTP port stays on. Default `false`. Applies after a restart.
+        KOWNIP_SERVER_TLS_PORT:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 65535
+          description: The HTTPS port. It must differ from the HTTP port. Default 8443. Applies after a restart.
+        KOWNIP_SERVER_TLS_CERT:
+          type: [string, "null"]
+          description: The absolute path of the certificate, a PEM file with the server's certificate first and the intermediate ones after it. A renewed file is read within a minute; a new path applies after a restart.
+        KOWNIP_SERVER_TLS_KEY:
+          type: [string, "null"]
+          description: The absolute path of the certificate's private key, a PEM file without a password. A renewed file is read within a minute; a new path applies after a restart.
+        KOWNIP_SERVER_TLS_REDIRECT:
+          type: [string, "null"]
+          enum: ["true", "false", null]
+          description: |
+            Answer requests on the HTTP port with `308` to HTTPS. `/healthz`,
+            requests from this computer and from a trusted proxy are still
+            served. The address is the HTTPS port of the same host when the
+            host is in the certificate or is the server's own IP address, else
+            the public URL when it is https; a request for any other host is
+            `421`. This also covers `/x/` and `/dav` links of other apps. No
+            effect while HTTPS is off. Default `false`. Applies after a restart.
         KOWNIP_SERVER_WEB_DIR:
           type: [string, "null"]
           description: The built web app to serve at /app/. Empty serves no web app. Applies after a restart.
@@ -12995,7 +13057,7 @@ components:
         KOWNIP_ACCOUNTS_COOKIE_SECURE:
           type: [string, "null"]
           enum: ["true", "false", null]
-          description: Whether the sign-in cookie is marked Secure; set true behind a TLS proxy. Applies after a restart.
+          description: Whether the sign-in cookie of the HTTP port is marked Secure. Set true when a proxy in front of kownip serves HTTPS. The cookie of kownip's own HTTPS port is always Secure. Applies after a restart.
         KOWNIP_ACCOUNTS_SIGNIN_METHODS:
           type: [string, "null"]
           enum: [both, password, passkey, null]
@@ -14446,6 +14508,34 @@ components:
       properties:
         name: { type: string }
         path: { type: string, description: "Absolute and symlink-resolved; send it back as root_path." }
+    ServerTls:
+      description: Body of `getServerTls`.
+      type: object
+      required: [enabled, port, certificate, load_error]
+      properties:
+        enabled: { type: boolean, description: "The server serves HTTPS." }
+        port: { type: [integer, "null"], description: "The HTTPS port; null when HTTPS is off." }
+        certificate:
+          description: The certificate in use; null when HTTPS is off.
+          oneOf:
+            - $ref: "#/components/schemas/ServerCertificate"
+            - type: "null"
+        load_error:
+          type: [string, "null"]
+          description: |
+            Why the files on disk are not in use: the setting, the file and the
+            reason. Null when the last read was good or HTTPS is off.
+    ServerCertificate:
+      type: object
+      required: [subject, names, expires_at, loaded_at]
+      properties:
+        subject: { type: string, description: "Such as `CN=media.example.com`; empty when the certificate has none." }
+        names:
+          type: array
+          items: { type: string }
+          description: The host names and IP addresses the certificate is for.
+        expires_at: { type: string, format: date-time }
+        loaded_at: { type: string, format: date-time, description: "When kownip began to use it." }
     TranscodeHardware:
       description: Body of `getTranscodeHardware`.
       type: object

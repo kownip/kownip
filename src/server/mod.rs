@@ -7,6 +7,8 @@
 //! browser endpoints. Anything else is left for the
 //! web UI.
 
+mod https_redirect;
+pub mod listener;
 mod login_codes;
 mod oidc;
 mod oidc_flow;
@@ -24,7 +26,7 @@ use axum::body::Body;
 use axum::extract::{Path, Request, State};
 use axum::middleware::Next;
 use axum::response::Response;
-use http::{header, HeaderMap, HeaderValue, StatusCode};
+use http::{header, HeaderValue, StatusCode};
 use serde::{Deserialize, Serialize};
 
 use crate::accounts::{auth, preferences, users};
@@ -118,6 +120,8 @@ pub struct Deps {
     pub metrics: Arc<Registry>,
     /// The live trusted proxy list the client address resolver reads.
     pub trusted_proxies: Arc<TrustedProxies>,
+    /// HTTPS, for its status route.
+    pub tls: Arc<crate::platform::tls::Tls>,
     /// Who may read `/metrics`.
     pub scrape_access: Arc<ScrapeAccess>,
     /// The dashboard's process memory figures; `None` reports none.
@@ -601,6 +605,11 @@ impl Server {
         if let Some((registry, libraries)) = deps.schedules.clone() {
             crate::admin::schedules::Handler::new(registry, libraries).routes(&mut mux);
         }
+        routes(&mut mux, Arc::clone(&deps.tls)).add(
+            "GET /api/v1/admin/server/tls",
+            Level::Admin,
+            tls_status,
+        );
         if let Some(source) = deps.hardware_source.clone() {
             crate::admin::hardware::Handler::new(source).routes(&mut mux);
         }
@@ -1142,6 +1151,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         },
         metrics: Arc::clone(&app.metrics),
         trusted_proxies: Arc::clone(&app.trusted_proxies),
+        tls: Arc::clone(&app.tls),
         scrape_access: Arc::clone(&app.scrape_access),
         memory: Some(Arc::clone(&app.memory)),
         settings: Some(Arc::clone(&app.settings)),
@@ -1367,7 +1377,8 @@ async fn authenticate(
     mut request: Request,
     next: Next,
 ) -> Response {
-    let (token, from_cookie) = auth::token_from(request.headers());
+    let cookie = state.auth.cookie(request.extensions());
+    let (token, from_cookie) = cookie.token_from(request.headers());
     if token.is_empty() {
         return next.run(request).await;
     }
@@ -1387,13 +1398,8 @@ async fn authenticate(
                 },
             );
             identity::with_session(request.extensions_mut(), resolved.session.id.clone());
-            let renewed = (resolved.renewed && from_cookie).then(|| {
-                auth::session_cookie(
-                    state.auth.config().cookie_secure,
-                    &token,
-                    resolved.session.expires_at,
-                )
-            });
+            let renewed = (resolved.renewed && from_cookie)
+                .then(|| cookie.set(&token, resolved.session.expires_at));
             let mut response = next.run(request).await;
             if let Some(cookie) = renewed {
                 if let Ok(value) = HeaderValue::from_str(&cookie) {
@@ -1578,6 +1584,10 @@ struct Scrape {
     access: Arc<ScrapeAccess>,
 }
 
+async fn tls_status(State(tls): State<Arc<crate::platform::tls::Tls>>) -> Response {
+    api::write_json(StatusCode::OK, &tls.status())
+}
+
 async fn metrics(
     State(scrape): State<Scrape>,
     user: Option<CurrentUser>,
@@ -1660,12 +1670,8 @@ fn login_response(result: auth::LoginResult) -> LoginResponse {
 }
 
 /// The answer to a sign-in: the session as JSON and as a cookie.
-fn signed_in(service: &auth::Service, result: auth::LoginResult) -> Response {
-    let cookie = auth::session_cookie(
-        service.config().cookie_secure,
-        &result.token,
-        result.expires_at,
-    );
+fn signed_in(cookie: auth::SessionCookie, result: auth::LoginResult) -> Response {
+    let cookie = cookie.set(&result.token, result.expires_at);
     auth::with_set_cookie(
         api::write_json(StatusCode::OK, &login_response(result)),
         &cookie,
@@ -1684,6 +1690,7 @@ async fn login(
         .into());
     }
     let peer = client_addr::client_addr(&request);
+    let cookie = auth.cookie(request.extensions());
     let body: LoginRequest = api::decode_json(request).await?;
     let result = auth
         .login_from(&body.username, &body.password, peer)
@@ -1699,22 +1706,22 @@ async fn login(
             .into(),
             e => Failure::internal(e),
         })?;
-    Ok(signed_in(&auth, result))
+    Ok(signed_in(cookie, result))
 }
 
 async fn logout(
     State(Accounts { auth, .. }): State<Accounts>,
-    headers: HeaderMap,
+    request: Request,
 ) -> Result<Response, Failure> {
-    let (token, _) = auth::token_from(&headers);
+    let cookie = auth.cookie(request.extensions());
+    let (token, _) = cookie.token_from(request.headers());
     if !token.is_empty() {
         match auth.logout(&token).await {
             Ok(()) | Err(auth::Error::Users(users::Error::NotFound)) => {}
             Err(e) => return Err(Failure::internal(e)),
         }
     }
-    let cookie = auth::clear_session_cookie(auth.config().cookie_secure);
-    Ok(auth::with_set_cookie(auth::no_content(), &cookie))
+    Ok(auth::with_set_cookie(auth::no_content(), &cookie.clear()))
 }
 
 async fn me(CurrentUser(user): CurrentUser) -> Response {
@@ -1733,7 +1740,8 @@ async fn password(
     State(Accounts { auth, .. }): State<Accounts>,
     request: Request,
 ) -> Result<Response, Failure> {
-    let (token, _) = auth::token_from(request.headers());
+    let cookie = auth.cookie(request.extensions());
+    let (token, _) = cookie.token_from(request.headers());
     let body: PasswordRequest = api::decode_json(request).await?;
     auth.change_password(&token, &body.current_password, &body.new_password)
         .await
@@ -1923,6 +1931,7 @@ async fn setup(
     State(Accounts { auth, .. }): State<Accounts>,
     request: Request,
 ) -> Result<Response, Failure> {
+    let cookie = auth.cookie(request.extensions());
     let body: SetupRequest = api::decode_json(request).await?;
     let result = auth
         .setup(&body.username, &body.display_name, &body.password)
@@ -1941,7 +1950,7 @@ async fn setup(
             }
             e => Failure::internal(e),
         })?;
-    Ok(signed_in(&auth, result))
+    Ok(signed_in(cookie, result))
 }
 
 // --- preference handlers -----------------------------------------------
@@ -2009,6 +2018,8 @@ mod app_tests_oidc;
 mod app_tests_online;
 #[cfg(test)]
 mod app_tests_strm;
+#[cfg(test)]
+mod https_tests;
 #[cfg(test)]
 mod job_result_spec_tests;
 #[cfg(test)]

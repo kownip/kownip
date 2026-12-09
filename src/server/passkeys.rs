@@ -244,6 +244,7 @@ async fn login_start(State(ctx): State<Ctx>, request: Request) -> Result<Respons
 }
 
 async fn login_finish(State(ctx): State<Ctx>, request: Request) -> Result<Response, Failure> {
+    let cookie = ctx.auth.cookie(request.extensions());
     let body: FinishLogin = api::decode_json(request).await?;
     let user = ctx
         .passkeys
@@ -255,7 +256,7 @@ async fn login_finish(State(ctx): State<Ctx>, request: Request) -> Result<Respon
         .issue_session(&user)
         .await
         .map_err(Failure::internal)?;
-    Ok(signed_in(&ctx.auth, result))
+    Ok(signed_in(cookie, result))
 }
 
 async fn list_mine(

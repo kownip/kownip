@@ -351,6 +351,17 @@ pub struct Config {
     /// KOWNIP_SERVER_TRUSTED_PROXIES, writable: the reverse proxies whose
     /// `X-Forwarded-For` is read, in canonical text.
     pub trusted_proxies: String,
+    /// KOWNIP_SERVER_TLS, writable, read at start: serve HTTPS too.
+    pub tls: bool,
+    /// KOWNIP_SERVER_TLS_PORT, writable, read at start.
+    pub tls_port: u16,
+    /// KOWNIP_SERVER_TLS_CERT, writable, read at start: the PEM file.
+    pub tls_cert: String,
+    /// KOWNIP_SERVER_TLS_KEY, writable, read at start: the PEM file.
+    pub tls_key: String,
+    /// KOWNIP_SERVER_TLS_REDIRECT, writable, read at start: the plain port
+    /// sends its clients to HTTPS.
+    pub tls_redirect: bool,
     /// KOWNIP_METRICS_TOKEN or KOWNIP_METRICS_TOKEN_FILE, writable: the bearer
     /// token a scraper on another computer sends to read `/metrics`. Empty
     /// means none.
@@ -480,6 +491,11 @@ impl Default for Config {
             server_name: String::new(),
             public_url: String::new(),
             trusted_proxies: String::new(),
+            tls: false,
+            tls_port: crate::platform::tls::DEFAULT_PORT,
+            tls_cert: String::new(),
+            tls_key: String::new(),
+            tls_redirect: false,
             metrics_token: Secret::default(),
             library_scan_schedule: String::new(),
             media_dir: String::new(),
@@ -590,6 +606,11 @@ pub fn load_with(env: &dyn Env) -> Result<Config, Error> {
         "KOWNIP_EXPORT_NFS_PORT",
         "KOWNIP_EXPORT_MOUNT_KEY",
         "KOWNIP_EXPORT_MOUNT_PATH",
+        "KOWNIP_SERVER_TLS",
+        "KOWNIP_SERVER_TLS_PORT",
+        "KOWNIP_SERVER_TLS_CERT",
+        "KOWNIP_SERVER_TLS_KEY",
+        "KOWNIP_SERVER_TLS_REDIRECT",
     ] {
         if let Some(raw) = non_empty(env, key) {
             let value = lookup_setting(key)
@@ -1540,6 +1561,11 @@ pub(crate) fn config_value(cfg: &Config, key: &str) -> SettingValue {
         "KOWNIP_SERVER_NAME" => SettingValue::Text(cfg.server_name.clone()),
         "KOWNIP_SERVER_PUBLIC_URL" => SettingValue::Text(cfg.public_url.clone()),
         "KOWNIP_SERVER_TRUSTED_PROXIES" => SettingValue::Text(cfg.trusted_proxies.clone()),
+        "KOWNIP_SERVER_TLS" => SettingValue::Text(cfg.tls.to_string()),
+        "KOWNIP_SERVER_TLS_PORT" => SettingValue::Integer(i64::from(cfg.tls_port)),
+        "KOWNIP_SERVER_TLS_CERT" => SettingValue::Text(cfg.tls_cert.clone()),
+        "KOWNIP_SERVER_TLS_KEY" => SettingValue::Text(cfg.tls_key.clone()),
+        "KOWNIP_SERVER_TLS_REDIRECT" => SettingValue::Text(cfg.tls_redirect.to_string()),
         "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE" => {
             SettingValue::Text(cfg.library_scan_schedule.clone())
         }

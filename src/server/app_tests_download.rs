@@ -13,7 +13,7 @@ use crate::timestamp::Timestamp;
 use super::app_tests::{new_env, str_at, Env};
 
 /// A movie library with one file on disk; returns the library and file ids.
-async fn library_with_file(env: &Env, rel: &str, bytes: &[u8]) -> (String, String) {
+pub(super) async fn library_with_file(env: &Env, rel: &str, bytes: &[u8]) -> (String, String) {
     let library_id = env.create_library("Films", catalog::KIND_MOVIES).await;
     let library = env
         .app

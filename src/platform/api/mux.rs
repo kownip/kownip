@@ -10,7 +10,9 @@
 //!   below it that no other pattern serves, and its handler reads the rest from
 //!   the request's URI. A parameter directly below it (`/tree/` with
 //!   `/tree/{id}`) is a conflict and panics;
-//! - `GET` also serves `HEAD`, and no method serves every method.
+//! - `GET` also serves `HEAD`, and no method serves every method;
+//! - `GET|CONNECT` is a WebSocket, which HTTP/2 opens with `CONNECT`. Lists and
+//!   labels show it as `GET`.
 //!
 //! Paths are matched as they arrive. `//`, `.` and `..` are not cleaned, so a
 //! subtree must refuse what it does not serve.
@@ -32,6 +34,9 @@ use crate::platform::metrics::RoutePattern;
 
 /// The subtree that answers JSON only.
 pub const API_PREFIX: &str = "/api/";
+
+/// The method part of a WebSocket's pattern.
+const SOCKET: &str = "GET|CONNECT ";
 
 /// The route registry.
 #[derive(Clone, Default)]
@@ -96,7 +101,8 @@ impl Mux {
     ) -> &mut Mux {
         // The label is built once here and shared: a request must not copy its
         // own pattern. It is the outermost layer, so a refusal has it too.
-        let label = RoutePattern(Arc::from(pattern));
+        let pattern = pattern.replacen(SOCKET, "GET ", 1);
+        let label = RoutePattern(Arc::from(pattern.as_str()));
         let endpoint = target.layer(endpoint, from_fn_with_state(label, set_label));
         let mut router = std::mem::take(&mut self.router);
         if target.subtree() {
@@ -104,7 +110,7 @@ impl Mux {
             router = router.route(&format!("{}{{*rest}}", target.path), endpoint.clone());
         }
         self.router = router.route(target.path, endpoint);
-        self.routes.push((pattern.to_string(), level));
+        self.routes.push((pattern, level));
         self
     }
 
@@ -157,6 +163,12 @@ impl<'a> Target<'a> {
     /// Panics on a method axum cannot filter by: patterns are constants in the
     /// program.
     fn parse(pattern: &'a str) -> Target<'a> {
+        if let Some(path) = pattern.strip_prefix(SOCKET) {
+            return Target {
+                method: Some(MethodFilter::GET.or(MethodFilter::CONNECT)),
+                path,
+            };
+        }
         let Some((method, path)) = pattern.split_once(' ') else {
             return Target {
                 method: None,

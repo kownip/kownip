@@ -715,6 +715,7 @@ pub(crate) async fn test_deps() -> DepsFixture {
         ))),
         version: "test".to_string(),
         metrics: Arc::new(Registry::new()),
+        tls: Arc::default(),
         trusted_proxies: Arc::new(
             crate::platform::http::client_addr::TrustedProxies::from_text(
                 crate::platform::http::client_addr::DEFAULT_TRUSTED_PROXIES,
@@ -872,6 +873,7 @@ fn test_server_logging_to(
         issues: None,
         version: "test".to_string(),
         metrics: Arc::new(Registry::new()),
+        tls: Arc::default(),
         trusted_proxies: Arc::new(
             crate::platform::http::client_addr::TrustedProxies::from_text(
                 crate::platform::http::client_addr::DEFAULT_TRUSTED_PROXIES,

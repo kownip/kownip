@@ -250,6 +250,8 @@ pub struct App {
     server_name: Arc<Live<String>>,
     /// The live trusted proxy list (`KOWNIP_SERVER_TRUSTED_PROXIES`).
     pub trusted_proxies: Arc<TrustedProxies>,
+    /// HTTPS; off until [`App::start_tls`].
+    pub tls: Arc<crate::platform::tls::Tls>,
     /// Who may read `/metrics`, with the live `KOWNIP_METRICS_TOKEN`.
     pub scrape_access: Arc<ScrapeAccess>,
     /// The live new-library scan schedule: an interval, cron text or `manual`.
@@ -1316,6 +1318,7 @@ impl App {
             nfs: Arc::clone(&nfs),
             background: background.clone(),
         });
+        let tls = Arc::<crate::platform::tls::Tls>::default();
         let settings_service = Arc::new(Settings::new(
             env_cfg,
             settings_store,
@@ -1334,7 +1337,11 @@ impl App {
                 libraries: Some(Arc::new(LibraryRootsSource {
                     store: Arc::clone(&store),
                 })),
-                export: vec![Arc::clone(&export_strm) as _, Arc::clone(&nfs) as _],
+                checks: vec![
+                    Arc::clone(&export_strm) as _,
+                    Arc::clone(&nfs) as _,
+                    Arc::clone(&tls) as _,
+                ],
             },
         ));
 
@@ -1474,6 +1481,7 @@ impl App {
             owns_engine,
             server_name,
             trusted_proxies,
+            tls,
             scrape_access,
             library_scan_schedule,
             playback_ttl,
@@ -1493,6 +1501,21 @@ impl App {
             closed: Mutex::new(false),
         });
         Ok(app)
+    }
+
+    /// Opens the HTTPS port when the settings turn it on. The background work
+    /// keeps its certificate up to date.
+    pub async fn start_tls(
+        &self,
+    ) -> std::result::Result<
+        Option<(
+            tokio::net::TcpListener,
+            Arc<crate::platform::tls::Certificate>,
+        )>,
+        crate::platform::tls::Problem,
+    > {
+        let settings = crate::platform::tls::Settings::of_config(&self.config);
+        self.tls.start(&settings, &self.background).await
     }
 
     /// The name the admin dashboard shows; empty for none.

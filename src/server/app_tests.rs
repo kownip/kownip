@@ -444,6 +444,7 @@ async fn routes() {
         "GET /api/v1/admin/schedules",
         "POST /api/v1/admin/schedules/check",
         "POST /api/v1/admin/schedules/{id}/run",
+        "GET /api/v1/admin/server/tls",
         "GET /api/v1/admin/transcode/hardware",
         "GET /api/v1/admin/images/usage",
         "DELETE /api/v1/libraries/{id}",

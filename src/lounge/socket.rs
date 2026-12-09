@@ -190,7 +190,7 @@ impl Handler {
     /// Registers the socket route.
     pub fn socket_route(self: &std::sync::Arc<Self>, mux: &mut api::Mux) {
         server::routes(mux, std::sync::Arc::clone(self)).add(
-            "GET /api/v1/lounges/{id}/ws",
+            "GET|CONNECT /api/v1/lounges/{id}/ws",
             Level::User,
             ws,
         );
