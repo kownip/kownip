@@ -30,7 +30,7 @@ const scanJob = (key: string, result: object, extra: object = {}) => ({
   tasks: { total: 5, done: 5, failed: 0 },
   started_at: hoursAgo(2), finished_at: hoursAgo(1.9), result, ...extra,
 })
-const okResult = { found: 5, added: 5, updated: 0, unchanged: 0, restored: 0, removed: 0, purged: 0, failed: [] }
+const okResult = { found: 5, added: 5, updated: 0, unchanged: 0, restored: 0, removed: 0, purged: 0, failed: [], failed_total: 0 }
 
 const countOf = (libraryId: string, values: { movies?: number; series?: number; seasons?: number; episodes?: number; size_bytes?: number; files?: number; unprobed?: number; unmatched?: number } = {}) => ({
   library_id: libraryId, movies: 0, series: 0, episodes: 0, files: 0, unprobed: 0, unmatched: 0, ...values,
@@ -86,7 +86,7 @@ function renderLibraries() {
 }
 
 const failedScan = scanJob('b', {
-  ...okResult, added: 2, failed: [{ path: 'Dune (2021).mkv', message: 'failed to identify the file format' }],
+  ...okResult, added: 2, failed: [{ path: 'Dune (2021).mkv', message: 'failed to identify the file format' }], failed_total: 1,
 })
 
 const libraryList = () => screen.getByRole('list', { name: 'Libraries' })

@@ -1,15 +1,14 @@
 import { queryOptions } from '@tanstack/react-query'
-import { api, on404, type Defaulted, type components } from '@kow/shared'
+import { api, on404, type components } from '@kow/shared'
 
 /* Playing an item: the stream, the saved position and the download ahead. */
 
 /** A saved position: of an item, or of an episode in its series' progress. */
 export type Progress = Pick<components['schemas']['Progress'], 'position_ms' | 'duration_ms' | 'watched'>
-export type PlaybackRequest = Defaulted<components['schemas']['PlaybackRequest'], 'quality'>
+export type PlaybackRequest = components['schemas']['PlaybackRequest']
 
 export const startPlayback = (id: string, body: PlaybackRequest) =>
-  // Spec gap: `quality` has a default, so the generated body type requires it.
-  api.post('/api/v1/items/{id}/playback', { path: { id }, body: body as components['schemas']['PlaybackRequest'] })
+  api.post('/api/v1/items/{id}/playback', { path: { id }, body })
 
 /** A signed link to the original file of a movie or an episode, relative to the server. */
 export const fileDownload = (id: string) => api.post('/api/v1/files/{id}/download', { path: { id } })

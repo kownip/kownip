@@ -116,8 +116,7 @@ export function useOidcUsers(enabled: boolean) {
 export function useDiscovery(enabled: boolean) {
   return useQuery({
     queryKey: ['oidc', 'discovery'],
-    // Spec gap: the document's fields, `issuer` among them, are only in its description.
-    queryFn: () => api.get('/.well-known/openid-configuration').then((doc) => doc as { issuer: string }),
+    queryFn: () => api.get('/.well-known/openid-configuration'),
     enabled,
     staleTime: 300_000,
   })

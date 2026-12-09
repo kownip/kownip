@@ -1159,35 +1159,36 @@ describe('download row helpers', () => {
     return { ...mod, e }
   }
 
+  const ids = { imdb_id: null, tmdb_id: null }
   test('targetTitle: a film with its year, a show by its name, the release with no target', async () => {
     const { targetTitle } = await import('./acquisition/queueModel')
-    expect(targetTitle({ release_title: 'R', target: { kind: 'movie', library_id: 'l', title: 'Dune', year: 2021 } })).toBe('Dune (2021)')
-    expect(targetTitle({ release_title: 'R', target: { kind: 'episode', library_id: 'l', title: 'Ashfall', season: 1 } })).toBe('Ashfall')
+    expect(targetTitle({ release_title: 'R', target: { kind: 'movie', library_id: 'l', title: 'Dune', year: 2021, ...ids } })).toBe('Dune (2021)')
+    expect(targetTitle({ release_title: 'R', target: { kind: 'episode', library_id: 'l', title: 'Ashfall', year: null, ...ids, season: 1 } })).toBe('Ashfall')
     expect(targetTitle({ release_title: 'Some.Release', target: null })).toBe('Some.Release')
   })
 
   test('episodeLabel: one episode, an absolute number, a range, a season pack, a film, no target', async () => {
     const { episodeLabel } = await import('./acquisition/queueModel')
-    const ep = (season: number | undefined, episodes: { number: number; title?: string; absolute?: number }[]) => ({ kind: 'episode' as const, library_id: 'l', title: 'S', season, episodes })
+    const ep = (season: number | undefined, episodes: { number: number; title: string; absolute?: number }[]) => ({ kind: 'episode' as const, library_id: 'l', title: 'S', year: null, ...ids, season, episodes })
     expect(episodeLabel(ep(3, [{ number: 12, title: 'The Long Night' }]))).toEqual({ main: '3x12', sub: 'The Long Night' })
-    expect(episodeLabel(ep(3, [{ number: 12, absolute: 60 }]))).toEqual({ main: '3x12', absolute: 60 })
-    expect(episodeLabel(ep(2, Array.from({ length: 10 }, (_, i) => ({ number: 10 - i }))))).toEqual({ main: '2x01–10', sub: '10 episodes' })
+    expect(episodeLabel(ep(3, [{ number: 12, absolute: 60, title: '' }]))).toEqual({ main: '3x12', absolute: 60 })
+    expect(episodeLabel(ep(2, Array.from({ length: 10 }, (_, i) => ({ number: 10 - i, title: `E${10 - i}` }))))).toEqual({ main: '2x01–10', sub: '10 episodes' })
     expect(episodeLabel(ep(2, []))).toEqual({ main: 'Season 2' })
-    expect(episodeLabel({ kind: 'movie', library_id: 'l', title: 'Dune' })).toEqual({ main: 'Film' })
+    expect(episodeLabel({ kind: 'movie', library_id: 'l', title: 'Dune', year: null, ...ids })).toEqual({ main: 'Film' })
     expect(episodeLabel(null)).toBeNull()
   })
 
   test('titleHref and episodeHref: the row the grab names, its first episode; nothing without the ids', async () => {
     const { titleHref, episodeHref } = await import('./acquisition/queueModel')
-    const show = { kind: 'episode' as const, library_id: 'l', title: 'S', title_id: 'se1', season: 2, episodes: [{ number: 5, id: 'ep5' }, { number: 3, id: 'ep3' }] }
+    const show = { kind: 'episode' as const, library_id: 'l', title: 'S', year: null, ...ids, title_id: 'se1', season: 2, episodes: [{ number: 5, title: 'Five', id: 'ep5' }, { number: 3, title: 'Three', id: 'ep3' }] }
     expect(titleHref(show)).toBe('/title/se1')
     expect(episodeHref(show)).toBe('/title/se1?episode=ep3')
     expect(episodeHref({ ...show, episodes: [] })).toBeNull()
-    expect(episodeHref({ ...show, episodes: [{ number: 3 }] })).toBeNull()
-    const film = { kind: 'movie' as const, library_id: 'l', title: 'Dune', title_id: 'm1' }
+    expect(episodeHref({ ...show, episodes: [{ number: 3, title: 'Three' }] })).toBeNull()
+    const film = { kind: 'movie' as const, library_id: 'l', title: 'Dune', year: null, ...ids, title_id: 'm1' }
     expect(titleHref(film)).toBe('/title/m1')
     expect(episodeHref(film)).toBeNull()
-    expect(titleHref({ kind: 'movie', library_id: 'l', title: 'Dune' })).toBeNull()
+    expect(titleHref({ kind: 'movie', library_id: 'l', title: 'Dune', year: null, ...ids })).toBeNull()
     expect(titleHref(null)).toBeNull()
   })
 
@@ -1333,7 +1334,7 @@ test('the queue shows the title over the release name, and the episode', async (
   cleanup()
   const base = { client_id: 'c1', client_name: 'SAB', client_item_id: 'x', protocol: 'usenet', indexer_id: 'i1', info_hash: null, size: 1, quality: null, custom_formats: [], languages: [], state: 'downloading', message: null, created_at: T, updated_at: T, live: null, client_error: null, can_pause: false }
   server = fakeServer([], [
-    { ...base, id: 'q3', guid: 'q3', release_title: 'Ashfall.S03E12.1080p', target: { kind: 'episode', library_id: 'l1', title: 'Ashfall', season: 3, episodes: [{ number: 12, title: 'The Long Night', absolute: 60 }] } },
+    { ...base, id: 'q3', guid: 'q3', release_title: 'Ashfall.S03E12.1080p', target: { kind: 'episode', library_id: 'l1', title: 'Ashfall', year: null, imdb_id: null, tmdb_id: null, season: 3, episodes: [{ number: 12, title: 'The Long Night', absolute: 60 }] } },
     { ...base, id: 'q4', guid: 'q4', release_title: 'The.Movie.2021.1080p', target: { kind: 'movie', library_id: 'l1', title: 'The Movie', year: 2021 } },
   ])
   vi.stubGlobal('fetch', server.fetcher)

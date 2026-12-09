@@ -22,7 +22,7 @@ export const allTitlesQuery = ({ id, sort, genre, collection }: { id: string; so
     queryKey: ['library-all', id, sort, genre, collection],
     initialPageParam: undefined as string | undefined,
     queryFn: ({ pageParam }) => api.get('/api/v1/titles', {
-      query: { limit: 50, cursor: pageParam, sort, requested: true, library_id: id, genre: genre || undefined, collection_id: collection || undefined },
+      query: { limit: 50, cursor: pageParam, sort, requested: true, library_id: [id], genre: genre || undefined, collection_id: collection || undefined },
     }),
     getNextPageParam: (page) => page.next_cursor ?? undefined,
     staleTime: 60_000,
@@ -30,7 +30,7 @@ export const allTitlesQuery = ({ id, sort, genre, collection }: { id: string; so
 
 /** The first page of a library's titles, for its genres: moss has no list of them. */
 export const libraryGenresQuery = (id: string) =>
-  queryOptions({ queryKey: ['library-genres', id], queryFn: () => api.get('/api/v1/titles', { query: { limit: 50, requested: true, library_id: id } }), staleTime: 60_000 })
+  queryOptions({ queryKey: ['library-genres', id], queryFn: () => api.get('/api/v1/titles', { query: { limit: 50, requested: true, library_id: [id] } }), staleTime: 60_000 })
 
 /** The collections of a movie library. */
 export const libraryCollectionsQuery = (id: string) =>

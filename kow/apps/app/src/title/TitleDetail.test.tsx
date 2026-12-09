@@ -15,7 +15,7 @@ import { resetWarmed } from '../fast-start/warm'
 vi.mock('../queries/titleCalls', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../queries/titleCalls')>()),
   loadSeriesEpisodes: vi.fn(async () => ({
-    seasons: [{ number: 1, title: 'Season 1' }],
+    seasons: [{ number: 1, title: 'Season 1', episode_count: 1, available_count: 1 }],
     items: [
       { id: 'e1', series_id: 's1', season_number: 1, number: 1, title: 'Pilot', availability: 'available', playable: true, files: [] },
       { id: 'e2', series_id: 's1', season_number: 1, number: 2, title: 'Second', availability: 'available', playable: true, files: [] },
@@ -36,7 +36,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); resetWarmed() })
 
 const movie = { kind: 'movie', movie: { id: 'm1', library_id: 'l1', title: 'Dune', year: 2021, genres: [], runtime_s: 7000, files: [{ id: 'f1', playable: true, tracks: [] }], spoken_languages: [], production_companies: [], production_countries: [], keywords: [], ratings: [] } } as unknown as LoadedTitle
-const series = { kind: 'series', series: { id: 's1', library_id: 'l1', title: 'Ashfall', year: 2024, genres: [], seasons: [{ id: 'se1', number: 1 }], ratings: [] } } as unknown as LoadedTitle
+const series = { kind: 'series', series: { id: 's1', library_id: 'l1', title: 'Ashfall', year: 2024, genres: [], seasons: [{ id: 'se1', number: 1, cast: [], crew: [] }], ratings: [] } } as unknown as LoadedTitle
 
 const sam = makeMember({ id: 'u2:d2', user_id: 'u2', name: 'Sam' })
 const inRoom = (room = {}, me = makeMember()) => makeLounge({ room: makeRoom(room), memberId: me.id, members: [me, sam], send: vi.fn(expectWire) })
@@ -168,9 +168,9 @@ test('a viewer gets no title actions in More', async () => {
 /* ---- phone width (760px and below) ---- */
 
 const phoneWidth = () => vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query.includes('max-width'), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
-const twoSeasons = { kind: 'series', series: { id: 's1', library_id: 'l1', title: 'Ashfall', year: 2024, genres: ['Drama'], seasons: [{ id: 'se1', number: 1 }, { id: 'se2', number: 2 }], ratings: [] } } as unknown as LoadedTitle
+const twoSeasons = { kind: 'series', series: { id: 's1', library_id: 'l1', title: 'Ashfall', year: 2024, genres: ['Drama'], seasons: [{ id: 'se1', number: 1, cast: [], crew: [] }, { id: 'se2', number: 2, cast: [], crew: [] }], ratings: [] } } as unknown as LoadedTitle
 const guide = {
-  seasons: [{ number: 1, title: 'Season 1' }, { number: 2, title: 'Season 2' }],
+  seasons: [{ number: 1, title: 'Season 1', episode_count: 1, available_count: 1 }, { number: 2, title: 'Season 2', episode_count: 1, available_count: 1 }],
   items: [
     { id: 'e1', series_id: 's1', season_number: 1, number: 1, title: 'Pilot', overview: 'It starts.', air_date: '2024-01-02', runtime_s: 2700, availability: 'available', playable: true, files: [{ id: 'fe1', playable: true, tracks: [] }] },
     { id: 'e2', series_id: 's1', season_number: 1, number: 2, title: 'Second', availability: 'available', playable: true, files: [] },
@@ -398,7 +398,7 @@ function monitoringServer({ is_admin = true, fail = false, series = true } = {})
   const calls: Call[] = []
   let flags = {
     id: 's1', monitored: series,
-    seasons: [{ id: 'se1', series_id: 's1', number: 1, monitored: true }, { id: 'se2', series_id: 's1', number: 2, monitored: false }],
+    seasons: [{ id: 'se1', series_id: 's1', number: 1, cast: [], crew: [], monitored: true }, { id: 'se2', series_id: 's1', number: 2, cast: [], crew: [], monitored: false }],
     episodes: [
       { id: 'e1', series_id: 's1', season_id: 'se1', season: 1, number: 1, monitored: true },
       { id: 'e2', series_id: 's1', season_id: 'se1', season: 1, number: 2, monitored: false },

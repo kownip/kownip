@@ -7,7 +7,7 @@ export type Series = components['schemas']['Series']
 
 /** A season chip: the number is its key, since a season only the guide lists has no id. */
 /** A season as the chips and the season details read it. The guide's seasons carry the counts; the series' own carry the rest. */
-export type Season = { number: number; title: string; overview?: string; air_date?: string; poster_url?: string; episode_count?: number; available_count?: number }
+export type Season = { number: number; title: string; overview?: string; air_date?: string; poster_url?: string; episode_count: number; available_count: number }
 
 export type EpisodeListItem = components['schemas']['SeriesEpisodeItem']
 

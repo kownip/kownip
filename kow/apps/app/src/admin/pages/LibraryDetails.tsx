@@ -34,7 +34,7 @@ function statusNotes(row: LibraryRow, counts: LibraryCounts | undefined, jobs: J
   }
 
   const result = row.scan?.result
-  const failed = isScanResult(result) ? result.failed_total ?? result.failed.length : 0
+  const failed = isScanResult(result) ? result.failed_total : 0
   if (!row.lib.last_scan_at) notes.push('This library has never been scanned.')
   if (failed) notes.push(`The last scan failed to process ${num(failed)} ${failed === 1 ? 'file' : 'files'}.`)
   if (!counts) notes.push(NO_COUNTS)

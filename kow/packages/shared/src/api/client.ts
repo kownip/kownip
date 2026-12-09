@@ -73,7 +73,3 @@ export const on404 = <T>(value: T) => (err: unknown): T => {
   if (err instanceof ApiError && err.status === 404) return value
   throw err
 }
-
-/** A request body in which the fields `K` can be left out. moss gives them a default, but the generator types a field with
-    a `default` as required. */
-export type Defaulted<T, K extends keyof T> = Omit<T, K> & Partial<Pick<T, K>>

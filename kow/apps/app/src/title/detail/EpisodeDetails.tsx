@@ -121,8 +121,8 @@ export function SeasonDetails({ series, seasons, number, episodes, progress, pla
   const partial = isPartial(p)
   const name = seasonName(season)
   const aired = items.filter((e) => e.availability !== 'unaired')
-  const total = season.episode_count ?? aired.length
-  const held = season.available_count ?? items.filter(isOwned).length
+  const total = season.episode_count
+  const held = season.available_count
   const year = season.air_date ? season.air_date.slice(0, 4) : ''
   const meta = [year, `${total} ${total === 1 ? 'episode' : 'episodes'}`, total ? (held === total ? 'All downloaded' : `${held} downloaded`) : ''].filter(Boolean).join(' · ')
   const start = () => {
@@ -137,7 +137,7 @@ export function SeasonDetails({ series, seasons, number, episodes, progress, pla
   const tint = usePosterTint(backdrop)
   // The guide's seasons carry no credits; the series lists the seasons the library holds, with theirs.
   const stored = series.seasons.find((s) => s.number === number)
-  const credits = stored?.cast?.length || stored?.crew?.length ? stored : series
+  const credits = stored?.cast.length || stored?.crew.length ? stored : series
   // Watched so far, of the aired episodes, and the time the rest take (less what is already seen of a part-watched one).
   const watched = aired.filter((e) => e.id && progress.get(e.id)?.watched).length
   const restMs = aired.reduce((ms, e) => {

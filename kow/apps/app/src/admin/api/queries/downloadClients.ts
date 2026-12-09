@@ -1,5 +1,5 @@
 /* The download clients, the remote path mappings and the fast start stores (moss `docs/downloaders.md`). */
-import { api, pollWhile, type Defaulted, type components } from '@kow/shared'
+import { api, pollWhile, type components } from '@kow/shared'
 import { acquisitionKeys } from './acquisitionKeys'
 import { useSaving } from '../useSaving'
 import { downloadsChanged, titleFilesChanged } from '../../../changed'
@@ -8,13 +8,7 @@ import { useQuery, skipToken, type QueryClient, useQueryClient, useMutation } fr
 type S = components['schemas']
 export type DownloadClient = S['DownloadClient']
 export type ClientKind = DownloadClient['kind']
-/** Spec gap: these fields have a default, so the generated type requires them. moss refuses `verify`, `on_unhealthy`,
-    `repair` and the fast start fields on every kind except `usenet`, so a client of another kind must leave them out. */
-export type DownloadClientInput = Defaulted<S['DownloadClientInput'],
-  | 'verify' | 'on_unhealthy' | 'repair' | 'on_import_failure' | 'redownload_failed'
-  | 'fast_start' | 'fast_start_bytes' | 'fast_start_head_bytes' | 'fast_start_tail_bytes' | 'fast_start_max_age_days'
-  | 'prefetch_continue' | 'prefetch_next_episode' | 'prefetch_hover' | 'prefetch_title_open' | 'prefetch_connections'
-  | 'prefetch_hover_dwell_ms' | 'prefetch_per_minute' | 'idle_connections'>
+export type DownloadClientInput = S['DownloadClientInput']
 export type DownloadClientTestResult = S['DownloadClientTestResult']
 export type DownloadItem = S['DownloadItem']
 export type RemotePathMapping = S['RemotePathMapping']
@@ -25,16 +19,15 @@ export type FastStartStats = S['FastStartStats']
     leaves them (they cannot play until a client has the source again); `redownload` removes them and searches again. */
 export type DependentsChoice = components['parameters']['ClientDependents']
 
-const clientBody = (client: DownloadClientInput) => client as S['DownloadClientInput']
 const saveClient = (client: DownloadClientInput, id?: string, dependents?: DependentsChoice) =>
   id
-    ? api.put('/api/v1/admin/download-clients/{id}', { path: { id }, query: { dependents }, body: clientBody(client) })
-    : api.post('/api/v1/admin/download-clients', { body: clientBody(client) })
+    ? api.put('/api/v1/admin/download-clients/{id}', { path: { id }, query: { dependents }, body: client })
+    : api.post('/api/v1/admin/download-clients', { body: client })
 const deleteClient = ({ client, dependents }: { client: string; dependents?: DependentsChoice }) =>
   api.delete('/api/v1/admin/download-clients/{id}', { path: { id: client }, query: { dependents } })
 /** The library files, films, episodes and open downloads that lose their source if the client goes or its provider changes. */
 const getClientDependents = (id: string) => api.get('/api/v1/admin/download-clients/{id}/dependents', { path: { id } })
-const testClient = (client: DownloadClientInput) => api.post('/api/v1/admin/download-client-tests', { body: clientBody(client) })
+const testClient = (client: DownloadClientInput) => api.post('/api/v1/admin/download-client-tests', { body: client })
 const clearFastStart = (id: string) => api.delete('/api/v1/admin/download-clients/{id}/fast-start', { path: { id } })
 const saveMapping = (body: RemotePathMappingInput, id?: string) =>
   id ? api.put('/api/v1/admin/remote-path-mappings/{id}', { path: { id }, body }) : api.post('/api/v1/admin/remote-path-mappings', { body })
