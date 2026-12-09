@@ -116,7 +116,7 @@ const DEVICE_KEY = 'kow.lounge.device'
 
 /** A random UUID. `crypto.randomUUID` exists only in a secure context (HTTPS or localhost), and kownip is often opened
     over plain HTTP on a LAN address, so build one from `getRandomValues`, which works everywhere. */
-function randomId(): string {
+export function randomId(): string {
   const b = crypto.getRandomValues(new Uint8Array(16))
   b[6] = (b[6]! & 0x0f) | 0x40 // version 4
   b[8] = (b[8]! & 0x3f) | 0x80 // RFC 4122 variant
