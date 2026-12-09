@@ -22,8 +22,11 @@ use crate::server::spec_check::Spec;
 mod access;
 mod accounts;
 mod acquisition;
+mod exports;
 mod images;
+mod jobs;
 mod libraries;
+mod logs;
 mod lounges;
 mod market;
 mod me;
@@ -33,6 +36,7 @@ mod quality;
 mod requests;
 mod segments;
 mod service;
+mod settings;
 mod title_admin;
 mod titles;
 mod world;
@@ -83,11 +87,14 @@ areas! {
     catalog: titles::run,
     detection_off: segments::detection_off,
     download_clients: acquisition::download_clients,
+    exports: exports::run,
     first_setup: accounts::first_setup,
     grabs: acquisition::grabs,
     images: images::run,
     indexers: acquisition::indexers,
+    jobs_and_queue: jobs::run,
     library_administration: libraries::run,
+    logs_and_issues: logs::run,
     lounges: lounges::run,
     own_settings: me::run,
     passkeys: accounts::passkeys,
@@ -96,6 +103,7 @@ areas! {
     quality_profiles: quality::run,
     requests: requests::run,
     segments: segments::run,
+    server_administration: settings::run,
     service_routes: service::run,
     real_engine: playback::real_engine,
     sign_in: accounts::sign_in,
