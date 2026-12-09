@@ -624,22 +624,10 @@ impl Store {
         self.set_flag("is_admin", id, admin).await
     }
 
-    /// Sets the disabled flag of `id` and bumps `updated_at`.
-    /// Disabling also revokes the user's OpenID Connect refresh tokens.
+    /// Sets the disabled flag of `id` and bumps `updated_at`. Only the flag:
+    /// [`Service::update`] ends the user's sessions and other sign-ins.
     pub async fn set_disabled(&self, id: &str, disabled: bool) -> Result<()> {
-        self.set_flag("disabled", id, disabled).await?;
-        if disabled {
-            self.db
-                .query(
-                    "UPDATE oidc_refresh_tokens SET revoked_at = ? \
-                     WHERE user_id = ? AND revoked_at IS NULL",
-                )
-                .bind(Timestamp::now().0)
-                .bind(id.to_string())
-                .execute(&self.db)
-                .await?;
-        }
-        Ok(())
+        self.set_flag("disabled", id, disabled).await
     }
 
     async fn set_flag(&self, column: &str, id: &str, value: bool) -> Result<()> {
@@ -1159,24 +1147,26 @@ impl Service {
         self.store.on_access_change(hook);
     }
 
-    /// Sets the admin flag of `id`.
+    /// Sets the admin flag of `id` through [`Service::update`]: the last
+    /// administrator cannot be demoted, and a demoted one is signed out
+    /// everywhere.
     pub async fn set_admin(&self, id: &str, admin: bool) -> Result<()> {
-        let result = self.store.set_admin(id, admin).await;
-        self.evict_user(id);
-        result
+        let update = Update {
+            is_admin: Some(admin),
+            ..Update::default()
+        };
+        self.update(id, update).await.map(drop)
     }
 
-    /// Sets the disabled flag of `id`.
+    /// Sets the disabled flag of `id` through [`Service::update`]: the last
+    /// administrator cannot be disabled, and a disabled user loses every
+    /// session and every app's refresh token (the [`SessionsRevoked`] hooks).
     pub async fn set_disabled(&self, id: &str, disabled: bool) -> Result<()> {
-        let result = self.store.set_disabled(id, disabled).await;
-        self.evict_user(id);
-        if disabled {
-            self.announce(SessionEnd::User {
-                user_id: id.to_string(),
-                keep: None,
-            });
-        }
-        result
+        let update = Update {
+            disabled: Some(disabled),
+            ..Update::default()
+        };
+        self.update(id, update).await.map(drop)
     }
 
     /// Checks a username and password. An unknown user, a wrong password and a

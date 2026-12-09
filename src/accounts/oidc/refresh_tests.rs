@@ -30,13 +30,17 @@ impl Harness {
         let clock = Arc::new(Mutex::new(Timestamp(START)));
         let read = Arc::clone(&clock);
         let now: users::Clock = Arc::new(move || *read.lock().expect("clock"));
+        let refresh = Refresh::new(db.clone(), Arc::clone(&now));
+        let users = Arc::new(users::Service::with_clock(
+            users::Store::new(db.clone()),
+            Arc::clone(&now),
+        ));
+        // As `App::open` wires it.
+        users.on_sessions_revoked(Arc::new(refresh.clone()));
         Harness {
-            refresh: Refresh::new(db.clone(), Arc::clone(&now)),
+            refresh,
             clients: Clients::new(db.clone(), Arc::clone(&now)),
-            users: Arc::new(users::Service::with_clock(
-                users::Store::new(db.clone()),
-                now,
-            )),
+            users,
             access: access::Store::new(db.clone()),
             db,
             clock,

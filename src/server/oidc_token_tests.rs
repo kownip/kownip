@@ -62,6 +62,11 @@ pub(super) async fn fixture() -> Fixture {
         .expect("provider");
     let provider = Arc::new(provider);
     let server = test_server_on(db, false, Some(url), Some(Arc::clone(&provider))).await;
+    // As `App::open` wires it: ending every session of a user ends every
+    // app's refresh token too.
+    server
+        .users
+        .on_sessions_revoked(Arc::new(provider.refresh().clone()));
     let clients = Clients::new(server._db.db().clone(), Arc::new(Timestamp::now));
     let (confidential, secret) = clients
         .create(Input {
@@ -454,7 +459,7 @@ async fn token_refusals() {
 
 #[tokio::test]
 async fn userinfo_refusals() {
-    let f = fixture().await;
+    let mut f = fixture().await;
     let none = f.userinfo(None).await;
     assert_eq!(none.status, 401);
     assert_eq!(none.header(header::WWW_AUTHENTICATE), "Bearer");
@@ -481,6 +486,8 @@ async fn userinfo_refusals() {
         .await
         .unwrap();
     assert_eq!(f.userinfo(Some(access)).await.status, 401);
+    // Disabling also ended the moss session: sign in again.
+    f.bearer = f.server.token("alice").await;
     let fresh = f.confidential_tokens("openid").await;
     let fresh = fresh["access_token"].as_str().unwrap();
     assert_eq!(f.userinfo(Some(fresh)).await.status, 200);
@@ -687,9 +694,6 @@ async fn refreshing_for_an_unavailable_user_revokes_the_family() {
 #[tokio::test]
 async fn changing_the_password_ends_every_apps_refresh_token() {
     let f = fixture().await;
-    f.server
-        .users
-        .on_sessions_revoked(Arc::new(f.provider.refresh().clone()));
     let first = f.confidential_tokens("openid").await;
     let refresh = first["refresh_token"].as_str().unwrap();
     let changed = f
@@ -703,6 +707,24 @@ async fn changing_the_password_ends_every_apps_refresh_token() {
         )
         .await;
     assert_eq!(changed.status, 204);
+    let response = f.refresh_grant(refresh, "").await;
+    assert_eq!(response.status, 400);
+    assert_eq!(response.json()["error"], "invalid_grant");
+}
+
+#[tokio::test]
+async fn disabling_a_user_ends_every_apps_refresh_token() {
+    let f = fixture().await;
+    let first = f.confidential_tokens("openid").await;
+    let refresh = first["refresh_token"].as_str().unwrap();
+    f.server.users.set_disabled(&f.user_id, true).await.unwrap();
+    // Enable again before the grant, so the token endpoint's own check of a
+    // disabled user cannot be what refuses it: disabling revoked the family.
+    f.server
+        .users
+        .set_disabled(&f.user_id, false)
+        .await
+        .unwrap();
     let response = f.refresh_grant(refresh, "").await;
     assert_eq!(response.status, 400);
     assert_eq!(response.json()["error"], "invalid_grant");
