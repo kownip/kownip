@@ -1,8 +1,5 @@
-import { afterEach, expect, test } from 'vitest'
-import { cacheRow, prioritizeRow, readCachedRow, scheduleRow } from './deferredRows'
-import type { Title } from './model'
-
-afterEach(() => localStorage.clear())
+import { expect, test } from 'vitest'
+import { prioritizeRow, scheduleRow } from './deferredRows'
 
 test('runs visible queued rows ahead of nearby rows without interrupting active requests', async () => {
   const release: Array<() => void> = []
@@ -16,13 +13,4 @@ test('runs visible queued rows ahead of nearby rows without interrupting active 
   expect(started[0]).toBe('nearby')
   release.slice(1).forEach((resolve) => resolve())
   await Promise.all([...active, background])
-})
-
-test('caps stored rows, keeps first-page entries, and separates users', () => {
-  const title = { id: '1', title: 'Example' } as Title
-  cacheRow('user-a', 'fixed:just_added', [title])
-  for (let i = 0; i < 30; i++) cacheRow('user-a', `library:${i}`, [title])
-  expect(Object.keys(JSON.parse(localStorage.getItem('user-a')!))).toHaveLength(24)
-  expect(readCachedRow('user-a', 'fixed:just_added')?.items[0]?.title).toBe('Example')
-  expect(readCachedRow('user-b', 'fixed:just_added')).toBeUndefined()
 })

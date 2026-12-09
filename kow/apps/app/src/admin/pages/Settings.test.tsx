@@ -704,3 +704,52 @@ test('a link from search opens a Library settings tab and points at the named ro
   expect(screen.getByRole('switch', { name: 'Advanced' })).toHaveAttribute('aria-checked', 'true')
   expect(document.querySelector('[data-setting="KOWNIP_METADATA_LANGUAGE"][data-spot-target]')).toBeTruthy()
 })
+
+const stillsItems = () => [
+  setting({ key: 'KOWNIP_METADATA_STILLS', type: 'enum', value: 'on', default: 'on', options: ['on', 'off'], advanced: true }),
+  setting({ key: 'KOWNIP_METADATA_STILLS_MAX_SIZE', value: 0, default: 0, minimum: 0, advanced: true }),
+  setting({ key: 'KOWNIP_METADATA_STILLS_MAX_AGE', type: 'duration', value: '0s', default: '0s', advanced: true }),
+]
+const usage = { kinds: [{ kind: 'poster', files: 10, bytes: 5_000_000 }, { kind: 'still', files: 3400, bytes: 1_288_490_189 }], total_bytes: 1_293_490_189 }
+const stillsRoute = (answer: () => Response, saved: string[] = []) => (url: string, init?: RequestInit) => {
+  if (url.includes('/admin/images/usage')) return answer()
+  if (url.includes('/admin/config') && init?.method === 'PATCH') { saved.push(String(init.body)); return json({ items }) }
+  return json({ items })
+}
+
+test('the stills settings show with the space the full-size stills use', async () => {
+  localStorage.setItem('kow.settings.advanced', '1')
+  items = [...items, ...stillsItems()]
+  mount(stillsRoute(() => json(usage)), '/settings?area=metadata')
+  expect(await screen.findByText('Full-size episode stills use 1.2 GB in 3,400 files.')).toBeTruthy()
+  expect(screen.getByRole('heading', { name: 'Episode stills' })).toBeTruthy()
+  expect(screen.getByText('Full-size Episode Stills')).toBeTruthy()
+  expect(screen.getByText('Episode Still Size Limit (GB)')).toBeTruthy()
+  expect(screen.getByText('Episode Still Age Limit')).toBeTruthy()
+})
+
+test('the stills usage line says when no still is stored and when sizes were not recorded', async () => {
+  localStorage.setItem('kow.settings.advanced', '1')
+  items = [...items, ...stillsItems()]
+  mount(stillsRoute(() => json({ kinds: [{ kind: 'poster', files: 2, bytes: 10 }], total_bytes: 10 })), '/settings?area=metadata')
+  expect(await screen.findByText('No full-size episode stills are stored.')).toBeTruthy()
+  cleanup()
+  mount(stillsRoute(() => json({ kinds: [{ kind: 'still', files: 1, bytes: 0 }], total_bytes: 0 })), '/settings?area=metadata')
+  expect(await screen.findByText('1 file of full-size episode stills are stored. Their size was not recorded when they were saved.')).toBeTruthy()
+})
+
+test('a failed stills usage shows an error with a retry and the settings still save', async () => {
+  localStorage.setItem('kow.settings.advanced', '1')
+  items = [...items, ...stillsItems()]
+  const saved: string[] = []
+  let ok = false
+  mount(stillsRoute(() => (ok ? json(usage) : json({ error: { code: 'internal', message: 'no' } }, 500)), saved), '/settings?area=metadata')
+  expect(await screen.findByText("Couldn't read the space the stills use")).toBeTruthy()
+  const size = await screen.findByRole('textbox', { name: 'Episode Still Size Limit (GB)' })
+  fireEvent.change(size, { target: { value: '20' } })
+  fireEvent.blur(size)
+  await waitFor(() => expect(saved).toEqual(['{"KOWNIP_METADATA_STILLS_MAX_SIZE":20}']))
+  ok = true
+  fireEvent.click(screen.getByRole('button', { name: /retry/i }))
+  expect(await screen.findByText('Full-size episode stills use 1.2 GB in 3,400 files.')).toBeTruthy()
+})

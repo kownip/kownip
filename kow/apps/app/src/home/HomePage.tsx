@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {EmptyState, 
   AccountMenu, BrowseIcon, ChevronIcon, GlobeIcon, HeroActions, HeroButton, Hero, HeroTitle, HomeIcon, InfoIcon, Keycap, KownipMark, KownipWordmark, LibrariesIcon, LibraryIcon, PlayIcon, SearchIcon, SettingsIcon, SkeletonBar,
-  PosterArt, clearRecentSearches, getConfig, isKeyboardFocus, isKeyboardInput, placeOn, posterSrc, recentSearches, rememberSearch, searchHitPath, settingSuggestions,
+  PosterArt, clearRecentSearches, getConfig, isKeyboardFocus, isKeyboardInput, placeOn, imageSrcSet, imageWidthFor, posterSrc, recentSearches, rememberSearch, searchHitPath, settingSuggestions,
   useAuth, useErrorToast, useMagnifier, useToast, type SearchHit,
 } from '@kow/shared'
 import { ChromeProvider, useChrome, type Chrome } from './chrome'
@@ -11,13 +11,15 @@ import { useHeroIntent } from './heroIntent'
 import { useCatalogSearch } from './useCatalogSearch'
 import { adminHitPath, useAdminSearch } from './adminHits'
 import { SlashTip } from './SlashTip'
-import { fetchDeferredRow, useContinueWatching, useDeferredRows, useHomeRows, useLibraries, type DeferredRow, type HomeRow } from './useHomeRows'
+import { deferredRowKey, fetchDeferredRow, useContinueWatching, useDeferredRows, useHomeRows, useLibraries, DEFERRED_ROW_KEY, type DeferredRow, type HomeRow } from './useHomeRows'
+import { homeScope, readHomeCopy } from './homeCopy'
+import { useSaveHomeCopy } from './useSaveHomeCopy'
 import { isDropped } from '../title/dropTitle'
-import { cacheRow, prioritizeRow, readCachedRow, ROW_STORE_PREFIX, scheduleRow } from './deferredRows'
+import { prioritizeRow, scheduleRow } from './deferredRows'
 import { Popover } from './Popover'
 import { FINDER_SCALE, LARGE_LIST, fitSpot, getSpot, keptResults, resetSpot, setSpot, getLarge, toggleLarge, useLarge, useSpot, type Spot } from './finderSpot'
 import { MAX_ROW, art, type Title } from './model'
-import { readSize, type CardSize } from '../cardSize'
+import { cardCssWidth, readSize, type CardSize } from '../cardSize'
 import { TITLE_ART, openTitle, pendingCardShelf, rememberCardFocus, restoreCardFocus, shrinkName, type Origin } from '../title/transition'
 import { prefetchTitle } from '../title/prefetch'
 import { useLoadingId } from '../player/context'
@@ -25,10 +27,10 @@ import { SetItemAnswers, useRoomPlay } from '../lounge/roomPlay'
 import { useHomeScopes } from './homeScopes'
 import { LoungeWidget } from '../lounge/LoungeWidget'
 import { WindowPhoneChrome, usePhoneLayout } from '../phone/PhoneChrome'
-import { heroReadyQuery, type ReadyHero } from './heroReady'
-import { heroArtQuery } from '../queries/titles'
+import { heroBackdropSrc, heroLogoSrc, heroReadyQuery, seedHeroes, type ReadyHero } from './heroReady'
+import { continueQuery, heroArtQuery } from '../queries/titles'
 import { settingAreasQuery } from '../queries/search'
-import { loadSeriesProgress } from '../queries/titleCalls'
+import { loadSeriesProgress, type ContinueItem } from '../queries/titleCalls'
 import { PhoneHero } from './PhoneHero'
 import { useFastStart, warm } from '../fast-start/warm'
 import './HomePage.css'
@@ -42,18 +44,25 @@ const SAFARI_FOCUS_DWELL_MS = 350
 type Preview = ReturnType<typeof useHeroIntent<Title>>
 let returningHero: { title: Title; target: 'hero' | 'play' } | undefined
 
+/** The entry of moss's Continue watching list that a card stands for: the movie, or an episode of the series. */
+const continueEntryOf = (list: { items: ContinueItem[] }, t: Title) => list.items.find((i) => (t.kind === 'movie' ? i.kind === 'movie' && i.item_id === t.id : i.series_id === t.id))
+
 /** What playing a title plays: a movie itself, a continue-watching card the item it is on, any other series the
     episode moss says to watch next (`next_episode_id`). */
 function usePlayTitle() {
+  const client = useQueryClient()
   const start = useRoomPlay()
   const loadingId = useLoadingId()
   const toast = useToast()
   const showError = useErrorToast()
   const play = async (t: Title, origin?: Origin, onNavigate?: () => void) => {
     try {
-      const id = t.playId ?? (t.kind === 'movie' ? t.id : (await loadSeriesProgress(t.id)).next_episode_id)
+      // A card from the saved copy names the item and the place of the last visit: wait for moss's list and play what it says now.
+      const entry = t.saved ? continueEntryOf(await client.fetchQuery({ ...continueQuery(), staleTime: 30_000 }), t) : undefined
+      const id = entry?.item_id ?? (t.saved ? undefined : t.playId) ?? (t.kind === 'movie' ? t.id : (await loadSeriesProgress(t.id)).next_episode_id)
       if (!id) return toast('Nothing to play in this series yet.')
-      start({ id, title: t.title, sub: t.resume?.label || undefined, onNavigate: origin ? () => rememberCardFocus(origin) : onNavigate })
+      const label = entry ? (entry.kind === 'episode' ? `${entry.season_number ? `S${entry.season_number} ` : ''}E${entry.episode_number}` : '') : t.saved ? undefined : t.resume?.label
+      start({ id, title: t.title, sub: label || undefined, onNavigate: origin ? () => rememberCardFocus(origin) : onNavigate })
     } catch (err) {
       showError(err, "Couldn't start this")
     }
@@ -81,6 +90,7 @@ function Card({ t, wide, preview: hoverPreview, reveal, shelf, fade, heroCurrent
     return () => document.removeEventListener('kow:input-mode', reset)
   }, [])
   const poster = posterSrc(t.poster, getConfig().apiBase)
+  const cssWidth = cardCssWidth(readSize(), !!wide, phone)
   const status = imageState && imageState.url === poster ? imageState.status : undefined
   const style = { background: poster && status !== 'error' ? undefined : art() }
   useLayoutEffect(() => {
@@ -111,8 +121,8 @@ function Card({ t, wide, preview: hoverPreview, reveal, shelf, fade, heroCurrent
           {poster && status !== 'error' && <>
             {/* A loaded picture fades in over the skeleton, which fades out under it; then the skeleton goes. */}
             {status !== 'shown' && <span className="hm-image-loading sk" aria-hidden="true" />}
-            <img key={poster} ref={imageRef} className="hm-image" src={poster} alt="" loading={wide || heroCurrent ? 'eager' : 'lazy'} data-ready={status === 'loaded' || status === 'shown' ? status : undefined}
-              onLoad={() => setImageState((previous) => previous?.url === poster && previous.status === 'shown' ? previous : { url: poster, status: 'loaded' })}
+            <img key={poster} ref={imageRef} className="hm-image" src={posterSrc(t.poster, getConfig().apiBase, imageWidthFor(cssWidth))} srcSet={imageSrcSet(poster)} sizes={`${cssWidth}px`} alt="" loading={wide || heroCurrent ? 'eager' : 'lazy'} data-ready={status === 'loaded' || status === 'shown' ? status : undefined}
+              onLoad={() => setImageState((previous) => previous?.url === poster && previous.status === 'shown' ? previous : { url: poster, status: window.matchMedia?.('(prefers-reduced-motion: reduce)').matches ? 'shown' : 'loaded' })}
               onAnimationEnd={() => setImageState((previous) => previous?.url === poster && previous.status === 'loaded' ? { url: poster, status: 'shown' } : previous)}
               onError={() => setImageState({ url: poster, status: 'error' })} />
           </>}
@@ -176,18 +186,13 @@ function LoadingCard({ wide = false }: { wide?: boolean }) {
   </div>
 }
 
-const DEFERRED_ROW_KEY = ['home-deferred-row'] as const
-
-function DeferredShelfContent({ row, storageKey, visibleRef }: { row: DeferredRow; storageKey: string; visibleRef: RefObject<boolean> }) {
+function DeferredShelfContent({ row, scope, visibleRef }: { row: DeferredRow; scope: string; visibleRef: RefObject<boolean> }) {
   const client = useQueryClient()
-  const rowKey = `${row.kind}:${row.id}`
-  const queueKey = `${storageKey}:${rowKey}`
-  const cached = readCachedRow(storageKey, rowKey)
+  const queueKey = `${scope}:${row.kind}:${row.id}`
   const result = useQuery({
-    queryKey: [...DEFERRED_ROW_KEY, storageKey, row.kind, row.id],
+    queryKey: deferredRowKey(scope, row),
     queryFn: () => scheduleRow(queueKey, visibleRef.current, async () => {
       const items = await fetchDeferredRow(row, visibleRef.current ? 'high' : 'low')
-      cacheRow(storageKey, rowKey, items)
       // Keep inactive rows bounded in memory; the first Home rows use separate pinned queries.
       window.setTimeout(() => {
         const inactive = client.getQueryCache().findAll({ queryKey: DEFERRED_ROW_KEY, type: 'inactive' })
@@ -196,8 +201,8 @@ function DeferredShelfContent({ row, storageKey, visibleRef }: { row: DeferredRo
       }, 0)
       return items
     }),
-    initialData: cached?.items,
-    initialDataUpdatedAt: cached?.updated,
+    initialData: () => readHomeCopy(scope)?.deferred[`${row.kind}:${row.id}`],
+    initialDataUpdatedAt: 0,
     staleTime: 60_000,
     gcTime: 5 * 60_000,
   })
@@ -207,14 +212,14 @@ function DeferredShelfContent({ row, storageKey, visibleRef }: { row: DeferredRo
 }
 
 /** The slot preserves a shelf's height while its cards are outside the scroll buffer. */
-function DeferredShelf({ row, storageKey }: { row: DeferredRow; storageKey: string }) {
+function DeferredShelf({ row, scope }: { row: DeferredRow; scope: string }) {
   const host = useRef<HTMLDivElement>(null)
   const [near, setNear] = useState(() => typeof IntersectionObserver === 'undefined' || pendingCardShelf() === row.name)
   const [visible, setVisible] = useState(false)
   const [height, setHeight] = useState<number>()
   const inBuffer = useRef(false)
   const visibleRef = useRef(false)
-  const queueKey = `${storageKey}:${row.kind}:${row.id}`
+  const queueKey = `${scope}:${row.kind}:${row.id}`
   useEffect(() => { prioritizeRow(queueKey, visible) }, [queueKey, visible])
   useEffect(() => {
     const el = host.current
@@ -240,7 +245,7 @@ function DeferredShelf({ row, storageKey }: { row: DeferredRow; storageKey: stri
   return <div ref={host} className="hm-deferred-shelf" data-row-key={`${row.kind}:${row.id}`} data-near={near || undefined} style={!near && height !== undefined ? { height } : undefined} onBlur={(event) => {
     if (!inBuffer.current && !event.currentTarget.contains(event.relatedTarget)) setNear(false)
   }}>
-    {near && <DeferredShelfContent row={row} storageKey={storageKey} visibleRef={visibleRef} />}
+    {near && <DeferredShelfContent row={row} scope={scope} visibleRef={visibleRef} />}
   </div>
 }
 
@@ -280,7 +285,7 @@ function Billboard({ t, sectionRef, next, previous, onNext, onPrevious, slide, r
   return (
     <Hero sectionRef={sectionRef} slide={slide} label={`${r ? 'Resume' : 'Featured'} ${t.title}`} onNext={onNext} nextLabel={next ? `Next: ${next.title}` : undefined} onPrevious={onPrevious} previousLabel={previous ? `Previous: ${previous.title}` : undefined} art={ready.art} hue={t.hue} carouselPrevious={previous && <CarouselPreview t={previous} />} carouselNext={next && <CarouselPreview t={next} />}>
       {!r && <p className="hero-eyebrow">Just added</p>}
-      <Link className="hm-hero-title" to={`/title/${t.id}`}><HeroTitle key={logo} title={t.title} src={logo} /></Link>
+      <Link className="hm-hero-title" to={`/title/${t.id}`}><HeroTitle key={logo} title={t.title} src={heroLogoSrc(logo)} /></Link>
       <p className="hero-meta">{meta}</p>
       {r && <p className="hm-left"><i className="hm-bar-progress"><i style={{ width: `${r.pos * 100}%` }} /></i>{r.left}</p>}
       {/* The billboard keeps to the title's one-line tagline (TMDB's short description); the overview is on the title page. */}
@@ -298,8 +303,8 @@ function Billboard({ t, sectionRef, next, previous, onNext, onPrevious, slide, r
 
 function CarouselPreview({ t }: { t: Title }) {
   const { data } = useQuery(heroArtQuery(t))
-  const backdrop = posterSrc(data?.backdrop_url, getConfig().apiBase)
-  const logo = posterSrc(data?.logo_url, getConfig().apiBase)
+  const backdrop = heroBackdropSrc(posterSrc(data?.backdrop_url, getConfig().apiBase))
+  const logo = heroLogoSrc(posterSrc(data?.logo_url, getConfig().apiBase))
   return <><div className="hero-fill" style={{ '--hh': t.hue } as CSSProperties}><div className="hero-art hero-blur" style={{ background: backdrop ? `url("${backdrop}") center / cover` : art() }} /><div className="hero-art hero-wide-blur" style={{ background: backdrop ? `url("${backdrop}")` : art(), backgroundSize: '115% 100%', backgroundPosition: '35% center', backgroundRepeat: 'no-repeat' }} /><div className="hero-art hero-picture" style={{ background: backdrop ? `url("${backdrop}") right center / auto 100% no-repeat` : art() }} /><div className="hero-scrim" /></div><div className="hero-copy">{!t.resume && <p className="hero-eyebrow">Just added</p>}<HeroTitle title={t.title} src={logo} /><p className="hero-meta">{[t.resume?.label, t.year || undefined, t.genres.join(', ') || undefined].filter(Boolean).join(' · ')}</p></div></>
 }
 
@@ -318,7 +323,7 @@ const SETTINGS = ['Card size', 'Subtitles', 'Playback quality']
 /** One moss search hit: artwork, title, the second line moss composed, and the matched words of a field other
     than the title. */
 function SearchResult({ hit, onOpen }: { hit: SearchHit; onOpen: () => void }) {
-  const poster = posterSrc(hit.poster_url, getConfig().apiBase)
+  const poster = posterSrc(hit.poster_url, getConfig().apiBase, imageWidthFor(80))
   return (
     <button type="button" className="hm-hit" onClick={onOpen}>
       {poster
@@ -781,7 +786,7 @@ export interface HomeData {
   collections?: HomeRow[]
   libraryRows?: HomeRow[]
   deferredRows?: DeferredRow[]
-  rowStorageKey?: string
+  scope?: string
 }
 
 /** The page's `main`. Inside another page's `main` (the library page's) it is a plain div, since a page has one. */
@@ -859,7 +864,7 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
   }, [])
   useHomeScopes(page, skipHeroKeyboard)
   useFirstShelfHeight(page, skipHeroKeyboard)
-  const { resuming, resumeReady, resumeSlots, resumeListReady = resumeReady, rows, rowsReady, collections = [], libraryRows = [], deferredRows = [], rowStorageKey = '' } = data
+  const { resuming, resumeReady, resumeSlots, resumeListReady = resumeReady, rows, rowsReady, collections = [], libraryRows = [], deferredRows = [], scope = '' } = data
   // A title deleted just now leaves the hero at once, even when the person last pointed at it.
   const featured = !showHero ? undefined : (hovered && !isDropped(hovered.id) ? hovered : undefined) ?? (resumeReady ? resuming[0] ?? (rowsReady ? rows[0]?.items[0] : undefined) : undefined)
   const { data: readyHero } = useQuery(heroReadyQuery(client, featured))
@@ -921,8 +926,7 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
             try {
               const detail = await client.fetchQuery(heroArtQuery(item))
               if (cancelled) return
-              const urls = [detail.backdrop_url, detail.logo_url]
-                .map((url) => posterSrc(url, getConfig().apiBase))
+              const urls = [heroBackdropSrc(posterSrc(detail.backdrop_url, getConfig().apiBase)), heroLogoSrc(posterSrc(detail.logo_url, getConfig().apiBase))]
                 .filter((url): url is string => !!url)
               await Promise.all(urls.map((url) => new Promise<void>((resolve) => {
                 const image = new Image()
@@ -1027,7 +1031,7 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
           {shelves(rows, resuming.length === 0)}
           {shelves(collections)}
           {shelves(libraryRows)}
-          {deferredRows.map((row) => <DeferredShelf key={`${row.kind}:${row.id}`} row={row} storageKey={rowStorageKey} />)}
+          {deferredRows.map((row) => <DeferredShelf key={`${row.kind}:${row.id}`} row={row} scope={scope} />)}
           {empty && <EmptyState>{emptyText}</EmptyState>}
         </Main>
       </div>
@@ -1038,9 +1042,12 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
 /** The post-sign-in front page: everything on it comes from moss. `chrome` decides how the glass pieces are drawn. */
 export function HomePage({ chrome }: { chrome: Chrome }) {
   const { state } = useAuth()
-  const rowStorageKey = `${ROW_STORE_PREFIX}${getConfig().apiBase || location.origin}:${state.status === 'signedIn' ? state.user.id : ''}`
-  const { items: resuming, slots: resumeSlots, ready: resumeReady, listReady: resumeListReady } = useContinueWatching()
-  const { rows, ready: rowsReady } = useHomeRows(rowStorageKey)
-  const deferredRows = useDeferredRows()
-  return <><SetItemAnswers /><HomeBody chrome={chrome} top={<TopBar />} data={{ resuming, resumeSlots, resumeListReady, resumeReady, rows, rowsReady, deferredRows, rowStorageKey }} /></>
+  const client = useQueryClient()
+  const scope = homeScope(state.status === 'signedIn' ? state.user.id : '')
+  const { items: resuming, slots: resumeSlots, ready: resumeReady, listReady: resumeListReady } = useContinueWatching(scope)
+  const { rows, ready: rowsReady } = useHomeRows(scope)
+  const deferredRows = useDeferredRows(scope)
+  useState(() => seedHeroes(client, scope))
+  useSaveHomeCopy(scope)
+  return <><SetItemAnswers /><HomeBody chrome={chrome} top={<TopBar />} data={{ resuming, resumeSlots, resumeListReady, resumeReady, rows, rowsReady, deferredRows, scope }} /></>
 }

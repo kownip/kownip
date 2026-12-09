@@ -22,7 +22,10 @@ export const APP_KEYS = {
   slashTip: 'kow.tip.slash',
   titleOverviewPrefix: 'kownip.title.overview.',
   keyboardTipSeenPrefix: 'kow.keyboardTip.seen.',
-  homeRowsPrefix: 'kow.home.rows.v1:',
+  /** Home's one saved copy of its rows, one key for each server and user. */
+  homeCopyPrefix: 'kow.home.copy:',
+  /** What Home saved before the copy was one document: one key for each server and user. Deleted once, when the copy is first written. */
+  legacyHomeRowsPrefix: 'kow.home.rows.v1:',
   loungePrefs: 'kownip.lounge.prefs',
   loungeEnabledPrefix: 'kownip.lounge.enabled.',
   loungePlacePrefix: 'kownip.lounge.place.',

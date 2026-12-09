@@ -36,6 +36,7 @@ import { SignInStatus } from './SignInStatus'
 import { HardwareAdvice } from './HardwareAdvice'
 import { MetadataServerRow } from './MetadataServerRow'
 import { HardwareReport } from './HardwareReport'
+import { StillsUsage } from './StillsUsage'
 import { advise, backendChoices, defaultBackend, hardwareOn, usableBackends } from './hardwareModel'
 import './pages.css'
 import './Settings.css'
@@ -71,6 +72,7 @@ const isTracks = (s: Pick<ServerSetting, 'key'>) => /^KOWNIP_PLAYBACK_(AUDIO_|SU
 const isResume = (s: Pick<ServerSetting, 'key'>) => settingsKey(s.key).startsWith('KOWNIP_PLAYBACK_RESUME_')
 const isProvider = (s: Pick<ServerSetting, 'key'>) => settingsKey(s.key) === 'KOWNIP_METADATA_PROVIDER'
 const isApiKey = (s: Pick<ServerSetting, 'key'>) => /^KOWNIP_METADATA_T[MV]DB_API_KEY$/.test(settingsKey(s.key))
+const isStills = (s: Pick<ServerSetting, 'key'>) => settingsKey(s.key).startsWith('KOWNIP_METADATA_STILLS')
 const isSearch = (s: Pick<ServerSetting, 'key'>) => settingsKey(s.key).startsWith('KOWNIP_SEARCH_')
 const isProxy = (s: Pick<ServerSetting, 'key'>) => settingsKey(s.key) === 'KOWNIP_SERVER_TRUSTED_PROXIES'
 const isStartup = (s: Pick<ServerSetting, 'key'>) => /^(KOWNIP_ACCOUNTS_COOKIE_|KOWNIP_ACCOUNTS_SETUP_)/.test(settingsKey(s.key))
@@ -651,9 +653,17 @@ function SettingsPage({ title, areas, library = false, titleAction }: {
             {rowsPanel(keyRows)}
           </SettingsSection>
         )}
-        {open.id === 'metadata' && open.rows.some((r) => !isProvider(r) && !isApiKey(r) && !isSearch(r)) && (
+        {open.id === 'metadata' && open.rows.some((r) => !isProvider(r) && !isApiKey(r) && !isSearch(r) && !isStills(r)) && (
           <SettingsSection title="Language and region" about="The language and country titles are looked up in, and how kownip talks to the metadata servers.">
-            {rowsPanel(open.rows.filter((r) => !isProvider(r) && !isApiKey(r) && !isSearch(r)))}
+            {rowsPanel(open.rows.filter((r) => !isProvider(r) && !isApiKey(r) && !isSearch(r) && !isStills(r)))}
+          </SettingsSection>
+        )}
+        {open.id === 'metadata' && open.rows.some(isStills) && (
+          <SettingsSection title="Episode stills" about="Full-size episode stills are shown in episode details; the small ones are always kept. A full-size still that is over a limit is deleted and downloaded again when someone opens it.">
+            <div className="set-stack">
+              <StillsUsage />
+              {rowsPanel(open.rows.filter(isStills))}
+            </div>
           </SettingsSection>
         )}
         {open.id === 'metadata' && open.rows.some(isSearch) && (

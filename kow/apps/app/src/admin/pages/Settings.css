@@ -68,6 +68,8 @@
 .settings-page .set-expand[data-open='true'] { grid-template-rows: 1fr; opacity: 1; transition-timing-function: var(--ease-in-out), var(--ease-out); }
 .settings-page .set-expand-inner { min-height: 0; overflow: hidden; padding-top: 16px; }
 .settings-page .hw-report { padding: 18px 22px; }
+.settings-page .set-usage { padding: 16px 22px; }
+.settings-page .set-usage p { margin: 0; color: var(--muted); font-size: var(--fs-sm); line-height: 21px; }
 .settings-page .hw-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 4px 16px; }
 .settings-page .hw-head h4 { margin: 0; font-size: var(--fs-base); font-weight: 600; }
 .settings-page .hw-note { margin: 10px 0 0; color: var(--muted); font-size: var(--fs-sm); line-height: 21px; }

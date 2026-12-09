@@ -267,6 +267,36 @@ test('signing out returns to the sign-in page', async () => {
   await waitFor(() => expect(screen.getByRole('heading', { name: /^Sign in to/ })).toBeInTheDocument())
 })
 
+/** The saved Home copies of two users of this server, one of another server, and a search of the person who leaves. */
+const savedCopies = () => {
+  const doc = JSON.stringify({ v: 1, at: Date.now(), fixed: {}, shelves: [], deferred: {} })
+  for (const key of [`${location.origin}:u2`, `${location.origin}:u7`, 'https://other.test:u2']) localStorage.setItem(`kow.home.copy:${key}`, doc)
+  localStorage.setItem('kow.recentSearches', JSON.stringify(['dune']))
+}
+const left = () => ({ copies: Object.keys(localStorage).filter((k) => k.startsWith('kow.home.copy:')), searches: localStorage.getItem('kow.recentSearches') })
+
+test('signing out removes every saved Home copy of this server and the recent searches, and no other server\'s copy', async () => {
+  savedCopies()
+  moss({ 'GET /api/v1/auth/me': () => json(200, viewer), 'POST /api/v1/auth/logout': () => new Response(null, { status: 204 }) })
+  renderAt('/')
+  await openAccount()
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Sign out' }))
+  await waitFor(() => expect(screen.getByRole('heading', { name: /^Sign in to/ })).toBeInTheDocument())
+  expect(left()).toEqual({ copies: ['kow.home.copy:https://other.test:u2'], searches: null })
+})
+
+test('moss answering 401 to a live session removes them the same way', async () => {
+  savedCopies()
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url.endsWith('/api/v1/auth/me')) return json(200, viewer)
+    if (url.includes('/api/v1/continue-watching')) return json(401, { error: { code: 'unauthenticated', message: 'session ended' } })
+    return seriesFixtureAnswer(url) ?? json(200, { items: [] })
+  }))
+  renderAt('/')
+  await waitFor(() => expect(screen.getByRole('heading', { name: /^Sign in to/ })).toBeInTheDocument())
+  expect(left()).toEqual({ copies: ['kow.home.copy:https://other.test:u2'], searches: null })
+})
+
 
 test('L opens Library from Home without interrupting typing', async () => {
   moss({ 'GET /api/v1/auth/me': () => json(200, viewer) })

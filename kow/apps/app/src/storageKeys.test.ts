@@ -3,8 +3,6 @@ import { readStored } from '@kow/shared'
 import { CARD_SIZE, readSize } from './cardSize'
 import { LIBRARIES_PANE, PINS, SEARCH_VIEW } from './storageKeys'
 import { readSwipes, DEFAULT_SWIPES } from './title/swipeActions'
-import { cacheRow, dropCachedTitle, readCachedRow } from './home/deferredRows'
-import type { Title } from './home/model'
 import { loungePrefs } from './lounge/prefs'
 import { loungeEnabled, loungePlace } from './lounge/enabled'
 import { deviceId } from './lounge/deviceId'
@@ -45,21 +43,6 @@ test('pins, search view and libraries pane read back as saved, and a wrong shape
   expect(readStored(PINS)).toEqual([])
   expect(readStored(SEARCH_VIEW)).toBe('list')
   expect(readStored(LIBRARIES_PANE)).toBe(240)
-})
-
-test('Home row cache: a stored cache reads back, blocked storage never throws', () => {
-  const key = 'kow.home.rows.v1:test'
-  const titles = [{ id: 't1' }, { id: 't2' }] as unknown as Title[]
-  localStorage.setItem(key, JSON.stringify({ row: { updated: Date.now(), items: titles } }))
-  expect(readCachedRow(key, 'row')?.items).toEqual(titles)
-  const restore = dropCachedTitle('t1')
-  expect(readCachedRow(key, 'row')?.items).toEqual([titles[1]])
-  restore()
-  expect(readCachedRow(key, 'row')?.items).toEqual(titles)
-
-  vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked') })
-  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('blocked') })
-  expect(() => { cacheRow('kow.home.rows.v1:other', 'row', titles); dropCachedTitle('t1')() }).not.toThrow()
 })
 
 test('lounge prefs: a saved object reads back, a bad field keeps its default, a wrong shape gives the defaults', () => {

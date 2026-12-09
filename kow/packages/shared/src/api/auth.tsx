@@ -4,9 +4,19 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { api, type ApiBody } from './client'
 import { setUnauthenticatedHandler } from './request'
+import { clearRecentSearches } from './search'
 import type { components } from './schema'
 
 export type AuthUser = components['schemas']['User']
+
+const sessionEndHandlers = new Set<() => void>()
+
+/** Runs `fn` whenever a session ends (sign-out, or moss answering 401 to a session that was live): the place for a screen
+    to remove the saved data of the person who left. Returns a function that stops it. */
+export function onSessionEnd(fn: () => void): () => void {
+  sessionEndHandlers.add(fn)
+  return () => { sessionEndHandlers.delete(fn) }
+}
 
 export const getMe = () => api.get('/api/v1/auth/me')
 export const login = (username: string, password: string) => api.post('/api/v1/auth/login', { body: { username, password } })
@@ -53,6 +63,8 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   /* Whatever was cached belongs to the previous session. */
   const drop = useCallback(() => {
     queries.clear()
+    clearRecentSearches() // what the person searched for is theirs, and the key is the same for every user of the browser
+    sessionEndHandlers.forEach((fn) => fn())
     setState({ status: 'signedOut' })
   }, [queries])
 

@@ -1,7 +1,8 @@
+import { useState } from 'react'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { librariesQuery, type components } from '@kow/shared'
 import type { Title } from './model'
-import { cacheRow, readCachedRow } from './deferredRows'
+import { readHomeCopy } from './homeCopy'
 import { loadLibraryTitles, type Library } from '../queries/libraries'
 import { homeCollectionsQuery, loadRow } from '../queries/rows'
 import { continueQuery } from '../queries/titles'
@@ -54,18 +55,14 @@ const combineRows = (results: { data: Title[] | undefined; isPending: boolean }[
   ready: results.every((result) => !result.isPending),
 })
 
-/** moss `GET /api/v1/rows/{id}`; a row that fails or is empty is left out, so Home never shows an empty shelf. */
-export function useHomeRows(storageKey: string): { rows: HomeRow[]; ready: boolean } {
+/** moss `GET /api/v1/rows/{id}`; a row that fails or is empty is left out, so Home never shows an empty shelf. The saved
+    copy of the scope's first cards paints at once and is loaded again in the background. */
+export function useHomeRows(scope: string): { rows: HomeRow[]; ready: boolean } {
   return useQueries({
     queries: HOME_ROWS.map((row) => ({
       queryKey: ['row', row.id],
-      queryFn: async () => {
-        const items = (await loadRow(row.id, { limit: ROW_LIMIT }, 'low')).items.map(toCard)
-        cacheRow(storageKey, `fixed:${row.id}`, items.slice(0, 8))
-        return items
-      },
-      // The persisted first-page snapshot has fewer items than the full row; refresh it in the background.
-      initialData: () => readCachedRow(storageKey, `fixed:${row.id}`)?.items,
+      queryFn: async () => (await loadRow(row.id, { limit: ROW_LIMIT }, 'low')).items.map(toCard),
+      initialData: () => readHomeCopy(scope)?.fixed[row.id],
       initialDataUpdatedAt: 0,
       staleTime: 60_000,
     })),
@@ -81,14 +78,24 @@ export function useLibraries(): Library[] {
 
 export interface DeferredRow { id: string; name: string; kind: 'library' | 'collection'; to?: string }
 
-/** Discover shelves without fetching each shelf's titles until it approaches the viewport. */
-export function useDeferredRows(): DeferredRow[] {
-  const libraries = useLibraries()
+/** The key of a deferred shelf's titles. */
+export const DEFERRED_ROW_KEY = ['home-deferred-row'] as const
+export const deferredRowKey = (scope: string, row: Pick<DeferredRow, 'kind' | 'id'>) => [...DEFERRED_ROW_KEY, scope, row.kind, row.id] as const
+
+/** The shelves Home draws after the fixed rows: the collections, then the libraries. */
+export const shelvesOf = (collections: { id: string; name: string }[], libraries: { id: string; name: string }[]): DeferredRow[] => [
+  ...collections.map((c): DeferredRow => ({ id: c.id, name: c.name, kind: 'collection' })),
+  ...libraries.map((l): DeferredRow => ({ id: l.id, name: l.name, kind: 'library', to: `/library/${l.id}` })),
+]
+
+/** Discover shelves without fetching each shelf's titles until it approaches the viewport. Until moss has answered
+    for the libraries and the collections, the saved copy's shelves stand in; its first answer replaces them. */
+export function useDeferredRows(scope: string): DeferredRow[] {
+  const libraries = useQuery({ ...librariesQuery(), select: (data) => data.items, staleTime: 60_000 })
   const collections = useQuery(homeCollectionsQuery())
-  return [
-    ...(collections.data?.items ?? []).map((c): DeferredRow => ({ id: c.id, name: c.name, kind: 'collection' })),
-    ...libraries.map((l): DeferredRow => ({ id: l.id, name: l.name, kind: 'library', to: `/library/${l.id}` })),
-  ]
+  const [saved] = useState(() => readHomeCopy(scope)?.shelves)
+  if (saved && (libraries.isPending || collections.isPending)) return saved
+  return shelvesOf(collections.data?.items ?? [], libraries.data ?? [])
 }
 
 export async function fetchDeferredRow(row: DeferredRow, priority: RequestPriority): Promise<Title[]> {
@@ -118,12 +125,20 @@ async function resumeCard(c: ContinueItem, priority: RequestPriority): Promise<T
   return { ...base(series, 'series', episode.thumb_url ?? series.backdrop_url), resume: resume(`${season ? `S${season} ` : ''}E${episode.number}`) }
 }
 
-/** The list determines row existence; each entry resolves independently and keeps its original position. */
-export function useContinueWatching(): { items: Title[]; slots: { id: string; title?: Title; pending: boolean }[]; ready: boolean; listReady: boolean } {
+export const CONTINUE_CARD_KEY = 'continue-watching-card'
+export const continueCardKey = (entry: ContinueItem) => [CONTINUE_CARD_KEY, entry.item_id, entry.position_ms, entry.duration_ms] as const
+
+type Slot = { id: string; title?: Title; pending: boolean }
+
+/** The list determines row existence; each entry resolves independently and keeps its original position. Until moss has
+    answered for the whole list and every card, the cards of the saved copy stand in (marked `saved`); the answer then
+    replaces them all at once, so a finished or removed entry leaves without a card flashing in its place. */
+export function useContinueWatching(scope: string): { items: Title[]; slots: Slot[]; ready: boolean; listReady: boolean } {
+  const [saved] = useState(() => readHomeCopy(scope)?.continue?.map((t): Title => ({ ...t, saved: true })))
   const list = useQuery(continueQuery())
   const entries = list.data?.items ?? []
   const results = useQueries({ queries: entries.map((entry, index) => ({
-    queryKey: ['continue-watching-card', entry.item_id, entry.position_ms, entry.duration_ms],
+    queryKey: continueCardKey(entry),
     queryFn: () => resumeCard(entry, index === 0 ? 'high' : 'auto'),
   })) })
   const slots = entries.map((entry, index) => ({ id: entry.item_id, title: results[index]?.data, pending: results[index]?.isPending ?? true }))
@@ -131,5 +146,6 @@ export function useContinueWatching(): { items: Title[]; slots: { id: string; ti
   // Do not choose a later entry as hero while an earlier one is still resolving.
   const firstAvailable = slots.findIndex((slot) => slot.title || slot.pending)
   const ready = !list.isPending && (firstAvailable < 0 || !slots[firstAvailable]?.pending)
+  if (saved && (list.isPending || slots.some((slot) => slot.pending))) return { items: saved, slots: saved.map((t) => ({ id: t.playId ?? t.id, title: t, pending: false })), ready: true, listReady: true }
   return { items, slots, ready, listReady: !list.isPending }
 }

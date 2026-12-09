@@ -1,7 +1,7 @@
 import { QueryClientProvider } from '@tanstack/react-query'
 import { lazy, Suspense, useEffect, useState } from 'react'
 import { HashRouter, Route, Routes, matchPath, useLocation, useNavigate, type Location } from 'react-router'
-import { AuthPending, AuthProvider, Backdrop, createQueryClient, ErrorBoundary, Login, PhoneBarActions, RequireAuth, ShellBar, ToastProvider, useAuth, useTrackOrigin, visibleRailLinks } from '@kow/shared'
+import { AuthPending, AuthProvider, Backdrop, createQueryClient, ErrorBoundary, Login, onSessionEnd, PhoneBarActions, RequireAuth, ShellBar, ToastProvider, useAuth, useTrackOrigin, visibleRailLinks } from '@kow/shared'
 import { AppLayout, SYSTEM_BAR } from './AppShell'
 import { HomePage } from './home/HomePage'
 import { PreferencesPage } from './preferences/PreferencesPage'
@@ -26,6 +26,7 @@ import { MorePage, MorePreferencesPage, MoreSystemPage } from './phone/MorePage'
 import { LoungePage } from './lounge/LoungePage'
 import { TitleSheet } from './title/TitleSheet'
 import { closeTitle } from './title/transition'
+import { forgetHomeCopies } from './home/homeCopy'
 import { PHONE_BAR_ACTIONS, usePhoneLayout } from './phone/PhoneChrome'
 
 /** The admin portal is its own chunk: a viewer who never opens /admin never downloads it. Once it is loaded (a
@@ -39,6 +40,7 @@ function AdminEntry() {
     portal does its own gate (it also hosts first-run setup, which cannot be behind a sign-in). */
 export function AppRoutes() {
   useTrackOrigin()
+  useEffect(() => onSessionEnd(forgetHomeCopies), [])
   const { state } = useAuth()
   const navigate = useNavigate()
   const location = useLocation()
