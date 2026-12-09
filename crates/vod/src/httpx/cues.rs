@@ -21,7 +21,7 @@
 //!   the first cue at or after its end, plus the planner's extra bytes, planned
 //!   through the Cues (`mkv_get_read_frames_request`). The extra bytes reach
 //!   the frames after the end, which give the last frames their durations.
-//!   The bytes the window read are kept with it (`WindowBytes`, within
+//!   The bytes the window read are kept with it (`WindowBytes`, up to
 //!   `MAX_KEPT_WINDOW_BYTES`): the end-key peek and the segment's frames come
 //!   from them, so a streamed source sends the window once.
 //!
@@ -128,15 +128,12 @@ pub struct MkvLazy {
 /// requests of the same segment (and a player's retry) share one read.
 const RECENT_WINDOWS: usize = 4;
 
-/// The most file bytes one window read holds while it runs. A larger window
-/// (Cues far apart) keeps nothing and its segment reads its frames from the
-/// source again: holding it would cost far more memory than the segment.
-const MAX_WINDOW_READ_BYTES: usize = 128 << 20;
-
-/// The most file bytes the recent windows of one asset keep together (they
-/// count in `MkvLazy::mem_bytes`, so the asset cache's byte cap sees them).
-/// The newest window is kept first; a window over this alone is served to
-/// the requests of its read and then dropped.
+/// The most file bytes the recent windows of one asset keep together, and
+/// the most one window read holds while it runs: nothing is buffered that
+/// could not be kept. They count in `MkvLazy::mem_bytes`, which the asset
+/// cache measures again when each lease ends, so its byte cap sees them. The
+/// newest window is kept first. A larger window (Cues far apart) keeps
+/// nothing, and its segment reads its frames from the source again.
 const MAX_KEPT_WINDOW_BYTES: usize = 64 << 20;
 
 /// A window: its start and end in ms on the whole-file timeline (`None`: to
@@ -1091,7 +1088,7 @@ impl MkvLazy {
         // One read of the window serves the parse, the end-key peek and the
         // segment's frames (and the second parse of a late start).
         let mut r = FrameWindowReader {
-            kept: Some(WindowBytes::new(MAX_WINDOW_READ_BYTES)),
+            kept: Some(WindowBytes::new(MAX_KEPT_WINDOW_BYTES)),
             ..reader(counters, file)
         };
         let mut read = |start| {
@@ -1394,7 +1391,7 @@ mod harvest_tests {
 
     /// The kept bytes count in the memory of the windows; the newest window
     /// keeps its bytes first, older ones lose theirs past the limit, and a
-    /// window over the limit alone keeps none (its read served them).
+    /// window over the limit alone keeps none.
     #[test]
     fn kept_window_bytes_stay_in_the_limit() {
         let kept = |s: &WindowState| -> Vec<usize> {
