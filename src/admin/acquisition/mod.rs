@@ -1183,6 +1183,10 @@ async fn get_library_profile(
     State(h): State<Arc<Handler>>,
     Path(id): Path<String>,
 ) -> Result<Response, Failure> {
+    h.store
+        .known_library(&id)
+        .await
+        .map_err(lookup_error("library", &id, MAPPING_TAKEN))?;
     let profile = h
         .store
         .library_profile(&id)
@@ -1235,6 +1239,10 @@ async fn delete_library_profile(
     State(h): State<Arc<Handler>>,
     Path(id): Path<String>,
 ) -> Result<Response, Failure> {
+    h.store
+        .known_library(&id)
+        .await
+        .map_err(lookup_error("library", &id, MAPPING_TAKEN))?;
     h.store
         .clear_library_profile(&id)
         .await

@@ -400,6 +400,17 @@ impl Store {
 
     // --- library default profiles -------------------------------------
 
+    /// `NotFound` when there is no library `id`.
+    pub async fn known_library(&self, id: &str) -> Result<(), Error> {
+        self.known("SELECT id FROM libraries WHERE id = ?", id)
+            .await
+    }
+
+    async fn known(&self, sql: &str, id: &str) -> Result<(), Error> {
+        let row = self.db.query(sql).bind(id).fetch_optional(&self.db).await?;
+        row.map(|_| ()).ok_or(Error::NotFound)
+    }
+
     /// The default profile of a library, if one is set.
     pub async fn library_profile(&self, library_id: &str) -> Result<Option<String>, Error> {
         let row = self
@@ -433,21 +444,9 @@ impl Store {
         library_id: &str,
         profile_id: &str,
     ) -> Result<(), Error> {
-        for (sql, id) in [
-            ("SELECT id FROM libraries WHERE id = ?", library_id),
-            ("SELECT id FROM quality_profiles WHERE id = ?", profile_id),
-        ] {
-            if self
-                .db
-                .query(sql)
-                .bind(id)
-                .fetch_optional(&self.db)
-                .await?
-                .is_none()
-            {
-                return Err(Error::NotFound);
-            }
-        }
+        self.known_library(library_id).await?;
+        self.known("SELECT id FROM quality_profiles WHERE id = ?", profile_id)
+            .await?;
         let mut tx = self.db.begin().await?;
         self.db
             .query("DELETE FROM library_profiles WHERE library_id = ?")

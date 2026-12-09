@@ -1987,6 +1987,11 @@ async fn a_library_default_profile_is_kept() {
     )
     .await;
     assert_eq!(status, StatusCode::NOT_FOUND);
+    for method in [Method::GET, Method::DELETE] {
+        let uri = "/api/v1/admin/libraries/nope/quality-profile";
+        let (status, body) = call(&app, method, uri, None, ADMIN).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{body}");
+    }
     let (status, body) = call(&app, Method::PUT, uri, Some(json!({})), ADMIN).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 
