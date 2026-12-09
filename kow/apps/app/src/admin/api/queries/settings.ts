@@ -67,8 +67,9 @@ export function usePatchSettings() {
       if (Object.keys(patch).some((k) => k.startsWith('KOWNIP_METADATA_STILLS'))) void queryClient.invalidateQueries({ queryKey: imageUsageQuery().queryKey })
       // A hardware setting changes which encoder new streams get, and a new device is probed again.
       if (Object.keys(patch).some((k) => /^(KOWNIP_TRANSCODE_|MOSS_)HWACCEL/.test(k))) void queryClient.invalidateQueries({ queryKey: hardwareQuery().queryKey })
-      // The public URL and the sign-in settings change what moss offers on the sign-in page.
-      if (['KOWNIP_SERVER_PUBLIC_URL', 'KOWNIP_ACCOUNTS_SIGNIN_METHODS', 'KOWNIP_SIGNIN_ARTWORK'].some((k) => k in patch)) void queryClient.invalidateQueries({ queryKey: serverInfoKeys.all })
+      // The name shows in Libraries; the public URL and the sign-in settings change what moss offers on the sign-in page.
+      // A reset sends null for the key, so `in` covers a reset too.
+      if (['KOWNIP_SERVER_NAME', 'KOWNIP_SERVER_PUBLIC_URL', 'KOWNIP_ACCOUNTS_SIGNIN_METHODS', 'KOWNIP_SIGNIN_ARTWORK'].some((k) => k in patch)) void queryClient.invalidateQueries({ queryKey: serverInfoKeys.all })
     },
   })
 }
