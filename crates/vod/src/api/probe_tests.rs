@@ -618,10 +618,11 @@ fn probe_corpus_pins() {
         if want.name == "avc_aac_vfr.mp4" {
             assert_eq!(info.tracks[0].video.as_ref().unwrap().frame_rate, 0.0);
         }
-        // MKV keeps one tick of tolerance (audit §4.2 #3).
+        // MKV keeps one tick of tolerance (audit §4.2 #3), and its rate is
+        // DefaultDuration's, not 1000/33 of the rounded ticks (V-S2).
         if want.name == "avc_aac.mkv" {
             let rate = info.tracks[0].video.as_ref().unwrap().frame_rate;
-            assert!((rate - 1000.0 / 33.0).abs() < 1e-6, "{rate}");
+            assert_eq!(rate, 30.0);
         }
     }
 }

@@ -199,7 +199,10 @@ pub fn probe_frame_rate(format: media::FormatId, track: &media::Track) -> f64 {
         return 0.0;
     }
     if info.frame_duration_ns != 0 {
-        return 1e9 / info.frame_duration_ns as f64;
+        // The thousandths FRAME-RATE says: 30.000 for 33333333 ns, not
+        // 30.0000003.
+        let milli = media::frame_rate_milli(0, 0, info.frame_duration_ns);
+        return milli as f64 / 1000.0;
     }
     f64::from(info.timescale) / f64::from(info.min_frame_duration)
 }

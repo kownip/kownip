@@ -19,7 +19,7 @@
       "video": {
         "width": 640,
         "height": 360,
-        "frame_rate": 30.303030303030305,
+        "frame_rate": 30.0,
         "hdr": ""
       }
     },

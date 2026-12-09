@@ -432,7 +432,7 @@ index-v1.m3u8\n\n"
 \n\
 #EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"English\",LANGUAGE=\"eng\",AUTOSELECT=YES,DEFAULT=YES,URI=\"index-t1.m3u8\"\n\
 \n\
-#EXT-X-STREAM-INF:PROGRAM-ID=1,BANDWIDTH=2125742,RESOLUTION=640x360,FRAME-RATE=30.303,CODECS=\"avc1.42c01e,mp4a.40.2\",AUDIO=\"audio0\",SUBTITLES=\"subs\"\n\
+#EXT-X-STREAM-INF:PROGRAM-ID=1,BANDWIDTH=2125742,RESOLUTION=640x360,FRAME-RATE=30.000,CODECS=\"avc1.42c01e,mp4a.40.2\",AUDIO=\"audio0\",SUBTITLES=\"subs\"\n\
 index-v1.m3u8\n\n"
     );
     assert_eq!(audio_uri(&mkv), "index-a1-qaac2r128.m3u8");
