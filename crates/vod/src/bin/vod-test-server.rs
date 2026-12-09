@@ -72,6 +72,8 @@ async fn run() -> Result<(), Error> {
                 async move { Ok::<_, Infallible>(serve(engine, request).await) }
             });
             let _ = hyper::server::conn::http1::Builder::new()
+                // vod-test checks that its client keeps the case of the names.
+                .title_case_headers(true)
                 .serve_connection(TokioIo::new(stream), service)
                 .await;
         });
