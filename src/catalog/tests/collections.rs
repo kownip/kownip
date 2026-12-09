@@ -187,6 +187,25 @@ async fn list_library_collections_min_items() {
 }
 
 #[tokio::test]
+async fn collections_of_an_unknown_library_are_a_404() {
+    let access = GrantFake::default();
+    let env = env_with(Some(Arc::new(access.clone()))).await;
+    let (films, archive) = two_libraries(&env).await;
+    access.set("viewer", vec![films.id]);
+
+    let unknown = "/api/v1/libraries/unknown/collections";
+    assert_eq!(env.get_as_admin(unknown).await.status, 404, "admin");
+
+    // A normal user cannot tell a hidden library from an unknown one.
+    let reply = env.get_as("viewer", unknown).await;
+    assert_eq!(reply.status, 404, "{}", reply.text());
+    let hidden = format!("/api/v1/libraries/{}/collections", archive.id);
+    let hidden = env.get_as("viewer", &hidden).await;
+    assert_eq!(hidden.status, 404, "{}", hidden.text());
+    assert_eq!(hidden.text().replace(&archive.id, "unknown"), reply.text());
+}
+
+#[tokio::test]
 async fn list_library_collections_paging() {
     let env = env().await;
     let f = fixture(&env).await;

@@ -113,6 +113,13 @@ async fn list(
     Path(library_id): Path<String>,
     request: Request,
 ) -> R<Response> {
+    match h.store.get_library(&library_id).await {
+        Ok(_) => {}
+        Err(Error::NotFound) => {
+            return Err(api::not_found("library", &library_id, "no such library").into())
+        }
+        Err(e) => return Err(Failure::internal(e)),
+    }
     h.guard_library(Some(&user), &library_id, "library", &library_id)
         .await?;
     let page = parse_page(request.uri().query().unwrap_or(""))?;
