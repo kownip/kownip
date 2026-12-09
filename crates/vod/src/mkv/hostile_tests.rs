@@ -266,3 +266,34 @@ fn a_block_over_the_read_limit() {
     assert!(e.is(&ERR_BAD_DATA), "{e}");
     assert_eq!(r.1, 4096);
 }
+
+/// A track that is not the first has a key frame and another frame before the
+/// first track's key frame: both are kept.
+#[test]
+fn a_gop_of_the_second_track_before_the_first_key_frame() {
+    let file = File {
+        scale: MS,
+        duration: 20.0,
+        tracks: [aac(1), aac(2)].concat(),
+        clusters: cluster(
+            0,
+            &[
+                block(2, 0, 0x80, b"k"),
+                block(2, 1, 0, b"n"),
+                block(1, 5, 0x80, b"a"),
+                block(2, 6, 0x80, b"k"),
+                block(1, 10, 0x80, b"a"),
+            ],
+        ),
+        ..Default::default()
+    };
+    let params = media::ParseParams {
+        codecs_mask: u64::MAX,
+        max_frame_count: u32::MAX,
+        ..Default::default()
+    };
+    let md = frames::parse_all_impl(&file.bytes(), &params, &SourceTags::default()).unwrap();
+    let durations: Vec<_> = md.tracks[1].frames.iter().map(|f| f.duration).collect();
+    assert_eq!(durations.len(), 3);
+    assert_eq!(&durations[..2], [1, 5]);
+}

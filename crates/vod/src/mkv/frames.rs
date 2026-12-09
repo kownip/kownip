@@ -719,7 +719,9 @@ impl FrameParser {
             key_param
         };
         if key == 0 {
-            if self.state == WAIT_START {
+            // A frame of a GOP whose key frame was left out. A track that is
+            // not the first can start its GOPs before the first track does.
+            if self.state == WAIT_START && tc.gop[0].frame_idx < 0 {
                 return Ok(());
             }
         } else {
