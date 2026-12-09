@@ -17,7 +17,7 @@ export function HttpsStatus() {
         desc={tls && (tls.enabled
           ? `kownip serves HTTPS and HTTP/2 on port ${tls.port ?? ''}. The HTTP port stays on.`
           : 'kownip serves plain HTTP only. To turn HTTPS on, set the port and both files below, then restart kownip.')}
-        error={tls?.load_error && `The certificate files cannot be used: ${tls.load_error}${cert ? ' kownip keeps using the earlier certificate.' : ''}`}
+        error={tls?.load_error && `The certificate files cannot be used: ${tls.load_error.replace(/\.$/, '')}.${cert ? ' kownip keeps using the earlier certificate.' : ''}`}
       />
       {cert && (
         <SettingsRow

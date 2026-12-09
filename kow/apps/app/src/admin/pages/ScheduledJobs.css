@@ -6,7 +6,7 @@
 .scheduled-jobs .sj-panel { padding: 4px 18px; }
 .scheduled-jobs ul { list-style: none; margin: 0; padding: 0; display: grid; }
 .scheduled-jobs .sj-row + .sj-row { border-top: 1px solid var(--surface-line); }
-.scheduled-jobs .sj-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; align-items: center; gap: 4px 24px; padding: 12px 0; }
+.scheduled-jobs .sj-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) 104px; align-items: center; gap: 4px 24px; padding: 12px 0; }
 .scheduled-jobs .sj-what { display: grid; gap: 2px; min-width: 0; }
 .scheduled-jobs .sj-name { overflow-wrap: anywhere; }
 .scheduled-jobs .sj-often { color: var(--faint); font-size: var(--fs-sm); }
