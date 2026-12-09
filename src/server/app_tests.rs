@@ -2122,3 +2122,16 @@ async fn bad_request_folders_are_refused() {
     assert_eq!(status, 201, "{body}");
     assert_eq!(body["options"]["folder"], json!("Asked Film (2020)"));
 }
+
+#[tokio::test]
+async fn refreshing_the_metadata_of_an_unknown_library_is_a_404() {
+    let env = new_env().await;
+    let (status, body, _) = env
+        .call(
+            Method::POST,
+            "/api/v1/libraries/no-such-library/metadata/refresh",
+            None,
+        )
+        .await;
+    assert_eq!((status, error_code(&body)), (404, "not_found"), "{body}");
+}

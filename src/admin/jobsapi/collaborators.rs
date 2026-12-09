@@ -77,6 +77,9 @@ impl MetadataStarter for Tasks {
 }
 
 fn to_catalog(error: metadata::Error) -> catalog::Error {
+    if error.is_not_found() {
+        return catalog::Error::NotFound;
+    }
     catalog::Error::Message(error.to_string())
 }
 
