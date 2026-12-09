@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { searchKeys } from './queries'
+import { searchKeys } from './search'
 
 test('search keys', () => {
   expect(searchKeys.all).toEqual(['search'])

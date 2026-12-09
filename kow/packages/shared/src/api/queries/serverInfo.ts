@@ -1,6 +1,5 @@
 import { queryOptions } from '@tanstack/react-query'
-import { request } from '../request'
-import type { components } from '../schema'
+import { api } from '../client'
 
 export const serverInfoKeys = { all: ['server-info'] as const }
 
@@ -8,6 +7,6 @@ export const serverInfoKeys = { all: ['server-info'] as const }
 export const serverInfoQuery = () =>
   queryOptions({
     queryKey: serverInfoKeys.all,
-    queryFn: () => request<components['schemas']['ServerInfo']>('/api/v1/server'),
+    queryFn: () => api.get('/api/v1/server'),
     staleTime: 300_000,
   })

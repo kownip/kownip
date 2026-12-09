@@ -1,5 +1,5 @@
 import { queryOptions, skipToken, useQuery } from '@tanstack/react-query'
-import { request } from '../request'
+import { api } from '../client'
 import type { components } from '../schema'
 
 /* Keys of the job-shaped answers. The admin portal reads them. They live here because the viewer's scan button and
@@ -27,7 +27,7 @@ export const isActiveState = (state: string | undefined) => state === 'queued' |
 export const jobQuery = (id: string | undefined) =>
   queryOptions({
     queryKey: jobKeys.one(id),
-    queryFn: id === undefined ? skipToken : () => request<Job>(`/api/v1/jobs/${encodeURIComponent(id)}`),
+    queryFn: id === undefined ? skipToken : () => api.get('/api/v1/jobs/{id}', { path: { id } }),
   })
 
 /** `refetchInterval` for a job: every `intervalMs` while it is active, never once it has ended. */

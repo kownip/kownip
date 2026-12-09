@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { keepPreviousData, useQuery } from '@tanstack/react-query'
-import { adminSearch, type AdminSearchHit } from '@kow/shared'
+import type { AdminSearchHit } from '@kow/shared'
+import { adminSearchQuery } from '../queries/search'
 
 const DEBOUNCE_MS = 180
 
@@ -38,11 +39,9 @@ export function useAdminSearch(query: string, enabled: boolean): { hits: AdminSe
     return () => clearTimeout(id)
   }, [q])
   const res = useQuery({
-    queryKey: ['admin-search', debounced],
-    queryFn: () => adminSearch(debounced),
+    ...adminSearchQuery(debounced),
     enabled: enabled && debounced !== '',
     placeholderData: keepPreviousData,
-    staleTime: 15_000,
   })
   return { hits: enabled && q && res.data ? res.data.items : [], failed: enabled && res.isError }
 }

@@ -1,5 +1,5 @@
-import { request } from './request'
-import type { components, operations } from './schema'
+import { api, type ApiAnswer } from './client'
+import type { components } from './schema'
 import { clearStored, defineKey, readStored, writeStored } from '../storage'
 import { STORAGE_KEYS } from '../storageKeys'
 
@@ -9,15 +9,7 @@ import { STORAGE_KEYS } from '../storageKeys'
 export type SearchKind = 'movie' | 'series' | 'episode' | 'library' | 'setting'
 
 export type SearchHit = components['schemas']['SearchHit']
-export type ProviderStatus = components['schemas']['ProviderStatus']
-export type TitleMetadata = components['schemas']['TitleMetadata']
 export type AdminSearchHit = components['schemas']['AdminSearchHit']
-export type UserSetting = components['schemas']['UserSetting']
-
-export interface SearchPage {
-  items: SearchHit[]
-  next_cursor: string | null
-}
 
 export interface SearchParams {
   q: string
@@ -29,14 +21,9 @@ export interface SearchParams {
 }
 
 /** One page of search hits, best first. moss filters them to what the signed-in user may see. */
-export function searchCatalog({ q, kinds, libraryId, limit, cursor }: SearchParams): Promise<SearchPage> {
-  const params = new URLSearchParams({ q })
-  if (kinds?.length) params.set('kind', kinds.join(','))
-  if (libraryId) params.set('library_id', libraryId)
-  if (limit) params.set('limit', String(limit))
-  if (cursor) params.set('cursor', cursor)
-  return request<SearchPage>(`/api/v1/search?${params}`)
-}
+export const searchCatalog = ({ q, kinds, libraryId, limit, cursor }: SearchParams) =>
+  // The kinds go in one value (`movie,series`).
+  api.get('/api/v1/search', { query: { q, kind: kinds?.length ? [kinds.join(',')] : undefined, library_id: libraryId || undefined, limit: limit || undefined, cursor: cursor || undefined } })
 
 /** A poster URL a page can load: moss paths get the API base, provider URLs (discovery hits) stay as they are. */
 export function posterSrc(url: string | undefined, apiBase: string): string | undefined {
@@ -44,27 +31,18 @@ export function posterSrc(url: string | undefined, apiBase: string): string | un
   return /^https?:\/\//.test(url) ? url : `${apiBase}${url}`
 }
 
-/** `retried_query` is set only when `q` found nothing and moss tried a shorter query that found `items`: that query. */
-export type OnlineSearchPage = operations['searchOnline']['responses'][200]['content']['application/json']
-
 /** Asks moss to search the metadata providers (TMDB) for `q`. moss stores what they return, so later type-ahead
     finds it too. Answers 429 `rate_limited` (with `retryAfter`) and 403 `online_search_disabled` per its policy. */
-export function searchOnline({ q, kinds, year }: { q: string; kinds?: ('movie' | 'series')[]; year?: number }): Promise<OnlineSearchPage> {
-  const params = new URLSearchParams({ q })
-  if (kinds?.length) params.set('kind', kinds.join(','))
-  if (year) params.set('year', String(year))
-  return request<OnlineSearchPage>(`/api/v1/search/online?${params}`)
-}
+export const searchOnline = ({ q, kinds, year }: { q: string; kinds?: ('movie' | 'series')[]; year?: number }) =>
+  api.get('/api/v1/search/online', { query: { q, kind: kinds, year: year || undefined } })
 
-export const getTitleMetadata = (id: string) => request<TitleMetadata>(`/api/v1/metadata/${encodeURIComponent(id)}`)
+export const getTitleMetadata = (id: string) => api.get('/api/v1/metadata/{id}', { path: { id } })
 
-/** One key of a settings area, as `GET /api/v1/search/areas` lists it. The pinned spec does not have this route
-    yet; replace these types with `components['schemas']` when the pin moves. */
-export interface SettingAreaKey { id: string; key: string; label: string; scope: 'user' | 'admin' }
-export interface SettingArea { area: string; keys: SettingAreaKey[] }
+export type SettingArea = ApiAnswer<'get', '/api/v1/search/areas'>['items'][number]
+type SettingAreaKey = SettingArea['keys'][number]
 
 /** The settings areas and keys the signed-in user may search, for suggestions. */
-export const listSettingAreas = () => request<{ items: SettingArea[] }>('/api/v1/search/areas')
+export const listSettingAreas = () => api.get('/api/v1/search/areas')
 
 /** Completions for a query typed in the dotted form (`playback.`, `user.play`). A bare `.`, `user.` or `admin.`
     suggests areas; `<area>.` and `<area>.<start>` suggest keys of that area (`playback.audio_language`). Nothing
@@ -94,8 +72,7 @@ export function settingSuggestions(areas: SettingArea[], query: string, max = 5)
     .slice(0, max)
 }
 
-export const adminSearch = (q: string, limit = 5) =>
-  request<{ items: AdminSearchHit[] }>(`/api/v1/admin/search?${new URLSearchParams({ q, limit: String(limit) })}`)
+export const adminSearch = (q: string, limit = 5) => api.get('/api/v1/admin/search', { query: { q, limit } })
 
 /** Recent searches stay in this browser (moss decision Q24): newest first, de-duplicated, capped. */
 export const RECENT_MAX = 8

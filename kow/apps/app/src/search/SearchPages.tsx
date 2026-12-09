@@ -3,13 +3,13 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router'
 import { useInfiniteQuery, useQuery, useQueryClient } from '@tanstack/react-query'
 import {
   ApiError, Drawer, ErrorPanel, SlidersIcon, describeError, Panel, PosterGrid, SearchIcon, Segmented, ViewCardsIcon, ViewListIcon, getConfig,
-  posterSrc, titleMetadataQuery, rememberSearch, searchCatalog, searchHitPath, searchOnline, useStored,
+  posterSrc, titleMetadataQuery, rememberSearch, searchHitPath, useStored,
   type SearchHit, type SearchKind,
 } from '@kow/shared'
 import { useLibraries } from '../home/useHomeRows'
 import { AppShell } from '../AppShell'
 import { RequestActions, RequestCard } from './RequestCard'
-import { searchKeys } from './queries'
+import { onlineSearchQuery, searchKeys, searchPageQuery } from '../queries/search'
 import { SEARCH_VIEW } from '../storageKeys'
 import { PHONE_QUERY, usePhoneLayout } from '../phone/PhoneChrome'
 import './SearchPages.css'
@@ -117,21 +117,10 @@ export function SearchPage() {
   }
   const toggleKind = (id: string) => patch({ kind: (kinds.includes(id) ? kinds.filter((k) => k !== id) : [...kinds, id]).join(',') || undefined })
 
-  const owned = useInfiniteQuery({
-    queryKey: searchKeys.page(q, kinds.join(','), libraryId),
-    queryFn: ({ pageParam }) => searchCatalog({ q, kinds: kinds as SearchKind[], libraryId: libraryId || undefined, limit: 20, cursor: pageParam }),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (last) => last.next_cursor ?? undefined,
-    enabled: q !== '',
-  })
+  const owned = useInfiniteQuery({ ...searchPageQuery(q, kinds as SearchKind[], libraryId), enabled: q !== '' })
   const onlineKinds = kinds.filter((k) => ONLINE_KINDS.includes(k)) as ('movie' | 'series')[]
   const searchProviders = !libraryId && (kinds.length === 0 || onlineKinds.length > 0)
-  const res = useQuery({
-    queryKey: ['search-online', q, onlineKinds.join(','), year],
-    queryFn: () => searchOnline({ q, kinds: onlineKinds, year }),
-    enabled: q !== '' && searchProviders,
-    staleTime: 5 * 60_000,
-  })
+  const res = useQuery({ ...onlineSearchQuery(q, onlineKinds, year), enabled: q !== '' && searchProviders })
   // moss stored what the providers returned, so cached type-ahead answers are out of date.
   const client = useQueryClient()
   useEffect(() => {

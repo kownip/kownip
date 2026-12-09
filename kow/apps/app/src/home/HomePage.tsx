@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {EmptyState, 
   AccountMenu, BrowseIcon, ChevronIcon, GlobeIcon, HeroActions, HeroButton, Hero, HeroTitle, HomeIcon, InfoIcon, Keycap, KownipMark, KownipWordmark, LibrariesIcon, LibraryIcon, PlayIcon, SearchIcon, SettingsIcon, SkeletonBar,
-  PosterArt, clearRecentSearches, getConfig, isKeyboardFocus, isKeyboardInput, placeOn, posterSrc, listSettingAreas, recentSearches, rememberSearch, searchHitPath, settingSuggestions,
+  PosterArt, clearRecentSearches, getConfig, isKeyboardFocus, isKeyboardInput, placeOn, posterSrc, recentSearches, rememberSearch, searchHitPath, settingSuggestions,
   useAuth, useErrorToast, useMagnifier, useToast, type SearchHit,
 } from '@kow/shared'
 import { ChromeProvider, useChrome, type Chrome } from './chrome'
@@ -27,6 +27,7 @@ import { LoungeWidget } from '../lounge/LoungeWidget'
 import { WindowPhoneChrome, usePhoneLayout } from '../phone/PhoneChrome'
 import { heroReadyQuery, type ReadyHero } from './heroReady'
 import { heroArtQuery } from '../queries/titles'
+import { settingAreasQuery } from '../queries/search'
 import { loadSeriesProgress } from '../queries/titleCalls'
 import { PhoneHero } from './PhoneHero'
 import { useFastStart, warm } from '../fast-start/warm'
@@ -348,7 +349,7 @@ function Finder({ close }: { close: () => void }) {
   const system = useAdminSearch(q, admin)
   const pages = SETTINGS.filter((s) => needle && s.toLowerCase().includes(needle))
   // A query with a dot is the settings form (`playback.`, `user.`): moss lists the areas and keys it may search.
-  const areas = useQuery({ queryKey: ['setting-areas'], queryFn: listSettingAreas, enabled: needle.includes('.'), staleTime: 5 * 60_000 })
+  const areas = useQuery({ ...settingAreasQuery(), enabled: needle.includes('.') })
   const suggestions = settingSuggestions(areas.data?.items ?? [], q)
   const [recents, setRecents] = useState(recentSearches)
   // The search page: with a query it opens on it, without one it opens empty.
