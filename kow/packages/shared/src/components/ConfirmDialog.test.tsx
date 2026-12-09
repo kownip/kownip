@@ -140,3 +140,12 @@ test('Enter on the Cancel button is left to the button, not taken as yes', () =>
   fireEvent.keyDown(screen.getByRole('button', { name: 'Cancel' }), { key: 'Enter' })
   expect(onConfirm).not.toHaveBeenCalled()
 })
+
+test.each(['drawer', 'page'] as const)('a render while the %s dialog is open leaves focus where it is', (layer) => {
+  const dialog = () => <ConfirmDialog layer={layer} title="Remove?" confirmLabel="Remove" onConfirm={() => {}} onCancel={() => {}}>Body</ConfirmDialog>
+  const view = render(dialog())
+  const cancel = screen.getByRole('button', { name: 'Cancel' })
+  cancel.focus()
+  view.rerender(dialog())
+  expect(cancel).toHaveFocus()
+})

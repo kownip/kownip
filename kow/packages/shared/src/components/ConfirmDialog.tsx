@@ -84,7 +84,7 @@ export function ConfirmDialog({
       if (back?.isConnected) back.focus()
       else fallbackTo.current?.current?.focus()
     }
-  }, []) // eslint-disable-line react-hooks/exhaustive-deps -- the layer does not change while the dialog is open
+  }, [page])
 
   // Once the requests start, both buttons are disabled; the dialog itself takes focus so Tab and
   // Escape still belong to it rather than to the page behind.
