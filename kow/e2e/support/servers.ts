@@ -4,6 +4,7 @@ import { cpSync, createWriteStream, existsSync, mkdirSync, mkdtempSync, readFile
 import { createServer } from 'node:net'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
+import { DatabaseSync } from 'node:sqlite'
 import { REPO, RESERVED_PORTS, STATE_FILE, dataSource, mossBinary, type Servers } from './env'
 
 export async function freePort(): Promise<number> {
@@ -42,13 +43,21 @@ function launch(cmd: string, args: string[], env: NodeJS.ProcessEnv, cwd: string
   return child
 }
 
+/** Copies the data folder without the download clients and indexers: moss starts background jobs by itself, and a copy
+    would use the same Usenet and indexer accounts as the real server. */
+function copyData(source: string, dataDir: string) {
+  cpSync(source, dataDir, { recursive: true })
+  const db = new DatabaseSync(join(dataDir, 'moss.db')) // foreign keys are on: what belongs to an indexer goes with it
+  try { db.exec('BEGIN; DELETE FROM download_clients; DELETE FROM indexers; COMMIT') } finally { db.close() }
+}
+
 export async function startServers(): Promise<Servers> {
   await stopServers() // servers that an earlier, killed run left behind
   const bin = mossBinary()
   const source = dataSource()
   const root = mkdtempSync(join(tmpdir(), 'kownip-e2e-'))
   const dataDir = join(root, 'data')
-  cpSync(source, dataDir, { recursive: true }) // like `./dev clean`: the real data is never touched
+  copyData(source, dataDir) // like `./dev clean`: the real data is never touched
   const logs = join(REPO, 'e2e', '.state')
   mkdirSync(logs, { recursive: true })
 

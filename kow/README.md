@@ -47,7 +47,8 @@ One-time setup:
   Chromium cannot play H.264 or HEVC. Without Chrome, run `npx playwright install chromium` too.
 - Build moss: `cargo build -p moss --bin moss` in `../moss`.
 
-The global setup copies the moss data folder (like `./dev clean`; the original is never touched), starts moss
+The global setup copies the moss data folder without its download clients and indexers (like `./dev clean`; the
+original is never touched), starts moss
 and the kow dev server on free ports (never 8080, 5174 or 18080), points kow at that moss, and creates fresh
 users through the admin API. The teardown stops both and deletes the copy. Logs are in `e2e/.state/`.
 
