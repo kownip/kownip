@@ -169,13 +169,6 @@ debug = "line-tables-only"
 [profile.dev.package."*"]
 debug = false
 
-# vod ports Go arithmetic that wraps on overflow and its own workspace turns
-# overflow checks off in every profile. Profiles come from the top-level
-# workspace, so moss must do the same for vod, or a debug/test build of moss
-# would panic where Go (and vod's own builds) wrap.
-[profile.dev.package.vod]
-overflow-checks = false
-
 [[bench]]
 name = "parse_and_fold"
 harness = false
