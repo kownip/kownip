@@ -114,6 +114,7 @@ Parity testing found things no timing check could see. In order of discovery:
 | WebM video does not decode (rc=183) | ffmpeg on its init+fragment | spec-correct, decodable WebM; unknown-size `Segment` (**D9/D10**) |
 | `elst` failures fail open | measured | fail closed (**D4**) |
 | Metadata cache serves stale bytes | reproduced twice | faithful by default, `-cache-validate` opt-in (**D5**) |
+| An audio track without a bit depth (Matroska AAC has no `BitDepth`) gets `samplesize` 0 in the synthesised `mp4a`/`fLaC`/`ac-3` entry | Chrome's MSE refuses the init (`CHUNK_DEMUXER_ERROR_APPEND_FAILED`; it accepts 8, 16, 24 and 32) | `samplesize` 16, the ISO 14496-12 template value (2026-12-09). Only synthesised entries (MKV sources); no golden or parity row has one |
 
 ## 6. Deliberate divergences in byte output
 

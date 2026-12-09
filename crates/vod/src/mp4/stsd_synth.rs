@@ -20,6 +20,8 @@ fn flac_dfla_parts(extra: &[u8]) -> ([u8; 4], &[u8]) {
         ([0; 4], &[])
     }
 }
+/// The `samplesize` of an AudioSampleEntry when the source has none (ISO 14496-12).
+const TEMPLATE_SAMPLE_SIZE: u16 = 16;
 fn audio_entry_size(info: &media::MediaInfo) -> u64 {
     let mut size = 36;
     if info.format.to_le_bytes() == *b"mp4a" {
@@ -117,10 +119,22 @@ fn write_video_entry(w: &mut BoxWriter, info: &media::MediaInfo) {
     put_header(&mut w.buf, at, len as u32, &format);
 }
 // port of mp4_init_segment_write_stsd_audio_entry (vod/mp4/mp4_init_segment.c:600)
+//
+// Deliberate difference: nginx-vod-module writes the parsed bit depth as is, so
+// a source without one (a Matroska AAC track has no BitDepth) gets samplesize 0.
+// Chrome's MSE accepts only 8, 16, 24 and 32 and refuses the init
+// (CHUNK_DEMUXER_ERROR_APPEND_FAILED). An absent bit depth is written as 16, the
+// template value of ISO 14496-12 (12.2.3). The parsed value stays 0 ("absent"),
+// so a DTS track still derives its own from the first frame first.
 fn write_audio_entry(w: &mut BoxWriter, info: &media::MediaInfo) {
     let (channels, bits, rate) = info.audio.as_ref().map_or((0, 0, 0), |a| {
         (a.channels, a.bits_per_sample, a.sample_rate)
     });
+    let bits = if bits == 0 {
+        TEMPLATE_SAMPLE_SIZE
+    } else {
+        bits
+    };
     let at = w.buf.len();
     let format = info.format.to_le_bytes();
     w.u32(0);
@@ -181,4 +195,49 @@ fn write_esds(w: &mut BoxWriter, info: &media::MediaInfo) {
         w.bytes(&info.extra_data);
     }
     w.bytes(&[6, 1, 2]);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn aac(bits: u16) -> media::MediaInfo {
+        media::MediaInfo {
+            media_type: media::MediaType::Audio,
+            codec_id: media::CodecId::AAC,
+            format: u32::from_le_bytes(*b"mp4a"),
+            extra_data: vec![0x11, 0x90],
+            audio: Some(Box::new(media::AudioInfo {
+                channels: 2,
+                sample_rate: 48000,
+                bits_per_sample: bits,
+                object_type_id: 0x40,
+                ..Default::default()
+            })),
+            ..Default::default()
+        }
+    }
+
+    /// The `samplesize` field of the one AudioSampleEntry in a synthesised stsd.
+    fn sample_size(stsd: &[u8]) -> u16 {
+        // stsd header (16) + entry header (8) + reserved/index (8) + reserved (8)
+        // + channelcount (2), then samplesize.
+        let at = 16 + 8 + 8 + 8 + 2;
+        u16::from_be_bytes([stsd[at], stsd[at + 1]])
+    }
+
+    #[test]
+    fn an_absent_bit_depth_is_written_as_sixteen() {
+        let stsd = synth_stsd(&aac(0)).unwrap();
+        assert_eq!(&stsd[20..24], b"mp4a");
+        assert_eq!(u16::from_be_bytes([stsd[40], stsd[41]]), 2, "channelcount");
+        assert_eq!(sample_size(&stsd), 16);
+    }
+
+    #[test]
+    fn a_declared_bit_depth_is_kept() {
+        for bits in [8, 16, 24, 32] {
+            assert_eq!(sample_size(&synth_stsd(&aac(bits)).unwrap()), bits);
+        }
+    }
 }
