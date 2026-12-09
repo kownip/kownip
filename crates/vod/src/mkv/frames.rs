@@ -347,6 +347,12 @@ pub(super) struct TrackParseCtx {
     pub block_first: Vec<bool>,
     /// The key frame that closed the track (not part of it), when one did.
     pub end_tc: Option<u64>,
+    /// Where the cluster that holds `end_tc`'s block starts (the file offset
+    /// of its element ID).
+    pub end_cluster: Option<u64>,
+    /// The lead of `end_tc`'s key frame, read past the window
+    /// (`FrameParser::peek_end_lead`); `None` estimates it.
+    pub end_lead: Option<u64>,
     pub subtitle: bool,
     pub md_index: usize,
     pub sub_blocks: Vec<crate::media::SubtitleBlock>,
@@ -454,6 +460,73 @@ fn key_lead(tc: &TrackParseCtx, k: usize, next: usize) -> u64 {
     tc.frame_tcs[k].saturating_sub(min)
 }
 
+/// The lead of the key frame a track's window starts on (0 when it starts on
+/// a closed-GOP key, or not on a key).
+///
+/// Decode times are the presentation times in order: a frame decodes at its
+/// track's first time plus the presentation gaps of the frames decoded before
+/// it. In the whole-file parse the frames decoded before an open-GOP key
+/// (HEVC CRA, H.264 open GOP) end where its leading pictures begin, so the
+/// key decodes at its own time less its lead. A window that starts on that
+/// key and takes the key's own time as its origin decodes and presents every
+/// frame one lead late, and its video runs that much behind its audio. Such a
+/// window's origin is the key's time less this lead. A window from the file's
+/// start begins on an IDR (lead 0).
+///
+/// It is measured as `peek_key_lead` measures the end key of the window
+/// before (`LeadWalk`), so the two windows of a boundary agree on it.
+pub(super) fn open_gop_lead(tc: &TrackParseCtx) -> u64 {
+    let n = tc.frames.len();
+    if n == 0 || tc.frame_tcs.len() != n || tc.block_first.len() != n || tc.frames[0].key_frame == 0
+    {
+        return 0;
+    }
+    let mut walk = LeadWalk::new(tc.frame_tcs[0]);
+    for i in (1..n).filter(|&i| tc.block_first[i]) {
+        if !walk.next(tc.frame_tcs[i]) {
+            break;
+        }
+    }
+    walk.lead()
+}
+
+/// The blocks of a track after a key frame that `LeadWalk` looks at, at most:
+/// the leading pictures follow their key closely.
+const LEAD_MAX_BLOCKS: u32 = 64;
+
+/// How far a key frame's leading pictures present before it, from the times
+/// of the track's blocks that follow it in decode order: they come before
+/// the key's first trailing picture, so the walk stops at the first block
+/// that presents after the key, or after `LEAD_MAX_BLOCKS` blocks. The one
+/// rule for both sides of a window boundary (`open_gop_lead` for the window
+/// after, `peek_key_lead` for the window before).
+struct LeadWalk {
+    key: u64,
+    min: u64,
+    blocks: u32,
+}
+impl LeadWalk {
+    fn new(key: u64) -> Self {
+        Self {
+            key,
+            min: key,
+            blocks: 0,
+        }
+    }
+    /// Take the next block's time; `false` when the walk is over.
+    fn next(&mut self, tc: u64) -> bool {
+        if tc > self.key {
+            return false;
+        }
+        self.min = self.min.min(tc);
+        self.blocks += 1;
+        self.blocks < LEAD_MAX_BLOCKS
+    }
+    fn lead(&self) -> u64 {
+        self.key - self.min
+    }
+}
+
 /// A window that ends on a key frame (a cue window) knows that key's time
 /// but not its leading pictures (HEVC RASL, H.264 open-GOP B frames), which
 /// come after it in decode order and belong to the next window.
@@ -472,7 +545,16 @@ fn key_lead(tc: &TrackParseCtx, k: usize, next: usize) -> u64 {
 /// difference and, sitting mid-way in decode order, push the frames decoded
 /// after it past it in presentation. Give the difference to the last frame
 /// in decode order instead: nothing after it in the window moves.
-pub(super) fn trim_open_gop_tail(tc: &mut TrackParseCtx) {
+///
+/// A window that starts past the first cue (`late`; every cue window is
+/// served as one) has its decode origin at its first key's time less that
+/// key's lead (`open_gop_lead`), as in the whole-file parse. There the frames
+/// decoded before the end key end where the end key's leading pictures
+/// begin, so such a window loses the end key's lead instead, all of it from
+/// the last presented frames: `end_lead` when it was read past the window
+/// (`peek_key_lead`), else the estimate above. The window then ends where
+/// the whole-file parse decodes the end key.
+pub(super) fn trim_open_gop_tail(tc: &mut TrackParseCtx, late: bool, end_lead: Option<u64>) {
     let n = tc.frames.len();
     if tc.end_tc.is_none() || n == 0 || tc.frame_tcs.len() != n || tc.block_first.len() != n {
         return;
@@ -484,15 +566,22 @@ pub(super) fn trim_open_gop_tail(tc: &mut TrackParseCtx) {
         return;
     };
     let first_next = keys.get(1).copied().unwrap_or(n);
-    let end_lead = key_lead(tc, last_key, n);
+    let estimate = key_lead(tc, last_key, n);
     let first_lead = key_lead(tc, keys[0], first_next);
-    // Net, the tail loses `first_lead`; the presented-last frame loses the
-    // larger lead and the decoded-last frame gets back the difference.
-    let mut lead = end_lead.max(first_lead);
+    // Not late: net, the tail loses `first_lead`; the presented-last frame
+    // loses the larger lead and the decoded-last frame gets back the
+    // difference.
+    let (mut lead, slack) = if late {
+        (end_lead.unwrap_or(estimate), 0)
+    } else {
+        (
+            estimate.max(first_lead),
+            estimate.saturating_sub(first_lead),
+        )
+    };
     if lead == 0 {
         return;
     }
-    let slack = end_lead.saturating_sub(first_lead);
     if slack > 0 {
         let f = &mut tc.frames[n - 1];
         let longer = crate::media::frame_ticks(f.duration as u64 + slack);
@@ -613,7 +702,7 @@ mod retime_tests {
         retime_presentations(&mut tc);
         assert_eq!(tc.total_duration, 33);
         tc.end_tc = Some(57);
-        trim_open_gop_tail(&mut tc);
+        trim_open_gop_tail(&mut tc, false, None);
         assert_eq!(
             tc.frames.iter().map(|f| f.duration).collect::<Vec<_>>(),
             [3; 9]
@@ -639,7 +728,7 @@ mod retime_tests {
         update_frame_timestamps(&mut idr);
         retime_presentations(&mut idr);
         idr.end_tc = Some(30);
-        trim_open_gop_tail(&mut idr);
+        trim_open_gop_tail(&mut idr, false, None);
         // The window still spans 30 - 0 in decode time: the 6 the IDR does
         // not lead by goes to the last frame in decode order (18).
         assert_eq!(
@@ -657,9 +746,118 @@ mod retime_tests {
         retime_presentations(&mut closed);
         closed.end_tc = Some(42);
         let before = closed.frames.clone();
-        trim_open_gop_tail(&mut closed);
+        trim_open_gop_tail(&mut closed, false, None);
         assert_eq!(closed.frames, before);
         assert_eq!(closed.total_duration, 12);
+    }
+    /// The CRA window above, read as one that starts past the first cue: its
+    /// origin moves back by the CRA's lead (30 - 24) and it loses the end
+    /// key's lead (6, as read past the window), so it spans [24, 51) in
+    /// decode time, where the whole-file parse decodes 30 and 57.
+    #[test]
+    fn late_open_gop_window_is_on_the_file_timeline() {
+        let window = |end_lead| {
+            let mut tc = TrackParseCtx::default();
+            for (n, key) in [
+                (30, true),
+                (24, false),
+                (27, false),
+                (39, false),
+                (33, false),
+                (36, false),
+                (48, false),
+                (42, false),
+                (45, false),
+            ] {
+                feed(&mut tc, n, key);
+            }
+            tc.gop.push(entry(57, -1));
+            update_frame_timestamps(&mut tc);
+            retime_presentations(&mut tc);
+            tc.end_tc = Some(57);
+            assert_eq!(open_gop_lead(&tc), 6);
+            trim_open_gop_tail(&mut tc, true, end_lead);
+            tc
+        };
+        let tc = window(Some(6));
+        assert_eq!(
+            tc.frames.iter().map(|f| f.duration).collect::<Vec<_>>(),
+            [3; 9]
+        );
+        assert_eq!(tc.total_duration, 51 - 24);
+        // Not read past the window: the estimate is the window's last key's
+        // lead, the same here.
+        assert_eq!(window(None).frames, tc.frames);
+        // An end key that leads by less (an IDR) takes less off.
+        let idr_end = window(Some(0));
+        assert_eq!(idr_end.total_duration, 57 - 24);
+    }
+    /// Two late windows of one track: a CRA at 30 (lead 6) to an IDR at 57,
+    /// then that IDR to a CRA at 84. The first window's end lead is the
+    /// second window's start lead by the same rule (`LeadWalk`), so the
+    /// trimmed first window ends where the second one starts, and both are
+    /// where the whole-file parse decodes those keys (24 and 57).
+    #[test]
+    fn cra_to_idr_window_ends_where_the_next_window_starts() {
+        let track = |frames: &[(u64, bool)], end: u64| {
+            let mut tc = TrackParseCtx::default();
+            for &(n, key) in frames {
+                feed(&mut tc, n, key);
+            }
+            tc.gop.push(entry(end, -1));
+            update_frame_timestamps(&mut tc);
+            retime_presentations(&mut tc);
+            tc.end_tc = Some(end);
+            tc
+        };
+        let cra = [
+            (30, true),
+            (24, false),
+            (27, false),
+            (39, false),
+            (33, false),
+            (36, false),
+            (48, false),
+            (42, false),
+            (45, false),
+            (54, false),
+            (51, false),
+        ];
+        let idr = [
+            (57, true),
+            (63, false),
+            (60, false),
+            (69, false),
+            (66, false),
+            (75, false),
+            (72, false),
+            (81, false),
+            (78, false),
+        ];
+        let next = track(&idr, 84);
+        let next_start = next.first_timecode - open_gop_lead(&next);
+        assert_eq!(next_start, 57);
+        // As `peek_key_lead` reads it past the first window.
+        let mut walk = LeadWalk::new(idr[0].0);
+        for &(n, _) in &idr[1..] {
+            if !walk.next(n) {
+                break;
+            }
+        }
+        let end_lead = walk.lead();
+        assert_eq!(end_lead, open_gop_lead(&next));
+        let mut first = track(&cra, 57);
+        let start = first.first_timecode - open_gop_lead(&first);
+        assert_eq!(start, 24);
+        trim_open_gop_tail(&mut first, true, Some(end_lead));
+        assert_eq!(start + first.total_duration, next_start);
+        // With nothing read past the window (`end_lead` None), the estimate
+        // is the window's own last key's lead (the CRA's 6), not the IDR's:
+        // the window ends 6 early. Only a window parsed without the file at
+        // hand takes it; a served window always reads the end key.
+        let mut estimated = track(&cra, 57);
+        trim_open_gop_tail(&mut estimated, true, None);
+        assert_eq!(start + estimated.total_duration, next_start - 6);
     }
     // TestRetimeOpenGOPBoundary and TestRetimeOrderedUnchanged.
     #[test]
@@ -726,6 +924,8 @@ pub(super) struct FrameParser {
     /// The last time a block can have (see `media::timeline_exceeded`).
     pub max_time: u64,
     pub cluster_tcs: Vec<u64>,
+    /// The file offset of the element ID of the cluster being parsed.
+    pub cluster_start: u64,
     /// Cue-window mode (see `Demuxer::read_cue_window`): per-track minimum
     /// presentation delays fixed for the whole file, used instead of the
     /// window's own so a window's `pts_delay`s match the full parse.
@@ -733,6 +933,10 @@ pub(super) struct FrameParser {
     /// Cue-window mode: `apply_to` leaves the raw cluster timeline (no
     /// `shift_tracks`); the caller applies the file's fixed offsets.
     pub raw: bool,
+    /// The window starts past the first cue (`window_starts_late`): its
+    /// decode origin moves back by its first key's open-GOP lead
+    /// (`open_gop_lead`).
+    pub starts_late: bool,
 }
 fn frame_bad(s: &str) -> Error {
     Error::wrap(format!("{s}: {}", *ERR_BAD_DATA), &ERR_BAD_DATA)
@@ -837,6 +1041,7 @@ impl FrameParser {
                     self.state = DONE;
                     self.contexts[idx].done = true;
                     self.contexts[idx].end_tc = Some(frame_tc);
+                    self.contexts[idx].end_cluster = Some(self.cluster_start);
                     if self.av.iter().all(|&i| self.contexts[i].done) {
                         return Err(ERR_ALL_DONE.clone());
                     }
@@ -850,6 +1055,7 @@ impl FrameParser {
                 DONE if !self.raw || frame_tc >= self.end_time => {
                     self.contexts[idx].done = true;
                     self.contexts[idx].end_tc = Some(frame_tc);
+                    self.contexts[idx].end_cluster = Some(self.cluster_start);
                     if self.av.iter().all(|&i| self.contexts[i].done) {
                         return Err(ERR_ALL_DONE.clone());
                     }
@@ -986,8 +1192,10 @@ impl FrameParser {
             frames_left: md.max_frame_count,
             max_time: crate::media::milliseconds_to_ticks(u32::MAX as u64, md.timescale),
             cluster_tcs: vec![],
+            cluster_start: 0,
             pinned_min: None,
             raw: false,
+            starts_late: window_starts_late(md),
         }
     }
     pub(super) fn parse_block_group(
@@ -1080,7 +1288,14 @@ impl FrameParser {
                 update_frame_timestamps(tc);
             }
             retime_presentations(tc);
-            trim_open_gop_tail(tc);
+            trim_open_gop_tail(tc, self.starts_late || self.raw, tc.end_lead);
+            if self.starts_late {
+                // The lead is the first frame's time less a later frame's,
+                // and the first frame's time is `first_timecode`.
+                let lead = open_gop_lead(tc);
+                debug_assert!(lead <= tc.first_timecode);
+                tc.first_timecode -= lead;
+            }
             if let Some(pinned) = &self.pinned_min {
                 // Never above the window's own minimum: a delay below the
                 // subtracted value would wrap.
@@ -1098,9 +1313,46 @@ impl FrameParser {
         }
     }
     pub fn parse_clusters(&mut self, buf: &[u8], default_durs: &[u64]) -> Result<(), Error> {
+        self.parse_cluster_elements(buf)?;
+        self.finish_tracks(default_durs);
+        Ok(())
+    }
+    /// Read the lead of the key frame that ended each video track's window
+    /// (see `trim_open_gop_tail`) from the block headers after it. `window`
+    /// holds the bytes at `window_off` already read (the window, or the whole
+    /// file); `r` reads the rest. Call it before `finish_tracks`. Only a
+    /// window that starts past the first cue, or a cue window, loses that
+    /// lead. Every video track ends on its own key (the first track can be
+    /// audio, or another video track); audio has no leading frames.
+    pub(super) fn peek_end_lead(
+        &mut self,
+        md: &BaseMetadata,
+        window: &[u8],
+        window_off: u64,
+        r: Option<&mut dyn super::window_stream::WindowReader>,
+    ) -> Result<(), Error> {
+        if !self.starts_late && !self.raw {
+            return Ok(());
+        }
+        let mut p = Peek::new(md, window, window_off, r);
+        for &i in &self.av {
+            let tc = &mut self.contexts[i];
+            let video = md
+                .tracks
+                .get(tc.md_index)
+                .is_some_and(|t| t.media_info.media_type == crate::media::MediaType::Video);
+            let (true, Some(key), Some(cluster)) = (video, tc.end_tc, tc.end_cluster) else {
+                continue;
+            };
+            tc.end_lead = peek_key_lead(&mut p, cluster, tc.track_number, key)?;
+        }
+        Ok(())
+    }
+    fn parse_cluster_elements(&mut self, buf: &[u8]) -> Result<(), Error> {
         use std::cell::{Cell, RefCell};
         let mut c = crate::ebml::Cursor::over(buf);
         while c.pos < c.end {
+            let element = c.pos;
             let (id, _) = c.read_id()?;
             if id != super::ID_CLUSTER {
                 c.parse_element(None)?;
@@ -1112,6 +1364,7 @@ impl FrameParser {
                 return Err(frame_bad("mkv cluster overflows scope"));
             }
             let timecode = Cell::new(0u64);
+            self.cluster_start = self.buf_base + element as u64;
             let parser = RefCell::new(&mut *self);
             let result = {
                 let mut fields = [
@@ -1142,7 +1395,6 @@ impl FrameParser {
                 Err(e) => return Err(e),
             }
         }
-        self.finish_tracks(default_durs);
         Ok(())
     }
     /// Per-track minimum presentation delay the window used (0 for subtitles).
@@ -1236,29 +1488,254 @@ pub(super) fn parse_frame_window(
     md: &mut BaseMetadata,
     window_base: u64,
 ) -> Result<(), Error> {
+    parse_frame_window_in(window, md, window_base, None)
+}
+/// `parse_frame_window` with the whole file at hand (`file`): a window that
+/// starts past the first cue reads its end key's lead from it (see
+/// `trim_open_gop_tail`).
+pub(super) fn parse_frame_window_in(
+    window: &[u8],
+    md: &mut BaseMetadata,
+    window_base: u64,
+    file: Option<&[u8]>,
+) -> Result<(), Error> {
     let mut parser = FrameParser::new(md);
     parser.buf_base = window_base;
-    parser.parse_clusters(window, &md.default_durs)?;
+    parser.parse_cluster_elements(window)?;
+    if let Some(data) = file {
+        parser.peek_end_lead(md, data, 0, None)?;
+    }
+    parser.finish_tracks(&md.default_durs);
     parser.apply_to(md);
     for track in &mut md.tracks {
         super::dts_derive::derive_dts_in_window(track, window, window_base);
     }
     Ok(())
 }
+
+/// The size of a read past the bytes at hand (`Peek`): enough for the
+/// headers of a few leading pictures of a 1080p stream at once.
+const PEEK_READ: usize = 64 << 10;
+/// The source reads `peek_key_lead` makes at most. A walk that needs more is
+/// refused: its lead would not be the one the next window measures.
+const PEEK_MAX_READS: u32 = 16;
+
+fn peek_bad(s: &str) -> Error {
+    frame_bad(&format!("mkv end key peek: {s}"))
+}
+
+/// Reads for `peek_key_lead`: from the bytes at hand (`window` at
+/// `window_off`) when they hold the range, else from the source (`r`), in
+/// reads of `PEEK_READ` bytes. Only source reads count against
+/// `PEEK_MAX_READS`. Nothing is read past the Segment (`end`).
+struct Peek<'a, 'r> {
+    window: &'a [u8],
+    window_off: u64,
+    r: Option<&'r mut dyn super::window_stream::WindowReader>,
+    buf: Vec<u8>,
+    off: u64,
+    reads: u32,
+    end: u64,
+    /// A read needed the source and there is none.
+    no_source: bool,
+}
+impl<'a, 'r> Peek<'a, 'r> {
+    fn new(
+        md: &BaseMetadata,
+        window: &'a [u8],
+        window_off: u64,
+        r: Option<&'r mut dyn super::window_stream::WindowReader>,
+    ) -> Self {
+        let layout = &md.layout;
+        Self {
+            window,
+            window_off,
+            r,
+            buf: Vec::new(),
+            off: 0,
+            reads: 0,
+            end: layout
+                .position_reference
+                .saturating_add(layout.segment_size),
+            no_source: false,
+        }
+    }
+    /// `n` bytes at `off`. `Ok(None)` past the Segment or the file's end, or
+    /// with no source (`no_source`); a source error is an error.
+    fn get(&mut self, off: u64, n: usize) -> Result<Option<&[u8]>, Error> {
+        let Some(end) = off.checked_add(n as u64).filter(|&e| e <= self.end) else {
+            return Ok(None);
+        };
+        let held = |at: u64, len: usize| off >= at && end <= at + len as u64;
+        if held(self.window_off, self.window.len()) {
+            let rel = (off - self.window_off) as usize;
+            return Ok(Some(&self.window[rel..rel + n]));
+        }
+        if !held(self.off, self.buf.len()) {
+            let Some(r) = self.r.as_mut() else {
+                self.no_source = true;
+                return Ok(None);
+            };
+            if self.reads >= PEEK_MAX_READS {
+                return Err(peek_bad("the leading pictures are past the read budget"));
+            }
+            self.reads += 1;
+            let len = (PEEK_READ.max(n) as u64).min(self.end - off) as usize;
+            self.buf.resize(len, 0);
+            let got = r.read_small(&mut self.buf, off)?;
+            self.buf.truncate(got);
+            self.off = off;
+            if got < n {
+                return Ok(None);
+            }
+        }
+        let rel = (off - self.off) as usize;
+        Ok(Some(&self.buf[rel..rel + n]))
+    }
+    /// The element header at `pos` (before `end`): its ID, payload start and
+    /// size (`None` for an unknown size). `Ok(None)` as `get`.
+    fn header(&mut self, pos: u64, end: u64) -> Result<Option<(u32, u64, Option<u64>)>, Error> {
+        let Some(want) = end.checked_sub(pos).filter(|&w| w > 0) else {
+            return Ok(None);
+        };
+        let Some(b) = self.get(pos, want.min(12) as usize)? else {
+            return Ok(None);
+        };
+        let mut c = crate::ebml::Cursor::over(b);
+        let (id, _) = c.read_id()?;
+        let at = c.pos;
+        let (val, n) = c.read_num(8, true)?;
+        let size = (!crate::ebml::is_unknown_size(val, n)).then_some(val);
+        Ok(Some((id, pos + (at + n) as u64, size)))
+    }
+}
+
+/// The lead of track `track`'s key frame at `key` (cluster ticks), whose
+/// cluster element starts at `cluster`, read from the block headers that
+/// follow it in the file (the payloads are skipped) by the rule the next
+/// window measures it with (`LeadWalk`). A window that ends on that key
+/// holds none of its leading pictures (HEVC RASL, H.264 open-GOP B frames).
+/// The Segment's or the file's end ends the walk, as it ends the next
+/// window. `Ok(None)` only when the bytes past the window are not at hand
+/// (no source): the caller estimates the lead. A source error, a broken
+/// element or a walk past `PEEK_MAX_READS` is an error.
+fn peek_key_lead(
+    p: &mut Peek<'_, '_>,
+    cluster: u64,
+    track: u64,
+    key: u64,
+) -> Result<Option<u64>, Error> {
+    use super::{ID_BLOCK, ID_BLOCK_GROUP, ID_CLUSTER, ID_CLUSTER_TIMECODE, ID_SIMPLE_BLOCK};
+    let segment_end = p.end;
+    let mut walk: Option<LeadWalk> = None;
+    let mut pos = cluster;
+    // As the window parse, the walk crosses clusters and skips the other
+    // top-level elements; `LeadWalk` or the Segment's end stops it.
+    'clusters: loop {
+        let Some((id, payload, size)) = p.header(pos, segment_end)? else {
+            break;
+        };
+        if id != ID_CLUSTER {
+            let size = size.ok_or_else(|| peek_bad("an element of unknown size"))?;
+            pos = payload.saturating_add(size);
+            continue;
+        }
+        let end = size.map_or(segment_end, |s| payload.saturating_add(s).min(segment_end));
+        let mut cluster_tc = None;
+        let mut at = payload;
+        while at < end {
+            let Some((id, body, size)) = p.header(at, end)? else {
+                break 'clusters;
+            };
+            let size = size.ok_or_else(|| peek_bad("an element of unknown size"))?;
+            let mut block = None;
+            match id {
+                ID_CLUSTER_TIMECODE if size <= 8 => {
+                    let Some(b) = p.get(body, size as usize)? else {
+                        break 'clusters;
+                    };
+                    cluster_tc = Some(b.iter().fold(0u64, |v, x| v << 8 | *x as u64));
+                }
+                ID_SIMPLE_BLOCK => block = Some(body),
+                ID_BLOCK_GROUP => {
+                    let group_end = body.saturating_add(size).min(end);
+                    let mut g = body;
+                    while g < group_end {
+                        let Some((id, inner, size)) = p.header(g, group_end)? else {
+                            break 'clusters;
+                        };
+                        if id == ID_BLOCK {
+                            block = Some(inner);
+                            break;
+                        }
+                        let size = size.ok_or_else(|| peek_bad("an element of unknown size"))?;
+                        g = inner.saturating_add(size);
+                    }
+                }
+                _ => {}
+            }
+            if let Some(b) = block {
+                let Some(h) = p.get(b, end.saturating_sub(b).min(11) as usize)? else {
+                    break 'clusters;
+                };
+                let mut c = crate::ebml::Cursor::over(h);
+                let (number, _) = c.read_num(8, true)?;
+                let (Some(&hi), Some(&lo)) = (h.get(c.pos), h.get(c.pos + 1)) else {
+                    return Err(peek_bad("a block header is cut short"));
+                };
+                if number == track {
+                    let rel = i16::from_be_bytes([hi, lo]) as i64;
+                    let tc = cluster_tc
+                        .and_then(|t| t.checked_add_signed(rel))
+                        .ok_or_else(|| peek_bad("a block time is out of range"))?;
+                    match &mut walk {
+                        None if tc == key => walk = Some(LeadWalk::new(key)),
+                        None => {}
+                        Some(w) => {
+                            if !w.next(tc) {
+                                break 'clusters;
+                            }
+                        }
+                    }
+                }
+            }
+            at = body.saturating_add(size);
+        }
+        if size.is_none() {
+            break;
+        }
+        pos = end;
+    }
+    if p.no_source {
+        return Ok(None);
+    }
+    match walk {
+        Some(w) => Ok(Some(w.lead())),
+        None => Err(peek_bad("the end key is not in its cluster")),
+    }
+}
+
+/// Whether a window starts later in the file than the whole-file parse: its
+/// start time is past the first cue's time (`get_read_frames_request` sets a
+/// window from the file's start to exactly that time). Never for a file
+/// without cues (every window is then the whole segment).
+fn window_starts_late(md: &BaseMetadata) -> bool {
+    md.cues
+        .iter()
+        .find(|c| !is_subtitle_track(md, c.track))
+        .is_some_and(|first| md.start_time > first.time)
+}
 /// The timeline origin `shift_tracks` must use for a window that starts later
-/// in the file: the first cue's time in each track's ticks, so the constant
-/// that keeps timestamps non-negative is the one the whole-file parse computes
-/// (from its first frames, which sit at the first cue) and not one from the
-/// window's own, later, first frames. A window starts later when its start
-/// time is past the first cue's time (`get_read_frames_request` sets a window
-/// from the file's start to exactly that time). `None` (each track's own first
-/// frame) for a window from the file's start, and for a file without cues
-/// (every window is then the whole segment).
+/// in the file (`window_starts_late`): the first cue's time in each track's
+/// ticks, so the constant that keeps timestamps non-negative is the one the
+/// whole-file parse computes (from its first frames, which sit at the first
+/// cue) and not one from the window's own, later, first frames. `None` (each
+/// track's own first frame) for any other window.
 fn window_origin(md: &BaseMetadata) -> Option<Vec<u64>> {
-    let first = md.cues.iter().find(|c| !is_subtitle_track(md, c.track))?;
-    if md.start_time <= first.time {
+    if !window_starts_late(md) {
         return None;
     }
+    let first = md.cues.iter().find(|c| !is_subtitle_track(md, c.track))?;
     Some(
         md.tracks
             .iter()
@@ -1305,7 +1782,7 @@ pub(super) fn parse_all_impl(
     }
     let size = req.size.min(data.len() as u64 - req.offset);
     let window = &data[req.offset as usize..(req.offset + size) as usize];
-    parse_frame_window(window, &mut md, req.offset)?;
+    parse_frame_window_in(window, &mut md, req.offset, Some(data))?;
     md.frame_window = window.to_vec();
     Ok(md)
 }

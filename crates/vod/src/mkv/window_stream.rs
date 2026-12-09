@@ -142,6 +142,7 @@ pub(super) fn parse_frame_window_stream_with(
         let (id, n) = stream.read_id(pos, stream.end)?;
         let (size, payload) = stream.read_size(pos + n as u64, stream.end, id == ID_CLUSTER)?;
         if id == ID_CLUSTER {
+            parser.cluster_start = pos;
             let mut tc = 0;
             match parse_cluster_stream(&mut parser, &mut stream, payload, payload + size, &mut tc) {
                 Ok(()) => parser.cluster_tcs.push(tc),
@@ -151,6 +152,9 @@ pub(super) fn parse_frame_window_stream_with(
         }
         pos = payload + size;
     }
+    // The end key's leading pictures lie past the window.
+    let held = &stream.buf[..stream.buf_len];
+    parser.peek_end_lead(md, held, stream.buf_off, Some(&mut *stream.reader))?;
     parser.finish_tracks(&md.default_durs);
     let mins = parser.min_pts_delays();
     let late_us = parser.apply_to(md);

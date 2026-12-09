@@ -896,6 +896,7 @@ impl Engine {
         } else {
             None
         };
+        let aligned = grid.is_some();
         let total = super::segment_total_millis(self.segment_conf.segment_duration, &served);
         let (start, end) = self.segment_range(total, index, grid).ok_or_else(|| {
             super::not_found("no matching streams were found, probably invalid segment index")
@@ -904,8 +905,7 @@ impl Engine {
         // The last fragment takes every remaining frame, as the reference's
         // (`last_segment_end` ULLONG_MAX, ngx_http_vod_module.c:1625):
         // `segment_range` ends an aligned set's last one at the total only for
-        // the aligner. A Cues window's decode time can pass the total by its
-        // first key's open-GOP lead (its RASL pictures present before it).
+        // the aligner.
         let end_tick = if fragment && end >= total {
             u64::MAX
         } else {
@@ -918,7 +918,28 @@ impl Engine {
                 .collect();
             return Ok((served.into_iter().map(|t| t.track).collect(), sliced));
         }
-        let tracks = self.lazy_segment_tracks(route, lease, start, end)?;
+        let segment = self.lazy_segment_tracks(lease, start, end)?;
+        let tracks =
+            super::serve_tracks(route, asset.format, &segment.tracks, &asset.subtitle_docs)?;
+        // A Cues-loaded asset's key-frame grid bounds segments at the keys'
+        // presentation times (their cues); its frames are sliced at the keys'
+        // decode times, as the whole-file grid bounds them (earlier by an
+        // open-GOP key's lead), so each segment holds its keys' whole GOPs.
+        let (start_tick, end_tick) = if aligned {
+            let at = |ms: Option<u64>, or| {
+                ms.map_or(or, |ms| {
+                    media::milliseconds_to_ticks(ms, route.desc.timescale)
+                })
+            };
+            let end_tick = if end_tick == u64::MAX {
+                end_tick
+            } else {
+                at(segment.key_end_ms, end_tick)
+            };
+            (at(segment.key_start_ms, start_tick), end_tick)
+        } else {
+            (start_tick, end_tick)
+        };
         let sliced = tracks
             .iter()
             .map(|t| slice_frames(t, start_tick, end_tick))
@@ -926,20 +947,19 @@ impl Engine {
         Ok((tracks, sliced))
     }
 
-    /// The served tracks of one segment `[start_ms, end_ms)` of a Cues-loaded
+    /// The frames of one segment `[start_ms, end_ms)` of a Cues-loaded
     /// Matroska asset: it reads just the clusters of the segment.
     fn lazy_segment_tracks(
         &self,
-        route: &Route,
         lease: &super::AssetLease,
         start_ms: u64,
         end_ms: u64,
-    ) -> Result<Vec<media::Track>> {
+    ) -> Result<std::sync::Arc<super::CueSegment>> {
         let asset = lease.asset();
         let lazy = asset.mkv_lazy.as_ref().expect("a Cues-loaded asset");
         let timeline = lazy.timeline(&self.counters, lease.file(), self.ignore_edit_list)?;
         let end = (end_ms > start_ms && end_ms < asset.duration_millis).then_some(end_ms);
-        let window = lazy.window(
+        lazy.window(
             &self.counters,
             lease.file(),
             timeline,
@@ -947,8 +967,7 @@ impl Engine {
             start_ms,
             end,
             None,
-        )?;
-        super::serve_tracks(route, asset.format, &window, &asset.subtitle_docs)
+        )
     }
 
     /// Build one HLS fMP4 or DASH fragment from a leased source handle.
