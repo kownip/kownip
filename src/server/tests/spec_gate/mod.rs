@@ -20,6 +20,9 @@ use crate::server::app_tests::{new_env_from, Env};
 use crate::server::spec_check::Spec;
 
 mod access;
+mod accounts;
+mod me;
+mod oidc;
 mod service;
 mod world;
 
@@ -66,7 +69,15 @@ macro_rules! areas {
 
 areas! {
     access: access::every_route,
+    first_setup: accounts::first_setup,
+    own_settings: me::run,
+    passkeys: accounts::passkeys,
+    passkeys_off: accounts::passkeys_off,
     service_routes: service::run,
+    sign_in: accounts::sign_in,
+    sign_in_to_apps: oidc::run,
+    sign_in_to_apps_off: oidc::provider_off,
+    users_and_roles: accounts::users_and_roles,
 }
 
 fn block_on(area: impl std::future::Future<Output = Report>) -> Report {
