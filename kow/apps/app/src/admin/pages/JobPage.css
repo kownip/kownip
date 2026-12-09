@@ -19,12 +19,9 @@
 .job-page .failed-list { gap: 0; }
 .job-page .failed-list li { padding: 10px 0; }
 .job-page .failed-list li + li { border-top: 1px solid var(--surface-line); }
-.job-page .lane-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
-.job-page .live-open { justify-self: start; }
 
 /* The failed job's error and the cancel action sit under the facts. */
 .job-page .form-error { margin-top: 12px; }
-.job-page .job-cancel { margin-top: 14px; }
 .job-page .job-report-actions { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 14px; }
 
 /* A search's list: what each search was for, then how it ended. A long release title wraps. */

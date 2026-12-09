@@ -37,7 +37,6 @@
 .lib-row-btn b { display: block; font-weight: 600; }
 .lib-row-btn small { display: block; color: var(--faint); font-size: var(--fs-xs); }
 .lib-row-chev { width: 16px; height: 16px; flex: none; color: var(--faint); }
-.lib-cap { margin: 0 0 6px 4px; color: var(--muted); font-size: var(--fs-xs); font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; }
 .lib-group { list-style: none; margin: 0; padding: 0; border-radius: var(--radius-nested); overflow: hidden; }
 .lib-group > li, .lib-group > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 48px; padding: 8px 14px; }
 .lib-group > * + * { border-top: 1px solid var(--glass-line); }

@@ -62,7 +62,6 @@
 .kow-choice[data-disabled]:hover { background: none; }
 .kow-choice-hint { margin-left: auto; color: var(--faint); font-size: var(--fs-xs); font-weight: 400; }
 
-.kow-picker { max-height: calc(var(--control-height) * 6); overflow-y: auto; overscroll-behavior: contain; }
 .kow-choice-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 .kow-slider { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 12px; min-width: 0; }

@@ -26,7 +26,6 @@
 .list-page td .dash { color: var(--faint); }
 .list-page td.name .nm { display: block; font-weight: 500; color: #fff; }
 .list-page td.name .p { display: block; color: var(--faint); overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
-.list-page td .sub2 { display: block; font-size: var(--fs-md); color: var(--faint); }
 .list-page tbody tr[data-selected] td { background: var(--active); }
 .list-page tbody tr[data-selected] td:first-child { border-radius: 14px 0 0 14px; }
 .list-page tbody tr[data-selected] td:last-child { border-radius: 0 14px 14px 0; }
@@ -51,26 +50,10 @@
 /* nested rows: a darker well inside the glass, so the text keeps its ratio */
 .list-page .nest { padding: 14px 16px; }
 .list-page .nest + .nest { margin-top: 10px; }
-.list-page .frow { display: grid; gap: 3px; }
-.list-page .frow .p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.list-page .frow .m { color: var(--muted); font-size: var(--fs-md); }
-.list-page .jrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 16px; align-items: center; }
-.list-page .jrow .t { font-weight: 500; }
-.list-page .jrow .s { color: var(--muted); font-size: var(--fs-md); }
-.list-page .jrow .r { text-align: right; font-variant-numeric: tabular-nums; }
-.list-page .jrow .r2 { text-align: right; color: var(--muted); font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
-.list-page .jrow .live-bar { grid-column: 1 / -1; }
 .list-page .muted { color: var(--muted); }
 .list-page .note { margin-top: 12px; color: var(--faint); font-size: var(--fs-md); }
 .list-page .panel .empty { display: flex; align-items: center; justify-content: center; gap: 12px; min-height: 56px; border: 1px dashed var(--control); border-radius: 14px; color: var(--muted); font-size: var(--fs-md); text-align: center; padding: 12px; }
 
-/* activity: the selected library's jobs, then the failed files from its latest scan. The job rows
-   reuse .jrow; the right column stacks the state pill over the result figures. */
-.list-page .act-list { display: grid; gap: 8px; }
-.list-page .act-res { display: grid; justify-items: end; gap: 4px; }
-.list-page .act-sub { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 18px 0 10px; color: var(--faint); font-size: var(--fs-sm); font-weight: 500; }
-.list-page .act-count { color: var(--muted); font-variant-numeric: tabular-nums; }
-.list-page .act-files .note { margin-top: 10px; }
 
 
 

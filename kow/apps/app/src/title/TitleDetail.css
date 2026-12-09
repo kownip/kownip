@@ -248,10 +248,7 @@ html:has(.td[data-hero-collapsed]) body { min-height: 0; }
 .td-kebab { position: relative; z-index: 1; display: grid; place-items: center; width: 40px; height: 40px; padding: 0; color: var(--muted); }
 .td-kebab svg { width: 20px; height: 20px; }
 
-/* ---- the player and the file-info dialog ---- */
-.td-player { position: fixed; inset: 0; z-index: 80; display: grid; background: #000; }
-.td-player video { width: 100%; height: 100%; object-fit: contain; }
-.td-close { position: absolute; top: var(--gap); left: var(--gap); }
+/* ---- the file-info dialog ---- */
 .td-info { width: min(520px, calc(100vw - 32px)); padding: 22px; border: 0; color: var(--text); }
 .td-info::backdrop { background: var(--scrim); }
 .td-info h3 { margin: 0 0 4px; font-size: var(--fs-lg); }
@@ -304,7 +301,6 @@ html:has(.td[data-hero-collapsed]) body { min-height: 0; }
   .td .hero { --hero-btn-h: 48px; }
   .hero-actions > .btn.primary { flex: 1 1 120px; min-width: 120px; justify-content: center; }
   .hero-actions > .btn.hero-btn:not(.primary) { width: var(--hero-btn-h); min-width: var(--hero-btn-h); padding: 0; }
-  .td-lbl { display: none; }
   .td-ep { grid-template-columns: 136px minmax(0, 1fr) 40px; }
   .td-ep.is-sel { grid-template-columns: 136px minmax(0, 1fr) 40px; }
   .td-ep .td-txt { display: contents; }
@@ -448,7 +444,7 @@ html:has(.td[data-hero-collapsed]) body { min-height: 0; }
     min-block-size: 44px;
     padding: 0;
   }
-  .td-series-buttons .td-play-label, .td-series-buttons .td-lbl,
+  .td-series-buttons .td-play-label,
   .td-series-language .kow-select-k, .td-series-language .kow-select-v, .td-series-language > svg { display: none; }
   .td-series-language .kow-select-icon { display: grid; }
   .td-series-language .kow-select-icon svg { width: var(--icon); height: var(--icon); rotate: none; color: currentColor; }

@@ -31,7 +31,7 @@
 .list-page .stats > div:last-child:nth-child(odd) { grid-column: span 2; }
 .list-page .stats .s-label { color: var(--faint); font-size: var(--fs-sm); }
 .list-page .stats .s-value { font-weight: 500; font-variant-numeric: tabular-nums; }
-.list-page .drawer-empty, .list-page .drawer-note { color: var(--muted); font-size: var(--fs-md); }
+.list-page .drawer-note { color: var(--muted); font-size: var(--fs-md); }
 .list-page .drawer-section > .btn { justify-self: start; }
 
 /* Status pills, the row menu button, progress cells, job and failed-file lists. */
@@ -56,12 +56,9 @@
 .list-page .dt-flat .bar-l { margin-top: 0; gap: 8px; font-size: var(--fs-sm); }
 .list-page .dt-flat .bar { height: 6px; margin-top: 6px; border-radius: 3px; }
 .list-page .dt-flat .bar i { border-radius: 3px; }
-.list-page .failed-list, .list-page .job-list { list-style: none; display: grid; gap: 8px; }
+.list-page .failed-list { list-style: none; display: grid; gap: 8px; }
 .list-page .failed-list li { display: grid; gap: 2px; padding: 10px 12px; overflow-wrap: anywhere; }
 .list-page .failed-list .m { color: var(--muted); font-size: var(--fs-md); }
-.list-page .job-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; }
-.list-page .job-list .s { display: block; color: var(--muted); font-size: var(--fs-md); }
-.list-page .job-list .e { display: block; color: var(--pill-negative-ink); font-size: var(--fs-sm); }
 /* drawer forms, shared by every page whose drawer edits something */
 .list-page .edit-form { display: grid; gap: 12px; }
 .list-page .edit-form label { display: grid; gap: 6px; color: var(--faint); font-size: var(--fs-md); }
@@ -74,10 +71,7 @@
 .list-page .form-error { margin: 0; color: var(--pill-negative-ink); font-size: var(--fs-md); }
 /* folder picker and bulk import drawer */
 .list-page .folder-picker { display: grid; gap: 10px; }
-.list-page .folder-go { display: flex; gap: 8px; }
-.list-page .folder-go input { flex: 1; min-width: 0; height: var(--control-height); padding: 0 12px; border-radius: 10px; border: 1px solid var(--control); background: var(--surface); color: var(--text); }
 .list-page .folder-here { display: flex; align-items: center; gap: 10px; }
-.list-page .folder-path { overflow-wrap: anywhere; color: var(--muted); font-size: var(--fs-md); }
 .list-page .folder-list { list-style: none; display: grid; max-height: 320px; overflow-y: auto; border: 1px solid var(--rule); border-radius: var(--radius-nested); }
 .list-page .folder-list li { border-top: 1px solid var(--rule); }
 .list-page .folder-list li:first-child { border-top: 0; }
@@ -87,8 +81,6 @@
 .list-page .edit-form label.check { display: flex; align-items: center; gap: 10px; color: var(--text); }
 .list-page .edit-form label.check input[type="checkbox"] { height: auto; width: 16px; padding: 0; flex: none; }
 .list-page .edit-form label.check input:not([type="checkbox"]) { flex: 1; min-width: 0; }
-.list-page .import-rows { list-style: none; display: grid; gap: 8px; }
-.list-page .import-row { display: grid; gap: 8px; padding: 10px 12px; }
 /* the add wizard's rows for a folder of libraries, and its prompt to switch between one library and many */
 .lib-preview .wiz-banner { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 14px 12px 16px; border-radius: 14px; background: var(--active); color: var(--muted); }
 .lib-preview .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
@@ -145,8 +137,6 @@
   .lib-preview .lib-row > * { padding: 6px 14px; }
 }
 .lib-preview .lib-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
-.lib-preview .import-row { display: grid; grid-template-columns: auto minmax(0, 1fr) 112px; align-items: center; gap: 8px 10px; padding: 10px 12px; }
-.lib-preview .import-row .field-hint { grid-column: 2 / -1; }
 /* the add-library wizard: the steps down the left with what each one holds, the current one on the right.
    Content sits on the glass with tone steps (--active, --well) and space, no outlines. */
 .lib-preview .wiz { display: grid; gap: 40px; align-items: stretch; min-height: 100%; }

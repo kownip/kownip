@@ -3,7 +3,7 @@
   .acquisition-page {
     .acq-help, .acq-empty { margin: 0; color: var(--faint); font-size: var(--fs-md); }
     .acq-mappings { display: grid; gap: var(--gap); margin-top: var(--gap); padding: var(--gap); }
-    .acq-mappings h2, .acq-activity h2 { margin: 0; font-size: var(--fs-lg); }
+    .acq-mappings h2 { margin: 0; font-size: var(--fs-lg); }
     .acq-mapping-list { display: grid; gap: 6px; margin: 0; padding: 0; list-style: none; }
     .acq-mapping-list li { display: flex; align-items: center; justify-content: space-between; gap: var(--gap); overflow-wrap: anywhere; }
     .acq-mapping-form { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -39,7 +39,7 @@
       .acq-search-short, .acq-search-id { flex: 1 1 0; }
       .acq-search-go { flex: 1 1 100%; }
     }
-    .acq-search, .acq-activity, .acq-requests { display: grid; gap: var(--gap); }
+    .acq-search, .acq-requests { display: grid; gap: var(--gap); }
     .acq-refused { color: var(--faint); }
     .acq-row-actions { display: flex; flex-wrap: wrap; gap: 4px; }
     .acq-card-error { color: var(--pill-negative-ink); font-size: var(--fs-sm); overflow-wrap: anywhere; }

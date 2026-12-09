@@ -3,7 +3,7 @@
 .lb-top h1 { margin: 8px 0 4px; font-size: 32px; line-height: 38px; font-weight: 600; letter-spacing: -0.01em; }
 .lb-tools { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .lb-scope { display: none; }
-.lb-lead, .lb-sub, .lb-note { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
+.lb-lead, .lb-sub { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
 .lb-skeleton { display: grid; gap: 16px; padding: 20px; }
 
 .lb-split { display: grid; grid-template-columns: var(--pane) 12px minmax(0, 1fr); gap: 0; align-items: start; }
