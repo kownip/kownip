@@ -53,7 +53,7 @@ let notes: string[]
 let controller: PlayerController
 let detaches: number
 let fetch: ReturnType<typeof vi.fn<PlayerOptions['fetch']>>
-const answer = (url: string, o: object = {}) => ({ url, mode: 'remux', tracks: { audio: 1 }, ...o }) as unknown as Awaited<ReturnType<PlayerOptions['fetch']>>
+const answer = (url: string, o: object = {}) => ({ url, mode: 'remux', tracks: { audio: 1 }, next_episode: null, next_missing: null, ...o }) as unknown as Awaited<ReturnType<PlayerOptions['fetch']>>
 const make = (o: Partial<PlayerOptions> = {}) => {
   controller = new PlayerController({ startMs: 0, fetch, kindOf: async () => 'episode', notify: (t) => notes.push(t), save: (p, d) => saves.push([p, d]), ...o })
   controller.start(vid as unknown as HTMLVideoElement)
@@ -63,6 +63,8 @@ const playing = () => { make(); void controller.play('user') }
 const flush = () => vi.advanceTimersByTimeAsync(0)
 /** The first stream is in. */
 const loaded = async (o: Partial<PlayerOptions> = {}) => { make(o); controller.begin({}); await flush() }
+const NEXT = { id: 'e5', series_id: 's1', season_id: 'z1', season_number: 1, number: 5, title: 'Five' }
+const MISSING = { id: 'e4', season_number: 1, number: 4, title: 'Four' }
 const streams = () => vi.mocked(attachPlayback).mock.calls.map(([, src]) => src)
 
 beforeEach(() => {
@@ -147,7 +149,7 @@ describe('progress', () => {
     vid.currentTime = 20
     controller.save()
     vid.duration = 600
-    controller.configure({ saving: false, reportFailure: undefined, next: false })
+    controller.configure({ saving: false, reportFailure: undefined, upNext: false })
     controller.save()
     vid.pause()
     expect(saves).toHaveLength(1)
@@ -177,6 +179,7 @@ describe('snapshot', () => {
   })
 
   it('walks the phases: idle, loading, playing, paused, ended, up next', async () => {
+    fetch.mockResolvedValue(answer('/a.m3u8', { next_episode: NEXT }))
     make()
     expect(controller.snapshot().phase).toBe('idle')
     controller.begin({})
@@ -188,7 +191,7 @@ describe('snapshot', () => {
     expect(controller.snapshot().phase).toBe('playing')
     vid.fire('ended')
     expect(controller.snapshot().phase).toBe('ended')
-    controller.configure({ saving: true, reportFailure: undefined, next: true })
+    controller.configure({ saving: true, reportFailure: undefined, upNext: true })
     expect(controller.snapshot().phase).toBe('upnext')
     controller.declineNext()
     expect(controller.snapshot().phase).toBe('ended')
@@ -196,6 +199,38 @@ describe('snapshot', () => {
     void controller.play('user') // played again: the next end offers it again
     vid.fire('ended')
     expect(controller.snapshot().phase).toBe('upnext')
+  })
+})
+
+describe('the end of the file', () => {
+  const ended = async (res: object, upNext = true) => {
+    fetch.mockResolvedValue(answer('/a.m3u8', res))
+    make()
+    controller.configure({ saving: true, reportFailure: undefined, upNext })
+    controller.begin({})
+    await flush()
+    vid.fire('loadeddata')
+    void controller.play('user')
+    vid.fire('ended')
+    return controller.snapshot()
+  }
+
+  it('offers the next episode that moss names, with the episodes it skipped', async () => {
+    expect(await ended({ next_episode: { ...NEXT, skipped: [MISSING] } })).toMatchObject({ phase: 'upnext', next: { id: 'e5', skipped: [MISSING] } })
+  })
+
+  it('says that the next episode is not in the library when moss names none to play', async () => {
+    expect(await ended({ next_missing: MISSING })).toMatchObject({ phase: 'missing', nextMissing: MISSING })
+    controller.declineNext()
+    expect(controller.snapshot().phase).toBe('ended')
+  })
+
+  it('offers nothing after the last episode, or in a room', async () => {
+    expect((await ended({})).phase).toBe('ended')
+    controller.dispose()
+    expect((await ended({ next_episode: NEXT, next_missing: MISSING }, false)).phase).toBe('ended')
+    controller.dispose()
+    expect((await ended({ next_missing: MISSING }, false)).phase).toBe('ended')
   })
 })
 
@@ -280,7 +315,7 @@ describe('the stream', () => {
     const report = vi.fn()
     fetch.mockRejectedValueOnce(new ApiError(503, 'source_unavailable', 'gone', { reason: 'engine_stopped' }))
     make()
-    controller.configure({ saving: true, reportFailure: report, next: false })
+    controller.configure({ saving: true, reportFailure: report, upNext: false })
     controller.begin({})
     await flush()
     const text = "The download engine that streams this episode isn't running. Try again after kownip restarts."

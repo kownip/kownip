@@ -7,6 +7,7 @@ import { mediaFailure, type PlaybackFailure } from '../mediaError'
 import { PREPARING_TEXT, PrepareAborted, PrepareTimeout, startWhenPrepared } from '../preparing'
 import { isSourceUnavailable, sourceUnavailableText, type ItemKind } from '../sourceUnavailable'
 import { absoluteSegments, type SubtitleSegments } from '../subtitles/feed'
+import type { NextEpisode, SkippedEpisode } from '../upNext'
 import { sampleScrim } from './scrimSampler'
 import { seekTo } from '../time'
 import type { Origin, RoomSync } from '../transport'
@@ -15,7 +16,7 @@ const SAVE_EVERY = 10 // seconds of played time between two saves
 const SEEK_SAVE_MS = 400 // a seek is saved once no other follows it for this long (a held arrow key, a drag)
 const MAX_STEP = 5 // seconds; a larger move between two timeupdates is not play
 
-export type Phase = 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'upnext'
+export type Phase = 'idle' | 'loading' | 'playing' | 'paused' | 'ended' | 'upnext' | 'missing'
 
 /** What a stream is asked for: a new quality, audio or burned-in track is a new stream; a text track only swaps the subtitle. */
 export interface Choice { quality: Quality; subtitle: SubtitlePick | undefined; audio: string | undefined }
@@ -42,6 +43,9 @@ export interface PlayerState {
   /** The number of `playing` events: the picture moved. */
   readonly rolls: number
   readonly ended: boolean
+  /** The episode moss says follows, and when there is none, the first later one that has no file. */
+  readonly next: NextEpisode | null
+  readonly nextMissing: SkippedEpisode | null
   /** The viewer turned the next episode down; the next play clears it. */
   readonly nextDeclined: boolean
   readonly volume: number
@@ -86,8 +90,8 @@ export interface PlayerOptions {
 
 const MEDIA_EVENTS = ['loadedmetadata', 'timeupdate', 'loadeddata', 'play', 'pause', 'ended', 'volumechange', 'waiting', 'seeking', 'seeked', 'playing', 'canplay', 'error'] as const
 
-const phaseOf = (s: Omit<PlayerState, 'phase'>, src: string | undefined, next: boolean): Phase =>
-  !src ? 'idle' : !s.started ? 'loading' : s.ended ? (next && !s.nextDeclined ? 'upnext' : 'ended') : s.playing ? 'playing' : 'paused'
+const phaseOf = (s: Omit<PlayerState, 'phase'>, src: string | undefined, upNext: boolean): Phase =>
+  !src ? 'idle' : !s.started ? 'loading' : s.ended ? (upNext && !s.nextDeclined ? (s.next ? 'upnext' : s.nextMissing ? 'missing' : 'ended') : 'ended') : s.playing ? 'playing' : 'paused'
 
 export class PlayerController implements EventListenerObject {
   private el: HTMLVideoElement | null = null
@@ -109,14 +113,14 @@ export class PlayerController implements EventListenerObject {
   private stopRequest: AbortController | null = null
   private wantSub: number | undefined // the track the viewer picked, to tell when moss chose another
   private wantAudio: number | undefined
-  private next = false // an episode follows
+  private upNext = false // the end of the file offers the next episode here (not in a room)
   private reportFailure: ((reason: string) => void) | undefined
   private scrimHost: HTMLElement | null = null
   private stopScrim: (() => void) | null = null
 
   constructor(private readonly options: PlayerOptions) {
     this.state = {
-      phase: 'idle', playing: false, waiting: true, seeking: false, started: false, rolls: 0, ended: false, nextDeclined: false, volume: 1, muted: false, failed: undefined,
+      phase: 'idle', playing: false, waiting: true, seeking: false, started: false, rolls: 0, ended: false, next: null, nextMissing: null, nextDeclined: false, volume: 1, muted: false, failed: undefined,
       preparing: false, choice: { quality: 'original', subtitle: options.subtitle, audio: undefined }, noOriginal: false, stream: undefined, activeAudio: 0, subtitle: null, activeSub: 0,
     }
   }
@@ -138,7 +142,7 @@ export class PlayerController implements EventListenerObject {
 
   private set(patch: Partial<PlayerState>): void {
     const next = { ...this.state, ...patch }
-    next.phase = phaseOf(next, this.src, this.next)
+    next.phase = phaseOf(next, this.src, this.upNext)
     if ((Object.keys(next) as (keyof PlayerState)[]).every((k) => next[k] === this.state[k])) return
     this.state = next
     this.emit()
@@ -308,6 +312,8 @@ export class PlayerController implements EventListenerObject {
       stream: { mode: res.mode, reason: res.transcode_reason, processing: res.processing },
       subtitle: !s ? null : s.segments ? { format: s.format, segments: absoluteSegments(s.segments, base) } : { format: s.format, url: s.url === undefined ? undefined : `${base}${s.url}` },
       activeSub: shown,
+      next: res.next_episode,
+      nextMissing: res.next_missing ?? null,
     })
     if (restream) this.load(`${base}${res.url}`, !!was) // a new stream supersedes the error on the old one
   }
@@ -461,12 +467,12 @@ export class PlayerController implements EventListenerObject {
   }
 
   /** What the page knows: whether progress is saved (not on a room pass), where a room hears that this player cannot
-      play, and whether an episode follows (the end of the file then offers it). */
-  configure(c: { saving: boolean; reportFailure: ((reason: string) => void) | undefined; next: boolean }): void {
+      play, and whether the end of the file offers the next episode here. */
+  configure(c: { saving: boolean; reportFailure: ((reason: string) => void) | undefined; upNext: boolean }): void {
     this.saving = c.saving
     this.reportFailure = c.reportFailure
-    if (c.next === this.next) return
-    this.next = c.next
+    if (c.upNext === this.upNext) return
+    this.upNext = c.upNext
     this.set({})
   }
 

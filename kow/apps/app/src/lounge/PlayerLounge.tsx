@@ -91,7 +91,7 @@ function JoinPrompt({ lounge }: { lounge: Lounge }) {
 }
 
 /** The next episode starts in a few seconds. Anyone sees it; only who may control playback can answer. */
-function NextPrompt({ lounge }: { lounge: Lounge }) {
+function NextPrompt({ lounge, note }: { lounge: Lounge; note?: string }) {
   const room = lounge.room!
   const me = findMe(lounge.members, lounge.memberId)
   const [secs, setSecs] = useState(() => upNextSeconds(room, lounge.serverNow()) ?? 0)
@@ -104,6 +104,7 @@ function NextPrompt({ lounge }: { lounge: Lounge }) {
   const may = canControl(room, me)
   return (
     <div className="kow-glass kow-glass--sheet pl-prompt" data-material="sheet" role="alertdialog" aria-label="Up next">
+      {note && <p>{note}</p>}
       <p>Next episode in {secs} s.</p>
       <div className="pl-prompt-row">
         <button type="button" className="btn primary" disabled={!may} title={may ? undefined : 'Only the host can do this'} onClick={() => lounge.send({ t: 'next_now' })}>Play now</button>
@@ -173,7 +174,7 @@ function SharePrompt({ lounge }: { lounge: Lounge }) {
 }
 
 /** Prompts one at a time. Share and join questions go to the host or acting host; Up Next, catching up and drift go to everyone. */
-export function PromptQueue({ lounge }: { lounge: Lounge }) {
+export function PromptQueue({ lounge, upNextNote }: { lounge: Lounge; upNextNote?: string }) {
   const me = findMe(lounge.members, lounge.memberId)
   const like = !!lounge.room && isHostLike(lounge.room, me)
   const everyone: PromptKind[] = ['drift', 'next', 'catchup']
@@ -183,7 +184,7 @@ export function PromptQueue({ lounge }: { lounge: Lounge }) {
     catchUp: me?.gate === 'catch_up',
   }).filter((k) => everyone.includes(k) || like)
   const first = queue[0]
-  if (first === 'next') return <NextPrompt lounge={lounge} />
+  if (first === 'next') return <NextPrompt lounge={lounge} note={upNextNote} />
   if (first === 'catchup') return <CatchUpPrompt lounge={lounge} />
   if (first === 'share') return <SharePrompt lounge={lounge} />
   if (first === 'join') return <JoinPrompt lounge={lounge} />
@@ -206,7 +207,8 @@ function WaitingScreen({ lounge }: { lounge: Lounge }) {
 }
 
 /** Everything the room puts over the picture. Renders nothing when there is no room. */
-export function PlayerLounge() {
+/** `upNextNote`: which episodes before the room's next one are not in the library, from the stream's answer. */
+export function PlayerLounge({ upNextNote }: { upNextNote?: string }) {
   const lounge = useLounge()
   if (!lounge) return null
   if (lounge.pending) return <div className="kow-glass kow-glass--sheet pl-waiting" data-material="sheet" role="status"><p>Waiting for the host to share this title with you.</p></div>
@@ -215,7 +217,7 @@ export function PlayerLounge() {
     <>
       <Notices />
       {lounge.room.phase === 'waiting' && <WaitingScreen lounge={lounge} />}
-      <PromptQueue lounge={lounge} />
+      <PromptQueue lounge={lounge} upNextNote={upNextNote} />
       {(lounge.mutedFallback || lounge.cannotSync) && (
         <button type="button" className="kow-glass kow-glass--toast pl-tap" data-material="toast" onClick={lounge.userGesture}>
           {lounge.cannotSync ? 'Tap to sync with the room' : 'Tap to unmute'}

@@ -8,9 +8,9 @@ import { PROFILE, QUALITIES, requestPlayback, saveProgress, saveSubtitle, saveIt
 import { audioChoices, subtitleChoices } from '../title/specs'
 
 import { OpenItemContext, PlayContext, PlayLoadingContext, useRawPlay, type PlayFn } from './context'
-import { findNext } from './upNext'
+import { nextUpOf } from './upNext'
 import { watchChanged } from '../changed'
-import { UpNextPrompt } from './UpNextPrompt'
+import { MissingNextPrompt, UpNextPrompt } from './UpNextPrompt'
 import { clampBox, heightOf, sizeIndex, sizes, type Box } from './mini'
 import { PlayerController } from './controller/PlayerController'
 import { PREPARING_TEXT } from './preparing'
@@ -26,7 +26,7 @@ import { RoomClock } from '../lounge/RoomClock'
 import { canControl, findMe, sameId } from '../lounge/roster'
 import { MemberStrip, PlayerLounge } from '../lounge/PlayerLounge'
 import { useRoomPresence } from '../lounge/presence'
-import { filesQuery, itemAudioKeys, itemAudioQuery, itemSubtitleKeys, itemSubtitleQuery, progressKeys, seriesProgressKeys } from '../queries/titles'
+import { filesQuery, itemAudioKeys, itemAudioQuery, itemSubtitleKeys, itemSubtitleQuery, progressKeys, seriesProgressKeys, seriesQuery } from '../queries/titles'
 import './PlayerHost.css'
 
 const IDLE_MS = 3000
@@ -316,12 +316,12 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   // Outside a Lounge Room an episode that ends offers the next one (in a room, moss runs Up Next).
   const playTitle = useRawPlay()
   const solo = !(driven && lounge?.room)
-  const nextUp = useQuery({ queryKey: ['next-episode', session.id], queryFn: () => findNext(session.id), enabled: solo, staleTime: 60_000 })
+  const series = useQuery(seriesQuery(solo ? snap.next?.series_id : undefined))
+  const nextUp = snap.next ? nextUpOf(snap.next, series.data?.title) : undefined
   const saving = !lounge?.passOnly
   const reportFailure = lounge?.reportFailure
-  const next = solo && !!nextUp.data
-  useEffect(() => { controller.configure({ saving, reportFailure, next }) }, [controller, saving, reportFailure, next])
-  const playNext = () => { const n = nextUp.data; if (n) { controller.save(); playTitle({ id: n.id, title: n.title, sub: n.sub }) } }
+  useEffect(() => { controller.configure({ saving, reportFailure, upNext: solo }) }, [controller, saving, reportFailure, solo])
+  const playNext = () => { if (nextUp) { controller.save(); playTitle({ id: nextUp.id, title: nextUp.title, sub: nextUp.sub }) } }
   const loading = !started && !failed
   const tellLoading = useEffectEvent(onLoading)
   useEffect(() => { tellLoading(loading); return () => tellLoading(false) }, [loading])
@@ -656,8 +656,9 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
                 drawn only when a screen is found. */}
             {phone && cast.can && <Btn label={cast.airplay ? 'AirPlay' : 'Cast'} className="pl-cast" on={cast.wireless} onClick={cast.open}><CastIcon /></Btn>}
           </div>
-          {driven && <PlayerLounge />}
-          {snap.phase === 'upnext' && nextUp.data && <UpNextPrompt key={nextUp.data.id} next={nextUp.data} onPlay={playNext} onCancel={() => controller.declineNext()} />}
+          {driven && <PlayerLounge upNextNote={snap.next && sameId(lounge?.room?.up_next?.item_id, snap.next.id) ? nextUp?.note : undefined} />}
+          {snap.phase === 'upnext' && nextUp && <UpNextPrompt key={nextUp.id} next={nextUp} onPlay={playNext} onCancel={() => controller.declineNext()} />}
+          {snap.phase === 'missing' && snap.nextMissing && <MissingNextPrompt episode={snap.nextMissing} onClose={() => controller.declineNext()} />}
 
           {hud && (
             <div className="kow-glass kow-glass--toast pl-hud" data-material="toast" data-done={hud.done || undefined} aria-hidden="true">

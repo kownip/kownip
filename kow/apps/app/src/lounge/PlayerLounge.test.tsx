@@ -237,6 +237,14 @@ test('up next: the buttons are off for a member when only the host controls play
   expect((screen.getByRole('button', { name: 'Play now' }) as HTMLButtonElement).disabled).toBe(false)
 })
 
+test('the room card says which episodes are not in the library, and keeps its text and countdown without a note', () => {
+  const l = room({}, { phase: 'ended', host: 'u2', ...upNext(10_000) })
+  const { rerender } = render(<PromptQueue lounge={l} upNextNote="S1 E4 is not in your library. Up next: S1 E5." />)
+  expect(screen.getByRole('alertdialog', { name: 'Up next' })).toHaveTextContent('S1 E4 is not in your library. Up next: S1 E5.Next episode in')
+  rerender(<PromptQueue lounge={l} />)
+  expect(screen.getByRole('alertdialog', { name: 'Up next' }).querySelectorAll('p')).toHaveLength(1)
+})
+
 test('a room with no countdown shows no up next prompt', () => {
   render(<PromptQueue lounge={room({}, { phase: 'ended', up_next: { item_id: 'm2' } })} />)
   expect(screen.queryByRole('alertdialog', { name: 'Up next' })).toBeNull()

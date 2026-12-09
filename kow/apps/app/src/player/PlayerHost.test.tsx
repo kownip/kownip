@@ -2,7 +2,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, useLocation } from 'react-router'
-import { findNext } from './upNext'
 import { PlayerProvider } from './PlayerHost'
 import { attachPlayback } from './engine'
 import { loadItemAudio, loadSubtitle, requestPlayback } from '../title/playback'
@@ -19,15 +18,19 @@ vi.mock('../lounge/session', async (importOriginal) => {
   return { ...real, useLoungeSession: () => ({ ...real.useLoungeSession(), farewell: farewellState.text }) }
 })
 vi.mock('./engine', async (importOriginal) => ({ ...(await importOriginal<typeof import('./engine')>()), attachPlayback: vi.fn(() => () => {}) }))
-vi.mock('../queries/titleCalls', () => ({ loadFiles: vi.fn(async () => ({ files: [] })) }))
-vi.mock('./upNext', () => ({ findNext: vi.fn(async () => null) }))
+vi.mock('../queries/titleCalls', () => ({ loadFiles: vi.fn(async () => ({ files: [] })), loadSeries: vi.fn(async () => ({ title: 'Show' })) }))
 vi.mock('../title/playback', async (importOriginal) => ({
   ...(await importOriginal<typeof import('../title/playback')>()),
-  requestPlayback: vi.fn(async () => ({ url: '/stream/a.m3u8', mode: 'remux', tracks: { audio: 1 } })),
+  requestPlayback: vi.fn(async () => ({ url: '/stream/a.m3u8', mode: 'remux', tracks: { audio: 1 }, next_episode: null, next_missing: null })),
   loadSubtitle: vi.fn(async () => null),
   loadItemAudio: vi.fn(async () => null),
   saveProgress: vi.fn(async () => ({})),
 }))
+
+const NEXT = { id: 'e2', series_id: 's1', season_id: 'z1', season_number: 1, number: 2, title: 'Two' }
+const MISSING = { id: 'e4', season_number: 1, number: 4, title: 'Four' }
+/** What moss says with the stream of every item this test plays. */
+const answerWith = (more: object) => vi.mocked(requestPlayback).mockImplementation(async () => ({ url: '/stream/a.m3u8', mode: 'remux', tracks: { audio: 1 }, next_episode: null, next_missing: null, ...more }) as never)
 
 // The timings of PlayerHost.tsx: TURN_MS 1100, then CLOSE_MS + 300 (220 + 300), then FADE_MS 220.
 const TURN_MS = 1100, CLOSE_MS = 220, FADE_MS = 220
@@ -130,6 +133,7 @@ beforeEach(() => {
   vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
   vi.mocked(attachPlayback).mockClear()
   vi.mocked(requestPlayback).mockClear()
+  answerWith({})
 })
 afterEach(() => {
   cleanup()
@@ -356,7 +360,7 @@ describe('PlayerHost', () => {
   })
 
   it('an episode that ends offers the next one: Play now opens it in place, and Esc then leaves the player in one step', async () => {
-    vi.mocked(findNext).mockImplementation(async (id) => (id === 'e1' ? { id: 'e2', title: 'Two', sub: 'Show · S1 E2' } : null))
+    answerWith({ next_episode: NEXT })
     await opened('/watch/e1?title=One', null, ['/title/s1'])
     await fire(video(), 'ended')
     const prompt = screen.getByRole('alertdialog', { name: 'Up next' })
@@ -371,7 +375,7 @@ describe('PlayerHost', () => {
   })
 
   it('the next episode starts by itself after the countdown; Cancel keeps the player where it is', async () => {
-    vi.mocked(findNext).mockImplementation(async (id) => (id === 'e1' ? { id: 'e2', title: 'Two', sub: '' } : null))
+    answerWith({ next_episode: NEXT })
     await opened('/watch/e1?title=One')
     await fire(video(), 'ended')
     fireEvent.click(within(screen.getByRole('alertdialog', { name: 'Up next' })).getByRole('button', { name: 'Cancel' }))
@@ -385,6 +389,26 @@ describe('PlayerHost', () => {
     // The countdown is a 1 s interval: step in seconds (1 ms steps over 10 s are slow enough to time out in the full run).
     for (let i = 0; i < 10; i++) await act(() => vi.advanceTimersByTimeAsync(1000))
     expect(screen.getByTestId('where')).toHaveTextContent('/watch/e2')
+  })
+
+  it('the card says which episodes are not in the library, then counts down to the next one', async () => {
+    answerWith({ next_episode: { ...NEXT, number: 5, skipped: [MISSING] } })
+    await opened('/watch/e1?title=One')
+    await fire(video(), 'ended')
+    expect(screen.getByRole('alertdialog', { name: 'Up next' })).toHaveTextContent('S1 E4 is not in your library. Up next: S1 E5.Next episode in 10 s: Two')
+  })
+
+  it('with no episode to play, a missing one is said, and nothing counts down or starts', async () => {
+    answerWith({ next_missing: MISSING })
+    await opened('/watch/e1?title=One')
+    await fire(video(), 'ended')
+    const card = screen.getByRole('alertdialog', { name: 'Next episode' })
+    expect(card).toHaveTextContent('The next episode, S1 E4, is not in your library.')
+    await act(() => vi.advanceTimersByTimeAsync(30_000))
+    expect(screen.getByTestId('where')).toHaveTextContent('/watch/e1')
+    expect(screen.getByRole('alertdialog', { name: 'Next episode' })).toBe(card)
+    fireEvent.click(within(card).getByRole('button', { name: 'Close' }))
+    expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 
   it('a movie, or the last episode, shows no prompt at the end', async () => {
