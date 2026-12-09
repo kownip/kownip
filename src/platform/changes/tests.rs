@@ -83,3 +83,79 @@ async fn a_clone_of_the_database_publishes_on_the_same_bus() {
         vec![(Kind::Grab, "g1")]
     );
 }
+
+#[test]
+fn server_kinds_reach_no_client() {
+    for change in [
+        Change::tree(),
+        Change::access(),
+        Change::key_revoked("k1"),
+        Change::scanned("lib1"),
+    ] {
+        assert!(!change.audience.reaches("root", true), "{change:?}");
+        assert!(!change.audience.reaches("u1", false), "{change:?}");
+    }
+}
+
+/// A listener on `kinds` that counts its runs and wakes `ran` on each.
+fn counting(
+    bus: &Bus,
+    kinds: &'static [Kind],
+    background: &crate::platform::background::Background,
+) -> (
+    Arc<std::sync::atomic::AtomicUsize>,
+    Arc<tokio::sync::Notify>,
+) {
+    let count = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let ran = Arc::new(tokio::sync::Notify::new());
+    let (c, r) = (Arc::clone(&count), Arc::clone(&ran));
+    listen(
+        bus,
+        kinds,
+        background,
+        "test.listener",
+        Arc::new(move || {
+            c.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            r.notify_one();
+        }),
+    );
+    (count, ran)
+}
+
+#[tokio::test]
+async fn a_listener_runs_on_its_kinds_only() {
+    let bus = Bus::new();
+    let background = crate::platform::background::Background::new();
+    let (count, ran) = counting(&bus, &[Kind::Tree, Kind::Scanned], &background);
+    bus.publish(vec![Change::job("j1"), Change::access()]);
+    bus.publish(vec![Change::scanned("lib1"), Change::tree()]);
+    ran.notified().await;
+    // The batches are read in order: the first ran nothing, the second once.
+    bus.publish(vec![Change::tree()]);
+    ran.notified().await;
+    assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 2);
+    background.close(std::time::Duration::from_secs(1)).await;
+}
+
+#[tokio::test]
+async fn a_listener_that_fell_behind_runs_anyway() {
+    let bus = Bus::with_backlog(1);
+    let background = crate::platform::background::Background::new();
+    let (count, ran) = counting(&bus, &[Kind::Tree], &background);
+    // The listener has not run yet (one thread): two batches it does not
+    // listen for overflow its ring of one, so it may have missed a tree.
+    bus.publish(vec![Change::job("j1")]);
+    bus.publish(vec![Change::job("j2")]);
+    ran.notified().await;
+    assert_eq!(count.load(std::sync::atomic::Ordering::SeqCst), 1);
+    background.close(std::time::Duration::from_secs(1)).await;
+}
+
+#[tokio::test]
+async fn a_listener_stops_with_its_background() {
+    let bus = Bus::new();
+    let background = crate::platform::background::Background::new();
+    counting(&bus, &[Kind::Tree], &background);
+    let left = background.close(std::time::Duration::from_secs(5)).await;
+    assert!(left.is_empty(), "still running: {left:?}");
+}

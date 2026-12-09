@@ -35,6 +35,18 @@ pub enum Kind {
     Grab,
     /// A request: made, a state, scope or search change.
     Request,
+    /// Server only: a file may have moved in the export tree (a library
+    /// made, renamed or deleted; a file saved, renamed, moved, removed or
+    /// restored; a title deleted).
+    Tree,
+    /// Server only: which libraries a user may see may have changed (a role
+    /// deleted, a user's roles or a library's grants replaced, a user's
+    /// admin or disabled flag). The id is empty.
+    Access,
+    /// Server only: an access key was revoked; the id is the key.
+    KeyRevoked,
+    /// Server only: a library scan finished; the id is the library.
+    Scanned,
 }
 
 impl Kind {
@@ -44,6 +56,10 @@ impl Kind {
             Kind::Job => "job",
             Kind::Grab => "grab",
             Kind::Request => "request",
+            Kind::Tree => "tree",
+            Kind::Access => "access",
+            Kind::KeyRevoked => "key_revoked",
+            Kind::Scanned => "scanned",
         }
     }
 }
@@ -55,16 +71,18 @@ pub enum Audience {
     Admins,
     /// Administrators and the user who owns the row.
     Owner(String),
+    /// No client: only listeners inside the server ([`listen`]).
+    Server,
 }
 
 impl Audience {
     /// Whether a user (`user_id`, administrator or not) may hear of it.
     pub fn reaches(&self, user_id: &str, is_admin: bool) -> bool {
-        is_admin
-            || match self {
-                Audience::Admins => false,
-                Audience::Owner(owner) => owner == user_id,
-            }
+        match self {
+            Audience::Admins => is_admin,
+            Audience::Owner(owner) => is_admin || owner == user_id,
+            Audience::Server => false,
+        }
     }
 }
 
@@ -106,6 +124,69 @@ impl Change {
             audience: Audience::Owner(user_id.into()),
         }
     }
+}
+
+impl Change {
+    fn server(kind: Kind, id: impl Into<String>) -> Change {
+        Change {
+            kind,
+            id: id.into(),
+            audience: Audience::Server,
+        }
+    }
+
+    /// The export tree may have changed.
+    pub fn tree() -> Change {
+        Change::server(Kind::Tree, "")
+    }
+
+    /// Which libraries a user may see may have changed.
+    pub fn access() -> Change {
+        Change::server(Kind::Access, "")
+    }
+
+    /// Access key `id` was revoked.
+    pub fn key_revoked(id: impl Into<String>) -> Change {
+        Change::server(Kind::KeyRevoked, id)
+    }
+
+    /// The scan of library `id` finished.
+    pub fn scanned(id: impl Into<String>) -> Change {
+        Change::server(Kind::Scanned, id)
+    }
+}
+
+/// What a listener runs. It must be cheap and must not block: a hook that
+/// needs work wakes a task (`Notify::notify_one`) and returns.
+pub type Hook = Arc<dyn Fn() + Send + Sync>;
+
+/// Runs `hook` after each batch that holds a change of one of `kinds`, on a
+/// task of `background` named `name`, until `background` is cancelled. A
+/// listener that fell behind may have missed such a change, so it runs
+/// `hook` then too. It hears every batch published after this call returns.
+pub fn listen(
+    bus: &Bus,
+    kinds: &'static [Kind],
+    background: &crate::platform::background::Background,
+    name: &'static str,
+    hook: Hook,
+) {
+    let mut rx = bus.subscribe();
+    let token = background.token();
+    background.spawn(name, async move {
+        loop {
+            let batch = tokio::select! {
+                _ = token.cancelled() => return,
+                batch = rx.recv() => batch,
+            };
+            match batch {
+                Ok(batch) if batch.iter().any(|c| kinds.contains(&c.kind)) => hook(),
+                Ok(_) => {}
+                Err(broadcast::error::RecvError::Lagged(_)) => hook(),
+                Err(broadcast::error::RecvError::Closed) => return,
+            }
+        }
+    });
 }
 
 /// The changes of one commit, each once, in the order first recorded.

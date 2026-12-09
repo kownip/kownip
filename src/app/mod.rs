@@ -24,6 +24,7 @@ use crate::catalog::Store;
 use crate::metadata;
 use crate::metadata::tmdb;
 use crate::platform::background::Background;
+use crate::platform::changes;
 use crate::platform::config::{self, Config, SettingValue};
 use crate::platform::db::{self, Db};
 use crate::platform::http::client_addr::{self, TrustedProxies};
@@ -883,13 +884,22 @@ impl App {
             )
             .with_access(Arc::clone(&access_service) as Arc<dyn crate::platform::identity::Access>),
         );
-        store.on_tree_change(export_strm.waker());
+        // The export syncs after a tree change, a change of which libraries
+        // a user may see (what the export key's user sees), a scan, and a
+        // revoked key (its `.strm` files must stop pointing at it).
+        changes::listen(
+            database.changes(),
+            &[
+                changes::Kind::Tree,
+                changes::Kind::Access,
+                changes::Kind::Scanned,
+                changes::Kind::KeyRevoked,
+            ],
+            &background,
+            "export.strm.changes",
+            export_strm.waker(),
+        );
         let webdav = Arc::new(crate::export::dav::Switch::new(cfg.export_webdav_enabled));
-        // A change of which libraries a user may see can change what the
-        // export key's user sees.
-        access_service.store().on_change(export_strm.waker());
-        user_service.on_access_change(export_strm.waker());
-        scanner.add_after_scan(export_strm.waker());
         // The NFS export; a tree or access change makes it read the catalog
         // again. It starts listening once the timers' registry exists.
         let nfs = Arc::new(
@@ -908,9 +918,17 @@ impl App {
                 &cfg.data_dir,
             ),
         );
-        store.on_tree_change(nfs.change_hook());
-        access_service.store().on_change(nfs.change_hook());
-        user_service.on_access_change(nfs.change_hook());
+        changes::listen(
+            database.changes(),
+            &[
+                changes::Kind::Tree,
+                changes::Kind::Access,
+                changes::Kind::KeyRevoked,
+            ],
+            &background,
+            "export.nfs.changes",
+            nfs.change_hook(),
+        );
         if let Err(e) = crate::export::strm::register(&scheduler, &export_strm) {
             return Err(fail_engine(
                 e.to_string(),
@@ -947,7 +965,13 @@ impl App {
         let health_wake = Arc::new(tokio::sync::Notify::new());
         {
             let wake = Arc::clone(&health_wake);
-            scanner.add_after_scan(Arc::new(move || wake.notify_one()));
+            changes::listen(
+                database.changes(),
+                &[changes::Kind::Scanned],
+                &background,
+                "usenet.health.scanned",
+                Arc::new(move || wake.notify_one()),
+            );
         }
 
         if let Err(e) = crate::admin::titles::moving::register(
@@ -1033,7 +1057,13 @@ impl App {
             let scanned = Arc::new(tokio::sync::Notify::new());
             {
                 let scanned = Arc::clone(&scanned);
-                scanner.add_after_scan(Arc::new(move || scanned.notify_one()));
+                changes::listen(
+                    database.changes(),
+                    &[changes::Kind::Scanned],
+                    &background,
+                    "segments.scanned",
+                    Arc::new(move || scanned.notify_one()),
+                );
             }
             t.start_timed(
                 crate::schedule::Live::new(schedule, Arc::clone(&server_zone)),

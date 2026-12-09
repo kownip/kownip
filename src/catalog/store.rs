@@ -75,10 +75,6 @@ pub struct Store {
     pub(crate) db: Db,
     pub(crate) index: Option<Arc<dyn Indexer>>,
     clock: Option<Arc<dyn Fn() -> i64 + Send + Sync>>,
-    /// Run after a change that can move a file in the export tree (a library
-    /// made, renamed or deleted; a file saved, renamed, moved, removed or
-    /// restored; a title deleted). Shared by every clone.
-    tree_changed: Arc<crate::platform::hooks::Hooks>,
 }
 
 impl Store {
@@ -88,19 +84,16 @@ impl Store {
             db,
             index: None,
             clock: None,
-            tree_changed: Arc::default(),
         }
     }
 
-    /// Runs `hook` after each change that can move a file in the export tree
-    /// ([`crate::export::tree`]): the `.strm` export wakes on it.
-    pub fn on_tree_change(&self, hook: crate::platform::hooks::Hook) {
-        self.tree_changed.add(hook);
-    }
-
-    /// Runs the tree-change hooks; called after the change is committed.
+    /// Announces that a file may have moved in the export tree
+    /// ([`crate::export::tree`]): a library made, renamed or deleted; a file
+    /// saved, renamed, moved, removed or restored; a title deleted. Called
+    /// after the change is committed; the exports listen for it.
     pub(crate) fn tree_changed(&self) {
-        self.tree_changed.fire();
+        self.db
+            .announce(vec![crate::platform::changes::Change::tree()]);
     }
 
     /// Replaces the wall clock, as Go's unexported `Store.now` field let its

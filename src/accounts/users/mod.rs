@@ -379,24 +379,12 @@ impl UserFlag {
 #[derive(Clone)]
 pub struct Store {
     db: Db,
-    /// Run after a change that can change which libraries a user may see.
-    access_changed: std::sync::Arc<crate::platform::hooks::Hooks>,
 }
 
 impl Store {
     /// A store over `db`.
     pub fn new(db: Db) -> Store {
-        Store {
-            db,
-            access_changed: std::sync::Arc::default(),
-        }
-    }
-
-    /// Runs `hook` after each committed change that can change which
-    /// libraries a user may see: the admin or the disabled flag. The `.strm`
-    /// export wakes on it.
-    pub fn on_access_change(&self, hook: crate::platform::hooks::Hook) {
-        self.access_changed.add(hook);
+        Store { db }
     }
 
     /// Inserts `user` and its password hash in one transaction, so a user never
@@ -663,7 +651,10 @@ impl Store {
         if n == 0 {
             return Err(Error::NotFound);
         }
-        self.access_changed.fire();
+        // The admin or the disabled flag can change which libraries the user
+        // may see; the exports listen for it.
+        self.db
+            .announce(vec![crate::platform::changes::Change::access()]);
         Ok(())
     }
 
@@ -1159,12 +1150,6 @@ impl Service {
         let result = self.store.set_password_hash(id, &hash).await;
         self.evict_user(id);
         result
-    }
-
-    /// Runs `hook` after each change of a user's admin or disabled flag
-    /// (see [`Store::on_access_change`]).
-    pub fn on_access_change(&self, hook: crate::platform::hooks::Hook) {
-        self.store.on_access_change(hook);
     }
 
     /// Sets the admin flag of `id` through [`Service::update`]: the last

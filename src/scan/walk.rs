@@ -203,7 +203,14 @@ pub(crate) async fn walk(
         .touch_scan(&lib.id, now)
         .await
         .map_err(|e| TaskFailure::plain(format!("scan: {e}")))?;
-    scanner.after_scan.fire();
+    // The Usenet health check seeds new files, the `.strm` export syncs and
+    // detection plans on it.
+    scanner
+        .store
+        .db
+        .announce(vec![crate::platform::changes::Change::scanned(
+            lib.id.as_str(),
+        )]);
     let result = walker.state.result.clone();
     walker
         .rt

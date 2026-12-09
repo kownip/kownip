@@ -25,9 +25,9 @@ use tokio::sync::Notify;
 
 use crate::admin::schedules::{Registry, RunError, RunStatus};
 use crate::admin::settings::workdir::{canonical_dir, contains, resolve_dir, LibraryRoots};
+use crate::platform::changes::Hook;
 use crate::platform::config::{Config, Resolved};
 use crate::platform::db::Db;
-use crate::platform::hooks::Hook;
 use crate::platform::identity;
 use crate::platform::tasks::{self, Job, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure};
 use crate::platform::timer::{First, Timer, When};

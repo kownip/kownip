@@ -1038,9 +1038,6 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
             .with_opener(Arc::clone(&app.opener))
             .with_webdav(Arc::clone(&app.webdav)),
     );
-    // A revoked key's .strm files must stop pointing at it.
-    exports.keys().on_revoke(app.export_strm.waker());
-    exports.keys().on_revoke(app.nfs.change_hook());
 
     // The streams section: the session registry and the saved positions.
     let names = {
