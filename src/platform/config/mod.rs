@@ -55,6 +55,10 @@ pub const DEFAULT_TMDB_BURST: i64 = 40;
 /// Percent of the rate background tasks may use (KOWNIP_METADATA_TMDB_TASK_SHARE).
 pub const DEFAULT_TMDB_TASK_SHARE: i64 = 80;
 
+/// The memory vod may keep parsed media files in, in bytes
+/// (KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES): 1 GiB.
+pub const DEFAULT_MEDIA_CACHE_BYTES: i64 = 1 << 30;
+
 /// The stored log's size cap in MB (KOWNIP_LOGS_MAX_SIZE_MB).
 pub const DEFAULT_LOGS_MAX_SIZE_MB: i64 = 256;
 /// How long debug and trace rows are kept (KOWNIP_LOGS_MAX_AGE_LOW).
@@ -215,6 +219,9 @@ pub struct Config {
     pub transcode_work_dir: String,
     /// KOWNIP_TRANSCODE_CACHE_BYTES. Zero means vod's default.
     pub transcode_cache_bytes: i64,
+    /// KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES, writable, read at start: the byte cap
+    /// of vod's parsed-media cache. At least 1.
+    pub media_cache_bytes: i64,
     /// KOWNIP_TRANSCODE_MAX_CONCURRENT. Zero means unlimited.
     pub transcode_max_concurrent: i64,
     /// KOWNIP_TRANSCODE_HWACCEL: "none" (default) or one backend name.
@@ -428,6 +435,7 @@ impl Default for Config {
             ffmpeg_explicit: false,
             transcode_work_dir: String::new(),
             transcode_cache_bytes: 0,
+            media_cache_bytes: DEFAULT_MEDIA_CACHE_BYTES,
             transcode_max_concurrent: 0,
             hw_accel: String::new(),
             hw_accel_device: String::new(),
@@ -611,6 +619,7 @@ pub fn load_with(env: &dyn Env) -> Result<Config, Error> {
         "KOWNIP_SERVER_TLS_CERT",
         "KOWNIP_SERVER_TLS_KEY",
         "KOWNIP_SERVER_TLS_REDIRECT",
+        "KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES",
     ] {
         if let Some(raw) = non_empty(env, key) {
             let value = lookup_setting(key)
@@ -1462,6 +1471,7 @@ pub(crate) fn config_value(cfg: &Config, key: &str) -> SettingValue {
         "KOWNIP_TRANSCODE_HWACCEL_MAX_SESSIONS" => SettingValue::Integer(cfg.hw_accel_max_sessions),
         "KOWNIP_TRANSCODE_HWACCEL_PREFER" => SettingValue::Text(cfg.hw_accel_prefer.clone()),
         "KOWNIP_TRANSCODE_CACHE_BYTES" => SettingValue::Integer(cfg.transcode_cache_bytes),
+        "KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES" => SettingValue::Integer(cfg.media_cache_bytes),
         "KOWNIP_TRANSCODE_MAX_CONCURRENT" => SettingValue::Integer(cfg.transcode_max_concurrent),
         "KOWNIP_TRANSCODE_MAX_STREAMS" => SettingValue::Integer(cfg.transcode_max_streams),
         "KOWNIP_JOBS_KEEP" => {

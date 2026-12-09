@@ -49,9 +49,14 @@ settings API):
 - **Secrets** (for example the TMDB API key) are saved in the database and are
   never shown again.
 - **Start-up settings** (web dir, segment duration, metadata language and
-  country, ffmpeg path, cache size, session TTL, max age, secure cookie and
-  HTTPS) are read once at start. After a change the API reports `restart_required` until
+  country, ffmpeg path, cache size, media cache size, session TTL, max age,
+  secure cookie and HTTPS) are read once at start. After a change the API reports `restart_required` until
   kownip restarts.
+
+`KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES` (default 1 GiB) caps the memory that
+parsed media files keep between requests. The files used least recently go
+first; a file that alone needs more is still played and is the only one kept.
+A 24-hour file can need several hundred MB.
 
 On the first start after an upgrade, kownip moves plain settings it finds in the
 database rows into the settings file and keeps the secrets in the database.

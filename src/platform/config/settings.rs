@@ -473,6 +473,18 @@ fn registry() -> Vec<Setting> {
         .max(100)
         .writable(),
         setting(
+            "admin.settings.playback.media_cache_bytes",
+            "Media cache size",
+            "playback",
+            SettingType::Integer,
+            "The memory, in bytes, that kownip may use to keep media files ready between requests. When it is full, the files used least recently go first. A file that alone needs more is still played, and is the only one kept. Default 1 GiB (1073741824). Applies after a restart.",
+        )
+        .startup()
+        .writable()
+        .default_value("1073741824")
+        .min(1)
+        .advanced(),
+        setting(
             "admin.settings.server.name",
             "Server name",
             "server",
@@ -1565,6 +1577,7 @@ pub(super) fn apply_value(cfg: &mut Config, key: &str, v: &SettingValue) {
             cfg.ffmpeg_explicit = !text.is_empty();
         }
         "KOWNIP_TRANSCODE_CACHE_BYTES" => cfg.transcode_cache_bytes = int,
+        "KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES" => cfg.media_cache_bytes = int,
         "KOWNIP_ACCOUNTS_SESSION_TTL" => {
             let mut d = Duration::parse(text).unwrap_or_default();
             if d.nanos() == 0 {
@@ -1788,6 +1801,7 @@ mod tests {
             "KOWNIP_PLAYBACK_AUDIO_USE_DEFAULT_TRACK",
             "KOWNIP_PLAYBACK_RESUME_MIN_PERCENT",
             "KOWNIP_PLAYBACK_RESUME_MAX_PERCENT",
+            "KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES",
             "KOWNIP_SERVER_NAME",
             "KOWNIP_SERVER_PUBLIC_URL",
             "KOWNIP_SERVER_TRUSTED_PROXIES",
@@ -1906,6 +1920,7 @@ mod tests {
             "KOWNIP_SERVER_TLS_CERT",
             "KOWNIP_SERVER_TLS_KEY",
             "KOWNIP_SERVER_TLS_REDIRECT",
+            "KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES",
             "KOWNIP_METRICS_TOKEN",
             "KOWNIP_EXPORT_STRM_ENABLED",
             "KOWNIP_EXPORT_STRM_DIR",
@@ -2136,8 +2151,8 @@ mod tests {
         }
         // The public URL applies live, so it is not a start-up setting. The
         // intro and credits settings (detection, new episodes and the three community
-        // sources) are read at start.
-        assert_eq!(settings().iter().filter(|s| s.startup).count(), 23);
+        // sources) are read at start, and so is the media cache size.
+        assert_eq!(settings().iter().filter(|s| s.startup).count(), 24);
     }
 
     #[test]
@@ -2158,6 +2173,7 @@ mod tests {
             ("KOWNIP_SERVER_TLS_CERT", "/etc/ssl/cert.pem"),
             ("KOWNIP_SERVER_TLS_KEY", "/etc/ssl/key.pem"),
             ("KOWNIP_SERVER_TLS_REDIRECT", "true"),
+            ("KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES", "536870912"),
         ]
         .into_iter()
         .map(|(k, v)| (k.to_string(), v.to_string()))
@@ -2178,6 +2194,7 @@ mod tests {
         assert_eq!(got.tls_port, 9443);
         assert_eq!(got.tls_cert, "/etc/ssl/cert.pem");
         assert_eq!(got.tls_key, "/etc/ssl/key.pem");
+        assert_eq!(got.media_cache_bytes, 512 << 20);
     }
 
     #[test]
@@ -2199,6 +2216,7 @@ mod tests {
             "KOWNIP_PLAYBACK_LINK_TTL",
             "KOWNIP_TRANSCODE_FFMPEG_PATH",
             "KOWNIP_TRANSCODE_CACHE_BYTES",
+            "KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES",
             "KOWNIP_SERVER_CONFIG",
             "KOWNIP_TRANSCODE_MAX_CONCURRENT",
             "KOWNIP_TRANSCODE_HWACCEL_DEVICE",

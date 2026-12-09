@@ -12921,6 +12921,10 @@ components:
           minimum: 1
           maximum: 100
           description: A position at or above this percent of the length counts as watched.
+        KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES:
+          type: [integer, "null"]
+          minimum: 1
+          description: The memory, in bytes, that kownip may use to keep parsed media files between requests. The files used least recently go first; a file that alone needs more is still played and is the only one kept. Default 1073741824 (1 GiB). Applies after a restart.
         KOWNIP_SERVER_NAME:
           type: [string, "null"]
           description: The name of this server, shown on the admin dashboard. Empty for none.

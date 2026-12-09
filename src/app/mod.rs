@@ -2149,6 +2149,7 @@ fn new_vod_engine(
         vodengine::adapter::open_engine(vodengine::adapter::EngineOptions {
             source: Arc::clone(&source),
             segment_duration_ms: cfg.segment_duration_ms,
+            media_cache_bytes: cfg.media_cache_bytes,
             index_db: index.clone(),
             index_dialect: dialect.clone(),
             hooks: hooks.clone(),

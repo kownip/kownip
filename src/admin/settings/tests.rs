@@ -1248,7 +1248,7 @@ fn check_stored_work_dir_leaves_nothing_behind() {
 async fn get_config_lists_every_setting() {
     let (handler, _, _) = new_test_handler();
     let items = config_items(get_config(&handler).await).await;
-    assert_eq!(items.len(), 98, "got {} settings", items.len());
+    assert_eq!(items.len(), 99, "got {} settings", items.len());
     for key in [
         "KOWNIP_EXPORT_NFS_ENABLED",
         "KOWNIP_EXPORT_NFS_PORT",
