@@ -5,6 +5,7 @@ use serde_json::Value;
 
 use crate::platform::api;
 
+use super::super::items::{CardArt, Summary};
 use super::super::testenv::{decode, error_code, request_as, request_full, Env};
 use super::super::{Entry, Error, KIND_EPISODE, KIND_MOVIE};
 #[tokio::test]
@@ -341,9 +342,15 @@ async fn continue_watching_with_episodes() {
     if let Some(m1) = env.items.movies.lock().expect("movies").get_mut("m1") {
         m1.library_id = "lib-movies".to_string();
         m1.genres = vec!["Drama".to_string()];
-        m1.poster_url = "/images/movies/m1/poster".to_string();
-        m1.logo_url = "/images/movies/m1/logo".to_string();
     }
+    env.items.art.lock().expect("art").insert(
+        "m1".to_string(),
+        CardArt {
+            poster_url: "/images/movies/m1/poster".to_string(),
+            logo_url: "/images/movies/m1/logo".to_string(),
+            ..CardArt::default()
+        },
+    );
 
     let (status, raw) = env.do_request("GET", "/api/v1/continue-watching", "").await;
     assert_eq!(status, 200, "body = {}", String::from_utf8_lossy(&raw));
@@ -375,6 +382,12 @@ async fn continue_watching_with_episodes() {
     assert_eq!(items[1]["logo_url"], "/images/movies/m1/logo");
     assert!(items[1].get("backdrop_url").is_none());
     assert!(items[1].get("still_url").is_none());
+    // Art is read once, for the kept items only: not for e1, which the row
+    // drops behind e2 of the same show, nor for the vanished episode.
+    assert_eq!(
+        *env.items.art_reads.lock().expect("art reads"),
+        vec![vec!["e2".to_string(), "m1".to_string()]]
+    );
     assert_eq!(items[0]["next_episode"], Value::Null);
     assert_eq!(items[1]["next_episode"], Value::Null);
     assert!(
@@ -384,16 +397,52 @@ async fn continue_watching_with_episodes() {
 }
 
 #[tokio::test]
+async fn continue_watching_reads_art_only_for_kept_items() {
+    // A binge: forty watched-into episodes of one show. The row keeps the
+    // newest one, and only that one has its art read.
+    let env = Env::new().await;
+    for number in 1..=40 {
+        let id = format!("binge-{number}");
+        env.items.add_episode(Summary {
+            id: id.clone(),
+            series_id: "binge".to_string(),
+            title: "The Binge".to_string(),
+            episode_number: number,
+            ..Summary::default()
+        });
+        env.upsert(Entry {
+            user_id: "local".to_string(),
+            owner_kind: KIND_EPISODE.to_string(),
+            owner_id: id,
+            position_ms: 1000,
+            duration_ms: 10_000,
+            ..Entry::default()
+        })
+        .await;
+    }
+
+    let (status, raw) = env.do_request("GET", "/api/v1/continue-watching", "").await;
+    assert_eq!(status, 200, "body = {}", String::from_utf8_lossy(&raw));
+    let got = decode(&raw);
+    let items = got["items"].as_array().expect("items");
+    assert_eq!(items.len(), 1, "{items:?}");
+    assert_eq!(items[0]["item_id"], "binge-40");
+    assert_eq!(
+        *env.items.art_reads.lock().expect("art reads"),
+        vec![vec!["binge-40".to_string()]]
+    );
+}
+
+#[tokio::test]
 async fn continue_watching_groups_series_before_limit() {
     let env = Env::new().await;
-    env.items
-        .add_episode(crate::playback::progress::items::Summary {
-            id: "other".to_string(),
-            series_id: "s2".to_string(),
-            title: "The Show".to_string(),
-            year: 2010,
-            ..Default::default()
-        });
+    env.items.add_episode(Summary {
+        id: "other".to_string(),
+        series_id: "s2".to_string(),
+        title: "The Show".to_string(),
+        year: 2010,
+        ..Default::default()
+    });
     for id in ["other", "e2", "e1"] {
         env.upsert(Entry {
             user_id: "local".to_string(),

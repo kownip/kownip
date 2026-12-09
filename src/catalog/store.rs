@@ -1820,6 +1820,74 @@ impl Store {
         Ok(out)
     }
 
+    /// The image kinds of many rows `(owner_kind, row_id)` at once, counted as
+    /// [`Self::list_art`] counts them: a title row has the kinds of its own
+    /// images and of its metadata row's. One query, so a list of cards costs
+    /// one round trip. A row without art is absent.
+    pub async fn art_kinds(
+        &self,
+        owners: &[(&str, &str)],
+    ) -> Result<std::collections::HashMap<(String, String), std::collections::HashSet<String>>>
+    {
+        let mut db = DbRef::Db(&self.db);
+        self.art_kinds_on(&mut db, owners).await
+    }
+
+    /// As [`Self::art_kinds`], on one held connection.
+    pub(crate) async fn art_kinds_on(
+        &self,
+        db: &mut DbRef<'_>,
+        owners: &[(&str, &str)],
+    ) -> Result<std::collections::HashMap<(String, String), std::collections::HashSet<String>>>
+    {
+        let mut by_kind: std::collections::BTreeMap<&str, Vec<&str>> =
+            std::collections::BTreeMap::new();
+        for &(owner_kind, row_id) in owners {
+            by_kind.entry(owner_kind).or_default().push(row_id);
+        }
+        let mut out: std::collections::HashMap<_, std::collections::HashSet<String>> =
+            std::collections::HashMap::new();
+        if by_kind.is_empty() {
+            return Ok(out);
+        }
+        let mut parts = Vec::new();
+        let mut binds: Vec<String> = Vec::new();
+        for (owner_kind, ids) in &by_kind {
+            let marks = placeholders(ids.len());
+            parts.push(format!(
+                "SELECT owner_kind, owner_id AS row_id, kind FROM images \
+                 WHERE owner_kind = ? AND owner_id IN ({marks})"
+            ));
+            binds.push((*owner_kind).to_string());
+            binds.extend(ids.iter().map(|id| (*id).to_string()));
+            if let Some(table) = TitleTable::of_owner(owner_kind) {
+                // `owner_kind` is one of the title owner constants here (that is
+                // what `of_owner` matched), so it is safe as a literal; a bound
+                // parameter in a select list has no type on Postgres.
+                parts.push(format!(
+                    "SELECT '{owner_kind}' AS owner_kind, t.id AS row_id, i.kind FROM {} t \
+                     JOIN images i ON i.owner_kind = ? AND i.owner_id = t.metadata_id \
+                     WHERE t.id IN ({marks})",
+                    table.as_sql()
+                ));
+                binds.push(OWNER_METADATA.to_string());
+                binds.extend(ids.iter().map(|id| (*id).to_string()));
+            }
+        }
+        let sql = parts.join(" UNION ALL ");
+        let mut query = db.query(&sql);
+        for value in binds {
+            query = query.bind(value);
+        }
+        let rows = query.fetch_all_on(db).await?;
+        for row in &rows {
+            out.entry((row.get("owner_kind")?, row.get("row_id")?))
+                .or_default()
+                .insert(row.get("kind")?);
+        }
+        Ok(out)
+    }
+
     /// The art of the library row `(owner_kind, row_id)`: for each image kind,
     /// the images of its metadata row when that has one, else the row's own
     /// (see [`super::image_owner`]). Other owners list their own images.

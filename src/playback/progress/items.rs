@@ -1,6 +1,8 @@
 //! The catalog view the progress handler needs. Port of
 //! `internal/playback/progress/items.go`.
 
+use std::collections::HashSet;
+
 use async_trait::async_trait;
 
 use super::{KIND_EPISODE, KIND_MOVIE};
@@ -35,14 +37,21 @@ pub struct Summary {
     pub library_id: String,
     /// The movie's or series' genres.
     pub genres: Vec<String>,
-    /// The movie's or series' poster URL; empty when it has none.
+}
+
+/// The images a card and the hero draw. Each URL is empty when the image does
+/// not exist. Read only for the items a row keeps, in one batch (see
+/// [`Items::card_art`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CardArt {
+    /// The movie's or series' poster.
     pub poster_url: String,
     /// The episode's still, else its thumbnail, as `getEpisode` gives it; empty
-    /// for movies and for an episode with neither.
+    /// for movies.
     pub still_url: String,
-    /// The movie's or series' backdrop URL; empty when it has none.
+    /// The movie's or series' backdrop.
     pub backdrop_url: String,
-    /// The movie's or series' clear logo URL; empty when it has none.
+    /// The movie's or series' clear logo.
     pub logo_url: String,
 }
 
@@ -56,6 +65,9 @@ pub trait Items: Send + Sync {
     async fn file_exists(&self, kind: &str, item_id: &str, file_id: &str) -> catalog::Result<bool>;
     /// The card data for an item.
     async fn summary(&self, kind: &str, id: &str) -> catalog::Result<Summary>;
+    /// The art of each card, in the order of `cards`. One call for the whole
+    /// row, so the entries a row drops cost no image reads.
+    async fn card_art(&self, cards: &[&Summary]) -> catalog::Result<Vec<CardArt>>;
     /// The episode that follows `episode_id`.
     async fn next_episode(&self, episode_id: &str) -> catalog::Result<NextLookup>;
     /// The ids of every episode of a series in watch order: seasons by number,
@@ -78,23 +90,11 @@ impl CatalogItems {
     pub fn new(store: std::sync::Arc<Store>) -> CatalogItems {
         CatalogItems { store }
     }
-
-    /// The image kinds a title has (poster, backdrop...), read as the detail
-    /// routes read them: from its metadata row when it has one. One query.
-    async fn art_kinds(&self, owner_kind: &str, row_id: &str) -> catalog::Result<Vec<String>> {
-        Ok(self
-            .store
-            .list_art(owner_kind, row_id)
-            .await?
-            .into_iter()
-            .map(|i| i.kind)
-            .collect())
-    }
 }
 
 /// `url` when `kinds` holds `kind`, else empty (the card leaves it out).
-fn url_if(kinds: &[String], kind: &str, url: impl FnOnce() -> String) -> String {
-    if kinds.iter().any(|k| k == kind) {
+fn url_if(kinds: Option<&HashSet<String>>, kind: &str, url: impl FnOnce() -> String) -> String {
+    if kinds.is_some_and(|k| k.contains(kind)) {
         url()
     } else {
         String::new()
@@ -129,11 +129,7 @@ impl Items for CatalogItems {
         match kind {
             KIND_MOVIE => {
                 let movie = self.store.get_movie(id).await?;
-                let art = self.art_kinds(OWNER_MOVIE, &movie.id).await?;
                 Ok(Summary {
-                    poster_url: url_if(&art, IMAGE_POSTER, || poster_url(&movie.id)),
-                    backdrop_url: url_if(&art, IMAGE_BACKDROP, || backdrop_url(&movie.id)),
-                    logo_url: url_if(&art, IMAGE_LOGO, || logo_url(&movie.id)),
                     id: movie.id,
                     title: movie.title,
                     year: movie.year,
@@ -146,20 +142,7 @@ impl Items for CatalogItems {
                 let episode = self.store.get_episode(id).await?;
                 let series = self.store.get_series(&episode.series_id).await?;
                 let season = self.store.get_season(&episode.season_id).await?;
-                let art = self.art_kinds(OWNER_SERIES, &series.id).await?;
-                // As `getEpisode`: the still, else the thumbnail.
-                let shots = self.art_kinds(OWNER_EPISODE, &episode.id).await?;
-                let still = match url_if(&shots, IMAGE_STILL, || episode_still_url(&episode.id)) {
-                    still if still.is_empty() => {
-                        url_if(&shots, IMAGE_THUMB, || episode_thumb_url(&episode.id))
-                    }
-                    still => still,
-                };
                 Ok(Summary {
-                    poster_url: url_if(&art, IMAGE_POSTER, || series_poster_url(&series.id)),
-                    backdrop_url: url_if(&art, IMAGE_BACKDROP, || series_backdrop_url(&series.id)),
-                    logo_url: url_if(&art, IMAGE_LOGO, || series_logo_url(&series.id)),
-                    still_url: still,
                     id: episode.id,
                     series_id: series.id,
                     title: series.title,
@@ -174,6 +157,53 @@ impl Items for CatalogItems {
                 "progress: summary: unknown owner kind {kind:?}"
             ))),
         }
+    }
+
+    async fn card_art(&self, cards: &[&Summary]) -> catalog::Result<Vec<CardArt>> {
+        // A movie draws its own art; an episode its series' art and its own
+        // still or thumbnail.
+        let mut owners: Vec<(&str, &str)> = Vec::with_capacity(cards.len() * 2);
+        for card in cards {
+            if card.series_id.is_empty() {
+                owners.push((OWNER_MOVIE, &card.id));
+            } else {
+                owners.push((OWNER_SERIES, &card.series_id));
+                owners.push((OWNER_EPISODE, &card.id));
+            }
+        }
+        let art = self.store.art_kinds(&owners).await?;
+        let kinds = |owner: &str, id: &str| art.get(&(owner.to_string(), id.to_string()));
+        Ok(cards
+            .iter()
+            .map(|card| {
+                if card.series_id.is_empty() {
+                    let own = kinds(OWNER_MOVIE, &card.id);
+                    return CardArt {
+                        poster_url: url_if(own, IMAGE_POSTER, || poster_url(&card.id)),
+                        backdrop_url: url_if(own, IMAGE_BACKDROP, || backdrop_url(&card.id)),
+                        logo_url: url_if(own, IMAGE_LOGO, || logo_url(&card.id)),
+                        still_url: String::new(),
+                    };
+                }
+                let show = kinds(OWNER_SERIES, &card.series_id);
+                let shots = kinds(OWNER_EPISODE, &card.id);
+                // As `getEpisode`: the still, else the thumbnail.
+                let still = match url_if(shots, IMAGE_STILL, || episode_still_url(&card.id)) {
+                    still if still.is_empty() => {
+                        url_if(shots, IMAGE_THUMB, || episode_thumb_url(&card.id))
+                    }
+                    still => still,
+                };
+                CardArt {
+                    poster_url: url_if(show, IMAGE_POSTER, || series_poster_url(&card.series_id)),
+                    backdrop_url: url_if(show, IMAGE_BACKDROP, || {
+                        series_backdrop_url(&card.series_id)
+                    }),
+                    logo_url: url_if(show, IMAGE_LOGO, || series_logo_url(&card.series_id)),
+                    still_url: still,
+                }
+            })
+            .collect())
     }
 
     async fn next_episode(&self, episode_id: &str) -> catalog::Result<NextLookup> {

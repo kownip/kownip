@@ -1,4 +1,5 @@
-//! The catalog summaries carry what a Continue Watching card and the hero draw.
+//! The catalog summaries and card art carry what a Continue Watching card and
+//! the hero draw.
 
 use super::*;
 use crate::catalog::tests::{episode, library, movie, season, series, show_library, store};
@@ -17,56 +18,71 @@ async fn image(store: &Store, owner_kind: &str, owner_id: &str, kind: &str) {
 }
 
 #[tokio::test]
-async fn movie_summary_has_card_fields_only_for_stored_images() {
+async fn card_art_has_urls_only_for_stored_images() {
     let (store, _db) = store().await;
-    let lib = library(&store).await;
-    let m = movie(&store, &lib, "Heat", 1995).await;
+    let films = library(&store).await;
+    let m = movie(&store, &films, "Heat", 1995).await;
     image(&store, OWNER_MOVIE, &m.id, IMAGE_POSTER).await;
     image(&store, OWNER_MOVIE, &m.id, IMAGE_BACKDROP).await;
-
-    let got = CatalogItems::new(Arc::clone(&store))
-        .summary(KIND_MOVIE, &m.id)
-        .await
-        .expect("summary");
-    assert_eq!(got.library_id, lib.id);
-    assert_eq!(got.poster_url, poster_url(&m.id));
-    assert_eq!(got.backdrop_url, backdrop_url(&m.id));
-    assert_eq!(got.logo_url, "", "no logo stored");
-    assert_eq!(got.still_url, "");
-}
-
-#[tokio::test]
-async fn episode_summary_uses_series_art_and_episode_shots() {
-    let (store, _db) = store().await;
-    let lib = show_library(&store).await;
-    let show = series(&store, &lib, "Dark", 2017).await;
+    let shows = show_library(&store).await;
+    let show = series(&store, &shows, "Dark", 2017).await;
     let s1 = season(&store, &show, 1).await;
-    let e1 = episode(&store, &s1, 2, "Lies").await;
+    let e1 = episode(&store, &s1, 1, "Secrets").await;
+    let e2 = episode(&store, &s1, 2, "Lies").await;
     image(&store, OWNER_SERIES, &show.id, IMAGE_POSTER).await;
     image(&store, OWNER_SERIES, &show.id, IMAGE_LOGO).await;
     image(&store, OWNER_EPISODE, &e1.id, IMAGE_THUMB).await;
+    image(&store, OWNER_EPISODE, &e2.id, IMAGE_THUMB).await;
+    image(&store, OWNER_EPISODE, &e2.id, IMAGE_STILL).await;
 
     let items = CatalogItems::new(Arc::clone(&store));
-    let got = items.summary(KIND_EPISODE, &e1.id).await.expect("summary");
-    assert_eq!(got.library_id, lib.id);
-    assert_eq!((got.season_number, got.episode_number), (1, 2));
-    assert_eq!(got.poster_url, series_poster_url(&show.id));
-    assert_eq!(got.logo_url, series_logo_url(&show.id));
-    assert_eq!(got.backdrop_url, "", "no backdrop stored");
+    let mut cards = Vec::new();
+    for (kind, id) in [
+        (KIND_MOVIE, &m.id),
+        (KIND_EPISODE, &e1.id),
+        (KIND_EPISODE, &e2.id),
+    ] {
+        cards.push(items.summary(kind, id).await.expect("summary"));
+    }
+    let art = items
+        .card_art(&cards.iter().collect::<Vec<_>>())
+        .await
+        .expect("art");
     assert_eq!(
-        got.still_url,
-        episode_thumb_url(&e1.id),
-        "the thumb stands in"
+        art[0],
+        CardArt {
+            poster_url: poster_url(&m.id),
+            backdrop_url: backdrop_url(&m.id),
+            ..CardArt::default()
+        },
+        "no logo stored; a movie has no still"
     );
-
-    // As `getEpisode`: a still wins over the thumbnail.
-    image(&store, OWNER_EPISODE, &e1.id, IMAGE_STILL).await;
-    let got = items.summary(KIND_EPISODE, &e1.id).await.expect("summary");
-    assert_eq!(got.still_url, episode_still_url(&e1.id));
+    let show_art = CardArt {
+        poster_url: series_poster_url(&show.id),
+        logo_url: series_logo_url(&show.id),
+        ..CardArt::default()
+    };
+    assert_eq!(
+        art[1],
+        CardArt {
+            still_url: episode_thumb_url(&e1.id),
+            ..show_art.clone()
+        },
+        "the thumb stands in for a missing still"
+    );
+    assert_eq!(
+        art[2],
+        CardArt {
+            still_url: episode_still_url(&e2.id),
+            ..show_art
+        },
+        "as getEpisode: the still wins over the thumbnail"
+    );
+    assert!(items.card_art(&[]).await.expect("none").is_empty());
 }
 
 #[tokio::test]
-async fn summary_reads_the_art_of_the_linked_metadata_row() {
+async fn card_art_reads_the_linked_metadata_row() {
     let (store, _db) = store().await;
     let lib = show_library(&store).await;
     let show = series(&store, &lib, "Dark", 2017).await;
@@ -91,10 +107,14 @@ async fn summary_reads_the_art_of_the_linked_metadata_row() {
     // The backdrop belongs to the metadata row, not to the library's series row.
     image(&store, OWNER_METADATA, &title.id, IMAGE_BACKDROP).await;
 
-    let got = CatalogItems::new(Arc::clone(&store))
-        .summary(KIND_EPISODE, &e1.id)
-        .await
-        .expect("summary");
-    assert_eq!(got.backdrop_url, series_backdrop_url(&show.id));
-    assert_eq!(got.poster_url, "");
+    let items = CatalogItems::new(Arc::clone(&store));
+    let card = items.summary(KIND_EPISODE, &e1.id).await.expect("summary");
+    let art = items.card_art(&[&card]).await.expect("art");
+    assert_eq!(
+        art,
+        [CardArt {
+            backdrop_url: series_backdrop_url(&show.id),
+            ..CardArt::default()
+        }]
+    );
 }
