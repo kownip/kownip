@@ -154,8 +154,8 @@ pub struct Nfs {
 impl Nfs {
     /// The export over the catalog `store` with `settings`; nothing listens
     /// until [`Nfs::apply`]. `access` limits what the key's user sees
-    /// (`None`: every library); `opener` opens on-demand files (`None`: the
-    /// process's opener); read bytes are counted by `counter`. Setting
+    /// (`None`: every library); `opener` opens on-demand files (`None`: no
+    /// engine); read bytes are counted by `counter`. Setting
     /// changes apply on `background`.
     pub fn new(
         store: Arc<Store>,

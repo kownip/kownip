@@ -11,14 +11,15 @@ use crate::catalog::{self, VideoFile};
 use crate::playback::start;
 use crate::storage::stream::{self, Marker, Opener, Unavailable};
 
-/// Checks markers through an opener (the process's one unless given).
+/// Checks markers through the app's opener.
 pub struct StreamSources {
     store: Arc<catalog::Store>,
     opener: Option<Arc<dyn Opener>>,
 }
 
 impl StreamSources {
-    /// Checks the files of `store`'s libraries with the process's opener.
+    /// Checks the files of `store`'s libraries; with no opener an on-demand
+    /// file's engine is stopped.
     pub fn new(store: Arc<catalog::Store>) -> StreamSources {
         StreamSources {
             store,
@@ -26,7 +27,7 @@ impl StreamSources {
         }
     }
 
-    /// Checks with `opener` instead of the process's one (tests).
+    /// Checks with `opener`.
     pub fn with_opener(mut self, opener: Arc<dyn Opener>) -> StreamSources {
         self.opener = Some(opener);
         self
@@ -58,10 +59,7 @@ impl start::Sources for StreamSources {
         let Ok(marker) = serde_json::from_str::<Marker>(&text) else {
             return Ok(());
         };
-        match &self.opener {
-            Some(opener) => opener.check(&marker).await,
-            None => stream::check(&marker).await,
-        }
+        stream::check(&marker, self.opener.as_ref()).await
     }
 }
 

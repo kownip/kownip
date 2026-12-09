@@ -67,7 +67,7 @@ impl Locator for Fixed {
 #[derive(Clone)]
 pub struct Source {
     locator: Arc<dyn Locator>,
-    /// Opens on-demand files; `None` uses the process's opener.
+    /// Opens on-demand files; `None`: no engine, they are unavailable.
     opener: Option<Arc<dyn super::stream::Opener>>,
 }
 
@@ -86,7 +86,7 @@ pub fn new(locator: Arc<dyn Locator>) -> Source {
 }
 
 impl Source {
-    /// Opens on-demand files with `opener` instead of the process's one.
+    /// Opens on-demand files with `opener`.
     pub fn with_opener(mut self, opener: Arc<dyn super::stream::Opener>) -> Source {
         self.opener = Some(opener);
         self
@@ -105,8 +105,8 @@ impl vod::source::Source for Source {
 }
 
 /// Opens the file `rel` under `root` the way [`Source`] opens a located id:
-/// the same root check, and a marker opens as its on-demand stream. `opener`
-/// `None` uses the process's opener. For a caller that has already looked the
+/// the same root check, and a marker opens as its on-demand stream through
+/// `opener` (`None`: no engine). For a caller that has already looked the
 /// file up (the original-file download).
 pub fn open_file(
     id: &str,
@@ -197,9 +197,7 @@ fn open_marker(
     // the probe and the playback start can answer with it.
     let unavailable =
         |u: super::stream::Unavailable| Error::value(format!("stream {id:?}: {}", u.message()), u);
-    let opener = opener
-        .or_else(super::stream::opener)
-        .ok_or_else(|| unavailable(super::stream::Unavailable::EngineStopped))?;
+    let opener = opener.ok_or_else(|| unavailable(super::stream::Unavailable::EngineStopped))?;
     let (stream, runtime) = opener.open(&marker).map_err(|e| match e {
         super::stream::OpenError::Unavailable(u) => unavailable(u),
         super::stream::OpenError::Failed(message) => fail(message),

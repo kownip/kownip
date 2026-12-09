@@ -2144,3 +2144,34 @@ async fn refreshing_the_metadata_of_an_unknown_library_is_a_404() {
         .await;
     assert_eq!((status, error_code(&body)), (404, "not_found"), "{body}");
 }
+
+/// Each app opens on-demand files on its own runtime, also after an earlier
+/// app in the process and its runtime are gone.
+#[test]
+fn an_app_opens_on_demand_files_on_its_own_runtime() {
+    use crate::storage::stream::{Marker, OpenError, Unavailable};
+    for _ in 0..2 {
+        let runtime = tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .enable_all()
+            .build()
+            .expect("runtime");
+        let opened = runtime.block_on(async {
+            let env = new_env().await;
+            let opener = Arc::clone(&env.app.opener);
+            let marker = Marker::Usenet {
+                server: "127.0.0.1:1:nobody".into(),
+                layout: "AAAA".into(),
+                size: 1,
+                name: "a.mkv".into(),
+                job: None,
+            };
+            let opened = tokio::task::spawn_blocking(move || opener.open(&marker).map(|_| ()));
+            opened.await.expect("open task")
+        });
+        assert_eq!(
+            opened,
+            Err(OpenError::Unavailable(Unavailable::ProviderRemoved))
+        );
+    }
+}

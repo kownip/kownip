@@ -977,9 +977,10 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
             Arc::clone(&app.scanner) as Arc<dyn start::Prober>,
             start::DEFAULT_PROBE_TIMEOUT,
         )
-        .with_sources(Arc::new(crate::playback::sources::StreamSources::new(
-            Arc::clone(&app.store),
-        )))
+        .with_sources(Arc::new(
+            crate::playback::sources::StreamSources::new(Arc::clone(&app.store))
+                .with_opener(Arc::clone(&app.opener)),
+        ))
         .with_room_passes(Arc::clone(&app.lounges) as Arc<dyn start::RoomPasses>)
         .with_admission(Arc::clone(&app.transcode_limit) as Arc<dyn start::Admission>)
         .with_ttl_provider({
@@ -1014,7 +1015,8 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
                 Arc::new(move || app.playback_link_ttl())
             },
         )
-        .with_access(Arc::clone(&access)),
+        .with_access(Arc::clone(&access))
+        .with_opener(Arc::clone(&app.opener)),
     );
     let video = Arc::new(
         video::VideoMount::new(
@@ -1028,6 +1030,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
     let exports = Arc::new(
         crate::export::Exports::new(Arc::clone(&app.store), Arc::clone(&app.media_bytes))
             .with_access(Arc::clone(&access))
+            .with_opener(Arc::clone(&app.opener))
             .with_webdav(Arc::clone(&app.webdav)),
     );
     // A revoked key's .strm files must stop pointing at it.

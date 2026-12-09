@@ -52,7 +52,7 @@ pub struct Downloads {
     access: Option<Arc<dyn identity::Access>>,
     ttl: Arc<dyn Fn() -> Duration + Send + Sync>,
     now: Arc<dyn Fn() -> Timestamp + Send + Sync>,
-    /// Opens on-demand files; `None` uses the process's opener.
+    /// Opens on-demand files; `None`: no engine, they are unavailable.
     opener: Option<Arc<dyn Opener>>,
 }
 
@@ -86,7 +86,7 @@ impl Downloads {
         self
     }
 
-    /// Opens on-demand files with `opener` instead of the process's one.
+    /// Opens on-demand files with `opener`.
     pub fn with_opener(mut self, opener: Arc<dyn Opener>) -> Downloads {
         self.opener = Some(opener);
         self

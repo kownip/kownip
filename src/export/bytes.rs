@@ -193,7 +193,7 @@ pub fn http_date(at: Timestamp) -> Option<String> {
 
 /// Serves `file`, which lives under `root`, for `request`. The caller has
 /// checked the request may read it. `opener` opens on-demand files and
-/// checks their source; `None` uses the process's opener.
+/// checks their source (`None`: no engine).
 pub async fn serve(
     file: &VideoFile,
     root: &str,
@@ -268,8 +268,7 @@ pub(crate) enum OpenFailure {
 /// NFS) reads through. It describes the file from disk, checks an on-demand
 /// file's source first so a gone source answers at once instead of after an
 /// open that waits on the network, then opens it through the storage layer
-/// (an on-demand file as its stream). `opener` `None` uses the process's
-/// opener.
+/// (an on-demand file as its stream through `opener`, `None`: no engine).
 pub(crate) async fn open(
     file_id: &str,
     root: &str,
@@ -320,15 +319,12 @@ pub(crate) async fn open(
 }
 
 /// Whether the source of an on-demand file is set up, without network
-/// ([`Opener::check`] on `opener`, else on the process's opener).
+/// ([`stream::check`]).
 pub(crate) async fn check_source(
     marker: &Marker,
     opener: Option<&Arc<dyn Opener>>,
 ) -> Result<(), Unavailable> {
-    match opener {
-        Some(opener) => opener.check(marker).await,
-        None => stream::check(marker).await,
-    }
+    stream::check(marker, opener).await
 }
 
 /// Reads `want` bytes of `file` at `at` on a blocking thread, with

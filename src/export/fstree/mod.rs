@@ -102,7 +102,7 @@ pub struct Shared {
 impl Shared {
     /// Over the catalog `store`, showing what the user of the access key
     /// `key` may see. `access` limits that (`None`: every library);
-    /// `opener` opens on-demand files (`None`: the process's opener); read
+    /// `opener` opens on-demand files (`None`: no engine); read
     /// bytes are counted by `counter`.
     pub fn new(
         store: Arc<Store>,

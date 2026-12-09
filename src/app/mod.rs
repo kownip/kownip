@@ -172,6 +172,9 @@ pub struct App {
     pub webdav: Arc<crate::export::dav::Switch>,
     /// The NFS export (`KOWNIP_EXPORT_NFS_*`, live).
     pub nfs: Arc<crate::export::nfs::Nfs>,
+    /// Opens on-demand files through the download engines, on this app's
+    /// runtime.
+    pub opener: Arc<dyn crate::storage::stream::Opener>,
     /// Accounts.
     pub users: Arc<users::Service>,
     /// The live sign-in settings: public URL, passkeys, OpenID Connect provider.
@@ -472,7 +475,14 @@ impl App {
             }));
         }
 
-        // 15. the vod engine, unless the caller injected one.
+        // 15. the vod engine, unless the caller injected one. It reads an
+        // on-demand file through `opener`, as every other reader does.
+        let opener: Arc<dyn crate::storage::stream::Opener> = Arc::new(
+            crate::acquisition::streams::EngineOpener::new(tokio::runtime::Handle::current())
+                .with_clients(crate::admin::acquisition::store::Store::new(
+                    database.clone(),
+                )),
+        );
         //
         // Building it is blocking work: it opens the index connection and runs
         // vod's own setup queries, and the postgres client's methods drive a
@@ -482,8 +492,10 @@ impl App {
             Some(engine) => (engine, false),
             None => {
                 let engine_cfg = cfg.clone();
+                let opener = Arc::clone(&opener);
                 let built =
-                    tokio::task::spawn_blocking(move || new_vod_engine(&engine_cfg, hooks)).await;
+                    tokio::task::spawn_blocking(move || new_vod_engine(&engine_cfg, hooks, opener))
+                        .await;
                 match built {
                     Ok(Ok((engine, transcode_off))) => {
                         if let Some(reason) = transcode_off {
@@ -882,7 +894,7 @@ impl App {
                 Arc::clone(&store),
                 Some(Arc::clone(&access_service) as Arc<dyn crate::platform::identity::Access>),
                 Arc::clone(&media_bytes),
-                None,
+                Some(Arc::clone(&opener)),
                 crate::export::nfs::Settings::of_config(&cfg),
                 background.clone(),
             )
@@ -1098,12 +1110,6 @@ impl App {
         crate::download::engine_usenet::configure(
             std::path::Path::new(&cfg.data_dir).join("usenet"),
         );
-        crate::storage::stream::install(Arc::new(
-            crate::acquisition::streams::EngineOpener::new(tokio::runtime::Handle::current())
-                .with_clients(crate::admin::acquisition::store::Store::new(
-                    database.clone(),
-                )),
-        ));
         {
             use crate::acquisition::{blocklist, grab, import, poll};
             let clients = crate::admin::acquisition::store::Store::new(database.clone());
@@ -1421,6 +1427,7 @@ impl App {
             activity: recorder,
             metrics: registry,
             media_bytes,
+            opener,
             history,
             sessions: session_reg,
             transcode_limit: limit,
@@ -2030,6 +2037,7 @@ async fn ignore_unusable_work_dir(
 fn new_vod_engine(
     cfg: &Config,
     hooks: vodengine::Hooks,
+    opener: Arc<dyn crate::storage::stream::Opener>,
 ) -> Result<(Arc<dyn vodengine::Engine>, Option<String>)> {
     let index = vodengine::indexdb::open(&cfg.db_driver, &cfg.db_dsn)
         .map_err(|e| format!("app: vod engine: {e}"))?;
@@ -2040,7 +2048,8 @@ fn new_vod_engine(
     };
     let locator = local::DbLocator::new(&cfg.db_driver, &cfg.db_dsn)
         .map_err(|e| format!("app: vod engine: {e}"))?;
-    let source = Arc::new(local::new(Arc::new(locator))) as Arc<dyn vodengine::Source>;
+    let source =
+        Arc::new(local::new(Arc::new(locator)).with_opener(opener)) as Arc<dyn vodengine::Source>;
     let open = |ffmpeg_path: &str| {
         vodengine::adapter::open_engine(vodengine::adapter::EngineOptions {
             source: Arc::clone(&source),
