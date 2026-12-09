@@ -62,7 +62,8 @@ debug = false
 
 # An unintended wrap is a panic (an error answer in moss), not a wrong offset
 # or size. Decided 2026-12-09 (V-N1). Cargo reads profiles only from the root
-# manifest, so moss sets the same line in its own Cargo.toml.
+# manifest: a workspace that builds vod (moss) must set the same two lines in
+# its own Cargo.toml, or vod's release code runs without the checks.
 [profile.release.package.vod]
 overflow-checks = true
 
