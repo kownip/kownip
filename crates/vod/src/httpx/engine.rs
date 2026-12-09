@@ -1058,6 +1058,39 @@ mod tests {
         engine.invalidate("two");
         assert_eq!(engine.cache.current_bytes(), 0);
     }
+    #[test]
+    fn byte_cap_evicts_least_recent_by_bytes_below_the_entry_cap() {
+        let source = source();
+        let engine = Engine::new(source.clone(), 0).unwrap();
+        let context = Context::background();
+        let size = engine
+            .load_asset(&context, "probe")
+            .unwrap()
+            .asset()
+            .mem_bytes();
+        engine.invalidate("probe");
+        // Room for two of the same-size assets; the entry cap (64) is far off.
+        engine.set_cache_bytes(2 * size);
+        for id in ["one", "two"] {
+            drop(engine.load_asset(&context, id).unwrap());
+        }
+        assert_eq!(engine.cache.current_bytes(), 2 * size);
+        drop(engine.load_asset(&context, "one").unwrap()); // "one" is now the newest
+        let evictions = engine.cache.stats().2;
+        drop(engine.load_asset(&context, "three").unwrap());
+        assert_eq!(engine.cache.stats().2, evictions + 1);
+        assert_eq!(engine.cache.current_bytes(), 2 * size);
+        let loads = engine.load_count();
+        drop(engine.load_asset(&context, "one").unwrap());
+        drop(engine.load_asset(&context, "three").unwrap());
+        assert_eq!(engine.load_count(), loads, "the two newest stay cached");
+        drop(engine.load_asset(&context, "two").unwrap());
+        assert_eq!(
+            engine.load_count(),
+            loads + 1,
+            "the least recent went first"
+        );
+    }
     struct GatedSource {
         source: Arc<TestSource>,
         started: std::sync::mpsc::Sender<()>,

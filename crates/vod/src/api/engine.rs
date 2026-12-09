@@ -83,7 +83,9 @@ pub struct Options {
     pub segment_duration_ms: u64,
     /// Metadata cache capacity in parsed-asset entries. Zero means 64.
     pub cache_size: i64,
-    /// Caps the metadata cache by estimated parsed-asset bytes.
+    /// Caps the metadata cache by estimated parsed-asset bytes; zero or less
+    /// means no byte cap. The least recently used assets go first, and the
+    /// newest asset stays cached even when it alone is over the cap.
     pub cache_bytes: i64,
     /// Staleness window of the metadata cache.
     pub revalidate_after: Revalidate,
