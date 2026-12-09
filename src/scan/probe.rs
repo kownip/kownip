@@ -417,7 +417,7 @@ async fn probe_and_save(
             ProbeError::Other(e.message().to_string())
         }
     })?;
-    let raw = crate::json::marshal(&info)
+    let raw = serde_json::to_string(&info)
         .map_err(|e| ProbeError::BadMediaInfo(format!("probe: media info does not encode: {e}")))?;
     let current = match scanner.store.get_video_file(&file.id).await {
         Ok(current) => current,
@@ -430,7 +430,7 @@ async fn probe_and_save(
     let mut current = current;
     current.container = info.container.clone();
     current.duration_ms = info.duration_ms as i64;
-    current.media_info = String::from_utf8_lossy(&raw).into_owned();
+    current.media_info = raw;
     current.probed_at = (scanner.now)();
     let mut tracks = super::tracks_from(&info);
     scanner

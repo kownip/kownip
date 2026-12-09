@@ -1,5 +1,5 @@
 //! The API contract that ships with the binary: `api/openapi.yaml` embedded as
-//! bytes, and the JSON form derived from it once. Port of `api/openapi`.
+//! bytes, and the JSON form derived from it once.
 
 use std::sync::OnceLock;
 
@@ -8,10 +8,7 @@ pub const YAML: &str = include_str!("../../api/openapi.yaml");
 
 static JSON: OnceLock<Result<Vec<u8>, String>> = OnceLock::new();
 
-/// The spec as JSON, converted once. The conversion matches Go's
-/// `yaml.Unmarshal` into `any`, `normalize`, then
-/// `json.MarshalIndent(v, "", "  ")`: mapping keys become strings, timestamps a
-/// string, and the document ends with one newline.
+/// The spec as JSON, converted once. Mapping keys become strings.
 pub fn json() -> Result<&'static [u8], String> {
     JSON.get_or_init(|| yaml_to_json(YAML))
         .as_ref()
@@ -22,11 +19,7 @@ pub fn json() -> Result<&'static [u8], String> {
 fn yaml_to_json(raw: &str) -> Result<Vec<u8>, String> {
     let value: serde_yaml::Value =
         serde_yaml::from_str(raw).map_err(|e| format!("parse openapi.yaml: {e}"))?;
-    let normalized = normalize(&value);
-    let mut out = crate::json::marshal_indent(&normalized)
-        .map_err(|e| format!("encode openapi.json: {e}"))?;
-    out.push(b'\n');
-    Ok(out)
+    serde_json::to_vec_pretty(&normalize(&value)).map_err(|e| format!("encode openapi.json: {e}"))
 }
 
 /// Makes a YAML value encodable as JSON: YAML may use non-string mapping keys
@@ -61,14 +54,14 @@ fn normalize(value: &serde_yaml::Value) -> serde_json::Value {
     }
 }
 
-/// A mapping key as Go's `fmt.Sprint` would print it.
+/// A mapping key as text.
 fn key_text(key: &serde_yaml::Value) -> String {
     use serde_yaml::Value as Yaml;
     match key {
         Yaml::String(text) => text.clone(),
         Yaml::Bool(b) => b.to_string(),
         Yaml::Number(number) => number.to_string(),
-        Yaml::Null => "<nil>".to_string(),
+        Yaml::Null => "null".to_string(),
         Yaml::Tagged(tagged) => key_text(&tagged.value),
         Yaml::Sequence(_) | Yaml::Mapping(_) => format!("{key:?}"),
     }

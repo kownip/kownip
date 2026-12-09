@@ -176,13 +176,24 @@ struct ErrorDetail {
     request_id: Option<String>,
 }
 
-/// Writes `value` as the response body with the given status, through the
-/// Go-compatible JSON encoder.
+/// A response value that does not encode: an internal error, with the cause in
+/// the log.
+#[derive(Debug, thiserror::Error)]
+#[error("api: encode response: {0}")]
+struct EncodeError(serde_json::Error);
+
+impl From<EncodeError> for Failure {
+    fn from(error: EncodeError) -> Failure {
+        Failure::internal(error)
+    }
+}
+
+/// Writes `value` as the JSON response body with the given status.
 pub fn write_json<T>(status: StatusCode, value: &T) -> Response
 where
     T: Serialize + ?Sized,
 {
-    match crate::json::encode(value) {
+    match serde_json::to_vec(value) {
         Ok(body) => {
             let mut response = Response::new(Body::from(body));
             *response.status_mut() = status;
@@ -192,14 +203,7 @@ where
             );
             response
         }
-        Err(error) => {
-            // The status line would already be out in Go; there is nothing
-            // useful left to send.
-            tracing::warn!(error = %error, "api: write response");
-            let mut response = Response::new(Body::empty());
-            *response.status_mut() = status;
-            response
-        }
+        Err(error) => write_error(EncodeError(error).into()),
     }
 }
 

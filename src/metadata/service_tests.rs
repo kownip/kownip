@@ -359,7 +359,7 @@ async fn refresh_movie_matches_and_applies_every_field() {
         content_rating: "PG-13".into(),
         adult: true,
         ratings:
-            r#"[{"source":"tmdb","value":7.8,"votes":123},{"source":"imdb","value":8,"votes":9}]"#
+            r#"[{"source":"tmdb","value":7.8,"votes":123},{"source":"imdb","value":8.0,"votes":9}]"#
                 .into(),
         genres: vec!["SF".into()],
         keywords: vec!["desert".into()],
@@ -654,7 +654,7 @@ async fn merge_priority_and_gap_filling() {
     assert_eq!(u.runtime_s, 60);
     assert!(u.adult);
     assert_eq!(u.keywords, vec!["kb"]);
-    assert_eq!(u.ratings, r#"[{"source":"b","value":1,"votes":2}]"#);
+    assert_eq!(u.ratings, r#"[{"source":"b","value":1.0,"votes":2}]"#);
     let want: std::collections::BTreeMap<String, String> =
         [("a", "A"), ("b", "B"), ("imdb", "ttA"), ("tvdb", "7")]
             .iter()
@@ -771,8 +771,7 @@ async fn refresh_library_caps_errors() {
     assert_eq!(result.errors_total, count as i64);
     assert_eq!(result.errors.len(), MAX_ERRORS);
 
-    let json = crate::json::marshal(&result).expect("marshal");
-    let value: serde_json::Value = serde_json::from_slice(&json).expect("json");
+    let value = serde_json::to_value(&result).expect("json");
     assert_eq!(
         value["errors"].as_array().map(|a| a.len()),
         Some(MAX_ERRORS)

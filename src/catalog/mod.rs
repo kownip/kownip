@@ -936,7 +936,7 @@ pub(crate) fn parse_title_key(sort: TitleSort, text: &str) -> Option<TitleKey> {
 pub(crate) fn title_key_text(key: &TitleKey) -> String {
     match key {
         TitleKey::Int(value) => value.to_string(),
-        TitleKey::Float(value) => crate::json::format_float(*value),
+        TitleKey::Float(value) => value.to_string(),
         TitleKey::Text(value) => value.clone(),
     }
 }

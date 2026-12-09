@@ -273,22 +273,6 @@ fn spec_job_queued_state_and_created_at() {
     assert_eq!(format, Some("date-time"));
 }
 
-/// Compares the served JSON against one produced by Go, when the caller names
-/// it: `KOWNIP_TEST_GO_OPENAPI_JSON=/tmp/openapi-go.json cargo test`.
-#[test]
-fn openapi_json_matches_go_when_asked() {
-    let Ok(path) = std::env::var("KOWNIP_TEST_GO_OPENAPI_JSON") else {
-        return;
-    };
-    let want = std::fs::read(path).expect("read Go JSON");
-    let got = openapi::json().expect("convert");
-    assert_eq!(
-        String::from_utf8_lossy(got),
-        String::from_utf8_lossy(&want),
-        "the derived openapi.json differs from Go's"
-    );
-}
-
 // --- HTTP harness ------------------------------------------------------
 
 /// The hardware section over the test engine's capabilities.
@@ -1011,9 +995,6 @@ async fn spec_documents_agree_and_match_the_build() {
             .and_then(|p| p.as_mapping())
             .map(|p| p.len())
     );
-    // The JSON ends with one newline, as Go's conversion appends.
-    assert!(json_response.body.ends_with(b"\n"));
-    assert!(!json_response.body.ends_with(b"\n\n"));
 }
 
 #[tokio::test]
@@ -1050,8 +1031,6 @@ async fn login_sets_the_session_cookie_and_returns_the_user() {
     assert!(cookie.contains("; HttpOnly"));
     assert!(cookie.contains("; SameSite=Lax"));
     assert!(!cookie.contains("; Secure"));
-    // The response is JSON with Go's single trailing newline.
-    assert!(response.body.ends_with(b"\n"));
 }
 
 #[tokio::test]
@@ -2238,6 +2217,41 @@ async fn library_patch_delete_and_progress() {
         0,
         "the library delete leaves watch_progress rows"
     );
+}
+
+/// Text that HTML and old JavaScript parsers treat specially reaches a client
+/// unchanged.
+#[tokio::test]
+async fn special_characters_in_a_title_survive_the_response() {
+    const TITLE: &str = "Dune <b>&</b> \"Two\" \u{2028}\u{1f600}";
+    let fixture = test_deps().await;
+    let store = Arc::clone(&fixture.store);
+    let server = from_deps(fixture.deps, Arc::clone(&fixture.users), fixture.db);
+    server.create_user("root", true).await;
+    let token = server.token("root").await;
+
+    let mut library = crate::catalog::Library {
+        name: "Films".to_string(),
+        kind: crate::catalog::KIND_MOVIES.to_string(),
+        storage_type: "local".to_string(),
+        root_path: "/media/films".to_string(),
+        ..crate::catalog::Library::default()
+    };
+    store.create_library(&mut library).await.expect("library");
+    let mut movie = crate::catalog::Movie {
+        library_id: library.id.clone(),
+        title: TITLE.to_string(),
+        sort_title: TITLE.to_string(),
+        ..crate::catalog::Movie::default()
+    };
+    store.create_movie(&mut movie).await.expect("movie");
+
+    let reply = server
+        .get(&format!("/api/v1/movies/{}", movie.id), Some(&token))
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.json());
+    assert_eq!(reply.header(header::CONTENT_TYPE), "application/json");
+    assert_eq!(reply.json()["title"], TITLE);
 }
 
 #[tokio::test]

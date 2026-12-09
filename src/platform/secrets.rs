@@ -112,8 +112,7 @@ mod tests {
             name: "tmdb",
             key: Secret::new(REAL),
         };
-        let as_json = crate::json::marshal(&h).unwrap();
-        let text = String::from_utf8(as_json).unwrap();
+        let text = serde_json::to_string(&h).unwrap();
         assert!(!text.contains(REAL));
         assert!(text.contains("\"[redacted]\""));
     }

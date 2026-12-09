@@ -848,8 +848,7 @@ async fn refresh_library_end_to_end() {
 #[test]
 fn result_error_list_is_never_null() {
     let result = RefreshResult::default();
-    let json = crate::json::marshal(&result).expect("marshal");
-    let text = String::from_utf8_lossy(&json);
+    let text = serde_json::to_string(&result).expect("json");
     assert!(text.contains(r#""errors":[]"#), "{text}");
     assert!(!text.contains("null"), "{text}");
 }

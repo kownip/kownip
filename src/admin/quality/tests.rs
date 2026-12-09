@@ -399,8 +399,8 @@ async fn a_profile_keeps_its_size_limits_and_a_bad_one_names_its_quality() {
 
     let mut sized = profile("Sized");
     sized["sizes"] = json!([
-        {"quality": "sdtv", "min": 1, "preferred": 5, "max": 20},
-        {"quality": "webrip-1080p", "min": 10, "preferred": null, "max": null},
+        {"quality": "sdtv", "min": 1.0, "preferred": 5.0, "max": 20.0},
+        {"quality": "webrip-1080p", "min": 10.0, "preferred": null, "max": null},
     ]);
     let (status, created) = post(sized.clone()).await;
     assert_eq!(status, StatusCode::CREATED, "{created}");
@@ -411,7 +411,7 @@ async fn a_profile_keeps_its_size_limits_and_a_bad_one_names_its_quality() {
     assert_eq!(read["sizes"], sized["sizes"]);
 
     // A change replaces the set, and an empty set clears it.
-    sized["sizes"] = json!([{"quality": "sdtv", "min": 2, "preferred": null, "max": 9}]);
+    sized["sizes"] = json!([{"quality": "sdtv", "min": 2.0, "preferred": null, "max": 9.0}]);
     let (status, put) = call(&app, Method::PUT, &uri, Some(sized.clone()), ADMIN).await;
     assert_eq!(status, StatusCode::OK, "{put}");
     assert_eq!(put["sizes"], sized["sizes"]);

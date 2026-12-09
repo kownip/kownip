@@ -814,16 +814,7 @@ fn bool_int(value: bool) -> Value {
 /// `search_docs` and go in the same statement; on SQLite they go to the FTS
 /// tables under the entry's `doc_id`.
 async fn write(index: &Index, q: &mut Querier<'_>, d: &Doc, fresh: bool) -> Result<()> {
-    // Strings only, so the encoding cannot fail; Go's nil slice marshals to
-    // null and so does an empty one here.
-    let fields = if d.fields.is_empty() {
-        "null".to_string()
-    } else {
-        String::from_utf8(
-            crate::json::marshal(&d.fields).map_err(|e| Error::Message(e.to_string()))?,
-        )
-        .map_err(|e| Error::Message(e.to_string()))?
-    };
+    let fields = serde_json::to_string(&d.fields).map_err(|e| Error::Message(e.to_string()))?;
     let norm = d.norm_title();
     let mut values = vec![
         Value::from(d.kind.clone()),

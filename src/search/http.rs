@@ -733,10 +733,9 @@ pub(crate) fn join_non_empty(sep: &str, parts: &[&str]) -> String {
         .join(sep)
 }
 
-/// The JSON-with-short-keys cursor, base64url-encoded without padding, as Go's
-/// `base64.RawURLEncoding` writes it.
+/// The JSON-with-short-keys cursor, base64url-encoded without padding.
 pub(crate) fn encode_cursor(cursor: &Cursor) -> String {
-    let raw = crate::json::marshal(cursor).unwrap_or_default();
+    let raw = serde_json::to_vec(cursor).unwrap_or_default();
     URL_SAFE_NO_PAD.encode(raw)
 }
 

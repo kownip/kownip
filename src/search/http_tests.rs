@@ -1313,3 +1313,16 @@ fn a_cursor_keeps_its_scores_exactly() {
         assert_eq!(back, Some(cursor));
     }
 }
+
+/// A cursor from before moss wrote plain `serde_json`: whole scores without a
+/// fraction, and `&` as an escape.
+#[test]
+fn an_old_cursor_still_decodes() {
+    use base64::Engine as _;
+    let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(
+        r#"{"g":0,"t":1,"d":0,"w":0,"y":0,"r":-7,"p":0,"s":"fast \u0026 furious","k":"movie","i":"m1"}"#,
+    );
+    let cursor = super::http::decode_cursor(&raw).expect("cursor");
+    assert_eq!(cursor.rank, -7.0);
+    assert_eq!(cursor.sort_title, "fast & furious");
+}

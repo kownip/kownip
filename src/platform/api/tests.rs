@@ -102,8 +102,23 @@ async fn writes_the_error_body() {
                 "the internal error is not reported to the log"
             );
         }
-        // Go's Encoder.Encode ends the body with a newline.
-        assert!(text.ends_with("}\n"), "{}: body {text:?}", case.name);
+    }
+}
+
+/// A value that does not encode is a 500, never the handler's own status.
+#[tokio::test]
+async fn a_value_that_does_not_encode_is_an_internal_error() {
+    let no_string_key = std::collections::BTreeMap::from([((1, 2), 3)]);
+    let request = Request::builder().body(Body::empty()).unwrap();
+    for response in [
+        write_json(StatusCode::CREATED, &no_string_key),
+        finish(write_conditional_json(&request, &no_string_key)),
+    ] {
+        assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+        let cause = response.extensions().get::<InternalCause>().expect("cause");
+        assert!(format!("{cause:?}").contains("api: encode response"));
+        let (code, _, _) = decode_error_body(&body_bytes(response).await);
+        assert_eq!(code, "internal");
     }
 }
 
@@ -125,7 +140,7 @@ async fn finish_adapts_handler_results() {
         &serde_json::json!({"n": 1}),
     )));
     assert_eq!(response.status(), StatusCode::CREATED);
-    assert_eq!(body_bytes(response).await, b"{\"n\":1}\n");
+    assert_eq!(body_bytes(response).await, b"{\"n\":1}");
 
     // Failure.
     let response = finish(Err(Failure::Api(not_found("library", "x", "nope"))));
