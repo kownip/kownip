@@ -303,6 +303,24 @@ impl App {
             database.close().await;
             return Err(e.into());
         }
+        // The key that seals indexer and download-client secrets, from
+        // `<data dir>/secret.key`; plain secrets left by an older moss are
+        // sealed now.
+        if let Err(e) =
+            crate::platform::sealed::install(&database, std::path::Path::new(&cfg.data_dir)).await
+        {
+            database.close().await;
+            return Err(format!("app: {e}").into());
+        }
+        // Indexers saved by an older moss: decide once whether each base URL
+        // is on the local network (the indexer outbound rule).
+        if let Err(e) = crate::admin::acquisition::store::Store::new(database.clone())
+            .settle_base_local(&crate::indexer::Outbound::new())
+            .await
+        {
+            database.close().await;
+            return Err(format!("app: {e}").into());
+        }
         // 4. the background work, accounts, access and the catalog.
         let background = Background::new();
         let user_service = Arc::new(users::Service::new(users::Store::new(database.clone())));

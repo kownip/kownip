@@ -264,6 +264,8 @@ fn feed() -> Feed {
         api_key: Secret::new("k3y"),
         categories: vec![2000, 2040],
         extra_query: None,
+        // The tests point the base URL at a stub on loopback.
+        base_local: true,
     }
 }
 
@@ -400,7 +402,9 @@ async fn indexer_calls_send_the_kownip_user_agent() {
         base_url: server.url(),
         ..feed()
     };
-    let err = fetch_caps(&client::http_client(), &feed).await.unwrap_err();
+    let err = fetch_caps(&crate::indexer::Outbound::new(), &feed)
+        .await
+        .unwrap_err();
     assert_eq!(err.to_string(), "indexer: error 109: Invalid User Agent");
     let seen = server.seen();
     assert_eq!(
@@ -411,4 +415,213 @@ async fn indexer_calls_send_the_kownip_user_agent() {
         Some(crate::USER_AGENT)
     );
     assert!(crate::USER_AGENT.starts_with("kownip/"));
+}
+
+/// A result feed of `n` items numbered from `from`.
+fn page_of(from: usize, n: usize) -> String {
+    page_with_total(from, n, None)
+}
+
+/// As [`page_of`], with `<newznab:response>` giving `total` when set.
+fn page_with_total(from: usize, n: usize, total: Option<usize>) -> String {
+    let items: String = (from..from + n)
+        .map(|i| {
+            format!(
+                "<item><title>Release.{i}.1080p-GRP</title><guid>g{i}</guid>\
+                 <link>https://indexer.example/get/{i}</link></item>"
+            )
+        })
+        .collect();
+    let response = total
+        .map(|t| format!(r#"<newznab:response offset="{from}" total="{t}"/>"#))
+        .unwrap_or_default();
+    format!(
+        r#"<?xml version="1.0"?><rss version="2.0" xmlns:newznab="http://www.newznab.com/DTD/2010/feeds/attributes/"><channel>{response}{items}</channel></rss>"#
+    )
+}
+
+/// An indexer with `total` results that serves at most `per_page` a page,
+/// whatever limit moss asks for.
+async fn paged_indexer(total: usize, per_page: usize) -> crate::mock::http::FakeHttp {
+    paged_indexer_with(total, per_page, false).await
+}
+
+/// As [`paged_indexer`]; with `tell`, each page says the total.
+async fn paged_indexer_with(
+    total: usize,
+    per_page: usize,
+    tell: bool,
+) -> crate::mock::http::FakeHttp {
+    crate::mock::http::FakeHttp::start(move |seen| {
+        let offset: usize = seen.q("offset").parse().unwrap_or(0);
+        let n = total.saturating_sub(offset).min(per_page);
+        crate::mock::http::ok(page_with_total(offset, n, tell.then_some(total)))
+    })
+    .await
+}
+
+fn text_caps(limit_max: Option<u32>) -> Caps {
+    Caps {
+        limit_max,
+        search: SearchMode {
+            available: true,
+            params: vec!["q".into()],
+        },
+        ..Caps::default()
+    }
+}
+
+async fn read_pages(
+    server: &crate::mock::http::FakeHttp,
+    caps: &Caps,
+    pages: u32,
+) -> (Vec<IndexerRelease>, u32) {
+    let feed = Feed {
+        base_url: server.url(),
+        ..feed()
+    };
+    let mut calls = 0;
+    let items = fetch_results(
+        &crate::indexer::Outbound::new(),
+        &feed,
+        caps,
+        &Query::Text("release".into()),
+        pages,
+        &mut calls,
+    )
+    .await
+    .unwrap();
+    (items, calls)
+}
+
+fn offsets(server: &crate::mock::http::FakeHttp) -> Vec<String> {
+    server
+        .seen()
+        .iter()
+        .map(|s| s.q("offset").to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn without_a_caps_limit_paging_goes_on_while_pages_are_full() {
+    // 50 a page although moss asks for 100, and no total: page 2 and 3 are
+    // read, and the short third page ends it.
+    let server = paged_indexer(120, 50).await;
+    let (items, calls) = read_pages(&server, &text_caps(None), 5).await;
+    assert_eq!(calls, 3);
+    assert_eq!(offsets(&server), ["", "50", "100"]);
+    assert_eq!(items.len(), 120);
+    let guids: std::collections::HashSet<&str> = items.iter().map(|i| i.guid.as_str()).collect();
+    assert_eq!(guids.len(), 120, "no result twice");
+}
+
+#[tokio::test]
+async fn the_total_an_indexer_gives_ends_paging_exactly() {
+    // 37 results, and the answer says so: one request.
+    let server = paged_indexer_with(37, 50, true).await;
+    let (items, calls) = read_pages(&server, &text_caps(None), 5).await;
+    assert_eq!((items.len(), calls), (37, 1));
+    // 120 at 50 a page: three requests, the last one short.
+    let server = paged_indexer_with(120, 50, true).await;
+    let (items, calls) = read_pages(&server, &text_caps(None), 5).await;
+    assert_eq!((items.len(), calls), (120, 3));
+    // 100 at 50 a page: two requests, not a third (empty) one.
+    let server = paged_indexer_with(100, 50, true).await;
+    let (items, calls) = read_pages(&server, &text_caps(None), 5).await;
+    assert_eq!((items.len(), calls), (100, 2));
+}
+
+#[test]
+fn the_total_is_read_from_the_response_element() {
+    assert_eq!(parse_total(&page_with_total(0, 2, Some(37))), Some(37));
+    assert_eq!(parse_total(&page_of(0, 2)), None);
+    assert_eq!(parse_total("not xml"), None);
+}
+
+#[tokio::test]
+async fn an_empty_page_ends_paging() {
+    let server = paged_indexer(100, 50).await;
+    let (items, calls) = read_pages(&server, &text_caps(None), 5).await;
+    assert_eq!(items.len(), 100);
+    assert_eq!(calls, 3, "the third page is empty");
+}
+
+#[tokio::test]
+async fn paging_stays_within_the_page_budget() {
+    let server = paged_indexer(500, 50).await;
+    let (items, calls) = read_pages(&server, &text_caps(None), 2).await;
+    assert_eq!(calls, 2);
+    assert_eq!(items.len(), 100);
+}
+
+#[tokio::test]
+async fn a_caps_limit_is_the_full_page() {
+    // The caps say 40 a page: 40 is full, the next 40 too, 20 is short.
+    let server = paged_indexer(100, 40).await;
+    let (items, calls) = read_pages(&server, &text_caps(Some(40)), 5).await;
+    assert_eq!(calls, 3);
+    assert_eq!(offsets(&server), ["", "40", "80"]);
+    assert!(server.seen().iter().all(|s| s.q("limit") == "40"));
+    assert_eq!(items.len(), 100);
+    // A page shorter than the caps limit ends paging at once.
+    let server = paged_indexer(100, 30).await;
+    let (items, calls) = read_pages(&server, &text_caps(Some(40)), 5).await;
+    assert_eq!((items.len(), calls), (30, 1));
+}
+
+#[tokio::test]
+async fn an_indexer_that_ignores_the_offset_is_read_once() {
+    // The same 50 for every offset: the second page adds nothing new.
+    let server =
+        crate::mock::http::FakeHttp::start(|_| crate::mock::http::ok(page_of(0, 50))).await;
+    let (items, calls) = read_pages(&server, &text_caps(None), 5).await;
+    assert_eq!(calls, 2);
+    assert_eq!(items.len(), 50, "each result once");
+}
+
+#[tokio::test]
+async fn results_without_a_guid_are_kept_once_by_their_link() {
+    // No guids, and the offset is ignored: the links tell the repeats.
+    let page = || {
+        let items: String = (0..50)
+            .map(|i| {
+                format!(
+                    "<item><title>Release.{i}.1080p-GRP</title>\
+                     <link>https://indexer.example/get/{i}</link></item>"
+                )
+            })
+            .collect();
+        format!(r#"<?xml version="1.0"?><rss version="2.0"><channel>{items}</channel></rss>"#)
+    };
+    let server = crate::mock::http::FakeHttp::start(move |_| crate::mock::http::ok(page())).await;
+    let (items, calls) = read_pages(&server, &text_caps(None), 5).await;
+    assert_eq!(calls, 2, "the second page adds nothing new");
+    assert_eq!(items.len(), 50, "each result once");
+    assert!(items
+        .iter()
+        .all(|i| Some(&i.guid) == i.download_url.as_ref()));
+}
+
+#[tokio::test]
+async fn an_endless_answer_is_too_large_not_buffered() {
+    // A chunked body that never ends: the read stops at the limit.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let app = axum::Router::new().fallback(|| async {
+        let chunk = bytes::Bytes::from(vec![b'<'; 256 * 1024]);
+        axum::body::Body::from_stream(futures_util::stream::repeat_with(move || {
+            Ok::<_, std::convert::Infallible>(chunk.clone())
+        }))
+    });
+    tokio::spawn(async move {
+        let _ = axum::serve(listener, app).await;
+    });
+    let feed = Feed {
+        base_url: format!("http://127.0.0.1:{port}"),
+        ..feed()
+    };
+    let err = fetch_caps(&crate::indexer::Outbound::new(), &feed)
+        .await
+        .unwrap_err();
+    assert!(matches!(err, FetchError::TooLarge), "{err:?}");
 }

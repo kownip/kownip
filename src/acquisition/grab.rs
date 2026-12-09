@@ -573,25 +573,10 @@ pub struct Grabber {
     waker: super::poll::PollWaker,
     health: Health,
     client_http: reqwest::Client,
-    fetch_http: reqwest::Client,
-}
-
-/// The HTTP client that fetches `.nzb` and `.torrent` files. It follows
-/// redirects, but stops at one to a magnet link so the link can be read.
-pub fn fetch_client() -> reqwest::Client {
-    let policy = reqwest::redirect::Policy::custom(|attempt| {
-        if attempt.url().scheme() == "magnet" || attempt.previous().len() >= 10 {
-            attempt.stop()
-        } else {
-            attempt.follow()
-        }
-    });
-    reqwest::Client::builder()
-        .timeout(FETCH_TIMEOUT)
-        .user_agent(crate::USER_AGENT)
-        .redirect(policy)
-        .build()
-        .unwrap_or_default()
+    /// Fetches `.nzb` and `.torrent` links: an indexer gave them, so they
+    /// go through the address rule (`indexer::outbound`). A redirect to a
+    /// magnet link is not followed, so the link can be read.
+    fetch_http: crate::indexer::Outbound,
 }
 
 /// A file name for the release: its name with path and control characters
@@ -620,7 +605,7 @@ impl Grabber {
             grabs,
             waker,
             client_http: download::http_client(),
-            fetch_http: fetch_client(),
+            fetch_http: crate::indexer::Outbound::new(),
         }
     }
 
@@ -721,8 +706,13 @@ impl Grabber {
         Ok(())
     }
 
-    /// Fetches the release's file, or its magnet link.
-    async fn source(&self, req: &GrabRequest) -> Result<GrabSource, SourceError> {
+    /// Fetches the release's file, or its magnet link. The link may reach
+    /// the local network only on the host and port of `indexer`'s base URL.
+    async fn source(
+        &self,
+        req: &GrabRequest,
+        indexer: Option<&crate::admin::acquisition::store::StoredIndexer>,
+    ) -> Result<GrabSource, SourceError> {
         let Some(url) = req.download_url.as_deref() else {
             return match (&req.magnet_url, req.protocol) {
                 (Some(m), Protocol::Torrent) => Ok(GrabSource::Magnet(m.clone())),
@@ -737,12 +727,17 @@ impl Grabber {
                 GrabError::BadRelease("the download link is not http or https".into()).into(),
             );
         }
+        let trusted = indexer.and_then(|i| {
+            crate::indexer::Trusted::of_base_url(
+                &i.row.settings.base_url,
+                i.base_local == Some(true),
+            )
+        });
         let response = self
             .fetch_http
-            .get(url)
-            .send()
+            .get(url, trusted.as_ref(), FETCH_TIMEOUT, None)
             .await
-            .map_err(|e| GrabError::Fetch(e.without_url().to_string()))?;
+            .map_err(|e| GrabError::Fetch(e.to_string()))?;
         let status = response.status();
         if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
             return Err(SourceError::Limited(crate::indexer::client::retry_after(
@@ -763,19 +758,14 @@ impl Grabber {
         if !status.is_success() {
             return Err(GrabError::Fetch(format!("HTTP {}", status.as_u16())).into());
         }
-        if response
-            .content_length()
-            .is_some_and(|l| l > MAX_FILE as u64)
-        {
-            return Err(GrabError::Fetch("the file is larger than 20 MiB".into()).into());
-        }
-        let bytes = response
-            .bytes()
+        let bytes = crate::indexer::read_body(response, MAX_FILE)
             .await
-            .map_err(|e| GrabError::Fetch(e.without_url().to_string()))?;
-        if bytes.len() > MAX_FILE {
-            return Err(GrabError::Fetch("the file is larger than 20 MiB".into()).into());
-        }
+            .map_err(|e| match e {
+                crate::indexer::BodyError::TooLarge => {
+                    GrabError::Fetch("the file is larger than 20 MiB".into())
+                }
+                crate::indexer::BodyError::Read(m) => GrabError::Fetch(m),
+            })?;
         match req.protocol {
             Protocol::Usenet => {
                 let head = String::from_utf8_lossy(&bytes[..bytes.len().min(4096)]).to_lowercase();
@@ -976,7 +966,7 @@ impl Grabber {
             .download_url
             .as_deref()
             .is_some_and(|u| u.starts_with("http://") || u.starts_with("https://"));
-        let source = self.source(req).await;
+        let source = self.source(req, indexer.as_ref()).await;
         if let (Some(indexer), true) = (&indexer, fetches) {
             let _ = self
                 .health

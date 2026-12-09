@@ -548,7 +548,7 @@ impl TitleSearch {
             searcher: Searcher::new(
                 acquisition.clone(),
                 quality.clone(),
-                crate::indexer::client::http_client(),
+                crate::indexer::Outbound::new(),
             ),
             grabber: Grabber::new(
                 acquisition.clone(),

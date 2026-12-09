@@ -118,7 +118,13 @@ async fn setup() -> Setup {
         rss: true,
     };
     clients
-        .create_indexer("i1", &indexer, &Secret::new("k"), Timestamp::now())
+        .create_indexer(
+            "i1",
+            &indexer,
+            &Secret::new("k"),
+            Some(true),
+            Timestamp::now(),
+        )
         .await
         .unwrap();
     clients
@@ -237,7 +243,7 @@ pub(super) fn grab(id: &str, client: &str, item: &str, target: Value) -> GrabRec
         guid: format!("guid-{id}"),
         info_hash: None,
         size: Some(1000),
-        quality: Some("webdl1080p".into()),
+        quality: Some("webdl-1080p".into()),
         target: Some(target),
         state: "downloading".into(),
         message: None,
@@ -429,7 +435,8 @@ async fn a_show_lists_requests_and_downloads_in_order() {
     assert_eq!(g1["client_name"], "SAB");
     assert_eq!(g1["protocol"], "usenet");
     assert_eq!(g1["size"], 1000);
-    assert_eq!(g1["quality"], "webdl1080p");
+    assert_eq!(g1["quality"], "webdl-1080p");
+    assert_eq!(g1["quality_name"], "WEBDL-1080p", "the name beside the key");
     assert_eq!(g1["client_error"], Value::Null);
     assert_eq!(g1["can_pause"], true);
     assert_eq!(

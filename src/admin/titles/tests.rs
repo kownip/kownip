@@ -700,9 +700,15 @@ async fn the_tags_route_counts_every_use() {
         tags: vec!["anime".into(), "4k".into()],
         rss: true,
     };
-    acq.create_indexer("i1", &indexer, &Secret::new("k"), Timestamp::now())
-        .await
-        .unwrap();
+    acq.create_indexer(
+        "i1",
+        &indexer,
+        &Secret::new("k"),
+        Some(true),
+        Timestamp::now(),
+    )
+    .await
+    .unwrap();
     let client = ClientSettings {
         name: "SAB".into(),
         kind: "sabnzbd".into(),

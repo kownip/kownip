@@ -80,6 +80,8 @@ struct IndexerBody<'a> {
     settings: &'a IndexerSettings,
     protocol: &'static str,
     api_key_set: bool,
+    /// `secret_unreadable`: the stored key does not open; enter it again.
+    secret_problem: Option<&'static str>,
     caps: Option<&'a Caps>,
     status: StatusBody,
     created_at: Timestamp,
@@ -115,6 +117,7 @@ fn indexer_body(s: &StoredIndexer, status: StatusBody) -> IndexerBody<'_> {
         settings: &s.row.settings,
         protocol: protocol_key(s.row.settings.indexer_kind().protocol()),
         api_key_set: s.row.secret.is_set(),
+        secret_problem: secret_problem(s.row.secret_unreadable),
         caps: s.caps.as_ref(),
         status,
         created_at: s.row.created_at,
@@ -130,8 +133,16 @@ struct ClientBody<'a> {
     settings: ClientSettings,
     protocol: &'static str,
     secret_set: bool,
+    /// `secret_unreadable`: the stored password does not open; enter it
+    /// again.
+    secret_problem: Option<&'static str>,
     created_at: Timestamp,
     updated_at: Timestamp,
+}
+
+/// The problem code of a stored secret that does not open.
+fn secret_problem(unreadable: bool) -> Option<&'static str> {
+    unreadable.then_some("secret_unreadable")
 }
 
 fn client_body(s: &Stored<ClientSettings>) -> ClientBody<'_> {
@@ -153,6 +164,7 @@ fn client_body(s: &Stored<ClientSettings>) -> ClientBody<'_> {
         settings,
         protocol: protocol_key(s.settings.client_kind().protocol()),
         secret_set: s.secret.is_set(),
+        secret_problem: secret_problem(s.secret_unreadable),
         created_at: s.created_at,
         updated_at: s.updated_at,
     }
@@ -226,6 +238,7 @@ pub(super) fn indexer_problem(e: &FetchError) -> Problem {
     let code = match e {
         FetchError::Url(_) => "unsupported",
         FetchError::Connect(_) => "connect",
+        FetchError::AddressRefused(_) => "address_refused",
         FetchError::Auth => "auth",
         FetchError::Http(_) => "http",
         FetchError::Limited { .. } => "limited",
@@ -283,7 +296,7 @@ pub struct Handler {
     grabber: crate::acquisition::grab::Grabber,
     grab_store: crate::acquisition::grab::GrabStore,
     blocklist: crate::acquisition::blocklist::Blocklist,
-    indexer_http: reqwest::Client,
+    indexer_http: indexer::Outbound,
     client_http: reqwest::Client,
     scheduler: Option<Arc<crate::platform::tasks::Scheduler>>,
     clients_changed: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -331,7 +344,7 @@ impl Handler {
         quality: crate::admin::quality::store::Store,
         waker: crate::acquisition::poll::PollWaker,
     ) -> Handler {
-        let indexer_http = indexer::client::http_client();
+        let indexer_http = indexer::Outbound::new();
         let grab_store = crate::acquisition::grab::GrabStore::new(store.db());
         Handler {
             events: None,
@@ -776,12 +789,14 @@ async fn create_indexer(
     let input: IndexerInput = api::decode_json(request).await?;
     let (settings, secret) = input.check()?;
     h.check_pinned_client(&settings).await?;
+    let base_local = h.indexer_http.base_is_local(&settings.base_url).await;
     let stored = h
         .store
         .create_indexer(
             &crate::catalog::new_id(),
             &settings,
             &secret.unwrap_or_default(),
+            base_local,
             Timestamp::now(),
         )
         .await
@@ -809,9 +824,16 @@ async fn put_indexer(
     let input: IndexerInput = api::decode_json(request).await?;
     let (settings, secret) = input.check()?;
     h.check_pinned_client(&settings).await?;
+    let base_local = h.indexer_http.base_is_local(&settings.base_url).await;
     let stored = h
         .store
-        .update_indexer(&id, &settings, secret.as_ref(), Timestamp::now())
+        .update_indexer(
+            &id,
+            &settings,
+            secret.as_ref(),
+            base_local,
+            Timestamp::now(),
+        )
         .await
         .map_err(lookup_error("indexer", &id, INDEXER_TAKEN))?;
     h.indexer_response(StatusCode::OK, &stored).await
@@ -861,7 +883,20 @@ async fn test_indexer(
     let secret = secret
         .or_else(|| saved.as_ref().map(|s| s.row.secret.clone()))
         .unwrap_or_default();
-    match indexer::fetch_caps(&h.indexer_http, &settings.feed(&secret)).await {
+    // Decided afresh: a test is how an admin allows a base whose name now
+    // points to the local network.
+    let base_local = h.indexer_http.base_is_local(&settings.base_url).await;
+    if let Some(saved) = saved
+        .as_ref()
+        .filter(|s| s.row.settings.base_url == settings.base_url)
+    {
+        h.store
+            .set_base_local(&saved.row.id, base_local)
+            .await
+            .map_err(map_error(INDEXER_TAKEN))?;
+    }
+    let feed = settings.feed(&secret, base_local == Some(true));
+    match indexer::fetch_caps(&h.indexer_http, &feed).await {
         Ok(caps) => {
             // Keep the caps when they belong to the saved indexer as it
             // is stored (same server and key).
@@ -956,6 +991,7 @@ async fn put_client(
         let after = Stored {
             settings: settings.clone(),
             secret: secret.clone().unwrap_or_else(|| b.secret.clone()),
+            secret_unreadable: secret.is_none() && b.secret_unreadable,
             ..b.clone()
         };
         stream_sources::gone_on_update(&clients, &id, &after)

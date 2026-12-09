@@ -77,6 +77,21 @@ fn indexer(name: &str, base_url: &str) -> Value {
     })
 }
 
+/// Adds the indexer whose base URL is `fake`, so grab links on the fake may
+/// reach it on loopback (`indexer::outbound`), and returns its id.
+async fn fake_indexer(app: &axum::Router, fake: &FakeHttp) -> String {
+    let (status, made) = call(
+        app,
+        Method::POST,
+        "/api/v1/admin/indexers",
+        Some(indexer("Fake", &fake.url())),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    made["id"].as_str().unwrap().to_string()
+}
+
 fn sab(name: &str, port: u16) -> Value {
     json!({
         "name": name,
@@ -1035,6 +1050,80 @@ async fn a_release_search_shows_every_release_with_its_verdict() {
 }
 
 #[tokio::test]
+async fn the_same_release_from_two_indexers_is_listed_twice() {
+    // Decided 2026-12-09 (night question 18): no merge across indexers; the
+    // indexer tells the two apart. Both indexers here read one feed, as an
+    // indexer and its Prowlarr feed would.
+    let fake = FakeHttp::start(|seen: &Seen| match seen.q("t") {
+        "caps" => ok(CAPS),
+        _ => ok(r#"<rss><channel>
+            <item><title>The.Movie.2021.1080p.WEB-DL.H.264-GRP</title><guid>g1</guid>
+              <link>https://feed.example/get/1</link>
+              <enclosure url="https://feed.example/get/1" length="4294967296"/></item>
+            </channel></rss>"#),
+    })
+    .await;
+    let (app, db) = app().await;
+    let profile: crate::release::Profile = serde_json::from_value(json!({
+        "name": "HD",
+        "items": [{"qualities": ["webdl-1080p"], "allowed": true}],
+        "cutoff": 0,
+        "upgrade_allowed": false,
+        "formats": {"min": 0, "cutoff": 0, "min_upgrade": 1},
+    }))
+    .unwrap();
+    crate::admin::quality::store::Store::new(db.db().clone())
+        .create_profile("p1", &profile, Timestamp::now())
+        .await
+        .unwrap();
+    let mut ids = Vec::new();
+    for name in ["Direct", "Prowlarr"] {
+        let (status, made) = call(
+            &app,
+            Method::POST,
+            "/api/v1/admin/indexers",
+            Some(indexer(name, &fake.url())),
+            ADMIN,
+        )
+        .await;
+        assert_eq!(status, StatusCode::CREATED, "{made}");
+        ids.push(made["id"].as_str().unwrap().to_string());
+    }
+
+    let (status, body) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/release-searches",
+        Some(json!({"kind": "movie", "title": "The Movie", "year": 2021,
+                    "runtime_minutes": 100, "profile_id": "p1"})),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    let releases = body["releases"].as_array().unwrap();
+    assert_eq!(releases.len(), 2, "{body}");
+    let mut seen: Vec<(String, String)> = releases
+        .iter()
+        .map(|r| {
+            assert_eq!(r["title"], "The.Movie.2021.1080p.WEB-DL.H.264-GRP");
+            assert_eq!(r["accepted"], true);
+            (
+                r["indexer_name"].as_str().unwrap().to_string(),
+                r["indexer_id"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    seen.sort();
+    assert_eq!(
+        seen,
+        [
+            ("Direct".to_string(), ids[0].clone()),
+            ("Prowlarr".to_string(), ids[1].clone()),
+        ]
+    );
+}
+
+#[tokio::test]
 async fn grabs_are_sent_listed_and_refused() {
     let fake = FakeHttp::start(|seen: &Seen| match seen.path.as_str() {
         "/get/1" => ok(r#"<?xml version="1.0"?><nzb></nzb>"#),
@@ -1047,8 +1136,20 @@ async fn grabs_are_sent_listed_and_refused() {
     .await;
     let (app, _db) = app().await;
     let uri = "/api/v1/admin/grabs";
+    // The indexer that listed the releases: its base URL is the fake, so its
+    // links may reach it on loopback (`indexer::outbound`).
+    let (status, made) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/indexers",
+        Some(indexer("Fake", &fake.url())),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{made}");
+    let indexer_id = made["id"].as_str().unwrap().to_string();
     let release = |path: &str| {
-        json!({"indexer_id": "i1", "title": "The.Movie.2021.1080p.WEB-DL-GRP", "guid": format!("g1{path}"),
+        json!({"indexer_id": indexer_id, "title": "The.Movie.2021.1080p.WEB-DL-GRP", "guid": format!("g1{path}"),
                "protocol": "usenet", "download_url": format!("{}{path}", fake.url()),
                "size": 4294967296u64, "quality": "webdl-1080p"})
     };
@@ -1074,6 +1175,11 @@ async fn grabs_are_sent_listed_and_refused() {
     assert_eq!(grab["state"], "grabbed");
     assert_eq!(grab["protocol"], "usenet");
     assert_eq!(grab["size"], 4294967296u64);
+    assert_eq!(grab["quality"], "webdl-1080p");
+    assert_eq!(
+        grab["quality_name"], "WEBDL-1080p",
+        "the name beside the key"
+    );
 
     let (status, list) = call(&app, Method::GET, uri, None, ADMIN).await;
     assert_eq!(status, StatusCode::OK);
@@ -1207,8 +1313,9 @@ async fn the_queue_shows_live_progress_and_a_download_can_be_removed() {
         ADMIN,
     )
     .await;
-    let release = json!({"title": "Release", "guid": "g1", "protocol": "usenet",
-                         "download_url": format!("{}/get/1", fake.url())});
+    let indexer_id = fake_indexer(&app, &fake).await;
+    let release = json!({"indexer_id": indexer_id, "title": "Release", "guid": "g1",
+                         "protocol": "usenet", "download_url": format!("{}/get/1", fake.url())});
     let (status, grab) = call(
         &app,
         Method::POST,
@@ -1367,8 +1474,9 @@ async fn a_release_already_being_downloaded_is_refused() {
         ADMIN,
     )
     .await;
-    let release = json!({"title": "Release", "guid": "g1", "protocol": "usenet",
-                         "download_url": format!("{}/get/1", fake.url())});
+    let indexer_id = fake_indexer(&app, &fake).await;
+    let release = json!({"indexer_id": indexer_id, "title": "Release", "guid": "g1",
+                         "protocol": "usenet", "download_url": format!("{}/get/1", fake.url())});
     let post = || {
         call(
             &app,
@@ -1417,8 +1525,9 @@ async fn a_download_pauses_and_resumes() {
         ADMIN,
     )
     .await;
-    let release = json!({"title": "Release", "guid": "g1", "protocol": "usenet",
-                         "download_url": format!("{}/get/1", fake.url())});
+    let indexer_id = fake_indexer(&app, &fake).await;
+    let release = json!({"indexer_id": indexer_id, "title": "Release", "guid": "g1",
+                         "protocol": "usenet", "download_url": format!("{}/get/1", fake.url())});
     let (status, grab) = call(
         &app,
         Method::POST,
@@ -2907,4 +3016,106 @@ async fn an_on_demand_builtin_torrent_test_reports_no_folder() {
     assert_eq!(status, StatusCode::OK, "{result}");
     assert_eq!(result["ok"], true, "{result}");
     assert_eq!(result["output_dirs"], json!([]), "{result}");
+}
+
+#[tokio::test]
+async fn saving_or_testing_an_indexer_decides_whether_its_base_is_local() {
+    let fake = FakeHttp::start(indexer_responder).await;
+    let (app, db) = app().await;
+    let store = Store::new(db.db().clone());
+
+    // Saved on a loopback address: a local base.
+    let id = fake_indexer(&app, &fake).await;
+    assert_eq!(store.get_indexer(&id).await.unwrap().base_local, Some(true));
+
+    // Moved to a name that does not resolve: undecided (treated as public).
+    let uri = format!("/api/v1/admin/indexers/{id}");
+    let mut moved = indexer("Fake", "https://nowhere.invalid");
+    moved.as_object_mut().unwrap().remove("api_key");
+    let (status, _) = call(&app, Method::PUT, &uri, Some(moved), ADMIN).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(store.get_indexer(&id).await.unwrap().base_local, None);
+
+    // A test of the saved indexer decides it again and stores it.
+    store.set_base_local(&id, Some(false)).await.unwrap();
+    let mut back = indexer("Fake", &fake.url());
+    back.as_object_mut().unwrap().remove("api_key");
+    let (_, _) = call(&app, Method::PUT, &uri, Some(back.clone()), ADMIN).await;
+    store.set_base_local(&id, Some(false)).await.unwrap();
+    back["id"] = json!(id);
+    let (_, result) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/indexer-tests",
+        Some(back),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(result["ok"], true, "{result}");
+    assert_eq!(store.get_indexer(&id).await.unwrap().base_local, Some(true));
+}
+
+#[tokio::test]
+async fn indexers_from_an_older_moss_are_decided_once_at_start() {
+    let (_app, db) = app().await;
+    let store = Store::new(db.db().clone());
+    let input: IndexerInput =
+        serde_json::from_value(indexer("Old", "http://127.0.0.1:9696")).unwrap();
+    let (mut settings, _) = input.check().unwrap();
+    store
+        .create_indexer("i1", &settings, &Default::default(), None, Timestamp::now())
+        .await
+        .unwrap();
+    settings.name = "Gone".into();
+    settings.base_url = "https://nowhere.invalid".into();
+    store
+        .create_indexer("i2", &settings, &Default::default(), None, Timestamp::now())
+        .await
+        .unwrap();
+    store
+        .settle_base_local(&crate::indexer::Outbound::new())
+        .await
+        .unwrap();
+    assert_eq!(
+        store.get_indexer("i1").await.unwrap().base_local,
+        Some(true)
+    );
+    // Still undecided: tried again at the next start.
+    assert_eq!(store.get_indexer("i2").await.unwrap().base_local, None);
+}
+
+#[tokio::test]
+async fn a_secret_that_does_not_open_shows_as_needing_input() {
+    let fake = FakeHttp::start(indexer_responder).await;
+    let (app, db) = app().await;
+    let id = fake_indexer(&app, &fake).await;
+    let uri = format!("/api/v1/admin/indexers/{id}");
+    let (_, got) = call(&app, Method::GET, &uri, None, ADMIN).await;
+    assert_eq!(got["secret_problem"], Value::Null);
+
+    db.db()
+        .query("UPDATE indexers SET secret = ? WHERE id = ?")
+        .bind("sealed:v1:AAAA")
+        .bind(id.as_str())
+        .execute(db.db())
+        .await
+        .unwrap();
+    let (status, got) = call(&app, Method::GET, &uri, None, ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "{got}");
+    assert_eq!(got["secret_problem"], "secret_unreadable");
+    assert_eq!(got["api_key_set"], false);
+    let (status, list) = call(&app, Method::GET, "/api/v1/admin/indexers", None, ADMIN).await;
+    assert_eq!(status, StatusCode::OK, "the list still reads: {list}");
+
+    // Entering the key again clears it.
+    let (_, got) = call(
+        &app,
+        Method::PUT,
+        &uri,
+        Some(indexer("Fake", &fake.url())),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(got["secret_problem"], Value::Null);
+    assert_eq!(got["api_key_set"], true);
 }

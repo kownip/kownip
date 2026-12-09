@@ -75,11 +75,15 @@ pub async fn open_test_db_before(version: &'static str) -> TestDb {
 
 async fn open_test_db_with(before: Option<&'static str>) -> TestDb {
     let dsn = std::env::var(ENV_POSTGRES_DSN).unwrap_or_default();
-    if dsn.is_empty() {
+    let db = if dsn.is_empty() {
         open_sqlite(before).await
     } else {
         open_postgres_schema(&dsn, before).await
-    }
+    };
+    // A running moss always has a sealing key (`platform::sealed`).
+    db.db()
+        .set_sealing_key(crate::platform::sealed::SealingKey::generate());
+    db
 }
 
 /// Applies every migration, or those before `before`.

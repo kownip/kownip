@@ -124,3 +124,13 @@ fn never_panics_on_odd_text() {
         let _ = parse(s);
     }
 }
+
+#[test]
+fn a_quality_key_has_a_display_name() {
+    assert_eq!(Quality::name_of_key("webdl-1080p"), Some("WEBDL-1080p"));
+    assert_eq!(Quality::name_of_key("remux-2160p"), Some("Remux-2160p"));
+    assert_eq!(Quality::name_of_key("webdl1080p"), None);
+    for q in Quality::all() {
+        assert_eq!(Quality::name_of_key(q.key()), Some(q.name()));
+    }
+}

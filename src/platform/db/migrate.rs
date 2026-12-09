@@ -296,6 +296,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0071_session_signed_in_at",
         include_str!("../../../migrations/0071_session_signed_in_at.sql"),
     ),
+    (
+        "0072_indexer_base_local",
+        include_str!("../../../migrations/0072_indexer_base_local.sql"),
+    ),
 ];
 
 const CREATE_MIGRATIONS_TABLE: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (\n\tversion    TEXT PRIMARY KEY,\n\tapplied_at TEXT NOT NULL\n)";

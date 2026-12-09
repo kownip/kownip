@@ -199,15 +199,11 @@ async fn setup(edit: impl FnOnce(&mut IndexerSettings)) -> Setup {
     let mut s = settings(&indexer.fake.url());
     edit(&mut s);
     store
-        .create_indexer("i1", &s, &Secret::new("k"), Timestamp::now())
+        .create_indexer("i1", &s, &Secret::new("k"), Some(true), Timestamp::now())
         .await
         .unwrap();
     Setup {
-        searcher: Searcher::new(
-            store.clone(),
-            quality,
-            crate::indexer::client::http_client(),
-        ),
+        searcher: Searcher::new(store.clone(), quality, crate::indexer::Outbound::new()),
         grabber: Grabber::new(
             store.clone(),
             GrabStore::new(db.db().clone()),
@@ -451,7 +447,7 @@ async fn a_settings_change_misses_the_cache() {
     let mut changed = s.store.get_indexer("i1").await.unwrap().row.settings;
     changed.categories = vec![2000];
     s.store
-        .update_indexer("i1", &changed, None, Timestamp::now())
+        .update_indexer("i1", &changed, None, Some(true), Timestamp::now())
         .await
         .unwrap();
     let outcome = s.searcher.search(&input(false)).await.unwrap();

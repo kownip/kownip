@@ -140,14 +140,17 @@ impl IndexerSettings {
         IndexerKind::from_key(&self.kind).unwrap_or(IndexerKind::Newznab)
     }
 
-    /// The feed to fetch with `secret` as the API key.
-    pub fn feed(&self, secret: &Secret) -> Feed {
+    /// The feed to fetch with `secret` as the API key; `base_local` is
+    /// whether the base URL is on the local network (decided on save or
+    /// test, see `Outbound::base_is_local`).
+    pub fn feed(&self, secret: &Secret, base_local: bool) -> Feed {
         Feed {
             base_url: self.base_url.clone(),
             api_path: self.api_path.clone(),
             api_key: secret.clone(),
             categories: self.categories.clone(),
             extra_query: (!self.extra_query.is_empty()).then(|| self.extra_query.clone()),
+            base_local,
         }
     }
 }

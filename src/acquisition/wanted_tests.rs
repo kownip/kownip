@@ -154,6 +154,7 @@ async fn env() -> Env {
         "i1",
         &indexer("Feed", &fake.url(), true),
         &Secret::new("k1"),
+        Some(true),
         Timestamp::now(),
     )
     .await
@@ -1120,7 +1121,7 @@ async fn an_indexer_the_title_tags_exclude_is_not_asked() {
     let mut settings = indexer("Feed", &env.fake.url(), true);
     settings.tags = vec!["4k".into()];
     env.acq
-        .update_indexer("i1", &settings, None, Timestamp::now())
+        .update_indexer("i1", &settings, None, Some(true), Timestamp::now())
         .await
         .unwrap();
     env.list(&["The.Movie.2021.1080p.WEB-DL.H.264-GRP"]);
@@ -1293,6 +1294,7 @@ async fn the_rss_job_does_not_read_an_indexer_with_rss_off() {
             "i1",
             &indexer("Feed", &env.fake.url(), false),
             None,
+            Some(true),
             Timestamp::now(),
         )
         .await
@@ -1302,6 +1304,7 @@ async fn the_rss_job_does_not_read_an_indexer_with_rss_off() {
             "i2",
             &indexer("Second", &env.fake.url(), true),
             &Secret::new("k2"),
+            Some(true),
             Timestamp::now(),
         )
         .await
@@ -1365,7 +1368,7 @@ async fn the_rss_job_respects_title_tags() {
     let mut settings = indexer("Feed", &env.fake.url(), true);
     settings.tags = vec!["4k".into()];
     env.acq
-        .update_indexer("i1", &settings, None, Timestamp::now())
+        .update_indexer("i1", &settings, None, Some(true), Timestamp::now())
         .await
         .unwrap();
     env.list_dated(&[(

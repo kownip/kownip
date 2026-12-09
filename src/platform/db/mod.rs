@@ -786,6 +786,12 @@ pub struct Db {
     pool: Pool,
     acquires: std::sync::Arc<std::sync::atomic::AtomicU64>,
     changes: Bus,
+    /// The key that seals secrets stored in this database
+    /// (`platform::sealed`). It is kept outside the database and set once at
+    /// start; every clone of the handle shares it.
+    sealing: std::sync::Arc<
+        std::sync::RwLock<Option<std::sync::Arc<crate::platform::sealed::SealingKey>>>,
+    >,
 }
 
 #[derive(Clone)]
@@ -906,6 +912,7 @@ impl Db {
             pool: Pool::Sqlite(pool),
             acquires: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
             changes: Bus::new(),
+            sealing: std::sync::Arc::default(),
         }
     }
 
@@ -914,7 +921,19 @@ impl Db {
             pool: Pool::Postgres(pool),
             acquires: std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0)),
             changes: Bus::new(),
+            sealing: std::sync::Arc::default(),
         }
+    }
+
+    /// Sets the key that seals secrets in this database, for every clone
+    /// of the handle.
+    pub fn set_sealing_key(&self, key: crate::platform::sealed::SealingKey) {
+        *self.sealing.write().expect("sealing key lock") = Some(std::sync::Arc::new(key));
+    }
+
+    /// The key that seals secrets in this database, once set.
+    pub fn sealing_key(&self) -> Option<std::sync::Arc<crate::platform::sealed::SealingKey>> {
+        self.sealing.read().expect("sealing key lock").clone()
     }
 
     /// A database over an already built SQLite pool, for tests.
