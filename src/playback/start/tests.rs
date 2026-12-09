@@ -357,14 +357,10 @@ impl Harness {
     /// not signed in. It mounts the handler without the server's gate, as Go's
     /// package test did, so the request reaches the endpoint.
     pub(crate) fn anonymous(handler: Arc<Handler>) -> Harness {
-        let route = handler;
         let mut mux = api::Mux::new();
         mux.handle(
             "POST /api/v1/items/{id}/playback",
-            move |request: Request| {
-                let handler = Arc::clone(&route);
-                async move { api::finish(handler.start(request).await) }
-            },
+            move |id: Path<String>, request: Request| start(State(handler), None, id, request),
         );
         Harness {
             router: mux.router(),

@@ -10,7 +10,7 @@ pub mod user_defaults;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use axum::extract::Request;
+use axum::extract::{Path, Request, State};
 use axum::response::Response;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -18,10 +18,11 @@ use serde::{Deserialize, Serialize};
 use crate::catalog::{self, VideoFile};
 use crate::platform::api::{self, Error, Failure};
 use crate::platform::db::{Db, DbConn, DbRef};
-use crate::platform::identity;
+use crate::platform::identity::{self, CurrentUser};
 use crate::playback::selection::{self, ClientProfile, DefaultsHolder, Preferences};
 use crate::playback::{NextLookup, SkippedEpisode};
 use crate::segments::store::PlaybackSegment;
+use crate::server::{self, Level};
 use crate::timestamp::{Duration, Timestamp};
 use crate::vodengine::{MediaInfo, Target, TranscodeSpec};
 
@@ -779,400 +780,9 @@ impl Handler {
 
     /// Registers the endpoint on `mux`.
     pub fn routes(self: &Arc<Self>, mux: &mut api::Mux) {
-        let handler = Arc::clone(self);
-        crate::server::add(
-            mux,
-            "POST /api/v1/items/{id}/playback",
-            crate::server::Level::User,
-            move |request| {
-                let handler = Arc::clone(&handler);
-                async move { api::finish(handler.start(request).await) }
-            },
-        );
-        let handler = Arc::clone(self);
-        crate::server::add(
-            mux,
-            "GET /api/v1/items/{id}/segments",
-            crate::server::Level::User,
-            move |request| {
-                let handler = Arc::clone(&handler);
-                async move { api::finish(handler.segments(request).await) }
-            },
-        );
-    }
-
-    pub(crate) async fn start(&self, request: Request) -> Result<Response, Failure> {
-        let item_id = request
-            .extensions()
-            .get::<crate::http::PathParams>()
-            .and_then(|params| params.get("id"))
-            .unwrap_or_default()
-            .to_string();
-        let current_user = identity::user_from(request.extensions()).cloned();
-        let user_id = current_user
-            .as_ref()
-            .map(|user| user.id.clone())
-            .unwrap_or_default();
-        let mut body: StartRequest = api::decode_json(request).await?;
-
-        let Some(profile) = body.profile.take() else {
-            return Err(
-                api::Invalid::new("profile", api::Expected::Object, api::Got::Missing)
-                    .error(api::ErrorCode::InvalidProfile, "profile is required")
-                    .into(),
-            );
-        };
-        profile.validate().map_err(|e| {
-            api::Invalid::new("profile", api::Expected::Object, api::Got::Invalid)
-                .error(api::ErrorCode::InvalidProfile, e.to_string())
-        })?;
-        body.preferences.validate().map_err(|e| {
-            api::Invalid::new("preferences", api::Expected::Object, api::Got::Invalid)
-                .error(api::ErrorCode::InvalidPreferences, e.to_string())
-        })?;
-        let quality = selection::parse_quality(&body.quality).map_err(|e| {
-            api::Invalid::new("quality", api::Expected::OneOf, api::Got::Unknown)
-                .allowed(["original", "1080p", "720p", "480p"])
-                .error(api::ErrorCode::InvalidQuality, e.to_string())
-        })?;
-        let mut burn = 0;
-        if let Some(requested) = body.burn_subtitle {
-            burn = requested;
-            if burn < 1 {
-                return Err(api::Invalid::new(
-                    "burn_subtitle",
-                    api::Expected::Integer,
-                    api::Got::OutOfRange,
-                )
-                .min(1)
-                .error(
-                    api::ErrorCode::InvalidSubtitle,
-                    "burn_subtitle must be a subtitle track number",
-                )
-                .into());
-            }
-        }
-        if let Some(requested) = body.subtitle_track {
-            if requested < 1 || body.burn_subtitle.is_some() {
-                let got = if requested < 1 {
-                    api::Got::OutOfRange
-                } else {
-                    api::Got::Invalid
-                };
-                return Err(api::Invalid::new("subtitle_track", api::Expected::Integer, got)
-                    .min(1)
-                    .error(
-                        api::ErrorCode::InvalidSubtitle,
-                        "subtitle_track must be a subtitle track number and cannot be combined with burn_subtitle",
-                    )
-                    .into());
-            }
-            body.preferences.subtitle_track = requested;
-        }
-
-        let client_name = body.client_name.trim().to_string();
-        if client_name.chars().count() > MAX_CLIENT_NAME {
-            return Err(
-                api::Invalid::new("client_name", api::Expected::String, api::Got::TooLong)
-                    .max(MAX_CLIENT_NAME)
-                    .error(
-                        api::ErrorCode::InvalidClientName,
-                        format!("client_name must be at most {MAX_CLIENT_NAME} characters"),
-                    )
-                    .into(),
-            );
-        }
-
-        // One connection for the reads before the engine hop (O34): the item,
-        // the library check and the user's saved choices. It is released
-        // before the probe and the hop, which are engine work.
-        let mut held = self.held().await?;
-        let item = match held.item_files(self.items.as_ref(), &item_id).await {
-            Ok(item) => item,
-            Err(catalog::Error::NotFound) => {
-                return Err(api::not_found("item", &item_id, "item not found").into())
-            }
-            Err(e) => {
-                return Err(Failure::internal(StartError(format!(
-                    "item {item_id}: {e}"
-                ))))
-            }
-        };
-        if let Some(file_id) = self
-            .check_access(
-                &mut held,
-                current_user.as_ref(),
-                &user_id,
-                &item.owner_kind,
-                &item_id,
-                &body.lounge,
-            )
-            .await?
-        {
-            // The room's file is the only one the pass covers.
-            body.file_id = file_id;
-        }
-        if item.files.is_empty() {
-            return Err(api::conflict(
-                api::ErrorCode::NoPlayableFile,
-                format!("{} has no files", kind_name(&item.owner_kind)),
-            )
-            .into());
-        }
-
-        // The user's saved choices are read on the same connection as the item.
-        // They used to be read after the probe; the values are the same and the
-        // responses do not change, but the reads now sit on this section's
-        // connection.
-        let user_choices = self.user_choices(&mut held, &user_id).await;
-        let series_choices = self
-            .series_choices(&mut held, &user_id, &item.series_id)
-            .await;
-        // The probe and the engine hop are engine work: the connection is let
-        // go first, so it never sits idle while vod runs (O34).
-        drop(held);
-
-        let mut file = choose_file(&item.files, &body.file_id, self.prober.is_some())?;
-        if let Some(sources) = &self.sources {
-            sources
-                .check(&file)
-                .await
-                .map_err(|why| source_unavailable(&file.id, why))?;
-        }
-        if !probed(&file) {
-            file = self.probe_now(&file).await?;
-        }
-
-        let info: MediaInfo = serde_json::from_str(&file.media_info).map_err(|e| {
-            Failure::internal(StartError(format!(
-                "decode media info for file {}: {e}",
-                file.id
-            )))
-        })?;
-
-        let mut defaults = self
-            .defaults
-            .as_ref()
-            .map(|holder| holder.get())
-            .unwrap_or_default();
-        // The user's choices sit between the server defaults and the request:
-        // the request's own preferences still win inside selection.
-        defaults = user_choices.overlay(defaults, &info);
-        defaults = series_choices.overlay(defaults, &info);
-
-        // One hop for the whole conversation: capabilities, the verdict per
-        // target selection tries, and the manifest location (O31). The calls and
-        // their order are Go's; only the thread changes.
-        let answers = self
-            .engine
-            .plan(EnginePlan {
-                file_id: file.id.clone(),
-                info: info.clone(),
-                profile,
-                preferences: body.preferences.clone(),
-                quality,
-                burn,
-                defaults,
-            })
-            .await
-            .map_err(|e| {
-                Failure::internal(StartError(format!(
-                    "plan playback of file {}: {e}",
-                    file.id
-                )))
-            })?;
-        let selection = match answers.selection {
-            Ok(selection) => selection,
-            Err(selection::Error::InvalidSubtitle(e)) => {
-                // Only a burn request is checked against the file's tracks.
-                return Err(api::Invalid::new(
-                    "burn_subtitle",
-                    api::Expected::Integer,
-                    api::Got::Invalid,
-                )
-                .error(api::ErrorCode::InvalidSubtitle, e)
-                .into());
-            }
-            Err(selection::Error::CannotPlay(e)) => return Err(cannot_play(&e).into()),
-            // Profile and preference validation already happened above, so this
-            // is an engine or programming failure and not the client's fault.
-            Err(e) => {
-                return Err(Failure::internal(StartError(format!(
-                    "select target for file {}: {e}",
-                    file.id
-                ))))
-            }
-        };
-
-        // plan_on answers the location exactly when selection succeeded.
-        let Some(location) = answers.location else {
-            return Err(Failure::internal(StartError(format!(
-                "location for file {}: the engine answered no selection",
-                file.id
-            ))));
-        };
-        let location = match location {
-            Ok(location) => location,
-            Err(e) if e.is(&crate::vodengine::ERR_NOT_FOUND) => {
-                return Err(api::not_found("file", &file.id, "file not found").into())
-            }
-            Err(e)
-                if e.is(&crate::vodengine::ERR_UNSUPPORTED_FORMAT)
-                    || e.is(&crate::vodengine::ERR_UNSUPPORTED_CODEC) =>
-            {
-                return Err(cannot_play(&selection::CannotPlayError {
-                    reasons: Vec::new(),
-                    cause: Some(e.message().to_string()),
-                    message: String::new(),
-                })
-                .into())
-            }
-            Err(e) => {
-                return Err(Failure::internal(StartError(format!(
-                    "location for file {}: {e}",
-                    file.id
-                ))))
-            }
-        };
-
-        let now = (self.now)();
-        let ttl = self.ttl_provider.as_ref().map(|f| f()).unwrap_or(self.ttl);
-        let expires = now.add(ttl);
-        let unavailable = selection.unavailable.clone();
-        // The second connection: the reads after the hop, and nothing else. A
-        // start with nothing to read there (a movie with no saved position)
-        // takes none, because a pooled connection costs a round trip both ways.
-        let mut held =
-            if self.progress.is_some() || item.owner_kind == OWNER_EPISODE || self.segments {
-                self.held().await?
-            } else {
-                Held::None
-            };
-        let resume_ms = match &self.progress {
-            None => None,
-            Some(progress) => {
-                let (ms, ok) = held
-                    .resume_position(progress.as_ref(), &user_id, &item.owner_kind, &item_id)
-                    .await;
-                if ok {
-                    Some(ms)
-                } else {
-                    None
-                }
-            }
-        };
-        let next = if item.owner_kind == OWNER_EPISODE {
-            match held.next_episode(self.items.as_ref(), &item_id).await {
-                Ok(lookup) => lookup,
-                Err(e) => {
-                    return Err(Failure::internal(StartError(format!(
-                        "next episode after {item_id}: {e}"
-                    ))))
-                }
-            }
-        } else {
-            NextLookup::default()
-        };
-        let segments = if self.segments {
-            held.segments(&file).await
-        } else {
-            Vec::new()
-        };
-        drop(held);
-        // Admission runs last, once every other answer is ready, so a refusal
-        // leaves no slot behind. A remux is never refused, and neither is an
-        // audio-only conversion: the video is not re-encoded, so it is not the
-        // load the caps bound.
-        if selection.mode == crate::vodengine::MODE_TRANSCODE {
-            if let (Some(admission), Some(spec)) =
-                (self.admission.as_ref(), selection.target.transcode.as_ref())
-            {
-                let (retry_after, admitted) = admission.admit(&file.id, Some(spec));
-                if !admitted {
-                    return Err(transcode_busy(retry_after).into());
-                }
-            }
-        }
-        // The session opens only now, for the same reason: a refused start must
-        // not leave a session behind. Its id is the claim the link carries.
-        let mut session_id = String::new();
-        if let Some(sessions) = &self.sessions {
-            let video = video_facts(&info, selection.video);
-            let output = output_facts(selection.target.transcode.as_ref(), video.as_ref());
-            session_id = sessions
-                .open(
-                    OpenedSession {
-                        user_id: user_id.clone(),
-                        kind: kind_name(&item.owner_kind).to_string(),
-                        item_id: item_id.clone(),
-                        item: item.info.clone(),
-                        file_id: file.id.clone(),
-                        mode: selection.mode.clone(),
-                        transcode_reason: selection.transcode_reason.clone(),
-                        expires_at: expires,
-                        protocol: selection.target.protocol.clone(),
-                        packager: selection.target.packager.clone(),
-                        duration_ms: info.duration_ms as i64,
-                        client_name: client_name.clone(),
-                        video,
-                        audio: audio_facts(&info, selection.audio),
-                        output,
-                    },
-                    now,
-                )
-                .await
-                .map_err(|e| {
-                    Failure::internal(StartError(format!(
-                        "open session for file {}: {e}",
-                        file.id
-                    )))
-                })?;
-        }
-        // One token serves both URLs, so the signed-link check accepts either
-        // and they share the single expires_at.
-        let token = self.signer.issue_session(&file.id, &session_id, ttl, now);
-        let rel = location.trim_start_matches('/').to_string();
-        // The track is offered from the probed metadata alone: the start
-        // reads nothing from the source for it, so a source that fails now
-        // (a refused download connection) does not take the track away. A
-        // subtitle fetch that fails later is the client's to report.
-        let subtitle = subtitle_document(&info, &selection)
-            .and_then(|document| document.reference(&rel, &token, &file.id, &selection.target));
-        let mut processing = TrackProcessing::default();
-        if selection.video != 0 {
-            processing.video = crate::vodengine::MODE_REMUX.to_string();
-            if selection.target.transcode.is_some() {
-                processing.video = crate::vodengine::MODE_TRANSCODE.to_string();
-            }
-        }
-        if selection.audio != 0 {
-            processing.audio = crate::vodengine::MODE_REMUX.to_string();
-            if selection.target.transcode.is_some() || selection.target.audio_transcode.is_some() {
-                processing.audio = crate::vodengine::MODE_TRANSCODE.to_string();
-            }
-        }
-        let response = StartResponse {
-            url: format!("/video/{token}/{rel}"),
-            expires_at: expires.rfc3339(),
-            file_id: file.id.clone(),
-            protocol: selection.target.protocol.clone(),
-            packager: selection.target.packager.clone(),
-            mode: selection.mode.clone(),
-            transcode_reason: selection.transcode_reason.clone(),
-            tracks: TrackSelection {
-                video: selection.video,
-                audio: selection.audio,
-                subtitle: selection.subtitle,
-            },
-            processing,
-            subtitle,
-            unavailable,
-            resume_position_ms: resume_ms,
-            next_missing: next.missing(),
-            next_episode: next.next,
-            segments,
-        };
-        Ok(api::write_json(StatusCode::OK, &response))
+        server::routes(mux, Arc::clone(self))
+            .add("POST /api/v1/items/{id}/playback", Level::User, start)
+            .add("GET /api/v1/items/{id}/segments", Level::User, segments);
     }
 
     /// Checks that the user may play the item. `Ok(None)`: the user sees its
@@ -1220,70 +830,6 @@ impl Handler {
                 "library of item {item_id}: {e}"
             )))),
         }
-    }
-
-    /// `GET /api/v1/items/{id}/segments`: the skip segments of the file a
-    /// start would play (or `?file_id=`), with the same access check. A
-    /// Lounge Room member passes `?lounge=`.
-    pub(crate) async fn segments(&self, request: Request) -> Result<Response, Failure> {
-        let item_id = request
-            .extensions()
-            .get::<crate::http::PathParams>()
-            .and_then(|params| params.get("id"))
-            .unwrap_or_default()
-            .to_string();
-        let current_user = identity::user_from(request.extensions()).cloned();
-        let user_id = current_user
-            .as_ref()
-            .map(|user| user.id.clone())
-            .unwrap_or_default();
-        let query = api::Query::parse(request.uri().query().unwrap_or_default())?;
-        let mut file_id = query.get("file_id").unwrap_or_default().to_string();
-        let lounge = query.get("lounge").unwrap_or_default().to_string();
-
-        let mut held = self.held().await?;
-        let item = match held.item_files(self.items.as_ref(), &item_id).await {
-            Ok(item) => item,
-            Err(catalog::Error::NotFound) => {
-                return Err(api::not_found("item", &item_id, "item not found").into())
-            }
-            Err(e) => {
-                return Err(Failure::internal(StartError(format!(
-                    "item {item_id}: {e}"
-                ))))
-            }
-        };
-        if let Some(pass_file) = self
-            .check_access(
-                &mut held,
-                current_user.as_ref(),
-                &user_id,
-                &item.owner_kind,
-                &item_id,
-                &lounge,
-            )
-            .await?
-        {
-            file_id = pass_file;
-        }
-        if item.files.is_empty() {
-            return Err(api::conflict(
-                api::ErrorCode::NoPlayableFile,
-                format!("{} has no files", kind_name(&item.owner_kind)),
-            )
-            .into());
-        }
-        // No probe here: a file that was never probed has no segments yet.
-        let file = choose_file(&item.files, &file_id, true)?;
-        let segments = held.segments(&file).await;
-        drop(held);
-        Ok(api::write_json(
-            StatusCode::OK,
-            &SegmentsResponse {
-                file_id: file.id.clone(),
-                segments,
-            },
-        ))
     }
 
     /// Probes `file` and returns the saved row. It waits at most the probe
@@ -1335,6 +881,439 @@ impl Handler {
             }
         }
     }
+}
+
+async fn start(
+    State(h): State<Arc<Handler>>,
+    user: Option<CurrentUser>,
+    Path(item_id): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let current_user = user.map(|CurrentUser(user)| user);
+    let user_id = current_user
+        .as_ref()
+        .map(|user| user.id.clone())
+        .unwrap_or_default();
+    let mut body: StartRequest = api::decode_json(request).await?;
+
+    let Some(profile) = body.profile.take() else {
+        return Err(
+            api::Invalid::new("profile", api::Expected::Object, api::Got::Missing)
+                .error(api::ErrorCode::InvalidProfile, "profile is required")
+                .into(),
+        );
+    };
+    profile.validate().map_err(|e| {
+        api::Invalid::new("profile", api::Expected::Object, api::Got::Invalid)
+            .error(api::ErrorCode::InvalidProfile, e.to_string())
+    })?;
+    body.preferences.validate().map_err(|e| {
+        api::Invalid::new("preferences", api::Expected::Object, api::Got::Invalid)
+            .error(api::ErrorCode::InvalidPreferences, e.to_string())
+    })?;
+    let quality = selection::parse_quality(&body.quality).map_err(|e| {
+        api::Invalid::new("quality", api::Expected::OneOf, api::Got::Unknown)
+            .allowed(["original", "1080p", "720p", "480p"])
+            .error(api::ErrorCode::InvalidQuality, e.to_string())
+    })?;
+    let mut burn = 0;
+    if let Some(requested) = body.burn_subtitle {
+        burn = requested;
+        if burn < 1 {
+            return Err(api::Invalid::new(
+                "burn_subtitle",
+                api::Expected::Integer,
+                api::Got::OutOfRange,
+            )
+            .min(1)
+            .error(
+                api::ErrorCode::InvalidSubtitle,
+                "burn_subtitle must be a subtitle track number",
+            )
+            .into());
+        }
+    }
+    if let Some(requested) = body.subtitle_track {
+        if requested < 1 || body.burn_subtitle.is_some() {
+            let got = if requested < 1 {
+                api::Got::OutOfRange
+            } else {
+                api::Got::Invalid
+            };
+            return Err(api::Invalid::new("subtitle_track", api::Expected::Integer, got)
+                .min(1)
+                .error(
+                    api::ErrorCode::InvalidSubtitle,
+                    "subtitle_track must be a subtitle track number and cannot be combined with burn_subtitle",
+                )
+                .into());
+        }
+        body.preferences.subtitle_track = requested;
+    }
+
+    let client_name = body.client_name.trim().to_string();
+    if client_name.chars().count() > MAX_CLIENT_NAME {
+        return Err(
+            api::Invalid::new("client_name", api::Expected::String, api::Got::TooLong)
+                .max(MAX_CLIENT_NAME)
+                .error(
+                    api::ErrorCode::InvalidClientName,
+                    format!("client_name must be at most {MAX_CLIENT_NAME} characters"),
+                )
+                .into(),
+        );
+    }
+
+    // One connection for the reads before the engine hop (O34): the item,
+    // the library check and the user's saved choices. It is released
+    // before the probe and the hop, which are engine work.
+    let mut held = h.held().await?;
+    let item = match held.item_files(h.items.as_ref(), &item_id).await {
+        Ok(item) => item,
+        Err(catalog::Error::NotFound) => {
+            return Err(api::not_found("item", &item_id, "item not found").into())
+        }
+        Err(e) => {
+            return Err(Failure::internal(StartError(format!(
+                "item {item_id}: {e}"
+            ))))
+        }
+    };
+    if let Some(file_id) = h
+        .check_access(
+            &mut held,
+            current_user.as_ref(),
+            &user_id,
+            &item.owner_kind,
+            &item_id,
+            &body.lounge,
+        )
+        .await?
+    {
+        // The room's file is the only one the pass covers.
+        body.file_id = file_id;
+    }
+    if item.files.is_empty() {
+        return Err(api::conflict(
+            api::ErrorCode::NoPlayableFile,
+            format!("{} has no files", kind_name(&item.owner_kind)),
+        )
+        .into());
+    }
+
+    // The user's saved choices are read on the same connection as the item.
+    // They used to be read after the probe; the values are the same and the
+    // responses do not change, but the reads now sit on this section's
+    // connection.
+    let user_choices = h.user_choices(&mut held, &user_id).await;
+    let series_choices = h.series_choices(&mut held, &user_id, &item.series_id).await;
+    // The probe and the engine hop are engine work: the connection is let
+    // go first, so it never sits idle while vod runs (O34).
+    drop(held);
+
+    let mut file = choose_file(&item.files, &body.file_id, h.prober.is_some())?;
+    if let Some(sources) = &h.sources {
+        sources
+            .check(&file)
+            .await
+            .map_err(|why| source_unavailable(&file.id, why))?;
+    }
+    if !probed(&file) {
+        file = h.probe_now(&file).await?;
+    }
+
+    let info: MediaInfo = serde_json::from_str(&file.media_info).map_err(|e| {
+        Failure::internal(StartError(format!(
+            "decode media info for file {}: {e}",
+            file.id
+        )))
+    })?;
+
+    let mut defaults = h
+        .defaults
+        .as_ref()
+        .map(|holder| holder.get())
+        .unwrap_or_default();
+    // The user's choices sit between the server defaults and the request:
+    // the request's own preferences still win inside selection.
+    defaults = user_choices.overlay(defaults, &info);
+    defaults = series_choices.overlay(defaults, &info);
+
+    // One hop for the whole conversation: capabilities, the verdict per
+    // target selection tries, and the manifest location (O31). The calls and
+    // their order are Go's; only the thread changes.
+    let answers = h
+        .engine
+        .plan(EnginePlan {
+            file_id: file.id.clone(),
+            info: info.clone(),
+            profile,
+            preferences: body.preferences.clone(),
+            quality,
+            burn,
+            defaults,
+        })
+        .await
+        .map_err(|e| {
+            Failure::internal(StartError(format!(
+                "plan playback of file {}: {e}",
+                file.id
+            )))
+        })?;
+    let selection = match answers.selection {
+        Ok(selection) => selection,
+        Err(selection::Error::InvalidSubtitle(e)) => {
+            // Only a burn request is checked against the file's tracks.
+            return Err(api::Invalid::new(
+                "burn_subtitle",
+                api::Expected::Integer,
+                api::Got::Invalid,
+            )
+            .error(api::ErrorCode::InvalidSubtitle, e)
+            .into());
+        }
+        Err(selection::Error::CannotPlay(e)) => return Err(cannot_play(&e).into()),
+        // Profile and preference validation already happened above, so this
+        // is an engine or programming failure and not the client's fault.
+        Err(e) => {
+            return Err(Failure::internal(StartError(format!(
+                "select target for file {}: {e}",
+                file.id
+            ))))
+        }
+    };
+
+    // plan_on answers the location exactly when selection succeeded.
+    let Some(location) = answers.location else {
+        return Err(Failure::internal(StartError(format!(
+            "location for file {}: the engine answered no selection",
+            file.id
+        ))));
+    };
+    let location = match location {
+        Ok(location) => location,
+        Err(e) if e.is(&crate::vodengine::ERR_NOT_FOUND) => {
+            return Err(api::not_found("file", &file.id, "file not found").into())
+        }
+        Err(e)
+            if e.is(&crate::vodengine::ERR_UNSUPPORTED_FORMAT)
+                || e.is(&crate::vodengine::ERR_UNSUPPORTED_CODEC) =>
+        {
+            return Err(cannot_play(&selection::CannotPlayError {
+                reasons: Vec::new(),
+                cause: Some(e.message().to_string()),
+                message: String::new(),
+            })
+            .into())
+        }
+        Err(e) => {
+            return Err(Failure::internal(StartError(format!(
+                "location for file {}: {e}",
+                file.id
+            ))))
+        }
+    };
+
+    let now = (h.now)();
+    let ttl = h.ttl_provider.as_ref().map(|f| f()).unwrap_or(h.ttl);
+    let expires = now.add(ttl);
+    let unavailable = selection.unavailable.clone();
+    // The second connection: the reads after the hop, and nothing else. A
+    // start with nothing to read there (a movie with no saved position)
+    // takes none, because a pooled connection costs a round trip both ways.
+    let mut held = if h.progress.is_some() || item.owner_kind == OWNER_EPISODE || h.segments {
+        h.held().await?
+    } else {
+        Held::None
+    };
+    let resume_ms = match &h.progress {
+        None => None,
+        Some(progress) => {
+            let (ms, ok) = held
+                .resume_position(progress.as_ref(), &user_id, &item.owner_kind, &item_id)
+                .await;
+            if ok {
+                Some(ms)
+            } else {
+                None
+            }
+        }
+    };
+    let next = if item.owner_kind == OWNER_EPISODE {
+        match held.next_episode(h.items.as_ref(), &item_id).await {
+            Ok(lookup) => lookup,
+            Err(e) => {
+                return Err(Failure::internal(StartError(format!(
+                    "next episode after {item_id}: {e}"
+                ))))
+            }
+        }
+    } else {
+        NextLookup::default()
+    };
+    let segments = if h.segments {
+        held.segments(&file).await
+    } else {
+        Vec::new()
+    };
+    drop(held);
+    // Admission runs last, once every other answer is ready, so a refusal
+    // leaves no slot behind. A remux is never refused, and neither is an
+    // audio-only conversion: the video is not re-encoded, so it is not the
+    // load the caps bound.
+    if selection.mode == crate::vodengine::MODE_TRANSCODE {
+        if let (Some(admission), Some(spec)) =
+            (h.admission.as_ref(), selection.target.transcode.as_ref())
+        {
+            let (retry_after, admitted) = admission.admit(&file.id, Some(spec));
+            if !admitted {
+                return Err(transcode_busy(retry_after).into());
+            }
+        }
+    }
+    // The session opens only now, for the same reason: a refused start must
+    // not leave a session behind. Its id is the claim the link carries.
+    let mut session_id = String::new();
+    if let Some(sessions) = &h.sessions {
+        let video = video_facts(&info, selection.video);
+        let output = output_facts(selection.target.transcode.as_ref(), video.as_ref());
+        session_id = sessions
+            .open(
+                OpenedSession {
+                    user_id: user_id.clone(),
+                    kind: kind_name(&item.owner_kind).to_string(),
+                    item_id: item_id.clone(),
+                    item: item.info.clone(),
+                    file_id: file.id.clone(),
+                    mode: selection.mode.clone(),
+                    transcode_reason: selection.transcode_reason.clone(),
+                    expires_at: expires,
+                    protocol: selection.target.protocol.clone(),
+                    packager: selection.target.packager.clone(),
+                    duration_ms: info.duration_ms as i64,
+                    client_name: client_name.clone(),
+                    video,
+                    audio: audio_facts(&info, selection.audio),
+                    output,
+                },
+                now,
+            )
+            .await
+            .map_err(|e| {
+                Failure::internal(StartError(format!(
+                    "open session for file {}: {e}",
+                    file.id
+                )))
+            })?;
+    }
+    // One token serves both URLs, so the signed-link check accepts either
+    // and they share the single expires_at.
+    let token = h.signer.issue_session(&file.id, &session_id, ttl, now);
+    let rel = location.trim_start_matches('/').to_string();
+    // The track is offered from the probed metadata alone: the start
+    // reads nothing from the source for it, so a source that fails now
+    // (a refused download connection) does not take the track away. A
+    // subtitle fetch that fails later is the client's to report.
+    let subtitle = subtitle_document(&info, &selection)
+        .and_then(|document| document.reference(&rel, &token, &file.id, &selection.target));
+    let mut processing = TrackProcessing::default();
+    if selection.video != 0 {
+        processing.video = crate::vodengine::MODE_REMUX.to_string();
+        if selection.target.transcode.is_some() {
+            processing.video = crate::vodengine::MODE_TRANSCODE.to_string();
+        }
+    }
+    if selection.audio != 0 {
+        processing.audio = crate::vodengine::MODE_REMUX.to_string();
+        if selection.target.transcode.is_some() || selection.target.audio_transcode.is_some() {
+            processing.audio = crate::vodengine::MODE_TRANSCODE.to_string();
+        }
+    }
+    let response = StartResponse {
+        url: format!("/video/{token}/{rel}"),
+        expires_at: expires.rfc3339(),
+        file_id: file.id.clone(),
+        protocol: selection.target.protocol.clone(),
+        packager: selection.target.packager.clone(),
+        mode: selection.mode.clone(),
+        transcode_reason: selection.transcode_reason.clone(),
+        tracks: TrackSelection {
+            video: selection.video,
+            audio: selection.audio,
+            subtitle: selection.subtitle,
+        },
+        processing,
+        subtitle,
+        unavailable,
+        resume_position_ms: resume_ms,
+        next_missing: next.missing(),
+        next_episode: next.next,
+        segments,
+    };
+    Ok(api::write_json(StatusCode::OK, &response))
+}
+
+/// `GET /api/v1/items/{id}/segments`: the skip segments of the file a
+/// start would play (or `?file_id=`), with the same access check. A
+/// Lounge Room member passes `?lounge=`.
+async fn segments(
+    State(h): State<Arc<Handler>>,
+    user: Option<CurrentUser>,
+    Path(item_id): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let current_user = user.map(|CurrentUser(user)| user);
+    let user_id = current_user
+        .as_ref()
+        .map(|user| user.id.clone())
+        .unwrap_or_default();
+    let query = api::Query::parse(request.uri().query().unwrap_or_default())?;
+    let mut file_id = query.get("file_id").unwrap_or_default().to_string();
+    let lounge = query.get("lounge").unwrap_or_default().to_string();
+
+    let mut held = h.held().await?;
+    let item = match held.item_files(h.items.as_ref(), &item_id).await {
+        Ok(item) => item,
+        Err(catalog::Error::NotFound) => {
+            return Err(api::not_found("item", &item_id, "item not found").into())
+        }
+        Err(e) => {
+            return Err(Failure::internal(StartError(format!(
+                "item {item_id}: {e}"
+            ))))
+        }
+    };
+    if let Some(pass_file) = h
+        .check_access(
+            &mut held,
+            current_user.as_ref(),
+            &user_id,
+            &item.owner_kind,
+            &item_id,
+            &lounge,
+        )
+        .await?
+    {
+        file_id = pass_file;
+    }
+    if item.files.is_empty() {
+        return Err(api::conflict(
+            api::ErrorCode::NoPlayableFile,
+            format!("{} has no files", kind_name(&item.owner_kind)),
+        )
+        .into());
+    }
+    // No probe here: a file that was never probed has no segments yet.
+    let file = choose_file(&item.files, &file_id, true)?;
+    let segments = held.segments(&file).await;
+    drop(held);
+    Ok(api::write_json(
+        StatusCode::OK,
+        &SegmentsResponse {
+            file_id: file.id.clone(),
+            segments,
+        },
+    ))
 }
 
 /// A failure start reports only through the log.
