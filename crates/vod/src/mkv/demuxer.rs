@@ -111,7 +111,7 @@ impl media::Demuxer for Demuxer {
             (
                 1000,
                 0,
-                md.duration.wrapping_mul(1000) / md.timescale as u64,
+                media::ticks_to_milliseconds(md.duration, md.timescale),
             )
         };
         md.start_time = media::rescale_time(start, scale, md.timescale);
@@ -330,7 +330,11 @@ impl<'a> MemoryReader<'a> {
 }
 impl media::FrameReader for MemoryReader<'_> {
     fn start_frame(&mut self, f: &media::Frame, _hint: i32) {
-        self.off = f.offset.wrapping_sub(self.base) as usize;
+        // Before the buffer is past its end: `read` refuses it.
+        self.off = f
+            .offset
+            .checked_sub(self.base)
+            .map_or(usize::MAX, |off| off as usize);
         self.size = f.size as usize;
         self.remaining = f.size;
     }

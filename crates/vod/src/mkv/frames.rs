@@ -109,26 +109,25 @@ pub(super) fn get_read_frames_request(
             &ERR_BAD_DATA,
         ));
     }
-    out.offset = read_offset.wrapping_add(md.layout.position_reference);
-    out.size = index
-        .cluster_pos
-        .wrapping_add(index.relative_pos)
-        .wrapping_sub(read_offset);
+    let past = || frame_bad("mkv_get_read_frames_request: cue past the end of any file");
+    out.offset = read_offset
+        .checked_add(md.layout.position_reference)
+        .ok_or_else(past)?;
+    out.size = (index.cluster_pos - read_offset)
+        .checked_add(index.relative_pos)
+        .ok_or_else(past)?;
     let all_mask = if md.tracks.len() < 64 {
         (1u64 << md.tracks.len()) - 1
     } else {
         u64::MAX
     };
     let extra = if all_mask & !seen_mask != 0 {
-        let mut duration = 1000u64;
-        if index.time > initial_time.wrapping_add(duration) {
-            duration = index.time - initial_time;
-        }
-        out.size.wrapping_mul(1000) / duration
+        let duration = index.time.saturating_sub(initial_time).max(1000);
+        (out.size as u128 * 1000 / duration as u128) as u64
     } else {
         READ_FRAMES_EXTRA_SIZE
     };
-    out.size = out.size.wrapping_add(extra);
+    out.size = out.size.checked_add(extra).ok_or_else(past)?;
     out.has_frames = true;
     Ok(out)
 }
@@ -272,28 +271,20 @@ pub(super) struct TrackParseCtx {
     pub sub_data_bytes: usize,
     pub packing: crate::media::Packing,
 }
+/// Sort by time all but the last entry, which is the next key frame's. The
+/// `unsorted_` fields stay in decode order.
 pub(super) fn sort_gop_frames(gop: &mut [GopEntry]) {
-    if gop.len() < 2 {
+    let Some((_, gop)) = gop.split_last_mut() else {
         return;
-    }
-    let limit = gop.len() - 2;
-    for i in 0..limit {
-        let mut done = true;
-        for j in 1..=limit - i {
-            if gop[j - 1].timecode <= gop[j].timecode {
-                continue;
-            }
-            let (a, b) = gop.split_at_mut(j);
-            let (a, b) = (&mut a[j - 1], &mut b[0]);
-            std::mem::swap(&mut a.timecode, &mut b.timecode);
-            std::mem::swap(&mut a.frame_idx, &mut b.frame_idx);
-            std::mem::swap(&mut a.laces, &mut b.laces);
-            std::mem::swap(&mut a.cluster_tc, &mut b.cluster_tc);
-            done = false;
-        }
-        if done {
-            break;
-        }
+    };
+    let mut sorted = gop.to_vec();
+    sorted.sort_by_key(|e| e.timecode);
+    for (e, s) in gop.iter_mut().zip(sorted) {
+        *e = GopEntry {
+            unsorted_timecode: e.unsorted_timecode,
+            unsorted_idx: e.unsorted_idx,
+            ..s
+        };
     }
 }
 pub(super) fn spread_laces(
@@ -305,10 +296,18 @@ pub(super) fn spread_laces(
     let mut prev = 0u32;
     for i in 0..laces {
         let target = (duration as u64 * (i as u64 + 1) / laces as u64) as u32;
-        frames[first + i as usize].duration = target.wrapping_sub(prev);
+        frames[first + i as usize].duration = target - prev;
         prev = target;
     }
 }
+/// A presentation delay in the 32 bits a frame has for it.
+fn delay_ticks(delay: i64) -> i32 {
+    delay.clamp(i32::MIN as i64, i32::MAX as i64) as i32
+}
+/// The delays, and the sum of the durations, of a GOP. Its last frame can be
+/// later than the next key frame (open GOP), so the sum is modular.
+/// `retime_presentations` sets the durations again, but for the frame that
+/// presents last.
 pub(super) fn update_frame_timestamps(tc: &mut TrackParseCtx) {
     if tc.gop.len() > 2 {
         sort_gop_frames(&mut tc.gop);
@@ -317,25 +316,17 @@ pub(super) fn update_frame_timestamps(tc: &mut TrackParseCtx) {
         return;
     }
     let last = tc.gop.len() - 1;
-    if tc.gop[0].frame_idx >= 0 {
-        for i in 0..last {
-            let e = tc.gop[i];
-            let delay = (e.unsorted_timecode as i64).wrapping_sub(e.timecode as i64);
-            tc.frames[e.unsorted_idx as usize].pts_delay = delay as i32 as u32;
-            tc.min_pts_delay = tc.min_pts_delay.min(delay);
-            let duration = tc.gop[i + 1].timecode.wrapping_sub(e.timecode);
-            spread_laces(
-                &mut tc.frames,
-                e.frame_idx as usize,
-                e.laces,
-                duration as u32,
-            );
-            tc.total_duration = tc.total_duration.wrapping_add(duration);
-        }
-    } else {
-        for e in &tc.gop[..last] {
-            let delay = (e.unsorted_timecode as i64).wrapping_sub(e.timecode as i64);
-            tc.min_pts_delay = tc.min_pts_delay.min(delay);
+    let with_frames = tc.gop[0].frame_idx >= 0;
+    for i in 0..last {
+        let e = tc.gop[i];
+        let delay = e.unsorted_timecode as i64 - e.timecode as i64;
+        tc.min_pts_delay = tc.min_pts_delay.min(delay);
+        if with_frames {
+            tc.frames[e.unsorted_idx as usize].pts_delay = delay_ticks(delay) as u32;
+            let duration = tc.gop[i + 1].timecode as i64 - e.timecode as i64;
+            let ticks = crate::media::frame_ticks(duration.max(0) as u64);
+            spread_laces(&mut tc.frames, e.frame_idx as usize, e.laces, ticks);
+            tc.total_duration = tc.total_duration.wrapping_add_signed(duration);
         }
     }
     tc.gop.clear();
@@ -359,13 +350,13 @@ pub(super) fn retime_presentations(tc: &mut TrackParseCtx) {
     for (i, &s) in order.iter().enumerate() {
         if i + 1 == order.len() {
             for frame in &tc.frames[s..s + span[s] as usize] {
-                total = total.wrapping_add(frame.duration as u64);
+                total += frame.duration as u64;
             }
             continue;
         }
-        let dur = tc.frame_tcs[order[i + 1]].wrapping_sub(tc.frame_tcs[s]);
-        spread_laces(&mut tc.frames, s, span[s], dur as u32);
-        total = total.wrapping_add(dur);
+        let dur = crate::media::frame_ticks(tc.frame_tcs[order[i + 1]] - tc.frame_tcs[s]);
+        spread_laces(&mut tc.frames, s, span[s], dur);
+        total += dur as u64;
     }
     tc.total_duration = total;
 }
@@ -419,8 +410,9 @@ pub(super) fn trim_open_gop_tail(tc: &mut TrackParseCtx) {
     let slack = end_lead.saturating_sub(first_lead);
     if slack > 0 {
         let f = &mut tc.frames[n - 1];
-        f.duration = f.duration.wrapping_add(slack as u32);
-        tc.total_duration = tc.total_duration.wrapping_add(slack);
+        let longer = crate::media::frame_ticks(f.duration as u64 + slack);
+        tc.total_duration += (longer - f.duration) as u64;
+        f.duration = longer;
     }
     let starts: Vec<usize> = (0..n).filter(|i| tc.block_first[*i]).collect();
     let mut order = starts.clone();
@@ -429,7 +421,8 @@ pub(super) fn trim_open_gop_tail(tc: &mut TrackParseCtx) {
         if lead == 0 {
             break;
         }
-        let end = starts.iter().copied().find(|&b| b > s).unwrap_or(n);
+        let next = starts.partition_point(|&b| b <= s);
+        let end = starts.get(next).copied().unwrap_or(n);
         let laces = (end - s) as u64;
         let dur: u64 = tc.frames[s..end].iter().map(|f| f.duration as u64).sum();
         // Keep at least one tick per frame.
@@ -438,7 +431,7 @@ pub(super) fn trim_open_gop_tail(tc: &mut TrackParseCtx) {
             continue;
         }
         spread_laces(&mut tc.frames, s, laces as u32, (dur - cut) as u32);
-        tc.total_duration = tc.total_duration.wrapping_sub(cut);
+        tc.total_duration -= cut;
         lead -= cut;
     }
 }
@@ -644,6 +637,8 @@ pub(super) struct FrameParser {
     pub start_time: u64,
     pub end_time: u64,
     pub max_frames: u32,
+    /// The last time a block can have (see `media::timeline_exceeded`).
+    pub max_time: u64,
     pub cluster_tcs: Vec<u64>,
     /// Cue-window mode (see `Demuxer::read_cue_window`): per-track minimum
     /// presentation delays fixed for the whole file, used instead of the
@@ -657,6 +652,16 @@ fn frame_bad(s: &str) -> Error {
     Error::wrap(format!("{s}: {}", *ERR_BAD_DATA), &ERR_BAD_DATA)
 }
 impl FrameParser {
+    /// The time of a block whose payload after the track number is `head`.
+    fn block_time(&self, head: &[u8], cluster_tc: u64) -> Result<u64, Error> {
+        let rel = i16::from_be_bytes([head[0], head[1]]) as i64;
+        if cluster_tc > self.max_time {
+            return Err(frame_bad("mkv_parse_frame: timecode too big"));
+        }
+        cluster_tc
+            .checked_add_signed(rel)
+            .ok_or_else(|| frame_bad("mkv_parse_frame: negative timecode"))
+    }
     pub fn parse_block(
         &mut self,
         buf: &[u8],
@@ -693,13 +698,8 @@ impl FrameParser {
         if buf.len() - c.pos < 3 {
             return Err(frame_bad("mkv_parse_frame: block too small"));
         }
-        let rel = i16::from_be_bytes([buf[c.pos], buf[c.pos + 1]]) as i64;
         let flags = buf[c.pos + 2];
-        let signed = (cluster_tc as i64).wrapping_add(rel);
-        if signed < 0 {
-            return Err(frame_bad("mkv_parse_frame: negative timecode"));
-        }
-        let frame_tc = signed as u64;
+        let frame_tc = self.block_time(&buf[c.pos..], cluster_tc)?;
         let tc = &mut self.contexts[idx];
         if tc.gop.len() > super::MAX_GOP_FRAMES {
             return Err(frame_bad("mkv_parse_frame: gop size exceeds the limit"));
@@ -781,7 +781,7 @@ impl FrameParser {
                 return Err(frame_bad("mkv_parse_frame: frame count exceeds the limit"));
             }
             tc.frames.push(crate::media::Frame {
-                offset: self.buf_base.wrapping_add(off as u64),
+                offset: self.buf_base + off as u64,
                 size,
                 key_frame: key as u32,
                 ..Default::default()
@@ -799,8 +799,8 @@ impl FrameParser {
                 }
             }
             tc.frame_count += 1;
-            tc.key_frame_count = tc.key_frame_count.wrapping_add(key as u32);
-            tc.total_size = tc.total_size.wrapping_add(size as u64);
+            tc.key_frame_count += key as u32;
+            tc.total_size += size as u64;
         }
         Ok(())
     }
@@ -816,17 +816,9 @@ impl FrameParser {
         if buf.len() - pos < 3 {
             return Err(frame_bad("mkv_parse_frame: block too small"));
         }
-        let rel = i16::from_be_bytes([buf[pos], buf[pos + 1]]) as i64;
-        let signed = (cluster_tc as i64).wrapping_add(rel);
-        if signed < 0 {
-            return Err(frame_bad("mkv_parse_frame: negative timecode"));
-        }
-        let start_ms = crate::media::rescale_time(signed as u64, self.timescale, 1000) as u32;
-        let duration_ms = if block_duration > 0 {
-            crate::media::rescale_time(block_duration, self.timescale, 1000) as u32
-        } else {
-            0
-        };
+        let time = self.block_time(&buf[pos..], cluster_tc)?;
+        let ms = |t| crate::media::frame_ticks(crate::media::rescale_time(t, self.timescale, 1000));
+        let (start_ms, duration_ms) = (ms(time), ms(block_duration));
         let (sizes, header) = super::lacing::parse_laces(&buf[pos + 3..], buf[pos + 2])?;
         let mut off = buf_off + pos + 3 + header;
         let tc = &mut self.contexts[idx];
@@ -836,7 +828,7 @@ impl FrameParser {
                 return Ok(());
             }
             tc.sub_blocks.push(crate::media::SubtitleBlock {
-                offset: self.buf_base.wrapping_add(off as u64),
+                offset: self.buf_base + off as u64,
                 size,
                 start_ms,
                 duration_ms,
@@ -903,6 +895,7 @@ impl FrameParser {
             start_time: md.start_time,
             end_time: md.end_time,
             max_frames: md.max_frame_count,
+            max_time: crate::media::milliseconds_to_ticks(u32::MAX as u64, md.timescale),
             cluster_tcs: vec![],
             pinned_min: None,
             raw: false,
@@ -979,15 +972,14 @@ impl FrameParser {
                     .cluster_tcs
                     .iter()
                     .copied()
-                    .find(|&v| v > last_cluster && v > max_time);
-                let dummy = next.unwrap_or_else(|| {
-                    if default_dur > 0 {
-                        last.wrapping_add(default_dur)
-                    } else if tc.frame_count > 0 && tc.total_duration / tc.frame_count as u64 > 0 {
-                        last.wrapping_add(tc.total_duration / tc.frame_count as u64)
-                    } else {
-                        last
+                    .find(|&v| v > last_cluster && v > max_time && v <= self.max_time);
+                let dummy = next.unwrap_or_else(|| match default_dur {
+                    0 => {
+                        // The modular sum is negative when the GOPs run backwards.
+                        let total = (tc.total_duration as i64).max(0) as u64;
+                        last + total / tc.frame_count as u64
                     }
+                    dur => last + dur,
                 });
                 tc.gop.push(GopEntry {
                     timecode: dummy,
@@ -1007,9 +999,9 @@ impl FrameParser {
                 tc.min_pts_delay = tc.min_pts_delay.min(fixed);
             }
             if tc.min_pts_delay != 0 {
+                let min = delay_ticks(tc.min_pts_delay) as i64;
                 for frame in &mut tc.frames {
-                    frame.pts_delay =
-                        (frame.pts_delay as i32).wrapping_sub(tc.min_pts_delay as i32) as u32;
+                    frame.pts_delay = (frame.pts_delay as i32 as i64 - min) as u32;
                 }
             }
         }
@@ -1070,17 +1062,17 @@ impl FrameParser {
             .collect()
     }
     /// Returns `shift_tracks`' late start in microseconds (0 in raw mode).
-    pub fn apply_to(self, md: &mut BaseMetadata) -> u64 {
-        for (i, tc) in self.contexts.iter().enumerate() {
+    pub fn apply_to(mut self, md: &mut BaseMetadata) -> u64 {
+        for (i, tc) in self.contexts.iter_mut().enumerate() {
             let t = &mut md.tracks[i];
             if tc.subtitle {
-                t.subtitle_blocks = tc.sub_blocks.clone();
+                t.subtitle_blocks = std::mem::take(&mut tc.sub_blocks);
                 t.subtitle_truncated = tc.truncated;
-                if !tc.sub_data.is_empty() && tc.sub_data.len() == tc.sub_blocks.len() {
-                    t.subtitle_payloads = Some(tc.sub_data.clone());
+                if !tc.sub_data.is_empty() && tc.sub_data.len() == t.subtitle_blocks.len() {
+                    t.subtitle_payloads = Some(std::mem::take(&mut tc.sub_data));
                 }
             } else {
-                t.frames = tc.frames.clone();
+                t.frames = std::mem::take(&mut tc.frames);
                 t.frame_count = tc.frame_count;
                 t.key_frame_count = tc.key_frame_count;
                 t.total_frames_size = tc.total_size;
@@ -1112,13 +1104,14 @@ impl FrameParser {
                 .iter()
                 .map(|&i| &self.contexts[i])
                 .filter(|tc| tc.frame_count != 0)
-                .map(|tc| tc.first_timecode.wrapping_add(tc.total_duration))
+                .map(|tc| tc.first_timecode + tc.total_duration)
                 .max()
                 .unwrap_or(0);
             if end != 0 {
                 md.duration = end;
                 md.duration_unknown = false;
-                let millis = crate::media::rescale_time(end, md.timescale, 1000) as u32;
+                let millis = crate::media::rescale_time(end, md.timescale, 1000);
+                let millis = crate::media::frame_ticks(millis);
                 for t in &mut md.tracks {
                     t.media_info.duration = end;
                     t.media_info.full_duration = end;
@@ -1216,13 +1209,10 @@ pub(super) fn parse_all_impl(
     md.start_time = req.start_time;
     md.end_time = req.end_time;
     md.read_offset = req.offset;
-    let mut size = req.size;
-    if req.offset.wrapping_add(size) > data.len() as u64 {
-        if req.offset >= data.len() as u64 {
-            return Err(frame_bad("mkv frame window beyond buffer"));
-        }
-        size = data.len() as u64 - req.offset;
+    if req.offset >= data.len() as u64 {
+        return Err(frame_bad("mkv frame window beyond buffer"));
     }
+    let size = req.size.min(data.len() as u64 - req.offset);
     let window = &data[req.offset as usize..(req.offset + size) as usize];
     parse_frame_window(window, &mut md, req.offset)?;
     md.frame_window = window.to_vec();

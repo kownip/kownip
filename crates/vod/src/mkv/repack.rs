@@ -36,7 +36,7 @@ pub(crate) fn element(id: u32, payload: &[u8]) -> Vec<u8> {
 fn uint(payload: &[u8]) -> u64 {
     payload.iter().fold(0, |v, b| v << 8 | u64::from(*b))
 }
-fn uint_element(id: u32, value: u64) -> Vec<u8> {
+pub(crate) fn uint_element(id: u32, value: u64) -> Vec<u8> {
     element(id, &value.to_be_bytes())
 }
 

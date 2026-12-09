@@ -13,9 +13,12 @@ fn wrap(message: &str, err: Error) -> Error {
 
 /// Return sample sizes and the length of the lace header.
 pub(super) fn parse_laces(payload: &[u8], flags: u8) -> Result<(Vec<u32>, usize), Error> {
+    let Ok(len) = u32::try_from(payload.len()) else {
+        return Err(bad("the block is too large"));
+    };
     let lace_type = (flags & 6) >> 1;
     if lace_type == 0 {
-        return Ok((vec![payload.len() as u32], 0));
+        return Ok((vec![len], 0));
     }
     if lace_type == 2 {
         if payload.is_empty() {
@@ -46,7 +49,7 @@ pub(super) fn parse_laces(payload: &[u8], flags: u8) -> Result<(Vec<u32>, usize)
                 }
                 let b = rest[0];
                 rest = &rest[1..];
-                *size = size.wrapping_add(b as u32);
+                *size += b as u32;
                 if b != 0xff {
                     break;
                 }
@@ -84,7 +87,7 @@ pub(super) fn parse_laces(payload: &[u8], flags: u8) -> Result<(Vec<u32>, usize)
     if (rest.len() as u64) < total {
         return Err(bad("laces total size overflows size left"));
     }
-    sizes[count - 1] = (rest.len() as u32).wrapping_sub(total as u32);
+    sizes[count - 1] = (rest.len() as u64 - total) as u32;
     Ok((sizes, payload.len() - rest.len()))
 }
 

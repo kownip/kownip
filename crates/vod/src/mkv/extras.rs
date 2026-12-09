@@ -110,11 +110,7 @@ impl<F: FnMut(i64, &mut [u8]) -> bool> ExtraReader<F> {
             id: h.id,
             off: start,
             size,
-            end: if h.unknown {
-                limit
-            } else {
-                start.wrapping_add(size)
-            },
+            end: if h.unknown { limit } else { start + size },
             unknown: h.unknown,
         })
     }
@@ -475,10 +471,13 @@ pub fn read_extra<F: FnMut(i64, &mut [u8]) -> bool>(size: i64, read_at: F) -> Ex
                         }
                         Some(())
                     })?;
+                    let Some(at) = seg.off.checked_add_unsigned(pos) else {
+                        return Some(());
+                    };
                     if seek_id == ID_CUES as u64 {
-                        cues_at = Some(seg.off.wrapping_add(pos as i64));
+                        cues_at = Some(at);
                     } else if seek_id <= u32::MAX as u64 && wanted.contains(&(seek_id as u32)) {
-                        entries.insert(seek_id as u32, seg.off.wrapping_add(pos as i64));
+                        entries.insert(seek_id as u32, at);
                     }
                 }
                 Some(())

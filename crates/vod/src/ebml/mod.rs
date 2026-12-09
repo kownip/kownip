@@ -430,7 +430,7 @@ fn floor_log2_first(b: u8) -> usize {
 /// Ports is_unknown_size (vod/mkv/ebml.h:8): the value is all one-bits for its
 /// encoded length.
 pub fn is_unknown_size(num: u64, num_bytes: usize) -> bool {
-    num.wrapping_add(1) == 1u64.wrapping_shl(7 * num_bytes as u32)
+    num + 1 == 1u64 << (7 * num_bytes)
 }
 
 /// Ports ebml_header_t (vod/mkv/ebml.h:37-43).
