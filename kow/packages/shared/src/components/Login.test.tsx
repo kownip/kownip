@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { StrictMode } from 'react'
 import { AuthProvider } from '../api/auth'
+import { createQueryClient } from '../api/queryClient'
 import { Login } from './Login'
 
 const user = { id: 'u', username: 'ann', display_name: 'Ann', is_admin: false }
@@ -39,9 +40,9 @@ function browser(conditional: boolean) {
   vi.stubGlobal('navigator', { credentials })
 }
 
-const view = (strict = false) => {
+const view = (strict = false, client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) => {
   const tree = (
-    <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
+    <QueryClientProvider client={client}>
       <AuthProvider>
         <MemoryRouter initialEntries={['/login?next=%2Ftitle%2F7']}>
           <Routes>
@@ -236,4 +237,33 @@ test('a signed-out load keeps the page: the late "who am I" 401 does not clear t
   expect(screen.getByLabelText('Username')).toBe(field)
   expect(calls.filter((c) => c === 'GET /api/v1/server')).toHaveLength(1)
   expect(calls.filter((c) => c === 'GET /api/v1/auth/setup')).toHaveLength(1)
+})
+
+const serverAsks = () => calls.filter((c) => c === 'GET /api/v1/server').length
+
+// K-T3: a failed question about the server was asked again without end. The failed query is asked again by every new
+// reader, asking puts it back to pending, the page then showed no form and dropped the picture, and the picture
+// came back when the answer failed again.
+test('a server that answers 404 to its info is asked once, and the password form shows', async () => {
+  routes['GET /api/v1/server'] = () => err(404, 'not_found')
+  browser(false)
+  view()
+  await screen.findByRole('button', { name: 'Sign in' })
+  await new Promise((r) => setTimeout(r, 300))
+  expect(serverAsks()).toBe(1)
+  expect(screen.getByLabelText('Username')).toBeInTheDocument()
+})
+
+test('a server that answers 500 to its info is asked three times (the retries of the app) in 30 seconds, not more', async () => {
+  routes['GET /api/v1/server'] = () => err(500, 'internal')
+  browser(false)
+  vi.useFakeTimers()
+  try {
+    view(false, createQueryClient())
+    for (let i = 0; i < 30; i++) await vi.advanceTimersByTimeAsync(1000)
+    expect(serverAsks()).toBe(3)
+    expect(screen.getByLabelText('Username')).toBeInTheDocument()
+  } finally {
+    vi.useRealTimers()
+  }
 })

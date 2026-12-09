@@ -1,6 +1,7 @@
 import { useEffect, useState, useSyncExternalStore, type CSSProperties } from 'react'
 import { getConfig } from '../config'
-import { useServerInfo } from '../api/passkeys'
+import { useQuery } from '@tanstack/react-query'
+import { serverInfoQuery } from '../api/queries/serverInfo'
 import { imageSrcSet, withImageWidth } from '../api/images'
 import forest from '../assets/signin/forest.webp'
 
@@ -14,7 +15,10 @@ const PANEL_QUERY = '(min-width: 960px)'
     wipes in from the top when it has loaded. Pure decoration, so it is hidden from screen readers. A poster that
     fails to load puts the forest back. */
 export function SigninArt() {
-  const info = useServerInfo()
+  // The page around the picture asks for the server info and decides what to show from the answer. The picture only reads it:
+  // when the question failed, mounting the picture must not ask again, because asking puts the query back to pending,
+  // the page then drops the picture, and the next mount asks again, without end.
+  const info = useQuery({ ...serverInfoQuery(), retryOnMount: false })
   const [failed, setFailed] = useState(false)
   const panel = useSyncExternalStore(subscribePanel, () => window.matchMedia?.(PANEL_QUERY).matches ?? true, () => true)
   const pageLoaded = usePageLoaded()
