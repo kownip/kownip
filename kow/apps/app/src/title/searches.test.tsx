@@ -57,6 +57,18 @@ test('a read that keeps failing shows one error and stops reading', async () => 
   expect(outcomes()).toHaveLength(0)
 })
 
+test('a search started again after its reads failed follows the same job to its outcome', async () => {
+  reads = [[200, job('running')], [503, { error: { code: 'unavailable', message: 'busy' } }]]
+  const { result } = renderHook(() => useTitleSearch(), { wrapper })
+  await act(() => result.current('movie', 'm1'))
+  await waitFor(() => expect(showError).toHaveBeenCalledTimes(1))
+  readCount = 0
+  reads = [[200, job('running')], [200, job('completed', { result: done })]]
+  await act(() => result.current('movie', 'm1'))
+  await waitFor(() => expect(outcomes()).toHaveLength(1))
+  expect(showError).toHaveBeenCalledTimes(1)
+})
+
 test('the outcome shows once, in StrictMode and when the job is read again after it ended', async () => {
   reads = [[200, job('running')], [200, job('completed', { result: done })]]
   const { result } = renderHook(() => useTitleSearch(), { wrapper: strict })

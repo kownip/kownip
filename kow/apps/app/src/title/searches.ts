@@ -125,6 +125,9 @@ export function useTitleSearch() {
     expectDownloads(client)
     if (ENDED.has(started.state)) return finish(started, kind)
     if (!live.current) return toast(CONTINUES)
+    // Moss answers with the same job while it runs, so this may be one whose reads failed before: follow it afresh.
+    announced.current.delete(started.id)
+    client.setQueryData(jobQuery(started.id).queryKey, started)
     setFollowed((all) => all.some((f) => f.id === started.id) ? all : [...all, { id: started.id, kind }])
   }, [toast, showError, client, finish])
 }
