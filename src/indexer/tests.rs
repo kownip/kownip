@@ -414,3 +414,123 @@ async fn indexer_calls_send_the_kownip_user_agent() {
     );
     assert!(crate::USER_AGENT.starts_with("kownip/"));
 }
+
+/// A result feed of `n` items numbered from `from`.
+fn page_of(from: usize, n: usize) -> String {
+    let items: String = (from..from + n)
+        .map(|i| {
+            format!(
+                "<item><title>Release.{i}.1080p-GRP</title><guid>g{i}</guid>\
+                 <link>https://indexer.example/get/{i}</link></item>"
+            )
+        })
+        .collect();
+    format!(r#"<?xml version="1.0"?><rss version="2.0"><channel>{items}</channel></rss>"#)
+}
+
+/// An indexer with `total` results that serves at most `per_page` a page,
+/// whatever limit moss asks for.
+async fn paged_indexer(total: usize, per_page: usize) -> crate::mock::http::FakeHttp {
+    crate::mock::http::FakeHttp::start(move |seen| {
+        let offset: usize = seen.q("offset").parse().unwrap_or(0);
+        let n = total.saturating_sub(offset).min(per_page);
+        crate::mock::http::ok(page_of(offset, n))
+    })
+    .await
+}
+
+fn text_caps(limit_max: Option<u32>) -> Caps {
+    Caps {
+        limit_max,
+        search: SearchMode {
+            available: true,
+            params: vec!["q".into()],
+        },
+        ..Caps::default()
+    }
+}
+
+async fn read_pages(
+    server: &crate::mock::http::FakeHttp,
+    caps: &Caps,
+    pages: u32,
+) -> (Vec<IndexerRelease>, u32) {
+    let feed = Feed {
+        base_url: server.url(),
+        ..feed()
+    };
+    let mut calls = 0;
+    let items = fetch_results(
+        &crate::indexer::Outbound::new(),
+        &feed,
+        caps,
+        &Query::Text("release".into()),
+        pages,
+        &mut calls,
+    )
+    .await
+    .unwrap();
+    (items, calls)
+}
+
+fn offsets(server: &crate::mock::http::FakeHttp) -> Vec<String> {
+    server
+        .seen()
+        .iter()
+        .map(|s| s.q("offset").to_string())
+        .collect()
+}
+
+#[tokio::test]
+async fn without_a_caps_limit_paging_goes_on_while_pages_are_full() {
+    // 50 a page although moss asks for 100: page 2 and 3 are read, and the
+    // short third page ends it.
+    let server = paged_indexer(120, 50).await;
+    let (items, calls) = read_pages(&server, &text_caps(None), 5).await;
+    assert_eq!(calls, 3);
+    assert_eq!(offsets(&server), ["", "50", "100"]);
+    assert_eq!(items.len(), 120);
+    let guids: std::collections::HashSet<&str> = items.iter().map(|i| i.guid.as_str()).collect();
+    assert_eq!(guids.len(), 120, "no result twice");
+}
+
+#[tokio::test]
+async fn an_empty_page_ends_paging() {
+    let server = paged_indexer(100, 50).await;
+    let (items, calls) = read_pages(&server, &text_caps(None), 5).await;
+    assert_eq!(items.len(), 100);
+    assert_eq!(calls, 3, "the third page is empty");
+}
+
+#[tokio::test]
+async fn paging_stays_within_the_page_budget() {
+    let server = paged_indexer(500, 50).await;
+    let (items, calls) = read_pages(&server, &text_caps(None), 2).await;
+    assert_eq!(calls, 2);
+    assert_eq!(items.len(), 100);
+}
+
+#[tokio::test]
+async fn a_caps_limit_is_the_full_page() {
+    // The caps say 40 a page: 40 is full, the next 40 too, 20 is short.
+    let server = paged_indexer(100, 40).await;
+    let (items, calls) = read_pages(&server, &text_caps(Some(40)), 5).await;
+    assert_eq!(calls, 3);
+    assert_eq!(offsets(&server), ["", "40", "80"]);
+    assert!(server.seen().iter().all(|s| s.q("limit") == "40"));
+    assert_eq!(items.len(), 100);
+    // A page shorter than the caps limit ends paging at once.
+    let server = paged_indexer(100, 30).await;
+    let (items, calls) = read_pages(&server, &text_caps(Some(40)), 5).await;
+    assert_eq!((items.len(), calls), (30, 1));
+}
+
+#[tokio::test]
+async fn an_indexer_that_ignores_the_offset_is_read_once() {
+    // The same 50 for every offset: the second page adds nothing new.
+    let server =
+        crate::mock::http::FakeHttp::start(|_| crate::mock::http::ok(page_of(0, 50))).await;
+    let (items, calls) = read_pages(&server, &text_caps(None), 5).await;
+    assert_eq!(calls, 2);
+    assert_eq!(items.len(), 50, "each result once");
+}

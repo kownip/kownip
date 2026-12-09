@@ -129,8 +129,14 @@ pub async fn fetch_caps(http: &Outbound, feed: &Feed) -> Result<Caps, FetchError
 }
 
 /// Runs `query` against `feed` and reads up to `pages` pages of results.
-/// Reading stops early at a page shorter than the page size. `calls` counts
-/// every request sent, failed ones too.
+/// `calls` counts every request sent, failed ones too.
+///
+/// Each page starts where the results so far end. Reading stops at an empty
+/// page, or at a page shorter than a full one: the caps limit when the
+/// indexer gives one, else the first page (an indexer without `limits` in
+/// its caps may serve fewer than moss asks for, 50 say, and still have
+/// more). An item the indexer already listed (same guid) is kept once, and
+/// a page with nothing new ends the reading: the indexer ignores `offset`.
 pub async fn fetch_results(
     http: &Outbound,
     feed: &Feed,
@@ -139,15 +145,24 @@ pub async fn fetch_results(
     pages: u32,
     calls: &mut u32,
 ) -> Result<Vec<IndexerRelease>, FetchError> {
-    let page_size = caps.limit_max.unwrap_or(MAX_PAGE).clamp(1, MAX_PAGE);
-    let mut out = Vec::new();
-    for page in 0..pages.max(1) {
-        let url = search_url(feed, caps, query, page * page_size)?;
+    let mut full = caps.limit_max.map(|l| l.clamp(1, MAX_PAGE) as usize);
+    let mut out: Vec<IndexerRelease> = Vec::new();
+    let mut guids = std::collections::HashSet::new();
+    let mut offset: u32 = 0;
+    for _ in 0..pages.max(1) {
+        let url = search_url(feed, caps, query, offset)?;
         *calls += 1;
         let items = parse_results(&fetch(http, feed, &url).await?)?;
-        let short = (items.len() as u32) < page_size;
-        out.extend(items);
-        if short {
+        let len = items.len();
+        offset = offset.saturating_add(u32::try_from(len).unwrap_or(u32::MAX));
+        let before = out.len();
+        out.extend(
+            items
+                .into_iter()
+                .filter(|i| i.guid.is_empty() || guids.insert(i.guid.clone())),
+        );
+        let full = *full.get_or_insert(len);
+        if len == 0 || len < full || out.len() == before {
             break;
         }
     }
