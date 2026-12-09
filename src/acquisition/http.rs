@@ -1190,15 +1190,7 @@ async fn decline(
     Path(id): Path<String>,
     request: Request,
 ) -> Result<Response, Failure> {
-    let body: DeclineBody = if request
-        .headers()
-        .get(http::header::CONTENT_LENGTH)
-        .is_some_and(|v| v != "0")
-    {
-        api::decode_json(request).await?
-    } else {
-        DeclineBody::default()
-    };
+    let body: DeclineBody = api::decode_optional_json(request).await?;
     let reason = body
         .reason
         .map(|r| r.trim().to_string())

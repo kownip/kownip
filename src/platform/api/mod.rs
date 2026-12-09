@@ -321,6 +321,18 @@ where
     Ok(value)
 }
 
+/// [`decode_json`] for an optional body: none, or a blank one, is the default.
+pub async fn decode_optional_json<T>(request: Request) -> Result<T, Failure>
+where
+    T: DeserializeOwned + Default,
+{
+    let body = read_body(request.into_body()).await?;
+    if body.iter().all(u8::is_ascii_whitespace) {
+        return Ok(T::default());
+    }
+    decode_json(Request::new(Body::from(body))).await
+}
+
 /// A 400 `invalid_json` for a body that does not decode. `details.field` is
 /// `"body"`.
 pub fn malformed_body(message: impl Into<String>) -> Error {

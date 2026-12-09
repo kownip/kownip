@@ -3,7 +3,6 @@
 
 use std::sync::Arc;
 
-use axum::body::Body;
 use axum::extract::{Path, Request, State};
 use axum::response::Response;
 use http::StatusCode;
@@ -41,7 +40,7 @@ pub(super) fn routes(mux: &mut api::Mux, deps: &Deps) {
         .add("POST /api/v1/auth/login-code", Level::Public, redeem);
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 struct CreateRequest {
     ttl_minutes: Option<i64>,
 }
@@ -58,31 +57,13 @@ struct RedeemRequest {
     code: String,
 }
 
-/// Reads the optional create body. An empty body means the defaults;
-/// `decode_json` would reject it.
-async fn create_request(request: Request) -> Result<CreateRequest, Failure> {
-    let (parts, body) = request.into_parts();
-    let bytes = axum::body::to_bytes(body, api::MAX_BODY_BYTES)
-        .await
-        .map_err(|_| {
-            Failure::Api(api::error(
-                api::ErrorCode::BodyTooLarge,
-                "request body is too large",
-            ))
-        })?;
-    if bytes.iter().all(u8::is_ascii_whitespace) {
-        return Ok(CreateRequest { ttl_minutes: None });
-    }
-    api::decode_json(Request::from_parts(parts, Body::from(bytes))).await
-}
-
 async fn create(
     State(ctx): State<Ctx>,
     Path(user_id): Path<String>,
     CurrentUser(admin): CurrentUser,
     request: Request,
 ) -> Result<Response, Failure> {
-    let body = create_request(request).await?;
+    let body: CreateRequest = api::decode_optional_json(request).await?;
     let created = ctx
         .codes
         .create(&user_id, &admin.id, body.ttl_minutes)

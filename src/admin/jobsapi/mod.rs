@@ -15,7 +15,6 @@ mod tests;
 
 use std::sync::Arc;
 
-use axum::body::HttpBody as _;
 use axum::extract::{Path, Request, State};
 use axum::response::Response;
 use http::StatusCode;
@@ -647,23 +646,16 @@ async fn promote(
         priority: Option<String>,
     }
     let mut wanted = Priority::Requested;
-    // Go reads `r.ContentLength`; a request built in-process carries its
-    // size in the body, not in a header, so ask the body.
-    let content_length = request.body().size_hint().exact().unwrap_or(1);
-    if content_length != 0 {
-        let body: PromoteRequest = api::decode_json(request).await?;
-        if let Some(priority) = body.priority {
-            if !priority.is_empty() {
-                wanted = Priority::parse(&priority).ok_or_else(|| {
-                    api::Invalid::new("priority", api::Expected::OneOf, api::Got::Unknown)
-                        .allowed(["idle", "background", "normal", "requested"])
-                        .error(
-                            api::ErrorCode::InvalidPriority,
-                            "priority must be one of idle, background, normal, requested",
-                        )
-                })?;
-            }
-        }
+    let body: PromoteRequest = api::decode_optional_json(request).await?;
+    if let Some(priority) = body.priority.filter(|p| !p.is_empty()) {
+        wanted = Priority::parse(&priority).ok_or_else(|| {
+            api::Invalid::new("priority", api::Expected::OneOf, api::Got::Unknown)
+                .allowed(["idle", "background", "normal", "requested"])
+                .error(
+                    api::ErrorCode::InvalidPriority,
+                    "priority must be one of idle, background, normal, requested",
+                )
+        })?;
     }
     let job = h.load_job_by_id(&id).await?;
     if !job.state.active() {

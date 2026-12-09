@@ -374,9 +374,7 @@ async fn rename_preview(
     Path(id): Path<String>,
     request: Request,
 ) -> Result<Response, Failure> {
-    // The body is optional: no body, or one that does not parse, is the
-    // defaults.
-    let body: PreviewBody = api::decode_json(request).await.unwrap_or_default();
+    let body: PreviewBody = api::decode_optional_json(request).await?;
     let library = h.catalog.get_library(&id).await.map_err(library_error)?;
     let config = h.store.get().await.map_err(internal)?;
     let (formats, titles) = h.name_sources().await?;

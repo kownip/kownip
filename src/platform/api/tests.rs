@@ -163,6 +163,19 @@ fn post(body: impl Into<Body>) -> Request {
 }
 
 #[tokio::test]
+async fn an_optional_body_is_missing_or_right() {
+    for blank in ["", " \n"] {
+        let got = decode_optional_json::<Option<NameBody>>(post(blank)).await;
+        assert!(got.expect("no body").is_none());
+    }
+    let got = decode_optional_json::<Option<NameBody>>(post(r#"{"name":"x"}"#)).await;
+    assert_eq!(got.expect("decoded").expect("a body").name, "x");
+    // A body that is there and wrong is not ignored.
+    let got = decode_optional_json::<Option<NameBody>>(post("{")).await;
+    assert!(matches!(got, Err(Failure::Api(e)) if e.code == "invalid_json"));
+}
+
+#[tokio::test]
 async fn decodes_json_bodies() {
     struct Case {
         name: &'static str,

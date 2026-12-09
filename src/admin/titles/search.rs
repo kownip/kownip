@@ -121,7 +121,7 @@ pub(super) async fn release_search(
     let Some(search) = &h.search else {
         return Err(no_search());
     };
-    let options = release_search_options(request).await?;
+    let options = api::decode_optional_json::<ReleaseSearchOptions>(request).await?;
     let mut input = match kind {
         TitleKind::Series => search
             .episode_input(&id)
@@ -144,13 +144,4 @@ struct ReleaseSearchOptions {
     /// Ask every indexer again, even one with cached results.
     #[serde(default)]
     refresh: bool,
-}
-
-/// Decodes the optional body; a missing or blank body is the defaults.
-async fn release_search_options(request: Request) -> Result<ReleaseSearchOptions, Failure> {
-    let body = api::read_request_body(request).await?;
-    if body.iter().all(u8::is_ascii_whitespace) {
-        return Ok(ReleaseSearchOptions::default());
-    }
-    api::decode_json(Request::new(axum::body::Body::from(body))).await
 }
