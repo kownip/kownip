@@ -10,28 +10,22 @@
 //! - `compress/flate/huffman_bit_writer.go` -> `bitwriter.rs`
 //! - `compress/flate/deflate.go`     -> `compressor.rs`
 //! - `compress/zlib/writer.go`       -> the zlib framing below
-//! - `compress/flate/inflate.go` and `compress/zlib/reader.go` -> `inflate.rs`
 //!
 //! Only the writing paths a level-6 writer takes are ported. Go's `BestSpeed`
 //! (`deflatefast.go`), `HuffmanOnly` and stored-only levels are not; asking for
 //! them returns an error rather than silently producing different bytes.
 //!
-//! Reading: the persisted index blob still decodes through `flate2` (it reads
-//! Go's streams and Go reads ours), whereas `mp4::uncompress_moov` uses
-//! `inflate.rs` so malformed streams report Go's own zlib error strings and
-//! byte offsets. `known_answer_tests` pins the encoder against recorded Go output.
+//! `known_answer_tests` pins the encoder against recorded Go output.
 
 mod bitwriter;
 mod compressor;
 mod huffman;
-mod inflate;
 mod token;
 
 #[cfg(test)]
 mod known_answer_tests;
 
 pub(crate) use compressor::deflate_compress;
-pub(crate) use inflate::{zlib_decompress_exact, ZlibError};
 
 /// Go's `zlib.NewWriter` output for `DefaultCompression` (level 6): the two-byte
 /// header, the deflate stream and the big-endian Adler-32 trailer.
