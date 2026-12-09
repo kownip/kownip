@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { Clock } from './clock'
-import { Driver, HLSJS_PLAY_DELAY, NATIVE_PLAY_DELAY, type DriverSocket } from './driver'
+import { Driver, type DriverSocket } from './driver'
+import { HLSJS_PLAY_DELAY, NATIVE_PLAY_DELAY } from './driverTiming'
 import { PlayerController } from '../player/controller/PlayerController'
 import type { ClientMsg, Member, Room } from './protocol'
 import { registerTimelineOffset } from '../player/timelineOffset'
