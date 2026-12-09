@@ -2109,6 +2109,7 @@ async fn a_season_request_follows_its_episodes_when_the_seasons_split_and_join()
         .map(|k| eps[*k].id.clone())
         .collect();
     let store = RequestStore::new(env.db.db().clone());
+    let mut changes = env.db.db().changes().subscribe();
 
     // Split: E2 and E3 become S02E01 and S02E02.
     let split = moves(
@@ -2127,6 +2128,18 @@ async fn a_season_request_follows_its_episodes_when_the_seasons_split_and_join()
         (open[1].0, open[1].1.clone()),
         (Some(2), vec![]),
         "a whole season 2 request"
+    );
+    // One commit announces both requests, to their owner.
+    let batch = changes.try_recv().expect("the remap's changes");
+    assert_eq!(
+        batch.to_vec(),
+        vec![
+            crate::platform::changes::Change::request(
+                request.id.as_str(),
+                request.user_id.as_str()
+            ),
+            crate::platform::changes::Change::request(open[1].2.as_str(), request.user_id.as_str()),
+        ]
     );
 
     // Join: both seasons fold into season 1 again; one request stays.

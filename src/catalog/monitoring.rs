@@ -343,11 +343,16 @@ async fn mark_applied_tx(tx: &mut Tx, id: &str) -> Result<()> {
     if let Some(map) = value.as_object_mut() {
         map.insert("applied".into(), serde_json::Value::Bool(true));
     }
-    tx.query("UPDATE requests SET options = ? WHERE id = ?")
+    let owner = tx
+        .query("UPDATE requests SET options = ? WHERE id = ? RETURNING user_id")
         .bind(value.to_string())
         .bind(id.to_string())
-        .execute_tx(tx)
+        .fetch_optional_tx(tx)
         .await?;
+    if let Some(owner) = owner {
+        let user_id: String = owner.get("user_id")?;
+        tx.announce(crate::platform::changes::Change::request(id, user_id));
+    }
     Ok(())
 }
 

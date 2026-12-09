@@ -30,6 +30,7 @@ use super::titles::{JobResult, OutcomeKind, RequestScope, RequestTarget, TitleKi
 use crate::admin::quality::store::Store as QualityStore;
 use crate::catalog::tables::TitleTable;
 use crate::indexer::Query;
+use crate::platform::changes::Change;
 use crate::platform::db::{self, Db, Row};
 use crate::platform::tasks::{self, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure};
 use crate::platform::timer::{First, Timer, When};
@@ -886,7 +887,26 @@ impl RequestStore {
             .bind(i64::from(r.retry_count))
             .execute(&self.db)
             .await?;
+        self.announce(r);
         Ok(())
+    }
+
+    /// Publishes that request `r` changed.
+    fn announce(&self, r: &RequestRecord) {
+        self.db
+            .announce(vec![Change::request(r.id.as_str(), r.user_id.as_str())]);
+    }
+
+    /// Runs `query`, an `UPDATE requests ... RETURNING user_id`, and
+    /// publishes that request `id` changed; how many rows it changed.
+    async fn update_returning_owner(&self, id: &str, query: db::Query) -> Result<u64, db::Error> {
+        let rows = query.fetch_all(&self.db).await?;
+        let mut changes = Vec::with_capacity(rows.len());
+        for row in &rows {
+            changes.push(Change::request(id, row.get::<String>("user_id")?));
+        }
+        self.db.announce(changes);
+        Ok(rows.len() as u64)
     }
 
     /// One request.
@@ -1076,12 +1096,12 @@ impl RequestStore {
 
     /// Sets the job that searches request `id`.
     pub async fn set_job(&self, id: &str, job_id: &str) -> Result<(), db::Error> {
-        self.db
-            .query("UPDATE requests SET job_id = ? WHERE id = ?")
+        let query = self
+            .db
+            .query("UPDATE requests SET job_id = ? WHERE id = ? RETURNING user_id")
             .bind(job_id)
-            .bind(id)
-            .execute(&self.db)
-            .await?;
+            .bind(id);
+        self.update_returning_owner(id, query).await?;
         Ok(())
     }
 
@@ -1092,13 +1112,15 @@ impl RequestStore {
         retry_at: Option<Timestamp>,
         retry_count: u32,
     ) -> Result<(), db::Error> {
-        self.db
-            .query("UPDATE requests SET retry_at = ?, retry_count = ? WHERE id = ?")
+        let query = self
+            .db
+            .query(
+                "UPDATE requests SET retry_at = ?, retry_count = ? WHERE id = ? RETURNING user_id",
+            )
             .bind(retry_at.map(|t| t.0))
             .bind(i64::from(retry_count))
-            .bind(id)
-            .execute(&self.db)
-            .await?;
+            .bind(id);
+        self.update_returning_owner(id, query).await?;
         Ok(())
     }
 
@@ -1171,6 +1193,7 @@ impl RequestStore {
             .bind(r.id.as_str())
             .execute(&self.db)
             .await?;
+        self.announce(r);
         Ok(())
     }
 
@@ -1187,19 +1210,17 @@ impl RequestStore {
         let json = |e: &[u32]| {
             (!e.is_empty()).then(|| serde_json::to_string(e).expect("numbers are JSON"))
         };
-        let n = self
+        let query = self
             .db
             .query(
                 "UPDATE requests SET episodes = ?, updated_at = ? \
-                 WHERE id = ? AND COALESCE(episodes, '') = ?",
+                 WHERE id = ? AND COALESCE(episodes, '') = ? RETURNING user_id",
             )
             .bind(json(episodes))
             .bind(updated_at.0)
             .bind(id)
-            .bind(json(old).unwrap_or_default())
-            .execute(&self.db)
-            .await?;
-        Ok(n > 0)
+            .bind(json(old).unwrap_or_default());
+        Ok(self.update_returning_owner(id, query).await? > 0)
     }
 
     /// Updates the options only.
@@ -1211,6 +1232,7 @@ impl RequestStore {
             .bind(r.id.as_str())
             .execute(&self.db)
             .await?;
+        self.announce(r);
         Ok(())
     }
 
@@ -1230,6 +1252,7 @@ impl RequestStore {
             .bind(r.id.as_str())
             .execute(&self.db)
             .await?;
+        self.announce(r);
         Ok(())
     }
 }
@@ -1428,6 +1451,15 @@ async fn remap_requests(
     if !changed {
         return Ok(());
     }
+    for r in &open {
+        tx.announce(Change::request(r.id.as_str(), r.user_id.as_str()));
+    }
+    for f in finals.values().filter(|f| f.copy) {
+        tx.announce(Change::request(
+            f.id.as_str(),
+            open[f.from].user_id.as_str(),
+        ));
+    }
     let json = |e: &Option<Vec<u32>>| {
         e.as_ref()
             .filter(|e| !e.is_empty())
@@ -1509,11 +1541,15 @@ async fn remap_requests(
 /// Hands what links to request `r` (its grabs, its grab, the issues that
 /// name it) to request `heir`, before `r` is cancelled as its duplicate.
 async fn hand_over(tx: &mut db::Tx, r: &RequestRecord, heir: &str) -> Result<(), db::Error> {
-    tx.query("UPDATE grabs SET request_id = ? WHERE request_id = ?")
+    let moved = tx
+        .query("UPDATE grabs SET request_id = ? WHERE request_id = ? RETURNING id")
         .bind(heir)
         .bind(r.id.as_str())
-        .execute_tx(tx)
+        .fetch_all_tx(tx)
         .await?;
+    for row in &moved {
+        tx.announce(Change::grab(row.get::<String>("id")?));
+    }
     if let Some(grab) = &r.grab_id {
         tx.query("UPDATE requests SET grab_id = ? WHERE id = ? AND grab_id IS NULL")
             .bind(grab.as_str())
@@ -1525,6 +1561,7 @@ async fn hand_over(tx: &mut db::Tx, r: &RequestRecord, heir: &str) -> Result<(),
             .bind(grab.as_str())
             .execute_tx(tx)
             .await?;
+        tx.announce(Change::grab(grab.as_str()));
     }
     tx.query("UPDATE issues SET request_id = ? WHERE request_id = ?")
         .bind(heir)

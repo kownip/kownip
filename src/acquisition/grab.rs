@@ -18,6 +18,7 @@ use super::search::MatchedFormat;
 use crate::admin::acquisition::model::ClientSettings;
 use crate::admin::acquisition::store::{Store as ClientStore, Stored};
 use crate::download::{self, Grab, GrabSource};
+use crate::platform::changes::Change;
 use crate::platform::db::{self, Db, Row};
 use crate::release::Protocol;
 use crate::timestamp::Timestamp;
@@ -327,6 +328,7 @@ impl GrabStore {
             .bind(serde_json::to_string(&g.languages).expect("languages are JSON"))
             .execute(&self.db)
             .await?;
+        self.db.announce(vec![Change::grab(g.id.as_str())]);
         Ok(())
     }
 
@@ -438,13 +440,20 @@ impl GrabStore {
     /// Puts grabs left `importing` (the app stopped during their import)
     /// back to `completed`, so the next pass imports them again; how many.
     pub async fn reset_importing(&self, now: Timestamp) -> Result<u64, db::Error> {
-        self.db
-            .query("UPDATE grabs SET state = ?, updated_at = ? WHERE state = ?")
+        let rows = self
+            .db
+            .query("UPDATE grabs SET state = ?, updated_at = ? WHERE state = ? RETURNING id")
             .bind(state::COMPLETED)
             .bind(now.0)
             .bind(state::IMPORTING)
-            .execute(&self.db)
-            .await
+            .fetch_all(&self.db)
+            .await?;
+        let mut changes = Vec::with_capacity(rows.len());
+        for row in &rows {
+            changes.push(Change::grab(row.get::<String>("id")?));
+        }
+        self.db.announce(changes);
+        Ok(rows.len() as u64)
     }
 
     /// Grabs imported at `since` or later whose files are not all in the
@@ -521,6 +530,7 @@ impl GrabStore {
             .bind(id)
             .execute(&self.db)
             .await?;
+        self.db.announce(vec![Change::grab(id)]);
         let row = self
             .db
             .query("SELECT missing_polls FROM grabs WHERE id = ?")
@@ -549,6 +559,7 @@ impl GrabStore {
             .bind(id)
             .execute(&self.db)
             .await?;
+        self.db.announce(vec![Change::grab(id)]);
         Ok(())
     }
 }

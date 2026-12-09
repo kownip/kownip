@@ -194,7 +194,12 @@ async fn get_raw(
     )
 }
 
-fn request(id: &str, user: &str, metadata_id: &str, season: Option<u32>) -> RequestRecord {
+pub(super) fn request(
+    id: &str,
+    user: &str,
+    metadata_id: &str,
+    season: Option<u32>,
+) -> RequestRecord {
     RequestRecord {
         id: id.into(),
         user_id: user.into(),
@@ -218,7 +223,7 @@ fn request(id: &str, user: &str, metadata_id: &str, season: Option<u32>) -> Requ
     }
 }
 
-fn grab(id: &str, client: &str, item: &str, target: Value) -> GrabRecord {
+pub(super) fn grab(id: &str, client: &str, item: &str, target: Value) -> GrabRecord {
     GrabRecord {
         custom_formats: Vec::new(),
         languages: Vec::new(),
