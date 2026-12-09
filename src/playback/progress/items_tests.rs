@@ -2,7 +2,10 @@
 //! the hero draw.
 
 use super::*;
-use crate::catalog::tests::{episode, library, movie, season, series, show_library, store};
+use crate::catalog::tests::{
+    episode, library, movie, season, series, set_movie_fields, set_series_fields, show_library,
+    store,
+};
 use crate::catalog::{Image, TitleMetadata, OWNER_METADATA, TITLE_SERIES};
 use std::sync::Arc;
 
@@ -15,6 +18,28 @@ async fn image(store: &Store, owner_kind: &str, owner_id: &str, kind: &str) {
         .replace_images(owner_kind, owner_id, kind, &[img])
         .await
         .expect("image");
+}
+
+#[tokio::test]
+async fn summaries_carry_library_and_genres() {
+    let (store, db) = store().await;
+    let films = library(&store).await;
+    let m = movie(&store, &films, "Heat", 1995).await;
+    set_movie_fields(&db, &m.id, "", None, &["Crime", "Drama"], true).await;
+    let shows = show_library(&store).await;
+    let show = series(&store, &shows, "Dark", 2017).await;
+    set_series_fields(&db, &show.id, "", None, &["Mystery"], true).await;
+    let s1 = season(&store, &show, 1).await;
+    let e1 = episode(&store, &s1, 2, "Lies").await;
+
+    let items = CatalogItems::new(Arc::clone(&store));
+    let got = items.summary(KIND_MOVIE, &m.id).await.expect("movie");
+    assert_eq!(got.library_id, films.id);
+    assert_eq!(got.genres, ["Crime", "Drama"]);
+    let got = items.summary(KIND_EPISODE, &e1.id).await.expect("episode");
+    assert_eq!(got.library_id, shows.id, "the series' library");
+    assert_eq!(got.genres, ["Mystery"], "the series' genres");
+    assert_eq!((got.season_number, got.episode_number), (1, 2));
 }
 
 #[tokio::test]
