@@ -607,6 +607,7 @@ async fn routes() {
         "GET /api/v1/lounges/{id}/invitable",
         "GET /api/v1/lounges/{id}/ws",
         "GET /api/v1/admin/lounges",
+        "GET /api/v1/events",
     ]
     .iter()
     .map(|route| (*route).to_string())
