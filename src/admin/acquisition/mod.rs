@@ -47,7 +47,7 @@ pub(crate) use searches::release_search_response;
 
 use std::sync::Arc;
 
-use axum::extract::Request;
+use axum::extract::{Path, Request, State};
 use axum::response::Response;
 use http::StatusCode;
 use serde::Serialize;
@@ -59,9 +59,10 @@ use crate::acquisition::stream_sources;
 use crate::download::{self, map_path, DownloadItem, ItemStatus, RemotePathMapping};
 use crate::indexer::{self, Caps, FetchError};
 use crate::platform::api::{self, ErrorCode, Failure};
+use crate::platform::identity::CurrentUser;
 use crate::platform::secrets::Secret;
 use crate::release::Protocol;
-use crate::server::{add, Level};
+use crate::server::{self, Level};
 use crate::timestamp::Timestamp;
 
 pub(crate) fn protocol_key(p: Protocol) -> &'static str {
@@ -378,76 +379,163 @@ impl Handler {
 
     /// Registers the routes on `mux`.
     pub fn routes(self, mux: &mut api::Mux) {
-        let handler = Arc::new(self);
-        macro_rules! route {
-            ($pattern:literal, $method:ident) => {{
-                let h = Arc::clone(&handler);
-                add(mux, $pattern, Level::Admin, move |request| {
-                    let h = Arc::clone(&h);
-                    async move { api::finish(h.$method(request).await) }
-                });
-            }};
-        }
-        route!("GET /api/v1/admin/indexers", list_indexers);
-        route!("POST /api/v1/admin/indexers", create_indexer);
-        route!("GET /api/v1/admin/indexers/{id}", get_indexer);
-        route!("PUT /api/v1/admin/indexers/{id}", put_indexer);
-        route!("DELETE /api/v1/admin/indexers/{id}", delete_indexer);
-        route!("POST /api/v1/admin/indexers/{id}/resume", resume_indexer);
-        route!("POST /api/v1/admin/indexer-tests", test_indexer);
-        route!("GET /api/v1/admin/download-clients", list_clients);
-        route!("POST /api/v1/admin/download-clients", create_client);
-        route!("GET /api/v1/admin/download-clients/{id}", get_client);
-        route!("PUT /api/v1/admin/download-clients/{id}", put_client);
-        route!("DELETE /api/v1/admin/download-clients/{id}", delete_client);
-        route!(
-            "GET /api/v1/admin/download-clients/{id}/dependents",
-            client_dependents
-        );
-        route!(
-            "GET /api/v1/admin/download-clients/{id}/items",
-            client_items
-        );
-        route!(
-            "GET /api/v1/admin/download-clients/{id}/fast-start",
-            get_fast_start
-        );
-        route!(
-            "DELETE /api/v1/admin/download-clients/{id}/fast-start",
-            clear_fast_start
-        );
-        route!("POST /api/v1/admin/download-client-tests", test_client);
-        route!("GET /api/v1/admin/remote-path-mappings", list_mappings);
-        route!("POST /api/v1/admin/remote-path-mappings", create_mapping);
-        route!("PUT /api/v1/admin/remote-path-mappings/{id}", put_mapping);
-        route!(
-            "DELETE /api/v1/admin/remote-path-mappings/{id}",
-            delete_mapping
-        );
-        route!("POST /api/v1/admin/release-searches", release_search);
-        route!("GET /api/v1/admin/grabs", list_grabs);
-        route!("POST /api/v1/admin/grabs", create_grab);
-        route!("GET /api/v1/admin/grabs/{id}", get_grab);
-        route!("DELETE /api/v1/admin/grabs/{id}", delete_grab);
-        route!("POST /api/v1/admin/grabs/{id}/pause", pause_grab);
-        route!("POST /api/v1/admin/grabs/{id}/resume", resume_grab);
-        route!("POST /api/v1/admin/grabs/{id}/import", retry_grab_import);
-        route!("GET /api/v1/admin/download-queue", queue);
-        route!("GET /api/v1/admin/library-profiles", list_library_profiles);
-        route!(
-            "GET /api/v1/admin/libraries/{id}/quality-profile",
-            get_library_profile
-        );
-        route!(
-            "PUT /api/v1/admin/libraries/{id}/quality-profile",
-            put_library_profile
-        );
-        route!(
-            "DELETE /api/v1/admin/libraries/{id}/quality-profile",
-            delete_library_profile
-        );
-        route!("GET /api/v1/admin/blocklist", list_blocklist);
-        route!("DELETE /api/v1/admin/blocklist/{id}", delete_blocked);
+        server::routes(mux, Arc::new(self))
+            .add("GET /api/v1/admin/indexers", Level::Admin, list_indexers)
+            .add("POST /api/v1/admin/indexers", Level::Admin, create_indexer)
+            .add("GET /api/v1/admin/indexers/{id}", Level::Admin, get_indexer)
+            .add("PUT /api/v1/admin/indexers/{id}", Level::Admin, put_indexer)
+            .add(
+                "DELETE /api/v1/admin/indexers/{id}",
+                Level::Admin,
+                delete_indexer,
+            )
+            .add(
+                "POST /api/v1/admin/indexers/{id}/resume",
+                Level::Admin,
+                resume_indexer,
+            )
+            .add(
+                "POST /api/v1/admin/indexer-tests",
+                Level::Admin,
+                test_indexer,
+            )
+            .add(
+                "GET /api/v1/admin/download-clients",
+                Level::Admin,
+                list_clients,
+            )
+            .add(
+                "POST /api/v1/admin/download-clients",
+                Level::Admin,
+                create_client,
+            )
+            .add(
+                "GET /api/v1/admin/download-clients/{id}",
+                Level::Admin,
+                get_client,
+            )
+            .add(
+                "PUT /api/v1/admin/download-clients/{id}",
+                Level::Admin,
+                put_client,
+            )
+            .add(
+                "DELETE /api/v1/admin/download-clients/{id}",
+                Level::Admin,
+                delete_client,
+            )
+            .add(
+                "GET /api/v1/admin/download-clients/{id}/dependents",
+                Level::Admin,
+                client_dependents,
+            )
+            .add(
+                "GET /api/v1/admin/download-clients/{id}/items",
+                Level::Admin,
+                client_items,
+            )
+            .add(
+                "GET /api/v1/admin/download-clients/{id}/fast-start",
+                Level::Admin,
+                fast_start::get_fast_start,
+            )
+            .add(
+                "DELETE /api/v1/admin/download-clients/{id}/fast-start",
+                Level::Admin,
+                fast_start::clear_fast_start,
+            )
+            .add(
+                "POST /api/v1/admin/download-client-tests",
+                Level::Admin,
+                test_client,
+            )
+            .add(
+                "GET /api/v1/admin/remote-path-mappings",
+                Level::Admin,
+                list_mappings,
+            )
+            .add(
+                "POST /api/v1/admin/remote-path-mappings",
+                Level::Admin,
+                create_mapping,
+            )
+            .add(
+                "PUT /api/v1/admin/remote-path-mappings/{id}",
+                Level::Admin,
+                put_mapping,
+            )
+            .add(
+                "DELETE /api/v1/admin/remote-path-mappings/{id}",
+                Level::Admin,
+                delete_mapping,
+            )
+            .add(
+                "POST /api/v1/admin/release-searches",
+                Level::Admin,
+                searches::release_search,
+            )
+            .add("GET /api/v1/admin/grabs", Level::Admin, queue::list_grabs)
+            .add("POST /api/v1/admin/grabs", Level::Admin, grabs::create_grab)
+            .add(
+                "GET /api/v1/admin/grabs/{id}",
+                Level::Admin,
+                queue::get_grab,
+            )
+            .add(
+                "DELETE /api/v1/admin/grabs/{id}",
+                Level::Admin,
+                queue::delete_grab,
+            )
+            .add(
+                "POST /api/v1/admin/grabs/{id}/pause",
+                Level::Admin,
+                queue::pause_grab,
+            )
+            .add(
+                "POST /api/v1/admin/grabs/{id}/resume",
+                Level::Admin,
+                queue::resume_grab,
+            )
+            .add(
+                "POST /api/v1/admin/grabs/{id}/import",
+                Level::Admin,
+                queue::retry_grab_import,
+            )
+            .add(
+                "GET /api/v1/admin/download-queue",
+                Level::Admin,
+                queue::queue,
+            )
+            .add(
+                "GET /api/v1/admin/library-profiles",
+                Level::Admin,
+                list_library_profiles,
+            )
+            .add(
+                "GET /api/v1/admin/libraries/{id}/quality-profile",
+                Level::Admin,
+                get_library_profile,
+            )
+            .add(
+                "PUT /api/v1/admin/libraries/{id}/quality-profile",
+                Level::Admin,
+                put_library_profile,
+            )
+            .add(
+                "DELETE /api/v1/admin/libraries/{id}/quality-profile",
+                Level::Admin,
+                delete_library_profile,
+            )
+            .add(
+                "GET /api/v1/admin/blocklist",
+                Level::Admin,
+                blocked::list_blocklist,
+            )
+            .add(
+                "DELETE /api/v1/admin/blocklist/{id}",
+                Level::Admin,
+                blocked::delete_blocked,
+            );
     }
 
     // --- indexers -----------------------------------------------------
@@ -554,264 +642,7 @@ impl Handler {
         }
     }
 
-    async fn list_indexers(&self, _request: Request) -> Result<Response, Failure> {
-        let stored = self
-            .store
-            .list_indexers()
-            .await
-            .map_err(map_error(INDEXER_TAKEN))?;
-        let mut statuses = self.health.statuses().await.map_err(Failure::internal)?;
-        let mut bodies = Vec::with_capacity(stored.len());
-        for s in &stored {
-            let status = statuses.remove(&s.row.id).unwrap_or_default();
-            bodies.push(self.status_of(s, Some(status)).await?);
-        }
-        let items: Vec<IndexerBody> = stored
-            .iter()
-            .zip(bodies)
-            .map(|(s, status)| indexer_body(s, status))
-            .collect();
-        Ok(api::write_json(StatusCode::OK, &json!({ "items": items })))
-    }
-
-    async fn get_indexer(&self, request: Request) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        let stored = self.store.get_indexer(&id).await.map_err(lookup_error(
-            "indexer",
-            &id,
-            INDEXER_TAKEN,
-        ))?;
-        self.indexer_response(StatusCode::OK, &stored).await
-    }
-
-    async fn create_indexer(&self, request: Request) -> Result<Response, Failure> {
-        let input: IndexerInput = api::decode_json(request).await?;
-        let (settings, secret) = input.check()?;
-        self.check_pinned_client(&settings).await?;
-        let stored = self
-            .store
-            .create_indexer(
-                &crate::catalog::new_id(),
-                &settings,
-                &secret.unwrap_or_default(),
-                Timestamp::now(),
-            )
-            .await
-            .map_err(map_error(INDEXER_TAKEN))?;
-        self.indexer_response(StatusCode::CREATED, &stored).await
-    }
-
-    async fn put_indexer(&self, request: Request) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        let input: IndexerInput = api::decode_json(request).await?;
-        let (settings, secret) = input.check()?;
-        self.check_pinned_client(&settings).await?;
-        let stored = self
-            .store
-            .update_indexer(&id, &settings, secret.as_ref(), Timestamp::now())
-            .await
-            .map_err(lookup_error("indexer", &id, INDEXER_TAKEN))?;
-        self.indexer_response(StatusCode::OK, &stored).await
-    }
-
-    /// Clears the indexer's pauses and failure count, and its cached
-    /// results, so the next search asks it.
-    async fn resume_indexer(&self, request: Request) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        let stored = self.store.get_indexer(&id).await.map_err(lookup_error(
-            "indexer",
-            &id,
-            INDEXER_TAKEN,
-        ))?;
-        self.health.resume(&id).await.map_err(Failure::internal)?;
-        self.health
-            .clear_cache(&id)
-            .await
-            .map_err(Failure::internal)?;
-        self.indexer_response(StatusCode::OK, &stored).await
-    }
-
-    async fn delete_indexer(&self, request: Request) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        self.store.delete_indexer(&id).await.map_err(lookup_error(
-            "indexer",
-            &id,
-            INDEXER_TAKEN,
-        ))?;
-        Ok(no_content())
-    }
-
-    async fn test_indexer(&self, request: Request) -> Result<Response, Failure> {
-        let input: IndexerInput = api::decode_json(request).await?;
-        let (settings, secret) = input.check()?;
-        let saved = match input.id.as_deref() {
-            Some(id) => Some(self.store.get_indexer(id).await.map_err(lookup_error(
-                "indexer",
-                id,
-                INDEXER_TAKEN,
-            ))?),
-            None => None,
-        };
-        let secret = secret
-            .or_else(|| saved.as_ref().map(|s| s.row.secret.clone()))
-            .unwrap_or_default();
-        match indexer::fetch_caps(&self.indexer_http, &settings.feed(&secret)).await {
-            Ok(caps) => {
-                // Keep the caps when they belong to the saved indexer as it
-                // is stored (same server and key).
-                if let Some(saved) = &saved {
-                    let s = &saved.row.settings;
-                    if s.base_url == settings.base_url
-                        && s.api_path == settings.api_path
-                        && s.kind == settings.kind
-                        && saved.row.secret == secret
-                    {
-                        self.store
-                            .set_caps(&saved.row.id, &caps)
-                            .await
-                            .map_err(map_error(INDEXER_TAKEN))?;
-                        // It answered: it is not failing or limited now.
-                        self.health
-                            .resume(&saved.row.id)
-                            .await
-                            .map_err(Failure::internal)?;
-                    }
-                }
-                Ok(api::write_json(
-                    StatusCode::OK,
-                    &json!({ "ok": true, "caps": caps }),
-                ))
-            }
-            Err(e) => Ok(api::write_json(
-                StatusCode::OK,
-                &json!({ "ok": false, "error": indexer_problem(&e) }),
-            )),
-        }
-    }
-
     // --- download clients ---------------------------------------------
-
-    async fn list_clients(&self, _request: Request) -> Result<Response, Failure> {
-        let stored = self
-            .store
-            .list_clients()
-            .await
-            .map_err(map_error(CLIENT_TAKEN))?;
-        let items: Vec<ClientBody> = stored.iter().map(client_body).collect();
-        Ok(api::write_json(StatusCode::OK, &json!({ "items": items })))
-    }
-
-    async fn get_client(&self, request: Request) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        let stored = self.store.get_client(&id).await.map_err(lookup_error(
-            "download client",
-            &id,
-            CLIENT_TAKEN,
-        ))?;
-        Ok(api::write_json(StatusCode::OK, &client_body(&stored)))
-    }
-
-    async fn create_client(&self, request: Request) -> Result<Response, Failure> {
-        let input: ClientInput = api::decode_json(request).await?;
-        let (settings, secret) = input.check()?;
-        let stored = self
-            .store
-            .create_client(
-                &crate::catalog::new_id(),
-                &settings,
-                &secret.unwrap_or_default(),
-                Timestamp::now(),
-            )
-            .await
-            .map_err(map_error(CLIENT_TAKEN))?;
-        self.notify_clients_changed();
-        Ok(api::write_json(StatusCode::CREATED, &client_body(&stored)))
-    }
-
-    async fn put_client(&self, request: Request) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        let choice = Dependents::of(&request)?;
-        let created_by = created_by(&request);
-        let input: ClientInput = api::decode_json(request).await?;
-        let (settings, secret) = input.check()?;
-        let clients = self
-            .store
-            .list_clients()
-            .await
-            .map_err(map_error(CLIENT_TAKEN))?;
-        let before = clients.iter().find(|c| c.id == id).cloned();
-        let gone = before.as_ref().and_then(|b| {
-            let after = Stored {
-                settings: settings.clone(),
-                secret: secret.clone().unwrap_or_else(|| b.secret.clone()),
-                ..b.clone()
-            };
-            stream_sources::gone_on_update(&clients, &id, &after)
-        });
-        let plan = self.dependents_plan(&id, gone.as_ref(), choice).await?;
-        let stored = self
-            .store
-            .update_client(&id, &settings, secret.as_ref(), Timestamp::now())
-            .await
-            .map_err(lookup_error("download client", &id, CLIENT_TAKEN))?;
-        self.source_gone(&id, gone, plan, &created_by).await;
-        self.notify_clients_changed();
-        // A new Usenet provider: suspect and inconclusive files start over.
-        let moved = before.is_some_and(|b| {
-            let (old, new) = (&b.settings, &stored.settings);
-            new.client_kind() == download::ClientKind::BuiltinUsenet
-                && (old.host != new.host || old.port != new.port || old.username != new.username)
-        });
-        if moved {
-            let db = self.store.db();
-            if let Err(e) =
-                crate::acquisition::usenet_health::provider_changed(&db, Timestamp::now().0).await
-            {
-                tracing::warn!(error = %e, "usenet health: cannot reset after a provider change");
-            }
-        }
-        Ok(api::write_json(StatusCode::OK, &client_body(&stored)))
-    }
-
-    async fn delete_client(&self, request: Request) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        let choice = Dependents::of(&request)?;
-        let created_by = created_by(&request);
-        let clients = self
-            .store
-            .list_clients()
-            .await
-            .map_err(map_error(CLIENT_TAKEN))?;
-        let gone = stream_sources::gone_on_delete(&clients, &id);
-        let plan = self.dependents_plan(&id, gone.as_ref(), choice).await?;
-        self.store.delete_client(&id).await.map_err(lookup_error(
-            "download client",
-            &id,
-            CLIENT_TAKEN,
-        ))?;
-        self.source_gone(&id, gone, plan, &created_by).await;
-        Ok(no_content())
-    }
-
-    async fn client_dependents(&self, request: Request) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        let clients = self
-            .store
-            .list_clients()
-            .await
-            .map_err(map_error(CLIENT_TAKEN))?;
-        if !clients.iter().any(|c| c.id == id) {
-            return Err(lookup_error("download client", &id, CLIENT_TAKEN)(
-                Error::NotFound,
-            ));
-        }
-        let gone = stream_sources::gone_on_delete(&clients, &id);
-        let counts =
-            stream_sources::dependents(&self.store.db(), &id, gone.as_ref(), Timestamp::now().0)
-                .await
-                .map_err(Failure::internal)?;
-        Ok(api::write_json(StatusCode::OK, &counts))
-    }
 
     /// Before client `id` loses source `gone`: 409 `client_has_dependents`
     /// when something depends on it and `choice` is not set; for
@@ -913,206 +744,502 @@ impl Handler {
             .collect())
     }
 
-    async fn client_items(&self, request: Request) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        let stored = self.store.get_client(&id).await.map_err(lookup_error(
-            "download client",
-            &id,
-            CLIENT_TAKEN,
-        ))?;
-        let client = download::build(
-            stored.settings.client_kind(),
-            stored.settings.connection(&stored.secret),
-            self.client_http.clone(),
-        );
-        let items: Vec<DownloadItem> = client.items().await.map_err(|e| {
-            let problem = client_problem(&e);
-            Failure::from(
-                api::Error::new(ErrorCode::DownloadClientError, problem.message.clone())
-                    .with_details(json!({ "reason": problem.code })),
-            )
-        })?;
-        let mappings = self.mappings().await?;
-        let host = stored.settings.host.as_str();
-        let body: Vec<ItemBody> = items
-            .iter()
-            .map(|i| ItemBody {
-                id: &i.id,
-                title: &i.title,
-                category: &i.category,
-                status: i.status,
-                total_bytes: i.total_bytes,
-                remaining_bytes: i.remaining_bytes,
-                eta_seconds: i.eta.map(|d| d.as_secs()),
-                output_path: i.output_path.as_deref(),
-                local_path: i
-                    .output_path
-                    .as_deref()
-                    .map(|p| map_path(&mappings, host, p)),
-                message: i.message.as_deref(),
-                seeding: i.seeding,
-                step: i.step.as_deref(),
-                step_percent: i.step_percent,
-            })
-            .collect();
-        Ok(api::write_json(StatusCode::OK, &json!({ "items": body })))
-    }
-
-    async fn test_client(&self, request: Request) -> Result<Response, Failure> {
-        let input: ClientInput = api::decode_json(request).await?;
-        let (settings, secret) = input.check()?;
-        let saved_secret: Option<Secret> = match input.id.as_deref() {
-            Some(id) => Some(
-                self.store
-                    .get_client(id)
-                    .await
-                    .map_err(lookup_error("download client", id, CLIENT_TAKEN))?
-                    .secret,
-            ),
-            None => None,
-        };
-        let secret = secret.or(saved_secret).unwrap_or_default();
-        let client = download::build(
-            settings.client_kind(),
-            settings.connection(&secret),
-            self.client_http.clone(),
-        );
-        let status = match client.test().await {
-            Ok(status) => status,
-            Err(e) => {
-                return Ok(api::write_json(
-                    StatusCode::OK,
-                    &json!({ "ok": false, "error": client_problem(&e) }),
-                ))
-            }
-        };
-        let mappings = self.mappings().await?;
-        let mut dirs = Vec::new();
-        for remote in &status.output_dirs {
-            let local = map_path(&mappings, &settings.host, remote);
-            let readable = readable_dir(&local).await;
-            dirs.push(json!({ "remote": remote, "local": local, "readable": readable }));
-        }
-        Ok(api::write_json(
-            StatusCode::OK,
-            &json!({ "ok": true, "version": status.version, "output_dirs": dirs }),
-        ))
-    }
-
     // --- library default profiles -------------------------------------
 
-    async fn list_library_profiles(&self, _request: Request) -> Result<Response, Failure> {
-        let items: Vec<serde_json::Value> = self
-            .store
-            .library_profiles()
-            .await
-            .map_err(map_error(MAPPING_TAKEN))?
-            .into_iter()
-            .map(|(library_id, profile_id)| json!({ "library_id": library_id, "profile_id": profile_id }))
-            .collect();
-        Ok(api::write_json(StatusCode::OK, &json!({ "items": items })))
-    }
-
-    async fn get_library_profile(&self, request: Request) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        let profile = self
-            .store
-            .library_profile(&id)
-            .await
-            .map_err(map_error(MAPPING_TAKEN))?;
-        Ok(api::write_json(
-            StatusCode::OK,
-            &json!({ "profile_id": profile }),
-        ))
-    }
-
-    async fn put_library_profile(&self, request: Request) -> Result<Response, Failure> {
-        #[derive(serde::Deserialize)]
-        #[serde(deny_unknown_fields)]
-        struct Body {
-            #[serde(default)]
-            profile_id: String,
-        }
-        let id = id_param(&request);
-        let body: Body = api::decode_json(request).await?;
-        let profile = body.profile_id.trim().to_string();
-        if profile.is_empty() {
-            return Err(
-                api::Invalid::new("profile_id", api::Expected::String, api::Got::Missing)
-                    .error(ErrorCode::InvalidRequest, "profile_id is required")
-                    .into(),
-            );
-        }
-        self.store
-            .set_library_profile(&id, &profile)
-            .await
-            .map_err(|e| match e {
-                Error::NotFound => Failure::from(api::not_found(
-                    "library or profile",
-                    &id,
-                    "no such library or profile",
-                )),
-                other => Failure::internal(other),
-            })?;
-        Ok(api::write_json(
-            StatusCode::OK,
-            &json!({ "profile_id": profile }),
-        ))
-    }
-
-    async fn delete_library_profile(&self, request: Request) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        self.store
-            .clear_library_profile(&id)
-            .await
-            .map_err(map_error(MAPPING_TAKEN))?;
-        Ok(no_content())
-    }
-
     // --- remote path mappings -----------------------------------------
+}
 
-    async fn list_mappings(&self, _request: Request) -> Result<Response, Failure> {
-        let stored = self
-            .store
-            .list_mappings()
+async fn list_indexers(State(h): State<Arc<Handler>>) -> Result<Response, Failure> {
+    let stored = h
+        .store
+        .list_indexers()
+        .await
+        .map_err(map_error(INDEXER_TAKEN))?;
+    let mut statuses = h.health.statuses().await.map_err(Failure::internal)?;
+    let mut bodies = Vec::with_capacity(stored.len());
+    for s in &stored {
+        let status = statuses.remove(&s.row.id).unwrap_or_default();
+        bodies.push(h.status_of(s, Some(status)).await?);
+    }
+    let items: Vec<IndexerBody> = stored
+        .iter()
+        .zip(bodies)
+        .map(|(s, status)| indexer_body(s, status))
+        .collect();
+    Ok(api::write_json(StatusCode::OK, &json!({ "items": items })))
+}
+
+async fn create_indexer(
+    State(h): State<Arc<Handler>>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let input: IndexerInput = api::decode_json(request).await?;
+    let (settings, secret) = input.check()?;
+    h.check_pinned_client(&settings).await?;
+    let stored = h
+        .store
+        .create_indexer(
+            &crate::catalog::new_id(),
+            &settings,
+            &secret.unwrap_or_default(),
+            Timestamp::now(),
+        )
+        .await
+        .map_err(map_error(INDEXER_TAKEN))?;
+    h.indexer_response(StatusCode::CREATED, &stored).await
+}
+
+async fn get_indexer(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    let stored =
+        h.store
+            .get_indexer(&id)
             .await
-            .map_err(map_error(MAPPING_TAKEN))?;
-        let items: Vec<MappingBody> = stored.iter().map(mapping_body).collect();
-        Ok(api::write_json(StatusCode::OK, &json!({ "items": items })))
-    }
+            .map_err(lookup_error("indexer", &id, INDEXER_TAKEN))?;
+    h.indexer_response(StatusCode::OK, &stored).await
+}
 
-    async fn create_mapping(&self, request: Request) -> Result<Response, Failure> {
-        let input: MappingSettings = api::decode_json(request).await?;
-        let mapping = input.check()?;
-        let stored = self
-            .store
-            .create_mapping(&crate::catalog::new_id(), &mapping, Timestamp::now())
+async fn put_indexer(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let input: IndexerInput = api::decode_json(request).await?;
+    let (settings, secret) = input.check()?;
+    h.check_pinned_client(&settings).await?;
+    let stored = h
+        .store
+        .update_indexer(&id, &settings, secret.as_ref(), Timestamp::now())
+        .await
+        .map_err(lookup_error("indexer", &id, INDEXER_TAKEN))?;
+    h.indexer_response(StatusCode::OK, &stored).await
+}
+
+async fn delete_indexer(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    h.store
+        .delete_indexer(&id)
+        .await
+        .map_err(lookup_error("indexer", &id, INDEXER_TAKEN))?;
+    Ok(no_content())
+}
+
+/// Clears the indexer's pauses and failure count, and its cached
+/// results, so the next search asks it.
+async fn resume_indexer(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    let stored =
+        h.store
+            .get_indexer(&id)
             .await
-            .map_err(map_error(MAPPING_TAKEN))?;
-        Ok(api::write_json(StatusCode::CREATED, &mapping_body(&stored)))
-    }
+            .map_err(lookup_error("indexer", &id, INDEXER_TAKEN))?;
+    h.health.resume(&id).await.map_err(Failure::internal)?;
+    h.health.clear_cache(&id).await.map_err(Failure::internal)?;
+    h.indexer_response(StatusCode::OK, &stored).await
+}
 
-    async fn put_mapping(&self, request: Request) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        let input: MappingSettings = api::decode_json(request).await?;
-        let mapping = input.check()?;
-        let stored = self
-            .store
-            .update_mapping(&id, &mapping, Timestamp::now())
-            .await
-            .map_err(lookup_error("remote path mapping", &id, MAPPING_TAKEN))?;
-        Ok(api::write_json(StatusCode::OK, &mapping_body(&stored)))
+async fn test_indexer(
+    State(h): State<Arc<Handler>>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let input: IndexerInput = api::decode_json(request).await?;
+    let (settings, secret) = input.check()?;
+    let saved = match input.id.as_deref() {
+        Some(id) => Some(h.store.get_indexer(id).await.map_err(lookup_error(
+            "indexer",
+            id,
+            INDEXER_TAKEN,
+        ))?),
+        None => None,
+    };
+    let secret = secret
+        .or_else(|| saved.as_ref().map(|s| s.row.secret.clone()))
+        .unwrap_or_default();
+    match indexer::fetch_caps(&h.indexer_http, &settings.feed(&secret)).await {
+        Ok(caps) => {
+            // Keep the caps when they belong to the saved indexer as it
+            // is stored (same server and key).
+            if let Some(saved) = &saved {
+                let s = &saved.row.settings;
+                if s.base_url == settings.base_url
+                    && s.api_path == settings.api_path
+                    && s.kind == settings.kind
+                    && saved.row.secret == secret
+                {
+                    h.store
+                        .set_caps(&saved.row.id, &caps)
+                        .await
+                        .map_err(map_error(INDEXER_TAKEN))?;
+                    // It answered: it is not failing or limited now.
+                    h.health
+                        .resume(&saved.row.id)
+                        .await
+                        .map_err(Failure::internal)?;
+                }
+            }
+            Ok(api::write_json(
+                StatusCode::OK,
+                &json!({ "ok": true, "caps": caps }),
+            ))
+        }
+        Err(e) => Ok(api::write_json(
+            StatusCode::OK,
+            &json!({ "ok": false, "error": indexer_problem(&e) }),
+        )),
     }
+}
 
-    async fn delete_mapping(&self, request: Request) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        self.store.delete_mapping(&id).await.map_err(lookup_error(
-            "remote path mapping",
-            &id,
-            MAPPING_TAKEN,
-        ))?;
-        Ok(no_content())
+async fn list_clients(State(h): State<Arc<Handler>>) -> Result<Response, Failure> {
+    let stored = h
+        .store
+        .list_clients()
+        .await
+        .map_err(map_error(CLIENT_TAKEN))?;
+    let items: Vec<ClientBody> = stored.iter().map(client_body).collect();
+    Ok(api::write_json(StatusCode::OK, &json!({ "items": items })))
+}
+
+async fn create_client(
+    State(h): State<Arc<Handler>>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let input: ClientInput = api::decode_json(request).await?;
+    let (settings, secret) = input.check()?;
+    let stored = h
+        .store
+        .create_client(
+            &crate::catalog::new_id(),
+            &settings,
+            &secret.unwrap_or_default(),
+            Timestamp::now(),
+        )
+        .await
+        .map_err(map_error(CLIENT_TAKEN))?;
+    h.notify_clients_changed();
+    Ok(api::write_json(StatusCode::CREATED, &client_body(&stored)))
+}
+
+async fn get_client(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    let stored = h.store.get_client(&id).await.map_err(lookup_error(
+        "download client",
+        &id,
+        CLIENT_TAKEN,
+    ))?;
+    Ok(api::write_json(StatusCode::OK, &client_body(&stored)))
+}
+
+async fn put_client(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let choice = Dependents::of(&request)?;
+    let input: ClientInput = api::decode_json(request).await?;
+    let (settings, secret) = input.check()?;
+    let clients = h
+        .store
+        .list_clients()
+        .await
+        .map_err(map_error(CLIENT_TAKEN))?;
+    let before = clients.iter().find(|c| c.id == id).cloned();
+    let gone = before.as_ref().and_then(|b| {
+        let after = Stored {
+            settings: settings.clone(),
+            secret: secret.clone().unwrap_or_else(|| b.secret.clone()),
+            ..b.clone()
+        };
+        stream_sources::gone_on_update(&clients, &id, &after)
+    });
+    let plan = h.dependents_plan(&id, gone.as_ref(), choice).await?;
+    let stored = h
+        .store
+        .update_client(&id, &settings, secret.as_ref(), Timestamp::now())
+        .await
+        .map_err(lookup_error("download client", &id, CLIENT_TAKEN))?;
+    h.source_gone(&id, gone, plan, &user.id).await;
+    h.notify_clients_changed();
+    // A new Usenet provider: suspect and inconclusive files start over.
+    let moved = before.is_some_and(|b| {
+        let (old, new) = (&b.settings, &stored.settings);
+        new.client_kind() == download::ClientKind::BuiltinUsenet
+            && (old.host != new.host || old.port != new.port || old.username != new.username)
+    });
+    if moved {
+        let db = h.store.db();
+        if let Err(e) =
+            crate::acquisition::usenet_health::provider_changed(&db, Timestamp::now().0).await
+        {
+            tracing::warn!(error = %e, "usenet health: cannot reset after a provider change");
+        }
     }
+    Ok(api::write_json(StatusCode::OK, &client_body(&stored)))
+}
+
+async fn delete_client(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let choice = Dependents::of(&request)?;
+    let clients = h
+        .store
+        .list_clients()
+        .await
+        .map_err(map_error(CLIENT_TAKEN))?;
+    let gone = stream_sources::gone_on_delete(&clients, &id);
+    let plan = h.dependents_plan(&id, gone.as_ref(), choice).await?;
+    h.store
+        .delete_client(&id)
+        .await
+        .map_err(lookup_error("download client", &id, CLIENT_TAKEN))?;
+    h.source_gone(&id, gone, plan, &user.id).await;
+    Ok(no_content())
+}
+
+async fn client_dependents(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    let clients = h
+        .store
+        .list_clients()
+        .await
+        .map_err(map_error(CLIENT_TAKEN))?;
+    if !clients.iter().any(|c| c.id == id) {
+        return Err(lookup_error("download client", &id, CLIENT_TAKEN)(
+            Error::NotFound,
+        ));
+    }
+    let gone = stream_sources::gone_on_delete(&clients, &id);
+    let counts = stream_sources::dependents(&h.store.db(), &id, gone.as_ref(), Timestamp::now().0)
+        .await
+        .map_err(Failure::internal)?;
+    Ok(api::write_json(StatusCode::OK, &counts))
+}
+
+async fn client_items(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    let stored = h.store.get_client(&id).await.map_err(lookup_error(
+        "download client",
+        &id,
+        CLIENT_TAKEN,
+    ))?;
+    let client = download::build(
+        stored.settings.client_kind(),
+        stored.settings.connection(&stored.secret),
+        h.client_http.clone(),
+    );
+    let items: Vec<DownloadItem> = client.items().await.map_err(|e| {
+        let problem = client_problem(&e);
+        Failure::from(
+            api::Error::new(ErrorCode::DownloadClientError, problem.message.clone())
+                .with_details(json!({ "reason": problem.code })),
+        )
+    })?;
+    let mappings = h.mappings().await?;
+    let host = stored.settings.host.as_str();
+    let body: Vec<ItemBody> = items
+        .iter()
+        .map(|i| ItemBody {
+            id: &i.id,
+            title: &i.title,
+            category: &i.category,
+            status: i.status,
+            total_bytes: i.total_bytes,
+            remaining_bytes: i.remaining_bytes,
+            eta_seconds: i.eta.map(|d| d.as_secs()),
+            output_path: i.output_path.as_deref(),
+            local_path: i
+                .output_path
+                .as_deref()
+                .map(|p| map_path(&mappings, host, p)),
+            message: i.message.as_deref(),
+            seeding: i.seeding,
+            step: i.step.as_deref(),
+            step_percent: i.step_percent,
+        })
+        .collect();
+    Ok(api::write_json(StatusCode::OK, &json!({ "items": body })))
+}
+
+async fn test_client(State(h): State<Arc<Handler>>, request: Request) -> Result<Response, Failure> {
+    let input: ClientInput = api::decode_json(request).await?;
+    let (settings, secret) = input.check()?;
+    let saved_secret: Option<Secret> = match input.id.as_deref() {
+        Some(id) => Some(
+            h.store
+                .get_client(id)
+                .await
+                .map_err(lookup_error("download client", id, CLIENT_TAKEN))?
+                .secret,
+        ),
+        None => None,
+    };
+    let secret = secret.or(saved_secret).unwrap_or_default();
+    let client = download::build(
+        settings.client_kind(),
+        settings.connection(&secret),
+        h.client_http.clone(),
+    );
+    let status = match client.test().await {
+        Ok(status) => status,
+        Err(e) => {
+            return Ok(api::write_json(
+                StatusCode::OK,
+                &json!({ "ok": false, "error": client_problem(&e) }),
+            ))
+        }
+    };
+    let mappings = h.mappings().await?;
+    let mut dirs = Vec::new();
+    for remote in &status.output_dirs {
+        let local = map_path(&mappings, &settings.host, remote);
+        let readable = readable_dir(&local).await;
+        dirs.push(json!({ "remote": remote, "local": local, "readable": readable }));
+    }
+    Ok(api::write_json(
+        StatusCode::OK,
+        &json!({ "ok": true, "version": status.version, "output_dirs": dirs }),
+    ))
+}
+
+async fn list_mappings(State(h): State<Arc<Handler>>) -> Result<Response, Failure> {
+    let stored = h
+        .store
+        .list_mappings()
+        .await
+        .map_err(map_error(MAPPING_TAKEN))?;
+    let items: Vec<MappingBody> = stored.iter().map(mapping_body).collect();
+    Ok(api::write_json(StatusCode::OK, &json!({ "items": items })))
+}
+
+async fn create_mapping(
+    State(h): State<Arc<Handler>>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let input: MappingSettings = api::decode_json(request).await?;
+    let mapping = input.check()?;
+    let stored = h
+        .store
+        .create_mapping(&crate::catalog::new_id(), &mapping, Timestamp::now())
+        .await
+        .map_err(map_error(MAPPING_TAKEN))?;
+    Ok(api::write_json(StatusCode::CREATED, &mapping_body(&stored)))
+}
+
+async fn put_mapping(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let input: MappingSettings = api::decode_json(request).await?;
+    let mapping = input.check()?;
+    let stored = h
+        .store
+        .update_mapping(&id, &mapping, Timestamp::now())
+        .await
+        .map_err(lookup_error("remote path mapping", &id, MAPPING_TAKEN))?;
+    Ok(api::write_json(StatusCode::OK, &mapping_body(&stored)))
+}
+
+async fn delete_mapping(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    h.store.delete_mapping(&id).await.map_err(lookup_error(
+        "remote path mapping",
+        &id,
+        MAPPING_TAKEN,
+    ))?;
+    Ok(no_content())
+}
+
+async fn list_library_profiles(State(h): State<Arc<Handler>>) -> Result<Response, Failure> {
+    let items: Vec<serde_json::Value> = h
+        .store
+        .library_profiles()
+        .await
+        .map_err(map_error(MAPPING_TAKEN))?
+        .into_iter()
+        .map(|(library_id, profile_id)| json!({ "library_id": library_id, "profile_id": profile_id }))
+        .collect();
+    Ok(api::write_json(StatusCode::OK, &json!({ "items": items })))
+}
+
+async fn get_library_profile(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    let profile = h
+        .store
+        .library_profile(&id)
+        .await
+        .map_err(map_error(MAPPING_TAKEN))?;
+    Ok(api::write_json(
+        StatusCode::OK,
+        &json!({ "profile_id": profile }),
+    ))
+}
+
+async fn put_library_profile(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
+    #[derive(serde::Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Body {
+        #[serde(default)]
+        profile_id: String,
+    }
+    let body: Body = api::decode_json(request).await?;
+    let profile = body.profile_id.trim().to_string();
+    if profile.is_empty() {
+        return Err(
+            api::Invalid::new("profile_id", api::Expected::String, api::Got::Missing)
+                .error(ErrorCode::InvalidRequest, "profile_id is required")
+                .into(),
+        );
+    }
+    h.store
+        .set_library_profile(&id, &profile)
+        .await
+        .map_err(|e| match e {
+            Error::NotFound => Failure::from(api::not_found(
+                "library or profile",
+                &id,
+                "no such library or profile",
+            )),
+            other => Failure::internal(other),
+        })?;
+    Ok(api::write_json(
+        StatusCode::OK,
+        &json!({ "profile_id": profile }),
+    ))
+}
+
+async fn delete_library_profile(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    h.store
+        .clear_library_profile(&id)
+        .await
+        .map_err(map_error(MAPPING_TAKEN))?;
+    Ok(no_content())
 }
 
 /// Whether moss can list `path` as a folder.
@@ -1120,23 +1247,10 @@ async fn readable_dir(path: &str) -> bool {
     tokio::fs::read_dir(path).await.is_ok()
 }
 
-/// The id of the user who sent `request`; empty when unknown.
-fn created_by(request: &Request) -> String {
-    crate::platform::identity::user_from(request.extensions())
-        .map(|u| u.id.clone())
-        .unwrap_or_default()
-}
-
 pub(super) fn no_content() -> Response {
     let mut response = Response::new(axum::body::Body::empty());
     *response.status_mut() = StatusCode::NO_CONTENT;
     response
-}
-
-pub(super) fn id_param(request: &Request) -> String {
-    crate::http::path_value(request.extensions(), "id")
-        .unwrap_or_default()
-        .to_string()
 }
 
 #[cfg(test)]

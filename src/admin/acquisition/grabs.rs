@@ -1,7 +1,9 @@
 //! `POST /api/v1/admin/grabs`: send a release to a client. The grab list
 //! and removal are in `queue.rs`.
 
-use axum::extract::Request;
+use std::sync::Arc;
+
+use axum::extract::{Request, State};
 use axum::response::Response;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -326,13 +328,14 @@ impl GrabBody {
     }
 }
 
-impl Handler {
-    pub(super) async fn create_grab(&self, request: Request) -> Result<Response, Failure> {
-        let body: GrabBody = api::decode_json(request).await?;
-        let req = body.check()?;
-        match self.grabber.grab_as(&req, true).await {
-            Ok(record) => Ok(api::write_json(StatusCode::CREATED, &grab_view(&record))),
-            Err(e) => Err(grab_failure(e, req.protocol)),
-        }
+pub(super) async fn create_grab(
+    State(h): State<Arc<Handler>>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let body: GrabBody = api::decode_json(request).await?;
+    let req = body.check()?;
+    match h.grabber.grab_as(&req, true).await {
+        Ok(record) => Ok(api::write_json(StatusCode::CREATED, &grab_view(&record))),
+        Err(e) => Err(grab_failure(e, req.protocol)),
     }
 }

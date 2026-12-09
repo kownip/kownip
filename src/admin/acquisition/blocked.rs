@@ -1,12 +1,14 @@
 //! `GET /api/v1/admin/blocklist` and `DELETE /api/v1/admin/blocklist/{id}`.
 
-use axum::extract::Request;
+use std::sync::Arc;
+
+use axum::extract::{Path, State};
 use axum::response::Response;
 use http::StatusCode;
 use serde::Serialize;
 use serde_json::json;
 
-use super::{id_param, no_content, Handler};
+use super::{no_content, Handler};
 use crate::acquisition::blocklist::BlockEntry;
 use crate::platform::api::{self, Failure};
 use crate::timestamp::Timestamp;
@@ -36,23 +38,18 @@ fn view(e: &BlockEntry) -> EntryView<'_> {
     }
 }
 
-impl Handler {
-    pub(super) async fn list_blocklist(&self, _request: Request) -> Result<Response, Failure> {
-        let entries = self.blocklist.list().await.map_err(Failure::internal)?;
-        let items: Vec<EntryView> = entries.iter().map(view).collect();
-        Ok(api::write_json(StatusCode::OK, &json!({ "items": items })))
-    }
+pub(super) async fn list_blocklist(State(h): State<Arc<Handler>>) -> Result<Response, Failure> {
+    let entries = h.blocklist.list().await.map_err(Failure::internal)?;
+    let items: Vec<EntryView> = entries.iter().map(view).collect();
+    Ok(api::write_json(StatusCode::OK, &json!({ "items": items })))
+}
 
-    pub(super) async fn delete_blocked(&self, request: Request) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        if !self
-            .blocklist
-            .remove(&id)
-            .await
-            .map_err(Failure::internal)?
-        {
-            return Err(api::not_found("blocklist entry", &id, "blocklist entry not found").into());
-        }
-        Ok(no_content())
+pub(super) async fn delete_blocked(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    if !h.blocklist.remove(&id).await.map_err(Failure::internal)? {
+        return Err(api::not_found("blocklist entry", &id, "blocklist entry not found").into());
     }
+    Ok(no_content())
 }
