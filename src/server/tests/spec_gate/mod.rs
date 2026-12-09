@@ -21,14 +21,19 @@ use crate::server::spec_check::Spec;
 
 mod access;
 mod accounts;
+mod acquisition;
 mod images;
 mod libraries;
 mod lounges;
+mod market;
 mod me;
 mod oidc;
 mod playback;
+mod quality;
+mod requests;
 mod segments;
 mod service;
+mod title_admin;
 mod titles;
 mod world;
 
@@ -77,20 +82,28 @@ areas! {
     access: access::every_route,
     catalog: titles::run,
     detection_off: segments::detection_off,
+    download_clients: acquisition::download_clients,
     first_setup: accounts::first_setup,
+    grabs: acquisition::grabs,
     images: images::run,
+    indexers: acquisition::indexers,
     library_administration: libraries::run,
     lounges: lounges::run,
     own_settings: me::run,
     passkeys: accounts::passkeys,
     passkeys_off: accounts::passkeys_off,
     playback_and_progress: playback::run,
+    quality_profiles: quality::run,
+    requests: requests::run,
     segments: segments::run,
     service_routes: service::run,
     real_engine: playback::real_engine,
     sign_in: accounts::sign_in,
     sign_in_to_apps: oidc::run,
     sign_in_to_apps_off: oidc::provider_off,
+    title_monitoring_and_files: title_admin::monitoring_and_files,
+    title_moves_and_removal: title_admin::moves_and_removal,
+    title_searches: title_admin::searches,
     users_and_roles: accounts::users_and_roles,
 }
 

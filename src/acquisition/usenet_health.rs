@@ -686,6 +686,12 @@ impl UsenetHealth {
         self.check(id).await
     }
 
+    /// Claims file `id`, as a running check does.
+    #[cfg(test)]
+    pub(crate) fn hold_for_test(&self, id: &str) -> impl Drop {
+        Checking::claim(&self.claims, id).unwrap_or_else(|_| panic!("{id} is held"))
+    }
+
     /// Checks file `id` and records the result. Returns the new health;
     /// `None` when the file was removed.
     pub async fn check(&self, id: &str) -> Result<Option<Health>, CheckError> {
