@@ -24,11 +24,11 @@ PYTHON="${PYTHON:-python3}"
 FILE="avc_aac.mp4"
 
 echo "building the vod server..."
-if ! (cd "$ROOT" && cargo build --release --locked); then
+if ! (cd "$ROOT" && cargo build --release --locked --features test-server --bin vod-test-server); then
   echo "cargo build failed" >&2
   exit 2
 fi
-GO_BIN="$ROOT/target/release/vod"
+GO_BIN="$ROOT/target/release/vod-test-server"
 
 echo "starting the vod server on $GO..."
 # -ignore-edit-list: the reference runs vod_ignore_edit_list on (tests/reference/nginx.conf).

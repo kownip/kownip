@@ -14,10 +14,16 @@ exclude = ["fuzz"]
 # unit tests and, through the self dev-dependency, for integration tests,
 # benches and examples. Product code must not use it.
 test-support = ["dep:libc", "dep:rustls"]
+# The HTTP server that the tests drive. moss must not turn this on.
+test-server = ["tokio/signal"]
 
 [[bin]]
 name = "vod"
 path = "src/main.rs"
+
+[[bin]]
+name = "vod-test-server"
+required-features = ["test-server"]
 
 [dependencies]
 tokio = { version = "1.54.1", features = ["rt-multi-thread", "time", "sync", "macros", "net", "signal"] }
@@ -52,7 +58,7 @@ tikv-jemallocator = "0.7"
 process_guard = "0.5"
 
 [dev-dependencies]
-vod = { path = ".", features = ["test-support"] }
+vod = { path = ".", features = ["test-support", "test-server"] }
 
 [[bench]]
 name = "index_bench"
