@@ -3,11 +3,11 @@
 
 use ::http::{header, HeaderMap, StatusCode};
 use axum::body::Body;
+use axum::extract::Path;
 use axum::response::IntoResponse as _;
 use tower::ServiceExt as _;
 
 use super::*;
-use crate::http::path_value;
 
 struct Answer {
     status: StatusCode,
@@ -45,10 +45,14 @@ async fn call(mux: &Mux, method: &str, target: &str) -> Answer {
     }
 }
 
-/// Answers with the parameter `id` and the path as the handler sees them.
-async fn echo(request: Request) -> String {
-    let id = path_value(request.extensions(), "id").unwrap_or("-");
-    format!("{id} {}", request.uri().path())
+/// Answers with the path as the handler sees it.
+async fn echo(uri: Uri) -> String {
+    uri.path().to_string()
+}
+
+/// Answers with the parameter `id`.
+async fn echo_id(Path(id): Path<String>) -> String {
+    id
 }
 
 /// A gate that refuses everyone.
@@ -169,14 +173,14 @@ async fn a_pattern_with_no_method_serves_every_method() {
 #[tokio::test]
 async fn path_parameters_are_percent_decoded() {
     let mut m = Mux::new();
-    m.handle("GET /e/{id}", echo);
+    m.handle("GET /e/{id}", echo_id);
     for (path, want) in [
         ("/e/a%2Fb", "a/b"),
         ("/e/%2e%2e", ".."),
         ("/e/A%20%C3%9C", "A Ü"),
     ] {
         let answer = call(&m, "GET", path).await;
-        assert_eq!(answer.body, format!("{want} {path}"));
+        assert_eq!(answer.body, want, "{path}");
     }
 }
 
@@ -184,9 +188,9 @@ async fn path_parameters_are_percent_decoded() {
 #[tokio::test]
 async fn a_parameter_that_is_not_utf8_names_nothing() {
     let mut m = Mux::new();
-    m.handle("GET /e/{id}", echo)
-        .handle("GET /api/e/{id}", echo)
-        .handle_gated("GET /gated/{id}", "user", from_fn(refuse), (), echo);
+    m.handle("GET /e/{id}", echo_id)
+        .handle("GET /api/e/{id}", echo_id)
+        .handle_gated("GET /gated/{id}", "user", from_fn(refuse), (), echo_id);
     let answer = call(&m, "GET", "/e/%ff").await;
     assert_eq!(answer.status, StatusCode::NOT_FOUND);
     assert_eq!(answer.body, "404 page not found\n");
@@ -206,7 +210,7 @@ async fn a_subtree_handler_sees_the_path_as_sent() {
     m.handle("/tree/", echo);
     for path in ["/tree/%ff", "/tree/a/../b", "/tree//x", "/tree/%2e%2e%2fx"] {
         let answer = call(&m, "GET", path).await;
-        assert_eq!(answer.body, format!("- {path}"));
+        assert_eq!(answer.body, path);
     }
 }
 

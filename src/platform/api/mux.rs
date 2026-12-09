@@ -5,7 +5,7 @@
 //!
 //! A pattern is `[METHOD ]/path`:
 //!
-//! - `{name}` is one path segment, read with [`crate::http::path_value`];
+//! - `{name}` is one path segment, read with axum's `Path`;
 //! - a path that ends in `/` is a subtree: it serves that path and everything
 //!   below it that no other pattern serves, and its handler reads the rest from
 //!   the request's URI. A parameter directly below it (`/tree/` with
@@ -28,7 +28,6 @@ use axum::routing::{any, on, MethodFilter, MethodRouter, Route, Router};
 use tower::{Layer, Service};
 
 use super::{finish, no_endpoint, Failure};
-use crate::http::PathParams;
 use crate::platform::metrics::RoutePattern;
 
 /// The subtree that answers JSON only.
@@ -194,7 +193,7 @@ impl<'a> Target<'a> {
             // The rest of the path is not a parameter; the handler parses it.
             return endpoint;
         }
-        self.layer(endpoint, from_fn(set_path_params))
+        self.layer(endpoint, from_fn(refuse_bad_params))
     }
 
     /// Puts `layer` around the handler only, never around the answer for a
@@ -225,22 +224,17 @@ async fn set_label(State(label): State<RoutePattern>, request: Request, next: Ne
     response
 }
 
-/// Gives the handler its path parameters, percent-decoded. A parameter that is
-/// not valid UTF-8 names nothing, so the path is unknown.
-async fn set_path_params(
+/// Answers as for an unknown path when a parameter is not valid UTF-8, because
+/// it names nothing. `Path` alone answers 400.
+async fn refuse_bad_params(
     params: Result<RawPathParams, RawPathParamsRejection>,
-    mut request: Request,
+    request: Request,
     next: Next,
 ) -> Response {
-    let Ok(params) = params else {
-        return unknown_path(request.uri());
-    };
-    let params = params
-        .iter()
-        .map(|(name, value)| (name.to_string(), value.to_string()))
-        .collect();
-    request.extensions_mut().insert(PathParams(params));
-    next.run(request).await
+    match params {
+        Ok(_) => next.run(request).await,
+        Err(_) => unknown_path(request.uri()),
+    }
 }
 
 /// The 404 for a path no route serves: JSON under `/api/`, plain text
