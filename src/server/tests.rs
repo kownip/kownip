@@ -16,6 +16,8 @@ use crate::platform::config;
 use crate::platform::db::dbtest;
 use crate::platform::metrics::Registry;
 
+mod spec_gate;
+
 /// The hand-written OpenAPI contract, relative to the crate's own directory.
 pub const SPEC_PATH: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/api/openapi.yaml");
 

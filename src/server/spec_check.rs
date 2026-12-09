@@ -91,6 +91,22 @@ impl Spec {
         }
     }
 
+    /// Every operation as `(METHOD, path template)`.
+    pub(crate) fn operations(&self) -> Vec<(String, &str)> {
+        let mut out = Vec::new();
+        let Some(paths) = self.doc["paths"].as_object() else {
+            return out;
+        };
+        for (path, item) in paths {
+            for (method, operation) in item.as_object().into_iter().flatten() {
+                if operation.is_object() && is_method(method) {
+                    out.push((method.to_uppercase(), path.as_str()));
+                }
+            }
+        }
+        out
+    }
+
     /// The statuses an operation documents.
     pub(crate) fn statuses(&self, method: &str, template: &str) -> Vec<u16> {
         self.operation(method, template)
@@ -383,6 +399,13 @@ impl Spec {
             }
         }
     }
+}
+
+fn is_method(key: &str) -> bool {
+    matches!(
+        key,
+        "get" | "put" | "post" | "delete" | "options" | "head" | "patch" | "trace"
+    )
 }
 
 /// The documented media type that serves `essence`, exact first.

@@ -71,11 +71,22 @@ pub fn test_config(dir: &std::path::Path) -> Config {
 /// The fake engine: it probes every id successfully, as Go's `fakeEngine`
 /// did, and answers the rest from the stub.
 pub fn fake_engine() -> Arc<dyn vodengine::Engine> {
-    Arc::new(ProbeAnything(Arc::new(stub::new(BTreeMap::new()).build())))
+    fake_engine_with(|id| vodengine::MediaInfo {
+        id: vodengine::Id::new(id),
+        container: "matroska".to_string(),
+        duration_ms: 60_000,
+        ..vodengine::MediaInfo::default()
+    })
 }
 
-/// Probes any id; the scan needs no fixture to finish.
-struct ProbeAnything(Arc<stub::Engine>);
+/// [`fake_engine`] that finds `info(id)` in every file.
+pub fn fake_engine_with(info: fn(&str) -> vodengine::MediaInfo) -> Arc<dyn vodengine::Engine> {
+    Arc::new(ProbeAnything(stub::new(BTreeMap::new()).build(), info))
+}
+
+/// Probes any id; the scan needs no fixture to finish. The stub serves the
+/// manifests of what was probed.
+struct ProbeAnything(stub::Engine, fn(&str) -> vodengine::MediaInfo);
 
 #[async_trait::async_trait]
 impl vodengine::Engine for ProbeAnything {
@@ -88,12 +99,9 @@ impl vodengine::Engine for ProbeAnything {
         id: &str,
         _cancel: &CancellationToken,
     ) -> vodengine::Result<vodengine::MediaInfo> {
-        Ok(vodengine::MediaInfo {
-            id: vodengine::Id::new(id),
-            container: "matroska".to_string(),
-            duration_ms: 60_000,
-            ..vodengine::MediaInfo::default()
-        })
+        let info = (self.1)(id);
+        self.0.add(id, info.clone());
+        Ok(info)
     }
 
     async fn capabilities(&self) -> vodengine::Capabilities {
