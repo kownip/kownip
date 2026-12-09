@@ -452,6 +452,14 @@ fn text_caps(limit_max: Option<u32>) -> Caps {
     }
 }
 
+/// Caps with only `limits default="<n>"`.
+fn default_caps(default: u32) -> Caps {
+    Caps {
+        limit_default: Some(default),
+        ..text_caps(None)
+    }
+}
+
 async fn read_pages(
     server: &crate::mock::http::FakeHttp,
     caps: &Caps,
@@ -484,13 +492,27 @@ fn offsets(server: &crate::mock::http::FakeHttp) -> Vec<String> {
 }
 
 #[tokio::test]
-async fn without_a_caps_limit_paging_goes_on_while_pages_are_full() {
-    // 50 a page although moss asks for 100: page 2 and 3 are read, and the
-    // short third page ends it.
+async fn a_short_first_page_without_caps_limits_costs_one_request() {
+    // Moss asks for 100; 37 come back: that is all there is.
+    let server = paged_indexer(37, 100).await;
+    let (items, calls) = read_pages(&server, &text_caps(None), 5).await;
+    assert_eq!((items.len(), calls), (37, 1));
+    // An indexer that serves 50 a page but says nothing in its caps looks
+    // the same, and is read once.
     let server = paged_indexer(120, 50).await;
     let (items, calls) = read_pages(&server, &text_caps(None), 5).await;
+    assert_eq!((items.len(), calls), (50, 1));
+}
+
+#[tokio::test]
+async fn a_caps_default_is_the_full_page_without_a_max() {
+    // `limits default="50"` and no max: 50 a page although moss asks for
+    // 100. Page 2 and 3 are read, and the short third page ends it.
+    let server = paged_indexer(120, 50).await;
+    let (items, calls) = read_pages(&server, &default_caps(50), 5).await;
     assert_eq!(calls, 3);
     assert_eq!(offsets(&server), ["", "50", "100"]);
+    assert!(server.seen().iter().all(|s| s.q("limit") == "100"));
     assert_eq!(items.len(), 120);
     let guids: std::collections::HashSet<&str> = items.iter().map(|i| i.guid.as_str()).collect();
     assert_eq!(guids.len(), 120, "no result twice");
@@ -499,7 +521,7 @@ async fn without_a_caps_limit_paging_goes_on_while_pages_are_full() {
 #[tokio::test]
 async fn an_empty_page_ends_paging() {
     let server = paged_indexer(100, 50).await;
-    let (items, calls) = read_pages(&server, &text_caps(None), 5).await;
+    let (items, calls) = read_pages(&server, &default_caps(50), 5).await;
     assert_eq!(items.len(), 100);
     assert_eq!(calls, 3, "the third page is empty");
 }
@@ -507,7 +529,7 @@ async fn an_empty_page_ends_paging() {
 #[tokio::test]
 async fn paging_stays_within_the_page_budget() {
     let server = paged_indexer(500, 50).await;
-    let (items, calls) = read_pages(&server, &text_caps(None), 2).await;
+    let (items, calls) = read_pages(&server, &default_caps(50), 2).await;
     assert_eq!(calls, 2);
     assert_eq!(items.len(), 100);
 }
@@ -532,9 +554,32 @@ async fn an_indexer_that_ignores_the_offset_is_read_once() {
     // The same 50 for every offset: the second page adds nothing new.
     let server =
         crate::mock::http::FakeHttp::start(|_| crate::mock::http::ok(page_of(0, 50))).await;
-    let (items, calls) = read_pages(&server, &text_caps(None), 5).await;
+    let (items, calls) = read_pages(&server, &default_caps(50), 5).await;
     assert_eq!(calls, 2);
     assert_eq!(items.len(), 50, "each result once");
+}
+
+#[tokio::test]
+async fn results_without_a_guid_are_kept_once_by_their_link() {
+    // No guids, and the offset is ignored: the links tell the repeats.
+    let page = || {
+        let items: String = (0..50)
+            .map(|i| {
+                format!(
+                    "<item><title>Release.{i}.1080p-GRP</title>\
+                     <link>https://indexer.example/get/{i}</link></item>"
+                )
+            })
+            .collect();
+        format!(r#"<?xml version="1.0"?><rss version="2.0"><channel>{items}</channel></rss>"#)
+    };
+    let server = crate::mock::http::FakeHttp::start(move |_| crate::mock::http::ok(page())).await;
+    let (items, calls) = read_pages(&server, &default_caps(50), 5).await;
+    assert_eq!(calls, 2, "the second page adds nothing new");
+    assert_eq!(items.len(), 50, "each result once");
+    assert!(items
+        .iter()
+        .all(|i| Some(&i.guid) == i.download_url.as_ref()));
 }
 
 #[tokio::test]
