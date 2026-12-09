@@ -1,16 +1,6 @@
-import { queryOptions, skipToken, useQuery } from '@tanstack/react-query'
-import { request, useAuth, type components } from '@kow/shared'
-
-type SeriesMonitoring = components['schemas']['SeriesMonitoring']
-
-export const ADMIN = '/api/v1/admin'
-export const monitoringKey = (seriesId: string | undefined) => ['series-monitoring', seriesId] as const
-
-const loadSeriesMonitoring = (seriesId: string) => request<SeriesMonitoring>(`${ADMIN}/series/${encodeURIComponent(seriesId)}/monitoring`)
-
-/** The monitored flags of a series. An id of `undefined` gives a query that does not run. */
-export const monitoringQuery = (seriesId: string | undefined) =>
-  queryOptions({ queryKey: monitoringKey(seriesId), queryFn: seriesId === undefined ? skipToken : () => loadSeriesMonitoring(seriesId) })
+import { useQuery } from '@tanstack/react-query'
+import { useAuth } from '@kow/shared'
+import { monitoringQuery, type SeriesMonitoring } from '../queries/titleAdmin'
 
 /** moss's rule: search wants an episode only when the series, its season and the episode are all monitored. */
 export function isWanted(data: SeriesMonitoring, seasonNumber: number, number: number): boolean {

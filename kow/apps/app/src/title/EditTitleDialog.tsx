@@ -6,14 +6,14 @@ import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-quer
 import { ConfirmDialog, Select, Switch, TextInput, useToast } from '@kow/shared'
 import { TitleDialog } from './TitleDialog'
 import { TagField } from './TagField'
-import { monitoringKey } from './Monitoring'
 import { continueKeys, seriesEpisodesKeys, seriesProgressKeys, titleKeys } from '../queries/titles'
 import { refreshAcquisition } from './acquisition'
 import { jobsChanged, markOld } from '../changed'
+import { normalizeTag, refusalText, refusedField, tagProblem } from './titleAdmin'
 import {
-  TAGS_KEY, loadSettings, normalizeTag, refusalText, refusedField, saveSettings, settingsKey, tagProblem,
-  type MovieSettings, type MovieSettingsPatch, type SeriesSettings, type SeriesSettingsPatch, type TitleRef,
-} from './titleAdmin'
+  monitoringQuery, saveSettings, tagsQuery, titleSettingsKey, titleSettingsQuery,
+  type MovieSettings, type SeriesSettings, type SettingsPatch, type TitleRef,
+} from '../queries/titleAdmin'
 import { qualityProfilesQuery } from '../queries/qualities'
 
 type Settings = SeriesSettings | MovieSettings
@@ -47,8 +47,8 @@ const draftOf = (s: Settings): Draft => ({
 })
 
 /** The body to send: the fields of `draft` that differ from `base`. A path is compared without its outer slashes. */
-export function settingsPatch(base: Draft, draft: Draft): SeriesSettingsPatch & MovieSettingsPatch {
-  const patch: SeriesSettingsPatch & MovieSettingsPatch = {}
+export function settingsPatch(base: Draft, draft: Draft): SettingsPatch {
+  const patch: SettingsPatch = {}
   if (draft.monitored !== base.monitored) patch.monitored = draft.monitored
   if (draft.profile_id !== base.profile_id) patch.profile_id = draft.profile_id
   if (draft.tags.join() !== base.tags.join()) patch.tags = draft.tags
@@ -78,7 +78,7 @@ const choose = <T extends string>(options: Array<{ value: T; label: string }>, v
 
 /** Loads the seasons, episodes, progress, monitoring and requests of series `id` again. */
 function reloadSeasons(client: QueryClient, id: string) {
-  for (const key of [titleKeys.one(id), seriesEpisodesKeys.series(id), seriesProgressKeys.series(id), continueKeys.series(id), monitoringKey(id)]) {
+  for (const key of [titleKeys.one(id), seriesEpisodesKeys.series(id), seriesProgressKeys.series(id), continueKeys.series(id), monitoringQuery(id).queryKey]) {
     void client.invalidateQueries({ queryKey: key })
   }
   void refreshAcquisition(client)
@@ -88,7 +88,7 @@ export function EditTitleDialog({ title, onClose }: { title: TitleRef; onClose: 
   const client = useQueryClient()
   const toast = useToast()
   const uid = useId()
-  const settings = useQuery({ queryKey: settingsKey(title), queryFn: () => loadSettings(title) })
+  const settings = useQuery(titleSettingsQuery(title))
   const profiles = useQuery(qualityProfilesQuery())
   const [edits, setEdits] = useState<Draft | null>(null)
   const [tagText, setTagText] = useState('')
@@ -112,9 +112,9 @@ export function EditTitleDialog({ title, onClose }: { title: TitleRef; onClose: 
     setRefusal(null)
     try {
       const res = await saveSettings(title, patch)
-      void client.invalidateQueries({ queryKey: settingsKey(title) })
-      if (patch.tags) { void client.invalidateQueries({ queryKey: TAGS_KEY }); markOld(client, ['request-options']) }
-      if (patch.monitored !== undefined && title.kind === 'series') void client.invalidateQueries({ queryKey: monitoringKey(title.id) })
+      void client.invalidateQueries({ queryKey: titleSettingsKey(title) })
+      if (patch.tags) { void client.invalidateQueries({ queryKey: tagsQuery().queryKey }); markOld(client, ['request-options']) }
+      if (patch.monitored !== undefined && title.kind === 'series') void client.invalidateQueries({ queryKey: monitoringQuery(title.id).queryKey })
       // moss moves the episodes to the new seasons before it answers, so the title page loads them again.
       if (patch.episode_order) reloadSeasons(client, title.id)
       if (res && 'promoted' in res) { jobsChanged(client); toast('Moving the files. The job runs in the background.') }

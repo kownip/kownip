@@ -6,7 +6,8 @@ import { ConfirmDialog } from '@kow/shared'
 import { TitleDialog } from './TitleDialog'
 import { refreshAcquisition } from './acquisition'
 import { useQualityName } from './qualityNames'
-import { episodeCode, historyKey, loadHistory, markFailed, refusalText, type HistoryEntry, type TitleRef } from './titleAdmin'
+import { episodeCode, refusalText } from './titleAdmin'
+import { markFailed, titleHistoryQuery, type HistoryEntry, type TitleRef } from '../queries/titleAdmin'
 
 export const EVENT_NAMES: Record<HistoryEntry['event'], string> = {
   grabbed: 'Grabbed',
@@ -30,13 +31,8 @@ const when = (iso: string) => new Date(iso).toLocaleString(undefined, { month: '
 export function HistoryDialog({ title, onClose }: { title: TitleRef; onClose: () => void }) {
   const qualityName = useQualityName()
   const client = useQueryClient()
-  const key = historyKey(title)
-  const history = useInfiniteQuery({
-    queryKey: key,
-    queryFn: ({ pageParam }) => loadHistory(title, pageParam),
-    initialPageParam: undefined as string | undefined,
-    getNextPageParam: (page) => page.next_cursor ?? undefined,
-  })
+  const query = titleHistoryQuery(title)
+  const history = useInfiniteQuery(query)
   const [asking, setAsking] = useState<HistoryEntry | null>(null)
   const [pending, setPending] = useState(false)
   const [refusal, setRefusal] = useState<string | null>(null)
@@ -48,7 +44,7 @@ export function HistoryDialog({ title, onClose }: { title: TitleRef; onClose: ()
       setAsking(null)
       setRefusal(null)
       void refreshAcquisition(client)
-      await client.invalidateQueries({ queryKey: key })
+      await client.invalidateQueries({ queryKey: query.queryKey })
     } catch (err) {
       setAsking(null)
       setRefusal(refusalText(err, "Couldn't mark the download failed"))

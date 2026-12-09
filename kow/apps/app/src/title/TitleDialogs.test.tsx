@@ -10,7 +10,8 @@ import { HEALTH_LABEL, ManageFilesDialog } from './ManageFilesDialog'
 import { HistoryDialog } from './HistoryDialog'
 import { EditTitleDialog, settingsPatch } from './EditTitleDialog'
 import { DeleteTitleDialog } from './DeleteTitleDialog'
-import { tagProblem, type TitleRef } from './titleAdmin'
+import { tagProblem } from './titleAdmin'
+import type { TitleRef } from '../queries/titleAdmin'
 
 beforeEach(() => { vi.stubGlobal('scrollTo', vi.fn()) })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })

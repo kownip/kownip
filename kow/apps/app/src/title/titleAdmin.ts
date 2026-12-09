@@ -1,48 +1,6 @@
-// The admin reads and writes of the title editing dialogs (Manage files, History, Edit, Delete), and the text for the
-// refusals that moss sends to them.
-import { ApiError, describeError, request, type components } from '@kow/shared'
-import { ADMIN } from './Monitoring'
-
-export type TitleKind = 'movie' | 'series'
-export type TitleRef = { kind: TitleKind; id: string; title: string }
-export type TitleFile = components['schemas']['TitleFile']
-export type FileHealth = components['schemas']['FileHealth']
-export type HistoryEntry = components['schemas']['HistoryEntry']
-export type SeriesSettings = components['schemas']['SeriesSettings']
-export type MovieSettings = components['schemas']['MovieSettings']
-export type SeriesSettingsPatch = components['schemas']['SeriesSettingsPatch']
-export type MovieSettingsPatch = components['schemas']['MovieSettingsPatch']
-export type TagUse = components['schemas']['TagUse']
-export type DeleteFilesResult = { deleted: string[]; missing: string[]; failed: Array<{ id: string; reason: string }> }
-
-const id = (s: string) => encodeURIComponent(s)
-/** `/api/v1/admin/series/<id>` or `/api/v1/admin/movies/<id>`. */
-export const titlePath = (t: { kind: TitleKind; id: string }) => `${ADMIN}/${t.kind === 'series' ? 'series' : 'movies'}/${id(t.id)}`
-
-export const filesKey = (t: { kind: TitleKind; id: string }) => ['title-files', t.kind, t.id] as const
-export const historyKey = (t: { kind: TitleKind; id: string }) => ['title-history', t.kind, t.id] as const
-export const settingsKey = (t: { kind: TitleKind; id: string }) => [t.kind === 'series' ? 'series-settings' : 'movie-settings', t.id] as const
-export const TAGS_KEY = ['admin-tags'] as const
-
-export const loadFiles = (t: TitleRef) => request<{ items: TitleFile[] }>(`${titlePath(t)}/files`)
-export const loadHistory = (t: TitleRef, cursor?: string) =>
-  request<{ items: HistoryEntry[]; next_cursor: string | null }>(`${titlePath(t)}/history?limit=50${cursor ? `&cursor=${id(cursor)}` : ''}`)
-export const loadSettings = (t: TitleRef) => request<SeriesSettings | MovieSettings>(`${titlePath(t)}/settings`)
-export const loadTags = () => request<{ items: TagUse[] }>(`${ADMIN}/tags`)
-
-export const updateFile = (fileId: string, body: { quality?: string; languages?: string[]; release_group?: string | null }) =>
-  request<TitleFile>(`${ADMIN}/files/${id(fileId)}`, { method: 'PATCH', body })
-/** Runs a Usenet stream file's health check now. It can take minutes. `health` is null when the check's action removed
-    the file. 409 `already_running` when a check of the file runs. */
-export const checkFileHealth = (fileId: string) =>
-  request<{ file_id: string; health: FileHealth | null }>(`${ADMIN}/files/${id(fileId)}/health-check`, { method: 'POST' })
-export const deleteFiles = (ids: string[]) => request<DeleteFilesResult>(`${ADMIN}/files/delete`, { method: 'POST', body: { ids } })
-export const markFailed = (historyId: string) => request<void>(`${ADMIN}/history/${id(historyId)}/failed`, { method: 'POST' })
-/** The settings after the change, or the move job when a new path started one (202). */
-export const saveSettings = (t: TitleRef, body: SeriesSettingsPatch | MovieSettingsPatch) =>
-  request<SeriesSettings | MovieSettings | { id: string; promoted: boolean }>(`${titlePath(t)}/settings`, { method: 'PATCH', body })
-export const deleteTitle = (t: TitleRef, opts: { deleteFiles: boolean; exclude: boolean }) =>
-  request<void>(`${titlePath(t)}?delete_files=${opts.deleteFiles}&exclude=${opts.exclude}`, { method: 'DELETE' })
+// What the title editing dialogs (Manage files, History, Edit, Delete) share: the tag rule, the text for the refusals that
+// moss sends to them, and how a size and an episode read.
+import { ApiError, describeError } from '@kow/shared'
 
 /* ---- tags: moss's rule, so a bad tag is refused before Save ---- */
 
