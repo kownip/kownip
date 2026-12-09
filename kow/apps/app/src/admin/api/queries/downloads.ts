@@ -3,6 +3,7 @@ import { api, pollWhile, POLL, type components } from '@kow/shared'
 import { pauseGrab, removeGrab, resumeGrab, retryGrabImport } from '../../../queries/downloads'
 import { useQuery, skipToken, useInfiniteQuery } from '@tanstack/react-query'
 import { expectingDownloads, downloadsChanged } from '../../../changed'
+import { useStreamLive } from '../../../events/EventStream'
 import { useSaving } from '../useSaving'
 import { acquisitionKeys } from './acquisitionKeys'
 
@@ -16,33 +17,46 @@ const deleteBlocked = (id: string) => api.delete('/api/v1/admin/blocklist/{id}',
 /** A grab that can still change on its own: moss follows it in the client and imports it. */
 const OPEN_GRAB = new Set<Grab['state']>(['grabbed', 'downloading', 'completed', 'importing'])
 
-/** Every grab one request made, in any state, newest first. A request makes a few grabs, so one page holds them. moss polls
-    the clients every minute, so this follows at half that pace while one is open. */
-export const useRequestGrabs = (requestId: string | undefined) =>
-  useQuery({
+/** Every grab one request made, in any state, newest first. A request makes a few grabs, so one page holds them. A grab
+    change refetches it. While the event stream is down: moss polls the clients every minute, so this follows at half that
+    pace while one is open. */
+export function useRequestGrabs(requestId: string | undefined) {
+  const live = useStreamLive('grab')
+  return useQuery({
     queryKey: [...acquisitionKeys.grabs, 'request', requestId],
     queryFn: requestId ? () => api.get('/api/v1/admin/grabs', { query: { request: requestId, limit: 500 } }) : skipToken,
-    refetchInterval: pollWhile<{ items: Grab[] }>((d) => !!d?.items.some((g) => OPEN_GRAB.has(g.state)), POLL.slow),
+    refetchInterval: live ? false : pollWhile<{ items: Grab[] }>((d) => !!d?.items.some((g) => OPEN_GRAB.has(g.state)), POLL.slow),
   })
+}
 
-/** One grab, in any state, read again at the same pace. */
-export const useGrabById = (grab: string | undefined) =>
-  useQuery({
+/** One grab, in any state, refetched in the same way. */
+export function useGrabById(grab: string | undefined) {
+  const live = useStreamLive('grab')
+  return useQuery({
     queryKey: [...acquisitionKeys.grabs, 'one', grab],
     queryFn: grab ? () => api.get('/api/v1/admin/grabs/{id}', { path: { id: grab } }) : skipToken,
-    refetchInterval: pollWhile<Grab>((g) => !!g && OPEN_GRAB.has(g.state), POLL.slow),
+    refetchInterval: live ? false : pollWhile<Grab>((g) => !!g && OPEN_GRAB.has(g.state), POLL.slow),
   })
+}
 
 export const useBlocklist = () => useQuery({ queryKey: acquisitionKeys.blocklist, queryFn: () => api.get('/api/v1/admin/blocklist') })
 
-/** The open downloads, each with what its client says now. Every 10 seconds while there is an entry or a grab may be on its
-    way (see `expectingDownloads`), else every minute. */
-export const useDownloadQueue = () =>
-  useQuery({
+/** The client reports progress on its own, with no change in moss: the queue is polled while one of these downloads. */
+const transferring = (e: QueueEntry) => e.live?.status === 'downloading' || e.live?.status === 'checking'
+
+/** The open downloads, each with what its client says now. A grab change refetches it (a new download, a new state), and
+    it is polled every 10 seconds while an entry downloads, for the progress. While the event stream is down: every 10
+    seconds while there is an entry or a grab may be on its way (see `expectingDownloads`), else every minute. */
+export function useDownloadQueue() {
+  const live = useStreamLive('grab')
+  return useQuery({
     queryKey: acquisitionKeys.downloadQueue,
     queryFn: () => api.get('/api/v1/admin/download-queue'),
-    refetchInterval: pollWhile<{ items: QueueEntry[] }>((d) => !!d?.items.length || expectingDownloads()),
+    refetchInterval: live
+      ? pollWhile<{ items: QueueEntry[] }>((d) => !!d?.items.some(transferring), POLL.active, false)
+      : pollWhile<{ items: QueueEntry[] }>((d) => !!d?.items.length || expectingDownloads()),
   })
+}
 
 /** The finished downloads, newest first, a page at a time. */
 export const useHistory = () =>

@@ -3,6 +3,7 @@ import { api, pollWhile, type ApiAnswer } from '@kow/shared'
 import { approveRequest, cancelRequest, declineRequest, searchRequest, type TitleRequest } from '../../../queries/requests'
 import { useQuery, skipToken } from '@tanstack/react-query'
 import { downloadsChanged } from '../../../changed'
+import { useStreamLive } from '../../../events/EventStream'
 import { useSaving } from '../useSaving'
 import { acquisitionKeys } from './acquisitionKeys'
 
@@ -24,24 +25,29 @@ const actOnRequest = (id: string, action: RequestAction, reason?: string) =>
 /** A request that moves on its own: moss searches for it or downloads it. */
 const requestBusy = (r: TitleRequest) => r.searching || r.state === 'grabbed'
 
-/** Requests are polled: a user can ask at any time, and moss moves them on its own as it searches and imports. Every 10
-    seconds while one is searching or downloading, else every minute. */
-export const useRequests = (filter: RequestFilter = {}) =>
-  useQuery({
+/** A user can ask at any time, and moss moves requests on its own as it searches and imports: a request change refetches
+    the list. While the event stream is down it is polled, every 10 seconds while one is searching or downloading, else
+    every minute. */
+export function useRequests(filter: RequestFilter = {}) {
+  const live = useStreamLive('request')
+  return useQuery({
     queryKey: [...acquisitionKeys.requests, filter.states?.join(',') ?? '', filter.limit ?? 0],
     queryFn: () => listRequests(filter),
-    refetchInterval: pollWhile<RequestPage>((d) => !!d?.items.some(requestBusy)),
+    refetchInterval: live ? false : pollWhile<RequestPage>((d) => !!d?.items.some(requestBusy)),
   })
+}
 
 /** The requests waiting for approval: the Requests page's first section and the rail's badge share this query. */
 export const PENDING_REQUESTS: RequestFilter = { states: ['pending'], limit: 12 }
 
-export const useRequest = (requestId: string | undefined) =>
-  useQuery({
+export function useRequest(requestId: string | undefined) {
+  const live = useStreamLive('request')
+  return useQuery({
     queryKey: [...acquisitionKeys.requests, 'one', requestId],
     queryFn: requestId ? () => api.get('/api/v1/requests/{id}', { path: { id: requestId } }) : skipToken,
-    refetchInterval: pollWhile<TitleRequest>((r) => !!r && requestBusy(r)),
+    refetchInterval: live ? false : pollWhile<TitleRequest>((r) => !!r && requestBusy(r)),
   })
+}
 
 export const useActOnRequest = () =>
   useSaving(({ requestId, action, reason }: { requestId: string; action: RequestAction; reason?: string }) => actOnRequest(requestId, action, reason), [acquisitionKeys.requests, acquisitionKeys.grabs], downloadsChanged)

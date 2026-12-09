@@ -1,7 +1,8 @@
 import { queryOptions, skipToken, useQueryClient, useQuery, useMutation } from '@tanstack/react-query'
-import { POLL, api, dashboardKeys, jobKeys, jobTaskKeys, jobsKeys, queueKeys, useJob as useSharedJob, useToast, type Job, type JobStarted, type ApiAnswer, type components } from '@kow/shared'
+import { POLL, api, dashboardKeys, jobKeys, jobTaskKeys, jobsKeys, queueKeys, taskKeys, useJob as useSharedJob, useToast, type Job, type JobStarted, type ApiAnswer, type components } from '@kow/shared'
 import { jobsChanged } from '../../../changed'
 import { scanLibrary, refreshLibraryMetadata } from '../../../queries/libraries'
+import { useStreamLive } from '../../../events/EventStream'
 import { useRefreshInterval } from '../../prefs'
 import { startedToast, invalidateLibraryData, mutationMessage, bulkAll, invalidateBatch } from '../jobActions'
 
@@ -35,7 +36,6 @@ export const jobTasksQuery = (jobId: string | undefined, state: TaskState) =>
     queryFn: jobId === undefined ? skipToken : () => api.get('/api/v1/jobs/{id}/tasks', { path: { id: jobId }, query: { state, limit: 100 } }),
   })
 
-export const taskKeys = { one: (id: string | undefined) => ['task', id] as const }
 export const taskQuery = (id: string | undefined) =>
   queryOptions({ queryKey: taskKeys.one(id), queryFn: id === undefined ? skipToken : () => api.get('/api/v1/tasks/{id}', { path: { id } }) })
 
@@ -55,14 +55,20 @@ const jobLogsQuery = (id: string | undefined, running: boolean) =>
     staleTime: 0,
   })
 
-export function useJobs() {
+/** The refresh interval while the event stream does not tell of job changes, else `false`: a change then refetches. */
+function useJobPolling(): number | false {
   const refresh = useRefreshInterval()
-  return useQuery({ ...jobsQuery(), refetchInterval: refresh })
+  return useStreamLive('job') ? false : refresh
 }
 
-/** One job by id, polled at the refresh interval while it is active and left alone once it ends. */
+export function useJobs() {
+  return useQuery({ ...jobsQuery(), refetchInterval: useJobPolling() })
+}
+
+/** One job by id. While the stream is down it is polled at the refresh interval while it is active, and left alone once it
+    ends. */
 export function useJob(jobId: string | undefined) {
-  return useSharedJob(jobId, useRefreshInterval())
+  return useSharedJob(jobId, useJobPolling())
 }
 
 /** One job's log. It refetches while the job runs, and once more when it stops, so the last lines land. */
@@ -127,9 +133,9 @@ export function useCancelJobs() {
   })
 }
 
-/** A job's failed tasks (the only ones moss keeps), refetched while the job is active. */
+/** A job's failed tasks (the only ones moss keeps). While the stream is down, polled while the job is active. */
 export function useJobTasks(jobId: string | undefined, active: boolean, state: TaskState = 'failed') {
-  const refresh = useRefreshInterval()
+  const refresh = useJobPolling()
   return useQuery({
     ...jobTasksQuery(jobId, state),
     refetchInterval: active ? refresh : false,
@@ -138,7 +144,7 @@ export function useJobTasks(jobId: string | undefined, active: boolean, state: T
 
 /** One task. moss deletes a task once it succeeds, so a 404 means it finished or never existed. */
 export function useTask(taskId: string | undefined) {
-  const refresh = useRefreshInterval()
+  const refresh = useJobPolling()
   return useQuery({
     ...taskQuery(taskId),
     refetchInterval: (query) => (query.state.data && query.state.data.state !== 'failed' ? refresh : false),
