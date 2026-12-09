@@ -211,6 +211,14 @@ describe('PlayerHost', () => {
     expect(root()).not.toHaveAttribute('data-up')
   })
 
+  it('the menus that mount with the player do not count as a move', async () => {
+    reduce(false)
+    await open()
+    await fire(video(), 'loadeddata')
+    await advanceUntil(() => !root().hasAttribute('data-opening'), OPENING_MS)
+    expect(root()).not.toHaveAttribute('data-up')
+  })
+
   describe('the saved tracks', () => {
     const track = (type: string, number: number, language: string, codec = 'webvtt') => ({ type, number, language, codec, default: false, forced: false })
     const file = { id: 'f1', playable: true, tracks: [track('audio', 1, 'en', 'aac'), track('audio', 2, 'de', 'aac'), track('subtitle', 1, 'en'), track('subtitle', 2, 'de')] }

@@ -566,6 +566,12 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   // A move during the opening is kept: when the opening ends within IDLE_MS of it, the controls come up at once, so a
   // pointer that moved then can press a button (hidden controls take no taps).
   const movedAt = useRef(0)
+  // A menu reports its first state when it mounts: only a change is the viewer's.
+  const menuOpen = (open: boolean) => {
+    if (open === menuUp.current) return
+    menuUp.current = open
+    wake()
+  }
   const wake = () => {
     if (opening) { movedAt.current = Date.now(); return }
     setUp(true)
@@ -784,15 +790,15 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
               <span className="pl-sp" />
               <LoungeWidget variant="player" />
               {!phone && cast.can && <Btn label="Cast to a screen" on={cast.wireless} onClick={cast.open}><CastIcon /></Btn>}
-              <Menu label="Video quality" triggerLabel="Video quality" triggerClassName="kow-glass kow-glass--control pl-btn" triggerMaterial="control" selection="single" container={root} allowOutsideClick focusSelectedOnKeyboardOpen onOpenChange={(o) => { menuUp.current = o; wake() }}
+              <Menu label="Video quality" triggerLabel="Video quality" triggerClassName="kow-glass kow-glass--control pl-btn" triggerMaterial="control" selection="single" container={root} allowOutsideClick focusSelectedOnKeyboardOpen onOpenChange={menuOpen}
                 items={[{ group: 'Video quality' }, ...qualities.map((q) => ({ label: q.label, checked: q.id === shownQuality, onSelect: () => pickQuality(q.id) }))]} footer={videoNote}><QualityIcon /></Menu>
               {audios.length > 1 && (
-                <Menu label="Audio" triggerLabel="Audio" triggerClassName="kow-glass kow-glass--control pl-btn" triggerMaterial="control" selection="single" container={root} allowOutsideClick focusSelectedOnKeyboardOpen onOpenChange={(o) => { menuUp.current = o; wake() }}
+                <Menu label="Audio" triggerLabel="Audio" triggerClassName="kow-glass kow-glass--control pl-btn" triggerMaterial="control" selection="single" container={root} allowOutsideClick focusSelectedOnKeyboardOpen onOpenChange={menuOpen}
                   items={[{ group: 'Audio' }, { label: 'Use series or account default', onSelect: useDefaultAudio }, 'separator', ...audios.map((a) => ({ label: a.label, checked: a.number === activeAudio, onSelect: () => pickAudio(a) }))]} footer={audioNote}><AudioIcon /></Menu>
               )}
               {choices.length === 0
                 ? <Btn label="Subtitles" onClick={() => setToast('No subtitles for this title')}><SubtitlesIcon /></Btn>
-                : <Menu label="Subtitles" triggerLabel="Subtitles" triggerClassName={`kow-glass kow-glass--control pl-btn${activeSub ? ' pl-on' : ''}`} triggerMaterial="control" selection="single" container={root} allowOutsideClick focusSelectedOnKeyboardOpen onOpenChange={(o) => { menuUp.current = o; wake() }}
+                : <Menu label="Subtitles" triggerLabel="Subtitles" triggerClassName={`kow-glass kow-glass--control pl-btn${activeSub ? ' pl-on' : ''}`} triggerMaterial="control" selection="single" container={root} allowOutsideClick focusSelectedOnKeyboardOpen onOpenChange={menuOpen}
                     items={[{ group: 'Subtitles' }, { label: 'Use series or account default', onSelect: useDefaultSubtitle }, 'separator', { label: 'Off', checked: activeSub === 0, onSelect: () => pickSub('off') },
                       ...choices.map((c) => ({ label: c.picture ? `${c.label} · burned in` : c.label, checked: activeSub === c.number, onSelect: () => pickSub(c) }))]}><SubtitlesIcon /></Menu>}
               <Btn label="Fullscreen" onClick={fullscreen} ping={pings.full ?? 0}><FullscreenIcon /></Btn>
