@@ -276,7 +276,17 @@ pub struct Scheduler {
     /// The error of the last timed run of each (kind, key) that failed, until
     /// one succeeds: the same failure again is not kept.
     failing: Mutex<BTreeMap<(String, String), String>>,
+    /// Runs in [`Scheduler::start_job`] after the insert found an active job
+    /// and before anything else touches it, with that job's id: tests force
+    /// the job to end in that window.
+    #[cfg(test)]
+    pub(super) after_join: Mutex<Option<AfterJoin>>,
 }
+
+/// See [`Scheduler::after_join`].
+#[cfg(test)]
+pub(super) type AfterJoin =
+    Arc<dyn Fn(String) -> super::futures_future::BoxFuture<()> + Send + Sync>;
 
 impl std::fmt::Debug for Scheduler {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -361,6 +371,8 @@ impl Scheduler {
             timed: Mutex::new(BTreeMap::new()),
             ended: Notify::new(),
             failing: Mutex::new(BTreeMap::new()),
+            #[cfg(test)]
+            after_join: Mutex::new(None),
         }
     }
 
@@ -854,6 +866,13 @@ impl Scheduler {
             };
             if !matches!(conflict, Error::JobActive) {
                 return Err(conflict);
+            }
+            #[cfg(test)]
+            {
+                let hook = self.after_join.lock().expect("after join").clone();
+                if let Some(hook) = hook {
+                    hook(job.id.clone()).await;
+                }
             }
             if !timed {
                 self.timed_jobs().remove(&job.id);

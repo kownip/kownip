@@ -412,3 +412,74 @@ async fn a_timed_start_seeds_only_the_tasks_with_work() {
     assert!(h.try_task_by_key("tick", "busy").await.is_some());
     h.stop().await;
 }
+
+/// The race behind `export.strm/run` -> 500 "tasks: job is not active",
+/// forced inside one `start_job`: a person's start finds the timed job
+/// active, and before it raises the job the job ends having done nothing,
+/// so the quiet rule deletes its row. The start must begin again and create
+/// one new job at `requested`, not fail on the job that is gone.
+#[tokio::test]
+async fn a_start_whose_active_job_ends_and_is_deleted_before_the_promote_creates_a_new_job() {
+    let gate = Gate::new();
+    let mut tick = owned_kind("tick", gate.handler());
+    tick.upkeep = true;
+    let h = Harness::new(LaneSizes::default(), vec![tick]).await;
+    h.run();
+    let (timed, _) = h
+        .scheduler
+        .start_timed(&Ticks::spec(""), vec![nt("tick", "tick")])
+        .await
+        .expect("timed")
+        .expect("a job");
+    gate.expect_start(&["tick"]).await;
+
+    let fired = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    {
+        let (gate, scheduler, fired) = (
+            gate.clone(),
+            Arc::downgrade(&h.scheduler),
+            Arc::clone(&fired),
+        );
+        let hook: super::scheduler::AfterJoin = Arc::new(move |id| {
+            let (gate, scheduler, fired) = (gate.clone(), scheduler.clone(), Arc::clone(&fired));
+            Box::pin(async move {
+                if fired.swap(true, Ordering::SeqCst) {
+                    return;
+                }
+                let scheduler = scheduler.upgrade().expect("scheduler");
+                gate.release();
+                tokio::time::timeout(WAIT, scheduler.until_job_done(&id))
+                    .await
+                    .expect("the timed job ends");
+            })
+        });
+        *h.scheduler.after_join.lock().expect("hook") = Some(hook);
+    }
+    let (job, promoted) = h
+        .scheduler
+        .start_job(
+            &NewJob {
+                priority: Priority::Requested,
+                ..Ticks::spec("admin")
+            },
+            vec![nt("tick", "tick")],
+        )
+        .await
+        .expect("run now");
+    assert!(fired.load(Ordering::SeqCst), "the forced end ran");
+    assert!(!promoted);
+    assert_ne!(job.id, timed.id);
+    assert!(
+        matches!(h.store.get_job(&timed.id).await, Err(Error::NotFound)),
+        "the quiet timed job is deleted"
+    );
+    let jobs = h.store.list_jobs(&[]).await.expect("jobs");
+    assert_eq!(jobs.len(), 1, "{jobs:?}");
+    assert_eq!(jobs[0].id, job.id);
+    assert!(jobs[0].state.active());
+    assert_eq!(jobs[0].priority, Priority::Requested);
+    *h.scheduler.after_join.lock().expect("hook") = None;
+    gate.expect_start(&["tick"]).await;
+    gate.release();
+    h.stop().await;
+}

@@ -847,11 +847,9 @@ async fn a_timed_pass_that_changed_nothing_leaves_no_job() {
     run.await.expect("join");
 }
 
-/// "Run now" while passes finish at once (the race the contract gate hit
-/// once under load: `POST /api/v1/admin/schedules/export.strm/run` -> 500
-/// "tasks: job is not active"). Each run answers with its job, never an
-/// error, whether the job is still active, already done, or one the timer
-/// started.
+/// "Run now" beside timer passes that end at once: each run answers with
+/// its job, never an error. A stress check only: it did not reproduce the
+/// contract gate's 500 on the old code.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn run_now_answers_with_its_job_while_passes_end_at_once() {
     let f = Fixture::new().await;
@@ -877,11 +875,12 @@ async fn run_now_answers_with_its_job_while_passes_end_at_once() {
     run.await.expect("join");
 }
 
-/// The race's cause with the interleaving forced: a pass that ends between
-/// a start and a separate promote leaves a job that can no longer be
-/// promoted ("tasks: job is not active", the 500). "Run now" therefore
-/// starts at `requested` in one call, which joins an active job or creates
-/// one; after the forced end it answers with a new job.
+/// A job whose pass ended cannot be promoted ("tasks: job is not active",
+/// the 500 the old start-then-promote runner gave), and "Run now" after
+/// that pass answers with a new job at `requested`. This does not force the
+/// race itself (the old runner passes it too): the window inside one
+/// `start_job` is forced in the scheduler's timed tests
+/// (`a_start_whose_active_job_ends_and_is_deleted_before_the_promote_creates_a_new_job`).
 #[tokio::test]
 async fn run_now_after_the_pass_ended_answers_with_a_job() {
     let f = Fixture::new().await;
