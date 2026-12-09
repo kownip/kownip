@@ -10,23 +10,19 @@ license = "UNLICENSED"
 exclude = ["fuzz"]
 
 [features]
-# Test helpers (child-process slots, request logs, foreign prober). Compiled for
-# unit tests and, through the self dev-dependency, for integration tests,
-# benches and examples. Product code must not use it.
-test-support = ["dep:libc", "dep:rustls"]
+# Test helpers (child-process slots). Compiled for unit tests and, through the
+# self dev-dependency, for integration tests, benches and examples. Product code
+# must not use it.
+test-support = ["dep:libc"]
 # The HTTP server that the tests drive. moss must not turn this on.
-test-server = ["tokio/signal"]
-
-[[bin]]
-name = "vod"
-path = "src/main.rs"
+test-server = ["tokio/rt-multi-thread", "tokio/signal"]
 
 [[bin]]
 name = "vod-test-server"
 required-features = ["test-server"]
 
 [dependencies]
-tokio = { version = "1.54.1", features = ["rt-multi-thread", "time", "sync", "macros", "net", "signal"] }
+tokio = { version = "1.54.1", features = ["rt", "time", "sync", "macros", "net"] }
 tokio-util = "0.7.20"
 flate2 = "1"
 crc32fast = "1"
@@ -34,8 +30,6 @@ md5 = "0.8"
 sha2 = "0.10"
 rusqlite = { version = "0.37", features = ["bundled"] }
 postgres = "0.19"
-# The foreign-connection prober (test-support only) speaks a TLS ClientHello.
-rustls = { version = "0.23", optional = true, default-features = false, features = ["aws_lc_rs", "std", "tls12"] }
 tempfile = "3"
 hyper = { version = "1", features = ["server", "http1"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
@@ -47,12 +41,6 @@ serde_json = { version = "1", features = ["raw_value"] }
 [target.'cfg(unix)'.dependencies]
 rustix = { version = "1", features = ["event", "fs", "process", "thread"] }
 libc = { version = "0.2", optional = true }
-
-[target.'cfg(not(target_env = "msvc"))'.dependencies]
-# jemalloc returns freed pages to the OS and reuses mixed large buffers. With
-# the system allocator the standalone server retained ~10x the live memory when
-# serving large HLS segments; moss already uses jemalloc.
-tikv-jemallocator = "0.7"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 process_guard = "0.5"
