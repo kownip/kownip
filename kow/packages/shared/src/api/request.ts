@@ -157,6 +157,8 @@ export interface MossRequestInit {
   method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'
   body?: unknown
   priority?: RequestPriority
+  /** The browser finishes the request after the page is gone. */
+  keepalive?: boolean
   timeoutMs?: number
 }
 
@@ -174,6 +176,7 @@ export async function requestWithStatus<T>(path: string, init?: MossRequestInit)
   const res = await fetchOrNetworkError(`${getConfig().apiBase}${path}`, {
     method: init?.method,
     priority: init?.priority,
+    keepalive: init?.keepalive,
     signal: timeoutMs > 0 ? AbortSignal.timeout(timeoutMs) : undefined,
     headers: {
       Accept: 'application/json',

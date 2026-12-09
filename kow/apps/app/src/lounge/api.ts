@@ -2,6 +2,7 @@
 import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { markOld } from '../changed'
 import { ApiError, defineTextKey, getConfig, posterSrc, readStored, request, writeStored, type components } from '@kow/shared'
+import { randomId } from '../randomId'
 import { APP_KEYS } from '../storageKeys'
 
 export type LoungeListEntry = components['schemas']['LoungeListEntry']
@@ -121,16 +122,6 @@ export function useRefreshLounges() {
 
 /** A random id for this browser, as plain text. */
 const DEVICE = defineTextKey(APP_KEYS.loungeDevice, '', (v) => v || undefined, (id) => id)
-
-/** A random UUID. `crypto.randomUUID` exists only in a secure context (HTTPS or localhost), and kownip is often opened
-    over plain HTTP on a LAN address, so build one from `getRandomValues`, which works everywhere. */
-function randomId(): string {
-  const b = crypto.getRandomValues(new Uint8Array(16))
-  b[6] = (b[6]! & 0x0f) | 0x40 // version 4
-  b[8] = (b[8]! & 0x3f) | 0x80 // RFC 4122 variant
-  const h = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('')
-  return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`
-}
 
 /** A random id for this browser, made once and kept. Moss keys a member on the user and this id. */
 export function deviceId(): string {

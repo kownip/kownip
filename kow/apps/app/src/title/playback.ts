@@ -1,4 +1,5 @@
 import { getConfig, request, type components } from '@kow/shared'
+import { randomId } from '../randomId'
 import { codecsFor, playbackProbe } from './capabilities'
 
 export type Progress = Pick<components['schemas']['Progress'], 'position_ms' | 'duration_ms' | 'watched'> & Partial<Pick<components['schemas']['Progress'], 'item_id' | 'updated_at'>>
@@ -109,18 +110,23 @@ export async function loadProgress(itemId: string): Promise<Progress | null> {
   }
 }
 
+/** Puts this page's saves in order: they can reach moss out of order, and moss keeps the one with the highest `seq`. */
+const player = { id: randomId(), seq: 0 }
+const nextSave = () => ({ id: player.id, seq: ++player.seq })
+
 /** Marks an item watched, or clears that and its progress when it already was. */
 export function setWatched(itemId: string, watched: boolean, durationMs: number): Promise<unknown> {
   const path = `/api/v1/items/${encodeURIComponent(itemId)}/progress`
   return watched
-    ? request(path, { method: 'PUT', body: { position_ms: durationMs, duration_ms: durationMs, watched: true } })
+    ? request(path, { method: 'PUT', body: { position_ms: durationMs, duration_ms: durationMs, watched: true, player: nextSave() } })
     : request(path, { method: 'DELETE' })
 }
 
-/** Saves where the viewer is in an item; past nine tenths it counts as watched. */
+/** Saves where the viewer is in an item, also when the page closes; past nine tenths it counts as watched. */
 export function saveProgress(itemId: string, positionMs: number, durationMs: number): Promise<unknown> {
   return request(`/api/v1/items/${encodeURIComponent(itemId)}/progress`, {
-    method: 'PUT', body: { position_ms: positionMs, duration_ms: durationMs, watched: positionMs > durationMs * 0.9 },
+    method: 'PUT', keepalive: true,
+    body: { position_ms: positionMs, duration_ms: durationMs, watched: positionMs > durationMs * 0.9, player: nextSave() },
   })
 }
 

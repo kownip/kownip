@@ -5205,6 +5205,10 @@ export interface paths {
          * Save watch progress
          * @description Idempotent heartbeat. Unless `watched` is given, reaching 90% of the
          *     duration marks the item watched.
+         *
+         *     Requests can arrive out of order. With `player`, a save that is not
+         *     newer than the stored one from the same player changes nothing, and the
+         *     answer is the stored progress.
          */
         put: operations["putProgress"];
         post?: never;
@@ -9573,6 +9577,16 @@ export interface components {
             file_id?: string;
             /** @description Overrides the 90% rule. */
             watched?: boolean;
+            /** @description Where this save stands among the saves of one player. */
+            player?: {
+                /** @description A random id that the player makes when it loads. */
+                id: string;
+                /**
+                 * Format: int64
+                 * @description Goes up with each save of this player.
+                 */
+                seq: number;
+            };
         };
         /**
          * @description One card of `listContinueWatching`. `kind` names the catalog route for
