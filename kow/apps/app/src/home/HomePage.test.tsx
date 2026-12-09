@@ -375,7 +375,7 @@ test('preloads first-row clear art and backdrops at low priority', async () => {
       expect.objectContaining({ src: expect.stringContaining('/images/backdrop'), priority: 'low' }),
       expect.objectContaining({ src: expect.stringContaining('/images/logo'), priority: 'low' }),
     ]))
-  }, { timeout: 5000 })
+  })
 })
 
 test('shows the first continue-watching card and hero while a later card is loading', async () => {
