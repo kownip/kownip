@@ -280,9 +280,9 @@ export class PlayerController implements EventListenerObject {
       this.set({ preparing: true })
       if (was && !told) this.options.notify(PREPARING_TEXT) // a stream already plays: the loading screen is not up
       told = true
-    }).then((res) => { if (!stop.signal.aborted) this.answer(res, c, was) }, (err) => {
+    }).then((res) => { if (!stop.signal.aborted) this.answer(res, c, was) }).catch((err) => {
       if (stop.signal.aborted || err instanceof PrepareAborted) return
-      this.refused(err, c, was, stop.signal)
+      this.refused(err, c, was, stop.signal) // also an answer that cannot be used
     })
   }
 

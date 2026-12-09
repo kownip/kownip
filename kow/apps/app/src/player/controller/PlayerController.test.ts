@@ -295,6 +295,14 @@ describe('the stream', () => {
     expect(controller.snapshot().failed?.message).toMatch(/could not use this stream/)
   })
 
+  it('an answer that cannot be used is a failure to start', async () => {
+    fetch.mockResolvedValueOnce({ id: 'u2' } as never)
+    make()
+    controller.begin({})
+    await flush()
+    expect(controller.snapshot().failed).toEqual({ message: "The server didn't start the stream. Check that it is reachable." })
+  })
+
   it('a file that moss prepares: asked again after Retry-After, and nothing more once disposed', async () => {
     fetch.mockRejectedValue(new ApiError(503, 'preparing', 'Preparing', undefined, 5))
     make()
