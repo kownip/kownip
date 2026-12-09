@@ -1,8 +1,10 @@
 /* Skip segments in the portal: a file's segments and every source's candidates, the admin edits, what detection reads
    (scope), and "detect now". */
 import { queryOptions, skipToken, useIsMutating, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, searchCatalog, type ApiAnswer, type ApiBody, type components } from '@kow/shared'
+import { useEffect, useRef, useState } from 'react'
+import { api, isActiveState, searchCatalog, type ApiAnswer, type ApiBody, type components } from '@kow/shared'
 import { loadFiles, loadSeries } from '../../../queries/titleCalls'
+import { useJob } from './jobs'
 
 type S = components['schemas']
 export type SegmentFile = S['SegmentFile']
@@ -126,7 +128,21 @@ export function useSetSeriesScope() {
   })
 }
 
-/** Reads a series, a season, a movie or a file now. Answers with the job. */
+/** Reads a series, a season, a movie or a file now. Answers with the job. The job is followed like any job (the event
+    stream reads it again on a change; it is polled only while the stream is down), and when it ends the segment views
+    are read again, so the new times show without a reload. */
 export function useDetectSegments() {
-  return useMutation({ mutationFn: (body: DetectTarget) => api.post('/api/v1/admin/segments/detect', { body }) })
+  const queryClient = useQueryClient()
+  const [jobId, setJobId] = useState<string>()
+  const state = useJob(jobId).data?.state
+  const refreshed = useRef<string>(undefined)
+  useEffect(() => {
+    if (!jobId || !state || isActiveState(state) || refreshed.current === jobId) return
+    refreshed.current = jobId
+    void queryClient.invalidateQueries({ predicate: ({ queryKey: [head, part] }) => head === 'segments' && (part === 'file' || part === 'series' || part === 'scope') })
+  }, [jobId, state, queryClient])
+  return useMutation({
+    mutationFn: (body: DetectTarget) => api.post('/api/v1/admin/segments/detect', { body }),
+    onSuccess: (res) => { refreshed.current = undefined; setJobId(res.job_id) },
+  })
 }

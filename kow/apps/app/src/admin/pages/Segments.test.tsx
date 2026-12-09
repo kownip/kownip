@@ -181,6 +181,22 @@ test('while one change to the file runs, the others wait, and the file is read a
   await waitFor(() => expect(reads).toBe(1))
 })
 
+test('Detect now reads the file again once its job has ended', async () => {
+  renderFile()
+  await screen.findByRole('list', { name: 'Intro in use' })
+  const real = server.fetcher.getMockImplementation()!
+  let reads = 0
+  server.fetcher.mockImplementation(async (url: string, init?: RequestInit) => {
+    const path = url.split('?')[0]
+    if (path === '/api/v1/admin/segments/detect') return new Response(JSON.stringify({ job_id: 'j1', promoted: false }), { status: 200 })
+    if (path === '/api/v1/jobs/j1') return new Response(JSON.stringify({ id: 'j1', state: 'completed' }), { status: 200 })
+    if (path === '/api/v1/admin/segments/files/f1' && (init?.method ?? 'GET') === 'GET') reads++
+    return real(url, init)
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Detect now' }))
+  await waitFor(() => expect(reads).toBe(1))
+})
+
 test('a refused save keeps the dialog open with moss\'s reason', async () => {
   renderFile()
   await screen.findByRole('list', { name: 'Intro in use' })
