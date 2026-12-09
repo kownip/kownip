@@ -35,3 +35,26 @@ test('editing custom text checks the new text', async () => {
   fireEvent.change(field, { target: { value: '6h' } })
   await waitFor(() => expect(check).toHaveBeenCalledWith('6h', false))
 })
+
+test('a parent render does not check the text again', async () => {
+  const check = vi.spyOn(client, 'checkSchedule').mockResolvedValue(ok('2h', 'interval'))
+  const input = () => <ScheduleInput value="2h" label="Scan schedule" onChange={() => {}} />
+  const view = render(input())
+  await waitFor(() => expect(check).toHaveBeenCalledTimes(1))
+  view.rerender(input())
+  await new Promise((r) => setTimeout(r, 500)) // longer than the typing pause
+  expect(check).toHaveBeenCalledTimes(1)
+})
+
+test('the answer goes to the handler of the last render', async () => {
+  let answer: (result: ReturnType<typeof ok>) => void = () => {}
+  const check = vi.spyOn(client, 'checkSchedule').mockReturnValue(new Promise((resolve) => { answer = resolve }))
+  const first = vi.fn()
+  const last = vi.fn()
+  const view = render(<ScheduleInput value="2h" label="Scan schedule" onChange={first} />)
+  await waitFor(() => expect(check).toHaveBeenCalledTimes(1))
+  view.rerender(<ScheduleInput value="2h" label="Scan schedule" onChange={last} />)
+  answer(ok('2h', 'interval'))
+  await waitFor(() => expect(last).toHaveBeenCalledExactlyOnceWith('2h', true))
+  expect(first).not.toHaveBeenCalled()
+})

@@ -1,4 +1,4 @@
-import { useEffect, useId, useState } from 'react'
+import { useEffect, useEffectEvent, useId, useState } from 'react'
 import { Select, TextInput } from '@kow/shared'
 import { ApiError } from '@kow/shared'
 import { checkSchedule, type ScheduleCheck } from '../api/client'
@@ -42,6 +42,7 @@ export function ScheduleInput({ value, label, allowManual = false, disabled, onC
     setCustom(presetFor(value, allowManual) === CUSTOM)
   }
 
+  const report = useEffectEvent(onChange)
   // Every shown value is checked, so the readout and the error always match what is in the field.
   useEffect(() => {
     let live = true
@@ -50,18 +51,16 @@ export function ScheduleInput({ value, label, allowManual = false, disabled, onC
         (result) => {
           if (!live) return
           setAnswer({ text: text.trim(), check: { state: 'ok', result } })
-          onChange(text.trim(), true)
+          report(text.trim(), true)
         },
         (e: unknown) => {
           if (!live) return
           setAnswer({ text: text.trim(), check: { state: 'bad', message: e instanceof ApiError ? e.message : 'Could not check this schedule.' } })
-          onChange(text.trim(), false)
+          report(text.trim(), false)
         },
       )
     }, CHECK_DELAY_MS)
     return () => { live = false; clearTimeout(timer) }
-    // onChange is the parent's; only the text and the manual rule decide a check.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [text, allowManual])
 
   const choose = (next: string) => {
