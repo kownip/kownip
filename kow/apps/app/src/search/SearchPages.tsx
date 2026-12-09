@@ -126,14 +126,16 @@ export function SearchPage() {
   useEffect(() => {
     if (res.data) void client.invalidateQueries({ queryKey: searchKeys.all, refetchType: 'none' })
   }, [res.data, client])
-  const failed = res.data?.providers.filter((p) => !p.ok) ?? []
+  // Use the online answer only when this search asks the providers. A disabled query still gives its cached answer.
+  const online = searchProviders ? res : undefined
+  const failed = online?.data?.providers.filter((p) => !p.ok) ?? []
   const catalogHits = owned.data?.pages.flatMap((p) => p.items) ?? []
-  const onlineItems = res.data?.items ?? []
+  const onlineItems = online?.data?.items ?? []
   // The catalog and the providers give one set of results, split by whether a library holds the title.
   const inLibrary = unique([...catalogHits, ...onlineItems]).filter((h) => !h.discovery && TITLE_KINDS.includes(h.kind))
   const notInLibrary = unique([...onlineItems, ...catalogHits]).filter((h) => h.discovery)
   const places = catalogHits.filter((h) => !h.discovery && !TITLE_KINDS.includes(h.kind))
-  const retried = res.data?.retried_query
+  const retried = online?.data?.retried_query
   // A film or series that no library holds opens the quick info card (to request it); any other hit opens its page.
   const [card, setCard] = useState<SearchHit | null>(null)
   const requestable = (h: SearchHit) => !!h.discovery && (h.kind === 'movie' || h.kind === 'series')
@@ -205,13 +207,13 @@ export function SearchPage() {
           {inLibrary.length === 0 ? <p className="sr-hint">No library has a match.</p> : titles(inLibrary, 'In your library')}
         </Panel>
       )}
-      {q && (searchProviders || notInLibrary.length > 0) && (
+      {q && (online || notInLibrary.length > 0) && (
         <Panel className="sr-wide" title="Not in your library">
-          {res.isFetching && <p className="sr-hint" aria-live="polite">Searching online…</p>}
-          {res.isError && <p className="sr-error" role="alert">{onlineProblem(res.error)}</p>}
+          {online?.isFetching && <p className="sr-hint" aria-live="polite">Searching online…</p>}
+          {online?.isError && <p className="sr-error" role="alert">{onlineProblem(online.error)}</p>}
           {failed.length > 0 && <p className="sr-hint">Not answered: {failed.map((p) => `${p.name} (${p.error ?? 'failed'})`).join(', ')}</p>}
           {notInLibrary.length > 0 && titles(notInLibrary, 'Not in your library')}
-          {notInLibrary.length === 0 && !res.isFetching && !res.isError && (res.data || !searchProviders) && <p className="sr-hint">Nothing found.</p>}
+          {notInLibrary.length === 0 && !online?.isFetching && !online?.isError && (!online || online.data) && <p className="sr-hint">Nothing found.</p>}
         </Panel>
       )}
       {places.length > 0 && <Panel className="sr-wide" title="Libraries and settings">{list(places)}</Panel>}

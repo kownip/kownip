@@ -36,7 +36,14 @@ function serve(online: () => Response, catalogItems: object[] = []) {
       if (hit) return new Response(JSON.stringify(stored(hit)), { status: 200, headers: { 'Content-Type': 'application/json' } })
       return new Response(JSON.stringify({ error: { code: 'not_found', message: 'no' } }), { status: 404 })
     }
-    if (url.includes('/api/v1/search?')) return new Response(JSON.stringify({ items: catalogItems }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    if (url.includes('/api/v1/search?')) {
+      // No catalog item is in a library, so a library filter matches nothing.
+      const items = new URL(url, 'http://moss').searchParams.has('library_id') ? [] : catalogItems
+      return new Response(JSON.stringify({ items }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }
+    if (url.endsWith('/api/v1/libraries')) {
+      return new Response(JSON.stringify({ items: [{ id: 'l', name: 'Films' }] }), { status: 200, headers: { 'Content-Type': 'application/json' } })
+    }
     if (url.includes('/api/v1/auth/me')) {
       return new Response(JSON.stringify({ id: 'u', username: 'bob', display_name: '', is_admin: false }), { status: 200 })
     }
@@ -170,6 +177,42 @@ test('a hit that matched outside its title shows the excerpt that matched', asyn
   const mark = document.querySelector('.sr-snippet mark')
   expect(mark?.textContent).toBe('jujutsu')
   expect(mark?.parentElement?.textContent).toBe('…The jujutsu sorcerers…')
+})
+
+describe('a filter that turns online search off', () => {
+  /** The page for "dune" after its online answer showed: one title in Films and one title no library holds. */
+  async function afterOnlineAnswer() {
+    serve(() => json({
+      items: [
+        { kind: 'movie', id: 'm1', title: 'Dune', subtitle: '2021 · Films', library_id: 'l', library_name: 'Films' },
+        { kind: 'movie', id: 'd2', title: 'Dune: Part Two', subtitle: '2024', discovery: true },
+      ],
+      providers: [{ name: 'tmdb', ok: true, cached: false, results: 2 }],
+    }))
+    page('dune')
+    expect(await screen.findByText('Dune: Part Two')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: 'Advanced' }))
+  }
+
+  test('a chosen library shows only that library\'s matches and no online results', async () => {
+    await afterOnlineAnswer()
+    const select = screen.getByRole<HTMLSelectElement>('combobox')
+    await screen.findByRole('option', { name: 'Films' })
+    fireEvent.change(select, { target: { value: 'l' } })
+    expect(await screen.findByText('No library has a match.')).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Not in your library' })).toBeNull()
+    expect(screen.queryByText('Dune: Part Two')).toBeNull()
+    expect(screen.queryByText('In Films')).toBeNull()
+  })
+
+  test('ticking only Episodes leaves out online results', async () => {
+    await afterOnlineAnswer()
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Episodes' }))
+    expect(await screen.findByText('No library has a match.')).toBeTruthy()
+    expect(screen.queryByRole('heading', { name: 'Not in your library' })).toBeNull()
+    expect(screen.queryByText('Dune: Part Two')).toBeNull()
+    expect(screen.queryByText('In Films')).toBeNull()
+  })
 })
 
 /** The page at `path`, with moss answering empty lists. */
