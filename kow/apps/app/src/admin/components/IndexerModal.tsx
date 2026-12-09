@@ -114,7 +114,7 @@ export function IndexerModal({ indexer, onClose, onSaved }: IndexerModalProps) {
     ? <FormNotice tone={result.ok ? 'positive' : 'negative'}>
         {result.ok
           ? `The indexer answered.${result.caps?.server_title ? ` ${result.caps.server_title}.` : ''}`
-          : `The test failed: ${result.error ? indexerErrorText(result.error) : 'no answer'}`}
+          : `The test failed${result.error?.code === 'address_refused' ? '. ' : ': '}${result.error ? indexerErrorText(result.error, 'test') : 'no answer'}`}
       </FormNotice>
     : refusal && !refusal.field && <FormNotice tone="negative">{refusal.text}</FormNotice>
 

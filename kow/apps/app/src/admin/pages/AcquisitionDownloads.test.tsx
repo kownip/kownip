@@ -82,6 +82,11 @@ function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: un
       indexers = [...indexers, made]
       return json(201, made)
     }
+    if (path === '/api/v1/admin/indexers/i1' && method === 'PUT') {
+      // A key sent with the save makes the stored one readable again.
+      indexers = indexers.map((i) => (i.id === 'i1' ? { ...i, ...body, secret_problem: body.api_key ? null : i.secret_problem } : i))
+      return json(200, indexers[0])
+    }
     if (path === '/api/v1/admin/indexers/i1/resume') {
       indexers = indexers.map((i) => (i.id === 'i1' ? { ...i, status: { ...i.status, state: 'ok', failures: 0, paused_until: null } } : i))
       return json(200, indexers[0])
@@ -104,7 +109,10 @@ function fakeServer(extraClients: Record<string, unknown>[] = [], extraQueue: un
     }
     if (path.startsWith('/api/v1/admin/download-clients/') && method === 'DELETE') return new Response(null, { status: 204 })
     if (path.startsWith('/api/v1/admin/download-clients/') && method === 'PUT') {
-      return json(200, { ...clients.find((c) => path.endsWith(`/${String(c.id)}`)), ...body })
+      const saved = clients.find((c) => path.endsWith(`/${String(c.id)}`))
+      // A password sent with the save makes the stored one readable again.
+      if (saved && body.secret) saved.secret_problem = null
+      return json(200, { ...saved, ...body })
     }
     if (path === '/api/v1/admin/download-clients/c1/items') return json(200, { items: [{ id: 'n1', title: 'Some.Download', category: 'kownip', status: 'downloading', total_bytes: 2_000_000_000, remaining_bytes: 1_000_000_000, eta_seconds: 60, output_path: null, local_path: null, message: null, seeding: false }] })
     if (path === '/api/v1/admin/remote-path-mappings' && method === 'GET') return json(200, { items: mappings })
@@ -229,10 +237,17 @@ test('an indexer with an unreadable key shows a warning on its card and in its f
   vi.stubGlobal('fetch', server.fetcher)
   renderPage('/download/indexers')
   const list = await screen.findByRole('list', { name: 'Indexers' })
-  expect(within(list).getByText("Key can't be read")).toBeTruthy()
+  // One warning on the card, as its status line, with the warning dot.
+  expect(within(list).getAllByText("The saved key can't be read. Enter it again.")).toHaveLength(1)
+  expect(list.querySelector('.settings-card-dot')).toHaveAttribute('data-dot', 'warning')
   fireEvent.click(within(list).getByRole('button', { name: 'Edit Feed' }))
   const form = await screen.findByRole('form', { name: 'Edit Feed' })
   expect(within(form).getByText("The saved key can't be read. Enter it again.")).toBeTruthy()
+  // Saving a new key clears it: moss answers `secret_problem: null` on the next read.
+  fireEvent.change(within(form).getByLabelText('API key'), { target: { value: 'fresh' } })
+  fireEvent.click(within(screen.getByRole('dialog', { name: 'Edit Feed' })).getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(screen.queryByRole('form', { name: 'Edit Feed' })).toBeNull())
+  await waitFor(() => expect(screen.queryByText("The saved key can't be read. Enter it again.")).toBeNull())
 })
 
 test('a client with an unreadable password shows a warning on its card and in its form', async () => {
@@ -240,10 +255,16 @@ test('a client with an unreadable password shows a warning on its card and in it
   vi.stubGlobal('fetch', server.fetcher)
   renderPage('/download/clients')
   const list = await screen.findByRole('list', { name: 'Download Clients' })
-  expect(within(list).getAllByText("The saved key can't be read. Enter it again.")).toHaveLength(1)
+  const text = "The saved password or key can't be read. Enter it again."
+  expect(within(list).getAllByText(text)).toHaveLength(1)
+  expect(within(list).getByText(text).closest('li')!.querySelector('.settings-card-dot')).toHaveAttribute('data-dot', 'warning')
   fireEvent.click(within(list).getByRole('button', { name: 'Edit Locked' }))
   const form = await screen.findByRole('form', { name: 'Edit Locked' })
-  expect(within(form).getByText("The saved key can't be read. Enter it again.")).toBeTruthy()
+  expect(within(form).getByText(text)).toBeTruthy()
+  fireEvent.change(within(form).getByLabelText('API key'), { target: { value: 'fresh' } })
+  fireEvent.click(within(screen.getByRole('dialog', { name: 'Edit Locked' })).getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(screen.queryByRole('form', { name: 'Edit Locked' })).toBeNull())
+  await waitFor(() => expect(screen.queryByText(text)).toBeNull())
 })
 
 test('a refused address shows a plain message in the indexer test and in a search', async () => {
@@ -259,7 +280,7 @@ test('a refused address shows a plain message in the indexer test and in a searc
   fireEvent.click(await screen.findByRole('button', { name: 'Edit Feed' }))
   const panel = within(await screen.findByRole('dialog', { name: 'Edit Feed' }))
   fireEvent.click(panel.getByRole('button', { name: 'Test' }))
-  expect(await panel.findByText(/Save or test the indexer again/)).toBeTruthy()
+  expect(await panel.findByText('The test failed. kownip refused this address because it is on your own network or a reserved range.')).toBeTruthy()
   expect(panel.queryByText(/10\.0\.0\.5/)).toBeNull()
   cleanup()
   renderPage('/releases')
@@ -268,7 +289,7 @@ test('a refused address shows a plain message in the indexer test and in a searc
   fireEvent.change(within(form).getByLabelText('Year'), { target: { value: '2021' } })
   await waitFor(() => expect((within(form).getByRole('button', { name: 'Search' }) as HTMLButtonElement).disabled).toBe(false))
   fireEvent.click(within(form).getByRole('button', { name: 'Search' }))
-  expect(await screen.findByText(/Feed: The indexer's address is on your own network/)).toBeTruthy()
+  expect(await screen.findByText(/Feed: This indexer's address now points to your own network, so kownip stopped using it\. Open the indexer and test it/)).toBeTruthy()
   expect(screen.getByText(/Locked was not asked: The saved key can't be read\. Enter it again\./)).toBeTruthy()
 })
 
@@ -826,6 +847,14 @@ test('the queue shows live progress, and a download can be removed and blocked',
   expect(await screen.findByText('Nothing is downloading.')).toBeTruthy()
   expect(server.calls.some((c) => c.method === 'DELETE' && c.path === '/api/v1/admin/grabs/q1')).toBe(true)
   expect(server.fetcher.mock.calls.some(([u]) => String(u).includes('/grabs/q1?blocklist=true'))).toBe(true)
+})
+
+test('the queue shows the quality key when moss sends no name for it', async () => {
+  server = fakeServer([], [{ ...{ id: 'q9', client_id: 'c1', client_name: 'SAB', client_item_id: 'nzo_q9', protocol: 'usenet', indexer_id: 'i1', release_title: 'Odd.Release', guid: 'q9', info_hash: null, size: 1, quality: 'odd-key', quality_name: null, custom_formats: [], languages: [], target: null, state: 'downloading', message: null, created_at: T, updated_at: T }, live: { status: 'downloading', total_bytes: 100, remaining_bytes: 50, eta_seconds: 10, message: null, seeding: false }, client_error: null, can_pause: true }])
+  vi.stubGlobal('fetch', server.fetcher)
+  renderPage('/download')
+  const table = await screen.findByRole('table', { name: 'Queue' })
+  expect(await within(table).findByText('odd-key')).toBeTruthy()
 })
 
 test('the queue shows a failed import with its reason, and Retry import calls moss', async () => {

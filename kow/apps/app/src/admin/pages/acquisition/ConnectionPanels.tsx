@@ -8,7 +8,7 @@ import { IndexerModal } from '../../components/IndexerModal'
 import { AddCard, SettingsCard } from '../../components/SettingsCard'
 import { byName, gigabytes } from '../acquisitionModel'
 import { bytes } from './queueModel'
-import { SECRET_UNREADABLE_TEXT } from '../../../queries/releases'
+import { CLIENT_SECRET_UNREADABLE_TEXT, SECRET_UNREADABLE_TEXT } from '../../../queries/releases'
 
 function Loading() {
   return (
@@ -62,7 +62,6 @@ export function IndexersPanel() {
               <span className="card-chips">
                 {indexer.enable_automatic_search && <span className="card-chip"><span className="card-chip-text">Automatic</span></span>}
                 {indexer.enable_interactive_search && <span className="card-chip"><span className="card-chip-text">Interactive</span></span>}
-                {unreadable && <span className="card-chip"><span className="card-chip-text">Key can't be read</span></span>}
                 {!indexer.api_key_set && <span className="card-chip"><span className="card-chip-text">No API key</span></span>}
                 {indexer.query_limit != null && (
                   <span className="card-chip"><span className="card-chip-text">{indexer.status.queries_used} of {indexer.query_limit} requests this {per}</span></span>
@@ -114,6 +113,7 @@ export function ClientsPanel() {
       <ul className="acq-cards" aria-label="Download Clients">
         {clients.map((client) => {
           const info = kindInfo(client.kind)
+          const unreadable = client.secret_problem === 'secret_unreadable'
           return (
             <SettingsCard
               key={client.id}
@@ -122,8 +122,8 @@ export function ClientsPanel() {
               onOpen={() => setOpen({ client })}
               actions={[{ label: `Queue of ${client.name}`, icon: <DownloadIcon />, onPress: () => setQueue(client) }]}
               status={{
-                dot: !client.enabled ? 'muted' : client.secret_problem ? 'warning' : 'active',
-                segments: [clientEngineName(client.kind, client.on_demand), `Priority ${client.priority}`, client.enabled ? client.secret_problem ? SECRET_UNREADABLE_TEXT : null : 'Off'],
+                dot: !client.enabled ? 'muted' : unreadable ? 'warning' : 'active',
+                segments: [clientEngineName(client.kind, client.on_demand), `Priority ${client.priority}`, client.enabled ? unreadable ? CLIENT_SECRET_UNREADABLE_TEXT : null : 'Off'],
               }}
             >
               <span className="card-chips">

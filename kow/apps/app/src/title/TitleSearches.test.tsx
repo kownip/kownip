@@ -401,7 +401,7 @@ test('Manual Search: a refused address and an unreadable key are shown in plain 
     indexers_skipped: [{ indexer_id: 'i4', indexer_name: 'Delta', reason: 'secret_unreadable' as const, message: 'raw', until: null }],
   })))
   const list = await screen.findByRole('list', { name: 'Indexer problems' })
-  expect(list).toHaveTextContent("Gamma failed: The indexer's address is on your own network, or it changed. Save or test the indexer again.")
+  expect(list).toHaveTextContent("Gamma failed: This indexer's address now points to your own network, so kownip stopped using it. Open the indexer and test it to allow it again.")
   expect(list).toHaveTextContent("Delta was skipped: The saved key can't be read. Enter it again.")
   expect(list).not.toHaveTextContent('10.0.0.5')
 })
