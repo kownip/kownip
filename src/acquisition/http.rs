@@ -20,7 +20,7 @@
 
 use std::sync::Arc;
 
-use axum::extract::Request;
+use axum::extract::{Path, Request, State};
 use axum::response::Response;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
@@ -37,8 +37,8 @@ use super::requests::{
 };
 use crate::accounts::permissions::{self, REQUEST_ADVANCED};
 use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid};
-use crate::platform::identity::user_from;
-use crate::server::{add, Level};
+use crate::platform::identity::{CurrentUser, User};
+use crate::server::{self, Level};
 use crate::timestamp::Timestamp;
 
 /// The body of a new request.
@@ -255,23 +255,11 @@ fn map_error(id: &str) -> impl Fn(RequestError) -> Failure + '_ {
     }
 }
 
-fn actor(request: &Request) -> Actor {
-    match user_from(request.extensions()) {
-        Some(u) => Actor {
-            id: u.id.clone(),
-            is_admin: u.is_admin,
-        },
-        None => Actor {
-            id: String::new(),
-            is_admin: false,
-        },
+fn actor(user: User) -> Actor {
+    Actor {
+        id: user.id,
+        is_admin: user.is_admin,
     }
-}
-
-fn id_param(request: &Request) -> String {
-    crate::http::path_value(request.extensions(), "id")
-        .unwrap_or_default()
-        .to_string()
 }
 
 /// The provider ids of a title, to find the downloads for it.
@@ -560,376 +548,60 @@ impl Handler {
 
     /// Registers the routes on `mux`.
     pub fn routes(self, mux: &mut api::Mux) {
-        let handler = Arc::new(self);
-        macro_rules! route {
-            ($pattern:literal, $level:expr, $method:ident) => {{
-                let h = Arc::clone(&handler);
-                add(mux, $pattern, $level, move |request| {
-                    let h = Arc::clone(&h);
-                    async move { api::finish(h.$method(request).await) }
-                });
-            }};
-        }
-        route!("POST /api/v1/requests", Level::User, create);
-        route!("GET /api/v1/requests/options", Level::User, options);
-        route!("GET /api/v1/requests", Level::User, list);
-        route!("GET /api/v1/requests/{id}", Level::User, get);
-        route!("DELETE /api/v1/requests/{id}", Level::User, cancel);
-        route!(
-            "GET /api/v1/titles/{id}/acquisition",
-            Level::User,
-            title_acquisition
-        );
-        route!(
-            "POST /api/v1/admin/requests/{id}/approve",
-            Level::Admin,
-            approve
-        );
-        route!(
-            "POST /api/v1/admin/requests/{id}/decline",
-            Level::Admin,
-            decline
-        );
-        route!(
-            "POST /api/v1/admin/requests/{id}/search",
-            Level::Admin,
-            search
-        );
+        let images = self.images.clone();
+        let mut routes = server::routes(mux, Arc::new(self));
+        routes
+            .add("POST /api/v1/requests", Level::User, create)
+            .add("GET /api/v1/requests/options", Level::User, options)
+            .add("GET /api/v1/requests", Level::User, list)
+            .add("GET /api/v1/requests/{id}", Level::User, get)
+            .add("DELETE /api/v1/requests/{id}", Level::User, cancel)
+            .add(
+                "GET /api/v1/titles/{id}/acquisition",
+                Level::User,
+                title_acquisition,
+            )
+            .add(
+                "POST /api/v1/admin/requests/{id}/approve",
+                Level::Admin,
+                approve,
+            )
+            .add(
+                "POST /api/v1/admin/requests/{id}/decline",
+                Level::Admin,
+                decline,
+            )
+            .add(
+                "POST /api/v1/admin/requests/{id}/search",
+                Level::Admin,
+                search,
+            );
         // Under /images with the other art (cached and sized the same way),
         // but served here: who may see it is the request's rule, which this
         // handler owns.
-        if let Some(images) = handler.images.clone() {
-            for (pattern, kind) in [
-                (
-                    "GET /images/requests/{id}/poster",
-                    crate::catalog::IMAGE_POSTER,
-                ),
-                (
-                    "GET /images/requests/{id}/backdrop",
-                    crate::catalog::IMAGE_BACKDROP,
-                ),
-                ("GET /images/requests/{id}/logo", crate::catalog::IMAGE_LOGO),
-            ] {
-                let h = Arc::clone(&handler);
-                let images = Arc::clone(&images);
-                add(mux, pattern, Level::User, move |request| {
-                    let h = Arc::clone(&h);
-                    let images = Arc::clone(&images);
-                    async move { api::finish(h.image(request, &images, kind).await) }
-                });
-            }
-        }
-    }
-
-    /// GET `/images/requests/{id}/{kind}`: the art of the request's title.
-    /// A request the caller may not see is not found, as on
-    /// `GET /api/v1/requests/{id}`.
-    async fn image(
-        &self,
-        request: Request,
-        images: &crate::catalog::browse::Handler,
-        kind: &'static str,
-    ) -> Result<Response, Failure> {
-        let actor = actor(&request);
-        let id = id_param(&request);
-        let r = self
-            .requests
-            .get_for(&actor, &id)
-            .await
-            .map_err(map_error(&id))?;
-        images
-            .serve_metadata_art(request, &r.metadata_id, kind)
-            .await
-    }
-
-    async fn create(&self, request: Request) -> Result<Response, Failure> {
-        let actor = actor(&request);
-        let body: NewBody = api::decode_json(request).await?;
-        let metadata_id = body.metadata_id.trim().to_string();
-        if metadata_id.is_empty() {
-            return Err(invalid(
-                "metadata_id",
-                Got::Missing,
-                "metadata_id is required",
-            ));
-        }
-        if let Some(field) = body.advanced_field() {
-            if !self.advanced(&actor).await? {
-                return Err(api::error(
-                    ErrorCode::MissingPermission,
-                    format!("{field} needs the {REQUEST_ADVANCED} permission"),
-                )
-                .with_details(json!({ "permission": REQUEST_ADVANCED, "field": field }))
-                .into());
-            }
-        }
-        let library_id = body.library_id.trim().to_string();
-        if body.episodes.len() > 1000 {
-            return Err(invalid("episodes", Got::TooLong, "at most 1000 episodes"));
-        }
-        if body.seasons.len() > 1000 {
-            return Err(invalid("seasons", Got::TooLong, "at most 1000 seasons"));
-        }
-        if !body.episodes.is_empty() && body.season.is_none() {
-            return Err(invalid(
-                "season",
-                Got::Missing,
-                "episodes need their season",
-            ));
-        }
-        let folder = match body.folder {
-            None => None,
-            Some(folder) => {
-                if let Some(problem) = crate::admin::titles::moving::folder_name_problem(&folder) {
-                    let got = if folder.is_empty() {
-                        Got::Missing
-                    } else if folder.len() > crate::admin::titles::moving::MAX_FOLDER_NAME {
-                        Got::TooLong
-                    } else {
-                        Got::Malformed
-                    };
-                    return Err(Invalid::new("folder", Expected::String, got)
-                        .range(1, crate::admin::titles::moving::MAX_FOLDER_NAME)
-                        .error(ErrorCode::InvalidRequest, format!("folder: {problem}"))
-                        .into());
-                }
-                Some(folder)
-            }
+        let Some(images) = images else {
+            return;
         };
-        let tags = match body.tags {
-            None => Vec::new(),
-            Some(tags) => super::tags::check(ErrorCode::InvalidRequest, "tags", &tags)?,
-        };
-        let options = TitleOptions {
-            client_id: body
-                .client_id
-                .map(|c| c.trim().to_string())
-                .filter(|c| !c.is_empty()),
-            tags,
-            folder,
-            monitor: one_of("monitor", body.monitor, MONITOR_VALUES)?,
-            monitor_new_seasons: one_of(
-                "monitor_new_seasons",
-                body.monitor_new_seasons,
-                MONITOR_NEW_SEASONS,
-            )?,
-            series_type: one_of("series_type", body.series_type, SERIES_TYPES)?,
-            minimum_availability: one_of(
-                "minimum_availability",
-                body.minimum_availability,
-                MINIMUM_AVAILABILITY,
-            )?,
-            search: body.search.unwrap_or(true),
-            applied: false,
-        };
-        let new = NewRequest {
-            metadata_id,
-            library_id,
-            profile_id: body
-                .profile_id
-                .map(|p| p.trim().to_string())
-                .filter(|p| !p.is_empty()),
-            season: body.season,
-            episodes: body.episodes,
-            seasons: body.seasons,
-            options,
-        };
-        let (made, _task) = self
-            .requests
-            .create_now(&actor, new)
-            .await
-            .map_err(map_error(""))?;
-        let records = &made.records;
-        let names = self.names(records).await?;
-        let first = &records[0];
-        let mut out =
-            serde_json::to_value(view(first, &names, self.requests.is_searching(&first.id)))
-                .map_err(Failure::internal)?;
-        if records.len() > 1 {
-            let also: Vec<RequestView> = records[1..]
-                .iter()
-                .map(|r| view(r, &names, self.requests.is_searching(&r.id)))
-                .collect();
-            out["also_created"] = serde_json::to_value(also).map_err(Failure::internal)?;
+        for (pattern, kind) in [
+            (
+                "GET /images/requests/{id}/poster",
+                crate::catalog::IMAGE_POSTER,
+            ),
+            (
+                "GET /images/requests/{id}/backdrop",
+                crate::catalog::IMAGE_BACKDROP,
+            ),
+            ("GET /images/requests/{id}/logo", crate::catalog::IMAGE_LOGO),
+        ] {
+            let images = Arc::clone(&images);
+            routes.add(
+                pattern,
+                Level::User,
+                move |h: State<Arc<Handler>>, user: CurrentUser, id: Path<String>, r: Request| {
+                    image(h, user, id, r, images, kind)
+                },
+            );
         }
-        out["title_id"] = json!(made.title_id);
-        out["searching"] = json!(made.searching);
-        // 200 when open requests already covered everything asked.
-        let status = if made.changed_any() {
-            StatusCode::CREATED
-        } else {
-            StatusCode::OK
-        };
-        Ok(api::write_json(status, &out))
-    }
-
-    async fn options(&self, request: Request) -> Result<Response, Failure> {
-        let actor = actor(&request);
-        let metadata_id = crate::admin::jobsapi::query_param(&request, "metadata_id")?
-            .map(|m| m.trim().to_string())
-            .unwrap_or_default();
-        if metadata_id.is_empty() {
-            return Err(invalid(
-                "metadata_id",
-                Got::Missing,
-                "metadata_id is required",
-            ));
-        }
-        let advanced = self.advanced(&actor).await?;
-        let options = self
-            .requests
-            .options(&actor, advanced, &metadata_id)
-            .await
-            .map_err(map_error(""))?;
-        Ok(api::write_json(StatusCode::OK, &options))
-    }
-
-    /// GET `/api/v1/requests`: the caller's requests, or everyone's for an
-    /// administrator with `all=true`. `state` (a comma list, repeatable)
-    /// keeps those states; `limit` caps the items, and `total` counts them
-    /// before the cap. Exactly `state=pending` (the approval queue) comes
-    /// oldest first; anything else most recently changed first.
-    async fn list(&self, request: Request) -> Result<Response, Failure> {
-        let actor = actor(&request);
-        let query = api::Query::parse(request.uri().query().unwrap_or_default())?;
-        let all = query.get("all") == Some("true");
-        let mut states: Vec<&str> = Vec::new();
-        for raw in query.all("state") {
-            for s in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
-                let Some(known) = req_state::ALL.iter().find(|k| **k == s) else {
-                    return Err(Invalid::new("state", Expected::OneOf, Got::Unknown)
-                        .allowed(req_state::ALL)
-                        .error(
-                            ErrorCode::InvalidState,
-                            format!("state must be one of {}", req_state::ALL.join(", ")),
-                        )
-                        .into());
-                };
-                if !states.contains(known) {
-                    states.push(known);
-                }
-            }
-        }
-        let limit = match query.get("limit").filter(|l| !l.is_empty()) {
-            None => None,
-            Some(raw) => match raw.parse::<u32>() {
-                Ok(n) if n >= 1 => Some(n),
-                _ => {
-                    return Err(
-                        Invalid::new("limit", Expected::Integer, Got::of_integer(raw))
-                            .min(1)
-                            .error(
-                                ErrorCode::InvalidLimit,
-                                "limit must be a whole number from 1",
-                            )
-                            .into(),
-                    );
-                }
-            },
-        };
-        let user = if all && actor.is_admin {
-            None
-        } else {
-            Some(actor.id.as_str())
-        };
-        let listed = self
-            .requests
-            .store()
-            .list(&ListFilter {
-                user_id: user,
-                states: &states,
-                limit,
-            })
-            .await
-            .map_err(Failure::internal)?;
-        let names = self.names(&listed.items).await?;
-        let items: Vec<RequestView> = listed
-            .items
-            .iter()
-            .map(|r| view(r, &names, self.requests.is_searching(&r.id)))
-            .collect();
-        Ok(api::write_json(
-            StatusCode::OK,
-            &json!({ "items": items, "total": listed.total }),
-        ))
-    }
-
-    async fn get(&self, request: Request) -> Result<Response, Failure> {
-        let actor = actor(&request);
-        let id = id_param(&request);
-        let r = self
-            .requests
-            .get_for(&actor, &id)
-            .await
-            .map_err(map_error(&id))?;
-        self.one(StatusCode::OK, &r).await
-    }
-
-    async fn cancel(&self, request: Request) -> Result<Response, Failure> {
-        let actor = actor(&request);
-        let id = id_param(&request);
-        let r = self
-            .requests
-            .cancel(&actor, &id)
-            .await
-            .map_err(map_error(&id))?;
-        self.one(StatusCode::OK, &r).await
-    }
-
-    async fn approve(&self, request: Request) -> Result<Response, Failure> {
-        let actor = actor(&request);
-        let id = id_param(&request);
-        let (r, title_id, task) = self
-            .requests
-            .approve_now(&actor, &id)
-            .await
-            .map_err(map_error(&id))?;
-        let names = self.names(std::slice::from_ref(&r)).await?;
-        let mut out = serde_json::to_value(view(&r, &names, self.requests.is_searching(&r.id)))
-            .map_err(Failure::internal)?;
-        out["title_id"] = json!(title_id);
-        out["searching"] = json!(task.is_some());
-        Ok(api::write_json(StatusCode::OK, &out))
-    }
-
-    async fn decline(&self, request: Request) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        let body: DeclineBody = if request
-            .headers()
-            .get(http::header::CONTENT_LENGTH)
-            .is_some_and(|v| v != "0")
-        {
-            api::decode_json(request).await?
-        } else {
-            DeclineBody::default()
-        };
-        let reason = body
-            .reason
-            .map(|r| r.trim().to_string())
-            .filter(|r| !r.is_empty());
-        if reason.as_ref().is_some_and(|r| r.chars().count() > 500) {
-            return Err(invalid(
-                "reason",
-                Got::TooLong,
-                "reason has at most 500 characters",
-            ));
-        }
-        let r = self
-            .requests
-            .decline(&id, reason)
-            .await
-            .map_err(map_error(&id))?;
-        self.one(StatusCode::OK, &r).await
-    }
-
-    async fn search(&self, request: Request) -> Result<Response, Failure> {
-        let id = id_param(&request);
-        let r = self
-            .requests
-            .search_now(&id)
-            .await
-            .map_err(map_error(&id))?;
-        self.one(StatusCode::OK, &r).await
     }
 
     /// The catalog id `id` (a `movies` or `series` row, else a
@@ -1005,239 +677,575 @@ impl Handler {
         }
         Ok(Some((metadata_id, ids)))
     }
+}
 
-    /// `GET /api/v1/titles/{id}/acquisition`: the title's open requests,
-    /// each with its open grab, and (for an administrator) the open grabs
-    /// for the title that no request holds. A grab no request holds that
-    /// failed stays while its items are searched again (`researching`), so
-    /// the title does not look empty until the next grab. A grab imported less than
-    /// [`LINGER_FOR`] ago whose files the catalog does not have yet stays,
-    /// with its (now `available`) request, so the title does not look
-    /// empty between the import and the scan. A user who is not an
-    /// administrator sees only their own requests.
-    async fn title_acquisition(&self, request: Request) -> Result<Response, Failure> {
-        let actor = actor(&request);
-        let id = id_param(&request);
-        let Some((metadata_id, ids)) = self.resolve_title(&id).await? else {
-            return Err(api::not_found("title", &id, "title not found").into());
-        };
-        let store = self.requests.store();
-        let mut records = match &metadata_id {
-            Some(m) => store.open_for_title(m).await.map_err(Failure::internal)?,
-            None => Vec::new(),
-        };
-        let grab_store = self.requests.grabber().grab_store();
-        let mut open: Vec<GrabRecord> = grab_store.active().await.map_err(Failure::internal)?;
-        // Read once: a search that ends during this request still shows,
-        // with its flag, rather than as a bare failed grab.
-        let researching: std::collections::HashSet<String> = researching().into_iter().collect();
-        for grab_id in &researching {
-            if open.iter().any(|g| &g.id == grab_id) {
-                continue;
+async fn create(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    request: Request,
+) -> Result<Response, Failure> {
+    let actor = actor(user);
+    let body: NewBody = api::decode_json(request).await?;
+    let metadata_id = body.metadata_id.trim().to_string();
+    if metadata_id.is_empty() {
+        return Err(invalid(
+            "metadata_id",
+            Got::Missing,
+            "metadata_id is required",
+        ));
+    }
+    if let Some(field) = body.advanced_field() {
+        if !h.advanced(&actor).await? {
+            return Err(api::error(
+                ErrorCode::MissingPermission,
+                format!("{field} needs the {REQUEST_ADVANCED} permission"),
+            )
+            .with_details(json!({ "permission": REQUEST_ADVANCED, "field": field }))
+            .into());
+        }
+    }
+    let library_id = body.library_id.trim().to_string();
+    if body.episodes.len() > 1000 {
+        return Err(invalid("episodes", Got::TooLong, "at most 1000 episodes"));
+    }
+    if body.seasons.len() > 1000 {
+        return Err(invalid("seasons", Got::TooLong, "at most 1000 seasons"));
+    }
+    if !body.episodes.is_empty() && body.season.is_none() {
+        return Err(invalid(
+            "season",
+            Got::Missing,
+            "episodes need their season",
+        ));
+    }
+    let folder = match body.folder {
+        None => None,
+        Some(folder) => {
+            if let Some(problem) = crate::admin::titles::moving::folder_name_problem(&folder) {
+                let got = if folder.is_empty() {
+                    Got::Missing
+                } else if folder.len() > crate::admin::titles::moving::MAX_FOLDER_NAME {
+                    Got::TooLong
+                } else {
+                    Got::Malformed
+                };
+                return Err(Invalid::new("folder", Expected::String, got)
+                    .range(1, crate::admin::titles::moving::MAX_FOLDER_NAME)
+                    .error(ErrorCode::InvalidRequest, format!("folder: {problem}"))
+                    .into());
             }
-            if let Some(g) = grab_store.get(grab_id).await.map_err(Failure::internal)? {
-                open.push(g);
+            Some(folder)
+        }
+    };
+    let tags = match body.tags {
+        None => Vec::new(),
+        Some(tags) => super::tags::check(ErrorCode::InvalidRequest, "tags", &tags)?,
+    };
+    let options = TitleOptions {
+        client_id: body
+            .client_id
+            .map(|c| c.trim().to_string())
+            .filter(|c| !c.is_empty()),
+        tags,
+        folder,
+        monitor: one_of("monitor", body.monitor, MONITOR_VALUES)?,
+        monitor_new_seasons: one_of(
+            "monitor_new_seasons",
+            body.monitor_new_seasons,
+            MONITOR_NEW_SEASONS,
+        )?,
+        series_type: one_of("series_type", body.series_type, SERIES_TYPES)?,
+        minimum_availability: one_of(
+            "minimum_availability",
+            body.minimum_availability,
+            MINIMUM_AVAILABILITY,
+        )?,
+        search: body.search.unwrap_or(true),
+        applied: false,
+    };
+    let new = NewRequest {
+        metadata_id,
+        library_id,
+        profile_id: body
+            .profile_id
+            .map(|p| p.trim().to_string())
+            .filter(|p| !p.is_empty()),
+        season: body.season,
+        episodes: body.episodes,
+        seasons: body.seasons,
+        options,
+    };
+    let (made, _task) = h
+        .requests
+        .create_now(&actor, new)
+        .await
+        .map_err(map_error(""))?;
+    let records = &made.records;
+    let names = h.names(records).await?;
+    let first = &records[0];
+    let mut out = serde_json::to_value(view(first, &names, h.requests.is_searching(&first.id)))
+        .map_err(Failure::internal)?;
+    if records.len() > 1 {
+        let also: Vec<RequestView> = records[1..]
+            .iter()
+            .map(|r| view(r, &names, h.requests.is_searching(&r.id)))
+            .collect();
+        out["also_created"] = serde_json::to_value(also).map_err(Failure::internal)?;
+    }
+    out["title_id"] = json!(made.title_id);
+    out["searching"] = json!(made.searching);
+    // 200 when open requests already covered everything asked.
+    let status = if made.changed_any() {
+        StatusCode::CREATED
+    } else {
+        StatusCode::OK
+    };
+    Ok(api::write_json(status, &out))
+}
+
+async fn options(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    request: Request,
+) -> Result<Response, Failure> {
+    let actor = actor(user);
+    let metadata_id = crate::admin::jobsapi::query_param(&request, "metadata_id")?
+        .map(|m| m.trim().to_string())
+        .unwrap_or_default();
+    if metadata_id.is_empty() {
+        return Err(invalid(
+            "metadata_id",
+            Got::Missing,
+            "metadata_id is required",
+        ));
+    }
+    let advanced = h.advanced(&actor).await?;
+    let options = h
+        .requests
+        .options(&actor, advanced, &metadata_id)
+        .await
+        .map_err(map_error(""))?;
+    Ok(api::write_json(StatusCode::OK, &options))
+}
+
+/// GET `/api/v1/requests`: the caller's requests, or everyone's for an
+/// administrator with `all=true`. `state` (a comma list, repeatable)
+/// keeps those states; `limit` caps the items, and `total` counts them
+/// before the cap. Exactly `state=pending` (the approval queue) comes
+/// oldest first; anything else most recently changed first.
+async fn list(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    request: Request,
+) -> Result<Response, Failure> {
+    let actor = actor(user);
+    let query = api::Query::parse(request.uri().query().unwrap_or_default())?;
+    let all = query.get("all") == Some("true");
+    let mut states: Vec<&str> = Vec::new();
+    for raw in query.all("state") {
+        for s in raw.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+            let Some(known) = req_state::ALL.iter().find(|k| **k == s) else {
+                return Err(Invalid::new("state", Expected::OneOf, Got::Unknown)
+                    .allowed(req_state::ALL)
+                    .error(
+                        ErrorCode::InvalidState,
+                        format!("state must be one of {}", req_state::ALL.join(", ")),
+                    )
+                    .into());
+            };
+            if !states.contains(known) {
+                states.push(known);
             }
         }
-        let since = Timestamp::now().sub(crate::timestamp::Duration::from_std(LINGER_FOR));
-        let lingering: Vec<GrabRecord> = grab_store
-            .lingering_imports(since)
+    }
+    let limit = match query.get("limit").filter(|l| !l.is_empty()) {
+        None => None,
+        Some(raw) => match raw.parse::<u32>() {
+            Ok(n) if n >= 1 => Some(n),
+            _ => {
+                return Err(
+                    Invalid::new("limit", Expected::Integer, Got::of_integer(raw))
+                        .min(1)
+                        .error(
+                            ErrorCode::InvalidLimit,
+                            "limit must be a whole number from 1",
+                        )
+                        .into(),
+                );
+            }
+        },
+    };
+    let user = if all && actor.is_admin {
+        None
+    } else {
+        Some(actor.id.as_str())
+    };
+    let listed = h
+        .requests
+        .store()
+        .list(&ListFilter {
+            user_id: user,
+            states: &states,
+            limit,
+        })
+        .await
+        .map_err(Failure::internal)?;
+    let names = h.names(&listed.items).await?;
+    let items: Vec<RequestView> = listed
+        .items
+        .iter()
+        .map(|r| view(r, &names, h.requests.is_searching(&r.id)))
+        .collect();
+    Ok(api::write_json(
+        StatusCode::OK,
+        &json!({ "items": items, "total": listed.total }),
+    ))
+}
+
+async fn get(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    let actor = actor(user);
+    let r = h
+        .requests
+        .get_for(&actor, &id)
+        .await
+        .map_err(map_error(&id))?;
+    h.one(StatusCode::OK, &r).await
+}
+
+async fn cancel(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    let actor = actor(user);
+    let r = h
+        .requests
+        .cancel(&actor, &id)
+        .await
+        .map_err(map_error(&id))?;
+    h.one(StatusCode::OK, &r).await
+}
+
+/// `GET /api/v1/titles/{id}/acquisition`: the title's open requests,
+/// each with its open grab, and (for an administrator) the open grabs
+/// for the title that no request holds. A grab no request holds that
+/// failed stays while its items are searched again (`researching`), so
+/// the title does not look empty until the next grab. A grab imported less than
+/// [`LINGER_FOR`] ago whose files the catalog does not have yet stays,
+/// with its (now `available`) request, so the title does not look
+/// empty between the import and the scan. A user who is not an
+/// administrator sees only their own requests.
+async fn title_acquisition(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    let actor = actor(user);
+    let Some((metadata_id, ids)) = h.resolve_title(&id).await? else {
+        return Err(api::not_found("title", &id, "title not found").into());
+    };
+    let store = h.requests.store();
+    let mut records = match &metadata_id {
+        Some(m) => store.open_for_title(m).await.map_err(Failure::internal)?,
+        None => Vec::new(),
+    };
+    let grab_store = h.requests.grabber().grab_store();
+    let mut open: Vec<GrabRecord> = grab_store.active().await.map_err(Failure::internal)?;
+    // Read once: a search that ends during this request still shows,
+    // with its flag, rather than as a bare failed grab.
+    let researching: std::collections::HashSet<String> = researching().into_iter().collect();
+    for grab_id in &researching {
+        if open.iter().any(|g| &g.id == grab_id) {
+            continue;
+        }
+        if let Some(g) = grab_store.get(grab_id).await.map_err(Failure::internal)? {
+            open.push(g);
+        }
+    }
+    let since = Timestamp::now().sub(crate::timestamp::Duration::from_std(LINGER_FOR));
+    let lingering: Vec<GrabRecord> = grab_store
+        .lingering_imports(since)
+        .await
+        .map_err(Failure::internal)?
+        .into_iter()
+        .filter(|g| {
+            g.target
+                .as_ref()
+                .and_then(|t| serde_json::from_value::<Target>(t.clone()).ok())
+                .is_some_and(|t| ids.matches(&t))
+        })
+        .collect();
+    let mut held = store.open_grab_ids().await.map_err(Failure::internal)?;
+    if let (Some(m), false) = (&metadata_id, lingering.is_empty()) {
+        let grab_ids: Vec<&str> = lingering.iter().map(|g| g.id.as_str()).collect();
+        let done = store
+            .available_for_grabs(m, &grab_ids)
+            .await
+            .map_err(Failure::internal)?;
+        held.extend(done.iter().filter_map(|r| r.grab_id.clone()));
+        records.extend(done);
+    }
+    open.extend(lingering);
+    if !actor.is_admin {
+        records.retain(|r| r.user_id == actor.id);
+    }
+    let by_id: std::collections::HashMap<&str, &GrabRecord> =
+        open.iter().map(|g| (g.id.as_str(), g)).collect();
+
+    // The parts of the title: requests first, then grabs with no request.
+    let mut parts: Vec<Part> = Vec::new();
+    for r in &records {
+        let grab = r.grab_id.as_deref().and_then(|g| by_id.get(g).copied());
+        let mut episodes = r.episodes.clone();
+        episodes.sort_unstable();
+        parts.push((Some(r), grab, r.season, episodes));
+    }
+    if actor.is_admin {
+        for g in &open {
+            if held.contains(&g.id) {
+                continue;
+            }
+            let target = g
+                .target
+                .as_ref()
+                .and_then(|t| serde_json::from_value::<Target>(t.clone()).ok());
+            let Some(target) = target.filter(|t| ids.matches(t)) else {
+                continue;
+            };
+            match &target {
+                Target::Movie { .. } => parts.push((None, Some(g), None, Vec::new())),
+                Target::Episode {
+                    season, episodes, ..
+                } => {
+                    // One part for each season the grab holds episodes
+                    // of (a regroup may spread them).
+                    let mut by_season: std::collections::BTreeMap<u32, Vec<u32>> =
+                        [(*season, Vec::new())].into();
+                    for e in episodes {
+                        by_season
+                            .entry(e.season.unwrap_or(*season))
+                            .or_default()
+                            .push(e.number);
+                    }
+                    for (s, mut numbers) in by_season {
+                        if numbers.is_empty() && s != *season {
+                            continue;
+                        }
+                        numbers.sort_unstable();
+                        parts.push((None, Some(g), Some(s), numbers));
+                    }
+                }
+            }
+        }
+    }
+
+    // Owned, so the future stays Send.
+    let grabs: Vec<GrabRecord> = parts.iter().filter_map(|p| p.1.cloned()).collect();
+    let (activity, indexers) = if grabs.is_empty() {
+        (Activity::default(), std::collections::HashMap::new())
+    } else {
+        let clients = h.requests.grabber().client_store();
+        // Grabs that are over (imported, or failed and searched again)
+        // are done with their client.
+        let in_client: Vec<GrabRecord> = grabs
+            .iter()
+            .filter(|g| !done_with_client(g))
+            .cloned()
+            .collect();
+        let activity = Activity::ask(clients, &h.client_http, &in_client)
+            .await
+            .map_err(Failure::internal)?;
+        let indexers: std::collections::HashMap<String, String> = clients
+            .list_indexers()
             .await
             .map_err(Failure::internal)?
             .into_iter()
-            .filter(|g| {
-                g.target
-                    .as_ref()
-                    .and_then(|t| serde_json::from_value::<Target>(t.clone()).ok())
-                    .is_some_and(|t| ids.matches(&t))
-            })
+            .map(|i| (i.row.id, i.row.settings.name))
             .collect();
-        let mut held = store.open_grab_ids().await.map_err(Failure::internal)?;
-        if let (Some(m), false) = (&metadata_id, lingering.is_empty()) {
-            let grab_ids: Vec<&str> = lingering.iter().map(|g| g.id.as_str()).collect();
-            let done = store
-                .available_for_grabs(m, &grab_ids)
-                .await
-                .map_err(Failure::internal)?;
-            held.extend(done.iter().filter_map(|r| r.grab_id.clone()));
-            records.extend(done);
-        }
-        open.extend(lingering);
-        if !actor.is_admin {
-            records.retain(|r| r.user_id == actor.id);
-        }
-        let by_id: std::collections::HashMap<&str, &GrabRecord> =
-            open.iter().map(|g| (g.id.as_str(), g)).collect();
-
-        // The parts of the title: requests first, then grabs with no request.
-        let mut parts: Vec<Part> = Vec::new();
-        for r in &records {
-            let grab = r.grab_id.as_deref().and_then(|g| by_id.get(g).copied());
-            let mut episodes = r.episodes.clone();
-            episodes.sort_unstable();
-            parts.push((Some(r), grab, r.season, episodes));
-        }
-        if actor.is_admin {
-            for g in &open {
-                if held.contains(&g.id) {
-                    continue;
-                }
-                let target = g
-                    .target
-                    .as_ref()
-                    .and_then(|t| serde_json::from_value::<Target>(t.clone()).ok());
-                let Some(target) = target.filter(|t| ids.matches(t)) else {
-                    continue;
-                };
-                match &target {
-                    Target::Movie { .. } => parts.push((None, Some(g), None, Vec::new())),
-                    Target::Episode {
-                        season, episodes, ..
-                    } => {
-                        // One part for each season the grab holds episodes
-                        // of (a regroup may spread them).
-                        let mut by_season: std::collections::BTreeMap<u32, Vec<u32>> =
-                            [(*season, Vec::new())].into();
-                        for e in episodes {
-                            by_season
-                                .entry(e.season.unwrap_or(*season))
-                                .or_default()
-                                .push(e.number);
-                        }
-                        for (s, mut numbers) in by_season {
-                            if numbers.is_empty() && s != *season {
-                                continue;
-                            }
-                            numbers.sort_unstable();
-                            parts.push((None, Some(g), Some(s), numbers));
-                        }
-                    }
-                }
-            }
-        }
-
-        // Owned, so the future stays Send.
-        let grabs: Vec<GrabRecord> = parts.iter().filter_map(|p| p.1.cloned()).collect();
-        let (activity, indexers) = if grabs.is_empty() {
-            (Activity::default(), std::collections::HashMap::new())
-        } else {
-            let clients = self.requests.grabber().client_store();
-            // Grabs that are over (imported, or failed and searched again)
-            // are done with their client.
-            let in_client: Vec<GrabRecord> = grabs
-                .iter()
-                .filter(|g| !done_with_client(g))
-                .cloned()
-                .collect();
-            let activity = Activity::ask(clients, &self.client_http, &in_client)
-                .await
-                .map_err(Failure::internal)?;
-            let indexers: std::collections::HashMap<String, String> = clients
-                .list_indexers()
+        (activity, indexers)
+    };
+    // The guide's episode counts, for season packs with no episodes
+    // listed in their target.
+    let whole_season = grabs.iter().any(|g| {
+        matches!(
+            g.target.as_ref().and_then(|t| serde_json::from_value::<Target>(t.clone()).ok()),
+            Some(Target::Episode { ref episodes, .. }) if episodes.is_empty()
+        )
+    });
+    // Counted in each grab's library: the library series' own seasons
+    // follow its episode order.
+    let mut episode_counts: std::collections::HashMap<(String, u32), u32> =
+        std::collections::HashMap::new();
+    if let (Some(m), true) = (&metadata_id, whole_season) {
+        let libraries: std::collections::BTreeSet<String> = grabs
+            .iter()
+            .filter_map(
+                |g| match serde_json::from_value::<Target>(g.target.clone()?).ok()? {
+                    Target::Episode { library_id, .. } => Some(library_id),
+                    Target::Movie { .. } => None,
+                },
+            )
+            .collect();
+        for library in libraries {
+            for s in h
+                .requests
+                .stored_seasons(m, Some(&library))
                 .await
                 .map_err(Failure::internal)?
-                .into_iter()
-                .map(|i| (i.row.id, i.row.settings.name))
-                .collect();
-            (activity, indexers)
-        };
-        // The guide's episode counts, for season packs with no episodes
-        // listed in their target.
-        let whole_season = grabs.iter().any(|g| {
-            matches!(
-                g.target.as_ref().and_then(|t| serde_json::from_value::<Target>(t.clone()).ok()),
-                Some(Target::Episode { ref episodes, .. }) if episodes.is_empty()
-            )
-        });
-        // Counted in each grab's library: the library series' own seasons
-        // follow its episode order.
-        let mut episode_counts: std::collections::HashMap<(String, u32), u32> =
-            std::collections::HashMap::new();
-        if let (Some(m), true) = (&metadata_id, whole_season) {
-            let libraries: std::collections::BTreeSet<String> = grabs
-                .iter()
-                .filter_map(
-                    |g| match serde_json::from_value::<Target>(g.target.clone()?).ok()? {
-                        Target::Episode { library_id, .. } => Some(library_id),
-                        Target::Movie { .. } => None,
-                    },
-                )
-                .collect();
-            for library in libraries {
-                for s in self
-                    .requests
-                    .stored_seasons(m, Some(&library))
-                    .await
-                    .map_err(Failure::internal)?
-                {
-                    episode_counts.insert((library.clone(), s.number), s.episode_count);
-                }
+            {
+                episode_counts.insert((library.clone(), s.number), s.episode_count);
             }
         }
-        let names = if records.is_empty() {
-            std::collections::HashMap::new()
-        } else {
-            store.user_names().await.map_err(Failure::internal)?
-        };
-
-        let coverage = self.coverage(&records).await;
-        let mut items: Vec<AcquisitionItem> = parts
-            .into_iter()
-            .map(|(r, g, season, episodes)| AcquisitionItem {
-                season,
-                episodes,
-                request: r.map(|r| AcquisitionRequest {
-                    id: &r.id,
-                    state: &r.state,
-                    user_id: &r.user_id,
-                    requested_by: names.get(&r.user_id).cloned(),
-                    mine: r.user_id == actor.id,
-                    created_at: r.created_at,
-                    searched_at: r.searched_at,
-                    searching: self.requests.is_searching(&r.id),
-                    reason: r.reason.as_deref(),
-                    next_search_at: next_search_at(r),
-                    job_id: r.job_id.as_deref(),
-                    episodes_total: coverage.get(&r.id).map(|c| c.total),
-                    episodes_covered: coverage.get(&r.id).map(|c| c.covered),
-                }),
-                grab: g.map(|g| {
-                    let imported = g.state == grab_state::IMPORTED;
-                    let look = if done_with_client(g) {
-                        Look {
-                            live: None,
-                            client_error: None,
-                            can_pause: false,
-                        }
-                    } else {
-                        activity.look(g)
-                    };
-                    AcquisitionGrab {
-                        id: &g.id,
-                        state: &g.state,
-                        release_title: &g.release_title,
-                        indexer_name: g.indexer_id.as_ref().and_then(|i| indexers.get(i).cloned()),
-                        client_name: &g.client_name,
-                        protocol: protocol_key(g.protocol),
-                        size: g.size,
-                        quality: g.quality.as_deref(),
-                        created_at: g.created_at,
-                        // Nothing updates an imported grab after its import.
-                        imported_at: imported.then_some(g.updated_at),
-                        message: g.message.as_deref(),
-                        live: look.live,
-                        client_error: look.client_error,
-                        can_pause: look.can_pause,
-                        episodes: grab_episodes(g, season, &episode_counts),
-                        researching: researching.contains(&g.id),
-                    }
-                }),
-            })
-            .collect();
-        // A stable sort keeps requests before grabs and older before newer.
-        items.sort_by(item_order);
-        Ok(api::write_json(StatusCode::OK, &json!({ "items": items })))
     }
+    let names = if records.is_empty() {
+        std::collections::HashMap::new()
+    } else {
+        store.user_names().await.map_err(Failure::internal)?
+    };
+
+    let coverage = h.coverage(&records).await;
+    let mut items: Vec<AcquisitionItem> = parts
+        .into_iter()
+        .map(|(r, g, season, episodes)| AcquisitionItem {
+            season,
+            episodes,
+            request: r.map(|r| AcquisitionRequest {
+                id: &r.id,
+                state: &r.state,
+                user_id: &r.user_id,
+                requested_by: names.get(&r.user_id).cloned(),
+                mine: r.user_id == actor.id,
+                created_at: r.created_at,
+                searched_at: r.searched_at,
+                searching: h.requests.is_searching(&r.id),
+                reason: r.reason.as_deref(),
+                next_search_at: next_search_at(r),
+                job_id: r.job_id.as_deref(),
+                episodes_total: coverage.get(&r.id).map(|c| c.total),
+                episodes_covered: coverage.get(&r.id).map(|c| c.covered),
+            }),
+            grab: g.map(|g| {
+                let imported = g.state == grab_state::IMPORTED;
+                let look = if done_with_client(g) {
+                    Look {
+                        live: None,
+                        client_error: None,
+                        can_pause: false,
+                    }
+                } else {
+                    activity.look(g)
+                };
+                AcquisitionGrab {
+                    id: &g.id,
+                    state: &g.state,
+                    release_title: &g.release_title,
+                    indexer_name: g.indexer_id.as_ref().and_then(|i| indexers.get(i).cloned()),
+                    client_name: &g.client_name,
+                    protocol: protocol_key(g.protocol),
+                    size: g.size,
+                    quality: g.quality.as_deref(),
+                    created_at: g.created_at,
+                    // Nothing updates an imported grab after its import.
+                    imported_at: imported.then_some(g.updated_at),
+                    message: g.message.as_deref(),
+                    live: look.live,
+                    client_error: look.client_error,
+                    can_pause: look.can_pause,
+                    episodes: grab_episodes(g, season, &episode_counts),
+                    researching: researching.contains(&g.id),
+                }
+            }),
+        })
+        .collect();
+    // A stable sort keeps requests before grabs and older before newer.
+    items.sort_by(item_order);
+    Ok(api::write_json(StatusCode::OK, &json!({ "items": items })))
+}
+
+async fn approve(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    let actor = actor(user);
+    let (r, title_id, task) = h
+        .requests
+        .approve_now(&actor, &id)
+        .await
+        .map_err(map_error(&id))?;
+    let names = h.names(std::slice::from_ref(&r)).await?;
+    let mut out = serde_json::to_value(view(&r, &names, h.requests.is_searching(&r.id)))
+        .map_err(Failure::internal)?;
+    out["title_id"] = json!(title_id);
+    out["searching"] = json!(task.is_some());
+    Ok(api::write_json(StatusCode::OK, &out))
+}
+
+async fn decline(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
+    let body: DeclineBody = if request
+        .headers()
+        .get(http::header::CONTENT_LENGTH)
+        .is_some_and(|v| v != "0")
+    {
+        api::decode_json(request).await?
+    } else {
+        DeclineBody::default()
+    };
+    let reason = body
+        .reason
+        .map(|r| r.trim().to_string())
+        .filter(|r| !r.is_empty());
+    if reason.as_ref().is_some_and(|r| r.chars().count() > 500) {
+        return Err(invalid(
+            "reason",
+            Got::TooLong,
+            "reason has at most 500 characters",
+        ));
+    }
+    let r = h
+        .requests
+        .decline(&id, reason)
+        .await
+        .map_err(map_error(&id))?;
+    h.one(StatusCode::OK, &r).await
+}
+
+async fn search(
+    State(h): State<Arc<Handler>>,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    let r = h.requests.search_now(&id).await.map_err(map_error(&id))?;
+    h.one(StatusCode::OK, &r).await
+}
+
+/// GET `/images/requests/{id}/{kind}`: the art of the request's title.
+/// A request the caller may not see is not found, as on
+/// `GET /api/v1/requests/{id}`.
+async fn image(
+    State(h): State<Arc<Handler>>,
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+    request: Request,
+    images: Arc<crate::catalog::browse::Handler>,
+    kind: &'static str,
+) -> Result<Response, Failure> {
+    let actor = actor(user);
+    let r = h
+        .requests
+        .get_for(&actor, &id)
+        .await
+        .map_err(map_error(&id))?;
+    images
+        .serve_metadata_art(request, &r.metadata_id, kind)
+        .await
 }
 
 /// How long an imported grab stays on its title while the catalog does not
