@@ -183,7 +183,7 @@ impl Fixture {
         )
         .await;
         // The scan records the marker's source and release name.
-        crate::acquisition::stream_sources::record(db.db(), &two, &marker, 1)
+        crate::storage::stream_sources::record(db.db(), &two, &marker, 1)
             .await
             .expect("record");
 
@@ -1040,7 +1040,7 @@ async fn listing_never_touches_a_source_or_a_file() {
         1,
     )
     .await;
-    crate::acquisition::stream_sources::record(fx.db.db(), &removed, &marker, 1)
+    crate::storage::stream_sources::record(fx.db.db(), &removed, &marker, 1)
         .await
         .expect("record");
     fx.store

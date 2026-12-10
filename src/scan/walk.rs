@@ -550,7 +550,7 @@ impl Walker<'_> {
         let Some(marker) = marker else {
             return Ok(());
         };
-        crate::acquisition::stream_sources::record(
+        crate::storage::stream_sources::record(
             self.scanner.store.db(),
             id,
             marker,

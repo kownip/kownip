@@ -383,7 +383,7 @@ async fn add_marker(
         _ => unreachable!("the tests use torrent markers"),
     };
     let id = add_row(store, library, rel, size).await;
-    crate::acquisition::stream_sources::record(db.db(), &id, marker, 1)
+    crate::storage::stream_sources::record(db.db(), &id, marker, 1)
         .await
         .expect("record");
     id
