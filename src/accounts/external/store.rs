@@ -601,6 +601,38 @@ impl Store {
     }
 }
 
+/// Deletes the waiting account `user_id` with every row that names it,
+/// inside `tx`. The user row goes first and only while it still waits, so an
+/// approval that got there first wins. False when the user does not wait.
+pub(crate) async fn delete_pending_user_on(tx: &mut db::Tx, user_id: &str) -> Result<bool> {
+    let n = tx
+        .execute(
+            tx.query("DELETE FROM users WHERE id = ? AND approval_requested_at IS NOT NULL")
+                .bind(user_id.to_string()),
+        )
+        .await?;
+    if n == 0 {
+        return Ok(false);
+    }
+    // Tables with a foreign key to users cascade; these have none.
+    for sql in [
+        "DELETE FROM signin_links WHERE user_id = ?",
+        "DELETE FROM user_roles WHERE user_id = ?",
+        "DELETE FROM access_grants WHERE principal_type = 'user' AND principal_id = ?",
+        "DELETE FROM user_permissions WHERE user_id = ?",
+        "DELETE FROM login_codes WHERE user_id = ?",
+        "DELETE FROM credentials WHERE user_id = ?",
+        "DELETE FROM passkeys WHERE user_id = ?",
+        "DELETE FROM passkey_users WHERE user_id = ?",
+        "DELETE FROM user_preferences WHERE user_id = ?",
+        "DELETE FROM auth_sessions WHERE user_id = ?",
+    ] {
+        tx.execute(tx.query(sql).bind(user_id.to_string())).await?;
+    }
+    tx.announce(crate::platform::changes::Change::access());
+    Ok(true)
+}
+
 /// How many users have a link of provider `id` and no other way in: no
 /// password, no passkey, no link of another provider.
 async fn dependents_on(tx: &mut db::Tx, id: &str) -> Result<i64> {

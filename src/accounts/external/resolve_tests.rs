@@ -185,6 +185,13 @@ async fn pending_waits_for_approval() {
         k.service.approve(&user.id).await,
         Err(Error::NotFound)
     ));
+    // A refusal after the approval finds no waiting account and deletes
+    // nothing.
+    assert!(matches!(
+        k.service.refuse_pending(&user.id).await,
+        Err(Error::NotFound)
+    ));
+    assert!(k.users.by_id(&user.id).await.is_ok());
 }
 
 #[tokio::test]

@@ -447,36 +447,15 @@ impl Service {
     /// Deletes the waiting account `user_id`, which never signed in, with
     /// everything that names it.
     pub async fn refuse_pending(&self, user_id: &str) -> Result<()> {
-        let db = self.store.db();
-        let mut tx = db.begin().await.map_err(super::store::Error::from)?;
-        let pending = tx
-            .fetch_optional(
-                tx.query("SELECT 1 FROM users WHERE id = ? AND approval_requested_at IS NOT NULL")
-                    .bind(user_id.to_string()),
-            )
+        let mut tx = self
+            .store
+            .db()
+            .begin()
             .await
             .map_err(super::store::Error::from)?;
-        if pending.is_none() {
+        if !super::store::delete_pending_user_on(&mut tx, user_id).await? {
             return Err(Error::NotFound);
         }
-        for sql in [
-            "DELETE FROM signin_links WHERE user_id = ?",
-            "DELETE FROM user_roles WHERE user_id = ?",
-            "DELETE FROM access_grants WHERE principal_type = 'user' AND principal_id = ?",
-            "DELETE FROM user_permissions WHERE user_id = ?",
-            "DELETE FROM login_codes WHERE user_id = ?",
-            "DELETE FROM credentials WHERE user_id = ?",
-            "DELETE FROM passkeys WHERE user_id = ?",
-            "DELETE FROM passkey_users WHERE user_id = ?",
-            "DELETE FROM user_preferences WHERE user_id = ?",
-            "DELETE FROM auth_sessions WHERE user_id = ?",
-            "DELETE FROM users WHERE id = ?",
-        ] {
-            tx.execute(tx.query(sql).bind(user_id.to_string()))
-                .await
-                .map_err(super::store::Error::from)?;
-        }
-        tx.announce(crate::platform::changes::Change::access());
         tx.commit().await.map_err(super::store::Error::from)?;
         Ok(())
     }
