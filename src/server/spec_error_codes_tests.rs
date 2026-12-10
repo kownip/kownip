@@ -101,16 +101,40 @@ fn every_declaring_crate_is_listed() {
     );
 }
 
-/// No code is made without the macro: it would be in no list.
+/// No code is made without the macro: it would be in no list. A code needs a
+/// `Def`, and outside the file that defines it also `from_macro`, because
+/// `ErrorCode`'s field is private there. That file names both only to define
+/// them and in the macro.
 #[test]
 fn every_code_is_made_by_the_macro() {
     for (file, text) in workspace_sources() {
-        if file == PLATFORM_CODES {
-            continue;
+        let (from_macro, codes_def) = (concat!("from", "_macro"), concat!("codes", "::Def"));
+        let allowed = if file == PLATFORM_CODES {
+            // The struct, `ErrorCode`'s field, `from_macro`'s argument and
+            // the macro; the function and the macro.
+            vec![("Def", 4), (codes_def, 1), (from_macro, 2)]
+        } else {
+            vec![(codes_def, 0), (from_macro, 0)]
+        };
+        for (word, times) in allowed {
+            assert_eq!(count_word(&text, word), times, "{file} names {word}");
         }
-        for word in [concat!("from", "_macro"), concat!("codes", "::Def")] {
-            assert_eq!(count_word(&text, word), 0, "{file} names {word}");
-        }
+    }
+}
+
+/// `error_codes!` checks each constant's name against its slug with this when
+/// it compiles, so a client's `error.code` finds the constant and back.
+#[test]
+fn a_code_name_is_its_slug_in_upper_case() {
+    use moss_platform::api::codes::is_upper_case_of;
+    assert!(is_upper_case_of("INVALID_YEAR", "invalid_year"));
+    for (name, slug) in [
+        ("INVALID_YEAR", "invalid_name"),
+        ("INVALID_YEAR", "invalid_years"),
+        ("INVALID_YEAR", "INVALID_YEAR"),
+        ("invalid_year", "invalid_year"),
+    ] {
+        assert!(!is_upper_case_of(name, slug), "{name} {slug}");
     }
 }
 

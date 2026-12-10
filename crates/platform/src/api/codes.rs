@@ -79,8 +79,26 @@ impl fmt::Debug for ErrorCode {
     }
 }
 
+/// Whether `name` is `slug` in upper case, for `error_codes!`.
+#[doc(hidden)]
+pub const fn is_upper_case_of(name: &str, slug: &str) -> bool {
+    let (name, slug) = (name.as_bytes(), slug.as_bytes());
+    if name.len() != slug.len() {
+        return false;
+    }
+    let mut i = 0;
+    while i < name.len() {
+        if name[i] != slug[i].to_ascii_uppercase() || slug[i].is_ascii_uppercase() {
+            return false;
+        }
+        i += 1;
+    }
+    true
+}
+
 /// Declares a crate's error codes, once, in its `codes` module: a constant for
-/// each (its slug in upper case), and `ALL`, the list of them.
+/// each (its slug in upper case, else it does not compile), and `ALL`, the
+/// list of them.
 ///
 /// ```text
 /// moss_platform::error_codes! {
@@ -98,6 +116,10 @@ macro_rules! error_codes {
                     status: $crate::api::codes::StatusCode::$status,
                     meaning: $meaning,
                 });
+            const _: () = assert!(
+                $crate::api::codes::is_upper_case_of(stringify!($name), $slug),
+                concat!(stringify!($name), " is not its slug in upper case: ", $slug),
+            );
         )*
 
         /// Every code declared here.
