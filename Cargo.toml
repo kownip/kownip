@@ -1,36 +1,20 @@
-[package]
-name = "moss"
+# The moss workspace (M-L2): the `moss` package at the root (server, app, bins,
+# tests/, benches/, examples/) and the library crates under crates/.
+[workspace]
+# "crates/*" joins both lists with the first crate (step 1): Cargo refuses a
+# member glob that matches nothing.
+members = ["."]
+default-members = ["."]
+resolver = "2"
+
+[workspace.package]
 version = "0.1.0"
 edition = "2021"
 license = "UNLICENSED"
 
-[features]
-# Test and offline-development stand-ins (src/mock/). Not part of the product:
-# the release server is built without them.
-mock = []
-# The Linux library mount over FUSE (src/export/localmount/linux): the
-# `fuser` crate with its pure-Rust mount (fusermount3 at run time, no libfuse
-# to link). Off by default; it does nothing on other platforms.
-fuse = ["dep:fuser"]
-
-[[bin]]
-name = "moss"
-path = "src/main.rs"
-
-[[bin]]
-name = "usenet-check"
-path = "src/bin/usenet-check.rs"
-
-[[bin]]
-name = "segments-dev"
-path = "src/bin/segments-dev.rs"
-
-[[bin]]
-name = "tmdb-stub"
-path = "src/bin/tmdb-stub.rs"
-required-features = ["mock"]
-
-[dependencies]
+# Every dependency's version and features, once; members name them with
+# `x.workspace = true`.
+[workspace.dependencies]
 vod = { path = "../vod" }
 argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
 async-trait = "0.1"
@@ -118,15 +102,12 @@ socket2 = "0.6"
 tokio-rustls = "0.26"
 webpki-roots = "1"
 
-[target.'cfg(target_os = "linux")'.dependencies]
-fuser = { version = "0.19", optional = true }
-rustix = { version = "1", features = ["mount"] }
+# Linux only, behind the `fuse` feature (src/export/localmount/linux).
+fuser = "0.19"
 
-[dev-dependencies]
+# Tests only.
 infinidysk-testkit = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
-tokio = { version = "1", features = ["test-util"] }
 tempfile = "3"
-hyper = { version = "1", features = ["client"] }
 # Certificates for the HTTPS and TLS tests.
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 # The test PAR2 encoder (src/acquisition/usenet_repair_tests.rs).
@@ -135,9 +116,138 @@ md-5 = "0.11"
 yencoding = "0.3"
 webauthn-authenticator-rs = { version = "0.6.2", default-features = false, features = ["softpasskey"] }
 tokio-tungstenite = "0.29"
+jsonschema = { version = "0.65.0", default-features = false }
+
+[package]
+name = "moss"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# Test and offline-development stand-ins (src/mock/). Not part of the product:
+# the release server is built without them.
+mock = []
+# The Linux library mount over FUSE (src/export/localmount/linux): the
+# `fuser` crate with its pure-Rust mount (fusermount3 at run time, no libfuse
+# to link). Off by default; it does nothing on other platforms.
+fuse = ["dep:fuser"]
+
+[[bin]]
+name = "moss"
+path = "src/main.rs"
+
+[[bin]]
+name = "usenet-check"
+path = "src/bin/usenet-check.rs"
+
+[[bin]]
+name = "segments-dev"
+path = "src/bin/segments-dev.rs"
+
+[[bin]]
+name = "tmdb-stub"
+path = "src/bin/tmdb-stub.rs"
+required-features = ["mock"]
+
+[dependencies]
+vod.workspace = true
+argon2.workspace = true
+async-trait.workspace = true
+aws-lc-rs.workspace = true
+axum.workspace = true
+base64.workspace = true
+flate2.workspace = true
+futures-util.workspace = true
+getrandom.workspace = true
+hex.workspace = true
+hmac.workspace = true
+http.workspace = true
+http-body.workspace = true
+http-body-util.workspace = true
+hyper.workspace = true
+hyper-util.workspace = true
+image.workspace = true
+ipnet.workspace = true
+itoa.workspace = true
+nfsserve.workspace = true
+percent-encoding.workspace = true
+postgres.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+rusqlite.workspace = true
+rustix.workspace = true
+serde.workspace = true
+serde_ignored.workspace = true
+serde_json.workspace = true
+serde_yaml.workspace = true
+sha2.workspace = true
+sqlx.workspace = true
+subtle.workspace = true
+sysinfo.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tower.workspace = true
+tracing.workspace = true
+tracing-subscriber.workspace = true
+unicode-normalization.workspace = true
+url.workspace = true
+webauthn-rs.workspace = true
+webauthn-rs-proto.workspace = true
+openidconnect.workspace = true
+x509-parser.workspace = true
+
+tikv-jemallocator.workspace = true
+tikv-jemalloc-ctl.workspace = true
+toml.workspace = true
+croner.workspace = true
+chrono-tz.workspace = true
+chrono.workspace = true
+iana-time-zone.workspace = true
+roxmltree.workspace = true
+sha1.workspace = true
+librqbit.workspace = true
+
+infinidysk-core.workspace = true
+infinidysk-db.workspace = true
+infinidysk-nntp.workspace = true
+infinidysk-par2.workspace = true
+infinidysk-queue.workspace = true
+infinidysk-stream.workspace = true
+infinidysk-vfs.workspace = true
+rusty-chromaprint.workspace = true
+tower-http.workspace = true
+
+# The in-house Usenet engine (src/usenet/, docs/usenet-engine.md).
+aes.workspace = true
+bytes.workspace = true
+crc32fast.workspace = true
+lzma-rs.workspace = true
+quick_cache.workspace = true
+quick-xml.workspace = true
+rustls.workspace = true
+socket2.workspace = true
+tokio-rustls.workspace = true
+webpki-roots.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+fuser = { workspace = true, optional = true }
+rustix = { workspace = true, features = ["mount"] }
+
+[dev-dependencies]
+infinidysk-testkit.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+tempfile.workspace = true
+hyper = { workspace = true, features = ["client"] }
+rcgen.workspace = true
+md-5.workspace = true
+yencoding.workspace = true
+webauthn-authenticator-rs.workspace = true
+tokio-tungstenite.workspace = true
 # Lets tests/, benches/ and examples/ use src/mock/ without a feature flag.
 moss = { path = ".", features = ["mock"] }
-jsonschema = { version = "0.65.0", default-features = false }
+jsonschema.workspace = true
 
 # Our InfiniDysk fork (branch `kownip` of ../infinidysk), on top of the pinned rev
 # above: it adds `Vfs::open_meta_stream`. Offer it upstream, then drop this.
