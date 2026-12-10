@@ -24,7 +24,10 @@ DELETE /api/v1/admin/remote-path-mappings/{id} admin
 DELETE /api/v1/admin/roles/{id} admin
 DELETE /api/v1/admin/segments/files/{id}/{kind} admin
 DELETE /api/v1/admin/series/{id} admin
+DELETE /api/v1/admin/sign-in-approvals/{user_id} admin
+DELETE /api/v1/admin/sign-in-providers/{id} admin
 DELETE /api/v1/admin/users/{id}/passkeys/{passkey_id} admin
+DELETE /api/v1/admin/users/{id}/sign-in-links/{link_id} admin
 DELETE /api/v1/auth/password user
 DELETE /api/v1/items/{id}/progress user
 DELETE /api/v1/libraries/{id} admin
@@ -32,6 +35,7 @@ DELETE /api/v1/me/oidc/apps/{client_id} user
 DELETE /api/v1/me/passkeys/{id} user
 DELETE /api/v1/me/preferences/{key} user
 DELETE /api/v1/me/shortcuts/{id} user
+DELETE /api/v1/me/sign-in-links/{id} user
 DELETE /api/v1/requests/{id} user
 GET / public
 GET /.well-known/jwks.json public
@@ -96,6 +100,9 @@ GET /api/v1/admin/series/{id}/history admin
 GET /api/v1/admin/series/{id}/monitoring admin
 GET /api/v1/admin/series/{id}/settings admin
 GET /api/v1/admin/server/tls admin
+GET /api/v1/admin/sign-in-approvals admin
+GET /api/v1/admin/sign-in-providers admin
+GET /api/v1/admin/sign-in-providers/{id} admin
 GET /api/v1/admin/streams admin
 GET /api/v1/admin/tags admin
 GET /api/v1/admin/transcode/hardware admin
@@ -103,6 +110,7 @@ GET /api/v1/admin/users admin
 GET /api/v1/admin/users/{id} admin
 GET /api/v1/admin/users/{id}/passkeys admin
 GET /api/v1/admin/users/{id}/roles admin
+GET /api/v1/admin/users/{id}/sign-in-links admin
 GET /api/v1/auth/me user
 GET /api/v1/auth/setup public
 GET /api/v1/collections user
@@ -135,6 +143,7 @@ GET /api/v1/me/passkeys user
 GET /api/v1/me/preferences/{key} user
 GET /api/v1/me/settings user
 GET /api/v1/me/shortcuts user
+GET /api/v1/me/sign-in-links user
 GET /api/v1/metadata/{id} user
 GET /api/v1/movies/{id} user
 GET /api/v1/oidc/interactions/{id} public
@@ -158,6 +167,7 @@ GET /api/v1/titles user
 GET /api/v1/titles/{id}/acquisition user
 GET /app public
 GET /app/ public
+GET /auth/external/{provider}/callback public
 GET /healthz public
 GET /images/episodes/{id}/still user
 GET /images/episodes/{id}/thumb user
@@ -234,8 +244,12 @@ POST /api/v1/admin/segments/files/{id}/resolve admin
 POST /api/v1/admin/segments/files/{id}/{kind}/lock admin
 POST /api/v1/admin/series/{id}/monitoring admin
 POST /api/v1/admin/series/{id}/search admin
+POST /api/v1/admin/sign-in-approvals/{user_id}/approve admin
+POST /api/v1/admin/sign-in-providers admin
+POST /api/v1/admin/sign-in-providers/{id}/test admin
 POST /api/v1/admin/users admin
 POST /api/v1/admin/users/{id}/login-codes admin
+POST /api/v1/auth/external/{id}/start public
 POST /api/v1/auth/login public
 POST /api/v1/auth/login-code public
 POST /api/v1/auth/logout public
@@ -260,6 +274,7 @@ POST /api/v1/libraries/{id}/metadata/refresh admin
 POST /api/v1/libraries/{id}/scan admin
 POST /api/v1/lounges user
 POST /api/v1/me/shortcuts user
+POST /api/v1/me/sign-in-links/{provider_id}/start user
 POST /api/v1/metadata/{id}/refresh admin
 POST /api/v1/oidc/interactions/{id}/complete user
 POST /api/v1/oidc/logouts/{id}/complete user
@@ -286,6 +301,7 @@ PUT /api/v1/admin/remote-path-mappings/{id} admin
 PUT /api/v1/admin/segments/files/{id}/{kind} admin
 PUT /api/v1/admin/segments/scope/libraries/{id} admin
 PUT /api/v1/admin/segments/scope/series/{id} admin
+PUT /api/v1/admin/sign-in-providers/{id} admin
 PUT /api/v1/admin/users/{id}/roles admin
 PUT /api/v1/items/{id}/progress user
 PUT /api/v1/me/preferences/{key} user

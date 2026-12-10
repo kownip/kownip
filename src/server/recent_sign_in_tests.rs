@@ -1,7 +1,8 @@
 //! The admin actions that need a sign-in in the last ten minutes (M-N8):
 //! creating a login code, a user, an access key or an app (and changing an
 //! app or adding its secret), making a user an admin, setting a password,
-//! changing or verifying an email, and changing the sign-in settings. An old
+//! changing or verifying an email, changing the sign-in settings, and the
+//! writes of outside sign-in providers and their approvals. An old
 //! session is refused with 403 `recent_sign_in_required`; a fresh one, or the
 //! same one after `reauthenticate`, is allowed.
 
@@ -648,4 +649,81 @@ async fn a_credential_that_is_not_a_session_is_refused() {
         )
         .await;
     assert_eq!(status, 401, "{body}");
+}
+
+/// Sign-in providers and their approvals hand out access (a provider set to
+/// make accounts, an approval) or take it away (a delete, a refusal, an
+/// admin unlink): each needs a recent sign-in, and a refused one writes
+/// nothing. The check comes first, so unknown ids are enough here.
+#[tokio::test]
+async fn sign_in_provider_writes_need_a_recent_sign_in() {
+    let env = new_env().await;
+    let stale = stale_admin(&env, "stale").await;
+    let provider = json!({
+        "label": "Home ID",
+        "issuer": "https://id.example.com",
+        "client_id": "moss",
+        "client_secret": "s3cret",
+        "unknown_users": "create",
+        "enabled": false,
+    });
+    for (method, path, body) in [
+        (
+            Method::POST,
+            "/api/v1/admin/sign-in-providers",
+            Some(provider.clone()),
+        ),
+        (
+            Method::PUT,
+            "/api/v1/admin/sign-in-providers/p1",
+            Some(provider.clone()),
+        ),
+        (
+            Method::DELETE,
+            "/api/v1/admin/sign-in-providers/p1?dependents=remove",
+            None,
+        ),
+        (
+            Method::POST,
+            "/api/v1/admin/sign-in-approvals/u1/approve",
+            None,
+        ),
+        (Method::DELETE, "/api/v1/admin/sign-in-approvals/u1", None),
+        (
+            Method::DELETE,
+            "/api/v1/admin/users/u1/sign-in-links/l1",
+            None,
+        ),
+    ] {
+        let (status, answer, _) = env
+            .call_with(Some(&stale), method.clone(), path, body)
+            .await;
+        assert_eq!(status, 403, "{method} {path}: {answer}");
+        assert_eq!(
+            answer["error"]["code"], "recent_sign_in_required",
+            "{method} {path}"
+        );
+    }
+    let (status, list, _) = env
+        .call_with(
+            Some(&stale),
+            Method::GET,
+            "/api/v1/admin/sign-in-providers",
+            None,
+        )
+        .await;
+    assert_eq!(status, 200, "{list}");
+    assert_eq!(list["items"], json!([]), "nothing was made");
+
+    // A fresh session passes the check (and then meets the usual answers).
+    reauthenticate(&env, &stale).await;
+    let (status, answer, _) = env
+        .call_with(
+            Some(&stale),
+            Method::POST,
+            "/api/v1/admin/sign-in-approvals/u1/approve",
+            None,
+        )
+        .await;
+    assert_eq!(status, 404, "{answer}");
 }

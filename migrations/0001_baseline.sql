@@ -32,7 +32,11 @@ CREATE TABLE users (
 	updated_at   BIGINT NOT NULL,
 	-- For the OIDC email claim.
 	email TEXT,
-	email_verified BOOLEAN NOT NULL DEFAULT FALSE
+	email_verified BOOLEAN NOT NULL DEFAULT FALSE,
+	-- Set when a sign-in provider made the account locked, to wait for an
+	-- admin (unknown_users 'pending'); cleared when the admin turns it on. It
+	-- tells a waiting person from a disabled one.
+	approval_requested_at BIGINT
 );
 CREATE UNIQUE INDEX users_email ON users (email);
 
@@ -53,9 +57,65 @@ CREATE TABLE auth_sessions (
 	-- When a session's user last proved who they are: the sign-in that issued
 	-- the session, or a later password or passkey check on it. Adding a passkey
 	-- needs one in the last ten minutes.
-	signed_in_at BIGINT NOT NULL DEFAULT 0
+	signed_in_at BIGINT NOT NULL DEFAULT 0,
+	-- The outside account link the session signed in through, so an admin
+	-- unlink ends the sessions it made. NULL for every other way in.
+	signin_link_id TEXT
 );
 CREATE INDEX auth_sessions_user_id ON auth_sessions (user_id);
+CREATE INDEX auth_sessions_signin_link ON auth_sessions (signin_link_id);
+
+-- Outside OpenID Connect providers people sign in to kownip with (Pocket ID,
+-- Authelia, Authentik, a second moss). `secret` is the client secret, sealed
+-- like an indexer key (platform::sealed); '' for a public client. The API
+-- never returns it. `issuer` is the exact text discovery returns, so two
+-- providers never share one and a link's issuer finds one provider.
+-- `unknown_users` is what an outside account no kownip account uses gets:
+-- refused, a locked account that waits for an admin, or an account at once.
+-- No foreign keys: the deleting code removes dependent rows.
+CREATE TABLE signin_providers (
+	id            TEXT PRIMARY KEY,
+	label         TEXT NOT NULL,
+	label_key     TEXT NOT NULL UNIQUE,
+	enabled       BOOLEAN NOT NULL,
+	issuer        TEXT NOT NULL UNIQUE,
+	client_id     TEXT NOT NULL,
+	secret        TEXT NOT NULL,
+	scopes        TEXT NOT NULL,
+	unknown_users TEXT NOT NULL CHECK (unknown_users IN ('refuse', 'pending', 'create')),
+	allow_http    BOOLEAN NOT NULL,
+	ca_cert       TEXT,
+	position      BIGINT NOT NULL,
+	created_at    BIGINT NOT NULL,
+	updated_at    BIGINT NOT NULL
+);
+
+-- The roles a user made by a provider gets (like oidc_client_roles).
+CREATE TABLE signin_provider_roles (
+	provider_id TEXT NOT NULL,
+	role_id     TEXT NOT NULL,
+	PRIMARY KEY (provider_id, role_id)
+);
+
+-- Outside accounts that sign in as a user. (issuer, subject) is the outside
+-- account (OIDC Core 5.7); the issuer is copied so a provider row cannot move
+-- links to another issuer. A user may link any number of outside accounts,
+-- one outside account serves one user. `email` and `username` are what the
+-- provider last sent, for display only: no account is found by them.
+CREATE TABLE signin_links (
+	id           TEXT PRIMARY KEY,
+	user_id      TEXT NOT NULL,
+	provider_id  TEXT NOT NULL,
+	issuer       TEXT NOT NULL,
+	subject      TEXT NOT NULL,
+	email        TEXT,
+	username     TEXT,
+	created_at   BIGINT NOT NULL,
+	last_used_at BIGINT,
+	UNIQUE (issuer, subject)
+);
+CREATE INDEX signin_links_provider ON signin_links (provider_id);
+CREATE INDEX signin_links_user ON signin_links (user_id);
 
 -- Roles and library access. A role groups users; a grant says a role, or one
 -- user directly, may see a library. No foreign keys: rows are cleaned up by the

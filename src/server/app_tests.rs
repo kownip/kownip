@@ -610,6 +610,22 @@ async fn routes() {
         "GET /api/v1/lounges/{id}/ws",
         "GET /api/v1/admin/lounges",
         "GET /api/v1/events",
+        "GET /api/v1/me/sign-in-links",
+        "POST /api/v1/me/sign-in-links/{provider_id}/start",
+        "DELETE /api/v1/me/sign-in-links/{id}",
+        "GET /api/v1/admin/users/{id}/sign-in-links",
+        "DELETE /api/v1/admin/users/{id}/sign-in-links/{link_id}",
+        "GET /api/v1/admin/sign-in-providers",
+        "POST /api/v1/admin/sign-in-providers",
+        "GET /api/v1/admin/sign-in-providers/{id}",
+        "PUT /api/v1/admin/sign-in-providers/{id}",
+        "DELETE /api/v1/admin/sign-in-providers/{id}",
+        "POST /api/v1/admin/sign-in-providers/{id}/test",
+        "GET /api/v1/admin/sign-in-approvals",
+        "POST /api/v1/admin/sign-in-approvals/{user_id}/approve",
+        "DELETE /api/v1/admin/sign-in-approvals/{user_id}",
+        "POST /api/v1/auth/external/{id}/start",
+        "GET /auth/external/{provider}/callback",
     ]
     .iter()
     .map(|route| (*route).to_string())
@@ -643,6 +659,7 @@ async fn routes_stay_inside_reserved_prefixes() {
                 || path.starts_with("/images/")
                 || path.starts_with("/.well-known/")
                 || path.starts_with("/oidc/")
+                || path.starts_with("/auth/")
                 || path == "/healthz"
                 || path == "/metrics"
                 || path == "/openapi.yaml"

@@ -446,6 +446,39 @@ impl Store {
         Ok(())
     }
 
+    /// Inserts `user` with no password, inside `tx`: a sign-in provider made
+    /// it, and the person signs in through that provider. With
+    /// `approval_requested_at` it waits for an admin (it should be disabled).
+    /// False, with nothing written, when the username or email is taken: on
+    /// Postgres a unique violation would end the transaction, so the caller
+    /// could not try another name.
+    pub async fn insert_without_password_on(
+        tx: &mut crate::platform::db::Tx,
+        user: &User,
+        approval_requested_at: Option<Timestamp>,
+    ) -> Result<bool> {
+        let n = tx
+            .execute(
+                tx.query(
+                    "INSERT INTO users (id, username, display_name, is_admin, disabled, created_at, \
+                     updated_at, email, email_verified, approval_requested_at) \
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
+                )
+                .bind(user.id.clone())
+                .bind(user.username.clone())
+                .bind(user.display_name.clone())
+                .bind(user.is_admin)
+                .bind(user.disabled)
+                .bind(user.created_at.0)
+                .bind(user.updated_at.0)
+                .bind(user.email.clone())
+                .bind(user.email_verified)
+                .bind(approval_requested_at.map(|t| t.0)),
+            )
+            .await?;
+        Ok(n == 1)
+    }
+
     /// The user with `id`, or [`Error::NotFound`].
     pub async fn user_by_id(&self, id: &str) -> Result<User> {
         self.user_by_id_on(&mut crate::platform::db::DbRef::Db(&self.db), id)
@@ -640,6 +673,15 @@ impl Store {
     /// Sets the disabled flag of `id` and bumps `updated_at`. Only the flag:
     /// [`Service::update`] ends the user's sessions and other sign-ins.
     pub async fn set_disabled(&self, id: &str, disabled: bool) -> Result<()> {
+        if !disabled {
+            // An account that waited for approval is approved when it is
+            // turned on, by any route.
+            self.db
+                .query("UPDATE users SET approval_requested_at = NULL WHERE id = ?")
+                .bind(id.to_string())
+                .execute(&self.db)
+                .await?;
+        }
         self.set_flag(UserFlag::Disabled, id, disabled).await
     }
 
@@ -667,11 +709,16 @@ impl Store {
     }
 
     /// Inserts `session`, storing only `token_hash`.
-    pub async fn create_session(&self, session: &AuthSession, token_hash: &str) -> Result<()> {
+    pub async fn create_session(
+        &self,
+        session: &AuthSession,
+        token_hash: &str,
+        signin_link_id: Option<&str>,
+    ) -> Result<()> {
         self.db
             .query(
-                "INSERT INTO auth_sessions (id, user_id, token_hash, created_at, last_seen_at, expires_at, revoked_at, signed_in_at) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO auth_sessions (id, user_id, token_hash, created_at, last_seen_at, expires_at, revoked_at, signed_in_at, signin_link_id) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(session.id.clone())
             .bind(session.user_id.clone())
@@ -681,6 +728,7 @@ impl Store {
             .bind(session.expires_at.0)
             .bind(session.revoked_at.map(|t| t.0))
             .bind(session.signed_in_at.0)
+            .bind(signin_link_id.map(str::to_string))
             .execute(&self.db)
             .await?;
         Ok(())
@@ -733,6 +781,26 @@ impl Store {
             .fetch_optional(&self.db)
             .await?;
         Ok(row.is_some())
+    }
+
+    /// The user of session `id` when it is open at `now` (as
+    /// [`Store::session_open`]).
+    pub async fn session_owner(&self, id: &str, now: Timestamp) -> Result<Option<String>> {
+        let row = self
+            .db
+            .query(
+                "SELECT s.user_id FROM auth_sessions s JOIN users u ON u.id = s.user_id \
+                 WHERE s.id = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND u.disabled = ?",
+            )
+            .bind(id.to_string())
+            .bind(now.0)
+            .bind(false)
+            .fetch_optional(&self.db)
+            .await?;
+        Ok(match row {
+            Some(row) => Some(row.get("user_id")?),
+            None => None,
+        })
     }
 
     /// Marks session `id` revoked at `at`. Revoking an already revoked session
@@ -956,6 +1024,11 @@ impl Service {
     /// not disabled.
     pub async fn session_open(&self, id: &str) -> Result<bool> {
         self.store.session_open(id, (self.now)()).await
+    }
+
+    /// The user of session `id` when it is open.
+    pub async fn session_owner(&self, id: &str) -> Result<Option<String>> {
+        self.store.session_owner(id, (self.now)()).await
     }
 
     /// The store, for callers that need a read the service does not offer.
@@ -1254,6 +1327,17 @@ impl Service {
         user_id: &str,
         ttl: crate::timestamp::Duration,
     ) -> Result<NewSession> {
+        self.create_session_through(user_id, ttl, None).await
+    }
+
+    /// Like [`Service::create_session`], for a sign-in through the outside
+    /// account link `signin_link_id` when it is set.
+    pub async fn create_session_through(
+        &self,
+        user_id: &str,
+        ttl: crate::timestamp::Duration,
+        signin_link_id: Option<&str>,
+    ) -> Result<NewSession> {
         let token = URL_SAFE_NO_PAD.encode(random::bytes::<TOKEN_BYTES>());
         let id = random::hex(SESSION_ID_BYTES);
         let now = (self.now)();
@@ -1267,7 +1351,7 @@ impl Service {
             signed_in_at: now,
         };
         self.store
-            .create_session(&session, &hash_token(&token))
+            .create_session(&session, &hash_token(&token), signin_link_id)
             .await?;
         Ok(NewSession { token, session })
     }
@@ -1348,6 +1432,16 @@ impl Service {
         self.evict_session(id);
         self.announce(SessionEnd::Session(id.to_string()));
         result
+    }
+
+    /// Drops sessions revoked in a transaction (see
+    /// [`revoke_link_sessions_on`]) from the cache and announces their end,
+    /// once that transaction committed.
+    pub fn sessions_ended(&self, ids: Vec<String>) {
+        for id in ids {
+            self.evict_session(&id);
+            self.announce(SessionEnd::Session(id));
+        }
     }
 
     /// Revokes every session of `user_id` that is still open.
@@ -1461,3 +1555,53 @@ pub fn hash_token(token: &str) -> String {
 
 #[cfg(test)]
 mod tests;
+
+/// Revokes at `at`, in `tx`, the open sessions that signed in through any of
+/// the outside account links `link_ids`, and answers their ids. The caller
+/// deletes the links in the same transaction and, after it commits, ends
+/// the sessions with [`Service::sessions_ended`].
+pub async fn revoke_link_sessions_on(
+    tx: &mut db::Tx,
+    link_ids: &[String],
+    at: Timestamp,
+) -> std::result::Result<Vec<String>, db::Error> {
+    if link_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let marks = vec!["?"; link_ids.len()].join(", ");
+    let mut select = tx.query(&format!(
+        "SELECT id FROM auth_sessions WHERE signin_link_id IN ({marks}) AND revoked_at IS NULL"
+    ));
+    for id in link_ids {
+        select = select.bind(id.clone());
+    }
+    let ids = tx
+        .fetch_all(select)
+        .await?
+        .iter()
+        .map(|row| row.get("id"))
+        .collect::<std::result::Result<Vec<String>, _>>()?;
+    let mut update = tx
+        .query(&format!(
+            "UPDATE auth_sessions SET revoked_at = ? \
+             WHERE signin_link_id IN ({marks}) AND revoked_at IS NULL"
+        ))
+        .bind(at.0);
+    for id in link_ids {
+        update = update.bind(id.clone());
+    }
+    tx.execute(update).await?;
+    Ok(ids)
+}
+
+/// Clears, in `tx`, the link of sessions that signed in through link
+/// `link_id`, which the caller deletes while keeping those sessions open: no
+/// session points at a link that is gone.
+pub async fn forget_link_on(tx: &mut db::Tx, link_id: &str) -> std::result::Result<(), db::Error> {
+    tx.execute(
+        tx.query("UPDATE auth_sessions SET signin_link_id = NULL WHERE signin_link_id = ?")
+            .bind(link_id.to_string()),
+    )
+    .await?;
+    Ok(())
+}

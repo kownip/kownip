@@ -53,7 +53,7 @@ codes! {
     InvalidClientField = "invalid_client_field", BAD_REQUEST, "A client field is invalid; the message names it.";
     InvalidCollectionId = "invalid_collection_id", BAD_REQUEST, "The collection filter is too long.";
     InvalidCursor = "invalid_cursor", BAD_REQUEST, "The pagination cursor is malformed.";
-    InvalidDependents = "invalid_dependents", BAD_REQUEST, "The `dependents` value is not `keep` or `redownload`.";
+    InvalidDependents = "invalid_dependents", BAD_REQUEST, "The `dependents` value is not one the route allows (`keep` or `redownload`; `remove` for a sign-in provider).";
     InvalidDownloadClient = "invalid_download_client", BAD_REQUEST, "The download client settings are invalid.";
     InvalidEmail = "invalid_email", BAD_REQUEST, "The email address is not valid.";
     InvalidFormat = "invalid_format", BAD_REQUEST, "The custom format is invalid.";
@@ -81,6 +81,7 @@ codes! {
     InvalidPreferences = "invalid_preferences", BAD_REQUEST, "The preferences document is invalid.";
     InvalidPriority = "invalid_priority", BAD_REQUEST, "The priority is not one of the allowed values.";
     InvalidProfile = "invalid_profile", BAD_REQUEST, "The quality profile is invalid.";
+    InvalidProviderField = "invalid_provider_field", BAD_REQUEST, "A sign-in provider field is invalid; `details.field` names it and the message says why.";
     InvalidQuality = "invalid_quality", BAD_REQUEST, "The quality definition is invalid.";
     InvalidQuery = "invalid_query", BAD_REQUEST, "The search query is invalid.";
     InvalidQueryString = "invalid_query_string", BAD_REQUEST, "The query string is malformed.";
@@ -130,7 +131,8 @@ codes! {
     OnlineSearchDisabled = "online_search_disabled", FORBIDDEN, "Online search is turned off for users.";
     PasswordSigninOff = "password_signin_off", FORBIDDEN, "Password sign-in is off. Sign in with a passkey or a one-time code.";
     PermissionDenied = "permission_denied", FORBIDDEN, "The server may not read the path.";
-    RecentSignInRequired = "recent_sign_in_required", FORBIDDEN, "The action (adding a passkey, creating a user, an access key or a login code, making a user an admin, setting a password, changing or verifying an email, changing a setting that controls access, adding or changing an app or its secrets) needs a sign-in in the last 10 minutes; confirm with POST /api/v1/auth/reauthenticate and retry.";
+    PublicUrlMismatch = "public_url_mismatch", FORBIDDEN, "Outside sign-ins start only from a page on KOWNIP_SERVER_PUBLIC_URL; `details.public_url` names it.";
+    RecentSignInRequired = "recent_sign_in_required", FORBIDDEN, "The action (adding a passkey, creating a user, an access key or a login code, making a user an admin, setting a password, changing or verifying an email, changing a setting that controls access, adding or changing an app or its secrets, linking an outside account, changing a sign-in provider, approving or refusing a waiting account, unlinking a user's outside account) needs a sign-in in the last 10 minutes; confirm with POST /api/v1/auth/reauthenticate and retry.";
     // 404
     FileNotFound = "file_not_found", NOT_FOUND, "The file does not belong to the item.";
     NoPreference = "no_preference", NOT_FOUND, "Nothing is stored for the preference.";
@@ -155,6 +157,8 @@ codes! {
     HistoryNotFailable = "history_not_failable", CONFLICT, "Only a grabbed or imported history row of a download can be marked failed.";
     IndexerLimitReached = "indexer_limit_reached", CONFLICT, "The indexer's grab limit is used up, or it said its download limit is reached; `details.until` says when it frees up.";
     IndexerNameTaken = "indexer_name_taken", CONFLICT, "Another indexer has that name.";
+    IssuerHasLinks = "issuer_has_links", CONFLICT, "People have linked accounts from the issuer, so it cannot change; add a new provider instead.";
+    IssuerTaken = "issuer_taken", CONFLICT, "Another sign-in provider uses the issuer.";
     JobInactive = "job_inactive", CONFLICT, "The task's job was canceled or failed.";
     LastAdmin = "last_admin", CONFLICT, "The change would leave no enabled administrator.";
     LastSignInMethod = "last_sign_in_method", CONFLICT, "The change would leave the account with no way to sign in.";
@@ -177,11 +181,15 @@ codes! {
     PauseUnsupported = "pause_unsupported", CONFLICT, "The download client cannot pause or resume the download, or it was deleted.";
     PathMappingTaken = "path_mapping_taken", CONFLICT, "Another mapping has that host and remote folder.";
     ProfileNameTaken = "profile_name_taken", CONFLICT, "Another profile has that name.";
+    ProviderHasDependents = "provider_has_dependents", CONFLICT, "People can sign in only with this provider; `details.count` says how many. Retry with `?dependents=remove`.";
+    ProviderLabelTaken = "provider_label_taken", CONFLICT, "Another sign-in provider has the label.";
+    PublicUrlRequired = "public_url_required", CONFLICT, "Outside sign-in needs KOWNIP_SERVER_PUBLIC_URL: the provider sends people back to it.";
     RequestExists = "request_exists", CONFLICT, "The film already has an open request in that library; `details.request_id` names it.";
     RequestState = "request_state", CONFLICT, "The request is not in a state that allows this.";
     RoleNameTaken = "role_name_taken", CONFLICT, "Another role has that name.";
     RoleRestrictsClient = "role_restricts_client", CONFLICT, "The role is the last one an app lets sign in; remove it from the app first.";
     ReauthenticationRequired = "reauthentication_required", CONFLICT, "The app asked the user to sign in again; sign in and retry.";
+    SigninProviderOff = "signin_provider_off", CONFLICT, "The sign-in provider is turned off.";
     TooManySecrets = "too_many_secrets", CONFLICT, "The client keeps the most secrets allowed.";
     UsernameTaken = "username_taken", CONFLICT, "Another user has that username.";
     UserInRoom = "user_in_room", CONFLICT, "The user is already in a Lounge Room.";
@@ -207,9 +215,11 @@ codes! {
     DownloadClientError = "download_client_error", BAD_GATEWAY, "The download client failed or could not be reached.";
     IndexerError = "indexer_error", BAD_GATEWAY, "The indexer failed or could not be reached.";
     ProviderError = "provider_error", BAD_GATEWAY, "No metadata provider answered.";
+    SigninProviderUnreachable = "signin_provider_unreachable", BAD_GATEWAY, "The sign-in provider could not be used; `details.class` says why.";
     // 503
     NoProviders = "no_providers", SERVICE_UNAVAILABLE, "No metadata provider is configured.";
     Preparing = "preparing", SERVICE_UNAVAILABLE, "The file is being prepared for its first play; retry after Retry-After.";
+    SigninBusy = "signin_busy", SERVICE_UNAVAILABLE, "Too many outside sign-ins are in progress; retry in a minute.";
     SourceUnavailable = "source_unavailable", SERVICE_UNAVAILABLE, "The file streams from a download source that is not available now; `details.reason` says why.";
     TranscodeBusy = "transcode_busy", SERVICE_UNAVAILABLE, "Transcoding is at capacity.";
     Unhealthy = "unhealthy", SERVICE_UNAVAILABLE, "The database is unreachable.";

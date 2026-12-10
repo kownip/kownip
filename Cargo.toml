@@ -75,6 +75,9 @@ unicode-normalization = "0.1"
 url = "2"
 webauthn-rs = { version = "0.6.2", default-features = false, features = ["conditional-ui"] }
 webauthn-rs-proto = "0.6.2"
+# Verifies the ID tokens of outside sign-in providers (accounts::external);
+# moss's own HTTP client does the fetches, so no client or TLS stack of its own.
+openidconnect = { version = "4", default-features = false }
 # Reads the HTTPS certificate's names and expiry (webauthn-rs uses it too).
 x509-parser = "0.18"
 
@@ -132,7 +135,6 @@ md-5 = "0.11"
 yencoding = "0.3"
 webauthn-authenticator-rs = { version = "0.6.2", default-features = false, features = ["softpasskey"] }
 tokio-tungstenite = "0.29"
-openidconnect = { version = "4", default-features = false }
 # Lets tests/, benches/ and examples/ use src/mock/ without a feature flag.
 moss = { path = ".", features = ["mock"] }
 jsonschema = { version = "0.65.0", default-features = false }

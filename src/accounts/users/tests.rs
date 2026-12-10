@@ -716,7 +716,7 @@ async fn counts_and_helpers() {
         signed_in_at: Timestamp(1_000),
     };
     store
-        .create_session(&session, &hash_token("token"))
+        .create_session(&session, &hash_token("token"), None)
         .await
         .expect("create session");
     let last_seen = store.last_seen_by_user().await.expect("last seen");
