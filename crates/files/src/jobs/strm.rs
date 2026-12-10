@@ -884,7 +884,7 @@ fn run_now(export: Arc<Export>, scheduler: Arc<Scheduler>) -> moss_jobs::schedul
         Box::pin(async move {
             if !export.settings().enabled {
                 return Err(RunError::Off(
-                    moss_platform::api::ErrorCode::ExportOff,
+                    moss_platform::api::codes::EXPORT_OFF,
                     "the .strm export is off; turn on KOWNIP_EXPORT_STRM_ENABLED first".to_string(),
                 ));
             }

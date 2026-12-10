@@ -188,9 +188,9 @@ mod tests {
 
     #[test]
     fn check_reports_the_field() {
-        let e = check(ErrorCode::InvalidIndexer, "tags", &tags(&["a b"])).unwrap_err();
+        let e = check(api::codes::INVALID_INDEXER, "tags", &tags(&["a b"])).unwrap_err();
         assert_eq!(e.status, http::StatusCode::BAD_REQUEST);
-        assert_eq!(e.code, ErrorCode::InvalidIndexer);
+        assert_eq!(e.code, api::codes::INVALID_INDEXER);
         let details: serde_json::Value =
             serde_json::from_str(e.details.as_ref().unwrap().get()).unwrap();
         assert_eq!(details["field"], "tags");

@@ -273,7 +273,7 @@ impl Handler {
     pub(crate) fn rate_limited() -> Failure {
         Failure::Api(
             api::error(
-                api::ErrorCode::RateLimited,
+                api::codes::RATE_LIMITED,
                 "too many wrong codes, try again later",
             )
             .with_retry_after(CODE_WINDOW.as_secs() as i64),
@@ -307,15 +307,15 @@ async fn create(
         .await
         .map_err(|e| match e {
             CreateError::UserInRoom => Failure::Api(api::conflict(
-                api::ErrorCode::UserInRoom,
+                api::codes::USER_IN_ROOM,
                 "you are already in a lounge room",
             )),
             CreateError::NoFile => Failure::Api(api::error(
-                api::ErrorCode::NoFile,
+                api::codes::NO_FILE,
                 "the item has no playable file",
             )),
             CreateError::BadName(why) => Failure::Api(api::error(
-                api::ErrorCode::BadName,
+                api::codes::BAD_NAME,
                 format!("bad room name: {why}"),
             )),
             CreateError::Store(e) => Failure::internal(e),

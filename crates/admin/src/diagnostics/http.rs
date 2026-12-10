@@ -136,7 +136,7 @@ async fn get_file(
             "tail",
             1,
             MAX_TAIL_LINES,
-            ErrorCode::InvalidLimit,
+            api::codes::INVALID_LIMIT,
         )?),
     };
     let download = query.get("download") == Some("1");
@@ -171,7 +171,7 @@ async fn report(State(h): State<Arc<Handler>>, request: Request) -> Result<Respo
     let job_id = parse_id(&query, "job")?;
     if request_id.is_none() && job_id.is_none() {
         return Err(Invalid::new("request_id", Expected::String, Got::Missing)
-            .error(ErrorCode::InvalidReport, "pass request_id, job or both")
+            .error(api::codes::INVALID_REPORT, "pass request_id, job or both")
             .into());
     }
     let report = h.svc.report(&Target { request_id, job_id }).await?;
@@ -238,7 +238,7 @@ pub fn parse_filter(query: &Query) -> Result<read::Filter, Failure> {
             _ => {
                 return Err(Invalid::new("level", Expected::OneOf, Got::Unknown)
                     .allowed(["trace", "debug", "info", "warn", "error"])
-                    .error(ErrorCode::InvalidLevel, "level is not a log level")
+                    .error(api::codes::INVALID_LEVEL, "level is not a log level")
                     .into())
             }
         });
@@ -252,7 +252,7 @@ pub fn parse_filter(query: &Query) -> Result<read::Filter, Failure> {
                 return Err(Invalid::new("priority", Expected::OneOf, Got::Unknown)
                     .allowed(["low", "normal", "high"])
                     .error(
-                        ErrorCode::InvalidPriority,
+                        api::codes::INVALID_PRIORITY,
                         "priority is not low, normal or high",
                     )
                     .into())
@@ -270,13 +270,13 @@ pub fn parse_filter(query: &Query) -> Result<read::Filter, Failure> {
         if text.chars().count() > MAX_TEXT {
             return Err(Invalid::new("q", Expected::String, Got::TooLong)
                 .max(MAX_TEXT)
-                .error(ErrorCode::InvalidQuery, "q is too long")
+                .error(api::codes::INVALID_QUERY, "q is too long")
                 .into());
         }
         // A text search scans rows: it needs a time window.
         if filter.from_ms.is_none() {
             return Err(Invalid::new("from", Expected::Time, Got::Missing)
-                .error(ErrorCode::InvalidTime, "a text search needs from")
+                .error(api::codes::INVALID_TIME, "a text search needs from")
                 .into());
         }
         filter.text = Some(text.to_string());
@@ -288,7 +288,7 @@ pub fn parse_filter(query: &Query) -> Result<read::Filter, Failure> {
         }
     }
     if let Some(raw) = value("limit") {
-        filter.limit = parse_int(raw, "limit", 1, read::MAX_LIMIT, ErrorCode::InvalidLimit)?;
+        filter.limit = parse_int(raw, "limit", 1, read::MAX_LIMIT, api::codes::INVALID_LIMIT)?;
     }
     Ok(filter)
 }
@@ -297,7 +297,7 @@ fn parse_time(raw: &str, field: &'static str) -> Result<i64, Failure> {
     Timestamp::parse_rfc3339(raw).map(|t| t.0).ok_or_else(|| {
         Invalid::new(field, Expected::Time, Got::Malformed)
             .error(
-                ErrorCode::InvalidTime,
+                api::codes::INVALID_TIME,
                 format!("{field} is not an RFC 3339 time"),
             )
             .into()
@@ -331,7 +331,7 @@ fn parse_id(query: &Query, field: &'static str) -> Result<Option<String>, Failur
     if raw.len() > MAX_ID || !plain {
         return Err(Invalid::new(field, Expected::String, Got::Invalid)
             .max(MAX_ID)
-            .error(ErrorCode::InvalidId, format!("{field} is not a valid id"))
+            .error(api::codes::INVALID_ID, format!("{field} is not a valid id"))
             .into());
     }
     Ok(Some(raw.to_string()))

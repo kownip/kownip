@@ -250,7 +250,7 @@ pub(super) async fn logs(
                     )
                     .min(0)
                     .error(
-                        api::ErrorCode::InvalidLastEventId,
+                        api::codes::INVALID_LAST_EVENT_ID,
                         "Last-Event-ID must be a non-negative integer",
                     ),
                 )
@@ -329,7 +329,7 @@ fn parse_after(raw: &str) -> Result<i64, Failure> {
             api::Invalid::new("after", api::Expected::Integer, api::Got::of_integer(raw))
                 .min(0)
                 .error(
-                    api::ErrorCode::InvalidAfter,
+                    api::codes::INVALID_AFTER,
                     "after must be a non-negative integer",
                 )
                 .into(),
@@ -347,7 +347,7 @@ fn parse_log_limit(raw: &str) -> Result<i64, Failure> {
             api::Invalid::new("limit", api::Expected::Integer, api::Got::of_integer(raw))
                 .range(1, MAX_LOG_LIMIT)
                 .error(
-                    api::ErrorCode::InvalidLimit,
+                    api::codes::INVALID_LIMIT,
                     format!("limit must be between 1 and {MAX_LOG_LIMIT}"),
                 )
                 .into(),

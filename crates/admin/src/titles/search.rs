@@ -19,7 +19,7 @@ use super::{not_found, Handler};
 use crate::acquisition::{grab_failure, grab_view, release_search_response, GrabView};
 use crate::jobsapi::StartedJson;
 use moss_acquisition::titles::{Error, OutcomeKind, Reason, TitleKind};
-use moss_platform::api::{self, ErrorCode, Failure};
+use moss_platform::api::{self, Failure};
 use moss_platform::identity::CurrentUser;
 
 /// What `POST /admin/episodes/{id}/search` answers.
@@ -37,7 +37,7 @@ fn search_failure<'a>(kind: &'static str, id: &'a str) -> impl Fn(Error) -> Fail
     move |e| match e {
         Error::NotFound => not_found(kind, id),
         Error::NoProfile => api::conflict(
-            ErrorCode::NoProfile,
+            api::codes::NO_PROFILE,
             "no quality profile exists to judge releases; create one first",
         )
         .into(),
@@ -48,7 +48,7 @@ fn search_failure<'a>(kind: &'static str, id: &'a str) -> impl Fn(Error) -> Fail
 
 fn no_search() -> Failure {
     api::Error::new(
-        ErrorCode::NotImplemented,
+        api::codes::NOT_IMPLEMENTED,
         "title searches are not configured on this server",
     )
     .into()

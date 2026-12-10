@@ -47,7 +47,7 @@ use serde_json::json;
 
 use self::store::{Change, Dates, Error, Kind, Preset, Settings, Store, EPISODE_ORDERS, PRESETS};
 use moss_acquisition::titles::{MINIMUM_AVAILABILITY, MONITOR_NEW_SEASONS, SERIES_TYPES};
-use moss_platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Level};
+use moss_platform::api::{self, Expected, Failure, Got, Invalid, Level};
 use moss_platform::identity::CurrentUser;
 use moss_platform::timestamp::{Timestamp, DAY};
 
@@ -159,7 +159,7 @@ fn check_enum(
             Err(Invalid::new(field, Expected::OneOf, Got::Unknown)
                 .allowed(allowed.iter().copied())
                 .error(
-                    ErrorCode::InvalidRequest,
+                    api::codes::INVALID_REQUEST,
                     format!("{field} must be one of {}", allowed.join(", ")),
                 )
                 .into())
@@ -501,7 +501,7 @@ async fn patch_settings(
         .await
         .map_err(store_error(kind.resource(), &id))?;
     if let Some(tags) = &common.tags {
-        let tags = moss_acquisition::tags::check(ErrorCode::InvalidRequest, "tags", tags)?;
+        let tags = moss_acquisition::tags::check(api::codes::INVALID_REQUEST, "tags", tags)?;
         if tags != current.tags {
             change.tags = Some(tags);
         }
@@ -512,7 +512,7 @@ async fn patch_settings(
             Some("") => {
                 return Err(Invalid::new("profile_id", Expected::String, Got::Missing)
                     .error(
-                        ErrorCode::InvalidRequest,
+                        api::codes::INVALID_REQUEST,
                         "profile_id is a profile id, or null for the library default",
                     )
                     .into())
@@ -521,7 +521,10 @@ async fn patch_settings(
                 let exists = h.store.profile_exists(p).await.map_err(Failure::internal)?;
                 if !exists {
                     return Err(Invalid::new("profile_id", Expected::String, Got::Unknown)
-                        .error(ErrorCode::InvalidRequest, "no quality profile has that id")
+                        .error(
+                            api::codes::INVALID_REQUEST,
+                            "no quality profile has that id",
+                        )
                         .into());
                 }
             }
@@ -592,7 +595,7 @@ async fn apply_preset(
         return Err(Invalid::new("preset", Expected::OneOf, got)
             .allowed(PRESETS.iter().copied())
             .error(
-                ErrorCode::InvalidRequest,
+                api::codes::INVALID_REQUEST,
                 format!("preset must be one of {}", PRESETS.join(", ")),
             )
             .into());
@@ -672,7 +675,7 @@ async fn put_episodes(
         return Err(Invalid::new("ids", Expected::List, got)
             .range(1, MAX_BULK_EPISODES)
             .error(
-                ErrorCode::InvalidRequest,
+                api::codes::INVALID_REQUEST,
                 format!("ids must hold 1 to {MAX_BULK_EPISODES} episode ids"),
             )
             .into());
@@ -684,7 +687,7 @@ async fn put_episodes(
         .map_err(|e| -> Failure {
             match e {
                 Error::UnknownEpisodes(unknown) => api::bad_request(
-                    ErrorCode::InvalidRequest,
+                    api::codes::INVALID_REQUEST,
                     format!("no episode has the id {}", unknown.join(", ")),
                 )
                 .with_details(json!({
@@ -703,7 +706,7 @@ async fn put_episodes(
 fn missing_monitored() -> Failure {
     Invalid::new("monitored", Expected::OneOf, Got::Missing)
         .allowed(["true", "false"])
-        .error(ErrorCode::InvalidRequest, "monitored is required")
+        .error(api::codes::INVALID_REQUEST, "monitored is required")
         .into()
 }
 

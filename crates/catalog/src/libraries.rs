@@ -187,7 +187,7 @@ impl Handler {
                 return Err(api::Invalid::new("kind", api::Expected::OneOf, got)
                     .allowed([KIND_MOVIES, KIND_SHOWS])
                     .error(
-                        api::ErrorCode::InvalidKind,
+                        api::codes::INVALID_KIND,
                         format!("kind must be {KIND_MOVIES:?} or {KIND_SHOWS:?}"),
                     )
                     .into());
@@ -212,7 +212,7 @@ impl Handler {
             return Err(
                 api::Invalid::new("root_path", api::Expected::AbsolutePath, got)
                     .error(
-                        api::ErrorCode::InvalidRootPath,
+                        api::codes::INVALID_ROOT_PATH,
                         "root_path must be an absolute path",
                     )
                     .into(),
@@ -228,7 +228,7 @@ impl Handler {
                     api::Got::Invalid,
                 )
                 .error(
-                    api::ErrorCode::InvalidRootPath,
+                    api::codes::INVALID_ROOT_PATH,
                     "root_path is not an existing directory",
                 )
                 .into())
@@ -244,7 +244,7 @@ impl Handler {
             if library.root_path == root {
                 return Err(Failure::Api(
                     api::conflict(
-                        api::ErrorCode::LibraryExists,
+                        api::codes::LIBRARY_EXISTS,
                         format!("library {:?} already uses this root_path", library.name),
                     )
                     .with_details(serde_json::json!({"library_id": library.id})),
@@ -277,7 +277,7 @@ impl Handler {
                 return Err(api::not_found(name, id, format!("{name} not found")).into())
             }
             Err(RemoveError::NotWritable) => return Err(api::error(
-                api::ErrorCode::FilesNotWritable,
+                api::codes::FILES_NOT_WRITABLE,
                 "the server cannot write to the library's folder, so it cannot delete its files",
             )
             .into()),
@@ -288,7 +288,7 @@ impl Handler {
                     .map(|f| serde_json::json!({ "path": f.path, "reason": f.reason }))
                     .collect();
                 return Err(api::error(
-                    api::ErrorCode::FilesNotDeleted,
+                    api::codes::FILES_NOT_DELETED,
                     format!(
                         "{} of the {name}'s paths could not be deleted; the {name} is kept",
                         failed.len()
@@ -417,7 +417,7 @@ async fn patch(
                     "lounge_sharing",
                 ])
                 .error(
-                    api::ErrorCode::EmptyPatch,
+                    api::codes::EMPTY_PATCH,
                     "patch must set name, scan_schedule, auto_metadata or lounge_sharing",
                 )
                 .into(),
@@ -468,7 +468,7 @@ async fn delete(
 ) -> R<Response> {
     if !h.delete_configured {
         return Err(api::error(
-            api::ErrorCode::NotImplemented,
+            api::codes::NOT_IMPLEMENTED,
             "deleting libraries is not configured",
         )
         .into());
@@ -483,14 +483,14 @@ async fn delete(
     let delete_files = query_has_true(request.uri().query().unwrap_or(""), "delete_files");
     if delete_files && !safe_root(&library.root_path) {
         return Err(api::error(
-            api::ErrorCode::UnsafeRoot,
+            api::codes::UNSAFE_ROOT,
             "files are only deleted from a folder at least one level below the top of the disk",
         )
         .into());
     }
     if delete_files && !can_delete_files(&library.root_path) {
         return Err(api::error(
-            api::ErrorCode::FilesNotWritable,
+            api::codes::FILES_NOT_WRITABLE,
             "the server cannot write to the library's folder, so it cannot delete its files",
         )
         .into());
@@ -498,7 +498,7 @@ async fn delete(
     if let Some(busy) = &h.busy {
         if busy.busy(&id).await {
             return Err(api::conflict(
-                api::ErrorCode::LibraryBusy,
+                api::codes::LIBRARY_BUSY,
                 "a scan or metadata refresh is queued, running or paused",
             )
             .into());
@@ -558,7 +558,7 @@ fn bool_param(query: &api::Query, name: &'static str, default: bool) -> R<bool> 
             api::Invalid::new(name, api::Expected::OneOf, api::Got::Unknown)
                 .allowed(["true", "false"])
                 .error(
-                    api::ErrorCode::InvalidQueryString,
+                    api::codes::INVALID_QUERY_STRING,
                     format!("{name} must be true or false"),
                 )
                 .into(),
@@ -571,7 +571,7 @@ fn bool_param(query: &api::Query, name: &'static str, default: bool) -> R<bool> 
 fn resolve_schedule(text: Option<&str>, seconds: Option<i64>) -> R<Option<Schedule>> {
     if let Some(text) = text {
         return Schedule::parse(text, true).map(Some).map_err(|message| {
-            api::bad_request(api::ErrorCode::InvalidScanSchedule, message).into()
+            api::bad_request(api::codes::INVALID_SCAN_SCHEDULE, message).into()
         });
     }
     let Some(seconds) = seconds else {
@@ -588,7 +588,7 @@ fn resolve_schedule(text: Option<&str>, seconds: Option<i64>) -> R<Option<Schedu
         api::Invalid::new("scan_interval_s", api::Expected::Integer, api::Got::OutOfRange)
             .range(MIN_SCAN_INTERVAL_S, MAX_SCAN_INTERVAL_S)
             .error(
-                api::ErrorCode::InvalidScanInterval,
+                api::codes::INVALID_SCAN_INTERVAL,
                 format!(
                     "scan_interval_s must be 0 (manual scans) or between {MIN_SCAN_INTERVAL_S} and {MAX_SCAN_INTERVAL_S} seconds"
                 ),
@@ -607,7 +607,7 @@ fn invalid_name(chars: usize) -> api::Error {
     api::Invalid::new("name", api::Expected::String, got)
         .range(1, MAX_NAME_LEN)
         .error(
-            api::ErrorCode::InvalidName,
+            api::codes::INVALID_NAME,
             format!("name is required and at most {MAX_NAME_LEN} characters"),
         )
 }
@@ -1007,7 +1007,7 @@ async fn import_preview(State(h): State<Arc<Handler>>, request: Request) -> R<Re
     if p.is_empty() {
         return Err(
             api::Invalid::new("path", api::Expected::AbsolutePath, api::Got::Missing)
-                .error(api::ErrorCode::InvalidPath, "path is required")
+                .error(api::codes::INVALID_PATH, "path is required")
                 .into(),
         );
     }
@@ -1123,7 +1123,7 @@ async fn import_libraries(State(h): State<Arc<Handler>>, request: Request) -> R<
         return Err(api::Invalid::new("items", api::Expected::List, got)
             .range(1, MAX_IMPORT_ITEMS)
             .error(
-                api::ErrorCode::InvalidItems,
+                api::codes::INVALID_ITEMS,
                 format!("items must hold 1 to {MAX_IMPORT_ITEMS} folders"),
             )
             .into());
@@ -1164,14 +1164,14 @@ async fn import_libraries(State(h): State<Arc<Handler>>, request: Request) -> R<
                             "libraries: import create"
                         );
                         (
-                            api::ErrorCode::Internal.as_str(),
+                            api::codes::INTERNAL.as_str(),
                             "could not create the library".to_string(),
                             true,
                         )
                     }
                 };
                 let _ = internal;
-                result.status = if code == api::ErrorCode::LibraryExists.as_str() {
+                result.status = if code == api::codes::LIBRARY_EXISTS.as_str() {
                     IMPORT_EXISTS.to_string()
                 } else {
                     IMPORT_FAILED.to_string()

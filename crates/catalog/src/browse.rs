@@ -604,7 +604,7 @@ async fn get_row(
                 api::Invalid::new("sort", api::Expected::OneOf, api::Got::Unknown)
                     .allowed([template.sort.as_str()])
                     .error(
-                        api::ErrorCode::InvalidSort,
+                        api::codes::INVALID_SORT,
                         format!(
                             "row {} is sorted by {}",
                             template.id,
@@ -949,7 +949,7 @@ async fn get_season(
     let Ok(number) = number.parse::<i64>() else {
         return Err(
             api::Invalid::new("number", api::Expected::Integer, api::Got::NotANumber)
-                .error(api::ErrorCode::InvalidSeason, "season must be a number")
+                .error(api::codes::INVALID_SEASON, "season must be a number")
                 .into(),
         );
     };
@@ -1045,7 +1045,7 @@ async fn list_series_episodes(
         None | Some("") => None,
         Some(raw) => Some(raw.parse::<i64>().map_err(|_| -> Failure {
             api::Invalid::new("season", api::Expected::Integer, api::Got::NotANumber)
-                .error(api::ErrorCode::InvalidSeason, "season must be a number")
+                .error(api::codes::INVALID_SEASON, "season must be a number")
                 .into()
         })?),
     };
@@ -1411,7 +1411,7 @@ async fn create_shortcut(
         .map_err(Failure::internal)?;
     if existing.len() >= MAX_SHORTCUTS {
         return Err(api::bad_request(
-            api::ErrorCode::TooManyShortcuts,
+            api::codes::TOO_MANY_SHORTCUTS,
             format!("a user may keep at most {MAX_SHORTCUTS} shortcuts"),
         )
         .into());
@@ -1447,7 +1447,7 @@ async fn patch_shortcut(
             return Err(
                 api::Invalid::new("id", api::Expected::PathId, api::Got::Mismatch)
                     .error(
-                        api::ErrorCode::InvalidId,
+                        api::codes::INVALID_ID,
                         "the id in the body must match the path",
                     )
                     .into(),
@@ -2117,7 +2117,7 @@ fn decode_ratings(raw: &str) -> R<Vec<RatingJson>> {
     }
     let values: Vec<serde_json::Value> = serde_json::from_str(raw).map_err(|e| {
         Failure::internal(moss_platform::api::Error::new(
-            moss_platform::api::ErrorCode::Internal,
+            moss_platform::api::codes::INTERNAL,
             format!("browse: decode ratings: {e}"),
         ))
     })?;
@@ -2231,7 +2231,7 @@ fn parse_list_query(raw: &str, default_sort: TitleSort) -> R<ListQuery> {
                         "title",
                     ])
                     .error(
-                        api::ErrorCode::InvalidSort,
+                        api::codes::INVALID_SORT,
                         "sort must be added_desc, release_desc, rating_desc, \
                          episode_added_desc, episode_aired_desc or title",
                     )
@@ -2254,7 +2254,7 @@ fn parse_list_query(raw: &str, default_sort: TitleSort) -> R<ListQuery> {
             api::Invalid::new("q", api::Expected::String, api::Got::TooLong)
                 .max(MAX_QUERY_LEN)
                 .error(
-                    api::ErrorCode::InvalidQuery,
+                    api::codes::INVALID_QUERY,
                     format!("q must be at most {MAX_QUERY_LEN} characters"),
                 )
                 .into(),
@@ -2281,7 +2281,7 @@ fn parse_limit(raw: Option<&str>) -> R<i64> {
             api::Invalid::new("limit", api::Expected::Integer, api::Got::of_integer(raw))
                 .range(1, MAX_LIMIT)
                 .error(
-                    api::ErrorCode::InvalidLimit,
+                    api::codes::INVALID_LIMIT,
                     format!("limit must be between 1 and {MAX_LIMIT}"),
                 )
                 .into(),
@@ -2296,7 +2296,7 @@ fn parse_title_filter(raw: &str) -> R<TitleFilter> {
         return Err(
             api::Invalid::new("q", api::Expected::String, api::Got::Unknown)
                 .error(
-                    api::ErrorCode::InvalidQuery,
+                    api::codes::INVALID_QUERY,
                     "q is only accepted on a library's titles",
                 )
                 .into(),
@@ -2309,7 +2309,7 @@ fn parse_title_filter(raw: &str) -> R<TitleFilter> {
             return Err(
                 api::Invalid::new("kind", api::Expected::OneOf, api::Got::Unknown)
                     .allowed([TITLE_MOVIE, TITLE_SERIES])
-                    .error(api::ErrorCode::InvalidKind, "kind must be movie or series")
+                    .error(api::codes::INVALID_KIND, "kind must be movie or series")
                     .into(),
             );
         }
@@ -2320,7 +2320,7 @@ fn parse_title_filter(raw: &str) -> R<TitleFilter> {
             api::Invalid::new("library_id", api::Expected::List, api::Got::TooLong)
                 .max(MAX_LIBRARY_FILTER)
                 .error(
-                    api::ErrorCode::InvalidLibraryId,
+                    api::codes::INVALID_LIBRARY_ID,
                     format!("at most {MAX_LIBRARY_FILTER} library_id values"),
                 )
                 .into(),
@@ -2331,7 +2331,7 @@ fn parse_title_filter(raw: &str) -> R<TitleFilter> {
             return Err(
                 api::Invalid::new("library_id", api::Expected::String, api::Got::Missing)
                     .error(
-                        api::ErrorCode::InvalidLibraryId,
+                        api::codes::INVALID_LIBRARY_ID,
                         "library_id must not be empty",
                     )
                     .into(),
@@ -2346,10 +2346,7 @@ fn parse_title_filter(raw: &str) -> R<TitleFilter> {
             return Err(
                 api::Invalid::new("requested", api::Expected::OneOf, api::Got::Unknown)
                     .allowed(["true", "false"])
-                    .error(
-                        api::ErrorCode::InvalidQuery,
-                        "requested must be true or false",
-                    )
+                    .error(api::codes::INVALID_QUERY, "requested must be true or false")
                     .into(),
             );
         }
@@ -2365,21 +2362,18 @@ fn parse_title_filter(raw: &str) -> R<TitleFilter> {
                         api::Got::of_integer(raw_year),
                     )
                     .range(1, 9999)
-                    .error(
-                        api::ErrorCode::InvalidYear,
-                        "year must be a four-digit year",
-                    )
+                    .error(api::codes::INVALID_YEAR, "year must be a four-digit year")
                     .into())
                 }
             }
         }
     }
     for (name, code, value) in [
-        ("tag", api::ErrorCode::InvalidTag, query.get("tag")),
-        ("genre", api::ErrorCode::InvalidGenre, query.get("genre")),
+        ("tag", api::codes::INVALID_TAG, query.get("tag")),
+        ("genre", api::codes::INVALID_GENRE, query.get("genre")),
         (
             "collection_id",
-            api::ErrorCode::InvalidCollectionId,
+            api::codes::INVALID_COLLECTION_ID,
             query.get("collection_id"),
         ),
     ] {
@@ -2503,7 +2497,7 @@ fn check_shortcut(
                 return Err(api::Invalid::new("name", api::Expected::String, got)
                     .range(1, MAX_SHORTCUT_NAME)
                     .error(
-                        api::ErrorCode::InvalidName,
+                        api::codes::INVALID_NAME,
                         format!("name must be 1 to {MAX_SHORTCUT_NAME} characters"),
                     )
                     .into());
@@ -2546,7 +2540,7 @@ fn check_shortcut(
             )
             .range(0, MAX_POSITION)
             .error(
-                api::ErrorCode::InvalidPosition,
+                api::codes::INVALID_POSITION,
                 format!("position must be between 0 and {MAX_POSITION}"),
             )
             .into());

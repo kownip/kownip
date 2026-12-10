@@ -37,7 +37,7 @@ use super::requests::{
 use super::titles::{MINIMUM_AVAILABILITY, MONITOR_NEW_SEASONS, SERIES_TYPES};
 use moss_accounts::permissions::{self, REQUEST_ADVANCED};
 use moss_catalog::tables::TitleTable;
-use moss_platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Level};
+use moss_platform::api::{self, Expected, Failure, Got, Invalid, Level};
 use moss_platform::identity::{CurrentUser, User};
 use moss_platform::timestamp::Timestamp;
 
@@ -108,7 +108,7 @@ fn one_of(
         Some(v) => Err(Invalid::new(field, Expected::OneOf, Got::Unknown)
             .allowed(allowed.iter().copied())
             .error(
-                ErrorCode::InvalidRequest,
+                api::codes::INVALID_REQUEST,
                 format!("{field} {v:?} is not one of {}", allowed.join(", ")),
             )
             .into()),
@@ -222,7 +222,7 @@ fn view<'a>(r: &'a RequestRecord, names: &Names, searching: bool) -> RequestView
 
 fn invalid(field: &'static str, got: Got, message: impl Into<String>) -> Failure {
     Invalid::new(field, Expected::String, got)
-        .error(ErrorCode::InvalidRequest, message)
+        .error(api::codes::INVALID_REQUEST, message)
         .into()
 }
 
@@ -234,19 +234,19 @@ fn map_error(id: &str) -> impl Fn(RequestError) -> Failure + '_ {
         RequestError::Mismatch(m) => invalid("metadata_id", Got::Mismatch, m),
         RequestError::NotFound => api::not_found("request", id, "request not found").into(),
         RequestError::WrongState(s) => {
-            api::conflict(ErrorCode::RequestState, format!("the request is {s}"))
+            api::conflict(api::codes::REQUEST_STATE, format!("the request is {s}"))
                 .with_details(json!({ "state": s }))
                 .into()
         }
         RequestError::Invalid(field, m) => invalid(field, Got::Invalid, m),
         RequestError::FolderTaken(folder) => api::conflict(
-            ErrorCode::FolderTaken,
+            api::codes::FOLDER_TAKEN,
             format!("the library already holds a folder {folder:?} with other files"),
         )
         .with_details(json!({ "path": folder }))
         .into(),
         RequestError::Exists(request_id) => api::conflict(
-            ErrorCode::RequestExists,
+            api::codes::REQUEST_EXISTS,
             "the film already has an open request in that library",
         )
         .with_details(json!({ "request_id": request_id }))
@@ -708,7 +708,7 @@ async fn create(
     if let Some(field) = body.advanced_field() {
         if !h.advanced(&actor).await? {
             return Err(api::error(
-                ErrorCode::MissingPermission,
+                api::codes::MISSING_PERMISSION,
                 format!("{field} needs the {REQUEST_ADVANCED} permission"),
             )
             .with_details(json!({ "permission": REQUEST_ADVANCED, "field": field }))
@@ -742,7 +742,7 @@ async fn create(
                 };
                 return Err(Invalid::new("folder", Expected::String, got)
                     .range(1, moss_release::naming::folder::MAX_FOLDER_NAME)
-                    .error(ErrorCode::InvalidRequest, format!("folder: {problem}"))
+                    .error(api::codes::INVALID_REQUEST, format!("folder: {problem}"))
                     .into());
             }
             Some(folder)
@@ -750,7 +750,7 @@ async fn create(
     };
     let tags = match body.tags {
         None => Vec::new(),
-        Some(tags) => super::tags::check(ErrorCode::InvalidRequest, "tags", &tags)?,
+        Some(tags) => super::tags::check(api::codes::INVALID_REQUEST, "tags", &tags)?,
     };
     let options = TitleOptions {
         client_id: body
@@ -859,7 +859,7 @@ async fn list(
                 return Err(Invalid::new("state", Expected::OneOf, Got::Unknown)
                     .allowed(req_state::ALL)
                     .error(
-                        ErrorCode::InvalidState,
+                        api::codes::INVALID_STATE,
                         format!("state must be one of {}", req_state::ALL.join(", ")),
                     )
                     .into());
@@ -878,7 +878,7 @@ async fn list(
                     Invalid::new("limit", Expected::Integer, Got::of_integer(raw))
                         .min(1)
                         .error(
-                            ErrorCode::InvalidLimit,
+                            api::codes::INVALID_LIMIT,
                             "limit must be a whole number from 1",
                         )
                         .into(),

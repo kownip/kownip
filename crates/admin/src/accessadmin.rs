@@ -261,10 +261,7 @@ struct LibraryAccessBody {
 /// existing grants.
 fn missing(field: &'static str) -> Failure {
     api::Invalid::new(field, api::Expected::List, api::Got::Missing)
-        .error(
-            api::ErrorCode::InvalidAccess,
-            format!("{field} is required"),
-        )
+        .error(api::codes::INVALID_ACCESS, format!("{field} is required"))
         .into()
 }
 
@@ -276,18 +273,18 @@ fn map_error(error: access::Error) -> Failure {
             api::not_found(resource, id, "not found").into()
         }
         access::Error::NameTaken => api::conflict(
-            api::ErrorCode::RoleNameTaken,
+            api::codes::ROLE_NAME_TAKEN,
             "that role name is already in use",
         )
         .into(),
         access::Error::RoleRestrictsClient => api::conflict(
-            api::ErrorCode::RoleRestrictsClient,
+            api::codes::ROLE_RESTRICTS_CLIENT,
             "an app lets only this role sign in; remove the role from the app first",
         )
         .into(),
         access::Error::InvalidName(message) => {
             api::Invalid::new("name", api::Expected::String, api::Got::Invalid)
-                .error(api::ErrorCode::InvalidRole, message.clone())
+                .error(api::codes::INVALID_ROLE, message.clone())
                 .into()
         }
         _ => Failure::internal(error),

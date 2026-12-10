@@ -10,7 +10,7 @@ use serde::{Deserialize, Serialize};
 use super::{indexer_problem, protocol_key, Handler, Problem};
 use moss_acquisition::search::{Error as SearchError, Found, SearchInput, Searcher};
 use moss_download::indexer::Query;
-use moss_platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid};
+use moss_platform::api::{self, Expected, Failure, Got, Invalid};
 use moss_platform::timestamp::Timestamp;
 
 /// The longest title or query text.
@@ -164,7 +164,7 @@ fn release_body(f: &Found) -> ReleaseBody<'_> {
 
 fn query_error(field: &'static str, got: Got, message: &str) -> Failure {
     Invalid::new(field, Expected::String, got)
-        .error(ErrorCode::InvalidQuery, message)
+        .error(api::codes::INVALID_QUERY, message)
         .into()
 }
 
@@ -207,7 +207,7 @@ impl SearchBody {
                     Invalid::new("runtime_minutes", Expected::Integer, Got::OutOfRange)
                         .range(1, 1440)
                         .error(
-                            ErrorCode::InvalidQuery,
+                            api::codes::INVALID_QUERY,
                             "runtime_minutes runs from 1 to 1440",
                         )
                         .into(),
@@ -259,7 +259,7 @@ impl SearchBody {
                         Got::OutOfRange,
                     )
                     .range(1, i64::from(u32::MAX))
-                    .error(ErrorCode::InvalidQuery, "absolute_episode starts at 1")
+                    .error(api::codes::INVALID_QUERY, "absolute_episode starts at 1")
                     .into());
                 }
                 if self.episode.is_some() && self.season.is_none() {
@@ -288,7 +288,7 @@ impl SearchBody {
                 return Err(Invalid::new("kind", Expected::OneOf, got)
                     .allowed(["movie", "episode", "text"])
                     .error(
-                        ErrorCode::InvalidKind,
+                        api::codes::INVALID_KIND,
                         "kind must be one of movie, episode, text",
                     )
                     .into());

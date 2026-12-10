@@ -347,7 +347,7 @@ async fn search(
     if text.trim().is_empty() {
         return Err(
             api::Invalid::new("q", api::Expected::String, api::Got::Missing)
-                .error(api::ErrorCode::InvalidQuery, "q is required")
+                .error(api::codes::INVALID_QUERY, "q is required")
                 .into(),
         );
     }
@@ -356,7 +356,7 @@ async fn search(
             api::Invalid::new("q", api::Expected::String, api::Got::TooLong)
                 .max(MAX_QUERY_LEN)
                 .error(
-                    api::ErrorCode::InvalidQuery,
+                    api::codes::INVALID_QUERY,
                     format!("q must be at most {MAX_QUERY_LEN} characters"),
                 )
                 .into(),
@@ -375,7 +375,7 @@ async fn search(
                     )
                     .range(1, MAX_LIMIT)
                     .error(
-                        api::ErrorCode::InvalidLimit,
+                        api::codes::INVALID_LIMIT,
                         format!("limit must be between 1 and {MAX_LIMIT}"),
                     )
                     .into())

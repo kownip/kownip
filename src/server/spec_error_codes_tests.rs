@@ -1,8 +1,8 @@
 //! The spec's `ErrorCode` enum against the error code registry
-//! (moss_platform::api::ErrorCode). The spec belongs to this crate, so the test
+//! (moss_platform::api::codes). The spec belongs to this crate, so the test
 //! does too.
 
-use moss_platform::api::ErrorCode;
+use moss_platform::api::codes;
 
 /// The spec's `ErrorCode` schema as the registry generates it.
 fn error_code_schema() -> String {
@@ -14,7 +14,7 @@ fn error_code_schema() -> String {
     out.push_str("      description: |\n");
     out.push_str("        Every `error.code` the server sends, with the status it comes with.\n");
     out.push_str("        Generated from `src/platform/api/codes.rs`.\n\n");
-    for code in ErrorCode::ALL {
+    for code in codes::ALL {
         out.push_str(&format!(
             "        - `{}` ({}): {}\n",
             code.as_str(),
@@ -23,7 +23,7 @@ fn error_code_schema() -> String {
         ));
     }
     out.push_str("      enum:\n");
-    for code in ErrorCode::ALL {
+    for code in codes::ALL {
         out.push_str(&format!("        - {}\n", code.as_str()));
     }
     out.push_str(SPEC_END);
@@ -69,7 +69,7 @@ fn spec_error_codes_match_the_registry() {
         .iter()
         .map(|v| v.as_str().expect("a string code"))
         .collect();
-    let registry: Vec<&str> = ErrorCode::ALL.iter().map(|c| c.as_str()).collect();
+    let registry: Vec<&str> = codes::ALL.iter().map(|c| c.as_str()).collect();
     assert_eq!(listed, registry);
     assert_eq!(
         schemas["Error"]["properties"]["error"]["properties"]["code"]["$ref"].as_str(),

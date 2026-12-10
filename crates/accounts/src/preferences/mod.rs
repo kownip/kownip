@@ -344,7 +344,7 @@ fn known(key: &str) -> std::result::Result<(usize, Shape), api::Failure> {
     let key = resolve(key);
     spec(&key).ok_or_else(|| {
         api::Failure::Api(api::error(
-            api::ErrorCode::UnknownPreference,
+            api::codes::UNKNOWN_PREFERENCE,
             format!("no preference named {key:?}"),
         ))
     })
@@ -361,7 +361,7 @@ fn validate(value: &str, limit: usize, shape: Shape) -> std::result::Result<(), 
             api::Invalid::new("value", api::Expected::Object, api::Got::TooLong)
                 .max(limit)
                 .error(
-                    api::ErrorCode::InvalidPreference,
+                    api::codes::INVALID_PREFERENCE,
                     format!("value exceeds {limit} bytes"),
                 ),
         ));
@@ -372,7 +372,7 @@ fn validate(value: &str, limit: usize, shape: Shape) -> std::result::Result<(), 
         _ => {
             return Err(api::Failure::Api(
                 api::Invalid::new("value", api::Expected::Object, api::Got::Invalid).error(
-                    api::ErrorCode::InvalidPreference,
+                    api::codes::INVALID_PREFERENCE,
                     "value must be a JSON object",
                 ),
             ))
@@ -388,7 +388,7 @@ fn validate(value: &str, limit: usize, shape: Shape) -> std::result::Result<(), 
             api::Invalid::new("value.version", api::Expected::Integer, api::Got::Invalid)
                 .min(1)
                 .error(
-                    api::ErrorCode::InvalidPreference,
+                    api::codes::INVALID_PREFERENCE,
                     "value must have a whole-number version of at least 1",
                 ),
         ));
@@ -399,7 +399,7 @@ fn validate(value: &str, limit: usize, shape: Shape) -> std::result::Result<(), 
 /// A 400 `invalid_preference` for an empty or missing value.
 fn value_required() -> api::Error {
     api::Invalid::new("value", api::Expected::Object, api::Got::Missing)
-        .error(api::ErrorCode::InvalidPreference, "value is required")
+        .error(api::codes::INVALID_PREFERENCE, "value is required")
 }
 
 /// Removes insignificant whitespace from a JSON document, keeping key order and
@@ -461,7 +461,7 @@ impl Handler {
             Ok(entry) => entry,
             Err(Error::NotFound) => {
                 return Err(api::Failure::Api(api::error(
-                    api::ErrorCode::NoPreference,
+                    api::codes::NO_PREFERENCE,
                     format!("nothing stored for {key:?}"),
                 )))
             }
@@ -501,7 +501,7 @@ impl Handler {
                     api::Invalid::new("value", Expected::Object, Got::TooLong)
                         .max(MAX_USER_BYTES)
                         .error(
-                            api::ErrorCode::InvalidPreference,
+                            api::codes::INVALID_PREFERENCE,
                             format!(
                                 "the preferences of one user may hold {MAX_USER_BYTES} characters"
                             ),

@@ -215,7 +215,7 @@ fn client_failure(error: ClientError, id: &str) -> Failure {
                 _ => api::Expected::String,
             };
             api::Invalid::new(field, expected, api::Got::Invalid)
-                .error(api::ErrorCode::InvalidClientField, message)
+                .error(api::codes::INVALID_CLIENT_FIELD, message)
                 .into()
         }
         ClientError::NotFound => api::not_found("oidc_client", id, "no such client").into(),
@@ -223,12 +223,12 @@ fn client_failure(error: ClientError, id: &str) -> Failure {
             api::not_found("oidc_client_secret", "", "no such client secret").into()
         }
         ClientError::PublicClient => api::conflict(
-            api::ErrorCode::ClientIsPublic,
+            api::codes::CLIENT_IS_PUBLIC,
             "a public client has no secrets",
         )
         .into(),
         ClientError::TooManySecrets => api::conflict(
-            api::ErrorCode::TooManySecrets,
+            api::codes::TOO_MANY_SECRETS,
             "the client already has the most secrets allowed",
         )
         .into(),
@@ -444,7 +444,7 @@ fn published(signin: &SignIn, document: fn(&Provider) -> Value) -> Result<Respon
 async fn rotate(State(signin): State<Arc<SignIn>>) -> Result<Response, Failure> {
     let provider = signin.oidc().ok_or_else(|| {
         api::conflict(
-            api::ErrorCode::OidcUnavailable,
+            api::codes::OIDC_UNAVAILABLE,
             "OpenID Connect needs KOWNIP_SERVER_PUBLIC_URL set to an https address",
         )
     })?;

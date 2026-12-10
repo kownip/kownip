@@ -13,7 +13,7 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::diagnostics::{report, Diagnostics, Section, Target};
-use moss_platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid};
+use moss_platform::api::{self, Expected, Failure, Got, Invalid};
 use moss_platform::db::{Db, Row};
 use moss_platform::identity::User;
 use moss_platform::logs::read;
@@ -380,7 +380,7 @@ impl Store {
 
 fn db_failure(error: impl std::fmt::Display) -> Failure {
     Failure::internal(api::Error::new(
-        ErrorCode::Internal,
+        api::codes::INTERNAL,
         format!("issues: {error}"),
     ))
 }
@@ -426,20 +426,20 @@ impl Service {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'));
         if request_id.is_empty() {
             return Err(Invalid::new("request_id", Expected::String, Got::Missing)
-                .error(ErrorCode::InvalidId, "request_id is required")
+                .error(api::codes::INVALID_ID, "request_id is required")
                 .into());
         }
         if request_id.len() > MAX_ID || !plain {
             return Err(Invalid::new("request_id", Expected::String, Got::Invalid)
                 .max(MAX_ID)
-                .error(ErrorCode::InvalidId, "request_id is not a valid id")
+                .error(api::codes::INVALID_ID, "request_id is not a valid id")
                 .into());
         }
         let note = body.note.unwrap_or_default().trim().to_string();
         if note.chars().count() > MAX_NOTE_CHARS {
             return Err(Invalid::new("note", Expected::String, Got::TooLong)
                 .max(MAX_NOTE_CHARS)
-                .error(ErrorCode::InvalidNote, "note is too long")
+                .error(api::codes::INVALID_NOTE, "note is too long")
                 .into());
         }
         let client = body.client.unwrap_or_default();
@@ -455,7 +455,7 @@ impl Service {
             {
                 return Err(Invalid::new(field, Expected::String, Got::TooLong)
                     .max(MAX_CLIENT_CHARS)
-                    .error(ErrorCode::InvalidClient, format!("{field} is too long"))
+                    .error(api::codes::INVALID_CLIENT, format!("{field} is too long"))
                     .into());
             }
         }
@@ -463,7 +463,7 @@ impl Service {
         let now = Timestamp::now();
         if let Err(wait) = self.take_send(&user.id) {
             return Err(api::error(
-                ErrorCode::RateLimited,
+                api::codes::RATE_LIMITED,
                 "too many issues sent; wait before sending another",
             )
             .with_retry_after(wait)
@@ -528,7 +528,7 @@ impl Service {
                 .await?;
             if self.store.count(None).await? >= MAX_ISSUES {
                 return Err(api::error(
-                    ErrorCode::IssuesFull,
+                    api::codes::ISSUES_FULL,
                     "the issue list is full; an admin must resolve or delete issues first",
                 )
                 .into());

@@ -38,7 +38,7 @@ pub fn requested_width(raw: Option<&str>) -> Result<Option<u32>, Failure> {
     let bad = |got: api::Got| -> Failure {
         api::Invalid::new("w", api::Expected::Integer, got)
             .min(1)
-            .error(api::ErrorCode::InvalidWidth, "w must be a positive integer")
+            .error(api::codes::INVALID_WIDTH, "w must be a positive integer")
             .into()
     };
     if raw.is_empty() {

@@ -75,13 +75,13 @@ fn profile_response(status: StatusCode, stored: &StoredProfile) -> Response {
 fn map_error(error: Error) -> Failure {
     match error {
         Error::FormatNameTaken => api::conflict(
-            api::ErrorCode::FormatNameTaken,
+            api::codes::FORMAT_NAME_TAKEN,
             "another custom format already has that name",
         )
         .with_details(serde_json::json!({ "field": "name" }))
         .into(),
         Error::NameTaken => api::conflict(
-            api::ErrorCode::ProfileNameTaken,
+            api::codes::PROFILE_NAME_TAKEN,
             "another profile already has that name",
         )
         .with_details(serde_json::json!({ "field": "name" }))
@@ -255,7 +255,7 @@ async fn put_limits(
     limits.validate().map_err(|e| {
         Failure::from(
             api::Invalid::new("limits", api::Expected::Object, api::Got::Invalid)
-                .error(api::ErrorCode::InvalidSizeLimits, e.text()),
+                .error(api::codes::INVALID_SIZE_LIMITS, e.text()),
         )
     })?;
     // Limits equal to the built-in ones are stored as no change.
@@ -295,7 +295,7 @@ async fn put_title(
             api::Invalid::new("title", api::Expected::String, api::Got::TooLong)
                 .max(MAX_TITLE)
                 .error(
-                    api::ErrorCode::InvalidTitle,
+                    api::codes::INVALID_TITLE,
                     "a quality title has at most 100 characters",
                 ),
         ));
@@ -398,7 +398,7 @@ async fn read_profile(request: Request) -> Result<Profile, Failure> {
     let profile: Profile = api::decode_json(request).await?;
     profile.validate().map_err(|e| {
         Failure::from(
-            api::bad_request(api::ErrorCode::InvalidProfile, e.to_string()).with_details(
+            api::bad_request(api::codes::INVALID_PROFILE, e.to_string()).with_details(
                 match e.quality() {
                     Some(quality) => {
                         serde_json::json!({ "reason": e.code(), "quality": quality.key() })

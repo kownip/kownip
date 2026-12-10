@@ -251,7 +251,7 @@ fn parse_page(raw: &str) -> R<PageParams> {
                     )
                     .range(1, MAX_LIMIT)
                     .error(
-                        api::ErrorCode::InvalidLimit,
+                        api::codes::INVALID_LIMIT,
                         format!("limit must be between 1 and {MAX_LIMIT}"),
                     )
                     .into())
@@ -271,7 +271,7 @@ fn parse_page(raw: &str) -> R<PageParams> {
                     )
                     .range(1, MAX_MIN_ITEMS)
                     .error(
-                        api::ErrorCode::InvalidMinItems,
+                        api::codes::INVALID_MIN_ITEMS,
                         format!("min_items must be between 1 and {MAX_MIN_ITEMS}"),
                     )
                     .into())
@@ -294,7 +294,7 @@ fn decode(raw: &str) -> Option<String> {
 
 fn bad_query_string() -> Failure {
     api::bad_request(
-        api::ErrorCode::InvalidQueryString,
+        api::codes::INVALID_QUERY_STRING,
         "the query string is malformed",
     )
     .into()

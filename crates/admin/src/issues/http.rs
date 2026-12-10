@@ -11,7 +11,7 @@ use axum::response::Response;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
-use moss_platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Level, Query};
+use moss_platform::api::{self, Expected, Failure, Got, Invalid, Level, Query};
 use moss_platform::identity::CurrentUser;
 use moss_platform::timestamp::Timestamp;
 
@@ -78,7 +78,7 @@ async fn list(State(h): State<Arc<Handler>>, request: Request) -> Result<Respons
             return Err(Invalid::new("status", Expected::OneOf, Got::Unknown)
                 .allowed(["open", "resolved", "all"])
                 .error(
-                    ErrorCode::InvalidState,
+                    api::codes::INVALID_STATE,
                     "status is not open, resolved or all",
                 )
                 .into())
@@ -100,7 +100,7 @@ async fn list(State(h): State<Arc<Handler>>, request: Request) -> Result<Respons
                     Invalid::new("limit", Expected::Integer, Got::of_integer(raw))
                         .range(1, MAX_LIMIT)
                         .error(
-                            ErrorCode::InvalidLimit,
+                            api::codes::INVALID_LIMIT,
                             format!("limit must be between 1 and {MAX_LIMIT}"),
                         )
                         .into(),
@@ -146,7 +146,7 @@ async fn patch(
         Failure::from(
             Invalid::new("status", Expected::OneOf, Got::Unknown)
                 .allowed(["open", "resolved"])
-                .error(ErrorCode::InvalidState, "status is not open or resolved"),
+                .error(api::codes::INVALID_STATE, "status is not open or resolved"),
         )
     })?;
     if !h

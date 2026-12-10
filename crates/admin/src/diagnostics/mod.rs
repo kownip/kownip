@@ -356,5 +356,5 @@ pub fn files(dir: Option<&Path>) -> Vec<logs::LogFile> {
 }
 
 fn internal(message: String) -> Failure {
-    Failure::internal(api::Error::new(api::ErrorCode::Internal, message))
+    Failure::internal(api::Error::new(api::codes::INTERNAL, message))
 }

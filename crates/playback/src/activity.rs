@@ -546,7 +546,7 @@ fn parse_limit(raw: Option<&str>) -> Result<usize, Failure> {
             api::Invalid::new("limit", api::Expected::Integer, api::Got::of_integer(raw))
                 .range(1, RING_SIZE)
                 .error(
-                    api::ErrorCode::InvalidLimit,
+                    api::codes::INVALID_LIMIT,
                     format!("limit must be between 1 and {RING_SIZE}"),
                 )
                 .into(),

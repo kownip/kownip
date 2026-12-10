@@ -83,7 +83,7 @@ fn decode_component(raw: &str) -> Result<String, Failure> {
 /// `invalid_query_string`, as the browse decoder answers it.
 pub fn bad_query_string() -> Failure {
     bad_request(
-        super::ErrorCode::InvalidQueryString,
+        super::codes::INVALID_QUERY_STRING,
         "the query string is malformed",
     )
     .into()

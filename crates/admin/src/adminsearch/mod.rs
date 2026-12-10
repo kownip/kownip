@@ -176,7 +176,7 @@ async fn search(State(h): State<Arc<Handler>>, request: Request) -> Result<Respo
     if q.is_empty() {
         return Err(
             api::Invalid::new("q", api::Expected::String, api::Got::Missing)
-                .error(api::ErrorCode::InvalidQuery, "q is required")
+                .error(api::codes::INVALID_QUERY, "q is required")
                 .into(),
         );
     }
@@ -185,7 +185,7 @@ async fn search(State(h): State<Arc<Handler>>, request: Request) -> Result<Respo
             api::Invalid::new("q", api::Expected::String, api::Got::TooLong)
                 .max(MAX_QUERY_LEN)
                 .error(
-                    api::ErrorCode::InvalidQuery,
+                    api::codes::INVALID_QUERY,
                     format!("q must be at most {MAX_QUERY_LEN} characters"),
                 )
                 .into(),
@@ -204,7 +204,7 @@ async fn search(State(h): State<Arc<Handler>>, request: Request) -> Result<Respo
                     )
                     .range(1, MAX_LIMIT)
                     .error(
-                        api::ErrorCode::InvalidLimit,
+                        api::codes::INVALID_LIMIT,
                         format!("limit must be between 1 and {MAX_LIMIT}"),
                     )
                     .into())

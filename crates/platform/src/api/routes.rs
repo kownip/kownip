@@ -73,7 +73,7 @@ async fn require(State(level): State<Level>, request: Request, next: Next) -> Re
         (Level::Public, _) | (Level::User, Some(_)) => None,
         (Level::User | Level::Admin, None) => Some(identity::sign_in_required()),
         (Level::Admin, Some(user)) if !user.is_admin => Some(Failure::Api(super::error(
-            super::ErrorCode::Forbidden,
+            super::codes::FORBIDDEN,
             "administrator access required",
         ))),
         (Level::Admin, Some(_)) => None,

@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use moss_accounts::access;
 use moss_accounts::permissions;
 use moss_accounts::users::{self, User};
-use moss_platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Level, Query};
+use moss_platform::api::{self, Expected, Failure, Got, Invalid, Level, Query};
 use moss_platform::identity;
 use moss_platform::timestamp::Timestamp;
 
@@ -36,7 +36,7 @@ fn check_permissions(list: &[String]) -> Result<(), Failure> {
         Some(p) => Err(Invalid::new("permissions", Expected::OneOf, Got::Unknown)
             .allowed(permissions::ALL.iter().copied())
             .error(
-                ErrorCode::InvalidRequest,
+                api::codes::INVALID_REQUEST,
                 format!("{p:?} is not a permission"),
             )
             .into()),
@@ -63,7 +63,7 @@ impl Handler {
     /// Stores `list` as the permissions of `user_id`.
     async fn set_permissions(&self, user_id: &str, list: &[String]) -> Result<(), Failure> {
         let Some(store) = &self.permissions else {
-            return Err(api::error(ErrorCode::Internal, "permissions are not wired").into());
+            return Err(api::error(api::codes::INTERNAL, "permissions are not wired").into());
         };
         store.set(user_id, list).await.map_err(Failure::internal)
     }
@@ -121,7 +121,7 @@ async fn list(State(h): State<Arc<Handler>>, request: Request) -> Result<Respons
                 api::Invalid::new("limit", api::Expected::Integer, got)
                     .range(1, MAX_LIMIT)
                     .error(
-                        api::ErrorCode::InvalidLimit,
+                        api::codes::INVALID_LIMIT,
                         format!("limit must be between 1 and {MAX_LIMIT}"),
                     )
             };
@@ -345,7 +345,7 @@ where
 fn map_error(error: users::Error, id: Option<&str>) -> Failure {
     let invalid = |field: &'static str, message: String| {
         api::Invalid::new(field, api::Expected::String, api::Got::Invalid)
-            .error(api::ErrorCode::InvalidUser, message)
+            .error(api::codes::INVALID_USER, message)
             .into()
     };
     match &error {
@@ -354,7 +354,7 @@ fn map_error(error: users::Error, id: Option<&str>) -> Failure {
             None => Failure::internal(error),
         },
         users::Error::UsernameTaken => api::conflict(
-            api::ErrorCode::UsernameTaken,
+            api::codes::USERNAME_TAKEN,
             "that username is already in use",
         )
         .into(),
@@ -366,7 +366,7 @@ fn map_error(error: users::Error, id: Option<&str>) -> Failure {
             })
         }
         users::Error::LastAdmin => api::conflict(
-            api::ErrorCode::LastAdmin,
+            api::codes::LAST_ADMIN,
             "this would leave no enabled administrator",
         )
         .into(),
@@ -377,11 +377,11 @@ fn map_error(error: users::Error, id: Option<&str>) -> Failure {
         users::Error::InvalidDisplayName(_) => invalid("display_name", error.to_string()),
         users::Error::InvalidEmail(_) => {
             api::Invalid::new("email", api::Expected::String, api::Got::Invalid)
-                .error(api::ErrorCode::InvalidEmail, error.to_string())
+                .error(api::codes::INVALID_EMAIL, error.to_string())
                 .into()
         }
         users::Error::EmailTaken => api::conflict(
-            api::ErrorCode::EmailTaken,
+            api::codes::EMAIL_TAKEN,
             "that email address is already in use",
         )
         .into(),

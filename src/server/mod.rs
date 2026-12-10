@@ -753,7 +753,7 @@ async fn recoverer(
                 .or_else(|| payload.downcast_ref::<String>().cloned())
                 .unwrap_or_else(|| "panic".to_string());
             log.handler_panic(&current_ids(), &method, &path, &message);
-            api::write_error(api::error(api::ErrorCode::Internal, "internal error").into())
+            api::write_error(api::error(api::codes::INTERNAL, "internal error").into())
         }
     }
 }
@@ -1340,7 +1340,7 @@ async fn same_origin(State(state): State<SameOrigin>, request: Request, next: Ne
     }
     api::write_error(
         api::error(
-            api::ErrorCode::ForbiddenOrigin,
+            api::codes::FORBIDDEN_ORIGIN,
             "the request came from a page of another site",
         )
         .into(),
@@ -1417,7 +1417,7 @@ async fn health(State(db): State<Db>) -> Result<Response, Failure> {
             if let Ok(Err(e)) = &other {
                 tracing::error!(error = %e, "health check: database");
             }
-            Err(api::error(api::ErrorCode::Unhealthy, "database unavailable").into())
+            Err(api::error(api::codes::UNHEALTHY, "database unavailable").into())
         }
     }
 }
@@ -1531,12 +1531,7 @@ async fn signin_poster(
     State(posters): State<Arc<SigninPosters>>,
     request: Request,
 ) -> Result<Response, Failure> {
-    let not_found = || {
-        Failure::Api(api::error(
-            api::ErrorCode::NotFound,
-            "no such sign-in image",
-        ))
-    };
+    let not_found = || Failure::Api(api::error(api::codes::NOT_FOUND, "no such sign-in image"));
     if posters.signin.artwork() != moss_platform::config::SigninArtwork::Posters {
         return Err(not_found());
     }
@@ -1696,7 +1691,7 @@ async fn login(
 ) -> Result<Response, Failure> {
     if !signin.password_allowed() {
         return Err(api::error(
-            api::ErrorCode::PasswordSigninOff,
+            api::codes::PASSWORD_SIGNIN_OFF,
             "password sign-in is off; sign in with a passkey",
         )
         .into());
@@ -1712,7 +1707,7 @@ async fn login(
                 auth::too_many_attempts(wait, "too many failed sign-in attempts; try again later")
             }
             auth::Error::Users(users::Error::InvalidCredentials) => api::error(
-                api::ErrorCode::InvalidCredentials,
+                api::codes::INVALID_CREDENTIALS,
                 "invalid username or password",
             )
             .into(),
@@ -1763,16 +1758,13 @@ async fn password(
             }
             auth::Error::Users(users::Error::NotFound) => identity::sign_in_required(),
             auth::Error::Users(users::Error::InvalidCredentials) => api::error(
-                api::ErrorCode::InvalidCredentials,
+                api::codes::INVALID_CREDENTIALS,
                 "the current password is wrong",
             )
             .into(),
-            auth::Error::Users(e @ users::Error::InvalidPassword(_)) => invalid_string(
-                "new_password",
-                api::ErrorCode::InvalidPassword,
-                e.to_string(),
-            )
-            .into(),
+            auth::Error::Users(e @ users::Error::InvalidPassword(_)) => {
+                invalid_string("new_password", api::codes::INVALID_PASSWORD, e.to_string()).into()
+            }
             e => Failure::internal(e),
         })?;
     Ok(auth::no_content())
@@ -1949,15 +1941,15 @@ async fn setup(
         .await
         .map_err(|e| match e {
             auth::Error::AlreadySetUp => api::conflict(
-                api::ErrorCode::AlreadySetUp,
+                api::codes::ALREADY_SET_UP,
                 "an administrator already exists",
             )
             .into(),
             auth::Error::Users(e @ users::Error::InvalidUsername(_)) => {
-                invalid_string("username", api::ErrorCode::InvalidUsername, e.to_string()).into()
+                invalid_string("username", api::codes::INVALID_USERNAME, e.to_string()).into()
             }
             auth::Error::Users(e @ users::Error::InvalidPassword(_)) => {
-                invalid_string("password", api::ErrorCode::InvalidPassword, e.to_string()).into()
+                invalid_string("password", api::codes::INVALID_PASSWORD, e.to_string()).into()
             }
             e => Failure::internal(e),
         })?;
