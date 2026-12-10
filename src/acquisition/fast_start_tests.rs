@@ -15,13 +15,13 @@ use tokio_util::sync::CancellationToken;
 use super::fast_start::*;
 use crate::acquisition::clients::model::{ClientSettings, FastStartFields};
 use crate::acquisition::clients::store::Store as ClientStore;
-use crate::download::engine_usenet::{self, Server};
-use crate::download::fast_start::{Settings, Store as FastStore};
 use crate::playback::progress::{self, Entry, Thresholds};
 use moss_catalog::{
     Episode, Library, Movie, Season, Series, VideoFile, KIND_MOVIES, KIND_SHOWS, OWNER_EPISODE,
     OWNER_MOVIE,
 };
+use moss_download::engine_usenet::{self, Server};
+use moss_download::fast_start::{Settings, Store as FastStore};
 use moss_platform::db::dbtest;
 use moss_platform::secrets::Secret;
 use moss_platform::tasks::{self as sched, Scheduler, TaskState};

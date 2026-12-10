@@ -6,8 +6,8 @@ use http::HeaderMap;
 
 use super::*;
 use crate::acquisition::fast_start_http::Handler;
-use crate::download::fast_start::DEFAULT_HOVER_DWELL_MS;
 use crate::playback::progress::testenv::request_full;
+use moss_download::fast_start::DEFAULT_HOVER_DWELL_MS;
 use moss_platform::identity;
 
 /// Sees the libraries listed.

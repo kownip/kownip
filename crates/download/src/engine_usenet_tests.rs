@@ -282,7 +282,7 @@ async fn a_reconfigured_engine_still_downloads() {
 
 #[test]
 fn server_of_uses_the_set_connections() {
-    let mut c = crate::download::Connection {
+    let mut c = crate::Connection {
         host: "news.example".into(),
         port: 563,
         tls: true,

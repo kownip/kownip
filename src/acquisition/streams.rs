@@ -9,7 +9,7 @@ use async_trait::async_trait;
 
 use super::import::{StreamFile, StreamFiles};
 use crate::acquisition::clients::store::Store as ClientStore;
-use crate::download::{engine_torrent, engine_usenet, ClientKind, STREAM_PREFIX};
+use moss_download::{engine_torrent, engine_usenet, ClientKind, STREAM_PREFIX};
 use moss_vodengine::storage::stream::{Marker, OpenError, Opener, Stream, Unavailable};
 
 /// How long opening a stream may take (a torrent may need peers first).

@@ -319,7 +319,7 @@ pub struct StreamFile {
 }
 
 /// Lists the files of on-demand downloads (outputs starting with
-/// [`crate::download::STREAM_PREFIX`]).
+/// [`moss_download::STREAM_PREFIX`]).
 #[async_trait]
 pub trait StreamFiles: Send + Sync {
     /// The files of `output`.

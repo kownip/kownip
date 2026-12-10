@@ -19,8 +19,8 @@ use crate::acquisition::clients::model::ClientSettings;
 use crate::acquisition::clients::store::Store;
 use crate::acquisition::naming::Store as NamingStore;
 use crate::acquisition::quality::Store as QualityStore;
-use crate::download::usenet_testkit::{release, UNSAMPLED};
-use crate::download::{self, engine_usenet, ClientKind, Grab, GrabSource, ItemStatus, Verify};
+use moss_download::usenet_testkit::{release, UNSAMPLED};
+use moss_download::{engine_usenet, ClientKind, Grab, GrabSource, ItemStatus, Verify};
 use moss_platform::db::dbtest;
 use moss_platform::secrets::Secret;
 use moss_platform::timestamp::Timestamp;
@@ -98,7 +98,7 @@ async fn grab_and_poll(prefix: &str, verify: Option<Verify>) -> Run {
         .create_client("u0", &settings, &secret, Timestamp::now())
         .await
         .unwrap();
-    let adapter = download::build(
+    let adapter = moss_download::build(
         ClientKind::BuiltinUsenet,
         settings.connection(&secret),
         reqwest::Client::new(),

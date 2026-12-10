@@ -40,9 +40,9 @@ use super::titles::{
     TitleKind, TitleSearch,
 };
 use crate::acquisition::clients::store::{Store as AcquisitionStore, StoredIndexer};
-use crate::indexer::IndexerRelease;
 use moss_catalog::tables::TitleTable;
 use moss_catalog::{TITLE_MOVIE, TITLE_SERIES};
+use moss_download::indexer::IndexerRelease;
 use moss_platform::db::{self, Db};
 use moss_platform::tasks::{self, Kind, Priority, Runtime, Scheduler, TaskFailure};
 use moss_platform::timer::{First, Timer, When};

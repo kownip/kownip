@@ -6,11 +6,11 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::download::fast_start;
-use crate::download::{
+use moss_download::fast_start;
+use moss_download::indexer::{check_base_url, Feed, IndexerKind};
+use moss_download::{
     ClientKind, Connection, OnImportFailure, OnUnhealthy, Repair, Verify, DEFAULT_CATEGORY,
 };
-use crate::indexer::{check_base_url, Feed, IndexerKind};
 use moss_platform::api::{self, ErrorCode, Expected, Got, Invalid};
 use moss_platform::secrets::Secret;
 
@@ -329,7 +329,7 @@ impl ClientSettings {
     /// The connections the built-in Usenet engine opens for this client.
     pub fn effective_connections(&self) -> u32 {
         self.connections
-            .unwrap_or(crate::download::engine_usenet::DEFAULT_CONNECTIONS as u32)
+            .unwrap_or(moss_download::engine_usenet::DEFAULT_CONNECTIONS as u32)
     }
 
     /// The fast start settings, with defaults for missing fields.
@@ -997,7 +997,7 @@ impl ClientInput {
             ),
         };
         let connections = match (kind == ClientKind::BuiltinUsenet, self.connections) {
-            (true, None) => Some(crate::download::engine_usenet::DEFAULT_CONNECTIONS as u32),
+            (true, None) => Some(moss_download::engine_usenet::DEFAULT_CONNECTIONS as u32),
             (true, Some(n)) => Some(
                 u32::try_from(n)
                     .ok()
@@ -1114,14 +1114,14 @@ impl ClientInput {
             category
         };
         let usenet = kind == ClientKind::BuiltinUsenet;
-        let provider = crate::download::engine_usenet::provider_key(&host, port, &username);
+        let provider = moss_download::engine_usenet::provider_key(&host, port, &username);
         let fast_start = check_fast_start(
             CODE,
             usenet,
-            connections.unwrap_or(crate::download::engine_usenet::DEFAULT_CONNECTIONS as u32),
+            connections.unwrap_or(moss_download::engine_usenet::DEFAULT_CONNECTIONS as u32),
             &self.fast_start_input(),
             || {
-                let folder = crate::download::engine_usenet::folder()?;
+                let folder = moss_download::engine_usenet::folder()?;
                 fast_start::ceiling(&fast_start::store_dir(folder, &provider))
             },
         )?;

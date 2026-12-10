@@ -20,7 +20,7 @@ use std::collections::HashMap;
 use sha1::{Digest, Sha1};
 
 use crate::acquisition::clients::model::IndexerSettings;
-use crate::indexer::{FetchError, IndexerRelease, Query};
+use moss_download::indexer::{FetchError, IndexerRelease, Query};
 use moss_platform::db::{self, Db, Row};
 use moss_platform::timestamp::{Duration, Timestamp, DAY, HOUR, MINUTE};
 

@@ -9,7 +9,7 @@ use serde::Serialize;
 
 use super::grab::GrabRecord;
 use crate::acquisition::clients::store::{Error as StoreError, Store as ClientStore};
-use crate::download::{self, ClientKind, DownloadItem, ItemStatus};
+use moss_download::{ClientKind, DownloadItem, ItemStatus};
 
 /// What the client says about a grab now (the API's `DownloadLive`).
 #[derive(Debug, Serialize)]
@@ -81,7 +81,7 @@ impl Activity {
             let answer = match clients.get_client(client_id).await {
                 Ok(stored) => {
                     let kind = stored.settings.client_kind();
-                    let adapter = download::build(
+                    let adapter = moss_download::build(
                         kind,
                         stored.settings.connection(&stored.secret),
                         http.clone(),

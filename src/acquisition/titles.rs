@@ -30,9 +30,9 @@ use super::import::{Target, TargetEpisode};
 use super::search::{Error as SearchError, Found, Outcome, SearchInput, Searcher};
 use crate::acquisition::clients::store::Store as AcquisitionStore;
 use crate::acquisition::quality::{Error as QualityError, Store as QualityStore};
-use crate::indexer::Query;
 use moss_catalog::tables::TitleTable;
 use moss_catalog::{OWNER_EPISODE, OWNER_MOVIE, TITLE_MOVIE, TITLE_SERIES};
+use moss_download::indexer::Query;
 use moss_platform::db::{self, Db, Row};
 use moss_platform::tasks::{self, Job, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure};
 use moss_platform::timestamp::{Duration, Timestamp, MINUTE};
@@ -555,7 +555,7 @@ impl TitleSearch {
             searcher: Searcher::new(
                 acquisition.clone(),
                 quality.clone(),
-                crate::indexer::Outbound::new(),
+                moss_download::indexer::Outbound::new(),
             ),
             grabber: Grabber::new(
                 acquisition.clone(),

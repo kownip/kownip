@@ -6,7 +6,7 @@ use serde_json::{json, Value};
 use super::market::{self, Shop};
 use super::{delete, get, post, put, Report};
 use crate::acquisition::health::Health;
-use crate::indexer::client::FetchError;
+use moss_download::indexer::client::FetchError;
 use moss_platform::timestamp::Timestamp;
 
 fn without(mut body: Value, field: &str) -> Value {
@@ -241,7 +241,7 @@ pub(super) async fn download_clients() -> Report {
     g.send(delete(store).p("id", &s.client), 409).await;
 
     // A library file that streams from the client keeps it from going.
-    let key = crate::download::engine_usenet::provider_key("127.0.0.1", port, "u");
+    let key = moss_download::engine_usenet::provider_key("127.0.0.1", port, "u");
     let db = &g.env.app.db;
     db.query("INSERT INTO stream_sources (file_id, kind, source_key, updated_at) VALUES (?, 'usenet', ?, 0)")
         .bind(s.w.batman_file.clone())

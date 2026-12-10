@@ -18,13 +18,13 @@ use crate::acquisition::clients::model::ClientSettings;
 use crate::acquisition::clients::store::Store as ClientStore;
 use crate::acquisition::usenet_health::{state, UsenetHealth};
 use crate::acquisition::usenet_release::UsenetReleases;
-use crate::download::engine_usenet::{
-    self, DataFile, Par2Segment, Server, UsenetEngine, UsenetRelease,
-};
-use crate::download::usenet_testkit::{counting_proxy, nzb_bytes, posted, Posted, ARTICLE};
-use crate::download::{OnUnhealthy, Repair as RepairSetting};
 use moss_catalog::history::event;
 use moss_catalog::{Library, Movie, VideoFile, KIND_MOVIES, OWNER_MOVIE};
+use moss_download::engine_usenet::{
+    self, DataFile, Par2Segment, Server, UsenetEngine, UsenetRelease,
+};
+use moss_download::usenet_testkit::{counting_proxy, nzb_bytes, posted, Posted, ARTICLE};
+use moss_download::{OnUnhealthy, Repair as RepairSetting};
 use moss_platform::db::dbtest;
 use moss_platform::secrets::Secret;
 use moss_vodengine::storage::stream::{self, Marker};
