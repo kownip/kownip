@@ -8,4 +8,5 @@
 //! signed in, or which a provider's rule for unknown accounts makes with a
 //! new user.
 
+pub mod fetch;
 pub mod store;
