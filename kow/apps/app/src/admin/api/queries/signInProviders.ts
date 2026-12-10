@@ -2,7 +2,7 @@
    OpenID Connect providers people sign in to kownip with, the accounts that wait for approval, and the outside
    accounts linked to a user. The client secret is write-only: moss says only whether one is stored. */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { api, serverInfoKeys, type components } from '@kow/shared'
+import { api, serverInfoKeys, signInProviders, useServerInfo, type components } from '@kow/shared'
 import { useGuardedMutation } from '../recentSignIn'
 import { userKeys } from './users'
 
@@ -68,12 +68,14 @@ export function useTestProvider() {
   })
 }
 
-/** The accounts that wait for approval, oldest first. The side rail's badge shares this query, asked every 30 s. */
+/** The accounts that wait for approval, oldest first. The side rail's badge shares this query. It is asked once,
+    and again every 30 s only while a provider is on: with none, no new account can arrive. */
 export function useSignInApprovals() {
+  const providersOn = signInProviders(useServerInfo().data).length > 0
   return useQuery({
     queryKey: signInKeys.approvals,
     queryFn: () => api.get('/api/v1/admin/sign-in-approvals').then((r) => r.items),
-    refetchInterval: 30_000,
+    refetchInterval: providersOn ? 30_000 : false,
   })
 }
 

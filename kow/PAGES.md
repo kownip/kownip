@@ -418,7 +418,7 @@ people carry a warning "No access" pill (`.pill.warn`, in `ListPage.css`).
 - **Accounts waiting for approval** (`SignInApprovals.tsx`): a provider set to "Wait for approval" makes a locked
   account at a first outside sign-in. A panel above the table lists them, oldest first, with Approve and Refuse.
   Refuse deletes the account (it was never used) after a confirm. The panel is absent when nobody waits. The Users
-  item in the side rail shows the count as a badge (`badge: 'approvals'`, the same 30 s query).
+  item in the side rail shows the count as a badge (`badge: 'approvals'`, the same query: asked once, and every 30 s only while the server info lists a provider).
 - **Phone:** the shared card layout, four lines: name and menu, username, last seen, access and status.
   Created leaves the card and stays in table settings.
 - **Not built yet:** the Roles tab (roles, member counts, the libraries each unlocks; `Tabs` with a `?tab=`
