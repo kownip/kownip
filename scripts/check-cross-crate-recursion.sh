@@ -18,15 +18,24 @@
 # How it works: it parses every crate of the workspace from its roots
 # (src/lib.rs, src/main.rs, src/bin/*, tests/*, benches/*, examples/*) by
 # following `mod` declarations (with `#[path]`), builds each module's items,
-# `use` imports and glob imports, and resolves type paths the way rustc does
-# for workspace types. For each `impl Trait for T` where T is a workspace type,
-# and each method `fn n` of it, it finds calls in that method's own body of the
-# forms `self.n(..)`, `Self::n` and `<path to T>::n`. Such a call must reach an
-# inherent method `n` of T (from any `impl T` block) whose visibility includes
-# the impl's module: `pub` from anywhere; `pub(crate)` from the same crate;
-# `pub(super)`, `pub(in ..)` and private from inside their module. If none
-# does, the call reaches the trait method: it fails and prints the call, the
-# inherent methods found and their visibility.
+# `use` imports, glob imports and `type` aliases, and resolves type paths the
+# way rustc does for workspace types. Crate names come from each package's
+# Cargo dependencies, renames (`x = { package = "moss-y" }`) included. For each
+# `impl Trait for T` where T is a workspace type, and each method `fn n` of it,
+# it finds calls in that method's own body of the forms `self.n(..)`,
+# `Self::n`, `<path to T>::n` (turbofish arguments allowed), `<T>::n` and
+# `<T as Trait>::n`. A call through the impl's own trait is the trait method
+# itself and fails. Any other such call must reach an inherent method `n` of T
+# (from any `impl T` block) whose visibility includes the impl's module: `pub`
+# from anywhere; `pub(crate)` from the same crate; `pub(super)`, `pub(in ..)`
+# and private from inside their module (a scope that does not resolve counts
+# as not visible). If none does, the call reaches the trait method: it fails
+# and prints the call, the inherent methods found and their visibility.
+#
+# It fails closed: a `mod x;` whose file is missing is an error unless a
+# platform `cfg` guards it. Trait impls inside `macro_rules!` bodies name
+# metavariables that cannot be resolved: one whose method calls a method of
+# its own name fails, the others are listed on stderr as not checked.
 #
 # Types from outside the workspace (std, vod, ..) and blanket impls over a
 # generic parameter are skipped: their inherent methods are not in the tree.
@@ -216,11 +225,14 @@ class Module:
         self.submods = set()
         self.uses = {}  # name -> segs
         self.globs = []  # segs
+        self.aliases = {}  # `type` alias name -> target segs
 
 
 MODULES = {}  # (crate, path) -> Module
 INHERENT = []  # (crate, modpath, type segs, method, vis, file, line)
 TRAIT_IMPLS = []  # dict
+ERRORS = []  # what the parser could not check: each fails the run
+MACRO_IMPLS = []  # trait impls inside macro_rules! bodies (not resolved)
 
 
 def module(crate, path, file):
@@ -230,6 +242,7 @@ def module(crate, path, file):
     return MODULES[key]
 
 
+PLATFORM_CFG = re.compile(r"\b(target_os|target_family|target_arch|target_env|target_vendor|unix|windows)\b")
 QUALIFIERS = {"const", "async", "unsafe", "default", "extern"}
 
 
@@ -296,6 +309,7 @@ class FileParser:
 
     def attrs(self, k, end):
         path_attr = None
+        self.last_cfg = []  # the `cfg(..)` attributes of the item that follows
         while k < end and self.is_p(k, "#"):
             j = k + 1
             if self.is_p(j, "!"):
@@ -306,6 +320,8 @@ class FileParser:
             body = self.toks[j + 1 : e]
             if len(body) == 3 and body[0].text == "path" and body[1].text == "=" and body[2].kind == "str":
                 path_attr = body[2].text
+            if body and body[0].text == "cfg":
+                self.last_cfg.append(" ".join(t.text for t in body))
             k = e + 1
         return path_attr, k
 
@@ -344,7 +360,8 @@ class FileParser:
                 name = self.t(q + 1)
                 mod.submods.add(name)
                 if self.is_p(q + 2, ";"):
-                    self.load_mod(modpath + (name,), dirpath, name, path_attr)
+                    self.load_mod(modpath + (name,), dirpath, name, path_attr,
+                                  self.toks[q].line, list(self.last_cfg))
                     k = q + 3
                 elif self.is_p(q + 2, "{"):
                     e = self.match[q + 2]
@@ -367,7 +384,15 @@ class FileParser:
                     j += 1
                 k = (self.match[j] + 1) if self.is_p(j, "{") else j + 1
             elif word == "type" and self.is_id(q + 1):
-                mod.defs[self.t(q + 1)] = "type"
+                name = self.t(q + 1)
+                mod.defs[name] = "type"
+                j = q + 2
+                if self.is_p(j, "<"):
+                    j = self.skip_angle(j)
+                if self.is_p(j, "="):
+                    target, _ = self.path_tokens(j + 1)
+                    if target:
+                        mod.aliases[name] = target
                 k = self.skip_to_semi(q + 1, end)
             elif word == "impl":
                 k = self.impl(q, end, mod, modpath)
@@ -388,6 +413,7 @@ class FileParser:
             elif word == "macro_rules":
                 j = q + 3
                 if self.is_p(j, "{") or self.is_p(j, "(") or self.is_p(j, "["):
+                    self.macro_impls(j + 1, self.match[j], self.t(q + 2))
                     k = self.match[j] + 1
                 else:
                     k = j
@@ -406,6 +432,63 @@ class FileParser:
                     k = q + 1  # enter the group: closures in calls hold blocks too
             else:
                 k = q + 1
+
+    def macro_impls(self, k, end, macro):
+        """Records the trait impls in a macro_rules! body. Their types are
+        metavariables, so they cannot be resolved: a method that calls a method
+        of its own name (`self.n(..)`, `X::n`) is a finding, the rest are
+        listed as not checked."""
+        def name_at(i):
+            if self.is_p(i, "$") and self.is_id(i + 1):
+                return "$" + self.t(i + 1), i + 2
+            if self.is_id(i):
+                return self.t(i), i + 1
+            return None, i
+
+        def calls(a, b, name):
+            for i in range(a, b):
+                n, after = (None, i)
+                if self.is_p(i, ".") or self.is_p(i, "::"):
+                    n, after = name_at(i + 1)
+                if n == name and (self.is_p(after, "(") or self.is_p(after, "::")):
+                    if self.is_p(i, "::") or (self.is_id(i - 1, "self") and not self.is_p(i - 2, ".")):
+                        return True
+            return False
+
+        while k < end:
+            if self.is_id(k, "impl") and not self.is_p(k - 1, "$"):
+                j = k + 1
+                while j < end and not self.is_p(j, "{") and not self.is_p(j, ";"):
+                    if self.is_p(j, "(") or self.is_p(j, "["):
+                        j = self.match[j]
+                    j += 1
+                if not self.is_p(j, "{"):
+                    k = j + 1
+                    continue
+                header = " ".join(t.text for t in self.toks[k + 1 : j])
+                body_end = self.match[j]
+                if any(self.is_id(x, "for") for x in range(k + 1, j)):
+                    forwards = []
+                    i = j + 1
+                    while i < body_end:
+                        if self.is_id(i, "fn"):
+                            n, after = name_at(i + 1)
+                            b = after
+                            while b < body_end and not self.is_p(b, "{") and not self.is_p(b, ";"):
+                                if self.is_p(b, "(") or self.is_p(b, "["):
+                                    b = self.match[b]
+                                b += 1
+                            if n and self.is_p(b, "{"):
+                                if calls(b + 1, self.match[b], n):
+                                    forwards.append(n)
+                                i = self.match[b] + 1
+                                continue
+                        i += 1
+                    MACRO_IMPLS.append(dict(file=self.file, line=self.toks[k].line, macro=macro,
+                                            header=header, forwards=forwards))
+                k = body_end + 1
+                continue
+            k += 1
 
     def use_tree(self, mod, toks, prefix=None):
         prefix = list(prefix or [])
@@ -530,7 +613,7 @@ class FileParser:
                 k = self.skip_to_semi(q, end)
         return out
 
-    def load_mod(self, modpath, dirpath, name, path_attr):
+    def load_mod(self, modpath, dirpath, name, path_attr, line, cfgs):
         if path_attr:
             f = os.path.normpath(os.path.join(os.path.dirname(self.file), path_attr))
             sub_dir = os.path.dirname(f) if os.path.basename(f) == "mod.rs" else os.path.splitext(f)[0]
@@ -540,14 +623,46 @@ class FileParser:
             if not os.path.exists(f):
                 f = os.path.join(dirpath, name, "mod.rs")
         if not os.path.exists(f):
+            # A module for another platform may have no file here; any other
+            # missing module would leave its subtree unchecked.
+            if not any(PLATFORM_CFG.search(c) for c in cfgs):
+                ERRORS.append(f"{self.file}:{line}: `mod {name};` has no file (looked for {f}); "
+                              f"its code cannot be checked")
             return
         FileParser(self.crate, os.path.normpath(f), modpath, sub_dir)
 
 
 # ---------------------------------------------------------------- crates
 
-LIB_NAMES = {}  # extern name -> crate id
+EXTERN = {}  # package dir -> {extern name: lib crate id} (its dependencies and its own lib)
+PKG_OF = {}  # crate id -> package dir
 ROOTS = []  # (crate id, root file)
+
+
+def toml_deps(text, sections):
+    """{dependency key: package name} of the dependency tables named by
+    `sections` (a predicate on the table header), from a Cargo manifest.
+    Enough TOML for moss's manifests: `key = ..` lines with inline tables,
+    and dotted `key.workspace = true`."""
+    deps, cur = {}, None
+    for raw in text.splitlines():
+        line = raw.split("#", 1)[0].strip() if not raw.strip().startswith("#") else ""
+        if not line:
+            continue
+        m = re.match(r"^\[(.+)\]$", line)
+        if m:
+            cur = m.group(1).strip()
+            continue
+        if cur is None or not sections(cur):
+            continue
+        m = re.match(r'^([A-Za-z0-9_-]+)(\.[A-Za-z0-9_.-]+)?\s*=\s*(.*)$', line)
+        if not m:
+            continue
+        key, rest = m.group(1), m.group(3)
+        pm = re.search(r'\bpackage\s*=\s*"([^"]+)"', rest)
+        deps[key] = dict(package=pm.group(1) if pm else None,
+                         workspace=bool(m.group(2) == ".workspace" or re.search(r"\bworkspace\s*=\s*true", rest)))
+    return deps
 
 
 def package_name(pkg):
@@ -557,15 +672,34 @@ def package_name(pkg):
 
 packages = ["."] + sorted(os.path.join("crates", d) for d in os.listdir("crates")
                           if os.path.exists(os.path.join("crates", d, "Cargo.toml")))
+LIB_OF_PACKAGE = {}  # package name -> lib crate id
 for pkg in packages:
-    name = package_name(pkg).replace("-", "_")
+    if os.path.exists(os.path.join(pkg, "src", "lib.rs")):
+        LIB_OF_PACKAGE[package_name(pkg)] = package_name(pkg).replace("-", "_")
+WORKSPACE_DEPS = toml_deps(open("Cargo.toml").read(), lambda h: h == "workspace.dependencies")
+DEP_TABLE = re.compile(r"^(target\..+\.)?(dev-|build-)?dependencies$")
+for pkg in packages:
+    pname = package_name(pkg)
+    name = pname.replace("-", "_")
+    ext = {}
+    if name in LIB_OF_PACKAGE.values():
+        ext[name] = name  # bins, tests, benches and examples name their own lib
+    for key, dep in toml_deps(open(os.path.join(pkg, "Cargo.toml")).read(), DEP_TABLE.match).items():
+        package = dep["package"]
+        if package is None and dep["workspace"] and key in WORKSPACE_DEPS:
+            package = WORKSPACE_DEPS[key]["package"]
+        package = package or key
+        if package in LIB_OF_PACKAGE:
+            ext[key.replace("-", "_")] = LIB_OF_PACKAGE[package]
+    EXTERN[pkg] = ext
     lib = os.path.normpath(os.path.join(pkg, "src", "lib.rs"))
     if os.path.exists(lib):
-        LIB_NAMES[name] = name
         ROOTS.append((name, lib))
+        PKG_OF[name] = pkg
     main = os.path.normpath(os.path.join(pkg, "src", "main.rs"))
     if os.path.exists(main):
         ROOTS.append((f"{name}[bin]", main))
+        PKG_OF[f"{name}[bin]"] = pkg
     for sub in ("src/bin", "tests", "benches", "examples"):
         d = os.path.join(pkg, sub)
         if not os.path.isdir(d):
@@ -574,8 +708,10 @@ for pkg in packages:
             p = os.path.normpath(os.path.join(d, f))
             if f.endswith(".rs"):
                 ROOTS.append((f"{name}[{sub}/{f}]", p))
+                PKG_OF[f"{name}[{sub}/{f}]"] = pkg
             elif os.path.exists(os.path.join(p, "main.rs")):
                 ROOTS.append((f"{name}[{sub}/{f}]", os.path.join(p, "main.rs")))
+                PKG_OF[f"{name}[{sub}/{f}]"] = pkg
 
 for crate, root in ROOTS:
     FileParser(crate, root, (), os.path.dirname(root))
@@ -591,6 +727,10 @@ def lookup(crate, path, name, depth):
     if m is None:
         return None
     if name in m.defs:
+        if name in m.aliases:
+            # `type S = Store;`: S is Store (None when the target is not a
+            # workspace type).
+            return resolve(crate, path, m.aliases[name], depth + 1)
         return ("item", crate, path, name)
     if name in m.submods:
         return ("mod", crate, path + (name,))
@@ -624,8 +764,9 @@ def resolve(crate, path, segs, depth=0):
         cur = ("mod", crate, p)
     else:
         cur = lookup(crate, path, first, depth)
-        if cur is None and first in LIB_NAMES and LIB_NAMES[first] != crate:
-            cur = ("mod", LIB_NAMES[first], ())
+        ext = EXTERN[PKG_OF[crate]]
+        if cur is None and first in ext and ext[first] != crate:
+            cur = ("mod", ext[first], ())
     for s in rest:
         if cur is None or cur[0] != "mod":
             return None
@@ -645,7 +786,8 @@ def visible(vis, def_crate, def_mod, from_crate, from_mod):
     else:
         r = resolve(def_crate, def_mod, vis[1])
         if r is None or r[0] != "mod":
-            return True  # unknown scope: do not guess
+            return False  # a scope that cannot be resolved counts as not visible
+
         scope = r[2]
     return from_mod[: len(scope)] == scope
 
@@ -664,57 +806,150 @@ for m in INHERENT:
     if r and r[0] == "item":
         inherent_by_type.setdefault(r, []).append(m)
 
+def path_before(p, j, a):
+    """The path that ends at token j (an identifier, or the `>` of turbofish
+    arguments): (segs, index of its first token)."""
+    segs = []
+    while j >= a:
+        if p.is_p(j, ">"):
+            # `Store::<T>`: skip the generic arguments.
+            depth, o = 0, j
+            while o >= a:
+                if p.is_p(o, ">"):
+                    depth += 1
+                elif p.is_p(o, "<"):
+                    depth -= 1
+                    if depth == 0:
+                        break
+                o -= 1
+            if o < a or not p.is_p(o - 1, "::"):
+                return None, j
+            j = o - 2
+            continue
+        if p.toks[j].kind != "id":
+            break
+        segs.insert(0, p.toks[j].text)
+        if p.is_p(j - 1, "::"):
+            j -= 2
+            continue
+        return segs, j
+    return (segs or None), j + 1
+
+
+def call_form(p, k, a, name):
+    """How the token k (the method name) is called: ('self',), ('path', segs),
+    ('qualified', type segs, trait segs or None), or None."""
+    toks = p.toks
+    tk = toks[k]
+    if tk.kind != "id" or tk.text != name:
+        return None
+    nxt_call = p.is_p(k + 1, "(") or p.is_p(k + 1, "::")
+    if (p.is_p(k - 1, ".") and p.is_id(k - 2, "self") and not p.is_p(k - 3, ".")
+            and not p.is_p(k - 3, "::") and nxt_call):
+        return ("self",)
+    if not p.is_p(k - 1, "::") or p.is_p(k + 1, "!"):
+        return None
+    j = k - 2
+    if p.is_p(j, ">"):
+        # `<T>::n`, `<T as Trait>::n` (a qualified path), or `T::<A>::n`.
+        depth, o = 0, j
+        while o >= a:
+            if p.is_p(o, ">"):
+                depth += 1
+            elif p.is_p(o, "<"):
+                depth -= 1
+                if depth == 0:
+                    break
+            o -= 1
+        if o < a:
+            return None
+        if not p.is_p(o - 1, "::"):
+            inner = list(range(o + 1, j))
+            split = next((x for x in inner if p.is_id(x, "as")), None)
+            ty_end = (split - 1) if split is not None else j - 1
+            ty, start = path_before(p, ty_end, o + 1)
+            if ty is None or start != o + 1:
+                return None
+            trait = None
+            if split is not None:
+                trait, tstart = path_before(p, j - 1, split + 1)
+                if trait is None or tstart != split + 1:
+                    return None
+            return ("qualified", ty, trait)
+    segs, _ = path_before(p, j, a)
+    if not segs:
+        return None
+    return ("path", segs)
+
+
 findings = []
 checked = 0
 for imp in TRAIT_IMPLS:
     ident = resolve(imp["crate"], imp["mod"], imp["type"])
     if not ident or ident[0] != "item":
         continue
+    trait_ident = resolve(imp["crate"], imp["mod"], imp["trait"])
     p = imp["parser"]
     toks = p.toks
+    trait = "::".join(imp["trait"])
+    ty = "::".join(imp["type"])
+
+    def is_self_type(segs):
+        return segs == ["Self"] or resolve(imp["crate"], imp["mod"], segs) == ident
+
     for name, _vis, mline, body in imp["methods"]:
         if body is None:
             continue
         a, b = body
         for k in range(a, b):
-            tk = toks[k]
-            form = None
-            if (tk.kind == "id" and tk.text == "self" and toks[k - 1].text not in (".", "::")
-                    and p.is_p(k + 1, ".") and p.is_id(k + 2, name) and (p.is_p(k + 3, "(") or p.is_p(k + 3, "::"))):
-                form = f"self.{name}(..)"
-            elif tk.kind == "id" and tk.text == name and p.is_p(k - 1, "::") and not p.is_p(k + 1, "!"):
-                segs, j = [], k - 2
-                while j >= a and toks[j].kind == "id":
-                    segs.insert(0, toks[j].text)
-                    if p.is_p(j - 1, "::"):
-                        j -= 2
-                        continue
-                    break
-                if not segs or p.is_p(j - 1, ">") or p.is_p(j, ">"):
-                    continue
-                if segs == ["Self"]:
-                    form = f"Self::{name}"
-                elif resolve(imp["crate"], imp["mod"], segs) == ident:
-                    form = "::".join(segs) + f"::{name}"
-            if not form:
+            c = call_form(p, k, a, name)
+            if c is None:
                 continue
+            line = toks[k].line
+            if c[0] == "self":
+                form = f"self.{name}(..)"
+            elif c[0] == "path":
+                if not is_self_type(c[1]):
+                    continue
+                form = "::".join(c[1]) + f"::{name}"
+            else:
+                _, qty, qtrait = c
+                if not is_self_type(qty):
+                    continue
+                if qtrait is not None:
+                    checked += 1
+                    if trait_ident is not None and resolve(imp["crate"], imp["mod"], qtrait) == trait_ident:
+                        findings.append(f"{p.file}:{line}: in `impl {trait} for {ty}`, `fn {name}` calls "
+                                        f"`<{'::'.join(qty)} as {'::'.join(qtrait)}>::{name}`: this same "
+                                        f"trait method (unbounded recursion)")
+                    continue
+                form = f"<{'::'.join(qty)}>::{name}"
             checked += 1
             cands = [m for m in inherent_by_type.get(ident, []) if m["name"] == name]
             if any(visible(m["vis"], m["crate"], m["mod"], imp["crate"], imp["mod"]) for m in cands):
                 continue
-            trait = "::".join(imp["trait"])
-            ty = "::".join(imp["type"])
             if cands:
                 why = "; ".join(f"the inherent method at {m['file']}:{m['line']} is {vis_text(m['vis'])}" for m in cands)
             else:
                 why = f"{ty} has no inherent method `{name}`"
-            findings.append(f"{p.file}:{tk.line}: in `impl {trait} for {ty}`, `fn {name}` calls `{form}`, "
+            findings.append(f"{p.file}:{line}: in `impl {trait} for {ty}`, `fn {name}` calls `{form}`, "
                             f"which resolves to this same trait method (unbounded recursion): {why}, "
                             f"not visible from {imp['crate']}")
 
-for f in findings:
+for m in MACRO_IMPLS:
+    where = f"{m['file']}:{m['line']}: `impl {m['header']}` in macro_rules! {m['macro']}"
+    if m["forwards"]:
+        findings.append(f"{where}: its types are metavariables, so a call of a method of the same name "
+                        f"({', '.join(m['forwards'])}) cannot be resolved; call the inherent method by "
+                        f"a path the check can follow, or name the trait")
+    else:
+        print(f"cross-crate recursion: note: not checked (macro-generated, forwards by no name): {where}",
+              file=sys.stderr)
+
+for f in ERRORS + findings:
     print("cross-crate recursion: " + f)
 print(f"cross-crate recursion: {checked} delegating calls checked in {len(TRAIT_IMPLS)} trait impls, "
-      f"{len(findings)} reach the trait method itself", file=sys.stderr)
-sys.exit(1 if findings else 0)
+      f"{len(findings)} reach the trait method itself, {len(MACRO_IMPLS)} macro-generated impls, "
+      f"{len(ERRORS)} errors", file=sys.stderr)
+sys.exit(1 if findings or ERRORS else 0)
 PY
