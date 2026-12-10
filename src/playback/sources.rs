@@ -9,7 +9,7 @@ use async_trait::async_trait;
 
 use crate::catalog::{self, VideoFile};
 use crate::playback::start;
-use crate::storage::stream::{self, Marker, Opener, Unavailable};
+use moss_vodengine::storage::stream::{self, Marker, Opener, Unavailable};
 
 /// Checks markers through the app's opener.
 pub struct StreamSources {
@@ -49,7 +49,8 @@ impl start::Sources for StreamSources {
                 return Ok(());
             }
         };
-        let Some(path) = crate::storage::local::file_path(&library.root_path, &file.rel_path)
+        let Some(path) =
+            moss_vodengine::storage::local::file_path(&library.root_path, &file.rel_path)
         else {
             return Ok(());
         };
@@ -71,8 +72,8 @@ mod tests {
     use super::*;
     use crate::catalog::{Library, KIND_MOVIES};
     use crate::playback::start::Sources as _;
-    use crate::storage::stream::{OpenError, Stream};
     use moss_platform::db::dbtest;
+    use moss_vodengine::storage::stream::{OpenError, Stream};
 
     /// Answers each check with `answer` and counts the checks.
     #[derive(Default)]

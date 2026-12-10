@@ -41,7 +41,6 @@ use crate::playback::progress::row::{self, MAX_CONTINUE_SCAN};
 use crate::playback::progress::series;
 use crate::playback::progress::{Store as ProgressStore, Thresholds};
 use crate::playback::start;
-use crate::storage::stream::{self, Marker};
 use moss_platform::db::Db;
 use moss_platform::identity;
 use moss_platform::tasks::{
@@ -49,6 +48,7 @@ use moss_platform::tasks::{
     LANE_PREFETCH_NOW,
 };
 use moss_platform::timestamp::{Duration, Timestamp, MINUTE};
+use moss_vodengine::storage::stream::{self, Marker};
 
 /// The job kind; its key is the kind.
 pub const JOB: &str = "fast-start";

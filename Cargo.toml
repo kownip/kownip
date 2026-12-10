@@ -15,6 +15,7 @@ license = "UNLICENSED"
 [workspace.dependencies]
 moss-platform = { path = "crates/platform" }
 moss-release = { path = "crates/release" }
+moss-vodengine = { path = "crates/vodengine" }
 vod = { path = "../vod" }
 argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
 async-trait = "0.1"
@@ -153,7 +154,7 @@ required-features = ["mock"]
 [dependencies]
 moss-platform.workspace = true
 moss-release.workspace = true
-vod.workspace = true
+moss-vodengine.workspace = true
 argon2.workspace = true
 async-trait.workspace = true
 aws-lc-rs.workspace = true
@@ -230,6 +231,7 @@ rustix = { workspace = true, features = ["mount"] }
 
 [dev-dependencies]
 moss-platform = { workspace = true, features = ["testing"] }
+moss-vodengine = { workspace = true, features = ["testing"] }
 infinidysk-testkit.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tempfile.workspace = true

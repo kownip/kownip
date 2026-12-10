@@ -8,7 +8,7 @@ use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncSeek, AsyncSeekExt as _, Read
 
 use super::store::{Store, Writer};
 use super::{FastStart, Settings, MIB};
-use crate::storage::stream::Stream;
+use moss_vodengine::storage::stream::Stream;
 
 const HEAD: u64 = 4 * MIB;
 const TAIL: u64 = MIB;

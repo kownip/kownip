@@ -48,8 +48,8 @@ impl VodAdapter {
 
 /// Builds a vod engine over a moss [`Source`], for a test that needs the real
 /// engine.
-#[cfg(test)]
-pub(crate) fn engine_over_source(source: Arc<dyn Source>) -> Result<vod::api::Engine> {
+#[cfg(any(test, feature = "testing"))]
+pub fn engine_over_source(source: Arc<dyn Source>) -> Result<vod::api::Engine> {
     vod::api::new(vod::api::Options {
         source: Some(source),
         ..vod::api::Options::default()

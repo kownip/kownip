@@ -426,7 +426,7 @@ async fn merged_read_keeps_the_same_choices() {
 
     let db = dbtest::open_test_db().await;
     let store = Arc::new(preferences::Store::new(db.db().clone(), None));
-    let info: crate::vodengine::MediaInfo =
+    let info: moss_vodengine::MediaInfo =
         serde_json::from_str(&two_language_media_info()).expect("media info");
 
     type Case<'a> = (&'a str, &'a [(&'a str, &'a str)], &'a str, &'a str);

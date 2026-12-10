@@ -14,10 +14,10 @@ use super::*;
 use crate::catalog;
 use crate::export::bytes::CHUNK;
 use crate::server::video::VideoMount;
-use crate::storage::local::stream_tests::{CursorOpener, SlowOpener};
-use crate::storage::stream::Marker;
 use moss_platform::db::dbtest;
 use moss_platform::secrets::Secret;
+use moss_vodengine::storage::local::testing::{CursorOpener, SlowOpener};
+use moss_vodengine::storage::stream::Marker;
 
 /// A catalog with one movie library, and a mount serving downloads from it.
 struct Fixture {
@@ -40,7 +40,7 @@ async fn fixture() -> Fixture {
 }
 
 /// [`fixture`] with on-demand files opened by `opener`.
-async fn fixture_with(opener: Arc<dyn crate::storage::stream::Opener>) -> Fixture {
+async fn fixture_with(opener: Arc<dyn moss_vodengine::storage::stream::Opener>) -> Fixture {
     let db = dbtest::open_test_db().await;
     let store = Arc::new(Store::new(db.db().clone()));
     let root = tempfile::tempdir().expect("root");

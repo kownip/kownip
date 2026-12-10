@@ -21,10 +21,10 @@ use crate::catalog::{self, Store};
 use crate::export::bytes::{self, REASON_HEADER};
 use crate::export::keys::Keys;
 use crate::playback::mediabytes::Counter;
-use crate::storage::stream::{Marker, OpenError, Opener, Stream, Unavailable};
 use moss_platform::db::dbtest::TestDb;
 use moss_platform::identity;
 use moss_platform::timestamp::Timestamp;
+use moss_vodengine::storage::stream::{Marker, OpenError, Opener, Stream, Unavailable};
 
 /// The catalog time of every file.
 const MTIME: Timestamp = Timestamp(1_700_000_000_000);
@@ -183,7 +183,7 @@ impl Fixture {
         )
         .await;
         // The scan records the marker's source and release name.
-        crate::storage::stream_sources::record(db.db(), &two, &marker, 1)
+        moss_vodengine::storage::stream_sources::record(db.db(), &two, &marker, 1)
             .await
             .expect("record");
 
@@ -1040,7 +1040,7 @@ async fn listing_never_touches_a_source_or_a_file() {
         1,
     )
     .await;
-    crate::storage::stream_sources::record(fx.db.db(), &removed, &marker, 1)
+    moss_vodengine::storage::stream_sources::record(fx.db.db(), &removed, &marker, 1)
         .await
         .expect("record");
     fx.store

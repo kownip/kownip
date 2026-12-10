@@ -12,9 +12,9 @@ use http_body_util::BodyExt as _;
 
 use super::*;
 use crate::catalog::VideoFile;
-use crate::storage::local::stream_tests::CursorOpener;
-use crate::storage::stream::{Marker, OpenError, Opener, Stream, Unavailable};
 use moss_platform::timestamp::Timestamp;
+use moss_vodengine::storage::local::testing::CursorOpener;
+use moss_vodengine::storage::stream::{Marker, OpenError, Opener, Stream, Unavailable};
 
 #[test]
 fn ranges_parse() {

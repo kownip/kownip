@@ -2,33 +2,9 @@
 use std::sync::Arc;
 
 use crate::storage::local;
-use crate::storage::stream::{Marker, OpenError, Opener, Stream, Unavailable};
-use crate::vodengine::Error;
-use std::pin::Pin;
-
-/// Serves a marker for file 3 of a torrent from `data` in memory.
-pub(crate) struct CursorOpener {
-    pub(crate) data: Vec<u8>,
-    pub(crate) runtime: tokio::runtime::Handle,
-}
-
-#[async_trait::async_trait]
-impl Opener for CursorOpener {
-    async fn check(&self, _marker: &Marker) -> Result<(), Unavailable> {
-        Ok(())
-    }
-
-    fn open(
-        &self,
-        marker: &Marker,
-    ) -> Result<(Pin<Box<dyn Stream>>, tokio::runtime::Handle), OpenError> {
-        assert!(matches!(marker, Marker::Torrent { file: 3, .. }));
-        Ok((
-            Box::pin(std::io::Cursor::new(self.data.clone())),
-            self.runtime.clone(),
-        ))
-    }
-}
+use crate::storage::local::testing::{CursorOpener, SlowOpener};
+use crate::storage::stream::Marker;
+use crate::Error;
 
 #[test]
 fn local_storage_reads_a_marker_through_the_opener() {
@@ -135,82 +111,11 @@ fn reads_for_vod_follow_the_vod_read_context() {
     assert!(err.unwrap().message().contains("the read was cancelled"));
 }
 
-/// A download that delivers 1 KiB every 5 ms and counts what it delivered.
-struct SlowStream {
-    pos: u64,
-    read: Arc<std::sync::atomic::AtomicUsize>,
-    sleep: Option<Pin<Box<tokio::time::Sleep>>>,
-}
-
-impl tokio::io::AsyncRead for SlowStream {
-    fn poll_read(
-        mut self: Pin<&mut Self>,
-        cx: &mut std::task::Context<'_>,
-        buf: &mut tokio::io::ReadBuf<'_>,
-    ) -> std::task::Poll<std::io::Result<()>> {
-        let this = &mut *self;
-        let sleep = this.sleep.get_or_insert_with(|| {
-            Box::pin(tokio::time::sleep(std::time::Duration::from_millis(5)))
-        });
-        std::task::ready!(std::future::Future::poll(sleep.as_mut(), cx));
-        this.sleep = None;
-        let n = buf.remaining().min(1024);
-        buf.put_slice(&vec![0u8; n]);
-        this.pos += n as u64;
-        this.read.fetch_add(n, std::sync::atomic::Ordering::SeqCst);
-        std::task::Poll::Ready(Ok(()))
-    }
-}
-
-impl tokio::io::AsyncSeek for SlowStream {
-    fn start_seek(mut self: Pin<&mut Self>, to: std::io::SeekFrom) -> std::io::Result<()> {
-        if let std::io::SeekFrom::Start(at) = to {
-            self.pos = at;
-        }
-        Ok(())
-    }
-    fn poll_complete(
-        self: Pin<&mut Self>,
-        _: &mut std::task::Context<'_>,
-    ) -> std::task::Poll<std::io::Result<u64>> {
-        std::task::Poll::Ready(Ok(self.pos))
-    }
-}
-
-impl Stream for SlowStream {}
-
-/// Opens a [`SlowStream`] for any marker; `read` counts the bytes delivered.
-pub(crate) struct SlowOpener {
-    pub(crate) read: Arc<std::sync::atomic::AtomicUsize>,
-    pub(crate) runtime: tokio::runtime::Handle,
-}
-
-#[async_trait::async_trait]
-impl Opener for SlowOpener {
-    async fn check(&self, _marker: &Marker) -> Result<(), Unavailable> {
-        Ok(())
-    }
-
-    fn open(
-        &self,
-        _marker: &Marker,
-    ) -> Result<(Pin<Box<dyn Stream>>, tokio::runtime::Handle), OpenError> {
-        Ok((
-            Box::pin(SlowStream {
-                pos: 0,
-                read: Arc::clone(&self.read),
-                sleep: None,
-            }),
-            self.runtime.clone(),
-        ))
-    }
-}
-
 /// When the client goes away, axum drops the request future; the vod build
 /// behind it (still on its blocking thread) stops reading the download.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn dropping_a_serve_stops_reading_the_download() {
-    use crate::vodengine::Engine as _;
+    use crate::Engine as _;
     use std::sync::atomic::Ordering::SeqCst;
     use std::time::Duration;
 
@@ -236,16 +141,16 @@ async fn dropping_a_serve_stops_reading_the_download() {
         read: Arc::clone(&read),
         runtime: tokio::runtime::Handle::current(),
     }));
-    let engine = crate::vodengine::adapter::open_engine(crate::vodengine::adapter::EngineOptions {
+    let engine = crate::adapter::open_engine(crate::adapter::EngineOptions {
         source: Arc::new(source),
-        ..crate::vodengine::adapter::EngineOptions::default()
+        ..crate::adapter::EngineOptions::default()
     })
     .unwrap();
 
-    let request = crate::vodengine::VodRequest {
+    let request = crate::VodRequest {
         method: "GET".into(),
         path: "/hls/f1/master.m3u8".into(),
-        ..crate::vodengine::VodRequest::default()
+        ..crate::VodRequest::default()
     };
     // The client gives up before the answer is built: the future is dropped.
     let got = tokio::time::timeout(Duration::from_millis(100), engine.serve(request)).await;

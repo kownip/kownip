@@ -39,10 +39,9 @@ use moss_platform::tasks::{self, Scheduler};
 use crate::playback::{activity, admission, mediabytes, progress, selection, sessions, signedlink};
 use crate::scan;
 use crate::search::{self, online::OnlinePolicy};
-use crate::storage::local;
-use crate::vodengine;
 use moss_platform::live::Live;
 use moss_platform::timestamp::{Duration, Timestamp};
+use moss_vodengine::storage::local;
 use tokio_util::sync::CancellationToken;
 
 /// How long shutdown waits for open connections and for the background work
@@ -112,7 +111,7 @@ impl Log for TracingLog {
 /// Drops vod's cache for a deleted file. The engine's own invalidate is async,
 /// and the delete route awaits it before answering (O27).
 pub(crate) struct EngineInvalidator {
-    pub(crate) engine: Arc<dyn crate::vodengine::Engine>,
+    pub(crate) engine: Arc<dyn moss_vodengine::Engine>,
 }
 
 impl crate::catalog::libraries::Invalidator for EngineInvalidator {
@@ -129,7 +128,7 @@ impl crate::catalog::libraries::Invalidator for EngineInvalidator {
 pub struct Deps {
     /// The vod engine. `None` means the real one, built over the catalog; an
     /// injected engine belongs to the caller, which closes it.
-    pub engine: Option<Arc<dyn vodengine::Engine>>,
+    pub engine: Option<Arc<dyn moss_vodengine::Engine>>,
     /// Where the app's log lines go; `None` means `tracing`.
     pub log: Option<Arc<dyn Log>>,
     /// The process log level handle; `None` keeps an in-memory one, so a
@@ -168,7 +167,7 @@ pub struct App {
     pub nfs: Arc<crate::export::nfs::Nfs>,
     /// Opens on-demand files through the download engines, on this app's
     /// runtime.
-    pub opener: Arc<dyn crate::storage::stream::Opener>,
+    pub opener: Arc<dyn moss_vodengine::storage::stream::Opener>,
     /// Accounts.
     pub users: Arc<users::Service>,
     /// The live sign-in settings: public URL, passkeys, OpenID Connect provider.
@@ -176,7 +175,7 @@ pub struct App {
     /// Roles and library grants.
     pub access: Arc<access::Service>,
     /// Probes and packages media.
-    pub engine: Arc<dyn vodengine::Engine>,
+    pub engine: Arc<dyn moss_vodengine::Engine>,
     /// The search index over the catalog.
     pub search: Arc<search::Index>,
     /// Online search through the metadata providers.
@@ -480,7 +479,7 @@ impl App {
         {
             let metric = Arc::clone(&transcode.on_transcode);
             let limit = Arc::clone(&limit);
-            hooks.on_transcode = Some(Arc::new(move |event: &vodengine::TranscodeEvent| {
+            hooks.on_transcode = Some(Arc::new(move |event: &moss_vodengine::TranscodeEvent| {
                 if let Some(activity) = &activity_transcode {
                     activity(event);
                 }
@@ -491,7 +490,7 @@ impl App {
 
         // 15. the vod engine, unless the caller injected one. It reads an
         // on-demand file through `opener`, as every other reader does.
-        let opener: Arc<dyn crate::storage::stream::Opener> = Arc::new(
+        let opener: Arc<dyn moss_vodengine::storage::stream::Opener> = Arc::new(
             crate::acquisition::streams::EngineOpener::new(tokio::runtime::Handle::current())
                 .with_clients(crate::acquisition::clients::store::Store::new(
                     database.clone(),
@@ -502,7 +501,10 @@ impl App {
         // vod's own setup queries, and the postgres client's methods drive a
         // runtime of its own, which panics on a thread that is inside tokio. It
         // therefore runs where every other vod call runs, on a blocking thread.
-        let (engine, owns_engine): (Arc<dyn vodengine::Engine>, bool) = match deps.engine.clone() {
+        let (engine, owns_engine): (Arc<dyn moss_vodengine::Engine>, bool) = match deps
+            .engine
+            .clone()
+        {
             Some(engine) => (engine, false),
             None => {
                 let engine_cfg = cfg.clone();
@@ -1812,7 +1814,7 @@ struct SettingsApplier {
     /// The job history prune's schedule.
     prune: Arc<moss_platform::schedule::Live>,
     schedules: Arc<moss_platform::schedules::Registry>,
-    engine: Arc<dyn vodengine::Engine>,
+    engine: Arc<dyn moss_vodengine::Engine>,
     tmdb: Arc<tmdb::Client>,
     tvdb: Arc<metadata::tvdb::Client>,
     routing: Arc<metadata::Routing>,
@@ -2059,7 +2061,7 @@ impl Applier for SettingsApplier {
 
     fn set_hardware(&self, settings: settings::service::HardwareSettings) {
         let engine = Arc::clone(&self.engine);
-        let hardware = vodengine::HWSettings {
+        let hardware = moss_vodengine::HWSettings {
             accel: settings.mode,
             device: settings.device,
             decode: settings.decode,
@@ -2139,29 +2141,29 @@ async fn ignore_unusable_work_dir(
 /// vod's own probe and policy already send those streams to software.
 fn new_vod_engine(
     cfg: &Config,
-    hooks: vodengine::Hooks,
-    opener: Arc<dyn crate::storage::stream::Opener>,
-) -> Result<(Arc<dyn vodengine::Engine>, Option<String>)> {
-    let index = vodengine::indexdb::open(&cfg.db_driver, &cfg.db_dsn)
+    hooks: moss_vodengine::Hooks,
+    opener: Arc<dyn moss_vodengine::storage::stream::Opener>,
+) -> Result<(Arc<dyn moss_vodengine::Engine>, Option<String>)> {
+    let index = moss_vodengine::indexdb::open(&cfg.db_driver, &cfg.db_dsn)
         .map_err(|e| format!("app: vod engine: {e}"))?;
     let dialect = if cfg.db_driver == "postgres" {
-        vodengine::IndexDialect::Postgres
+        moss_vodengine::IndexDialect::Postgres
     } else {
-        vodengine::IndexDialect::Sqlite
+        moss_vodengine::IndexDialect::Sqlite
     };
     let locator = local::DbLocator::new(&cfg.db_driver, &cfg.db_dsn)
         .map_err(|e| format!("app: vod engine: {e}"))?;
-    let source =
-        Arc::new(local::new(Arc::new(locator)).with_opener(opener)) as Arc<dyn vodengine::Source>;
+    let source = Arc::new(local::new(Arc::new(locator)).with_opener(opener))
+        as Arc<dyn moss_vodengine::Source>;
     let open = |ffmpeg_path: &str| {
-        vodengine::adapter::open_engine(vodengine::adapter::EngineOptions {
+        moss_vodengine::adapter::open_engine(moss_vodengine::adapter::EngineOptions {
             source: Arc::clone(&source),
             segment_duration_ms: cfg.segment_duration_ms,
             media_cache_bytes: cfg.media_cache_bytes,
             index_db: index.clone(),
             index_dialect: dialect.clone(),
             hooks: hooks.clone(),
-            transcode: vodengine::TranscodeOptions {
+            transcode: moss_vodengine::TranscodeOptions {
                 ffmpeg_path: ffmpeg_path.to_string(),
                 work_dir: cfg.transcode_work_dir.clone(),
                 cache_bytes: cfg.transcode_cache_bytes,
@@ -2171,7 +2173,7 @@ fn new_vod_engine(
                 hw_decode: cfg.hw_accel_decode.clone(),
                 hw_max_sessions: cfg.hw_accel_max_sessions,
                 hw_prefer: cfg.hw_accel_prefer.clone(),
-                ..vodengine::TranscodeOptions::default()
+                ..moss_vodengine::TranscodeOptions::default()
             },
             authorizer: None,
         })
@@ -2191,7 +2193,7 @@ fn new_vod_engine(
 /// The one cleanup path for a failure after the engine exists.
 async fn fail_engine(
     message: String,
-    engine: &Arc<dyn vodengine::Engine>,
+    engine: &Arc<dyn moss_vodengine::Engine>,
     owns_engine: bool,
     recorder: &Arc<activity::Recorder>,
     database: &Db,

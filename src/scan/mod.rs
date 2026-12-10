@@ -4,7 +4,7 @@
 //! The scanner does its work as scheduler tasks: [`register`] adds the
 //! `scan.walk` and `probe` kinds, a walk checkpoints after each directory so a
 //! stopped scan resumes, and every file that needs one gets a probe task. The
-//! engine is the [`Engine`](crate::vodengine::Engine) trait, never vod
+//! engine is the [`Engine`](moss_vodengine::Engine) trait, never vod
 //! directly (handoff O4).
 
 mod probe;
@@ -48,7 +48,7 @@ pub trait AfterDir: Send + Sync {
 /// Brings the catalog in line with the files of a movies or shows library.
 pub struct Scanner {
     store: Arc<Store>,
-    engine: Arc<dyn crate::vodengine::Engine>,
+    engine: Arc<dyn moss_vodengine::Engine>,
     /// How long removed files are kept; negative disables purging.
     pub purge_grace: Duration,
     now: Arc<dyn Fn() -> Timestamp + Send + Sync>,
@@ -73,7 +73,7 @@ impl Scanner {
     /// `background`.
     pub fn new(
         store: Arc<Store>,
-        engine: Arc<dyn crate::vodengine::Engine>,
+        engine: Arc<dyn moss_vodengine::Engine>,
         background: moss_platform::background::Background,
     ) -> Scanner {
         Scanner {
@@ -233,15 +233,15 @@ pub(crate) struct Owner {
 
 /// Names the audio profile the probe can see: only TrueHD's codec name is
 /// itself the profile today.
-pub(crate) fn audio_profile(track: &crate::vodengine::Track) -> String {
-    if track.track_type == crate::vodengine::TRACK_AUDIO && track.codec_name == "truehd" {
+pub(crate) fn audio_profile(track: &moss_vodengine::Track) -> String {
+    if track.track_type == moss_vodengine::TRACK_AUDIO && track.codec_name == "truehd" {
         return "truehd".to_string();
     }
     String::new()
 }
 
 /// The queryable tracks of one probe result.
-pub(crate) fn tracks_from(info: &crate::vodengine::MediaInfo) -> Vec<crate::catalog::Track> {
+pub(crate) fn tracks_from(info: &moss_vodengine::MediaInfo) -> Vec<crate::catalog::Track> {
     let mut tracks = Vec::with_capacity(info.tracks.len());
     for t in &info.tracks {
         let mut track = crate::catalog::Track {

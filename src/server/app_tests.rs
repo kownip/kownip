@@ -2171,7 +2171,7 @@ async fn refreshing_the_metadata_of_an_unknown_library_is_a_404() {
 /// app in the process and its runtime are gone.
 #[test]
 fn an_app_opens_on_demand_files_on_its_own_runtime() {
-    use crate::storage::stream::{Marker, OpenError, Unavailable};
+    use moss_vodengine::storage::stream::{Marker, OpenError, Unavailable};
     for _ in 0..2 {
         let runtime = tokio::runtime::Builder::new_multi_thread()
             .worker_threads(2)

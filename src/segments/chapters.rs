@@ -2,7 +2,7 @@
 //! vod's MediaInfo JSON: `extra.chapters`). Zero media reads.
 //!
 //! The JSON is read as plain `serde_json::Value`, so this module does not name
-//! vod types (only `src/vodengine/` may).
+//! vod types (only the moss-vodengine crate may).
 
 use serde_json::Value;
 

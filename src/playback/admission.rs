@@ -20,8 +20,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use crate::vodengine::{TranscodeEvent, TranscodeSpec};
 use moss_platform::timestamp::{Duration, Timestamp, MILLISECOND};
+use moss_vodengine::{TranscodeEvent, TranscodeSpec};
 
 /// The busy hint for a refused request. It matches vod's own `Retry-After` for
 /// a full concurrency cap; it is an estimate, not a promise.
@@ -175,7 +175,7 @@ impl Limiter {
 
     /// Applies `event`; true when it released the last viewer slot.
     fn release(&self, event: &TranscodeEvent) -> bool {
-        let key = stream_key(&crate::vodengine::id_text(&event.id), Some(&event.spec));
+        let key = stream_key(&moss_vodengine::id_text(&event.id), Some(&event.spec));
         let mut inner = self.inner.lock().expect("admission: lock");
         inner.running = event.running;
         match event.kind.as_str() {

@@ -19,11 +19,11 @@ use crate::catalog::{self, VideoFile};
 use crate::playback::selection::{self, ClientProfile, DefaultsHolder, Preferences};
 use crate::playback::{NextLookup, SkippedEpisode};
 use crate::segments::store::PlaybackSegment;
-use crate::vodengine::{MediaInfo, Target, TranscodeSpec};
 use moss_platform::api::{self, Error, Failure, Level};
 use moss_platform::db::{Db, DbConn, DbRef};
 use moss_platform::identity::{self, CurrentUser};
 use moss_platform::timestamp::{Duration, Timestamp};
+use moss_vodengine::{MediaInfo, Target, TranscodeSpec};
 
 pub use facts::{
     audio_facts, find_track, output_facts, video_facts, AudioFacts, OutputFacts, VideoFacts,
@@ -196,14 +196,14 @@ impl Items for catalog::Store {
 /// Go called the engine three times on the request's own goroutine
 /// (capabilities, a verdict per target selection tried, the manifest location).
 /// The port keeps the same calls, in the same order and with the same inputs,
-/// but asks them through one [`crate::vodengine::run_on_engine`] hop: each hop
+/// but asks them through one [`moss_vodengine::run_on_engine`] hop: each hop
 /// is a `spawn_blocking` round trip, and three of them cost more than the rest
 /// of the request (9.5 measured 0.80x of Go at concurrency 1).
 #[async_trait]
 pub trait Engine: Send + Sync {
     /// Runs the start's whole engine conversation: capabilities, the verdicts
     /// selection asks for, and the manifest's location.
-    async fn plan(&self, plan: EnginePlan) -> crate::vodengine::Result<EngineAnswers>;
+    async fn plan(&self, plan: EnginePlan) -> moss_vodengine::Result<EngineAnswers>;
 }
 
 /// Everything one playback start asks the engine.
@@ -229,7 +229,7 @@ pub struct EngineAnswers {
     /// The target selection chose, or why no target can be served.
     pub selection: std::result::Result<selection::Selection, selection::Error>,
     /// The manifest's relative path. Present exactly when `selection` is `Ok`.
-    pub location: Option<crate::vodengine::Result<String>>,
+    pub location: Option<moss_vodengine::Result<String>>,
 }
 
 /// Asks `sync` everything one start needs, in Go's order: capabilities, then a
@@ -238,7 +238,7 @@ pub struct EngineAnswers {
 /// Selection is synchronous, as Go's is, and its can-serve callback is the sync
 /// engine itself: this runs on the engine's blocking thread, so every answer is
 /// available where selection asks for it.
-pub fn plan_on(sync: &dyn crate::vodengine::SyncEngine, plan: EnginePlan) -> EngineAnswers {
+pub fn plan_on(sync: &dyn moss_vodengine::SyncEngine, plan: EnginePlan) -> EngineAnswers {
     let capabilities = sync.capabilities();
     let can_serve = |info: &MediaInfo, target: &Target| sync.can_serve(info, target);
     let selection = selection::select_with_defaults(
@@ -261,12 +261,12 @@ pub fn plan_on(sync: &dyn crate::vodengine::SyncEngine, plan: EnginePlan) -> Eng
     }
 }
 
-/// Every [`crate::vodengine::Engine`] is a start engine: the conversation runs
-/// in one `spawn_blocking` through [`crate::vodengine::run_on_engine`].
+/// Every [`moss_vodengine::Engine`] is a start engine: the conversation runs
+/// in one `spawn_blocking` through [`moss_vodengine::run_on_engine`].
 #[async_trait]
-impl<T: crate::vodengine::Engine> Engine for T {
-    async fn plan(&self, plan: EnginePlan) -> crate::vodengine::Result<EngineAnswers> {
-        crate::vodengine::run_on_engine(self, move |sync| plan_on(sync, plan)).await
+impl<T: moss_vodengine::Engine> Engine for T {
+    async fn plan(&self, plan: EnginePlan) -> moss_vodengine::Result<EngineAnswers> {
+        moss_vodengine::run_on_engine(self, move |sync| plan_on(sync, plan)).await
     }
 }
 
@@ -293,11 +293,14 @@ pub trait Prober: Send + Sync {
 #[async_trait]
 pub trait Sources: Send + Sync {
     /// Checks the source of `file`.
-    async fn check(&self, file: &VideoFile) -> Result<(), crate::storage::stream::Unavailable>;
+    async fn check(
+        &self,
+        file: &VideoFile,
+    ) -> Result<(), moss_vodengine::storage::stream::Unavailable>;
 }
 
 /// The answer to a file whose source is not available.
-fn source_unavailable(file_id: &str, why: crate::storage::stream::Unavailable) -> Failure {
+fn source_unavailable(file_id: &str, why: moss_vodengine::storage::stream::Unavailable) -> Failure {
     api::error(
         api::ErrorCode::SourceUnavailable,
         format!("file {file_id}: {}", why.message()),
@@ -1095,12 +1098,12 @@ async fn start(
     };
     let location = match location {
         Ok(location) => location,
-        Err(e) if e.is(&crate::vodengine::ERR_NOT_FOUND) => {
+        Err(e) if e.is(&moss_vodengine::ERR_NOT_FOUND) => {
             return Err(api::not_found("file", &file.id, "file not found").into())
         }
         Err(e)
-            if e.is(&crate::vodengine::ERR_UNSUPPORTED_FORMAT)
-                || e.is(&crate::vodengine::ERR_UNSUPPORTED_CODEC) =>
+            if e.is(&moss_vodengine::ERR_UNSUPPORTED_FORMAT)
+                || e.is(&moss_vodengine::ERR_UNSUPPORTED_CODEC) =>
         {
             return Err(cannot_play(&selection::CannotPlayError {
                 reasons: Vec::new(),
@@ -1164,7 +1167,7 @@ async fn start(
     // leaves no slot behind. A remux is never refused, and neither is an
     // audio-only conversion: the video is not re-encoded, so it is not the
     // load the caps bound.
-    if selection.mode == crate::vodengine::MODE_TRANSCODE {
+    if selection.mode == moss_vodengine::MODE_TRANSCODE {
         if let (Some(admission), Some(spec)) =
             (h.admission.as_ref(), selection.target.transcode.as_ref())
         {
@@ -1221,15 +1224,15 @@ async fn start(
         .and_then(|document| document.reference(&rel, &token, &file.id, &selection.target));
     let mut processing = TrackProcessing::default();
     if selection.video != 0 {
-        processing.video = crate::vodengine::MODE_REMUX.to_string();
+        processing.video = moss_vodengine::MODE_REMUX.to_string();
         if selection.target.transcode.is_some() {
-            processing.video = crate::vodengine::MODE_TRANSCODE.to_string();
+            processing.video = moss_vodengine::MODE_TRANSCODE.to_string();
         }
     }
     if selection.audio != 0 {
-        processing.audio = crate::vodengine::MODE_REMUX.to_string();
+        processing.audio = moss_vodengine::MODE_REMUX.to_string();
         if selection.target.transcode.is_some() || selection.target.audio_transcode.is_some() {
-            processing.audio = crate::vodengine::MODE_TRANSCODE.to_string();
+            processing.audio = moss_vodengine::MODE_TRANSCODE.to_string();
         }
     }
     let response = StartResponse {
@@ -1532,7 +1535,7 @@ fn subtitle_document<'a>(
     let track = info
         .tracks
         .iter()
-        .find(|t| t.track_type == crate::vodengine::TRACK_SUBTITLE && t.number == number)?;
+        .find(|t| t.track_type == moss_vodengine::TRACK_SUBTITLE && t.number == number)?;
     let (format, extension) = if selection::is_raw_pgs(track) {
         ("pgs", "sup")
     } else if track.subtitle_format == "srt" || track.subtitle_format == "webvtt" {
@@ -1552,7 +1555,7 @@ fn subtitle_document<'a>(
 
 /// A subtitle track the start can offer.
 struct SubtitleDocument<'a> {
-    track: &'a crate::vodengine::Track,
+    track: &'a moss_vodengine::Track,
     number: i64,
     format: &'static str,
     extension: &'static str,
@@ -1560,7 +1563,7 @@ struct SubtitleDocument<'a> {
 
 impl SubtitleDocument<'_> {
     /// The track's reference. A text track gets vod's segmented routes, which
-    /// [`crate::vodengine::subtitle_location`] names for the session's target;
+    /// [`moss_vodengine::subtitle_location`] names for the session's target;
     /// a PGS track gets its raw document beside the manifest. All share the
     /// session's token. `None` when vod refuses the target, which the start's
     /// own `location` call has already accepted.
@@ -1569,7 +1572,7 @@ impl SubtitleDocument<'_> {
         rel: &str,
         token: &str,
         file_id: &str,
-        target: &crate::vodengine::Target,
+        target: &moss_vodengine::Target,
     ) -> Option<SubtitleRef> {
         let video = |path: &str| format!("/video/{token}/{path}");
         let mut reference = SubtitleRef {
@@ -1585,7 +1588,7 @@ impl SubtitleDocument<'_> {
             reference.url = Some(video(&path_join(&path_dir(rel), &name)));
             return Some(reference);
         }
-        let at = match crate::vodengine::subtitle_location(file_id, target, self.number) {
+        let at = match moss_vodengine::subtitle_location(file_id, target, self.number) {
             Ok(at) => at,
             Err(error) => {
                 tracing::warn!(file_id, track = self.number, %error, "subtitle routes not named");
@@ -1601,7 +1604,7 @@ impl SubtitleDocument<'_> {
                 &at.vtt_segment
             }),
             first_index: 1,
-            lookback_ms: crate::vodengine::SUBTITLE_LOOKBACK_MS,
+            lookback_ms: moss_vodengine::SUBTITLE_LOOKBACK_MS,
             header_url: ass.then(|| video(&at.ass_head)),
         });
         Some(reference)

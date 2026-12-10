@@ -12,9 +12,9 @@ use crate::app::tests::ProbeAnything;
 use crate::app::Deps;
 use crate::catalog;
 use crate::mock::tmdb;
-use crate::storage::stream::{Marker, MARKER_EXTENSION};
-use crate::vodengine::MediaInfo;
 use moss_platform::secrets::Secret;
+use moss_vodengine::storage::stream::{Marker, MARKER_EXTENSION};
+use moss_vodengine::MediaInfo;
 
 /// What every file holds: one video track, two audio tracks, two text
 /// subtitles, one picture subtitle and chapters.
@@ -99,7 +99,7 @@ impl World {
         .expect("capabilities");
         let engine = Arc::new(engine);
         let deps = Deps {
-            engine: Some(Arc::clone(&engine) as Arc<dyn crate::vodengine::Engine>),
+            engine: Some(Arc::clone(&engine) as Arc<dyn moss_vodengine::Engine>),
             ..Deps::default()
         };
         let g = Gate::with(deps, move |cfg| {

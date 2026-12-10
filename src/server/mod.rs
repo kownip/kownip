@@ -1271,7 +1271,7 @@ fn id_attrs(ids: &RequestId) -> Vec<(&'static str, String)> {
 /// The playback start's view of the engine: the one conversation it has with
 /// it (O31).
 struct StartEngine {
-    inner: Arc<dyn crate::vodengine::Engine>,
+    inner: Arc<dyn moss_vodengine::Engine>,
 }
 
 #[async_trait::async_trait]
@@ -1279,8 +1279,8 @@ impl crate::playback::start::Engine for StartEngine {
     async fn plan(
         &self,
         plan: crate::playback::start::EnginePlan,
-    ) -> crate::vodengine::Result<crate::playback::start::EngineAnswers> {
-        crate::vodengine::run_on_engine(&*self.inner, move |sync| {
+    ) -> moss_vodengine::Result<crate::playback::start::EngineAnswers> {
+        moss_vodengine::run_on_engine(&*self.inner, move |sync| {
             crate::playback::start::plan_on(sync, plan)
         })
         .await
@@ -1289,14 +1289,14 @@ impl crate::playback::start::Engine for StartEngine {
 
 /// The hardware section over the engine's capabilities.
 struct EngineHardware {
-    engine: Arc<dyn crate::vodengine::Engine>,
+    engine: Arc<dyn moss_vodengine::Engine>,
 }
 
 impl crate::admin::hardware::Source for EngineHardware {
     fn capabilities(
         &self,
     ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = crate::vodengine::Capabilities> + Send + '_>,
+        Box<dyn std::future::Future<Output = moss_vodengine::Capabilities> + Send + '_>,
     > {
         let engine = Arc::clone(&self.engine);
         Box::pin(async move { engine.capabilities().await })

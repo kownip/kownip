@@ -5,10 +5,10 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::playback::mediabytes;
-use crate::vodengine::TranscodeEvent;
 use moss_platform::metrics::Registry;
 use moss_platform::tasks::Scheduler;
 use moss_platform::timestamp::Duration;
+use moss_vodengine::TranscodeEvent;
 
 /// Task duration and queue wait bounds in seconds. A walk of a big library
 /// runs for many minutes and a background task can wait for hours.

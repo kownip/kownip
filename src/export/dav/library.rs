@@ -22,8 +22,8 @@ use crate::export::bytes::{self, text_page, Disposition};
 use crate::export::keys::Holder;
 use crate::export::tree;
 use crate::playback::mediabytes::Counter;
-use crate::storage::stream::Opener;
 use moss_platform::identity;
+use moss_vodengine::storage::stream::Opener;
 
 /// The root's folder name under `/dav/`.
 pub const NAME: &str = "library";

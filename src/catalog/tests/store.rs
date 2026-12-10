@@ -374,7 +374,7 @@ async fn removed_file_lifecycle() {
         .await
         .expect("file");
 
-    use crate::storage::local::{DbLocator, Locator as _};
+    use moss_vodengine::storage::local::{DbLocator, Locator as _};
     let locator = DbLocator::new("sqlite", &dsn).expect("locator");
     let (root, rel) = locator.locate(&file.id).expect("locate");
     assert_eq!(
@@ -382,14 +382,14 @@ async fn removed_file_lifecycle() {
         ("/media/films", "Dune (2021).mkv")
     );
     let err = locator.locate("nope").expect_err("unknown id");
-    assert!(err.is(&crate::vodengine::ERR_NOT_FOUND));
+    assert!(err.is(&moss_vodengine::ERR_NOT_FOUND));
 
     located_store
         .mark_file_removed(&file.id, Timestamp(3_000))
         .await
         .expect("remove");
     let err = locator.locate(&file.id).expect_err("a removed file");
-    assert!(err.is(&crate::vodengine::ERR_NOT_FOUND));
+    assert!(err.is(&moss_vodengine::ERR_NOT_FOUND));
     let mut back = located_store
         .get_video_file(&file.id)
         .await

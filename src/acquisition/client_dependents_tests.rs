@@ -19,7 +19,6 @@ use crate::acquisition::clients::store::{Store as ClientStore, Stored};
 use crate::catalog::history;
 use crate::catalog::{Library, Movie, VideoFile, KIND_MOVIES, OWNER_EPISODE, OWNER_MOVIE};
 use crate::download::engine_usenet::{self, Server};
-use crate::storage::stream::{self, Marker};
 use moss_platform::api;
 use moss_platform::db::dbtest;
 use moss_platform::identity::{with_user, User};
@@ -27,6 +26,7 @@ use moss_platform::secrets::Secret;
 use moss_platform::tasks::{JobState, Options, Scheduler, Store as TaskStore, TaskState};
 use moss_platform::timestamp::Timestamp;
 use moss_release::Protocol;
+use moss_vodengine::storage::stream::{self, Marker};
 
 const NOW: i64 = 1_700_000_000_000;
 const HASH: &str = "0123456789abcdef0123456789abcdef01234567";

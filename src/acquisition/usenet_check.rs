@@ -253,7 +253,7 @@ impl Command {
 /// host, user name or password.
 pub async fn run(cmd: &Command, db: &moss_platform::db::Db) -> Result<Report, String> {
     use crate::download::engine_usenet::{client_for, Server};
-    use crate::storage::stream::Marker;
+    use moss_vodengine::storage::stream::Marker;
 
     let (ids, marker_server) = match &cmd.input {
         Input::Nzb(path) => {

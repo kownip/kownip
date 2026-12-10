@@ -315,7 +315,7 @@ pub struct StreamFile {
     /// Its size in bytes.
     pub size: u64,
     /// The marker that stands for it in the library.
-    pub marker: crate::storage::stream::Marker,
+    pub marker: moss_vodengine::storage::stream::Marker,
 }
 
 /// Lists the files of on-demand downloads (outputs starting with
@@ -600,7 +600,7 @@ struct Video {
     path: PathBuf,
     size: u64,
     /// Set for an on-demand file: the marker to write instead of moving it.
-    marker: Option<crate::storage::stream::Marker>,
+    marker: Option<moss_vodengine::storage::stream::Marker>,
 }
 
 fn is_video(path: &Path) -> bool {
@@ -729,7 +729,7 @@ fn holds_other(video: &Video, to: &Path) -> bool {
 /// Writes `marker` at `to`. The same marker already there counts as done;
 /// another one is replaced only with `replace`.
 fn write_marker(
-    marker: &crate::storage::stream::Marker,
+    marker: &moss_vodengine::storage::stream::Marker,
     to: &Path,
     replace: bool,
 ) -> Result<(), ImportError> {
@@ -1080,7 +1080,7 @@ impl Importer {
         // On-demand files land as markers, under the same names.
         let ext_of = |v: &Video, file: &FileInfo| -> String {
             if v.marker.is_some() {
-                crate::storage::stream::MARKER_EXTENSION.to_string()
+                moss_vodengine::storage::stream::MARKER_EXTENSION.to_string()
             } else {
                 file.extension.clone()
             }

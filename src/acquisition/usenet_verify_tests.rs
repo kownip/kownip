@@ -21,11 +21,11 @@ use crate::acquisition::naming::Store as NamingStore;
 use crate::acquisition::quality::Store as QualityStore;
 use crate::download::usenet_testkit::{release, UNSAMPLED};
 use crate::download::{self, engine_usenet, ClientKind, Grab, GrabSource, ItemStatus, Verify};
-use crate::storage::stream::Marker;
 use moss_platform::db::dbtest;
 use moss_platform::secrets::Secret;
 use moss_platform::timestamp::Timestamp;
 use moss_release::Protocol;
+use moss_vodengine::storage::stream::Marker;
 
 const TITLE: &str = "The.Movie.2021.1080p.WEB-DL.H.264-GRP";
 

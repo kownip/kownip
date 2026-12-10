@@ -38,11 +38,11 @@ use crate::catalog::history;
 use crate::catalog::libraries::{delete_catalog_file, Invalidator, Removed};
 use crate::download::engine_usenet::{self, Server, UsenetEngine};
 use crate::download::{ClientKind, OnUnhealthy, Repair};
-use crate::storage::stream::{self, Marker};
 use moss_platform::db::{self, Db};
 use moss_platform::tasks::{self, Kind, Priority, Scheduler, TaskFailure};
 use moss_platform::timestamp::{Duration, Timestamp, MINUTE};
 use moss_release::Protocol;
+use moss_vodengine::storage::stream::{self, Marker};
 
 /// The job kind; its key is the kind.
 pub const JOB: &str = "usenet-health";

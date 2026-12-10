@@ -132,7 +132,7 @@ pub fn sql(query: impl Into<String>) -> AssertSqlSafe<String> {
 /// locator cannot open on a runtime thread, nor inside `spawn_blocking`, whose
 /// thread still carries the runtime handle. A fresh thread has neither. vod's
 /// own index `Database` keeps both directions off the runtime itself (vod notes
-/// V6), so `vodengine::indexdb` no longer needs this.
+/// V6), so `moss_vodengine::indexdb` no longer needs this.
 pub fn connect_postgres_sync(dsn: &str) -> std::result::Result<postgres::Client, String> {
     let dsn = dsn.to_string();
     match std::thread::spawn(move || postgres::Client::connect(&dsn, postgres::NoTls)).join() {

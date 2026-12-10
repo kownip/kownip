@@ -34,7 +34,6 @@ use crate::catalog::Store;
 use crate::export::keys::Keys;
 use crate::export::localmount::{self, MountBackend, Needs, Supervisor, Target};
 use crate::playback::mediabytes::Counter;
-use crate::storage::stream::Opener;
 use moss_platform::changes::Hook;
 use moss_platform::config::nfs::{DEFAULT_PORT, ENABLED_KEY, MOUNT_KEY_KEY, PATH_KEY, PORT_KEY};
 use moss_platform::config::BoxFuture;
@@ -42,6 +41,7 @@ use moss_platform::config::{Config, Resolved, SettingValue};
 use moss_platform::identity;
 use moss_platform::schedules::{ListenerStatus, Registry};
 use moss_platform::timer::{First, Timer, When};
+use moss_vodengine::storage::stream::Opener;
 
 pub use crate::export::fstree::{ids, Shared};
 pub use fs::Fs;

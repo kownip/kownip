@@ -68,7 +68,7 @@ async fn setup(gone: Option<usize>) -> Setup {
         layout[i].message_id = "gone@test".into();
     }
     let blob = blob_of(&layout);
-    let key = crate::storage::stream::layout_key(&blob);
+    let key = moss_vodengine::storage::stream::layout_key(&blob);
     let served: Vec<Article> = articles.iter().chain(&other_articles).cloned().collect();
     let nntp = LoopbackServer::start(served).await.unwrap();
     let proxy = counting_proxy(nntp.addr(), Duration::from_millis(10)).await;

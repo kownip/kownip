@@ -12,7 +12,7 @@ use tower::ServiceExt as _;
 
 use super::app_tests::{new_env_from, str_at, Env};
 use crate::app::Deps;
-use crate::vodengine::VodRequest;
+use moss_vodengine::VodRequest;
 
 const FILES: [(&str, &[u8]); 2] = [
     (

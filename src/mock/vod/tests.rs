@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use tokio_util::sync::CancellationToken;
 
 use super::*;
-use crate::vodengine::{
+use moss_vodengine::{
     AudioInfo, MediaInfo, Target, Track, TranscodeSpec, VideoInfo, MODE_TRANSCODE, PACKAGER_FMP4,
     PACKAGER_MPEGTS, PACKAGER_WEBM, PROTOCOL_DASH, PROTOCOL_HLS,
     REASON_CODEC_UNSUPPORTED_FOR_TARGET, REASON_SUBTITLE_IMAGE_BASED, REASON_SUBTITLE_ONLY,
@@ -25,7 +25,7 @@ fn probes_of(pairs: &[(&str, MediaInfo)]) -> BTreeMap<String, MediaInfo> {
 
 fn base_info(id: &str) -> MediaInfo {
     MediaInfo {
-        id: crate::vodengine::Id::new(id.as_bytes()),
+        id: moss_vodengine::Id::new(id.as_bytes()),
         container: "mp4".into(),
         version: "v1".into(),
         tracks: vec![
@@ -67,8 +67,8 @@ fn target(protocol: &str, packager: &str) -> Target {
     Target::new(protocol, packager)
 }
 
-async fn probe(e: &Engine, id: &str) -> crate::vodengine::Result<MediaInfo> {
-    crate::vodengine::Engine::probe(e, id, &CancellationToken::new()).await
+async fn probe(e: &Engine, id: &str) -> moss_vodengine::Result<MediaInfo> {
+    moss_vodengine::Engine::probe(e, id, &CancellationToken::new()).await
 }
 
 #[tokio::test]
@@ -86,7 +86,7 @@ async fn probe_answers_from_the_canned_map() {
         if want_err {
             let error = result.expect_err("want an error");
             assert!(
-                error.is(&crate::vodengine::ERR_NOT_FOUND),
+                error.is(&moss_vodengine::ERR_NOT_FOUND),
                 "Probe({id:?}) error = {error}, want ErrNotFound"
             );
             continue;
@@ -98,11 +98,11 @@ async fn probe_answers_from_the_canned_map() {
 
     let cancelled = CancellationToken::new();
     cancelled.cancel();
-    let error = crate::vodengine::Engine::probe(&e, "avc_aac.mp4", &cancelled)
+    let error = moss_vodengine::Engine::probe(&e, "avc_aac.mp4", &cancelled)
         .await
         .expect_err("cancelled probe");
     assert!(
-        error.is(&vod::error::CONTEXT_CANCELED),
+        error.is(&moss_vodengine::CONTEXT_CANCELED),
         "Probe error = {error}, want context canceled"
     );
 }
@@ -147,7 +147,7 @@ async fn can_serve_reports_the_same_verdicts_as_vod() {
     let mut hevc_info = base_info("hevc");
     hevc_info.tracks[0].codec_name = "hevc".into();
     let subtitle_only = MediaInfo {
-        id: crate::vodengine::Id::new(b"subs-only"),
+        id: moss_vodengine::Id::new(b"subs-only"),
         container: "webvtt".into(),
         tracks: vec![Track {
             index: 0,
@@ -160,7 +160,7 @@ async fn can_serve_reports_the_same_verdicts_as_vod() {
         ..MediaInfo::default()
     };
     let only_hevc = MediaInfo {
-        id: crate::vodengine::Id::new(b"hevc-only"),
+        id: moss_vodengine::Id::new(b"hevc-only"),
         container: "mp4".into(),
         tracks: vec![Track {
             index: 0,
@@ -238,7 +238,7 @@ async fn can_serve_reports_the_same_verdicts_as_vod() {
     let e = new(BTreeMap::new()).build();
     for case in cases {
         let info = case.info.clone().expect("case info");
-        let verdict = crate::vodengine::Engine::can_serve(&e, &info, &case.target)
+        let verdict = moss_vodengine::Engine::can_serve(&e, &info, &case.target)
             .await
             .expect("CanServe");
         assert_eq!(verdict.ok, case.ok, "{}: OK", case.name);
@@ -269,7 +269,7 @@ async fn can_serve_reports_the_same_verdicts_as_vod() {
         ("unsupported packager", target(PROTOCOL_HLS, PACKAGER_WEBM)),
     ] {
         let info = base_info("x");
-        let error = crate::vodengine::Engine::can_serve(&e, &info, &target)
+        let error = moss_vodengine::Engine::can_serve(&e, &info, &target)
             .await
             .expect_err(name);
         assert!(!error.to_string().is_empty());
@@ -284,7 +284,7 @@ async fn location_is_the_relative_manifest_path() {
         id: &'static str,
         target: Target,
         want: &'static str,
-        want_err: Option<&'static crate::vodengine::Error>,
+        want_err: Option<&'static moss_vodengine::Error>,
     }
     let cases = vec![
         Case {
@@ -327,18 +327,18 @@ async fn location_is_the_relative_manifest_path() {
             id: "",
             target: target(PROTOCOL_HLS, PACKAGER_MPEGTS),
             want: "",
-            want_err: Some(&crate::vodengine::ERR_NOT_FOUND),
+            want_err: Some(&moss_vodengine::ERR_NOT_FOUND),
         },
         Case {
             name: "unsupported target",
             id: "abc",
             target: target(PROTOCOL_HLS, PACKAGER_WEBM),
             want: "",
-            want_err: Some(&crate::vodengine::ERR_UNSUPPORTED_FORMAT),
+            want_err: Some(&moss_vodengine::ERR_UNSUPPORTED_FORMAT),
         },
     ];
     for case in cases {
-        let got = crate::vodengine::Engine::location(&e, case.id, &case.target).await;
+        let got = moss_vodengine::Engine::location(&e, case.id, &case.target).await;
         match case.want_err {
             Some(want) => {
                 let error = got.expect_err(case.name);
@@ -382,9 +382,9 @@ async fn handler_serves_a_master_manifest_per_known_item() {
         ("short path", "/hls/avc_aac.mp4", 404, ""),
     ];
     for (name, path, want_status, want_body) in cases {
-        let response = crate::vodengine::Engine::serve(
+        let response = moss_vodengine::Engine::serve(
             e.as_ref(),
-            crate::vodengine::VodRequest {
+            moss_vodengine::VodRequest {
                 method: "GET".into(),
                 path: path.into(),
                 ..Default::default()
@@ -405,16 +405,16 @@ async fn handler_serves_a_master_manifest_per_known_item() {
 #[tokio::test]
 async fn invalidate_records_and_close_is_clean() {
     let e = new(BTreeMap::new()).build();
-    crate::vodengine::Engine::invalidate(&e, "one").await;
-    crate::vodengine::Engine::invalidate(&e, "two").await;
+    moss_vodengine::Engine::invalidate(&e, "one").await;
+    moss_vodengine::Engine::invalidate(&e, "two").await;
     assert_eq!(e.invalidated(), vec!["one".to_string(), "two".to_string()]);
-    crate::vodengine::Engine::close(&e).await.expect("close");
+    moss_vodengine::Engine::close(&e).await.expect("close");
 }
 
 #[tokio::test]
 async fn capabilities_has_remux_and_transcode_rows() {
     let e = new(BTreeMap::new()).build();
-    let caps = crate::vodengine::Engine::capabilities(&e).await;
+    let caps = moss_vodengine::Engine::capabilities(&e).await;
     assert!(caps.version != 0 && !caps.entries.is_empty(), "{caps:?}");
     let transcode = caps.transcode.as_ref().expect("transcode capabilities");
     assert!(!transcode.targets.is_empty());
@@ -440,7 +440,7 @@ async fn transcode_targets_answer_in_transcode_mode() {
 
     let e = new(BTreeMap::new()).build();
     for t in [hls_ts, hls_fmp4] {
-        let verdict = crate::vodengine::Engine::can_serve(&e, &info, &t)
+        let verdict = moss_vodengine::Engine::can_serve(&e, &info, &t)
             .await
             .expect("can serve");
         assert!(
@@ -454,7 +454,7 @@ async fn transcode_targets_answer_in_transcode_mode() {
                 tv.index
             );
         }
-        let location = crate::vodengine::Engine::location(&e, "abc", &t)
+        let location = moss_vodengine::Engine::location(&e, "abc", &t)
             .await
             .expect("location");
         assert!(
@@ -509,10 +509,10 @@ async fn transcode_refusals_match_vod() {
         ),
     ];
     for (name, t) in cases {
-        crate::vodengine::Engine::can_serve(&e, &info, &t)
+        moss_vodengine::Engine::can_serve(&e, &info, &t)
             .await
             .expect_err(name);
-        crate::vodengine::Engine::location(&e, "abc", &t)
+        moss_vodengine::Engine::location(&e, "abc", &t)
             .await
             .expect_err(name);
     }

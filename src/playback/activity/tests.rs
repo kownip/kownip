@@ -9,9 +9,9 @@ use serde_json::Value;
 use tower::ServiceExt as _;
 
 use super::*;
-use crate::vodengine::{Error, Id, RequestEvent, TranscodeSpec};
 use moss_platform::api;
 use moss_platform::timestamp::Timestamp;
+use moss_vodengine::{Error, Id, RequestEvent, TranscodeSpec};
 
 fn at(seconds: i64) -> Timestamp {
     Timestamp(seconds * 1000)

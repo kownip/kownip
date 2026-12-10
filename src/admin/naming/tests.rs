@@ -1015,7 +1015,7 @@ async fn a_marker_with_its_stream_size_is_renamed() {
     let films = env.library("movies").await;
     let rel = "Heat.1995.1080p.BluRay.x264-GRP.kownip-stream";
     let size: u64 = 58_900_000_000;
-    let marker = crate::storage::stream::Marker::Torrent {
+    let marker = moss_vodengine::storage::stream::Marker::Torrent {
         hash: "abc".into(),
         file: 0,
         size,

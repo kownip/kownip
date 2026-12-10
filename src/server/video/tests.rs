@@ -10,17 +10,17 @@ use http::HeaderMap;
 use tower::ServiceExt as _;
 
 use super::*;
-use crate::vodengine::{
-    Error, MediaInfo, Result as VodResult, Target, Verdict, VodRequest, VodResponse,
-};
 use moss_platform::secrets::Secret;
 use moss_platform::timestamp::{Duration, Timestamp};
+use moss_vodengine::{
+    Error, MediaInfo, Result as VodResult, Target, Verdict, VodRequest, VodResponse,
+};
 
 /// An engine that answers every request with its path, as Go's test engine did.
 struct EchoEngine;
 
 #[async_trait]
-impl crate::vodengine::Engine for EchoEngine {
+impl moss_vodengine::Engine for EchoEngine {
     async fn serve(&self, request: VodRequest) -> VodResponse {
         VodResponse {
             status: 200,
@@ -37,29 +37,29 @@ impl crate::vodengine::Engine for EchoEngine {
         Err(Error::new("not used"))
     }
 
-    async fn capabilities(&self) -> crate::vodengine::Capabilities {
-        crate::vodengine::SyncEngine::capabilities(self)
+    async fn capabilities(&self) -> moss_vodengine::Capabilities {
+        moss_vodengine::SyncEngine::capabilities(self)
     }
 
     async fn can_serve(&self, info: &MediaInfo, target: &Target) -> VodResult<Verdict> {
-        crate::vodengine::SyncEngine::can_serve(self, info, target)
+        moss_vodengine::SyncEngine::can_serve(self, info, target)
     }
 
     async fn location(&self, id: &str, target: &Target) -> VodResult<String> {
-        crate::vodengine::SyncEngine::location(self, id, target)
+        moss_vodengine::SyncEngine::location(self, id, target)
     }
 
     async fn with_engine(
         &self,
-        task: crate::vodengine::EngineTask,
-    ) -> VodResult<crate::vodengine::TaskOutput> {
+        task: moss_vodengine::EngineTask,
+    ) -> VodResult<moss_vodengine::TaskOutput> {
         // The mount never asks for one hop; the fake's answers are plain data.
         Ok(task(self))
     }
 
     async fn invalidate(&self, _id: &str) {}
 
-    async fn set_hardware(&self, _settings: &crate::vodengine::HWSettings) -> VodResult<()> {
+    async fn set_hardware(&self, _settings: &moss_vodengine::HWSettings) -> VodResult<()> {
         Ok(())
     }
 
@@ -68,9 +68,9 @@ impl crate::vodengine::Engine for EchoEngine {
     }
 }
 
-impl crate::vodengine::SyncEngine for EchoEngine {
-    fn capabilities(&self) -> crate::vodengine::Capabilities {
-        crate::vodengine::Capabilities::default()
+impl moss_vodengine::SyncEngine for EchoEngine {
+    fn capabilities(&self) -> moss_vodengine::Capabilities {
+        moss_vodengine::Capabilities::default()
     }
 
     fn can_serve(&self, _info: &MediaInfo, _target: &Target) -> VodResult<Verdict> {
@@ -86,7 +86,7 @@ fn mount() -> (Arc<VideoMount>, Arc<Signer>) {
     let signer =
         Arc::new(Signer::new(&Secret::new("test-signing-key-0123456789")).expect("signer"));
     let counter = crate::playback::mediabytes::Counter::new(None);
-    let engine: Arc<dyn crate::vodengine::Engine> = Arc::new(EchoEngine);
+    let engine: Arc<dyn moss_vodengine::Engine> = Arc::new(EchoEngine);
     (
         Arc::new(VideoMount::new(Arc::clone(&signer), engine, counter, None)),
         signer,
@@ -198,7 +198,7 @@ struct CannedEngine {
 }
 
 #[async_trait]
-impl crate::vodengine::Engine for CannedEngine {
+impl moss_vodengine::Engine for CannedEngine {
     async fn serve(&self, _request: VodRequest) -> VodResponse {
         VodResponse {
             status: self.status,
@@ -214,24 +214,24 @@ impl crate::vodengine::Engine for CannedEngine {
     ) -> VodResult<MediaInfo> {
         Err(Error::new("not used"))
     }
-    async fn capabilities(&self) -> crate::vodengine::Capabilities {
-        crate::vodengine::SyncEngine::capabilities(self)
+    async fn capabilities(&self) -> moss_vodengine::Capabilities {
+        moss_vodengine::SyncEngine::capabilities(self)
     }
     async fn can_serve(&self, info: &MediaInfo, target: &Target) -> VodResult<Verdict> {
-        crate::vodengine::SyncEngine::can_serve(self, info, target)
+        moss_vodengine::SyncEngine::can_serve(self, info, target)
     }
     async fn location(&self, id: &str, target: &Target) -> VodResult<String> {
-        crate::vodengine::SyncEngine::location(self, id, target)
+        moss_vodengine::SyncEngine::location(self, id, target)
     }
     async fn with_engine(
         &self,
-        task: crate::vodengine::EngineTask,
-    ) -> VodResult<crate::vodengine::TaskOutput> {
+        task: moss_vodengine::EngineTask,
+    ) -> VodResult<moss_vodengine::TaskOutput> {
         // The mount never asks for one hop; the fake's answers are plain data.
         Ok(task(self))
     }
     async fn invalidate(&self, _id: &str) {}
-    async fn set_hardware(&self, _settings: &crate::vodengine::HWSettings) -> VodResult<()> {
+    async fn set_hardware(&self, _settings: &moss_vodengine::HWSettings) -> VodResult<()> {
         Ok(())
     }
     async fn close(&self) -> VodResult<()> {
@@ -239,9 +239,9 @@ impl crate::vodengine::Engine for CannedEngine {
     }
 }
 
-impl crate::vodengine::SyncEngine for CannedEngine {
-    fn capabilities(&self) -> crate::vodengine::Capabilities {
-        crate::vodengine::Capabilities::default()
+impl moss_vodengine::SyncEngine for CannedEngine {
+    fn capabilities(&self) -> moss_vodengine::Capabilities {
+        moss_vodengine::Capabilities::default()
     }
     fn can_serve(&self, _info: &MediaInfo, _target: &Target) -> VodResult<Verdict> {
         Err(Error::new("not used"))
@@ -255,7 +255,7 @@ fn canned_mount(engine: CannedEngine) -> (Arc<VideoMount>, String) {
     let signer =
         Arc::new(Signer::new(&Secret::new("test-signing-key-0123456789")).expect("signer"));
     let counter = crate::playback::mediabytes::Counter::new(None);
-    let engine: Arc<dyn crate::vodengine::Engine> = Arc::new(engine);
+    let engine: Arc<dyn moss_vodengine::Engine> = Arc::new(engine);
     let mount = Arc::new(VideoMount::new(Arc::clone(&signer), engine, counter, None));
     let token = signer.issue_session("abc", "", Duration(3600 * 1_000_000_000), Timestamp::now());
     (mount, token)
@@ -325,7 +325,7 @@ async fn media_bytes_are_counted() {
     let signer =
         Arc::new(Signer::new(&Secret::new("test-signing-key-0123456789")).expect("signer"));
     let counter = crate::playback::mediabytes::Counter::new(None);
-    let engine: Arc<dyn crate::vodengine::Engine> = Arc::new(EchoEngine);
+    let engine: Arc<dyn moss_vodengine::Engine> = Arc::new(EchoEngine);
     let mount = Arc::new(VideoMount::new(
         Arc::clone(&signer),
         engine,
