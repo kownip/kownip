@@ -1,4 +1,6 @@
-//! HTTPS over real sockets: both ports of one app, HTTP/1.1 and HTTP/2.
+//! HTTPS over real sockets: both ports of one app, HTTP/1.1 and HTTP/2. The
+//! time limits of a connection are tested over memory (see "connections over
+//! memory").
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -126,21 +128,8 @@ impl Running {
 
     /// A TLS connection that offers the protocol `alpn`.
     async fn connect(&self, alpn: &str) -> TlsStream<TcpStream> {
-        let mut roots = rustls::RootCertStore::empty();
-        let der = CertificateDer::from_pem_slice(self.files.pem.as_bytes()).expect("pem");
-        roots.add(der).expect("root");
-        let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
-        let mut config = rustls::ClientConfig::builder_with_provider(provider)
-            .with_safe_default_protocol_versions()
-            .expect("versions")
-            .with_root_certificates(roots)
-            .with_no_client_auth();
-        config.alpn_protocols = vec![alpn.as_bytes().to_vec()];
         let tcp = TcpStream::connect(self.https).await.expect("connect");
-        tokio_rustls::TlsConnector::from(Arc::new(config))
-            .connect(ServerName::try_from(HOST).expect("name"), tcp)
-            .await
-            .expect("handshake")
+        tls_connect(&self.files, alpn, tcp).await
     }
 
     async fn finish(self) {
@@ -570,25 +559,80 @@ async fn the_grace_ends_an_endless_http2_stream() {
 }
 
 #[tokio::test]
-async fn a_client_that_sends_nothing_is_closed() {
+async fn a_client_that_sends_nothing_does_not_hold_up_the_others() {
     let server = start().await;
-    let mut silent = TcpStream::connect(server.https).await.expect("connect");
-    let mut no_preface = server.connect("h2").await;
-    // Neither holds up another client.
+    let _silent = TcpStream::connect(server.https).await.expect("connect");
+    let _no_preface = server.connect("h2").await;
     let answer = server.client(Version::HTTP_2).get(server.url("/healthz"));
     assert_eq!(answer.send().await.expect("answer").status(), 200);
+    server.finish().await;
+}
 
+#[tokio::test]
+async fn a_client_that_sends_nothing_is_closed_at_the_handshake_limit() {
+    use super::listener::{http1_builder, http2_builder, serve_tls, Client, HANDSHAKE_TIMEOUT};
+    // The certificate is read on the real clock.
+    let folder = tempfile::tempdir().expect("folder");
+    let files = TestCert::write(folder.path(), &[HOST]);
+    let certificate = crate::platform::tls::Certificate::open(&files.cert, &files.key)
+        .await
+        .expect("certificate");
+    let config = Arc::new(certificate).server_config().expect("config");
+    let acceptor = tokio_rustls::TlsAcceptor::from(Arc::new(config));
     tokio::time::pause();
+    let serve = |io| {
+        let client = Client::new(
+            memory_router(Router::new()),
+            PEER.parse().expect("peer"),
+            None,
+            true,
+        );
+        let builders = (http1_builder(), http2_builder());
+        tokio::spawn(serve_tls(
+            acceptor.clone(),
+            builders,
+            io,
+            client,
+            CancellationToken::new(),
+        ));
+    };
+    let (mut silent, server) = tokio::io::duplex(PIPE_ROOM);
+    serve(server);
+    let (client, server) = tokio::io::duplex(PIPE_ROOM);
+    serve(server);
+    // Neither the handshake nor the preface after it comes.
+    let mut no_preface = tls_connect(&files, "h2", client).await;
     let begun = tokio::time::Instant::now();
     let closed = async |io: &mut (dyn tokio::io::AsyncRead + Unpin + Send)| {
         let read = tokio::time::timeout(LONG, io.read(&mut [0])).await;
         assert_eq!(read.expect("closed in time").unwrap_or(0), 0);
     };
     closed(&mut silent).await;
+    assert_at_limit(begun.elapsed(), HANDSHAKE_TIMEOUT);
     closed(&mut no_preface).await;
-    let waited = begun.elapsed();
-    let limit = Duration::from_secs(9)..Duration::from_secs(20);
-    assert!(limit.contains(&waited), "{waited:?}");
+    assert_at_limit(begun.elapsed(), HANDSHAKE_TIMEOUT);
+}
+
+/// A TLS connection over `io` that trusts `files` and offers the protocol
+/// `alpn`.
+async fn tls_connect<I>(files: &TestCert, alpn: &str, io: I) -> TlsStream<I>
+where
+    I: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    let mut roots = rustls::RootCertStore::empty();
+    let der = CertificateDer::from_pem_slice(files.pem.as_bytes()).expect("pem");
+    roots.add(der).expect("root");
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let mut config = rustls::ClientConfig::builder_with_provider(provider)
+        .with_safe_default_protocol_versions()
+        .expect("versions")
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    config.alpn_protocols = vec![alpn.as_bytes().to_vec()];
+    tokio_rustls::TlsConnector::from(Arc::new(config))
+        .connect(ServerName::try_from(HOST).expect("name"), io)
+        .await
+        .expect("handshake")
 }
 
 /// One HTTP/2 frame: its type, flags, stream and payload.
@@ -930,89 +974,125 @@ async fn the_running_port_can_be_saved_again() {
     server.finish().await;
 }
 
+// --- connections over memory ---------------------------------------------
+//
+// The time limit tests serve one connection over an in-memory pipe, with the
+// builders, limits and request wrapping of a port, on a paused clock. All the
+// connection waits on is then a task of the test's own runtime, so the clock
+// moves only when every task waits on a timer, and each time measured is the
+// exact one. Over a real socket the runtime also waits on the kernel, and the
+// paused clock jumps ahead meanwhile by a load-dependent amount.
+
+/// The client's end of a connection served over memory.
+type Pipe = tokio::io::DuplexStream;
+
+/// Room in each direction of a [`Pipe`]. A client that does not read fills
+/// it, as it fills a socket's buffer.
+const PIPE_ROOM: usize = 64 * 1024;
+
+/// How late a timer may fire: tokio rounds a deadline up to its next
+/// millisecond.
+const TICK: Duration = Duration::from_millis(1);
+
+/// A router that answers [`OK`] from memory, and `extra`.
+fn memory_router(extra: Router) -> Router {
+    Router::new().route(OK, get(|| async { "ok" })).merge(extra)
+}
+
+/// Serves one connection to `router` over memory: HTTP/2 when `http2`
+/// (prior knowledge, no TLS), else HTTP/1.1. Returns the client's end.
+fn serve_in_memory(router: Router, http2: bool) -> Pipe {
+    use super::listener::{http1_builder, http2_builder, serve_http1, serve_http2, Client};
+    let (client, server) = tokio::io::duplex(PIPE_ROOM);
+    let side = Client::new(router, PEER.parse().expect("peer"), None, false);
+    let stop = CancellationToken::new();
+    if http2 {
+        tokio::spawn(serve_http2(http2_builder(), server, side, stop));
+    } else {
+        tokio::spawn(serve_http1(http1_builder(), server, side, stop));
+    }
+    client
+}
+
+/// Sends `head` on a new HTTP/1.1 connection to `router` over memory.
+async fn request_in_memory(router: Router, head: &str) -> Pipe {
+    let mut io = serve_in_memory(router, false);
+    io.write_all(head.as_bytes()).await.expect("send");
+    io
+}
+
 // --- idle connections and accepts ----------------------------------------
 
-/// A plain connection that has been answered once.
-async fn answered_once(server: &Running) -> TcpStream {
-    let mut tcp = TcpStream::connect(server.plain).await.expect("connect");
-    let ask = format!("GET {OK} HTTP/1.1\r\nHost: {HOST}\r\n\r\n");
-    tcp.write_all(ask.as_bytes()).await.expect("send");
+/// An HTTP/1.1 connection over memory that has been answered once.
+async fn answered_once() -> Pipe {
+    let head = format!("GET {OK} HTTP/1.1\r\nHost: {HOST}\r\n\r\n");
+    let mut io = request_in_memory(memory_router(Router::new()), &head).await;
     let mut answer = [0; 1024];
-    assert!(tcp.read(&mut answer).await.expect("answer") > 0);
-    tcp
+    assert!(io.read(&mut answer).await.expect("answer") > 0);
+    io
 }
 
-/// Whether `tcp` is closed after `wait` of paused time.
-async fn closed_within(tcp: &mut TcpStream, wait: Duration) -> bool {
-    let read = tokio::time::timeout(wait, tcp.read(&mut [0])).await;
-    matches!(read, Ok(Ok(0)) | Ok(Err(_)))
+/// Whether `io` is closed within `wait` of paused time. What it still
+/// carries is read and dropped.
+async fn closed_within(io: &mut Pipe, wait: Duration) -> bool {
+    let mut rest = Vec::new();
+    tokio::time::timeout(wait, io.read_to_end(&mut rest))
+        .await
+        .is_ok()
 }
 
-#[tokio::test]
-async fn an_idle_keep_alive_connection_lives_past_the_head_limit_and_closes_at_the_idle_limit() {
-    let server = start().await;
-    let mut tcp = answered_once(&server).await;
-    tokio::time::pause();
-    // Still open after the head limit (hyper alone closed it at 10 s) ...
-    assert!(!closed_within(&mut tcp, crate::platform::http::idle::HEAD * 2).await);
-    // ... and a second request on it works ...
-    let ask = format!("GET {OK} HTTP/1.1\r\nHost: {HOST}\r\n\r\n");
-    // The clock is paused but it still moves ahead while the runtime waits on a
-    // socket, so the last traffic cannot be read off it. It lies between the
-    // instant before the request went out and the instant its answer was read.
-    let before = tokio::time::Instant::now();
-    tcp.write_all(ask.as_bytes()).await.expect("send");
-    let mut answer = [0; 1024];
-    assert!(tcp.read(&mut answer).await.expect("answer") > 0);
-    let after = tokio::time::Instant::now();
-    // ... until the idle limit, counted from the last traffic.
-    assert!(closed_within(&mut tcp, crate::platform::http::idle::IDLE * 2).await);
-    let closed = tokio::time::Instant::now();
-    let limit = crate::platform::http::idle::IDLE;
-    assert!(closed - before >= limit, "{:?}", closed - before);
+/// Asserts that `waited` is `limit`, give or take a timer [`TICK`].
+#[track_caller]
+fn assert_at_limit(waited: Duration, limit: Duration) {
     assert!(
-        closed - after < limit + Duration::from_secs(1),
-        "{:?}",
-        closed - after
+        waited >= limit && waited <= limit + TICK,
+        "{waited:?}, limit {limit:?}"
     );
-    tokio::time::resume();
-    server.finish().await;
 }
 
-#[tokio::test]
-async fn a_slow_request_head_is_cut_at_the_head_limit_however_it_trickles() {
-    let server = start().await;
-    let mut tcp = answered_once(&server).await;
-    tokio::time::pause();
+/// Trickles a request head onto `io`, a byte every 3 s, and returns the time
+/// until the connection was cut, if it was.
+async fn trickle_head(io: &mut Pipe) -> Option<Duration> {
     let begun = tokio::time::Instant::now();
-    // One byte every 3 s: each is traffic, the head is never complete.
-    let mut cut = false;
     for byte in b"GET /test-ok HTTP/1.1\r\nHost: x\r\n"
         .iter()
         .cycle()
         .take(40)
     {
-        if tcp.write_all(&[*byte]).await.is_err() {
-            cut = true;
-            break;
-        }
-        if closed_within(&mut tcp, Duration::from_secs(3)).await {
-            cut = true;
-            break;
+        if io.write_all(&[*byte]).await.is_err() || closed_within(io, Duration::from_secs(3)).await
+        {
+            return Some(begun.elapsed());
         }
     }
-    let waited = begun.elapsed();
-    assert!(cut, "the connection stayed open for {waited:?}");
-    let limit = crate::platform::http::idle::HEAD;
-    assert!(
-        waited >= limit && waited < limit + Duration::from_secs(4),
-        "{waited:?}"
-    );
-    tokio::time::resume();
-    server.finish().await;
+    None
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
+async fn an_idle_keep_alive_connection_lives_past_the_head_limit_and_closes_at_the_idle_limit() {
+    let mut io = answered_once().await;
+    // Still open after the head limit (hyper alone closed it at 10 s) ...
+    assert!(!closed_within(&mut io, crate::platform::http::idle::HEAD * 2).await);
+    // ... and a second request on it works ...
+    let ask = format!("GET {OK} HTTP/1.1\r\nHost: {HOST}\r\n\r\n");
+    io.write_all(ask.as_bytes()).await.expect("send");
+    let mut answer = [0; 1024];
+    assert!(io.read(&mut answer).await.expect("answer") > 0);
+    // ... until the idle limit, counted from the last traffic.
+    let answered = tokio::time::Instant::now();
+    assert!(closed_within(&mut io, crate::platform::http::idle::IDLE * 2).await);
+    assert_at_limit(answered.elapsed(), crate::platform::http::idle::IDLE);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_slow_request_head_is_cut_at_the_head_limit_however_it_trickles() {
+    let mut io = answered_once().await;
+    // Each byte is traffic, the head is never complete.
+    let cut = trickle_head(&mut io).await;
+    let waited = cut.expect("the connection stayed open");
+    assert_at_limit(waited, crate::platform::http::idle::HEAD);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_silent_response_is_not_an_idle_connection() {
     // A handler that answers late keeps its connection: a request in flight is
     // not idle.
@@ -1023,18 +1103,13 @@ async fn a_silent_response_is_not_an_idle_connection() {
             "late"
         }),
     );
-    let server = start_with(slow, LONG * 4).await;
-    let mut tcp = TcpStream::connect(server.plain).await.expect("connect");
-    let ask = format!("GET /slow HTTP/1.1\r\nHost: {HOST}\r\n\r\n");
-    tcp.write_all(ask.as_bytes()).await.expect("send");
-    tokio::time::pause();
+    let head = format!("GET /slow HTTP/1.1\r\nHost: {HOST}\r\n\r\n");
+    let mut io = request_in_memory(memory_router(slow), &head).await;
     let mut answer = vec![0; 1024];
     let read =
-        tokio::time::timeout(crate::platform::http::idle::IDLE * 4, tcp.read(&mut answer)).await;
+        tokio::time::timeout(crate::platform::http::idle::IDLE * 4, io.read(&mut answer)).await;
     let n = read.expect("an answer").expect("read");
     assert!(String::from_utf8_lossy(&answer[..n]).starts_with("HTTP/1.1 200"));
-    tokio::time::resume();
-    server.finish().await;
 }
 
 #[test]
@@ -1207,23 +1282,34 @@ fn limits(total: usize, per_address: usize) -> Limits {
     }
 }
 
-/// Sends `head` on a new plain connection and returns it.
-async fn plain_request(server: &Running, head: &str) -> TcpStream {
-    let mut tcp = TcpStream::connect(server.plain).await.expect("connect");
-    tcp.write_all(head.as_bytes()).await.expect("send");
-    tcp
+/// Set when the endless answer of [`stalls`] is dropped.
+#[derive(Default)]
+struct Dropped {
+    set: std::sync::atomic::AtomicBool,
+    wake: tokio::sync::Notify,
+}
+
+impl Dropped {
+    fn is_set(&self) -> bool {
+        self.set.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    async fn wait(&self) {
+        self.wake.notified().await;
+    }
 }
 
 /// A router with the handlers the limit tests need.
-fn stalls() -> (Router, Arc<std::sync::atomic::AtomicBool>) {
-    use std::sync::atomic::{AtomicBool, Ordering};
-    struct Dropped(Arc<AtomicBool>);
-    impl Drop for Dropped {
+fn stalls() -> (Router, Arc<Dropped>) {
+    struct Guard(Arc<Dropped>);
+    impl Drop for Guard {
         fn drop(&mut self) {
-            self.0.store(true, Ordering::SeqCst);
+            self.0.set.store(true, std::sync::atomic::Ordering::SeqCst);
+            // Kept for a later `wait` when nobody waits yet.
+            self.0.wake.notify_one();
         }
     }
-    let dropped = Arc::new(AtomicBool::new(false));
+    let dropped = Arc::new(Dropped::default());
     let flag = Arc::clone(&dropped);
     let router = Router::new()
         // Reads its body: a body that stops coming must not hold it for good.
@@ -1235,7 +1321,7 @@ fn stalls() -> (Router, Arc<std::sync::atomic::AtomicBool>) {
         .route(
             "/endless",
             get(move || {
-                let guard = Dropped(Arc::clone(&flag));
+                let guard = Guard(Arc::clone(&flag));
                 async move {
                     let chunks = futures_util::stream::unfold(guard, |guard| async move {
                         Some((
@@ -1266,71 +1352,48 @@ fn stalls() -> (Router, Arc<std::sync::atomic::AtomicBool>) {
     (router, dropped)
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_request_body_that_stops_coming_ends_the_request_and_frees_the_slot() {
     let (extra, _) = stalls();
-    let server = start_with(extra, LONG).await;
     let head = format!("POST /echo HTTP/1.1\r\nHost: {HOST}\r\nContent-Length: 1000\r\n\r\nabc");
-    let mut tcp = plain_request(&server, &head).await;
-    tokio::time::pause();
+    let mut io = request_in_memory(memory_router(extra), &head).await;
     let begun = tokio::time::Instant::now();
     let mut seen = Vec::new();
     let closed = tokio::time::timeout(
         crate::platform::http::idle::BODY * 4,
-        tcp.read_to_end(&mut seen),
+        io.read_to_end(&mut seen),
     )
     .await;
     assert!(closed.is_ok(), "the connection stayed open");
-    let waited = begun.elapsed();
-    let limit = crate::platform::http::idle::BODY;
-    assert!(
-        waited >= limit && waited < limit + Duration::from_secs(2),
-        "{waited:?}"
-    );
+    assert_at_limit(begun.elapsed(), crate::platform::http::idle::BODY);
     assert!(
         String::from_utf8_lossy(&seen).starts_with("HTTP/1.1 4"),
         "{seen:?}"
     );
-    tokio::time::resume();
-    server.finish().await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_client_that_does_not_read_is_cut_when_a_write_stalls() {
     let (extra, dropped) = stalls();
-    let server = start_with(extra, LONG).await;
     let head = format!("GET /endless HTTP/1.1\r\nHost: {HOST}\r\n\r\n");
-    let _silent = plain_request(&server, &head).await;
-    tokio::time::pause();
+    let _silent = request_in_memory(memory_router(extra), &head).await;
+    // The pipe is full at once.
     let begun = tokio::time::Instant::now();
-    while !dropped.load(std::sync::atomic::Ordering::SeqCst) {
-        tokio::time::sleep(Duration::from_secs(1)).await;
-        assert!(
-            begun.elapsed() < crate::platform::http::idle::WRITE_STALL * 3,
-            "never cut"
-        );
-    }
-    let waited = begun.elapsed();
     let limit = crate::platform::http::idle::WRITE_STALL;
-    assert!(
-        waited >= limit && waited < limit + Duration::from_secs(5),
-        "{waited:?}"
-    );
-    tokio::time::resume();
-    server.finish().await;
+    let cut = tokio::time::timeout(limit * 3, dropped.wait()).await;
+    cut.expect("never cut");
+    assert_at_limit(begun.elapsed(), limit);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_handler_that_is_silent_between_chunks_is_not_cut() {
     let (extra, _) = stalls();
-    let server = start_with(extra, LONG * 4).await;
     let head = format!("GET /quiet HTTP/1.1\r\nHost: {HOST}\r\nConnection: close\r\n\r\n");
-    let mut tcp = plain_request(&server, &head).await;
-    tokio::time::pause();
+    let mut io = request_in_memory(memory_router(extra), &head).await;
     let mut seen = Vec::new();
     let read = tokio::time::timeout(
         crate::platform::http::idle::IDLE * 4,
-        tcp.read_to_end(&mut seen),
+        io.read_to_end(&mut seen),
     )
     .await;
     read.expect("an answer").expect("read");
@@ -1340,14 +1403,13 @@ async fn a_handler_that_is_silent_between_chunks_is_not_cut() {
         "{text:?}"
     );
     assert_eq!(text.matches("1\r\nx\r\n").count(), 2, "{text:?}");
-    tokio::time::resume();
-    server.finish().await;
 }
 
-/// `GET path` as the first stream of a raw HTTP/2 client: the connection
-/// preface, its SETTINGS (`settings`, as written on the wire), and the request.
-async fn h2_get(server: &Running, path: &str, settings: &[u8]) -> TlsStream<TcpStream> {
-    let mut io = server.connect("h2").await;
+/// `GET path` as the first stream of a raw HTTP/2 client of `router` over
+/// memory: the connection preface, its SETTINGS (`settings`, as written on
+/// the wire), and the request.
+async fn h2_get(router: Router, path: &str, settings: &[u8]) -> Pipe {
+    let mut io = serve_in_memory(router, true);
     let mut sent = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n".to_vec();
     sent.extend(frame(4, 0, 0, settings));
     // :method GET, :scheme https, :path (literal), :authority (literal).
@@ -1363,10 +1425,7 @@ async fn h2_get(server: &Running, path: &str, settings: &[u8]) -> TlsStream<TcpS
 /// What the server sends on a raw HTTP/2 connection, frame by frame, until it
 /// ends or says GOAWAY. PINGs from the server are answered; the client sends a
 /// PING of its own every `ping_every`, if given.
-fn h2_frames(
-    io: TlsStream<TcpStream>,
-    ping_every: Option<Duration>,
-) -> mpsc::UnboundedReceiver<(u8, u8, u32)> {
+fn h2_frames(io: Pipe, ping_every: Option<Duration>) -> mpsc::UnboundedReceiver<(u8, u8, u32)> {
     let (mut reader, mut writer) = tokio::io::split(io);
     let (frames, got) = mpsc::unbounded_channel();
     let (answers, mut to_answer) = mpsc::unbounded_channel::<Vec<u8>>();
@@ -1438,85 +1497,65 @@ async fn until_closed(
     ended.ok().map(|()| begun.elapsed())
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn an_http2_connection_without_streams_closes_a_minute_after_the_last_one() {
-    let server = start().await;
-    // The last traffic lies between the instant before the request and the
-    // instant its stream was seen to end (the server lets go of the stream
-    // just after the client has read its end).
-    let before = tokio::time::Instant::now();
-    let io = h2_get(&server, OK, &[]).await;
+    let io = h2_get(memory_router(Router::new()), OK, &[]).await;
     // The client pings every 20 s: traffic that is not a request must not keep
     // the connection open, and the server's own pings are answered.
     let mut got = h2_frames(io, Some(Duration::from_secs(20)));
     until_stream_one_ends(&mut got).await;
-    tokio::time::pause();
-    let after = tokio::time::Instant::now();
     let waited = until_closed(&mut got, crate::platform::http::idle::IDLE * 4).await;
-    waited.expect("the connection stayed open");
-    let closed = tokio::time::Instant::now();
-    let limit = crate::platform::http::idle::IDLE;
-    assert!(closed - before >= limit, "{:?}", closed - before);
-    assert!(
-        closed - after < limit + Duration::from_secs(2),
-        "{:?}",
-        closed - after
-    );
-    tokio::time::resume();
-    server.finish().await;
+    let waited = waited.expect("the connection stayed open");
+    assert_at_limit(waited, crate::platform::http::idle::IDLE);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_stream_with_a_silent_handler_is_not_cut_over_http2() {
+    use http_body_util::BodyExt as _;
     let (extra, _) = stalls();
-    let server = start_with(extra, LONG * 4).await;
-    tokio::time::pause();
-    let answer = server
-        .client(Version::HTTP_2)
-        .get(server.url("/quiet"))
-        .send();
-    let answer = tokio::time::timeout(crate::platform::http::idle::IDLE * 4, answer)
-        .await
-        .expect("an answer")
-        .expect("send");
-    let body = tokio::time::timeout(crate::platform::http::idle::IDLE * 4, answer.bytes())
-        .await
-        .expect("a body")
-        .expect("bytes");
+    let io = serve_in_memory(memory_router(extra), true);
+    let (mut send, connection) =
+        hyper::client::conn::http2::handshake(TokioExecutor::new(), TokioIo::new(io))
+            .await
+            .expect("handshake");
+    tokio::spawn(connection);
+    let request = Request::get(format!("https://{HOST}/quiet"))
+        .body(http_body_util::Empty::<Bytes>::new())
+        .expect("request");
+    let answer = tokio::time::timeout(
+        crate::platform::http::idle::IDLE * 4,
+        send.send_request(request),
+    )
+    .await
+    .expect("an answer")
+    .expect("send");
+    let body = tokio::time::timeout(
+        crate::platform::http::idle::IDLE * 4,
+        answer.into_body().collect(),
+    )
+    .await
+    .expect("a body")
+    .expect("bytes")
+    .to_bytes();
     assert_eq!(&body[..], b"xx");
-    tokio::time::resume();
-    server.finish().await;
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn an_http2_client_that_gives_no_window_is_cut_after_the_stall_limit() {
     let (extra, dropped) = stalls();
-    let server = start_with(extra, LONG).await;
     // SETTINGS_INITIAL_WINDOW_SIZE (4) = 0: no stream may receive data, the
-    // socket is never full.
+    // pipe is never full.
     let settings = [0, 4, 0, 0, 0, 0];
-    let io = h2_get(&server, "/endless", &settings).await;
+    let io = h2_get(memory_router(extra), "/endless", &settings).await;
     let _frames = h2_frames(io, None);
-    tokio::time::pause();
     let begun = tokio::time::Instant::now();
-    while !dropped.load(std::sync::atomic::Ordering::SeqCst) {
-        tokio::time::sleep(Duration::from_secs(1)).await;
-        assert!(
-            begun.elapsed() < crate::platform::http::idle::WRITE_STALL * 2,
-            "never cut"
-        );
-    }
-    let waited = begun.elapsed();
     let limit = crate::platform::http::idle::WRITE_STALL;
-    assert!(
-        waited >= limit && waited < limit + Duration::from_secs(5),
-        "{waited:?}"
-    );
-    tokio::time::resume();
-    server.finish().await;
+    let cut = tokio::time::timeout(limit * 2, dropped.wait()).await;
+    cut.expect("never cut");
+    assert_at_limit(begun.elapsed(), limit);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_tunnel_that_ended_does_not_exempt_its_http2_connection() {
     use std::sync::atomic::{AtomicBool, Ordering};
     let held = Arc::new(AtomicBool::new(false));
@@ -1540,11 +1579,9 @@ async fn a_tunnel_that_ended_does_not_exempt_its_http2_connection() {
             },
         ),
     );
-    let server = start_with(extra, LONG).await;
-    let io = h2_get(&server, "/tunnel", &[]).await;
+    let io = h2_get(memory_router(extra), "/tunnel", &[]).await;
     let mut got = h2_frames(io, None);
     until_stream_one_ends(&mut got).await;
-    tokio::time::pause();
     // While the tunnel is held the connection is not idle, even past a minute.
     tokio::time::sleep(crate::platform::http::idle::IDLE + Duration::from_secs(10)).await;
     assert!(held.load(Ordering::SeqCst), "the tunnel task ended early");
@@ -1554,102 +1591,72 @@ async fn a_tunnel_that_ended_does_not_exempt_its_http2_connection() {
             .is_none(),
         "closed while the tunnel was open"
     );
-    // After it ends, the idle limit applies again.
+    // After it ends (at 90 s), the idle limit applies again.
     let waited = until_closed(&mut got, crate::platform::http::idle::IDLE * 4).await;
-    assert!(waited.is_some(), "the connection stayed open for good");
-    tokio::time::resume();
-    server.finish().await;
+    let waited = waited.expect("the connection stayed open for good");
+    let ended =
+        Duration::from_secs(90) - (crate::platform::http::idle::IDLE + Duration::from_secs(11));
+    assert_at_limit(waited, ended + crate::platform::http::idle::IDLE);
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_connect_that_was_refused_does_not_turn_off_the_limits_of_its_connection() {
-    let server = start().await;
     // Answered 4xx by the router, and hyper keeps the connection.
     let connect = format!("CONNECT {HOST}:443 HTTP/1.1\r\nHost: {HOST}:443\r\n\r\n");
-    let before = tokio::time::Instant::now();
-    let mut tcp = plain_request(&server, &connect).await;
-    let mut answer = [0; 1024];
-    let n = tcp.read(&mut answer).await.expect("an answer");
-    let text = String::from_utf8_lossy(&answer[..n]).to_string();
-    assert!(
-        !text.starts_with("HTTP/1.1 2") && !text.starts_with("HTTP/1.1 101"),
-        "{text}"
+    let refused = async || {
+        let mut io = request_in_memory(memory_router(Router::new()), &connect).await;
+        let mut answer = [0; 1024];
+        let n = io.read(&mut answer).await.expect("an answer");
+        let text = String::from_utf8_lossy(&answer[..n]).to_string();
+        assert!(
+            !text.starts_with("HTTP/1.1 2") && !text.starts_with("HTTP/1.1 101"),
+            "{text}"
+        );
+        io
+    };
+    // The idle limit still applies, counted from the answer ...
+    let mut io = refused().await;
+    let answered = tokio::time::Instant::now();
+    assert!(closed_within(&mut io, crate::platform::http::idle::IDLE * 2).await);
+    assert_at_limit(answered.elapsed(), crate::platform::http::idle::IDLE);
+    // ... and the head limit too.
+    let mut io = refused().await;
+    let cut = trickle_head(&mut io).await;
+    assert_at_limit(
+        cut.expect("the head trickled on"),
+        crate::platform::http::idle::HEAD,
     );
-    tokio::time::pause();
-    let after = tokio::time::Instant::now();
-    // Idle limit still applies, counted from traffic that lies between `before`
-    // and `after`.
-    assert!(closed_within(&mut tcp, crate::platform::http::idle::IDLE * 2).await);
-    let closed = tokio::time::Instant::now();
-    assert!(
-        closed - before >= crate::platform::http::idle::IDLE,
-        "{:?}",
-        closed - before
-    );
-    assert!(
-        closed - after < crate::platform::http::idle::IDLE + Duration::from_secs(2),
-        "{:?}",
-        closed - after
-    );
-    tokio::time::resume();
-    // The head limit too.
-    let mut tcp = plain_request(&server, &connect).await;
-    assert!(tcp.read(&mut answer).await.expect("an answer") > 0);
-    tokio::time::pause();
-    let begun = tokio::time::Instant::now();
-    let mut cut = false;
-    for byte in b"GET /test-ok HTTP/1.1\r\nHost: x\r\n"
-        .iter()
-        .cycle()
-        .take(40)
-    {
-        if tcp.write_all(&[*byte]).await.is_err()
-            || closed_within(&mut tcp, Duration::from_secs(3)).await
-        {
-            cut = true;
-            break;
-        }
-    }
-    assert!(cut, "the head trickled on");
-    assert!(begun.elapsed() < crate::platform::http::idle::HEAD + Duration::from_secs(4));
-    tokio::time::resume();
-    server.finish().await;
 }
 
 #[tokio::test]
 async fn a_public_request_body_has_a_total_deadline() {
-    let server = start().await;
+    // The app's router, set up on the real clock (it waits on the database).
+    let env = new_env_with(|_| {}).await;
+    let router = env.router();
+    tokio::time::pause();
     let head = format!(
         "POST /api/v1/auth/login HTTP/1.1\r\nHost: {HOST}\r\nContent-Type: application/json\r\nContent-Length: 200\r\n\r\n"
     );
-    let mut tcp = plain_request(&server, &head).await;
-    tokio::time::pause();
+    let mut io = request_in_memory(router, &head).await;
     let begun = tokio::time::Instant::now();
     // A byte every 8 s: well inside the frame limit, never done.
-    let mut seen = Vec::new();
     loop {
-        if tcp.write_all(b" ").await.is_err() {
+        if io.write_all(b" ").await.is_err() {
             break;
         }
         let mut chunk = [0; 512];
-        match tokio::time::timeout(Duration::from_secs(8), tcp.read(&mut chunk)).await {
+        match tokio::time::timeout(Duration::from_secs(8), io.read(&mut chunk)).await {
             Ok(Ok(0)) | Ok(Err(_)) => break,
-            Ok(Ok(n)) => seen.extend_from_slice(&chunk[..n]),
-            Err(_) => {}
+            Ok(Ok(_)) | Err(_) => {}
         }
         assert!(
             begun.elapsed() < Duration::from_secs(60),
             "the body trickled on"
         );
     }
-    let waited = begun.elapsed();
-    assert!(
-        waited >= crate::platform::api::routes::PUBLIC_BODY
-            && waited < crate::platform::api::routes::PUBLIC_BODY + Duration::from_secs(10),
-        "{waited:?}"
-    );
+    assert_at_limit(begun.elapsed(), crate::platform::api::routes::PUBLIC_BODY);
     tokio::time::resume();
-    server.finish().await;
+    env.app.close().await.expect("close");
 }
 
 #[test]
@@ -1669,32 +1676,26 @@ fn an_ipv6_client_is_one_client_by_its_64() {
 /// time until the server drops the answer, if it does within `within`.
 async fn reader_cut_after(bytes: usize, every: Duration, within: Duration) -> Option<Duration> {
     let (extra, dropped) = stalls();
-    let server = start_with(extra, LONG).await;
     let head = format!("GET /endless HTTP/1.1\r\nHost: {HOST}\r\n\r\n");
-    let mut tcp = plain_request(&server, &head).await;
-    tokio::time::pause();
+    let mut io = request_in_memory(memory_router(extra), &head).await;
     let begun = tokio::time::Instant::now();
     let mut buffer = vec![0; bytes];
-    let cut = loop {
-        if dropped.load(std::sync::atomic::Ordering::SeqCst) {
-            break Some(begun.elapsed());
+    loop {
+        if dropped.is_set() {
+            return Some(begun.elapsed());
         }
         if begun.elapsed() > within {
-            break None;
+            return None;
         }
         tokio::time::sleep(every).await;
-        let read = tokio::time::timeout(Duration::from_millis(1), tcp.read(&mut buffer)).await;
+        let read = tokio::time::timeout(Duration::from_millis(1), io.read(&mut buffer)).await;
         if matches!(read, Ok(Ok(0)) | Ok(Err(_))) {
-            break Some(begun.elapsed());
+            return Some(begun.elapsed());
         }
-    };
-    tokio::time::resume();
-    drop(tcp);
-    server.finish().await;
-    cut
+    }
 }
 
-#[tokio::test]
+#[tokio::test(start_paused = true)]
 async fn a_reader_that_takes_a_byte_a_minute_is_cut_but_a_slow_one_is_not() {
     let stall = crate::platform::http::idle::WRITE_STALL;
     // One byte every 59 s is no progress.

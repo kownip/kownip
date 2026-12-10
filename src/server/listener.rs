@@ -18,6 +18,7 @@ use hyper::body::Incoming;
 use hyper::server::conn::{http1, http2};
 use hyper::service::service_fn;
 use hyper_util::rt::{TokioExecutor, TokioIo, TokioTimer};
+use tokio::io::{AsyncRead, AsyncReadExt as _, AsyncWrite};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::Semaphore;
 use tokio::task::JoinSet;
@@ -37,7 +38,7 @@ use crate::platform::http::idle::{self, Activity, Cut, Tracked};
 
 /// The longest a client may take for the TLS handshake and, over HTTP/2, its
 /// first bytes. The HTTP/1.1 limits are in [`idle`].
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+pub(super) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The most connections one port serves at once. At the limit the port stops
 /// accepting: new clients wait in the kernel's queue until a connection ends
@@ -166,9 +167,7 @@ impl Listeners {
         stop: CancellationToken,
         grace: Duration,
     ) -> Result<(), String> {
-        // No `header_read_timeout`: hyper would also apply it to an idle
-        // connection. `idle` holds the head and idle limits.
-        let http1 = http1::Builder::new();
+        let http1 = http1_builder();
 
         let plain_router = self.plain_router(app, router.clone());
         let plain = {
@@ -180,13 +179,8 @@ impl Listeners {
                 grace,
                 limits,
                 move |stream, peer| {
-                    let client = Client {
-                        router: plain_router.clone(),
-                        peer,
-                        local: stream.local_addr().ok(),
-                        tls: false,
-                        activity: None,
-                    };
+                    let local = stream.local_addr().ok();
+                    let client = Client::new(plain_router.clone(), peer, local, false);
                     serve_http1(http1.clone(), stream, client, stop.clone())
                 },
             )
@@ -205,16 +199,7 @@ impl Listeners {
         let acceptor = TlsAcceptor::from(Arc::new(
             certificate.server_config().map_err(|e| e.to_string())?,
         ));
-        let mut http2 = http2::Builder::new(TokioExecutor::new());
-        http2
-            .timer(TokioTimer::new())
-            .enable_connect_protocol()
-            .max_concurrent_streams(MAX_STREAMS)
-            .max_header_list_size(MAX_HEADER_LIST)
-            .initial_stream_window_size(STREAM_WINDOW)
-            .initial_connection_window_size(CONNECTION_WINDOW)
-            .keep_alive_interval(PING)
-            .keep_alive_timeout(PING);
+        let http2 = http2_builder();
         let https = {
             let limits = Limits::of(app);
             let stop = stop.clone();
@@ -224,33 +209,38 @@ impl Listeners {
                 grace,
                 limits,
                 move |stream, peer| {
-                    let client = Client {
-                        router: router.clone(),
-                        peer,
-                        local: stream.local_addr().ok(),
-                        tls: true,
-                        activity: None,
-                    };
-                    let (acceptor, http1, http2) = (acceptor.clone(), http1.clone(), http2.clone());
-                    let stop = stop.clone();
-                    async move {
-                        let opened = tokio::select! {
-                            opened = tokio::time::timeout(HANDSHAKE_TIMEOUT, handshake(acceptor, stream)) => opened,
-                            _ = stop.cancelled() => return,
-                        };
-                        match opened {
-                            Ok(Ok((io, true))) => serve_http2(http2, io, client, stop).await,
-                            Ok(Ok((io, false))) => serve_http1(http1, io, client, stop).await,
-                            Ok(Err(e)) => tracing::debug!(%peer, "https: handshake: {e}"),
-                            Err(_) => tracing::debug!(%peer, "https: handshake: too slow"),
-                        }
-                    }
+                    let local = stream.local_addr().ok();
+                    let client = Client::new(router.clone(), peer, local, true);
+                    let builders = (http1.clone(), http2.clone());
+                    serve_tls(acceptor.clone(), builders, stream, client, stop.clone())
                 },
             )
         };
         tokio::join!(plain, https, rooms);
         Ok(())
     }
+}
+
+/// How the plain and the HTTPS port serve HTTP/1.1.
+pub(super) fn http1_builder() -> http1::Builder {
+    // No `header_read_timeout`: hyper would also apply it to an idle
+    // connection. `idle` holds the head and idle limits.
+    http1::Builder::new()
+}
+
+/// How the HTTPS port serves HTTP/2.
+pub(super) fn http2_builder() -> http2::Builder<TokioExecutor> {
+    let mut http2 = http2::Builder::new(TokioExecutor::new());
+    http2
+        .timer(TokioTimer::new())
+        .enable_connect_protocol()
+        .max_concurrent_streams(MAX_STREAMS)
+        .max_header_list_size(MAX_HEADER_LIST)
+        .initial_stream_window_size(STREAM_WINDOW)
+        .initial_connection_window_size(CONNECTION_WINDOW)
+        .keep_alive_interval(PING)
+        .keep_alive_timeout(PING);
+    http2
 }
 
 /// How an admin turns HTTPS off without the web page: where the setting is.
@@ -391,13 +381,38 @@ impl Backoff {
     }
 }
 
+/// Serves one connection of the HTTPS port: the TLS handshake within
+/// [`HANDSHAKE_TIMEOUT`], then HTTP/2 or HTTP/1.1 as the client chose. `io` is
+/// the connection's socket.
+pub(super) async fn serve_tls<I>(
+    acceptor: TlsAcceptor,
+    (http1, http2): (http1::Builder, http2::Builder<TokioExecutor>),
+    io: I,
+    client: Client,
+    stop: CancellationToken,
+) where
+    I: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+{
+    let peer = client.peer;
+    let opened = tokio::select! {
+        opened = tokio::time::timeout(HANDSHAKE_TIMEOUT, handshake(acceptor, io)) => opened,
+        _ = stop.cancelled() => return,
+    };
+    match opened {
+        Ok(Ok((io, true))) => serve_http2(http2, io, client, stop).await,
+        Ok(Ok((io, false))) => serve_http1(http1, io, client, stop).await,
+        Ok(Err(e)) => tracing::debug!(%peer, "https: handshake: {e}"),
+        Err(_) => tracing::debug!(%peer, "https: handshake: too slow"),
+    }
+}
+
 /// The TLS handshake, and whether the client chose HTTP/2. For HTTP/2 it also
 /// waits for the client's first bytes: hyper has no limit for them.
-async fn handshake(
-    acceptor: TlsAcceptor,
-    stream: TcpStream,
-) -> io::Result<(TlsStream<TcpStream>, bool)> {
-    let mut stream = acceptor.accept(stream).await?;
+async fn handshake<I>(acceptor: TlsAcceptor, io: I) -> io::Result<(TlsStream<I>, bool)>
+where
+    I: AsyncRead + AsyncWrite + Unpin,
+{
+    let mut stream = acceptor.accept(io).await?;
     let (io, session) = stream.get_mut();
     let http2 = session.alpn_protocol() == Some(b"h2");
     if http2 {
@@ -406,34 +421,37 @@ async fn handshake(
     Ok((stream, http2))
 }
 
-async fn read_preface(io: &TcpStream, session: &mut ServerConnection) -> io::Result<()> {
+/// Reads from `io` into `session` until the decrypted bytes hold the HTTP/2
+/// preface. They stay in `session`, where the TLS stream reads them first.
+async fn read_preface<I: AsyncRead + Unpin>(
+    io: &mut I,
+    session: &mut ServerConnection,
+) -> io::Result<()> {
+    let mut read = [0; 4096];
     loop {
         let state = session.process_new_packets().map_err(io::Error::other)?;
         if state.plaintext_bytes_to_read() >= PREFACE.len() {
             return Ok(());
         }
-        io.readable().await?;
-        match session.read_tls(&mut TryRead(io)) {
-            Ok(0) => return Err(io::ErrorKind::UnexpectedEof.into()),
-            Ok(_) => {}
-            Err(e) if e.kind() == io::ErrorKind::WouldBlock => {}
-            Err(e) => return Err(e),
+        let n = io.read(&mut read).await?;
+        if n == 0 {
+            return Err(io::ErrorKind::UnexpectedEof.into());
         }
-    }
-}
-
-/// A socket as rustls reads it: without waiting.
-struct TryRead<'a>(&'a TcpStream);
-
-impl io::Read for TryRead<'_> {
-    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
-        self.0.try_read(buf)
+        // rustls takes as much as its buffer has room for: decrypt between
+        // the takes to make room.
+        let mut rest = &read[..n];
+        while !rest.is_empty() {
+            if session.read_tls(&mut rest)? == 0 {
+                return Err(io::Error::other("TLS: the read buffer is full"));
+            }
+            session.process_new_packets().map_err(io::Error::other)?;
+        }
     }
 }
 
 /// One connection's side of the requests it sends.
 #[derive(Clone)]
-struct Client {
+pub(super) struct Client {
     router: Router,
     peer: SocketAddr,
     local: Option<SocketAddr>,
@@ -443,6 +461,22 @@ struct Client {
 }
 
 impl Client {
+    /// The side of a connection from `peer` to `local`.
+    pub(super) fn new(
+        router: Router,
+        peer: SocketAddr,
+        local: Option<SocketAddr>,
+        tls: bool,
+    ) -> Self {
+        Client {
+            router,
+            peer,
+            local,
+            tls,
+            activity: None,
+        }
+    }
+
     async fn call(
         self,
         mut request: Request<Incoming>,
@@ -540,9 +574,13 @@ pub(super) async fn watch<C: Future>(
 }
 
 /// `io` is the connection's socket.
-async fn serve_http1<I>(builder: http1::Builder, io: I, mut client: Client, stop: CancellationToken)
-where
-    I: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+pub(super) async fn serve_http1<I>(
+    builder: http1::Builder,
+    io: I,
+    mut client: Client,
+    stop: CancellationToken,
+) where
+    I: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let activity = Activity::new(false);
     client.activity = Some(Arc::clone(&activity));
@@ -559,13 +597,14 @@ where
     .await;
 }
 
-async fn serve_http2<I>(
+/// `io` is the connection's socket.
+pub(super) async fn serve_http2<I>(
     builder: http2::Builder<TokioExecutor>,
     io: I,
     mut client: Client,
     stop: CancellationToken,
 ) where
-    I: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    I: AsyncRead + AsyncWrite + Unpin + Send + 'static,
 {
     let activity = Activity::new(true);
     client.activity = Some(Arc::clone(&activity));
