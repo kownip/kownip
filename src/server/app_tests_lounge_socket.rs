@@ -673,7 +673,10 @@ async fn reports_while_playing_feed_the_drift_histogram() {
 }
 
 fn wire_examples() -> Value {
-    serde_json::from_str(include_str!("../lounge/wire_examples.json")).expect("examples")
+    serde_json::from_str(include_str!(
+        "../../crates/playback/src/lounge/wire_examples.json"
+    ))
+    .expect("examples")
 }
 
 #[tokio::test]

@@ -15,7 +15,6 @@ use tokio_util::sync::CancellationToken;
 use super::fast_start::*;
 use crate::acquisition::clients::model::{ClientSettings, FastStartFields};
 use crate::acquisition::clients::store::Store as ClientStore;
-use crate::playback::progress::{self, Entry, Thresholds};
 use moss_catalog::{
     Episode, Library, Movie, Season, Series, VideoFile, KIND_MOVIES, KIND_SHOWS, OWNER_EPISODE,
     OWNER_MOVIE,
@@ -26,6 +25,7 @@ use moss_platform::db::dbtest;
 use moss_platform::secrets::Secret;
 use moss_platform::tasks::{self as sched, Scheduler, TaskState};
 use moss_platform::timestamp::{Duration, Timestamp, MILLISECOND};
+use moss_playback::progress::{self, Entry, Thresholds};
 use moss_vodengine::storage::stream::{self, Marker};
 
 const ARTICLE: usize = 16 << 10;

@@ -27,8 +27,8 @@ async fn a_signed_link_opens_only_its_own_file() {
     let engine = adapter::engine_over_source(Arc::clone(&asked) as Arc<dyn Source>);
     let engine = Arc::new(adapter::VodAdapter::new(engine.expect("engine")));
     let key = moss_platform::secrets::Secret::new("test-signing-key-0123456789");
-    let signer = Arc::new(crate::playback::signedlink::Signer::new(&key).expect("signer"));
-    let counter = crate::playback::mediabytes::Counter::new(None);
+    let signer = Arc::new(moss_playback::signedlink::Signer::new(&key).expect("signer"));
+    let counter = moss_playback::mediabytes::Counter::new(None);
     let mut mux = moss_platform::api::Mux::new();
     Arc::new(crate::server::video::VideoMount::new(
         Arc::clone(&signer),

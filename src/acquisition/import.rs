@@ -334,7 +334,7 @@ pub trait ScanTrigger: Send + Sync {
 }
 
 #[async_trait]
-impl ScanTrigger for crate::scan::Starter {
+impl ScanTrigger for moss_playback::scan::Starter {
     async fn scan(&self, library_id: &str) {
         if let Err(e) = self.start(library_id, "").await {
             tracing::warn!(library = library_id, error = %e, "import: the scan did not start");

@@ -29,7 +29,6 @@ use crate::export::localmount::fuseops::{FuseOps, MAX_READ, ROOT_INO};
 use crate::export::localmount::tests::{Fake, FUSE_NEEDS};
 use crate::export::localmount::{MountBackend, Supervisor};
 use crate::export::{tree, Exports};
-use crate::playback::mediabytes::Counter;
 use moss_catalog::Store;
 use moss_platform::config::nfs::{ENABLED_KEY, MOUNT_KEY_KEY, PATH_KEY, PORT_KEY};
 use moss_platform::config::SettingValue;
@@ -37,6 +36,7 @@ use moss_platform::db::dbtest::TestDb;
 use moss_platform::identity;
 use moss_platform::schedules::MountState;
 use moss_platform::timestamp::Timestamp;
+use moss_playback::mediabytes::Counter;
 use moss_vodengine::storage::stream::{Marker, OpenError, Opener, Stream, Unavailable};
 
 /// The catalog time of every file.

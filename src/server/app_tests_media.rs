@@ -272,7 +272,7 @@ async fn a_scanned_file_plays_through_its_links() {
 
     // The administrator sees what was played.
     let (events, _) = env.app.activity.snapshot(64);
-    let segment = |e: &crate::playback::activity::Event| {
+    let segment = |e: &moss_playback::activity::Event| {
         e.event_type == "request" && e.kind == "segment" && e.status == 200
     };
     assert!(events.iter().any(segment), "{events:?}");

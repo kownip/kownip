@@ -3,7 +3,7 @@
 use http::Method;
 use serde_json::{json, Value};
 
-use crate::lounge::room::{Access, Command, SettingsPatch};
+use moss_playback::lounge::room::{Access, Command, SettingsPatch};
 
 use super::app_tests::{new_env, Env};
 use super::app_tests_lounge::{connect, movie};
@@ -44,7 +44,7 @@ async fn set_access(
     room: &str,
     host: &str,
     access: Access,
-) -> crate::lounge::actor::Connection {
+) -> moss_playback::lounge::actor::Connection {
     let handle = env.app.lounges.by_id(room).expect("room");
     let conn = handle.connect(connect("h", host)).await.expect("host");
     conn.send(Command::SetSettings(SettingsPatch {
@@ -370,7 +370,7 @@ async fn a_room_created_without_an_item_has_no_title_and_needs_no_access_to_join
     let snap = handle.snapshot_now();
     assert_eq!(snap.item_id, None);
     assert_eq!(snap.file_id, None);
-    assert_eq!(snap.phase, crate::lounge::room::Phase::Idle);
+    assert_eq!(snap.phase, moss_playback::lounge::room::Phase::Idle);
 
     // Listed to a user without access, with no title.
     let (status, body) = get(&env, &outsider, ROOMS).await;

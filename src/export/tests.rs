@@ -11,12 +11,12 @@ use http_body_util::BodyExt as _;
 use super::keys::{self, Credential, Keys, MacKey};
 use super::tree::Entry;
 use super::{url_for, Exports};
-use crate::playback::mediabytes::Counter;
 use moss_catalog::Store;
 use moss_platform::db::dbtest::TestDb;
 use moss_platform::identity;
 use moss_platform::secrets::Secret;
 use moss_platform::timestamp::Timestamp;
+use moss_playback::mediabytes::Counter;
 
 #[test]
 fn the_url_carries_the_key_the_mac_the_file_and_the_name() {

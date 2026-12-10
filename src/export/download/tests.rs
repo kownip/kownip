@@ -69,7 +69,7 @@ async fn fixture_with(opener: Arc<dyn moss_vodengine::storage::stream::Opener>) 
         VideoMount::new(
             Arc::clone(&signer),
             crate::app::tests::fake_engine(),
-            crate::playback::mediabytes::Counter::new(None),
+            moss_playback::mediabytes::Counter::new(None),
             None,
         )
         .with_downloads(Arc::new(downloads)),

@@ -1,0 +1,45 @@
+[package]
+name = "moss-playback"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# Test helpers for the tests of the crates above. Product builds leave it off.
+testing = ["dep:tower"]
+
+[dependencies]
+async-trait.workspace = true
+axum.workspace = true
+base64.workspace = true
+chrono-tz.workspace = true
+futures-util.workspace = true
+hex.workspace = true
+hmac.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+moss-accounts.workspace = true
+moss-catalog.workspace = true
+moss-metadata.workspace = true
+moss-platform.workspace = true
+moss-vodengine.workspace = true
+percent-encoding.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tower = { workspace = true, optional = true }
+tracing.workspace = true
+
+[dev-dependencies]
+moss-catalog = { workspace = true, features = ["testing"] }
+moss-metadata = { workspace = true, features = ["testing"] }
+moss-platform = { workspace = true, features = ["testing"] }
+moss-vodengine = { workspace = true, features = ["testing"] }
+rustix.workspace = true
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+tower.workspace = true

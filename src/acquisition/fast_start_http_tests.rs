@@ -6,9 +6,9 @@ use http::HeaderMap;
 
 use super::*;
 use crate::acquisition::fast_start_http::Handler;
-use crate::playback::progress::testenv::request_full;
 use moss_download::fast_start::DEFAULT_HOVER_DWELL_MS;
 use moss_platform::identity;
+use moss_playback::progress::testenv::request_full;
 
 /// Sees the libraries listed.
 struct FixedAccess(Vec<String>);

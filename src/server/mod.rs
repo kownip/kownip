@@ -90,13 +90,13 @@ pub struct Deps {
     pub strm: Option<Arc<dyn crate::admin::jobsapi::StrmStarter>>,
     /// The playback start handler; when set, `POST /api/v1/items/{id}/playback`
     /// is served.
-    pub playback: Option<Arc<crate::playback::start::Handler>>,
+    pub playback: Option<Arc<moss_playback::start::Handler>>,
     /// The watch-progress handler; when set, the progress and
     /// continue-watching routes are served.
-    pub progress: Option<Arc<crate::playback::progress::http::Handler>>,
+    pub progress: Option<Arc<moss_playback::progress::http::Handler>>,
     /// The playback activity recorder; when set, `GET /api/v1/activity` is
     /// served.
-    pub activity: Option<Arc<crate::playback::activity::Recorder>>,
+    pub activity: Option<Arc<moss_playback::activity::Recorder>>,
     /// The `/video/` mount; when set, vod serves signed media requests.
     pub video: Option<Arc<crate::server::video::VideoMount>>,
     /// The original-file downloads; when set, `POST /api/v1/files/{id}/download`
@@ -142,7 +142,7 @@ pub struct Deps {
     /// route is served.
     pub schedules: Option<(
         Arc<moss_platform::schedules::Registry>,
-        Arc<dyn crate::scan::LibraryLister>,
+        Arc<dyn moss_playback::scan::LibraryLister>,
     )>,
     /// The hardware section's source; when set, the hardware route is served.
     pub hardware_source: Option<Arc<dyn crate::admin::hardware::Source>>,
@@ -154,7 +154,7 @@ pub struct Deps {
     /// Mounts the user administration routes. It needs `access`.
     pub useradmin: bool,
     /// The Lounge Rooms, told when access or a library changes.
-    pub lounges: Option<crate::lounge::registry::Registry>,
+    pub lounges: Option<moss_playback::lounge::registry::Registry>,
     /// Mounts the role and library-grant administration routes.
     pub accessadmin: bool,
     /// The scan/metadata busy check a library delete goes through.
@@ -425,7 +425,7 @@ impl Server {
             deps.catalog.clone(),
             deps.access.clone(),
         ) {
-            Arc::new(crate::lounge::http::Handler::new(
+            Arc::new(moss_playback::lounge::http::Handler::new(
                 lounges,
                 store,
                 Arc::clone(&deps.users),
@@ -442,7 +442,7 @@ impl Server {
             let mut handler = crate::admin::jobsapi::Handler::new(scheduler.clone());
             if let Some(store) = deps.catalog.clone() {
                 handler = handler
-                    .with_scans(Arc::new(crate::scan::Starter::new(
+                    .with_scans(Arc::new(moss_playback::scan::Starter::new(
                         scheduler.clone(),
                         store.clone(),
                     )))
@@ -824,9 +824,9 @@ impl std::fmt::Debug for Server {
 /// `internal/server.New(a)`.
 pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
     use crate::admin::adminsearch;
-    use crate::playback::progress as playback_progress;
-    use crate::playback::start;
     use moss_platform::registry;
+    use moss_playback::progress as playback_progress;
+    use moss_playback::start;
 
     let access: Arc<dyn identity::Access> = Arc::clone(&app.access) as Arc<dyn identity::Access>;
 
@@ -980,7 +980,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
             start::DEFAULT_PROBE_TIMEOUT,
         )
         .with_sources(Arc::new(
-            crate::playback::sources::StreamSources::new(Arc::clone(&app.store))
+            moss_playback::sources::StreamSources::new(Arc::clone(&app.store))
                 .with_opener(Arc::clone(&app.opener)),
         ))
         .with_room_passes(Arc::clone(&app.lounges) as Arc<dyn start::RoomPasses>)
@@ -1160,7 +1160,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         fs: true,
         schedules: Some((
             Arc::clone(&app.schedules),
-            Arc::clone(&app.store) as Arc<dyn crate::scan::LibraryLister>,
+            Arc::clone(&app.store) as Arc<dyn moss_playback::scan::LibraryLister>,
         )),
         hardware_source: Some(Arc::new(EngineHardware {
             engine: Arc::clone(&app.engine),
@@ -1275,13 +1275,13 @@ struct StartEngine {
 }
 
 #[async_trait::async_trait]
-impl crate::playback::start::Engine for StartEngine {
+impl moss_playback::start::Engine for StartEngine {
     async fn plan(
         &self,
-        plan: crate::playback::start::EnginePlan,
-    ) -> moss_vodengine::Result<crate::playback::start::EngineAnswers> {
+        plan: moss_playback::start::EnginePlan,
+    ) -> moss_vodengine::Result<moss_playback::start::EngineAnswers> {
         moss_vodengine::run_on_engine(&*self.inner, move |sync| {
-            crate::playback::start::plan_on(sync, plan)
+            moss_playback::start::plan_on(sync, plan)
         })
         .await
     }

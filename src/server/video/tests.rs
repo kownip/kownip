@@ -85,7 +85,7 @@ impl moss_vodengine::SyncEngine for EchoEngine {
 fn mount() -> (Arc<VideoMount>, Arc<Signer>) {
     let signer =
         Arc::new(Signer::new(&Secret::new("test-signing-key-0123456789")).expect("signer"));
-    let counter = crate::playback::mediabytes::Counter::new(None);
+    let counter = moss_playback::mediabytes::Counter::new(None);
     let engine: Arc<dyn moss_vodengine::Engine> = Arc::new(EchoEngine);
     (
         Arc::new(VideoMount::new(Arc::clone(&signer), engine, counter, None)),
@@ -254,7 +254,7 @@ impl moss_vodengine::SyncEngine for CannedEngine {
 fn canned_mount(engine: CannedEngine) -> (Arc<VideoMount>, String) {
     let signer =
         Arc::new(Signer::new(&Secret::new("test-signing-key-0123456789")).expect("signer"));
-    let counter = crate::playback::mediabytes::Counter::new(None);
+    let counter = moss_playback::mediabytes::Counter::new(None);
     let engine: Arc<dyn moss_vodengine::Engine> = Arc::new(engine);
     let mount = Arc::new(VideoMount::new(Arc::clone(&signer), engine, counter, None));
     let token = signer.issue_session("abc", "", Duration(3600 * 1_000_000_000), Timestamp::now());
@@ -324,7 +324,7 @@ async fn subtitle_errors_keep_vods_status() {
 async fn media_bytes_are_counted() {
     let signer =
         Arc::new(Signer::new(&Secret::new("test-signing-key-0123456789")).expect("signer"));
-    let counter = crate::playback::mediabytes::Counter::new(None);
+    let counter = moss_playback::mediabytes::Counter::new(None);
     let engine: Arc<dyn moss_vodengine::Engine> = Arc::new(EchoEngine);
     let mount = Arc::new(VideoMount::new(
         Arc::clone(&signer),

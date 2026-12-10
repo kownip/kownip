@@ -35,11 +35,11 @@ use moss_platform::metrics::Registry;
 use moss_platform::secrets::Secret;
 use moss_platform::tasks::{self, Scheduler};
 
-use crate::playback::{activity, admission, mediabytes, progress, selection, sessions, signedlink};
-use crate::scan;
 use crate::search::{self, online::OnlinePolicy};
 use moss_platform::live::Live;
 use moss_platform::timestamp::{Duration, Timestamp};
+use moss_playback::scan;
+use moss_playback::{activity, admission, mediabytes, progress, selection, sessions, signedlink};
 use moss_vodengine::storage::local;
 use tokio_util::sync::CancellationToken;
 
@@ -186,7 +186,7 @@ pub struct App {
     /// Probes one file on demand.
     pub scanner: Arc<scan::Scanner>,
     /// The Lounge Rooms.
-    pub lounges: Arc<crate::lounge::registry::Registry>,
+    pub lounges: Arc<moss_playback::lounge::registry::Registry>,
     /// Intro and credits detection; `None` when it is switched off or there
     /// is no ffmpeg.
     pub segments: Option<Arc<moss_metadata::segments::tasks::Tasks>>,
@@ -1429,13 +1429,13 @@ impl App {
         );
 
         let reindex = Arc::new(search::tasks::Starter::new(Arc::clone(&scheduler)));
-        let lounge_deps = Arc::new(crate::lounge::catalog_deps::CatalogDeps::new(
+        let lounge_deps = Arc::new(moss_playback::lounge::catalog_deps::CatalogDeps::new(
             Arc::clone(&store),
             Arc::clone(&access_service),
-            Arc::clone(&scanner) as Arc<dyn crate::playback::start::Prober>,
+            Arc::clone(&scanner) as Arc<dyn moss_playback::start::Prober>,
         ));
-        let lounges = match crate::lounge::registry::Registry::boot(
-            Arc::new(crate::lounge::store::Store::new(database.clone())),
+        let lounges = match moss_playback::lounge::registry::Registry::boot(
+            Arc::new(moss_playback::lounge::store::Store::new(database.clone())),
             lounge_deps,
             Arc::new(Timestamp::now),
             background.token(),
