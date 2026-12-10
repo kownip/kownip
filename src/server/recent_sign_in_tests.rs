@@ -405,6 +405,79 @@ async fn a_sign_in_in_the_future_is_not_recent() {
     assert_eq!(status, 201, "after reauthenticate: {body}");
 }
 
+/// The value `GET /api/v1/admin/config` shows for `key`.
+async fn config_value(env: &Env, key: &str) -> Value {
+    let (_, body, _) = env.call(Method::GET, "/api/v1/admin/config", None).await;
+    body["items"]
+        .as_array()
+        .and_then(|items| items.iter().find(|i| i["key"] == key))
+        .map(|item| item["value"].clone())
+        .unwrap_or(Value::Null)
+}
+
+/// The settings service accepts a setting's dotted name as well as its
+/// environment variable, so the guard must too.
+#[tokio::test]
+async fn the_sign_in_settings_are_guarded_under_their_dotted_names() {
+    let env = new_env().await;
+    let stale = stale_admin(&env, "stale").await;
+    let cases = [
+        (
+            "admin.settings.accounts.signin_methods",
+            json!("password"),
+            "KOWNIP_ACCOUNTS_SIGNIN_METHODS",
+        ),
+        (
+            "admin.settings.accounts.session_ttl",
+            json!("87600h"),
+            "KOWNIP_ACCOUNTS_SESSION_TTL",
+        ),
+        (
+            "admin.settings.accounts.session_max_age",
+            json!("87600h"),
+            "KOWNIP_ACCOUNTS_SESSION_MAX_AGE",
+        ),
+        (
+            "admin.settings.server.public_url",
+            json!("https://elsewhere.example.com"),
+            "KOWNIP_SERVER_PUBLIC_URL",
+        ),
+    ];
+    for (name, value, key) in cases {
+        let before = config_value(&env, key).await;
+        let (status, body, _) = env
+            .call_with(
+                Some(&stale),
+                Method::PATCH,
+                "/api/v1/admin/config",
+                Some(json!({ name: value })),
+            )
+            .await;
+        assert_refused(status, &body);
+        assert_eq!(config_value(&env, key).await, before, "{name} changed");
+    }
+}
+
+/// Passkey-only sign-in needs a passkey of the caller's own under either
+/// name of the setting.
+#[tokio::test]
+async fn passkey_only_under_the_dotted_name_needs_a_passkey() {
+    let env = new_env().await;
+    let (status, body, _) = env
+        .call(
+            Method::PATCH,
+            "/api/v1/admin/config",
+            Some(json!({"admin.settings.accounts.signin_methods": "passkey"})),
+        )
+        .await;
+    assert_eq!(status, 400, "{body}");
+    assert_eq!(body["error"]["code"], "invalid_value", "{body}");
+    assert_eq!(
+        config_value(&env, "KOWNIP_ACCOUNTS_SIGNIN_METHODS").await,
+        "both"
+    );
+}
+
 /// Only a change that grants power or a way in is checked: kow's edit form
 /// sends `is_admin` with every save, so an unchanged flag must pass.
 #[tokio::test]
