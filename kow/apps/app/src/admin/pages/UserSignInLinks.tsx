@@ -52,7 +52,7 @@ export function UserSignInLinks({ user }: { user: User }) {
           onConfirm={() => run(asking)}
           onCancel={() => setAsking(null)}
         >
-          <p>{user.display_name} can no longer sign in with {accountName(asking)}. If it was their only way to sign in, give them a sign-in link.</p>
+          <p>{user.display_name} can no longer sign in with {accountName(asking)}, and the sessions that signed in with it end. If it was their only way to sign in, give them a sign-in link.</p>
         </ConfirmDialog>
       )}
     </section>
