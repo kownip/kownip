@@ -12,19 +12,19 @@ use serde_json::value::RawValue;
 use serde_json::{json, Value};
 
 use super::http::Handler;
-use super::service::{Applier, HardwareSettings, Options, Service, Stored};
+use super::service::{Applier, Options, Service, Stored};
 use super::store::Store;
 use super::workdir::WORK_DIR_KEY;
 use super::Error;
+use moss_config::{Config, Registry};
 use moss_platform::api::{self, Failure};
 use moss_platform::config::BoxFuture;
-use moss_platform::config::{Config, Resolved, SettingValue, Source};
+use moss_platform::config::{Resolved, SettingValue, Settings, Source};
 use moss_platform::db::dbtest;
 use moss_platform::identity;
-use moss_platform::logging::Level;
 use moss_platform::paths::LibraryRoots;
 use moss_platform::secrets::Secret;
-use moss_platform::timestamp::{Duration, HOUR, MINUTE};
+use moss_platform::timestamp::HOUR;
 
 // --- fixtures ---------------------------------------------------------
 
@@ -32,6 +32,7 @@ use moss_platform::timestamp::{Duration, HOUR, MINUTE};
 struct FakeStoreState {
     values: HashMap<String, String>,
     all_error: Option<String>,
+    apply_error: bool,
     applied: usize,
 }
 
@@ -53,6 +54,10 @@ impl FakeStore {
 
     fn applied(&self) -> usize {
         self.state.lock().unwrap().applied
+    }
+
+    fn fail_apply(&self) {
+        self.state.lock().unwrap().apply_error = true;
     }
 
     fn fail_all(&self) {
@@ -78,6 +83,9 @@ impl Stored for FakeStore {
     ) -> BoxFuture<'_, Result<(), Error>> {
         Box::pin(async move {
             let mut state = self.state.lock().unwrap();
+            if state.apply_error {
+                return Err(Error::new("boom"));
+            }
             state.applied += 1;
             for (key, value) in set {
                 state.values.insert(key, value);
@@ -90,47 +98,30 @@ impl Stored for FakeStore {
     }
 }
 
+/// Records what the service applied.
 #[derive(Default)]
 struct FakeApplier {
-    log_level: Mutex<Option<Level>>,
-    max_streams: Mutex<Option<i64>>,
-    max_concurrent: Mutex<Option<i64>>,
-    ttl: Mutex<Option<Duration>>,
-    applied: Mutex<Vec<String>>,
-    tasks: Mutex<HashMap<String, SettingValue>>,
-    hardware: Mutex<Vec<HardwareSettings>>,
-    search: Mutex<HashMap<String, SettingValue>>,
-    servers: Mutex<HashMap<String, SettingValue>>,
-    playback: Mutex<HashMap<String, SettingValue>>,
+    /// Each call's changed settings, with the values in effect.
+    calls: Mutex<Vec<Vec<(String, SettingValue)>>>,
     secrets: Mutex<Vec<(String, String)>>,
-    providers: Mutex<Vec<String>>,
 }
 
 impl FakeApplier {
-    fn applied(&self) -> Vec<String> {
-        self.applied.lock().unwrap().clone()
+    fn calls(&self) -> Vec<Vec<(String, SettingValue)>> {
+        self.calls.lock().unwrap().clone()
     }
 
-    fn hardware(&self) -> Vec<HardwareSettings> {
-        self.hardware.lock().unwrap().clone()
-    }
-
-    fn tasks(&self) -> HashMap<String, SettingValue> {
-        self.tasks.lock().unwrap().clone()
-    }
-
-    fn log_level(&self) -> Option<Level> {
-        *self.log_level.lock().unwrap()
-    }
-
-    fn max_streams(&self) -> Option<i64> {
-        *self.max_streams.lock().unwrap()
+    /// Every applied setting, with the last value.
+    fn applied(&self) -> HashMap<String, SettingValue> {
+        self.calls().into_iter().flatten().collect()
     }
 }
 
 impl Applier for FakeApplier {
-    fn set_metadata_provider(&self, choice: &str) {
-        self.providers.lock().unwrap().push(choice.to_string());
+    fn apply(&self, resolved: &[Resolved], changed: &[&str]) {
+        let value = |key: &str| resolved_value(resolved, key).value;
+        let call = changed.iter().map(|key| (key.to_string(), value(key)));
+        self.calls.lock().unwrap().push(call.collect());
     }
 
     fn set_secret(&self, key: &str, secret: &Secret) {
@@ -139,70 +130,15 @@ impl Applier for FakeApplier {
             .unwrap()
             .push((key.to_string(), secret.reveal().to_string()));
     }
+}
 
-    fn set_log_level(&self, level: Level) {
-        *self.log_level.lock().unwrap() = Some(level);
-        self.applied
-            .lock()
-            .unwrap()
-            .push("KOWNIP_SERVER_LOG_LEVEL".into());
-    }
+fn text(value: &str) -> SettingValue {
+    SettingValue::Text(value.to_string())
+}
 
-    fn set_transcode_max_streams(&self, n: i64) {
-        *self.max_streams.lock().unwrap() = Some(n);
-        self.applied
-            .lock()
-            .unwrap()
-            .push("KOWNIP_TRANSCODE_MAX_STREAMS".into());
-    }
-
-    fn set_transcode_max_concurrent(&self, n: i64) {
-        *self.max_concurrent.lock().unwrap() = Some(n);
-        self.applied
-            .lock()
-            .unwrap()
-            .push("KOWNIP_TRANSCODE_MAX_CONCURRENT".into());
-    }
-
-    fn set_playback_link_ttl(&self, ttl: Duration) {
-        *self.ttl.lock().unwrap() = Some(ttl);
-        self.applied
-            .lock()
-            .unwrap()
-            .push("KOWNIP_PLAYBACK_LINK_TTL".into());
-    }
-
-    fn set_playback_setting(&self, key: &str, value: &SettingValue) {
-        self.playback
-            .lock()
-            .unwrap()
-            .insert(key.to_string(), value.clone());
-    }
-
-    fn set_server_setting(&self, key: &str, value: &SettingValue) {
-        self.servers
-            .lock()
-            .unwrap()
-            .insert(key.to_string(), value.clone());
-    }
-
-    fn set_task_setting(&self, key: &str, value: &SettingValue) {
-        self.tasks
-            .lock()
-            .unwrap()
-            .insert(key.to_string(), value.clone());
-    }
-
-    fn set_search_setting(&self, key: &str, value: &SettingValue) {
-        self.search
-            .lock()
-            .unwrap()
-            .insert(key.to_string(), value.clone());
-    }
-
-    fn set_hardware(&self, settings: HardwareSettings) {
-        self.hardware.lock().unwrap().push(settings);
-    }
+/// The settings list over `cfg`.
+fn list(cfg: Config) -> Arc<dyn Settings> {
+    Arc::new(Registry::new(cfg))
 }
 
 fn test_config() -> Config {
@@ -234,7 +170,7 @@ fn service(
     applier: Arc<FakeApplier>,
     opts: Options,
 ) -> Arc<Service> {
-    Arc::new(Service::new(cfg, store, Some(applier), opts))
+    Arc::new(Service::new(list(cfg), store, Some(applier), opts))
 }
 
 fn want_api_error(failure: Failure, status: StatusCode, code: &str) -> api::Error {
@@ -337,11 +273,14 @@ async fn patch_applies_every_writable_key() {
         .await
         .unwrap();
 
-    assert_eq!(applier.log_level(), Some(Level::Debug));
-    assert_eq!(applier.max_streams(), Some(4));
-    assert_eq!(*applier.max_concurrent.lock().unwrap(), Some(5));
-    assert_eq!(*applier.ttl.lock().unwrap(), Some(30 * MINUTE));
-    assert_eq!(applier.applied().len(), 4, "want all four keys");
+    let want = [
+        ("KOWNIP_PLAYBACK_LINK_TTL", text("30m0s")),
+        ("KOWNIP_SERVER_LOG_LEVEL", text("debug")),
+        ("KOWNIP_TRANSCODE_MAX_CONCURRENT", SettingValue::Integer(5)),
+        ("KOWNIP_TRANSCODE_MAX_STREAMS", SettingValue::Integer(4)),
+    ]
+    .map(|(key, value)| (key.to_string(), value));
+    assert_eq!(applier.calls(), [want], "want all four keys, in one call");
 
     let ttl = resolved_value(&resolved, "KOWNIP_PLAYBACK_LINK_TTL");
     assert_eq!(ttl.source, Source::File);
@@ -368,7 +307,7 @@ async fn patch_null_resets_to_env_or_default() {
         .await
         .unwrap();
     assert!(!store.values().contains_key("KOWNIP_SERVER_LOG_LEVEL"));
-    assert_eq!(applier.log_level(), Some(Level::Info));
+    assert_eq!(applier.applied()["KOWNIP_SERVER_LOG_LEVEL"], text("info"));
     let level = resolved_value(&resolved, "KOWNIP_SERVER_LOG_LEVEL");
     assert_eq!(level.source, Source::Default);
     assert_eq!(level.value.text(), "info");
@@ -452,7 +391,7 @@ async fn patch_rejects_bad_values() {
     for (name, key, value) in cases {
         let store = Arc::new(FakeStore::new(None));
         let svc = Arc::new(Service::new(
-            test_config(),
+            list(test_config()),
             Arc::clone(&store) as Arc<dyn Stored>,
             None,
             Options::default(),
@@ -504,7 +443,7 @@ async fn patch_is_all_or_nothing() {
 #[tokio::test]
 async fn patch_rejects_empty_object() {
     let svc = Arc::new(Service::new(
-        test_config(),
+        list(test_config()),
         Arc::new(FakeStore::new(None)),
         None,
         Options::default(),
@@ -571,7 +510,7 @@ async fn patch_applies_task_settings_live() {
     ]
     .into_iter()
     .collect();
-    assert_eq!(applier.tasks(), want);
+    assert_eq!(applier.applied(), want);
 }
 
 #[tokio::test]
@@ -601,22 +540,46 @@ async fn patch_rejects_bad_task_settings() {
             "invalid_value",
         );
         assert!(
-            applier.tasks().is_empty(),
+            applier.applied().is_empty(),
             "{name}: a rejected patch applied"
         );
     }
 }
 
+/// The applier gets the whole patch in one call, with every value in effect,
+/// so the five hardware settings can go to vod together.
 #[tokio::test]
 async fn hardware_settings_apply_live_together() {
-    let applier = Arc::new(FakeApplier::default());
+    /// One call: the hardware keys it changed, and every hardware value.
+    type HardwareCall = (Vec<String>, HashMap<String, SettingValue>);
+
+    /// Records the hardware part of each call.
+    #[derive(Default)]
+    struct Hardware(Mutex<Vec<HardwareCall>>);
+
+    impl Applier for Hardware {
+        fn apply(&self, resolved: &[Resolved], changed: &[&str]) {
+            let hardware = |key: &str| key.starts_with("KOWNIP_TRANSCODE_HWACCEL");
+            let changed = changed.iter().filter(|k| hardware(k));
+            let values = resolved.iter().filter(|r| hardware(r.key()));
+            self.0.lock().unwrap().push((
+                changed.map(|k| k.to_string()).collect(),
+                values
+                    .map(|r| (r.key().to_string(), r.value.clone()))
+                    .collect(),
+            ));
+        }
+        fn set_secret(&self, _key: &str, _secret: &Secret) {}
+    }
+
+    let applier = Arc::new(Hardware::default());
     let mut cfg = test_config();
     cfg.hw_accel_device = "/dev/dri/renderD128".into();
     cfg.hw_accel_max_sessions = 2;
     cfg.hw_accel_decode = "off".into();
     let svc = Arc::new(
         Service::new(
-            cfg,
+            list(cfg),
             Arc::new(FakeStore::new(None)),
             Some(Arc::clone(&applier) as Arc<dyn Applier>),
             Options::default(),
@@ -630,13 +593,27 @@ async fn hardware_settings_apply_live_together() {
     ]))
     .await
     .unwrap();
-    let got = applier.hardware();
+    let got = applier.0.lock().unwrap().clone();
     assert_eq!(got.len(), 1);
-    assert_eq!(got[0].mode, "vaapi");
-    assert_eq!(got[0].prefer, "speed");
-    assert_eq!(got[0].decode, "off");
-    assert_eq!(got[0].device, "/dev/dri/renderD128");
-    assert_eq!(got[0].max_sessions, 2);
+    let (changed, values) = &got[0];
+    assert_eq!(
+        *changed,
+        [
+            "KOWNIP_TRANSCODE_HWACCEL",
+            "KOWNIP_TRANSCODE_HWACCEL_PREFER"
+        ]
+    );
+    assert_eq!(values["KOWNIP_TRANSCODE_HWACCEL"], text("vaapi"));
+    assert_eq!(values["KOWNIP_TRANSCODE_HWACCEL_PREFER"], text("speed"));
+    assert_eq!(values["KOWNIP_TRANSCODE_HWACCEL_DECODE"], text("off"));
+    assert_eq!(
+        values["KOWNIP_TRANSCODE_HWACCEL_DEVICE"],
+        text("/dev/dri/renderD128")
+    );
+    assert_eq!(
+        values["KOWNIP_TRANSCODE_HWACCEL_MAX_SESSIONS"],
+        SettingValue::Integer(2)
+    );
 
     let resolved = svc.get().await.unwrap();
     for r in &resolved {
@@ -646,7 +623,47 @@ async fn hardware_settings_apply_live_together() {
     svc.patch(patch(&[("KOWNIP_JOBS_WORKERS", json!(2))]))
         .await
         .unwrap();
-    assert_eq!(applier.hardware().len(), 1, "another patch set hardware");
+    let got = applier.0.lock().unwrap().clone();
+    assert!(got[1].0.is_empty(), "another patch set hardware");
+}
+
+/// A change is stored before it is applied, and a failed store applies
+/// nothing.
+#[tokio::test]
+async fn a_change_is_stored_before_it_is_applied() {
+    struct Order(Arc<FakeStore>, Mutex<Vec<(usize, &'static str)>>);
+
+    impl Applier for Order {
+        fn apply(&self, _resolved: &[Resolved], _changed: &[&str]) {
+            self.1.lock().unwrap().push((self.0.applied(), "apply"));
+        }
+        fn set_secret(&self, _key: &str, _secret: &Secret) {
+            self.1.lock().unwrap().push((self.0.applied(), "secret"));
+        }
+    }
+
+    let store = Arc::new(FakeStore::new(None));
+    let order = Arc::new(Order(Arc::clone(&store), Mutex::default()));
+    let svc = Service::new(
+        list(test_config()),
+        Arc::clone(&store) as Arc<dyn Stored>,
+        Some(Arc::clone(&order) as Arc<dyn Applier>),
+        Options::default(),
+    );
+    svc.patch(patch(&[
+        ("KOWNIP_METRICS_TOKEN", json!("scrape-token")),
+        ("KOWNIP_SERVER_NAME", json!("Home")),
+    ]))
+    .await
+    .unwrap();
+    let want = [(1, "apply"), (1, "secret")];
+    assert_eq!(*order.1.lock().unwrap(), want);
+
+    store.fail_apply();
+    svc.patch(patch(&[("KOWNIP_SERVER_NAME", json!("Away"))]))
+        .await
+        .unwrap_err();
+    assert_eq!(*order.1.lock().unwrap(), want, "a failed store applied");
 }
 
 // --- the work dir -----------------------------------------------------
@@ -1129,7 +1146,7 @@ async fn work_dir_reset_falls_back_to_env_then_default() {
         cfg.transcode_work_dir = running.clone();
         let svc = Arc::new(
             Service::new(
-                cfg,
+                list(cfg),
                 Arc::new(FakeStore::new(None)),
                 None,
                 Options {
@@ -1415,7 +1432,35 @@ async fn patch_config_applies() {
     assert_eq!(got["value"], json!(4));
     assert_eq!(got["source"], json!("file"));
     assert_eq!(store.values()["KOWNIP_TRANSCODE_MAX_STREAMS"], "4");
-    assert_eq!(applier.max_streams(), Some(4));
+    assert_eq!(
+        applier.applied()["KOWNIP_TRANSCODE_MAX_STREAMS"],
+        SettingValue::Integer(4)
+    );
+}
+
+/// Security: on a session that did not sign in recently, every guarded setting
+/// is refused under both its names, a reset too, and the others are not.
+#[tokio::test]
+async fn guarded_settings_need_a_recent_sign_in() {
+    let mut refused = 0;
+    for s in list(test_config()).all() {
+        for name in [&s.key, &s.name] {
+            for value in ["null", "\"x\""] {
+                let (handler, store, applier) = new_test_handler();
+                let response = patch_config(&handler, &format!(r#"{{"{name}":{value}}}"#)).await;
+                let forbidden = response.status() == StatusCode::FORBIDDEN;
+                assert_eq!(forbidden, s.recent_sign_in, "{name}: {value}");
+                if forbidden {
+                    refused += 1;
+                    let body = body_json(response).await;
+                    assert_eq!(body["error"]["code"], json!("recent_sign_in_required"));
+                    assert_eq!(store.applied(), 0, "{name}");
+                    assert!(applier.calls().is_empty(), "{name}");
+                }
+            }
+        }
+    }
+    assert_eq!(refused, 11 * 4);
 }
 
 #[tokio::test]
@@ -1430,7 +1475,7 @@ async fn list_reports_a_store_failure_as_internal() {
     let store = Arc::new(FakeStore::new(None));
     store.fail_all();
     let svc = Arc::new(Service::new(
-        test_config(),
+        list(test_config()),
         Arc::clone(&store) as Arc<dyn Stored>,
         None,
         Options::default(),
@@ -1489,7 +1534,7 @@ async fn resetting_a_secret_falls_back_to_the_environment() {
     cfg.tvdb_api_key = Secret::new("from-env");
     let svc = Arc::new(
         Service::new(
-            cfg,
+            list(cfg),
             Arc::clone(&store) as Arc<dyn Stored>,
             None,
             Options::default(),
@@ -1580,7 +1625,7 @@ fn a_stored_secret_reaches_the_startup_config() {
         ),
     ]
     .into();
-    let cfg = moss_platform::config::apply_stored(&Config::default(), &stored).unwrap();
+    let cfg = moss_config::apply_stored(&Config::default(), &stored).unwrap();
     assert_eq!(cfg.tmdb_api_key.reveal(), SECRET);
     assert_eq!(cfg.tvdb_api_key.reveal(), "tvdb-key");
 }
@@ -1673,13 +1718,14 @@ async fn the_metadata_server_choice_is_validated_stored_and_applied() {
         .patch(patch(&[("KOWNIP_METADATA_PROVIDER", json!("imdb"))]))
         .await
         .is_err());
-    assert!(applier.providers.lock().unwrap().is_empty());
+    assert!(applier.calls().is_empty());
 
     let after = svc
         .patch(patch(&[("KOWNIP_METADATA_PROVIDER", json!("hybrid"))]))
         .await
         .unwrap();
-    assert_eq!(*applier.providers.lock().unwrap(), ["hybrid"]);
+    let call = vec![("KOWNIP_METADATA_PROVIDER".to_string(), text("hybrid"))];
+    assert_eq!(applier.calls(), [call]);
     let item = resolved_value(&after, "KOWNIP_METADATA_PROVIDER");
     assert_eq!((item.value.text(), item.source), ("hybrid", Source::File));
     assert!(!item.restart_required);
@@ -1836,7 +1882,7 @@ async fn media_dir_reset_falls_back_to_env() {
         MEDIA_DIR_KEY.to_string(),
         real_path(&dir),
     )]))));
-    let svc = Service::new(cfg, store.clone(), None, Options::default())
+    let svc = Service::new(list(cfg), store.clone(), None, Options::default())
         .with_env_lookup(|key| (key == MEDIA_DIR_KEY).then(|| "/media".to_string()));
 
     let before = svc.get().await.unwrap();
@@ -1869,7 +1915,7 @@ async fn still_settings_reach_the_live_applier() {
     ]))
     .await
     .unwrap();
-    let applied = applier.search.lock().unwrap();
+    let applied = applier.applied();
     assert_eq!(applied["KOWNIP_METADATA_STILLS"].text(), "off");
     assert_eq!(applied["KOWNIP_METADATA_STILLS_MAX_SIZE"].integer(), 3);
     assert_eq!(applied["KOWNIP_METADATA_STILLS_MAX_AGE"].text(), "24h0m0s");

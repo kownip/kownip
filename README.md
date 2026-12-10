@@ -22,7 +22,7 @@ Run `target/release/moss --help` for the command-line options.
 
 ## Configuration
 
-Every setting is in the settings registry (`crates/platform/src/config/settings.rs`).
+Every setting is in the settings registry (`crates/config/src/registry.rs`).
 For each setting, kownip uses the first of these that has a value:
 
 1. the stored value, set in the admin portal (source `file` or `stored`)

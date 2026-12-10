@@ -1000,25 +1000,22 @@ async fn the_recheck_closes_a_socket_whose_session_ended_without_a_notice() {
         .revoke_session(&session.id, moss_platform::timestamp::Timestamp::now())
         .await
         .expect("revoke");
-    // The database work is done; only the socket's timer is left to wait for.
-    // Reading keeps the client answering the server's pings while time runs.
-    tokio::time::pause();
-    let mut frame = Value::Null;
-    let read = async {
-        while let Some(Ok(message)) = guest.next().await {
-            if let Message::Text(text) = message {
-                frame = serde_json::from_str(text.as_str()).unwrap();
-                if frame["t"] == "error" {
-                    break;
-                }
-            }
-        }
-    };
-    tokio::time::timeout(moss_accounts::ws::SESSION_RECHECK * 2, read)
-        .await
-        .expect("the recheck did not close the socket");
-    assert_eq!(frame["code"], "unauthenticated", "{frame}");
-    assert_eq!(closed_with(&mut guest).await, Some(CloseCode::Policy));
+    // Move the clock to the recheck in steps shorter than the pong timeout,
+    // with an answer from the server between them: it shows that the socket
+    // is open and counts as a sign of life. The clock runs normally while
+    // anything is sent, because a paused one jumps ahead while data is on
+    // its way and closes the socket for silence instead.
+    let steps = 4;
+    let step = moss_accounts::ws::SESSION_RECHECK / steps;
+    assert!(step < moss_accounts::ws::PONG_TIMEOUT);
+    for n in 0..steps {
+        send(&mut guest, json!({"t":"ping","c0":n})).await;
+        assert_eq!(recv_t(&mut guest, "pong").await["c0"], n);
+        tokio::time::pause();
+        tokio::time::advance(step).await;
+        tokio::time::resume();
+    }
+    assert_unauthenticated(&mut guest).await;
 }
 
 #[tokio::test]

@@ -30,8 +30,8 @@ use super::app_tests_lounge::movie;
 use super::app_tests_lounge_socket::{hello, recv, send};
 use super::listener::{Limits, Listeners};
 use crate::tls::testing::TestCert;
+use moss_config::Config;
 use moss_jobs::tasks::{LogEvent, LogLine};
-use moss_platform::config::Config;
 use moss_platform::timestamp::Timestamp;
 
 const HOST: &str = "media.test";

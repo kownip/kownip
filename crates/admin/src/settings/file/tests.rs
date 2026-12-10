@@ -4,8 +4,13 @@ use super::*;
 use crate::settings::service::Stored;
 use moss_platform::config::BoxFuture;
 
+fn open(path: impl Into<PathBuf>) -> Result<FileStore, Error> {
+    let settings = moss_config::Registry::new(moss_config::Config::default());
+    FileStore::open(path, Arc::new(settings))
+}
+
 fn store(dir: &tempfile::TempDir) -> FileStore {
-    FileStore::open(dir.path().join("settings.toml")).expect("open")
+    open(dir.path().join("settings.toml")).expect("open")
 }
 
 fn one(key: &str, value: &str) -> BTreeMap<String, String> {
@@ -66,7 +71,7 @@ fn an_unknown_key_is_named_in_the_error() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.toml");
     std::fs::write(&path, "[playback]\nno_such_thing = \"x\"\n").unwrap();
-    let err = FileStore::open(&path).err().expect("must fail");
+    let err = open(&path).err().expect("must fail");
     assert!(err.message().contains("playback.no_such_thing"), "{err}");
 }
 
@@ -75,7 +80,7 @@ fn a_wrong_type_is_named_in_the_error() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.toml");
     std::fs::write(&path, "[jobs]\nworkers = \"three\"\n").unwrap();
-    let err = FileStore::open(&path).err().expect("must fail");
+    let err = open(&path).err().expect("must fail");
     assert!(err.message().contains("jobs.workers"), "{err}");
 }
 
@@ -84,7 +89,7 @@ fn an_out_of_range_value_is_an_error() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.toml");
     std::fs::write(&path, "[server]\nlog_level = \"loud\"\n").unwrap();
-    let err = FileStore::open(&path).err().expect("must fail");
+    let err = open(&path).err().expect("must fail");
     assert!(err.message().contains("server.log_level"), "{err}");
 }
 
@@ -93,7 +98,7 @@ fn a_secret_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.toml");
     std::fs::write(&path, "[metadata]\ntmdb_api_key = \"abc\"\n").unwrap();
-    let err = FileStore::open(&path).err().expect("must fail");
+    let err = open(&path).err().expect("must fail");
     assert!(err.message().contains("secret"), "{err}");
 }
 
@@ -102,7 +107,7 @@ fn an_environment_only_setting_is_refused() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.toml");
     std::fs::write(&path, "[server]\nhttp_addr = \"0.0.0.0:80\"\n").unwrap();
-    let err = FileStore::open(&path).err().expect("must fail");
+    let err = open(&path).err().expect("must fail");
     assert!(err.message().contains("environment"), "{err}");
 }
 
@@ -111,7 +116,7 @@ fn a_broken_file_is_an_error_not_an_empty_store() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("settings.toml");
     std::fs::write(&path, "this is = not [ toml").unwrap();
-    assert!(FileStore::open(&path).is_err());
+    assert!(open(&path).is_err());
 }
 
 #[test]

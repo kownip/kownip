@@ -27,7 +27,7 @@ use moss_jobs::schedules::{Registry, RunError, RunStatus};
 use moss_jobs::tasks::{self, Job, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure};
 use moss_jobs::timer::{First, Timer, When};
 use moss_platform::changes::Hook;
-use moss_platform::config::{Config, Resolved};
+use moss_platform::config::Resolved;
 use moss_platform::db::Db;
 use moss_platform::identity;
 use moss_platform::paths::{canonical_dir, contains, resolve_dir, LibraryRoots};
@@ -112,19 +112,6 @@ pub struct Settings {
 }
 
 impl Settings {
-    /// The settings as the configuration has them (environment and
-    /// defaults, then stored values once boot applied them).
-    pub fn of_config(cfg: &Config) -> Settings {
-        Settings {
-            enabled: cfg.export_strm_enabled,
-            dir: cfg.export_strm_dir.clone(),
-            key: cfg.export_strm_key.clone(),
-            base_url: cfg.export_strm_base_url.clone(),
-            public_url: cfg.public_url.clone(),
-            files: Files::parse(&cfg.export_strm_files),
-        }
-    }
-
     /// The settings among `resolved`.
     pub fn of_resolved(resolved: &[Resolved]) -> Settings {
         let mut out = Settings::default();

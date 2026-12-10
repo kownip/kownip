@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 use super::*;
-use crate::timestamp::{Duration, MINUTE, SECOND};
+use moss_platform::timestamp::{Duration, MINUTE, SECOND};
 
 const ALL_ENV: &[&str] = &[
     "KOWNIP_SERVER_HTTP_ADDR",
@@ -154,7 +154,7 @@ fn defaults() -> Config {
         audio_use_default_track: true,
         resume_max_percent: 90,
         server_name: String::new(),
-        trusted_proxies: crate::http::client_addr::DEFAULT_TRUSTED_PROXIES.into(),
+        trusted_proxies: moss_platform::http::client_addr::DEFAULT_TRUSTED_PROXIES.into(),
         library_scan_schedule: "manual".into(),
         metadata_language: "en-US".into(),
         metadata_country: "US".into(),
@@ -985,7 +985,7 @@ fn a_saved_community_choice_survives_the_new_default() {
         ),
     ]
     .into();
-    let on = super::apply_stored(&off, &stored).unwrap();
+    let on = crate::apply_stored(&off, &stored).unwrap();
     assert!(on.segments_introdb && on.segments_trust_community);
 }
 

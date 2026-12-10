@@ -10,9 +10,10 @@ use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 
 use moss_admin::settings::store::Store as SettingsStore;
+use moss_config::Config;
 use moss_jobs::tasks::{JobState, LaneSizes, NewJob, NewTask, Priority, PrunePolicy};
 use moss_mock::vod as stub;
-use moss_platform::config::{self, Config};
+use moss_platform::config;
 use moss_platform::logging::Memory;
 use moss_platform::secrets::Secret;
 
@@ -53,11 +54,11 @@ pub fn test_config(dir: &std::path::Path) -> Config {
         db_driver: "sqlite".to_string(),
         db_dsn: dir.join("moss.db").to_string_lossy().into_owned(),
         log_level: "info".to_string(),
-        session_idle: config::DEFAULT_SESSION_IDLE,
-        session_drop: config::DEFAULT_SESSION_DROP,
+        session_idle: moss_config::DEFAULT_SESSION_IDLE,
+        session_drop: moss_config::DEFAULT_SESSION_DROP,
         auth_session_ttl: config::DEFAULT_AUTH_SESSION_TTL,
         auth_session_max_age: config::DEFAULT_AUTH_SESSION_MAX_AGE,
-        playback_link_ttl: config::DEFAULT_PLAYBACK_LINK_TTL,
+        playback_link_ttl: moss_config::DEFAULT_PLAYBACK_LINK_TTL,
         library_scan_schedule: "manual".to_string(),
         metadata_language: "en-US".to_string(),
         metadata_country: "US".to_string(),
@@ -897,7 +898,7 @@ async fn a_request_search_left_pending_runs_at_start() {
     std::fs::create_dir_all(&data_dir).expect("data dir");
     let cfg = test_config(&data_dir);
     let job_id = {
-        let database = db::open(&cfg).await.expect("open");
+        let database = db::open(&cfg.db_driver, &cfg.db_dsn).await.expect("open");
         db::migrate(&database).await.expect("migrate");
         let earlier = Arc::new(Scheduler::new(
             Arc::new(tasks::Store::new(database.clone())),
@@ -1233,6 +1234,7 @@ async fn unusable_stored_work_dir_falls_back() {
         assert!(!setting.restart_required, "{}", case.name);
         let stored = moss_admin::settings::file::FileStore::open(
             std::path::Path::new(&cfg.data_dir).join("settings.toml"),
+            Arc::new(moss_config::Registry::new(cfg.clone())),
         )
         .expect("settings file")
         .all();
@@ -1307,7 +1309,7 @@ fn sqlite_file_config(data_dir: &std::path::Path) -> Config {
 async fn pending_migrations_on_an_old_database_write_a_snapshot_first() {
     let data = tempfile::tempdir().unwrap();
     let cfg = sqlite_file_config(data.path());
-    let database = db::open(&cfg).await.unwrap();
+    let database = db::open(&cfg.db_driver, &cfg.db_dsn).await.unwrap();
     // A database one migration behind a build that has one more.
     database.migrate().await.unwrap();
     let mut migrations = db::MIGRATIONS.to_vec();
@@ -1331,7 +1333,7 @@ async fn pending_migrations_on_an_old_database_write_a_snapshot_first() {
 async fn a_fresh_or_current_database_writes_no_snapshot() {
     let data = tempfile::tempdir().unwrap();
     let cfg = sqlite_file_config(data.path());
-    let database = db::open(&cfg).await.unwrap();
+    let database = db::open(&cfg.db_driver, &cfg.db_dsn).await.unwrap();
     migrate_with_snapshot(&cfg, &database, db::MIGRATIONS)
         .await
         .unwrap();
@@ -1366,24 +1368,28 @@ struct WindowApplier {
 }
 
 impl moss_admin::settings::service::Applier for WindowApplier {
-    fn set_logs_setting(&self, key: &str, value: &SettingValue) {
-        logging::Handle::set_logs_setting(&*self.handle, key, value);
-        if key == config::LOGS_DEBUG_UNTIL {
-            self.changed.notify_one();
+    fn apply(&self, resolved: &[config::Resolved], changed: &[&str]) {
+        for r in resolved.iter().filter(|r| changed.contains(&r.key())) {
+            logging::Handle::set_logs_setting(&*self.handle, r.key(), &r.value);
+            if r.key() == config::LOGS_DEBUG_UNTIL {
+                self.changed.notify_one();
+            }
         }
     }
+
+    fn set_secret(&self, _key: &str, _secret: &Secret) {}
 }
 
 #[tokio::test]
 async fn the_debug_window_setting_is_cleared_when_the_window_ends() {
     let base = tempfile::tempdir().expect("temp dir");
     let cfg = test_config(base.path());
-    let database = db::open(&cfg).await.expect("open");
+    let database = db::open(&cfg.db_driver, &cfg.db_dsn).await.expect("open");
     db::migrate(&database).await.expect("migrate");
     let handle = Arc::new(Window::default());
     let changed = Arc::new(tokio::sync::Notify::new());
     let settings = Arc::new(Settings::new(
-        cfg,
+        Arc::new(moss_config::Registry::new(cfg)),
         Arc::new(SettingsStore::new(database.clone())),
         Some(Arc::new(WindowApplier {
             handle: Arc::clone(&handle),

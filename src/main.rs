@@ -5,7 +5,7 @@ use std::sync::Arc;
 use moss::app::{App, Deps, SHUTDOWN_GRACE};
 use moss::server::listener::Listeners;
 use moss_admin::dashboard::{Memory, MemoryStats};
-use moss_platform::config::{self, Config};
+use moss_config::Config;
 use moss_platform::logging::Handle;
 use moss_platform::logs;
 use tokio_util::sync::CancellationToken;
@@ -128,7 +128,7 @@ fn moss_temp_suffix() -> u128 {
 /// Loads the configuration and serves until a signal. The app sets the level
 /// and the other log settings once the stored settings are read.
 fn run_server(handle: Arc<logs::Levels>) -> Result<(), String> {
-    let cfg = config::load().map_err(|e| e.to_string())?;
+    let cfg = moss_config::load().map_err(|e| e.to_string())?;
     cfg.validate().map_err(|e| e.to_string())?;
     let handle: Arc<dyn Handle> = handle;
     let runtime = tokio::runtime::Builder::new_multi_thread()

@@ -37,7 +37,7 @@ use moss_jobs::timer::{First, Timer, When};
 use moss_platform::changes::Hook;
 use moss_platform::config::nfs::{DEFAULT_PORT, ENABLED_KEY, MOUNT_KEY_KEY, PATH_KEY, PORT_KEY};
 use moss_platform::config::BoxFuture;
-use moss_platform::config::{Config, Resolved, SettingValue};
+use moss_platform::config::{Resolved, SettingValue};
 use moss_platform::identity;
 use moss_platform::paths::LibraryRoots;
 use moss_playback::mediabytes::Counter;
@@ -77,16 +77,6 @@ impl Default for Settings {
 }
 
 impl Settings {
-    /// The settings as the configuration has them.
-    pub fn of_config(cfg: &Config) -> Settings {
-        Settings {
-            enabled: cfg.export_nfs_enabled,
-            port: cfg.export_nfs_port,
-            key: cfg.export_mount_key.clone(),
-            mount_path: cfg.export_mount_path.clone(),
-        }
-    }
-
     /// The settings among `resolved`.
     pub fn of_resolved(resolved: &[Resolved]) -> Settings {
         let mut out = Settings::default();

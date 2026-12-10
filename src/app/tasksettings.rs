@@ -5,9 +5,10 @@
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
+use moss_config::Config;
 use moss_jobs::tasks::{LaneSizes, PrunePolicy, Scheduler};
 use moss_metadata::tmdb::limiter::{Limiter, LimiterConfig};
-use moss_platform::config::{self, Config, SettingValue};
+use moss_platform::config::SettingValue;
 use moss_platform::timestamp::Duration;
 
 /// Holds the live scheduler settings. The settings service calls [`set`].
@@ -100,16 +101,19 @@ impl TaskSettings {
             "KOWNIP_JOBS_DISK_SLOTS" => self.disk.store(value.integer(), Ordering::Relaxed),
             "KOWNIP_JOBS_CPU_SLOTS" => self.cpu.store(value.integer(), Ordering::Relaxed),
             "KOWNIP_JOBS_TMDB_SLOTS" => self.tmdb_slots.store(value.integer(), Ordering::Relaxed),
-            "KOWNIP_JOBS_AGE_AFTER" => self
-                .age_after_ns
-                .store(duration(config::DEFAULT_TASK_AGE_AFTER), Ordering::Relaxed),
+            "KOWNIP_JOBS_AGE_AFTER" => self.age_after_ns.store(
+                duration(moss_config::DEFAULT_TASK_AGE_AFTER),
+                Ordering::Relaxed,
+            ),
             "KOWNIP_JOBS_KEEP" => self.keep.store(value.integer().max(1), Ordering::Relaxed),
-            "KOWNIP_JOBS_MAX_AGE" => self
-                .max_age_ns
-                .store(duration(config::DEFAULT_JOB_MAX_AGE), Ordering::Relaxed),
-            "KOWNIP_JOBS_LOG_MAX_AGE" => self
-                .log_max_age_ns
-                .store(duration(config::DEFAULT_JOB_LOG_MAX_AGE), Ordering::Relaxed),
+            "KOWNIP_JOBS_MAX_AGE" => self.max_age_ns.store(
+                duration(moss_config::DEFAULT_JOB_MAX_AGE),
+                Ordering::Relaxed,
+            ),
+            "KOWNIP_JOBS_LOG_MAX_AGE" => self.log_max_age_ns.store(
+                duration(moss_config::DEFAULT_JOB_LOG_MAX_AGE),
+                Ordering::Relaxed,
+            ),
             "KOWNIP_METADATA_TMDB_RATE" => {
                 self.rate.store(value.integer(), Ordering::Relaxed);
                 self.apply_limiter();

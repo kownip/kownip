@@ -1,15 +1,10 @@
 use super::*;
-use crate::config::Config;
 use crate::db::open;
 
 async fn file_db(dir: &Path) -> Db {
-    open(&Config {
-        db_driver: "sqlite".to_string(),
-        db_dsn: dir.join("moss.db").to_string_lossy().into_owned(),
-        ..Config::default()
-    })
-    .await
-    .expect("open sqlite")
+    open("sqlite", &dir.join("moss.db").to_string_lossy())
+        .await
+        .expect("open sqlite")
 }
 
 #[tokio::test]
@@ -38,13 +33,7 @@ async fn snapshot_holds_committed_rows() {
             .exists(),
         "the partial file is renamed"
     );
-    let copy = open(&Config {
-        db_driver: "sqlite".to_string(),
-        db_dsn: path.to_string_lossy().into_owned(),
-        ..Config::default()
-    })
-    .await
-    .unwrap();
+    let copy = open("sqlite", &path.to_string_lossy()).await.unwrap();
     let row = copy.fetch_one("SELECT v FROM marker").await.unwrap();
     assert_eq!(row.get_index::<String>(0).unwrap(), "kept");
     // The snapshot is a complete database: migrate has nothing to add.

@@ -2,6 +2,7 @@
 //! them to whatever serves them. Nothing else constructs another package's
 //! dependencies. Port of `internal/app`.
 
+mod live_settings;
 pub mod metrics;
 pub mod starters;
 pub mod tasksettings;
@@ -22,11 +23,12 @@ use moss_accounts::{access, preferences, users};
 use moss_admin::metricshistory::{self, Ring, Sampler};
 use moss_admin::settings::{self, service::Applier, service::Service as Settings};
 use moss_catalog::Store;
+use moss_config::Config;
 use moss_jobs::tasks::{self, Scheduler};
 use moss_metadata::tmdb;
 use moss_platform::background::Background;
 use moss_platform::changes;
-use moss_platform::config::{self, Config, SettingValue};
+use moss_platform::config::{self, SettingValue};
 use moss_platform::db::{self, Db};
 use moss_platform::http::client_addr::{self, TrustedProxies};
 use moss_platform::logging::{self, Level};
@@ -286,7 +288,7 @@ impl App {
         std::fs::create_dir_all(&cfg.data_dir).map_err(|e| format!("app: data dir: {e}"))?;
 
         // 3. the database and its migrations.
-        let database = db::open(&cfg).await?;
+        let database = db::open(&cfg.db_driver, &cfg.db_dsn).await?;
         if let Err(e) = migrate_with_snapshot(&cfg, &database, db::MIGRATIONS).await {
             database.close().await;
             return Err(e.into());
@@ -324,13 +326,16 @@ impl App {
 
         // 5. stored settings beat the environment; keep the environment layer
         // for the settings service to report and fall back to.
-        let settings_file = match settings::file::FileStore::open(&cfg.settings_file) {
-            Ok(file) => Arc::new(file),
-            Err(e) => {
-                database.close().await;
-                return Err(e.message().to_string().into());
-            }
-        };
+        let setting_list: Arc<dyn config::Settings> =
+            Arc::new(moss_config::Registry::new(cfg.clone()));
+        let settings_file =
+            match settings::file::FileStore::open(&cfg.settings_file, Arc::clone(&setting_list)) {
+                Ok(file) => Arc::new(file),
+                Err(e) => {
+                    database.close().await;
+                    return Err(e.message().to_string().into());
+                }
+            };
         let settings_db = settings::store::Store::new(database.clone());
         let settings_store = Arc::new(settings::file::Split::new(
             settings_file,
@@ -344,7 +349,6 @@ impl App {
             }
         };
         let mut stored: HashMap<String, String> = stored_rows.into_iter().collect();
-        let env_cfg = cfg.clone();
         let log = deps
             .log
             .clone()
@@ -356,7 +360,7 @@ impl App {
                 return Err(e);
             }
         };
-        let cfg = match config::apply_stored(&cfg, &stored) {
+        let cfg = match moss_config::apply_stored(&cfg, &stored) {
             Ok(cfg) => cfg,
             Err(e) => {
                 database.close().await;
@@ -374,9 +378,9 @@ impl App {
             .clone()
             .unwrap_or_else(|| Arc::new(logging::Memory::new()) as Arc<dyn logging::Handle>);
         log_handle.set_level(Level::parse(&cfg.log_level));
-        for s in config::settings() {
+        for s in moss_config::settings() {
             if s.key.starts_with("KOWNIP_LOGS_") {
-                log_handle.set_logs_setting(&s.key, &config::config_value(&cfg, &s.key));
+                log_handle.set_logs_setting(&s.key, &moss_config::config_value(&cfg, &s.key));
             }
         }
 
@@ -416,7 +420,7 @@ impl App {
 
         // 9. the link lifetime.
         let ttl = if cfg.playback_link_ttl.nanos() == 0 {
-            config::DEFAULT_PLAYBACK_LINK_TTL
+            moss_config::DEFAULT_PLAYBACK_LINK_TTL
         } else {
             cfg.playback_link_ttl
         };
@@ -428,12 +432,12 @@ impl App {
 
         // 11. the session registry.
         let session_idle = if cfg.session_idle.nanos() == 0 {
-            config::DEFAULT_SESSION_IDLE
+            moss_config::DEFAULT_SESSION_IDLE
         } else {
             cfg.session_idle
         };
         let session_drop = if cfg.session_drop.nanos() == 0 {
-            config::DEFAULT_SESSION_DROP
+            moss_config::DEFAULT_SESSION_DROP
         } else {
             cfg.session_drop
         };
@@ -766,12 +770,13 @@ impl App {
         // default (one download a day, nothing about the library is sent); the
         // lookups that send ids are off by default. With all off nothing is
         // registered and no request leaves the server.
-        let attributions = moss_metadata::segments::community::sources(&cfg).attributions();
-        let community = if moss_metadata::segments::community::sources(&cfg).any() {
+        let sources = community_sources(&cfg);
+        let attributions = sources.attributions();
+        let community = if sources.any() {
             match moss_metadata::segments::community::register(
                 &scheduler,
                 database.clone(),
-                moss_metadata::segments::community::sources(&cfg),
+                sources,
                 moss_metadata::segments::community::Endpoints::default(),
             ) {
                 Ok(c) => Some(c),
@@ -889,7 +894,7 @@ impl App {
                     store: Arc::clone(&store),
                 }),
                 cfg.data_dir.clone(),
-                moss_files::jobs::strm::Settings::of_config(&cfg),
+                strm_settings(&cfg),
             )
             .with_access(Arc::clone(&access_service) as Arc<dyn moss_platform::identity::Access>),
         );
@@ -919,7 +924,7 @@ impl App {
                 Some(Arc::clone(&access_service) as Arc<dyn moss_platform::identity::Access>),
                 Arc::clone(&media_bytes),
                 Some(Arc::clone(&opener)),
-                moss_files::serve::nfs::Settings::of_config(&cfg),
+                nfs_settings(&cfg),
                 background.clone(),
             )
             .with_folders(
@@ -1317,7 +1322,7 @@ impl App {
         // 29. the settings service with the applier: every setter from
         // `app.go` and `tasksettings.go`.
         let debug_window = Arc::new(tokio::sync::Notify::new());
-        let applier: Arc<dyn Applier> = Arc::new(SettingsApplier {
+        let applier: Arc<dyn Applier> = Arc::new(live_settings::LiveSettings(SettingsApplier {
             debug_window: Arc::clone(&debug_window),
             limit: Arc::clone(&limit),
             level: Arc::clone(&log_handle),
@@ -1352,19 +1357,19 @@ impl App {
             webdav: Arc::clone(&webdav),
             nfs: Arc::clone(&nfs),
             background: background.clone(),
-        });
+        }));
         let tls = Arc::<crate::tls::Tls>::default();
         let settings_service = Arc::new(Settings::new(
-            env_cfg,
+            setting_list,
             settings_store,
             Some(applier),
             settings::service::Options {
                 running_work_dir: cfg.transcode_work_dir.clone(),
-                running: config::settings()
+                running: moss_config::settings()
                     .into_iter()
                     .filter(|s| s.startup)
                     .map(|s| {
-                        let text = s.format(&config::config_value(&cfg, &s.key));
+                        let text = s.format(&moss_config::config_value(&cfg, &s.key));
                         (s.key, text)
                     })
                     .collect(),
@@ -1667,7 +1672,7 @@ impl moss_platform::paths::LibraryRoots for LibraryRootsSource {
     }
 }
 
-/// The app's implementation of the settings applier: every live component.
+/// Every live component, for [`live_settings`].
 struct SettingsApplier {
     signin: Arc<moss_accounts::signin::SignIn>,
     limit: Arc<admission::Limiter>,
@@ -1709,7 +1714,7 @@ struct SettingsApplier {
     background: Background,
 }
 
-impl Applier for SettingsApplier {
+impl live_settings::Components for SettingsApplier {
     fn set_nfs_setting(&self, key: &str, value: &SettingValue) {
         self.nfs.set_setting(key, value);
     }
@@ -1783,7 +1788,7 @@ impl Applier for SettingsApplier {
 
     fn set_playback_link_ttl(&self, ttl: Duration) {
         let ttl = if ttl.nanos() == 0 {
-            config::DEFAULT_PLAYBACK_LINK_TTL
+            moss_config::DEFAULT_PLAYBACK_LINK_TTL
         } else {
             ttl
         };
@@ -1842,13 +1847,14 @@ impl Applier for SettingsApplier {
         let timer = match key {
             "KOWNIP_METADATA_CHANGES_SCHEDULE" => Some((
                 "metadata.changes",
-                config::DEFAULT_METADATA_CHANGES_SCHEDULE,
+                moss_config::DEFAULT_METADATA_CHANGES_SCHEDULE,
             )),
-            "KOWNIP_METADATA_SWEEP_SCHEDULE" => {
-                Some(("metadata.sweep", config::DEFAULT_METADATA_SWEEP_SCHEDULE))
-            }
+            "KOWNIP_METADATA_SWEEP_SCHEDULE" => Some((
+                "metadata.sweep",
+                moss_config::DEFAULT_METADATA_SWEEP_SCHEDULE,
+            )),
             "KOWNIP_JOBS_PRUNE_SCHEDULE" => {
-                Some(("tasks.prune", config::DEFAULT_JOBS_PRUNE_SCHEDULE))
+                Some(("tasks.prune", moss_config::DEFAULT_JOBS_PRUNE_SCHEDULE))
             }
             _ => None,
         };
@@ -1943,15 +1949,8 @@ impl Applier for SettingsApplier {
         }
     }
 
-    fn set_hardware(&self, settings: settings::service::HardwareSettings) {
+    fn set_hardware(&self, hardware: moss_vodengine::HWSettings) {
         let engine = Arc::clone(&self.engine);
-        let hardware = moss_vodengine::HWSettings {
-            accel: settings.mode,
-            device: settings.device,
-            decode: settings.decode,
-            max_sessions: settings.max_sessions,
-            prefer: settings.prefer,
-        };
         // It applies to streams that start afterwards; a stub engine has
         // nothing to change but accepts the call.
         self.background.spawn("settings.hardware", async move {
@@ -1959,6 +1958,37 @@ impl Applier for SettingsApplier {
                 tracing::warn!(error = %e, "hardware settings not applied");
             }
         });
+    }
+}
+
+/// The `.strm` export's settings in `cfg`.
+fn strm_settings(cfg: &Config) -> moss_files::jobs::strm::Settings {
+    moss_files::jobs::strm::Settings {
+        enabled: cfg.export_strm_enabled,
+        dir: cfg.export_strm_dir.clone(),
+        key: cfg.export_strm_key.clone(),
+        base_url: cfg.export_strm_base_url.clone(),
+        public_url: cfg.public_url.clone(),
+        files: moss_files::jobs::strm::Files::parse(&cfg.export_strm_files),
+    }
+}
+
+/// The NFS export's settings in `cfg`.
+fn nfs_settings(cfg: &Config) -> moss_files::serve::nfs::Settings {
+    moss_files::serve::nfs::Settings {
+        enabled: cfg.export_nfs_enabled,
+        port: cfg.export_nfs_port,
+        key: cfg.export_mount_key.clone(),
+        mount_path: cfg.export_mount_path.clone(),
+    }
+}
+
+/// The community sources of intro and credits times that are on.
+fn community_sources(cfg: &Config) -> moss_metadata::segments::community::Sources {
+    moss_metadata::segments::community::Sources {
+        introdb: cfg.segments_introdb,
+        theintrodb: cfg.segments_theintrodb,
+        aniskip: cfg.segments_aniskip,
     }
 }
 

@@ -1,8 +1,8 @@
 //! Every `KOWNIP_*` name in the workspace's source against the settings
-//! registry (moss_platform::config). It reads every crate's source, so it lives
+//! registry (moss-config). It reads every crate's source, so it lives
 //! in the top crate.
 
-use moss_platform::config::settings;
+use moss_config::settings;
 
 /// Every `KOWNIP_*` name written in the source is a registry name (or its
 /// `_FILE` form) or one of the few variables that are not settings, so a

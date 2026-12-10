@@ -10,37 +10,13 @@ use serde::Serialize;
 use serde_json::Value;
 
 use moss_platform::api::{self, Failure, Level};
-use moss_platform::config::{Resolved, SettingType, SettingValue, Source};
+use moss_platform::config::{Resolved, Setting, SettingType, SettingValue, Settings, Source};
 use moss_platform::http::client_addr::TrustedProxies;
 use moss_platform::identity::{self, CurrentUser};
 
 use super::service::Service;
 
 const SIGNIN_METHODS_KEY: &str = "KOWNIP_ACCOUNTS_SIGNIN_METHODS";
-
-/// Settings that open a way into accounts or hand out access, so a stolen
-/// session must not change them: the sign-in methods (turn password sign-in
-/// back on), the session lifetimes (keep a stolen session alive for years),
-/// the public URL (login code links, the passkey site and the OIDC issuer
-/// point at it), the trusted proxies (trusting every address lets a client
-/// make up its address and start fresh sign-in limiter counts), the `.strm`
-/// base URL and key (where the files' signed links point, and whose access
-/// they carry), the web folder and the ffmpeg path (files kownip serves or
-/// runs), and the Secure cookie flag and the HTTPS redirect (whether the
-/// session cookie can cross plain HTTP).
-const RECENT_SIGN_IN_KEYS: [&str; 11] = [
-    SIGNIN_METHODS_KEY,
-    "KOWNIP_ACCOUNTS_SESSION_TTL",
-    "KOWNIP_ACCOUNTS_SESSION_MAX_AGE",
-    super::service::PUBLIC_URL_KEY,
-    "KOWNIP_SERVER_TRUSTED_PROXIES",
-    "KOWNIP_EXPORT_STRM_BASE_URL",
-    "KOWNIP_EXPORT_STRM_KEY",
-    "KOWNIP_SERVER_WEB_DIR",
-    "KOWNIP_TRANSCODE_FFMPEG_PATH",
-    "KOWNIP_ACCOUNTS_COOKIE_SECURE",
-    "KOWNIP_SERVER_TLS_REDIRECT",
-];
 
 /// Serves `GET` and `PATCH /api/v1/admin/config`.
 pub struct Handler {
@@ -88,14 +64,14 @@ impl Handler {
     async fn check_passkey_only(
         &self,
         caller: &str,
-        sent: &[(String, &serde_json::value::RawValue)],
+        sent: &[(&Setting, &serde_json::value::RawValue)],
     ) -> Result<(), Failure> {
         let Some(passkeys) = &self.passkeys else {
             return Ok(());
         };
         let wants_passkey_only = sent
             .iter()
-            .filter(|(key, _)| key == SIGNIN_METHODS_KEY)
+            .filter(|(setting, _)| setting.key == SIGNIN_METHODS_KEY)
             .filter_map(|(_, raw)| serde_json::from_str::<String>(raw.get()).ok())
             .any(|value| value.trim() == "passkey");
         if !wants_passkey_only {
@@ -119,18 +95,17 @@ impl Handler {
     }
 }
 
-/// The settings `patch` sends, each under its environment variable name, with
-/// the value. The settings service accepts the dotted name too, so a check on
-/// a setting reads this list and cannot be passed by the other name. An
-/// unknown key is left out; the service refuses it.
-fn resolve_keys(
-    patch: &std::collections::BTreeMap<String, Box<serde_json::value::RawValue>>,
-) -> Vec<(String, &serde_json::value::RawValue)> {
+/// The settings `patch` sends, each with its value. The settings service
+/// accepts the dotted name too, so a check on a setting reads this list and
+/// cannot be passed by the other name. An unknown key is left out; the service
+/// refuses it.
+fn resolve_keys<'a>(
+    settings: &'a dyn Settings,
+    patch: &'a std::collections::BTreeMap<String, Box<serde_json::value::RawValue>>,
+) -> Vec<(&'a Setting, &'a serde_json::value::RawValue)> {
     patch
         .iter()
-        .filter_map(|(name, raw)| {
-            moss_platform::config::lookup_setting(name).map(|s| (s.key, raw.as_ref()))
-        })
+        .filter_map(|(name, raw)| settings.find(name).map(|s| (s, raw.as_ref())))
         .collect()
 }
 
@@ -147,12 +122,8 @@ pub(super) async fn patch(
     let recent = identity::signed_in_recently(request.extensions());
     let patch: std::collections::BTreeMap<String, Box<serde_json::value::RawValue>> =
         api::decode_json(request).await?;
-    let sent = resolve_keys(&patch);
-    if !recent
-        && sent
-            .iter()
-            .any(|(key, _)| RECENT_SIGN_IN_KEYS.contains(&key.as_str()))
-    {
+    let sent = resolve_keys(h.svc.settings(), &patch);
+    if !recent && sent.iter().any(|(setting, _)| setting.recent_sign_in) {
         return Err(identity::recent_sign_in_required(
             "changing a setting that controls access",
         ));
@@ -254,16 +225,4 @@ fn item_json(r: &Resolved) -> SettingJson {
 
 fn source_str(source: Source) -> &'static str {
     source.as_str()
-}
-
-#[cfg(test)]
-mod guard_tests {
-    /// A guarded key that names no setting would guard nothing.
-    #[test]
-    fn every_guarded_key_is_a_setting() {
-        for key in super::RECENT_SIGN_IN_KEYS {
-            let setting = moss_platform::config::lookup_setting(key);
-            assert_eq!(setting.map(|s| s.key).as_deref(), Some(key), "{key}");
-        }
-    }
 }

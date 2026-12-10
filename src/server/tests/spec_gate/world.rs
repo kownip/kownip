@@ -86,9 +86,7 @@ impl World {
         World::build_with(|_| {}).await
     }
 
-    pub(super) async fn build_with(
-        extra: impl FnOnce(&mut moss_platform::config::Config),
-    ) -> World {
+    pub(super) async fn build_with(extra: impl FnOnce(&mut moss_config::Config)) -> World {
         let tmdb = tmdb::Server::start(Vec::new()).await;
         let (url, tvdb) = (tmdb.url().to_string(), tmdb.tvdb_url());
         let mut engine = ProbeAnything::new(rich_info);

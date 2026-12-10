@@ -3181,6 +3181,7 @@ dependencies = [
  "moss-acquisition",
  "moss-admin",
  "moss-catalog",
+ "moss-config",
  "moss-download",
  "moss-files",
  "moss-jobs",
@@ -3316,6 +3317,7 @@ dependencies = [
  "moss-accounts",
  "moss-acquisition",
  "moss-catalog",
+ "moss-config",
  "moss-download",
  "moss-jobs",
  "moss-metadata",
@@ -3366,6 +3368,16 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
+]
+
+[[package]]
+name = "moss-config"
+version = "0.1.0"
+dependencies = [
+ "chrono-tz",
+ "moss-platform",
+ "tempfile",
+ "toml",
 ]
 
 [[package]]
@@ -3546,7 +3558,6 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "tokio-util",
- "toml",
  "tower",
  "tower-http",
  "tracing",
