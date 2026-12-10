@@ -20,7 +20,8 @@ use serde_json::{json, Value as Json};
 
 use super::store::{FileRow, Kind};
 use super::{not_found, present, store_error, Handler};
-use crate::acquisition::grab::state as grab_state;
+use crate::acquisition::blocklist::Blocklist;
+use crate::acquisition::grab::{state as grab_state, GrabStore};
 use crate::acquisition::usenet_health::{self, CheckError, Health};
 use crate::catalog::history::{self, event, Record};
 use crate::catalog::libraries::Removed;
@@ -573,23 +574,42 @@ pub(super) async fn mark_failed(
     if grab.state == grab_state::FAILED {
         return Err(not_failable("the download is already marked failed"));
     }
+    // From any state but `failed`, checked as it is written: a second mark
+    // that read the grab first is a conflict, and the poller cannot put an
+    // open state back over this one. The blocklist entry goes with it.
     let now = Timestamp::now();
-    h.blocklist
-        .add(
-            &grab.release_title,
-            grab.info_hash.as_deref(),
-            grab.protocol,
-            grab.indexer_id.as_deref(),
-            Some(&grab.id),
-            MARKED_FAILED,
-            now,
-        )
-        .await
-        .map_err(Failure::internal)?;
-    h.grabs
-        .set_state(&grab.id, grab_state::FAILED, Some(MARKED_FAILED), now)
-        .await
-        .map_err(Failure::internal)?;
+    let not_failed: Vec<&str> = grab_state::ALL
+        .into_iter()
+        .filter(|s| *s != grab_state::FAILED)
+        .collect();
+    let mut tx = h.store.db().begin().await.map_err(Failure::internal)?;
+    let moved = GrabStore::transition_tx(
+        &mut tx,
+        &grab.id,
+        &not_failed,
+        grab_state::FAILED,
+        Some(MARKED_FAILED),
+        now,
+    )
+    .await
+    .map_err(Failure::internal)?;
+    if !moved {
+        tx.rollback().await.map_err(Failure::internal)?;
+        return Err(not_failable("the download is already marked failed"));
+    }
+    Blocklist::add_tx(
+        &mut tx,
+        &grab.release_title,
+        grab.info_hash.as_deref(),
+        grab.protocol,
+        grab.indexer_id.as_deref(),
+        Some(&grab.id),
+        MARKED_FAILED,
+        now,
+    )
+    .await
+    .map_err(Failure::internal)?;
+    tx.commit().await.map_err(Failure::internal)?;
     crate::acquisition::grab_history::download_failed(h.store.db(), &grab, MARKED_FAILED, true)
         .await;
     if let Some(events) = &h.events {

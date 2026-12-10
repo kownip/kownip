@@ -861,7 +861,7 @@ async fn failed_grab(env: &mut Env) -> String {
         .await
         .unwrap();
     grabs
-        .set_state(&grab.id, "failed", Some("CRC failed"), Timestamp::now())
+        .put_state(&grab.id, "failed", Some("CRC failed"), Timestamp::now())
         .await
         .unwrap();
     grab.id
@@ -1656,7 +1656,7 @@ async fn grabs_by_title(
 
 async fn settle(env: &Env, grab: &GrabRecord, grab_state: &str) {
     GrabStore::new(env.db.db().clone())
-        .set_state(&grab.id, grab_state, None, Timestamp::now())
+        .put_state(&grab.id, grab_state, None, Timestamp::now())
         .await
         .unwrap();
 }

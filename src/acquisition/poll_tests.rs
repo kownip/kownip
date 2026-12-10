@@ -41,7 +41,11 @@ impl DownloadClient for NoClient {
 
 /// The `failed` events: `(grab, research, transient)`.
 #[derive(Default)]
-struct Events(Mutex<Vec<(String, bool, bool)>>);
+struct Events(Mutex<Vec<(String, bool, bool)>>, ImportFailed);
+
+/// The grabs of the `import_failed` events.
+#[derive(Default)]
+struct ImportFailed(Mutex<Vec<String>>);
 
 #[async_trait]
 impl GrabEvents for Events {
@@ -52,7 +56,9 @@ impl GrabEvents for Events {
             .unwrap()
             .push((grab_id.to_string(), research, transient));
     }
-    async fn import_failed(&self, _: &str, _: &str) {}
+    async fn import_failed(&self, grab_id: &str, _: &str) {
+        self.1 .0.lock().unwrap().push(grab_id.to_string());
+    }
     async fn removed(&self, _: &str, _: bool) {}
 }
 
@@ -130,27 +136,32 @@ fn failed_item(id: &str, message: &str, retryable: bool) -> DownloadItem {
     }
 }
 
-#[tokio::test]
-async fn an_outage_fails_the_grab_without_a_blocklist_but_missing_articles_do_not() {
-    let db = dbtest::open_test_db().await;
-    let grabs = GrabStore::new(db.db().clone());
-    let blocklist = Blocklist::new(db.db().clone());
-    let catalog = Arc::new(crate::catalog::Store::new(db.db().clone()));
+/// A poller over `db` that reports to the returned events.
+fn poller(db: &dbtest::TestDb) -> (Poller, Arc<Events>) {
     let importer = Importer::new(
-        catalog,
+        Arc::new(crate::catalog::Store::new(db.db().clone())),
         NamingStore::new(db.db().clone()),
         QualityStore::new(db.db().clone()),
         None,
     );
     let events = Arc::new(Events::default());
     let poller = Poller::new(
-        grabs.clone(),
+        GrabStore::new(db.db().clone()),
         ClientStore::new(db.db().clone()),
-        blocklist.clone(),
+        Blocklist::new(db.db().clone()),
         importer,
         crate::acquisition::poll::PollWaker::default(),
     )
     .with_events(Arc::clone(&events) as Arc<dyn GrabEvents>);
+    (poller, events)
+}
+
+#[tokio::test]
+async fn an_outage_fails_the_grab_without_a_blocklist_but_missing_articles_do_not() {
+    let db = dbtest::open_test_db().await;
+    let grabs = GrabStore::new(db.db().clone());
+    let blocklist = Blocklist::new(db.db().clone());
+    let (poller, events) = poller(&db);
     let down = grab("g_down", "Show.S01E01.720p.WEB-DL.H.264-DOWN");
     let gone = grab("g_gone", "Show.S01E02.720p.WEB-DL.H.264-GONE");
     for g in [&down, &gone] {
@@ -183,6 +194,154 @@ async fn an_outage_fails_the_grab_without_a_blocklist_but_missing_articles_do_no
             ("g_gone".to_string(), true, false)
         ]
     );
+}
+
+fn completed_item(id: &str, output: &std::path::Path) -> DownloadItem {
+    DownloadItem {
+        status: ItemStatus::Completed,
+        output_path: Some(output.to_str().unwrap().into()),
+        message: None,
+        ..failed_item(id, "", false)
+    }
+}
+
+#[tokio::test]
+async fn a_transition_moves_only_from_the_states_it_names() {
+    let db = dbtest::open_test_db().await;
+    let grabs = GrabStore::new(db.db().clone());
+    grabs.insert(&grab("g1", "Show.S01E01-GRP")).await.unwrap();
+    let now = Timestamp::now();
+    let moved = grabs
+        .transition("g1", &[state::GRABBED], state::LOST, None, now)
+        .await
+        .unwrap();
+    assert!(!moved, "the grab is downloading, not grabbed");
+    assert_eq!(
+        grabs.get("g1").await.unwrap().unwrap().state,
+        state::DOWNLOADING
+    );
+    let moved = grabs
+        .transition("g1", &state::OPEN, state::REMOVED, Some("gone"), now)
+        .await
+        .unwrap();
+    assert!(moved);
+    let got = grabs.get("g1").await.unwrap().unwrap();
+    assert_eq!(got.state, state::REMOVED);
+    assert_eq!(got.message.as_deref(), Some("gone"));
+    let moved = grabs
+        .transition("nope", &state::ALL, state::REMOVED, None, now)
+        .await
+        .unwrap();
+    assert!(!moved, "no such grab");
+}
+
+/// A pass reads a grab, an administrator removes it, then the pass acts on
+/// what it read: the remove stands, and nothing that follows the pass's
+/// move (blocklist, events, import) happens.
+#[tokio::test]
+async fn a_pass_that_read_the_grab_before_a_remove_leaves_it_removed() {
+    let db = dbtest::open_test_db().await;
+    let grabs = GrabStore::new(db.db().clone());
+    let blocklist = Blocklist::new(db.db().clone());
+    let (poller, events) = poller(&db);
+    let failing = grab("g_fail", "Show.S01E01.720p.WEB-DL-BAD");
+    let mut done = grab("g_done", "Show.S01E02.720p.WEB-DL-DONE");
+    done.state = state::COMPLETED.into();
+    let busy = grab("g_busy", "Show.S01E03.720p.WEB-DL-BUSY");
+    for g in [&failing, &done, &busy] {
+        grabs.insert(g).await.unwrap();
+    }
+    // The pass's read.
+    let read = grabs.open().await.unwrap();
+    assert_eq!(read.len(), 3);
+    // The remove commits.
+    for g in &read {
+        let moved = grabs
+            .transition(
+                &g.id,
+                &state::ACTIVE,
+                state::REMOVED,
+                Some("removed"),
+                Timestamp::now(),
+            )
+            .await
+            .unwrap();
+        assert!(moved);
+    }
+    // The pass writes.
+    let by_id = |id: &str| read.iter().find(|g| g.id == id).unwrap();
+    let item = failed_item(&failing.client_item_id, "articles are missing", false);
+    assert!(
+        !poller
+            .fail(by_id("g_fail"), &item, &NoClient, &settings())
+            .await
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let item = completed_item(&done.client_item_id, dir.path());
+    let mappings = [];
+    assert!(
+        !poller
+            .complete(by_id("g_done"), &item, &NoClient, &mappings, &settings())
+            .await
+    );
+    assert!(
+        !poller
+            .set(
+                by_id("g_busy"),
+                state::DOWNLOADING,
+                state::DOWNLOADING,
+                None
+            )
+            .await
+    );
+
+    for id in ["g_fail", "g_done", "g_busy"] {
+        let got = grabs.get(id).await.unwrap().unwrap();
+        assert_eq!(got.state, state::REMOVED, "{id}");
+        assert_eq!(got.message.as_deref(), Some("removed"), "{id}");
+    }
+    assert!(blocklist.list().await.unwrap().is_empty());
+    assert!(events.0.lock().unwrap().is_empty());
+    assert!(
+        events.1 .0.lock().unwrap().is_empty(),
+        "no import was tried"
+    );
+}
+
+/// Two passes that both read a completed grab: only the first imports it.
+#[tokio::test]
+async fn only_one_of_two_passes_imports_a_completed_grab() {
+    let db = dbtest::open_test_db().await;
+    let grabs = GrabStore::new(db.db().clone());
+    let (poller, events) = poller(&db);
+    let mut done = grab("g_done", "Show.S01E02.720p.WEB-DL-DONE");
+    done.state = state::COMPLETED.into();
+    grabs.insert(&done).await.unwrap();
+    let first = grabs.get("g_done").await.unwrap().unwrap();
+    let second = first.clone();
+    // An empty folder: the import fails and the grab waits for an
+    // administrator.
+    let dir = tempfile::tempdir().unwrap();
+    let item = completed_item(&done.client_item_id, dir.path());
+    assert!(
+        !poller
+            .complete(&first, &item, &NoClient, &[], &settings())
+            .await
+    );
+    assert_eq!(
+        grabs.get("g_done").await.unwrap().unwrap().state,
+        state::IMPORT_FAILED
+    );
+    assert!(
+        !poller
+            .complete(&second, &item, &NoClient, &[], &settings())
+            .await
+    );
+    assert_eq!(
+        grabs.get("g_done").await.unwrap().unwrap().state,
+        state::IMPORT_FAILED
+    );
+    assert_eq!(*events.1 .0.lock().unwrap(), ["g_done".to_string()]);
 }
 
 /// The refresh job on a running scheduler, over a fresh database.

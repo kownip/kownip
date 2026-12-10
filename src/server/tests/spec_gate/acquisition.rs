@@ -315,7 +315,7 @@ pub(super) async fn grabs() -> Report {
     // A failed import can be tried again; a removed grab is closed.
     let set = async |id: &str, state: &str| {
         crate::acquisition::grab::GrabStore::new(g.env.app.db.clone())
-            .set_state(id, state, Some("no video file"), Timestamp::now())
+            .put_state(id, state, Some("no video file"), Timestamp::now())
             .await
             .expect("state");
     };

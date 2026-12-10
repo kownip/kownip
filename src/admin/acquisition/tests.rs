@@ -1301,6 +1301,117 @@ fn queue_sab() -> impl Fn(&Seen) -> crate::mock::http::Reply + Send + Sync + 'st
     }
 }
 
+/// Holds the first listing the poller asks the fake client for (a
+/// `mode=queue` or `mode=history` read that is not a delete) until the test
+/// lets it go: the pass has read its grabs by then and waits on the client.
+#[derive(Default)]
+struct Gate {
+    armed: std::sync::atomic::AtomicBool,
+    reached: tokio::sync::Notify,
+    go: std::sync::Mutex<Option<std::sync::mpsc::Receiver<()>>>,
+}
+
+impl Gate {
+    /// Arms the gate; sending on the returned channel opens it.
+    fn arm(&self) -> std::sync::mpsc::Sender<()> {
+        let (tx, rx) = std::sync::mpsc::channel();
+        *self.go.lock().unwrap() = Some(rx);
+        self.armed.store(true, std::sync::atomic::Ordering::SeqCst);
+        tx
+    }
+
+    fn hold(&self, seen: &Seen) {
+        let listing = matches!(seen.q("mode"), "queue" | "history") && seen.q("name") != "delete";
+        if !listing || !self.armed.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        let rx = self.go.lock().unwrap().take().unwrap();
+        self.reached.notify_one();
+        tokio::task::block_in_place(|| rx.recv().unwrap());
+    }
+}
+
+/// A poller pass reads a downloading grab, an administrator removes it,
+/// then the pass writes what the client said: the grab stays removed, and a
+/// second remove is a conflict.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_poll_pass_cannot_undo_a_remove_it_raced() {
+    let gate = std::sync::Arc::new(Gate::default());
+    let respond = queue_sab();
+    let fake = {
+        let gate = std::sync::Arc::clone(&gate);
+        // The reply is made before the hold, so it still lists the download
+        // the administrator removes meanwhile.
+        FakeHttp::start(move |seen: &Seen| {
+            let reply = respond(seen);
+            gate.hold(seen);
+            reply
+        })
+        .await
+    };
+    let (app, db) = app().await;
+    let (status, _) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/download-clients",
+        Some(sab("SAB", fake.port)),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let indexer_id = fake_indexer(&app, &fake).await;
+    let release = json!({"indexer_id": indexer_id, "title": "Release", "guid": "g1",
+                         "protocol": "usenet", "download_url": format!("{}/get/1", fake.url())});
+    let (status, grab) = call(
+        &app,
+        Method::POST,
+        "/api/v1/admin/grabs",
+        Some(release),
+        ADMIN,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{grab}");
+    let id = grab["id"].as_str().unwrap().to_string();
+
+    let grabs = crate::acquisition::grab::GrabStore::new(db.db().clone());
+    let poller = crate::acquisition::poll::Poller::new(
+        grabs.clone(),
+        Store::new(db.db().clone()),
+        crate::acquisition::blocklist::Blocklist::new(db.db().clone()),
+        crate::acquisition::import::Importer::new(
+            std::sync::Arc::new(crate::catalog::Store::new(db.db().clone())),
+            crate::acquisition::naming::Store::new(db.db().clone()),
+            crate::acquisition::quality::Store::new(db.db().clone()),
+            None,
+        ),
+        crate::acquisition::poll::PollWaker::default(),
+    );
+    let go = gate.arm();
+    let pass = tokio::spawn(async move { poller.poll_once().await });
+    // The pass has read the grab (`grabbed`) and waits on the client.
+    gate.reached.notified().await;
+    let uri = format!("/api/v1/admin/grabs/{id}?blocklist=true");
+    let (status, body) = call(&app, Method::DELETE, &uri, None, ADMIN).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    go.send(()).unwrap();
+    let report = pass.await.unwrap();
+    assert!(report.client_errors.is_empty(), "{report:?}");
+
+    let got = grabs.get(&id).await.unwrap().unwrap();
+    assert_eq!(got.state, "removed");
+    assert_eq!(got.message.as_deref(), Some("removed by an administrator"));
+    let (status, body) = call(&app, Method::DELETE, &uri, None, ADMIN).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(code(&body), "grab_closed");
+    assert_eq!(body["error"]["details"]["state"], "removed");
+    let (_, blocked) = call(&app, Method::GET, "/api/v1/admin/blocklist", None, ADMIN).await;
+    assert_eq!(
+        blocked["items"].as_array().map(Vec::len),
+        Some(1),
+        "{blocked}"
+    );
+}
+
 #[tokio::test]
 async fn the_queue_shows_live_progress_and_a_download_can_be_removed() {
     let fake = FakeHttp::start(queue_sab()).await;
@@ -1348,7 +1459,7 @@ async fn the_queue_shows_live_progress_and_a_download_can_be_removed() {
     // A grab whose import failed stays in the queue, with its message.
     let grabs = crate::acquisition::grab::GrabStore::new(db.db().clone());
     grabs
-        .set_state(
+        .put_state(
             grab["id"].as_str().unwrap(),
             "import_failed",
             Some("import: no video file"),
@@ -1367,7 +1478,7 @@ async fn the_queue_shows_live_progress_and_a_download_can_be_removed() {
     assert_eq!(queue["items"][0]["state"], "import_failed", "{queue}");
     assert_eq!(queue["items"][0]["message"], "import: no video file");
     grabs
-        .set_state(
+        .put_state(
             grab["id"].as_str().unwrap(),
             "downloading",
             None,
@@ -1496,7 +1607,7 @@ async fn a_release_already_being_downloaded_is_refused() {
     // Once the first is over, the release can be grabbed again.
     let grabs = crate::acquisition::grab::GrabStore::new(db.db().clone());
     grabs
-        .set_state(
+        .put_state(
             first["id"].as_str().unwrap(),
             "imported",
             None,
@@ -1625,7 +1736,7 @@ async fn a_download_pauses_and_resumes() {
 
     // A download that is over is closed.
     grabs
-        .set_state(&id, "removed", None, Timestamp::now())
+        .put_state(&id, "removed", None, Timestamp::now())
         .await
         .unwrap();
     let uri = format!("/api/v1/admin/grabs/{id}/pause");
@@ -1712,7 +1823,7 @@ async fn a_failed_import_can_be_retried_or_removed() {
 
     // A grab whose import failed can be removed.
     grabs
-        .set_state("g-failed", "import_failed", Some("x"), Timestamp::now())
+        .put_state("g-failed", "import_failed", Some("x"), Timestamp::now())
         .await
         .unwrap();
     let (status, body) = call(

@@ -543,23 +543,66 @@ impl GrabStore {
         }
     }
 
-    /// Sets a grab's state and message, and clears its missed polls.
-    pub async fn set_state(
+    /// Moves a grab that is in one of `from` to `to`, with `message`, and
+    /// clears its missed polls; whether it moved. The old state is checked
+    /// in the same statement, so a writer that read the grab before another
+    /// one changed it cannot put it back: it gets `false` (it lost the
+    /// race) and the other writer's state stands.
+    pub async fn transition(
         &self,
         id: &str,
-        new_state: &str,
+        from: &[&str],
+        to: &str,
+        message: Option<&str>,
+        now: Timestamp,
+    ) -> Result<bool, db::Error> {
+        let moved = self
+            .db
+            .query(&transition_sql(from.len()))
+            .bind(to)
+            .bind(message.map(str::to_string))
+            .bind(now.0)
+            .bind(id);
+        let moved = bind_states(moved, from).execute(&self.db).await? > 0;
+        if moved {
+            self.db.announce(vec![Change::grab(id)]);
+        }
+        Ok(moved)
+    }
+
+    /// [`GrabStore::transition`] inside `tx`, so that what goes with the
+    /// move (a blocklist entry) is written only when the grab moved.
+    pub async fn transition_tx(
+        tx: &mut db::Tx,
+        id: &str,
+        from: &[&str],
+        to: &str,
+        message: Option<&str>,
+        now: Timestamp,
+    ) -> Result<bool, db::Error> {
+        let query = tx
+            .query(&transition_sql(from.len()))
+            .bind(to)
+            .bind(message.map(str::to_string))
+            .bind(now.0)
+            .bind(id);
+        let moved = bind_states(query, from).execute_tx(tx).await? > 0;
+        if moved {
+            tx.announce(Change::grab(id));
+        }
+        Ok(moved)
+    }
+
+    /// Puts a grab in `to` whatever its state: a test fixture.
+    #[cfg(test)]
+    pub(crate) async fn put_state(
+        &self,
+        id: &str,
+        to: &str,
         message: Option<&str>,
         now: Timestamp,
     ) -> Result<(), db::Error> {
-        self.db
-            .query("UPDATE grabs SET state = ?, message = ?, missing_polls = 0, updated_at = ? WHERE id = ?")
-            .bind(new_state)
-            .bind(message.map(str::to_string))
-            .bind(now.0)
-            .bind(id)
-            .execute(&self.db)
-            .await?;
-        self.db.announce(vec![Change::grab(id)]);
+        self.transition(id, &state::ALL, to, message, now).await?;
         Ok(())
     }
 }
@@ -1094,6 +1137,23 @@ impl KeyLocks {
         }
         guards
     }
+}
+
+/// The update of [`GrabStore::transition`] for `n` old states.
+fn transition_sql(n: usize) -> String {
+    format!(
+        "UPDATE grabs SET state = ?, message = ?, missing_polls = 0, updated_at = ? \
+         WHERE id = ? AND state IN ({})",
+        placeholders(n)
+    )
+}
+
+/// `query` with `states` bound, in order.
+fn bind_states(mut query: db::Query, states: &[&str]) -> db::Query {
+    for s in states {
+        query = query.bind(*s);
+    }
+    query
 }
 
 /// `n` SQL placeholders, comma-separated: "?, ?, ?".

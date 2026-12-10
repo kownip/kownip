@@ -202,7 +202,6 @@ pub struct Handler {
     quality: crate::acquisition::quality::Store,
     defaults: crate::acquisition::clients::store::Store,
     grabs: crate::acquisition::grab::GrabStore,
-    blocklist: crate::acquisition::blocklist::Blocklist,
     catalog: Option<Arc<crate::catalog::Store>>,
     invalidator: Option<Arc<dyn crate::catalog::libraries::Invalidator>>,
     events: Option<Arc<dyn crate::acquisition::poll::GrabEvents>>,
@@ -221,8 +220,7 @@ impl Handler {
         Handler {
             quality: crate::acquisition::quality::Store::new(db.clone()),
             defaults: crate::acquisition::clients::store::Store::new(db.clone()),
-            grabs: crate::acquisition::grab::GrabStore::new(db.clone()),
-            blocklist: crate::acquisition::blocklist::Blocklist::new(db),
+            grabs: crate::acquisition::grab::GrabStore::new(db),
             store,
             catalog: None,
             invalidator: None,

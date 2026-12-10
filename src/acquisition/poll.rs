@@ -18,6 +18,10 @@
 //!   left `importing` by a stop goes back to `completed` at the next start;
 //! - not in the client for [`LOST_AFTER`] passes, or its client deleted →
 //!   `lost`.
+//!
+//! Each move is made from the state the pass read: a grab that another
+//! writer changed meanwhile (an administrator's remove, retry or mark, or a
+//! pass beside this one) keeps that writer's state, and the pass leaves it.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -271,13 +275,38 @@ impl Poller {
         })
     }
 
-    async fn set(&self, grab: &GrabRecord, new_state: &str, message: Option<&str>) {
-        if let Err(e) = self
+    /// Moves the grab from `from` (the state this pass knows it in) to
+    /// `new_state`; whether it moved. When another writer changed the grab
+    /// since (an administrator removed it, retried its import or marked it
+    /// failed, or a pass beside this one moved it on), its state stands and
+    /// this pass leaves the grab alone: what would follow the move (events,
+    /// the blocklist, removal from the client, the import) does not happen.
+    async fn set(
+        &self,
+        grab: &GrabRecord,
+        from: &str,
+        new_state: &str,
+        message: Option<&str>,
+    ) -> bool {
+        match self
             .grabs
-            .set_state(&grab.id, new_state, message, Timestamp::now())
+            .transition(&grab.id, &[from], new_state, message, Timestamp::now())
             .await
         {
-            tracing::error!(grab = %grab.id, error = %e, "downloads: cannot save the grab");
+            Ok(true) => true,
+            Ok(false) => {
+                tracing::debug!(
+                    grab = %grab.id,
+                    from,
+                    to = new_state,
+                    "downloads: the grab changed during the pass; left as it is"
+                );
+                false
+            }
+            Err(e) => {
+                tracing::error!(grab = %grab.id, error = %e, "downloads: cannot save the grab");
+                false
+            }
         }
     }
 
@@ -323,9 +352,17 @@ impl Poller {
                 Ok(s) => s,
                 Err(StoreError::NotFound) => {
                     for grab in &grabs {
-                        self.set(grab, state::LOST, Some("the download client was deleted"))
+                        let lost = self
+                            .set(
+                                grab,
+                                &grab.state,
+                                state::LOST,
+                                Some("the download client was deleted"),
+                            )
                             .await;
-                        report.lost += 1;
+                        if lost {
+                            report.lost += 1;
+                        }
                     }
                     continue;
                 }
@@ -360,13 +397,17 @@ impl Poller {
                 let Some(item) = item else {
                     match self.grabs.mark_missing(&grab.id, Timestamp::now()).await {
                         Ok(n) if n >= LOST_AFTER => {
-                            self.set(
-                                grab,
-                                state::LOST,
-                                Some("the download client no longer has it"),
-                            )
-                            .await;
-                            report.lost += 1;
+                            let lost = self
+                                .set(
+                                    grab,
+                                    &grab.state,
+                                    state::LOST,
+                                    Some("the download client no longer has it"),
+                                )
+                                .await;
+                            if lost {
+                                report.lost += 1;
+                            }
                         }
                         Ok(_) => {}
                         Err(e) => report.client_errors.push(e.to_string()),
@@ -379,13 +420,21 @@ impl Poller {
                     | ItemStatus::Downloading
                     | ItemStatus::Checking
                     | ItemStatus::Warning => {
-                        self.set(grab, state::DOWNLOADING, item.message.as_deref())
-                            .await;
+                        self.set(
+                            grab,
+                            &grab.state,
+                            state::DOWNLOADING,
+                            item.message.as_deref(),
+                        )
+                        .await;
                     }
                     ItemStatus::Failed => {
-                        self.fail(grab, item, adapter.as_ref(), &stored.settings)
+                        let failed = self
+                            .fail(grab, item, adapter.as_ref(), &stored.settings)
                             .await;
-                        report.failed += 1;
+                        if failed {
+                            report.failed += 1;
+                        }
                     }
                     ItemStatus::Completed => {
                         let done = self
@@ -420,13 +469,15 @@ impl Poller {
         }
     }
 
+    /// Marks a download the client failed `failed`; whether it did (the
+    /// grab had not changed since the pass read it).
     async fn fail(
         &self,
         grab: &GrabRecord,
         item: &DownloadItem,
         adapter: &dyn download::DownloadClient,
         settings: &ClientSettings,
-    ) {
+    ) -> bool {
         let remove = settings.remove_failed;
         let reason = item
             .message
@@ -435,10 +486,15 @@ impl Poller {
         // A transient failure (the providers stayed down) is not the
         // release's fault: it stays grabbable.
         let transient = item.retryable;
+        if !self
+            .set(grab, &grab.state, state::FAILED, Some(&reason))
+            .await
+        {
+            return false;
+        }
         if !transient {
             self.blocklist_release(grab, &reason).await;
         }
-        self.set(grab, state::FAILED, Some(&reason)).await;
         crate::acquisition::grab_history::download_failed(self.grabs.db(), grab, &reason, false)
             .await;
         if remove {
@@ -456,6 +512,7 @@ impl Poller {
                 )
                 .await;
         }
+        true
     }
 
     /// Stores the PAR2 set and posted date of a built-in Usenet job, before
@@ -506,6 +563,7 @@ impl Poller {
         let Some(remote) = item.output_path.as_deref() else {
             self.set(
                 grab,
+                &grab.state,
                 state::COMPLETED,
                 Some("the client gave no output path"),
             )
@@ -517,7 +575,11 @@ impl Poller {
             .target
             .clone()
             .and_then(|t| serde_json::from_value(t).ok());
-        self.set(grab, state::IMPORTING, None).await;
+        // Claims the import: of two passes (or a pass and an administrator)
+        // that read the grab, only one moves it on.
+        if !self.set(grab, &grab.state, state::IMPORTING, None).await {
+            return false;
+        }
         let started = Instant::now();
         // From when the built-in engine finished the job (other clients do
         // not say).
@@ -548,7 +610,12 @@ impl Poller {
             Ok(imported) => {
                 let message = import_message(&imported);
                 self.keep_usenet_release(grab).await;
-                self.set(grab, state::IMPORTED, Some(&message)).await;
+                if !self
+                    .set(grab, state::IMPORTING, state::IMPORTED, Some(&message))
+                    .await
+                {
+                    return false;
+                }
                 if let Some(events) = &self.events {
                     events.imported(&grab.id).await;
                 }
@@ -566,15 +633,25 @@ impl Poller {
                     .await;
                 match on_import_failure {
                     OnImportFailure::Wait => {
-                        self.set(grab, state::IMPORT_FAILED, Some(&reason)).await;
+                        if !self
+                            .set(grab, state::IMPORTING, state::IMPORT_FAILED, Some(&reason))
+                            .await
+                        {
+                            return false;
+                        }
                         if let Some(events) = &self.events {
                             events.import_failed(&grab.id, &reason).await;
                         }
                     }
                     OnImportFailure::Research => {
                         let reason = format!("the import failed: {reason}");
+                        if !self
+                            .set(grab, state::IMPORTING, state::FAILED, Some(&reason))
+                            .await
+                        {
+                            return false;
+                        }
                         self.blocklist_release(grab, &reason).await;
-                        self.set(grab, state::FAILED, Some(&reason)).await;
                         if remove_failed {
                             if let Err(e) = adapter.remove(&grab.client_item_id, true).await {
                                 tracing::warn!(grab = %grab.id, error = %e, "downloads: cannot remove the download");
