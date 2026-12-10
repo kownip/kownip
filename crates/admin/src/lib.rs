@@ -1,4 +1,5 @@
 //! The admin portal's API. Port of `internal/admin`.
+#![deny(unsafe_code)]
 
 #[cfg(test)]
 mod admin_tests;

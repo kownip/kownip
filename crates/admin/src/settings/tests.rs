@@ -702,9 +702,7 @@ struct FakeLibraries {
 }
 
 impl LibraryRoots for FakeLibraries {
-    fn root_paths(
-        &self,
-    ) -> crate::admin::settings::workdir::BoxFuture<'_, Result<Vec<String>, String>> {
+    fn root_paths(&self) -> crate::settings::workdir::BoxFuture<'_, Result<Vec<String>, String>> {
         let roots = self.roots.clone();
         Box::pin(async move { Ok(roots) })
     }

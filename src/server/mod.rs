@@ -83,11 +83,11 @@ pub struct Deps {
     /// The search handler; when set, the search routes are served.
     pub search: Option<Arc<crate::search::Handler>>,
     /// The admin search handler; when set, `GET /api/v1/admin/search` is served.
-    pub admin_search: Option<Arc<crate::admin::adminsearch::Handler>>,
+    pub admin_search: Option<Arc<moss_admin::adminsearch::Handler>>,
     /// The index rebuild starter; when set, the reindex route is served.
-    pub reindex: Option<Arc<dyn crate::admin::jobsapi::ReindexStarter>>,
+    pub reindex: Option<Arc<dyn moss_admin::jobsapi::ReindexStarter>>,
     /// The `.strm` export; when set, its rebuild route is served.
-    pub strm: Option<Arc<dyn crate::admin::jobsapi::StrmStarter>>,
+    pub strm: Option<Arc<dyn moss_admin::jobsapi::StrmStarter>>,
     /// The playback start handler; when set, `POST /api/v1/items/{id}/playback`
     /// is served.
     pub playback: Option<Arc<moss_playback::start::Handler>>,
@@ -130,12 +130,12 @@ pub struct Deps {
     /// Who may read `/metrics`.
     pub scrape_access: Arc<ScrapeAccess>,
     /// The dashboard's process memory figures; `None` reports none.
-    pub memory: Option<Arc<dyn crate::admin::dashboard::MemoryStats>>,
+    pub memory: Option<Arc<dyn moss_admin::dashboard::MemoryStats>>,
     /// The settings service; when set, `GET` and `PATCH
     /// /api/v1/admin/config` are served.
-    pub settings: Option<Arc<crate::admin::settings::service::Service>>,
+    pub settings: Option<Arc<moss_admin::settings::service::Service>>,
     /// The metrics history; when set, `GET /api/v1/admin/metrics` is served.
-    pub metrics_history: Option<Arc<crate::admin::metricshistory::Ring>>,
+    pub metrics_history: Option<Arc<moss_admin::metricshistory::Ring>>,
     /// Mounts the admin file browser at `GET /api/v1/admin/fs`.
     pub fs: bool,
     /// The server timers and the library lister; when set, the schedules
@@ -145,12 +145,12 @@ pub struct Deps {
         Arc<dyn moss_playback::scan::LibraryLister>,
     )>,
     /// The hardware section's source; when set, the hardware route is served.
-    pub hardware_source: Option<Arc<dyn crate::admin::hardware::Source>>,
+    pub hardware_source: Option<Arc<dyn moss_admin::hardware::Source>>,
     /// The streams section's sessions; when set, the streams route is served
     /// and the dashboard's streams section is filled.
-    pub streams_source: Option<Arc<dyn crate::admin::streams::Source>>,
+    pub streams_source: Option<Arc<dyn moss_admin::streams::Source>>,
     /// The streams section's saved positions.
-    pub streams_positions: Option<Arc<dyn crate::admin::streams::Positions>>,
+    pub streams_positions: Option<Arc<dyn moss_admin::streams::Positions>>,
     /// Mounts the user administration routes. It needs `access`.
     pub useradmin: bool,
     /// The Lounge Rooms, told when access or a library changes.
@@ -165,9 +165,9 @@ pub struct Deps {
     pub library_scan_schedule: Option<Arc<dyn Fn() -> String + Send + Sync>>,
     /// The stored log and the report; when set, the admin log and
     /// diagnostics routes are served.
-    pub diagnostics: Option<Arc<crate::admin::diagnostics::Diagnostics>>,
+    pub diagnostics: Option<Arc<moss_admin::diagnostics::Diagnostics>>,
     /// Issues users sent; when set, the issue routes are served.
-    pub issues: Option<Arc<crate::admin::issues::Service>>,
+    pub issues: Option<Arc<moss_admin::issues::Service>>,
     /// The admin segment routes (`/api/v1/admin/segments/...`).
     pub segments: Option<Arc<moss_metadata::segments::http::Handler>>,
     /// Data licence lines shown in `GET /api/v1/server` (the IntroDB ODbL
@@ -438,8 +438,8 @@ impl Server {
         // metadata collaborators when they are available.
         let mut jobs = None;
         if let Some(scheduler) = deps.scheduler.clone() {
-            use crate::admin::jobsapi::collaborators;
-            let mut handler = crate::admin::jobsapi::Handler::new(scheduler.clone());
+            use moss_admin::jobsapi::collaborators;
+            let mut handler = moss_admin::jobsapi::Handler::new(scheduler.clone());
             if let Some(store) = deps.catalog.clone() {
                 handler = handler
                     .with_scans(Arc::new(moss_playback::scan::Starter::new(
@@ -492,25 +492,25 @@ impl Server {
         }
 
         // --- the admin portal -------------------------------------------
-        crate::admin::images::routes(
+        moss_admin::images::routes(
             &mut mux,
             Arc::new(moss_catalog::Store::new(deps.db.clone())),
         );
         if let Some(settings) = deps.settings.clone() {
-            crate::admin::settings::http::Handler::new(settings)
+            moss_admin::settings::http::Handler::new(settings)
                 .with_passkeys(Arc::clone(&deps.passkeys))
                 .with_proxies(Arc::clone(&deps.trusted_proxies))
                 .routes(&mut mux);
         }
         if let Some(history) = deps.metrics_history.clone() {
-            crate::admin::metricshistory::http::Handler::new(history).routes(&mut mux);
+            moss_admin::metricshistory::http::Handler::new(history).routes(&mut mux);
         }
         if deps.fs {
             moss_catalog::fs::http::Handler::new().routes(&mut mux);
         }
-        crate::admin::quality::Handler::new(moss_acquisition::quality::Store::new(deps.db.clone()))
+        moss_admin::quality::Handler::new(moss_acquisition::quality::Store::new(deps.db.clone()))
             .routes(&mut mux);
-        let mut acquisition = crate::admin::acquisition::Handler::new(
+        let mut acquisition = moss_admin::acquisition::Handler::new(
             moss_acquisition::clients::store::Store::new(deps.db.clone()),
             moss_acquisition::quality::Store::new(deps.db.clone()),
             deps.poll_waker.clone(),
@@ -546,8 +546,8 @@ impl Server {
             handler.routes(&mut mux);
         }
         {
-            let mut titles = crate::admin::titles::Handler::new(
-                crate::admin::titles::store::Store::new(deps.db.clone()),
+            let mut titles = moss_admin::titles::Handler::new(
+                moss_admin::titles::store::Store::new(deps.db.clone()),
             )
             .with_invalidator(deps.libraries_invalidator.clone())
             .with_busy(deps.libraries_busy.clone())
@@ -586,7 +586,7 @@ impl Server {
             titles.routes(&mut mux);
         }
         if let Some(catalog) = deps.catalog.clone() {
-            crate::admin::naming::Handler::new(
+            moss_admin::naming::Handler::new(
                 moss_acquisition::naming::Store::new(deps.db.clone()),
                 moss_acquisition::quality::Store::new(deps.db.clone()),
                 catalog,
@@ -596,7 +596,7 @@ impl Server {
             .routes(&mut mux);
         }
         if let Some((registry, libraries)) = deps.schedules.clone() {
-            crate::admin::schedules::Handler::new(registry, libraries).routes(&mut mux);
+            moss_admin::schedules::Handler::new(registry, libraries).routes(&mut mux);
         }
         api::routes(&mut mux, Arc::clone(&deps.tls)).add(
             "GET /api/v1/admin/server/tls",
@@ -604,16 +604,16 @@ impl Server {
             tls_status,
         );
         if let Some(source) = deps.hardware_source.clone() {
-            crate::admin::hardware::Handler::new(source).routes(&mut mux);
+            moss_admin::hardware::Handler::new(source).routes(&mut mux);
         }
         if let Some(source) = deps.streams_source.clone() {
-            crate::admin::streams::Handler::new(source)
+            moss_admin::streams::Handler::new(source)
                 .with_positions(deps.streams_positions.clone())
                 .routes(&mut mux);
         }
         if deps.useradmin {
             if let Some(access) = deps.access.clone() {
-                crate::admin::useradmin::Handler::new(Arc::clone(&deps.users), access)
+                moss_admin::useradmin::Handler::new(Arc::clone(&deps.users), access)
                     .with_lounges(deps.lounges.clone())
                     .with_permissions(moss_accounts::permissions::Store::new(deps.db.clone()))
                     .routes(&mut mux);
@@ -621,18 +621,18 @@ impl Server {
         }
         if deps.accessadmin {
             if let Some(access) = deps.access.clone() {
-                crate::admin::accessadmin::Handler::new(access)
+                moss_admin::accessadmin::Handler::new(access)
                     .with_lounges(deps.lounges.clone())
                     .routes(&mut mux);
             }
         }
-        crate::admin::dashboard::Handler::new(dashboard_sources(&deps, jobs.as_ref()))
+        moss_admin::dashboard::Handler::new(dashboard_sources(&deps, jobs.as_ref()))
             .routes(&mut mux);
         if let Some(diagnostics) = deps.diagnostics.clone() {
-            crate::admin::diagnostics::http::Handler::new(diagnostics).routes(&mut mux);
+            moss_admin::diagnostics::http::Handler::new(diagnostics).routes(&mut mux);
         }
         if let Some(issues) = deps.issues.clone() {
-            crate::admin::issues::http::Handler::new(issues).routes(&mut mux);
+            moss_admin::issues::http::Handler::new(issues).routes(&mut mux);
         }
         if let Some(segments) = deps.segments.clone() {
             segments.routes(&mut mux);
@@ -821,7 +821,7 @@ impl std::fmt::Debug for Server {
 /// Builds the whole server from a running [`crate::app::App`]: Go's
 /// `internal/server.New(a)`.
 pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
-    use crate::admin::adminsearch;
+    use moss_admin::adminsearch;
     use moss_platform::registry;
     use moss_playback::progress as playback_progress;
     use moss_playback::start;
@@ -1040,10 +1040,10 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
                     Ok(user) => Some(user.display_name),
                     Err(_) => None,
                 }
-            }) as crate::admin::streams::BoxFuture<'static, Option<String>>
+            }) as moss_admin::streams::BoxFuture<'static, Option<String>>
         }) as crate::server::playback::NameLookup
     };
-    let streams_source: Arc<dyn crate::admin::streams::Source> = Arc::new(
+    let streams_source: Arc<dyn moss_admin::streams::Source> = Arc::new(
         crate::server::playback::SessionViews::new(Arc::clone(&app.sessions), names),
     );
 
@@ -1087,7 +1087,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         Arc::clone(app) as Arc<dyn moss_catalog::libraries::Busy>;
 
     let diagnostics = Arc::new(
-        crate::admin::diagnostics::Diagnostics::new(
+        moss_admin::diagnostics::Diagnostics::new(
             Arc::clone(&app.log_handle),
             app.db.clone(),
             crate::app::build_version(),
@@ -1122,7 +1122,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         metadata: Some(Arc::clone(&app.metadata)),
         search: Some(search),
         admin_search: Some(admin_search),
-        reindex: Some(Arc::clone(&app.reindex) as Arc<dyn crate::admin::jobsapi::ReindexStarter>),
+        reindex: Some(Arc::clone(&app.reindex) as Arc<dyn moss_admin::jobsapi::ReindexStarter>),
         strm: Some(Arc::new(crate::export::strm::Starter::new(
             Arc::clone(&app.export_strm),
             Arc::clone(&app.tasks),
@@ -1173,8 +1173,8 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         libraries_busy: Some(busy),
         libraries_invalidator: Some(invalidator),
         library_scan_schedule: Some(library_scan_schedule),
-        issues: Some(Arc::new(crate::admin::issues::Service::new(
-            crate::admin::issues::Store::new(app.db.clone()),
+        issues: Some(Arc::new(moss_admin::issues::Service::new(
+            moss_admin::issues::Store::new(app.db.clone()),
             Arc::clone(&diagnostics),
         ))),
         diagnostics: Some(diagnostics),
@@ -1290,7 +1290,7 @@ struct EngineHardware {
     engine: Arc<dyn moss_vodengine::Engine>,
 }
 
-impl crate::admin::hardware::Source for EngineHardware {
+impl moss_admin::hardware::Source for EngineHardware {
     fn capabilities(
         &self,
     ) -> std::pin::Pin<
@@ -1787,9 +1787,9 @@ struct SetupStateBody {
 /// The dashboard's sources, as `internal/server/server.go` wires them.
 fn dashboard_sources(
     deps: &Deps,
-    jobs: Option<&Arc<crate::admin::jobsapi::Handler>>,
-) -> crate::admin::dashboard::Sources {
-    use crate::admin::dashboard;
+    jobs: Option<&Arc<moss_admin::jobsapi::Handler>>,
+) -> moss_admin::dashboard::Sources {
+    use moss_admin::dashboard;
     use moss_platform::timestamp::Timestamp;
 
     let ping_db = deps.db.clone();
@@ -1903,8 +1903,7 @@ fn dashboard_sources(
             let source = Arc::clone(&source);
             let positions = positions.clone();
             Box::pin(async move {
-                let body =
-                    crate::admin::streams::body_of(source, positions, Timestamp::now()).await;
+                let body = moss_admin::streams::body_of(source, positions, Timestamp::now()).await;
                 Ok(moss_platform::tasks::to_raw(&body))
             })
                 as dashboard::http::BoxFuture<

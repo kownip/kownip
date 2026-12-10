@@ -9,7 +9,7 @@ use serde_json::value::RawValue;
 use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 
-use crate::admin::settings::store::Store as SettingsStore;
+use moss_admin::settings::store::Store as SettingsStore;
 use moss_mock::vod as stub;
 use moss_platform::config::{self, Config};
 use moss_platform::logging::Memory;
@@ -1231,7 +1231,7 @@ async fn unusable_stored_work_dir_falls_back() {
             case.name
         );
         assert!(!setting.restart_required, "{}", case.name);
-        let stored = crate::admin::settings::file::FileStore::open(
+        let stored = moss_admin::settings::file::FileStore::open(
             std::path::Path::new(&cfg.data_dir).join("settings.toml"),
         )
         .expect("settings file")
@@ -1365,7 +1365,7 @@ struct WindowApplier {
     changed: Arc<tokio::sync::Notify>,
 }
 
-impl crate::admin::settings::service::Applier for WindowApplier {
+impl moss_admin::settings::service::Applier for WindowApplier {
     fn set_logs_setting(&self, key: &str, value: &SettingValue) {
         logging::Handle::set_logs_setting(&*self.handle, key, value);
         if key == config::LOGS_DEBUG_UNTIL {
@@ -1389,7 +1389,7 @@ async fn the_debug_window_setting_is_cleared_when_the_window_ends() {
             handle: Arc::clone(&handle),
             changed: Arc::clone(&changed),
         })),
-        crate::admin::settings::service::Options::default(),
+        moss_admin::settings::service::Options::default(),
     ));
     let token = CancellationToken::new();
     let clearing = tokio::spawn(clear_debug_window(

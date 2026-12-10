@@ -646,12 +646,12 @@ fn copy_then_delete_moves_a_file_across_disks() {
     let from = dir.path().join("a.mkv");
     let to = dir.path().join("b.mkv");
     std::fs::write(&from, b"video").unwrap();
-    crate::admin::naming::plan::copy_then_delete(&from, &to).unwrap();
+    crate::naming::plan::copy_then_delete(&from, &to).unwrap();
     assert!(!from.exists());
     assert_eq!(std::fs::read(&to).unwrap(), b"video");
     // A taken target is never replaced, and the source stays.
     std::fs::write(&from, b"again").unwrap();
-    assert!(crate::admin::naming::plan::copy_then_delete(&from, &to).is_err());
+    assert!(crate::naming::plan::copy_then_delete(&from, &to).is_err());
     assert_eq!(std::fs::read(&from).unwrap(), b"again");
     assert_eq!(std::fs::read(&to).unwrap(), b"video");
 }

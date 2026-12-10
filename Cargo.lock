@@ -3189,7 +3189,6 @@ dependencies = [
  "hyper-util",
  "iana-time-zone",
  "image",
- "infinidysk-testkit",
  "ipnet",
  "itoa",
  "jsonschema",
@@ -3197,6 +3196,7 @@ dependencies = [
  "md-5",
  "moss-accounts",
  "moss-acquisition",
+ "moss-admin",
  "moss-catalog",
  "moss-download",
  "moss-metadata",
@@ -3324,6 +3324,42 @@ dependencies = [
  "tower",
  "tracing",
  "tracing-subscriber",
+]
+
+[[package]]
+name = "moss-admin"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "base64 0.22.1",
+ "chrono-tz",
+ "futures-util",
+ "http",
+ "http-body-util",
+ "infinidysk-testkit",
+ "moss-accounts",
+ "moss-acquisition",
+ "moss-catalog",
+ "moss-download",
+ "moss-metadata",
+ "moss-mock",
+ "moss-platform",
+ "moss-playback",
+ "moss-release",
+ "moss-vodengine",
+ "reqwest 0.12.28",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sysinfo",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "toml",
+ "tower",
+ "tracing",
 ]
 
 [[package]]

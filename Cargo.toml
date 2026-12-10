@@ -16,6 +16,7 @@ license = "UNLICENSED"
 moss-platform = { path = "crates/platform" }
 moss-release = { path = "crates/release" }
 moss-acquisition = { path = "crates/acquisition" }
+moss-admin = { path = "crates/admin" }
 moss-accounts = { path = "crates/accounts" }
 moss-catalog = { path = "crates/catalog" }
 moss-download = { path = "crates/download" }
@@ -161,6 +162,7 @@ required-features = ["mock"]
 
 [dependencies]
 moss-acquisition.workspace = true
+moss-admin.workspace = true
 moss-accounts.workspace = true
 moss-catalog.workspace = true
 moss-download.workspace = true
@@ -240,7 +242,6 @@ rustix = { workspace = true, features = ["mount"] }
 [dev-dependencies]
 moss-platform = { workspace = true, features = ["testing"] }
 moss-vodengine = { workspace = true, features = ["testing"] }
-infinidysk-testkit.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tempfile.workspace = true
 hyper = { workspace = true, features = ["client"] }

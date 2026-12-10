@@ -12,7 +12,7 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use crate::admin::diagnostics::{report, Diagnostics, Section, Target};
+use crate::diagnostics::{report, Diagnostics, Section, Target};
 use moss_platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid};
 use moss_platform::db::{Db, Row};
 use moss_platform::identity::User;

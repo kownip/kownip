@@ -2,9 +2,9 @@
 
 use std::sync::Arc;
 
-use moss::admin::dashboard::{Memory, MemoryStats};
 use moss::app::{App, Deps, SHUTDOWN_GRACE};
 use moss::server::listener::Listeners;
+use moss_admin::dashboard::{Memory, MemoryStats};
 use moss_platform::config::{self, Config};
 use moss_platform::logging::Handle;
 use moss_platform::logs;

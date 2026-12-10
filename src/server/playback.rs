@@ -85,7 +85,7 @@ fn session_output(facts: &start::OutputFacts) -> Output {
 /// Looks a user's display name up. `None` when the account no longer exists,
 /// in which case the streams section shows the id.
 pub type NameLookup = std::sync::Arc<
-    dyn Fn(String) -> crate::admin::streams::BoxFuture<'static, Option<String>> + Send + Sync,
+    dyn Fn(String) -> moss_admin::streams::BoxFuture<'static, Option<String>> + Send + Sync,
 >;
 
 /// Lists the registry's sessions for the streams section. A user that no
@@ -102,11 +102,11 @@ impl SessionViews {
     }
 }
 
-impl crate::admin::streams::Source for SessionViews {
+impl moss_admin::streams::Source for SessionViews {
     fn sessions(
         &self,
         now: Timestamp,
-    ) -> crate::admin::streams::BoxFuture<'_, Vec<crate::admin::streams::Session>> {
+    ) -> moss_admin::streams::BoxFuture<'_, Vec<moss_admin::streams::Session>> {
         let views = self.registry.snapshot(now);
         let names = std::sync::Arc::clone(&self.names);
         Box::pin(async move {
@@ -124,8 +124,8 @@ impl crate::admin::streams::Source for SessionViews {
 /// Converts one registry view to its wire shape. Season and episode numbers
 /// are sent for episodes even when zero, since season 0 is specials; year is
 /// sent only when known.
-pub fn stream_session(view: &sessions::View, user_name: String) -> crate::admin::streams::Session {
-    use crate::admin::streams;
+pub fn stream_session(view: &sessions::View, user_name: String) -> moss_admin::streams::Session {
+    use moss_admin::streams;
     let mut item = streams::Item {
         id: view.session.item.id.clone(),
         kind: view.session.item.kind.clone(),
@@ -171,24 +171,24 @@ pub fn stream_session(view: &sessions::View, user_name: String) -> crate::admin:
     }
 }
 
-fn stream_video(video: &Video) -> crate::admin::streams::Video {
-    crate::admin::streams::Video {
+fn stream_video(video: &Video) -> moss_admin::streams::Video {
+    moss_admin::streams::Video {
         codec: video.codec.clone(),
         width: video.width,
         height: video.height,
     }
 }
 
-fn stream_audio(audio: &Audio) -> crate::admin::streams::Audio {
-    crate::admin::streams::Audio {
+fn stream_audio(audio: &Audio) -> moss_admin::streams::Audio {
+    moss_admin::streams::Audio {
         codec: audio.codec.clone(),
         channels: audio.channels,
         language: audio.language.clone(),
     }
 }
 
-fn stream_output(output: &Output) -> crate::admin::streams::Output {
-    crate::admin::streams::Output {
+fn stream_output(output: &Output) -> moss_admin::streams::Output {
+    moss_admin::streams::Output {
         video_codec: output.video_codec.clone(),
         max_height: output.max_height,
         bitrate_bps: output.bitrate_bps,
@@ -211,13 +211,13 @@ impl ProgressPositions {
     }
 }
 
-impl crate::admin::streams::Positions for ProgressPositions {
+impl moss_admin::streams::Positions for ProgressPositions {
     fn position(
         &self,
         user_id: &str,
         kind: &str,
         item_id: &str,
-    ) -> crate::admin::streams::BoxFuture<'_, Option<(i64, Timestamp)>> {
+    ) -> moss_admin::streams::BoxFuture<'_, Option<(i64, Timestamp)>> {
         let store = Arc::clone(&self.store);
         let user_id = user_id.to_string();
         let kind = kind.to_string();

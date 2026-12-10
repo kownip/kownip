@@ -10,7 +10,7 @@ use axum::response::Response;
 use http::StatusCode;
 use serde::Serialize;
 
-use crate::admin::jobsapi::JobJson;
+use crate::jobsapi::JobJson;
 use moss_catalog::libraries::{to_json as library_to_json, LibraryJson};
 use moss_catalog::{Library, LibraryCounts};
 use moss_platform::api::{self, Failure, Level, Query};
