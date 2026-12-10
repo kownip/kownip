@@ -108,13 +108,14 @@ fn every_declaring_crate_is_listed() {
 #[test]
 fn every_code_is_made_by_the_macro() {
     for (file, text) in workspace_sources() {
-        let (from_macro, codes_def) = (concat!("from", "_macro"), concat!("codes", "::Def"));
+        // Split, so this file does not name them itself.
+        let (maker, codes_def) = (concat!("from", "_macro"), concat!("codes", "::Def"));
         let allowed = if file == PLATFORM_CODES {
             // The struct, `ErrorCode`'s field, `from_macro`'s argument and
             // the macro; the function and the macro.
-            vec![("Def", 4), (codes_def, 1), (from_macro, 2)]
+            vec![("Def", 4), (codes_def, 1), (maker, 2)]
         } else {
-            vec![(codes_def, 0), (from_macro, 0)]
+            vec![(codes_def, 0), (maker, 0)]
         };
         for (word, times) in allowed {
             assert_eq!(count_word(&text, word), times, "{file} names {word}");
