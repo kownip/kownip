@@ -4,14 +4,16 @@
 # The engine is the `moss-usenet` crate in crates/usenet/. Only the
 # download-client adapter uses it, and only through the public submodules
 # listed below: never a deeper path. Its one `unsafe` code is the yEnc SIMD
-# kernels. A crate that does not depend on moss-usenet (moss-vodengine with
-# the storage layer, for one) cannot name it: the compiler enforces that, and
-# the scan below still covers every crate.
+# kernels. A crate that does not depend on moss-usenet cannot name it: the
+# compiler enforces that, so only moss-download's source is scanned.
 #
 # Fails when:
-#   - a file other than the allowed ones names `moss_usenet` (or an old
-#     `crate::usenet` / `moss::usenet` / `super::usenet` path);
-#   - an allowed file reaches below a public submodule (`moss_usenet::nntp::pool::...`);
+#   - a workspace package other than moss-download depends on moss-usenet, or
+#     moss-download does other than as a normal dependency under its own name
+#     (`cargo metadata`, Cargo's own view of the manifests);
+#   - a file of moss-download other than src/engine_usenet.rs names
+#     `moss_usenet`, or that file reaches below a public submodule
+#     (`moss_usenet::nntp::pool::...`);
 #   - `allow(unsafe_code)` appears anywhere but crates/usenet/src/yenc/simd.rs, or
 #     `unsafe` appears in crates/usenet/src/ outside that file;
 #   - a crate root (src/lib.rs, crates/*/src/lib.rs) no longer denies unsafe code;
@@ -50,21 +52,33 @@ fail() {
     status=1
 }
 
+while IFS= read -r problem; do
+    [[ -n "$problem" ]] && fail "$problem"
+done < <(cargo metadata --no-deps --format-version 1 --offline --locked | python3 -c '
+import json, sys
+
+for package in json.load(sys.stdin)["packages"]:
+    for dep in package["dependencies"]:
+        if dep["name"] != "moss-usenet":
+            continue
+        if package["name"] != "moss-download":
+            print("%s depends on moss-usenet: only moss-download (the adapter) uses the engine" % package["name"])
+        elif dep["kind"] is not None or dep.get("rename"):
+            print("moss-download depends on moss-usenet as %s%s: a normal dependency under its own name only"
+                  % (dep["kind"] or "normal", " renamed " + dep["rename"] if dep.get("rename") else ""))
+' || echo "cargo metadata failed")
+
 while IFS=: read -r file line text; do
     [[ -z "$file" ]] && continue
-    case "$file" in
-        "$engine"/*) continue ;;
-        crates/download/src/engine_usenet.rs) ;;
-        *)
-            fail "$file:$line: only crates/download/src/engine_usenet.rs uses the engine: $text"
-            continue
-            ;;
-    esac
-    if grep -qE "(moss_usenet|usenet)::($public)::[a-z_]+::" <<<"$text" \
-        || ! grep -qE "(moss_usenet|usenet)::(\{|($public)\b)" <<<"$text"; then
+    if [[ "$file" != crates/download/src/engine_usenet.rs ]]; then
+        fail "$file:$line: only crates/download/src/engine_usenet.rs uses the engine: $text"
+        continue
+    fi
+    if grep -qE "moss_usenet::($public)::[a-z_]+::" <<<"$text" \
+        || ! grep -qE "moss_usenet::(\{|($public)\b)" <<<"$text"; then
         fail "$file:$line: use only the public submodules ($public): $text"
     fi
-done < <(grep -rn --include='*.rs' -E '\bmoss_usenet\b|\b(crate|moss|super)::usenet\b' src tests benches examples crates 2>/dev/null || true)
+done < <(grep -rn --include='*.rs' -E '(^|[^[:alnum:]_])moss_usenet([^[:alnum:]_]|$)' crates/download 2>/dev/null || true)
 
 while IFS=: read -r file line text; do
     [[ -z "$file" ]] && continue

@@ -175,66 +175,36 @@ moss-platform.workspace = true
 moss-release.workspace = true
 moss-vodengine.workspace = true
 moss-mock = { workspace = true, optional = true }
-argon2.workspace = true
 async-trait.workspace = true
-aws-lc-rs.workspace = true
 axum.workspace = true
 base64.workspace = true
-flate2.workspace = true
 futures-util.workspace = true
-getrandom.workspace = true
-hex.workspace = true
-hmac.workspace = true
 http.workspace = true
-http-body.workspace = true
 http-body-util.workspace = true
 hyper.workspace = true
 hyper-util.workspace = true
-image.workspace = true
-ipnet.workspace = true
-itoa.workspace = true
-nfsserve.workspace = true
 percent-encoding.workspace = true
-postgres.workspace = true
-regex.workspace = true
 reqwest.workspace = true
 rusqlite.workspace = true
-rustix.workspace = true
 serde.workspace = true
-serde_ignored.workspace = true
 serde_json.workspace = true
 serde_yaml.workspace = true
 sha2.workspace = true
-sqlx.workspace = true
-subtle.workspace = true
-sysinfo.workspace = true
 thiserror.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
 tower.workspace = true
 tracing.workspace = true
 tracing-subscriber.workspace = true
-unicode-normalization.workspace = true
 url.workspace = true
 webauthn-rs.workspace = true
-webauthn-rs-proto.workspace = true
 openidconnect.workspace = true
-x509-parser.workspace = true
 
 tikv-jemallocator.workspace = true
 tikv-jemalloc-ctl.workspace = true
-toml.workspace = true
-croner.workspace = true
 chrono-tz.workspace = true
-chrono.workspace = true
-iana-time-zone.workspace = true
-roxmltree.workspace = true
-sha1.workspace = true
-librqbit.workspace = true
 
-rusty-chromaprint.workspace = true
 tower-http.workspace = true
-bytes.workspace = true
 rustls.workspace = true
 tokio-rustls.workspace = true
 
@@ -244,8 +214,6 @@ moss-vodengine = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["test-util"] }
 tempfile.workspace = true
 hyper = { workspace = true, features = ["client"] }
-rcgen.workspace = true
-md-5.workspace = true
 webauthn-authenticator-rs.workspace = true
 tokio-tungstenite.workspace = true
 moss-acquisition = { workspace = true, features = ["testing"] }

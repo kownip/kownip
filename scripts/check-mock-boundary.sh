@@ -3,18 +3,17 @@
 #
 # The moss-mock crate (crates/mock) holds stand-ins for testing and offline
 # development (the fake TMDB API, the canned vod engine). Product code must
-# never use it. This script fails when
-#   - a crate's [dependencies] or [build-dependencies] (target sections,
-#     `[dependencies.moss-mock]` tables and renamed entries included) name
-#     moss-mock, except moss's optional one behind its `mock` feature (for the
-#     tmdb-stub binary);
-#   - a source file outside the allowed places names `moss_mock`.
-#
-# Allowed:
-#   crates/mock/**              the crate itself
-#   src/bin/tmdb-stub.rs        the stub's binary
-#   unit-test files             tests.rs, *_tests.rs, anything under a tests/ dir
-#   tests/, benches/, examples/ test, bench and example targets
+# never use it. A dev-dependency is only visible to tests, benches and
+# examples, so the compiler keeps it out of product code; this script checks
+# what Cargo cannot:
+#   - no workspace package depends on moss-mock other than as a
+#     dev-dependency (any target, any name), except moss's optional normal
+#     dependency, and only while `mock = ["dep:moss-mock"]` is the one feature
+#     that names it (for the tmdb-stub binary);
+#   - in moss itself, where that feature makes it visible, only
+#     src/bin/tmdb-stub.rs and test files (tests.rs, *_tests.rs, anything under
+#     a tests/ dir, and tests/, benches/, examples/) name `moss_mock`.
+# It reads Cargo's own view of the manifests (`cargo metadata`).
 #
 # Usage: scripts/check-mock-boundary.sh
 
@@ -25,64 +24,43 @@ cd "$root"
 
 status=0
 
-# Only [dev-dependencies] may name moss-mock, under its own name or renamed
-# (`package = "moss-mock"`). The one exception is moss's
-# `moss-mock = { workspace = true, optional = true }` in [dependencies], and
-# only while the `mock` feature is the one feature that enables it
-# (`mock = ["dep:moss-mock"]`). A section header may carry trailing spaces or
-# a `# comment`.
-deps_scan() {
-    awk '
-        function hdr(re) { return $0 ~ ("^\\[" re "\\][ \t]*(#.*)?$") }
-        /^\[/ {
-            sect = ""; table = 0
-            if (hdr("dependencies")) sect = "deps"
-            else if (hdr("(target\\..*\\.)?(build-)?dependencies")) sect = "other"
-            else if (hdr("(target\\..*\\.)?(build-)?dependencies\\.[A-Za-z0-9_-]+")) {
-                table = 1
-                if ($0 ~ /dependencies\.moss-mock\]/) print "bad\t" $0
-            } else if (hdr("features")) sect = "features"
-            next
-        }
-        /^[ \t]*#/ { next }
-        sect == "features" && /moss-mock/ {
-            if ($0 ~ /^mock[ \t]*=[ \t]*\[[ \t]*"dep:moss-mock"[ \t]*\]/) print "feature\t" $0
-            else print "bad\t" $0
-            next
-        }
-        table && /^package[ \t]*=[ \t]*"moss-mock"/ { print "bad\t" $0; next }
-        (sect == "deps" || sect == "other") && /package[ \t]*=[ \t]*"moss-mock"/ { print "bad\t" $0; next }
-        sect == "deps" && /^moss-mock[ \t]*=[ \t]*\{.*optional[ \t]*=[ \t]*true/ { print "optional\t" $0; next }
-        (sect == "deps" || sect == "other") && /^moss-mock[ .=]/ { print "bad\t" $0 }
-    ' "$1"
-}
-while IFS= read -r manifest; do
-    scan=$(deps_scan "$manifest")
-    optional=$(grep -c $'^optional\t' <<<"$scan" || true)
-    feature=$(grep -c $'^feature\t' <<<"$scan" || true)
-    while IFS=$'\t' read -r kind entry; do
-        [[ -z "$kind" ]] && continue
-        case "$kind" in
-            bad) ;;
-            optional)
-                [[ "$manifest" == Cargo.toml && $feature -eq 1 ]] && continue ;;
-            feature)
-                [[ "$manifest" == Cargo.toml && $optional -eq 1 ]] && continue ;;
-        esac
-        echo "mock boundary: $manifest: moss-mock outside [dev-dependencies]: $entry" >&2
-        status=1
-    done <<<"$scan"
-done < <(ls Cargo.toml crates/*/Cargo.toml)
+cargo metadata --no-deps --format-version 1 --offline --locked | python3 -c '
+import json, sys
+
+status = 0
+for package in json.load(sys.stdin)["packages"]:
+    name = package["name"]
+    for dep in package["dependencies"]:
+        if dep["name"] != "moss-mock" or dep["kind"] == "dev":
+            continue
+        allowed = (
+            name == "moss"
+            and dep["kind"] is None
+            and dep["optional"]
+            and dep.get("rename") is None
+            and dep.get("target") is None
+        )
+        if not allowed:
+            print("mock boundary: %s depends on moss-mock outside [dev-dependencies] (%s%s)"
+                  % (name, dep["kind"] or "normal", ", target " + dep["target"] if dep.get("target") else ""))
+            status = 1
+    if name == "moss":
+        naming = {f: v for f, v in package["features"].items() if any("moss-mock" in e for e in v)}
+        if naming not in ({}, {"mock": ["dep:moss-mock"]}):
+            print("mock boundary: moss: only `mock = [\"dep:moss-mock\"]` may turn on moss-mock: %s" % naming)
+            status = 1
+sys.exit(status)
+' || status=1
 
 while IFS=: read -r file line text; do
     [[ -z "$file" ]] && continue
     case "$file" in
-        crates/mock/*|src/bin/tmdb-stub.rs) continue ;;
+        src/bin/tmdb-stub.rs) continue ;;
         */tests.rs|*_tests.rs|*/tests/*|tests/*|benches/*|examples/*) continue ;;
     esac
     echo "mock boundary: $file:$line uses moss-mock: $text" >&2
     status=1
-done < <(grep -rn --include='*.rs' -E '\bmoss_mock\b' src tests benches examples crates 2>/dev/null || true)
+done < <(grep -rn --include='*.rs' -E '(^|[^[:alnum:]_])moss_mock([^[:alnum:]_]|$)' src tests benches examples 2>/dev/null || true)
 
 if [[ $status -ne 0 ]]; then
     echo "mock boundary: product code may not use moss-mock (see scripts/check-mock-boundary.sh)" >&2
