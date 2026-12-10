@@ -14,7 +14,6 @@ use axum::extract::connect_info::ConnectInfo;
 use axum::middleware::from_fn_with_state;
 use axum::routing::Router;
 use http::{header, HeaderValue, Request, StatusCode, Uri, Version};
-use http_body_util::BodyExt as _;
 use hyper::body::Incoming;
 use hyper::server::conn::{http1, http2};
 use hyper::service::service_fn;
@@ -307,15 +306,16 @@ pub(super) async fn accept_loop<F>(
                 }
                 let slot = {
                     let ip = peer.ip().to_canonical();
+                    let key = share_key(ip);
                     let mut counts = held.lock().unwrap_or_else(|e| e.into_inner());
-                    let count = counts.entry(ip).or_insert(0);
+                    let count = counts.entry(key).or_insert(0);
                     if *count >= limits.per_address && !(limits.exempt)(ip) {
                         tracing::debug!(%peer, "accept: too many connections from this address");
                         continue;
                     }
                     *count += 1;
                     AddressSlot {
-                        ip,
+                        ip: key,
                         held: Arc::clone(&held),
                     }
                 };
@@ -348,6 +348,18 @@ pub(super) async fn accept_loop<F>(
     let finished = async { while connections.join_next().await.is_some() {} };
     if tokio::time::timeout(grace, finished).await.is_err() {
         connections.shutdown().await;
+    }
+}
+
+/// What an address counts under: an IPv6 client holds a /64 and can use any
+/// address in it, so the /64 is one client; an IPv4 address is one.
+pub(super) fn share_key(ip: IpAddr) -> IpAddr {
+    match ip {
+        IpAddr::V6(v6) => {
+            let high = u128::from(v6) & (u128::MAX << 64);
+            IpAddr::V6(high.into())
+        }
+        v4 => v4,
     }
 }
 
@@ -450,20 +462,31 @@ impl Client {
         let Some(activity) = self.activity else {
             return self.router.oneshot(request).await;
         };
-        let upgrades = request.method() == http::Method::CONNECT;
+        let connect = request.method() == http::Method::CONNECT;
+        let mut request = request;
         let flight = activity.begin();
+        // A handler that takes the stream over (a WebSocket) holds this for the
+        // life of the tunnel.
+        request
+            .extensions_mut()
+            .insert(super::idle::Tunnel(Arc::clone(&flight)));
         let response = self.router.oneshot(request).await;
         response.map(|response| {
-            // A socket the handler takes over has no idle limit.
-            if upgrades || response.status() == StatusCode::SWITCHING_PROTOCOLS {
+            // Over HTTP/1.1 the connection itself is handed over, once the
+            // answer says it was accepted: 101, or 2xx to CONNECT. Over
+            // HTTP/2 only a stream is, and the tunnel holds that.
+            let accepted = response.status() == StatusCode::SWITCHING_PROTOCOLS
+                || (connect && response.status().is_success());
+            if accepted && !activity.is_http2() {
                 activity.upgraded();
             }
             // The request lasts until its body is sent or dropped.
             response.map(|body| {
-                Body::new(body.map_frame(move |frame| {
-                    let _ = &flight;
-                    frame
-                }))
+                Body::new(super::idle::Watched::new(
+                    body,
+                    Arc::clone(&activity),
+                    flight,
+                ))
             })
         })
     }

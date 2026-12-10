@@ -21,6 +21,8 @@
 //! A handler that is silent (a stream between events, a slow query) is never
 //! waiting on the socket, so none of these limits touch it.
 
+use std::collections::HashMap;
+use std::future::Future;
 use std::io;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -39,9 +41,18 @@ pub(super) const HEAD: Duration = Duration::from_secs(10);
 pub(super) const IDLE: Duration = Duration::from_secs(60);
 /// The longest a request body may stall while the server waits for it.
 pub(super) const BODY: Duration = Duration::from_secs(30);
-/// The longest a write may make no progress. A slow viewer's answer waits
-/// behind video already on its way, so this is as long as the HTTP/2 ping.
-pub(super) const WRITE_STALL: Duration = Duration::from_secs(60);
+/// The longest a response may make no progress: the socket takes less than
+/// [`WRITE_PROGRESS`] while data waits, or hyper is not asked for the next
+/// frame. Five minutes, because a paused player (a browser, AVPlayer, rclone on
+/// a long `/x/` or `/dav` file) stops reading and may stay paused a while; the
+/// per-address share bounds what that costs.
+pub(super) const WRITE_STALL: Duration = Duration::from_secs(300);
+/// What must be delivered within [`WRITE_STALL`] to count as progress. A client
+/// that reads one byte a minute is stalled, one at 55 bytes a second is not.
+pub(super) const WRITE_PROGRESS: usize = 16 * 1024;
+/// The longest the body of a public request (sign-in, setup, codes) may take
+/// in all. It is small, and nobody is signed in, so a trickle gets no time.
+pub(super) const PUBLIC_BODY: Duration = Duration::from_secs(10);
 
 /// A request body that ends the request when no data comes for [`BODY`].
 pub(super) fn body<B>(body: B) -> tower_http::timeout::TimeoutBody<B> {
@@ -62,8 +73,14 @@ struct State {
     /// HTTP/1.1: the last traffic. HTTP/2: the last start or end of a stream.
     last: Instant,
     head_since: Option<Instant>,
-    /// Since when the socket has not taken a write.
+    /// Since when data waits and the socket has not taken [`WRITE_PROGRESS`].
     write_stalled: Option<Instant>,
+    /// What the socket took since `write_stalled`.
+    write_taken: usize,
+    /// Response bodies whose last frame went to hyper, which has not asked for
+    /// the next one yet, by id and since when.
+    handed: HashMap<u64, Instant>,
+    next_body: u64,
     upgraded: bool,
 }
 
@@ -85,6 +102,9 @@ impl Activity {
                 last: Instant::now(),
                 head_since: None,
                 write_stalled: None,
+                write_taken: 0,
+                handed: HashMap::new(),
+                next_body: 0,
                 upgraded: false,
             }),
             changed: Notify::new(),
@@ -108,9 +128,15 @@ impl Activity {
         }
     }
 
-    fn wrote(&self) {
+    /// The socket took `n` bytes.
+    fn wrote(&self, n: usize) {
         let mut s = self.state();
-        s.write_stalled = None;
+        if s.write_stalled.is_some() {
+            s.write_taken += n;
+            if s.write_taken >= WRITE_PROGRESS {
+                s.write_stalled = None;
+            }
+        }
         if !s.http2 {
             s.last = Instant::now();
         }
@@ -121,25 +147,49 @@ impl Activity {
         let mut s = self.state();
         if s.write_stalled.is_none() {
             s.write_stalled = Some(Instant::now());
+            s.write_taken = 0;
             drop(s);
             self.changed.notify_one();
         }
     }
 
+    /// Everything waiting went out: the answer is done.
     fn write_done(&self) {
         self.state().write_stalled = None;
     }
 
+    /// A response body gives hyper its next frame: hyper has to ask again.
+    fn body_handed(&self, id: u64) {
+        self.state().handed.insert(id, Instant::now());
+        self.changed.notify_one();
+    }
+
+    /// Hyper asks a response body for a frame, or drops it.
+    fn body_asked(&self, id: u64) {
+        self.state().handed.remove(&id);
+    }
+
+    fn new_body(&self) -> u64 {
+        let mut s = self.state();
+        s.next_body += 1;
+        s.next_body
+    }
+
+    /// Whether the connection is HTTP/2.
+    pub(super) fn is_http2(&self) -> bool {
+        self.state().http2
+    }
+
     /// A request head is complete and its handler starts. The guard ends it
     /// when the response, body included, is dropped.
-    pub(super) fn begin(self: &Arc<Self>) -> Flight {
+    pub(super) fn begin(self: &Arc<Self>) -> Arc<Flight> {
         let mut s = self.state();
         s.in_flight += 1;
         s.head_since = None;
         s.last = Instant::now();
         drop(s);
         self.changed.notify_one();
-        Flight(Arc::clone(self))
+        Arc::new(Flight(Arc::clone(self)))
     }
 
     /// The connection is handed over (a WebSocket): no limit of this module
@@ -154,6 +204,9 @@ impl Activity {
         let s = self.state();
         let stall = s
             .write_stalled
+            .into_iter()
+            .chain(s.handed.values().copied())
+            .min()
             .map(|since| (since + WRITE_STALL, Cut::Hard));
         let other = if s.upgraded || s.in_flight > 0 {
             None
@@ -174,8 +227,15 @@ impl Activity {
     }
 }
 
-/// A request that is being answered.
-pub(super) struct Flight(Arc<Activity>);
+/// A request that is being answered. Shared: a WebSocket on HTTP/2 keeps its
+/// stream counted for as long as its task holds a [`Tunnel`].
+pub(crate) struct Flight(Arc<Activity>);
+
+/// What a handler that takes the connection over (a WebSocket) holds for the
+/// life of the tunnel, so its stream stays a request in flight. Over HTTP/2
+/// the stream, not the connection, is the tunnel.
+#[derive(Clone)]
+pub(crate) struct Tunnel(#[allow(dead_code)] pub(super) Arc<Flight>);
 
 impl Drop for Flight {
     fn drop(&mut self) {
@@ -224,7 +284,7 @@ impl<I: AsyncWrite + Unpin> AsyncWrite for Tracked<I> {
         let polled = Pin::new(&mut self.inner).poll_write(cx, data);
         match polled {
             Poll::Pending => self.activity.write_pending(),
-            Poll::Ready(Ok(n)) if n > 0 => self.activity.wrote(),
+            Poll::Ready(Ok(n)) if n > 0 => self.activity.wrote(n),
             Poll::Ready(_) => {}
         }
         polled
@@ -255,10 +315,113 @@ impl<I: AsyncWrite + Unpin> AsyncWrite for Tracked<I> {
         let polled = Pin::new(&mut self.inner).poll_write_vectored(cx, bufs);
         match polled {
             Poll::Pending => self.activity.write_pending(),
-            Poll::Ready(Ok(n)) if n > 0 => self.activity.wrote(),
+            Poll::Ready(Ok(n)) if n > 0 => self.activity.wrote(n),
             Poll::Ready(_) => {}
         }
         polled
+    }
+}
+
+/// A response body that tells the connection when hyper does not come back for
+/// its next frame. A body that returns Pending is the handler being silent, and
+/// never counts; a frame that hyper does not ask past (a client that does not
+/// read: a full socket, or no HTTP/2 window) counts from the frame on. It also
+/// keeps the request in flight until the body is dropped.
+pub(super) struct Watched {
+    body: axum::body::Body,
+    activity: Arc<Activity>,
+    id: u64,
+    _flight: Arc<Flight>,
+}
+
+impl Watched {
+    pub(super) fn new(
+        body: axum::body::Body,
+        activity: Arc<Activity>,
+        flight: Arc<Flight>,
+    ) -> Self {
+        let id = activity.new_body();
+        Watched {
+            body,
+            activity,
+            id,
+            _flight: flight,
+        }
+    }
+}
+
+impl http_body::Body for Watched {
+    type Data = bytes::Bytes;
+    type Error = axum::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
+        self.activity.body_asked(self.id);
+        let polled = Pin::new(&mut self.body).poll_frame(cx);
+        if matches!(polled, Poll::Ready(Some(Ok(_)))) && !http_body::Body::is_end_stream(&self.body)
+        {
+            self.activity.body_handed(self.id);
+        }
+        polled
+    }
+
+    fn is_end_stream(&self) -> bool {
+        http_body::Body::is_end_stream(&self.body)
+    }
+
+    fn size_hint(&self) -> http_body::SizeHint {
+        http_body::Body::size_hint(&self.body)
+    }
+}
+
+impl Drop for Watched {
+    fn drop(&mut self) {
+        self.activity.body_asked(self.id);
+    }
+}
+
+/// A request body that must be complete [`PUBLIC_BODY`] after it is first read.
+pub(super) struct Total {
+    body: axum::body::Body,
+    deadline: Option<Pin<Box<tokio::time::Sleep>>>,
+}
+
+impl Total {
+    pub(super) fn new(body: axum::body::Body) -> Self {
+        Total {
+            body,
+            deadline: None,
+        }
+    }
+}
+
+impl http_body::Body for Total {
+    type Data = bytes::Bytes;
+    type Error = axum::Error;
+
+    fn poll_frame(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+    ) -> Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
+        let this = &mut *self;
+        let deadline = this
+            .deadline
+            .get_or_insert_with(|| Box::pin(tokio::time::sleep(PUBLIC_BODY)));
+        if deadline.as_mut().poll(cx).is_ready() {
+            let late = io::Error::new(io::ErrorKind::TimedOut, "the request body took too long");
+            return Poll::Ready(Some(Err(axum::Error::new(late))));
+        }
+        Pin::new(&mut this.body).poll_frame(cx)
+    }
+
+    fn is_end_stream(&self) -> bool {
+        http_body::Body::is_end_stream(&self.body)
+    }
+
+    fn size_hint(&self) -> http_body::SizeHint {
+        http_body::Body::size_hint(&self.body)
     }
 }
 

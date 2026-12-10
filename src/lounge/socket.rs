@@ -137,6 +137,7 @@ async fn ws(
     if !session.open().await {
         return Err(identity::sign_in_required());
     }
+    let tunnel = request.extensions().get::<crate::server::Tunnel>().cloned();
     let (mut parts, _body) = request.into_parts();
     let upgrade = match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
         Ok(upgrade) => upgrade,
@@ -146,6 +147,8 @@ async fn ws(
         .max_message_size(MAX_MESSAGE)
         .max_frame_size(MAX_MESSAGE)
         .on_upgrade(move |socket| async move {
+            // The stream is a request in flight until the tunnel ends.
+            let _tunnel = tunnel;
             let task = run(room, user, session, has_code, socket);
             if let Err(panic) = AssertUnwindSafe(task).catch_unwind().await {
                 let message = panic

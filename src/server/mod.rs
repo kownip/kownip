@@ -10,6 +10,7 @@
 pub mod events;
 mod https_redirect;
 mod idle;
+pub(crate) use idle::Tunnel;
 pub mod listener;
 mod login_codes;
 mod oidc;
@@ -1377,6 +1378,12 @@ async fn require(State(level): State<Level>, request: Request, next: Next) -> Re
     };
     match failure {
         Some(failure) => api::write_error(failure),
+        // Nobody is signed in on a public route and its body is small (sign-in,
+        // setup, codes): a body that trickles gets no more than a few seconds.
+        None if level == Level::Public => {
+            let request = request.map(|body| Body::new(idle::Total::new(Body::new(body))));
+            next.run(request).await
+        }
         None => next.run(request).await,
     }
 }
