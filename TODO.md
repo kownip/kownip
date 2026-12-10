@@ -22,8 +22,8 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 
 - [ ] **DP1. Default port 23976.** (Decided 2026-12-08: 23.976 fps; unassigned at IANA, and no app in the self-hosted
   catalogs uses it. 8080 is the default of qBittorrent and SABnzbd.) One port serves the API, video and the web app
-  (`KOWNIP_SERVER_WEB_DIR`, `/app/`). (1) Replace the two `127.0.0.1:8080` defaults (`platform/config/mod.rs`,
-  `platform/config/settings.rs`) with one constant, `DEFAULT_HTTP_ADDR`; update the tests that expect the default and
+  (`KOWNIP_SERVER_WEB_DIR`, `/app/`). (1) Replace the two `127.0.0.1:8080` defaults (`crates/config/src/load.rs`,
+  `crates/config/src/registry.rs`) with one constant, `DEFAULT_HTTP_ADDR`; update the tests that expect the default and
   the comment in `export/nfs/mod.rs`. (2) `api/openapi.yaml`: the default host and the `kownip.lan` and `.strm`
   examples; the same address in `docs/backlog.md`. (3) In the kownip folder (not a repo): `dev`,
   `.dev/phone-preview.sh`, `.dev/slow-proxy.mjs`, `AGENTS.md`, `.agents/notes/`. A running `./dev` stays on 8080 until
@@ -89,7 +89,7 @@ into kow `main` as 0762dfd, refactor/merge-admin). Any kow segments work (admin 
   Gate: stub-server tests (429, cache, refetch ages, budget, duration group); off means no network call; harness score
   per source; `make check`.
   Decided 2026-12-09 (night question 6): IntroDB export and "trust community" are **off** by default; the code turns them on
-  (`platform/config/mod.rs` near :768 and :792): change the defaults and the tests that use a config with both off. Item M-N4.
+  (`crates/config/src/load.rs`): change the defaults and the tests that use a config with both off. Item M-N4.
 - [ ] **S7. Credits detection: small CNN frame classifier** (GitHub issue #8). A per-second credits score from a small
   CNN over the end window, as one input to the detector (verifier for the card rule, sole source for movies and
   episodes with their own end music; audio matching stays first). Training code lives outside moss in
@@ -309,8 +309,7 @@ the branch; merge into `main` only when the user asks.
   alone): `usenet::reader::tests::presets_keep_their_windows`; `title_searches` (integration; a second
   `POST /admin/history/{id}/failed` gave 204, not 409, `title_admin.rs:92`);
   `acquisition::usenet_repair::tests::a_repair_keeps_at_most_ten_requests_in_flight` (peak 11 under load; a real cap leak or a
-  counter race?); `catalog::tests::store::find_movie`; and
-  `server::app_tests_lounge_socket::the_recheck_closes_a_socket_whose_session_ended_without_a_notice` (Elapsed). Find what timing
+  counter race?); `catalog::tests::store::find_movie`. Find what timing
   each depends on and remove it (paused clock or explicit sync); see T3.
 
 ### Agreed 2026-12-08
@@ -331,22 +330,11 @@ Take them in this order.
 - [ ] **M-X3. Let each feature bring its own routes** (Sonnet). After M-X10 and M-X1. One feature per commit. Gate: the route list
   of M-X10 does not change; `make check`.
 
-- [ ] **M-L2. Split moss into crates** (owner asked 2026-12-09, through the M-L1 handoff; after M-L1 lands). First a plan, here, for
-  the record. Owner 2026-12-10: the orchestrator decides the layout by its own judgement (no owner approval needed), after
-  a Fable subagent makes an independent proposal and compares it with the orchestrator's. The plan covers: grouping the top-level modules into about 6-10 crates (from
-  `scripts/check-module-cycles.py --edges`; draft layers bottom to top: timestamp, release, schedule, usenet, naming, json, http /
-  platform / vodengine, storage, accounts / catalog / playback, lounge, download, indexer, metadata, segments / scan / acquisition /
-  export, search, admin / app / server); the workspace Cargo.toml (the ../vod and ../infinidysk paths keep working); where shared
-  types and test helpers go (`mock` stays test-only); extraction order, bottom up; rebuild times measured before and after
-  (incremental rebuild after touching one leaf module and one low module, plus a clean build). Also where vod's crate fits (VM1
-  waits for this layout). Gate for the plan: the Fable comparison is resolved. Gate per extracted crate: `make check`, the cycle script, the route table test.
-  Status 2026-12-10: steps 0–14, 15a–15c and 16 merged into main (moss-release, moss-usenet, moss-platform, moss-vodengine, moss-mock, moss-accounts, moss-catalog, moss-metadata, moss-download, moss-playback, moss-acquisition, moss-admin, moss-search, moss-files, moss-scan, moss-jobs; last merge b51bc17); steps 15d–15f (settings into a new moss-config crate, owner's decision) in progress. Run the recursion scanner (see docs/crate-split.md Measurements notes; to be made a script) in each later step's gate on refactor/crate-split. Layout: docs/crate-split.md, Decision. Branch: refactor/crate-split, worktree: /Users/littlerandom/development/kownip-worktrees/crate-split/moss
-  Owner decisions 2026-12-10: step 12 names the export crate `moss-files` (layout core/ serve/ jobs/, http.rs; header says the
-  catalog's file records stay in moss-catalog); new step 16 makes `moss-jobs` (tasks, schedule, schedules, timer; background.rs
-  stays in platform; admin jobsapi stays in moss-admin for now); step 14 extracts scan as `moss-scan` after cutting its edges to
-  playback (Prober) and lounge (a removed-files listener).
-  Follow-ups after M-L2: rename `KOWNIP_EXPORT_MOUNT_PATH` and the `/api/v1/admin/exports/...` routes to match moss-files (openapi,
-  then re-pin kow); move `export/download` to moss-playback; check whether the release profile has LTO.
+- [ ] **M-L2a. After the crate split: names that still say "exports"** (Sonnet). Rename `KOWNIP_EXPORT_MOUNT_PATH` and the
+  `/api/v1/admin/exports/...` routes to match moss-files (`api/openapi.yaml`, then re-pin kow). Gate: `make check`; kow's
+  build and tests.
+- [ ] **M-L2b. Move `download/` from moss-files to moss-playback** (Sonnet). Moves only. Gate: `make check`.
+- [ ] **M-L2c. Check whether the release profile has LTO** (Sonnet). Gate: binary size and release build time with and without.
 - [ ] **M-P3-5. Split the longest files** (Sonnet; Opus for `App::new`). Moves only, one file per commit. `server/mod.rs` is done by
   M-X10 and M-X3; `lounge/room.rs` waits for Lounge step L14. Gate: `make check` after each file.
 - [ ] **M-X8. Make a wrong start-up order impossible** (Opus). After M-X1, M-X3 and the `App::new` part of M-P3-5. M-X1, M-X3 and M-X8
@@ -401,7 +389,7 @@ Each item starts from `perf/optimization-high` on its own branch. One commit per
   own crate in moss's workspace, part of the moss project (same repo and CI, moss's runtime, settings, logs, jobs and caches).
   Research done 2026-12-10 (owner asked): `docs/vm1-vod-crate-report-opus.md`, `docs/vm1-vod-crate-report-fable.md`, merged plan
   in `docs/vm1-vod-crate-comparison.md` (local files). vod V-X2, V-X6 with M-X2's index part, V-X4 with M-X9, and V-X3 are
-  steps 7-11 here. Starts after M-L2.
+  steps 7-11 here. M-L2 is done (2026-12-10), so this can start.
   Owner answers 2026-12-10 to the comparison's questions: (1) the vod engine depends on moss's shared crates **directly**
   (Cargo dependency on moss-platform and the others it needs), not through injection; (2) vod may be two or three crates;
   (3) `make check` may require the 63 MB corpus cache and ffmpeg; (4) `tests/corpus/real` stays local only, never committed;
