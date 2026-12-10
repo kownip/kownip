@@ -205,7 +205,10 @@ export interface paths {
          *
          *     Only the keys in `ConfigPatch` are accepted. A key that exists but is
          *     not writable, and an unknown key, are both `400 invalid_setting` with
-         *     the key in `details`. A value of the wrong type or outside its range
+         *     the key in `details`. A key must be the environment variable name. The
+         *     dotted registry name (`admin.settings.jobs.workers`, the `name` of a
+         *     `ConfigSetting`) is refused with `400 dotted_setting_name`; `details`
+         *     has the `key` sent and the name to `use`. A value of the wrong type or outside its range
          *     (`KOWNIP_JOBS_WORKERS` below 0, an unknown log level, a bad duration)
          *     is `400 invalid_value`, with the key and the reason in `details`. `null`
          *     removes the stored value, so the setting falls back to the environment
@@ -5696,7 +5699,9 @@ export interface paths {
          *     `updateUser` when it makes a user an enabled admin, sets a password,
          *     or changes or verifies an email, `patchConfig` for the settings it lists,
          *     `createOIDCClient`, `replaceOIDCClient`, `createOIDCClientSecret`,
-         *     `startSignInLink`) answer 403
+         *     `startSignInLink`, `createSignInProvider`, `replaceSignInProvider`,
+         *     `deleteSignInProvider`, `approveSignIn`, `refuseSignIn`,
+         *     `deleteUserSignInLink`) answer 403
          *     `recent_sign_in_required` until then. A wrong
          *     password counts toward the same limiter as `changePassword` (429
          *     `too_many_attempts`).
@@ -5932,7 +5937,9 @@ export interface paths {
         put?: never;
         /**
          * Start linking an outside account
-         * @description As `startExternalSignIn`, for the signed-in user: the provider sends
+         * @description As `startExternalSignIn`, for the signed-in user, and the
+         *     authorization URL carries `prompt=select_account` so the provider
+         *     shows its account picker. The provider sends
          *     the browser back to `externalSignInCallback`, which links the outside
          *     account and redirects to
          *     `/app/#/preferences/security?linked=<provider id>`, or
@@ -5966,7 +5973,7 @@ export interface paths {
          * Unlink one of your outside accounts
          * @description Answers 409 `last_sign_in_method` when the account would have no
          *     way to sign in left (no password, no passkey, no other link of a
-         *     provider that is on). Unlinking ends no session.
+         *     provider that is on). Unlinking your own ends no session.
          */
         delete: operations["deleteMySignInLink"];
         options?: never;
@@ -6203,8 +6210,9 @@ export interface paths {
         /**
          * Unlink a user's outside account
          * @description Has no last-sign-in-method check: an administrator can give the user
-         *     a login code afterwards. An unknown user or link answers 404
-         *     `not_found`.
+         *     a login code afterwards. The sessions that signed in through the link
+         *     end. An unknown user or link answers 404 `not_found`.
+         *     Needs a sign-in in the last 10 minutes, else 403 `recent_sign_in_required` and nothing changes.
          */
         delete: operations["deleteUserSignInLink"];
         options?: never;
@@ -6319,9 +6327,10 @@ export interface paths {
          *     `Cache-Control: no-store`, and clears the `moss_signin_flow` cookie.
          *
          *     - A sign-in: `/app/#<next>`, with the session cookie set.
-         *     - A refused sign-in: `/app/#/login?signin_error=<code>`.
-         *     - A link: `/app/#/account?linked=<provider id>`, or
-         *       `/app/#/account?link_error=<code>`.
+         *     - A refused sign-in: `/app/#/login?signin_error=<code>&provider=<id>`
+         *       (`provider` only when the path names a known provider).
+         *     - A link: `/app/#/preferences/security?linked=<provider id>`, or
+         *       `/app/#/preferences/security?link_error=<code>`.
          *
          *     Codes: `signin_expired` (unknown, used or expired state, or another
          *     browser), `signin_cancelled`, `signin_provider_error`,
@@ -6936,6 +6945,7 @@ export interface paths {
          *     Turning on (here or with PUT) needs `KOWNIP_SERVER_PUBLIC_URL`, a
          *     client id, a passing test, and a client secret unless the provider
          *     takes clients without one (it lists `none` and PKCE `S256`).
+         *     Needs a sign-in in the last 10 minutes, else 403 `recent_sign_in_required` and nothing changes.
          */
         post: operations["createSignInProvider"];
         delete?: never;
@@ -6959,6 +6969,7 @@ export interface paths {
          *     secret. The issuer cannot change while people have linked accounts
          *     from it (`issuer_has_links`): the same `sub` at another issuer is
          *     another person. Changing the client id keeps the links.
+         *     Needs a sign-in in the last 10 minutes, else 403 `recent_sign_in_required` and nothing changes.
          */
         put: operations["replaceSignInProvider"];
         post?: never;
@@ -6970,6 +6981,7 @@ export interface paths {
          *     someone could then sign in no other way, unless
          *     `?dependents=remove`: they keep their account and need a sign-in
          *     code. Sign-ins in progress fail.
+         *     Needs a sign-in in the last 10 minutes, else 403 `recent_sign_in_required` and nothing changes.
          */
         delete: operations["deleteSignInProvider"];
         options?: never;
@@ -7035,6 +7047,7 @@ export interface paths {
          * Approve a waiting account
          * @description Turns the account on; the person signs in with the provider. Turning
          *     the user on through the user routes approves it too.
+         *     Needs a sign-in in the last 10 minutes, else 403 `recent_sign_in_required` and nothing changes.
          */
         post: operations["approveSignIn"];
         delete?: never;
@@ -7056,6 +7069,7 @@ export interface paths {
         /**
          * Refuse a waiting account
          * @description Deletes the account, which never signed in, with its link and roles.
+         *     Needs a sign-in in the last 10 minutes, else 403 `recent_sign_in_required` and nothing changes.
          */
         delete: operations["refuseSignIn"];
         options?: never;
@@ -7791,7 +7805,7 @@ export interface components {
                  *     "got_kind": "out_of_range", "min": 1, "max": 200}`. This
                  *     covers `invalid_json`, `empty_patch`, `not_a_directory` and
                  *     every `invalid_*` code except these, which keep their own
-                 *     shape: `invalid_setting` (`key` or `keys`), `invalid_value`
+                 *     shape: `invalid_setting` (`key` or `keys`), `dotted_setting_name` (`key`, `use`), `invalid_value`
                  *     (`key`, `reason`), `invalid_profile` (`reason`, `quality`) and
                  *     `invalid_format` (`reason`, `condition`). `invalid_query_string`
                  *     has no `details`.
@@ -7898,6 +7912,7 @@ export interface components {
          *     - `invalid_season` (400): The season is not a number.
          *     - `invalid_segments` (400): The segment request is invalid; `details.field` names the field.
          *     - `invalid_setting` (400): The settings request is invalid.
+         *     - `dotted_setting_name` (400): A setting is named by its environment variable (`KOWNIP_*`), not by its dotted `admin.settings.*` name.
          *     - `invalid_size_limits` (400): The size limits are invalid.
          *     - `invalid_sort` (400): The sort order is not one of the allowed values.
          *     - `invalid_state` (400): The state filter is not one of the allowed values.
@@ -7923,19 +7938,21 @@ export interface components {
          *     - `unauthenticated` (401): No valid session was sent.
          *     - `files_not_writable` (403): The server cannot write to the library folder.
          *     - `forbidden` (403): The operation needs an administrator.
+         *     - `dav_needs_https` (403): HTTPS is on and WebDAV was asked for on the plain HTTP port; use the https address.
          *     - `forbidden_origin` (403): A page of another site sent the request: a WebSocket, or a POST, PUT, PATCH or DELETE under /api/ without a bearer token.
          *     - `missing_permission` (403): The user lacks a permission the request needs; `details.permission` names it.
          *     - `online_search_disabled` (403): Online search is turned off for users.
          *     - `password_signin_off` (403): Password sign-in is off. Sign in with a passkey or a one-time code.
          *     - `permission_denied` (403): The server may not read the path.
          *     - `public_url_mismatch` (403): Outside sign-ins start only from a page on KOWNIP_SERVER_PUBLIC_URL; `details.public_url` names it.
-         *     - `recent_sign_in_required` (403): The action (adding a passkey, creating a user, an access key or a login code, making a user an admin, setting a password, changing or verifying an email, changing a setting that controls access, adding or changing an app or its secrets) needs a sign-in in the last 10 minutes; confirm with POST /api/v1/auth/reauthenticate and retry.
+         *     - `recent_sign_in_required` (403): The action (adding a passkey, creating a user, an access key or a login code, making a user an admin, setting a password, changing or verifying an email, changing a setting that controls access, adding or changing an app or its secrets, linking an outside account, changing a sign-in provider, approving or refusing a waiting account, unlinking a user's outside account) needs a sign-in in the last 10 minutes; confirm with POST /api/v1/auth/reauthenticate and retry.
          *     - `file_not_found` (404): The file does not belong to the item.
          *     - `no_preference` (404): Nothing is stored for the preference.
          *     - `no_progress` (404): No progress is stored for the item.
          *     - `not_found` (404): The resource does not exist; `details` names it.
          *     - `path_not_found` (404): The directory does not exist.
          *     - `unknown_preference` (404): No preference has that name.
+         *     - `body_timeout` (408): The request body did not arrive in time.
          *     - `already_running` (409): The same job is already running.
          *     - `already_set_up` (409): An administrator already exists.
          *     - `client_has_dependents` (409): Library files stream from the download client; choose `dependents=keep` or `dependents=redownload`. `details` has the counts.
@@ -8010,7 +8027,7 @@ export interface components {
          *     - `unhealthy` (503): The database is unreachable.
          * @enum {string}
          */
-        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_client_field" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_provider_field" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_reason" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "public_url_mismatch" | "recent_sign_in_required" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "client_has_dependents" | "client_is_public" | "detection_off" | "download_client_name_taken" | "email_taken" | "export_off" | "format_name_taken" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "issuer_has_links" | "issuer_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "folder_taken" | "library_busy" | "library_exists" | "no_download_client" | "no_profile" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_runnable" | "not_running" | "not_usenet_client" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "pause_unsupported" | "path_mapping_taken" | "profile_name_taken" | "provider_has_dependents" | "provider_label_taken" | "public_url_required" | "request_exists" | "request_state" | "role_name_taken" | "role_restricts_client" | "reauthentication_required" | "signin_provider_off" | "too_many_secrets" | "username_taken" | "user_in_room" | "body_too_large" | "unsupported_media_type" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "signin_provider_unreachable" | "no_providers" | "preparing" | "signin_busy" | "source_unavailable" | "transcode_busy" | "unhealthy";
+        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_client_field" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_provider_field" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_reason" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "dotted_setting_name" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "files_not_writable" | "forbidden" | "dav_needs_https" | "forbidden_origin" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "public_url_mismatch" | "recent_sign_in_required" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "body_timeout" | "already_running" | "already_set_up" | "client_has_dependents" | "client_is_public" | "detection_off" | "download_client_name_taken" | "email_taken" | "export_off" | "format_name_taken" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "issuer_has_links" | "issuer_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "folder_taken" | "library_busy" | "library_exists" | "no_download_client" | "no_profile" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_runnable" | "not_running" | "not_usenet_client" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "pause_unsupported" | "path_mapping_taken" | "profile_name_taken" | "provider_has_dependents" | "provider_label_taken" | "public_url_required" | "request_exists" | "request_state" | "role_name_taken" | "role_restricts_client" | "reauthentication_required" | "signin_provider_off" | "too_many_secrets" | "username_taken" | "user_in_room" | "body_too_large" | "unsupported_media_type" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "signin_provider_unreachable" | "no_providers" | "preparing" | "signin_busy" | "source_unavailable" | "transcode_busy" | "unhealthy";
         User: {
             id: string;
             username: string;
@@ -8797,8 +8814,8 @@ export interface components {
              */
             key: string;
             /**
-             * @description The setting's registry name, `admin.settings.<page>.<name>`. `ConfigPatch`
-             *     accepts it as an alias of `key`; the admin search finds settings by it.
+             * @description The setting's registry name, `admin.settings.<page>.<name>`. The admin search
+             *     finds settings by it. `patchConfig` does not accept it: send `key`.
              * @example admin.settings.jobs.workers
              */
             name: string;
@@ -9139,7 +9156,7 @@ export interface components {
              *     served. The address is the HTTPS port of the same host when the
              *     host is in the certificate or is the server's own IP address, else
              *     the public URL when it is https; a request for any other host is
-             *     `421`. This also covers `/x/` and `/dav` links of other apps. No
+             *     `421`. `/x/` links (file links of other apps, `.strm` files) are served on the plain port and are not redirected. `/dav` on the plain port is refused with `403 dav_needs_https`, redirect or not (see `getDavLibraryFile`); a client that sends its WebDAV credentials before it is asked (rclone, Finder with saved credentials) has already sent them over plain HTTP when it gets that 403. A trusted proxy on another computer reaches the server over plain HTTP. No
              *     effect while HTTPS is off. Default `false`. Applies after a restart.
              * @enum {string|null}
              */
@@ -22023,7 +22040,7 @@ export interface operations {
                 content?: never;
             };
             401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForbiddenOrNotRecent"];
             404: components["responses"]["NotFound"];
         };
     };
@@ -23060,7 +23077,7 @@ export interface operations {
             };
             400: components["responses"]["ProviderFieldInvalid"];
             401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForbiddenOrNotRecent"];
             /** @description `provider_label_taken`, `issuer_taken`, or `public_url_required` (turning on without a public URL). */
             409: {
                 headers: {
@@ -23124,7 +23141,7 @@ export interface operations {
             };
             400: components["responses"]["ProviderFieldInvalid"];
             401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForbiddenOrNotRecent"];
             404: components["responses"]["NotFound"];
             /** @description `provider_label_taken`, `issuer_taken`, `issuer_has_links`, or `public_url_required`. */
             409: {
@@ -23168,7 +23185,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForbiddenOrNotRecent"];
             404: components["responses"]["NotFound"];
             /** @description `provider_has_dependents`; `details.count` says how many people. */
             409: {
@@ -23257,7 +23274,7 @@ export interface operations {
                 content?: never;
             };
             401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForbiddenOrNotRecent"];
             404: components["responses"]["NotFound"];
         };
     };
@@ -23280,7 +23297,7 @@ export interface operations {
                 content?: never;
             };
             401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForbiddenOrNotRecent"];
             404: components["responses"]["NotFound"];
         };
     };
@@ -23556,13 +23573,21 @@ export interface operations {
                     "text/plain": string;
                 };
             };
-            /** @description A `PROPFIND` of depth infinity (or with no `Depth`). */
+            /**
+             * @description A `PROPFIND` of depth infinity (or with no `Depth`), in XML. Or, as
+             *     the standard JSON error with code `dav_needs_https`, a request on
+             *     the plain HTTP port while HTTPS is on: use the https address.
+             *     That answer has no `WWW-Authenticate` header, so a client never
+             *     sends the secret over plain HTTP, and it is not a redirect. Clients
+             *     on this computer and trusted proxies are not refused.
+             */
             403: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/xml": string;
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             /**
