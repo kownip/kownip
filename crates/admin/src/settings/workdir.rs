@@ -236,7 +236,8 @@ pub fn same_path(a: &str, b: &str) -> bool {
     }
 }
 
-/// Whether `path` is `root` or lies below it. Both are resolved.
+/// Whether `path` is `root` or lies below it. It only cleans the two paths
+/// (no symlinks followed): callers pass paths they have already resolved.
 pub fn contains(root: &str, path: &str) -> bool {
     let root = path_clean(root);
     let path = path_clean(path);

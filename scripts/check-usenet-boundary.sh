@@ -30,6 +30,9 @@
 # another name. Delete this section, the list and
 # scripts/check-usenet-manifests.py together with InfiniDysk.
 #
+# Needs a python 3.11 or later on PATH (python3, or python3.11 .. python3.14):
+# the manifest check parses with tomllib. make check fails without one.
+#
 # Usage: scripts/check-usenet-boundary.sh
 
 set -euo pipefail
@@ -111,11 +114,21 @@ while IFS=: read -r file line text; do
     fail "$file:$line: InfiniDysk (the stopgap engine) is used only in the files listed in this script: $text"
 done < <(grep -rn --include='*.rs' -E "$infinidysk_word" src tests benches examples crates ${build_rs[@]+"${build_rs[@]}"} 2>/dev/null || true)
 
-# The manifests (see the header).
-if ! {
+# The manifests (see the header). The parser needs tomllib (Python 3.11 or
+# later); macOS's own python3 is 3.9, so take the first python3 that has it.
+toml_python=
+for py in python3 python3.14 python3.13 python3.12 python3.11; do
+    if command -v "$py" >/dev/null && "$py" -c 'import tomllib' 2>/dev/null; then
+        toml_python=$py
+        break
+    fi
+done
+if [[ -z "$toml_python" ]]; then
+    fail "no python3 with tomllib (Python 3.11 or later) to parse the manifests"
+elif ! {
     printf 'listed %s\n' "${infinidysk_files[@]}"
     if ((${#testkit_files[@]})); then printf 'testkit %s\n' "${testkit_files[@]}"; fi
-} | python3 scripts/check-usenet-manifests.py; then
+} | "$toml_python" scripts/check-usenet-manifests.py; then
     status=1
 fi
 
