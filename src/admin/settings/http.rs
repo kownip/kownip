@@ -12,12 +12,23 @@ use serde_json::Value;
 use crate::platform::api::{self, Failure};
 use crate::platform::config::{Resolved, SettingType, SettingValue, Source};
 use crate::platform::http::client_addr::TrustedProxies;
-use crate::platform::identity::CurrentUser;
+use crate::platform::identity::{self, CurrentUser};
 use crate::server::{self, Level};
 
 use super::service::Service;
 
 const SIGNIN_METHODS_KEY: &str = "KOWNIP_ACCOUNTS_SIGNIN_METHODS";
+
+/// Settings that open a way into accounts, so a stolen session must not
+/// change them: the sign-in methods (turn password sign-in back on), the
+/// session lifetimes (keep a stolen session alive for years), and the public
+/// URL (login code links, the passkey site and the OIDC issuer point at it).
+const RECENT_SIGN_IN_KEYS: [&str; 4] = [
+    SIGNIN_METHODS_KEY,
+    "KOWNIP_ACCOUNTS_SESSION_TTL",
+    "KOWNIP_ACCOUNTS_SESSION_MAX_AGE",
+    super::service::PUBLIC_URL_KEY,
+];
 
 /// Serves `GET` and `PATCH /api/v1/admin/config`.
 pub struct Handler {
@@ -105,8 +116,18 @@ pub(super) async fn patch(
     CurrentUser(caller): CurrentUser,
     request: Request,
 ) -> Result<Response, Failure> {
+    let recent = identity::signed_in_recently(request.extensions());
     let patch: std::collections::BTreeMap<String, Box<serde_json::value::RawValue>> =
         api::decode_json(request).await?;
+    if !recent
+        && RECENT_SIGN_IN_KEYS
+            .iter()
+            .any(|key| patch.contains_key(*key))
+    {
+        return Err(identity::recent_sign_in_required(
+            "changing how people sign in",
+        ));
+    }
     h.check_passkey_only(&caller.id, &patch).await?;
     let resolved = h.svc.patch(patch).await?;
     Ok(api::write_json(StatusCode::OK, &h.to_json(&resolved)))

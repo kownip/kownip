@@ -192,6 +192,59 @@ async fn setting_your_own_password_needs_a_recent_sign_in() {
     assert_eq!(status, 200, "fresh session: {body}");
 }
 
+#[tokio::test]
+async fn changing_the_sign_in_settings_needs_a_recent_sign_in() {
+    let env = new_env().await;
+    refused_until_recent(
+        &env,
+        "stale",
+        Method::PATCH,
+        "/api/v1/admin/config",
+        |n| {
+            let methods = if n % 2 == 0 { "password" } else { "both" };
+            Some(json!({"KOWNIP_ACCOUNTS_SIGNIN_METHODS": methods}))
+        },
+        200,
+    )
+    .await;
+
+    let stale = stale_admin(&env, "stale2").await;
+    for body in [
+        json!({"KOWNIP_ACCOUNTS_SIGNIN_METHODS": null}),
+        json!({"KOWNIP_ACCOUNTS_SESSION_TTL": "87600h"}),
+        json!({"KOWNIP_ACCOUNTS_SESSION_MAX_AGE": "87600h"}),
+        json!({"KOWNIP_SERVER_PUBLIC_URL": "https://elsewhere.example.com"}),
+        // One guarded key among others refuses the whole request.
+        json!({"KOWNIP_SIGNIN_ARTWORK": "posters", "KOWNIP_ACCOUNTS_SESSION_TTL": "1h"}),
+    ] {
+        let (status, answer, _) = env
+            .call_with(
+                Some(&stale),
+                Method::PATCH,
+                "/api/v1/admin/config",
+                Some(body.clone()),
+            )
+            .await;
+        assert_refused(status, &answer);
+    }
+    let (_, config, _) = env.call(Method::GET, "/api/v1/admin/config", None).await;
+    assert!(
+        !config.to_string().contains("elsewhere.example.com"),
+        "{config}"
+    );
+
+    // Other settings need no recent sign-in.
+    let (status, answer, _) = env
+        .call_with(
+            Some(&stale),
+            Method::PATCH,
+            "/api/v1/admin/config",
+            Some(json!({"KOWNIP_SIGNIN_ARTWORK": "posters"})),
+        )
+        .await;
+    assert_eq!(status, 200, "{answer}");
+}
+
 /// Only a change that grants power or a way in is checked: kow's edit form
 /// sends `is_admin` with every save, so an unchanged flag must pass.
 #[tokio::test]

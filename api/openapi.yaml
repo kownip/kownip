@@ -378,6 +378,12 @@ paths:
         A failed check is `400 invalid_value` with the key and the reason in
         `details`. Send the port and both files in the request that turns HTTPS
         on, or before it.
+
+        A request that sends `KOWNIP_ACCOUNTS_SIGNIN_METHODS`,
+        `KOWNIP_ACCOUNTS_SESSION_TTL`, `KOWNIP_ACCOUNTS_SESSION_MAX_AGE` or
+        `KOWNIP_SERVER_PUBLIC_URL` (a value or `null`) opens or keeps a way
+        into accounts, so it needs a sign-in in the last 10 minutes; otherwise
+        403 `recent_sign_in_required` and nothing changes. Other keys do not.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -398,7 +404,7 @@ paths:
         "400":
           $ref: "#/components/responses/BadRequest"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/ForbiddenOrNotRecent"
   /api/v1/admin/metrics:
     get:
       operationId: getMetricsHistory
@@ -8422,7 +8428,7 @@ paths:
         the caller's own. Operations that need a recent sign-in (adding a
         passkey, `createUser`, `createLoginCode`, `createAccessKey`, and
         `updateUser` when it makes a user an enabled admin or sets a
-        password) answer 403
+        password, `patchConfig` for the sign-in settings) answer 403
         `recent_sign_in_required` until then. A wrong
         password counts toward the same limiter as `changePassword` (429
         `too_many_attempts`).
@@ -11770,7 +11776,7 @@ components:
         - `online_search_disabled` (403): Online search is turned off for users.
         - `password_signin_off` (403): Password sign-in is off. Sign in with a passkey or a one-time code.
         - `permission_denied` (403): The server may not read the path.
-        - `recent_sign_in_required` (403): The action (adding a passkey, creating a user, an access key or a login code, making a user an admin, setting a password) needs a sign-in in the last 10 minutes; confirm with POST /api/v1/auth/reauthenticate and retry.
+        - `recent_sign_in_required` (403): The action (adding a passkey, creating a user, an access key or a login code, making a user an admin, setting a password, changing the sign-in settings) needs a sign-in in the last 10 minutes; confirm with POST /api/v1/auth/reauthenticate and retry.
         - `file_not_found` (404): The file does not belong to the item.
         - `no_preference` (404): Nothing is stored for the preference.
         - `no_progress` (404): No progress is stored for the item.
