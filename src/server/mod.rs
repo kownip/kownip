@@ -1122,10 +1122,14 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         metadata: Some(Arc::clone(&app.metadata)),
         search: Some(search),
         admin_search: Some(admin_search),
-        reindex: Some(Arc::clone(&app.reindex) as Arc<dyn moss_admin::jobsapi::ReindexStarter>),
-        strm: Some(Arc::new(moss_files::jobs::strm::Starter::new(
-            Arc::clone(&app.export_strm),
-            Arc::clone(&app.tasks),
+        reindex: Some(Arc::new(crate::app::starters::Reindex(Arc::clone(
+            &app.reindex,
+        )))),
+        strm: Some(Arc::new(crate::app::starters::Strm(
+            moss_files::jobs::strm::Starter::new(
+                Arc::clone(&app.export_strm),
+                Arc::clone(&app.tasks),
+            ),
         ))),
         playback: Some(playback),
         progress: Some(progress),
@@ -2053,6 +2057,8 @@ mod route_table_tests;
 mod routing_tests;
 #[cfg(test)]
 mod same_origin_tests;
+#[cfg(test)]
+mod search_old_index_tests;
 #[cfg(test)]
 mod search_tests;
 #[cfg(test)]

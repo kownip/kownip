@@ -633,7 +633,7 @@ fn our_uid() -> u32 {
 }
 
 /// Checks `dir` (canonical, see
-/// [`moss_admin::settings::workdir::canonical_dir`]) as the mount folder:
+/// [`moss_platform::paths::canonical_dir`]) as the mount folder:
 /// outside the data folder and every library root (`roots`), and neither
 /// holding one; when the backend needs it ([`Needs::own_folder`]), owned by
 /// the user moss runs as, or creatable under a folder that user owns (so

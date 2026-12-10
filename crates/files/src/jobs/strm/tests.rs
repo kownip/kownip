@@ -7,9 +7,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use super::*;
-use moss_admin::settings::workdir::BoxFuture;
 use moss_catalog::Store;
 use moss_platform::db::dbtest::TestDb;
+use moss_platform::paths::BoxFuture;
 use moss_platform::timestamp::Timestamp;
 use tokio_util::sync::CancellationToken;
 

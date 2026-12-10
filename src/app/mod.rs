@@ -3,6 +3,7 @@
 //! dependencies. Port of `internal/app`.
 
 pub mod metrics;
+pub mod starters;
 pub mod tasksettings;
 pub mod upkeep;
 
@@ -19,9 +20,7 @@ use std::sync::{Arc, Mutex};
 
 use moss_accounts::{access, preferences, users};
 use moss_admin::metricshistory::{self, Ring, Sampler};
-use moss_admin::settings::{
-    self, service::Applier, service::Service as Settings, workdir::LibraryRoots,
-};
+use moss_admin::settings::{self, service::Applier, service::Service as Settings};
 use moss_catalog::Store;
 use moss_metadata::tmdb;
 use moss_platform::background::Background;
@@ -1657,10 +1656,10 @@ struct LibraryRootsSource {
     store: Arc<Store>,
 }
 
-impl LibraryRoots for LibraryRootsSource {
+impl moss_platform::paths::LibraryRoots for LibraryRootsSource {
     fn root_paths(
         &self,
-    ) -> settings::workdir::BoxFuture<'_, std::result::Result<Vec<String>, String>> {
+    ) -> moss_platform::paths::BoxFuture<'_, std::result::Result<Vec<String>, String>> {
         let store = Arc::clone(&self.store);
         Box::pin(async move {
             let libraries = store.list_libraries().await.map_err(|e| e.to_string())?;

@@ -18,7 +18,6 @@ http.workspace = true
 http-body-util = { workspace = true, optional = true }
 image.workspace = true
 itoa.workspace = true
-moss-accounts.workspace = true
 moss-platform.workspace = true
 moss-release.workspace = true
 moss-vodengine.workspace = true

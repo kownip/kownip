@@ -20,7 +20,6 @@ hex.workspace = true
 hmac.workspace = true
 http.workspace = true
 http-body-util.workspace = true
-moss-acquisition.workspace = true
 moss-admin.workspace = true
 moss-catalog.workspace = true
 moss-platform.workspace = true

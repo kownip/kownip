@@ -18,6 +18,7 @@ pub mod live;
 pub mod logging;
 pub mod logs;
 pub mod metrics;
+pub mod paths;
 pub mod random;
 pub mod ratelimit;
 pub mod registry;

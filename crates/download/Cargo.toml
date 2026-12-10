@@ -24,7 +24,6 @@ infinidysk-stream.workspace = true
 infinidysk-testkit = { workspace = true, optional = true }
 infinidysk-vfs.workspace = true
 librqbit.workspace = true
-moss-catalog.workspace = true
 moss-platform.workspace = true
 moss-release.workspace = true
 moss-vodengine.workspace = true

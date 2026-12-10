@@ -133,12 +133,3 @@ impl Starter {
             .map_err(|e| moss_catalog::Error::Message(format!("search: {e}")))
     }
 }
-
-impl moss_admin::jobsapi::ReindexStarter for Starter {
-    fn start<'a>(
-        &'a self,
-        created_by: &'a str,
-    ) -> moss_admin::jobsapi::JobFuture<'a, moss_catalog::Result<(Job, bool)>> {
-        Box::pin(async move { Starter::start(self, created_by).await })
-    }
-}

@@ -411,10 +411,8 @@ fn test_scheduler(db: moss_platform::db::Db) -> Arc<moss_platform::tasks::Schedu
 /// No library roots, for the `.strm` export the route table needs.
 struct NoRoots;
 
-impl moss_admin::settings::workdir::LibraryRoots for NoRoots {
-    fn root_paths(
-        &self,
-    ) -> moss_admin::settings::workdir::BoxFuture<'_, Result<Vec<String>, String>> {
+impl moss_platform::paths::LibraryRoots for NoRoots {
+    fn root_paths(&self) -> moss_platform::paths::BoxFuture<'_, Result<Vec<String>, String>> {
         Box::pin(async { Ok(Vec::new()) })
     }
 }
@@ -626,17 +624,19 @@ pub(crate) async fn test_deps() -> DepsFixture {
         metadata: Some(metadata),
         search: Some(search),
         admin_search: Some(admin_search),
-        reindex: Some(Arc::new(moss_search::Starter::new(Arc::clone(
-            &scheduler_holder,
+        reindex: Some(Arc::new(crate::app::starters::Reindex(Arc::new(
+            moss_search::Starter::new(Arc::clone(&scheduler_holder)),
         )))),
-        strm: Some(Arc::new(moss_files::jobs::strm::Starter::new(
-            Arc::new(moss_files::jobs::strm::Export::new(
-                db.db().clone(),
-                Arc::new(NoRoots),
-                String::new(),
-                moss_files::jobs::strm::Settings::default(),
-            )),
-            Arc::clone(&scheduler_holder),
+        strm: Some(Arc::new(crate::app::starters::Strm(
+            moss_files::jobs::strm::Starter::new(
+                Arc::new(moss_files::jobs::strm::Export::new(
+                    db.db().clone(),
+                    Arc::new(NoRoots),
+                    String::new(),
+                    moss_files::jobs::strm::Settings::default(),
+                )),
+                Arc::clone(&scheduler_holder),
+            ),
         ))),
         access: Some(access_service),
         data_dir: String::new(),

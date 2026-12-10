@@ -3,7 +3,7 @@
 
 use std::path::Path;
 
-use super::workdir::resolve_dir;
+use moss_platform::paths::resolve_dir;
 
 /// The media folder setting.
 pub const MEDIA_DIR_KEY: &str = "KOWNIP_MEDIA_DIR";

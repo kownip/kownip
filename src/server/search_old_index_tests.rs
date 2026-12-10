@@ -1,4 +1,6 @@
-//! Search after upgrading the index of an older server.
+//! Search after upgrading the index of an older server, with the admin
+//! site's search box beside it (moss-admin sits below moss-search, so the
+//! test lives here).
 //!
 //! `tests/fixtures/go-index/moss.db` was created by the Go server that moss
 //! replaced. The test copies it, lets moss rebuild the search index from the
@@ -14,13 +16,13 @@ use http::Method;
 use http_body_util::BodyExt as _;
 use tower::ServiceExt as _;
 
-use super::{Handler, Index};
 use moss_platform::api;
 use moss_platform::db;
+use moss_search::{Handler, Index};
 
 const FIXTURE_DB: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/../../tests/fixtures/go-index/moss.db"
+    "/tests/fixtures/go-index/moss.db"
 );
 
 const QUERIES: [&str; 8] = [
@@ -90,7 +92,7 @@ fn router(db: &db::Db) -> axum::routing::Router {
             page: s.page.to_string(),
         })
         .collect();
-    let titles = Arc::clone(&store) as Arc<dyn crate::Titles>;
+    let titles = Arc::clone(&store) as Arc<dyn moss_search::Titles>;
     let handler = Arc::new(
         Handler::new(Arc::clone(&index))
             .with_titles(titles)
@@ -159,7 +161,7 @@ async fn answers_after_an_index_upgrade_match_the_checked_in_file() {
     }
     let text = serde_json::to_string_pretty(&answers).expect("json");
     moss_platform::golden::check(
-        concat!(env!("CARGO_MANIFEST_DIR"), "/../.."),
+        env!("CARGO_MANIFEST_DIR"),
         "search-answers.json",
         &format!("{text}\n"),
     );

@@ -14,7 +14,7 @@ use serde_json::{json, Value};
 use super::http::Handler;
 use super::service::{Applier, HardwareSettings, Options, Service, Stored};
 use super::store::Store;
-use super::workdir::{LibraryRoots, WORK_DIR_KEY};
+use super::workdir::WORK_DIR_KEY;
 use super::Error;
 use moss_platform::api::{self, Failure};
 use moss_platform::config::BoxFuture;
@@ -22,6 +22,7 @@ use moss_platform::config::{Config, Resolved, SettingValue, Source};
 use moss_platform::db::dbtest;
 use moss_platform::identity;
 use moss_platform::logging::Level;
+use moss_platform::paths::LibraryRoots;
 use moss_platform::secrets::Secret;
 use moss_platform::timestamp::{Duration, HOUR, MINUTE};
 
@@ -702,7 +703,7 @@ struct FakeLibraries {
 }
 
 impl LibraryRoots for FakeLibraries {
-    fn root_paths(&self) -> crate::settings::workdir::BoxFuture<'_, Result<Vec<String>, String>> {
+    fn root_paths(&self) -> moss_platform::paths::BoxFuture<'_, Result<Vec<String>, String>> {
         let roots = self.roots.clone();
         Box::pin(async move { Ok(roots) })
     }

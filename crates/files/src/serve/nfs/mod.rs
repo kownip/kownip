@@ -31,13 +31,13 @@ use tokio_util::sync::CancellationToken;
 
 use crate::core::keys::Keys;
 use crate::jobs::mount::{self, MountBackend, Needs, Supervisor, Target};
-use moss_admin::settings::workdir::LibraryRoots;
 use moss_catalog::Store;
 use moss_platform::changes::Hook;
 use moss_platform::config::nfs::{DEFAULT_PORT, ENABLED_KEY, MOUNT_KEY_KEY, PATH_KEY, PORT_KEY};
 use moss_platform::config::BoxFuture;
 use moss_platform::config::{Config, Resolved, SettingValue};
 use moss_platform::identity;
+use moss_platform::paths::LibraryRoots;
 use moss_platform::schedules::{ListenerStatus, Registry};
 use moss_platform::timer::{First, Timer, When};
 use moss_playback::mediabytes::Counter;

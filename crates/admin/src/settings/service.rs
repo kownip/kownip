@@ -15,8 +15,9 @@ use moss_platform::secrets::Secret;
 use moss_platform::timestamp::Duration;
 
 use super::mediadir::{check_media_dir, MEDIA_DIR_KEY};
-use super::workdir::{canonical_dir, prepare_work_dir, same_path, LibraryRoots, WORK_DIR_KEY};
+use super::workdir::{prepare_work_dir, WORK_DIR_KEY};
 use super::Error;
+use moss_platform::paths::{canonical_dir, same_path, LibraryRoots};
 
 /// Reads an environment variable, as `os.LookupEnv` does.
 pub type LookupEnv = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
