@@ -108,6 +108,24 @@ pages .strm export, WebDAV and Local mount) use one set of parts from `packages/
 - These preferences live in this browser only: `localStorage` under `kow.prefs`, handled by
   `apps/app/src/admin/prefs.ts`; the Advanced switch is under `kow.settings.advanced`.
 
+### Sign-in providers (Settings → Sign-in)
+
+The Sign-in tab ends with a **Sign-in providers** section (`pages/SignInProviders.tsx`): the outside OpenID Connect
+providers (Pocket ID, Authelia, Authentik) as `SettingsCard`s in a `ul.settings-cards` grid, in button order, then an
+`AddCard`. A card shows On or Off, the issuer host, the new-account rule, the linked accounts, the accounts that wait
+for approval, and the last check failure in plain words. With no public URL a warning links to that setting.
+
+- The dialog (`components/SignInProviderModal.tsx`) is a centred `Drawer variant="modal"` with `ModalForm` groups:
+  Provider (label, issuer, On), Client (redirect URI with Copy, client ID, write-only client secret, scopes), New
+  accounts (Refuse, Wait for approval, Allow all, and roles for the accounts it makes), Connection security (Allow
+  plain http with its warning, CA certificate). A new provider is saved off first. The dialog then stays open on it,
+  so the redirect URI can be copied. Test connection uses the saved settings.
+- Refusals: `invalid_provider_field` on `details.field`, `provider_label_taken` on the label, `issuer_taken` and
+  `issuer_has_links` on the issuer, `public_url_required` and `signin_provider_unreachable` (with `details.class` in
+  words, `unreachableText`) above the buttons. Delete answers 409 `provider_has_dependents`: a second confirm offers
+  "Remove links too" (`?dependents=remove`).
+- Pure logic is in `signInProvidersModel.ts`.
+
 ### Time and schedule inputs
 
 - A `duration` setting uses `DurationInput` (a whole number and a unit). A `schedule` setting, and a
@@ -579,7 +597,7 @@ tooltip shows while it is narrow (persisted as `kow.rail`).
   most people leave alone, and a grid of `columns` (2 by default) that drops to one column when the group is under
   480px wide (a container query). `Field` puts the label above the control and ties the hint and error to it
   (`aria-describedby`, `aria-invalid`); `wide` spans every column. `ToggleList` and `ToggleRow` are on/off settings as one
-  inset list (`Switch` with its `hint`). `FactList` and `FactRow` show values that cannot change in the dialog (a kind or
+  inset list (`Switch` with its `hint`). A `textarea` in a `Field` gets the field box; `data-mono` sets it in the monospace font (a PEM certificate). `FactList` and `FactRow` show values that cannot change in the dialog (a kind or
   root path fixed at creation) as the same inset list, a `dl` with the name before each value. Use them in place of a
   read-only input. `path` sets a file path in the monospace font, and it wraps only after a slash. `FormNotice` is a status line (positive, negative, warning); in the footer it
   takes a row above the buttons. A `FormRow` with `stacked` (label above) fits in a group and gets the same field box;
