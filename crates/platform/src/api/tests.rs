@@ -45,16 +45,16 @@ async fn writes_the_error_body() {
         },
         Case {
             name: "bad request",
-            failure: Failure::Api(bad_request(ErrorCode::InvalidName, "name is empty")),
+            failure: Failure::Api(bad_request(codes::INVALID_NAME, "name is empty")),
             want_status: StatusCode::BAD_REQUEST,
             want_code: "invalid_name",
             want_message: "name is empty",
         },
         Case {
             name: "conflict",
-            failure: Failure::Api(conflict(ErrorCode::AlreadyRunning, "busy")),
+            failure: Failure::Api(conflict(codes::EXPORT_OFF, "busy")),
             want_status: StatusCode::CONFLICT,
-            want_code: "already_running",
+            want_code: "export_off",
             want_message: "busy",
         },
         // Go wraps an *Error in errors.Join and errors.As unwraps it; in Rust
@@ -126,7 +126,7 @@ async fn a_value_that_does_not_encode_is_an_internal_error() {
 async fn write_error_details() {
     let details = serde_json::json!({"job": "abc"});
     let response = write_error(Failure::Api(
-        conflict(ErrorCode::AlreadyRunning, "busy").with_details(details),
+        conflict(codes::EXPORT_OFF, "busy").with_details(details),
     ));
     let (_, _, got) = decode_error_body(&body_bytes(response).await);
     assert_eq!(got, Some(serde_json::json!({"job": "abc"})));
@@ -294,7 +294,7 @@ async fn decodes_json_bodies() {
 fn validation_details_shape() {
     let error = Invalid::new("limit", Expected::Integer, Got::OutOfRange)
         .range(1, 200)
-        .error(ErrorCode::InvalidLimit, "limit must be between 1 and 200");
+        .error(codes::INVALID_LIMIT, "limit must be between 1 and 200");
     assert_eq!(error.status, StatusCode::BAD_REQUEST);
     let details: Value = serde_json::from_str(error.details.as_ref().unwrap().get()).unwrap();
     // Keys in this order, and no value echoed back.
@@ -306,7 +306,7 @@ fn validation_details_shape() {
 
     let error = Invalid::new("kind", Expected::OneOf, Got::Unknown)
         .allowed(["movie", "series"])
-        .error(ErrorCode::InvalidKind, "kind must be movie or series");
+        .error(codes::INVALID_KIND, "kind must be movie or series");
     assert_eq!(
         error.details.as_ref().unwrap().get(),
         r#"{"field":"kind","expected":"one_of","got_kind":"unknown","allowed":["movie","series"]}"#
@@ -314,8 +314,7 @@ fn validation_details_shape() {
 
     // A long field name (a client's unknown key) is cut.
     let long = "k".repeat(500);
-    let error =
-        Invalid::new(long, Expected::Object, Got::Unknown).error(ErrorCode::InvalidJson, "x");
+    let error = Invalid::new(long, Expected::Object, Got::Unknown).error(codes::INVALID_JSON, "x");
     let details: Value = serde_json::from_str(error.details.as_ref().unwrap().get()).unwrap();
     assert_eq!(details["field"].as_str().unwrap().chars().count(), 64);
 
@@ -374,24 +373,6 @@ async fn mux_routes_are_sorted_and_serve() {
     assert_eq!(response.status(), 200);
 }
 
-#[test]
-fn error_codes_are_unique_slugs() {
-    let mut seen = std::collections::HashSet::new();
-    for code in ErrorCode::ALL {
-        let slug = code.as_str();
-        assert!(seen.insert(slug), "{slug} is registered twice");
-        assert!(
-            !slug.is_empty() && slug.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'),
-            "{slug} is not a lowercase slug"
-        );
-        assert!(
-            code.status().is_client_error() || code.status().is_server_error(),
-            "{slug} has a non-error status"
-        );
-        assert!(!code.meaning().is_empty(), "{slug} has no meaning");
-    }
-}
-
 #[tokio::test]
 async fn not_found_names_the_resource() {
     let response = write_error(Failure::Api(not_found(
@@ -417,7 +398,7 @@ async fn not_found_names_the_resource() {
 #[tokio::test]
 async fn error_body_carries_the_request_id() {
     // Outside a request there is no id, so the body has none.
-    let response = write_error(Failure::Api(bad_request(ErrorCode::InvalidName, "x")));
+    let response = write_error(Failure::Api(bad_request(codes::INVALID_NAME, "x")));
     let value: Value = serde_json::from_slice(&body_bytes(response).await).unwrap();
     assert!(value["error"].get("request_id").is_none(), "{value}");
 
@@ -427,7 +408,7 @@ async fn error_body_carries_the_request_id() {
         addr: None,
     };
     for failure in [
-        Failure::Api(bad_request(ErrorCode::InvalidName, "x")),
+        Failure::Api(bad_request(codes::INVALID_NAME, "x")),
         Failure::internal(std::io::Error::other("boom")),
     ] {
         let response = requestid::scope(ids.clone(), async { write_error(failure) }).await;

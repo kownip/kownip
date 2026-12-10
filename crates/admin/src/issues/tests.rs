@@ -250,7 +250,7 @@ async fn a_user_cannot_send_for_someone_elses_request_but_an_admin_can() {
             .await
             .expect_err("not hers"),
     );
-    assert_eq!(error.code, ErrorCode::NotFound);
+    assert_eq!(error.code, api::codes::NOT_FOUND);
     assert_eq!(details(&error)["resource"], "request");
     let error = api_error(
         env.svc
@@ -258,7 +258,7 @@ async fn a_user_cannot_send_for_someone_elses_request_but_an_admin_can() {
             .await
             .expect_err("unknown"),
     );
-    assert_eq!(error.code, ErrorCode::NotFound);
+    assert_eq!(error.code, api::codes::NOT_FOUND);
     let sent = env
         .svc
         .send(&env.admin, body("req-b", ""))
@@ -284,7 +284,7 @@ async fn bad_input_is_refused_with_details() {
             .await
             .expect_err("long"),
     );
-    assert_eq!(error.code, ErrorCode::InvalidNote);
+    assert_eq!(error.code, crate::codes::INVALID_NOTE);
     assert_eq!(details(&error)["max"], MAX_NOTE_CHARS);
     let error = api_error(
         env.svc
@@ -292,11 +292,11 @@ async fn bad_input_is_refused_with_details() {
             .await
             .expect_err("id"),
     );
-    assert_eq!(error.code, ErrorCode::InvalidId);
+    assert_eq!(error.code, moss_catalog::codes::INVALID_ID);
     let mut bad = body("req-a", "");
     bad.client.as_mut().expect("client").user_agent = Some("x".repeat(400));
     let error = api_error(env.svc.send(&env.alice, bad).await.expect_err("client"));
-    assert_eq!(error.code, ErrorCode::InvalidClient);
+    assert_eq!(error.code, crate::codes::INVALID_CLIENT);
     assert_eq!(details(&error)["field"], "client.user_agent");
 }
 
@@ -315,7 +315,7 @@ async fn sends_are_rate_limited_per_user() {
             .await
             .expect_err("limited"),
     );
-    assert_eq!(error.code, ErrorCode::RateLimited);
+    assert_eq!(error.code, api::codes::RATE_LIMITED);
     let wait = error.retry_after.expect("retry after");
     assert!(wait > 0 && wait <= RATE_WINDOW_MS / 1000, "{wait}");
     // Another user has their own budget.
@@ -397,7 +397,7 @@ async fn the_list_is_capped_and_resolved_issues_make_room() {
             .await
             .expect_err("full"),
     );
-    assert_eq!(error.code, ErrorCode::IssuesFull);
+    assert_eq!(error.code, crate::codes::ISSUES_FULL);
 }
 
 #[tokio::test]

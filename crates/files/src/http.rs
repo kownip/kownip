@@ -15,7 +15,7 @@ use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use crate::keys::{AccessKey, CreateError, Keys};
-use moss_platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Level};
+use moss_platform::api::{self, Expected, Failure, Got, Invalid, Level};
 use moss_platform::db;
 use moss_platform::identity;
 use moss_platform::timestamp::Timestamp;
@@ -62,14 +62,14 @@ async fn create(State(h): State<Arc<Handler>>, request: Request) -> Result<Respo
     if name.is_empty() {
         return Err(Invalid::new("name", Expected::String, Got::Missing)
             .range(1, MAX_NAME as i64)
-            .error(ErrorCode::InvalidName, "name is empty")
+            .error(api::codes::INVALID_NAME, "name is empty")
             .into());
     }
     if name.chars().count() > MAX_NAME {
         return Err(Invalid::new("name", Expected::String, Got::TooLong)
             .range(1, MAX_NAME as i64)
             .error(
-                ErrorCode::InvalidName,
+                api::codes::INVALID_NAME,
                 format!("name is longer than {MAX_NAME} characters"),
             )
             .into());
@@ -78,7 +78,7 @@ async fn create(State(h): State<Arc<Handler>>, request: Request) -> Result<Respo
         Ok(created) => created,
         Err(CreateError::UnknownUser) => {
             return Err(Invalid::new("user_id", Expected::String, Got::Unknown)
-                .error(ErrorCode::InvalidUser, "no user has this id")
+                .error(api::codes::INVALID_USER, "no user has this id")
                 .into())
         }
         Err(CreateError::Db(e)) => return Err(db_failure(e)),

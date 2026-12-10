@@ -255,7 +255,7 @@ fn map_error(taken: (ErrorCode, &'static str)) -> impl Fn(Error) -> Failure {
     move |error| {
         match error {
         Error::Taken => api::conflict(taken.0, taken.1)
-            .with_details(json!({ "field": if taken.0 == ErrorCode::PathMappingTaken { "remote_path" } else { "name" } }))
+            .with_details(json!({ "field": if taken.0 == crate::codes::PATH_MAPPING_TAKEN { "remote_path" } else { "name" } }))
             .into(),
         other => Failure::internal(other),
     }
@@ -263,15 +263,15 @@ fn map_error(taken: (ErrorCode, &'static str)) -> impl Fn(Error) -> Failure {
 }
 
 const INDEXER_TAKEN: (ErrorCode, &str) = (
-    ErrorCode::IndexerNameTaken,
+    crate::codes::INDEXER_NAME_TAKEN,
     "another indexer already has that name",
 );
 const CLIENT_TAKEN: (ErrorCode, &str) = (
-    ErrorCode::DownloadClientNameTaken,
+    crate::codes::DOWNLOAD_CLIENT_NAME_TAKEN,
     "another download client already has that name",
 );
 const MAPPING_TAKEN: (ErrorCode, &str) = (
-    ErrorCode::PathMappingTaken,
+    crate::codes::PATH_MAPPING_TAKEN,
     "another mapping already has that host and remote folder",
 );
 
@@ -326,7 +326,7 @@ impl Dependents {
                     api::Invalid::new("dependents", api::Expected::OneOf, api::Got::Unknown)
                         .allowed(Self::ALLOWED)
                         .error(
-                            ErrorCode::InvalidDependents,
+                            crate::codes::INVALID_DEPENDENTS,
                             "dependents must be keep or redownload",
                         )
                         .into(),
@@ -631,7 +631,7 @@ impl Handler {
                 api::Expected::String,
                 api::Got::Invalid,
             )
-            .error(ErrorCode::InvalidIndexer, message)
+            .error(moss_acquisition::codes::INVALID_INDEXER, message)
             .into()
         };
         match self.store.get_client(client_id).await {
@@ -672,7 +672,7 @@ impl Handler {
         }
         match choice {
             None => Err(api::conflict(
-                ErrorCode::ClientHasDependents,
+                crate::codes::CLIENT_HAS_DEPENDENTS,
                 format!(
                     "{} library files stream from this download client; \
                      set dependents to keep or redownload",
@@ -1077,7 +1077,7 @@ async fn client_items(
     let items: Vec<DownloadItem> = client.items().await.map_err(|e| {
         let problem = client_problem(&e);
         Failure::from(
-            api::Error::new(ErrorCode::DownloadClientError, problem.message.clone())
+            api::Error::new(crate::codes::DOWNLOAD_CLIENT_ERROR, problem.message.clone())
                 .with_details(json!({ "reason": problem.code })),
         )
     })?;
@@ -1246,7 +1246,10 @@ async fn put_library_profile(
     if profile.is_empty() {
         return Err(
             api::Invalid::new("profile_id", api::Expected::String, api::Got::Missing)
-                .error(ErrorCode::InvalidRequest, "profile_id is required")
+                .error(
+                    moss_acquisition::codes::INVALID_REQUEST,
+                    "profile_id is required",
+                )
                 .into(),
         );
     }

@@ -803,7 +803,7 @@ fn kind_error<const N: usize>(keys: [&'static str; N], got: &str) -> api::Error 
     Invalid::new("kind", Expected::OneOf, got_kind)
         .allowed(keys)
         .error(
-            ErrorCode::InvalidKind,
+            api::codes::INVALID_KIND,
             format!("kind must be one of {}", keys.join(", ")),
         )
 }
@@ -811,7 +811,7 @@ fn kind_error<const N: usize>(keys: [&'static str; N], got: &str) -> api::Error 
 impl IndexerInput {
     /// The checked settings and the secret (`None`: keep the stored one).
     pub fn check(&self) -> Result<(IndexerSettings, Option<Secret>), api::Error> {
-        const CODE: ErrorCode = ErrorCode::InvalidIndexer;
+        const CODE: ErrorCode = crate::codes::INVALID_INDEXER;
         let name = text(CODE, "name", &self.name, MAX_NAME, true)?;
         let kind = IndexerKind::from_key(self.kind.trim())
             .ok_or_else(|| kind_error(IndexerKind::ALL.map(IndexerKind::key), &self.kind))?;
@@ -954,7 +954,7 @@ impl IndexerInput {
 impl ClientInput {
     /// The checked settings and the secret (`None`: keep the stored one).
     pub fn check(&self) -> Result<(ClientSettings, Option<Secret>), api::Error> {
-        const CODE: ErrorCode = ErrorCode::InvalidDownloadClient;
+        const CODE: ErrorCode = crate::codes::INVALID_DOWNLOAD_CLIENT;
         let name = text(CODE, "name", &self.name, MAX_NAME, true)?;
         let kind = ClientKind::from_key(self.kind.trim())
             .ok_or_else(|| kind_error(ClientKind::ALL.map(ClientKind::key), &self.kind))?;
@@ -1177,7 +1177,7 @@ impl ClientInput {
 impl MappingSettings {
     /// The checked, trimmed mapping.
     pub fn check(&self) -> Result<MappingSettings, api::Error> {
-        const CODE: ErrorCode = ErrorCode::InvalidPathMapping;
+        const CODE: ErrorCode = crate::codes::INVALID_PATH_MAPPING;
         let host = text(CODE, "host", &self.host, 253, true)?;
         let remote_path = text(CODE, "remote_path", &self.remote_path, MAX_TEXT, true)?;
         let local_path = text(CODE, "local_path", &self.local_path, MAX_TEXT, true)?;

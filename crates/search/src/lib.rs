@@ -10,6 +10,7 @@
 #![deny(unsafe_code)]
 
 pub mod categories;
+pub mod codes;
 pub mod http;
 pub mod normalize;
 pub mod online;

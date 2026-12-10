@@ -632,10 +632,33 @@ fn the_folder_is_stored_canonical() {
         }
         assert_eq!(check_dir(&raw, &[], ""), Ok(want.clone()), "{raw}");
     }
+}
+
+/// The keys here are copies of the settings registry's: each names the
+/// setting it says, and the prefix takes exactly the export's settings.
+#[test]
+fn the_setting_keys_are_the_registrys() {
+    let named = [
+        (ENABLED_KEY, "admin.settings.export.strm.enabled"),
+        (DIR_KEY, "admin.settings.export.strm.dir"),
+        (KEY_KEY, "admin.settings.export.strm.key"),
+        (BASE_URL_KEY, "admin.settings.export.strm.base_url"),
+        (FILES_KEY, "admin.settings.export.strm.files"),
+        (PUBLIC_URL_KEY, "admin.settings.server.public_url"),
+    ];
+    let registry = moss_platform::config::settings::settings();
+    for (key, name) in named {
+        let setting = registry.iter().find(|s| s.key == key);
+        assert_eq!(setting.map(|s| s.name.as_str()), Some(name), "{key}");
+    }
+    let prefixed: Vec<&str> = registry
+        .iter()
+        .map(|s| s.key.as_str())
+        .filter(|key| key.starts_with(KEY_PREFIX))
+        .collect();
     assert_eq!(
-        moss_admin::settings::service::EXPORT_DIR_KEY,
-        DIR_KEY,
-        "the settings service names the export folder by another key"
+        prefixed,
+        [ENABLED_KEY, DIR_KEY, KEY_KEY, BASE_URL_KEY, FILES_KEY]
     );
 }
 

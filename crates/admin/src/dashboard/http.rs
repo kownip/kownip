@@ -460,7 +460,7 @@ pub fn parse_count(query: &Query, name: &str) -> Result<usize, Failure> {
         api::Invalid::new(name.to_string(), api::Expected::Integer, got)
             .range(0, MAX_COUNT)
             .error(
-                api::ErrorCode::InvalidLimit,
+                api::codes::INVALID_LIMIT,
                 format!("{name} must be between 0 and {MAX_COUNT}"),
             )
     };

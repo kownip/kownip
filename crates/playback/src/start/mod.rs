@@ -291,7 +291,7 @@ pub trait Sources: Send + Sync {
 /// The answer to a file whose source is not available.
 fn source_unavailable(file_id: &str, why: moss_vodengine::storage::stream::Unavailable) -> Failure {
     api::error(
-        api::ErrorCode::SourceUnavailable,
+        crate::codes::SOURCE_UNAVAILABLE,
         format!("file {file_id}: {}", why.message()),
     )
     .with_details(serde_json::json!({ "reason": why.reason() }))
@@ -849,7 +849,7 @@ impl Handler {
                 // so it never runs without a waiter.
                 prober.probe_in_background(&file.id, self.probe_hand_off).await;
                 return Err(api::error(
-                    api::ErrorCode::Preparing,
+                    crate::codes::PREPARING,
                     format!("file {} is being prepared; retry shortly", file.id),
                 )
                 .with_retry_after(PREPARING_RETRY_AFTER)
@@ -865,7 +865,7 @@ impl Handler {
             Err(e) => {
                 tracing::warn!(file = %file.id, error = %e, "start: probe failed");
                 Err(api::error(
-                    api::ErrorCode::ProbeFailed,
+                    crate::codes::PROBE_FAILED,
                     format!("failed to probe file {}", file.id),
                 )
                 .into())
@@ -873,7 +873,7 @@ impl Handler {
             Ok(_) => {
                 tracing::warn!(file = %file.id, "start: probe failed: the file changed or went away");
                 Err(api::error(
-                    api::ErrorCode::ProbeFailed,
+                    crate::codes::PROBE_FAILED,
                     format!("failed to probe file {}", file.id),
                 )
                 .into())
@@ -898,22 +898,22 @@ async fn start(
     let Some(profile) = body.profile.take() else {
         return Err(
             api::Invalid::new("profile", api::Expected::Object, api::Got::Missing)
-                .error(api::ErrorCode::InvalidProfile, "profile is required")
+                .error(crate::codes::INVALID_PROFILE, "profile is required")
                 .into(),
         );
     };
     profile.validate().map_err(|e| {
         api::Invalid::new("profile", api::Expected::Object, api::Got::Invalid)
-            .error(api::ErrorCode::InvalidProfile, e.to_string())
+            .error(crate::codes::INVALID_PROFILE, e.to_string())
     })?;
     body.preferences.validate().map_err(|e| {
         api::Invalid::new("preferences", api::Expected::Object, api::Got::Invalid)
-            .error(api::ErrorCode::InvalidPreferences, e.to_string())
+            .error(crate::codes::INVALID_PREFERENCES, e.to_string())
     })?;
     let quality = selection::parse_quality(&body.quality).map_err(|e| {
         api::Invalid::new("quality", api::Expected::OneOf, api::Got::Unknown)
             .allowed(["original", "1080p", "720p", "480p"])
-            .error(api::ErrorCode::InvalidQuality, e.to_string())
+            .error(crate::codes::INVALID_QUALITY, e.to_string())
     })?;
     let mut burn = 0;
     if let Some(requested) = body.burn_subtitle {
@@ -926,7 +926,7 @@ async fn start(
             )
             .min(1)
             .error(
-                api::ErrorCode::InvalidSubtitle,
+                crate::codes::INVALID_SUBTITLE,
                 "burn_subtitle must be a subtitle track number",
             )
             .into());
@@ -942,7 +942,7 @@ async fn start(
             return Err(api::Invalid::new("subtitle_track", api::Expected::Integer, got)
                 .min(1)
                 .error(
-                    api::ErrorCode::InvalidSubtitle,
+                    crate::codes::INVALID_SUBTITLE,
                     "subtitle_track must be a subtitle track number and cannot be combined with burn_subtitle",
                 )
                 .into());
@@ -956,7 +956,7 @@ async fn start(
             api::Invalid::new("client_name", api::Expected::String, api::Got::TooLong)
                 .max(MAX_CLIENT_NAME)
                 .error(
-                    api::ErrorCode::InvalidClientName,
+                    crate::codes::INVALID_CLIENT_NAME,
                     format!("client_name must be at most {MAX_CLIENT_NAME} characters"),
                 )
                 .into(),
@@ -994,7 +994,7 @@ async fn start(
     }
     if item.files.is_empty() {
         return Err(api::conflict(
-            api::ErrorCode::NoPlayableFile,
+            crate::codes::NO_PLAYABLE_FILE,
             format!("{} has no files", kind_name(&item.owner_kind)),
         )
         .into());
@@ -1068,7 +1068,7 @@ async fn start(
                 api::Expected::Integer,
                 api::Got::Invalid,
             )
-            .error(api::ErrorCode::InvalidSubtitle, e)
+            .error(crate::codes::INVALID_SUBTITLE, e)
             .into());
         }
         Err(selection::Error::CannotPlay(e)) => return Err(cannot_play(&e).into()),
@@ -1297,7 +1297,7 @@ async fn segments(
     }
     if item.files.is_empty() {
         return Err(api::conflict(
-            api::ErrorCode::NoPlayableFile,
+            crate::codes::NO_PLAYABLE_FILE,
             format!("{} has no files", kind_name(&item.owner_kind)),
         )
         .into());
@@ -1452,7 +1452,7 @@ pub fn choose_file(
             }
             if !probed(file) && !probeable {
                 return Err(api::conflict(
-                    api::ErrorCode::NotProbed,
+                    moss_metadata::codes::NOT_PROBED,
                     format!("file {} has not been probed", file.id),
                 )
                 .into());
@@ -1460,7 +1460,7 @@ pub fn choose_file(
             return Ok(file.clone());
         }
         return Err(api::error(
-            api::ErrorCode::FileNotFound,
+            crate::codes::FILE_NOT_FOUND,
             format!("file {file_id} not found"),
         )
         .into());
@@ -1490,12 +1490,14 @@ pub fn choose_file(
         return Ok(file.clone());
     }
     if !probeable {
-        return Err(api::conflict(api::ErrorCode::NotProbed, "no file has been probed").into());
+        return Err(
+            api::conflict(moss_metadata::codes::NOT_PROBED, "no file has been probed").into(),
+        );
     }
     if let Some(file) = plain_unprobed.or(first_unprobed) {
         return Ok(file.clone());
     }
-    Err(api::conflict(api::ErrorCode::NotProbed, "no file has been probed").into())
+    Err(api::conflict(moss_metadata::codes::NOT_PROBED, "no file has been probed").into())
 }
 
 /// Whether the file has usable probe data. `media_info` is stored as JSON, so a
@@ -1620,7 +1622,7 @@ fn cannot_play(cannot: &selection::CannotPlayError) -> Error {
     } else {
         cannot.message.clone()
     };
-    api::error(api::ErrorCode::CannotPlay, message).with_details(CannotPlayDetails {
+    api::error(crate::codes::CANNOT_PLAY, message).with_details(CannotPlayDetails {
         reasons: &cannot.reasons,
     })
 }
@@ -1634,7 +1636,7 @@ fn transcode_busy(retry_after: Duration) -> Error {
     if seconds < 1 {
         seconds = 1;
     }
-    api::error(api::ErrorCode::TranscodeBusy, "transcoding is at capacity")
+    api::error(crate::codes::TRANSCODE_BUSY, "transcoding is at capacity")
         .with_retry_after(seconds)
         .with_details(serde_json::json!({ "retry_after_s": seconds }))
 }

@@ -13,7 +13,7 @@ use super::{client_problem, Handler};
 use moss_acquisition::grab::{protocol_key, GrabError, GrabRecord, GrabRequest};
 use moss_acquisition::import::Target;
 use moss_acquisition::search::MatchedFormat;
-use moss_platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid};
+use moss_platform::api::{self, Expected, Failure, Got, Invalid};
 use moss_platform::timestamp::Timestamp;
 use moss_release::{Protocol, LANGUAGES};
 
@@ -71,7 +71,7 @@ const MAX_FORMAT_NAME: usize = 200;
 pub(crate) fn grab_failure(e: GrabError, protocol: Protocol) -> Failure {
     match e {
         GrabError::NoClient(p) => api::conflict(
-            ErrorCode::NoDownloadClient,
+            crate::codes::NO_DOWNLOAD_CLIENT,
             format!(
                 "no enabled download client takes {} releases",
                 protocol_key(p)
@@ -80,7 +80,7 @@ pub(crate) fn grab_failure(e: GrabError, protocol: Protocol) -> Failure {
         .with_details(json!({ "protocol": protocol_key(p) }))
         .into(),
         GrabError::NoTaggedClient(p) => api::conflict(
-            ErrorCode::NoDownloadClient,
+            crate::codes::NO_DOWNLOAD_CLIENT,
             format!(
                 "no enabled download client for {} releases matches the title's tags",
                 protocol_key(p)
@@ -89,20 +89,24 @@ pub(crate) fn grab_failure(e: GrabError, protocol: Protocol) -> Failure {
         .with_details(json!({ "protocol": protocol_key(p), "reason": "tags" }))
         .into(),
         e @ GrabError::Limited { until, .. } => {
-            api::conflict(ErrorCode::IndexerLimitReached, e.to_string())
+            api::conflict(crate::codes::INDEXER_LIMIT_REACHED, e.to_string())
                 .with_details(json!({ "until": until }))
                 .into()
         }
-        e @ GrabError::PinnedClient(_) => api::conflict(ErrorCode::NoDownloadClient, e.to_string())
-            .with_details(json!({ "protocol": protocol_key(protocol), "reason": "indexer_client" }))
-            .into(),
+        e @ GrabError::PinnedClient(_) => {
+            api::conflict(crate::codes::NO_DOWNLOAD_CLIENT, e.to_string())
+                .with_details(
+                    json!({ "protocol": protocol_key(protocol), "reason": "indexer_client" }),
+                )
+                .into()
+        }
         GrabError::BadRelease(m) => invalid("download_url", Got::Invalid, &m),
-        e @ GrabError::Fetch(_) => api::Error::new(ErrorCode::IndexerError, e.to_string())
+        e @ GrabError::Fetch(_) => api::Error::new(crate::codes::INDEXER_ERROR, e.to_string())
             .with_details(json!({ "reason": "fetch" }))
             .into(),
         GrabError::Client(e) => {
             let problem = client_problem(&e);
-            api::Error::new(ErrorCode::DownloadClientError, problem.message.clone())
+            api::Error::new(crate::codes::DOWNLOAD_CLIENT_ERROR, problem.message.clone())
                 .with_details(json!({ "reason": problem.code }))
                 .into()
         }
@@ -111,7 +115,7 @@ pub(crate) fn grab_failure(e: GrabError, protocol: Protocol) -> Failure {
                 unreachable!()
             };
             api::conflict(
-                ErrorCode::GrabExists,
+                crate::codes::GRAB_EXISTS,
                 "the release is already being downloaded",
             )
             .with_details(json!({ "grab_id": grab_id }))
@@ -177,7 +181,7 @@ pub(crate) fn grab_view(g: &GrabRecord) -> GrabView<'_> {
 
 fn invalid(field: &'static str, got: Got, message: &str) -> Failure {
     Invalid::new(field, Expected::String, got)
-        .error(ErrorCode::InvalidGrab, message)
+        .error(crate::codes::INVALID_GRAB, message)
         .into()
 }
 
@@ -209,7 +213,10 @@ impl GrabBody {
                 };
                 return Err(Invalid::new("protocol", Expected::OneOf, got)
                     .allowed(["usenet", "torrent"])
-                    .error(ErrorCode::InvalidGrab, "protocol must be usenet or torrent")
+                    .error(
+                        crate::codes::INVALID_GRAB,
+                        "protocol must be usenet or torrent",
+                    )
                     .into());
             }
         };
@@ -248,8 +255,10 @@ impl GrabBody {
             Some(raw) => {
                 let target: Target = serde_json::from_value(raw).map_err(|e| {
                     Failure::from(
-                        Invalid::new("target", Expected::Object, Got::Invalid)
-                            .error(ErrorCode::InvalidGrab, format!("target is not valid: {e}")),
+                        Invalid::new("target", Expected::Object, Got::Invalid).error(
+                            crate::codes::INVALID_GRAB,
+                            format!("target is not valid: {e}"),
+                        ),
                     )
                 })?;
                 if target.library_id().trim().is_empty() {
@@ -262,7 +271,7 @@ impl GrabBody {
             return Err(Invalid::new("custom_formats", Expected::List, Got::TooLong)
                 .max(MAX_FORMATS)
                 .error(
-                    ErrorCode::InvalidGrab,
+                    crate::codes::INVALID_GRAB,
                     format!("custom_formats has at most {MAX_FORMATS} items"),
                 )
                 .into());
@@ -293,7 +302,7 @@ impl GrabBody {
             return Err(Invalid::new("languages", Expected::List, Got::TooLong)
                 .max(MAX_LANGUAGES)
                 .error(
-                    ErrorCode::InvalidGrab,
+                    crate::codes::INVALID_GRAB,
                     format!("languages has at most {MAX_LANGUAGES} items"),
                 )
                 .into());
@@ -304,7 +313,7 @@ impl GrabBody {
                 return Err(Invalid::new("languages", Expected::OneOf, Got::Unknown)
                     .allowed(LANGUAGES.iter().copied())
                     .error(
-                        ErrorCode::InvalidGrab,
+                        crate::codes::INVALID_GRAB,
                         format!("{l:?} is not a known language"),
                     )
                     .into());

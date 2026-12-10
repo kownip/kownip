@@ -25,7 +25,7 @@ use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use moss_catalog::tables::TitleTable;
-use moss_platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Level};
+use moss_platform::api::{self, Expected, Failure, Got, Invalid, Level};
 use moss_platform::db::Db;
 use moss_platform::identity::CurrentUser;
 use moss_platform::timestamp::Timestamp;
@@ -214,7 +214,7 @@ async fn set_kind(
         .collect();
     if let Err(message) = store::check_spans(&spans, duration) {
         return Err(Invalid::new("spans", Expected::List, Got::Invalid)
-            .error(ErrorCode::InvalidSegments, message)
+            .error(crate::codes::INVALID_SEGMENTS, message)
             .into());
     }
     store::set_manual(&h.db, &id, kind, &spans, &user.id)
@@ -340,7 +340,10 @@ async fn put_library(
     let Some(mode) = LibraryMode::parse(&body.mode) else {
         return Err(Invalid::new("mode", Expected::OneOf, Got::Unknown)
             .allowed(["off", "new", "all"])
-            .error(ErrorCode::InvalidSegments, "mode is not off, new or all")
+            .error(
+                crate::codes::INVALID_SEGMENTS,
+                "mode is not off, new or all",
+            )
             .into());
     };
     if body.budget_bytes.is_some_and(|b| b <= 0) {
@@ -348,7 +351,7 @@ async fn put_library(
             Invalid::new("budget_bytes", Expected::Integer, Got::OutOfRange)
                 .min(1)
                 .error(
-                    ErrorCode::InvalidSegments,
+                    crate::codes::INVALID_SEGMENTS,
                     "budget_bytes must be positive or null",
                 )
                 .into(),
@@ -408,7 +411,7 @@ async fn detect(
     let body: DetectBody = api::decode_json(request).await?;
     let Some(tasks) = &h.tasks else {
         return Err(api::conflict(
-            ErrorCode::DetectionOff,
+            crate::codes::DETECTION_OFF,
             "detection is switched off (KOWNIP_SEGMENTS_DETECT) or ffmpeg is missing",
         )
         .into());
@@ -422,7 +425,7 @@ async fn detect(
             return Err(Invalid::new("kind", Expected::OneOf, Got::Unknown)
                 .allowed(["series", "season", "movie", "file"])
                 .error(
-                    ErrorCode::InvalidKind,
+                    api::codes::INVALID_KIND,
                     "kind is not series, season, movie or file",
                 )
                 .into())
@@ -464,7 +467,7 @@ fn parse_kind(raw: &str) -> Result<Kind, Failure> {
         Invalid::new("kind", Expected::OneOf, Got::Unknown)
             .allowed(Kind::ALL.map(Kind::as_str))
             .error(
-                ErrorCode::InvalidKind,
+                api::codes::INVALID_KIND,
                 format!("unknown segment kind {raw:?}"),
             )
             .into()
@@ -473,7 +476,7 @@ fn parse_kind(raw: &str) -> Result<Kind, Failure> {
 
 fn not_probed(id: &str) -> Failure {
     api::conflict(
-        ErrorCode::NotProbed,
+        crate::codes::NOT_PROBED,
         format!("file {id} has no probed duration yet"),
     )
     .into()

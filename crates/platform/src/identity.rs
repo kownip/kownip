@@ -56,7 +56,7 @@ impl<S: Sync> OptionalFromRequestParts<S> for CurrentUser {
 
 /// The 401 for a request without a signed-in user.
 pub fn sign_in_required() -> Failure {
-    api::error(api::ErrorCode::Unauthenticated, "sign in required").into()
+    api::error(api::codes::UNAUTHENTICATED, "sign in required").into()
 }
 
 /// Stores `user` in the extensions, as `WithUser` does with a context.
@@ -105,7 +105,7 @@ pub fn signed_in_recently(extensions: &Extensions) -> bool {
 /// passkey".
 pub fn recent_sign_in_required(action: &str) -> Failure {
     api::error(
-        api::ErrorCode::RecentSignInRequired,
+        api::codes::RECENT_SIGN_IN_REQUIRED,
         format!(
             "{action} needs a sign-in in the last 10 minutes; confirm with POST /api/v1/auth/reauthenticate"
         ),

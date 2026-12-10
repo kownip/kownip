@@ -146,7 +146,7 @@ pub(super) async fn dav_needs_https(
     }
     let mut response = moss_platform::api::write_error(
         moss_platform::api::error(
-            moss_platform::api::ErrorCode::DavNeedsHttps,
+            crate::codes::DAV_NEEDS_HTTPS,
             "Use the https address for WebDAV.",
         )
         .into(),

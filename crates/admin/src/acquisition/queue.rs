@@ -28,7 +28,7 @@ use moss_acquisition::activity::{Activity, Live};
 use moss_acquisition::blocklist::Blocklist;
 use moss_acquisition::grab::{state, GrabRecord, GrabStore};
 use moss_download::ClientKind;
-use moss_platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Query};
+use moss_platform::api::{self, Expected, Failure, Got, Invalid, Query};
 use moss_platform::timestamp::Timestamp;
 
 /// Grabs per history page when no limit is given.
@@ -60,7 +60,7 @@ fn limit_error(got: Got) -> Failure {
     Invalid::new("limit", Expected::Integer, got)
         .range(1, MAX_LIMIT)
         .error(
-            ErrorCode::InvalidLimit,
+            api::codes::INVALID_LIMIT,
             format!("limit must be between 1 and {MAX_LIMIT}"),
         )
         .into()
@@ -102,7 +102,7 @@ impl Handler {
         };
         if !state::OPEN.contains(&grab.state.as_str()) {
             return Err(api::conflict(
-                ErrorCode::GrabClosed,
+                crate::codes::GRAB_CLOSED,
                 format!("the download is over; only an open download can be {verb}"),
             )
             .with_details(json!({ "state": grab.state }))
@@ -110,7 +110,7 @@ impl Handler {
         }
         let unsupported = |reason: &str| -> Failure {
             api::conflict(
-                ErrorCode::PauseUnsupported,
+                crate::codes::PAUSE_UNSUPPORTED,
                 format!("the download cannot be {verb}: {reason}"),
             )
             .into()
@@ -148,7 +148,7 @@ impl Handler {
             e => {
                 let problem = client_problem(&e);
                 Failure::from(
-                    api::Error::new(ErrorCode::DownloadClientError, problem.message)
+                    api::Error::new(crate::codes::DOWNLOAD_CLIENT_ERROR, problem.message)
                         .with_details(json!({ "reason": problem.code })),
                 )
             }
@@ -169,7 +169,7 @@ pub(super) async fn list_grabs(
                 return Err(Invalid::new("state", Expected::OneOf, Got::Unknown)
                     .allowed(state::ALL)
                     .error(
-                        ErrorCode::InvalidState,
+                        moss_acquisition::codes::INVALID_STATE,
                         format!("state must be one of {}", state::ALL.join(", ")),
                     )
                     .into());
@@ -394,7 +394,7 @@ pub(super) async fn delete_grab(
                     tracing::warn!(grab = %grab.id, error = %e, "downloads: removed, but the client could not remove the download");
                     let problem = client_problem(&e);
                     Failure::from(
-                        api::Error::new(ErrorCode::DownloadClientError, problem.message)
+                        api::Error::new(crate::codes::DOWNLOAD_CLIENT_ERROR, problem.message)
                             .with_details(json!({ "reason": problem.code })),
                     )
                 })
@@ -446,7 +446,7 @@ fn remove_refused(state: &str) -> Option<&'static str> {
 
 /// The conflict of an action the grab's state (`state`) does not allow.
 fn closed(message: &str, state: &str) -> Failure {
-    api::conflict(ErrorCode::GrabClosed, message)
+    api::conflict(crate::codes::GRAB_CLOSED, message)
         .with_details(json!({ "state": state }))
         .into()
 }

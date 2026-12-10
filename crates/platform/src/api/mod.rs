@@ -101,7 +101,7 @@ pub fn conflict(code: ErrorCode, message: impl Into<String>) -> Error {
 /// `{ "resource": <kind>, "id": <id> }`, so a client can tell which lookup
 /// failed. An empty `id` is left out.
 pub fn not_found(resource: &'static str, id: &str, message: impl Into<String>) -> Error {
-    Error::new(ErrorCode::NotFound, message).with_details(NotFoundDetails {
+    Error::new(codes::NOT_FOUND, message).with_details(NotFoundDetails {
         resource,
         id: (!id.is_empty()).then_some(id),
     })
@@ -110,7 +110,7 @@ pub fn not_found(resource: &'static str, id: &str, message: impl Into<String>) -
 /// A 404 `not_found` for a path no route serves. `details` is
 /// `{ "resource": "endpoint" }`.
 pub fn no_endpoint() -> Error {
-    Error::new(ErrorCode::NotFound, "no such endpoint").with_details(NotFoundDetails {
+    Error::new(codes::NOT_FOUND, "no such endpoint").with_details(NotFoundDetails {
         resource: "endpoint",
         id: None,
     })
@@ -221,7 +221,7 @@ pub fn write_error(failure: Failure) -> Response {
             // The response carries the cause in an extension, so the server's
             // request log can report it per request.
             internal_cause = Some(InternalCause::of(cause.as_ref()));
-            Error::new(ErrorCode::Internal, "internal error")
+            Error::new(codes::INTERNAL, "internal error")
         }
     };
     let body = ErrorBody {
@@ -376,7 +376,7 @@ pub async fn read_json_body(request: Request) -> Result<Vec<u8>, Failure> {
     let body = read_body(request.into_body()).await?;
     if !json && !is_blank(&body) {
         return Err(Failure::Api(error(
-            ErrorCode::UnsupportedMediaType,
+            codes::UNSUPPORTED_MEDIA_TYPE,
             "the request body must be sent as application/json",
         )));
     }
@@ -386,14 +386,14 @@ pub async fn read_json_body(request: Request) -> Result<Vec<u8>, Failure> {
 /// A 400 `invalid_json` for a body that does not decode. `details.field` is
 /// `"body"`.
 pub fn malformed_body(message: impl Into<String>) -> Error {
-    Invalid::new("body", Expected::Object, Got::Malformed).error(ErrorCode::InvalidJson, message)
+    Invalid::new("body", Expected::Object, Got::Malformed).error(codes::INVALID_JSON, message)
 }
 
 /// A 400 `invalid_json` for a field the body type does not have.
 /// `details.field` is its path.
 pub fn unknown_field(path: String) -> Error {
     let message = format!("invalid JSON body: unknown field {path:?}");
-    Invalid::new(path, Expected::Object, Got::Unknown).error(ErrorCode::InvalidJson, message)
+    Invalid::new(path, Expected::Object, Got::Unknown).error(codes::INVALID_JSON, message)
 }
 
 /// Reads the request body, enforcing [`MAX_BODY_BYTES`] exactly as
@@ -408,7 +408,7 @@ async fn read_body(body: Body) -> Result<Vec<u8>, Failure> {
         if let Some(data) = frame.data_ref() {
             if out.len() + data.len() > MAX_BODY_BYTES {
                 return Err(Failure::Api(error(
-                    ErrorCode::BodyTooLarge,
+                    codes::BODY_TOO_LARGE,
                     format!("request body exceeds {MAX_BODY_BYTES} bytes"),
                 )));
             }
@@ -424,7 +424,7 @@ async fn read_body(body: Body) -> Result<Vec<u8>, Failure> {
 fn body_failure(e: axum::Error) -> Failure {
     if timed_out(&e) {
         return Failure::Api(error(
-            ErrorCode::BodyTimeout,
+            codes::BODY_TIMEOUT,
             "the request body did not arrive in time",
         ));
     }

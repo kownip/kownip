@@ -139,5 +139,5 @@ impl Invalid {
 /// A 400 `invalid_cursor` for a `cursor` query value that does not decode.
 pub fn invalid_cursor() -> Error {
     Invalid::new("cursor", Expected::Cursor, Got::Malformed)
-        .error(ErrorCode::InvalidCursor, "cursor is malformed")
+        .error(super::codes::INVALID_CURSOR, "cursor is malformed")
 }

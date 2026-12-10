@@ -16,7 +16,7 @@ use super::{lookup_error, no_content, ClientSettings, Handler, CLIENT_TAKEN};
 use moss_acquisition::clients::store::Stored;
 use moss_download::engine_usenet::{self, provider_key};
 use moss_download::{fast_start, ClientKind};
-use moss_platform::api::{self, ErrorCode, Failure};
+use moss_platform::api::{self, Failure};
 
 /// The store of a client, as the stats route returns it.
 #[derive(Debug, Serialize)]
@@ -46,7 +46,7 @@ impl Handler {
         ))?;
         if stored.settings.client_kind() != ClientKind::BuiltinUsenet {
             return Err(api::conflict(
-                ErrorCode::NotUsenetClient,
+                crate::codes::NOT_USENET_CLIENT,
                 "fast start is only for the built-in Usenet client",
             )
             .into());

@@ -494,6 +494,16 @@ async fn rebuild_writes_the_files_and_reports_the_status() {
     );
 }
 
+/// The settings service (moss-admin) and the export (moss-files) each name the
+/// export's settings; neither crate depends on the other.
+#[test]
+fn the_settings_service_and_the_export_name_the_same_keys() {
+    use moss_admin::settings::service;
+    assert_eq!(service::EXPORT_PREFIX, strm::KEY_PREFIX);
+    assert_eq!(service::EXPORT_DIR_KEY, strm::DIR_KEY);
+    assert_eq!(service::PUBLIC_URL_KEY, strm::PUBLIC_URL_KEY);
+}
+
 /// Every export setting is in the spec's `ConfigPatch`, and the schedule
 /// lists its status.
 #[test]

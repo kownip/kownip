@@ -154,7 +154,7 @@ async fn put(
         return Err(
             api::Invalid::new(field, api::Expected::Integer, api::Got::Missing)
                 .error(
-                    api::ErrorCode::InvalidPosition,
+                    moss_catalog::codes::INVALID_POSITION,
                     "position_ms and duration_ms are required",
                 )
                 .into(),
@@ -171,7 +171,7 @@ async fn put(
         };
         return Err(invalid
             .error(
-                api::ErrorCode::InvalidPosition,
+                moss_catalog::codes::INVALID_POSITION,
                 "duration_ms must be positive and position_ms must be between 0 and duration_ms",
             )
             .into());
@@ -186,7 +186,7 @@ async fn put(
             .map_err(catalog_internal)?;
         if !ok {
             return Err(api::error(
-                api::ErrorCode::FileNotFound,
+                crate::codes::FILE_NOT_FOUND,
                 format!("file {:?} not found for item {id:?}", body.file_id),
             )
             .into());
@@ -262,7 +262,7 @@ async fn get(
         Ok(stored) => stored,
         Err(Error::NotFound) => {
             return Err(api::error(
-                api::ErrorCode::NoProgress,
+                crate::codes::NO_PROGRESS,
                 format!("no progress stored for item {id:?}"),
             )
             .into())
@@ -321,7 +321,7 @@ struct ProgressError(String);
 
 fn internal(error: Error) -> Failure {
     match error {
-        Error::NotFound => api::error(api::ErrorCode::NoProgress, "no progress stored").into(),
+        Error::NotFound => api::error(crate::codes::NO_PROGRESS, "no progress stored").into(),
         Error::Db(e) => Failure::internal(ProgressError(e.to_string())),
     }
 }
@@ -465,7 +465,7 @@ fn parse_limit(raw: Option<&str>) -> Result<i64, Failure> {
             api::Invalid::new("limit", api::Expected::Integer, api::Got::of_integer(raw))
                 .range(1, MAX_LIMIT)
                 .error(
-                    api::ErrorCode::InvalidLimit,
+                    api::codes::INVALID_LIMIT,
                     format!("limit must be between 1 and {MAX_LIMIT}"),
                 )
                 .into(),

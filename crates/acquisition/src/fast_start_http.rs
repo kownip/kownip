@@ -88,7 +88,7 @@ async fn warm(
     let key = (user.id, target.client.clone());
     if let Err(wait) = h.limiter.take(&key, target.per_minute as usize) {
         return Err(api::error(
-            api::ErrorCode::RateLimited,
+            api::codes::RATE_LIMITED,
             "too many warm requests, try again later",
         )
         .with_retry_after(ratelimit::retry_after_secs(wait))
@@ -124,7 +124,7 @@ fn parse_reason(raw: Option<&str>) -> Result<Reason, Failure> {
             Err(api::Invalid::new("reason", api::Expected::OneOf, got)
                 .allowed(REASONS)
                 .error(
-                    api::ErrorCode::InvalidReason,
+                    crate::codes::INVALID_REASON,
                     "reason must be \"hover\" or \"title_open\"",
                 )
                 .into())

@@ -654,7 +654,7 @@ pub(super) async fn search_online(
     if fold(&text).is_empty() {
         return Err(
             api::Invalid::new("q", api::Expected::String, api::Got::Missing)
-                .error(api::ErrorCode::InvalidQuery, "q is required")
+                .error(api::codes::INVALID_QUERY, "q is required")
                 .into(),
         );
     }
@@ -663,7 +663,7 @@ pub(super) async fn search_online(
             api::Invalid::new("q", api::Expected::String, api::Got::TooLong)
                 .max(MAX_QUERY_LEN)
                 .error(
-                    api::ErrorCode::InvalidQuery,
+                    api::codes::INVALID_QUERY,
                     format!("q must be at most {MAX_QUERY_LEN} characters"),
                 )
                 .into(),
@@ -679,7 +679,7 @@ pub(super) async fn search_online(
                     return Err(
                         api::Invalid::new("kind", api::Expected::OneOf, api::Got::Unknown)
                             .allowed([KIND_MOVIE, KIND_SERIES])
-                            .error(api::ErrorCode::InvalidKind, "kind must be movie or series")
+                            .error(api::codes::INVALID_KIND, "kind must be movie or series")
                             .into(),
                     );
                 }
@@ -701,7 +701,10 @@ pub(super) async fn search_online(
                         api::Got::of_integer(raw),
                     )
                     .range(1800, 2200)
-                    .error(api::ErrorCode::InvalidYear, "year must be a 4-digit year")
+                    .error(
+                        moss_catalog::codes::INVALID_YEAR,
+                        "year must be a 4-digit year",
+                    )
                     .into())
                 }
             }
@@ -712,7 +715,7 @@ pub(super) async fn search_online(
     match &answer.error {
         Some(OnlineError::RateLimited(wait)) => {
             return Err(api::error(
-                api::ErrorCode::RateLimited,
+                api::codes::RATE_LIMITED,
                 "too many online searches; try again later",
             )
             .with_retry_after(wait / 1000 + 1)
@@ -720,21 +723,21 @@ pub(super) async fn search_online(
         }
         Some(OnlineError::Forbidden) => {
             return Err(api::error(
-                api::ErrorCode::OnlineSearchDisabled,
+                crate::codes::ONLINE_SEARCH_DISABLED,
                 "online search is turned off for users",
             )
             .into())
         }
         Some(OnlineError::NoProviders) => {
             return Err(api::error(
-                api::ErrorCode::NoProviders,
+                crate::codes::NO_PROVIDERS,
                 "no metadata provider is configured",
             )
             .into())
         }
         Some(OnlineError::AllFailed) => {
             return Err(api::error(
-                api::ErrorCode::ProviderError,
+                crate::codes::PROVIDER_ERROR,
                 "no metadata provider answered",
             )
             .with_details(&answer.providers)

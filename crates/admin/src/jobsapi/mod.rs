@@ -563,7 +563,7 @@ async fn list(State(h): State<Arc<Handler>>, request: Request) -> Result<Respons
                             "canceled",
                         ])
                         .error(
-                            api::ErrorCode::InvalidState,
+                            moss_acquisition::codes::INVALID_STATE,
                             "state must be a comma-separated list of queued, running, paused, completed, failed, canceled",
                         )
                         .into())
@@ -596,7 +596,7 @@ async fn cancel(
 ) -> Result<Response, Failure> {
     h.control(
         &id,
-        api::ErrorCode::NotRunning,
+        crate::codes::NOT_RUNNING,
         "job is already %s",
         |state| state.active(),
         ControlAction::Cancel,
@@ -607,7 +607,7 @@ async fn cancel(
 async fn pause(State(h): State<Arc<Handler>>, Path(id): Path<String>) -> Result<Response, Failure> {
     h.control(
         &id,
-        api::ErrorCode::NotRunning,
+        crate::codes::NOT_RUNNING,
         "job is already %s",
         |state| matches!(state, JobState::Queued | JobState::Running),
         ControlAction::Pause,
@@ -621,7 +621,7 @@ async fn resume(
 ) -> Result<Response, Failure> {
     h.control(
         &id,
-        api::ErrorCode::NotPaused,
+        crate::codes::NOT_PAUSED,
         "job is %s, not paused",
         |state| state == JobState::Paused,
         ControlAction::Resume,
@@ -645,7 +645,7 @@ async fn promote(
             api::Invalid::new("priority", api::Expected::OneOf, api::Got::Unknown)
                 .allowed(["idle", "background", "normal", "requested"])
                 .error(
-                    api::ErrorCode::InvalidPriority,
+                    crate::codes::INVALID_PRIORITY,
                     "priority must be one of idle, background, normal, requested",
                 )
         })?;
@@ -654,7 +654,7 @@ async fn promote(
     if !job.state.active() {
         let value = h.job(&job).await?;
         return Err(conflict_failure_with(
-            api::ErrorCode::NotRunning,
+            crate::codes::NOT_RUNNING,
             "job is already %s",
             job.state.as_str(),
             &value,
@@ -784,7 +784,7 @@ async fn refresh_title(
     }
     if queued == 0 {
         return Err(api::conflict(
-            api::ErrorCode::NotInLibrary,
+            crate::codes::NOT_IN_LIBRARY,
             "no library holds this title, so there is nothing to refresh",
         )
         .into());
@@ -880,7 +880,7 @@ async fn start_strm(
     };
     let Some((job, promoted)) = strm.start(&user.id).await.map_err(internal)? else {
         return Err(api::conflict(
-            api::ErrorCode::ExportOff,
+            api::codes::EXPORT_OFF,
             "the .strm export is off; turn on KOWNIP_EXPORT_STRM_ENABLED first",
         )
         .into());
@@ -914,7 +914,7 @@ pub(crate) fn query_of(request: &Request) -> Result<Query, Failure> {
 /// An internal failure from a store or catalog error. The client sees the
 /// generic 500; the cause goes to the request log.
 pub(crate) fn internal(error: impl std::fmt::Display) -> Failure {
-    Failure::internal(api::Error::new(api::ErrorCode::Internal, error.to_string()))
+    Failure::internal(api::Error::new(api::codes::INTERNAL, error.to_string()))
 }
 
 /// A task state from a query value, or `invalid_state`.
@@ -923,7 +923,7 @@ pub(crate) fn task_state(raw: &str) -> Result<TaskState, Failure> {
         api::Invalid::new("state", api::Expected::OneOf, api::Got::Unknown)
             .allowed(["pending", "running", "failed", "canceled"])
             .error(
-                api::ErrorCode::InvalidState,
+                moss_acquisition::codes::INVALID_STATE,
                 "state must be pending, running, failed or canceled",
             )
             .into()
@@ -941,7 +941,7 @@ pub(crate) fn parse_limit(query: &Query, default: i64, max: i64) -> Result<i64, 
             api::Invalid::new("limit", api::Expected::Integer, api::Got::of_integer(raw))
                 .range(1, max)
                 .error(
-                    api::ErrorCode::InvalidLimit,
+                    api::codes::INVALID_LIMIT,
                     format!("limit must be between 1 and {max}"),
                 )
                 .into(),

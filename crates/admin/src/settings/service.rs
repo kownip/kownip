@@ -256,7 +256,7 @@ impl Service {
         if patch.is_empty() {
             return Err(Failure::Api(
                 api::bad_request(
-                    api::ErrorCode::InvalidSetting,
+                    crate::codes::INVALID_SETTING,
                     "at least one setting is required",
                 )
                 .with_details(serde_json::json!({ "keys": Vec::<String>::new() })),
@@ -274,7 +274,7 @@ impl Service {
             if *key != setting.key {
                 return Err(Failure::Api(
                     api::bad_request(
-                        api::ErrorCode::DottedSettingName,
+                        crate::codes::DOTTED_SETTING_NAME,
                         format!("name the setting {}, not {key}", setting.key),
                     )
                     .with_details(serde_json::json!({ "key": key, "use": setting.key })),
@@ -522,7 +522,7 @@ impl Service {
 
 /// The prefix of the `.strm` export settings.
 pub const EXPORT_PREFIX: &str = "KOWNIP_EXPORT_STRM_";
-/// The export folder; the export's `strm::DIR_KEY`, in the crate above this one.
+/// The export folder; the same key as moss-files's `strm::DIR_KEY`.
 pub const EXPORT_DIR_KEY: &str = "KOWNIP_EXPORT_STRM_DIR";
 /// The public URL, the export's default base URL.
 pub const PUBLIC_URL_KEY: &str = "KOWNIP_SERVER_PUBLIC_URL";
@@ -530,7 +530,7 @@ pub const PUBLIC_URL_KEY: &str = "KOWNIP_SERVER_PUBLIC_URL";
 fn not_writable(key: &str) -> Failure {
     Failure::Api(
         api::bad_request(
-            api::ErrorCode::InvalidSetting,
+            crate::codes::INVALID_SETTING,
             format!("{key} is not a writable setting"),
         )
         .with_details(serde_json::json!({ "key": key })),
@@ -591,7 +591,7 @@ fn parse_change(setting: &Setting, raw: &RawValue) -> Result<Change, Failure> {
 }
 
 pub(crate) fn invalid_value(key: &str, reason: &str) -> api::Error {
-    api::bad_request(api::ErrorCode::InvalidValue, format!("{key}: {reason}"))
+    api::bad_request(crate::codes::INVALID_VALUE, format!("{key}: {reason}"))
         .with_details(serde_json::json!({ "key": key, "reason": reason }))
 }
 
