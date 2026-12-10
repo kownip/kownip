@@ -110,6 +110,11 @@ pub struct Service {
     limiter: Limiter,
     /// Failures per address, across every username.
     addresses: Limiter,
+    /// Failures per username, from every address. The address of a request
+    /// comes from `X-Forwarded-For` when a trusted proxy sent it, so a client
+    /// that can make up addresses would start a fresh count with each one;
+    /// this count does not depend on the address.
+    usernames: Limiter,
     setup_mu: tokio::sync::Mutex<()>,
 }
 
@@ -124,11 +129,13 @@ impl Service {
         }
         let limiter = Limiter::new(cfg.now.clone());
         let addresses = Limiter::with_free_failures(cfg.now.clone(), ADDRESS_FREE_FAILURES);
+        let usernames = Limiter::with_free_failures(cfg.now.clone(), USERNAME_FREE_FAILURES);
         Service {
             users,
             cfg,
             limiter,
             addresses,
+            usernames,
             setup_mu: tokio::sync::Mutex::new(()),
         }
     }
@@ -169,9 +176,12 @@ impl Service {
     /// [`Service::login`] from the client address `peer`.
     ///
     /// With a known address, failures count against the username on that
-    /// address, so a stranger cannot lock an account for everyone, and against
-    /// the address across all usernames, so one client cannot try many names.
-    /// With no known address, failures count against the username alone.
+    /// address, so a stranger cannot lock an account for everyone quickly, and
+    /// against the address across all usernames, so one client cannot try many
+    /// names. With no known address, failures count against the username
+    /// alone. Every failure also counts against the username from all
+    /// addresses, with a higher allowance, so made-up addresses cannot reset
+    /// the count.
     pub async fn login_from(
         &self,
         username: &str,
@@ -210,6 +220,10 @@ impl Service {
                 ));
             }
         };
+        let username_slot = match self.usernames.reserve(username) {
+            Ok(slot) => slot,
+            Err(wait) => return Err(Error::TooManyAttempts(wait)),
+        };
         let address_slot = match address.map(|a| self.addresses.reserve(a)).transpose() {
             Ok(slot) => slot,
             Err(wait) => return Err(Error::TooManyAttempts(wait)),
@@ -217,15 +231,18 @@ impl Service {
         match self.users.verify(username, password).await {
             Ok(user) => {
                 drop(account_slot);
+                drop(username_slot);
                 // Only the account starts clean: a client that knows one
                 // password must not clear its address count by signing in
                 // between guesses.
                 self.limiter.reset(account);
+                self.usernames.reset(username);
                 drop(address_slot);
                 Ok(user)
             }
             Err(e @ users::Error::InvalidCredentials) => {
                 account_slot.keep();
+                username_slot.keep();
                 if let Some(slot) = address_slot {
                     slot.keep();
                 }
@@ -374,6 +391,10 @@ const FREE_FAILURES: i64 = 10;
 /// How many failures one address gets, across every username, before the
 /// address limiter blocks it.
 const ADDRESS_FREE_FAILURES: i64 = 30;
+/// How many failures one username gets, from every address together, before
+/// it is blocked for everyone. Higher than [`FREE_FAILURES`], so one stranger
+/// alone cannot lock an account for everyone.
+const USERNAME_FREE_FAILURES: i64 = 30;
 /// The first block, doubled for every failure after it.
 const BASE_LOCK_MS: i64 = MINUTE.0 / 1_000_000;
 /// The cap on the doubling.

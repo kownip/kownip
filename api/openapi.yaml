@@ -380,10 +380,11 @@ paths:
         on, or before it.
 
         A request that sends `KOWNIP_ACCOUNTS_SIGNIN_METHODS`,
-        `KOWNIP_ACCOUNTS_SESSION_TTL`, `KOWNIP_ACCOUNTS_SESSION_MAX_AGE` or
-        `KOWNIP_SERVER_PUBLIC_URL` (a value or `null`) opens or keeps a way
-        into accounts, so it needs a sign-in in the last 10 minutes; otherwise
-        403 `recent_sign_in_required` and nothing changes. Other keys do not.
+        `KOWNIP_ACCOUNTS_SESSION_TTL`, `KOWNIP_ACCOUNTS_SESSION_MAX_AGE`,
+        `KOWNIP_SERVER_PUBLIC_URL` or `KOWNIP_SERVER_TRUSTED_PROXIES` (a value
+        or `null`, under either name of the setting) opens or keeps a way into
+        accounts, so it needs a sign-in in the last 10 minutes; otherwise 403
+        `recent_sign_in_required` and nothing changes. Other keys do not.
       tags: [admin]
       security:
         - bearerAuth: []

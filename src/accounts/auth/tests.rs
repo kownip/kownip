@@ -550,6 +550,37 @@ async fn login_address_cap_spans_usernames() {
         .expect("another address");
 }
 
+/// A client that makes up a new address for every guess still runs into the
+/// count per username.
+#[tokio::test]
+async fn made_up_addresses_do_not_reset_the_username_count() {
+    let h = Harness::new(ten_hours(), thirty_hours()).await;
+    h.create_user("alice", false).await;
+    for n in 0..USERNAME_FREE_FAILURES {
+        let address = format!("203.0.113.{}", n + 1);
+        let refused = h
+            .service
+            .login_from("alice", "wrong password", ip(&address))
+            .await;
+        assert!(
+            matches!(refused, Err(Error::Users(users::Error::InvalidCredentials))),
+            "guess {n}: {refused:?}"
+        );
+    }
+    assert!(matches!(
+        h.service
+            .login_from("alice", TEST_PASSWORD, ip("198.51.100.4"))
+            .await,
+        Err(Error::TooManyAttempts(_))
+    ));
+    // Another username is not touched.
+    h.create_user("bob", false).await;
+    h.service
+        .login_from("bob", TEST_PASSWORD, ip("198.51.100.4"))
+        .await
+        .expect("bob");
+}
+
 #[tokio::test]
 async fn login_from_loopback_is_limited_like_any_address() {
     let h = Harness::new(ten_hours(), thirty_hours()).await;

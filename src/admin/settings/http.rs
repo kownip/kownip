@@ -22,12 +22,15 @@ const SIGNIN_METHODS_KEY: &str = "KOWNIP_ACCOUNTS_SIGNIN_METHODS";
 /// Settings that open a way into accounts, so a stolen session must not
 /// change them: the sign-in methods (turn password sign-in back on), the
 /// session lifetimes (keep a stolen session alive for years), and the public
-/// URL (login code links, the passkey site and the OIDC issuer point at it).
-const RECENT_SIGN_IN_KEYS: [&str; 4] = [
+/// URL (login code links, the passkey site and the OIDC issuer point at it),
+/// and the trusted proxies (trusting every address lets a client make up its
+/// address and start fresh sign-in limiter counts).
+const RECENT_SIGN_IN_KEYS: [&str; 5] = [
     SIGNIN_METHODS_KEY,
     "KOWNIP_ACCOUNTS_SESSION_TTL",
     "KOWNIP_ACCOUNTS_SESSION_MAX_AGE",
     super::service::PUBLIC_URL_KEY,
+    "KOWNIP_SERVER_TRUSTED_PROXIES",
 ];
 
 /// Serves `GET` and `PATCH /api/v1/admin/config`.

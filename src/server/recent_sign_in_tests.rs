@@ -478,6 +478,84 @@ async fn passkey_only_under_the_dotted_name_needs_a_passkey() {
     );
 }
 
+/// A password sign-in sent through a proxy at 127.0.0.1 that names
+/// `forwarded_for` as the client.
+async fn login_through_proxy(
+    env: &Env,
+    username: &str,
+    password: &str,
+    forwarded_for: &str,
+) -> u16 {
+    use tower::ServiceExt as _;
+    let body = json!({"username": username, "password": password}).to_string();
+    let mut request = http::Request::builder()
+        .method(Method::POST)
+        .uri("/api/v1/auth/login")
+        .header(http::header::CONTENT_TYPE, "application/json")
+        .header("x-forwarded-for", forwarded_for)
+        .body(axum::body::Body::from(body))
+        .expect("request");
+    request
+        .extensions_mut()
+        .insert(axum::extract::connect_info::ConnectInfo(
+            "127.0.0.1:34567"
+                .parse::<std::net::SocketAddr>()
+                .expect("addr"),
+        ));
+    let response = env.router().oneshot(request).await.expect("response");
+    response.status().as_u16()
+}
+
+/// Trusting every address lets a client name a new address with each guess.
+/// Changing the trusted proxies needs a recent sign-in, and the per-username
+/// count still locks the account.
+#[tokio::test]
+async fn made_up_forwarded_addresses_still_lock_the_username() {
+    let mut env = new_env().await;
+    env.sign_in("dora", false).await;
+    let everyone = Some(json!({"KOWNIP_SERVER_TRUSTED_PROXIES": "0.0.0.0/0"}));
+    let stale = stale_admin(&env, "stale").await;
+    let (status, body, _) = env
+        .call_with(
+            Some(&stale),
+            Method::PATCH,
+            "/api/v1/admin/config",
+            everyone.clone(),
+        )
+        .await;
+    assert_refused(status, &body);
+    let (status, body, _) = env
+        .call_with(
+            Some(&stale),
+            Method::PATCH,
+            "/api/v1/admin/config",
+            Some(json!({"admin.settings.server.trusted_proxies": "0.0.0.0/0"})),
+        )
+        .await;
+    assert_refused(status, &body);
+    let (status, body, _) = env
+        .call(Method::PATCH, "/api/v1/admin/config", everyone)
+        .await;
+    assert_eq!(status, 200, "fresh session: {body}");
+
+    let mut refused = None;
+    for n in 0..40u32 {
+        let address = format!("198.51.{}.{}", n / 200, n % 200 + 1);
+        let status = login_through_proxy(&env, "dora", "not the password", &address).await;
+        if status == 429 {
+            refused = Some(n);
+            break;
+        }
+        assert_eq!(status, 401, "guess {n}");
+    }
+    assert_eq!(refused, Some(30), "the username locks after 30 failures");
+    assert_eq!(
+        login_through_proxy(&env, "dora", PASSWORD, "203.0.113.77").await,
+        429,
+        "a new address does not help"
+    );
+}
+
 /// Only a change that grants power or a way in is checked: kow's edit form
 /// sends `is_admin` with every save, so an unchanged flag must pass.
 #[tokio::test]
