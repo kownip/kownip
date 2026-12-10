@@ -7,7 +7,6 @@ use std::sync::Arc;
 use http::Method;
 use serde_json::Value;
 
-use crate::search::{self, Online, OnlineProvider, OnlineResult};
 use moss_accounts::access;
 use moss_accounts::auth;
 use moss_accounts::preferences;
@@ -18,6 +17,7 @@ use moss_platform::config;
 use moss_platform::db::dbtest;
 use moss_platform::metrics::Registry;
 use moss_platform::registry;
+use moss_search::{Online, OnlineProvider, OnlineResult};
 
 use super::tests::{from_deps, TestServer};
 use super::Deps;
@@ -74,7 +74,7 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
         None,
     )));
     let mut catalog = Store::new(db.db().clone());
-    let index = Arc::new(search::Index::new(db.db().clone()));
+    let index = Arc::new(moss_search::Index::new(db.db().clone()));
     index.ensure_schema().await.expect("search schema");
     catalog.set_indexer(Some(Arc::clone(&index) as Arc<dyn moss_catalog::Indexer>));
     let store = Arc::new(catalog);
@@ -82,17 +82,17 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
         Arc::new(moss_platform::tasks::Store::new(db.db().clone())),
         moss_platform::tasks::Options::default(),
     ));
-    search::tasks::register(&scheduler, &index).expect("register reindex");
+    moss_search::tasks::register(&scheduler, &index).expect("register reindex");
     let access_trait = Arc::clone(&access_service) as Arc<dyn moss_platform::identity::Access>;
-    let mut handler = search::Handler::new(Arc::clone(&index))
+    let mut handler = moss_search::Handler::new(Arc::clone(&index))
         .with_access(Some(Arc::clone(&access_trait)))
-        .with_titles(Arc::clone(&store) as Arc<dyn search::Titles>)
+        .with_titles(Arc::clone(&store) as Arc<dyn moss_search::Titles>)
         .with_settings(user_setting_entries())
         .with_admin_settings(admin_setting_entries());
     if let Some(providers) = providers {
         let online = Arc::new(Online::new(
             Arc::clone(&index),
-            Arc::clone(&store) as Arc<dyn search::OnlineStore>,
+            Arc::clone(&store) as Arc<dyn moss_search::OnlineStore>,
             providers,
             None,
         ));
@@ -214,7 +214,7 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
         metadata: None,
         search: Some(Arc::new(handler)),
         admin_search: Some(Arc::new(admin)),
-        reindex: Some(Arc::new(search::Starter::new(scheduler))),
+        reindex: Some(Arc::new(moss_search::Starter::new(scheduler))),
         strm: None,
         playback: None,
         progress: None,
@@ -282,17 +282,17 @@ impl OnlineProvider for StubProvider {
         kind: &str,
         query: &str,
         _year: i64,
-    ) -> Result<Vec<OnlineResult>, search::ProviderError> {
+    ) -> Result<Vec<OnlineResult>, moss_search::ProviderError> {
         let client = moss_metadata::tmdb::new_client("stub", self.stub.url()).expect("client");
         let q = moss_metadata::Query {
             title: query.to_string(),
             ..moss_metadata::Query::default()
         };
         let candidates = match kind {
-            search::KIND_MOVIE => client.search_movie(&q).await,
+            moss_search::KIND_MOVIE => client.search_movie(&q).await,
             _ => client.search_series(&q).await,
         }
-        .map_err(|e| search::ProviderError::Failed(e.to_string()))?;
+        .map_err(|e| moss_search::ProviderError::Failed(e.to_string()))?;
         // Go's adapter turns each poster path into an absolute URL through the
         // provider's resolver; a missing poster costs the result nothing.
         use moss_metadata::Provider as _;

@@ -58,6 +58,18 @@ async fn until(within: Duration, what: &str, mut done: impl FnMut() -> bool) {
     }
 }
 
+/// Polls one read of `reader` once, so it queues its opening window, and
+/// drops the read.
+async fn start_fetches(reader: &mut SegmentReader) {
+    std::future::poll_fn(|cx| {
+        let mut byte = [0; 1];
+        let mut buf = tokio::io::ReadBuf::new(&mut byte);
+        let _ = std::pin::Pin::new(&mut *reader).poll_read(cx, &mut buf);
+        std::task::Poll::Ready(())
+    })
+    .await;
+}
+
 #[tokio::test]
 async fn reads_and_seeks_across_segments_filling_missing_ones() {
     let corpus = Corpus::generate(1025, 24, ARTICLE_SIZE);
@@ -249,15 +261,16 @@ async fn the_window_opens_fully_once_the_first_segment_is_read() {
         .await
         .unwrap();
     let (client, layout) = setup(&corpus, &[&server]);
-    // Strict, so the byte waits for the whole first segment: a playback read
-    // can be served from the head's streamed prefix, and that does not count
-    // as reading the segment (the window stays at 8 when the body arrives in
-    // pieces).
-    let opts = ReaderOpts {
-        strict: true,
-        ..playback(32)
-    };
-    let mut reader = SegmentReader::new(client, layout, opts, budget());
+    let mut reader = SegmentReader::new(client, layout, playback(32), budget());
+    start_fetches(&mut reader).await;
+    assert_eq!(reader.queued_end(), 8, "the opening window");
+    // A playback read can be served from the head's streamed prefix, which
+    // is not reading the segment and leaves the window at 8. Once the head
+    // fetch has ended, the read takes the whole segment.
+    until(Duration::from_secs(5), "the first segment fetched", || {
+        reader.head_settled()
+    })
+    .await;
     reader.read_exact(&mut [0; 1]).await.unwrap();
     assert_eq!(
         reader.queued_end(),
@@ -298,22 +311,16 @@ async fn presets_keep_their_windows() {
         (ReaderOpts::download(), 64, 64),
     ] {
         let (client, layout) = setup(&corpus, &[&server]);
-        // Strict, so the second read waits for the whole first segment instead
-        // of taking a byte from its streamed prefix, which does not open the
-        // window. The windows do not depend on it.
-        let opts = ReaderOpts {
-            strict: true,
-            ..opts
-        };
         let mut reader = SegmentReader::new(client, layout, opts, budget());
-        std::future::poll_fn(|cx| {
-            let mut byte = [0; 1];
-            let mut buf = tokio::io::ReadBuf::new(&mut byte);
-            let _ = std::pin::Pin::new(&mut reader).poll_read(cx, &mut buf);
-            std::task::Poll::Ready(())
+        start_fetches(&mut reader).await;
+        assert_eq!(reader.queued_end(), opening, "{opts:?} opening window");
+        // Playback is not strict: its read could take a byte from the head's
+        // streamed prefix, which does not open the window. Probe and download
+        // are strict and wait for the segment anyway.
+        until(Duration::from_secs(5), "the first segment fetched", || {
+            reader.head_settled()
         })
         .await;
-        assert_eq!(reader.queued_end(), opening, "{opts:?} opening window");
         reader.read_exact(&mut [0; 1]).await.unwrap();
         assert_eq!(reader.queued_end(), 1 + reading, "{opts:?} reading window");
     }

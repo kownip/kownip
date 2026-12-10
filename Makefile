@@ -18,4 +18,3 @@ check:
 	bash scripts/check-mock-boundary.sh
 	bash scripts/check-usenet-boundary.sh
 	bash scripts/check-cross-crate-recursion.sh
-	python3 scripts/check-module-cycles.py

@@ -8,7 +8,7 @@ use http_body_util::BodyExt as _;
 use serde_json::json;
 use tower::ServiceExt as _;
 
-use crate::export::keys;
+use moss_files::core::keys;
 use moss_platform::secrets::Secret;
 use moss_platform::timestamp::Timestamp;
 

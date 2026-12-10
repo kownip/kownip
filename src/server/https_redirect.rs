@@ -52,7 +52,7 @@ impl Redirect {
     /// redirect), a client on this computer, and a trusted proxy.
     fn exempt(&self, request: &Request) -> bool {
         request.uri().path() == "/healthz"
-            || request.uri().path().starts_with(crate::export::URL_PREFIX)
+            || request.uri().path().starts_with(moss_files::URL_PREFIX)
             || self.is_near(request)
     }
 
@@ -139,8 +139,8 @@ pub(super) async fn dav_needs_https(
     next: Next,
 ) -> Response {
     let path = request.uri().path();
-    let dav = path == crate::export::dav::PREFIX.trim_end_matches('/')
-        || path.starts_with(crate::export::dav::PREFIX);
+    let dav = path == moss_files::serve::dav::PREFIX.trim_end_matches('/')
+        || path.starts_with(moss_files::serve::dav::PREFIX);
     if !dav || redirect.is_near(&request) {
         return next.run(request).await;
     }

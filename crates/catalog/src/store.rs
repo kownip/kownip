@@ -106,7 +106,7 @@ impl Store {
     }
 
     /// Announces that a file may have moved in the export tree
-    /// (`moss::export::tree`): a library made, renamed or deleted; a file
+    /// (`moss_files::core::tree`): a library made, renamed or deleted; a file
     /// saved, renamed, moved, removed or restored; a title deleted. Called
     /// after the change is committed; the exports listen for it.
     pub(crate) fn tree_changed(&self) {

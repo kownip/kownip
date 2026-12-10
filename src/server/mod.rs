@@ -81,7 +81,7 @@ pub struct Deps {
     /// The metadata tasks; when set, the metadata refresh routes are served.
     pub metadata: Option<Arc<moss_metadata::Tasks>>,
     /// The search handler; when set, the search routes are served.
-    pub search: Option<Arc<crate::search::Handler>>,
+    pub search: Option<Arc<moss_search::Handler>>,
     /// The admin search handler; when set, `GET /api/v1/admin/search` is served.
     pub admin_search: Option<Arc<moss_admin::adminsearch::Handler>>,
     /// The index rebuild starter; when set, the reindex route is served.
@@ -101,10 +101,10 @@ pub struct Deps {
     pub video: Option<Arc<crate::server::video::VideoMount>>,
     /// The original-file downloads; when set, `POST /api/v1/files/{id}/download`
     /// is served (the link it issues is served by `video`).
-    pub downloads: Option<Arc<crate::export::download::Downloads>>,
+    pub downloads: Option<Arc<moss_files::download::Downloads>>,
     /// Other apps' access: when set, the `/x/` per-file URLs and the
     /// access-key admin routes are served.
-    pub exports: Option<Arc<crate::export::Exports>>,
+    pub exports: Option<Arc<moss_files::Exports>>,
     /// The access service, used to scope what a user may see.
     pub access: Option<Arc<moss_accounts::access::Service>>,
     /// `KOWNIP_SERVER_DATA_DIR`.
@@ -853,9 +853,9 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         })
         .collect();
     let search = Arc::new(
-        crate::search::Handler::new(Arc::clone(&app.search))
+        moss_search::Handler::new(Arc::clone(&app.search))
             .with_access(Some(Arc::clone(&access)))
-            .with_titles(Arc::clone(&app.store) as Arc<dyn crate::search::Titles>)
+            .with_titles(Arc::clone(&app.store) as Arc<dyn moss_search::Titles>)
             .with_online(Arc::clone(&app.online))
             .with_settings(user_settings)
             .with_admin_settings(admin_settings.clone()),
@@ -1007,7 +1007,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
     );
 
     let downloads = Arc::new(
-        crate::export::download::Downloads::new(Arc::clone(&app.store), Arc::clone(&app.signer), {
+        moss_files::download::Downloads::new(Arc::clone(&app.store), Arc::clone(&app.signer), {
             let app = Arc::clone(app);
             Arc::new(move || app.playback_link_ttl())
         })
@@ -1024,7 +1024,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         .with_downloads(Arc::clone(&downloads)),
     );
     let exports = Arc::new(
-        crate::export::Exports::new(Arc::clone(&app.store), Arc::clone(&app.media_bytes))
+        moss_files::Exports::new(Arc::clone(&app.store), Arc::clone(&app.media_bytes))
             .with_access(Arc::clone(&access))
             .with_opener(Arc::clone(&app.opener))
             .with_webdav(Arc::clone(&app.webdav)),
@@ -1123,7 +1123,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         search: Some(search),
         admin_search: Some(admin_search),
         reindex: Some(Arc::clone(&app.reindex) as Arc<dyn moss_admin::jobsapi::ReindexStarter>),
-        strm: Some(Arc::new(crate::export::strm::Starter::new(
+        strm: Some(Arc::new(moss_files::jobs::strm::Starter::new(
             Arc::clone(&app.export_strm),
             Arc::clone(&app.tasks),
         ))),

@@ -3,7 +3,6 @@
 use serde_json::Value;
 
 use super::spec_check::Spec;
-use crate::export::strm;
 use moss_acquisition::client_redownload::{self, Report};
 use moss_acquisition::fast_start::{self, Outcome as FastOutcome};
 use moss_acquisition::requests;
@@ -12,6 +11,7 @@ use moss_acquisition::usenet_health::{self, TickResult};
 use moss_acquisition::wanted::{RssIndexer, RssResult, WantedGrab, WantedResult};
 use moss_admin::jobsapi::collaborators::MetadataResultJson;
 use moss_admin::titles::moving::{self, FileOutcome, MoveResult};
+use moss_files::jobs::strm;
 
 // --- representative results --------------------------------------------------
 
@@ -53,7 +53,7 @@ fn metadata_results() -> Vec<Value> {
 }
 
 fn reindex_results() -> Vec<Value> {
-    vec![serde_json::to_value(crate::search::tasks::Progress { done: 5, total: 9 }).unwrap()]
+    vec![serde_json::to_value(moss_search::tasks::Progress { done: 5, total: 9 }).unwrap()]
 }
 
 fn title_search_results() -> Vec<Value> {
@@ -299,7 +299,7 @@ fn kinds() -> Vec<(&'static str, &'static str, Vec<Value>)> {
             metadata_results(),
         ),
         (
-            crate::search::tasks::JOB_KIND,
+            moss_search::tasks::JOB_KIND,
             "MetadataProgress",
             reindex_results(),
         ),

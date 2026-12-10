@@ -1,0 +1,53 @@
+[package]
+name = "moss-files"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# The Linux library mount over FUSE (src/jobs/mount/linux.rs): the `fuser`
+# crate with its pure-Rust mount (fusermount3 at run time, no libfuse to
+# link). Off by default; it does nothing on other platforms.
+fuse = ["dep:fuser"]
+
+[dependencies]
+async-trait.workspace = true
+axum.workspace = true
+base64.workspace = true
+chrono.workspace = true
+futures-util.workspace = true
+hex.workspace = true
+hmac.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+moss-acquisition.workspace = true
+moss-admin.workspace = true
+moss-catalog.workspace = true
+moss-platform.workspace = true
+moss-playback.workspace = true
+moss-vodengine.workspace = true
+nfsserve.workspace = true
+percent-encoding.workspace = true
+roxmltree.workspace = true
+rustix.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+fuser = { workspace = true, optional = true }
+rustix = { workspace = true, features = ["mount"] }
+
+[dev-dependencies]
+moss-catalog = { workspace = true, features = ["testing"] }
+moss-platform = { workspace = true, features = ["testing"] }
+moss-playback = { workspace = true, features = ["testing"] }
+moss-vodengine = { workspace = true, features = ["testing"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+tower.workspace = true
+tracing-subscriber.workspace = true

@@ -1,9 +1,10 @@
 # kownip
 
 kownip is the media server and API for libraries, metadata, accounts, playback,
-and watch state. It is a single Rust package: the library in `src/`, the server
-binary `moss` (`src/main.rs`), and the offline-development binary `tmdb-stub`
-(`src/bin/tmdb-stub.rs`). It began as a port of a Go server; that code is gone
+and watch state. It is a Cargo workspace: the library crates under `crates/`,
+and the `moss` package at the root, which holds the app and the HTTP server
+(`src/`), the server binary `moss` (`src/main.rs`) and the offline-development
+binary `tmdb-stub` (`src/bin/tmdb-stub.rs`). It began as a port of a Go server; that code is gone
 and is kept at the git tag `go-final`.
 
 ## Requirements and build
@@ -21,7 +22,7 @@ Run `target/release/moss --help` for the command-line options.
 
 ## Configuration
 
-Every setting is in the settings registry (`src/platform/config/settings.rs`).
+Every setting is in the settings registry (`crates/platform/src/config/settings.rs`).
 For each setting, kownip uses the first of these that has a value:
 
 1. the stored value, set in the admin portal (source `file` or `stored`)
@@ -123,10 +124,12 @@ settings and the database holds the secrets. If you moved either with
 
 ```
 Cargo.toml, Cargo.lock, rust-toolchain.toml
-src/lib.rs          the library; one folder per feature
+crates/             the library crates, one per feature area (moss-platform at
+                    the bottom; moss-mock holds stand-ins for tests and
+                    offline development)
+src/lib.rs          the app and the HTTP server (`moss` package)
 src/main.rs         the `moss` server binary
 src/bin/            extra binaries (tmdb-stub)
-src/mock/           stand-ins for tests and offline development (feature `mock`)
 tests/              integration tests and their fixtures (tests/fixtures)
 benches/            benchmarks (`cargo bench`)
 examples/           small runnable programs (`cargo run --example parse_name`)
@@ -150,12 +153,12 @@ KOWNIP_TEST_CORPUS=/absolute/path/to/vod/tests/corpus/files cargo test --lib app
 ```
 
 Postgres tests are separate: start a disposable Postgres database and set
-`KOWNIP_TEST_POSTGRES_DSN`, then run `cargo test platform::db::tests`.
+`KOWNIP_TEST_POSTGRES_DSN`, then run `cargo test -p moss-platform db::tests`.
 
 ## Offline development: the TMDB stub
 
-`src/mock/` holds the fake TMDB API and a canned vod engine. It is compiled
-only for tests or with `--features mock`, and product code must not use it
+`crates/mock/` (moss-mock) holds the fake TMDB API and a canned vod engine.
+Crates take it as a dev-dependency; moss turns it on with `--features mock`, and product code must not use it
 (`scripts/check-mock-boundary.sh`).
 
 ```bash
