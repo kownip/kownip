@@ -16,7 +16,7 @@ use webauthn_rs::prelude::{
 };
 use webauthn_rs_proto::ResidentKeyRequirement;
 
-use super::{auth, users};
+use super::{auth, users, ways_in};
 use crate::platform::config::publicurl::PublicUrl;
 use crate::platform::db::{self, Db, Row};
 use crate::platform::random;
@@ -441,7 +441,7 @@ impl Service {
     async fn delete_checked(&self, user_id: &str, id: &str, keep_last_method: bool) -> Result<()> {
         let mut tx = self.db.begin().await?;
         if keep_last_method {
-            self.lock_user(&mut tx, user_id).await?;
+            ways_in::lock_user(&mut tx, user_id).await?;
         }
         let found = tx
             .fetch_optional(
@@ -453,23 +453,8 @@ impl Service {
         if found.is_none() {
             return Err(Error::NotFound);
         }
-        if keep_last_method {
-            let count: i64 = tx
-                .fetch_one(
-                    tx.query("SELECT COUNT(*) AS n FROM passkeys WHERE user_id = ?")
-                        .bind(user_id.to_string()),
-                )
-                .await?
-                .get("n")?;
-            let password = tx
-                .fetch_optional(
-                    tx.query("SELECT 1 FROM credentials WHERE user_id = ?")
-                        .bind(user_id.to_string()),
-                )
-                .await?;
-            if count <= 1 && password.is_none() {
-                return Err(Error::LastSignInMethod);
-            }
+        if keep_last_method && ways_in::ways_in(&mut tx, user_id).await?.total() <= 1 {
+            return Err(Error::LastSignInMethod);
         }
         tx.execute(
             tx.query("DELETE FROM passkeys WHERE id = ? AND user_id = ?")
@@ -492,17 +477,13 @@ impl Service {
         Ok(row.is_some())
     }
 
-    /// Removes the password of `user_id`. It needs at least one passkey.
+    /// Removes the password of `user_id`. It needs another way in: a
+    /// passkey or a linked outside account.
     pub async fn remove_password(&self, user_id: &str) -> Result<()> {
         let mut tx = self.db.begin().await?;
-        self.lock_user(&mut tx, user_id).await?;
-        let passkey = tx
-            .fetch_optional(
-                tx.query("SELECT 1 FROM passkeys WHERE user_id = ?")
-                    .bind(user_id.to_string()),
-            )
-            .await?;
-        if passkey.is_none() {
+        ways_in::lock_user(&mut tx, user_id).await?;
+        let ways = ways_in::ways_in(&mut tx, user_id).await?;
+        if ways.passkeys + ways.links == 0 {
             return Err(Error::LastSignInMethod);
         }
         tx.execute(
@@ -515,23 +496,6 @@ impl Service {
     }
 
     // --- helpers -------------------------------------------------------
-
-    /// Holds the row of `user_id` until `tx` ends, before a check that the
-    /// user keeps a way to sign in. Two removals at once (the last passkey
-    /// and the password) would each see the other's way in and both commit,
-    /// leaving none. SQLite's `BEGIN IMMEDIATE` already runs them one after
-    /// the other; Postgres needs the row lock. `NO KEY UPDATE` still lets
-    /// rows that reference the user (a new session, progress) be written.
-    async fn lock_user(&self, tx: &mut db::Tx, user_id: &str) -> Result<()> {
-        if self.db.is_postgres() {
-            tx.fetch_optional(
-                tx.query("SELECT id FROM users WHERE id = ? FOR NO KEY UPDATE")
-                    .bind(user_id.to_string()),
-            )
-            .await?;
-        }
-        Ok(())
-    }
 
     /// The WebAuthn user handle of `user_id`, created on first use.
     async fn handle_for(&self, user_id: &str) -> Result<String> {

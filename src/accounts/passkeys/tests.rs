@@ -446,7 +446,9 @@ async fn the_row_lock_lets_rows_that_reference_the_user_in() {
     }
     let user = h.user("alice").await;
     let mut tx = h.db.begin().await.unwrap();
-    h.service.lock_user(&mut tx, &user.id).await.unwrap();
+    crate::accounts::ways_in::lock_user(&mut tx, &user.id)
+        .await
+        .unwrap();
     let insert =
         h.db.query(
             "INSERT INTO shortcuts (id, user_id, name, filter, created_at, updated_at) \
@@ -541,4 +543,38 @@ async fn registration_asks_for_a_discoverable_passkey() {
     let selection = &options["publicKey"]["authenticatorSelection"];
     assert_eq!(selection["residentKey"], "required");
     assert_eq!(selection["requireResidentKey"], true);
+}
+
+/// Links a made-up outside account to `user_id`, as a sign-in provider
+/// would.
+async fn link_outside_account(h: &Harness, user_id: &str) {
+    h.db.query(
+        "INSERT INTO signin_links (id, user_id, provider_id, issuer, subject, created_at) \
+         VALUES (?, ?, 'p1', 'https://id.example.com', ?, 1)",
+    )
+    .bind(format!("link-{user_id}"))
+    .bind(user_id.to_string())
+    .bind(format!("sub-{user_id}"))
+    .execute(&h.db)
+    .await
+    .unwrap();
+}
+
+#[tokio::test]
+async fn passkey_delete_counts_links() {
+    let h = Harness::new().await;
+    let user = h.user("alice").await;
+    let info = h.register(&user, &mut soft(), "Laptop").await;
+    drop_password(&h, &user.id).await;
+    link_outside_account(&h, &user.id).await;
+    h.service.delete(&user.id, &info.id).await.unwrap();
+}
+
+#[tokio::test]
+async fn password_removal_counts_links() {
+    let h = Harness::new().await;
+    let user = h.user("alice").await;
+    link_outside_account(&h, &user.id).await;
+    h.service.remove_password(&user.id).await.unwrap();
+    assert!(!h.service.has_password(&user.id).await.unwrap());
 }
