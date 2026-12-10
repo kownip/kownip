@@ -335,7 +335,13 @@ Take them in this order.
   types and test helpers go (`mock` stays test-only); extraction order, bottom up; rebuild times measured before and after
   (incremental rebuild after touching one leaf module and one low module, plus a clean build). Also where vod's crate fits (VM1
   waits for this layout). Gate for the plan: the Fable comparison is resolved. Gate per extracted crate: `make check`, the cycle script, the route table test.
-  Status 2026-12-10: steps 0–9 merged into main (moss-release, moss-usenet, moss-platform, moss-vodengine, moss-mock, moss-accounts, moss-catalog, moss-metadata, moss-download, moss-playback; last merge ca17cb2); step 10 (acquisition) next. Run the recursion scanner (see docs/crate-split.md Measurements notes; to be made a script) in each later step's gate on refactor/crate-split. Layout: docs/crate-split.md, Decision. Branch: refactor/crate-split, worktree: /Users/littlerandom/development/kownip-worktrees/crate-split/moss
+  Status 2026-12-10: steps 0–10 merged into main (moss-release, moss-usenet, moss-platform, moss-vodengine, moss-mock, moss-accounts, moss-catalog, moss-metadata, moss-download, moss-playback, moss-acquisition; last merge 0631c56); steps 11–16 in progress. Run the recursion scanner (see docs/crate-split.md Measurements notes; to be made a script) in each later step's gate on refactor/crate-split. Layout: docs/crate-split.md, Decision. Branch: refactor/crate-split, worktree: /Users/littlerandom/development/kownip-worktrees/crate-split/moss
+  Owner decisions 2026-12-10: step 12 names the export crate `moss-files` (layout core/ serve/ jobs/, http.rs; header says the
+  catalog's file records stay in moss-catalog); new step 16 makes `moss-jobs` (tasks, schedule, schedules, timer; background.rs
+  stays in platform; admin jobsapi stays in moss-admin for now); step 14 extracts scan as `moss-scan` after cutting its edges to
+  playback (Prober) and lounge (a removed-files listener).
+  Follow-ups after M-L2: rename `KOWNIP_EXPORT_MOUNT_PATH` and the `/api/v1/admin/exports/...` routes to match moss-files (openapi,
+  then re-pin kow); move `export/download` to moss-playback; check whether the release profile has LTO.
 - [ ] **M-P3-5. Split the longest files** (Sonnet; Opus for `App::new`). Moves only, one file per commit. `server/mod.rs` is done by
   M-X10 and M-X3; `lounge/room.rs` waits for Lounge step L14. Gate: `make check` after each file.
 - [ ] **M-X8. Make a wrong start-up order impossible** (Opus). After M-X1, M-X3 and the `App::new` part of M-P3-5. M-X1, M-X3 and M-X8
