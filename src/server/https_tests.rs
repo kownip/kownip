@@ -33,6 +33,9 @@ use crate::platform::tls::tests::TestCert;
 use crate::timestamp::Timestamp;
 
 const HOST: &str = "media.test";
+
+/// A route of the test server that answers at once, from memory.
+const OK: &str = "/test-ok";
 /// Far longer than anything here takes.
 const LONG: Duration = Duration::from_secs(60);
 
@@ -77,7 +80,13 @@ async fn start_with(extra: Router, grace: Duration) -> Running {
     let https = listeners.https_addr().expect("https is on");
     let stop = CancellationToken::new();
     let (app, token) = (Arc::clone(&env.app), stop.clone());
-    let router = env.router().merge(extra);
+    // An answer that waits on nothing: tests on a paused clock must not use a
+    // route that goes to the database, because while tokio waits on the
+    // database thread the paused clock jumps ahead by a load-dependent amount.
+    let router = env
+        .router()
+        .merge(Router::new().route(OK, get(|| async { "ok" })))
+        .merge(extra);
     let served = tokio::spawn(async move { listeners.serve(&app, router, token, grace).await });
     Running {
         env,
@@ -926,7 +935,7 @@ async fn the_running_port_can_be_saved_again() {
 /// A plain connection that has been answered once.
 async fn answered_once(server: &Running) -> TcpStream {
     let mut tcp = TcpStream::connect(server.plain).await.expect("connect");
-    let ask = format!("GET /healthz HTTP/1.1\r\nHost: {HOST}\r\n\r\n");
+    let ask = format!("GET {OK} HTTP/1.1\r\nHost: {HOST}\r\n\r\n");
     tcp.write_all(ask.as_bytes()).await.expect("send");
     let mut answer = [0; 1024];
     assert!(tcp.read(&mut answer).await.expect("answer") > 0);
@@ -947,18 +956,24 @@ async fn an_idle_keep_alive_connection_lives_past_the_head_limit_and_closes_at_t
     // Still open after the head limit (hyper alone closed it at 10 s) ...
     assert!(!closed_within(&mut tcp, super::idle::HEAD * 2).await);
     // ... and a second request on it works ...
-    let ask = format!("GET /healthz HTTP/1.1\r\nHost: {HOST}\r\n\r\n");
+    let ask = format!("GET {OK} HTTP/1.1\r\nHost: {HOST}\r\n\r\n");
+    // The clock is paused but it still moves ahead while the runtime waits on a
+    // socket, so the last traffic cannot be read off it. It lies between the
+    // instant before the request went out and the instant its answer was read.
+    let before = tokio::time::Instant::now();
     tcp.write_all(ask.as_bytes()).await.expect("send");
     let mut answer = [0; 1024];
     assert!(tcp.read(&mut answer).await.expect("answer") > 0);
+    let after = tokio::time::Instant::now();
     // ... until the idle limit, counted from the last traffic.
-    let begun = tokio::time::Instant::now();
     assert!(closed_within(&mut tcp, super::idle::IDLE * 2).await);
-    let waited = begun.elapsed();
+    let closed = tokio::time::Instant::now();
     let limit = super::idle::IDLE;
+    assert!(closed - before >= limit, "{:?}", closed - before);
     assert!(
-        waited >= limit && waited < limit + Duration::from_secs(1),
-        "{waited:?}"
+        closed - after < limit + Duration::from_secs(1),
+        "{:?}",
+        closed - after
     );
     tokio::time::resume();
     server.finish().await;
@@ -972,7 +987,7 @@ async fn a_slow_request_head_is_cut_at_the_head_limit_however_it_trickles() {
     let begun = tokio::time::Instant::now();
     // One byte every 3 s: each is traffic, the head is never complete.
     let mut cut = false;
-    for byte in b"GET /healthz HTTP/1.1\r\nHost: x\r\n"
+    for byte in b"GET /test-ok HTTP/1.1\r\nHost: x\r\n"
         .iter()
         .cycle()
         .take(40)
@@ -1414,18 +1429,26 @@ async fn until_closed(
 #[tokio::test]
 async fn an_http2_connection_without_streams_closes_a_minute_after_the_last_one() {
     let server = start().await;
-    let io = h2_get(&server, "/healthz", &[]).await;
+    // The last traffic lies between the instant before the request and the
+    // instant its stream was seen to end (the server lets go of the stream
+    // just after the client has read its end).
+    let before = tokio::time::Instant::now();
+    let io = h2_get(&server, OK, &[]).await;
     // The client pings every 20 s: traffic that is not a request must not keep
     // the connection open, and the server's own pings are answered.
     let mut got = h2_frames(io, Some(Duration::from_secs(20)));
     until_stream_one_ends(&mut got).await;
     tokio::time::pause();
+    let after = tokio::time::Instant::now();
     let waited = until_closed(&mut got, super::idle::IDLE * 4).await;
-    let waited = waited.expect("the connection stayed open");
+    waited.expect("the connection stayed open");
+    let closed = tokio::time::Instant::now();
     let limit = super::idle::IDLE;
+    assert!(closed - before >= limit, "{:?}", closed - before);
     assert!(
-        waited >= limit && waited < limit + Duration::from_secs(2),
-        "{waited:?}"
+        closed - after < limit + Duration::from_secs(2),
+        "{:?}",
+        closed - after
     );
     tokio::time::resume();
     server.finish().await;
@@ -1528,6 +1551,7 @@ async fn a_connect_that_was_refused_does_not_turn_off_the_limits_of_its_connecti
     let server = start().await;
     // Answered 4xx by the router, and hyper keeps the connection.
     let connect = format!("CONNECT {HOST}:443 HTTP/1.1\r\nHost: {HOST}:443\r\n\r\n");
+    let before = tokio::time::Instant::now();
     let mut tcp = plain_request(&server, &connect).await;
     let mut answer = [0; 1024];
     let n = tcp.read(&mut answer).await.expect("an answer");
@@ -1537,13 +1561,20 @@ async fn a_connect_that_was_refused_does_not_turn_off_the_limits_of_its_connecti
         "{text}"
     );
     tokio::time::pause();
-    // Idle limit still applies.
-    let begun = tokio::time::Instant::now();
+    let after = tokio::time::Instant::now();
+    // Idle limit still applies, counted from traffic that lies between `before`
+    // and `after`.
     assert!(closed_within(&mut tcp, super::idle::IDLE * 2).await);
-    let waited = begun.elapsed();
+    let closed = tokio::time::Instant::now();
     assert!(
-        waited >= super::idle::IDLE && waited < super::idle::IDLE + Duration::from_secs(2),
-        "{waited:?}"
+        closed - before >= super::idle::IDLE,
+        "{:?}",
+        closed - before
+    );
+    assert!(
+        closed - after < super::idle::IDLE + Duration::from_secs(2),
+        "{:?}",
+        closed - after
     );
     tokio::time::resume();
     // The head limit too.
@@ -1552,7 +1583,7 @@ async fn a_connect_that_was_refused_does_not_turn_off_the_limits_of_its_connecti
     tokio::time::pause();
     let begun = tokio::time::Instant::now();
     let mut cut = false;
-    for byte in b"GET /healthz HTTP/1.1\r\nHost: x\r\n"
+    for byte in b"GET /test-ok HTTP/1.1\r\nHost: x\r\n"
         .iter()
         .cycle()
         .take(40)
