@@ -320,6 +320,7 @@ async fn list_providers(State(ctx): State<Ctx>) -> Result<Response, Failure> {
 }
 
 async fn create_provider(State(ctx): State<Ctx>, request: Request) -> Result<Response, Failure> {
+    identity::require_recent_sign_in(request.extensions(), "adding a sign-in provider")?;
     let body: ProviderRequest = api::decode_json(request).await?;
     let made = ctx
         .external
@@ -342,6 +343,7 @@ async fn replace_provider(
     Path(id): Path<String>,
     request: Request,
 ) -> Result<Response, Failure> {
+    identity::require_recent_sign_in(request.extensions(), "changing a sign-in provider")?;
     let body: ProviderRequest = api::decode_json(request).await?;
     let view = ctx
         .external
@@ -356,6 +358,9 @@ async fn delete_provider(
     Path(id): Path<String>,
     request: Request,
 ) -> Result<Response, Failure> {
+    // It can delete accounts (waiting ones, or with ?dependents=remove the
+    // only way in of others).
+    identity::require_recent_sign_in(request.extensions(), "deleting a sign-in provider")?;
     let query = api::Query::parse(request.uri().query().unwrap_or_default())?;
     let remove = match query.get("dependents") {
         None => false,
@@ -582,7 +587,12 @@ fn pending_failure(error: Error, user_id: &str) -> Failure {
     }
 }
 
-async fn approve(State(ctx): State<Ctx>, Path(user_id): Path<String>) -> Result<Response, Failure> {
+async fn approve(
+    State(ctx): State<Ctx>,
+    Path(user_id): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
+    identity::require_recent_sign_in(request.extensions(), "approving an account")?;
     ctx.external
         .approve(&user_id)
         .await
@@ -590,7 +600,12 @@ async fn approve(State(ctx): State<Ctx>, Path(user_id): Path<String>) -> Result<
     Ok(auth::no_content())
 }
 
-async fn refuse(State(ctx): State<Ctx>, Path(user_id): Path<String>) -> Result<Response, Failure> {
+async fn refuse(
+    State(ctx): State<Ctx>,
+    Path(user_id): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
+    identity::require_recent_sign_in(request.extensions(), "refusing an account")?;
     ctx.external
         .refuse_pending(&user_id)
         .await
@@ -732,7 +747,9 @@ struct UserLink {
 async fn unlink_for_user(
     State(ctx): State<Ctx>,
     Path(UserLink { id, link_id }): Path<UserLink>,
+    request: Request,
 ) -> Result<Response, Failure> {
+    identity::require_recent_sign_in(request.extensions(), "unlinking a user's outside account")?;
     require_user(&ctx, &id).await?;
     ctx.external
         .unlink(&id, &link_id, false)

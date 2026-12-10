@@ -132,7 +132,7 @@ codes! {
     PasswordSigninOff = "password_signin_off", FORBIDDEN, "Password sign-in is off. Sign in with a passkey or a one-time code.";
     PermissionDenied = "permission_denied", FORBIDDEN, "The server may not read the path.";
     PublicUrlMismatch = "public_url_mismatch", FORBIDDEN, "Outside sign-ins start only from a page on KOWNIP_SERVER_PUBLIC_URL; `details.public_url` names it.";
-    RecentSignInRequired = "recent_sign_in_required", FORBIDDEN, "The action (adding a passkey, creating a user, an access key or a login code, making a user an admin, setting a password, changing or verifying an email, changing a setting that controls access, adding or changing an app or its secrets) needs a sign-in in the last 10 minutes; confirm with POST /api/v1/auth/reauthenticate and retry.";
+    RecentSignInRequired = "recent_sign_in_required", FORBIDDEN, "The action (adding a passkey, creating a user, an access key or a login code, making a user an admin, setting a password, changing or verifying an email, changing a setting that controls access, adding or changing an app or its secrets, linking an outside account, changing a sign-in provider, approving or refusing a waiting account, unlinking a user's outside account) needs a sign-in in the last 10 minutes; confirm with POST /api/v1/auth/reauthenticate and retry.";
     // 404
     FileNotFound = "file_not_found", NOT_FOUND, "The file does not belong to the item.";
     NoPreference = "no_preference", NOT_FOUND, "Nothing is stored for the preference.";
