@@ -9,11 +9,10 @@
 //! `acquisition::import::Target`); [`targets`] finds the library rows. A grab
 //! whose title is not in its library writes no history.
 
-use serde_json::{json, Map, Value as Json};
+use serde_json::{json, Value as Json};
 
 use super::tables::TitleTable;
 use super::{new_id, OWNER_EPISODE, OWNER_MOVIE, TITLE_MOVIE, TITLE_SERIES};
-use crate::acquisition::grab::GrabRecord;
 use crate::platform::db::{self, Db, Row};
 use crate::timestamp::Timestamp;
 
@@ -46,13 +45,13 @@ pub mod event {
 
 /// One history row to write.
 #[derive(Debug, Clone, PartialEq)]
-struct Entry {
-    title: TitleRef,
-    event: &'static str,
-    source_title: Option<String>,
-    quality: Option<String>,
-    grab_id: Option<String>,
-    data: Json,
+pub(crate) struct Entry {
+    pub(crate) title: TitleRef,
+    pub(crate) event: &'static str,
+    pub(crate) source_title: Option<String>,
+    pub(crate) quality: Option<String>,
+    pub(crate) grab_id: Option<String>,
+    pub(crate) data: Json,
 }
 
 /// The film or series a row belongs to, and the episode when it is about one.
@@ -124,7 +123,7 @@ async fn insert(db: &Db, entry: &Entry) -> Result<(), db::Error> {
 }
 
 /// Writes `entries`, logging a failure.
-async fn write(db: &Db, entries: &[Entry]) {
+pub(crate) async fn write(db: &Db, entries: &[Entry]) {
     for entry in entries {
         if let Err(e) = insert(db, entry).await {
             tracing::warn!(event = entry.event, title = %entry.title.id, error = %e, "history: cannot write a row");
@@ -265,65 +264,6 @@ pub async fn targets(db: &Db, target: &Json) -> Result<Vec<TitleRef>, db::Error>
         }
     }
     Ok(out)
-}
-
-/// Writes `event` for every title row the grab's target names.
-async fn for_grab(db: &Db, grab: &GrabRecord, event: &'static str, data: Json) {
-    let Some(target) = &grab.target else {
-        return;
-    };
-    let titles = match targets(db, target).await {
-        Ok(titles) => titles,
-        Err(e) => {
-            tracing::warn!(grab = %grab.id, error = %e, "history: cannot find the grab's title");
-            return;
-        }
-    };
-    let entries: Vec<Entry> = titles
-        .into_iter()
-        .map(|title| Entry {
-            title,
-            event,
-            source_title: Some(grab.release_title.clone()),
-            quality: grab.quality.clone(),
-            grab_id: Some(grab.id.clone()),
-            data: data.clone(),
-        })
-        .collect();
-    write(db, &entries).await;
-}
-
-/// `grabbed`: `grab` was sent to its client. `indexer` is the indexer's name
-/// when it is known; `manual` when an administrator picked the release.
-pub async fn grabbed(db: &Db, grab: &GrabRecord, indexer: Option<&str>, manual: bool) {
-    let mut data = Map::new();
-    data.insert("indexer".into(), json!(indexer));
-    data.insert("indexer_id".into(), json!(grab.indexer_id));
-    data.insert("client".into(), json!(grab.client_name));
-    data.insert("size".into(), json!(grab.size));
-    data.insert("guid".into(), json!(grab.guid));
-    if manual {
-        data.insert("manual".into(), json!(true));
-    }
-    for_grab(db, grab, event::GRABBED, Json::Object(data)).await;
-}
-
-/// `download_failed`: `grab` failed for `reason`; `manual` when an
-/// administrator marked it failed.
-pub async fn download_failed(db: &Db, grab: &GrabRecord, reason: &str, manual: bool) {
-    let mut data = Map::new();
-    data.insert("reason".into(), json!(reason));
-    if manual {
-        data.insert("manual".into(), json!(true));
-    }
-    for_grab(db, grab, event::DOWNLOAD_FAILED, Json::Object(data)).await;
-}
-
-/// `import_failed`: the finished download of `grab` could not be imported
-/// for `reason`.
-pub async fn import_failed(db: &Db, grab: &GrabRecord, reason: &str) {
-    let data = json!({ "reason": reason });
-    for_grab(db, grab, event::IMPORT_FAILED, data).await;
 }
 
 /// A file row as history needs it.

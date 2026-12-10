@@ -857,7 +857,7 @@ async fn marking_a_download_failed_blocklists_it() {
     let movie = env.movie(&films, "Film").await;
     env.tmdb("movie", &movie.id, "603").await;
     let grab = env.grab("g1", Some(movie_target(&films, 603))).await;
-    history::grabbed(env.db.db(), &grab, Some("Indexer"), false).await;
+    crate::acquisition::grab_history::grabbed(env.db.db(), &grab, Some("Indexer"), false).await;
     let rows = env.history(TITLE_MOVIE, &movie.id).await;
     assert_eq!(rows.len(), 1);
 
@@ -924,7 +924,7 @@ async fn only_rows_of_a_known_download_can_be_marked_failed() {
         .await;
     // A grabbed row whose grab is gone.
     let grab = env.grab("g2", Some(movie_target(&films, 603))).await;
-    history::grabbed(env.db.db(), &grab, None, false).await;
+    crate::acquisition::grab_history::grabbed(env.db.db(), &grab, None, false).await;
     env.db
         .query("DELETE FROM grabs WHERE id = 'g2'")
         .execute(env.db.db())
@@ -961,7 +961,7 @@ async fn grabbed_is_written_for_each_target_episode() {
         "season": 1, "episodes": [{"number": 1}, {"number": 2}],
     });
     let grab = env.grab("g1", Some(target)).await;
-    history::grabbed(env.db.db(), &grab, Some("Indexer"), true).await;
+    crate::acquisition::grab_history::grabbed(env.db.db(), &grab, Some("Indexer"), true).await;
     let rows = env.history(TITLE_SERIES, &series.id).await;
     let mut episodes: Vec<&str> = rows
         .iter()
@@ -994,7 +994,7 @@ async fn grabbed_is_written_for_each_target_episode() {
             Some(json!({"kind": "episode", "library_id": shows.id, "title": "Show", "tmdb_id": 77, "season": 1})),
         )
         .await;
-    history::grabbed(env.db.db(), &grab, None, false).await;
+    crate::acquisition::grab_history::grabbed(env.db.db(), &grab, None, false).await;
     let rows = env.history(TITLE_SERIES, &series.id).await;
     let season: Vec<_> = rows
         .iter()
@@ -1023,8 +1023,8 @@ async fn a_grab_without_a_known_title_writes_no_history() {
         ("g4", Some(json!({"kind": "music"}))),
     ] {
         let grab = env.grab(id, target).await;
-        history::grabbed(env.db.db(), &grab, None, false).await;
-        history::download_failed(env.db.db(), &grab, "boom", false).await;
+        crate::acquisition::grab_history::grabbed(env.db.db(), &grab, None, false).await;
+        crate::acquisition::grab_history::download_failed(env.db.db(), &grab, "boom", false).await;
     }
     let count = env
         .db
@@ -1044,7 +1044,8 @@ async fn download_failed_is_written_with_its_reason() {
     let movie = env.movie(&films, "Film").await;
     env.tmdb("movie", &movie.id, "603").await;
     let grab = env.grab("g1", Some(movie_target(&films, 603))).await;
-    history::download_failed(env.db.db(), &grab, "bad archive", false).await;
+    crate::acquisition::grab_history::download_failed(env.db.db(), &grab, "bad archive", false)
+        .await;
     let rows = env.history(TITLE_MOVIE, &movie.id).await;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].event, history::event::DOWNLOAD_FAILED);

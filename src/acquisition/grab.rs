@@ -1039,7 +1039,8 @@ impl Grabber {
             .await
             .map_err(|e| GrabError::Store(e.to_string()))?;
         let indexer_name = indexer.as_ref().map(|i| i.row.settings.name.as_str());
-        crate::catalog::history::grabbed(self.grabs.db(), &record, indexer_name, manual).await;
+        crate::acquisition::grab_history::grabbed(self.grabs.db(), &record, indexer_name, manual)
+            .await;
         // Follow the new grab now rather than at the poller's next tick.
         self.waker.wake();
         Ok(record)

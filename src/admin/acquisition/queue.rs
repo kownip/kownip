@@ -375,7 +375,7 @@ pub(super) async fn delete_grab(
         .await
         .map_err(Failure::internal)?;
     if block {
-        crate::catalog::history::download_failed(
+        crate::acquisition::grab_history::download_failed(
             h.grab_store.db(),
             &grab,
             "removed by an administrator",

@@ -28,6 +28,7 @@ pub mod clients;
 pub mod fast_start;
 pub mod fast_start_http;
 pub mod grab;
+pub mod grab_history;
 mod grab_regroup;
 pub mod health;
 pub mod http;

@@ -590,7 +590,8 @@ pub(super) async fn mark_failed(
         .set_state(&grab.id, grab_state::FAILED, Some(MARKED_FAILED), now)
         .await
         .map_err(Failure::internal)?;
-    history::download_failed(h.store.db(), &grab, MARKED_FAILED, true).await;
+    crate::acquisition::grab_history::download_failed(h.store.db(), &grab, MARKED_FAILED, true)
+        .await;
     if let Some(events) = &h.events {
         events.failed(&grab.id, MARKED_FAILED, true, false).await;
     }
