@@ -24,6 +24,7 @@ moss-catalog = { path = "crates/catalog" }
 moss-download = { path = "crates/download" }
 moss-metadata = { path = "crates/metadata" }
 moss-playback = { path = "crates/playback" }
+moss-scan = { path = "crates/scan" }
 moss-mock = { path = "crates/mock" }
 moss-vodengine = { path = "crates/vodengine" }
 vod = { path = "../vod" }
@@ -171,6 +172,7 @@ moss-catalog.workspace = true
 moss-download.workspace = true
 moss-metadata.workspace = true
 moss-playback.workspace = true
+moss-scan.workspace = true
 moss-platform.workspace = true
 moss-release.workspace = true
 moss-vodengine.workspace = true

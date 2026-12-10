@@ -367,7 +367,7 @@ async fn busy_reads_the_scheduler() {
     let store = env.app.tasks.store();
 
     assert!(!env.app.busy(&library.id).await, "no jobs, yet busy");
-    for kind in [scan::JOB_KIND, moss_metadata::JOB_KIND] {
+    for kind in [moss_scan::JOB_KIND, moss_metadata::JOB_KIND] {
         let (job, _, _) = store
             .insert_job(
                 &NewJob {
@@ -431,7 +431,7 @@ async fn library_delete_refused_while_scan_active() {
         .store()
         .insert_job(
             &NewJob {
-                kind: scan::JOB_KIND.to_string(),
+                kind: moss_scan::JOB_KIND.to_string(),
                 key: library.id.clone(),
                 priority: Priority::Requested,
                 ..NewJob::default()

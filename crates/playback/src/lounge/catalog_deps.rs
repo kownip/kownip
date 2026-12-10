@@ -5,8 +5,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 
 use super::deps::{Deps, ItemFile};
-use crate::start::{choose_file, Items, Prober};
+use crate::start::{choose_file, Items};
 use moss_accounts::access;
+use moss_catalog::probe::Prober;
 use moss_catalog::VideoFile;
 
 /// What a room asks of the rest of moss, answered from the catalog.

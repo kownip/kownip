@@ -97,7 +97,7 @@ async fn real_app_with(
 }
 
 /// Scans the library through the app's scheduler and waits for the job.
-async fn scan_once(app: &Arc<App>, library_id: &str) -> scan::Result {
+async fn scan_once(app: &Arc<App>, library_id: &str) -> moss_scan::Result {
     let (job, _) = app.scans.start(library_id, "").await.expect("start scan");
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(30);
     loop {
@@ -110,7 +110,7 @@ async fn scan_once(app: &Arc<App>, library_id: &str) -> scan::Result {
                 job.state.as_str(),
                 job.error
             );
-            return scan::job_result(app.tasks.store(), &job)
+            return moss_scan::job_result(app.tasks.store(), &job)
                 .await
                 .expect("job result");
         }

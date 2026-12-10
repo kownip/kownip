@@ -3188,6 +3188,7 @@ dependencies = [
  "moss-platform",
  "moss-playback",
  "moss-release",
+ "moss-scan",
  "moss-search",
  "moss-vodengine",
  "openidconnect",
@@ -3280,6 +3281,7 @@ dependencies = [
  "moss-platform",
  "moss-playback",
  "moss-release",
+ "moss-scan",
  "moss-vodengine",
  "regex",
  "reqwest 0.12.28",
@@ -3316,6 +3318,7 @@ dependencies = [
  "moss-platform",
  "moss-playback",
  "moss-release",
+ "moss-scan",
  "moss-vodengine",
  "reqwest 0.12.28",
  "rustix",
@@ -3540,7 +3543,6 @@ dependencies = [
  "async-trait",
  "axum",
  "base64 0.22.1",
- "chrono-tz",
  "futures-util",
  "hex",
  "hmac 0.12.1",
@@ -3550,9 +3552,9 @@ dependencies = [
  "moss-catalog",
  "moss-metadata",
  "moss-platform",
+ "moss-scan",
  "moss-vodengine",
  "percent-encoding",
- "rustix",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -3574,6 +3576,26 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "unicode-normalization",
+]
+
+[[package]]
+name = "moss-scan"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "chrono-tz",
+ "http",
+ "moss-catalog",
+ "moss-metadata",
+ "moss-platform",
+ "moss-vodengine",
+ "rustix",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "tokio",
+ "tokio-util",
+ "tracing",
 ]
 
 [[package]]

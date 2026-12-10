@@ -14,7 +14,7 @@ use super::{
 use moss_catalog::{Library, Store, VideoFile};
 use moss_metadata::Tasks;
 use moss_platform::tasks::{self, Job, Priority, RawJson, TaskState};
-use moss_playback::scan::{self, Starter};
+use moss_scan::Starter;
 
 #[async_trait::async_trait]
 impl ScanStarter for Starter {
@@ -155,7 +155,7 @@ impl Probes for ScanProbes {
         &'a self,
     ) -> JobFuture<'a, Result<BTreeMap<String, FailedProbe>, moss_catalog::Error>> {
         Box::pin(async move {
-            let failed = scan::failed_probes(&self.store).await?;
+            let failed = moss_scan::failed_probes(&self.store).await?;
             Ok(failed
                 .into_iter()
                 .map(|(file_id, probe)| {
@@ -251,8 +251,8 @@ impl JobResults for Results {
                 return Ok(None);
             }
             match job.kind.as_str() {
-                scan::JOB_KIND => {
-                    let result = scan::job_result(&self.store, job)
+                moss_scan::JOB_KIND => {
+                    let result = moss_scan::job_result(&self.store, job)
                         .await
                         .map_err(|e| tasks::Error::Message(e.to_string()))?;
                     Ok(Some(tasks::to_raw(&result)))

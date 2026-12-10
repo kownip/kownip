@@ -18,6 +18,7 @@ moss-download.workspace = true
 moss-metadata.workspace = true
 moss-platform.workspace = true
 moss-playback.workspace = true
+moss-scan.workspace = true
 moss-release.workspace = true
 moss-vodengine.workspace = true
 reqwest.workspace = true

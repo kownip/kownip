@@ -16,7 +16,7 @@ use moss_files::jobs::strm;
 // --- representative results --------------------------------------------------
 
 fn scan_results() -> Vec<Value> {
-    let mut result = moss_playback::scan::Result {
+    let mut result = moss_scan::Result {
         found: 3,
         added: 1,
         updated: 1,
@@ -25,14 +25,14 @@ fn scan_results() -> Vec<Value> {
         outcome: "partial".to_string(),
         ..Default::default()
     };
-    result.failed.push(moss_playback::scan::FileError {
+    result.failed.push(moss_scan::FileError {
         rel_path: "a/b.mkv".to_string(),
         message: "cannot probe".to_string(),
     });
     // A result that never ran has no outcome.
     vec![
         serde_json::to_value(&result).unwrap(),
-        serde_json::to_value(moss_playback::scan::Result::default()).unwrap(),
+        serde_json::to_value(moss_scan::Result::default()).unwrap(),
     ]
 }
 
@@ -292,7 +292,7 @@ fn strm_results() -> Vec<Value> {
 /// `metadata`, the one the API renders from it).
 fn kinds() -> Vec<(&'static str, &'static str, Vec<Value>)> {
     vec![
-        (moss_playback::scan::JOB_KIND, "ScanResult", scan_results()),
+        (moss_scan::JOB_KIND, "ScanResult", scan_results()),
         (
             moss_metadata::JOB_KIND,
             "MetadataResult",

@@ -16,6 +16,7 @@ pub mod libraries;
 pub mod metadata_store;
 pub mod monitoring;
 pub mod parse;
+pub mod probe;
 pub mod signin_art;
 pub mod tables;
 mod title_delete;

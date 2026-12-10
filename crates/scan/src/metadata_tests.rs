@@ -39,7 +39,7 @@ async fn a_second_folder_of_a_series_merges_into_the_first_row() {
     };
 
     // The first folder, scanned and matched.
-    let mut index = crate::scan::shows::ShowIndex::new(Arc::clone(&fixture.store), &fixture.lib.id);
+    let mut index = crate::shows::ShowIndex::new(Arc::clone(&fixture.store), &fixture.lib.id);
     let first_rel = "Breaking Bad (2008)/Season 01/Breaking Bad - S01E01.mkv";
     let pilot = index
         .owner_for(first_rel)
@@ -56,7 +56,7 @@ async fn a_second_folder_of_a_series_merges_into_the_first_row() {
     );
 
     // The second folder names another year: the scan makes a second row.
-    let mut index = crate::scan::shows::ShowIndex::new(Arc::clone(&fixture.store), &fixture.lib.id);
+    let mut index = crate::shows::ShowIndex::new(Arc::clone(&fixture.store), &fixture.lib.id);
     let second_rel = "Breaking Bad (2009)/Season 01/Breaking Bad - S01E02.mkv";
     let owner = index
         .owner_for(second_rel)
@@ -123,7 +123,7 @@ async fn a_second_folder_of_a_series_merges_into_the_first_row() {
     assert_eq!(index.created, std::slice::from_ref(&second), "no third row");
     file_at(owner.id.clone(), third_rel).await;
     // So does a later scan.
-    let mut later = crate::scan::shows::ShowIndex::new(Arc::clone(&fixture.store), &fixture.lib.id);
+    let mut later = crate::shows::ShowIndex::new(Arc::clone(&fixture.store), &fixture.lib.id);
     let owner = later
         .owner_for("Breaking Bad (2009)/Season 01/Breaking Bad - S01E04.mkv")
         .await

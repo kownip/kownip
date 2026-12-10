@@ -52,13 +52,14 @@ pub trait Invalidator: Send + Sync {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>>;
 }
 
-/// The Lounge Rooms, as the library routes tell them about changes.
+/// The Lounge Rooms, as the library routes and the scan tell them about
+/// changes.
 pub trait Lounges: Send + Sync {
     /// Rechecks every room in the background, after access or a library
     /// changed.
     fn recheck_soon(&self);
     /// Drops `file_ids` from the rooms in the background, then rechecks
-    /// them, after a library delete removed the files.
+    /// them, after a library delete or a scan removed the files.
     fn files_gone_soon(&self, file_ids: Vec<String>);
 }
 

@@ -2341,7 +2341,7 @@ async fn a_grab_follows_its_episode_when_the_order_switches_and_imports_onto_the
         .unwrap()
         .to_string();
     assert!(rel.contains("S02E01"), "{rel}");
-    let owner = moss_playback::scan::shows::ShowIndex::new(Arc::clone(&env.catalog), &shows.id)
+    let owner = moss_scan::shows::ShowIndex::new(Arc::clone(&env.catalog), &shows.id)
         .owner_for(&rel)
         .await
         .unwrap()

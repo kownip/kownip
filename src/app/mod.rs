@@ -36,7 +36,6 @@ use moss_platform::tasks::{self, Scheduler};
 
 use moss_platform::live::Live;
 use moss_platform::timestamp::{Duration, Timestamp};
-use moss_playback::scan;
 use moss_playback::{activity, admission, mediabytes, progress, selection, sessions, signedlink};
 use moss_search::online::OnlinePolicy;
 use moss_vodengine::storage::local;
@@ -181,9 +180,9 @@ pub struct App {
     /// The task scheduler.
     pub tasks: Arc<Scheduler>,
     /// Starts scan jobs.
-    pub scans: Arc<scan::Starter>,
+    pub scans: Arc<moss_scan::Starter>,
     /// Probes one file on demand.
-    pub scanner: Arc<scan::Scanner>,
+    pub scanner: Arc<moss_scan::Scanner>,
     /// The Lounge Rooms.
     pub lounges: Arc<moss_playback::lounge::registry::Registry>,
     /// Intro and credits detection; `None` when it is switched off or there
@@ -538,7 +537,7 @@ impl App {
         };
 
         // 16. the scanner.
-        let scanner = Arc::new(scan::Scanner::new(
+        let scanner = Arc::new(moss_scan::Scanner::new(
             Arc::clone(&store),
             Arc::clone(&engine),
             background.clone(),
@@ -698,7 +697,7 @@ impl App {
         ));
         task_live.set_scheduler(Arc::clone(&scheduler));
         metrics::register_lane_gauges(&registry, Arc::clone(&scheduler));
-        if let Err(e) = scan::register(&scheduler, &scanner) {
+        if let Err(e) = moss_scan::register(&scheduler, &scanner) {
             return Err(fail_engine(
                 e.to_string(),
                 &engine,
@@ -1090,7 +1089,7 @@ impl App {
         }
 
         // 23. the scan starter and timer.
-        let scans = Arc::new(scan::Starter::new(
+        let scans = Arc::new(moss_scan::Starter::new(
             Arc::clone(&scheduler),
             Arc::clone(&store),
         ));
@@ -1108,9 +1107,9 @@ impl App {
                 })
             }));
         }
-        let mut scan_timer = scan::Timer::new(
-            Arc::clone(&store) as Arc<dyn scan::LibraryLister>,
-            Arc::clone(&scans) as Arc<dyn scan::TimedStarter>,
+        let mut scan_timer = moss_scan::Timer::new(
+            Arc::clone(&store) as Arc<dyn moss_scan::LibraryLister>,
+            Arc::clone(&scans) as Arc<dyn moss_scan::TimedStarter>,
         );
         scan_timer.zone = Arc::clone(&server_zone);
         Arc::new(scan_timer).start(&background);
@@ -1433,7 +1432,7 @@ impl App {
         let lounge_deps = Arc::new(moss_playback::lounge::catalog_deps::CatalogDeps::new(
             Arc::clone(&store),
             Arc::clone(&access_service),
-            Arc::clone(&scanner) as Arc<dyn moss_playback::start::Prober>,
+            Arc::clone(&scanner) as Arc<dyn moss_catalog::probe::Prober>,
         ));
         let lounges = match moss_playback::lounge::registry::Registry::boot(
             Arc::new(moss_playback::lounge::store::Store::new(database.clone())),
@@ -1445,7 +1444,7 @@ impl App {
         {
             Ok(lounges) => {
                 lounges.metrics().register(&registry);
-                scanner.set_lounges(lounges.clone());
+                scanner.set_lounges(Arc::new(lounges.clone()));
                 Arc::new(lounges)
             }
             Err(e) => {
@@ -1583,7 +1582,7 @@ impl App {
     /// Whether a scan, metadata job or title move is queued, running or
     /// paused for the library. A store failure counts as busy.
     pub async fn busy(&self, library_id: &str) -> bool {
-        for kind in [scan::JOB_KIND, moss_metadata::JOB_KIND] {
+        for kind in [moss_scan::JOB_KIND, moss_metadata::JOB_KIND] {
             match self.tasks.store().active_job(kind, library_id).await {
                 Ok(job) => {
                     if job.is_some() {

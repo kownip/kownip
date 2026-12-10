@@ -17,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::selection::{self, ClientProfile, DefaultsHolder, Preferences};
 use crate::{NextLookup, SkippedEpisode};
+use moss_catalog::probe::Prober;
 use moss_catalog::VideoFile;
 use moss_metadata::segments::store::PlaybackSegment;
 use moss_platform::api::{self, Error, Failure, Level};
@@ -274,22 +275,6 @@ impl<T: moss_vodengine::Engine> Engine for T {
     }
 }
 
-/// Probes a file right away and returns the saved row. The start uses it for a
-/// file the scan has not probed yet. A returned file with no probe result means
-/// the file changed or went away meanwhile.
-#[async_trait]
-pub trait Prober: Send + Sync {
-    /// Probes one file.
-    async fn probe_now(&self, file_id: &str) -> moss_catalog::Result<VideoFile>;
-
-    /// Keeps the probe of `file_id` going for at most `max` after the
-    /// caller stops waiting for it, and starts it if none runs (the caller
-    /// gave up before its `probe_now` joined one). Called while the caller's
-    /// `probe_now` is still waiting, so a probe it joined is never left
-    /// without a waiter.
-    async fn probe_in_background(&self, file_id: &str, max: Duration);
-}
-
 /// Tells whether a file's source can be read now. A start checks it for
 /// every file before it probes or plays, so a file whose download source is
 /// gone answers 503 `source_unavailable` with the reason at once. Files on
@@ -316,12 +301,9 @@ fn source_unavailable(file_id: &str, why: moss_vodengine::storage::stream::Unava
 /// How long a start waits for an on-demand probe.
 pub const DEFAULT_PROBE_TIMEOUT: Duration = Duration(30 * 1_000_000_000);
 
-/// How long the scan's probe task may run.
-pub(crate) const PROBE_TIMEOUT: Duration = Duration(5 * moss_platform::timestamp::MINUTE.0);
-
 /// How long a probe goes on in the background after a start gave up waiting:
 /// as long as the scan's probe task may run.
-pub const DEFAULT_PROBE_HAND_OFF: Duration = PROBE_TIMEOUT;
+pub const DEFAULT_PROBE_HAND_OFF: Duration = moss_catalog::probe::PROBE_TIMEOUT;
 
 /// The `Retry-After` of a `preparing` answer, in seconds.
 const PREPARING_RETRY_AFTER: i64 = 5;
@@ -1689,6 +1671,8 @@ fn path_join(parts: &str, name: &str) -> String {
     joined
 }
 
+#[cfg(test)]
+mod hand_off_tests;
 #[cfg(test)]
 pub(crate) mod tests;
 

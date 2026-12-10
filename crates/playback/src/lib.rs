@@ -7,7 +7,6 @@ pub mod admission;
 pub mod lounge;
 pub mod mediabytes;
 pub mod progress;
-pub mod scan;
 pub mod selection;
 pub mod sessions;
 pub mod signedlink;
