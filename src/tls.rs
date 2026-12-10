@@ -16,21 +16,11 @@ use serde::Serialize;
 use tokio::net::TcpListener;
 use x509_parser::extensions::GeneralName;
 
-use crate::background::Background;
-use crate::config::{BoxFuture, Config, Resolved, SettingsCheck};
-use crate::timer::{Timer, When};
-use crate::timestamp::Timestamp;
-
-/// Turns HTTPS on.
-pub const ON: &str = "KOWNIP_SERVER_TLS";
-/// The HTTPS port.
-pub const PORT: &str = "KOWNIP_SERVER_TLS_PORT";
-/// The certificate file.
-pub const CERT: &str = "KOWNIP_SERVER_TLS_CERT";
-/// The private key file.
-pub const KEY: &str = "KOWNIP_SERVER_TLS_KEY";
-/// The HTTPS port when the setting is not set.
-pub const DEFAULT_PORT: u16 = 8443;
+use moss_jobs::timer::{Timer, When};
+use moss_platform::background::Background;
+use moss_platform::config::tls::{CERT, DEFAULT_PORT, KEY, ON, PORT};
+use moss_platform::config::{BoxFuture, Config, Resolved, SettingsCheck};
+use moss_platform::timestamp::Timestamp;
 
 /// How often the certificate files are read again.
 const RELOAD_EVERY: Duration = Duration::from_secs(60);
@@ -347,7 +337,7 @@ impl Tls {
     }
 
     /// The certificate in use.
-    #[cfg(any(test, feature = "testing"))]
+    #[cfg(test)]
     pub fn certificate(&self) -> Option<&Arc<Certificate>> {
         self.running.get().map(|(_, certificate)| certificate)
     }
@@ -406,7 +396,7 @@ impl SettingsCheck for Tls {
     }
 }
 
-#[cfg(any(test, feature = "testing"))]
+#[cfg(test)]
 pub mod testing;
 #[cfg(test)]
 mod tests;

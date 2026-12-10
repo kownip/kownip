@@ -71,7 +71,10 @@ pub trait Governor: Send + Sync {
     /// window that opens on the clock); the dispatcher runs a round then. A
     /// change that comes from an event wakes the scheduler instead
     /// ([`Options::wake`](super::Options::wake)). `None`: no such time.
-    fn next_change(&self, now: crate::timestamp::Timestamp) -> Option<crate::timestamp::Timestamp> {
+    fn next_change(
+        &self,
+        now: moss_platform::timestamp::Timestamp,
+    ) -> Option<moss_platform::timestamp::Timestamp> {
         let _ = now;
         None
     }

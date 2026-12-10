@@ -29,9 +29,9 @@ use tokio_util::sync::CancellationToken;
 use tower::ServiceExt as _;
 
 use crate::app::App;
+use crate::tls::Certificate;
 use moss_platform::config::Source;
 use moss_platform::http::{LocalAddr, OverTls};
-use moss_platform::tls::{self, Certificate};
 
 use super::https_redirect::{dav_needs_https, to_https, Redirect};
 use moss_platform::http::idle::{self, Activity, Cut, Tracked};
@@ -246,14 +246,19 @@ pub(super) fn http2_builder() -> http2::Builder<TokioExecutor> {
 /// How an admin turns HTTPS off without the web page: where the setting is.
 async fn turn_off(app: &App) -> String {
     let settings = app.settings.get().await.unwrap_or_default();
-    let source = settings.iter().find(|r| r.key() == tls::ON);
+    let source = settings
+        .iter()
+        .find(|r| r.key() == moss_platform::config::tls::ON);
     if source.is_some_and(|r| r.source == Source::File) {
         format!(
             "set tls = \"false\" under [server] in {}",
             app.config.settings_file
         )
     } else {
-        format!("set {}=false in the environment", tls::ON)
+        format!(
+            "set {}=false in the environment",
+            moss_platform::config::tls::ON
+        )
     }
 }
 

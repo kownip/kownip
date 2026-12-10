@@ -13,10 +13,10 @@ use tokio::task::JoinHandle;
 use tokio::time::{sleep_until, Instant};
 use tokio_util::sync::CancellationToken;
 
-use crate::background::Background;
-use crate::schedule::Live;
 use crate::schedules::Registry;
-use crate::timestamp::Timestamp;
+use moss_platform::background::Background;
+use moss_platform::schedule::Live;
+use moss_platform::timestamp::Timestamp;
 
 /// When the first run comes.
 #[derive(Clone, Copy, Debug)]

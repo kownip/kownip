@@ -1953,9 +1953,9 @@ mod imports {
         ));
         let waker = poller.waker();
         let background = moss_platform::background::Background::new();
-        let scheduler = Arc::new(moss_platform::tasks::Scheduler::new(
-            Arc::new(moss_platform::tasks::Store::new(i.db.db().clone())),
-            moss_platform::tasks::Options::default(),
+        let scheduler = Arc::new(moss_jobs::tasks::Scheduler::new(
+            Arc::new(moss_jobs::tasks::Store::new(i.db.db().clone())),
+            moss_jobs::tasks::Options::default(),
         ));
         poller.register(&scheduler).unwrap();
         let run = {
@@ -1964,7 +1964,7 @@ mod imports {
         };
         let task = Arc::clone(&poller).start(
             Arc::clone(&scheduler),
-            Arc::new(moss_platform::schedules::Registry::new()),
+            Arc::new(moss_jobs::schedules::Registry::new()),
             &background,
         );
         // Let the first (immediate) pass run on an empty store.

@@ -10,7 +10,7 @@ use std::sync::Arc;
 #[cfg(any(test, feature = "testing"))]
 use std::sync::Mutex;
 
-use crate::timestamp::Timestamp;
+use moss_platform::timestamp::Timestamp;
 
 /// A handle that cancels a timer.
 pub struct Stop {
@@ -136,7 +136,7 @@ impl FakeClock {
     /// the clock reading each timer's own due instant as it fires — Go's
     /// `fakeClock.Advance` exactly, including timers a callback re-arms inside
     /// the window.
-    pub fn advance(&self, d: crate::timestamp::Duration) {
+    pub fn advance(&self, d: moss_platform::timestamp::Duration) {
         let target = Timestamp(self.current().0 + d.0 / 1_000_000);
         loop {
             let next: Option<Box<dyn FnOnce() + Send>> = {

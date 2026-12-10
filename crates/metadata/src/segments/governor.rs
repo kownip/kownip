@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use chrono::{Days, TimeZone, Timelike, Utc};
 
+use moss_jobs::tasks::{self, LANE_SEGMENTS, LANE_SEGMENTS_NOW};
 use moss_platform::schedule::{QuietHours, ServerZone};
-use moss_platform::tasks::{self, LANE_SEGMENTS, LANE_SEGMENTS_NOW};
 use moss_platform::timestamp::Timestamp;
 
 /// Until when playback needs the machine (streams transcoding), at the

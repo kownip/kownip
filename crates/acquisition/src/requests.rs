@@ -30,10 +30,10 @@ use super::titles::{JobResult, OutcomeKind, RequestScope, RequestTarget, TitleKi
 use crate::quality::Store as QualityStore;
 use moss_catalog::tables::TitleTable;
 use moss_download::indexer::Query;
+use moss_jobs::tasks::{self, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure};
+use moss_jobs::timer::{First, Timer, When};
 use moss_platform::changes::Change;
 use moss_platform::db::{self, Db, Row};
-use moss_platform::tasks::{self, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure};
-use moss_platform::timer::{First, Timer, When};
 use moss_platform::timestamp::Timestamp;
 
 /// How long a wanted request waits before the sweep searches it again.
@@ -174,7 +174,7 @@ pub fn sweep_timer() -> Timer {
 }
 
 /// The sweep as a job: one sweep per run.
-pub const SWEEP: moss_platform::schedules::OneTaskJob = moss_platform::schedules::OneTaskJob {
+pub const SWEEP: moss_jobs::schedules::OneTaskJob = moss_jobs::schedules::OneTaskJob {
     job: "requests.sweep",
     key: "requests.sweep",
     task: "requests.sweep",
@@ -4069,7 +4069,7 @@ impl Requests {
     pub fn start_sweep(
         self: Arc<Self>,
         scheduler: Arc<Scheduler>,
-        schedules: Arc<moss_platform::schedules::Registry>,
+        schedules: Arc<moss_jobs::schedules::Registry>,
     ) -> tokio::task::JoinHandle<()> {
         schedules.register(
             SWEEP.job,

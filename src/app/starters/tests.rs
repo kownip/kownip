@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
+use moss_jobs::tasks::{self, Scheduler};
 use moss_platform::db::dbtest;
-use moss_platform::tasks::{self, Scheduler};
 
 use super::Reindex;
 

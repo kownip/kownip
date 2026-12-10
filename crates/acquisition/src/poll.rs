@@ -35,9 +35,9 @@ use super::import::{Importer, Target};
 use crate::clients::model::ClientSettings;
 use crate::clients::store::{Error as StoreError, Store as ClientStore};
 use moss_download::{map_path, DownloadItem, ItemStatus, OnImportFailure, RemotePathMapping};
-use moss_platform::schedules::{OneTaskJob, Registry};
-use moss_platform::tasks::{self, Kind, Level, Priority, Scheduler, TaskFailure};
-use moss_platform::timer::{First, Timer, When};
+use moss_jobs::schedules::{OneTaskJob, Registry};
+use moss_jobs::tasks::{self, Kind, Level, Priority, Scheduler, TaskFailure};
+use moss_jobs::timer::{First, Timer, When};
 use moss_platform::timestamp::Timestamp;
 
 /// Passes without the grab in its client before it is lost.

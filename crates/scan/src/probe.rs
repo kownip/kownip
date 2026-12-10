@@ -10,7 +10,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::Scanner;
 use moss_catalog::VideoFile;
-use moss_platform::tasks::{NewTask, Task, TaskFailure};
+use moss_jobs::tasks::{NewTask, Task, TaskFailure};
 use moss_vodengine::storage::stream::Unavailable;
 
 /// A probe task's payload. `path` is for the admin's failed list; the handler

@@ -23,14 +23,14 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 use tokio::sync::Notify;
 
+use moss_jobs::schedules::{Registry, RunError, RunStatus};
+use moss_jobs::tasks::{self, Job, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure};
+use moss_jobs::timer::{First, Timer, When};
 use moss_platform::changes::Hook;
 use moss_platform::config::{Config, Resolved};
 use moss_platform::db::Db;
 use moss_platform::identity;
 use moss_platform::paths::{canonical_dir, contains, resolve_dir, LibraryRoots};
-use moss_platform::schedules::{Registry, RunError, RunStatus};
-use moss_platform::tasks::{self, Job, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure};
-use moss_platform::timer::{First, Timer, When};
 use moss_platform::timestamp::HOUR;
 
 use crate::keys::{Credential, Keys};
@@ -879,7 +879,7 @@ pub fn start_timer(
 }
 
 /// "Run now" for the export: a pass at `requested` for the user.
-fn run_now(export: Arc<Export>, scheduler: Arc<Scheduler>) -> moss_platform::schedules::Runner {
+fn run_now(export: Arc<Export>, scheduler: Arc<Scheduler>) -> moss_jobs::schedules::Runner {
     Arc::new(move |user| {
         let (export, scheduler) = (Arc::clone(&export), Arc::clone(&scheduler));
         Box::pin(async move {

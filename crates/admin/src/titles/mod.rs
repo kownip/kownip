@@ -212,7 +212,7 @@ pub struct Handler {
     search: Option<Arc<moss_acquisition::titles::TitleSearch>>,
     starter: Option<moss_acquisition::titles::Starter>,
     busy: Option<Arc<dyn moss_catalog::libraries::Busy>>,
-    mover: Option<Arc<moss_platform::tasks::Scheduler>>,
+    mover: Option<Arc<moss_jobs::tasks::Scheduler>>,
     health: Option<Arc<moss_acquisition::usenet_health::UsenetHealth>>,
     regroup: Option<Arc<dyn Regroup>>,
 }

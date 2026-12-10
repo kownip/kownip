@@ -35,12 +35,12 @@ use moss_catalog::VideoFile;
 use moss_download::engine_usenet::{self, Server};
 use moss_download::fast_start::{Filled, Settings, Store as FastStore, DEFAULT_HOVER_DWELL_MS};
 use moss_download::{OnUnhealthy, Repair};
-use moss_platform::db::Db;
-use moss_platform::identity;
-use moss_platform::tasks::{
+use moss_jobs::tasks::{
     self, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure, LANE_PREFETCH,
     LANE_PREFETCH_NOW,
 };
+use moss_platform::db::Db;
+use moss_platform::identity;
 use moss_platform::timestamp::{Duration, Timestamp, MINUTE};
 use moss_playback::progress::http::OwnerLibraries;
 use moss_playback::progress::items::{CatalogItems, Items};
@@ -762,7 +762,7 @@ async fn running_stores() -> Vec<Arc<FastStore>> {
 pub fn start_timer(
     fast: Arc<FastStart>,
     scheduler: Arc<Scheduler>,
-    schedules: Arc<moss_platform::schedules::Registry>,
+    schedules: Arc<moss_jobs::schedules::Registry>,
     saved: Arc<Notify>,
     timing: Timing,
     background: &moss_platform::background::Background,
@@ -785,7 +785,7 @@ pub fn start_timer(
                     let (_, started) = fast
                         .queue_for(&scheduler, &user)
                         .await
-                        .map_err(moss_platform::schedules::RunError::Failed)?;
+                        .map_err(moss_jobs::schedules::RunError::Failed)?;
                     Ok(started.into_iter().collect())
                 })
             }),

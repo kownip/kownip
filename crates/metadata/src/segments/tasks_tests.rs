@@ -13,10 +13,10 @@ use super::scope::{LibraryMode, LibraryScope, Scope};
 use super::store::{self, FileInfo, SeasonFile};
 use super::tasks::{self, by_season, compare, decode_for, plan, season_input, Rules};
 use super::{content_key, Kind, Source};
+use moss_jobs::tasks::{self as sched, Governor as _, JobState, Priority, Scheduler};
 use moss_platform::db::dbtest::open_test_db;
 use moss_platform::schedule::QuietHours;
 use moss_platform::schedule::ServerZone;
-use moss_platform::tasks::{self as sched, Governor as _, JobState, Priority, Scheduler};
 use moss_platform::timestamp::{Duration, Timestamp, MILLISECOND};
 
 const DUR: i64 = 1_320_000;

@@ -17,9 +17,9 @@ use moss_catalog::{
     Episode, Library, Movie, Season, Series, VideoFile, KIND_MOVIES, KIND_SHOWS, OWNER_EPISODE,
     OWNER_MOVIE, TITLE_MOVIE, TITLE_SERIES,
 };
+use moss_jobs::tasks::{Job, JobState, Options, Scheduler, Store as TaskStore};
 use moss_platform::db::dbtest;
 use moss_platform::identity::{with_user, User};
-use moss_platform::tasks::{Job, JobState, Options, Scheduler, Store as TaskStore};
 
 /// Says a library is busy when its id is in the list.
 #[derive(Default)]

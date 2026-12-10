@@ -21,10 +21,10 @@ use http::StatusCode;
 use serde::Serialize;
 
 use moss_catalog::{is_zero_timestamp, Library, VideoFile};
+use moss_jobs::tasks::{self, Job, JobState, Priority, RawJson, Scheduler, TaskState};
 use moss_platform::api::query::query_param;
 use moss_platform::api::{self, Failure, Level, Query};
 use moss_platform::identity::CurrentUser;
-use moss_platform::tasks::{self, Job, JobState, Priority, RawJson, Scheduler, TaskState};
 
 pub use files::{FailedProbe, FileJson, Probes};
 
@@ -88,7 +88,7 @@ pub trait StrmStarter: Send + Sync {
     fn start<'a>(
         &'a self,
         created_by: &'a str,
-    ) -> JobFuture<'a, moss_platform::tasks::Result<Option<(Job, bool)>>>;
+    ) -> JobFuture<'a, moss_jobs::tasks::Result<Option<(Job, bool)>>>;
 }
 
 /// One title that uses a metadata row: what a per-title refresh queues.
@@ -142,7 +142,7 @@ pub trait JobResults: Send + Sync {
     fn render<'a>(
         &'a self,
         job: &'a Job,
-    ) -> JobFuture<'a, std::result::Result<Option<RawJson>, moss_platform::tasks::Error>>;
+    ) -> JobFuture<'a, std::result::Result<Option<RawJson>, moss_jobs::tasks::Error>>;
 }
 
 /// Serves the routes. Routes that need a collaborator are registered only when

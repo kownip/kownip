@@ -58,7 +58,7 @@ pub enum Error {
     JobInactive,
     /// The database failed.
     #[error(transparent)]
-    Db(#[from] crate::db::Error),
+    Db(#[from] moss_platform::db::Error),
     /// Anything else, with Go's message text.
     #[error("{0}")]
     Message(String),

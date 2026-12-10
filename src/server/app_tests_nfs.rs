@@ -6,8 +6,8 @@ use http::Method;
 use serde_json::{json, Value};
 
 use moss_files::serve::nfs;
+use moss_jobs::schedules::MountState;
 use moss_platform::config::nfs::{DEFAULT_PORT, ENABLED_KEY, MOUNT_KEY_KEY, PATH_KEY, PORT_KEY};
-use moss_platform::schedules::MountState;
 
 use super::app_tests::{new_env, str_at};
 
@@ -172,7 +172,7 @@ fn spec_documents_the_nfs_export() {
         &spec,
         &["components", "schemas", "MountStatus", "properties"],
     );
-    let mut fields: Vec<String> = serde_json::to_value(moss_platform::schedules::MountStatus {
+    let mut fields: Vec<String> = serde_json::to_value(moss_jobs::schedules::MountStatus {
         state: MountState::Error,
         path: Some("/m".into()),
         since: moss_platform::timestamp::Timestamp(1),

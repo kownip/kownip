@@ -60,12 +60,12 @@ use super::detect::{self, extract, FileFeatures};
 use super::scope::{self, Scope};
 use super::store::{self, SeasonFile};
 use super::Source;
-use moss_platform::db::Db;
-use moss_platform::schedule::ServerZone;
-use moss_platform::tasks::{
+use moss_jobs::tasks::{
     self, JobSpec, Kind, NewTask, Priority, Runtime, Scheduler, Task, TaskFailure,
 };
-use moss_platform::timer::{First, Timer, When};
+use moss_jobs::timer::{First, Timer, When};
+use moss_platform::db::Db;
+use moss_platform::schedule::ServerZone;
 use moss_platform::timestamp::{Duration, Timestamp, MINUTE};
 
 /// The library's detection job; its key is the library id.
@@ -782,8 +782,8 @@ impl Tasks {
     async fn start_all_for(
         &self,
         user: &str,
-    ) -> Result<moss_platform::schedules::Started, moss_platform::schedules::RunError> {
-        use moss_platform::schedules::RunError;
+    ) -> Result<moss_jobs::schedules::Started, moss_jobs::schedules::RunError> {
+        use moss_jobs::schedules::RunError;
         let libs = store::segment_libraries(&self.db)
             .await
             .map_err(RunError::failed)?;
@@ -807,7 +807,7 @@ impl Tasks {
         self: Arc<Self>,
         schedule: Arc<moss_platform::schedule::Live>,
         scanned: Arc<tokio::sync::Notify>,
-        schedules: Arc<moss_platform::schedules::Registry>,
+        schedules: Arc<moss_jobs::schedules::Registry>,
         background: &moss_platform::background::Background,
     ) {
         {

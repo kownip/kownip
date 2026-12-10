@@ -2,7 +2,7 @@ use tempfile::TempDir;
 
 use super::testing::TestCert;
 use super::*;
-use crate::testlog;
+use moss_platform::testlog;
 
 fn settings(files: &TestCert) -> Settings {
     Settings {

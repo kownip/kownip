@@ -13,8 +13,8 @@ use serde::Serialize;
 use crate::jobsapi::JobJson;
 use moss_catalog::libraries::{to_json as library_to_json, LibraryJson};
 use moss_catalog::{Library, LibraryCounts};
+use moss_jobs::tasks::RawJson;
 use moss_platform::api::{self, Failure, Level, Query};
-use moss_platform::tasks::RawJson;
 use moss_platform::timestamp::Timestamp;
 
 use super::resources::Resources;

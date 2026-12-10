@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use crate::timestamp::{Duration, Timestamp, HOUR, MINUTE};
+use moss_platform::timestamp::{Duration, Timestamp, HOUR, MINUTE};
 
 /// Orders work. A job has one priority, set from what triggered it, and its
 /// tasks inherit it. Higher runs first.

@@ -8,7 +8,7 @@ pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// Checks the settings of one feature that a patch would put in effect, before
 /// anything is stored. [`moss_files::jobs::strm::Export`],
-/// [`crate::config::nfs::Nfs`] and [`crate::tls::Tls`] implement it.
+/// [`crate::config::nfs::Nfs`] and moss's `tls::Tls` implement it.
 pub trait SettingsCheck: Send + Sync {
     /// Whether a change to `key` needs this check.
     fn covers(&self, key: &str) -> bool;

@@ -22,6 +22,7 @@ use moss_accounts::{access, preferences, users};
 use moss_admin::metricshistory::{self, Ring, Sampler};
 use moss_admin::settings::{self, service::Applier, service::Service as Settings};
 use moss_catalog::Store;
+use moss_jobs::tasks::{self, Scheduler};
 use moss_metadata::tmdb;
 use moss_platform::background::Background;
 use moss_platform::changes;
@@ -32,7 +33,6 @@ use moss_platform::logging::{self, Level};
 use moss_platform::metrics::scrape::ScrapeAccess;
 use moss_platform::metrics::Registry;
 use moss_platform::secrets::Secret;
-use moss_platform::tasks::{self, Scheduler};
 
 use moss_platform::live::Live;
 use moss_platform::timestamp::{Duration, Timestamp};
@@ -197,7 +197,7 @@ pub struct App {
     /// Rebuilds the search index as a job.
     pub reindex: Arc<moss_search::tasks::Starter>,
     /// When the server timers last ran and run next.
-    pub schedules: Arc<moss_platform::schedules::Registry>,
+    pub schedules: Arc<moss_jobs::schedules::Registry>,
     /// Issues and checks the `/video/` links.
     pub signer: Arc<signedlink::Signer>,
     /// The watch-progress store.
@@ -240,7 +240,7 @@ pub struct App {
     /// The live trusted proxy list (`KOWNIP_SERVER_TRUSTED_PROXIES`).
     pub trusted_proxies: Arc<TrustedProxies>,
     /// HTTPS; off until [`App::start_tls`].
-    pub tls: Arc<moss_platform::tls::Tls>,
+    pub tls: Arc<crate::tls::Tls>,
     /// Who may read `/metrics`, with the live `KOWNIP_METRICS_TOKEN`.
     pub scrape_access: Arc<ScrapeAccess>,
     /// The live new-library scan schedule: an interval, cron text or `manual`.
@@ -1012,7 +1012,7 @@ impl App {
         // so the job exists before the first request (the parity recording's
         // metrics scrape already holds its metrics).
         let schedules =
-            Arc::new(moss_platform::schedules::Registry::new().with_zone(Arc::clone(&server_zone)));
+            Arc::new(moss_jobs::schedules::Registry::new().with_zone(Arc::clone(&server_zone)));
         schedules.register(
             "metadata.changes",
             "Metadata changes feed",
@@ -1030,7 +1030,7 @@ impl App {
                         metadata
                             .start_changes_all(tasks::Priority::Requested)
                             .await
-                            .map_err(moss_platform::schedules::RunError::failed)
+                            .map_err(moss_jobs::schedules::RunError::failed)
                     })
                 }),
             );
@@ -1094,7 +1094,7 @@ impl App {
             Arc::clone(&store),
         ));
         {
-            use moss_platform::schedules::RunError;
+            use moss_jobs::schedules::RunError;
             let scans = Arc::clone(&scans);
             schedules.set_scan_runner(Arc::new(move |library, user| {
                 let scans = Arc::clone(&scans);
@@ -1353,7 +1353,7 @@ impl App {
             nfs: Arc::clone(&nfs),
             background: background.clone(),
         });
-        let tls = Arc::<moss_platform::tls::Tls>::default();
+        let tls = Arc::<crate::tls::Tls>::default();
         let settings_service = Arc::new(Settings::new(
             env_cfg,
             settings_store,
@@ -1543,13 +1543,10 @@ impl App {
     pub async fn start_tls(
         &self,
     ) -> std::result::Result<
-        Option<(
-            tokio::net::TcpListener,
-            Arc<moss_platform::tls::Certificate>,
-        )>,
-        moss_platform::tls::Problem,
+        Option<(tokio::net::TcpListener, Arc<crate::tls::Certificate>)>,
+        crate::tls::Problem,
     > {
-        let settings = moss_platform::tls::Settings::of_config(&self.config);
+        let settings = crate::tls::Settings::of_config(&self.config);
         self.tls.start(&settings, &self.background).await
     }
 
@@ -1700,7 +1697,7 @@ struct SettingsApplier {
     sweep: Arc<moss_platform::schedule::Live>,
     /// The job history prune's schedule.
     prune: Arc<moss_platform::schedule::Live>,
-    schedules: Arc<moss_platform::schedules::Registry>,
+    schedules: Arc<moss_jobs::schedules::Registry>,
     engine: Arc<dyn moss_vodengine::Engine>,
     tmdb: Arc<tmdb::Client>,
     tvdb: Arc<moss_metadata::tvdb::Client>,

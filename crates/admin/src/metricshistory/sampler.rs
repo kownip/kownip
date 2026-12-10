@@ -5,8 +5,8 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use super::{CpuSource, Ring, Sample, INTERVAL};
+use moss_jobs::timer::{Timer, When};
 use moss_platform::metrics::ByteCounter;
-use moss_platform::timer::{Timer, When};
 use moss_platform::timestamp::{Duration, Timestamp};
 
 /// The shortest gap a sample may follow. A reading closer than this to the

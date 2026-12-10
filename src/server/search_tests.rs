@@ -78,9 +78,9 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
     index.ensure_schema().await.expect("search schema");
     catalog.set_indexer(Some(Arc::clone(&index) as Arc<dyn moss_catalog::Indexer>));
     let store = Arc::new(catalog);
-    let scheduler = Arc::new(moss_platform::tasks::Scheduler::new(
-        Arc::new(moss_platform::tasks::Store::new(db.db().clone())),
-        moss_platform::tasks::Options::default(),
+    let scheduler = Arc::new(moss_jobs::tasks::Scheduler::new(
+        Arc::new(moss_jobs::tasks::Store::new(db.db().clone())),
+        moss_jobs::tasks::Options::default(),
     ));
     moss_search::tasks::register(&scheduler, &index).expect("register reindex");
     let access_trait = Arc::clone(&access_service) as Arc<dyn moss_platform::identity::Access>;

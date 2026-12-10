@@ -302,8 +302,8 @@ fn checked_kind(work: Arc<Mutex<std::result::Result<bool, String>>>, ran: Arc<At
 /// sqlx's pool times out a connect on a paused clock (M-X6).
 #[tokio::test]
 async fn an_idle_timer_never_creates_a_job() {
-    use crate::background::Background;
     use crate::timer::{First, Timer, When};
+    use moss_platform::background::Background;
 
     let work = Arc::new(Mutex::new(Ok(false)));
     let ran = Arc::new(AtomicI64::new(0));

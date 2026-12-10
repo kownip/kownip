@@ -23,6 +23,7 @@ http-body-util.workspace = true
 moss-admin.workspace = true
 moss-catalog.workspace = true
 moss-platform.workspace = true
+moss-jobs.workspace = true
 moss-playback.workspace = true
 moss-vodengine.workspace = true
 nfsserve.workspace = true
@@ -44,6 +45,7 @@ rustix = { workspace = true, features = ["mount"] }
 [dev-dependencies]
 moss-catalog = { workspace = true, features = ["testing"] }
 moss-platform = { workspace = true, features = ["testing"] }
+moss-jobs = { workspace = true, features = ["testing"] }
 moss-playback = { workspace = true, features = ["testing"] }
 moss-vodengine = { workspace = true, features = ["testing"] }
 tempfile.workspace = true

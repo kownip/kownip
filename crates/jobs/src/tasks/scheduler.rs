@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
-use crate::timestamp::{Duration, Timestamp, HOUR, MINUTE, SECOND};
+use moss_platform::timestamp::{Duration, Timestamp, HOUR, MINUTE, SECOND};
 
 use super::clock::{Clock, RealClock, Stop};
 use super::index::Index;
@@ -2183,8 +2183,8 @@ pub const MAX_ATTEMPTS_DEFAULT: i64 = DEFAULT_MAX_ATTEMPTS;
 #[cfg(test)]
 mod internal_tests {
     use super::*;
-    use crate::db::dbtest;
     use crate::tasks::LANE_DISK;
+    use moss_platform::db::dbtest;
 
     struct Rig {
         scheduler: Arc<Scheduler>,

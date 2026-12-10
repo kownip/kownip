@@ -23,15 +23,11 @@ pub mod random;
 pub mod ratelimit;
 pub mod registry;
 pub mod schedule;
-pub mod schedules;
 pub mod sealed;
 pub mod secrets;
-pub mod tasks;
 #[cfg(any(test, feature = "testing"))]
 pub mod testlog;
-pub mod timer;
 pub mod timestamp;
-pub mod tls;
 
 /// The `User-Agent` moss sends to indexers, download clients and outside
 /// sign-in providers. Some indexers (NZBgeek) refuse a request without one.

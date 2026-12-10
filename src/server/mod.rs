@@ -77,7 +77,7 @@ pub struct Deps {
     /// Background downloads for missing stills.
     pub still_fetcher: Option<Arc<dyn moss_catalog::StillFetcher>>,
     /// The task scheduler; when set, the job, task and queue routes are served.
-    pub scheduler: Option<Arc<moss_platform::tasks::Scheduler>>,
+    pub scheduler: Option<Arc<moss_jobs::tasks::Scheduler>>,
     /// The metadata tasks; when set, the metadata refresh routes are served.
     pub metadata: Option<Arc<moss_metadata::Tasks>>,
     /// The search handler; when set, the search routes are served.
@@ -126,7 +126,7 @@ pub struct Deps {
     /// The live trusted proxy list the client address resolver reads.
     pub trusted_proxies: Arc<TrustedProxies>,
     /// HTTPS, for its status route.
-    pub tls: Arc<moss_platform::tls::Tls>,
+    pub tls: Arc<crate::tls::Tls>,
     /// Who may read `/metrics`.
     pub scrape_access: Arc<ScrapeAccess>,
     /// The dashboard's process memory figures; `None` reports none.
@@ -141,7 +141,7 @@ pub struct Deps {
     /// The server timers and the library lister; when set, the schedules
     /// route is served.
     pub schedules: Option<(
-        Arc<moss_platform::schedules::Registry>,
+        Arc<moss_jobs::schedules::Registry>,
         Arc<dyn moss_scan::LibraryLister>,
     )>,
     /// The hardware section's source; when set, the hardware route is served.
@@ -1596,7 +1596,7 @@ struct Scrape {
     access: Arc<ScrapeAccess>,
 }
 
-async fn tls_status(State(tls): State<Arc<moss_platform::tls::Tls>>) -> Response {
+async fn tls_status(State(tls): State<Arc<crate::tls::Tls>>) -> Response {
     api::write_json(StatusCode::OK, &tls.status())
 }
 
@@ -1869,7 +1869,7 @@ fn dashboard_sources(
         };
         let (events, dropped) = recorder.recent(limit);
         (
-            events.iter().map(moss_platform::tasks::to_raw).collect(),
+            events.iter().map(moss_jobs::tasks::to_raw).collect(),
             dropped,
         )
     });
@@ -1908,11 +1908,11 @@ fn dashboard_sources(
             let positions = positions.clone();
             Box::pin(async move {
                 let body = moss_admin::streams::body_of(source, positions, Timestamp::now()).await;
-                Ok(moss_platform::tasks::to_raw(&body))
+                Ok(moss_jobs::tasks::to_raw(&body))
             })
                 as dashboard::http::BoxFuture<
                     'static,
-                    std::result::Result<moss_platform::tasks::RawJson, String>,
+                    std::result::Result<moss_jobs::tasks::RawJson, String>,
                 >
         }) as dashboard::http::StreamsFn
     });

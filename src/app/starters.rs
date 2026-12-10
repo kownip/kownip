@@ -8,7 +8,7 @@ mod tests;
 use std::sync::Arc;
 
 use moss_admin::jobsapi::{JobFuture, ReindexStarter, StrmStarter};
-use moss_platform::tasks::{self, Job};
+use moss_jobs::tasks::{self, Job};
 
 /// Starts a search index rebuild.
 pub struct Reindex(pub Arc<moss_search::tasks::Starter>);

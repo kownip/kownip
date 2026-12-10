@@ -1,8 +1,8 @@
 use std::sync::Mutex;
 
 use super::*;
-use crate::schedule::{Schedule, ServerZone};
-use crate::timestamp::Duration as Span;
+use moss_platform::schedule::{Schedule, ServerZone};
+use moss_platform::timestamp::Duration as Span;
 
 const START_MS: i64 = 1_700_000_000_000;
 

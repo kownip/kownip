@@ -9,8 +9,8 @@ use std::sync::Arc;
 
 use super::tests::test_config;
 use super::*;
+use moss_jobs::tasks::JobState;
 use moss_mock::vod as stub;
-use moss_platform::tasks::JobState;
 use moss_vodengine::{Target, VodRequest};
 
 /// The corpus directory, or `None` when the caller did not name one.

@@ -10,7 +10,7 @@ use super::probe::{probe, ProbePayload};
 use super::walk::walk;
 use super::{classify_outcome, FileError, Result, Scanner, MAX_FAILED};
 use moss_catalog::Store;
-use moss_platform::tasks::{self, Kind, NewJob, NewTask, Priority, Scheduler, TaskState};
+use moss_jobs::tasks::{self, Kind, NewJob, NewTask, Priority, Scheduler, TaskState};
 use moss_platform::timestamp::Timestamp;
 
 /// The job kind of a scan job; its key is the library id.

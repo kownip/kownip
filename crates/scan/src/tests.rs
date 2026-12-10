@@ -9,7 +9,7 @@ use std::time::Duration as StdDuration;
 use async_trait::async_trait;
 use tokio_util::sync::CancellationToken;
 
-use moss_platform::tasks::{self, JobState, Priority, TaskState};
+use moss_jobs::tasks::{self, JobState, Priority, TaskState};
 use moss_platform::timestamp::{Duration, Timestamp, HOUR, MILLISECOND, MINUTE, SECOND};
 use moss_vodengine::MediaInfo;
 

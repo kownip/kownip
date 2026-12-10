@@ -5,8 +5,8 @@ use serde_json::json;
 
 use super::world::World;
 use super::{get, patch, post, put, Report};
+use crate::tls::{self, testing::TestCert};
 use moss_platform::background::Background;
-use moss_platform::tls::{self, testing::TestCert};
 
 /// The HTTPS status while it is off, on, and on with files that do not fit.
 async fn tls(g: &super::Gate) {
@@ -31,7 +31,9 @@ async fn tls(g: &super::Gate) {
     certificate.reload();
     let stale = g.send(status(), 200).await;
     assert!(
-        stale.s("load_error").starts_with(tls::CERT),
+        stale
+            .s("load_error")
+            .starts_with(moss_platform::config::tls::CERT),
         "{}",
         stale.json
     );

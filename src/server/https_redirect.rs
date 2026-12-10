@@ -13,11 +13,11 @@ use http::uri::Authority;
 use http::{header, HeaderValue, StatusCode};
 
 use crate::app::App;
+use crate::tls::Certificate;
 use moss_accounts::signin::SignIn;
 use moss_platform::http::client_addr::TrustedProxies;
 use moss_platform::http::peer::is_loopback;
 use moss_platform::http::LocalAddr;
-use moss_platform::tls::Certificate;
 
 /// Where the plain port sends its clients.
 pub(super) struct Redirect {

@@ -16,10 +16,10 @@ use moss_catalog::{
     Episode, Library, Movie, Season, Series, VideoFile, KIND_MOVIES, KIND_SHOWS, OWNER_EPISODE,
     OWNER_MOVIE, TITLE_MOVIE, TITLE_SERIES,
 };
+use moss_jobs::tasks::{JobState, Options, Scheduler, Store as TaskStore};
 use moss_mock::http::{ok, FakeHttp, Seen};
 use moss_platform::db::dbtest;
 use moss_platform::secrets::Secret;
-use moss_platform::tasks::{JobState, Options, Scheduler, Store as TaskStore};
 use moss_platform::timestamp::{Timestamp, HOUR};
 use moss_release::Profile;
 

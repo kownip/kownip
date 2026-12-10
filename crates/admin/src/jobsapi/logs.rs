@@ -12,8 +12,8 @@ use futures_util::Stream;
 use http::{header, HeaderValue, StatusCode};
 use serde::Serialize;
 
+use moss_jobs::tasks::{self, LogLine};
 use moss_platform::api::{self, Failure};
-use moss_platform::tasks::{self, LogLine};
 use moss_platform::timestamp::Timestamp;
 
 use super::{internal, query_of, Handler};
