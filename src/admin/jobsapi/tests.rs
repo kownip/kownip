@@ -1934,6 +1934,12 @@ async fn summary_counts_jobs_by_state_and_lists_the_newest() {
     let e = env().await;
     let handler = Handler::new(Arc::clone(&e.scheduler));
 
+    // Every job is created on the store's injected clock, a second apart, so
+    // the newest-first order does not depend on the wall clock (which can step
+    // back between two reads) or on random ids breaking a same-millisecond tie.
+    let mut base = Timestamp(1_700_000_000_000);
+    e.store.set_clock(Arc::new(move || base));
+
     // A finished job that is not counted: Go's fixture is a failed one, which
     // needs a running scheduler; a canceled job exercises the same branch.
     let finished = e
@@ -1942,7 +1948,7 @@ async fn summary_counts_jobs_by_state_and_lists_the_newest() {
     e.store.cancel_job(&finished.id).await.expect("cancel");
 
     // A running job.
-    let mut base = crate::timestamp::Timestamp::now();
+    base = Timestamp(base.0 + 1_000);
     e.store.set_clock(Arc::new(move || base));
     let running = e
         .job("reindex", "s1", Priority::Normal, &[probe("r")])
@@ -1962,7 +1968,7 @@ async fn summary_counts_jobs_by_state_and_lists_the_newest() {
         .expect("claimed");
 
     // A paused job, created last so it is the newest.
-    base = crate::timestamp::Timestamp(base.0 + 1_000);
+    base = Timestamp(base.0 + 1_000);
     e.store.set_clock(Arc::new(move || base));
     let paused = e
         .job("reindex", "s2", Priority::Normal, &[probe("p")])
