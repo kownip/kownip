@@ -916,7 +916,7 @@ async fn a_timed_start_with_no_file_due_creates_no_job() {
     assert!(s.store().list_jobs(&[]).await.unwrap().is_empty());
 
     // The idle pass still counts as the last run: it checked for work.
-    let schedules = crate::admin::schedules::Registry::new();
+    let schedules = crate::platform::schedules::Registry::new();
     schedules.register(
         SCHEDULE_ID,
         "Usenet health check",

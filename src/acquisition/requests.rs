@@ -174,7 +174,7 @@ pub fn sweep_timer() -> Timer {
 }
 
 /// The sweep as a job: one sweep per run.
-pub const SWEEP: crate::admin::schedules::OneTaskJob = crate::admin::schedules::OneTaskJob {
+pub const SWEEP: crate::platform::schedules::OneTaskJob = crate::platform::schedules::OneTaskJob {
     job: "requests.sweep",
     key: "requests.sweep",
     task: "requests.sweep",
@@ -4071,7 +4071,7 @@ impl Requests {
     pub fn start_sweep(
         self: Arc<Self>,
         scheduler: Arc<Scheduler>,
-        schedules: Arc<crate::admin::schedules::Registry>,
+        schedules: Arc<crate::platform::schedules::Registry>,
     ) -> tokio::task::JoinHandle<()> {
         schedules.register(
             SWEEP.job,

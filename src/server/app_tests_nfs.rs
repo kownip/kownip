@@ -5,8 +5,8 @@
 use http::Method;
 use serde_json::{json, Value};
 
-use crate::admin::schedules::MountState;
 use crate::export::nfs;
+use crate::platform::schedules::MountState;
 
 use super::app_tests::{new_env, str_at};
 
@@ -180,7 +180,7 @@ fn spec_documents_the_nfs_export() {
         &spec,
         &["components", "schemas", "MountStatus", "properties"],
     );
-    let mut fields: Vec<String> = serde_json::to_value(crate::admin::schedules::MountStatus {
+    let mut fields: Vec<String> = serde_json::to_value(crate::platform::schedules::MountStatus {
         state: MountState::Error,
         path: Some("/m".into()),
         since: crate::timestamp::Timestamp(1),

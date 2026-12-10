@@ -487,7 +487,7 @@ async fn a_saved_position_queues_the_next_episode() {
     let timer = start_timer(
         Arc::clone(&e.fast),
         Arc::clone(&s),
-        Arc::new(crate::admin::schedules::Registry::new()),
+        Arc::new(crate::platform::schedules::Registry::new()),
         Arc::clone(&e.wake),
         Timing {
             every: StdDuration::from_secs(3600),

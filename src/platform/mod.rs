@@ -19,6 +19,7 @@ pub mod metrics;
 pub mod random;
 pub mod ratelimit;
 pub mod registry;
+pub mod schedules;
 pub mod sealed;
 pub mod secrets;
 pub mod tasks;

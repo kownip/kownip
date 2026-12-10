@@ -1329,7 +1329,7 @@ pub fn register(scheduler: &Arc<Scheduler>, health: &Arc<UsenetHealth>) -> tasks
 }
 
 /// The job: one check task.
-const JOB_RUN: crate::admin::schedules::OneTaskJob = crate::admin::schedules::OneTaskJob {
+const JOB_RUN: crate::platform::schedules::OneTaskJob = crate::platform::schedules::OneTaskJob {
     job: JOB,
     key: JOB,
     task: KIND,
@@ -1365,7 +1365,7 @@ pub async fn start(scheduler: &Arc<Scheduler>) -> tasks::Result<Start> {
 /// because the last job still runs is not one.
 pub(crate) async fn pass(
     scheduler: &Arc<Scheduler>,
-    schedules: &crate::admin::schedules::Registry,
+    schedules: &crate::platform::schedules::Registry,
 ) {
     match start(scheduler).await {
         Ok(Start::Started | Start::Idle) => schedules.ran(SCHEDULE_ID),
@@ -1379,7 +1379,7 @@ pub(crate) async fn pass(
 /// file is due. Runs on `background` until it is cancelled.
 pub fn start_timer(
     scheduler: Arc<Scheduler>,
-    schedules: Arc<crate::admin::schedules::Registry>,
+    schedules: Arc<crate::platform::schedules::Registry>,
     health: Arc<UsenetHealth>,
     wake: Arc<Notify>,
     background: &crate::platform::background::Background,

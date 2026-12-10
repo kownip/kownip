@@ -30,10 +30,10 @@ use super::grab::{state, GrabRecord, GrabStore};
 use super::import::{Importer, Target};
 use crate::admin::acquisition::model::ClientSettings;
 use crate::admin::acquisition::store::{Error as StoreError, Store as ClientStore};
-use crate::admin::schedules::{OneTaskJob, Registry};
 use crate::download::{
     self, map_path, DownloadItem, ItemStatus, OnImportFailure, RemotePathMapping,
 };
+use crate::platform::schedules::{OneTaskJob, Registry};
 use crate::platform::tasks::{self, Kind, Level, Priority, Scheduler, TaskFailure};
 use crate::platform::timer::{First, Timer, When};
 use crate::timestamp::Timestamp;

@@ -1960,7 +1960,7 @@ mod imports {
         };
         let task = Arc::clone(&poller).start(
             Arc::clone(&scheduler),
-            Arc::new(crate::admin::schedules::Registry::new()),
+            Arc::new(crate::platform::schedules::Registry::new()),
             &background,
         );
         // Let the first (immediate) pass run on an empty store.

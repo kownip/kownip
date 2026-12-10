@@ -13,8 +13,8 @@ use tokio::task::JoinHandle;
 use tokio::time::{sleep_until, Instant};
 use tokio_util::sync::CancellationToken;
 
-use crate::admin::schedules::Registry;
 use crate::platform::background::Background;
+use crate::platform::schedules::Registry;
 use crate::schedule::Live;
 use crate::timestamp::Timestamp;
 

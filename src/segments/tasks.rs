@@ -784,8 +784,8 @@ impl Tasks {
     async fn start_all_for(
         &self,
         user: &str,
-    ) -> Result<crate::admin::schedules::Started, crate::admin::schedules::RunError> {
-        use crate::admin::schedules::RunError;
+    ) -> Result<crate::platform::schedules::Started, crate::platform::schedules::RunError> {
+        use crate::platform::schedules::RunError;
         let libs = store::segment_libraries(&self.db)
             .await
             .map_err(RunError::failed)?;
@@ -809,7 +809,7 @@ impl Tasks {
         self: Arc<Self>,
         schedule: Arc<crate::schedule::Live>,
         scanned: Arc<tokio::sync::Notify>,
-        schedules: Arc<crate::admin::schedules::Registry>,
+        schedules: Arc<crate::platform::schedules::Registry>,
         background: &crate::platform::background::Background,
     ) {
         {

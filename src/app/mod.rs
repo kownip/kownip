@@ -199,7 +199,7 @@ pub struct App {
     /// Rebuilds the search index as a job.
     pub reindex: Arc<search::tasks::Starter>,
     /// When the server timers last ran and run next.
-    pub schedules: Arc<crate::admin::schedules::Registry>,
+    pub schedules: Arc<crate::platform::schedules::Registry>,
     /// Issues and checks the `/video/` links.
     pub signer: Arc<signedlink::Signer>,
     /// The watch-progress store.
@@ -1008,8 +1008,9 @@ impl App {
         // goroutine runs it while `app.New` is still constructing the server,
         // so the job exists before the first request (the parity recording's
         // metrics scrape already holds its metrics).
-        let schedules =
-            Arc::new(crate::admin::schedules::Registry::new().with_zone(Arc::clone(&server_zone)));
+        let schedules = Arc::new(
+            crate::platform::schedules::Registry::new().with_zone(Arc::clone(&server_zone)),
+        );
         schedules.register(
             "metadata.changes",
             "Metadata changes feed",
@@ -1027,7 +1028,7 @@ impl App {
                         metadata
                             .start_changes_all(tasks::Priority::Requested)
                             .await
-                            .map_err(crate::admin::schedules::RunError::failed)
+                            .map_err(crate::platform::schedules::RunError::failed)
                     })
                 }),
             );
@@ -1090,7 +1091,7 @@ impl App {
             Arc::clone(&store),
         ));
         {
-            use crate::admin::schedules::RunError;
+            use crate::platform::schedules::RunError;
             let scans = Arc::clone(&scans);
             schedules.set_scan_runner(Arc::new(move |library, user| {
                 let scans = Arc::clone(&scans);
@@ -1808,7 +1809,7 @@ struct SettingsApplier {
     sweep: Arc<crate::schedule::Live>,
     /// The job history prune's schedule.
     prune: Arc<crate::schedule::Live>,
-    schedules: Arc<crate::admin::schedules::Registry>,
+    schedules: Arc<crate::platform::schedules::Registry>,
     engine: Arc<dyn vodengine::Engine>,
     tmdb: Arc<tmdb::Client>,
     tvdb: Arc<metadata::tvdb::Client>,

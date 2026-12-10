@@ -29,7 +29,6 @@ use nfsserve::tcp::NFSTcpListener;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-use crate::admin::schedules::{ListenerStatus, Registry};
 use crate::admin::settings::service::BoxFuture;
 use crate::admin::settings::workdir::LibraryRoots;
 use crate::catalog::Store;
@@ -38,6 +37,7 @@ use crate::export::localmount::{self, MountBackend, Needs, Supervisor, Target};
 use crate::platform::changes::Hook;
 use crate::platform::config::{Config, Resolved, SettingValue};
 use crate::platform::identity;
+use crate::platform::schedules::{ListenerStatus, Registry};
 use crate::platform::timer::{First, Timer, When};
 use crate::playback::mediabytes::Counter;
 use crate::storage::stream::Opener;

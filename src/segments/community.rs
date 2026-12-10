@@ -829,10 +829,10 @@ impl Community {
     /// cancelled.
     pub fn start_timer(
         self: Arc<Self>,
-        schedules: Arc<crate::admin::schedules::Registry>,
+        schedules: Arc<crate::platform::schedules::Registry>,
         background: &crate::platform::background::Background,
     ) -> tokio::task::JoinHandle<()> {
-        use crate::admin::schedules::RunError;
+        use crate::platform::schedules::RunError;
         schedules.register(
             SCHEDULE_ID,
             "Community intro and credits data",

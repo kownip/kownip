@@ -49,8 +49,8 @@ use async_trait::async_trait;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-use crate::admin::schedules::{MountState, MountStatus, Registry};
 use crate::export::fstree::Shared;
+use crate::platform::schedules::{MountState, MountStatus, Registry};
 use crate::timestamp::Timestamp;
 
 /// The folder to mount the library at; empty for no mount.

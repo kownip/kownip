@@ -2,7 +2,7 @@
 //! tracked under a name, every loop stops on one cancellation, and shutdown
 //! waits for them before the database closes, then names what still runs
 //! (optimizations M-P1-4 and M-X1). Timed work an admin follows is a job
-//! (`admin::schedules`); this holds the rest: internal upkeep, debouncers and
+//! (`platform::schedules`); this holds the rest: internal upkeep, debouncers and
 //! services.
 
 use std::collections::BTreeMap;

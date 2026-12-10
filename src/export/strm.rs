@@ -23,12 +23,12 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 use tokio::sync::Notify;
 
-use crate::admin::schedules::{Registry, RunError, RunStatus};
 use crate::admin::settings::workdir::{canonical_dir, contains, resolve_dir, LibraryRoots};
 use crate::platform::changes::Hook;
 use crate::platform::config::{Config, Resolved};
 use crate::platform::db::Db;
 use crate::platform::identity;
+use crate::platform::schedules::{Registry, RunError, RunStatus};
 use crate::platform::tasks::{self, Job, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure};
 use crate::platform::timer::{First, Timer, When};
 use crate::timestamp::HOUR;
@@ -883,7 +883,7 @@ pub fn start_timer(
 }
 
 /// "Run now" for the export: a pass at `requested` for the user.
-fn run_now(export: Arc<Export>, scheduler: Arc<Scheduler>) -> crate::admin::schedules::Runner {
+fn run_now(export: Arc<Export>, scheduler: Arc<Scheduler>) -> crate::platform::schedules::Runner {
     Arc::new(move |user| {
         let (export, scheduler) = (Arc::clone(&export), Arc::clone(&scheduler));
         Box::pin(async move {

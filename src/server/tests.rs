@@ -649,7 +649,7 @@ pub(crate) async fn test_deps() -> DepsFixture {
         metrics_history: Some(Arc::new(crate::admin::metricshistory::Ring::new())),
         fs: true,
         schedules: Some((
-            Arc::new(crate::admin::schedules::Registry::new()),
+            Arc::new(crate::platform::schedules::Registry::new()),
             Arc::clone(&store) as Arc<dyn crate::scan::LibraryLister>,
         )),
         hardware_source: Some(Arc::new(FakeCapabilities(Arc::clone(&store_for_hardware)))

@@ -761,7 +761,7 @@ async fn running_stores() -> Vec<Arc<FastStore>> {
 pub fn start_timer(
     fast: Arc<FastStart>,
     scheduler: Arc<Scheduler>,
-    schedules: Arc<crate::admin::schedules::Registry>,
+    schedules: Arc<crate::platform::schedules::Registry>,
     saved: Arc<Notify>,
     timing: Timing,
     background: &crate::platform::background::Background,
@@ -784,7 +784,7 @@ pub fn start_timer(
                     let (_, started) = fast
                         .queue_for(&scheduler, &user)
                         .await
-                        .map_err(crate::admin::schedules::RunError::Failed)?;
+                        .map_err(crate::platform::schedules::RunError::Failed)?;
                     Ok(started.into_iter().collect())
                 })
             }),

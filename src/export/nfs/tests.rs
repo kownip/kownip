@@ -23,7 +23,6 @@ use tokio::io::{AsyncRead, AsyncSeek, ReadBuf};
 
 use super::ids::ROOT;
 use super::{Fs, Nfs, Settings, Shared, ENABLED_KEY, MOUNT_KEY_KEY, PATH_KEY, PORT_KEY};
-use crate::admin::schedules::MountState;
 use crate::catalog::{self, Store};
 use crate::export::fstree::Tree;
 use crate::export::keys::{self, Credential, Keys, MacKey};
@@ -34,6 +33,7 @@ use crate::export::{tree, Exports};
 use crate::platform::config::SettingValue;
 use crate::platform::db::dbtest::TestDb;
 use crate::platform::identity;
+use crate::platform::schedules::MountState;
 use crate::playback::mediabytes::Counter;
 use crate::storage::stream::{Marker, OpenError, Opener, Stream, Unavailable};
 use crate::timestamp::Timestamp;
@@ -1057,7 +1057,7 @@ async fn the_listener_follows_the_settings_at_once() {
         key: key.id.clone(),
         mount_path: String::new(),
     });
-    let schedules = Arc::new(crate::admin::schedules::Registry::new());
+    let schedules = Arc::new(crate::platform::schedules::Registry::new());
     nfs.set_schedules(Arc::clone(&schedules));
     let listener = || {
         schedules

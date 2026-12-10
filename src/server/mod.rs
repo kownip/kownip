@@ -140,7 +140,7 @@ pub struct Deps {
     /// The server timers and the library lister; when set, the schedules
     /// route is served.
     pub schedules: Option<(
-        Arc<crate::admin::schedules::Registry>,
+        Arc<crate::platform::schedules::Registry>,
         Arc<dyn crate::scan::LibraryLister>,
     )>,
     /// The hardware section's source; when set, the hardware route is served.
