@@ -139,6 +139,15 @@ while IFS= read -r hit; do
 done < <(rs_files crates/metadata | xargs -0 -r perl -0ne '
     while (/(^|[^\$\w])crate::metadata\b/mg) { print "$ARGV: $&\n" }
 ' || true)
+# The rewrite outside the crate leaves strings alone (log targets name
+# modules), but a path in a string attribute (`deserialize_with = "crate::..`)
+# must follow the move.
+while IFS= read -r hit; do
+    echo "step-07-metadata: string path not rewritten, fix by hand: $hit" >&2
+    status=1
+done < <(rs_files "${outside[@]}" | xargs -0 -r perl -ne '
+    print "$ARGV:$.: $&\n" while /"crate::(?:metadata|segments)\b/g; close ARGV if eof;
+' || true)
 while IFS= read -r hit; do
     echo "step-07-metadata: warning: check this path by hand: $hit" >&2
 done < <(rs_files "${outside[@]}" | xargs -0 -r perl -0ne '
