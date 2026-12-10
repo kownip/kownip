@@ -557,7 +557,7 @@ pub(crate) async fn test_deps() -> DepsFixture {
     let activity =
         crate::playback::activity::new(None, crate::playback::activity::Options::default());
     let downloads = Arc::new(
-        crate::playback::download::Downloads::new(
+        crate::export::download::Downloads::new(
             Arc::clone(&store),
             Arc::clone(&signer),
             Arc::new(|| crate::timestamp::HOUR),

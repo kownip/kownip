@@ -9,7 +9,7 @@
 //! runs off the async runtime (handoff O4).
 //!
 //! A signed path whose protocol segment is `download` is an original-file
-//! download ([`crate::playback::download`]): the same token check, then the
+//! download ([`crate::export::download`]): the same token check, then the
 //! file's bytes instead of vod.
 
 use std::sync::Arc;
@@ -19,7 +19,7 @@ use axum::extract::Request;
 use axum::response::Response;
 use http::{header, HeaderName, HeaderValue, StatusCode};
 
-use crate::playback::download::Downloads;
+use crate::export::download::Downloads;
 use crate::playback::mediabytes::{self, Counter};
 use crate::playback::sessions::Registry;
 use crate::playback::signedlink::{Reject, Signer};
@@ -113,7 +113,7 @@ impl VideoMount {
         if let Some(downloads) = &self.downloads {
             if let Some(rest) = authorized
                 .path
-                .strip_prefix(&format!("/{}/", crate::playback::download::PROTOCOL))
+                .strip_prefix(&format!("/{}/", crate::export::download::PROTOCOL))
             {
                 let file_id = rest.split('/').next().unwrap_or_default();
                 let response = downloads.serve(file_id, request).await;

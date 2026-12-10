@@ -100,7 +100,7 @@ pub struct Deps {
     pub video: Option<Arc<crate::server::video::VideoMount>>,
     /// The original-file downloads; when set, `POST /api/v1/files/{id}/download`
     /// is served (the link it issues is served by `video`).
-    pub downloads: Option<Arc<crate::playback::download::Downloads>>,
+    pub downloads: Option<Arc<crate::export::download::Downloads>>,
     /// Other apps' access: when set, the `/x/` per-file URLs and the
     /// access-key admin routes are served.
     pub exports: Option<Arc<crate::export::Exports>>,
@@ -1006,14 +1006,10 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
     );
 
     let downloads = Arc::new(
-        crate::playback::download::Downloads::new(
-            Arc::clone(&app.store),
-            Arc::clone(&app.signer),
-            {
-                let app = Arc::clone(app);
-                Arc::new(move || app.playback_link_ttl())
-            },
-        )
+        crate::export::download::Downloads::new(Arc::clone(&app.store), Arc::clone(&app.signer), {
+            let app = Arc::clone(app);
+            Arc::new(move || app.playback_link_ttl())
+        })
         .with_access(Arc::clone(&access))
         .with_opener(Arc::clone(&app.opener)),
     );
