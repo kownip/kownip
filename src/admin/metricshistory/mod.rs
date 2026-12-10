@@ -10,7 +10,7 @@ pub mod http;
 pub mod sampler;
 
 pub use cpu::{new_cpu, CpuSource};
-pub use sampler::{ByteCounter, Sampler};
+pub use sampler::Sampler;
 
 use std::sync::Mutex;
 

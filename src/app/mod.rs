@@ -446,7 +446,7 @@ impl App {
         let mut sampler = Sampler::new(
             Arc::clone(&history),
             Arc::new(metricshistory::new_cpu()),
-            Arc::clone(&media_bytes) as Arc<dyn metricshistory::sampler::ByteCounter>,
+            Arc::clone(&media_bytes) as Arc<dyn crate::platform::metrics::ByteCounter>,
         );
         let cpu_setter = metrics::record_process_cpu(&registry);
         sampler.on_sample = Some(Box::new(move |total: Duration| cpu_setter(total)));

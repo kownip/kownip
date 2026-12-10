@@ -19,6 +19,12 @@ use std::sync::{Arc, Mutex, RwLock};
 /// The Content-Type of the exposition endpoint.
 pub const CONTENT_TYPE: &str = "text/plain; version=0.0.4; charset=utf-8";
 
+/// Reports the media bytes moss has sent.
+pub trait ByteCounter: Send + Sync {
+    /// The total so far.
+    fn total(&self) -> u64;
+}
+
 /// Request duration bounds in seconds. The slowest moss requests are API calls
 /// and media segments, so the top bucket stays short.
 pub const HTTP_BUCKETS: &[f64] = &[
