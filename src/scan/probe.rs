@@ -10,8 +10,8 @@ use tokio_util::sync::CancellationToken;
 
 use super::Scanner;
 use crate::catalog::{self, VideoFile};
-use crate::storage::stream::Unavailable;
 use moss_platform::tasks::{NewTask, Task, TaskFailure};
+use moss_vodengine::storage::stream::Unavailable;
 
 /// A probe task's payload. `path` is for the admin's failed list; the handler
 /// works from the file id and version.
@@ -440,7 +440,7 @@ fn cancelled() -> ProbeError {
 /// own task.
 struct Parts {
     store: Arc<catalog::Store>,
-    engine: Arc<dyn crate::vodengine::Engine>,
+    engine: Arc<dyn moss_vodengine::Engine>,
     now: Arc<dyn Fn() -> moss_platform::timestamp::Timestamp + Send + Sync>,
 }
 
@@ -484,7 +484,7 @@ async fn probe_and_save(
     let info = scanner.engine.probe(&file.id, &cancel).await.map_err(|e| {
         if let Some(u) = e.downcast_ref::<Unavailable>() {
             ProbeError::Unavailable(*u, e.message().to_string())
-        } else if e.is(&crate::vodengine::ERR_UNSUPPORTED_FORMAT) {
+        } else if e.is(&moss_vodengine::ERR_UNSUPPORTED_FORMAT) {
             ProbeError::UnsupportedFormat(e.message().to_string())
         } else {
             ProbeError::Other(e.message().to_string())

@@ -70,12 +70,12 @@ pub fn test_config(dir: &std::path::Path) -> Config {
 
 /// The fake engine: it probes every id successfully, as Go's `fakeEngine`
 /// did, and answers the rest from the stub.
-pub fn fake_engine() -> Arc<dyn vodengine::Engine> {
-    Arc::new(ProbeAnything::new(|id| vodengine::MediaInfo {
-        id: vodengine::Id::new(id),
+pub fn fake_engine() -> Arc<dyn moss_vodengine::Engine> {
+    Arc::new(ProbeAnything::new(|id| moss_vodengine::MediaInfo {
+        id: moss_vodengine::Id::new(id),
         container: "matroska".to_string(),
         duration_ms: 60_000,
-        ..vodengine::MediaInfo::default()
+        ..moss_vodengine::MediaInfo::default()
     }))
 }
 
@@ -83,16 +83,16 @@ pub fn fake_engine() -> Arc<dyn vodengine::Engine> {
 /// manifests of what was probed.
 pub struct ProbeAnything {
     stub: stub::Engine,
-    info: fn(&str) -> vodengine::MediaInfo,
+    info: fn(&str) -> moss_vodengine::MediaInfo,
     /// A probe waits while a test holds this, and then fails when it is true.
     pub broken: tokio::sync::Mutex<bool>,
-    /// What [`vodengine::Engine::capabilities`] says about transcoding.
-    pub transcode: Option<vodengine::TranscodeCapabilities>,
+    /// What [`moss_vodengine::Engine::capabilities`] says about transcoding.
+    pub transcode: Option<moss_vodengine::TranscodeCapabilities>,
 }
 
 impl ProbeAnything {
     /// An engine that finds `info(id)` in every file.
-    pub fn new(info: fn(&str) -> vodengine::MediaInfo) -> ProbeAnything {
+    pub fn new(info: fn(&str) -> moss_vodengine::MediaInfo) -> ProbeAnything {
         ProbeAnything {
             stub: stub::new(BTreeMap::new()).build(),
             info,
@@ -103,8 +103,8 @@ impl ProbeAnything {
 }
 
 #[async_trait::async_trait]
-impl vodengine::Engine for ProbeAnything {
-    async fn serve(&self, request: vodengine::VodRequest) -> vodengine::VodResponse {
+impl moss_vodengine::Engine for ProbeAnything {
+    async fn serve(&self, request: moss_vodengine::VodRequest) -> moss_vodengine::VodResponse {
         self.stub.serve(request).await
     }
 
@@ -112,17 +112,17 @@ impl vodengine::Engine for ProbeAnything {
         &self,
         id: &str,
         _cancel: &CancellationToken,
-    ) -> vodengine::Result<vodengine::MediaInfo> {
+    ) -> moss_vodengine::Result<moss_vodengine::MediaInfo> {
         if *self.broken.lock().await {
-            return Err(vodengine::Error::new("the file is broken"));
+            return Err(moss_vodengine::Error::new("the file is broken"));
         }
         let info = (self.info)(id);
         self.stub.add(id, info.clone());
         Ok(info)
     }
 
-    async fn capabilities(&self) -> vodengine::Capabilities {
-        vodengine::Capabilities {
+    async fn capabilities(&self) -> moss_vodengine::Capabilities {
+        moss_vodengine::Capabilities {
             transcode: self.transcode.clone(),
             ..self.stub.capabilities().await
         }
@@ -130,20 +130,24 @@ impl vodengine::Engine for ProbeAnything {
 
     async fn can_serve(
         &self,
-        info: &vodengine::MediaInfo,
-        target: &vodengine::Target,
-    ) -> vodengine::Result<vodengine::Verdict> {
+        info: &moss_vodengine::MediaInfo,
+        target: &moss_vodengine::Target,
+    ) -> moss_vodengine::Result<moss_vodengine::Verdict> {
         self.stub.can_serve(info, target).await
     }
 
-    async fn location(&self, id: &str, target: &vodengine::Target) -> vodengine::Result<String> {
+    async fn location(
+        &self,
+        id: &str,
+        target: &moss_vodengine::Target,
+    ) -> moss_vodengine::Result<String> {
         self.stub.location(id, target).await
     }
 
     async fn with_engine(
         &self,
-        task: vodengine::EngineTask,
-    ) -> vodengine::Result<vodengine::TaskOutput> {
+        task: moss_vodengine::EngineTask,
+    ) -> moss_vodengine::Result<moss_vodengine::TaskOutput> {
         // Everything but the probe is the stub's, and the stub answers inline.
         self.stub.with_engine(task).await
     }
@@ -152,11 +156,14 @@ impl vodengine::Engine for ProbeAnything {
         self.stub.invalidate(id).await
     }
 
-    async fn set_hardware(&self, settings: &vodengine::HWSettings) -> vodengine::Result<()> {
+    async fn set_hardware(
+        &self,
+        settings: &moss_vodengine::HWSettings,
+    ) -> moss_vodengine::Result<()> {
         self.stub.set_hardware(settings).await
     }
 
-    async fn close(&self) -> vodengine::Result<()> {
+    async fn close(&self) -> moss_vodengine::Result<()> {
         self.stub.close().await
     }
 }
@@ -323,17 +330,20 @@ async fn close_closes_the_database() {
 #[tokio::test]
 async fn activity_is_wired_and_closed() {
     let env = new_env(Secret::default()).await;
-    env.app.activity.hooks().request(vodengine::RequestEvent {
-        id: vodengine::Id::new("file-1"),
-        kind: "segment".to_string(),
-        status: 200,
-        ..vodengine::RequestEvent::default()
-    });
+    env.app
+        .activity
+        .hooks()
+        .request(moss_vodengine::RequestEvent {
+            id: moss_vodengine::Id::new("file-1"),
+            kind: "segment".to_string(),
+            status: 200,
+            ..moss_vodengine::RequestEvent::default()
+        });
     env.app.close().await.expect("close");
-    env.app.activity.hooks().load(vodengine::LoadEvent {
-        id: vodengine::Id::new("file-1"),
+    env.app.activity.hooks().load(moss_vodengine::LoadEvent {
+        id: moss_vodengine::Id::new("file-1"),
         source: "parse".to_string(),
-        ..vodengine::LoadEvent::default()
+        ..moss_vodengine::LoadEvent::default()
     });
     env.app.activity.close().await;
 }
@@ -509,27 +519,27 @@ fn record_transcodes() {
     let registry = Arc::new(Registry::new());
     let transcode = metrics::record_transcodes(&registry);
     let on = Arc::clone(&transcode.on_transcode);
-    on(&vodengine::TranscodeEvent {
+    on(&moss_vodengine::TranscodeEvent {
         kind: "start".to_string(),
         running: 2,
-        ..vodengine::TranscodeEvent::default()
+        ..moss_vodengine::TranscodeEvent::default()
     });
-    on(&vodengine::TranscodeEvent {
+    on(&moss_vodengine::TranscodeEvent {
         kind: "reject".to_string(),
         reason: "busy".to_string(),
         running: 2,
-        ..vodengine::TranscodeEvent::default()
+        ..moss_vodengine::TranscodeEvent::default()
     });
-    on(&vodengine::TranscodeEvent {
+    on(&moss_vodengine::TranscodeEvent {
         kind: "end".to_string(),
         running: 1,
-        err: Some(vodengine::Error::new("encoder failed")),
-        ..vodengine::TranscodeEvent::default()
+        err: Some(moss_vodengine::Error::new("encoder failed")),
+        ..moss_vodengine::TranscodeEvent::default()
     });
-    on(&vodengine::TranscodeEvent {
+    on(&moss_vodengine::TranscodeEvent {
         kind: "end".to_string(),
         running: 0,
-        ..vodengine::TranscodeEvent::default()
+        ..moss_vodengine::TranscodeEvent::default()
     });
     (transcode.rejected)();
 
@@ -565,19 +575,19 @@ fn transcode_runs_by_encoder() {
     let registry = Arc::new(Registry::new());
     let transcode = metrics::record_transcodes(&registry);
     for event in [
-        vodengine::TranscodeEvent {
+        moss_vodengine::TranscodeEvent {
             kind: "start".to_string(),
             encoder: "qsv".to_string(),
-            ..vodengine::TranscodeEvent::default()
+            ..moss_vodengine::TranscodeEvent::default()
         },
-        vodengine::TranscodeEvent {
+        moss_vodengine::TranscodeEvent {
             kind: "start".to_string(),
-            ..vodengine::TranscodeEvent::default()
+            ..moss_vodengine::TranscodeEvent::default()
         },
-        vodengine::TranscodeEvent {
+        moss_vodengine::TranscodeEvent {
             kind: "end".to_string(),
             encoder: "qsv".to_string(),
-            ..vodengine::TranscodeEvent::default()
+            ..moss_vodengine::TranscodeEvent::default()
         },
     ] {
         (transcode.on_transcode)(&event);

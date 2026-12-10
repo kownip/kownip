@@ -347,13 +347,13 @@ fn spec_job_queued_state_and_created_at() {
 // --- HTTP harness ------------------------------------------------------
 
 /// The hardware section over the test engine's capabilities.
-struct FakeCapabilities(Arc<dyn crate::vodengine::Engine>);
+struct FakeCapabilities(Arc<dyn moss_vodengine::Engine>);
 
 impl crate::admin::hardware::Source for FakeCapabilities {
     fn capabilities(
         &self,
     ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = crate::vodengine::Capabilities> + Send + '_>,
+        Box<dyn std::future::Future<Output = moss_vodengine::Capabilities> + Send + '_>,
     > {
         let engine = Arc::clone(&self.0);
         Box::pin(async move { engine.capabilities().await })
@@ -567,7 +567,7 @@ pub(crate) async fn test_deps() -> DepsFixture {
     let video = Arc::new(
         crate::server::video::VideoMount::new(
             Arc::clone(&signer),
-            Arc::clone(&engine) as Arc<dyn crate::vodengine::Engine>,
+            Arc::clone(&engine) as Arc<dyn moss_vodengine::Engine>,
             Arc::clone(&media_bytes),
             Some(Arc::clone(&session_registry)),
         )
@@ -578,8 +578,8 @@ pub(crate) async fn test_deps() -> DepsFixture {
             .with_access(Arc::clone(&access_trait)),
     );
     let users_for_fixture = Arc::clone(&users);
-    let store_for_hardware: Arc<dyn crate::vodengine::Engine> =
-        Arc::new(FakeVodEngine) as Arc<dyn crate::vodengine::Engine>;
+    let store_for_hardware: Arc<dyn moss_vodengine::Engine> =
+        Arc::new(FakeVodEngine) as Arc<dyn moss_vodengine::Engine>;
     let diagnostics = Arc::new(crate::admin::diagnostics::Diagnostics::new(
         Arc::new(moss_platform::logging::Memory::new()),
         db.db().clone(),
@@ -2047,12 +2047,12 @@ async fn routes_stay_inside_reserved_prefixes() {
 struct FakeVodEngine;
 
 #[async_trait::async_trait]
-impl crate::vodengine::Engine for FakeVodEngine {
-    async fn serve(&self, request: crate::vodengine::VodRequest) -> crate::vodengine::VodResponse {
-        crate::vodengine::VodResponse {
+impl moss_vodengine::Engine for FakeVodEngine {
+    async fn serve(&self, request: moss_vodengine::VodRequest) -> moss_vodengine::VodResponse {
+        moss_vodengine::VodResponse {
             status: 200,
             body: format!("video:{}", request.path).into_bytes(),
-            ..crate::vodengine::VodResponse::default()
+            ..moss_vodengine::VodResponse::default()
         }
     }
 
@@ -2060,34 +2060,34 @@ impl crate::vodengine::Engine for FakeVodEngine {
         &self,
         _id: &str,
         _cancel: &tokio_util::sync::CancellationToken,
-    ) -> crate::vodengine::Result<crate::vodengine::MediaInfo> {
-        Err(crate::vodengine::Error::new("not used"))
+    ) -> moss_vodengine::Result<moss_vodengine::MediaInfo> {
+        Err(moss_vodengine::Error::new("not used"))
     }
 
-    async fn capabilities(&self) -> crate::vodengine::Capabilities {
-        crate::vodengine::SyncEngine::capabilities(self)
+    async fn capabilities(&self) -> moss_vodengine::Capabilities {
+        moss_vodengine::SyncEngine::capabilities(self)
     }
 
     async fn can_serve(
         &self,
-        info: &crate::vodengine::MediaInfo,
-        target: &crate::vodengine::Target,
-    ) -> crate::vodengine::Result<crate::vodengine::Verdict> {
-        crate::vodengine::SyncEngine::can_serve(self, info, target)
+        info: &moss_vodengine::MediaInfo,
+        target: &moss_vodengine::Target,
+    ) -> moss_vodengine::Result<moss_vodengine::Verdict> {
+        moss_vodengine::SyncEngine::can_serve(self, info, target)
     }
 
     async fn location(
         &self,
         id: &str,
-        target: &crate::vodengine::Target,
-    ) -> crate::vodengine::Result<String> {
-        crate::vodengine::SyncEngine::location(self, id, target)
+        target: &moss_vodengine::Target,
+    ) -> moss_vodengine::Result<String> {
+        moss_vodengine::SyncEngine::location(self, id, target)
     }
 
     async fn with_engine(
         &self,
-        task: crate::vodengine::EngineTask,
-    ) -> crate::vodengine::Result<crate::vodengine::TaskOutput> {
+        task: moss_vodengine::EngineTask,
+    ) -> moss_vodengine::Result<moss_vodengine::TaskOutput> {
         // The fake's answers are plain data, so its one hop is the calling
         // thread's.
         Ok(task(self))
@@ -2097,21 +2097,21 @@ impl crate::vodengine::Engine for FakeVodEngine {
 
     async fn set_hardware(
         &self,
-        _settings: &crate::vodengine::HWSettings,
-    ) -> crate::vodengine::Result<()> {
+        _settings: &moss_vodengine::HWSettings,
+    ) -> moss_vodengine::Result<()> {
         Ok(())
     }
 
-    async fn close(&self) -> crate::vodengine::Result<()> {
+    async fn close(&self) -> moss_vodengine::Result<()> {
         Ok(())
     }
 }
 
-impl crate::vodengine::SyncEngine for FakeVodEngine {
-    fn capabilities(&self) -> crate::vodengine::Capabilities {
-        let mut caps = crate::vodengine::Capabilities::default();
-        caps.entries.push(crate::vodengine::CapabilityEntry {
-            target: crate::vodengine::Target::new("hls", "fmp4"),
+impl moss_vodengine::SyncEngine for FakeVodEngine {
+    fn capabilities(&self) -> moss_vodengine::Capabilities {
+        let mut caps = moss_vodengine::Capabilities::default();
+        caps.entries.push(moss_vodengine::CapabilityEntry {
+            target: moss_vodengine::Target::new("hls", "fmp4"),
             codec: "h264".to_string(),
             mode: "remux".to_string(),
         });
@@ -2120,21 +2120,21 @@ impl crate::vodengine::SyncEngine for FakeVodEngine {
 
     fn can_serve(
         &self,
-        _info: &crate::vodengine::MediaInfo,
-        _target: &crate::vodengine::Target,
-    ) -> crate::vodengine::Result<crate::vodengine::Verdict> {
-        Ok(crate::vodengine::Verdict {
+        _info: &moss_vodengine::MediaInfo,
+        _target: &moss_vodengine::Target,
+    ) -> moss_vodengine::Result<moss_vodengine::Verdict> {
+        Ok(moss_vodengine::Verdict {
             ok: true,
             mode: "remux".to_string(),
-            ..crate::vodengine::Verdict::default()
+            ..moss_vodengine::Verdict::default()
         })
     }
 
     fn location(
         &self,
         id: &str,
-        _target: &crate::vodengine::Target,
-    ) -> crate::vodengine::Result<String> {
+        _target: &moss_vodengine::Target,
+    ) -> moss_vodengine::Result<String> {
         Ok(format!("hls/{id}/master.m3u8"))
     }
 }

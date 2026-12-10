@@ -14,7 +14,7 @@ use moss_platform::db;
 
 use super::Locator;
 
-use crate::vodengine::{Error, Result, ERR_NOT_FOUND};
+use crate::{Error, Result, ERR_NOT_FOUND};
 
 /// How many connections the locator keeps.
 pub const POOL_SIZE: usize = 4;

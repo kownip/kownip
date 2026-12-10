@@ -7,7 +7,7 @@ use serde::Deserialize;
 use super::Handler;
 use crate::accounts::preferences as userprefs;
 use crate::playback::selection::Defaults;
-use crate::vodengine::{MediaInfo, TRACK_AUDIO};
+use moss_vodengine::{MediaInfo, TRACK_AUDIO};
 
 /// Reads the stored preference documents of a user. `Ok(None)` from [`get`]
 /// means nothing is stored under `key`.

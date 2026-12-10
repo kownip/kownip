@@ -42,10 +42,10 @@ use crate::export::bytes::{self, OpenFailure, Opened};
 use crate::export::keys::Keys;
 use crate::export::tree;
 use crate::playback::mediabytes::Counter;
-use crate::storage::stream::{Marker, Opener};
 use ids::{Found, Id, Ids, Node, ROOT};
 use moss_platform::identity;
 use moss_platform::timestamp::Timestamp;
+use moss_vodengine::storage::stream::{Marker, Opener};
 
 /// How many opened files are kept for the next read.
 pub const MAX_OPEN: usize = 32;

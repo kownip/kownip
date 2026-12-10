@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::vodengine::ERR_NOT_FOUND;
+use crate::ERR_NOT_FOUND;
 
 fn write(path: &std::path::Path, content: &str) {
     if let Some(parent) = path.parent() {
@@ -18,7 +18,7 @@ fn source(rows: &[(&str, &str, &str)]) -> Source {
     }))))
 }
 
-fn open(src: &Source, id: &str) -> crate::vodengine::Result<Box<dyn vod::source::File>> {
+fn open(src: &Source, id: &str) -> crate::Result<Box<dyn vod::source::File>> {
     vod::source::Source::open(src, &Context::background(), &Id::new(id))
 }
 
@@ -221,7 +221,7 @@ fn the_database_locator_resolves_live_files_only() {
     assert_eq!(rel, "Dune (2021).mkv");
     assert!(locator.locate("b").is_err(), "a removed file is not found");
     let error = locator.locate("nope").expect_err("unknown id");
-    assert!(error.is(&crate::vodengine::ERR_NOT_FOUND), "{error:?}");
+    assert!(error.is(&crate::ERR_NOT_FOUND), "{error:?}");
 }
 
 #[test]

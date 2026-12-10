@@ -12,7 +12,7 @@ use tokio::task::JoinHandle;
 
 use super::store::CHUNK;
 use super::Store;
-use crate::storage::stream::Stream;
+use moss_vodengine::storage::stream::Stream;
 
 /// Starts what counts the stream as engine activity; the value lives as
 /// long as the stream.

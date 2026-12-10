@@ -25,7 +25,6 @@ use crate::catalog::{Library, Movie, VideoFile, KIND_MOVIES, OWNER_MOVIE};
 use crate::download::engine_usenet::{self, Server};
 use crate::download::usenet_testkit::{counting_proxy, release, Release, ARTICLE};
 use crate::download::OnUnhealthy;
-use crate::storage::stream::{self, Marker};
 use moss_platform::api;
 use moss_platform::db::dbtest;
 use moss_platform::identity::{with_user, User};
@@ -35,6 +34,7 @@ use moss_release::{
     decide, Context, FormatSet, Profile, Propers, Protocol, RejectionCode, Release as Candidate,
     TermSet,
 };
+use moss_vodengine::storage::stream::{self, Marker};
 
 const TITLE: &str = "The.Movie.2021.1080p.WEB-DL.H.264-GRP";
 const JOB_ID: &str = "job1";

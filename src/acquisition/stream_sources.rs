@@ -2,7 +2,7 @@
 //! and the files a download client's removal would leave without one.
 //!
 //! - The scan records a file's row
-//!   ([`record`](crate::storage::stream_sources::record)) when it adds the file or
+//!   ([`record`](moss_vodengine::storage::stream_sources::record)) when it adds the file or
 //!   sees it change, from the marker it reads anyway for the file's size.
 //! - [`seed`] gives each live marker file without a row one, read from its
 //!   marker, and drops the rows of files that left the catalog: rows that
@@ -24,9 +24,9 @@ use crate::acquisition::clients::model::ClientSettings;
 use crate::acquisition::clients::store::Stored;
 use crate::catalog::{OWNER_EPISODE, OWNER_MOVIE};
 use crate::download::{engine_usenet, ClientKind};
-use crate::storage::stream::{self, Marker};
-use crate::storage::stream_sources::{kind, source_key};
 use moss_platform::db::{self, Db};
+use moss_vodengine::storage::stream::{self, Marker};
+use moss_vodengine::storage::stream_sources::{kind, source_key};
 
 /// A source that on-demand files read their bytes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -199,7 +199,7 @@ pub async fn seed(db: &Db, now: i64) -> Result<usize, db::Error> {
         let id: String = row.get("id")?;
         let rel: String = row.get("rel_path")?;
         let root: String = row.get("root_path")?;
-        let Some(path) = crate::storage::local::file_path(&root, &rel) else {
+        let Some(path) = moss_vodengine::storage::local::file_path(&root, &rel) else {
             continue;
         };
         let marker = match tokio::fs::read_to_string(&path).await {

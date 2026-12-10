@@ -14,11 +14,11 @@ use async_trait::async_trait;
 use tokio_util::sync::CancellationToken;
 
 use crate::catalog::{self, Store};
-use crate::vodengine::{self, MediaInfo};
 use moss_platform::db::dbtest;
 use moss_platform::tasks::clock::FakeClock;
 use moss_platform::tasks::{self, Clock, JobState, Priority, Scheduler, TaskState};
 use moss_platform::timestamp::{Duration, Timestamp, HOUR, MILLISECOND, MINUTE, SECOND};
+use moss_vodengine::MediaInfo;
 
 use super::timer::{due, LibraryLister, TimedStarter};
 use super::*;
@@ -138,64 +138,64 @@ fn tracks_from_carries_stream_details() {
         container: "matroska".to_string(),
         duration_ms: 7_200_000,
         tracks: vec![
-            vodengine::Track {
+            moss_vodengine::Track {
                 number: 1,
-                track_type: vodengine::TRACK_VIDEO.to_string(),
+                track_type: moss_vodengine::TRACK_VIDEO.to_string(),
                 codec_name: "hevc".to_string(),
                 default: true,
-                video: Some(vodengine::VideoInfo {
+                video: Some(moss_vodengine::VideoInfo {
                     width: 3840,
                     height: 2160,
                     hdr: "hdr10".to_string(),
-                    ..vodengine::VideoInfo::default()
+                    ..moss_vodengine::VideoInfo::default()
                 }),
-                ..vodengine::Track::default()
+                ..moss_vodengine::Track::default()
             },
-            vodengine::Track {
+            moss_vodengine::Track {
                 number: 1,
-                track_type: vodengine::TRACK_VIDEO.to_string(),
+                track_type: moss_vodengine::TRACK_VIDEO.to_string(),
                 codec_name: "hevc".to_string(),
-                video: Some(vodengine::VideoInfo {
+                video: Some(moss_vodengine::VideoInfo {
                     width: 3840,
                     height: 2160,
                     hdr: "dolby_vision".to_string(),
-                    ..vodengine::VideoInfo::default()
+                    ..moss_vodengine::VideoInfo::default()
                 }),
-                ..vodengine::Track::default()
+                ..moss_vodengine::Track::default()
             },
-            vodengine::Track {
+            moss_vodengine::Track {
                 number: 1,
-                track_type: vodengine::TRACK_AUDIO.to_string(),
+                track_type: moss_vodengine::TRACK_AUDIO.to_string(),
                 codec_name: "truehd".to_string(),
                 default: true,
-                audio: Some(vodengine::AudioInfo {
+                audio: Some(moss_vodengine::AudioInfo {
                     channels: 8,
                     layout: "7.1".to_string(),
                     sample_rate: 48000,
                 }),
-                ..vodengine::Track::default()
+                ..moss_vodengine::Track::default()
             },
-            vodengine::Track {
+            moss_vodengine::Track {
                 number: 1,
-                track_type: vodengine::TRACK_AUDIO.to_string(),
+                track_type: moss_vodengine::TRACK_AUDIO.to_string(),
                 codec_name: "aac".to_string(),
-                audio: Some(vodengine::AudioInfo {
+                audio: Some(moss_vodengine::AudioInfo {
                     channels: 2,
                     layout: "stereo".to_string(),
                     sample_rate: 48000,
                 }),
-                ..vodengine::Track::default()
+                ..moss_vodengine::Track::default()
             },
-            vodengine::Track {
+            moss_vodengine::Track {
                 number: 1,
-                track_type: vodengine::TRACK_VIDEO.to_string(),
+                track_type: moss_vodengine::TRACK_VIDEO.to_string(),
                 codec_name: "h264".to_string(),
-                video: Some(vodengine::VideoInfo {
+                video: Some(moss_vodengine::VideoInfo {
                     width: 1920,
                     height: 1080,
-                    ..vodengine::VideoInfo::default()
+                    ..moss_vodengine::VideoInfo::default()
                 }),
-                ..vodengine::Track::default()
+                ..moss_vodengine::Track::default()
             },
         ],
         ..MediaInfo::default()
@@ -310,21 +310,25 @@ impl FakeEngine {
 }
 
 #[async_trait]
-impl vodengine::Engine for FakeEngine {
-    async fn serve(&self, _request: vodengine::VodRequest) -> vodengine::VodResponse {
-        vodengine::VodResponse::default()
+impl moss_vodengine::Engine for FakeEngine {
+    async fn serve(&self, _request: moss_vodengine::VodRequest) -> moss_vodengine::VodResponse {
+        moss_vodengine::VodResponse::default()
     }
 
-    async fn probe(&self, id: &str, cancel: &CancellationToken) -> vodengine::Result<MediaInfo> {
+    async fn probe(
+        &self,
+        id: &str,
+        cancel: &CancellationToken,
+    ) -> moss_vodengine::Result<MediaInfo> {
         self.store
             .locate(id)
             .await
-            .map_err(|_| vodengine::ERR_NOT_FOUND.clone())?;
+            .map_err(|_| moss_vodengine::ERR_NOT_FOUND.clone())?;
         let file = self
             .store
             .get_video_file(id)
             .await
-            .map_err(|e| vodengine::Error::new(e.to_string()))?;
+            .map_err(|e| moss_vodengine::Error::new(e.to_string()))?;
         self.probes.fetch_add(1, Ordering::SeqCst);
         self.probed.notify_waiters();
         let panics = self
@@ -341,7 +345,7 @@ impl vodengine::Engine for FakeEngine {
             .map(|paths| paths.contains(&file.rel_path))
             .unwrap_or(false);
         if failing {
-            return Err(vodengine::ERR_UNSUPPORTED_FORMAT.clone());
+            return Err(moss_vodengine::ERR_UNSUPPORTED_FORMAT.clone());
         }
         let unavailable = self
             .unavailable_paths
@@ -349,15 +353,15 @@ impl vodengine::Engine for FakeEngine {
             .map(|paths| paths.contains(&file.rel_path))
             .unwrap_or(false);
         if unavailable {
-            let why = crate::storage::stream::Unavailable::ProviderUnreachable;
-            return Err(vodengine::Error::value(why.message(), why));
+            let why = moss_vodengine::storage::stream::Unavailable::ProviderUnreachable;
+            return Err(moss_vodengine::Error::value(why.message(), why));
         }
         let gate = self.gate.lock().ok().and_then(|gate| gate.clone());
         if let Some(gate) = gate {
             tokio::select! {
                 _ = gate.cancelled() => {}
                 _ = cancel.cancelled() => {
-                    return Err(vodengine::Error::new("context canceled"));
+                    return Err(moss_vodengine::Error::new("context canceled"));
                 }
             }
         }
@@ -366,66 +370,70 @@ impl vodengine::Engine for FakeEngine {
             container: "matroska".to_string(),
             duration_ms: 7_200_000,
             tracks: vec![
-                vodengine::Track {
+                moss_vodengine::Track {
                     number: 1,
-                    track_type: vodengine::TRACK_VIDEO.to_string(),
+                    track_type: moss_vodengine::TRACK_VIDEO.to_string(),
                     codec_name: "h264".to_string(),
                     default: true,
-                    video: Some(vodengine::VideoInfo {
+                    video: Some(moss_vodengine::VideoInfo {
                         width: 1920,
                         height: 1080,
-                        ..vodengine::VideoInfo::default()
+                        ..moss_vodengine::VideoInfo::default()
                     }),
-                    ..vodengine::Track::default()
+                    ..moss_vodengine::Track::default()
                 },
-                vodengine::Track {
+                moss_vodengine::Track {
                     number: 1,
-                    track_type: vodengine::TRACK_AUDIO.to_string(),
+                    track_type: moss_vodengine::TRACK_AUDIO.to_string(),
                     codec_name: "aac".to_string(),
                     language: "eng".to_string(),
                     default: true,
-                    audio: Some(vodengine::AudioInfo {
+                    audio: Some(moss_vodengine::AudioInfo {
                         channels: 6,
-                        ..vodengine::AudioInfo::default()
+                        ..moss_vodengine::AudioInfo::default()
                     }),
-                    ..vodengine::Track::default()
+                    ..moss_vodengine::Track::default()
                 },
-                vodengine::Track {
+                moss_vodengine::Track {
                     number: 2,
-                    track_type: vodengine::TRACK_AUDIO.to_string(),
+                    track_type: moss_vodengine::TRACK_AUDIO.to_string(),
                     codec_name: "aac".to_string(),
                     language: "fra".to_string(),
-                    audio: Some(vodengine::AudioInfo {
+                    audio: Some(moss_vodengine::AudioInfo {
                         channels: 2,
-                        ..vodengine::AudioInfo::default()
+                        ..moss_vodengine::AudioInfo::default()
                     }),
-                    ..vodengine::Track::default()
+                    ..moss_vodengine::Track::default()
                 },
             ],
             ..MediaInfo::default()
         })
     }
 
-    async fn capabilities(&self) -> vodengine::Capabilities {
-        vodengine::SyncEngine::capabilities(self)
+    async fn capabilities(&self) -> moss_vodengine::Capabilities {
+        moss_vodengine::SyncEngine::capabilities(self)
     }
 
     async fn can_serve(
         &self,
         info: &MediaInfo,
-        target: &vodengine::Target,
-    ) -> vodengine::Result<vodengine::Verdict> {
-        vodengine::SyncEngine::can_serve(self, info, target)
+        target: &moss_vodengine::Target,
+    ) -> moss_vodengine::Result<moss_vodengine::Verdict> {
+        moss_vodengine::SyncEngine::can_serve(self, info, target)
     }
 
-    async fn location(&self, id: &str, target: &vodengine::Target) -> vodengine::Result<String> {
-        vodengine::SyncEngine::location(self, id, target)
+    async fn location(
+        &self,
+        id: &str,
+        target: &moss_vodengine::Target,
+    ) -> moss_vodengine::Result<String> {
+        moss_vodengine::SyncEngine::location(self, id, target)
     }
 
     async fn with_engine(
         &self,
-        task: vodengine::EngineTask,
-    ) -> vodengine::Result<vodengine::TaskOutput> {
+        task: moss_vodengine::EngineTask,
+    ) -> moss_vodengine::Result<moss_vodengine::TaskOutput> {
         // The fake's answers are plain data, so its one hop is the calling
         // thread's.
         Ok(task(self))
@@ -437,29 +445,36 @@ impl vodengine::Engine for FakeEngine {
         }
     }
 
-    async fn set_hardware(&self, _settings: &vodengine::HWSettings) -> vodengine::Result<()> {
+    async fn set_hardware(
+        &self,
+        _settings: &moss_vodengine::HWSettings,
+    ) -> moss_vodengine::Result<()> {
         Ok(())
     }
 
-    async fn close(&self) -> vodengine::Result<()> {
+    async fn close(&self) -> moss_vodengine::Result<()> {
         Ok(())
     }
 }
 
-impl vodengine::SyncEngine for FakeEngine {
-    fn capabilities(&self) -> vodengine::Capabilities {
-        vodengine::Capabilities::default()
+impl moss_vodengine::SyncEngine for FakeEngine {
+    fn capabilities(&self) -> moss_vodengine::Capabilities {
+        moss_vodengine::Capabilities::default()
     }
 
     fn can_serve(
         &self,
         _info: &MediaInfo,
-        _target: &vodengine::Target,
-    ) -> vodengine::Result<vodengine::Verdict> {
-        Ok(vodengine::Verdict::default())
+        _target: &moss_vodengine::Target,
+    ) -> moss_vodengine::Result<moss_vodengine::Verdict> {
+        Ok(moss_vodengine::Verdict::default())
     }
 
-    fn location(&self, _id: &str, _target: &vodengine::Target) -> vodengine::Result<String> {
+    fn location(
+        &self,
+        _id: &str,
+        _target: &moss_vodengine::Target,
+    ) -> moss_vodengine::Result<String> {
         Ok(String::new())
     }
 }
@@ -558,7 +573,7 @@ impl Fixture {
         let hook = Arc::new(WalkHook::default());
         let mut scanner = Scanner::new(
             Arc::clone(&store),
-            Arc::clone(&engine) as Arc<dyn vodengine::Engine>,
+            Arc::clone(&engine) as Arc<dyn moss_vodengine::Engine>,
             moss_platform::background::Background::new(),
         );
         scanner.set_clock(Some(Arc::new(move || {
@@ -3184,7 +3199,7 @@ impl tokio::io::AsyncSeek for SlowStream {
     }
 }
 
-impl crate::storage::stream::Stream for SlowStream {}
+impl moss_vodengine::storage::stream::Stream for SlowStream {}
 
 struct SlowOpener {
     read: Arc<AtomicUsize>,
@@ -3192,23 +3207,23 @@ struct SlowOpener {
 }
 
 #[async_trait::async_trait]
-impl crate::storage::stream::Opener for SlowOpener {
+impl moss_vodengine::storage::stream::Opener for SlowOpener {
     async fn check(
         &self,
-        _marker: &crate::storage::stream::Marker,
-    ) -> std::result::Result<(), crate::storage::stream::Unavailable> {
+        _marker: &moss_vodengine::storage::stream::Marker,
+    ) -> std::result::Result<(), moss_vodengine::storage::stream::Unavailable> {
         Ok(())
     }
 
     fn open(
         &self,
-        _marker: &crate::storage::stream::Marker,
+        _marker: &moss_vodengine::storage::stream::Marker,
     ) -> std::result::Result<
         (
-            std::pin::Pin<Box<dyn crate::storage::stream::Stream>>,
+            std::pin::Pin<Box<dyn moss_vodengine::storage::stream::Stream>>,
             tokio::runtime::Handle,
         ),
-        crate::storage::stream::OpenError,
+        moss_vodengine::storage::stream::OpenError,
     > {
         let stream = SlowStream {
             pos: 0,
@@ -3223,7 +3238,7 @@ impl crate::storage::stream::Opener for SlowOpener {
 /// over the real vod engine that reads it. Returns the read counter.
 async fn slow_marker(f: &Fixture) -> (Arc<Scanner>, catalog::VideoFile, Arc<AtomicUsize>) {
     let rel = "Slow (2020).kownip-stream";
-    let marker = crate::storage::stream::Marker::Torrent {
+    let marker = moss_vodengine::storage::stream::Marker::Torrent {
         hash: "abc".into(),
         file: 0,
         size: 1 << 30,
@@ -3235,18 +3250,19 @@ async fn slow_marker(f: &Fixture) -> (Arc<Scanner>, catalog::VideoFile, Arc<Atom
     let file = f.file(rel).await;
     assert!(file.probed_at.is_zero());
     let read = Arc::new(AtomicUsize::new(0));
-    let locator = crate::storage::local::Fixed::new([(
+    let locator = moss_vodengine::storage::local::Fixed::new([(
         file.id.clone(),
         f.root.to_string_lossy().into_owned(),
         rel.to_string(),
     )]);
-    let source = crate::storage::local::new(Arc::new(locator)).with_opener(Arc::new(SlowOpener {
-        read: Arc::clone(&read),
-        runtime: tokio::runtime::Handle::current(),
-    }));
-    let engine = vodengine::adapter::open_engine(vodengine::adapter::EngineOptions {
+    let source =
+        moss_vodengine::storage::local::new(Arc::new(locator)).with_opener(Arc::new(SlowOpener {
+            read: Arc::clone(&read),
+            runtime: tokio::runtime::Handle::current(),
+        }));
+    let engine = moss_vodengine::adapter::open_engine(moss_vodengine::adapter::EngineOptions {
         source: Arc::new(source),
-        ..vodengine::adapter::EngineOptions::default()
+        ..moss_vodengine::adapter::EngineOptions::default()
     })
     .expect("engine");
     let scanner = Arc::new(Scanner::new(
@@ -3769,7 +3785,7 @@ async fn forgetting_probe_failures_probes_again() {
 /// A torrent marker for a 58.9 GB stream, as JSON.
 fn big_marker() -> (String, u64) {
     let size: u64 = 58_900_000_000;
-    let marker = crate::storage::stream::Marker::Torrent {
+    let marker = moss_vodengine::storage::stream::Marker::Torrent {
         hash: "abc".into(),
         file: 0,
         size,
@@ -3853,7 +3869,7 @@ async fn a_marker_records_its_stream_size() {
 /// changes, so listings of the export tree never read the marker.
 #[tokio::test]
 async fn the_scan_records_a_markers_source_and_name() {
-    use crate::storage::stream::Marker;
+    use moss_vodengine::storage::stream::Marker;
 
     let f = Fixture::movies().await;
     let rel = "Night (1968).kownip-stream";

@@ -29,13 +29,7 @@ pub mod scan;
 pub mod search;
 pub mod segments;
 pub mod server;
-pub mod storage;
-pub mod vodengine;
 
 /// The `User-Agent` moss sends to indexers and download clients. Some
 /// indexers (NZBgeek) refuse a request without one.
 pub const USER_AGENT: &str = concat!("kownip/", env!("CARGO_PKG_VERSION"));
-
-/// The vod crate. Only [`vodengine`] may name it: `scripts/check-vod-boundary.sh`
-/// enforces that every other module goes through the boundary.
-pub use vod;

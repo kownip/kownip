@@ -2,8 +2,7 @@
 # The Usenet engine boundary check (docs/usenet-engine.md, section 1).
 #
 # The engine is the `moss-usenet` crate in crates/usenet/. Only the
-# download-client adapter and the storage layer use it, and only through the
-# public submodules listed below: never a deeper path. Its one `unsafe` code is
+# download-client adapter uses it, and only through the public submodules listed below: never a deeper path. Its one `unsafe` code is
 # the yEnc SIMD kernels.
 #
 # Fails when:
@@ -35,9 +34,9 @@ while IFS=: read -r file line text; do
     [[ -z "$file" ]] && continue
     case "$file" in
         "$engine"/*) continue ;;
-        src/download/engine_usenet.rs|src/storage/*) ;;
+        src/download/engine_usenet.rs) ;;
         *)
-            fail "$file:$line: only src/download/engine_usenet.rs and src/storage/ use the engine: $text"
+            fail "$file:$line: only src/download/engine_usenet.rs uses the engine: $text"
             continue
             ;;
     esac

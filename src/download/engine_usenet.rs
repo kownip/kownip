@@ -44,7 +44,7 @@ use super::{
     ClientKind, ClientStatus, Connection, DownloadClient, DownloadItem, Error, Grab, GrabSource,
     ItemStatus, Verify,
 };
-use crate::storage::stream::Stream;
+use moss_vodengine::storage::stream::Stream;
 
 /// The output path prefix of an on-demand Usenet job.
 pub const STREAM_PREFIX: &str = "kownip-stream:usenet:";
@@ -416,7 +416,7 @@ struct Signals {
     open: AtomicUsize,
     /// Notified when `open` drops to 0.
     idle: tokio::sync::Notify,
-    /// Layout keys ([`crate::storage::stream::layout_key`]) of files a
+    /// Layout keys ([`moss_vodengine::storage::stream::layout_key`]) of files a
     /// reader zero-filled an article for, since the health check last took
     /// them.
     misses: Mutex<HashSet<String>>,
@@ -648,10 +648,37 @@ impl Stream for Counted {
     }
 }
 
-/// InfiniDysk's reader stops its read-ahead at `end`.
-impl Stream for infinidysk_vfs::Reader {
+/// InfiniDysk's reader as a [`Stream`]: it stops its read-ahead at `end`.
+/// (`Stream` is moss_vodengine's trait and the reader InfiniDysk's type, so
+/// the impl needs a local type.)
+struct ReadAhead(infinidysk_vfs::Reader);
+
+impl tokio::io::AsyncRead for ReadAhead {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        Pin::new(&mut self.0).poll_read(cx, buf)
+    }
+}
+
+impl tokio::io::AsyncSeek for ReadAhead {
+    fn start_seek(mut self: Pin<&mut Self>, position: std::io::SeekFrom) -> std::io::Result<()> {
+        Pin::new(&mut self.0).start_seek(position)
+    }
+
+    fn poll_complete(
+        mut self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<std::io::Result<u64>> {
+        Pin::new(&mut self.0).poll_complete(cx)
+    }
+}
+
+impl Stream for ReadAhead {
     fn set_end(self: Pin<&mut Self>, end: u64) {
-        self.get_mut().set_end(end);
+        self.get_mut().0.set_end(end);
     }
 }
 
@@ -1684,7 +1711,7 @@ impl UsenetEngine {
             .decode(blob)
             .map_err(err)?;
         let meta = infinidysk_core::blob::decode_meta(&raw).map_err(err)?;
-        let key = crate::storage::stream::layout_key(blob);
+        let key = moss_vodengine::storage::stream::layout_key(blob);
         let store = self.fast_start.as_ref().filter(|s| s.enabled()).cloned();
         let report_key = key.clone();
         let report_store = store.clone();
@@ -1701,6 +1728,7 @@ impl UsenetEngine {
             .open_meta_stream(&meta, name)
             .map_err(err)?
             .with_report(report);
+        let reader = ReadAhead(reader);
         let Some(store) = store else {
             return Ok(Box::pin(Counted {
                 inner: Box::pin(reader),

@@ -1,7 +1,7 @@
 //! The display facts a playback session keeps about a movie or episode. Port of
 //! `internal/playback/start/facts.go`.
 
-use crate::vodengine::{MediaInfo, Track, TranscodeSpec, TRACK_AUDIO, TRACK_VIDEO};
+use moss_vodengine::{MediaInfo, Track, TranscodeSpec, TRACK_AUDIO, TRACK_VIDEO};
 
 /// Describes a video track of the source.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

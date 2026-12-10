@@ -20,7 +20,7 @@ pub(crate) fn version(meta: &std::fs::Metadata) -> String {
 /// Whether `stored` is the old form of `current`: `{size}-{mtime ns}-{dev}-{ino}`
 /// with the same size and mtime. The scan rewrites such rows in place instead
 /// of treating the file as changed.
-pub(crate) fn is_legacy_of(stored: &str, current: &str) -> bool {
+pub fn is_legacy_of(stored: &str, current: &str) -> bool {
     let Some(rest) = stored
         .strip_prefix(current)
         .and_then(|r| r.strip_prefix('-'))

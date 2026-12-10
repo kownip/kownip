@@ -14,9 +14,9 @@ use axum::response::Response;
 use serde::Serialize;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::vodengine::{Hooks, LoadEvent, RequestEvent, TranscodeEvent};
 use moss_platform::api::{self, Failure, Level};
 use moss_platform::timestamp::{Duration, Timestamp};
+use moss_vodengine::{Hooks, LoadEvent, RequestEvent, TranscodeEvent};
 
 /// Bounds the hook-to-consumer handoff. Events beyond it are dropped rather
 /// than slowing vod down.
@@ -286,7 +286,7 @@ impl Recorder {
         self.push(Event {
             time: self.time(),
             event_type: "request".to_string(),
-            file_id: crate::vodengine::id_text(&event.id),
+            file_id: moss_vodengine::id_text(&event.id),
             kind: event.kind.clone(),
             segment: event.segment,
             status: event.status as i64,
@@ -302,7 +302,7 @@ impl Recorder {
         self.push(Event {
             time: self.time(),
             event_type: "load".to_string(),
-            file_id: crate::vodengine::id_text(&event.id),
+            file_id: moss_vodengine::id_text(&event.id),
             source: event.source.clone(),
             bytes_read: event.bytes_read,
             duration_ms: event.duration.as_millis() as i64,
@@ -315,7 +315,7 @@ impl Recorder {
         self.push(Event {
             time: self.time(),
             event_type: "transcode".to_string(),
-            file_id: crate::vodengine::id_text(&event.id),
+            file_id: moss_vodengine::id_text(&event.id),
             transcode_kind: event.kind.clone(),
             stream: event.stream.clone(),
             run_id: event.run_id,
@@ -500,7 +500,7 @@ async fn run(
 }
 
 /// A request or load event's error text, flattened to one string.
-fn err_text(err: Option<&crate::vodengine::Error>) -> String {
+fn err_text(err: Option<&moss_vodengine::Error>) -> String {
     err.map(|e| e.message().to_string()).unwrap_or_default()
 }
 

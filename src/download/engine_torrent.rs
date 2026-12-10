@@ -374,12 +374,12 @@ impl TorrentEngine {
         &self,
         hash: &str,
         index: usize,
-    ) -> Result<std::pin::Pin<Box<dyn crate::storage::stream::Stream>>, Error> {
+    ) -> Result<std::pin::Pin<Box<dyn moss_vodengine::storage::stream::Stream>>, Error> {
         let handle = self
             .handle(hash)
             .ok_or_else(|| err(format!("no torrent {hash}")))?;
         let stream = handle.stream(index).await.map_err(err)?;
-        Ok(Box::pin(crate::storage::stream::Unbounded(stream)))
+        Ok(Box::pin(moss_vodengine::storage::stream::Unbounded(stream)))
     }
 
     /// The engine's folder.

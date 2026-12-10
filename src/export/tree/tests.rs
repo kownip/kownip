@@ -216,7 +216,7 @@ async fn save(
 /// marker file exists: the tree never reads one.
 #[tokio::test]
 async fn load_reads_the_catalog_and_the_marker_names() {
-    use crate::storage::stream::Marker;
+    use moss_vodengine::storage::stream::Marker;
 
     let (db, store, lib, movie) = catalog_fixture().await;
     let streamed = save(&store, &lib, &movie, "Heat (1995).kownip-stream", 42_000).await;
@@ -232,7 +232,7 @@ async fn load_reads_the_catalog_and_the_marker_names() {
         size: 777,
         name: "Heat.1995.1080p/heat.1995.mp4".into(),
     };
-    crate::storage::stream_sources::record(db.db(), &streamed, &marker, 1)
+    moss_vodengine::storage::stream_sources::record(db.db(), &streamed, &marker, 1)
         .await
         .expect("record");
 

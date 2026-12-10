@@ -31,13 +31,13 @@ use crate::export::localmount::tests::{Fake, FUSE_NEEDS};
 use crate::export::localmount::{MountBackend, Supervisor};
 use crate::export::{tree, Exports};
 use crate::playback::mediabytes::Counter;
-use crate::storage::stream::{Marker, OpenError, Opener, Stream, Unavailable};
 use moss_platform::config::nfs::{ENABLED_KEY, MOUNT_KEY_KEY, PATH_KEY, PORT_KEY};
 use moss_platform::config::SettingValue;
 use moss_platform::db::dbtest::TestDb;
 use moss_platform::identity;
 use moss_platform::schedules::MountState;
 use moss_platform::timestamp::Timestamp;
+use moss_vodengine::storage::stream::{Marker, OpenError, Opener, Stream, Unavailable};
 
 /// The catalog time of every file.
 const MTIME: Timestamp = Timestamp(1_700_000_000_000);
@@ -383,7 +383,7 @@ async fn add_marker(
         _ => unreachable!("the tests use torrent markers"),
     };
     let id = add_row(store, library, rel, size).await;
-    crate::storage::stream_sources::record(db.db(), &id, marker, 1)
+    moss_vodengine::storage::stream_sources::record(db.db(), &id, marker, 1)
         .await
         .expect("record");
     id
@@ -936,7 +936,7 @@ async fn reads_at_once_open_the_file_once() {
     // reads at once (the byte server's pool), never one per READ.
     let opens = fx.source.opens.load(Ordering::SeqCst);
     assert!(
-        (1..=1 + crate::storage::stream::POOL_STREAMS).contains(&opens),
+        (1..=1 + moss_vodengine::storage::stream::POOL_STREAMS).contains(&opens),
         "{opens} opens for 16 reads"
     );
 }

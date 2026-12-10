@@ -31,7 +31,7 @@ pub async fn record(db: &Db, id: &str, marker: &Marker, now: i64) -> Result<(), 
 }
 
 /// The `stream_sources.kind` and `source_key` of `marker`.
-pub(crate) fn source_key(marker: &Marker) -> (&'static str, &str) {
+pub fn source_key(marker: &Marker) -> (&'static str, &str) {
     match marker {
         Marker::Usenet { server, .. } => (kind::USENET, server),
         Marker::Torrent { hash, .. } => (kind::TORRENT, hash),

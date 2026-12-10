@@ -4,7 +4,7 @@
 use std::sync::Mutex;
 
 use super::*;
-use crate::vodengine::{
+use moss_vodengine::{
     AudioInfo, CapabilityEntry, TrackVerdict, VideoInfo, REASON_BURN_IN_UNSUPPORTED,
     REASON_HDR_UNSUPPORTED, REASON_NOT_SELECTED,
 };
@@ -47,7 +47,7 @@ fn test_caps() -> Capabilities {
     caps
 }
 
-fn playable() -> impl Fn(&MediaInfo, &Target) -> vodengine::Result<Verdict> {
+fn playable() -> impl Fn(&MediaInfo, &Target) -> moss_vodengine::Result<Verdict> {
     |_info, _target| {
         Ok(Verdict {
             ok: true,
@@ -70,7 +70,7 @@ fn track(index: i64, number: i64, track_type: &str, codec: &str, language: &str)
 
 fn test_info(tracks: Vec<Track>) -> MediaInfo {
     MediaInfo {
-        id: crate::vodengine::Id::new("test"),
+        id: moss_vodengine::Id::new("test"),
         container: "matroska".to_string(),
         tracks,
         ..MediaInfo::default()
@@ -582,7 +582,7 @@ fn parse_quality() {
 
 fn transcode_caps() -> Capabilities {
     let mut caps = test_caps();
-    caps.transcode = Some(crate::vodengine::TranscodeCapabilities {
+    caps.transcode = Some(moss_vodengine::TranscodeCapabilities {
         targets: vec![
             Target::new(PROTOCOL_HLS, PACKAGER_FMP4),
             Target::new(PROTOCOL_HLS, PACKAGER_MPEGTS),
@@ -590,13 +590,13 @@ fn transcode_caps() -> Capabilities {
         video_codecs: vec!["h264".to_string()],
         audio_codecs: vec!["aac".to_string()],
         max_height: 2160,
-        ..crate::vodengine::TranscodeCapabilities::default()
+        ..moss_vodengine::TranscodeCapabilities::default()
     });
     caps
 }
 
 /// Accepts both paths, reporting the mode each represents.
-fn remux_or_transcode() -> impl Fn(&MediaInfo, &Target) -> vodengine::Result<Verdict> {
+fn remux_or_transcode() -> impl Fn(&MediaInfo, &Target) -> moss_vodengine::Result<Verdict> {
     |_info, target| {
         let transcode = target.transcode.is_some();
         Ok(Verdict {
@@ -2046,7 +2046,7 @@ fn audio_only_caps() -> Capabilities {
 fn vod_like(
     video: bool,
     audio_only: bool,
-) -> impl Fn(&MediaInfo, &Target) -> vodengine::Result<Verdict> {
+) -> impl Fn(&MediaInfo, &Target) -> moss_vodengine::Result<Verdict> {
     move |_info, target| {
         let audio_only_target = target.audio_transcode.is_some();
         let video_target = target.transcode.is_some();
@@ -2118,7 +2118,7 @@ async fn select_audio_only_for_excluded_audio() {
     );
     assert_eq!(
         selection.target.audio_transcode,
-        Some(crate::vodengine::AudioTranscodeSpec {
+        Some(moss_vodengine::AudioTranscodeSpec {
             codec: "aac".to_string(),
             channels: 6,
             bitrate_bps: 384_000,
@@ -2136,7 +2136,7 @@ async fn select_excluded_audio_never_falls_back_to_remux() {
     let cases: Vec<(
         &str,
         Capabilities,
-        fn() -> Box<dyn Fn(&MediaInfo, &Target) -> vodengine::Result<Verdict> + Send + Sync>,
+        fn() -> Box<dyn Fn(&MediaInfo, &Target) -> moss_vodengine::Result<Verdict> + Send + Sync>,
         &str,
     )> = vec![
         (

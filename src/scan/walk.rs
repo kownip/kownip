@@ -12,10 +12,10 @@ use super::{add_failures, FileError, Owner, Progress, Result as ScanResult, Scan
 use crate::catalog::parse::is_video_file;
 use crate::catalog::{self, Library, VideoFile};
 use crate::metadata::TitleRef;
-use crate::storage::local::{is_legacy_of, version_of};
-use crate::storage::stream::{self, Marker};
 use moss_platform::tasks::{self, NewTask, Priority, Runtime, Task, TaskFailure};
 use moss_platform::timestamp::Timestamp;
+use moss_vodengine::storage::local::{is_legacy_of, version_of};
+use moss_vodengine::storage::stream::{self, Marker};
 
 /// How many files the walk indexes, stamps and turns into probe tasks at a
 /// time. A variable so tests can shrink it.
@@ -550,7 +550,7 @@ impl Walker<'_> {
         let Some(marker) = marker else {
             return Ok(());
         };
-        crate::storage::stream_sources::record(
+        moss_vodengine::storage::stream_sources::record(
             self.scanner.store.db(),
             id,
             marker,

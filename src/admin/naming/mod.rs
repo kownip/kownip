@@ -581,7 +581,7 @@ impl Handler {
                 let size = tokio::task::spawn_blocking(move || {
                     std::fs::metadata(&on_disk)
                         .ok()
-                        .map(|meta| crate::storage::stream::recorded_size(&on_disk, &meta))
+                        .map(|meta| moss_vodengine::storage::stream::recorded_size(&on_disk, &meta))
                 })
                 .await
                 .ok()

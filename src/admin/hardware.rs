@@ -11,8 +11,8 @@ use axum::response::Response;
 use http::StatusCode;
 use serde::Serialize;
 
-use crate::vodengine::Capabilities;
 use moss_platform::api::{self, Level};
+use moss_vodengine::Capabilities;
 
 /// The engine's capabilities, read per request because the probe finishes
 /// after startup.
@@ -99,7 +99,7 @@ pub(super) async fn get(State(h): State<Arc<Handler>>) -> Response {
     api::write_json(StatusCode::OK, &h.body().await)
 }
 
-fn backend_of(status: &crate::vodengine::HWBackendStatus) -> Backend {
+fn backend_of(status: &moss_vodengine::HWBackendStatus) -> Backend {
     Backend {
         name: status.name.clone(),
         usable: status.usable,
@@ -115,7 +115,7 @@ fn backend_of(status: &crate::vodengine::HWBackendStatus) -> Backend {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::vodengine::{HWBackendStatus, TranscodeCapabilities};
+    use moss_vodengine::{HWBackendStatus, TranscodeCapabilities};
 
     struct FakeSource(Capabilities);
 

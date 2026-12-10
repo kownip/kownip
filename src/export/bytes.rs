@@ -31,9 +31,9 @@ use http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use tokio_util::sync::{CancellationToken, DropGuard};
 
 use crate::catalog::VideoFile;
-use crate::storage::stream::{self, Marker, Opener, Unavailable};
-use crate::vodengine::File;
 use moss_platform::timestamp::Timestamp;
+use moss_vodengine::storage::stream::{self, Marker, Opener, Unavailable};
+use moss_vodengine::File;
 
 /// The header a 503 for an unavailable source names the reason in
 /// ([`Unavailable::reason`]).
@@ -69,7 +69,7 @@ pub struct Described {
 /// it on a blocking thread.
 pub fn describe(root: &str, rel: &str) -> std::io::Result<Described> {
     let not_found = || std::io::Error::from(std::io::ErrorKind::NotFound);
-    let path = crate::storage::local::file_path(root, rel).ok_or_else(not_found)?;
+    let path = moss_vodengine::storage::local::file_path(root, rel).ok_or_else(not_found)?;
     let meta = std::fs::metadata(&path)?;
     if !meta.is_file() {
         return Err(not_found());
@@ -297,7 +297,7 @@ pub(crate) async fn open(
     let root_owned = root.to_string();
     let rel_owned = rel.to_string();
     let opened = tokio::task::spawn_blocking(move || {
-        crate::storage::local::open_file(&id, &root_owned, &rel_owned, opener)
+        moss_vodengine::storage::local::open_file(&id, &root_owned, &rel_owned, opener)
     })
     .await;
     match opened {
@@ -306,7 +306,7 @@ pub(crate) async fn open(
             if let Some(unavailable) = e.downcast_ref::<Unavailable>() {
                 return Err(OpenFailure::Unavailable(*unavailable));
             }
-            if e.is(&crate::vodengine::ERR_NOT_FOUND) {
+            if e.is(&moss_vodengine::ERR_NOT_FOUND) {
                 return Err(OpenFailure::NotFound);
             }
             Err(OpenFailure::Failed(format!(

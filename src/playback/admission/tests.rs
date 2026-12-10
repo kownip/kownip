@@ -47,7 +47,7 @@ fn spec(height: i64) -> TranscodeSpec {
 fn event(kind: &str, id: &str, spec: &TranscodeSpec, reason: &str, running: i64) -> TranscodeEvent {
     TranscodeEvent {
         kind: kind.to_string(),
-        id: crate::vodengine::Id::new(id),
+        id: moss_vodengine::Id::new(id),
         spec: spec.clone(),
         reason: reason.to_string(),
         running,

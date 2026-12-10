@@ -26,10 +26,10 @@ use super::keys::{self, Keys};
 use super::URL_PREFIX;
 use crate::catalog::{self, Store};
 use crate::playback::mediabytes::Counter;
-use crate::storage::stream::Opener;
 use moss_platform::api;
 use moss_platform::identity;
 use moss_platform::timestamp::Timestamp;
+use moss_vodengine::storage::stream::Opener;
 
 /// Serves `/x/` and the access-key admin routes.
 pub struct Exports {

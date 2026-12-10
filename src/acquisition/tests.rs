@@ -4259,8 +4259,8 @@ mod on_demand {
         Importer, Libraries, LibraryRoot, StreamFile, StreamFiles, Target,
     };
     use crate::acquisition::naming::Store as NamingStore;
-    use crate::storage::stream::Marker;
     use async_trait::async_trait;
+    use moss_vodengine::storage::stream::Marker;
 
     struct Libs(String);
 

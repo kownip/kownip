@@ -7,11 +7,13 @@
 //! wraps it and every call runs in [`tokio::task::spawn_blocking`] (handoff
 //! O4). The canned engine the tests use lives under `src/mock/`.
 //!
-//! No other moss module may import `vod::` directly: `scripts/check-vod-boundary.sh`
-//! enforces that, and this module is the one place a vod API change lands.
+//! No other moss crate depends on `vod`, so this crate is the one place a vod
+//! API change lands. [`storage`] is where media bytes come from.
+#![deny(unsafe_code)]
 
 pub mod adapter;
 pub mod indexdb;
+pub mod storage;
 
 #[cfg(test)]
 mod tests;
@@ -29,7 +31,7 @@ use tokio_util::sync::CancellationToken;
 
 /// The real manifest path for a target, for tests whose fake engine answers
 /// with the URL vod would build.
-#[cfg(test)]
+#[cfg(any(test, feature = "testing"))]
 pub use vod::api::location;
 pub use vod::api::{subtitle_location, SubtitleLocation, SUBTITLE_SEGMENT_INDEX};
 pub use vod::api::{
@@ -38,6 +40,7 @@ pub use vod::api::{
     Track, TrackVerdict, TranscodeCapabilities, TranscodeEvent, TranscodeOptions, TranscodeSpec,
     Verdict, VideoInfo,
 };
+pub use vod::context::Context;
 pub use vod::error::{Error, Result};
 pub use vod::source::{File, Id, Source};
 
@@ -110,12 +113,16 @@ pub const SUBTITLE_LOOKBACK_MS: u64 = vod::api::SUBTITLE_LOOKBACK_MS;
 pub use vod::api::ERR_FORBIDDEN;
 /// The item or route does not exist.
 pub use vod::api::ERR_NOT_FOUND;
+/// Transcoding is turned off.
+pub use vod::api::ERR_TRANSCODE_OFF;
 /// The request is not signed in.
 pub use vod::api::ERR_UNAUTHORIZED;
 /// The target names a codec vod cannot serve.
 pub use vod::api::ERR_UNSUPPORTED_CODEC;
 /// The target names a protocol/packager vod cannot serve.
 pub use vod::api::ERR_UNSUPPORTED_FORMAT;
+/// The request's context was canceled.
+pub use vod::error::CONTEXT_CANCELED;
 
 /// vod's request and response values: what [`Engine::serve`] takes and returns.
 /// Re-exported so moss never names vod's internal `httpx` module.

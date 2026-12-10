@@ -78,9 +78,9 @@ fn open_postgres(dsn: &str) -> Result<Option<Arc<vod::database::Database>>, Erro
     Ok(Some(Arc::new(index)))
 }
 
-impl From<Error> for crate::vodengine::Error {
-    fn from(error: Error) -> crate::vodengine::Error {
-        crate::vodengine::Error::new(error.to_string())
+impl From<Error> for crate::Error {
+    fn from(error: Error) -> crate::Error {
+        crate::Error::new(error.to_string())
     }
 }
 
@@ -251,10 +251,10 @@ mod tests {
 
         // The engine takes the index over (`Options::index_db`) and reuses it.
         let engine = tokio::task::spawn_blocking(move || {
-            crate::vodengine::adapter::open_engine(crate::vodengine::adapter::EngineOptions {
+            crate::adapter::open_engine(crate::adapter::EngineOptions {
                 index_db: Some(index),
                 index_dialect: vod::api::IndexDialect::Postgres,
-                ..crate::vodengine::adapter::EngineOptions::default()
+                ..crate::adapter::EngineOptions::default()
             })
         })
         .await

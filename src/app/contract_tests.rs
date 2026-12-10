@@ -11,8 +11,8 @@ use super::tests::test_config;
 use super::*;
 use crate::catalog;
 use crate::mock::vod as stub;
-use crate::vodengine::{self, Target, VodRequest};
 use moss_platform::tasks::JobState;
+use moss_vodengine::{Target, VodRequest};
 
 /// The corpus directory, or `None` when the caller did not name one.
 fn corpus_dir() -> Option<PathBuf> {
@@ -36,10 +36,13 @@ fn targets() -> Vec<Target> {
         ..Target::default()
     };
     vec![
-        target(vodengine::PROTOCOL_HLS, vodengine::PACKAGER_FMP4),
-        target(vodengine::PROTOCOL_HLS, vodengine::PACKAGER_MPEGTS),
-        target(vodengine::PROTOCOL_DASH, vodengine::PACKAGER_FMP4),
-        target(vodengine::PROTOCOL_DASH, vodengine::PACKAGER_WEBM),
+        target(moss_vodengine::PROTOCOL_HLS, moss_vodengine::PACKAGER_FMP4),
+        target(
+            moss_vodengine::PROTOCOL_HLS,
+            moss_vodengine::PACKAGER_MPEGTS,
+        ),
+        target(moss_vodengine::PROTOCOL_DASH, moss_vodengine::PACKAGER_FMP4),
+        target(moss_vodengine::PROTOCOL_DASH, moss_vodengine::PACKAGER_WEBM),
     ]
 }
 
@@ -122,7 +125,7 @@ async fn scan_once(app: &Arc<App>, library_id: &str) -> scan::Result {
 }
 
 /// A GET through the engine, as the `/video/` mount would issue it.
-async fn get(engine: &Arc<dyn vodengine::Engine>, path: &str) -> (u16, Vec<u8>) {
+async fn get(engine: &Arc<dyn moss_vodengine::Engine>, path: &str) -> (u16, Vec<u8>) {
     let response = engine
         .serve(VodRequest {
             method: "GET".to_string(),
@@ -213,7 +216,7 @@ async fn check_real_engine_serves(
         !video.probed_at.is_zero() && !video.container.is_empty() && video.duration_ms > 0,
         "{file}: probe result not stored: {video:?}"
     );
-    let info: vodengine::MediaInfo =
+    let info: moss_vodengine::MediaInfo =
         serde_json::from_str(&video.media_info).expect("stored MediaInfo");
     assert_eq!(
         info.id.as_str(),
@@ -247,7 +250,7 @@ async fn check_real_engine_serves(
     assert_eq!(status, 200, "{file}: GET {location}");
     assert!(!body.is_empty(), "{file}: GET {location} answered no body");
     match target.protocol.as_str() {
-        vodengine::PROTOCOL_HLS => {
+        moss_vodengine::PROTOCOL_HLS => {
             assert!(
                 String::from_utf8_lossy(&body).starts_with("#EXTM3U"),
                 "{file}: master is not an HLS playlist"
@@ -272,7 +275,7 @@ async fn check_real_engine_serves(
             assert_eq!(status, 200, "{file}: first segment");
             assert!(!data.is_empty(), "{file}: first segment");
         }
-        vodengine::PROTOCOL_DASH => {
+        moss_vodengine::PROTOCOL_DASH => {
             assert!(
                 String::from_utf8_lossy(&body).contains("<MPD"),
                 "{file}: manifest is not a DASH MPD"
@@ -314,14 +317,14 @@ async fn transcoding_off_by_default() {
 
     let info = probe_info("avc_aac.mp4");
     let transcode = Target {
-        protocol: vodengine::PROTOCOL_HLS.to_string(),
-        packager: vodengine::PACKAGER_MPEGTS.to_string(),
+        protocol: moss_vodengine::PROTOCOL_HLS.to_string(),
+        packager: moss_vodengine::PACKAGER_MPEGTS.to_string(),
         video: 1,
         audio: 1,
-        transcode: Some(vodengine::TranscodeSpec {
+        transcode: Some(moss_vodengine::TranscodeSpec {
             video_codec: "h264".to_string(),
             max_height: 720,
-            ..vodengine::TranscodeSpec::default()
+            ..moss_vodengine::TranscodeSpec::default()
         }),
         ..Target::default()
     };
@@ -337,15 +340,15 @@ async fn transcoding_off_by_default() {
     for track in &verdict.tracks {
         assert_eq!(
             track.reason,
-            vodengine::REASON_TRANSCODE_UNAVAILABLE,
+            moss_vodengine::REASON_TRANSCODE_UNAVAILABLE,
             "track {} reason",
             track.index
         );
     }
 
     let remux = Target {
-        protocol: vodengine::PROTOCOL_HLS.to_string(),
-        packager: vodengine::PACKAGER_MPEGTS.to_string(),
+        protocol: moss_vodengine::PROTOCOL_HLS.to_string(),
+        packager: moss_vodengine::PACKAGER_MPEGTS.to_string(),
         ..Target::default()
     };
     let verdict = app
@@ -354,7 +357,7 @@ async fn transcoding_off_by_default() {
         .await
         .expect("can_serve");
     assert!(
-        verdict.ok && verdict.mode == vodengine::MODE_REMUX,
+        verdict.ok && verdict.mode == moss_vodengine::MODE_REMUX,
         "remux verdict {verdict:?}, want OK in remux mode"
     );
     app.close().await.expect("close");
@@ -435,8 +438,8 @@ async fn new_falls_back_to_remux_when_discovered_ffmpeg_is_unusable() {
     );
 
     let remux = Target {
-        protocol: vodengine::PROTOCOL_HLS.to_string(),
-        packager: vodengine::PACKAGER_MPEGTS.to_string(),
+        protocol: moss_vodengine::PROTOCOL_HLS.to_string(),
+        packager: moss_vodengine::PACKAGER_MPEGTS.to_string(),
         ..Target::default()
     };
     let verdict = app
@@ -445,7 +448,7 @@ async fn new_falls_back_to_remux_when_discovered_ffmpeg_is_unusable() {
         .await
         .expect("can_serve");
     assert!(
-        verdict.ok && verdict.mode == vodengine::MODE_REMUX,
+        verdict.ok && verdict.mode == moss_vodengine::MODE_REMUX,
         "remux verdict {verdict:?}, want OK in remux mode"
     );
     app.close().await.expect("close");
@@ -490,7 +493,7 @@ async fn new_builds_and_closes_the_real_engine() {
 }
 
 /// The canned MediaInfo fixture the stub tests use.
-fn probe_info(id: &str) -> vodengine::MediaInfo {
+fn probe_info(id: &str) -> moss_vodengine::MediaInfo {
     let dir = Path::new(concat!(env!("CARGO_MANIFEST_DIR"), "/testdata/probe"));
     let probes = stub::load_probe_dir(dir).expect("probe fixtures");
     probes
@@ -504,7 +507,7 @@ fn probe_info(id: &str) -> vodengine::MediaInfo {
 async fn transcode_contract() {
     let info = probe_info("avc_aac.mp4");
     check_transcode_contract(
-        &(Arc::new(stub::new(BTreeMap::new()).build()) as Arc<dyn vodengine::Engine>),
+        &(Arc::new(stub::new(BTreeMap::new()).build()) as Arc<dyn moss_vodengine::Engine>),
         &info,
     )
     .await;
@@ -530,8 +533,8 @@ async fn transcode_contract() {
 }
 
 async fn check_transcode_contract(
-    engine: &Arc<dyn vodengine::Engine>,
-    info: &vodengine::MediaInfo,
+    engine: &Arc<dyn moss_vodengine::Engine>,
+    info: &moss_vodengine::MediaInfo,
 ) {
     let caps = engine.capabilities().await;
     let transcode = caps
@@ -550,20 +553,20 @@ async fn check_transcode_contract(
     assert!(
         caps.entries
             .iter()
-            .any(|entry| entry.mode == vodengine::MODE_TRANSCODE),
+            .any(|entry| entry.mode == moss_vodengine::MODE_TRANSCODE),
         "Capabilities().Entries has no transcode rows"
     );
 
-    let video = first_track_number(info, vodengine::TRACK_VIDEO);
-    let audio = first_track_number(info, vodengine::TRACK_AUDIO);
+    let video = first_track_number(info, moss_vodengine::TRACK_VIDEO);
+    let audio = first_track_number(info, moss_vodengine::TRACK_AUDIO);
     for advertised in &transcode.targets {
         let mut target = advertised.clone();
         target.video = video;
         target.audio = audio;
-        target.transcode = Some(vodengine::TranscodeSpec {
+        target.transcode = Some(moss_vodengine::TranscodeSpec {
             video_codec: "h264".to_string(),
             max_height: 720,
-            ..vodengine::TranscodeSpec::default()
+            ..moss_vodengine::TranscodeSpec::default()
         });
 
         let verdict = match engine.can_serve(info, &target).await {
@@ -571,7 +574,7 @@ async fn check_transcode_contract(
             Err(e) => panic!("{}/{}: CanServe: {e}", target.protocol, target.packager),
         };
         assert!(
-            verdict.ok && verdict.mode == vodengine::MODE_TRANSCODE,
+            verdict.ok && verdict.mode == moss_vodengine::MODE_TRANSCODE,
             "{}/{}: verdict {verdict:?}, want OK in transcode mode",
             target.protocol,
             target.packager
@@ -580,7 +583,7 @@ async fn check_transcode_contract(
             verdict
                 .tracks
                 .iter()
-                .any(|track| track.served && track.mode == vodengine::MODE_TRANSCODE),
+                .any(|track| track.served && track.mode == moss_vodengine::MODE_TRANSCODE),
             "{}/{}: no track verdict is a transcode",
             target.protocol,
             target.packager
@@ -600,7 +603,7 @@ async fn check_transcode_contract(
     }
 }
 
-fn first_track_number(info: &vodengine::MediaInfo, kind: &str) -> i64 {
+fn first_track_number(info: &moss_vodengine::MediaInfo, kind: &str) -> i64 {
     info.tracks
         .iter()
         .find(|track| track.track_type == kind)

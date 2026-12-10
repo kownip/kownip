@@ -5,7 +5,7 @@
 //! Go mounted `http.StripPrefix("/video", signer.Middleware(trackSessions(reg,
 //! counter.Wrap(engine.Handler()))))`. The Rust port does the same in one
 //! handler: verify the token, credit the session, count the media bytes, then
-//! hand the request to vod through [`crate::vodengine::Engine::serve`], which
+//! hand the request to vod through [`moss_vodengine::Engine::serve`], which
 //! runs off the async runtime (handoff O4).
 //!
 //! A signed path whose protocol segment is `download` is an original-file
@@ -23,13 +23,13 @@ use crate::export::download::Downloads;
 use crate::playback::mediabytes::{self, Counter};
 use crate::playback::sessions::Registry;
 use crate::playback::signedlink::{Reject, Signer};
-use crate::vodengine::{Headers, VodRequest, VodResponse};
 use moss_platform::timestamp::Timestamp;
+use moss_vodengine::{Headers, VodRequest, VodResponse};
 
 /// Serve `/video/` requests: verify, track, then let vod answer.
 pub struct VideoMount {
     signer: Arc<Signer>,
-    engine: Arc<dyn crate::vodengine::Engine>,
+    engine: Arc<dyn moss_vodengine::Engine>,
     counter: Arc<Counter>,
     sessions: Option<Arc<Registry>>,
     /// Serves `/video/<token>/download/...`; `None` leaves those paths to vod.
@@ -41,7 +41,7 @@ impl VideoMount {
     /// Builds the mount. `sessions` may be `None`, which credits nothing.
     pub fn new(
         signer: Arc<Signer>,
-        engine: Arc<dyn crate::vodengine::Engine>,
+        engine: Arc<dyn moss_vodengine::Engine>,
         counter: Arc<Counter>,
         sessions: Option<Arc<Registry>>,
     ) -> VideoMount {
@@ -229,5 +229,7 @@ fn reject_page(reject: Reject, method: &http::Method) -> Response {
     response
 }
 
+#[cfg(test)]
+mod engine_tests;
 #[cfg(test)]
 mod tests;

@@ -8,7 +8,6 @@
 
 use std::collections::HashSet;
 use std::io::SeekFrom;
-use std::pin::Pin;
 use std::sync::Arc;
 
 use base64::Engine as _;
@@ -18,7 +17,6 @@ use tokio_util::sync::CancellationToken;
 use super::store::CHUNK;
 use super::{Store, Wanted};
 use crate::download::Error;
-use crate::storage::stream::Stream;
 
 /// How a fill ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -72,7 +70,7 @@ impl Gate {
         connections: usize,
         cancel: &CancellationToken,
     ) -> Result<Filled, Error> {
-        let key = crate::storage::stream::layout_key(blob);
+        let key = moss_vodengine::storage::stream::layout_key(blob);
         if !self.files.lock().expect("fill keys").insert(key.clone()) {
             return Ok(Filled::InProgress);
         }
@@ -100,7 +98,7 @@ pub async fn fill(
         .decode(blob)
         .map_err(err)?;
     let meta = infinidysk_core::blob::decode_meta(&raw).map_err(err)?;
-    let key = crate::storage::stream::layout_key(blob);
+    let key = moss_vodengine::storage::stream::layout_key(blob);
     let size = meta.size();
     let ranges = match store.wanted(&key, size) {
         Wanted::Off => return Ok(Filled::Off),
@@ -112,7 +110,7 @@ pub async fn fill(
     let mut bytes = 0;
     for (a, b) in ranges {
         let mut reader = vfs.open_meta_window(&meta, connections).map_err(err)?;
-        Pin::new(&mut reader).set_end(b);
+        reader.set_end(b);
         reader.seek(SeekFrom::Start(a)).await.map_err(err)?;
         let mut at = a;
         while at < b {

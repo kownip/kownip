@@ -11,7 +11,9 @@ mod version;
 pub use locator::{DbLocator, LocatorError, POOL_SIZE};
 
 #[cfg(test)]
-pub(crate) mod stream_tests;
+mod stream_tests;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 #[cfg(test)]
 mod tests;
 
@@ -22,7 +24,7 @@ use vod::context::Context;
 use vod::gotime::Time;
 use vod::source::Id;
 
-use crate::vodengine::{Error, Result, ERR_NOT_FOUND};
+use crate::{Error, Result, ERR_NOT_FOUND};
 
 /// Maps a vod id to where its file lives. Implementations return an error
 /// matching [`ERR_NOT_FOUND`] for an unknown id.
@@ -439,11 +441,11 @@ fn mtime(meta: &std::fs::Metadata) -> Time {
 
 /// The `File::Version` a file with `meta` would report; scanners use it to
 /// detect changes without opening the file.
-pub(crate) fn version_of(meta: &std::fs::Metadata) -> String {
+pub fn version_of(meta: &std::fs::Metadata) -> String {
     version::version(meta)
 }
 
-pub(crate) use version::is_legacy_of;
+pub use version::is_legacy_of;
 
 #[cfg(unix)]
 fn read_at(file: &std::fs::File, buf: &mut [u8], off: u64) -> std::io::Result<usize> {

@@ -8,14 +8,14 @@ pub mod defaults;
 
 use serde::{Deserialize, Serialize};
 
-use crate::vodengine::{
-    self, AudioTranscodeSpec, Capabilities, MediaInfo, Mode, Packager, Protocol, Target, Track,
+use moss_platform::languagecode;
+use moss_vodengine::{
+    AudioTranscodeSpec, Capabilities, MediaInfo, Mode, Packager, Protocol, Target, Track,
     TranscodeSpec, Verdict, MODE_REMUX, MODE_TRANSCODE, PACKAGER_FMP4, PACKAGER_MPEGTS,
     PACKAGER_WEBM, PROTOCOL_DASH, PROTOCOL_HLS, REASON_CODEC_UNSUPPORTED_FOR_TARGET,
     REASON_SUBTITLE_IMAGE_BASED, REASON_TRANSCODE_UNAVAILABLE, TRACK_AUDIO, TRACK_SUBTITLE,
     TRACK_VIDEO,
 };
-use moss_platform::languagecode;
 
 pub use defaults::{Defaults, DefaultsHolder};
 
@@ -342,11 +342,11 @@ impl std::fmt::Display for Error {
 impl std::error::Error for Error {}
 
 /// The engine question selection asks per target, usually a method value of a
-/// [`vodengine::Engine`](crate::vodengine::Engine). It is synchronous, as Go's
+/// [`moss_vodengine::Engine`](moss_vodengine::Engine). It is synchronous, as Go's
 /// `canServeFunc` is: the caller runs selection on the engine's blocking
 /// thread, so each answer is available where it is asked for.
 pub type CanServe<'a> =
-    dyn Fn(&MediaInfo, &Target) -> vodengine::Result<Verdict> + Send + Sync + 'a;
+    dyn Fn(&MediaInfo, &Target) -> moss_vodengine::Result<Verdict> + Send + Sync + 'a;
 
 /// The only order in which remux combinations are tried. It is fixed so that
 /// selection is deterministic across requests and restarts; the engine's
@@ -1327,7 +1327,7 @@ fn hdr_refused(reasons: &[UnavailableTrack], video: i64) -> bool {
     reasons.iter().any(|r| {
         r.track_type == TRACK_VIDEO
             && r.number == video
-            && r.reason == crate::vodengine::REASON_HDR_UNSUPPORTED
+            && r.reason == moss_vodengine::REASON_HDR_UNSUPPORTED
     })
 }
 

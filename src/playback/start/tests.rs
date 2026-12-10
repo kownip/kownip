@@ -18,10 +18,10 @@ use crate::catalog;
 use crate::playback::selection::UnavailableTrack;
 use crate::playback::signedlink;
 use crate::playback::NextEpisode;
-use crate::vodengine::{CapabilityEntry, Track, Verdict, VideoInfo};
 use moss_platform::api;
 use moss_platform::identity;
 use moss_platform::timestamp::Timestamp;
+use moss_vodengine::{CapabilityEntry, Track, Verdict, VideoInfo};
 
 pub(crate) const TEST_TOKEN: &str = "SECRETTOKEN";
 
@@ -119,13 +119,13 @@ pub(crate) type CanServeFn = Box<dyn Fn(&MediaInfo, &Target) -> Verdict + Send +
 pub(crate) type AdmitFn =
     Box<dyn Fn(&str, Option<&TranscodeSpec>) -> crate::playback::admission::Decision + Send + Sync>;
 pub(crate) type LocateFn =
-    Box<dyn Fn(&str, &Target) -> crate::vodengine::Result<String> + Send + Sync>;
+    Box<dyn Fn(&str, &Target) -> moss_vodengine::Result<String> + Send + Sync>;
 
 /// A canned engine: the start asks it for capabilities, a verdict and a
 /// location, all in one conversation (O31).
 #[derive(Default)]
 pub(crate) struct FakeEngine {
-    pub(crate) caps: crate::vodengine::Capabilities,
+    pub(crate) caps: moss_vodengine::Capabilities,
     pub(crate) can_serve: Option<CanServeFn>,
     pub(crate) locate: Option<LocateFn>,
     /// How many times the start asked for a plan, for the O31 test.
@@ -140,25 +140,25 @@ pub(crate) struct FakeEngine {
 /// runs inline on the calling thread the way the stub's does.
 struct FakeSync<'a>(&'a FakeEngine);
 
-impl crate::vodengine::SyncEngine for FakeSync<'_> {
-    fn capabilities(&self) -> crate::vodengine::Capabilities {
+impl moss_vodengine::SyncEngine for FakeSync<'_> {
+    fn capabilities(&self) -> moss_vodengine::Capabilities {
         if self.0.caps.entries.is_empty() {
-            return crate::vodengine::Capabilities {
+            return moss_vodengine::Capabilities {
                 entries: vec![CapabilityEntry {
                     target: Target::new(
-                        crate::vodengine::PROTOCOL_HLS,
-                        crate::vodengine::PACKAGER_FMP4,
+                        moss_vodengine::PROTOCOL_HLS,
+                        moss_vodengine::PACKAGER_FMP4,
                     ),
                     codec: "h264".to_string(),
-                    mode: crate::vodengine::MODE_REMUX.to_string(),
+                    mode: moss_vodengine::MODE_REMUX.to_string(),
                 }],
-                ..crate::vodengine::Capabilities::default()
+                ..moss_vodengine::Capabilities::default()
             };
         }
         self.0.caps.clone()
     }
 
-    fn can_serve(&self, info: &MediaInfo, target: &Target) -> crate::vodengine::Result<Verdict> {
+    fn can_serve(&self, info: &MediaInfo, target: &Target) -> moss_vodengine::Result<Verdict> {
         *self.0.judgements.lock().expect("judgements") += 1;
         match &self.0.can_serve {
             Some(can_serve) => Ok(can_serve(info, target)),
@@ -169,7 +169,7 @@ impl crate::vodengine::SyncEngine for FakeSync<'_> {
         }
     }
 
-    fn location(&self, id: &str, target: &Target) -> crate::vodengine::Result<String> {
+    fn location(&self, id: &str, target: &Target) -> moss_vodengine::Result<String> {
         *self.0.locations.lock().expect("locations") += 1;
         match &self.0.locate {
             Some(locate) => locate(id, target),
@@ -183,7 +183,7 @@ impl Engine for FakeEngine {
     async fn plan(
         &self,
         plan: crate::playback::start::EnginePlan,
-    ) -> crate::vodengine::Result<crate::playback::start::EngineAnswers> {
+    ) -> moss_vodengine::Result<crate::playback::start::EngineAnswers> {
         *self.plans.lock().expect("plans") += 1;
         Ok(crate::playback::start::plan_on(&FakeSync(self), plan))
     }
@@ -531,7 +531,7 @@ fn ass_segments(number: i64, token: &str) -> DecodedSegments {
         playlist_url: format!("{dir}/index-t{number}{token}.m3u8"),
         segment_url: format!("{dir}/seg-{{index}}-t{number}{token}.ass"),
         first_index: 1,
-        lookback_ms: crate::vodengine::SUBTITLE_LOOKBACK_MS,
+        lookback_ms: moss_vodengine::SUBTITLE_LOOKBACK_MS,
         header_url: Some(format!("{dir}/sub-t{number}-head.ass")),
     }
 }
@@ -842,11 +842,11 @@ async fn cannot_play() {
     let engine = FakeEngine {
         can_serve: Some(Box::new(|_, _| Verdict {
             ok: false,
-            tracks: vec![crate::vodengine::TrackVerdict {
+            tracks: vec![moss_vodengine::TrackVerdict {
                 index: 0,
                 served: false,
-                reason: crate::vodengine::REASON_CODEC_UNSUPPORTED_FOR_TARGET.to_string(),
-                ..crate::vodengine::TrackVerdict::default()
+                reason: moss_vodengine::REASON_CODEC_UNSUPPORTED_FOR_TARGET.to_string(),
+                ..moss_vodengine::TrackVerdict::default()
             }],
             ..Verdict::default()
         })),
@@ -869,7 +869,7 @@ async fn cannot_play() {
     assert_eq!(reasons.len(), 1, "{reasons:?}");
     assert_eq!(
         reasons[0]["reason"],
-        crate::vodengine::REASON_CODEC_UNSUPPORTED_FOR_TARGET
+        moss_vodengine::REASON_CODEC_UNSUPPORTED_FOR_TARGET
     );
 }
 
@@ -877,7 +877,7 @@ async fn cannot_play() {
 async fn location_not_found() {
     let engine = FakeEngine {
         locate: Some(Box::new(|_, _| {
-            Err((*crate::vodengine::ERR_NOT_FOUND).clone())
+            Err((*moss_vodengine::ERR_NOT_FOUND).clone())
         })),
         ..FakeEngine::default()
     };
@@ -1208,7 +1208,7 @@ fn subtitle_track(format: &str, language: &str) -> Track {
     Track {
         index: 2,
         number: 1,
-        track_type: crate::vodengine::TRACK_SUBTITLE.to_string(),
+        track_type: moss_vodengine::TRACK_SUBTITLE.to_string(),
         codec_name: format.to_string(),
         subtitle_format: format.to_string(),
         language: language.to_string(),
@@ -1254,7 +1254,7 @@ async fn explicit_subtitle_track() {
     let mut second = subtitle_track("ass", "eng");
     second.index = 3;
     second.number = 2;
-    let mut info: crate::vodengine::MediaInfo =
+    let mut info: moss_vodengine::MediaInfo =
         serde_json::from_str(&subtitle_media_info("matroska", first)).expect("info");
     info.tracks.push(second);
     let mut file = probed_file("f1", "", "a.mkv");
@@ -1345,7 +1345,7 @@ async fn subtitle_offered_from_metadata() {
     let mut second = subtitle_track("srt", "eng");
     second.index = 3;
     second.number = 2;
-    let mut info: crate::vodengine::MediaInfo =
+    let mut info: moss_vodengine::MediaInfo =
         serde_json::from_str(&subtitle_media_info("matroska", first)).expect("info");
     info.tracks.push(second);
     let mut file = probed_file("f1", "", "a.mkv");
@@ -1448,13 +1448,7 @@ async fn subtitle_pgs_without_raw_route_is_null() {
 
 #[tokio::test]
 async fn subtitle_url_follows_protocol() {
-    let cases: [(
-        &str,
-        &str,
-        &str,
-        Option<crate::vodengine::Capabilities>,
-        &str,
-    ); 3] = [
+    let cases: [(&str, &str, &str, Option<moss_vodengine::Capabilities>, &str); 3] = [
         (
             "hls fmp4",
             "hls",
@@ -1466,16 +1460,16 @@ async fn subtitle_url_follows_protocol() {
             "hls mpegts",
             "hls",
             "mpegts",
-            Some(crate::vodengine::Capabilities {
+            Some(moss_vodengine::Capabilities {
                 entries: vec![CapabilityEntry {
                     target: Target::new(
-                        crate::vodengine::PROTOCOL_HLS,
-                        crate::vodengine::PACKAGER_MPEGTS,
+                        moss_vodengine::PROTOCOL_HLS,
+                        moss_vodengine::PACKAGER_MPEGTS,
                     ),
                     codec: "h264".to_string(),
-                    mode: crate::vodengine::MODE_REMUX.to_string(),
+                    mode: moss_vodengine::MODE_REMUX.to_string(),
                 }],
-                ..crate::vodengine::Capabilities::default()
+                ..moss_vodengine::Capabilities::default()
             }),
             "hls/f1/master-v1-a1-t-dt1.m3u8",
         ),
@@ -1483,16 +1477,16 @@ async fn subtitle_url_follows_protocol() {
             "dash fmp4",
             "dash",
             "fmp4",
-            Some(crate::vodengine::Capabilities {
+            Some(moss_vodengine::Capabilities {
                 entries: vec![CapabilityEntry {
                     target: Target::new(
-                        crate::vodengine::PROTOCOL_DASH,
-                        crate::vodengine::PACKAGER_FMP4,
+                        moss_vodengine::PROTOCOL_DASH,
+                        moss_vodengine::PACKAGER_FMP4,
                     ),
                     codec: "h264".to_string(),
-                    mode: crate::vodengine::MODE_REMUX.to_string(),
+                    mode: moss_vodengine::MODE_REMUX.to_string(),
                 }],
-                ..crate::vodengine::Capabilities::default()
+                ..moss_vodengine::Capabilities::default()
             }),
             "dash/f1/manifest-v1-a1-t-dt1.mpd",
         ),
@@ -1688,7 +1682,7 @@ async fn subtitle_formats() {
                     playlist_url: format!("{dir}/index-t1.m3u8"),
                     segment_url: format!("{dir}/seg-{{index}}-t1.vtt"),
                     first_index: 1,
-                    lookback_ms: crate::vodengine::SUBTITLE_LOOKBACK_MS,
+                    lookback_ms: moss_vodengine::SUBTITLE_LOOKBACK_MS,
                     header_url: None,
                 },
                 "{name}"
@@ -1750,32 +1744,26 @@ async fn subtitle_language_omitted() {
 /// like an ffmpeg-backed engine.
 pub(crate) fn engine_with_transcode(can_serve: CanServeFn) -> FakeEngine {
     FakeEngine {
-        caps: crate::vodengine::Capabilities {
+        caps: moss_vodengine::Capabilities {
             entries: vec![CapabilityEntry {
-                target: Target::new(
-                    crate::vodengine::PROTOCOL_HLS,
-                    crate::vodengine::PACKAGER_FMP4,
-                ),
+                target: Target::new(moss_vodengine::PROTOCOL_HLS, moss_vodengine::PACKAGER_FMP4),
                 codec: "h264".to_string(),
-                mode: crate::vodengine::MODE_REMUX.to_string(),
+                mode: moss_vodengine::MODE_REMUX.to_string(),
             }],
-            transcode: Some(crate::vodengine::TranscodeCapabilities {
+            transcode: Some(moss_vodengine::TranscodeCapabilities {
                 targets: vec![
+                    Target::new(moss_vodengine::PROTOCOL_HLS, moss_vodengine::PACKAGER_FMP4),
                     Target::new(
-                        crate::vodengine::PROTOCOL_HLS,
-                        crate::vodengine::PACKAGER_FMP4,
-                    ),
-                    Target::new(
-                        crate::vodengine::PROTOCOL_HLS,
-                        crate::vodengine::PACKAGER_MPEGTS,
+                        moss_vodengine::PROTOCOL_HLS,
+                        moss_vodengine::PACKAGER_MPEGTS,
                     ),
                 ],
                 video_codecs: vec!["h264".to_string()],
                 audio_codecs: vec!["aac".to_string()],
                 max_height: 2160,
-                ..crate::vodengine::TranscodeCapabilities::default()
+                ..moss_vodengine::TranscodeCapabilities::default()
             }),
-            ..crate::vodengine::Capabilities::default()
+            ..moss_vodengine::Capabilities::default()
         },
         can_serve: Some(can_serve),
         locate: None,
@@ -1788,9 +1776,9 @@ pub(crate) fn mode_aware() -> CanServeFn {
     Box::new(|_info, target| Verdict {
         ok: true,
         mode: if target.transcode.is_some() {
-            crate::vodengine::MODE_TRANSCODE
+            moss_vodengine::MODE_TRANSCODE
         } else {
-            crate::vodengine::MODE_REMUX
+            moss_vodengine::MODE_REMUX
         }
         .to_string(),
         ..Verdict::default()
@@ -1865,16 +1853,16 @@ async fn quality_remux_impossible_falls_back() {
         if target.transcode.is_some() {
             return Verdict {
                 ok: true,
-                mode: crate::vodengine::MODE_TRANSCODE.to_string(),
+                mode: moss_vodengine::MODE_TRANSCODE.to_string(),
                 ..Verdict::default()
             };
         }
         Verdict {
-            tracks: vec![crate::vodengine::TrackVerdict {
+            tracks: vec![moss_vodengine::TrackVerdict {
                 index: 0,
                 served: false,
-                reason: crate::vodengine::REASON_CODEC_UNSUPPORTED_FOR_TARGET.to_string(),
-                ..crate::vodengine::TrackVerdict::default()
+                reason: moss_vodengine::REASON_CODEC_UNSUPPORTED_FOR_TARGET.to_string(),
+                ..moss_vodengine::TrackVerdict::default()
             }],
             ..Verdict::default()
         }
@@ -1967,7 +1955,7 @@ async fn burn_subtitle_transcodes() {
         *seen.lock().expect("spec") = target.transcode.clone();
         Verdict {
             ok: true,
-            mode: crate::vodengine::MODE_TRANSCODE.to_string(),
+            mode: moss_vodengine::MODE_TRANSCODE.to_string(),
             ..Verdict::default()
         }
     }));
@@ -2030,25 +2018,25 @@ async fn burn_subtitle_refused() {
     let engine = engine_with_transcode(Box::new(|_info, target| {
         assert!(target.transcode.is_some(), "burn-in tried a remux target");
         Verdict {
-            mode: crate::vodengine::MODE_TRANSCODE.to_string(),
+            mode: moss_vodengine::MODE_TRANSCODE.to_string(),
             tracks: vec![
-                crate::vodengine::TrackVerdict {
+                moss_vodengine::TrackVerdict {
                     index: 0,
                     served: true,
-                    mode: crate::vodengine::MODE_TRANSCODE.to_string(),
-                    ..crate::vodengine::TrackVerdict::default()
+                    mode: moss_vodengine::MODE_TRANSCODE.to_string(),
+                    ..moss_vodengine::TrackVerdict::default()
                 },
-                crate::vodengine::TrackVerdict {
+                moss_vodengine::TrackVerdict {
                     index: 1,
                     served: true,
-                    mode: crate::vodengine::MODE_TRANSCODE.to_string(),
-                    ..crate::vodengine::TrackVerdict::default()
+                    mode: moss_vodengine::MODE_TRANSCODE.to_string(),
+                    ..moss_vodengine::TrackVerdict::default()
                 },
-                crate::vodengine::TrackVerdict {
+                moss_vodengine::TrackVerdict {
                     index: 2,
                     served: false,
-                    reason: crate::vodengine::REASON_BURN_IN_UNSUPPORTED.to_string(),
-                    ..crate::vodengine::TrackVerdict::default()
+                    reason: moss_vodengine::REASON_BURN_IN_UNSUPPORTED.to_string(),
+                    ..moss_vodengine::TrackVerdict::default()
                 },
             ],
             ..Verdict::default()
@@ -2659,32 +2647,32 @@ fn audio_only_engine(
             if audio_only_served {
                 return Verdict {
                     ok: true,
-                    mode: crate::vodengine::MODE_TRANSCODE.to_string(),
+                    mode: moss_vodengine::MODE_TRANSCODE.to_string(),
                     ..Verdict::default()
                 };
             }
             return Verdict {
-                tracks: vec![crate::vodengine::TrackVerdict {
+                tracks: vec![moss_vodengine::TrackVerdict {
                     index: 1,
-                    reason: crate::vodengine::REASON_TRANSCODE_UNAVAILABLE.to_string(),
-                    ..crate::vodengine::TrackVerdict::default()
+                    reason: moss_vodengine::REASON_TRANSCODE_UNAVAILABLE.to_string(),
+                    ..moss_vodengine::TrackVerdict::default()
                 }],
                 ..Verdict::default()
             };
         }
         if target.transcode.is_some() {
             return Verdict {
-                tracks: vec![crate::vodengine::TrackVerdict {
+                tracks: vec![moss_vodengine::TrackVerdict {
                     index: 0,
-                    reason: crate::vodengine::REASON_HDR_UNSUPPORTED.to_string(),
-                    ..crate::vodengine::TrackVerdict::default()
+                    reason: moss_vodengine::REASON_HDR_UNSUPPORTED.to_string(),
+                    ..moss_vodengine::TrackVerdict::default()
                 }],
                 ..Verdict::default()
             };
         }
         Verdict {
             ok: true,
-            mode: crate::vodengine::MODE_REMUX.to_string(),
+            mode: moss_vodengine::MODE_REMUX.to_string(),
             ..Verdict::default()
         }
     }));
@@ -2732,7 +2720,7 @@ async fn start_excluded_eac3_converts_audio_only() {
     let target = located.lock().expect("located").clone().expect("target");
     assert_eq!(
         target.audio_transcode,
-        Some(crate::vodengine::AudioTranscodeSpec {
+        Some(moss_vodengine::AudioTranscodeSpec {
             codec: "aac".to_string(),
             channels: 6,
             bitrate_bps: 384_000,
@@ -3088,9 +3076,7 @@ async fn a_start_answers_the_files_segments() {
 /// An engine that answers with the manifest path vod itself builds for the
 /// target, so a test sees the subtitle tokens moss asks for.
 fn engine_with_real_location(mut engine: FakeEngine) -> FakeEngine {
-    engine.locate = Some(Box::new(|id, target| {
-        crate::vodengine::location(id, target)
-    }));
+    engine.locate = Some(Box::new(|id, target| moss_vodengine::location(id, target)));
     engine
 }
 
@@ -3170,12 +3156,15 @@ async fn burn_stream_lists_every_text_subtitle() {
 /// Answers every source check with what `answer` holds.
 #[derive(Default)]
 struct FakeSources {
-    answer: Mutex<Option<crate::storage::stream::Unavailable>>,
+    answer: Mutex<Option<moss_vodengine::storage::stream::Unavailable>>,
 }
 
 #[async_trait]
 impl Sources for FakeSources {
-    async fn check(&self, _file: &VideoFile) -> Result<(), crate::storage::stream::Unavailable> {
+    async fn check(
+        &self,
+        _file: &VideoFile,
+    ) -> Result<(), moss_vodengine::storage::stream::Unavailable> {
         match *self.answer.lock().expect("answer") {
             Some(why) => Err(why),
             None => Ok(()),
@@ -3206,7 +3195,7 @@ fn assert_source_unavailable(status: u16, headers: &HeaderMap, raw: &[u8], reaso
 
 #[tokio::test]
 async fn a_gone_source_answers_source_unavailable_for_each_reason() {
-    use crate::storage::stream::Unavailable;
+    use moss_vodengine::storage::stream::Unavailable;
     for why in [
         Unavailable::EngineStopped,
         Unavailable::ProviderRemoved,
@@ -3229,7 +3218,7 @@ async fn a_gone_source_answers_source_unavailable_for_each_reason() {
 
 #[tokio::test]
 async fn a_probed_file_is_checked_and_plays_once_its_source_is_back() {
-    use crate::storage::stream::Unavailable;
+    use moss_vodengine::storage::stream::Unavailable;
     let sources = Arc::new(FakeSources {
         answer: Mutex::new(Some(Unavailable::ProviderRemoved)),
     });
@@ -3248,7 +3237,7 @@ async fn a_probed_file_is_checked_and_plays_once_its_source_is_back() {
 
 #[tokio::test]
 async fn a_probe_that_finds_the_source_gone_answers_source_unavailable() {
-    use crate::storage::stream::Unavailable;
+    use moss_vodengine::storage::stream::Unavailable;
     let prober = Arc::new(FakeProber {
         err: Some(catalog::Error::SourceUnavailable(
             Unavailable::ProviderUnreachable,

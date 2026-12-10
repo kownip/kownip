@@ -22,11 +22,11 @@ use crate::catalog::{
 use crate::download::engine_usenet::{self, Server};
 use crate::download::fast_start::{Settings, Store as FastStore};
 use crate::playback::progress::{self, Entry, Thresholds};
-use crate::storage::stream::{self, Marker};
 use moss_platform::db::dbtest;
 use moss_platform::secrets::Secret;
 use moss_platform::tasks::{self as sched, Scheduler, TaskState};
 use moss_platform::timestamp::{Duration, Timestamp, MILLISECOND};
+use moss_vodengine::storage::stream::{self, Marker};
 
 const ARTICLE: usize = 16 << 10;
 const ARTICLES: usize = 8;

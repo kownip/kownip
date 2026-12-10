@@ -25,9 +25,9 @@ use crate::download::engine_usenet::{
 };
 use crate::download::usenet_testkit::{counting_proxy, nzb_bytes, posted, Posted, ARTICLE};
 use crate::download::{OnUnhealthy, Repair as RepairSetting};
-use crate::storage::stream::{self, Marker};
 use moss_platform::db::dbtest;
 use moss_platform::secrets::Secret;
+use moss_vodengine::storage::stream::{self, Marker};
 
 const TITLE: &str = "The.Movie.2021.1080p.WEB-DL.H.264-GRP";
 /// Slices of 1.5 articles, so slices and articles straddle.
