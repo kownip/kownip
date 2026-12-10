@@ -22,9 +22,15 @@ crates/*/Cargo.toml with `tomllib` and fails when:
     not reach a product build;
   - a feature other than `testing` names an InfiniDysk crate, or `testing`
     names one other than infinidysk-testkit;
+  - a `[patch.<registry>]` entry's `package`, `path` or `git` names an
+    InfiniDysk crate and its key does not, or its key names an InfiniDysk
+    crate that is neither in `[workspace.dependencies]` nor, as a dependency
+    of one, in Cargo.lock;
   - an InfiniDysk name appears anywhere else in a manifest's data, outside
     the root's `[workspace.dependencies]` and `[patch.*]` (fail closed);
-  - a manifest does not parse.
+  - a manifest does not parse, or a table this script walks has another
+    shape than Cargo's (`features` not a list, `[workspace.dependencies]` or
+    `target` not a table, ..): an "unknown structure" error.
 
 Needs Python 3.11 or later (`tomllib`); check-usenet-boundary.sh picks such a
 python3.
@@ -68,6 +74,12 @@ def main():
 
     manifests = ["Cargo.toml"] + sorted(glob.glob("crates/*/Cargo.toml"))
     errors = []
+    try:
+        with open("Cargo.lock", "rb") as f:
+            locked = {p.get("name") for p in tomllib.load(f).get("package", []) if isinstance(p, dict)}
+    except (tomllib.TOMLDecodeError, OSError) as e:
+        print(f"usenet manifests: Cargo.lock does not parse: {e}")
+        return 1
     for manifest in manifests:
         if not os.path.isfile(manifest):
             continue
@@ -77,7 +89,11 @@ def main():
         except (tomllib.TOMLDecodeError, OSError) as e:
             errors.append(f"{manifest}: does not parse: {e}")
             continue
-        errors += check(manifest, data, manifest in listed, manifest in listed or manifest in testkit)
+        shape = shape_errors(manifest, data)
+        if shape:
+            errors += shape
+            continue
+        errors += check(manifest, data, manifest in listed, manifest in listed or manifest in testkit, locked)
     for e in errors:
         print(f"usenet manifests: {e}")
     return 1 if errors else 0
@@ -119,7 +135,61 @@ def strings(value, path=""):
         yield path, value
 
 
-def check(manifest, data, owns_listed, owns_testkit):
+def shape_errors(manifest, data):
+    """The tables this script walks, checked for Cargo's shapes first, so a
+    malformed one is an error and never a traceback or a skip."""
+    errors = []
+
+    def bad(where, want):
+        errors.append(f"{manifest}: {where}: unknown structure (want {want})")
+
+    def spec_ok(where, spec):
+        if isinstance(spec, str):
+            return
+        if not isinstance(spec, dict):
+            return bad(where, "a version string or a table")
+        if "features" in spec and not (isinstance(spec["features"], list)
+                                       and all(isinstance(f, str) for f in spec["features"])):
+            bad(f"{where}.features", "a list of strings")
+        for key in ("package", "path", "git", "version"):
+            if key in spec and not isinstance(spec[key], str):
+                bad(f"{where}.{key}", "a string")
+        if "optional" in spec and not isinstance(spec["optional"], bool):
+            bad(f"{where}.optional", "true or false")
+
+    def table(where, value, each):
+        if not isinstance(value, dict):
+            return bad(where, "a table")
+        for key, spec in value.items():
+            each(f"{where} {key}", spec)
+
+    workspace = data.get("workspace", {})
+    if not isinstance(workspace, dict):
+        bad("[workspace]", "a table")
+    elif "dependencies" in workspace:
+        table("[workspace.dependencies]", workspace["dependencies"], spec_ok)
+    if "features" in data:
+        def feature_ok(where, enables):
+            if not (isinstance(enables, list) and all(isinstance(e, str) for e in enables)):
+                bad(where, "a list of strings")
+        table("[features]", data["features"], feature_ok)
+    for kind in DEP_KINDS:
+        if kind in data:
+            table(f"[{kind}]", data[kind], spec_ok)
+    if "target" in data:
+        def target_ok(where, tdata):
+            if not isinstance(tdata, dict):
+                return bad(where, "a table")
+            for kind in DEP_KINDS:
+                if kind in tdata:
+                    table(f"{where}.{kind}", tdata[kind], spec_ok)
+        table("[target]", data["target"], target_ok)
+    if "patch" in data:
+        table("[patch]", data["patch"], lambda where, registry: table(where, registry, spec_ok))
+    return errors
+
+
+def check(manifest, data, owns_listed, owns_testkit, locked):
     errors = []
 
     workspace_deps = (data.get("workspace") or {}).get("dependencies") or {}
@@ -177,6 +247,21 @@ def check(manifest, data, owns_listed, owns_testkit):
     for where, key in testkit_optional:
         if f"dep:{key}" not in testing and key not in testing:
             errors.append(f"{where}: optional infinidysk-testkit must be turned on by the `testing` feature")
+
+    # [patch.<registry>]: an entry must say what it patches under its own
+    # name, and patch only an InfiniDysk crate that is declared, or that a
+    # declared one pulls in (Cargo.lock).
+    for registry, entries in (data.get("patch") or {}).items():
+        for key, spec in entries.items():
+            where = f"{manifest}: [patch.{registry}] {key}"
+            sources = [spec.get(k, "") for k in ("package", "path", "git")] if isinstance(spec, dict) else []
+            if not NAME.search(key):
+                if any(re.search(r"infinidysk", v, re.IGNORECASE) for v in sources):
+                    errors.append(f"{where}: patches an InfiniDysk crate under another name")
+                continue
+            if key not in workspace_deps and key not in locked:
+                errors.append(f"{where}: patches an InfiniDysk crate that is not in "
+                              f"[workspace.dependencies] or Cargo.lock")
 
     # Fail closed: an InfiniDysk name anywhere else. The root's workspace
     # dependency declarations (checked above) and its patches pass.
