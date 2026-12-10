@@ -600,9 +600,12 @@ async fn dependents_on(tx: &mut db::Tx, id: &str) -> Result<i64> {
                  AND NOT EXISTS (SELECT 1 FROM credentials c WHERE c.user_id = l.user_id) \
                  AND NOT EXISTS (SELECT 1 FROM passkeys k WHERE k.user_id = l.user_id) \
                  AND NOT EXISTS (SELECT 1 FROM signin_links o \
-                                 WHERE o.user_id = l.user_id AND o.provider_id <> l.provider_id)",
+                                 JOIN signin_providers p ON p.id = o.provider_id \
+                                 WHERE o.user_id = l.user_id AND o.provider_id <> l.provider_id \
+                                 AND p.enabled = ?)",
             )
-            .bind(id.to_string()),
+            .bind(id.to_string())
+            .bind(true),
         )
         .await?;
     Ok(row.get("n")?)

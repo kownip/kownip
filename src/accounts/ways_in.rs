@@ -16,7 +16,8 @@ pub struct WaysIn {
     pub password: bool,
     /// How many passkeys.
     pub passkeys: i64,
-    /// How many linked outside accounts.
+    /// How many linked outside accounts whose provider is on. A link to a
+    /// turned-off provider cannot sign anyone in, so it does not count.
     pub links: i64,
 }
 
@@ -48,11 +49,13 @@ pub async fn ways_in(tx: &mut Tx, user_id: &str) -> Result<WaysIn, db::Error> {
                 "SELECT \
                  (SELECT COUNT(*) FROM credentials WHERE user_id = ?) AS password, \
                  (SELECT COUNT(*) FROM passkeys WHERE user_id = ?) AS passkeys, \
-                 (SELECT COUNT(*) FROM signin_links WHERE user_id = ?) AS links",
+                 (SELECT COUNT(*) FROM signin_links l JOIN signin_providers p ON p.id = l.provider_id \
+                  WHERE l.user_id = ? AND p.enabled = ?) AS links",
             )
             .bind(user_id.to_string())
             .bind(user_id.to_string())
-            .bind(user_id.to_string()),
+            .bind(user_id.to_string())
+            .bind(true),
         )
         .await?;
     Ok(WaysIn {

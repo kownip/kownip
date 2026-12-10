@@ -545,16 +545,32 @@ async fn registration_asks_for_a_discoverable_passkey() {
     assert_eq!(selection["requireResidentKey"], true);
 }
 
-/// Links a made-up outside account to `user_id`, as a sign-in provider
-/// would.
-async fn link_outside_account(h: &Harness, user_id: &str) {
+/// Links a made-up outside account to `user_id` through a provider of its
+/// own, which is on when `enabled`.
+async fn link_outside_account(h: &Harness, user_id: &str, enabled: bool) {
+    let provider = format!("p-{user_id}");
+    h.db.query(
+        "INSERT INTO signin_providers (id, label, label_key, enabled, issuer, client_id, secret, \
+         scopes, unknown_users, allow_http, position, created_at, updated_at) \
+         VALUES (?, ?, ?, ?, ?, 'moss', '', 'openid', 'refuse', ?, 1, 1, 1)",
+    )
+    .bind(provider.clone())
+    .bind(provider.clone())
+    .bind(provider.clone())
+    .bind(enabled)
+    .bind(format!("https://{provider}.example.com"))
+    .bind(false)
+    .execute(&h.db)
+    .await
+    .unwrap();
     h.db.query(
         "INSERT INTO signin_links (id, user_id, provider_id, issuer, subject, created_at) \
-         VALUES (?, ?, 'p1', 'https://id.example.com', ?, 1)",
+         VALUES (?, ?, ?, ?, 'sub', 1)",
     )
     .bind(format!("link-{user_id}"))
     .bind(user_id.to_string())
-    .bind(format!("sub-{user_id}"))
+    .bind(provider.clone())
+    .bind(format!("https://{provider}.example.com"))
     .execute(&h.db)
     .await
     .unwrap();
@@ -566,7 +582,7 @@ async fn passkey_delete_counts_links() {
     let user = h.user("alice").await;
     let info = h.register(&user, &mut soft(), "Laptop").await;
     drop_password(&h, &user.id).await;
-    link_outside_account(&h, &user.id).await;
+    link_outside_account(&h, &user.id, true).await;
     h.service.delete(&user.id, &info.id).await.unwrap();
 }
 
@@ -574,7 +590,21 @@ async fn passkey_delete_counts_links() {
 async fn password_removal_counts_links() {
     let h = Harness::new().await;
     let user = h.user("alice").await;
-    link_outside_account(&h, &user.id).await;
+    link_outside_account(&h, &user.id, true).await;
     h.service.remove_password(&user.id).await.unwrap();
     assert!(!h.service.has_password(&user.id).await.unwrap());
+}
+
+/// A link to a turned-off provider signs no one in, so it is no way in.
+#[tokio::test]
+async fn links_of_off_providers_do_not_count() {
+    let h = Harness::new().await;
+    let user = h.user("alice").await;
+    link_outside_account(&h, &user.id, false).await;
+    let err = h.service.remove_password(&user.id).await.unwrap_err();
+    assert!(matches!(err, Error::LastSignInMethod), "{err:?}");
+    let info = h.register(&user, &mut soft(), "Laptop").await;
+    drop_password(&h, &user.id).await;
+    let err = h.service.delete(&user.id, &info.id).await.unwrap_err();
+    assert!(matches!(err, Error::LastSignInMethod), "{err:?}");
 }

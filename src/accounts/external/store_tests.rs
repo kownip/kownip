@@ -179,7 +179,10 @@ async fn delete_refuses_dependents_unless_told_and_removes_links_and_roles() {
         .await
         .unwrap();
     store
-        .insert(&provider("p2", "Other", "https://other.example.com"))
+        .insert(&Provider {
+            enabled: true,
+            ..provider("p2", "Other", "https://other.example.com")
+        })
         .await
         .unwrap();
     let issuer = "https://id.example.com";
@@ -205,6 +208,18 @@ async fn delete_refuses_dependents_unless_told_and_removes_links_and_roles() {
         .await
         .unwrap();
     assert_eq!(store.dependents("p1").await.unwrap(), 1);
+    // A link of a turned-off provider is no other way in.
+    db.query("UPDATE signin_providers SET enabled = ? WHERE id = 'p2'")
+        .bind(false)
+        .execute(&db)
+        .await
+        .unwrap();
+    assert_eq!(store.dependents("p1").await.unwrap(), 2);
+    db.query("UPDATE signin_providers SET enabled = ? WHERE id = 'p2'")
+        .bind(true)
+        .execute(&db)
+        .await
+        .unwrap();
     assert!(matches!(
         store.delete("p1", false).await,
         Err(Error::HasDependents(1))
