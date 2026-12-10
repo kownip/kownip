@@ -1,7 +1,7 @@
 import { queryOptions, skipToken } from '@tanstack/react-query'
 import { loadItemAudio, loadSubtitle } from '../title/playback'
 import { loadProgress } from './playback'
-import { loadContinue, loadDetail, loadEpisode, loadFiles, loadLibrary, loadMore, loadSeries, loadSeriesEpisodes, loadSeriesProgress, loadTitle } from './titleCalls'
+import { loadContinue, loadDetail, loadEpisode, loadFiles, loadLibrary, loadMore, loadSeason, loadSeries, loadSeriesEpisodes, loadSeriesProgress, loadTitle } from './titleCalls'
 
 /* The queries of movies, series and episodes. An id of `undefined` gives a query that does not run. */
 
@@ -23,6 +23,11 @@ export const seriesEpisodesQuery = (id: string | undefined) =>
 /** A series by id, for the name of one that an episode belongs to. */
 export const seriesQuery = (id: string | undefined) =>
   queryOptions({ queryKey: [...titleKeys.all, id, 'series'], queryFn: id ? () => loadSeries(id) : skipToken })
+
+/** One season with its credits, for the season details. Under the series' title key, so a refresh of the title also
+    refreshes it. */
+export const seasonQuery = (seriesId: string, number: number) =>
+  queryOptions({ queryKey: [...titleKeys.one(seriesId), 'season', number], queryFn: () => loadSeason(seriesId, number) })
 
 export const episodeKeys = { all: ['episode'] as const, one: (id: string | undefined) => ['episode', id] as const }
 export const episodeQuery = (id: string | undefined) =>

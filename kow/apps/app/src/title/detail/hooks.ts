@@ -2,7 +2,7 @@ import { useCallback, useLayoutEffect, useRef, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { useErrorToast, useToast } from '@kow/shared'
 import { useRoomPlay } from '../../lounge/roomPlay'
-import { episodeQuery, itemSubtitleKeys, itemSubtitleQuery, progressKeys, progressQuery, seriesProgressKeys } from '../../queries/titles'
+import { episodeQuery, itemSubtitleKeys, seasonQuery, itemSubtitleQuery, progressKeys, progressQuery, seriesProgressKeys } from '../../queries/titles'
 import { saveSubtitle, setWatched, type Progress, type SavedPick, type SubtitlePick } from '../playback'
 import { subtitleChoices, type SubtitleChoice } from '../specs'
 import { mainFile } from '../titleMore'
@@ -16,6 +16,11 @@ export function useProgress(id: string | undefined) {
 /** The episode's files, for the playback line and the subtitle choices. Only fetched when `on`. */
 export function useEpisode(id: string | undefined, on = true) {
   return useQuery({ ...episodeQuery(id), enabled: on })
+}
+
+/** One season's cast and crew, read when its details open. The data is null for a season only the guide lists. */
+export function useSeason(seriesId: string, number: number) {
+  return useQuery(seasonQuery(seriesId, number))
 }
 
 /* ---- playback ---- */

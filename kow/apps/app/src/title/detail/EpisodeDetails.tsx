@@ -7,7 +7,7 @@ import { mainFile, useDownload } from '../titleMore'
 import { EpisodeFacts } from '../EpisodeFacts'
 import { usePhoneLayout } from '../../phone/PhoneChrome'
 import { type Episode, type EpisodeListItem, type Link, type OwnedEpisode, type Play, type Season, type Series, art, episodeEyebrow, episodeKey, episodePlace, isOwned, left, seasonName } from './model'
-import { useEpisode, useWatchedToggle } from './hooks'
+import { useEpisode, useSeason, useWatchedToggle } from './hooks'
 import { withSeparator } from './episodeSearches'
 import { episodeMeta } from './EpisodeRow'
 
@@ -135,6 +135,9 @@ export function SeasonDetails({ series, seasons, number, episodes, progress, pla
   // TMDB has posters for seasons, no backdrops: the season's poster is the picture, else the series backdrop.
   const backdrop = heroSrc(season.poster_url ?? series.backdrop_url ?? series.poster_url)
   const tint = usePosterTint(backdrop)
+  // The season route has the season's own credits. A season only the guide lists has none (null): show the series'.
+  const stored = useSeason(series.id, number)
+  const credits = stored.data ?? (stored.data === null ? series : undefined)
   // Watched so far, of the aired episodes, and the time the rest take (less what is already seen of a part-watched one).
   const watched = aired.filter((e) => e.id && progress.get(e.id)?.watched).length
   const restMs = aired.reduce((ms, e) => {
@@ -178,7 +181,7 @@ export function SeasonDetails({ series, seasons, number, episodes, progress, pla
         </div>
       )}
       {season.overview && <p className="td-details-d">{season.overview}</p>}
-      <EpisodeFacts credits={series} what="season" pending={false} links={links} />
+      <EpisodeFacts credits={credits} what="season" pending={stored.isPending} failed={stored.isError} links={links} />
       </div>
     </Drawer>
   )
