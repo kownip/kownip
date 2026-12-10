@@ -321,3 +321,74 @@ async fn userinfo_fills_what_the_id_token_lacks_for_the_same_sub_only() {
     assert_eq!(got.account.email, None);
     assert_eq!(got.account.subject, "alice-sub");
 }
+
+#[derive(Clone, Default)]
+struct Lines(Arc<std::sync::Mutex<Vec<u8>>>);
+
+impl std::io::Write for Lines {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        self.0.lock().unwrap().extend_from_slice(buf);
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+}
+
+/// What the sign-in logs while a provider fails: its error text is
+/// scrubbed, and no line carries the code, the client secret or the
+/// browser binding. The test runs on one thread, so the capture sees the
+/// whole flow.
+#[tokio::test]
+async fn token_error_log_is_scrubbed() {
+    let k = kit(UnknownUsers::Refuse).await;
+    let lines = Lines::default();
+    let writer = lines.clone();
+    let _guard = crate::platform::testlog::capture(
+        tracing_subscriber::fmt()
+            .with_ansi(false)
+            .with_max_level(tracing::Level::DEBUG)
+            .with_writer(move || writer.clone())
+            .finish(),
+    );
+
+    let started = k.start().await;
+    let mut params = k.at_provider(&started, "alice-sub", json!({}));
+    let code = params.code.take().unwrap();
+    params.error = Some("server_error".into());
+    params.error_description = Some(
+        "failed: token=t0kenVALUE -----BEGIN PRIVATE KEY-----\nk3yVALUE\n-----END PRIVATE KEY-----"
+            .into(),
+    );
+    k.callback(&started, &params).await.1.unwrap_err();
+
+    k.mock.faults(|f| f.token_status = Some(500));
+    let started = k.start().await;
+    let params = k.at_provider(&started, "alice-sub", json!({}));
+    let code_2 = params.code.clone().unwrap();
+    assert_eq!(
+        k.callback(&started, &params).await.1.unwrap_err(),
+        Refusal::ProviderError
+    );
+
+    let text = String::from_utf8(lines.0.lock().unwrap().clone()).unwrap();
+    assert!(
+        text.contains("sign-in provider answered an error"),
+        "{text}"
+    );
+    assert!(
+        text.contains("the token endpoint refused the code"),
+        "{text}"
+    );
+    for secret in [
+        "t0kenVALUE",
+        "k3yVALUE",
+        "s3cret",
+        code.as_str(),
+        code_2.as_str(),
+        started.binding.as_str(),
+    ] {
+        assert!(!text.contains(secret), "{secret} in {text}");
+    }
+}

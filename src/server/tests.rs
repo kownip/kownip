@@ -923,7 +923,7 @@ fn test_server_logging_to(
 
 pub(crate) struct TestResponse {
     pub(crate) status: u16,
-    headers: http::HeaderMap,
+    pub(crate) headers: http::HeaderMap,
     pub(crate) body: Vec<u8>,
 }
 

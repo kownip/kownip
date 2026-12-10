@@ -31,6 +31,13 @@ fn rule(pattern: &str, keep: &str) -> Rule {
 /// The rules, compiled once, applied in order.
 static RULES: LazyLock<Vec<Rule>> = LazyLock::new(|| {
     vec![
+        // A PEM private key (an Apple .p8, a TLS key): the whole block, to
+        // its END line or, when cut short, to the end of the text. First, so
+        // later rules see no part of it.
+        rule(
+            r"(?s)(-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----).*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\z)",
+            "${1}{R}",
+        ),
         // `Authorization: ...`, `Cookie: ...`, `Set-Cookie=...`: the whole
         // value to the end of the line.
         rule(
@@ -74,8 +81,8 @@ fn has_marker(text: &str) -> bool {
     if bytes.iter().any(|b| matches!(b, b'=' | b':' | b'/' | b'"')) {
         return true;
     }
-    // `Bearer abc` has none of the bytes above.
-    bytes.windows(6).any(|w| w.eq_ignore_ascii_case(b"bearer"))
+    // `Bearer abc` has none of the bytes above, nor may a PEM block.
+    bytes.windows(6).any(|w| w.eq_ignore_ascii_case(b"bearer")) || text.contains("PRIVATE KEY-----")
 }
 
 /// `text` with every secret the rules know replaced by [`REDACTED`].
@@ -157,6 +164,33 @@ mod tests {
         assert!(!out.contains(SECRET), "leaked: {input:?} -> {out:?}");
         assert!(out.contains(REDACTED), "no marker: {input:?} -> {out:?}");
         out
+    }
+
+    #[test]
+    fn scrubber_removes_pem_block() {
+        // An Apple .p8 as pasted: header, base64 lines, footer.
+        let p8 = format!(
+            "-----BEGIN PRIVATE KEY-----\nMIGTAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBHkwdwIBAQQg{SECRET}\nAbCdEf\n-----END PRIVATE KEY-----"
+        );
+        let out = assert_clean(&format!("apple key {p8} rejected"));
+        assert!(!out.contains("MIGTAgEA"), "{out}");
+        assert!(
+            out.ends_with(" rejected"),
+            "text after the block stays: {out}"
+        );
+        // Other key kinds, and a block cut short by truncation.
+        assert_clean(&format!(
+            "-----BEGIN EC PRIVATE KEY-----\n{SECRET}\n-----END EC PRIVATE KEY-----"
+        ));
+        let out = assert_clean(&format!("-----BEGIN RSA PRIVATE KEY-----\n{SECRET}"));
+        assert_eq!(out, format!("-----BEGIN RSA PRIVATE KEY-----{REDACTED}"));
+        // As a JSON string, with escaped line breaks.
+        assert_clean(&format!(
+            r#"{{"key":"-----BEGIN PRIVATE KEY-----\n{SECRET}\n-----END PRIVATE KEY-----"}}"#
+        ));
+        // A certificate is public and stays.
+        let cert = "-----BEGIN CERTIFICATE-----\nMIIBszCCAVmg\n-----END CERTIFICATE-----";
+        assert!(scrub(cert).contains("MIIBszCCAVmg"));
     }
 
     #[test]

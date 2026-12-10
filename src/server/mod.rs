@@ -2031,6 +2031,8 @@ mod app_tests_online;
 #[cfg(test)]
 mod app_tests_strm;
 #[cfg(test)]
+mod external_e2e_tests;
+#[cfg(test)]
 mod https_tests;
 #[cfg(test)]
 mod job_result_spec_tests;
