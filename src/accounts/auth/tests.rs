@@ -724,6 +724,33 @@ fn a_full_limiter_prunes_without_deadlock() {
     assert!(limiter.entries().len() <= MAX_ENTRIES);
 }
 
+/// Made-up usernames that are all throttled at once still cannot grow the
+/// map past its cap, and the blocks that end soonest are the ones dropped.
+#[test]
+fn a_full_limiter_stays_bounded_when_every_entry_is_blocked() {
+    let at = Arc::new(Mutex::new(Timestamp(1_000_000_000)));
+    let read = Arc::clone(&at);
+    let limiter = Limiter::throttle(
+        Arc::new(move || *read.lock().expect("clock")),
+        1,
+        USERNAME_THROTTLE_MS,
+    );
+    for n in 0..MAX_ENTRIES + 50 {
+        {
+            let mut clock = at.lock().expect("clock");
+            *clock = clock.add(Duration(1_000_000));
+        }
+        limiter.fail(&format!("made-up-{n}"));
+    }
+    let entries = limiter.entries();
+    assert!(entries.len() <= MAX_ENTRIES, "{}", entries.len());
+    assert!(
+        !entries.contains_key("made-up-0"),
+        "the soonest-ending block goes"
+    );
+    assert!(entries.contains_key(&format!("made-up-{}", MAX_ENTRIES + 49)));
+}
+
 #[test]
 fn a_full_limiter_keeps_locked_entries() {
     let at = Arc::new(Mutex::new(Timestamp(1_000_000_000)));

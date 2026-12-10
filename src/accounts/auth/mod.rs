@@ -570,14 +570,30 @@ impl Limiter {
                 !(now.since_ms(e.last_fail) > STALE_AFTER_MS && now >= e.locked_until)
             });
             if entries.len() > MAX_ENTRIES {
-                let mut by_age: Vec<(String, Timestamp)> = entries
+                // Unlocked entries go first, oldest activity first. Only when
+                // every entry left is blocked do blocked ones go, the one
+                // whose wait ends soonest first, so the map stays bounded
+                // however many made-up keys are blocked at once.
+                //
+                // Pushing a real user's block out this way is no faster than
+                // waiting it out: it needs MAX_ENTRIES other keys blocked
+                // until after that user's block ends, each costing at least
+                // the free failures in password checks. For the username
+                // throttle that is 300,000 checks within 30 s. A key per
+                // account and address can fall out sooner, but a new address
+                // gives a fresh one of those anyway; the username throttle is
+                // the bound that matters.
+                let mut order: Vec<(bool, Timestamp, String)> = entries
                     .iter()
-                    .filter(|(_, e)| now >= e.locked_until)
-                    .map(|(k, e)| (k.clone(), e.last_fail))
+                    .map(|(k, e)| {
+                        let blocked = now < e.locked_until;
+                        let at = if blocked { e.locked_until } else { e.last_fail };
+                        (blocked, at, k.clone())
+                    })
                     .collect();
-                by_age.sort_by_key(|(_, at)| *at);
+                order.sort();
                 let excess = entries.len() - MAX_ENTRIES;
-                for (key, _) in by_age.into_iter().take(excess) {
+                for (_, _, key) in order.into_iter().take(excess) {
                     entries.remove(&key);
                 }
             }
