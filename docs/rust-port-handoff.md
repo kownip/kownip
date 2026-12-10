@@ -729,7 +729,7 @@ do.**
   `crates/moss/src/catalog/search/categories.rs`, and its output is
   byte-identical to the committed file; O19: online search fans out over
   (provider, kind) with `join_all` and keeps Go's order; O21: `signedlink` uses
-  `hmac` 0.12 over `sha2` 0.10, tokens unchanged; O22: `app::Live<T>` (a small
+  `hmac` 0.12 over `sha2` 0.10, tokens unchanged; O22: `platform::live::Live<T>` (a small
   `RwLock<Arc<T>>` stand-in for `arc_swap`) plus nanosecond atomics, shared with
   the applier; O23: `LibraryRoots` is async and uncached. `libraries::Busy` is
   async (the store read), and the engine invalidator spawns vod's async
