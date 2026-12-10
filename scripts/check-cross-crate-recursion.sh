@@ -33,13 +33,17 @@
 # and prints the call, the inherent methods found and their visibility.
 #
 # It fails closed: a `mod x;` whose file is missing is an error unless a
-# platform `cfg` guards it, and so is an impl whose type is a workspace path
-# (`crate::..`, `moss_x::..`) that does not resolve. Items in const and static
-# initializers are walked like fn bodies. Trait impls in `macro_rules!` bodies
-# and in macro calls are not resolved: one whose method calls a method of its
-# own name fails, the others are listed on stderr as not checked. A qualified
-# call through a trait that does not resolve (one outside the workspace) is
-# listed on stderr too.
+# platform `cfg` guards it, and so is an impl whose type does not resolve to
+# an item: a workspace path (`crate::..`, `moss_x::..`), a module, or a bare
+# name that is not an item, an import, a generic parameter or a std name.
+# Types a macro defines under a literal name count as items of the module
+# that holds the macro. Items in const and static initializers are walked
+# like fn bodies. Trait impls in `macro_rules!` bodies and in macro calls are
+# not resolved: one whose method calls a method of its own name fails, the
+# others are listed on stderr as not checked. A qualified call through a
+# trait path into the workspace that does not resolve is an error; through a
+# trait outside the workspace, or a bare name that cannot be placed, it is
+# listed on stderr.
 #
 # Types from outside the workspace (std, vod, ..) and blanket impls over a
 # generic parameter are skipped: their inherent methods are not in the tree.
@@ -417,7 +421,7 @@ class FileParser:
             elif word == "macro_rules":
                 j = q + 3
                 if self.is_p(j, "{") or self.is_p(j, "(") or self.is_p(j, "["):
-                    self.macro_impls(j + 1, self.match[j], f"macro_rules! {self.t(q + 2)}")
+                    self.macro_impls(j + 1, self.match[j], f"macro_rules! {self.t(q + 2)}", mod)
                     k = self.match[j] + 1
                 else:
                     k = j
@@ -440,7 +444,7 @@ class FileParser:
             elif self.is_id(q) and self.is_p(q + 1, "!") and (
                 self.is_p(q + 2, "{") or self.is_p(q + 2, "(") or self.is_p(q + 2, "[")
             ):
-                self.macro_impls(q + 3, self.match[q + 2], f"the {self.t(q)}! call")
+                self.macro_impls(q + 3, self.match[q + 2], f"the {self.t(q)}! call", mod)
                 k = self.match[q + 2] + 1
             elif block and (self.is_p(q, "{") or self.is_p(q, "(") or self.is_p(q, "[")):
                 e = self.match[q]
@@ -452,12 +456,23 @@ class FileParser:
             else:
                 k = q + 1
 
-    def macro_impls(self, k, end, macro):
+    def macro_impls(self, k, end, macro, mod=None):
         """Records the trait impls in a macro_rules! body or a macro call's
         tokens. Their types may be metavariables or the macro's own output, so
         they are not resolved: a method that calls a method
         of its own name (`self.n(..)`, `X::n`) is a finding, the rest are
-        listed as not checked."""
+        listed as not checked.
+
+        A type the tokens define under a literal name (`pub enum ErrorCode`,
+        not `$name`) becomes a def of `mod`, the module that holds the macro
+        or the call, so impls written for it outside the macro resolve. A
+        macro invoked in another module puts the type there instead; an impl
+        for it then does not resolve and is an error, never a skip."""
+        if mod is not None:
+            for i in range(k, end - 1):
+                if (self.t(i) in ("struct", "enum", "union", "trait") and self.is_id(i + 1)
+                        and not self.is_p(i - 1, "$")):
+                    mod.defs.setdefault(self.t(i + 1), self.t(i))
         def name_at(i):
             if self.is_p(i, "$") and self.is_id(i + 1):
                 return "$" + self.t(i + 1), i + 2
@@ -911,18 +926,38 @@ def call_form(p, k, a, name):
     return ("path", segs)
 
 
+# Names a bare impl type may have without being a workspace item: primitives
+# and the std prelude.
+PRELUDE = {
+    "bool", "char", "str", "u8", "u16", "u32", "u64", "u128", "usize", "i8", "i16", "i32", "i64", "i128",
+    "isize", "f32", "f64", "String", "Vec", "Option", "Result", "Box", "Self",
+}
+
+
+def workspace_path(crate, segs):
+    """True when `segs` starts in the workspace: `crate`, `self`, `super` or a workspace crate."""
+    return segs[0] in ("crate", "self", "super") or segs[0] in EXTERN[PKG_OF[crate]]
+
+
 findings = []
 checked = 0
 for imp in TRAIT_IMPLS:
     ident = resolve(imp["crate"], imp["mod"], imp["type"])
     if not ident or ident[0] != "item":
-        first = imp["type"][0]
-        if ident is None and (first in ("crate", "self", "super") or first in EXTERN[PKG_OF[imp["crate"]]]):
+        segs = imp["type"]
+        where = f"{imp['parser'].file}:{imp['line']}: `impl {'::'.join(imp['trait'])} for {'::'.join(segs)}`"
+        if ident is not None and ident[0] == "mod":
+            ERRORS.append(f"{where}: the type resolves to a module, not an item, so the impl cannot be checked")
+        elif ident is None and workspace_path(imp["crate"], segs):
             # A path into the workspace that does not resolve: the parser
             # missed something, and this impl would go unchecked.
-            ERRORS.append(f"{imp['parser'].file}:{imp['line']}: `impl {'::'.join(imp['trait'])} for "
-                          f"{'::'.join(imp['type'])}`: the type names a workspace path that does not "
-                          f"resolve, so the impl cannot be checked")
+            ERRORS.append(f"{where}: the type names a workspace path that does not resolve, so the impl "
+                          f"cannot be checked")
+        elif ident is None and len(segs) == 1 and segs[0] not in PRELUDE:
+            # Generic parameters of the impl were skipped by the parser; a bare
+            # name left over should be an item of this module or an import.
+            ERRORS.append(f"{where}: the type `{segs[0]}` is not an item, an import, a generic parameter "
+                          f"or a std name, so the impl cannot be checked")
         continue
     trait_ident = resolve(imp["crate"], imp["mod"], imp["trait"])
     p = imp["parser"]
@@ -955,12 +990,17 @@ for imp in TRAIT_IMPLS:
                 if qtrait is not None:
                     checked += 1
                     qident = resolve(imp["crate"], imp["mod"], qtrait)
-                    if qident is None or trait_ident is None:
-                        # Outside the workspace (or not resolved): not a
-                        # cross-crate question, but say it was not checked.
-                        print(f"cross-crate recursion: note: not checked (trait not resolved): "
-                              f"{p.file}:{line}: `<{'::'.join(qty)} as {'::'.join(qtrait)}>::{name}` "
-                              f"in `impl {trait} for {ty}`", file=sys.stderr)
+                    call = f"{p.file}:{line}: `<{'::'.join(qty)} as {'::'.join(qtrait)}>::{name}` in `impl {trait} for {ty}`"
+                    unplaced = [(t, i) for t, i in ((qtrait, qident), (imp["trait"], trait_ident))
+                                if i is None or i[0] != "item"]
+                    if any(i is None and workspace_path(imp["crate"], t) for t, i in unplaced):
+                        ERRORS.append(f"{call}: a trait path into the workspace does not resolve, so the "
+                                      f"call cannot be checked")
+                    elif unplaced:
+                        # Outside the workspace, or a bare name that cannot be
+                        # placed: not a cross-crate question, but say so.
+                        print(f"cross-crate recursion: note: not checked (trait outside the workspace or "
+                              f"not placed): {call}", file=sys.stderr)
                     elif qident == trait_ident:
                         findings.append(f"{p.file}:{line}: in `impl {trait} for {ty}`, `fn {name}` calls "
                                         f"`<{'::'.join(qty)} as {'::'.join(qtrait)}>::{name}`: this same "
