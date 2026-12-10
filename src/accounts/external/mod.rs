@@ -9,4 +9,5 @@
 //! new user.
 
 pub mod fetch;
+pub mod metadata;
 pub mod store;
