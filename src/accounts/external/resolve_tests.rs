@@ -284,3 +284,40 @@ async fn refusing_a_waiting_account_deletes_it() {
         Err(Error::NotFound)
     ));
 }
+
+/// A name taken between the check and the insert is not an error: the
+/// insert writes nothing and leaves the transaction usable, so the next name
+/// is tried.
+#[tokio::test]
+async fn an_insert_of_a_taken_name_writes_nothing() {
+    let k = kit(UnknownUsers::Create).await;
+    k.users
+        .create("alice", "Alice", "correct horse battery", false)
+        .await
+        .unwrap();
+    let now = Timestamp::now();
+    let user = |id: &str, name: &str| User {
+        id: id.into(),
+        username: name.into(),
+        display_name: name.into(),
+        is_admin: false,
+        disabled: false,
+        created_at: now,
+        updated_at: now,
+        email: None,
+        email_verified: false,
+    };
+    let mut tx = k.db.begin().await.unwrap();
+    assert!(
+        !users::Store::insert_without_password_on(&mut tx, &user("x1", "alice"), None)
+            .await
+            .unwrap()
+    );
+    assert!(
+        users::Store::insert_without_password_on(&mut tx, &user("x2", "alice-2"), None)
+            .await
+            .unwrap()
+    );
+    tx.commit().await.unwrap();
+    assert_eq!(k.users.by_id("x2").await.unwrap().username, "alice-2");
+}

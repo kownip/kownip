@@ -449,17 +449,20 @@ impl Store {
     /// Inserts `user` with no password, inside `tx`: a sign-in provider made
     /// it, and the person signs in through that provider. With
     /// `approval_requested_at` it waits for an admin (it should be disabled).
+    /// False, with nothing written, when the username or email is taken: on
+    /// Postgres a unique violation would end the transaction, so the caller
+    /// could not try another name.
     pub async fn insert_without_password_on(
         tx: &mut crate::platform::db::Tx,
         user: &User,
         approval_requested_at: Option<Timestamp>,
-    ) -> Result<()> {
-        let result = tx
+    ) -> Result<bool> {
+        let n = tx
             .execute(
                 tx.query(
                     "INSERT INTO users (id, username, display_name, is_admin, disabled, created_at, \
                      updated_at, email, email_verified, approval_requested_at) \
-                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT DO NOTHING",
                 )
                 .bind(user.id.clone())
                 .bind(user.username.clone())
@@ -472,15 +475,8 @@ impl Store {
                 .bind(user.email_verified)
                 .bind(approval_requested_at.map(|t| t.0)),
             )
-            .await;
-        match result {
-            Err(e) if is_unique_violation(&e) && e.to_string().contains("email") => {
-                Err(Error::EmailTaken)
-            }
-            Err(e) if is_unique_violation(&e) => Err(Error::UsernameTaken),
-            Err(e) => Err(Error::Db(e)),
-            Ok(_) => Ok(()),
-        }
+            .await?;
+        Ok(n == 1)
     }
 
     /// The user with `id`, or [`Error::NotFound`].

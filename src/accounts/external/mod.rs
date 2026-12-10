@@ -77,6 +77,9 @@ pub enum Error {
     /// The address started too many sign-ins; retry after the wait.
     #[error("sign-in providers: too many sign-ins started")]
     RateLimited(std::time::Duration),
+    /// The provider has the most accounts waiting for approval.
+    #[error("sign-in providers: the approval queue is full")]
+    ApprovalQueueFull,
     /// Too many flows are in progress.
     #[error("sign-in providers: too many sign-ins in progress")]
     TooManyFlows,

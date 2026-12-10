@@ -98,32 +98,23 @@ fn numbered(base: &str, n: u32) -> String {
     format!("{}{suffix}", &base[..base.len().min(keep)])
 }
 
-async fn free_username(tx: &mut db::Tx, base: &str) -> Result<String> {
-    async fn taken(tx: &mut db::Tx, name: &str) -> Result<bool> {
-        let row = tx
-            .fetch_optional(
-                tx.query("SELECT 1 FROM users WHERE username = ?")
-                    .bind(name.to_string()),
-            )
-            .await
-            .map_err(super::store::Error::from)?;
-        Ok(row.is_some())
+/// The `n`th username to try for `base`: `base`, `base-2` ... `base-20`,
+/// then `base-<random>` (twenty people with one name end the counting).
+fn candidate(base: &str, n: u32) -> String {
+    if n <= 20 {
+        return numbered(base, n);
     }
-    for n in 1..=20 {
-        let candidate = numbered(base, n);
-        if !taken(tx, &candidate).await? {
-            return Ok(candidate);
-        }
-    }
-    // Twenty people with one name: a random tail ends the search.
-    loop {
-        let tail = random::hex(4);
-        let keep = 32 - tail.len() - 1;
-        let candidate = format!("{}-{tail}", &base[..base.len().min(keep)]);
-        if !taken(tx, &candidate).await? {
-            return Ok(candidate);
-        }
-    }
+    let tail = random::hex(4);
+    let keep = 32 - tail.len() - 1;
+    format!("{}-{tail}", &base[..base.len().min(keep)])
+}
+
+async fn exists(tx: &mut db::Tx, sql: &str, value: &str) -> Result<bool> {
+    let row = tx
+        .fetch_optional(tx.query(sql).bind(value.to_string()))
+        .await
+        .map_err(super::store::Error::from)?;
+    Ok(row.is_some())
 }
 
 fn display_name(account: &Account, username: &str) -> String {
@@ -177,26 +168,16 @@ impl Service {
         }
         match provider.unknown_users {
             UnknownUsers::Refuse => Ok(Err(Refusal::UnknownAccount)),
-            UnknownUsers::Pending => {
-                let waiting = self
-                    .store
-                    .pending_counts()
-                    .await?
-                    .get(&provider.id)
-                    .copied()
-                    .unwrap_or(0);
-                if waiting >= MAX_PENDING {
+            UnknownUsers::Pending => match self.make_user(provider, account, true).await {
+                Ok(_) => Ok(Err(Refusal::PendingApproval)),
+                // Two first sign-ins of one account at once: the other made it.
+                Err(Error::LinkTaken) => Ok(Err(Refusal::PendingApproval)),
+                Err(Error::ApprovalQueueFull) => {
                     tracing::warn!(provider = %provider.id, "sign-in: the approval queue is full");
-                    return Ok(Err(Refusal::UnknownAccount));
+                    Ok(Err(Refusal::UnknownAccount))
                 }
-                match self.make_user(provider, account, true).await {
-                    Ok(_) => Ok(Err(Refusal::PendingApproval)),
-                    // Two first sign-ins of one account at once: the other
-                    // made it.
-                    Err(Error::LinkTaken) => Ok(Err(Refusal::PendingApproval)),
-                    Err(e) => Err(e),
-                }
-            }
+                Err(e) => Err(e),
+            },
             UnknownUsers::Create => match self.make_user(provider, account, false).await {
                 Ok(user) => Ok(Ok(Done::SignedIn { user, next })),
                 Err(Error::LinkTaken) => {
@@ -271,37 +252,73 @@ impl Service {
         let now = (self.now)();
         let db = self.store.db();
         let mut tx = db.begin().await.map_err(super::store::Error::from)?;
-        let username = free_username(&mut tx, &username_base(account)).await?;
-        let email = match account.email.as_deref() {
-            Some(email) if account.email_verified => match users::normalize_email(email) {
-                Ok(email) => {
-                    let taken = tx
-                        .fetch_optional(
-                            tx.query("SELECT 1 FROM users WHERE email = ?")
-                                .bind(email.clone()),
-                        )
-                        .await
-                        .map_err(super::store::Error::from)?;
-                    taken.is_none().then_some(email)
-                }
-                Err(_) => None,
-            },
+        if pending {
+            // Hold the provider's row so two first sign-ins cannot both see
+            // room for one more waiting account.
+            if tx.is_postgres() {
+                tx.fetch_optional(
+                    tx.query("SELECT id FROM signin_providers WHERE id = ? FOR UPDATE")
+                        .bind(provider.id.clone()),
+                )
+                .await
+                .map_err(super::store::Error::from)?;
+            }
+            let waiting: i64 = tx
+                .fetch_one(
+                    tx.query(
+                        "SELECT COUNT(DISTINCT u.id) AS n FROM users u \
+                         JOIN signin_links l ON l.user_id = u.id \
+                         WHERE l.provider_id = ? AND u.approval_requested_at IS NOT NULL",
+                    )
+                    .bind(provider.id.clone()),
+                )
+                .await
+                .and_then(|row| row.get("n"))
+                .map_err(super::store::Error::from)?;
+            if waiting >= MAX_PENDING {
+                return Err(Error::ApprovalQueueFull);
+            }
+        }
+        let mut email = match account.email.as_deref() {
+            Some(email) if account.email_verified => users::normalize_email(email).ok(),
             _ => None,
         };
-        let user = User {
-            id: random::hex(16),
-            display_name: display_name(account, &username),
-            username,
-            is_admin: false,
-            disabled: pending,
-            created_at: now,
-            updated_at: now,
-            email,
-            email_verified: false,
+        let base = username_base(account);
+        let mut n = 1;
+        let user = loop {
+            if let Some(address) = email.clone() {
+                if exists(&mut tx, "SELECT 1 FROM users WHERE email = ?", &address).await? {
+                    email = None;
+                }
+            }
+            let username = candidate(&base, n);
+            if exists(&mut tx, "SELECT 1 FROM users WHERE username = ?", &username).await? {
+                n += 1;
+                continue;
+            }
+            let user = User {
+                id: random::hex(16),
+                display_name: display_name(account, &username),
+                username,
+                is_admin: false,
+                disabled: pending,
+                created_at: now,
+                updated_at: now,
+                email: email.clone(),
+                email_verified: false,
+            };
+            if users::Store::insert_without_password_on(&mut tx, &user, pending.then_some(now))
+                .await
+                .map_err(Error::Users)?
+            {
+                break user;
+            }
+            // Another sign-in took the name or the email after the check;
+            // look again (the email check drops a taken email).
+            if email.is_none() {
+                n += 1;
+            }
         };
-        users::Store::insert_without_password_on(&mut tx, &user, pending.then_some(now))
-            .await
-            .map_err(Error::Users)?;
         for role in &provider.role_ids {
             tx.execute(
                 tx.query("INSERT INTO user_roles (user_id, role_id) VALUES (?, ?)")
