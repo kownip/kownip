@@ -15,10 +15,9 @@ use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use super::keys::{AccessKey, CreateError, Keys};
-use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid};
+use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Level};
 use crate::platform::db;
 use crate::platform::identity;
-use crate::server::{self, Level};
 use crate::timestamp::Timestamp;
 
 /// The longest key name, in characters.
@@ -38,7 +37,7 @@ impl Handler {
 
     /// Registers the routes, admins only.
     pub fn routes(self, mux: &mut api::Mux) {
-        server::routes(mux, Arc::new(self))
+        api::routes(mux, Arc::new(self))
             .add("GET /api/v1/admin/access-keys", Level::Admin, list)
             .add("POST /api/v1/admin/access-keys", Level::Admin, create)
             .add(

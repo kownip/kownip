@@ -12,9 +12,8 @@ use serde::{Deserialize, Serialize};
 use crate::accounts::access;
 use crate::accounts::permissions;
 use crate::accounts::users::{self, User};
-use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Query};
+use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Level, Query};
 use crate::platform::identity;
-use crate::server::{self, Level};
 use crate::timestamp::Timestamp;
 
 /// The page size a request gets when it names none.
@@ -78,7 +77,7 @@ impl Handler {
     /// Registers the user admin endpoints on `mux`.
     pub fn routes(self, mux: &mut api::Mux) {
         // When user deletion exists, call lounges to send Event::UserDeleted for that user.
-        server::routes(mux, Arc::new(self))
+        api::routes(mux, Arc::new(self))
             .add("GET /api/v1/admin/users", Level::Admin, list)
             .add("POST /api/v1/admin/users", Level::Admin, create)
             .add("GET /api/v1/admin/users/{id}", Level::Admin, get)

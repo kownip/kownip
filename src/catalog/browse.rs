@@ -13,10 +13,9 @@ use serde::{Deserialize, Serialize};
 use super::*;
 
 type R<T> = std::result::Result<T, Failure>;
-use crate::platform::api::{self, Failure, Query};
+use crate::platform::api::{self, Failure, Level, Query};
 use crate::platform::db::DbRef;
 use crate::platform::identity::{self, CurrentUser};
-use crate::server::{self, Level};
 use crate::timestamp::Timestamp;
 
 const DEFAULT_LIMIT: i64 = 50;
@@ -51,7 +50,7 @@ impl Handler {
     /// Registers the browse, shortcut and image routes.
     pub fn routes(self: &Arc<Self>, mux: &mut api::Mux) {
         type H = State<Arc<Handler>>;
-        let mut routes = server::routes(mux, Arc::clone(self));
+        let mut routes = api::routes(mux, Arc::clone(self));
         routes
             .add("GET /api/v1/titles", Level::User, list_all_titles)
             .add("GET /api/v1/rows", Level::User, list_rows_json)

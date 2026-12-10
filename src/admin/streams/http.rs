@@ -7,8 +7,7 @@ use axum::extract::State;
 use axum::response::Response;
 use http::StatusCode;
 
-use crate::platform::api;
-use crate::server::{self, Level};
+use crate::platform::api::{self, Level};
 use crate::timestamp::Timestamp;
 
 use super::{body_of, Body, Positions, Source};
@@ -45,7 +44,7 @@ impl Handler {
 
     /// Registers the endpoint on `mux`.
     pub fn routes(self, mux: &mut api::Mux) {
-        server::routes(mux, Arc::new(self)).add("GET /api/v1/admin/streams", Level::Admin, get);
+        api::routes(mux, Arc::new(self)).add("GET /api/v1/admin/streams", Level::Admin, get);
     }
 
     /// The section at `now`: the same body the endpoint returns.

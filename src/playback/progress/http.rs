@@ -14,11 +14,10 @@ use super::series::series_progress;
 use super::thresholds::{self, Thresholds};
 use super::{Error, SaveOrder, Store, KIND_EPISODE};
 use crate::catalog;
-use crate::platform::api::{self, Failure};
+use crate::platform::api::{self, Failure, Level};
 use crate::platform::db;
 use crate::platform::identity::{self, CurrentUser};
 use crate::playback::{NextEpisode, NextLookup, SkippedEpisode};
-use crate::server::{self, Level};
 use crate::timestamp::Timestamp;
 
 const DEFAULT_LIMIT: i64 = 20;
@@ -85,7 +84,7 @@ impl Handler {
 
     /// Registers the progress routes on `mux`.
     pub fn routes(self: &Arc<Self>, mux: &mut api::Mux) {
-        server::routes(mux, Arc::clone(self))
+        api::routes(mux, Arc::clone(self))
             .add("PUT /api/v1/items/{id}/progress", Level::User, put)
             .add("DELETE /api/v1/items/{id}/progress", Level::User, delete)
             .add("GET /api/v1/items/{id}/progress", Level::User, get)

@@ -34,9 +34,8 @@ use self::store::Store;
 use crate::catalog::libraries::{can_delete_files, Busy, Invalidator};
 use crate::catalog::Store as Catalog;
 use crate::naming::{Config, FormatKind, Limits};
-use crate::platform::api::{self, Failure};
+use crate::platform::api::{self, Failure, Level};
 use crate::release::{CustomFormat, Quality};
-use crate::server::{self, Level};
 use crate::timestamp::Timestamp;
 
 /// How long a plan can be applied after its preview.
@@ -93,7 +92,7 @@ impl Handler {
 
     /// Registers the routes on `mux`.
     pub fn routes(self, mux: &mut api::Mux) {
-        server::routes(mux, Arc::new(self))
+        api::routes(mux, Arc::new(self))
             .add("GET /api/v1/admin/naming", Level::Admin, get_config)
             .add("PUT /api/v1/admin/naming", Level::Admin, put_config)
             .add("POST /api/v1/admin/naming/test", Level::Admin, test_names)

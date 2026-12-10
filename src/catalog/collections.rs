@@ -11,9 +11,8 @@ use serde::Serialize;
 use super::*;
 
 type R<T> = std::result::Result<T, Failure>;
-use crate::platform::api::{self, Failure};
+use crate::platform::api::{self, Failure, Level};
 use crate::platform::identity::{self, CurrentUser};
-use crate::server::{self, Level};
 
 const DEFAULT_LIMIT: i64 = 50;
 const MAX_LIMIT: i64 = 200;
@@ -37,7 +36,7 @@ impl Handler {
 
     /// Registers the collection routes.
     pub fn routes(self: &Arc<Self>, mux: &mut api::Mux) {
-        server::routes(mux, Arc::clone(self))
+        api::routes(mux, Arc::clone(self))
             .add("GET /api/v1/collections/{id}", Level::User, get)
             .add("GET /api/v1/libraries/{id}/collections", Level::User, list)
             .add("GET /api/v1/collections", Level::User, list_all);

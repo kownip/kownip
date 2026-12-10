@@ -58,11 +58,10 @@ use self::store::{Error, Store, Stored, StoredIndexer, StoredMapping};
 use crate::acquisition::stream_sources;
 use crate::download::{self, map_path, DownloadItem, ItemStatus, RemotePathMapping};
 use crate::indexer::{self, Caps, FetchError};
-use crate::platform::api::{self, ErrorCode, Failure};
+use crate::platform::api::{self, ErrorCode, Failure, Level};
 use crate::platform::identity::CurrentUser;
 use crate::platform::secrets::Secret;
 use crate::release::Protocol;
-use crate::server::{self, Level};
 use crate::timestamp::Timestamp;
 
 pub(crate) fn protocol_key(p: Protocol) -> &'static str {
@@ -392,7 +391,7 @@ impl Handler {
 
     /// Registers the routes on `mux`.
     pub fn routes(self, mux: &mut api::Mux) {
-        server::routes(mux, Arc::new(self))
+        api::routes(mux, Arc::new(self))
             .add("GET /api/v1/admin/indexers", Level::Admin, list_indexers)
             .add("POST /api/v1/admin/indexers", Level::Admin, create_indexer)
             .add("GET /api/v1/admin/indexers/{id}", Level::Admin, get_indexer)

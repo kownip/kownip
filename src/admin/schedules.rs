@@ -21,11 +21,10 @@ use http::StatusCode;
 use serde::Serialize;
 
 use crate::catalog::Library;
-use crate::platform::api::{self, Failure};
+use crate::platform::api::{self, Failure, Level};
 use crate::platform::identity::CurrentUser;
 use crate::platform::tasks::{self, Job, JobSpec, NewTask, Priority, Scheduler};
 use crate::scan::LibraryLister;
-use crate::server::{self, Level};
 use crate::timestamp::Timestamp;
 
 /// One recurring runner, as the route lists it.
@@ -524,7 +523,7 @@ impl Handler {
 
     /// Registers the endpoint on `mux`.
     pub fn routes(self, mux: &mut api::Mux) {
-        server::routes(mux, Arc::new(self))
+        api::routes(mux, Arc::new(self))
             .add("GET /api/v1/admin/schedules", Level::Admin, get)
             .add("POST /api/v1/admin/schedules/check", Level::Admin, check)
             .add("POST /api/v1/admin/schedules/{id}/run", Level::Admin, run);

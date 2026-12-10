@@ -12,7 +12,7 @@ use http::{header, HeaderMap, HeaderValue, StatusCode};
 use serde_json::{json, Value};
 
 use super::oidc::provider_off;
-use super::{Deps, Level};
+use super::Deps;
 use crate::accounts::oidc::claims::{self, Scope};
 use crate::accounts::oidc::clients::{Client, ClientError, Clients};
 use crate::accounts::oidc::flow::GrantError;
@@ -20,7 +20,7 @@ use crate::accounts::oidc::refresh::RefreshError;
 use crate::accounts::oidc::{tokens, Provider};
 use crate::accounts::signin::SignIn;
 use crate::accounts::{access, users};
-use crate::platform::api::{self, Failure};
+use crate::platform::api::{self, Failure, Level};
 
 /// What the token and userinfo routes need.
 #[derive(Clone)]
@@ -39,7 +39,7 @@ pub(super) fn routes(mux: &mut api::Mux, deps: &Deps) {
         users: Arc::clone(&deps.users),
         access: deps.access.clone(),
     };
-    super::routes(mux, ctx)
+    api::routes(mux, ctx)
         .add("POST /oidc/token", Level::Public, token)
         .add("POST /oidc/revoke", Level::Public, revoke)
         .add("POST /oidc/introspect", Level::Public, introspect)

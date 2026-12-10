@@ -37,9 +37,8 @@ use super::requests::{
 };
 use crate::accounts::permissions::{self, REQUEST_ADVANCED};
 use crate::catalog::tables::TitleTable;
-use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid};
+use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Level};
 use crate::platform::identity::{CurrentUser, User};
-use crate::server::{self, Level};
 use crate::timestamp::Timestamp;
 
 /// The body of a new request.
@@ -552,7 +551,7 @@ impl Handler {
     /// Registers the routes on `mux`.
     pub fn routes(self, mux: &mut api::Mux) {
         let images = self.images.clone();
-        let mut routes = server::routes(mux, Arc::new(self));
+        let mut routes = api::routes(mux, Arc::new(self));
         routes
             .add("POST /api/v1/requests", Level::User, create)
             .add("GET /api/v1/requests/options", Level::User, options)

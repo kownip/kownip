@@ -22,9 +22,8 @@ use http::StatusCode;
 use serde::Serialize;
 
 use self::store::{Error, Store, StoredProfile};
-use crate::platform::api::{self, Failure};
+use crate::platform::api::{self, Failure, Level};
 use crate::release::{Profile, Quality, SizeLimits};
-use crate::server::{self, Level};
 use crate::timestamp::Timestamp;
 
 /// One quality as the list route shows it.
@@ -114,7 +113,7 @@ impl Handler {
 
     /// Registers the routes on `mux`.
     pub fn routes(self, mux: &mut api::Mux) {
-        server::routes(mux, Arc::new(self))
+        api::routes(mux, Arc::new(self))
             .add("GET /api/v1/admin/qualities", Level::Admin, list_qualities)
             .add(
                 "PUT /api/v1/admin/qualities/{key}",

@@ -7,6 +7,7 @@ pub mod invalid;
 pub mod mux;
 pub mod query;
 pub mod requestid;
+pub mod routes;
 
 use std::fmt;
 
@@ -23,6 +24,8 @@ pub use conditional::{revalidate_version, write_conditional_json, Revalidate};
 pub use invalid::{invalid_cursor, Expected, Got, Invalid};
 pub use mux::Mux;
 pub use query::{bad_query_string, Query};
+pub(crate) use routes::routes;
+pub use routes::Level;
 
 /// The largest accepted JSON request body.
 pub const MAX_BODY_BYTES: usize = 1 << 20;

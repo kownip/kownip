@@ -10,8 +10,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::accounts::access;
 use crate::lounge::registry::Registry;
-use crate::platform::api::{self, Failure};
-use crate::server::{self, Level};
+use crate::platform::api::{self, Failure, Level};
 use crate::timestamp::Timestamp;
 
 use super::useradmin::or_empty;
@@ -45,7 +44,7 @@ impl Handler {
 
     /// Registers the endpoints on `mux`.
     pub fn routes(self, mux: &mut api::Mux) {
-        server::routes(mux, Arc::new(self))
+        api::routes(mux, Arc::new(self))
             .add("GET /api/v1/admin/roles", Level::Admin, list_roles)
             .add("POST /api/v1/admin/roles", Level::Admin, create_role)
             .add("PATCH /api/v1/admin/roles/{id}", Level::Admin, rename_role)

@@ -16,13 +16,12 @@ use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::{self, VideoFile};
-use crate::platform::api::{self, Error, Failure};
+use crate::platform::api::{self, Error, Failure, Level};
 use crate::platform::db::{Db, DbConn, DbRef};
 use crate::platform::identity::{self, CurrentUser};
 use crate::playback::selection::{self, ClientProfile, DefaultsHolder, Preferences};
 use crate::playback::{NextLookup, SkippedEpisode};
 use crate::segments::store::PlaybackSegment;
-use crate::server::{self, Level};
 use crate::timestamp::{Duration, Timestamp};
 use crate::vodengine::{MediaInfo, Target, TranscodeSpec};
 
@@ -780,7 +779,7 @@ impl Handler {
 
     /// Registers the endpoint on `mux`.
     pub fn routes(self: &Arc<Self>, mux: &mut api::Mux) {
-        server::routes(mux, Arc::clone(self))
+        api::routes(mux, Arc::clone(self))
             .add("POST /api/v1/items/{id}/playback", Level::User, start)
             .add("GET /api/v1/items/{id}/segments", Level::User, segments);
     }

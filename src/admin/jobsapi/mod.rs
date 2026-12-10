@@ -21,10 +21,9 @@ use http::StatusCode;
 use serde::Serialize;
 
 use crate::catalog::{self, is_zero_timestamp, Library, VideoFile};
-use crate::platform::api::{self, Failure, Query};
+use crate::platform::api::{self, Failure, Level, Query};
 use crate::platform::identity::CurrentUser;
 use crate::platform::tasks::{self, Job, JobState, Priority, RawJson, Scheduler, TaskState};
-use crate::server::{self, Level};
 
 pub use files::{FailedProbe, FileJson, Probes};
 
@@ -276,7 +275,7 @@ impl Handler {
     /// [`routes`](Self::routes) for a caller that keeps the handler to read
     /// [`summary`](Self::summary) too, as the dashboard does.
     pub fn register(self: Arc<Self>, mux: &mut api::Mux) {
-        let mut routes = server::routes(mux, Arc::clone(&self));
+        let mut routes = api::routes(mux, Arc::clone(&self));
         routes
             .add("GET /api/v1/jobs", Level::Admin, list)
             .add("GET /api/v1/jobs/{id}", Level::Admin, get)

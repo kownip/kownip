@@ -9,9 +9,9 @@ use tower::ServiceExt as _;
 
 use super::app_tests::{new_env, new_env_with, sign_in, str_at, Env};
 use super::app_tests_exports::library_with_file;
-use super::{from_app, Level};
+use super::from_app;
 use crate::export::keys;
-use crate::platform::api::{self, Failure};
+use crate::platform::api::{self, Failure, Level};
 use crate::platform::identity;
 use crate::platform::metrics::RoutePattern;
 use crate::platform::secrets::Secret;
@@ -576,7 +576,7 @@ async fn a_registered_route_has_its_level_label_and_extractors() {
     }
 
     let mut mux = api::Mux::new();
-    super::routes(&mut mux, "shared").add("GET /api/x/{id}", Level::Admin, answer);
+    api::routes(&mut mux, "shared").add("GET /api/x/{id}", Level::Admin, answer);
     assert_eq!(
         mux.routes_with_levels(),
         [("GET /api/x/{id}".to_string(), "admin")]

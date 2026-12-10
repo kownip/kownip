@@ -13,9 +13,8 @@ use serde::Serialize;
 use crate::admin::jobsapi::JobJson;
 use crate::catalog::libraries::{to_json as library_to_json, LibraryJson};
 use crate::catalog::{Library, LibraryCounts};
-use crate::platform::api::{self, Failure, Query};
+use crate::platform::api::{self, Failure, Level, Query};
 use crate::platform::tasks::RawJson;
-use crate::server::{self, Level};
 use crate::timestamp::Timestamp;
 
 use super::resources::Resources;
@@ -151,7 +150,7 @@ impl Handler {
 
     /// Registers the endpoint on `mux`.
     pub fn routes(self, mux: &mut api::Mux) {
-        server::routes(mux, Arc::new(self)).add("GET /api/v1/admin/dashboard", Level::Admin, get);
+        api::routes(mux, Arc::new(self)).add("GET /api/v1/admin/dashboard", Level::Admin, get);
     }
 }
 

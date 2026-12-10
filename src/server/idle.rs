@@ -22,7 +22,6 @@
 //! waiting on the socket, so none of these limits touch it.
 
 use std::collections::HashMap;
-use std::future::Future;
 use std::io;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -50,10 +49,6 @@ pub(crate) const WRITE_STALL: Duration = Duration::from_secs(300);
 /// What must be delivered within [`WRITE_STALL`] to count as progress. A client
 /// that reads one byte a minute is stalled, one at 55 bytes a second is not.
 pub(super) const WRITE_PROGRESS: usize = 16 * 1024;
-/// The longest the body of a public request (sign-in, setup, codes) may take
-/// in all. It is small, and nobody is signed in, so a trickle gets no time.
-pub(super) const PUBLIC_BODY: Duration = Duration::from_secs(10);
-
 /// A request body that ends the request when no data comes for [`BODY`].
 pub(super) fn body<B>(body: B) -> tower_http::timeout::TimeoutBody<B> {
     tower_http::timeout::TimeoutBody::new(BODY, body)
@@ -379,49 +374,6 @@ impl http_body::Body for Watched {
 impl Drop for Watched {
     fn drop(&mut self) {
         self.activity.body_asked(self.id);
-    }
-}
-
-/// A request body that must be complete [`PUBLIC_BODY`] after it is first read.
-pub(super) struct Total {
-    body: axum::body::Body,
-    deadline: Option<Pin<Box<tokio::time::Sleep>>>,
-}
-
-impl Total {
-    pub(super) fn new(body: axum::body::Body) -> Self {
-        Total {
-            body,
-            deadline: None,
-        }
-    }
-}
-
-impl http_body::Body for Total {
-    type Data = bytes::Bytes;
-    type Error = axum::Error;
-
-    fn poll_frame(
-        mut self: Pin<&mut Self>,
-        cx: &mut Context<'_>,
-    ) -> Poll<Option<Result<http_body::Frame<Self::Data>, Self::Error>>> {
-        let this = &mut *self;
-        let deadline = this
-            .deadline
-            .get_or_insert_with(|| Box::pin(tokio::time::sleep(PUBLIC_BODY)));
-        if deadline.as_mut().poll(cx).is_ready() {
-            let late = io::Error::new(io::ErrorKind::TimedOut, "the request body took too long");
-            return Poll::Ready(Some(Err(axum::Error::new(late))));
-        }
-        Pin::new(&mut this.body).poll_frame(cx)
-    }
-
-    fn is_end_stream(&self) -> bool {
-        http_body::Body::is_end_stream(&self.body)
-    }
-
-    fn size_hint(&self) -> http_body::SizeHint {
-        http_body::Body::size_hint(&self.body)
     }
 }
 

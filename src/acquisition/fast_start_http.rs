@@ -10,11 +10,10 @@ use axum::response::Response;
 use http::StatusCode;
 
 use super::fast_start::{FastStart, Reason, WarmError};
-use crate::platform::api::{self, Failure};
+use crate::platform::api::{self, Failure, Level};
 use crate::platform::identity::CurrentUser;
 use crate::platform::ratelimit::{self, SlidingWindow};
 use crate::platform::tasks::Scheduler;
-use crate::server::{self, Level};
 
 /// The rate limit window.
 const WINDOW: Duration = Duration::from_secs(60);
@@ -49,7 +48,7 @@ impl Handler {
 
     /// Registers the routes on `mux`.
     pub fn routes(self: &Arc<Self>, mux: &mut api::Mux) {
-        server::routes(mux, Arc::clone(self))
+        api::routes(mux, Arc::clone(self))
             .add("GET /api/v1/fast-start", Level::User, client)
             .add("POST /api/v1/items/{id}/warm", Level::User, warm);
     }

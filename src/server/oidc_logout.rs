@@ -13,13 +13,13 @@ use serde::{Deserialize, Serialize};
 
 use super::oidc::provider_off;
 use super::oidc_flow::{logout_error_page, no_store, read_pairs};
-use super::{Deps, Level};
+use super::Deps;
 use crate::accounts::oidc::clients::{ClientError, Clients};
 use crate::accounts::oidc::logout::{LogoutError, Pending};
 use crate::accounts::oidc::tokens;
 use crate::accounts::signin::SignIn;
 use crate::accounts::{auth, users};
-use crate::platform::api::{self, Failure};
+use crate::platform::api::{self, Failure, Level};
 use crate::platform::identity::CurrentUser;
 use crate::timestamp::Timestamp;
 
@@ -38,7 +38,7 @@ pub(super) fn routes(mux: &mut api::Mux, deps: &Deps) {
         auth: Arc::clone(&deps.auth),
         clients: Arc::clone(&deps.oidc_clients),
     };
-    super::routes(mux, ctx)
+    api::routes(mux, ctx)
         .add("GET /oidc/end-session", Level::Public, end_session)
         .add("POST /oidc/end-session", Level::Public, end_session)
         .add("GET /api/v1/oidc/logouts/{id}", Level::User, get_logout)

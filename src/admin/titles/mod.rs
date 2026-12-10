@@ -47,9 +47,8 @@ use self::store::{
     Change, Dates, Error, Kind, Preset, Settings, Store, EPISODE_ORDERS, MINIMUM_AVAILABILITY,
     MONITOR_NEW_SEASONS, PRESETS, SERIES_TYPES,
 };
-use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid};
+use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Level};
 use crate::platform::identity::CurrentUser;
-use crate::server::{self, Level};
 use crate::timestamp::{Timestamp, DAY};
 
 /// The most episode ids one bulk change takes.
@@ -298,7 +297,7 @@ impl Handler {
             self.health.is_some(),
             self.search.is_some(),
         );
-        let mut routes = server::routes(mux, Arc::new(self));
+        let mut routes = api::routes(mux, Arc::new(self));
         routes
             .add(
                 "GET /api/v1/admin/series/{id}/settings",

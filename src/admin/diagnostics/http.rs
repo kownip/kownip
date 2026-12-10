@@ -13,9 +13,8 @@ use axum::response::Response;
 use http::{header, HeaderValue, StatusCode};
 use serde::Serialize;
 
-use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Query};
+use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Level, Query};
 use crate::platform::logs::{self, read};
-use crate::server::{self, Level};
 use crate::timestamp::Timestamp;
 
 use super::{files, Diagnostics, Report, Target};
@@ -42,7 +41,7 @@ impl Handler {
 
     /// Registers the routes, admin only.
     pub fn routes(self, mux: &mut api::Mux) {
-        server::routes(mux, Arc::new(self))
+        api::routes(mux, Arc::new(self))
             .add("GET /api/v1/admin/logs", Level::Admin, list)
             .add("GET /api/v1/admin/logs/status", Level::Admin, status)
             .add("GET /api/v1/admin/logs/files", Level::Admin, list_files)

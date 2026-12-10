@@ -14,8 +14,7 @@ use axum::response::Response;
 use serde::Serialize;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::platform::api::{self, Failure};
-use crate::server::{self, Level};
+use crate::platform::api::{self, Failure, Level};
 use crate::timestamp::{Duration, Timestamp};
 use crate::vodengine::{Hooks, LoadEvent, RequestEvent, TranscodeEvent};
 
@@ -518,7 +517,7 @@ struct ActivityResponse {
 impl Recorder {
     /// Registers `GET /api/v1/activity` on `mux`.
     pub fn routes(self: &Arc<Self>, mux: &mut api::Mux) {
-        server::routes(mux, Arc::clone(self)).add("GET /api/v1/activity", Level::Admin, list);
+        api::routes(mux, Arc::clone(self)).add("GET /api/v1/activity", Level::Admin, list);
     }
 }
 

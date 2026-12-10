@@ -1629,8 +1629,8 @@ async fn a_public_request_body_has_a_total_deadline() {
     }
     let waited = begun.elapsed();
     assert!(
-        waited >= super::idle::PUBLIC_BODY
-            && waited < super::idle::PUBLIC_BODY + Duration::from_secs(10),
+        waited >= crate::platform::api::routes::PUBLIC_BODY
+            && waited < crate::platform::api::routes::PUBLIC_BODY + Duration::from_secs(10),
         "{waited:?}"
     );
     tokio::time::resume();

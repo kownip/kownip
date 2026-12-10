@@ -11,8 +11,7 @@ use axum::response::Response;
 use http::StatusCode;
 use serde::Serialize;
 
-use crate::platform::api;
-use crate::server::{self, Level};
+use crate::platform::api::{self, Level};
 use crate::vodengine::Capabilities;
 
 /// The engine's capabilities, read per request because the probe finishes
@@ -70,7 +69,7 @@ impl Handler {
 
     /// Registers the endpoint on `mux`.
     pub fn routes(self, mux: &mut api::Mux) {
-        server::routes(mux, Arc::new(self)).add(
+        api::routes(mux, Arc::new(self)).add(
             "GET /api/v1/admin/transcode/hardware",
             Level::Admin,
             get,

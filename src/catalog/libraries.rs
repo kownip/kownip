@@ -18,10 +18,9 @@ use super::title_remove::{remove_title, RemoveError, RemoveOptions, TitleKind};
 use super::*;
 
 type R<T> = std::result::Result<T, Failure>;
-use crate::platform::api::{self, Failure};
+use crate::platform::api::{self, Failure, Level};
 use crate::platform::identity::{self, CurrentUser};
 use crate::schedule::Schedule;
-use crate::server::{self, Level};
 use crate::timestamp::{Duration, SECOND};
 
 const MAX_NAME_LEN: usize = 200;
@@ -85,7 +84,7 @@ impl Handler {
 
     /// Registers the library routes.
     pub fn routes(self: &Arc<Self>, mux: &mut api::Mux) {
-        server::routes(mux, Arc::clone(self))
+        api::routes(mux, Arc::clone(self))
             .add("GET /api/v1/libraries", Level::User, list)
             .add(
                 "GET /api/v1/libraries/import/preview",

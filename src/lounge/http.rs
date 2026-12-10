@@ -16,11 +16,10 @@ use super::room::{Access, ListJoin, MemberView};
 use super::wire;
 use crate::accounts::{access, users};
 use crate::catalog;
-use crate::platform::api::{self, Failure};
+use crate::platform::api::{self, Failure, Level};
 use crate::platform::identity::CurrentUser;
 use crate::platform::ratelimit::SlidingWindow;
 use crate::playback::start::Items;
-use crate::server::{self, Level};
 
 /// Wrong codes a user may try per [`CODE_WINDOW`] (plan 3.5).
 pub const CODE_ATTEMPTS: usize = 5;
@@ -179,7 +178,7 @@ impl Handler {
 
     /// Registers the HTTP routes.
     pub fn routes(self: &Arc<Self>, mux: &mut api::Mux) {
-        server::routes(mux, Arc::clone(self))
+        api::routes(mux, Arc::clone(self))
             .add("POST /api/v1/lounges", Level::User, create)
             .add("GET /api/v1/lounges", Level::User, list)
             .add("GET /api/v1/lounges/current", Level::User, current)

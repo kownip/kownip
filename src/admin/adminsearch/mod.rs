@@ -13,9 +13,8 @@ use axum::response::Response;
 use http::StatusCode;
 use serde::Serialize;
 
-use crate::platform::api::{self, Failure, Query};
+use crate::platform::api::{self, Failure, Level, Query};
 use crate::platform::registry;
-use crate::server::{self, Level};
 use crate::timestamp::Timestamp;
 
 /// The page size a request without `limit` gets.
@@ -167,7 +166,7 @@ impl Handler {
 
     /// Registers the endpoint, gated admin by the server.
     pub fn routes(self: &Arc<Self>, mux: &mut api::Mux) {
-        server::routes(mux, Arc::clone(self)).add("GET /api/v1/admin/search", Level::Admin, search);
+        api::routes(mux, Arc::clone(self)).add("GET /api/v1/admin/search", Level::Admin, search);
     }
 }
 
