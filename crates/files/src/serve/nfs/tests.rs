@@ -23,12 +23,12 @@ use tokio::io::{AsyncRead, AsyncSeek, ReadBuf};
 
 use super::ids::ROOT;
 use super::{Fs, Nfs, Settings, Shared};
-use crate::core::keys::{self, Credential, Keys, MacKey};
-use crate::core::tree::fs::Tree;
 use crate::jobs::mount::tests::{Fake, FUSE_NEEDS};
 use crate::jobs::mount::{MountBackend, Supervisor};
+use crate::keys::{self, Credential, Keys, MacKey};
 use crate::serve::fuse::{FuseOps, MAX_READ, ROOT_INO};
-use crate::{core::tree, Exports};
+use crate::tree::fs::Tree;
+use crate::{tree, Exports};
 use moss_catalog::Store;
 use moss_platform::config::nfs::{ENABLED_KEY, MOUNT_KEY_KEY, PATH_KEY, PORT_KEY};
 use moss_platform::config::SettingValue;

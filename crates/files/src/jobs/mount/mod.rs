@@ -1,5 +1,5 @@
 //! The library mount: moss mounts its own read-only library tree
-//! ([`crate::core::tree::fs`]) at the folder `KOWNIP_EXPORT_MOUNT_PATH` names, keeps
+//! ([`crate::tree::fs`]) at the folder `KOWNIP_EXPORT_MOUNT_PATH` names, keeps
 //! the mount healthy, and unmounts it on stop.
 //!
 //! The [`Supervisor`] owns one mount. [`crate::serve::nfs::Nfs`] tells it what to
@@ -47,7 +47,7 @@ use async_trait::async_trait;
 use tokio::sync::watch;
 use tokio::time::Instant;
 
-use crate::core::tree::fs::Shared;
+use crate::tree::fs::Shared;
 use moss_platform::schedules::{MountState, MountStatus, Registry};
 use moss_platform::timestamp::Timestamp;
 
@@ -633,7 +633,7 @@ fn our_uid() -> u32 {
 }
 
 /// Checks `dir` (canonical, see
-/// [`moss_admin::settings::workdir::canonical_dir`]) as the mount folder:
+/// [`moss_platform::paths::canonical_dir`]) as the mount folder:
 /// outside the data folder and every library root (`roots`), and neither
 /// holding one; when the backend needs it ([`Needs::own_folder`]), owned by
 /// the user moss runs as, or creatable under a folder that user owns (so

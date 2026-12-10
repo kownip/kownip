@@ -8,7 +8,7 @@
 //! The root lists the library folders the mount key's user may see; under
 //! each are the folders of its files' export paths, then the files: the
 //! same tree as `/dav/library/` and the `.strm` export
-//! ([`crate::core::tree`]). Listing reads the catalog's rows under one
+//! ([`crate::tree`]). Listing reads the catalog's rows under one
 //! folder ([`tree::folder`]), never a marker or a source; attributes come
 //! from the catalog (size, time), so a `stat` never opens a file either.
 //!
@@ -37,9 +37,9 @@ use std::time::{Duration, Instant};
 
 use tokio_util::sync::CancellationToken;
 
-use crate::core::bytes::{self, OpenFailure, Opened};
-use crate::core::keys::Keys;
-use crate::core::tree;
+use crate::bytes::{self, OpenFailure, Opened};
+use crate::keys::Keys;
+use crate::tree;
 use ids::{Found, Id, Ids, Node, ROOT};
 use moss_catalog::Store;
 use moss_platform::identity;

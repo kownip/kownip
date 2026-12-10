@@ -20,8 +20,8 @@ use axum::extract::Request;
 use axum::response::Response;
 use http::{Method, StatusCode};
 
-use crate::core::bytes::{self, text_page, Disposition};
-use crate::core::keys::{self, Keys};
+use crate::bytes::{self, text_page, Disposition};
+use crate::keys::{self, Keys};
 use crate::serve::dav;
 use crate::URL_PREFIX;
 use moss_catalog::Store;

@@ -10,7 +10,6 @@ axum.workspace = true
 base64.workspace = true
 futures-util.workspace = true
 http.workspace = true
-moss-admin.workspace = true
 moss-catalog.workspace = true
 moss-metadata.workspace = true
 moss-platform.workspace = true
@@ -25,7 +24,6 @@ unicode-normalization.workspace = true
 [dev-dependencies]
 hex.workspace = true
 http-body-util.workspace = true
-moss-accounts = { workspace = true, features = ["testing"] }
 moss-catalog = { workspace = true, features = ["testing"] }
 moss-metadata = { workspace = true, features = ["testing"] }
 moss-mock.workspace = true

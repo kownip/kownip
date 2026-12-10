@@ -627,6 +627,20 @@ impl Timestamp {
     }
 }
 
+/// Go's `http.TimeFormat`: `Mon, 02 Jan 2006 15:04:05 GMT`.
+pub fn http_time(at: Timestamp) -> String {
+    const DAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let (y, m, d, h, mi, s, _) = at.parts();
+    let weekday = DAYS[at.0.div_euclid(86_400_000).rem_euclid(7) as usize];
+    format!(
+        "{weekday}, {d:02} {} {y:04} {h:02}:{mi:02}:{s:02} GMT",
+        MONTHS[(m - 1) as usize]
+    )
+}
+
 impl fmt::Display for Timestamp {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.rfc3339_nano())

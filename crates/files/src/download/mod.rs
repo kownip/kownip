@@ -10,7 +10,7 @@
 //! `Content-Disposition` the server sends is built from the catalog.
 //!
 //! The bytes are served by the shared byte server
-//! ([`crate::core::bytes`]) as an `attachment`.
+//! ([`crate::bytes`]) as an `attachment`.
 
 use std::sync::Arc;
 
@@ -19,7 +19,7 @@ use axum::response::Response;
 use http::StatusCode;
 use serde::Serialize;
 
-use crate::core::bytes::{self, segment, text_page, Disposition};
+use crate::bytes::{self, segment, text_page, Disposition};
 use moss_catalog::Store;
 use moss_platform::api::{self, Failure, Level};
 use moss_platform::identity::{self, CurrentUser};

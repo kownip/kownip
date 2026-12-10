@@ -17,8 +17,8 @@ use http_body_util::BodyExt as _;
 
 use super::library::Library;
 use super::{parse, xml, Dav, Switch, ALLOW, ALLOW_FOLDER, CHALLENGE};
-use crate::core::bytes::{self, REASON_HEADER};
-use crate::core::keys::Keys;
+use crate::bytes::{self, REASON_HEADER};
+use crate::keys::Keys;
 use moss_catalog::Store;
 use moss_platform::db::dbtest::TestDb;
 use moss_platform::identity;

@@ -5,7 +5,7 @@
 use std::fmt::Write as _;
 
 use super::Props;
-use crate::core::bytes;
+use crate::bytes;
 
 /// The media type of every XML body the server sends.
 pub const CONTENT_TYPE: &str = "application/xml; charset=utf-8";

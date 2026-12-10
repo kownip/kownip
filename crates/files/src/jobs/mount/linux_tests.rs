@@ -21,7 +21,7 @@ use tokio::sync::mpsc;
 
 use super::linux::Linux;
 use super::{mountinfo, Found, MountBackend, Needs, Supervisor, Target};
-use crate::core::keys::Keys;
+use crate::keys::Keys;
 use crate::serve::nfs::{Nfs, Settings};
 use moss_catalog::Store;
 use moss_platform::db::Db;

@@ -1,4 +1,4 @@
-//! The Linux backend: moss serves its library tree ([`crate::core::tree::fs`])
+//! The Linux backend: moss serves its library tree ([`crate::tree::fs`])
 //! itself, over FUSE, with `fuser` (built with the `fuse` cargo feature).
 //!
 //! - **No NFS, no libfuse.** The tree is served in-process: the NFS export
@@ -45,8 +45,8 @@ use tokio::task::JoinHandle;
 use super::blocking::Blocking;
 use super::mountinfo;
 use super::{Found, MountBackend, Needs, Target};
-use crate::core::tree::fs::{Shared, Tree};
 use crate::serve::fuse::{self, FuseOps, View, MAX_READ};
+use crate::tree::fs::{Shared, Tree};
 
 /// The unprivileged FUSE mount helper.
 const FUSERMOUNT: &str = "fusermount3";
@@ -54,7 +54,7 @@ const FUSERMOUNT: &str = "fusermount3";
 const MOUNTINFO: &str = "/proc/self/mountinfo";
 /// The FUSE configuration.
 const FUSE_CONF: &str = "/etc/fuse.conf";
-/// How often files unused for [`crate::core::tree::fs::IDLE_CLOSE`] are
+/// How often files unused for [`crate::tree::fs::IDLE_CLOSE`] are
 /// closed.
 const SWEEP_EVERY: Duration = Duration::from_secs(60);
 /// The `fuser` threads that read requests from the kernel. They only hand

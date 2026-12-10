@@ -2716,7 +2716,7 @@ fn set_headers(
         HeaderValue::from_static(IMAGE_CACHE_CONTROL),
     );
     if !modified.is_zero() {
-        if let Ok(value) = HeaderValue::from_str(&moss_accounts::auth::http_time(modified)) {
+        if let Ok(value) = HeaderValue::from_str(&moss_platform::timestamp::http_time(modified)) {
             response.headers_mut().insert(header::LAST_MODIFIED, value);
         }
     }

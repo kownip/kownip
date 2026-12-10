@@ -1,4 +1,4 @@
-//! The export tree ([`crate::core::tree::fs`]) as a read-only NFSv3 file
+//! The export tree ([`crate::tree::fs`]) as a read-only NFSv3 file
 //! system ([`NFSFileSystem`]): a thin translation. The NFS `fileid` is the
 //! tree's id; a handle is the tree's persistent handle
 //! ([`fs::ids::encode`]); a tree error is its NFS status. Every change
@@ -14,11 +14,11 @@ use nfsserve::nfs::{
 };
 use nfsserve::vfs::{DirEntry, NFSFileSystem, ReadDirResult, VFSCapabilities};
 
-use crate::core::tree::fs::ids::{self, Found, HandleError, Node, ROOT};
-use crate::core::tree::fs::{self, Attr, Shared, Tree};
+use crate::tree::fs::ids::{self, Found, HandleError, Node, ROOT};
+use crate::tree::fs::{self, Attr, Shared, Tree};
 use moss_platform::timestamp::Timestamp;
 
-pub use crate::core::tree::fs::{IDLE_CLOSE, MAX_OPEN};
+pub use crate::tree::fs::{IDLE_CLOSE, MAX_OPEN};
 
 /// The largest READ the client is told it may ask for.
 pub const READ_MAX: u32 = 1 << 20;

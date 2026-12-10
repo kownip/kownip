@@ -24,8 +24,8 @@ pub mod fs;
 
 use std::collections::{HashMap, HashSet};
 
-use moss_acquisition::import::VIDEO_EXTENSIONS;
 use moss_catalog::VideoFile;
+use moss_catalog::VIDEO_EXTENSIONS;
 use moss_platform::db::{self, Db};
 use moss_platform::timestamp::Timestamp;
 use moss_vodengine::storage::stream::MARKER_EXTENSION;

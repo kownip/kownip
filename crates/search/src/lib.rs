@@ -21,9 +21,6 @@ pub mod tasks;
 mod fold_table_tests;
 
 #[cfg(test)]
-mod old_index_tests;
-
-#[cfg(test)]
 mod tests;
 
 #[cfg(test)]

@@ -214,7 +214,9 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
         metadata: None,
         search: Some(Arc::new(handler)),
         admin_search: Some(Arc::new(admin)),
-        reindex: Some(Arc::new(moss_search::Starter::new(scheduler))),
+        reindex: Some(Arc::new(crate::app::starters::Reindex(Arc::new(
+            moss_search::Starter::new(scheduler),
+        )))),
         strm: None,
         playback: None,
         progress: None,

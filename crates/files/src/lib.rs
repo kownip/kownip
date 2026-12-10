@@ -4,12 +4,12 @@
 //! per-file link. The catalog's media file records stay in moss-catalog;
 //! this crate serves them.
 //!
-//! - [`core`]: what every way in shares: access keys ([`core::keys`]), the
-//!   one tree of the catalog ([`core::tree`], as a file system in
-//!   [`core::tree::fs`]) and the byte server ([`core::bytes`]).
+//! - What every way in shares: access keys ([`keys`]), the one tree of the
+//!   catalog ([`tree`], as a file system in [`tree::fs`]) and the byte
+//!   server ([`bytes`]).
 //! - [`serve`]: the ways in. WebDAV at `/dav/library/` ([`serve::dav`]),
 //!   signed per-file links `/x/<key id>/<mac>/<file id>/<export name>`
-//!   ([`serve::mount`], made by [`url_for`]), the read-only NFSv3 export on
+//!   ([`serve::links`], made by [`url_for`]), the read-only NFSv3 export on
 //!   `127.0.0.1` ([`serve::nfs`]) and the FUSE file system (`serve::fuse`,
 //!   built on Linux with the `fuse` feature, and for tests).
 //! - [`jobs`]: the work that keeps them up. The `.strm` export writes one
@@ -23,15 +23,15 @@
 //! - [`download`]: the signed download links of the `/video/` mount.
 #![deny(unsafe_code)]
 
-pub mod core;
+pub mod bytes;
 pub mod download;
 pub mod http;
 pub mod jobs;
+pub mod keys;
 pub mod serve;
+pub mod tree;
 
-pub use serve::mount::Exports;
-
-use crate::core::{bytes, keys, tree};
+pub use serve::links::Exports;
 
 /// The path prefix of the per-file URLs.
 pub const URL_PREFIX: &str = "/x/";

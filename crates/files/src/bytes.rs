@@ -11,7 +11,7 @@
 //! vod's requests use).
 //!
 //! The name the file is served under is its export name
-//! ([`crate::core::tree::export_rel`]), which also gives the `Content-Type`. The
+//! ([`crate::tree::export_rel`]), which also gives the `Content-Type`. The
 //! validators come from the catalog: `ETag` is the file's catalog version
 //! and `Last-Modified` its catalog time, so a conditional request
 //! (`If-None-Match`, `If-Range`) is answered without opening the source, and
@@ -77,9 +77,9 @@ pub fn describe(root: &str, rel: &str) -> std::io::Result<Described> {
     let marker = stream::is_marker(rel)
         .then(|| stream::read_marker(&path))
         .flatten();
-    let export = crate::core::tree::export_rel(rel, marker.as_ref().map(Marker::name));
+    let export = crate::tree::export_rel(rel, marker.as_ref().map(Marker::name));
     Ok(Described {
-        name: crate::core::tree::file_name(&export).to_string(),
+        name: crate::tree::file_name(&export).to_string(),
         size: marker.as_ref().map_or(meta.len(), Marker::size),
         marker,
     })

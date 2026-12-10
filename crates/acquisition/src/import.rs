@@ -15,13 +15,9 @@ use thiserror::Error;
 
 use crate::naming::Store as NamingStore;
 use crate::quality::Store as QualityStore;
+use moss_catalog::VIDEO_EXTENSIONS;
 use moss_release::naming::{EpisodeInfo, FileInfo, Limits, MovieInfo, QualityName, SeriesInfo};
 use moss_release::{parse, Episodes, Protocol};
-
-/// Video file extensions an import takes.
-pub const VIDEO_EXTENSIONS: &[&str] = &[
-    "mkv", "mp4", "m4v", "avi", "mov", "wmv", "webm", "ts", "m2ts", "mpg", "mpeg",
-];
 
 /// A file under this size whose name says `sample` is a sample.
 const SAMPLE_MAX_BYTES: u64 = 300 * 1024 * 1024;

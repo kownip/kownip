@@ -1,7 +1,7 @@
 //! The `.strm` export: one small text file per catalog file, holding the
 //! file's per-file URL ([`crate::url_for`]), in a folder another media server
 //! (Jellyfin, Emby, Kodi) adds as a library. The folder mirrors the shared
-//! tree ([`crate::core::tree`]) as one access key's user sees it.
+//! tree ([`crate::tree`]) as one access key's user sees it.
 //!
 //! The `export_strm` job makes the folder match the catalog in one full,
 //! idempotent pass: it writes missing and changed files, removes stale
@@ -23,18 +23,18 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 use tokio::sync::Notify;
 
-use moss_admin::settings::workdir::{canonical_dir, contains, resolve_dir, LibraryRoots};
 use moss_platform::changes::Hook;
 use moss_platform::config::{Config, Resolved};
 use moss_platform::db::Db;
 use moss_platform::identity;
+use moss_platform::paths::{canonical_dir, contains, resolve_dir, LibraryRoots};
 use moss_platform::schedules::{Registry, RunError, RunStatus};
 use moss_platform::tasks::{self, Job, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure};
 use moss_platform::timer::{First, Timer, When};
 use moss_platform::timestamp::HOUR;
 
-use crate::core::keys::{Credential, Keys};
-use crate::core::tree::Entry;
+use crate::keys::{Credential, Keys};
+use crate::tree::Entry;
 
 /// The job kind, its key and its one task kind.
 pub const JOB: &str = "export_strm";
@@ -666,7 +666,7 @@ impl Export {
             Ok(visible) => visible,
             Err(e) => return Outcome::failed(format!("Cannot read the key user's libraries: {e}")),
         };
-        let entries = match crate::core::tree::load(&self.db).await {
+        let entries = match crate::tree::load(&self.db).await {
             Ok(entries) => entries,
             Err(e) => return Outcome::failed(format!("Cannot read the catalog: {e}")),
         };
@@ -782,22 +782,18 @@ impl Starter {
     pub fn new(export: Arc<Export>, scheduler: Arc<Scheduler>) -> Starter {
         Starter { export, scheduler }
     }
-}
 
-impl moss_admin::jobsapi::StrmStarter for Starter {
-    fn start<'a>(
-        &'a self,
-        created_by: &'a str,
-    ) -> moss_admin::jobsapi::JobFuture<'a, tasks::Result<Option<(Job, bool)>>> {
-        Box::pin(async move {
-            if !self.export.settings().enabled {
-                return Ok(None);
-            }
-            self.export
-                .request(&self.scheduler, created_by, Priority::Background)
-                .await
-                .map(Some)
-        })
+    /// Starts a pass: the job and whether it already existed and was raised;
+    /// `None` when the export is off. Admin's jobs API reaches it through
+    /// moss's adapter (`app::starters`).
+    pub async fn start(&self, created_by: &str) -> tasks::Result<Option<(Job, bool)>> {
+        if !self.export.settings().enabled {
+            return Ok(None);
+        }
+        self.export
+            .request(&self.scheduler, created_by, Priority::Background)
+            .await
+            .map(Some)
     }
 }
 

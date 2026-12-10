@@ -2,7 +2,7 @@
 //! managers and `rclone` (Infuse, VLC, Kodi, Finder).
 //!
 //! `/dav/` holds roots ([`Root`]); each is one tree. `/dav/library/`
-//! ([`library::Library`]) is the export tree ([`crate::core::tree`]): the
+//! ([`library::Library`]) is the export tree ([`crate::tree`]): the
 //! libraries the key's user may see, then the folders of each file's path,
 //! then the files. U7's job tree adds more roots to the same server, with
 //! the same auth and the same byte server.
@@ -21,7 +21,7 @@
 //!   (malformed is 400) and otherwise ignored: the answer is always the
 //!   fixed property set. Every other method is 405.
 //! - `GET` and `HEAD` of a file go through the byte server
-//!   ([`crate::core::bytes`]) unchanged, `inline`. Of a folder they are 405:
+//!   ([`crate::bytes`]) unchanged, `inline`. Of a folder they are 405:
 //!   there is no HTML listing.
 //! - A path is decoded one segment at a time. A segment that decodes to
 //!   `.`, `..`, or holds `/` or NUL, or is not UTF-8, is 400; nothing is
@@ -48,8 +48,8 @@ use base64::engine::general_purpose::STANDARD;
 use base64::Engine as _;
 use http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 
-use crate::core::bytes::text_page;
-use crate::core::keys::{Holder, Keys};
+use crate::bytes::text_page;
+use crate::keys::{Holder, Keys};
 use moss_platform::timestamp::Timestamp;
 
 /// The path prefix of the server.
