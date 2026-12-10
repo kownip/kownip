@@ -111,3 +111,8 @@ holds on an idle machine but not under the full parallel load. Find the cause pe
 retries to hide it).
 
 Gate: the full `npm test` passes five runs in a row on a loaded machine; each fix names its cause.
+
+## Spec pin tidy-ups (from the re-pin after moss M-X12, 2026-12-10)
+
+- `api/PIN.md` and `api/sync.sh` still name a `web/` folder. Update both to the real layout.
+- Some Dashboard test fixtures are untyped. Type them against the spec.

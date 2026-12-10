@@ -5,41 +5,64 @@ done, verified (its gate passes), committed and merged, **delete it from this
 file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 `docs/backlog.md`. An item needs its gate written before it starts.
 
+- [ ] **Manual checks owed (from merged work, collected 2026-12-10).** Each needs a person, a real moss, or a device.
+  - Ask moss for sized images: a real moss and TMDB; dpr above 1 in a browser.
+  - Space used by full-size stills: a real moss.
+  - Every listed episode is a library episode: a real moss and a real room.
+  - Skip buttons and admin segments screen: a real moss; Safari and iOS by hand. (kow has no About page: the IntroDB licence line
+    shows on the Dashboard and in Segments settings while moss lists it. After moss M-N4 changes the IntroDB default, re-pin.)
+  - K-P1-1: look at each changed screen; the moss stop and start check (title page recovers with no reload).
+  - K-P1-2: a real hidden tab and iOS Safari.
+  - K-C1: press Play on a title with a real moss.
+  - K-C8: admin Libraries at 390px; a series page with episodes.
+  - K-P1-3: the same gestures on the real pages with moss, and on an iPhone.
+  - K-N1: Safari and a phone, on a session signed in over 10 minutes ago, with both confirm paths.
+  - K-P2-5: Home, a title page and admin in a browser with a real moss.
+  - K-X2: the pages with a real moss.
+  - K-P3-1: a look on an iPhone.
+  - K-P2-7: Safari with blocked storage, and two real tabs.
+  - K-P2-1: Safari itself, a phone, a real 4K file.
+  - K-P2-8: Safari, a phone, a real moss, a real two-person room.
+  - K-X3: Safari, a phone, a real moss, a real two-person room.
+  - K-P2-6: Home with a real moss.
+  - K-X5: Safari, a phone, a real moss, two users in one browser.
+  - K-P2-2: a search on a real series with a short network drop.
+  - K-P2-4: count the requests of an idle Dashboard; the downloads badge with a real grab.
+  - K-X1: a real moss, the public address, a phone.
+  - K-X7: a real moss, a real certificate, a phone.
+  - K-C4: download both files from the Developer page of a real moss.
+  - K-P3-2: look at the three timing changes in motion (list skeletons, busy pulse, side rail scale).
+  - K-P3-3: a passkey sign-in and a Lounge Room with two people against a real moss.
+  - K-C6: the Lounge widget, the phone library page and an expanded row on admin Libraries.
+
 - [ ] Default port 23976, after moss DP1 is committed: run `api/sync.sh` and `npm run gen:api`; change the example address in `StrmExport.tsx`, the sample addresses in `OtherApps.test.tsx` and `PhoneLibraries.test.tsx`, the `vite.config.ts` comment, the README, and `RESERVED_PORTS` in `e2e/support/env.ts`. The SABnzbd and qBittorrent 8080 defaults stay. Gate: tests for the changed components, lint and typecheck.
 
 - [ ] Mobile view work (scope set with the user as it goes). Gate: tests for changed components, lint and typecheck; check 390px on a real phone and desktop. Branch: feat/mobile-view, worktree: /Users/littlerandom/development/kownip-worktrees/mobile-view/kow
-- [ ] Ask moss for sized images: `srcset`/`sizes` with moss `?w=` (320, 640, 960, 1280, 1920) on sign-in strips, Home hero and shelves, title backdrops, posters and episode stills. Waits for moss "Image sizes" in the pinned spec. Gate: tests that each image picks a `w` for its layout width; check the network panel at 390px and desktop.
 - [ ] Assorted UI fixes and updates, asked by the user one at a time in one session (scope set as it goes). Gate: tests for changed components, lint and typecheck; desktop and 390px check of each change. Branch: feat/ui-polish, worktree: /Users/littlerandom/development/kownip-worktrees/ui-polish/kow
   - [ ] Episode row actions (title page, selected episode): keep Continue, Restart, Watched, Details and Subtitles on one row. When space runs short, labels collapse to icons in order: Details first, then Subtitles, then Play (Continue).
   - [ ] Episode row spec line ("1080p · HEVC · … · Transcodes to play") is missing until an episode is played: moss leaves `.kownip-stream` files unprobed until first play (investigating the cause).
-  - [ ] Open question: moss to send quality names on grabs and history (non-admins see keys).
+- [ ] **Home search pane has no accessible name.** (Found 2026-12-09 by `verify-kow`.) `Glass` takes `role` as a material name, so
+  the pane's `aria-label="Search"` is on an element with no role and is ignored. Give the pane a real role and name. Gate: a test that
+  finds the pane by role and name; change `.hm-finder` to that role in `verify-kow` (journey `search-pane`, map `search-pane.md`).
 - [ ] Match the Home and phone navbar logos to the Admin logo. Gate: check the logo color in each navbar stylesheet.
 
 ## Title page
 
 - [ ] Check the import-failed screens in a browser (client settings, title page Import failed with Retry import and Pick another release, admin queue row). Gate: desktop and 390px.
 
-- [ ] Show the space full-size episode stills use (moss `GET /api/v1/admin/images/usage`) beside the moss stills settings, after it is in the pinned spec. The settings themselves (`KOWNIP_METADATA_STILLS*`) show on the settings screen with no change. Gate: a test for the usage line; check that the three settings show and save; lint and typecheck; desktop and 390px in a browser.
-
-- [ ] Follow the moss item "Every listed episode is a library episode", after it is in the pinned spec. (1) A
-  "Delete title" action for an admin on the library and title pages: confirm, then call the moss delete API; it
-  removes the title, its pictures and details. (2) The up-next card: when moss lists skipped episodes, say "E4 is
-  not in your library. Up next: E5", then count down as now. When there is no next episode but a missing one, say
-  "The next episode, E4, is not in your library" and do not count down. (3) Seasons show "N of M episodes"; a
-  season with no files shows as missing. (4) An episode with no file has an `id` now: its details open from it.
-  Gate: tests for the delete confirm, both up-next texts and the season count; lint and typecheck; desktop and
-  390px in a browser.
-
-
-## Libraries
-
-- [ ] Refresh the server name in Libraries after Admin saves or resets it. Gate: settings test for the saved name and reset. Branch: fix/library-server-name, worktree: /Users/littlerandom/development/kownip-worktrees/library-server-name/kow
 
 ## Modern web platform pass
 
 - [ ] Check the native dialog, popover and IME changes in Safari (Chrome is checked at desktop and 390px). Gate: in Safari, open a drawer, a drawer over a drawer, a page confirm, the keyboard shortcuts preview and a menu inside a drawer; Escape and the backdrop close only the top layer; the episode details panel opens from Details and Previous and Next step through the season; with a Japanese IME, Enter that picks a candidate in the Lounge name field does not submit.
 
 ## Home progressive loading
+
+Status (2026-12-08): the code for every item below is in place (see `kownip/docs/todo-check-2026-12-08.md`); the machine checks run in
+`kownip-worktrees/home-cache/kow` on top of K-X5. Status (2026-12-09): machine checks done in Chromium and WebKit at 390, 1440 and
+3440x1440 (evidence in the agent's report and `kownip/docs/kow-image-sizes.md`); two failures fixed: the wide Home page scrolled
+sideways (`581f3e2`), and with reduced motion a card picture stayed under its skeleton (`057c773`). Owed: real Safari (K24, K26, the
+Safari part of K25), the feel-check of the poster-to-hero opening (a person), a real ultrawide display; the hero's middle on a phone
+does not open the title (check whether that is intended).
 
 - [ ] Keep Home title cards and Play buttons in place on hover. Move the shimmer to Play when the pointer reaches it. Check both hover targets at desktop width. Check the cards at 390px. Run the Home page tests.
 
@@ -89,9 +112,6 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
   restart it. Gate: `npm run build && npm test && npm run lint && npm run typecheck`
   green, and a browser check at desktop and 390px of the job, queue, task detail
   and library failure flows.
-- [ ] **Regenerate `apps/app/src/admin/api/openapi.json`** (`npm run gen:docs` in
-  admin). It says 0.34.0; the pin (`api/PIN.md`) is 0.35.0. Own commit. Gate:
-  `info.version` equals the pin and `ApiDocs.test.tsx` passes.
 
 ## 2. Browser checks owed
 
@@ -105,14 +125,9 @@ Design: mock-up in `design/admin-library-settings/` (option 4 for the rail and t
 rows). Take these in order; each step builds on the one before. moss has one `root_path` per library and no per-library
 metadata provider; only `name`, `scan_interval_s` and `auto_metadata` can be patched.
 
-- [ ] **Settings box.** `SettingsBox` on the `Preview` shell: a section rail on the left (its own look, not the shell
-  rail), content on the right, one Done button. Sections: **General** (name, scan interval), **Folders** (the single
-  `root_path`, read-only, with a note that a change means delete and recreate) and **Metadata** (automatic metadata
-  switch; no provider picker until moss has one). Fields save on change with the "Saved" stamp the Settings page uses.
-  Add multi-folder libraries and per-library metadata provider to `MOSS-REQUESTS.md`. Delete `LibraryEditDrawer`. Gate:
-  tests for section switching, saving through `useUpdateLibrary`, Escape and focus return; lint and typecheck; browser
-  check at 390px and desktop.
-- [ ] **Docs.** `GLOSSARY.md`: Settings box, Library details, Healthy, Library settings. Update `PAGES.md` (Libraries
+Decided 2026-12-09 (night question 7): the centred Edit library modal replaces the Settings box; that item is gone.
+
+- [ ] **Docs.** `GLOSSARY.md`: Library details, Healthy, Library settings. Update `PAGES.md` (Libraries
   page and the settings view), `TOKENS.md` and `MOTION.md` (gear, hover ring token) and `docs/decisions.md` (why the
   defaults live in Library settings). Gate: each doc matches the code that shipped in the steps above.
 
@@ -153,22 +168,17 @@ Plan: `../moss/docs/lounge-rooms.md` (local only). L1 to L13 and the phone, pres
 - [ ] **Safari refuses 4K HDR10 HEVC remux** (found 2026-11-21 in the Lounge Safari runs; not Lounge code). kow's
   capability probe (`apps/app/src/title/capabilities.ts`) asks for `hvc1.1.6.L93.B0` (Main, SDR, 1080p), so moss serves
   the 4K PQ Main 10 remux (`CODECS="hvc1.2.4.H150.90,ec-3"`, `VIDEO-RANGE=PQ`), and Safari 27 fails at the master
-  playlist (`video.error` 3). The media playlist alone loads. Evidence: `/tmp/l8b`. Ask the user before changing
-  playback behaviour. Gate: find which part Safari refuses (10-bit, PQ, level 150, or the master); kow probes what it
+  playlist (`video.error` 3). The media playlist alone loads. Evidence: `/tmp/l8b`. Decided 2026-12-09 (night question 11):
+  playback may change, limited to Safari with HDR10 files; nothing changes for Chrome or SDR. Safari is checked by hand by the owner
+  (never drive Safari). Gate: find which part Safari refuses (10-bit, PQ, level 150, or the master); kow probes what it
   sends with `mediaCapabilities` (profile, `transferFunction: 'pq'`, size), or moss picks a variant Safari plays;
   "The Biggest Little Farm: The Return" plays in Safari 27 and still plays as remux in Chrome.
-
-## Media segments (skip intro, recap and credits)
-
-- [ ] Add skip buttons to the player, after moss S4 (segments API) is in the pinned spec. "Skip intro" and "Skip recap"
-  while inside the segment; "Skip credits" jumps to the next scene (end of the block), not the file end; next-episode
-  autoplay waits for the `final` credits block. Gate: player tests for each kind, a credits block followed by a scene,
-  `end_ms` null, no button outside a segment; lint and typecheck; check desktop and 390px in a browser. Branch: feat/media-segments, worktree: /Users/littlerandom/development/kownip-worktrees/media-segments/kow
-- [ ] Add the admin segments screen, after moss S4 (admin code now lives in `apps/app/src/admin/`; rebase on `main` first): per item list of segments with every source's candidates, edit,
-  lock, delete, re-resolve, "detect now" on a show, season or item; Settings: the detection switch (on by default),
-  per-library mode, per-show include/exclude, quiet hours, budget, opt-in community sources; the IntroDB attribution
-  line on the About page (only when IntroDB is on).
-  Gate: tests for edit, lock and re-resolve; lint and typecheck; check desktop and 390px in a browser. Branch: feat/media-segments, worktree: /Users/littlerandom/development/kownip-worktrees/media-segments/kow
+  Status (2026-12-09): **not reproduced on the current build.** A throwaway moss (optimization-high) serves a remux master
+  `CODECS="hvc1.2.4.H150.90,ec-3",VIDEO-RANGE=PQ` that matches the stream (hvcC: Main 10, High tier, level 150; `hvc1` entry); system
+  WebKit (WKWebView, not the Safari app), AVPlayer and Playwright WebKit all play it and seek; `canPlayType` and `decodingInfo` say
+  yes. Error 3 was a decode error, probably from MKV segment bugs vod fixed after 11-21. No code changed. Waits: the owner plays the
+  title in Safari 27 by hand on a current build (playback answer `"mode": "remux"`); if it plays, delete this item. Harness:
+  `/private/tmp/claude-501/s/581655002082/scratchpad/hdr/`.
 
 ## Optimization report items (agreed 2026-12-08)
 
@@ -176,95 +186,27 @@ Spec: the section with the same id in `optimizations.md`, or in `optimizations-e
 the decision line under its heading first. Take them in this order. "Common gate": app and shared tests, lint and typecheck; a
 UI change also needs a browser check at 390px and desktop. Each item also gets its entry in `kownip/docs/`.
 
-- [ ] **K-P1-1. Show errors at once, and retry only when it helps** (Opus). One `createQueryClient` with a `shouldRetry`
-  rule; mutations never retry. Gate: common gate; `shouldRetry` tests (404 no, 500 and network yes, then stop); stop moss with
-  a title page open, start it again, and the page recovers with no reload.
-  Branch: perf/optimization-high, worktree: /Users/littlerandom/development/kownip-worktrees/optimization-high/kow
-  Status (2026-12-08): committed (`d75319f`, and `b2ff1ce` for the Home rows). The shared part and the Home rows are reviewed. Owed: a
-  look at each changed screen, and the moss stop and start check.
-- [ ] **K-P1-2. Make the "Up next" countdown keep time** (Sonnet). A `useCountdown` hook with a fixed end time, in Up next and
-  the Lounge sync prompt. Decided: it keeps counting while the app is in the background, so the next episode starts. Gate:
-  common gate; a hook test where time jumps 30 s in one tick and the action fires exactly once.
-  Branch: perf/optimization-high, worktree: /Users/littlerandom/development/kownip-worktrees/optimization-high/kow
-  Status (2026-12-08): committed and reviewed (`1d63d5c`). Owed: a check in a real hidden tab and in iOS Safari.
-- [ ] **K-C2. Remove the personal shortcuts UI** (Sonnet). Decided: remove it entirely; the user brings it back later as a
-  feature. The report's fix (connect it to moss) is not wanted. Remove "Shortcuts and Pins" and the `row-shortcuts` switch
-  from Preferences, the shortcuts group on Home (and "Shortcuts and pins" in its search list), the placeholder page
-  `#/shortcuts`, and its entries in the top nav and account menu. Keep keyboard shortcuts and their help, and the moss API.
-  Gate: common gate; no link to `#/shortcuts` is left; Home's nav and Preferences checked at 390px and desktop.
-  Branch: perf/optimization-high, worktree: /Users/littlerandom/development/kownip-worktrees/optimization-high/kow
-  Status (2026-12-08): committed and reviewed (`abe5e4c`).
-- [ ] **K-C1. Remove the demo and mock data** (Sonnet). Approved 2026-12-04. After K-C2, which removes the last screen that
-  uses the invented shortcuts. Gate: common gate; Home, a title, play, back, at 390px and desktop;
-  `grep -rn "isDemo\|demoTitle\|home/mock" apps/app/src` finds nothing.
-  Branch: perf/optimization-high, worktree: /Users/littlerandom/development/kownip-worktrees/optimization-high/kow
-  Status (2026-12-08): committed and reviewed (`38a3b00`). Owed: press Play on a title with a real moss. The buttons that do
-  nothing are K-C8.
-- [ ] **K-C8. Hide the buttons that do nothing** (Sonnet). Approved 2026-12-08. Hide them until the features exist: "More actions" on the Home
-  hero (`HomePage.tsx`, `PhoneHero.tsx`), "My list" / "Watchlist" on a title page (`TitleDetail.tsx`, two layouts), "Mark all watched"
-  (`titleMore.tsx`) and the mock actions in the admin Libraries menu (`Libraries.tsx`). Then delete `mockMessage`. Gate: common gate;
-  `grep -rn mockMessage apps packages` finds nothing; Home, a title page and Libraries checked at 390px and desktop.
-- [ ] **K-C3. Delete the API docs page that no route opens** (Sonnet). Approved 2026-12-04. The page, its 942 KB
-  `openapi.json`, its generator and both `gen:docs` scripts. Also delete the item "Regenerate
-  `apps/app/src/admin/api/openapi.json`" above: it has no purpose after this. Gate: common gate; `npm run build` still
-  makes the admin chunk.
-  Branch: perf/optimization-high, worktree: /Users/littlerandom/development/kownip-worktrees/optimization-high/kow
-  Status (2026-12-08): committed (`eb5411e`); I checked what it deletes. At the merge, also delete the "Regenerate" item above.
-- [ ] **K-P1-3. Stop swipes from misfiring after a screen closes** (Opus). `afterTransition` and `swallowNextClick` helpers in
-  Drawer, SwipeRow and heroSwipe, cancelled on unmount. Gate: common gate; tests for both helpers; drawer drag, swipe rows and
-  the Home hero at 390px with touch, also with reduced motion.
-  Branch: perf/optimization-high, worktree: /Users/littlerandom/development/kownip-worktrees/optimization-high/kow
-  Status (2026-12-08): committed and reviewed (`3e97532`). Touch check done in headless Chromium on a test page. Owed: the same
-  gestures on the real pages with moss, and on an iPhone.
 - [ ] **K-T1. A Home test that failed once** (found 2026-12-08). "keyboard navigation tracks the hero title in its source row" in
   `HomePage.test.tsx` failed in one full run. Not reproduced: 31 runs alone, 12 of the file and one full run under heavy load passed.
   Guess, not confirmed: the test waits for the marker only, then uses elements it read before the hero changed. If it fails again, keep
   the failure text first. Gate: the cause is known; no retry and no longer timeout.
-- [ ] **K-P2-5. Describe each data request once** (Sonnet). Query options and key builders per resource; key values do not
-  change. After K-P1-1. Gate: common gate per resource; no `queryKey: ['libraries']` outside `queries/`; a library edited in
-  admin updates on Home and in admin.
-- [ ] **K-X2. Typed API layer from the server's spec** (Opus). Needs K-P2-5. One resource per commit, the lint rule last. A gap
-  in the spec is fixed in moss and re-pinned, never in kow's copy. Gate: common gate per resource; a renamed field in the
-  schema fails the typecheck; the lint rule bans raw `request` calls outside `queries/` and `shared/api/`.
-- [ ] **K-P3-1. Keep only the `canvas` backdrop** (Sonnet). Approved 2026-12-04. Delete the other three variants, their CSS,
-  images and generator. Gate: common gate; the glow looks the same on Home and a title page at 390px and desktop.
-- [ ] **K-P2-7. Stop a damaged setting from breaking a page** (Sonnet). One storage module with every key in one file; key names
-  do not change. Gate: common gate; tests with blocked storage and with damaged values; saved settings survive.
-- [ ] **K-X6. Preferences follow the user to every device** (Sonnet). Needs K-P2-7. Decided: recent searches too. Uses moss's
-  `/me/preferences/{key}`; add the missing keys to moss and its spec first, then re-pin. Gate: common gate; a setting changed on
-  one device shows on another; local values are uploaded once; no flash of the old look.
-- [ ] **K-P2-1. Save battery while the player buttons show** (Opus). Gate: common gate; a 10 s performance recording before and
-  after; bright and dark scenes in Chrome and Safari.
-- [ ] **K-P2-8. Fix the causes behind the silenced lint warnings** (Opus). One file per commit. Gate: common gate per file; the count
-  before and after; a manual play test (start, seek, subtitles, next episode, a room with two browsers).
-- [ ] **K-X3. Give the video player one clear owner** (Opus). After K-X2, K-P2-1 and K-P2-8. Tell the user before you start. Gate:
-  common gate; a manual play test after every step in Safari and Chrome, with a two-browser room.
-- [ ] **K-P2-6. Load the Home rows in the supported way** (Sonnet). `useQueries`. Gate: common gate; the Home tests.
-- [ ] **K-X5. Keep one saved copy of Home** (Sonnet). After K-X2, K-P2-6 and K-P2-7. Only the kow half; the one-request endpoint
-  waits for a measurement. Gate: common gate; Home opens at once and then refreshes, at 390px and desktop.
-- [ ] **K-P2-2. Keep following a search after a network drop** (Sonnet). After K-P1-1. Gate: common gate; a search on a series
-  survives a short network drop and its message ends with the result.
-- [ ] **K-P2-3. Give two different queues two different names** (Sonnet). Gate: common gate; `grep -rn "useQueue\b"` finds nothing.
-  Branch: perf/optimization-high, worktree: /Users/littlerandom/development/kownip-worktrees/optimization-high/kow
-  Status (2026-12-08): committed and reviewed (`fd4cf21`).
-- [ ] **K-P2-4. Ask for news only when something is happening** (Sonnet). After K-P2-3. A new grab must also refresh the queue, so the
-  downloads badge still updates within 10 s. Gate: common gate; the requests of an idle Dashboard counted before and after.
-- [ ] **K-X1. Admin pages that update by themselves** (Opus). Needs moss M-X4 and K-X2. One page at a time; a timer goes only when its
-  replacement works, and polling comes back when the connection is down. Gate: common gate; a job and a download update in an
-  open page with no polling; a lost connection recovers.
-- [ ] **K-X7. A "Scheduled" section on the admin Jobs page** (Sonnet). Needs moss M-X1 and a re-pinned spec. Each timed job with
-  how often it runs, last run, next run and "Run now", like Sonarr's scheduled tasks. Gate: common gate; tests for a schedule
-  that never ran, one with no next run, and a failed "Run now".
-  Branch: perf/optimization-high, worktree: /Users/littlerandom/development/kownip-worktrees/optimization-high/kow
-  Status (2026-12-09): committed with the HTTPS settings section; waits for the merge into main.
-- [ ] **K-C4. Switch on the buttons on the Developer page** (Sonnet). Gate: common gate; both files download from the page.
-  Branch: perf/optimization-high, worktree: /Users/littlerandom/development/kownip-worktrees/optimization-high/kow
-  Status (2026-12-08): committed and reviewed (`494d55f`). Owed: download both files from a real moss.
-- [ ] **K-P3-2. Standard timing for the last animations** (Sonnet). Gate: common gate; each changed part checked by eye.
-- [ ] **K-P3-3. Remove small leftovers** (Sonnet). Gate: common gate; the logo looks the same.
-- [ ] **K-C5. Delete parts that nobody uses** (Sonnet). Gate: common gate; `npm run build`.
-- [ ] **K-C6. Delete styling that nothing uses** (Sonnet). After K-C5. Check for class names built at run time. Gate: common gate; every
-  changed page checked at 390px and desktop.
-- [ ] **K-P3-4. Split the longest files** (Sonnet). After K-X3. Moves only. Gate: common gate after each file.
-- [ ] **K-C7. Clear out old experiments and files** (Sonnet). After K-C5 and K-P3-4. Gate: common gate; `npx knip` finds nothing new.
+  Status (2026-12-09): still not reproduced (30 runs alone, 20 of the file under load 100 to 200); no test change. Evidence in
+  kownip/docs/kow-home-keyboard-and-hero.md. Stays open until it fails again with its text. Lead from K-T2: a timed-out earlier test in
+  the same file makes later ones fail the same way; look for a slow test before it in `HomePage.test.tsx`. The checks done with it on perf/home-cache:
+  K05, K08, K35 pass (Chromium and WebKit, 390 and 1440); K33 found two phone defects, fixed in `aa3b222`; the Home test mock answers
+  unknown paths with 404 (`8417fbf`). Found, not fixed: sidebar count badges touch their label; Jobs shows "Nothing is running" above a
+  failed-request error; a failing queue or jobs request shows "Loading…" for about 7 s before its error.
+- [ ] **K-T2. PlayerHost tests failed 45 times in one full run** (found 2026-12-09, merging perf/spec-pin). All 45 failures were in
+  `player/PlayerHost.test.tsx` in one full app run with 4 workers under load; the file passed 50 of 50 alone, and the next full run
+  passed. The failure text was not kept. Not accepted as "load": 45 failures in one file means shared state or a setup that breaks.
+  Next full run keeps the output in the scratchpad. Gate: the cause is known and fixed; no retry and no longer timeout.
+  Branch: perf/player-tests (goes back into perf/optimization-high), worktree: /Users/littlerandom/development/kownip-worktrees/player-tests/kow
+  Status (2026-12-09): cause found and fixed in the test (`8814bdf`): `advance` ran one `act()` per fake ms, so one test did about
+  10,000 acts; under load it passed vitest's 5 s timeout, vitest does not stop a timed-out body, and its acts overlapped the next
+  tests' (5 passed, 1 timed out, 45 failed). Now one act per timer: slowest test 330 to 55 ms. Reproduced before and gone after with
+  `--testTimeout=300` and `150`. Left: any test in any file that times out still breaks the tests after it (vitest behaviour);
+  `PlayerHostLounge.test.tsx` uses the same helper for 0 to 20 ms only. Merged into perf/optimization-high as `cb1eddc`; fixture typed against the spec in `a250c7d`.
+  Found: `admin/testEmptyAnswer.ts` lacks the now-required `jobs.queued` and `paused`, so `npm test` exited 1 with an unhandled error
+  from `Login.test.tsx` even with every test passing.
+- [ ] **K-N2. Show `last_error_code` on indexer and client status** once moss M-N7 lands (follow-up of the quality-names work): map the code to kow's own text.
 - [ ] **K-P3-5. Remove needless comments** (Sonnet). Last. Gate: common gate; a reviewer samples 20 removed comments.
