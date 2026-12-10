@@ -422,8 +422,15 @@ impl Store {
     /// Deletes the provider `id` with its links and role rows, and the
     /// accounts it made that still wait for approval, in one transaction.
     /// Refused with [`Error::HasDependents`] when some user would be left
-    /// with no way to sign in, unless `remove_dependents`.
-    pub async fn delete(&self, id: &str, remove_dependents: bool) -> Result<()> {
+    /// with no way to sign in, unless `remove_dependents`. The sessions that
+    /// signed in through its links are revoked at `at`; the answer is their
+    /// ids, for the caller to end after the commit.
+    pub async fn delete(
+        &self,
+        id: &str,
+        remove_dependents: bool,
+        at: Timestamp,
+    ) -> Result<Vec<String>> {
         let mut tx = self.db.begin().await?;
         let found = tx
             .fetch_optional(
@@ -468,6 +475,16 @@ impl Store {
             let user_id: String = row.get("id")?;
             delete_pending_user_on(&mut tx, &user_id).await?;
         }
+        let links = tx
+            .fetch_all(
+                tx.query("SELECT id FROM signin_links WHERE provider_id = ?")
+                    .bind(id.to_string()),
+            )
+            .await?
+            .iter()
+            .map(|row| row.get("id"))
+            .collect::<std::result::Result<Vec<String>, _>>()?;
+        let ended = crate::accounts::users::revoke_link_sessions_on(&mut tx, &links, at).await?;
         for sql in [
             "DELETE FROM signin_links WHERE provider_id = ?",
             "DELETE FROM signin_provider_roles WHERE provider_id = ?",
@@ -476,7 +493,7 @@ impl Store {
             tx.execute(tx.query(sql).bind(id.to_string())).await?;
         }
         tx.commit().await?;
-        Ok(())
+        Ok(ended)
     }
 
     /// How many users can sign in only through provider `id`.

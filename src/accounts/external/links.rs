@@ -12,7 +12,7 @@ use std::net::IpAddr;
 use super::flow::{Intent, Started};
 use super::store::Link;
 use super::{Error, Result, Service};
-use crate::accounts::ways_in;
+use crate::accounts::{users, ways_in};
 
 impl Service {
     /// Starts linking an account at provider `provider_id` to `user_id`, for
@@ -75,13 +75,15 @@ impl Service {
         {
             return Err(Error::LastSignInMethod);
         }
-        tx.commit().await.map_err(super::store::Error::from)?;
-        if !keep_a_way_in {
-            self.users
-                .revoke_link_sessions(link_id)
+        let ended = if keep_a_way_in {
+            Vec::new()
+        } else {
+            users::revoke_link_sessions_on(&mut tx, &[link_id.to_string()], (self.now)())
                 .await
-                .map_err(Error::Users)?;
-        }
+                .map_err(super::store::Error::from)?
+        };
+        tx.commit().await.map_err(super::store::Error::from)?;
+        self.users.sessions_ended(ended);
         Ok(())
     }
 }

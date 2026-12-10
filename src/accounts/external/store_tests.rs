@@ -220,11 +220,43 @@ async fn delete_refuses_dependents_unless_told_and_removes_links_and_roles() {
         .execute(&db)
         .await
         .unwrap();
+    // Sessions signed in through l1 (p1) and l4 (p2), and one revoked earlier.
+    for (session, link, revoked) in [
+        ("s1", "l1", None),
+        ("s2", "l4", None),
+        ("s3", "l1", Some(5)),
+    ] {
+        db.query(
+            "INSERT INTO auth_sessions (id, user_id, token_hash, created_at, last_seen_at, \
+             expires_at, revoked_at, signed_in_at, signin_link_id) VALUES (?, 'u1', ?, 1, 1, 9, ?, 1, ?)",
+        )
+        .bind(session)
+        .bind(format!("hash-{session}"))
+        .bind(revoked)
+        .bind(link)
+        .execute(&db)
+        .await
+        .unwrap();
+    }
     assert!(matches!(
-        store.delete("p1", false).await,
+        store.delete("p1", false, Timestamp(7)).await,
         Err(Error::HasDependents(1))
     ));
-    store.delete("p1", true).await.unwrap();
+    let ended = store.delete("p1", true, Timestamp(7)).await.unwrap();
+    assert_eq!(ended, ["s1"], "only the open session of a deleted link");
+    for (session, want) in [("s1", Some(7)), ("s2", None), ("s3", Some(5))] {
+        let row = db
+            .query("SELECT revoked_at FROM auth_sessions WHERE id = ?")
+            .bind(session)
+            .fetch_one(&db)
+            .await
+            .unwrap();
+        assert_eq!(
+            row.get::<Option<i64>>("revoked_at").unwrap(),
+            want,
+            "{session}"
+        );
+    }
     assert!(matches!(store.get("p1").await, Err(Error::NotFound)));
     for (table, column) in [
         ("signin_links", "provider_id"),
@@ -241,7 +273,7 @@ async fn delete_refuses_dependents_unless_told_and_removes_links_and_roles() {
     }
     assert_eq!(store.links_of("u3").await.unwrap().len(), 1);
     assert!(matches!(
-        store.delete("p1", true).await,
+        store.delete("p1", true, Timestamp(8)).await,
         Err(Error::NotFound)
     ));
 }
@@ -288,7 +320,7 @@ async fn delete_waits_for_a_held_user_row() {
         .unwrap();
     let delete = tokio::spawn({
         let store = Store::new(db.db().clone());
-        async move { store.delete("p1", false).await }
+        async move { store.delete("p1", false, Timestamp(7)).await }
     });
     // Wait until the delete is blocked on the row lock.
     loop {

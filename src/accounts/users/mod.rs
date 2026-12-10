@@ -734,30 +734,6 @@ impl Store {
         Ok(())
     }
 
-    /// Revokes at `at` the open sessions that signed in through the outside
-    /// account link `link_id`, and answers their ids.
-    pub async fn revoke_link_sessions(&self, link_id: &str, at: Timestamp) -> Result<Vec<String>> {
-        let rows = self
-            .db
-            .query("SELECT id FROM auth_sessions WHERE signin_link_id = ? AND revoked_at IS NULL")
-            .bind(link_id.to_string())
-            .fetch_all(&self.db)
-            .await?;
-        let ids = rows
-            .iter()
-            .map(|row| row.get("id"))
-            .collect::<std::result::Result<Vec<String>, _>>()?;
-        self.db
-            .query(
-                "UPDATE auth_sessions SET revoked_at = ? WHERE signin_link_id = ? AND revoked_at IS NULL",
-            )
-            .bind(at.0)
-            .bind(link_id.to_string())
-            .execute(&self.db)
-            .await?;
-        Ok(ids)
-    }
-
     /// Sets `signed_in_at` of an open session. A revoked or unknown id
     /// reports [`Error::NotFound`].
     pub async fn confirm_sign_in(&self, id: &str, at: Timestamp) -> Result<()> {
@@ -1458,18 +1434,14 @@ impl Service {
         result
     }
 
-    /// Revokes the open sessions that signed in through the outside account
-    /// link `link_id`.
-    pub async fn revoke_link_sessions(&self, link_id: &str) -> Result<()> {
-        let ids = self
-            .store
-            .revoke_link_sessions(link_id, (self.now)())
-            .await?;
+    /// Drops sessions revoked in a transaction (see
+    /// [`revoke_link_sessions_on`]) from the cache and announces their end,
+    /// once that transaction committed.
+    pub fn sessions_ended(&self, ids: Vec<String>) {
         for id in ids {
             self.evict_session(&id);
             self.announce(SessionEnd::Session(id));
         }
-        Ok(())
     }
 
     /// Revokes every session of `user_id` that is still open.
@@ -1583,3 +1555,41 @@ pub fn hash_token(token: &str) -> String {
 
 #[cfg(test)]
 mod tests;
+
+/// Revokes at `at`, in `tx`, the open sessions that signed in through any of
+/// the outside account links `link_ids`, and answers their ids. The caller
+/// deletes the links in the same transaction and, after it commits, ends
+/// the sessions with [`Service::sessions_ended`].
+pub async fn revoke_link_sessions_on(
+    tx: &mut db::Tx,
+    link_ids: &[String],
+    at: Timestamp,
+) -> std::result::Result<Vec<String>, db::Error> {
+    if link_ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    let marks = vec!["?"; link_ids.len()].join(", ");
+    let mut select = tx.query(&format!(
+        "SELECT id FROM auth_sessions WHERE signin_link_id IN ({marks}) AND revoked_at IS NULL"
+    ));
+    for id in link_ids {
+        select = select.bind(id.clone());
+    }
+    let ids = tx
+        .fetch_all(select)
+        .await?
+        .iter()
+        .map(|row| row.get("id"))
+        .collect::<std::result::Result<Vec<String>, _>>()?;
+    let mut update = tx
+        .query(&format!(
+            "UPDATE auth_sessions SET revoked_at = ? \
+             WHERE signin_link_id IN ({marks}) AND revoked_at IS NULL"
+        ))
+        .bind(at.0);
+    for id in link_ids {
+        update = update.bind(id.clone());
+    }
+    tx.execute(update).await?;
+    Ok(ids)
+}

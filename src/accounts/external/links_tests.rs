@@ -222,3 +222,30 @@ async fn unlinking_ones_own_keeps_the_sessions() {
         .await
         .unwrap());
 }
+
+#[tokio::test]
+async fn deleting_the_provider_ends_the_sessions_its_links_made() {
+    let k = kit(UnknownUsers::Refuse).await;
+    let (erin, session) = signed_in_user(&k, "erin").await;
+    link(&k, &erin, &session, "erin-sub").await.unwrap();
+    let link_id = k.service.links_of(&erin).await.unwrap()[0].id.clone();
+    let through_link = k
+        .users
+        .create_session_through(&erin, HOUR, Some(&link_id))
+        .await
+        .unwrap();
+    let mut ended = k.users.subscribe_ended();
+
+    // Erin keeps her password, so the delete needs no ?dependents=remove.
+    k.service.delete(&k.provider_id, false).await.unwrap();
+    assert!(!k
+        .users
+        .session_open(&through_link.session.id)
+        .await
+        .unwrap());
+    assert!(k.users.session_open(&session).await.unwrap());
+    assert_eq!(
+        ended.try_recv().unwrap(),
+        crate::platform::identity::SessionEnd::Session(through_link.session.id.clone())
+    );
+}

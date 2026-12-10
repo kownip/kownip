@@ -387,9 +387,14 @@ impl Service {
         self.get(id).await
     }
 
-    /// Deletes provider `id` with its links; see [`super::store::Store::delete`].
+    /// Deletes provider `id` with its links, and ends the sessions they made;
+    /// see [`super::store::Store::delete`].
     pub async fn delete(&self, id: &str, remove_dependents: bool) -> Result<()> {
-        self.store.delete(id, remove_dependents).await?;
+        let ended = self
+            .store
+            .delete(id, remove_dependents, (self.now)())
+            .await?;
+        self.users.sessions_ended(ended);
         self.metadata.forget(id);
         Ok(())
     }
