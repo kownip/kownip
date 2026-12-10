@@ -9,9 +9,9 @@ use base64::Engine as _;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
-use crate::accounts::access;
-use crate::accounts::permissions;
-use crate::accounts::users::{self, User};
+use moss_accounts::access;
+use moss_accounts::permissions;
+use moss_accounts::users::{self, User};
 use moss_platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Level, Query};
 use moss_platform::identity;
 use moss_platform::timestamp::Timestamp;

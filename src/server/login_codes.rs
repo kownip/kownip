@@ -9,9 +9,9 @@ use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use super::{signed_in, Deps};
-use crate::accounts::auth;
-use crate::accounts::logincodes::{self, Error};
-use crate::accounts::users;
+use moss_accounts::auth;
+use moss_accounts::logincodes::{self, Error};
+use moss_accounts::users;
 use moss_platform::api::{self, Failure, Level};
 use moss_platform::identity::{self, CurrentUser};
 use moss_platform::timestamp::Timestamp;
@@ -21,7 +21,7 @@ use moss_platform::timestamp::Timestamp;
 struct Ctx {
     codes: Arc<logincodes::Service>,
     auth: Arc<auth::Service>,
-    signin: Arc<crate::accounts::signin::SignIn>,
+    signin: Arc<moss_accounts::signin::SignIn>,
 }
 
 /// Mounts the login code routes.

@@ -194,7 +194,7 @@ impl Outbound {
 
     fn build(resolver: GuardResolver) -> Outbound {
         let guarded = reqwest::Client::builder()
-            .user_agent(crate::USER_AGENT)
+            .user_agent(moss_platform::USER_AGENT)
             .redirect(reqwest::redirect::Policy::none())
             .no_proxy()
             .dns_resolver(Arc::new(resolver.clone()))
@@ -206,7 +206,7 @@ impl Outbound {
             ..resolver.clone()
         };
         let trusted = reqwest::Client::builder()
-            .user_agent(crate::USER_AGENT)
+            .user_agent(moss_platform::USER_AGENT)
             .redirect(reqwest::redirect::Policy::none())
             .dns_resolver(Arc::new(plain))
             .build()

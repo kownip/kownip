@@ -15,6 +15,7 @@ license = "UNLICENSED"
 [workspace.dependencies]
 moss-platform = { path = "crates/platform" }
 moss-release = { path = "crates/release" }
+moss-accounts = { path = "crates/accounts" }
 moss-mock = { path = "crates/mock" }
 moss-vodengine = { path = "crates/vodengine" }
 vod = { path = "../vod" }
@@ -154,6 +155,7 @@ path = "src/bin/tmdb-stub.rs"
 required-features = ["mock"]
 
 [dependencies]
+moss-accounts.workspace = true
 moss-platform.workspace = true
 moss-release.workspace = true
 moss-vodengine.workspace = true
@@ -243,6 +245,7 @@ rcgen.workspace = true
 md-5.workspace = true
 webauthn-authenticator-rs.workspace = true
 tokio-tungstenite.workspace = true
+moss-accounts = { workspace = true, features = ["testing"] }
 moss-mock.workspace = true
 jsonschema.workspace = true
 

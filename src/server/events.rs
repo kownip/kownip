@@ -35,8 +35,8 @@ use serde::Serialize;
 use tokio::sync::broadcast::{self, error::RecvError, error::TryRecvError};
 use tokio::time::{interval_at, sleep_until, Instant, MissedTickBehavior};
 
-use crate::accounts::users;
-use crate::accounts::ws::{
+use moss_accounts::users;
+use moss_accounts::ws::{
     close, send_within, Session, GOING_AWAY, NORMAL, PING_EVERY, POLICY, PONG_TIMEOUT,
     SESSION_RECHECK, TOO_BIG, UNSUPPORTED,
 };

@@ -7,8 +7,8 @@ use std::sync::Arc;
 use tracing::Instrument as _;
 
 use super::*;
-use crate::accounts::users;
 use crate::admin::diagnostics::Diagnostics;
+use moss_accounts::users;
 use moss_platform::api::requestid::{self, RequestId};
 use moss_platform::db::dbtest;
 use moss_platform::logging::{Handle, Level};

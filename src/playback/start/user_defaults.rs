@@ -5,8 +5,8 @@ use async_trait::async_trait;
 use serde::Deserialize;
 
 use super::Handler;
-use crate::accounts::preferences as userprefs;
 use crate::playback::selection::Defaults;
+use moss_accounts::preferences as userprefs;
 use moss_vodengine::{MediaInfo, TRACK_AUDIO};
 
 /// Reads the stored preference documents of a user. `Ok(None)` from [`get`]

@@ -11,8 +11,8 @@ use serde_json::Value;
 use tower::ServiceExt as _;
 
 use super::tests::{test_server_on, TestServer};
-use crate::accounts::oidc::clients::{Clients, Input};
-use crate::accounts::oidc::Provider;
+use moss_accounts::oidc::clients::{Clients, Input};
+use moss_accounts::oidc::Provider;
 use moss_platform::config::publicurl::PublicUrl;
 use moss_platform::timestamp::Timestamp;
 

@@ -4,7 +4,7 @@ use http::{header, Method};
 use serde_json::{json, Value};
 
 use super::oidc_token_tests::{basic, fixture, form, send_on, Fixture, Resp, CB, ISSUER};
-use crate::accounts::oidc::clients::Input;
+use moss_accounts::oidc::clients::Input;
 
 const LOGGED_OUT: &str = "https://app.example.com/bye";
 
@@ -101,7 +101,7 @@ async fn an_expired_id_token_still_works_as_a_hint() {
     let mut claims = super::oidc_token_tests::payload(hint);
     claims["exp"] = json!(1);
     let (kid, key) = provider.keys().signer();
-    let expired = crate::accounts::oidc::jwt::sign(&key, &kid, "JWT", &claims).unwrap();
+    let expired = moss_accounts::oidc::jwt::sign(&key, &kid, "JWT", &claims).unwrap();
     let response = f
         .end_session(Some(&f.bearer), &format!("id_token_hint={expired}"))
         .await;

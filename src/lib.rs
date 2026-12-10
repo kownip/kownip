@@ -15,7 +15,6 @@
 pub mod lounge;
 pub mod playback;
 
-pub mod accounts;
 pub mod acquisition;
 pub mod admin;
 pub mod app;
@@ -28,7 +27,3 @@ pub mod scan;
 pub mod search;
 pub mod segments;
 pub mod server;
-
-/// The `User-Agent` moss sends to indexers and download clients. Some
-/// indexers (NZBgeek) refuse a request without one.
-pub const USER_AGENT: &str = concat!("kownip/", env!("CARGO_PKG_VERSION"));

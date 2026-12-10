@@ -17,7 +17,7 @@ use super::actor::{ConnectRequest, Connection, JoinError, JoinOutcome, RoomHandl
 use super::http::Handler;
 use super::registry::normalize_code;
 use super::wire::{ClientMsg, RoomOut, ServerMsg};
-use crate::accounts::ws::{
+use moss_accounts::ws::{
     close, send_within, Session, GOING_AWAY, NORMAL, PING_EVERY, POLICY, PONG_TIMEOUT,
     SESSION_RECHECK, TOO_BIG, TRY_AGAIN, UNSUPPORTED,
 };

@@ -31,3 +31,7 @@ pub mod testlog;
 pub mod timer;
 pub mod timestamp;
 pub mod tls;
+
+/// The `User-Agent` moss sends to indexers, download clients and outside
+/// sign-in providers. Some indexers (NZBgeek) refuse a request without one.
+pub const USER_AGENT: &str = concat!("kownip/", env!("CARGO_PKG_VERSION"));

@@ -412,9 +412,9 @@ async fn indexer_calls_send_the_kownip_user_agent() {
             .headers
             .get("user-agent")
             .and_then(|v| v.to_str().ok()),
-        Some(crate::USER_AGENT)
+        Some(moss_platform::USER_AGENT)
     );
-    assert!(crate::USER_AGENT.starts_with("kownip/"));
+    assert!(moss_platform::USER_AGENT.starts_with("kownip/"));
 }
 
 /// A result feed of `n` items numbered from `from`.

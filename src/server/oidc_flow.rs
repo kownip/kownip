@@ -12,9 +12,9 @@ use serde::{Deserialize, Serialize};
 
 use super::oidc::provider_off;
 use super::Deps;
-use crate::accounts::oidc::flow::{self, AuthError, CompleteError, Completed, Outcome};
-use crate::accounts::signin::SignIn;
-use crate::accounts::{access, auth, users};
+use moss_accounts::oidc::flow::{self, AuthError, CompleteError, Completed, Outcome};
+use moss_accounts::signin::SignIn;
+use moss_accounts::{access, auth, users};
 use moss_platform::api::{self, Failure, Level};
 use moss_platform::identity::sign_in_required;
 

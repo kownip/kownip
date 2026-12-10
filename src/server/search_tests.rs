@@ -7,13 +7,13 @@ use std::sync::Arc;
 use http::Method;
 use serde_json::Value;
 
-use crate::accounts::access;
-use crate::accounts::auth;
-use crate::accounts::preferences;
-use crate::accounts::users;
 use crate::admin::adminsearch;
 use crate::catalog::Store;
 use crate::search::{self, Online, OnlineProvider, OnlineResult};
+use moss_accounts::access;
+use moss_accounts::auth;
+use moss_accounts::preferences;
+use moss_accounts::users;
 use moss_platform::config;
 use moss_platform::db::dbtest;
 use moss_platform::metrics::Registry;
@@ -179,13 +179,13 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
             }
         })),
     });
-    let passkeys_service = Arc::new(crate::accounts::passkeys::Service::new(
+    let passkeys_service = Arc::new(moss_accounts::passkeys::Service::new(
         db.db().clone(),
         Arc::clone(&users),
-        Arc::new(crate::accounts::signin::SignIn::fixed(None, None)),
+        Arc::new(moss_accounts::signin::SignIn::fixed(None, None)),
         Arc::new(moss_platform::timestamp::Timestamp::now),
     ));
-    let login_codes_service = Arc::new(crate::accounts::logincodes::Service::new(
+    let login_codes_service = Arc::new(moss_accounts::logincodes::Service::new(
         db.db().clone(),
         Arc::clone(&users),
         Arc::new(moss_platform::timestamp::Timestamp::now),
@@ -193,14 +193,14 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
     let deps = Deps {
         passkeys: passkeys_service,
         login_codes: login_codes_service,
-        signin: Arc::new(crate::accounts::signin::SignIn::fixed(None, None)),
-        oidc_clients: Arc::new(crate::accounts::oidc::clients::Clients::new(
+        signin: Arc::new(moss_accounts::signin::SignIn::fixed(None, None)),
+        oidc_clients: Arc::new(moss_accounts::oidc::clients::Clients::new(
             db.db().clone(),
             Arc::new(moss_platform::timestamp::Timestamp::now),
         )),
-        external: Arc::new(crate::accounts::external::Service::new(
+        external: Arc::new(moss_accounts::external::Service::new(
             db.db().clone(),
-            Arc::new(crate::accounts::signin::SignIn::fixed(None, None)),
+            Arc::new(moss_accounts::signin::SignIn::fixed(None, None)),
             Arc::clone(&users),
             Arc::new(moss_platform::timestamp::Timestamp::now),
         )),

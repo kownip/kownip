@@ -1,11 +1,11 @@
 //! [`CatalogDeps`] against a real test catalog.
 
 use super::*;
-use crate::accounts::users;
 use crate::catalog::{
     Episode, Library, LibraryPatch, Movie, Season, Series, Store, KIND_MOVIES, KIND_SHOWS,
     OWNER_EPISODE, OWNER_MOVIE,
 };
+use moss_accounts::users;
 use moss_platform::db::dbtest;
 use moss_platform::timestamp::Timestamp;
 

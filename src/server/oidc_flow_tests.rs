@@ -9,8 +9,8 @@ use serde_json::json;
 use tower::ServiceExt as _;
 
 use super::tests::{test_server_on, TestResponse, TestServer};
-use crate::accounts::oidc::clients::Input;
-use crate::accounts::oidc::Provider;
+use moss_accounts::oidc::clients::Input;
+use moss_accounts::oidc::Provider;
 use moss_platform::config::publicurl::PublicUrl;
 use moss_platform::timestamp::Timestamp;
 
@@ -32,7 +32,7 @@ async fn fixture(skip_consent: bool) -> Fixture {
         .await
         .expect("provider");
     let server = test_server_on(db, false, Some(url), Some(Arc::new(provider))).await;
-    let (client, _) = crate::accounts::oidc::clients::Clients::new(
+    let (client, _) = moss_accounts::oidc::clients::Clients::new(
         server._db.db().clone(),
         Arc::new(Timestamp::now),
     )

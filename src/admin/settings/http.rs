@@ -45,7 +45,7 @@ const RECENT_SIGN_IN_KEYS: [&str; 11] = [
 /// Serves `GET` and `PATCH /api/v1/admin/config`.
 pub struct Handler {
     svc: Arc<Service>,
-    passkeys: Option<Arc<crate::accounts::passkeys::Service>>,
+    passkeys: Option<Arc<moss_accounts::passkeys::Service>>,
     proxies: Option<Arc<TrustedProxies>>,
 }
 
@@ -78,7 +78,7 @@ impl Handler {
 
     /// Refuses passkey-only sign-in from an admin who has no passkey, so the
     /// change cannot lock that admin out.
-    pub fn with_passkeys(mut self, passkeys: Arc<crate::accounts::passkeys::Service>) -> Handler {
+    pub fn with_passkeys(mut self, passkeys: Arc<moss_accounts::passkeys::Service>) -> Handler {
         self.passkeys = Some(passkeys);
         self
     }

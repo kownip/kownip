@@ -10,8 +10,8 @@ use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use super::{invalid_string, signed_in, Deps};
-use crate::accounts::passkeys::{self, Info};
-use crate::accounts::{auth, users};
+use moss_accounts::passkeys::{self, Info};
+use moss_accounts::{auth, users};
 use moss_platform::api::{self, Failure, Level};
 use moss_platform::http::client_addr;
 use moss_platform::identity::{self, CurrentUser};
@@ -24,7 +24,7 @@ struct Ctx {
     passkeys: Arc<passkeys::Service>,
     auth: Arc<auth::Service>,
     users: Arc<users::Service>,
-    signin: Arc<crate::accounts::signin::SignIn>,
+    signin: Arc<moss_accounts::signin::SignIn>,
 }
 
 /// Mounts the passkey routes.

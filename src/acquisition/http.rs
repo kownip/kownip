@@ -35,8 +35,8 @@ use super::requests::{
     Requests, TitleOptions, MONITOR_VALUES, RESEARCH_AFTER,
 };
 use super::titles::{MINIMUM_AVAILABILITY, MONITOR_NEW_SEASONS, SERIES_TYPES};
-use crate::accounts::permissions::{self, REQUEST_ADVANCED};
 use crate::catalog::tables::TitleTable;
+use moss_accounts::permissions::{self, REQUEST_ADVANCED};
 use moss_platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Level};
 use moss_platform::identity::{CurrentUser, User};
 use moss_platform::timestamp::Timestamp;
