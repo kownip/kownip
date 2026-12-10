@@ -9,8 +9,8 @@ use http::StatusCode;
 use http_body_util::BodyExt as _;
 
 use super::{url_for, Exports};
-use crate::core::keys::{self, Credential, Keys, MacKey};
-use crate::core::tree::Entry;
+use crate::keys::{self, Credential, Keys, MacKey};
+use crate::tree::Entry;
 use moss_catalog::Store;
 use moss_platform::db::dbtest::TestDb;
 use moss_platform::identity;

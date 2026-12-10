@@ -1,7 +1,7 @@
 //! The `.strm` export: one small text file per catalog file, holding the
 //! file's per-file URL ([`crate::url_for`]), in a folder another media server
 //! (Jellyfin, Emby, Kodi) adds as a library. The folder mirrors the shared
-//! tree ([`crate::core::tree`]) as one access key's user sees it.
+//! tree ([`crate::tree`]) as one access key's user sees it.
 //!
 //! The `export_strm` job makes the folder match the catalog in one full,
 //! idempotent pass: it writes missing and changed files, removes stale
@@ -33,8 +33,8 @@ use moss_platform::tasks::{self, Job, JobSpec, Kind, NewTask, Priority, Schedule
 use moss_platform::timer::{First, Timer, When};
 use moss_platform::timestamp::HOUR;
 
-use crate::core::keys::{Credential, Keys};
-use crate::core::tree::Entry;
+use crate::keys::{Credential, Keys};
+use crate::tree::Entry;
 
 /// The job kind, its key and its one task kind.
 pub const JOB: &str = "export_strm";
@@ -666,7 +666,7 @@ impl Export {
             Ok(visible) => visible,
             Err(e) => return Outcome::failed(format!("Cannot read the key user's libraries: {e}")),
         };
-        let entries = match crate::core::tree::load(&self.db).await {
+        let entries = match crate::tree::load(&self.db).await {
             Ok(entries) => entries,
             Err(e) => return Outcome::failed(format!("Cannot read the catalog: {e}")),
         };

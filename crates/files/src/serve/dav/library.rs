@@ -1,4 +1,4 @@
-//! `/dav/library/`: the export tree ([`crate::core::tree`]) as a WebDAV
+//! `/dav/library/`: the export tree ([`crate::tree`]) as a WebDAV
 //! root.
 //!
 //! The root lists the library folders the key's user may see; under each
@@ -17,9 +17,9 @@ use axum::response::Response;
 use http::StatusCode;
 
 use super::{internal, Error, Props, Resource, Root};
-use crate::core::bytes::{self, text_page, Disposition};
-use crate::core::keys::Holder;
-use crate::core::tree;
+use crate::bytes::{self, text_page, Disposition};
+use crate::keys::Holder;
+use crate::tree;
 use moss_catalog::Store;
 use moss_platform::identity;
 use moss_playback::mediabytes::Counter;

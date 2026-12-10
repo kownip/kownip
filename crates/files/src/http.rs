@@ -14,7 +14,7 @@ use axum::response::Response;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
-use crate::core::keys::{AccessKey, CreateError, Keys};
+use crate::keys::{AccessKey, CreateError, Keys};
 use moss_platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Level};
 use moss_platform::db;
 use moss_platform::identity;

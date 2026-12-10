@@ -10,7 +10,7 @@ use tower::ServiceExt as _;
 use super::app_tests::{new_env, new_env_with, sign_in, str_at, Env};
 use super::app_tests_exports::library_with_file;
 use super::from_app;
-use moss_files::core::keys;
+use moss_files::keys;
 use moss_platform::api::{self, Failure, Level};
 use moss_platform::identity;
 use moss_platform::metrics::RoutePattern;

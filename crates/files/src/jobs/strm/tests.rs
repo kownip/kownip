@@ -106,7 +106,7 @@ impl Fixture {
             .expect("key");
         Credential {
             id: key.id,
-            key: crate::core::keys::MacKey::of(&secret),
+            key: crate::keys::MacKey::of(&secret),
         }
     }
 

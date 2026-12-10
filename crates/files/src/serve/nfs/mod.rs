@@ -4,8 +4,8 @@
 //! user of the mount key ([`MOUNT_KEY_KEY`]) sees it.
 //!
 //! The file system is [`fs::Fs`], a translation of the export tree
-//! ([`crate::core::tree::fs`]); the handle scheme, which keeps a mounted
-//! client's handles valid across restarts, is [`crate::core::tree::fs::ids`]. The protocol is the
+//! ([`crate::tree::fs`]); the handle scheme, which keeps a mounted
+//! client's handles valid across restarts, is [`crate::tree::fs::ids`]. The protocol is the
 //! vendored `nfsserve` crate (`vendor/nfsserve`, see its `KOWNIP-PATCH.md`);
 //! the mount protocol is served on the same port.
 //!
@@ -29,8 +29,8 @@ use nfsserve::tcp::NFSTcpListener;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-use crate::core::keys::Keys;
 use crate::jobs::mount::{self, MountBackend, Needs, Supervisor, Target};
+use crate::keys::Keys;
 use moss_catalog::Store;
 use moss_platform::changes::Hook;
 use moss_platform::config::nfs::{DEFAULT_PORT, ENABLED_KEY, MOUNT_KEY_KEY, PATH_KEY, PORT_KEY};
@@ -43,7 +43,7 @@ use moss_platform::timer::{First, Timer, When};
 use moss_playback::mediabytes::Counter;
 use moss_vodengine::storage::stream::Opener;
 
-pub use crate::core::tree::fs::{ids, Shared};
+pub use crate::tree::fs::{ids, Shared};
 pub use fs::Fs;
 /// The address the export listens on: this machine only.
 pub const ADDRESS: &str = "127.0.0.1";

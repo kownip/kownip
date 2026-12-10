@@ -1,5 +1,5 @@
 //! The FUSE file system's answers in plain types, over the shared export
-//! tree ([`crate::core::tree::fs`]). The Linux backend (`crate::jobs::mount::linux`)
+//! tree ([`crate::tree::fs`]). The Linux backend (`crate::jobs::mount::linux`)
 //! only moves these to and from `fuser`; this part runs and is tested on
 //! every platform.
 //!
@@ -10,15 +10,15 @@
 //! - **Folder listings** start with `.` and `..`; an entry's offset is
 //!   where the next call resumes: 1 after `.`, 2 after `..`, then the
 //!   child's id (a listing is ordered by id, as the NFS cookie is).
-//! - **Errors** are POSIX numbers ([`crate::core::tree::fs::Error::errno`]);
+//! - **Errors** are POSIX numbers ([`crate::tree::fs::Error::errno`]);
 //!   every change is `EROFS`.
 //! - **Cache times:** file attributes [`FILE_TTL`], folder attributes and
 //!   names [`DIR_TTL`], so a catalog change shows within a second.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use crate::core::tree::fs::ids::{Id, ROOT};
-use crate::core::tree::fs::{Attr, Error, Tree};
+use crate::tree::fs::ids::{Id, ROOT};
+use crate::tree::fs::{Attr, Error, Tree};
 
 /// How long the kernel keeps a file's attributes.
 pub const FILE_TTL: Duration = Duration::from_secs(60);

@@ -1,7 +1,7 @@
 //! The download link's GET side (moss-files' `download`) through the
 //! `/video/` mount. The POST side (sign-in, library access) is covered with
 //! the whole app in `src/server/app_tests_download.rs`; the byte server's own
-//! rules (ranges, validators, names) in `crates/files/src/core/bytes/tests.rs`.
+//! rules (ranges, validators, names) in `crates/files/src/bytes/tests.rs`.
 
 use std::sync::Arc;
 
@@ -12,7 +12,7 @@ use tower::ServiceExt as _;
 
 use super::VideoMount;
 use moss_catalog::Store;
-use moss_files::core::bytes::{segment, CHUNK};
+use moss_files::bytes::{segment, CHUNK};
 use moss_files::download::Downloads;
 use moss_platform::db::dbtest;
 use moss_platform::secrets::Secret;
