@@ -19,8 +19,8 @@ use crate::platform::api;
 use crate::platform::db::{dbtest, Db};
 use crate::platform::identity::{with_user, User};
 use crate::platform::secrets::Secret;
-use crate::release::Protocol;
 use crate::timestamp::Timestamp;
+use moss_release::Protocol;
 
 /// A SABnzbd that downloads `nzo_1` and lists nothing else.
 fn sab(seen: &Seen) -> crate::mock::http::Reply {

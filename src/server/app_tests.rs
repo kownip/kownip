@@ -1831,7 +1831,7 @@ async fn film_title(env: &Env, provider_id: &str) -> String {
         .upsert_title_metadata(&mut title)
         .await
         .expect("title");
-    let profile: crate::release::Profile = serde_json::from_value(json!({
+    let profile: moss_release::Profile = serde_json::from_value(json!({
         "name": "HD",
         "items": [{"qualities": ["webdl-1080p"], "allowed": true}],
         "cutoff": 0,

@@ -22,8 +22,8 @@ use serde::Serialize;
 
 use crate::acquisition::quality::{Error, Store, StoredProfile};
 use crate::platform::api::{self, Failure, Level};
-use crate::release::{Profile, Quality, SizeLimits};
 use crate::timestamp::Timestamp;
+use moss_release::{Profile, Quality, SizeLimits};
 
 /// One quality as the list route shows it.
 #[derive(Debug, Serialize)]

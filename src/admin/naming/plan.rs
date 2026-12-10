@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use crate::naming::Limits;
+use moss_release::naming::Limits;
 
 /// Extensions of files that belong to a video and move with it.
 const SIDECAR_EXTENSIONS: &[&str] = &[

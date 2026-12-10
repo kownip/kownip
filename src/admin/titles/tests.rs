@@ -242,7 +242,7 @@ async fn preset(env: &Env, series_id: &str, preset: &str) -> Value {
 }
 
 async fn create_profile(db: &dbtest::TestDb, id: &str) {
-    let profile: crate::release::Profile = serde_json::from_value(json!({
+    let profile: moss_release::Profile = serde_json::from_value(json!({
         "name": "HD",
         "items": [{"qualities": ["webdl-1080p"], "allowed": true}],
         "cutoff": 0,

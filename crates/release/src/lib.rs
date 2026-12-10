@@ -10,6 +10,12 @@
 //!
 //! The rules follow what Sonarr and Radarr accept (the names they see are the
 //! same), but the code and tables are our own: see `docs/release-choice.md`.
+//!
+//! [`naming`] builds file and folder names the way Sonarr and Radarr do; it
+//! sits in this crate because it checks its results with the parser.
+#![deny(unsafe_code)]
+
+pub mod naming;
 
 mod decision;
 mod episode;

@@ -937,7 +937,7 @@ async fn a_release_search_shows_every_release_with_its_verdict() {
     })
     .await;
     let (app, db) = app().await;
-    let profile: crate::release::Profile = serde_json::from_value(json!({
+    let profile: moss_release::Profile = serde_json::from_value(json!({
         "name": "HD",
         "items": [{"qualities": ["webdl-1080p"], "allowed": true}],
         "cutoff": 0,
@@ -1064,7 +1064,7 @@ async fn the_same_release_from_two_indexers_is_listed_twice() {
     })
     .await;
     let (app, db) = app().await;
-    let profile: crate::release::Profile = serde_json::from_value(json!({
+    let profile: moss_release::Profile = serde_json::from_value(json!({
         "name": "HD",
         "items": [{"qualities": ["webdl-1080p"], "allowed": true}],
         "cutoff": 0,
@@ -1649,7 +1649,7 @@ async fn a_failed_import_can_be_retried_or_removed() {
                 client_id: None,
                 client_name: "SAB".into(),
                 client_item_id: format!("nzo_{id}"),
-                protocol: crate::release::Protocol::Usenet,
+                protocol: moss_release::Protocol::Usenet,
                 indexer_id: None,
                 release_title: format!("Release.{id}"),
                 guid: format!("guid-{id}"),
@@ -1765,7 +1765,7 @@ async fn deleting_a_grab_tells_the_listeners_whether_it_was_blocked() {
                 client_id: None,
                 client_name: "SAB".into(),
                 client_item_id: format!("nzo_{id}"),
-                protocol: crate::release::Protocol::Usenet,
+                protocol: moss_release::Protocol::Usenet,
                 indexer_id: None,
                 release_title: format!("Release.{id}"),
                 guid: format!("guid-{id}"),
@@ -1862,7 +1862,7 @@ async fn the_grab_history_pages_and_filters() {
                 client_id: None,
                 client_name: "SAB".into(),
                 client_item_id: format!("nzo_{n}"),
-                protocol: crate::release::Protocol::Usenet,
+                protocol: moss_release::Protocol::Usenet,
                 indexer_id: None,
                 release_title: format!("Release.{n}"),
                 guid: format!("guid-{n}"),
@@ -2037,7 +2037,7 @@ async fn a_library_default_profile_is_kept() {
         .execute(db.db())
         .await
         .unwrap();
-    let profile: crate::release::Profile = serde_json::from_value(json!({
+    let profile: moss_release::Profile = serde_json::from_value(json!({
         "name": "HD",
         "items": [{"qualities": ["webdl-1080p"], "allowed": true}],
         "cutoff": 0,
@@ -2775,7 +2775,7 @@ async fn a_found_release_lists_its_languages_and_custom_formats() {
     .await;
     let (app, db) = app().await;
     let quality = crate::acquisition::quality::Store::new(db.db().clone());
-    let format = |name: &str, pattern: &str| -> crate::release::CustomFormat {
+    let format = |name: &str, pattern: &str| -> moss_release::CustomFormat {
         serde_json::from_value(json!({
             "name": name,
             "conditions": [{"type": "title", "pattern": pattern}],
@@ -2792,7 +2792,7 @@ async fn a_found_release_lists_its_languages_and_custom_formats() {
             .await
             .unwrap();
     }
-    let profile: crate::release::Profile = serde_json::from_value(json!({
+    let profile: moss_release::Profile = serde_json::from_value(json!({
         "name": "HD",
         "items": [{"qualities": ["webdl-1080p"], "allowed": true}],
         "cutoff": 0,

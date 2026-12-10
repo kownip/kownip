@@ -14,8 +14,8 @@ use crate::acquisition::grab::{protocol_key, GrabError, GrabRecord, GrabRequest}
 use crate::acquisition::import::Target;
 use crate::acquisition::search::MatchedFormat;
 use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid};
-use crate::release::{Protocol, LANGUAGES};
 use crate::timestamp::Timestamp;
+use moss_release::{Protocol, LANGUAGES};
 
 /// The body of a grab: a release as `searchReleases` listed it.
 #[derive(Debug, Deserialize)]
@@ -163,7 +163,7 @@ pub(crate) fn grab_view(g: &GrabRecord) -> GrabView<'_> {
         quality_name: g
             .quality
             .as_deref()
-            .and_then(crate::release::Quality::name_of_key),
+            .and_then(moss_release::Quality::name_of_key),
         custom_formats: &g.custom_formats,
         languages: &g.languages,
         target: g.target.as_ref(),

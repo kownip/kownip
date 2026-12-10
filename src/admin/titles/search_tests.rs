@@ -25,8 +25,8 @@ use crate::platform::db::dbtest;
 use crate::platform::identity::{with_user, User};
 use crate::platform::secrets::Secret;
 use crate::platform::tasks::{JobState, Options, Scheduler, Store as TaskStore};
-use crate::release::Profile;
 use crate::timestamp::Timestamp;
+use moss_release::Profile;
 
 const ADMIN: Option<bool> = Some(true);
 const GIB: u64 = 1 << 30;

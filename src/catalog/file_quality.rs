@@ -23,7 +23,7 @@ use super::history::{self, FileFacts};
 use super::tables::TitleTable;
 use super::*;
 use crate::platform::db::Db;
-use crate::release::{self, Quality};
+use moss_release::Quality;
 
 /// How long an import mark waits for the scan before it is dropped.
 const MARK_TTL_MS: i64 = 7 * 24 * 60 * 60 * 1000;
@@ -43,7 +43,7 @@ pub mod source {
 pub struct FileQuality {
     /// A quality key ([`Quality::key`]).
     pub quality: String,
-    /// Language names ([`release::LANGUAGES`]).
+    /// Language names ([`moss_release::LANGUAGES`]).
     pub languages: Vec<String>,
     /// The release group.
     pub release_group: Option<String>,
@@ -52,7 +52,7 @@ pub struct FileQuality {
 impl FileQuality {
     /// The values a release name gives.
     pub fn of_release(name: &str) -> FileQuality {
-        let parsed = release::parse(name);
+        let parsed = moss_release::parse(name);
         FileQuality {
             quality: parsed.quality.key().to_string(),
             languages: parsed.languages.iter().map(|l| l.to_string()).collect(),

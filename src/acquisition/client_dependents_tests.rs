@@ -24,9 +24,9 @@ use crate::platform::db::dbtest;
 use crate::platform::identity::{with_user, User};
 use crate::platform::secrets::Secret;
 use crate::platform::tasks::{JobState, Options, Scheduler, Store as TaskStore, TaskState};
-use crate::release::Protocol;
 use crate::storage::stream::{self, Marker};
 use crate::timestamp::Timestamp;
+use moss_release::Protocol;
 
 const NOW: i64 = 1_700_000_000_000;
 const HASH: &str = "0123456789abcdef0123456789abcdef01234567";

@@ -8,11 +8,11 @@ use super::health::{cache_key, HitKind, PauseReason};
 use crate::acquisition::clients::store::{Store as IndexerStore, StoredIndexer};
 use crate::acquisition::quality::{Error as QualityError, Store as QualityStore};
 use crate::indexer::{self, Caps, FetchError, IndexerRelease, Query};
-use crate::release::{
+use crate::timestamp::{Duration, Timestamp, MINUTE};
+use moss_release::{
     decide, rank, Blocked, Context, Decided, Decision, FormatSet, Held, Propers, Protocol, Quality,
     Release, SizeLimits, TermSet,
 };
-use crate::timestamp::{Duration, Timestamp, MINUTE};
 
 /// The code of the refusal this module adds to the engine's.
 pub const NOT_ENOUGH_SEEDERS: &str = "not_enough_seeders";
@@ -38,7 +38,7 @@ pub struct SearchInput {
     /// fresh answer is cached).
     pub refresh: bool,
     /// The file the item has, when a grab must be an upgrade over it (the
-    /// upgrade rules of `src/release` refuse the rest). `None` for an item
+    /// upgrade rules of `crates/release` refuse the rest). `None` for an item
     /// with no file, and for an administrator's search.
     pub held: Option<Held>,
     /// The tags of the title searched for: only indexers with no tags or a

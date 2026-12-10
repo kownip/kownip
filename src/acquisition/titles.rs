@@ -15,7 +15,7 @@
 //!   input of an administrator's release search from the title.
 //!
 //! A grab for an item that has a file must be an upgrade under the upgrade
-//! rules of `src/release` (the file is the search's `held`). Grabs write
+//! rules of `crates/release` (the file is the search's `held`). Grabs write
 //! `grabbed` history with `manual` false. The wanted engine
 //! (`super::wanted`) reuses the facts and [`TitleSearch::search_items`].
 
@@ -35,8 +35,8 @@ use crate::catalog::{OWNER_EPISODE, OWNER_MOVIE, TITLE_MOVIE, TITLE_SERIES};
 use crate::indexer::Query;
 use crate::platform::db::{self, Db, Row};
 use crate::platform::tasks::{self, Job, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure};
-use crate::release::{score_of, FormatSet, Held, Profile, Protocol, Quality, Release};
 use crate::timestamp::{Duration, Timestamp, MINUTE};
+use moss_release::{score_of, FormatSet, Held, Profile, Protocol, Quality, Release};
 
 /// The values of `series.series_type`.
 pub const SERIES_TYPES: &[&str] = &["standard", "daily", "anime"];

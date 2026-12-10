@@ -6,7 +6,7 @@
 //! - `wanted-cutoff` (every [`CUTOFF_EVERY`]) searches every monitored film
 //!   and episode whose file is below the cutoff of a profile that allows
 //!   upgrades; a grab must be an upgrade (the upgrade rules of
-//!   `src/release`).
+//!   `crates/release`).
 //! - `rss-sync` (every [`RSS_EVERY`]) reads the newest releases of every
 //!   indexer with `rss` on, matches each to a monitored title and grabs the
 //!   best release per wanted item.
@@ -46,8 +46,8 @@ use crate::indexer::IndexerRelease;
 use crate::platform::db::{self, Db};
 use crate::platform::tasks::{self, Kind, Priority, Runtime, Scheduler, TaskFailure};
 use crate::platform::timer::{First, Timer, When};
-use crate::release::{Held, Profile, Release};
 use crate::timestamp::{Duration, Timestamp, DAY, HOUR, MINUTE};
+use moss_release::{Held, Profile, Release};
 
 /// The job kind of the missing search; its key is the kind.
 pub const JOB_MISSING: &str = "wanted-missing";

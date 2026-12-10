@@ -12,8 +12,8 @@ use crate::indexer::Query;
 use crate::mock::http::{closed_port, ok, FakeHttp, Seen};
 use crate::platform::db::dbtest;
 use crate::platform::secrets::Secret;
-use crate::release::{Blocked, Profile, Protocol};
 use crate::timestamp::Timestamp;
+use moss_release::{Blocked, Profile, Protocol};
 
 const GIB: u64 = 1 << 30;
 

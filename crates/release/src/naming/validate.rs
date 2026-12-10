@@ -217,7 +217,7 @@ impl Config {
             }
         }
         let movie = self.movie_file_name(&samples.movie, &samples.movie_file);
-        if blank(&movie) || crate::release::parse(&movie).title.is_empty() {
+        if blank(&movie) || crate::parse(&movie).title.is_empty() {
             fail("movie_file");
         }
         out
@@ -294,17 +294,17 @@ fn format_rule(field: &str, v: &str) -> Vec<String> {
 
 /// Parses a sample name; a name with sub-folders is read from its last part,
 /// else from the whole path (Sonarr `ParsePath`, roughly).
-fn parse(name: &str) -> crate::release::Parsed {
+fn parse(name: &str) -> crate::Parsed {
     let last = name.rsplit('/').next().unwrap_or(name);
-    let p = crate::release::parse(last);
+    let p = crate::parse(last);
     if p.episodes.is_empty() && name.contains('/') {
-        return crate::release::parse(&name.replace('/', " "));
+        return crate::parse(&name.replace('/', " "));
     }
     p
 }
 
 /// `ValidateSeasonAndEpisodeNumbers`.
-fn season_episode_ok(p: &crate::release::Parsed, eps: &[EpisodeInfo]) -> bool {
+fn season_episode_ok(p: &crate::Parsed, eps: &[EpisodeInfo]) -> bool {
     let mut parsed = p.episodes.episodes.clone();
     parsed.sort_unstable();
     let mut want: Vec<u32> = eps.iter().map(|e| e.number).collect();

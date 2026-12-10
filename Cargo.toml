@@ -1,10 +1,8 @@
 # The moss workspace (M-L2): the `moss` package at the root (server, app, bins,
 # tests/, benches/, examples/) and the library crates under crates/.
 [workspace]
-# "crates/*" joins both lists with the first crate (step 1): Cargo refuses a
-# member glob that matches nothing.
-members = ["."]
-default-members = ["."]
+members = [".", "crates/*"]
+default-members = [".", "crates/*"]
 resolver = "2"
 
 [workspace.package]
@@ -15,6 +13,7 @@ license = "UNLICENSED"
 # Every dependency's version and features, once; members name them with
 # `x.workspace = true`.
 [workspace.dependencies]
+moss-release = { path = "crates/release" }
 vod = { path = "../vod" }
 argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
 async-trait = "0.1"
@@ -151,6 +150,7 @@ path = "src/bin/tmdb-stub.rs"
 required-features = ["mock"]
 
 [dependencies]
+moss-release.workspace = true
 vod.workspace = true
 argon2.workspace = true
 async-trait.workspace = true

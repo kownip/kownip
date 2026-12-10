@@ -25,8 +25,8 @@ use crate::acquisition::usenet_health::{self, CheckError, Health};
 use crate::catalog::history::{self, event, Record};
 use crate::catalog::libraries::Removed;
 use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Query};
-use crate::release::{score_of, FormatSet, Protocol, Quality, Release, LANGUAGES};
 use crate::timestamp::Timestamp;
+use moss_release::{score_of, FormatSet, Protocol, Quality, Release, LANGUAGES};
 
 /// The most file ids one delete takes.
 pub const MAX_DELETE_FILES: usize = 500;
@@ -69,7 +69,7 @@ struct FileBody<'a> {
 
 /// Scores file names under one quality profile.
 struct Scorer {
-    profile: Option<crate::release::Profile>,
+    profile: Option<moss_release::Profile>,
     formats: Vec<crate::acquisition::quality::StoredFormat>,
 }
 
@@ -152,7 +152,7 @@ fn history_body(r: &Record) -> HistoryBody<'_> {
         quality_name: r
             .quality
             .as_deref()
-            .and_then(crate::release::Quality::name_of_key),
+            .and_then(moss_release::Quality::name_of_key),
         grab_id: r.grab_id.as_deref(),
         data: &r.data,
         created_at: Timestamp(r.created_at),

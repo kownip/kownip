@@ -23,7 +23,7 @@
 
 mod clean;
 mod episode;
-pub(crate) mod folder;
+pub mod folder;
 mod media;
 mod movie;
 mod pattern;

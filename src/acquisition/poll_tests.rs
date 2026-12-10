@@ -15,8 +15,8 @@ use crate::acquisition::naming::Store as NamingStore;
 use crate::acquisition::quality::Store as QualityStore;
 use crate::download::{self, ClientKind, ClientStatus, DownloadClient, DownloadItem, ItemStatus};
 use crate::platform::db::dbtest;
-use crate::release::Protocol;
 use crate::timestamp::Timestamp;
+use moss_release::Protocol;
 
 struct NoClient;
 

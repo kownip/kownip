@@ -29,12 +29,12 @@ use crate::platform::api;
 use crate::platform::db::dbtest;
 use crate::platform::identity::{with_user, User};
 use crate::platform::secrets::Secret;
-use crate::release::{
+use crate::storage::stream::{self, Marker};
+use crate::timestamp::Timestamp;
+use moss_release::{
     decide, Context, FormatSet, Profile, Propers, Protocol, RejectionCode, Release as Candidate,
     TermSet,
 };
-use crate::storage::stream::{self, Marker};
-use crate::timestamp::Timestamp;
 
 const TITLE: &str = "The.Movie.2021.1080p.WEB-DL.H.264-GRP";
 const JOB_ID: &str = "job1";

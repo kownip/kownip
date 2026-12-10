@@ -400,7 +400,7 @@ fn grab_episodes(
             .map(|e| e.number)
             .collect()
     } else {
-        let named = crate::release::parse(&g.release_title).episodes;
+        let named = moss_release::parse(&g.release_title).episodes;
         if !named.episodes.is_empty() {
             if named.seasons.first().is_some_and(|s| *s != season) {
                 Vec::new()
@@ -732,16 +732,16 @@ async fn create(
     let folder = match body.folder {
         None => None,
         Some(folder) => {
-            if let Some(problem) = crate::naming::folder::folder_name_problem(&folder) {
+            if let Some(problem) = moss_release::naming::folder::folder_name_problem(&folder) {
                 let got = if folder.is_empty() {
                     Got::Missing
-                } else if folder.len() > crate::naming::folder::MAX_FOLDER_NAME {
+                } else if folder.len() > moss_release::naming::folder::MAX_FOLDER_NAME {
                     Got::TooLong
                 } else {
                     Got::Malformed
                 };
                 return Err(Invalid::new("folder", Expected::String, got)
-                    .range(1, crate::naming::folder::MAX_FOLDER_NAME)
+                    .range(1, moss_release::naming::folder::MAX_FOLDER_NAME)
                     .error(ErrorCode::InvalidRequest, format!("folder: {problem}"))
                     .into());
             }
@@ -1162,7 +1162,7 @@ async fn title_acquisition(
                     quality_name: g
                         .quality
                         .as_deref()
-                        .and_then(crate::release::Quality::name_of_key),
+                        .and_then(moss_release::Quality::name_of_key),
                     created_at: g.created_at,
                     // Nothing updates an imported grab after its import.
                     imported_at: imported.then_some(g.updated_at),

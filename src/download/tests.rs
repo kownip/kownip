@@ -741,11 +741,11 @@ fn kinds_round_trip() {
     assert_eq!(ClientKind::from_key("rtorrent"), None);
     assert_eq!(
         ClientKind::Sabnzbd.protocol(),
-        crate::release::Protocol::Usenet
+        moss_release::Protocol::Usenet
     );
     assert_eq!(
         ClientKind::Qbittorrent.protocol(),
-        crate::release::Protocol::Torrent
+        moss_release::Protocol::Torrent
     );
 }
 

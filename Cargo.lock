@@ -3206,6 +3206,7 @@ dependencies = [
  "lzma-rs",
  "md-5",
  "moss",
+ "moss-release",
  "nfsserve",
  "openidconnect",
  "percent-encoding",
@@ -3252,6 +3253,17 @@ dependencies = [
  "webpki-roots",
  "x509-parser",
  "yencoding",
+]
+
+[[package]]
+name = "moss-release"
+version = "0.1.0"
+dependencies = [
+ "regex",
+ "serde",
+ "serde_json",
+ "thiserror 2.0.21",
+ "unicode-normalization",
 ]
 
 [[package]]

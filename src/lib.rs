@@ -28,8 +28,6 @@ pub mod download;
 pub mod export;
 pub mod indexer;
 pub mod metadata;
-pub mod naming;
-pub mod release;
 pub mod scan;
 pub mod schedule;
 pub mod search;
