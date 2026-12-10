@@ -13,8 +13,8 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
-use crate::accounts::ws::origin_allowed;
 use crate::catalog;
+use crate::platform::http::origin::origin_allowed;
 
 use super::app_tests::{new_env, Env};
 use super::app_tests_lounge::movie;
