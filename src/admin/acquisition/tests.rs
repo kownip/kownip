@@ -6,7 +6,7 @@ use tower::ServiceExt as _;
 
 use super::*;
 use crate::acquisition::clients::store::Store;
-use crate::mock::http::{closed_port, ok, FakeHttp, Seen};
+use moss_mock::http::{closed_port, ok, FakeHttp, Seen};
 use moss_platform::db::dbtest;
 use moss_platform::identity::{with_user, User};
 
@@ -107,14 +107,14 @@ const CAPS: &str = r#"<caps><limits max="100"/><searching>
   <movie-search available="yes" supportedParams="q,imdbid"/>
 </searching></caps>"#;
 
-fn indexer_responder(seen: &Seen) -> crate::mock::http::Reply {
+fn indexer_responder(seen: &Seen) -> moss_mock::http::Reply {
     if seen.q("apikey") != "k3y" {
         return ok(r#"<error code="100" description="Incorrect user credentials"/>"#);
     }
     ok(CAPS)
 }
 
-fn sab_responder(seen: &Seen) -> crate::mock::http::Reply {
+fn sab_responder(seen: &Seen) -> moss_mock::http::Reply {
     if seen.q("mode") != "version" && seen.q("apikey") != "sabkey" {
         return ok(r#"{"status": false, "error": "API Key Incorrect"}"#);
     }
@@ -1260,7 +1260,7 @@ async fn grabs_are_sent_listed_and_refused() {
 
 /// A fake SABnzbd that takes grabs and lists them as downloading until
 /// they are deleted; it records every `mode=queue&name=delete`.
-fn queue_sab() -> impl Fn(&Seen) -> crate::mock::http::Reply + Send + Sync + 'static {
+fn queue_sab() -> impl Fn(&Seen) -> moss_mock::http::Reply + Send + Sync + 'static {
     let deleted = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
     move |seen: &Seen| {
         if seen.path.starts_with("/get/") {

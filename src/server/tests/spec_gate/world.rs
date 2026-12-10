@@ -11,7 +11,7 @@ use super::{get, post, Gate};
 use crate::app::tests::ProbeAnything;
 use crate::app::Deps;
 use crate::catalog;
-use crate::mock::tmdb;
+use moss_mock::tmdb;
 use moss_platform::secrets::Secret;
 use moss_vodengine::storage::stream::{Marker, MARKER_EXTENSION};
 use moss_vodengine::MediaInfo;

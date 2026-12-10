@@ -7,13 +7,12 @@
 //! `git show go-final:<path>`). Everything that every feature shares lives
 //! in the `moss-platform` crate ([`moss_platform`]).
 //!
-//! Test and offline-development stand-ins live in `mock` (compiled for tests or
-//! with the `mock` feature only); product code must not use them.
+//! Test and offline-development stand-ins live in the `moss-mock` crate (a
+//! dev-dependency, and behind the `mock` feature for tmdb-stub); product code
+//! must not use them.
 #![deny(unsafe_code)]
 
 pub mod lounge;
-#[cfg(any(test, feature = "mock"))]
-pub mod mock;
 pub mod playback;
 
 pub mod accounts;

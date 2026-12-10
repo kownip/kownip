@@ -43,7 +43,7 @@ pub(super) async fn indexers() -> Report {
     let mut dead = full.clone();
     dead["base_url"] = json!(format!(
         "http://127.0.0.1:{}",
-        crate::mock::http::closed_port().await
+        moss_mock::http::closed_port().await
     ));
     g.send(post("/api/v1/admin/indexer-tests").json(dead), 200)
         .await;
@@ -80,7 +80,7 @@ pub(super) async fn indexers() -> Report {
                        "tmdb_id": 268, "runtime_minutes": 126, "profile_id": s.profile});
     // One indexer answers from its cache, one is paused after a failure, and
     // one has no requests left. Each release has a custom format.
-    let closed = crate::mock::http::closed_port().await;
+    let closed = moss_mock::http::closed_port().await;
     let mut cache = market::indexer("Cache", &s.market);
     cache["cache_minutes"] = json!(30);
     let mut used_up = market::indexer("Used up", &s.market);
@@ -123,7 +123,7 @@ pub(super) async fn download_clients() -> Report {
     let g = &s.w.g;
     let template = "/api/v1/admin/download-clients/{id}";
     // A built-in Usenet client that nothing answers for.
-    let port = crate::mock::http::closed_port().await;
+    let port = moss_mock::http::closed_port().await;
     let usenet = json!({"name": "News", "kind": "usenet", "host": "127.0.0.1", "port": port,
         "username": "u", "secret": "p", "priority": 50, "connections": 2, "on_demand": true, "tags": ["fast"],
         "verify": "sample", "repair": "off", "on_unhealthy": "nothing"});

@@ -8,7 +8,7 @@ use crate::accounts::external::testkit::{kit, Kit};
 
 fn claims(
     change: impl Fn(&mut Map<String, Value>) + Send + Sync + 'static,
-) -> crate::mock::oidc::ClaimsFn {
+) -> moss_mock::oidc::ClaimsFn {
     Arc::new(change)
 }
 

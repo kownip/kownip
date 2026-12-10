@@ -268,7 +268,7 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
 /// A provider that answers online searches from the TMDB stand-in catalogue:
 /// the same three Dune films Go's test expects, most popular first.
 struct StubProvider {
-    stub: Arc<crate::mock::tmdb::Server>,
+    stub: Arc<moss_mock::tmdb::Server>,
 }
 
 #[async_trait::async_trait]
@@ -330,7 +330,7 @@ fn items(body: &Value) -> Vec<Value> {
 
 #[tokio::test]
 async fn online_search() {
-    let stub = Arc::new(crate::mock::tmdb::Server::start(Vec::new()).await);
+    let stub = Arc::new(moss_mock::tmdb::Server::start(Vec::new()).await);
     let server = search_server(Some(vec![Arc::new(StubProvider {
         stub: Arc::clone(&stub),
     }) as Arc<dyn OnlineProvider>]))

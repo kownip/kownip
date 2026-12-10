@@ -1,7 +1,7 @@
 use super::*;
 use crate::accounts::external::fetch::FetchError;
 use crate::accounts::signin::SignIn;
-use crate::mock::oidc::Provider as MockProvider;
+use moss_mock::oidc::Provider as MockProvider;
 use moss_platform::config::publicurl::PublicUrl;
 use moss_platform::db::dbtest::{open_test_db, TestDb};
 

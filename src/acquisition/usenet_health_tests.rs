@@ -644,7 +644,7 @@ async fn the_blocklist_stops_a_new_grab_of_the_same_release() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_connection_error_is_inconclusive_and_never_acts() {
-    let closed = crate::mock::http::closed_port().await;
+    let closed = moss_mock::http::closed_port().await;
     let e = env(Setup {
         port: Some(closed),
         ..Setup::new("ce")

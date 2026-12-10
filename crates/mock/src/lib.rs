@@ -1,6 +1,8 @@
 //! Stand-ins that exist only to test and to develop offline. Product code must
-//! not use them: `scripts/check-mock-boundary.sh` enforces it, and the module is
-//! compiled only for tests or with the `mock` feature.
+//! not use them: `scripts/check-mock-boundary.sh` enforces it. Other crates take
+//! this one as a dev-dependency; moss also takes it behind its `mock` feature,
+//! for the tmdb-stub binary.
+#![deny(unsafe_code)]
 //!
 //! - [`http`]: a fake HTTP server that records requests (indexers, download
 //!   clients).

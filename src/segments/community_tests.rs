@@ -17,7 +17,7 @@ use super::scope::{LibraryMode, LibraryScope, Scope};
 use super::store;
 use super::tasks_tests::{seed_season, wait_job};
 use super::{Kind, Source};
-use crate::mock::http::{ok, FakeHttp};
+use moss_mock::http::{ok, FakeHttp};
 use moss_platform::db::dbtest::open_test_db;
 use moss_platform::tasks::{self as sched, JobState, Scheduler};
 use moss_platform::timestamp::{Duration, MILLISECOND};

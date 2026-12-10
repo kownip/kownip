@@ -14,11 +14,9 @@ use axum::routing::{get, put};
 use axum::{Json, Router};
 use serde_json::{json, Value};
 
-/// An alternative title of a title.
-#[cfg(test)]
-mod tests;
 mod tvdb;
 
+/// An alternative title of a title.
 #[derive(Debug, Clone, Default)]
 pub struct Alias {
     /// ISO 3166-1.

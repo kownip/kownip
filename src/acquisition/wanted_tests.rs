@@ -16,7 +16,7 @@ use crate::catalog::{
     Episode, Library, Movie, Season, Series, VideoFile, KIND_MOVIES, KIND_SHOWS, OWNER_EPISODE,
     OWNER_MOVIE, TITLE_MOVIE, TITLE_SERIES,
 };
-use crate::mock::http::{ok, FakeHttp, Seen};
+use moss_mock::http::{ok, FakeHttp, Seen};
 use moss_platform::db::dbtest;
 use moss_platform::secrets::Secret;
 use moss_platform::tasks::{JobState, Options, Scheduler, Store as TaskStore};
@@ -36,7 +36,7 @@ const NZB: &str = r#"<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD
 /// What the fake indexer lists for every request: `(title, pubDate)`.
 type Feed = Arc<Mutex<Vec<(String, Option<String>)>>>;
 
-fn responder(feed: Feed) -> impl Fn(&Seen) -> crate::mock::http::Reply {
+fn responder(feed: Feed) -> impl Fn(&Seen) -> moss_mock::http::Reply {
     move |seen: &Seen| {
         if seen.path.starts_with("/get/") {
             return ok(NZB);

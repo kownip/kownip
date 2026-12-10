@@ -13,7 +13,7 @@ use moss_vodengine::{
 };
 
 fn probe_dir() -> std::path::PathBuf {
-    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("testdata/probe")
+    std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/probe")
 }
 
 fn probes_of(pairs: &[(&str, MediaInfo)]) -> BTreeMap<String, MediaInfo> {
