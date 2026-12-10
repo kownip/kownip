@@ -32,7 +32,7 @@ function afterProviderChange(client: ReturnType<typeof useQueryClient>) {
   ])
 }
 
-/** Adds or replaces a provider. moss does not ask for a recent sign-in here yet; the guard handles it if it does. */
+/** Adds or replaces a provider. It can need a recent sign-in: it asks "Confirm it's you". */
 export function useSaveProvider() {
   const client = useQueryClient()
   return useGuardedMutation({
@@ -94,10 +94,10 @@ export function useApproveSignIn() {
   })
 }
 
-/** Refusing deletes the account, which never signed in. */
+/** Refusing deletes the account, which never signed in. Guarded like approve. */
 export function useRefuseSignIn() {
   const client = useQueryClient()
-  return useMutation({
+  return useGuardedMutation({
     mutationFn: (userId: string) => api.delete('/api/v1/admin/sign-in-approvals/{user_id}', { path: { user_id: userId } }),
     onSettled: () => afterApproval(client),
   })
@@ -110,9 +110,10 @@ export function useUserSignInLinks(userId: string) {
   })
 }
 
+/** Unlinking can take away a way to sign in, so it is guarded like a user change. */
 export function useUnlinkUser(userId: string) {
   const client = useQueryClient()
-  return useMutation({
+  return useGuardedMutation({
     mutationFn: (linkId: string) => api.delete('/api/v1/admin/users/{id}/sign-in-links/{link_id}', { path: { id: userId, link_id: linkId } }),
     onSettled: () => Promise.all([
       client.invalidateQueries({ queryKey: signInKeys.links(userId) }),

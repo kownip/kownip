@@ -301,3 +301,17 @@ test('Refuse asks first, then deletes the account', async () => {
   expect(await screen.findByText('Refused Kim. The account is deleted.')).toBeTruthy()
   expect(fetch).toHaveBeenCalledWith('/api/v1/admin/sign-in-approvals/u-kim', expect.objectContaining({ method: 'DELETE' }))
 })
+
+test('Refuse that needs a recent sign-in asks "Confirm it\'s you", then deletes the account', async () => {
+  approvals = [waiting('u-kim', 'Kim')]
+  const check = withRecentSignInCheck(fakeServer(), (_method, path) => path.startsWith('/api/v1/admin/sign-in-approvals/'))
+  vi.stubGlobal('fetch', check.fetch)
+  renderUsers()
+  const panel = await screen.findByRole('region', { name: 'Accounts waiting for approval' })
+  fireEvent.click(within(panel).getByRole('button', { name: 'Refuse Kim' }))
+  const ask = (await screen.findByText('Refuse Kim?')).closest('[role="alertdialog"]') as HTMLElement
+  fireEvent.click(within(ask).getByRole('button', { name: 'Refuse' }))
+  await confirmItsMe()
+  expect(await screen.findByText('Refused Kim. The account is deleted.')).toBeTruthy()
+  expect(check.state.guardedCalls).toEqual(['DELETE /api/v1/admin/sign-in-approvals/u-kim', 'DELETE /api/v1/admin/sign-in-approvals/u-kim'])
+})

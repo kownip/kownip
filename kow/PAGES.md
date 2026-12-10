@@ -612,8 +612,8 @@ tooltip shows while it is narrow (persisted as `kow.rail`).
 - Changes that need a recent sign-in: moss answers 403 `recent_sign_in_required` and writes nothing. In admin, make
   the mutation with `useGuardedMutation` (`admin/api/recentSignIn.tsx`), not `useMutation`. It shows the shared
   `ConfirmItsYou` dialog, and after a confirm it sends the same request once more. If the person cancels, the mutation
-  goes back to idle and no callback runs, so the form keeps its values. Users, sign-in links, access keys, settings, and
-  apps and their secrets use it.
+  goes back to idle and no callback runs, so the form keeps its values. Users, sign-in links, access keys, settings,
+  apps and their secrets, sign-in providers, approving and refusing a waiting account, and an admin unlink use it.
 - A list page's root takes `list-page`; its shared rules (states, banner, drawer facts and
   stats, pills, progress cells) live in `components/ListPage.css`, so a new page imports
   nothing from `Libraries.css`.
