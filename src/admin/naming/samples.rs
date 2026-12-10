@@ -4,7 +4,7 @@
 
 use serde::Serialize;
 
-use crate::naming::{
+use moss_release::naming::{
     Config, EpisodeInfo, FileInfo, Limits, MediaFacts, MovieInfo, QualityName, SeriesInfo,
     SeriesKind,
 };

@@ -260,9 +260,9 @@ async fn the_test_route_makes_sample_names_without_touching_anything() {
     );
 
     // A config in the body is tried without being saved.
-    let mut config = crate::naming::Config {
+    let mut config = moss_release::naming::Config {
         movie_file: "{Movie Title} ({Release Year}) {MediaInfo Full} {Release Group}".into(),
-        ..crate::naming::Config::default()
+        ..moss_release::naming::Config::default()
     };
     let (_, body) = call(
         &env.app,
@@ -355,7 +355,7 @@ async fn the_test_route_names_a_real_movie_and_a_real_episode() {
 async fn a_quality_title_and_an_included_format_reach_the_name() {
     let env = env().await;
     env.quality
-        .set_title(crate::release::Quality::Bluray1080p, "Blu-ray 1080p")
+        .set_title(moss_release::Quality::Bluray1080p, "Blu-ray 1080p")
         .await
         .unwrap();
     for (id, name, include) in [("f1", "Group Tag", true), ("f2", "Hidden", false)] {

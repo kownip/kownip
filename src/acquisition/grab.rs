@@ -20,8 +20,8 @@ use crate::acquisition::clients::store::{Store as ClientStore, Stored};
 use crate::download::{self, Grab, GrabSource};
 use crate::platform::changes::Change;
 use crate::platform::db::{self, Db, Row};
-use crate::release::Protocol;
 use crate::timestamp::Timestamp;
+use moss_release::Protocol;
 
 /// The largest `.nzb` or `.torrent` moss fetches.
 const MAX_FILE: usize = 20 * 1024 * 1024;

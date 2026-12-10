@@ -20,7 +20,7 @@ use crate::catalog::{
 };
 use crate::platform::db::dbtest;
 use crate::platform::identity::{with_user, User};
-use crate::release::Protocol;
+use moss_release::Protocol;
 
 const ADMIN: Option<bool> = Some(true);
 
@@ -206,7 +206,7 @@ impl Env {
     }
 
     async fn profile(&self, id: &str, name: &str, scores: Value) {
-        let profile: crate::release::Profile = serde_json::from_value(json!({
+        let profile: moss_release::Profile = serde_json::from_value(json!({
             "name": name,
             "items": [{"qualities": ["webdl-1080p"], "allowed": true}],
             "cutoff": 0,
@@ -222,7 +222,7 @@ impl Env {
     }
 
     async fn format(&self, id: &str, name: &str, group: &str) {
-        let format: crate::release::CustomFormat = serde_json::from_value(json!({
+        let format: moss_release::CustomFormat = serde_json::from_value(json!({
             "name": name,
             "conditions": [{"type": "group", "pattern": group}],
         }))

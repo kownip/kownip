@@ -20,8 +20,8 @@ use crate::mock::http::{ok, FakeHttp, Seen};
 use crate::platform::db::dbtest;
 use crate::platform::secrets::Secret;
 use crate::platform::tasks::{JobState, Options, Scheduler, Store as TaskStore};
-use crate::release::Profile;
 use crate::timestamp::{Timestamp, HOUR};
+use moss_release::Profile;
 
 const GIB: u64 = 1 << 30;
 
@@ -1405,7 +1405,7 @@ async fn a_job_already_active_is_not_started_again() {
 async fn group_scored_profile(env: &Env, id: &str, format_cutoff: i32) {
     let quality = QualityStore::new(env.db.db().clone());
     if quality.list_formats().await.unwrap().is_empty() {
-        let format: crate::release::CustomFormat = serde_json::from_value(json!({
+        let format: moss_release::CustomFormat = serde_json::from_value(json!({
             "name": "Good group",
             "conditions": [{"type": "group", "pattern": "GRP"}],
         }))
@@ -1438,7 +1438,7 @@ const SAME: &str = "The.Movie.2021.1080p.WEB-DL.H.264-GRP";
 /// The manual search of film `id`: every release is refused, the one the
 /// file came from as not an upgrade.
 async fn assert_manual_search_refuses_all(env: &Env, id: &str) {
-    use crate::release::{Reason, RejectionCode};
+    use moss_release::{Reason, RejectionCode};
     let input = env.search.movie_input(id).await.unwrap();
     assert!(input.held.is_some(), "the held file reaches the search");
     let outcome = env.search.searcher().search(&input).await.unwrap();
@@ -2330,7 +2330,7 @@ async fn a_grab_follows_its_episode_when_the_order_switches_and_imports_onto_the
             Some(&target),
             job.to_str().unwrap(),
             RELEASE,
-            crate::release::Protocol::Usenet,
+            moss_release::Protocol::Usenet,
         )
         .await
         .unwrap();

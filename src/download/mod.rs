@@ -41,7 +41,7 @@ use async_trait::async_trait;
 use thiserror::Error;
 
 use crate::platform::secrets::Secret;
-use crate::release::Protocol;
+use moss_release::Protocol;
 
 pub use paths::{map_path, RemotePathMapping};
 pub use torrent_file::{info_hash_of_file, info_hash_of_magnet};

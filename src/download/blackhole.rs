@@ -15,7 +15,7 @@ use super::{
     ClientKind, ClientStatus, Connection, DownloadClient, DownloadItem, Error, Grab, GrabSource,
     ItemStatus,
 };
-use crate::release::Protocol;
+use moss_release::Protocol;
 
 /// A pair of folders.
 pub struct Blackhole {

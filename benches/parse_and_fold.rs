@@ -25,7 +25,7 @@ fn main() {
         "[SubsPlease] Frieren - 05 (1080p) [ABCD1234].mkv",
     ] {
         time("release::parse", 100_000, || {
-            black_box(moss::release::parse(black_box(name)));
+            black_box(moss_release::parse(black_box(name)));
         });
     }
     time("search::normalize::fold", 100_000, || {

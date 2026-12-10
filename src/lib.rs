@@ -28,15 +28,12 @@ pub mod download;
 pub mod export;
 pub mod indexer;
 pub mod metadata;
-pub mod naming;
-pub mod release;
 pub mod scan;
 pub mod schedule;
 pub mod search;
 pub mod segments;
 pub mod server;
 pub mod storage;
-pub mod usenet;
 pub mod vodengine;
 
 /// The `User-Agent` moss sends to indexers and download clients. Some

@@ -15,8 +15,8 @@ use thiserror::Error;
 
 use crate::acquisition::naming::Store as NamingStore;
 use crate::acquisition::quality::Store as QualityStore;
-use crate::naming::{EpisodeInfo, FileInfo, Limits, MovieInfo, QualityName, SeriesInfo};
-use crate::release::{parse, Episodes, Protocol};
+use moss_release::naming::{EpisodeInfo, FileInfo, Limits, MovieInfo, QualityName, SeriesInfo};
+use moss_release::{parse, Episodes, Protocol};
 
 /// Video file extensions an import takes.
 pub const VIDEO_EXTENSIONS: &[&str] = &[
@@ -989,7 +989,7 @@ impl Importer {
             .await
             .map_err(|e| ImportError::Store(e.to_string()))?;
         let formats =
-            crate::release::FormatSet::new(formats.iter().map(|f| (f.id.as_str(), &f.format)));
+            moss_release::FormatSet::new(formats.iter().map(|f| (f.id.as_str(), &f.format)));
         let (old_title, old_quality) = match &known {
             Some(row) => (
                 row.get::<Option<String>>("release_title").map_err(store)?,
@@ -1005,7 +1005,7 @@ impl Importer {
             old_quality.as_deref(),
         );
         let new = super::titles::held_of(&profile, &formats, rel, Some(release_title), None);
-        let key = |h: &crate::release::Held| {
+        let key = |h: &moss_release::Held| {
             (
                 profile.rank(h.quality),
                 h.revision.real,
@@ -1090,7 +1090,7 @@ impl Importer {
         // no file lands outside the library.
         if let Some(problem) = target
             .folder()
-            .and_then(crate::naming::folder::folder_name_problem)
+            .and_then(moss_release::naming::folder::folder_name_problem)
         {
             return Err(ImportError::Io(format!("the request's {problem}")));
         }

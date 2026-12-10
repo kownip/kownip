@@ -14,8 +14,8 @@ use serde::{Deserialize, Serialize};
 use super::{lookup_error, map_error, no_content, Handler};
 use crate::acquisition::quality::StoredFormat;
 use crate::platform::api::{self, Failure};
-use crate::release::{parse, Candidate, Compiled, CustomFormat, FormatSet, ReleaseType};
 use crate::timestamp::Timestamp;
+use moss_release::{parse, Candidate, Compiled, CustomFormat, FormatSet, ReleaseType};
 
 /// The longest release name the test route reads, in bytes.
 const MAX_NAME: usize = 1000;

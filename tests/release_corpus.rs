@@ -14,7 +14,7 @@ mod compare;
 
 use std::time::Instant;
 
-use moss::release::{parse, Junk, Parsed};
+use moss_release::{parse, Junk, Parsed};
 use serde_json::{json, Value};
 
 fn load(name: &str) -> Vec<Value> {

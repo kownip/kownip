@@ -61,8 +61,8 @@ use crate::indexer::{self, Caps, FetchError};
 use crate::platform::api::{self, ErrorCode, Failure, Level};
 use crate::platform::identity::CurrentUser;
 use crate::platform::secrets::Secret;
-use crate::release::Protocol;
 use crate::timestamp::Timestamp;
+use moss_release::Protocol;
 
 pub(crate) fn protocol_key(p: Protocol) -> &'static str {
     match p {

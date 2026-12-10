@@ -32,10 +32,10 @@ use self::plan::{Item, Proposal, Status};
 use crate::acquisition::naming::Store;
 use crate::catalog::libraries::{can_delete_files, Busy, Invalidator};
 use crate::catalog::Store as Catalog;
-use crate::naming::{Config, FormatKind, Limits};
 use crate::platform::api::{self, Failure, Level};
-use crate::release::{CustomFormat, Quality};
 use crate::timestamp::Timestamp;
+use moss_release::naming::{Config, FormatKind, Limits};
+use moss_release::{CustomFormat, Quality};
 
 /// How long a plan can be applied after its preview.
 const PLAN_TTL: Duration = Duration::from_secs(600);
@@ -140,11 +140,11 @@ struct ConfigBody<'a> {
 
 fn tokens() -> Tokens {
     Tokens {
-        movie_file: crate::naming::known_tokens(FormatKind::MovieFile),
-        movie_folder: crate::naming::known_tokens(FormatKind::MovieFolder),
-        episode_file: crate::naming::known_tokens(FormatKind::EpisodeFile),
-        series_folder: crate::naming::known_tokens(FormatKind::SeriesFolder),
-        season_folder: crate::naming::known_tokens(FormatKind::SeasonFolder),
+        movie_file: moss_release::naming::known_tokens(FormatKind::MovieFile),
+        movie_folder: moss_release::naming::known_tokens(FormatKind::MovieFolder),
+        episode_file: moss_release::naming::known_tokens(FormatKind::EpisodeFile),
+        series_folder: moss_release::naming::known_tokens(FormatKind::SeriesFolder),
+        season_folder: moss_release::naming::known_tokens(FormatKind::SeasonFolder),
     }
 }
 

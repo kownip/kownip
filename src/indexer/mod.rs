@@ -5,7 +5,7 @@
 //!
 //! This module holds the protocol only: reading a caps answer, building a
 //! search URL from it, and reading a result feed into [`IndexerRelease`]s,
-//! which become [`crate::release::Release`]s for the decision engine. Storage
+//! which become [`moss_release::Release`]s for the decision engine. Storage
 //! and the admin API live elsewhere (`docs/downloaders.md`).
 
 pub mod client;
@@ -16,8 +16,8 @@ pub mod outbound;
 #[cfg(test)]
 mod tests;
 
-use crate::release::{Protocol, Release};
 use crate::timestamp::Timestamp;
+use moss_release::{Protocol, Release};
 
 pub use client::{fetch_caps, fetch_results, FetchError};
 pub use feed::{parse_caps, parse_results, parse_total, ParseError};

@@ -7,10 +7,10 @@
 use std::collections::HashMap;
 
 use crate::catalog::{Episode, Movie, Series, Track, VideoFile};
-use crate::naming::{
+use moss_release::naming::{
     EpisodeInfo, FileInfo, MediaFacts, MovieInfo, QualityName, SeriesInfo, SeriesKind,
 };
-use crate::release::{parse, Candidate, CustomFormat, FormatSet, Quality};
+use moss_release::{parse, Candidate, CustomFormat, FormatSet, Quality};
 
 /// The file's name without its directory and extension.
 pub(super) fn stem(rel_path: &str) -> &str {

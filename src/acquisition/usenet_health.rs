@@ -40,9 +40,9 @@ use crate::download::engine_usenet::{self, Server, UsenetEngine};
 use crate::download::{ClientKind, OnUnhealthy, Repair};
 use crate::platform::db::{self, Db};
 use crate::platform::tasks::{self, Kind, Priority, Scheduler, TaskFailure};
-use crate::release::Protocol;
 use crate::storage::stream::{self, Marker};
 use crate::timestamp::{Duration, Timestamp, MINUTE};
+use moss_release::Protocol;
 
 /// The job kind; its key is the kind.
 pub const JOB: &str = "usenet-health";

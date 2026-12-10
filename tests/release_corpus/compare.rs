@@ -1,9 +1,9 @@
-//! Compares `moss::release::parse` with the labels Sonarr and Radarr gave the
+//! Compares `moss_release::parse` with the labels Sonarr and Radarr gave the
 //! same names. Shared by the corpus test and the `release_eval` example.
 
 use std::collections::BTreeMap;
 
-use moss::release::{parse, Parsed};
+use moss_release::{parse, Parsed};
 use serde_json::Value;
 
 /// One field's agreement count.

@@ -2,9 +2,9 @@
 
 use thiserror::Error;
 
-use crate::naming::Config;
 use crate::platform::db::{self, Db};
 use crate::timestamp::Timestamp;
+use moss_release::naming::Config;
 
 /// A naming store error.
 #[derive(Debug, Error)]

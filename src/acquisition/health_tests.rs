@@ -17,8 +17,8 @@ use crate::indexer::{FetchError, Query};
 use crate::mock::http::{ok, FakeHttp, Reply, Seen};
 use crate::platform::db::dbtest;
 use crate::platform::secrets::Secret;
-use crate::release::{Blocked, Profile, Protocol};
 use crate::timestamp::{Duration, Timestamp, MINUTE, SECOND};
+use moss_release::{Blocked, Profile, Protocol};
 
 const GIB: u64 = 1 << 30;
 const CAPS: &str = r#"<caps><limits max="100"/><searching>

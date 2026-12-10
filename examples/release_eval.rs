@@ -26,7 +26,7 @@ fn main() {
         .collect();
     let start = Instant::now();
     for n in &names {
-        std::hint::black_box(moss::release::parse(n));
+        std::hint::black_box(moss_release::parse(n));
     }
     let per = start.elapsed().as_nanos() / names.len().max(1) as u128;
     println!("{} names, {per} ns per name", names.len());

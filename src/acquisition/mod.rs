@@ -1,6 +1,6 @@
 //! Acquisition: finding, grabbing and importing releases. This module holds
 //! the parts with I/O (indexers, clients, the database); the rules that judge
-//! a release are pure and live in [`crate::release`]. Design:
+//! a release are pure and live in [`moss_release`]. Design:
 //! `docs/downloaders.md`.
 //!
 //! - [`activity`]: what the clients say about open grabs now.

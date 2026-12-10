@@ -44,11 +44,11 @@ use crate::admin::naming::plan;
 use crate::catalog::history::{self, Place};
 use crate::catalog::libraries::{can_delete_files, Busy, Invalidator};
 use crate::catalog::{Store as Catalog, KIND_MOVIES, KIND_SHOWS};
-use crate::naming::folder::plain_folder;
 use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid};
 use crate::platform::tasks::{
     self, Job, JobSpec, JobState, NewTask, Priority, Scheduler, Store as TaskStore, TaskFailure,
 };
+use moss_release::naming::folder::plain_folder;
 
 /// The scheduler job kind of a title move; its key is `series:<id>` or
 /// `movie:<id>`.
