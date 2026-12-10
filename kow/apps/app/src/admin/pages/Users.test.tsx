@@ -13,6 +13,9 @@ const person = (id: string, username: string, display_name: string, extra: Parti
   id, username, display_name, is_admin: false, disabled: false, created_at: '2026-03-18T18:02:00Z', updated_at: '2026-03-18T18:02:00Z', ...extra,
 })
 
+/** Accounts that an outside sign-in made, waiting for approval. Tests change it before the page loads. */
+let approvals: { user_id: string; username: string; display_name: string; email: string | null; provider_id: string; provider_label: string; requested_at: string }[] = []
+
 /** The server's admin routes, in memory, with the refusals the real ones make. */
 function fakeServer() {
   const roles = [
@@ -38,6 +41,12 @@ function fakeServer() {
     const method = init?.method ?? 'GET'
     const body = init?.body ? JSON.parse(String(init.body)) : {}
     if (path === '/api/v1/auth/me') return json(200, users[0])
+    if (path === '/api/v1/admin/sign-in-approvals') return json(200, { items: approvals })
+    const approval = path.match(/^\/api\/v1\/admin\/sign-in-approvals\/([^/]+?)(\/approve)?$/)
+    if (approval) {
+      approvals = approvals.filter((a) => a.user_id !== approval[1])
+      return new Response(null, { status: 204 })
+    }
     if (path === '/api/v1/admin/users' && method === 'GET') return json(200, { items: users, next_cursor: null })
     if (path === '/api/v1/admin/roles') return json(200, { items: roles })
     if (path === '/api/v1/libraries') return json(200, { items: [{ id: 'movies' }] })
@@ -73,6 +82,7 @@ function fakeServer() {
 
 beforeEach(() => {
   localStorage.clear()
+  approvals = []
   vi.stubGlobal('fetch', fakeServer())
 })
 afterEach(() => {
@@ -255,4 +265,65 @@ test("making someone an admin after an old sign-in asks Confirm it's you; Cancel
   await confirmItsMe()
   await waitFor(() => expect(within(rowOf('Linus')).getByText('Admin')).toBeTruthy())
   expect(state.guardedCalls).toEqual(['PATCH /api/v1/admin/users/u-linus', 'PATCH /api/v1/admin/users/u-linus', 'PATCH /api/v1/admin/users/u-linus'])
+})
+
+const waiting = (user_id: string, display_name: string) => ({
+  user_id, username: user_id.replace('u-', ''), display_name, email: `${user_id}@example.com`, provider_id: 'p1', provider_label: 'Pocket ID', requested_at: '2026-12-01T10:00:00Z',
+})
+
+test('no account waits for approval: no panel', async () => {
+  renderUsers()
+  await screen.findByText('Linus')
+  expect(screen.queryByRole('region', { name: 'Accounts waiting for approval' })).toBeNull()
+})
+
+test('accounts waiting for approval show above the table, oldest first, and Approve turns one on', async () => {
+  approvals = [waiting('u-kim', 'Kim'), waiting('u-lee', 'Lee')]
+  renderUsers()
+  const panel = await screen.findByRole('region', { name: 'Accounts waiting for approval' })
+  expect(within(panel).getAllByRole('listitem').map((li) => li.querySelector('strong')?.textContent)).toEqual(['Kim', 'Lee'])
+  expect(within(panel).getAllByText(/Pocket ID/)).toHaveLength(2)
+  expect(await screen.findByRole('link', { name: 'Users, 2 waiting for approval' })).toBeTruthy()
+  fireEvent.click(within(panel).getByRole('button', { name: 'Approve Kim' }))
+  expect(await screen.findByText('Approved Kim. They can sign in with Pocket ID now.')).toBeTruthy()
+  await waitFor(() => expect(within(panel).queryByText('Kim')).toBeNull())
+  expect(fetch).toHaveBeenCalledWith('/api/v1/admin/sign-in-approvals/u-kim/approve', expect.objectContaining({ method: 'POST' }))
+})
+
+test('Refuse asks first, then deletes the account', async () => {
+  approvals = [waiting('u-kim', 'Kim')]
+  renderUsers()
+  const panel = await screen.findByRole('region', { name: 'Accounts waiting for approval' })
+  fireEvent.click(within(panel).getByRole('button', { name: 'Refuse Kim' }))
+  const ask = (await screen.findByText('Refuse Kim?')).closest('[role="alertdialog"]') as HTMLElement
+  expect(fetch).not.toHaveBeenCalledWith('/api/v1/admin/sign-in-approvals/u-kim', expect.anything())
+  fireEvent.click(within(ask).getByRole('button', { name: 'Refuse' }))
+  expect(await screen.findByText('Refused Kim. The account is deleted.')).toBeTruthy()
+  expect(fetch).toHaveBeenCalledWith('/api/v1/admin/sign-in-approvals/u-kim', expect.objectContaining({ method: 'DELETE' }))
+})
+
+test('Refuse that needs a recent sign-in asks "Confirm it\'s you", then deletes the account', async () => {
+  approvals = [waiting('u-kim', 'Kim')]
+  const check = withRecentSignInCheck(fakeServer(), (_method, path) => path.startsWith('/api/v1/admin/sign-in-approvals/'))
+  vi.stubGlobal('fetch', check.fetch)
+  renderUsers()
+  const panel = await screen.findByRole('region', { name: 'Accounts waiting for approval' })
+  fireEvent.click(within(panel).getByRole('button', { name: 'Refuse Kim' }))
+  const ask = (await screen.findByText('Refuse Kim?')).closest('[role="alertdialog"]') as HTMLElement
+  fireEvent.click(within(ask).getByRole('button', { name: 'Refuse' }))
+  await confirmItsMe()
+  expect(await screen.findByText('Refused Kim. The account is deleted.')).toBeTruthy()
+  expect(check.state.guardedCalls).toEqual(['DELETE /api/v1/admin/sign-in-approvals/u-kim', 'DELETE /api/v1/admin/sign-in-approvals/u-kim'])
+})
+
+test('Approve that needs a recent sign-in asks "Confirm it\'s you", then approves', async () => {
+  approvals = [waiting('u-kim', 'Kim')]
+  const check = withRecentSignInCheck(fakeServer(), (_method, path) => path.startsWith('/api/v1/admin/sign-in-approvals/'))
+  vi.stubGlobal('fetch', check.fetch)
+  renderUsers()
+  const panel = await screen.findByRole('region', { name: 'Accounts waiting for approval' })
+  fireEvent.click(within(panel).getByRole('button', { name: 'Approve Kim' }))
+  await confirmItsMe()
+  expect(await screen.findByText('Approved Kim. They can sign in with Pocket ID now.')).toBeTruthy()
+  expect(check.state.guardedCalls).toEqual(['POST /api/v1/admin/sign-in-approvals/u-kim/approve', 'POST /api/v1/admin/sign-in-approvals/u-kim/approve'])
 })

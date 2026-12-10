@@ -20,6 +20,8 @@
 .auth-form .btn { width: 100%; }
 .auth-form .btn svg { width: 18px; height: 18px; flex: none; }
 .auth-form .btn[disabled] { opacity: 0.6; cursor: progress; }
+/* The outside sign-in buttons sit under the other ways to sign in, after a hairline. */
+.auth-providers { padding-top: 16px; border-top: 1px solid var(--surface-line); }
 .auth-hint { color: var(--faint); font-size: var(--fs-xs); font-weight: 400; }
 .auth-foot { color: var(--muted); font-size: var(--fs-sm); text-align: center; }
 .auth-link { padding: 4px; border: 0; background: none; color: var(--muted); font: inherit; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; transition: color var(--dur-fast) var(--ease-soft); }

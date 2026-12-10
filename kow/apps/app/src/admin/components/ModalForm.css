@@ -29,19 +29,22 @@
   .mform-hint { margin-top: -2px; color: var(--faint); font-size: var(--fs-xs); line-height: 18px; }
   .mform-error { color: var(--pill-negative-ink); font-size: var(--fs-sm); line-height: 20px; }
 
-  .mform-field :is(input, select) { width: 100%; min-width: 0; height: var(--field-h); padding: 0 14px; border: 1px solid var(--control); border-radius: var(--radius-item); background: var(--well); color: var(--text); font: inherit; font-size: var(--fs-md); transition: border-color var(--dur-fast) var(--ease-soft), box-shadow var(--dur-fast) var(--ease-soft); }
-  .mform-field :is(input, select):hover:not(:disabled) { border-color: var(--glass-edge-hover); }
+  .mform-field :is(input, select, textarea) { width: 100%; min-width: 0; height: var(--field-h); padding: 0 14px; border: 1px solid var(--control); border-radius: var(--radius-item); background: var(--well); color: var(--text); font: inherit; font-size: var(--fs-md); transition: border-color var(--dur-fast) var(--ease-soft), box-shadow var(--dur-fast) var(--ease-soft); }
+  .mform-field :is(input, select, textarea):hover:not(:disabled) { border-color: var(--glass-edge-hover); }
   .mform-field :is(input, select):disabled { color: var(--faint); border-style: dashed; cursor: default; }
   .mform-field:has(> :is(input, select):disabled) > label { color: var(--faint); }
-  .mform-field input:focus-visible { outline: 0; border-color: var(--glass-edge); box-shadow: 0 0 0 2px var(--text); }
+  .mform-field input:focus-visible, .mform-field textarea:focus-visible { outline: 0; border-color: var(--glass-edge); box-shadow: 0 0 0 2px var(--text); }
   .mform-field select:focus-visible:where([data-input-mode="keyboard"] *) { outline: 0; border-color: var(--glass-edge); box-shadow: 0 0 0 2px var(--text); }
-  .mform-field :is(input, select)[aria-invalid="true"] { border-color: var(--pill-negative-ink); }
-  .mform-field input::placeholder { color: var(--faint); }
+  .mform-field :is(input, select, textarea)[aria-invalid="true"] { border-color: var(--pill-negative-ink); }
+  .mform-field :is(input, textarea)::placeholder { color: var(--faint); }
   /* The native select keeps its keyboard and picker; only its arrow is ours, drawn in the text colour. */
   .mform-field select { appearance: none; padding-right: 38px; cursor: pointer;
     background-image: linear-gradient(45deg, transparent 50%, currentColor 50%), linear-gradient(135deg, currentColor 50%, transparent 50%);
     background-position: right 19px center, right 14px center; background-size: 5px 5px, 5px 5px; background-repeat: no-repeat; }
   .mform-field input[type="number"] { font-variant-numeric: tabular-nums; }
+  /* A text area grows downward only. `data-mono` sets it in the monospace font (a certificate, a key). */
+  .mform-field textarea { height: auto; min-height: calc(var(--field-h) * 2); padding: 10px 14px; line-height: 20px; resize: vertical; }
+  .mform-field textarea[data-mono] { font-family: var(--mono); font-size: var(--fs-sm); }
   /* A stacked FormRow in a dialog form gets the same field box, so every field in the dialog matches. */
   .mform .form-row--stacked .form-row-body > .menu-wrap { width: 100%; }
   .mform .form-row--stacked .form-row-body > input, .mform .form-row--stacked .form-row-body > .menu-wrap > .kow-select { width: 100%; height: var(--field-h); padding-left: 14px; border: 1px solid var(--control); border-radius: var(--radius-item); background: var(--well); color: var(--text); font-size: var(--fs-md); }

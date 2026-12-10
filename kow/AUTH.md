@@ -35,6 +35,26 @@ of the same moss endpoints; they share one implementation, `@kow/shared`, and on
   is the part after the `#`, so a signed-out visit to `#/admin/jobs/7` signs in and returns there.
 - The cookie is `SameSite=Lax`, so it is not sent if `apiBase` in `config.json` points at another site.
 
+## Outside sign-in (Pocket ID, Authelia, Authentik)
+
+- **Buttons.** The sign-in page shows "Sign in with <label>" for each provider in `signin.providers` of
+  `GET /api/v1/server`, in that order, under the other ways to sign in. No providers: no buttons.
+- **Start.** A click posts `{next}` to `POST /api/v1/auth/external/{id}/start` and sends the whole page to
+  `redirect_to` (`leaveForProvider`: http or https only). A refused start shows its text (`startErrorText`) and the
+  page stays. `signin_provider_off` and `not_found` ask moss again for the buttons.
+- **Return.** moss sets the `moss_session` cookie and loads `/app/#<next>` again. That is a new page load, so the boot
+  call to `GET /api/v1/auth/me` finds the session. Nothing else is needed.
+- **Refusal.** moss loads `/app/#/login?signin_error=<code>&provider=<id>`. The page shows `callbackErrorText(code,
+  label)` until the person does something. The page reads the code once and
+  removes `signin_error` and `provider` from the address (replace), so a reload does not show it again. A link that fails comes back to `/preferences/security?link_error=<code>`.
+- **Linking.** Sign-in & security (`apps/app/src/preferences/LinkedAccounts.tsx`) lists the linked accounts and has
+  "Link <label> account" for each provider that is on and not linked yet. Link posts to
+  `POST /api/v1/me/sign-in-links/{provider_id}/start` and sends the page to `redirect_to`. 403
+  `recent_sign_in_required` opens the shared `ConfirmItsYou`, then starts again once. moss returns to
+  `/preferences/security?linked=<id>` (a toast) or `?link_error=<code>` (an error line). The page then drops these
+  from the address. Unlink answers 409 `last_sign_in_method` for the last way in. kow never matches accounts by email.
+- Code: `packages/shared/src/api/externalSignIn.ts`.
+
 ## First run
 
 A server with no accounts has nobody to sign in. `GET /api/v1/auth/setup` answers `{needs_setup}`; while it is

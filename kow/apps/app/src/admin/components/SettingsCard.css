@@ -19,6 +19,9 @@ li.settings-card:has(.settings-card-open:focus-visible:where([data-input-mode="k
 .settings-card-segment + .settings-card-segment::before { content: '·'; margin: 0 6px; color: var(--faint); }
 .settings-card-segment strong { color: var(--text); font-weight: 500; white-space: nowrap; }
 
+/* A list of cards outside the Acquisition pages (Settings → Sign-in providers): as many columns of 260px or more as fit. */
+ul.settings-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; align-items: stretch; margin: 0; padding: 0; list-style: none; }
+ul.settings-cards > li { display: grid; }
 .settings-card-add-cell { display: grid; list-style: none; }
 .settings-card-add { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; border-style: dashed; color: var(--muted); font-size: var(--fs-md); cursor: pointer; }
 .settings-card-add svg { width: 18px; height: 18px; }
@@ -41,5 +44,6 @@ li.settings-card:has(.settings-card-open:focus-visible:where([data-input-mode="k
 .card-chip-tip:hover > .card-tip, .card-chip-tip:focus-visible:where([data-input-mode="keyboard"] *) > .card-tip { display: flex; }
 .card-more { padding: 1px 7px; border: 0; border-radius: 4px; background: none; color: var(--muted); font: inherit; font-size: var(--fs-xs); line-height: 20px; text-decoration: underline; cursor: pointer; }
 .card-more:hover { color: var(--text); }
+.settings-card-error { color: var(--pill-warning-ink); font-size: var(--fs-sm); }
 .card-empty { color: var(--faint); font-size: var(--fs-sm); }
 }

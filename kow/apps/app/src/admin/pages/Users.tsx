@@ -14,6 +14,7 @@ import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
 import { ADMIN_TABLES } from '../storageKeys'
 import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
 import { UserDrawer } from './UserDrawer'
+import { SignInApprovals } from './SignInApprovals'
 import { USER_COLUMNS, UsersTable } from './UsersTable'
 import {
   FILTER_LABEL,
@@ -169,6 +170,8 @@ export function Users() {
           </Menu>
         </ToolGroup>
       </Toolbar>
+
+      <SignInApprovals />
 
       {loading ? (
         table([], true)

@@ -108,6 +108,24 @@ pages .strm export, WebDAV and Local mount) use one set of parts from `packages/
 - These preferences live in this browser only: `localStorage` under `kow.prefs`, handled by
   `apps/app/src/admin/prefs.ts`; the Advanced switch is under `kow.settings.advanced`.
 
+### Sign-in providers (Settings → Sign-in)
+
+The Sign-in tab ends with a **Sign-in providers** section (`pages/SignInProviders.tsx`): the outside OpenID Connect
+providers (Pocket ID, Authelia, Authentik) as `SettingsCard`s in a `ul.settings-cards` grid, in button order, then an
+`AddCard`. A card shows On or Off, the issuer host, the new-account rule, the linked accounts, the accounts that wait
+for approval, and the last check failure in plain words. With no public URL a warning links to that setting.
+
+- The dialog (`components/SignInProviderModal.tsx`) is a centred `Drawer variant="modal"` with `ModalForm` groups:
+  Provider (label, issuer, On), Client (redirect URI with Copy, client ID, write-only client secret, scopes), New
+  accounts (Refuse, Wait for approval, Allow all, and roles for the accounts it makes), Connection security (Allow
+  plain http with its warning, CA certificate). A new provider is saved off first. The dialog then stays open on it,
+  so the redirect URI can be copied. Test connection uses the saved settings.
+- Refusals: `invalid_provider_field` on `details.field`, `provider_label_taken` on the label, `issuer_taken` and
+  `issuer_has_links` on the issuer, `public_url_required` and `signin_provider_unreachable` (with `details.class` in
+  words, `unreachableText`) above the buttons. Delete answers 409 `provider_has_dependents`: a second confirm offers
+  "Remove links too" (`?dependents=remove`).
+- Pure logic is in `signInProvidersModel.ts`.
+
 ### Time and schedule inputs
 
 - A `duration` setting uses `DurationInput` (a whole number and a unit). A `schedule` setting, and a
@@ -394,7 +412,13 @@ people carry a warning "No access" pill (`.pill.warn`, in `ListPage.css`).
 - **Drawer (`UserDrawer.tsx`):** one form for add and edit. Rules sit beside their field and are tied with
   `aria-describedby`; moss's refusals (`username_taken`, `invalid_user`, `last_admin`) show beside the field
   they name via `refusalFor` in `usersModel.ts`, which branches on `error.code`. An edit ends with a Disable
-  section that says what it does.
+  section that says what it does. An edit also lists the person's linked outside accounts (`UserSignInLinks.tsx`: provider,
+  account, linked, last used) with an admin Unlink after a confirm. moss does no last-method check there, so the
+  confirm says to give a sign-in link if it was their only way in.
+- **Accounts waiting for approval** (`SignInApprovals.tsx`): a provider set to "Wait for approval" makes a locked
+  account at a first outside sign-in. A panel above the table lists them, oldest first, with Approve and Refuse.
+  Refuse deletes the account (it was never used) after a confirm. The panel is absent when nobody waits. The Users
+  item in the side rail shows the count as a badge (`badge: 'approvals'`, the same query: asked once, and every 30 s only while the server info lists a provider).
 - **Phone:** the shared card layout, four lines: name and menu, username, last seen, access and status.
   Created leaves the card and stays in table settings.
 - **Not built yet:** the Roles tab (roles, member counts, the libraries each unlocks; `Tabs` with a `?tab=`
@@ -490,7 +514,10 @@ Login follows moss's `signin.methods` (`GET /api/v1/server`): with passkeys and 
 button, password button), and the password form has "Other ways to sign in" in the footer to go back. Passwords only:
 the form at once. Passkeys only: the passkey button and "No passkey? Ask your admin for a sign-in link." Passkeys only
 in a browser with no passkeys: a message and no button. The title is "Sign in to <server name>"; with no name it ends in the logo's "kownip." (`KownipName`). Passkey
-autofill runs on the password form only. The behaviour contract (gate, `next`, 401 handling) is in `AUTH.md`.
+autofill runs on the password form only. Outside sign-in providers (`signin.providers`) add one "Sign in with <label>"
+button each, in a group under the other ways to sign in, after a hairline (`.auth-providers`). A passkey-only server
+in a browser with no passkeys still shows them. A refused outside sign-in (`?signin_error=`) is the page's one error
+line. The behaviour contract (gate, `next`, 401 handling) is in `AUTH.md`.
 
 ## Dashboard
 
@@ -576,7 +603,7 @@ tooltip shows while it is narrow (persisted as `kow.rail`).
   most people leave alone, and a grid of `columns` (2 by default) that drops to one column when the group is under
   480px wide (a container query). `Field` puts the label above the control and ties the hint and error to it
   (`aria-describedby`, `aria-invalid`); `wide` spans every column. `ToggleList` and `ToggleRow` are on/off settings as one
-  inset list (`Switch` with its `hint`). `FactList` and `FactRow` show values that cannot change in the dialog (a kind or
+  inset list (`Switch` with its `hint`). A `textarea` in a `Field` gets the field box; `data-mono` sets it in the monospace font (a PEM certificate). `FactList` and `FactRow` show values that cannot change in the dialog (a kind or
   root path fixed at creation) as the same inset list, a `dl` with the name before each value. Use them in place of a
   read-only input. `path` sets a file path in the monospace font, and it wraps only after a slash. `FormNotice` is a status line (positive, negative, warning); in the footer it
   takes a row above the buttons. A `FormRow` with `stacked` (label above) fits in a group and gets the same field box;
@@ -585,8 +612,8 @@ tooltip shows while it is narrow (persisted as `kow.rail`).
 - Changes that need a recent sign-in: moss answers 403 `recent_sign_in_required` and writes nothing. In admin, make
   the mutation with `useGuardedMutation` (`admin/api/recentSignIn.tsx`), not `useMutation`. It shows the shared
   `ConfirmItsYou` dialog, and after a confirm it sends the same request once more. If the person cancels, the mutation
-  goes back to idle and no callback runs, so the form keeps its values. Users, sign-in links, access keys, settings, and
-  apps and their secrets use it.
+  goes back to idle and no callback runs, so the form keeps its values. Users, sign-in links, access keys, settings,
+  apps and their secrets, sign-in providers, approving and refusing a waiting account, and an admin unlink use it.
 - A list page's root takes `list-page`; its shared rules (states, banner, drawer facts and
   stats, pills, progress cells) live in `components/ListPage.css`, so a new page imports
   nothing from `Libraries.css`.

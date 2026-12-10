@@ -14,6 +14,7 @@ import { SegmentLibraryScopes } from './SegmentScopes'
 import { AREAS, areaOf, JOBS_AREAS, LIBRARY_AREAS, OTHER_PAGE_AREAS, keyShownFor, PLAYBACK_AREAS, SEGMENTS_AREAS, type SettingArea, isAdvanced, settingLabel, settingsKey } from './settingsModel'
 import { SettingsGeneral } from './SettingsGeneral'
 import { SignInStatus } from './SignInStatus'
+import { SignInProviders } from './SignInProviders'
 import { HardwareAdvice } from './HardwareAdvice'
 import { MetadataServerRow } from './MetadataServerRow'
 import { HttpsStatus } from './HttpsStatus'
@@ -278,6 +279,9 @@ function SettingsPage({ title, areas, library = false, titleAction, gearPage }: 
   }
 
   const untrustedProxy = settingsQ.data?.untrusted_proxy
+  // Outside sign-in needs the public URL. A server that does not list the setting is not warned about.
+  const publicUrl = items?.find((s) => settingsKey(s.key) === 'KOWNIP_SERVER_PUBLIC_URL')
+  const publicUrlSet = !publicUrl || String(publicUrl.value ?? '').trim() !== ''
   // Only the keys of the chosen metadata server are offered; Hybrid offers both.
   const provider = String(items?.find(isProvider)?.value ?? 'tmdb')
 
@@ -335,6 +339,11 @@ function SettingsPage({ title, areas, library = false, titleAction, gearPage }: 
             ) : rowsPanel(open.rows.filter((r) =>
               !(open.id === 'playback' && (isTracks(r) || isResume(r))) && !(open.id === 'segments' && isCommunity(r))
             ))}
+          </SettingsSection>
+        )}
+        {open.id === 'signin' && (
+          <SettingsSection title="Sign-in providers" about="People can sign in with an account at a provider of your own, such as Pocket ID, Authelia or Authentik. The buttons show on the sign-in page in this order. People link their account in Sign-in & security while they are signed in.">
+            <SignInProviders publicUrlSet={publicUrlSet} />
           </SettingsSection>
         )}
         {open.id === 'playback' && open.rows.some(isTracks) && (
