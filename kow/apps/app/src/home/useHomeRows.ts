@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { librariesQuery, type components } from '@kow/shared'
 import type { Title } from './model'
@@ -6,7 +6,7 @@ import { readHomeCopy } from './homeCopy'
 import { loadLibraryTitles, type Library } from '../queries/libraries'
 import { homeCollectionsQuery, loadRow } from '../queries/rows'
 import { continueQuery } from '../queries/titles'
-import { loadItem, loadSeries, type ContinueItem } from '../queries/titleCalls'
+import type { ContinueItem } from '../queries/titleCalls'
 
 /** The moss rows Home shows, in order: the row id is the endpoint's, the name is what the shelf says. */
 export const HOME_ROWS = [
@@ -105,47 +105,35 @@ export async function fetchDeferredRow(row: DeferredRow, priority: RequestPriori
   return page.items.slice(0, 8).map(toCard)
 }
 
-/** One continue-watching entry as a Home card. moss's entry names a movie or an episode and nothing more, so the title
-    is looked up: a movie is its own card; an episode becomes its series, at that episode. */
-async function resumeCard(c: ContinueItem, priority: RequestPriority): Promise<Title> {
+/** One continue-watching entry as a Home card, from moss's entry alone: a movie is its own card; an episode becomes its
+    series, at that episode. */
+export function resumeCard(c: ContinueItem): Title {
   const pos = c.duration_ms > 0 ? Math.min(1, c.position_ms / c.duration_ms) : 0
   const minutes = Math.max(1, Math.round((c.duration_ms - c.position_ms) / 60_000))
-  const resume = (label: string) => ({ label, pos, left: `${minutes} min left` })
-  const base = (t: { id: string; library_id: string; title: string; year?: number; genres?: string[]; poster_url?: string }, kind: Title['kind'], still?: string) => {
-    const hue = hueOf(t.title)
-    const genres = t.genres ?? []
-    return { id: t.id, title: t.title, year: t.year ?? 0, kind, genres, hue, meta: genres.slice(0, 2).join(', '), poster: still ?? t.poster_url, playId: c.item_id }
+  const episode = c.kind === 'episode'
+  const label = episode ? `${c.season_number ? `S${c.season_number} ` : ''}E${c.episode_number ?? ''}` : ''
+  return {
+    id: episode && c.series_id ? c.series_id : c.item_id,
+    title: c.title,
+    year: c.year,
+    kind: episode ? 'series' : 'movie',
+    genres: c.genres,
+    hue: hueOf(c.title),
+    meta: c.genres.slice(0, 2).join(', '),
+    // The row is landscape and shows where the user is, so it takes the episode's still (a movie's backdrop) over the poster.
+    poster: (episode ? c.still_url ?? c.backdrop_url : c.backdrop_url) ?? c.poster_url,
+    playId: c.item_id,
+    resume: { label, pos, left: `${minutes} min left` },
+    heroArt: { backdrop: c.backdrop_url, logo: c.logo_url },
   }
-  const item = await loadItem(c.item_id, priority)
-  // The row is landscape and shows where the user is, so it takes the episode's still (a movie's backdrop) over the series poster.
-  if (item.kind === 'movie') return { ...base(item.movie, 'movie', item.movie.backdrop_url), resume: resume('') }
-  const { episode } = item
-  const series = await loadSeries(episode.series_id, priority)
-  const season = series.seasons.find((x) => x.id === episode.season_id)?.number
-  return { ...base(series, 'series', episode.thumb_url ?? series.backdrop_url), resume: resume(`${season ? `S${season} ` : ''}E${episode.number}`) }
 }
 
-export const CONTINUE_CARD_KEY = 'continue-watching-card'
-export const continueCardKey = (entry: ContinueItem) => [CONTINUE_CARD_KEY, entry.item_id, entry.position_ms, entry.duration_ms] as const
-
-type Slot = { id: string; title?: Title; pending: boolean }
-
-/** The list determines row existence; each entry resolves independently and keeps its original position. Until moss has
-    answered for the whole list and every card, the cards of the saved copy stand in (marked `saved`); the answer then
-    replaces them all at once, so a finished or removed entry leaves without a card flashing in its place. */
-export function useContinueWatching(scope: string): { items: Title[]; slots: Slot[]; ready: boolean; listReady: boolean } {
+/** Continue watching from moss's one list. Until it answers, the cards of the saved copy stand in (marked `saved`); the
+    answer then replaces them all at once, so a finished or removed entry leaves without a card flashing in its place. */
+export function useContinueWatching(scope: string): { items: Title[]; ready: boolean } {
   const [saved] = useState(() => readHomeCopy(scope)?.continue?.map((t): Title => ({ ...t, saved: true })))
   const list = useQuery(continueQuery())
-  const entries = list.data?.items ?? []
-  const results = useQueries({ queries: entries.map((entry, index) => ({
-    queryKey: continueCardKey(entry),
-    queryFn: () => resumeCard(entry, index === 0 ? 'high' : 'auto'),
-  })) })
-  const slots = entries.map((entry, index) => ({ id: entry.item_id, title: results[index]?.data, pending: results[index]?.isPending ?? true }))
-  const items = slots.flatMap((slot) => slot.title ? [slot.title] : [])
-  // Do not choose a later entry as hero while an earlier one is still resolving.
-  const firstAvailable = slots.findIndex((slot) => slot.title || slot.pending)
-  const ready = !list.isPending && (firstAvailable < 0 || !slots[firstAvailable]?.pending)
-  if (saved && (list.isPending || slots.some((slot) => slot.pending))) return { items: saved, slots: saved.map((t) => ({ id: t.playId ?? t.id, title: t, pending: false })), ready: true, listReady: true }
-  return { items, slots, ready, listReady: !list.isPending }
+  const items = useMemo(() => (list.data?.items ?? []).map(resumeCard), [list.data])
+  if (saved && list.isPending) return { items: saved, ready: true }
+  return { items, ready: !list.isPending }
 }

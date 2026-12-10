@@ -15,6 +15,9 @@ export interface Title {
   /** For a continue-watching card: the item to play (the movie, or the episode it is on). */
   playId?: string
   resume?: { label: string; pos: number; left: string }
+  /** For a continue-watching card: the backdrop and the clear art from moss's entry, so the hero reads no title detail
+      for it. A title without it asks moss for its detail. */
+  heroArt?: { backdrop?: string; logo?: string }
   /** Set on a card that came from the saved copy of Home. What it says (the item, the place, the time left) is from the
       last visit: Play asks moss again before it plays. */
   saved?: boolean

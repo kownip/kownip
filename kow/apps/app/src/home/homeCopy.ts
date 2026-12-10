@@ -38,6 +38,7 @@ const isTitle = (v: unknown): v is Title => isRecord(v) && typeof v.id === 'stri
   && (v.kind === 'movie' || v.kind === 'series') && Array.isArray(v.genres) && v.genres.every((g) => typeof g === 'string') && typeof v.hue === 'number'
   && typeof v.meta === 'string' && (v.poster === undefined || typeof v.poster === 'string') && (v.playable === undefined || typeof v.playable === 'boolean')
   && (v.playId === undefined || typeof v.playId === 'string') && (v.resume === undefined || (isRecord(v.resume) && typeof v.resume.label === 'string' && typeof v.resume.pos === 'number' && typeof v.resume.left === 'string'))
+  && (v.heroArt === undefined || (isRecord(v.heroArt) && optional(v.heroArt.backdrop) && optional(v.heroArt.logo)))
 const isShelf = (v: unknown): v is DeferredRow => isRecord(v) && typeof v.id === 'string' && typeof v.name === 'string'
   && (v.kind === 'library' || v.kind === 'collection') && (v.to === undefined || typeof v.to === 'string')
 

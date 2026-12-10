@@ -228,11 +228,9 @@ export function DeferredShelf({ row, scope }: { row: DeferredRow; scope: string 
   </div>
 }
 
-export function ContinueShelf({ slots, preview, featured }: { slots: { id: string; title?: Title; pending: boolean }[]; preview: Preview; featured?: Title }) {
+export function ContinueShelf({ items, preview, featured }: { items: Title[]; preview: Preview; featured?: Title }) {
   return <section className="hm-shelf"><h2>Continue watching</h2><div className="hm-row" data-hero-row={featured ? true : undefined}>
-    {slots.map((slot) => slot.title
-      ? <Card key={slot.id} t={slot.title} wide preview={preview} reveal fade shelf="Continue watching" heroCurrent={slot.title.id === featured?.id && slot.title.kind === featured.kind} />
-      : slot.pending ? <LoadingCard key={slot.id} wide /> : null)}
+    {items.map((t) => <Card key={t.playId ?? t.id} t={t} wide preview={preview} reveal fade shelf="Continue watching" heroCurrent={t.id === featured?.id && t.kind === featured.kind} />)}
   </div></section>
 }
 

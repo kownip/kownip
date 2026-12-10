@@ -71,13 +71,14 @@ async function home(withPlayer = false, continueGate?: Promise<void>, backdrop =
     if (path.includes('/warm?')) return new Response(null, { status: 202 })
     // Continue watching: an episode of Ashfall Tapes (S2 E4) and the movie Saltmarsh.
     if (path.includes('/api/v1/continue-watching')) { await continueGate; return json({ items: [
-      { item_id: 'e1', kind: 'episode', series_id: 't1', season_number: 2, episode_number: 4, title: 'Ep four', year: 2024, position_ms: 600_000, duration_ms: 2_400_000, updated_at: '2026-11-04T00:00:00Z', next_episode: null },
-      { item_id: 't2', kind: 'movie', series_id: null, season_number: null, episode_number: null, title: 'Saltmarsh', year: 2023, position_ms: 1_000_000, duration_ms: 6_800_000, updated_at: '2026-11-03T00:00:00Z', next_episode: null },
+      { item_id: 'e1', kind: 'episode', series_id: 't1', season_number: 2, episode_number: 4, title: 'Ashfall Tapes', year: 2024, library_id: 'l1', genres: ['Drama'], poster_url: '/api/v1/images/t1', ...(initialBackdrop ? { backdrop_url: '/api/v1/images/initial' } : {}), position_ms: 600_000, duration_ms: 2_400_000, updated_at: '2026-11-04T00:00:00Z', next_episode: null, next_missing: null },
+      { item_id: 't2', kind: 'movie', series_id: null, season_number: null, episode_number: null, title: 'Saltmarsh', year: 2023, library_id: 'l1', genres: ['Thriller'], poster_url: '/api/v1/images/t2', ...(backdrop ? { backdrop_url: '/api/v1/images/backdrop' } : {}), ...(withLogo ? { logo_url: '/api/v1/images/logo' } : {}), position_ms: 1_000_000, duration_ms: 6_800_000, updated_at: '2026-11-03T00:00:00Z', next_episode: null, next_missing: null },
     ].filter((entry) => !gone.has(entry.item_id === 'e1' ? 't1' : entry.item_id)) }) }
     if (path.includes('/api/v1/movies/e1')) return new Response(JSON.stringify({ error: { code: 'not_found', message: 'no such movie' } }), { status: 404 })
     if (path.includes('/api/v1/movies/t2')) { await laterCardGate; return json({ id: 't2', library_id: 'l1', title: 'Saltmarsh', year: 2023, genres: ['Thriller'], overview: 'A long synopsis.', ratings: [], files: [], keywords: [], production_companies: [], production_countries: [], spoken_languages: [], poster_url: '/api/v1/images/t2', ...(backdrop ? { backdrop_url: '/api/v1/images/backdrop' } : {}), ...(withLogo ? { logo_url: '/api/v1/images/logo' } : {}) }) }
     if (path.includes('/api/v1/episodes/e1')) return json({ id: 'e1', series_id: 't1', season_id: 't1-s2', number: 4, files: [] })
     if (path.endsWith('/api/v1/series/t1')) { await heroGate; return json(seriesAnswer({ overview: 'A box of tapes turns up in the ash.', genres: ['Drama'], ...(initialBackdrop ? { backdrop_url: '/api/v1/images/initial' } : {}) })) }
+    if (path.endsWith('/api/v1/series/series1')) return json(seriesAnswer({ id: 'series1', title: 'A series with a poster' }))
     if (path.includes('/acquisition')) return json({ items: [] })
     const fixture = seriesFixtureAnswer(path)
     if (fixture) return fixture
@@ -286,8 +287,6 @@ test('prioritizes Continue watching and hero requests over lower rows', async ()
   const calls = vi.mocked(fetch).mock.calls
   const priority = (path: string) => calls.find(([url]) => String(url).includes(path))?.[1]?.priority
   expect(priority('/api/v1/continue-watching')).toBe('high')
-  expect(priority('/api/v1/movies/e1')).toBe('high')
-  expect(priority('/api/v1/series/t1')).toBe('high')
   expect(priority('/api/v1/rows/just_added')).toBe('low')
 })
 
@@ -378,20 +377,31 @@ test('preloads first-row clear art and backdrops at low priority', async () => {
   })
 })
 
-test('shows the first continue-watching card and hero while a later card is loading', async () => {
-  let release!: () => void
-  const gate = new Promise<void>((resolve) => { release = resolve })
-  const shelf = await home(false, undefined, false, false, false, gate)
+test('Continue watching and its hero come from the one list: no title, episode or series reads', async () => {
+  class LoadedImage {
+    onload: (() => void) | null = null
+    onerror: (() => void) | null = null
+    fetchPriority = ''
+    decode() { return Promise.resolve() }
+    set src(_: string) { queueMicrotask(() => this.onload?.()) }
+  }
+  vi.stubGlobal('Image', LoadedImage)
+  const shelf = await home(false, undefined, true, false, false, undefined, true)
   const hero = await screen.findByRole('region', { name: /Resume.*Ashfall Tapes/i })
-  expect(hero).toBeInTheDocument()
   expect(shelf('Continue watching').getByRole('button', { name: /^Ashfall Tapes/ })).toBeInTheDocument()
-  expect(shelf('Continue watching').queryByRole('button', { name: /^Saltmarsh/ })).not.toBeInTheDocument()
-  const pending = shelf('Continue watching').getByRole('heading', { name: 'Continue watching' }).parentElement!.querySelector('.hm-card[aria-hidden="true"]')!
-  expect(pending.querySelector('.hm-art[data-material="tile"] .hm-image-loading.sk')).toBeInTheDocument()
-  expect(pending.querySelectorAll('.hm-cap .sk')).toHaveLength(2)
-  await act(async () => { release() })
-  expect(await shelf('Continue watching').findByRole('button', { name: /^Saltmarsh/ })).toBeInTheDocument()
-})
+  expect(shelf('Continue watching').getByRole('button', { name: /^Saltmarsh/ })).toBeInTheDocument()
+  expect(shelf('Continue watching').getByText(/S2 E4/)).toBeInTheDocument()
+  expect(within(hero).getByText('S2 E4 · 2024 · Drama')).toBeInTheDocument()
+  // Step to the movie: its backdrop and clear art are the ones in the list.
+  fireEvent.click(within(hero).getByRole('button', { name: 'Next: Saltmarsh' }))
+  const movie = await screen.findByRole('region', { name: /Resume.*Saltmarsh/i })
+  await waitFor(() => expect((movie.querySelector('.hero-fill > .hero-picture') as HTMLElement).style.background).toContain('/images/backdrop'))
+  // Past the hero's background preload (1.5 s, then idle).
+  await new Promise((resolve) => setTimeout(resolve, 2000))
+  const gets = fetched.filter((call) => call.startsWith('GET ')).map((call) => call.replace(/^GET (https?:\/\/[^/]+)?/, ''))
+  expect(gets.filter((path) => /\/api\/v1\/(movies|series|episodes)\//.test(path))).toEqual([])
+  expect(gets.filter((path) => path.startsWith('/api/v1/continue-watching'))).toHaveLength(1)
+}, 10_000)
 
 test('shows a skeleton of the hero and a shelf until Home has loaded', async () => {
   let release!: () => void
@@ -1429,12 +1439,22 @@ test('at phone width the hero has no arrows and shows a page indicator; the phon
   expect(screen.getByRole('link', { name: 'kownip home' })).toBeInTheDocument()
 })
 
-test('at phone width the hero Resume button has a dot before the episode, and a tap opens the whole overview', async () => {
+test('at phone width the hero Resume button has a dot before the episode, and a resumed title shows no overview', async () => {
   phoneWidth()
   await home()
   const hero = await screen.findByRole('region', { name: /Resume/ })
   const page = await waitFor(() => { const el = hero.querySelector<HTMLElement>('.ph-page[data-current]'); expect(el).not.toBeNull(); return el! })
   expect(within(page).getByRole('button', { name: /^Resume · \S/ })).toBeInTheDocument()
+  // Continue watching draws from its list alone, and the list has no overview.
+  expect(page.querySelector('.ph-lede')).toBeNull()
+})
+
+test('at phone width a tap on the overview of a featured title opens the whole text', async () => {
+  phoneWidth()
+  gone.add('t1').add('t2')
+  await home(false, undefined, false, false, false, undefined, false, true)
+  const hero = await screen.findByRole('region', { name: 'Featured A series with a poster' })
+  const page = await waitFor(() => { const el = hero.querySelector<HTMLElement>('.ph-page[data-current]'); expect(el).not.toBeNull(); return el! })
   const lede = await waitFor(() => { const el = page.querySelector<HTMLButtonElement>('.ph-lede'); expect(el).not.toBeNull(); return el! })
   expect(lede).toHaveAttribute('aria-expanded', 'false')
   fireEvent.click(lede)
@@ -1632,14 +1652,9 @@ test('a card that moss no longer lists leaves with the answer, and the hero foll
   const shelf = await home(false, gate)
   expect(await screen.findByRole('region', { name: 'Resume Finished Show' })).toBeInTheDocument()
   expect(shelf('Continue watching').getAllByText('Finished Show').length).toBeGreaterThan(0)
-  let openCards!: () => void
-  heroGate = new Promise((resolve) => { openCards = resolve }) // the cards of moss's list need the series
   open()
-  await waitFor(() => expect(fetched.some((call) => call.includes('/api/v1/continue-watching'))).toBe(true))
-  await new Promise((resolve) => setTimeout(resolve, 100))
-  expect(shelf('Continue watching').getAllByText('Finished Show').length).toBeGreaterThan(0) // the list has answered, its cards have not: no half-replaced row
-  openCards()
   await waitFor(() => expect(shelf('Continue watching').queryAllByText('Finished Show')).toEqual([]))
   expect(await screen.findByRole('region', { name: 'Resume Ashfall Tapes' })).toBeInTheDocument()
   expect(screen.queryByRole('region', { name: 'Resume Finished Show' })).toBeNull()
 })
+

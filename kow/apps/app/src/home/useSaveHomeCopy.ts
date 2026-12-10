@@ -3,7 +3,7 @@ import { useQueryClient, type QueryClient, type QueryKey } from '@tanstack/react
 import { librariesQuery } from '@kow/shared'
 import { MAX_ROW, type Title } from './model'
 import { saveHomeCopy, type HomeCopy, type SavedHero } from './homeCopy'
-import { CONTINUE_CARD_KEY, DEFERRED_ROW_KEY, HOME_ROWS, continueCardKey, deferredRowKey, shelvesOf } from './useHomeRows'
+import { DEFERRED_ROW_KEY, HOME_ROWS, deferredRowKey, resumeCard, shelvesOf } from './useHomeRows'
 import { heroReadyKey, savedHero, type ReadyHero } from './heroReady'
 import { homeCollectionsQuery } from '../queries/rows'
 import { continueKeys } from '../queries/titles'
@@ -12,7 +12,7 @@ import type { ContinueItem } from '../queries/titleCalls'
 /** How long the Home queries are quiet before the copy is written, so a whole load is one write. */
 const SETTLE_MS = 300
 
-const WATCHED = new Set<unknown>(['row', DEFERRED_ROW_KEY[0], homeCollectionsQuery().queryKey[0], librariesQuery().queryKey[0], CONTINUE_CARD_KEY, 'home-hero-ready'])
+const WATCHED = new Set<unknown>(['row', DEFERRED_ROW_KEY[0], homeCollectionsQuery().queryKey[0], librariesQuery().queryKey[0], 'home-hero-ready'])
 /** The queries whose answers make the copy. Series pages have a Continue watching query of their own (a longer key). */
 const watched = (key: QueryKey) => WATCHED.has(key[0]) || (key[0] === continueKeys.all[0] && key.length === 1)
 
@@ -29,7 +29,7 @@ function collect(client: QueryClient, scope: string): Omit<HomeCopy, 'v' | 'at'>
   const collections = fresh<{ items: { id: string; name: string }[] }>(homeCollectionsQuery().queryKey)
   const list = fresh<{ items: ContinueItem[] }>(continueKeys.all)
   if (!libraries || !collections || !list || fixed.some(([, items]) => !items)) return undefined
-  const cards = list.items.flatMap((entry) => fresh<Title>(continueCardKey(entry)) ?? [])
+  const cards = list.items.map(resumeCard)
   const firstRow = fixed.find(([, items]) => items!.length)?.[1] ?? []
   const heroes = Object.fromEntries([...cards, ...firstRow.slice(0, MAX_ROW)].flatMap((t): [string, SavedHero][] => {
     const hero = fresh<ReadyHero>(heroReadyKey(t.kind, t.id))
