@@ -33,7 +33,7 @@
   .mform-field :is(input, select, textarea):hover:not(:disabled) { border-color: var(--glass-edge-hover); }
   .mform-field :is(input, select):disabled { color: var(--faint); border-style: dashed; cursor: default; }
   .mform-field:has(> :is(input, select):disabled) > label { color: var(--faint); }
-  .mform-field :is(input, textarea):focus-visible { outline: 0; border-color: var(--glass-edge); box-shadow: 0 0 0 2px var(--text); }
+  .mform-field input:focus-visible, .mform-field textarea:focus-visible { outline: 0; border-color: var(--glass-edge); box-shadow: 0 0 0 2px var(--text); }
   .mform-field select:focus-visible:where([data-input-mode="keyboard"] *) { outline: 0; border-color: var(--glass-edge); box-shadow: 0 0 0 2px var(--text); }
   .mform-field :is(input, select, textarea)[aria-invalid="true"] { border-color: var(--pill-negative-ink); }
   .mform-field :is(input, textarea)::placeholder { color: var(--faint); }

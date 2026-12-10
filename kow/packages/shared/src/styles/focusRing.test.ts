@@ -15,6 +15,7 @@ const TEXT_FIELDS: { file: string; before: string }[] = [
   { file: 'packages/shared/src/components/Fields.css', before: '.kow-input' },
   { file: 'apps/app/src/admin/components/FormatModal.css', before: '.kow-input' },
   { file: 'apps/app/src/admin/components/ModalForm.css', before: '.mform-field input' },
+  { file: 'apps/app/src/admin/components/ModalForm.css', before: '.mform-field textarea' },
   { file: 'apps/app/src/admin/components/ModalForm.css', before: '.form-row-body > input' },
   { file: 'apps/app/src/admin/components/ListPage.css', before: '.edit-form input' },
   { file: 'apps/app/src/admin/components/ListPage.css', before: '.wiz-field input' },
