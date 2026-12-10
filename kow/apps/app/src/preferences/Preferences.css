@@ -67,6 +67,3 @@
 .pf-password-off { margin-top: 12px; justify-items: start; }
 .pf-apps + .pf-form, .pf-error + .pf-form, .pf-list + .pf-error { margin-top: 12px; }
 @media (max-width: 480px) { .pf-app { flex-wrap: wrap; } }
-/* The "Confirm it's you" dialog before adding a passkey: a form-width modal, a bottom sheet on a phone. */
-.drawer.pf-confirm { --modal-w: var(--modal-w-form); }
-.drawer-bottom.pf-confirm .drawer-foot { padding: 12px var(--gap); }

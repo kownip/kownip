@@ -1,10 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import {
-  ApiError, ConfirmDialog, Panel, TextInput, deletePasskey, describeError, listMyPasskeys, passkeyRegisterError, passkeysSupported,
+  ApiError, ConfirmDialog, ConfirmItsYou, Panel, TextInput, deletePasskey, describeError, listMyPasskeys, passkeyRegisterError, passkeysSupported,
   needsRecentSignIn, registerPasskey, removeMyPassword, renamePasskey, passkeysOn, useAuth, useServerInfo, useToast, type Passkey,
 } from '@kow/shared'
 import { Link } from 'react-router'
-import { ConfirmItsYou } from './ConfirmItsYou'
 import { day } from './day'
 
 const focusOnce = (el: HTMLInputElement | null) => el?.focus()
@@ -179,8 +178,9 @@ export function Passkeys({ hasPassword, onHasPassword }: { hasPassword: boolean;
       )}
       {!hasPassword && <p className="pf-hint">You have no password. You sign in with a passkey.</p>}
       {confirming && (
-        <ConfirmItsYou hasPassword={hasPassword} hasPasskey={(items?.length ?? 0) > 0}
-          onAdd={() => { setConfirming(false); void register(true) }} onCancel={() => setConfirming(false)} />
+        <ConfirmItsYou hasPassword={hasPassword} hasPasskey={(items?.length ?? 0) > 0} action="add a passkey"
+          next={{ label: 'Add passkey', hint: 'Confirmed. Add the passkey now.' }}
+          onConfirmed={() => { setConfirming(false); void register(true) }} onCancel={() => setConfirming(false)} />
       )}
       {asking && (
         <ConfirmDialog layer="page" title={`Remove ${asking.name}?`} confirmLabel="Remove" tone="danger" pending={pending}

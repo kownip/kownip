@@ -1,21 +1,28 @@
 import { useId, useState, type FormEvent } from 'react'
-import {
-  ApiError, Drawer, TextInput, passkeysSupported, passwordsOn, reauthenticateError, reauthenticateWithPasskey, reauthenticateWithPassword,
-  usePhoneLayout, useServerInfo,
-} from '@kow/shared'
+import { ApiError } from '../api/request'
+import { passkeysSupported } from '../api/webauthn'
+import { passwordsOn, reauthenticateError, reauthenticateWithPasskey, reauthenticateWithPassword, useServerInfo } from '../api/passkeys'
+import { usePhoneLayout } from '../hooks/usePhoneLayout'
+import { Drawer } from './Drawer'
+import { TextInput } from './Fields'
+import './ConfirmItsYou.css'
 
 // The password form leaves when moss accepts: focus moves to the button that takes its place.
 const focusOnMount = (el: HTMLButtonElement | null) => el?.focus()
 
-/** Asks the signed-in person to confirm who they are before a change that needs a recent sign-in (adding a passkey).
-    A centred dialog, a bottom sheet on a phone. After moss accepts, the dialog stays open with an "Add passkey" button:
-    `onAdd` runs from that tap, because Safari opens the passkey prompt only right after a tap. `onCancel` changes nothing.
+/** Asks the signed-in person to confirm who they are before a change that needs a recent sign-in. A centred dialog, a
+    bottom sheet on a phone. `action` ends the sentence "Confirm it's you to …" ("add a passkey").
+    Without `next`, `onConfirmed` runs as soon as moss accepts. With `next`, the dialog stays open after moss accepts
+    and shows `next.hint` and a `next.label` button: `onConfirmed` runs from that tap (Safari opens the passkey prompt
+    only right after a tap). `onCancel` changes nothing.
     The password field shows when the account has a password and the server takes passwords; the passkey button shows
     when the account has a passkey and the browser can use it. */
-export function ConfirmItsYou({ hasPassword, hasPasskey, onAdd, onCancel }: {
+export function ConfirmItsYou({ hasPassword, hasPasskey, action, next, onConfirmed, onCancel }: {
   hasPassword: boolean
   hasPasskey: boolean
-  onAdd: () => void
+  action: string
+  next?: { label: string; hint: string }
+  onConfirmed: () => void
   onCancel: () => void
 }) {
   const phone = usePhoneLayout()
@@ -29,10 +36,17 @@ export function ConfirmItsYou({ hasPassword, hasPasskey, onAdd, onCancel }: {
   const [passwordOff, setPasswordOff] = useState(false)
   const withPassword = hasPassword && passwordsOn(info.data) !== false && !passwordOff
   const withPasskey = hasPasskey && passkeysSupported()
+  const why = `You signed in a while ago. Confirm it's you to ${action}.`
 
   const fail = (err: unknown, method: 'password' | 'passkey') => {
     if (err instanceof ApiError && err.code === 'password_signin_off') setPasswordOff(true)
     setError(reauthenticateError(err, method))
+  }
+
+  // Without `next` the owner closes the dialog in `onConfirmed`, so no state changes after it.
+  const accepted = () => {
+    if (next) setConfirmed(true)
+    else onConfirmed()
   }
 
   const submit = async (event: FormEvent) => {
@@ -42,30 +56,36 @@ export function ConfirmItsYou({ hasPassword, hasPasskey, onAdd, onCancel }: {
     setError(null)
     try {
       await reauthenticateWithPassword(password)
-      setConfirmed(true)
     } catch (err) {
       fail(err, 'password')
       setPassword('')
+      setPending(false)
+      return
     }
     setPending(false)
+    accepted()
   }
 
   const confirmWithPasskey = async () => {
     if (pending) return
     setPending(true)
     setError(null)
+    let ok: boolean
     try {
-      if (await reauthenticateWithPasskey()) setConfirmed(true)
+      ok = await reauthenticateWithPasskey()
     } catch (err) {
       fail(err, 'passkey')
+      setPending(false)
+      return
     }
     setPending(false)
+    if (ok) accepted()
   }
 
-  const footer = confirmed ? (
+  const footer = confirmed && next ? (
     <>
       <button className="btn" type="button" onClick={onCancel}>Cancel</button>
-      <button className="btn primary" type="button" onClick={onAdd} ref={focusOnMount}>Add passkey</button>
+      <button className="btn primary" type="button" onClick={onConfirmed} ref={focusOnMount}>{next.label}</button>
     </>
   ) : (
     <>
@@ -77,15 +97,15 @@ export function ConfirmItsYou({ hasPassword, hasPasskey, onAdd, onCancel }: {
   )
 
   return (
-    <Drawer title="Confirm it's you" description="You signed in a while ago. Confirm it's you to add a passkey." onClose={() => { if (!pending) onCancel() }}
-      variant={phone ? 'bottom' : 'modal'} className="pf-confirm" footer={footer}>
-      {confirmed ? (
-        <p className="pf-hint" role="status">Confirmed. Add the passkey now.</p>
+    <Drawer title="Confirm it's you" description={why} onClose={() => { if (!pending) onCancel() }}
+      variant={phone ? 'bottom' : 'modal'} className="confirm-me" footer={footer}>
+      {confirmed && next ? (
+        <p className="confirm-me-hint" role="status">{next.hint}</p>
       ) : (
-        <div className="pf-form">
-          {phone && <p className="pf-hint">You signed in a while ago. Confirm it's you to add a passkey.</p>}
+        <div className="confirm-me-body">
+          {phone && <p className="confirm-me-hint">{why}</p>}
           {withPassword && (
-            <form id={formId} className="pf-field" onSubmit={(e) => void submit(e)} aria-label="Confirm with your password">
+            <form id={formId} className="confirm-me-field" onSubmit={(e) => void submit(e)} aria-label="Confirm with your password">
               <label htmlFor={`${formId}-password`}>Password</label>
               <TextInput id={`${formId}-password`} type="password" autoComplete="current-password" value={password} data-autofocus=""
                 onChange={(e) => { setPassword(e.target.value); setError(null) }} />
@@ -95,9 +115,9 @@ export function ConfirmItsYou({ hasPassword, hasPasskey, onAdd, onCancel }: {
             <button type="button" className="btn" onClick={() => void confirmWithPasskey()} disabled={pending}>Use a passkey</button>
           )}
           {!withPassword && !withPasskey && (
-            <p className="pf-hint">Sign out, sign in again, then add the passkey.</p>
+            <p className="confirm-me-hint">Sign out, sign in again, then {action}.</p>
           )}
-          {error && <p className="pf-error" role="alert">{error}</p>}
+          {error && <p className="confirm-me-error" role="alert">{error}</p>}
         </div>
       )}
     </Drawer>
