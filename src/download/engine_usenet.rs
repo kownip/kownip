@@ -457,10 +457,15 @@ pub fn busy(engines: &[Arc<UsenetEngine>]) -> bool {
     engines.iter().any(|e| e.busy())
 }
 
-/// Returns once no stream is open and no download runs on any of
-/// `engines`.
-pub async fn wait_idle(engines: &[Arc<UsenetEngine>]) {
+/// Returns once no stream is open and no download runs on any of the
+/// engines `engines` returns. It asks again after each wake, so an engine
+/// that started meanwhile counts too.
+pub async fn wait_idle<F>(engines: impl Fn() -> F)
+where
+    F: std::future::Future<Output = Vec<Arc<UsenetEngine>>>,
+{
     loop {
+        let engines = engines().await;
         let mut idle: Vec<_> = engines
             .iter()
             .map(|e| Box::pin(e.signals.idle.notified()))
@@ -469,7 +474,7 @@ pub async fn wait_idle(engines: &[Arc<UsenetEngine>]) {
         for wait in &mut idle {
             wait.as_mut().enable();
         }
-        if !busy(engines) {
+        if !busy(&engines) {
             return;
         }
         futures_util::future::select_all(idle).await;

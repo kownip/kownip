@@ -29,8 +29,8 @@ use infinidysk_nntp::{Body, Client, Workload};
 use infinidysk_par2::{Id, Rank, Reader, Repair};
 use tokio_util::sync::CancellationToken;
 
-use super::usenet_health::{error_text, segment_ids};
-use crate::download::engine_usenet::{self, Par2Volume, Patch, UsenetEngine, UsenetRelease};
+use super::usenet_health::{error_text, segment_ids, Providers};
+use crate::download::engine_usenet::{self, Par2Volume, Patch, UsenetRelease};
 use crate::platform::background::Background;
 use crate::platform::db::{self, Db};
 use crate::timestamp::Timestamp;
@@ -99,20 +99,20 @@ fn unrepairable(why: &str) -> Fail {
     Fail::Unrepairable(why.to_string())
 }
 
-/// Where a repair reads: the engine's shared client, and the engines whose
+/// Where a repair reads: the engine's shared client, and the providers whose
 /// streams and downloads it gives way to.
 struct Link<'a> {
     client: &'a Client,
-    gives_way_to: &'a [Arc<UsenetEngine>],
+    gives_way_to: &'a Providers,
 }
 
-/// Waits while a stream or download of `link`'s engines is open.
+/// Waits while a stream or download of `link`'s providers is open.
 async fn gate(link: &Link<'_>, cancel: &CancellationToken) -> Result<(), Stop> {
     loop {
         if cancel.is_cancelled() {
             return Err(Stop::Cancelled);
         }
-        if !engine_usenet::busy(link.gives_way_to) {
+        if !link.gives_way_to.busy().await {
             return Ok(());
         }
         tokio::select! {
@@ -180,9 +180,9 @@ impl Source {
 /// Repairs the file with layout `meta` (named `name`) of job `job` from
 /// `release`'s PAR2 set, and writes the patches. It reads through `client`
 /// and pauses while a stream or download of `gives_way_to` is open.
-pub async fn repair(
+pub(crate) async fn repair(
     client: &Client,
-    gives_way_to: &[Arc<UsenetEngine>],
+    gives_way_to: &Providers,
     release: &UsenetRelease,
     meta: &FileMeta,
     name: &str,
