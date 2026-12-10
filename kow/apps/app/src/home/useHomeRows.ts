@@ -124,7 +124,7 @@ export function resumeCard(c: ContinueItem): Title {
     poster: (episode ? c.still_url ?? c.backdrop_url : c.backdrop_url) ?? c.poster_url,
     playId: c.item_id,
     resume: { label, pos, left: `${minutes} min left` },
-    heroArt: { backdrop: c.backdrop_url, logo: c.logo_url },
+    hero: { backdrop_url: c.backdrop_url, logo_url: c.logo_url, tagline: c.tagline, overview: c.overview },
   }
 }
 

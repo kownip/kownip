@@ -50,8 +50,8 @@ function Billboard({ t, sectionRef, next, previous, onNext, onPrevious, slide, r
 }
 
 function CarouselPreview({ t }: { t: Title }) {
-  const { data } = useQuery({ ...heroArtQuery(t), enabled: !t.heroArt })
-  const pictures = t.heroArt ? picturesOf({ backdrop_url: t.heroArt.backdrop, logo_url: t.heroArt.logo }) : picturesOf(data)
+  const { data } = useQuery({ ...heroArtQuery(t), enabled: !t.hero })
+  const pictures = picturesOf(t.hero ?? data)
   const backdrop = heroBackdropSrc(pictures.backdrop)
   const logo = heroLogoSrc(pictures.logo)
   return <><div className="hero-fill" style={{ '--hh': t.hue } as CSSProperties}><div className="hero-art hero-blur" style={{ background: backdrop ? `url("${backdrop}") center / cover` : art() }} /><div className="hero-art hero-wide-blur" style={{ background: backdrop ? `url("${backdrop}")` : art(), backgroundSize: '115% 100%', backgroundPosition: '35% center', backgroundRepeat: 'no-repeat' }} /><div className="hero-art hero-picture" style={{ background: backdrop ? `url("${backdrop}") right center / auto 100% no-repeat` : art() }} /><div className="hero-scrim" /></div><div className="hero-copy">{!t.resume && <p className="hero-eyebrow">Just added</p>}<HeroTitle title={t.title} src={logo} /><p className="hero-meta">{[t.resume?.label, t.year || undefined, t.genres.join(', ') || undefined].filter(Boolean).join(' · ')}</p></div></>

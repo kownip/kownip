@@ -71,14 +71,13 @@ async function home(withPlayer = false, continueGate?: Promise<void>, backdrop =
     if (path.includes('/warm?')) return new Response(null, { status: 202 })
     // Continue watching: an episode of Ashfall Tapes (S2 E4) and the movie Saltmarsh.
     if (path.includes('/api/v1/continue-watching')) { await continueGate; return json({ items: [
-      { item_id: 'e1', kind: 'episode', series_id: 't1', season_number: 2, episode_number: 4, title: 'Ashfall Tapes', year: 2024, library_id: 'l1', genres: ['Drama'], poster_url: '/api/v1/images/t1', ...(initialBackdrop ? { backdrop_url: '/api/v1/images/initial' } : {}), position_ms: 600_000, duration_ms: 2_400_000, updated_at: '2026-11-04T00:00:00Z', next_episode: null, next_missing: null },
+      { item_id: 'e1', kind: 'episode', series_id: 't1', season_number: 2, episode_number: 4, title: 'Ashfall Tapes', year: 2024, library_id: 'l1', genres: ['Drama'], poster_url: '/api/v1/images/t1', tagline: 'Play it back.', overview: 'A box of tapes turns up in the ash.', ...(initialBackdrop ? { backdrop_url: '/api/v1/images/initial' } : {}), position_ms: 600_000, duration_ms: 2_400_000, updated_at: '2026-11-04T00:00:00Z', next_episode: null, next_missing: null },
       { item_id: 't2', kind: 'movie', series_id: null, season_number: null, episode_number: null, title: 'Saltmarsh', year: 2023, library_id: 'l1', genres: ['Thriller'], poster_url: '/api/v1/images/t2', ...(backdrop ? { backdrop_url: '/api/v1/images/backdrop' } : {}), ...(withLogo ? { logo_url: '/api/v1/images/logo' } : {}), position_ms: 1_000_000, duration_ms: 6_800_000, updated_at: '2026-11-03T00:00:00Z', next_episode: null, next_missing: null },
     ].filter((entry) => !gone.has(entry.item_id === 'e1' ? 't1' : entry.item_id)) }) }
     if (path.includes('/api/v1/movies/e1')) return new Response(JSON.stringify({ error: { code: 'not_found', message: 'no such movie' } }), { status: 404 })
     if (path.includes('/api/v1/movies/t2')) { await laterCardGate; return json({ id: 't2', library_id: 'l1', title: 'Saltmarsh', year: 2023, genres: ['Thriller'], overview: 'A long synopsis.', ratings: [], files: [], keywords: [], production_companies: [], production_countries: [], spoken_languages: [], poster_url: '/api/v1/images/t2', ...(backdrop ? { backdrop_url: '/api/v1/images/backdrop' } : {}), ...(withLogo ? { logo_url: '/api/v1/images/logo' } : {}) }) }
     if (path.includes('/api/v1/episodes/e1')) return json({ id: 'e1', series_id: 't1', season_id: 't1-s2', number: 4, files: [] })
     if (path.endsWith('/api/v1/series/t1')) { await heroGate; return json(seriesAnswer({ overview: 'A box of tapes turns up in the ash.', genres: ['Drama'], ...(initialBackdrop ? { backdrop_url: '/api/v1/images/initial' } : {}) })) }
-    if (path.endsWith('/api/v1/series/series1')) return json(seriesAnswer({ id: 'series1', title: 'A series with a poster' }))
     if (path.includes('/acquisition')) return json({ items: [] })
     const fixture = seriesFixtureAnswer(path)
     if (fixture) return fixture
@@ -392,6 +391,7 @@ test('Continue watching and its hero come from the one list: no title, episode o
   expect(shelf('Continue watching').getByRole('button', { name: /^Saltmarsh/ })).toBeInTheDocument()
   expect(shelf('Continue watching').getByText(/S2 E4/)).toBeInTheDocument()
   expect(within(hero).getByText('S2 E4 · 2024 · Drama')).toBeInTheDocument()
+  expect(within(hero).getByText('Play it back.')).toBeInTheDocument() // the series' tagline, from the entry
   // Step to the movie: its backdrop and clear art are the ones in the list.
   fireEvent.click(within(hero).getByRole('button', { name: 'Next: Saltmarsh' }))
   const movie = await screen.findByRole('region', { name: /Resume.*Saltmarsh/i })
@@ -1439,23 +1439,14 @@ test('at phone width the hero has no arrows and shows a page indicator; the phon
   expect(screen.getByRole('link', { name: 'kownip home' })).toBeInTheDocument()
 })
 
-test('at phone width the hero Resume button has a dot before the episode, and a resumed title shows no overview', async () => {
+test('at phone width the hero Resume button has a dot before the episode, and a tap opens the whole overview', async () => {
   phoneWidth()
   await home()
   const hero = await screen.findByRole('region', { name: /Resume/ })
   const page = await waitFor(() => { const el = hero.querySelector<HTMLElement>('.ph-page[data-current]'); expect(el).not.toBeNull(); return el! })
   expect(within(page).getByRole('button', { name: /^Resume · \S/ })).toBeInTheDocument()
-  // Continue watching draws from its list alone, and the list has no overview.
-  expect(page.querySelector('.ph-lede')).toBeNull()
-})
-
-test('at phone width a tap on the overview of a featured title opens the whole text', async () => {
-  phoneWidth()
-  gone.add('t1').add('t2')
-  await home(false, undefined, false, false, false, undefined, false, true)
-  const hero = await screen.findByRole('region', { name: 'Featured A series with a poster' })
-  const page = await waitFor(() => { const el = hero.querySelector<HTMLElement>('.ph-page[data-current]'); expect(el).not.toBeNull(); return el! })
   const lede = await waitFor(() => { const el = page.querySelector<HTMLButtonElement>('.ph-lede'); expect(el).not.toBeNull(); return el! })
+  expect(lede).toHaveTextContent('A box of tapes turns up in the ash.') // the series' overview, from the entry
   expect(lede).toHaveAttribute('aria-expanded', 'false')
   fireEvent.click(lede)
   expect(lede).toHaveAttribute('aria-expanded', 'true')

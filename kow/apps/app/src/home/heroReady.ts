@@ -4,7 +4,7 @@ import { queryOptions, skipToken, type QueryClient } from '@tanstack/react-query
 import { backdropImageWidth, getConfig, imageWidthFor, posterSrc, withImageWidth } from '@kow/shared'
 import { heroArtQuery } from '../queries/titles'
 import { readHomeCopy, type SavedHero } from './homeCopy'
-import type { Title } from './model'
+import type { HeroDetail, Title } from './model'
 
 /** The hero's text, the art as a CSS background, and the clear art; `backdrop` and `logo` are the pictures' addresses with
     no width (what the saved copy keeps), loaded and decoded at the widths `heroBackdropSrc` and `heroLogoSrc` give. */
@@ -29,12 +29,12 @@ export type HeroPictures = { backdrop?: string; logo?: string }
 export const picturesOf = (detail?: { backdrop_url?: string; logo_url?: string }): HeroPictures =>
   ({ backdrop: posterSrc(detail?.backdrop_url, getConfig().apiBase), logo: posterSrc(detail?.logo_url, getConfig().apiBase) })
 
-/** A continue-watching card carries its pictures (and the hero shows no tagline or overview for it); any other title
-    asks moss for its detail. */
+/** What the hero shows of a title: from its Continue watching entry when the card carries it, else from moss's detail.
+    Both go through here, so a title's hero is the same whichever row prepared it (they share one ready-hero entry). An
+    empty text is no text: the detail sends "" where the entry leaves the field out. */
 export async function heroPictures(client: QueryClient, t: Title, priority?: RequestPriority): Promise<HeroPictures & { detail?: { tagline?: string; overview?: string } }> {
-  if (t.heroArt) return picturesOf({ backdrop_url: t.heroArt.backdrop, logo_url: t.heroArt.logo })
-  const detail = await client.fetchQuery(heroArtQuery(t, priority)).catch(() => undefined)
-  return { ...picturesOf(detail), detail: detail && { tagline: detail.tagline, overview: detail.overview } }
+  const detail: HeroDetail | undefined = t.hero ?? await client.fetchQuery(heroArtQuery(t, priority)).catch(() => undefined)
+  return { ...picturesOf(detail), detail: detail && { tagline: detail.tagline || undefined, overview: detail.overview || undefined } }
 }
 
 export async function prepareHero(client: QueryClient, t: Title): Promise<ReadyHero> {
