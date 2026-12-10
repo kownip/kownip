@@ -17,7 +17,6 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crate::accounts::{access, preferences, users};
 use crate::admin::metricshistory::{self, Ring, Sampler};
 use crate::admin::settings::{
     self, service::Applier, service::Service as Settings, workdir::LibraryRoots,
@@ -25,6 +24,7 @@ use crate::admin::settings::{
 use crate::catalog::Store;
 use crate::metadata;
 use crate::metadata::tmdb;
+use moss_accounts::{access, preferences, users};
 use moss_platform::background::Background;
 use moss_platform::changes;
 use moss_platform::config::{self, Config, SettingValue};
@@ -171,7 +171,7 @@ pub struct App {
     /// Accounts.
     pub users: Arc<users::Service>,
     /// The live sign-in settings: public URL, passkeys, OpenID Connect provider.
-    pub signin: Arc<crate::accounts::signin::SignIn>,
+    pub signin: Arc<moss_accounts::signin::SignIn>,
     /// Roles and library grants.
     pub access: Arc<access::Service>,
     /// Probes and packages media.
@@ -315,7 +315,7 @@ impl App {
         // 4. the background work, accounts, access and the catalog.
         let background = Background::new();
         let user_service = Arc::new(users::Service::new(users::Store::new(database.clone())));
-        user_service.on_sessions_revoked(Arc::new(crate::accounts::oidc::refresh::Refresh::new(
+        user_service.on_sessions_revoked(Arc::new(moss_accounts::oidc::refresh::Refresh::new(
             database.clone(),
             Arc::new(Timestamp::now),
         )));
@@ -1301,7 +1301,7 @@ impl App {
         let trusted_proxies = Arc::new(TrustedProxies::from_text(&cfg.trusted_proxies));
         let scrape_access = Arc::new(ScrapeAccess::new(cfg.metrics_token.clone()));
         let signin = Arc::new(
-            crate::accounts::signin::SignIn::open(
+            moss_accounts::signin::SignIn::open(
                 database.clone(),
                 std::path::Path::new(&cfg.data_dir),
                 cfg.public_url(),
@@ -1785,7 +1785,7 @@ async fn online_result(
 
 /// The app's implementation of the settings applier: every live component.
 struct SettingsApplier {
-    signin: Arc<crate::accounts::signin::SignIn>,
+    signin: Arc<moss_accounts::signin::SignIn>,
     limit: Arc<admission::Limiter>,
     level: Arc<dyn logging::Handle>,
     /// Notified when the debug window's setting changes.

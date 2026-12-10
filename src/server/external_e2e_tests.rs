@@ -10,8 +10,8 @@ use http::{header, Method, Request};
 use serde_json::{json, Value};
 
 use super::tests::{test_server_on, TestResponse, TestServer};
-use crate::accounts::oidc::clients::{Clients, Input};
-use crate::accounts::oidc::Provider;
+use moss_accounts::oidc::clients::{Clients, Input};
+use moss_accounts::oidc::Provider;
 use moss_platform::config::publicurl::PublicUrl;
 use moss_platform::db::dbtest::open_test_db;
 use moss_platform::timestamp::Timestamp;

@@ -3202,6 +3202,7 @@ dependencies = [
  "jsonschema",
  "librqbit",
  "md-5",
+ "moss-accounts",
  "moss-mock",
  "moss-platform",
  "moss-release",
@@ -3246,6 +3247,45 @@ dependencies = [
  "webauthn-rs",
  "webauthn-rs-proto",
  "x509-parser",
+]
+
+[[package]]
+name = "moss-accounts"
+version = "0.1.0"
+dependencies = [
+ "argon2",
+ "async-trait",
+ "aws-lc-rs",
+ "axum",
+ "base64 0.22.1",
+ "bytes",
+ "chrono",
+ "futures-util",
+ "hex",
+ "http",
+ "http-body-util",
+ "moss-mock",
+ "moss-platform",
+ "openidconnect",
+ "rcgen",
+ "reqwest 0.12.28",
+ "rustls",
+ "serde",
+ "serde_ignored",
+ "serde_json",
+ "sha2 0.10.9",
+ "subtle",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tokio-util",
+ "tracing",
+ "tracing-subscriber",
+ "url",
+ "webauthn-authenticator-rs",
+ "webauthn-rs",
+ "webauthn-rs-proto",
 ]
 
 [[package]]

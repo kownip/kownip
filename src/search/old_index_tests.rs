@@ -80,7 +80,7 @@ async fn get(router: axum::routing::Router, path: &'static str) -> Answer {
 fn router(db: &db::Db) -> axum::routing::Router {
     let index = Arc::new(Index::new(db.clone()));
     let store = Arc::new(crate::catalog::Store::new(db.clone()));
-    let settings: Vec<moss_platform::registry::Entry> = crate::accounts::preferences::REGISTRY
+    let settings: Vec<moss_platform::registry::Entry> = moss_accounts::preferences::REGISTRY
         .iter()
         .map(|s| moss_platform::registry::Entry {
             kind: "setting".to_string(),

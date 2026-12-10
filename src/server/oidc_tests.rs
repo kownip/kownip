@@ -5,7 +5,7 @@ use std::sync::Arc;
 use http::{header, Method};
 
 use super::tests::{test_server_with_oidc, TestServer};
-use crate::accounts::oidc::Provider;
+use moss_accounts::oidc::Provider;
 use moss_platform::config::publicurl::PublicUrl;
 use moss_platform::timestamp::Timestamp;
 

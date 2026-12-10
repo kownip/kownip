@@ -10,8 +10,8 @@ use http_body_util::BodyExt as _;
 use tower::ServiceExt as _;
 
 use super::*;
-use crate::accounts::access;
-use crate::accounts::{auth, preferences};
+use moss_accounts::access;
+use moss_accounts::{auth, preferences};
 use moss_platform::config;
 use moss_platform::db::dbtest;
 use moss_platform::metrics::Registry;
@@ -586,13 +586,13 @@ pub(crate) async fn test_deps() -> DepsFixture {
         "test".to_string(),
         Timestamp::now(),
     ));
-    let passkeys_service = Arc::new(crate::accounts::passkeys::Service::new(
+    let passkeys_service = Arc::new(moss_accounts::passkeys::Service::new(
         db.db().clone(),
         Arc::clone(&users),
-        Arc::new(crate::accounts::signin::SignIn::fixed(None, None)),
+        Arc::new(moss_accounts::signin::SignIn::fixed(None, None)),
         Arc::new(Timestamp::now),
     ));
-    let login_codes_service = Arc::new(crate::accounts::logincodes::Service::new(
+    let login_codes_service = Arc::new(moss_accounts::logincodes::Service::new(
         db.db().clone(),
         Arc::clone(&users),
         Arc::new(Timestamp::now),
@@ -600,14 +600,14 @@ pub(crate) async fn test_deps() -> DepsFixture {
     let deps = Deps {
         passkeys: passkeys_service,
         login_codes: login_codes_service,
-        signin: Arc::new(crate::accounts::signin::SignIn::fixed(None, None)),
-        oidc_clients: Arc::new(crate::accounts::oidc::clients::Clients::new(
+        signin: Arc::new(moss_accounts::signin::SignIn::fixed(None, None)),
+        oidc_clients: Arc::new(moss_accounts::oidc::clients::Clients::new(
             db.db().clone(),
             Arc::new(Timestamp::now),
         )),
-        external: Arc::new(crate::accounts::external::Service::new(
+        external: Arc::new(moss_accounts::external::Service::new(
             db.db().clone(),
-            Arc::new(crate::accounts::signin::SignIn::fixed(None, None)),
+            Arc::new(moss_accounts::signin::SignIn::fixed(None, None)),
             Arc::clone(&users),
             Arc::new(moss_platform::timestamp::Timestamp::now),
         )),
@@ -755,7 +755,7 @@ pub(super) async fn test_server_with(
 pub(super) async fn test_server_with_oidc(
     secure_cookie: bool,
     public_url: Option<config::publicurl::PublicUrl>,
-    oidc: Option<Arc<crate::accounts::oidc::Provider>>,
+    oidc: Option<Arc<moss_accounts::oidc::Provider>>,
 ) -> TestServer {
     let db = dbtest::open_test_db().await;
     test_server_on(db, secure_cookie, public_url, oidc).await
@@ -767,7 +767,7 @@ pub(super) async fn test_server_on(
     db: dbtest::TestDb,
     secure_cookie: bool,
     public_url: Option<config::publicurl::PublicUrl>,
-    oidc: Option<Arc<crate::accounts::oidc::Provider>>,
+    oidc: Option<Arc<moss_accounts::oidc::Provider>>,
 ) -> TestServer {
     test_server_logging_to(
         db,
@@ -800,7 +800,7 @@ fn test_server_logging_to(
     db: dbtest::TestDb,
     secure_cookie: bool,
     public_url: Option<config::publicurl::PublicUrl>,
-    oidc: Option<Arc<crate::accounts::oidc::Provider>>,
+    oidc: Option<Arc<moss_accounts::oidc::Provider>>,
     log: Arc<dyn RequestLog>,
     now: users::Clock,
 ) -> TestServer {
@@ -825,14 +825,14 @@ fn test_server_logging_to(
         db.db().clone(),
         None,
     )));
-    let signin = Arc::new(crate::accounts::signin::SignIn::fixed(public_url, oidc));
-    let passkeys_service = Arc::new(crate::accounts::passkeys::Service::new(
+    let signin = Arc::new(moss_accounts::signin::SignIn::fixed(public_url, oidc));
+    let passkeys_service = Arc::new(moss_accounts::passkeys::Service::new(
         db.db().clone(),
         Arc::clone(&users),
         Arc::clone(&signin),
         Arc::clone(&now),
     ));
-    let login_codes_service = Arc::new(crate::accounts::logincodes::Service::new(
+    let login_codes_service = Arc::new(moss_accounts::logincodes::Service::new(
         db.db().clone(),
         Arc::clone(&users),
         Arc::new(Timestamp::now),
@@ -841,11 +841,11 @@ fn test_server_logging_to(
         passkeys: passkeys_service,
         login_codes: login_codes_service,
         signin: Arc::clone(&signin),
-        oidc_clients: Arc::new(crate::accounts::oidc::clients::Clients::new(
+        oidc_clients: Arc::new(moss_accounts::oidc::clients::Clients::new(
             db.db().clone(),
             Arc::new(Timestamp::now),
         )),
-        external: Arc::new(crate::accounts::external::Service::new(
+        external: Arc::new(moss_accounts::external::Service::new(
             db.db().clone(),
             Arc::clone(&signin),
             Arc::clone(&users),
@@ -1541,7 +1541,7 @@ async fn server_info_reports_public_url_features() {
     let url = config::publicurl::PublicUrl::parse("https://media.example.com").unwrap();
     let dir = tempfile::tempdir().expect("tempdir");
     let db = dbtest::open_test_db().await;
-    let provider = crate::accounts::oidc::Provider::open(
+    let provider = moss_accounts::oidc::Provider::open(
         db.db().clone(),
         dir.path(),
         &url,

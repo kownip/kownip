@@ -12,8 +12,8 @@ use axum::response::Response;
 use http::uri::Authority;
 use http::{header, HeaderValue, StatusCode};
 
-use crate::accounts::signin::SignIn;
 use crate::app::App;
+use moss_accounts::signin::SignIn;
 use moss_platform::http::client_addr::TrustedProxies;
 use moss_platform::http::peer::is_loopback;
 use moss_platform::http::LocalAddr;

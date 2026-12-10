@@ -2881,7 +2881,7 @@ async fn a_start_holds_one_connection_per_section() {
         .expect("next file");
 
     let progress = Arc::new(crate::playback::progress::Store::new(db.db().clone(), None));
-    let preferences = Arc::new(crate::accounts::preferences::Store::new(
+    let preferences = Arc::new(moss_accounts::preferences::Store::new(
         db.db().clone(),
         None,
     ));
@@ -2889,7 +2889,7 @@ async fn a_start_holds_one_connection_per_section() {
     preferences
         .put(
             TEST_USER_ID,
-            crate::accounts::preferences::keys::PLAYBACK,
+            moss_accounts::preferences::keys::PLAYBACK,
             r#"{"version":1,"audio":{"language":"eng"}}"#,
         )
         .await

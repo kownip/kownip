@@ -8,7 +8,7 @@ use webauthn_rs::prelude::{
 };
 
 use super::tests::{session_cookie, test_server_at, test_server_with, TestServer};
-use crate::accounts::passkeys::tests::{soft, ORIGIN};
+use moss_accounts::passkeys::testing::{soft, ORIGIN};
 use moss_platform::config::publicurl::PublicUrl;
 
 const PASSWORD: &str = "correct horse battery";

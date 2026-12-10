@@ -149,7 +149,7 @@ impl Env {
     }
 
     pub(crate) async fn allowed(&self, username: &str, library: &str) -> bool {
-        crate::accounts::access::Service::allowed(
+        moss_accounts::access::Service::allowed(
             &self.app.access,
             &self.user_id(username).await,
             library,

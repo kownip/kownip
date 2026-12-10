@@ -10,7 +10,7 @@ use webauthn_rs::prelude::{
 
 use super::world::World;
 use super::{delete, get, patch, post, put, Gate, Report};
-use crate::accounts::passkeys::tests::{soft, ORIGIN};
+use moss_accounts::passkeys::testing::{soft, ORIGIN};
 
 const PASSWORD: &str = "correct horse battery";
 

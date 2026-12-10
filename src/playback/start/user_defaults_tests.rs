@@ -369,7 +369,7 @@ async fn series_language_defaults_and_request_precedence() {
 /// the keys being present.
 #[tokio::test]
 async fn the_three_preference_reads_are_one_statement() {
-    use crate::accounts::preferences::{self, keys};
+    use moss_accounts::preferences::{self, keys};
     use moss_platform::db::dbtest;
 
     let db = dbtest::open_test_db().await;
@@ -421,7 +421,7 @@ async fn the_three_preference_reads_are_one_statement() {
 /// key absent, and the whole set.
 #[tokio::test]
 async fn merged_read_keeps_the_same_choices() {
-    use crate::accounts::preferences::{self, keys};
+    use moss_accounts::preferences::{self, keys};
     use moss_platform::db::dbtest;
 
     let db = dbtest::open_test_db().await;

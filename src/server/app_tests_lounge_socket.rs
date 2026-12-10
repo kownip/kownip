@@ -1012,7 +1012,7 @@ async fn the_recheck_closes_a_socket_whose_session_ended_without_a_notice() {
             }
         }
     };
-    tokio::time::timeout(crate::accounts::ws::SESSION_RECHECK * 2, read)
+    tokio::time::timeout(moss_accounts::ws::SESSION_RECHECK * 2, read)
         .await
         .expect("the recheck did not close the socket");
     assert_eq!(frame["code"], "unauthenticated", "{frame}");

@@ -11,11 +11,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use super::Deps;
-use crate::accounts::oidc::claims::{self, Scope};
-use crate::accounts::oidc::clients::{Client, ClientError, Clients, Input, SecretInfo};
-use crate::accounts::oidc::Provider;
-use crate::accounts::signin::SignIn;
-use crate::accounts::{access, auth, users};
+use moss_accounts::oidc::claims::{self, Scope};
+use moss_accounts::oidc::clients::{Client, ClientError, Clients, Input, SecretInfo};
+use moss_accounts::oidc::Provider;
+use moss_accounts::signin::SignIn;
+use moss_accounts::{access, auth, users};
 use moss_platform::api::{self, Failure, Level};
 use moss_platform::identity;
 use moss_platform::timestamp::Timestamp;

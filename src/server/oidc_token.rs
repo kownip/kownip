@@ -13,13 +13,13 @@ use serde_json::{json, Value};
 
 use super::oidc::provider_off;
 use super::Deps;
-use crate::accounts::oidc::claims::{self, Scope};
-use crate::accounts::oidc::clients::{Client, ClientError, Clients};
-use crate::accounts::oidc::flow::GrantError;
-use crate::accounts::oidc::refresh::RefreshError;
-use crate::accounts::oidc::{tokens, Provider};
-use crate::accounts::signin::SignIn;
-use crate::accounts::{access, users};
+use moss_accounts::oidc::claims::{self, Scope};
+use moss_accounts::oidc::clients::{Client, ClientError, Clients};
+use moss_accounts::oidc::flow::GrantError;
+use moss_accounts::oidc::refresh::RefreshError;
+use moss_accounts::oidc::{tokens, Provider};
+use moss_accounts::signin::SignIn;
+use moss_accounts::{access, users};
 use moss_platform::api::{self, Failure, Level};
 
 /// What the token and userinfo routes need.

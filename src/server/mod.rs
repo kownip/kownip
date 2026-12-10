@@ -31,7 +31,7 @@ use axum::response::Response;
 use http::{header, HeaderValue, StatusCode};
 use serde::{Deserialize, Serialize};
 
-use crate::accounts::{auth, preferences, users};
+use moss_accounts::{auth, preferences, users};
 use moss_platform::api::requestid::RequestId;
 use moss_platform::api::{self, Failure, Level};
 use moss_platform::db::Db;
@@ -60,16 +60,16 @@ pub struct Deps {
     /// The sign-in service.
     pub auth: Arc<auth::Service>,
     /// Passkey ceremonies and storage.
-    pub passkeys: Arc<crate::accounts::passkeys::Service>,
+    pub passkeys: Arc<moss_accounts::passkeys::Service>,
     /// The one-time login codes service.
-    pub login_codes: Arc<crate::accounts::logincodes::Service>,
+    pub login_codes: Arc<moss_accounts::logincodes::Service>,
     /// The live sign-in settings: the public URL, passkeys and the OpenID
     /// Connect provider. Read per request, so a settings change shows at once.
-    pub signin: Arc<crate::accounts::signin::SignIn>,
+    pub signin: Arc<moss_accounts::signin::SignIn>,
     /// The OpenID Connect clients; always available.
-    pub oidc_clients: Arc<crate::accounts::oidc::clients::Clients>,
+    pub oidc_clients: Arc<moss_accounts::oidc::clients::Clients>,
     /// Signing in with outside OpenID Connect providers.
-    pub external: Arc<crate::accounts::external::Service>,
+    pub external: Arc<moss_accounts::external::Service>,
     /// The preferences handler.
     pub preferences: Arc<preferences::Handler>,
     /// The catalog store.
@@ -106,7 +106,7 @@ pub struct Deps {
     /// access-key admin routes are served.
     pub exports: Option<Arc<crate::export::Exports>>,
     /// The access service, used to scope what a user may see.
-    pub access: Option<Arc<crate::accounts::access::Service>>,
+    pub access: Option<Arc<moss_accounts::access::Service>>,
     /// `KOWNIP_SERVER_DATA_DIR`.
     pub data_dir: String,
     /// `KOWNIP_SERVER_WEB_DIR`; empty serves no web app.
@@ -315,7 +315,7 @@ pub struct Server {
     auth: Arc<auth::Service>,
     metrics: Arc<Registry>,
     trusted_proxies: Arc<TrustedProxies>,
-    signin: Arc<crate::accounts::signin::SignIn>,
+    signin: Arc<moss_accounts::signin::SignIn>,
 }
 
 impl Server {
@@ -538,7 +538,7 @@ impl Server {
         }
         if let Some(requests) = deps.requests.clone() {
             let mut handler = crate::acquisition::http::Handler::new(requests)
-                .with_permissions(crate::accounts::permissions::Store::new(deps.db.clone()));
+                .with_permissions(moss_accounts::permissions::Store::new(deps.db.clone()));
             if let Some(store) = deps.catalog.clone() {
                 handler = handler.with_images(Arc::new(crate::catalog::browse::Handler::new(
                     store,
@@ -617,7 +617,7 @@ impl Server {
             if let Some(access) = deps.access.clone() {
                 crate::admin::useradmin::Handler::new(Arc::clone(&deps.users), access)
                     .with_lounges(deps.lounges.clone())
-                    .with_permissions(crate::accounts::permissions::Store::new(deps.db.clone()))
+                    .with_permissions(moss_accounts::permissions::Store::new(deps.db.clone()))
                     .routes(&mut mux);
             }
         }
@@ -831,7 +831,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
     let access: Arc<dyn identity::Access> = Arc::clone(&app.access) as Arc<dyn identity::Access>;
 
     // The user settings registry as search entries.
-    let user_settings: Vec<registry::Entry> = crate::accounts::preferences::REGISTRY
+    let user_settings: Vec<registry::Entry> = moss_accounts::preferences::REGISTRY
         .iter()
         .map(|s| registry::Entry {
             kind: "setting".to_string(),
@@ -1059,14 +1059,14 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         ),
     ));
 
-    let passkeys_service = Arc::new(crate::accounts::passkeys::Service::new(
+    let passkeys_service = Arc::new(moss_accounts::passkeys::Service::new(
         app.db.clone(),
         Arc::clone(&app.users),
         Arc::clone(&app.signin),
         Arc::new(Timestamp::now),
     ));
 
-    let login_codes_service = Arc::new(crate::accounts::logincodes::Service::new(
+    let login_codes_service = Arc::new(moss_accounts::logincodes::Service::new(
         app.db.clone(),
         Arc::clone(&app.users),
         Arc::new(Timestamp::now),
@@ -1105,17 +1105,17 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         passkeys: passkeys_service,
         login_codes: login_codes_service,
         signin: Arc::clone(&app.signin),
-        oidc_clients: Arc::new(crate::accounts::oidc::clients::Clients::new(
+        oidc_clients: Arc::new(moss_accounts::oidc::clients::Clients::new(
             app.db.clone(),
             Arc::new(Timestamp::now),
         )),
-        external: Arc::new(crate::accounts::external::Service::new(
+        external: Arc::new(moss_accounts::external::Service::new(
             app.db.clone(),
             Arc::clone(&app.signin),
             Arc::clone(&app.users),
             Arc::new(Timestamp::now),
         )),
-        preferences: Arc::new(crate::accounts::preferences::Handler::new(
+        preferences: Arc::new(moss_accounts::preferences::Handler::new(
             (*app.preferences).clone(),
         )),
         catalog: Some(Arc::clone(&app.store)),
@@ -1306,7 +1306,7 @@ impl crate::admin::hardware::Source for EngineHardware {
 #[derive(Clone)]
 struct SameOrigin {
     auth: Arc<auth::Service>,
-    signin: Arc<crate::accounts::signin::SignIn>,
+    signin: Arc<moss_accounts::signin::SignIn>,
 }
 
 /// Refuses a state-changing API request that a page of another site sent
@@ -1429,8 +1429,8 @@ struct StatusBody {
 struct ServerInfo {
     name: Arc<dyn Fn() -> String + Send + Sync>,
     version: String,
-    signin: Arc<crate::accounts::signin::SignIn>,
-    external: Arc<crate::accounts::external::Service>,
+    signin: Arc<moss_accounts::signin::SignIn>,
+    external: Arc<moss_accounts::external::Service>,
     art: Option<Arc<crate::catalog::signin_art::SigninArt>>,
     attributions: Vec<String>,
 }
@@ -1464,8 +1464,8 @@ struct SigninProviderBody {
 /// What the sign-in page offers and shows. Posters fall back to the forest
 /// photo when the libraries hold too few.
 async fn signin_info(
-    signin: &crate::accounts::signin::SignIn,
-    external: &crate::accounts::external::Service,
+    signin: &moss_accounts::signin::SignIn,
+    external: &moss_accounts::external::Service,
     art: Option<&crate::catalog::signin_art::SigninArt>,
 ) -> SigninInfoBody {
     use moss_platform::config::SigninArtwork;
@@ -1519,7 +1519,7 @@ async fn server_info(State(info): State<Arc<ServerInfo>>) -> Response {
 struct SigninPosters {
     art: Arc<crate::catalog::signin_art::SigninArt>,
     browse: crate::catalog::browse::Handler,
-    signin: Arc<crate::accounts::signin::SignIn>,
+    signin: Arc<moss_accounts::signin::SignIn>,
 }
 
 /// `GET /images/signin/{slot}`: one poster of the sign-in pick. 404 unless
@@ -1625,7 +1625,7 @@ async fn metrics(
 #[derive(Clone)]
 struct Accounts {
     auth: Arc<auth::Service>,
-    signin: Arc<crate::accounts::signin::SignIn>,
+    signin: Arc<moss_accounts::signin::SignIn>,
 }
 
 #[derive(Deserialize)]
@@ -1965,7 +1965,7 @@ async fn setup(
 
 // --- preference handlers -----------------------------------------------
 
-use crate::accounts::preferences::Handler as Preferences;
+use moss_accounts::preferences::Handler as Preferences;
 
 async fn preference_get(
     State(preferences): State<Arc<Preferences>>,

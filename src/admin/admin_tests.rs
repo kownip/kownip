@@ -12,8 +12,8 @@ use http_body_util::BodyExt as _;
 use serde_json::{json, Value};
 use tower::ServiceExt as _;
 
-use crate::accounts::access;
-use crate::accounts::users;
+use moss_accounts::access;
+use moss_accounts::users;
 use moss_platform::api;
 use moss_platform::db::dbtest;
 
