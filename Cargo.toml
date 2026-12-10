@@ -89,7 +89,7 @@ infinidysk-vfs = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa
 rusty-chromaprint = "0.3"
 tower-http = { version = "0.6", default-features = false, features = ["fs", "timeout"] }
 
-# The in-house Usenet engine (src/usenet/, docs/usenet-engine.md).
+# The in-house Usenet engine (crates/usenet, docs/usenet-engine.md).
 aes = "0.9"
 bytes = "1.12"
 crc32fast = "1.5"
@@ -111,7 +111,7 @@ tempfile = "3"
 rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs"] }
 # The test PAR2 encoder (src/acquisition/usenet_repair_tests.rs).
 md-5 = "0.11"
-# The yEnc decoder's differential oracle (src/usenet/yenc/tests.rs).
+# The yEnc decoder's differential oracle (crates/usenet/src/yenc/tests.rs).
 yencoding = "0.3"
 webauthn-authenticator-rs = { version = "0.6.2", default-features = false, features = ["softpasskey"] }
 tokio-tungstenite = "0.29"
@@ -218,18 +218,9 @@ infinidysk-stream.workspace = true
 infinidysk-vfs.workspace = true
 rusty-chromaprint.workspace = true
 tower-http.workspace = true
-
-# The in-house Usenet engine (src/usenet/, docs/usenet-engine.md).
-aes.workspace = true
 bytes.workspace = true
-crc32fast.workspace = true
-lzma-rs.workspace = true
-quick_cache.workspace = true
-quick-xml.workspace = true
 rustls.workspace = true
-socket2.workspace = true
 tokio-rustls.workspace = true
-webpki-roots.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 fuser = { workspace = true, optional = true }
@@ -242,7 +233,6 @@ tempfile.workspace = true
 hyper = { workspace = true, features = ["client"] }
 rcgen.workspace = true
 md-5.workspace = true
-yencoding.workspace = true
 webauthn-authenticator-rs.workspace = true
 tokio-tungstenite.workspace = true
 # Lets tests/, benches/ and examples/ use src/mock/ without a feature flag.

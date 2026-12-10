@@ -15,7 +15,7 @@ use tokio_util::either::Either;
 
 use super::article::{crc_field, field, Body, MAX_DECODED_LEN};
 use super::{resolve, tls, Error, Provider, Secret};
-use crate::usenet::yenc::{crc32, decode_incremental, DecodeEnd, DecoderState};
+use crate::yenc::{crc32, decode_incremental, DecodeEnd, DecoderState};
 
 /// Socket read buffer; large enough that one TLS record batch fits per fill.
 const READ_BUFFER_LEN: usize = 128 * 1024;

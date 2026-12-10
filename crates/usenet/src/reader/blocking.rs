@@ -7,7 +7,7 @@ use tokio::runtime::Handle;
 use tokio_util::sync::CancellationToken;
 
 /// Drives an async reader ([`SegmentReader`](super::SegmentReader),
-/// [`MemberReader`](crate::usenet::archive::MemberReader)) on a runtime from a thread
+/// [`MemberReader`](crate::archive::MemberReader)) on a runtime from a thread
 /// outside it. The reader's read-ahead runs on the runtime between calls.
 pub struct BlockingReader<R> {
     inner: R,

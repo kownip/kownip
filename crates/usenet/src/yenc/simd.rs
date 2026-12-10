@@ -1,5 +1,5 @@
 // Derived from usenet-rs (MIT), https://github.com/AugusDogus/usenet-rs src/yenc.rs at 88af673. See LICENSES/usenet-rs-MIT.txt.
-//! The SIMD classifiers and the kernel dispatch: the only `unsafe` code in `src/usenet/`.
+//! The SIMD classifiers and the kernel dispatch: the only `unsafe` code in `crates/usenet/`.
 #![allow(unsafe_code)]
 #![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
 

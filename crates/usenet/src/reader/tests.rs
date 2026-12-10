@@ -11,9 +11,9 @@ use tokio_util::sync::CancellationToken;
 use super::{
     BlockingReader, Budget, Cache, Fault, Filler, Gaps, ReaderOpts, Report, SegmentReader,
 };
-use crate::usenet::layout::{Layout, Segment};
-use crate::usenet::nntp::{Client, Stage};
-use crate::usenet::testkit::{self, Corpus, Impairment, LoopbackServer};
+use crate::layout::{Layout, Segment};
+use crate::nntp::{Client, Stage};
+use crate::testkit::{self, Corpus, Impairment, LoopbackServer};
 
 const ARTICLE_SIZE: usize = 16 * 1024;
 const MISSING: usize = 5;

@@ -34,7 +34,6 @@ pub mod search;
 pub mod segments;
 pub mod server;
 pub mod storage;
-pub mod usenet;
 pub mod vodengine;
 
 /// The `User-Agent` moss sends to indexers and download clients. Some

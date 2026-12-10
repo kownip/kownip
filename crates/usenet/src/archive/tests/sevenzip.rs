@@ -3,9 +3,9 @@
 //! (`-v40000`, and `-mhe=on -p…`) from the `SharpCompress` MIT test files; the
 //! other 7z fixtures are `SharpCompress` test archives.
 
-use crate::usenet::archive::sevenzip::{Entry, Reader, Step};
-use crate::usenet::archive::Error;
-use crate::usenet::yenc::crc32;
+use crate::archive::sevenzip::{Entry, Reader, Step};
+use crate::archive::Error;
+use crate::yenc::crc32;
 
 use super::fixture;
 

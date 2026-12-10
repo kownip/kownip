@@ -7,7 +7,7 @@ mod sevenzip;
 
 pub(super) fn fixture(name: &str) -> Vec<u8> {
     std::fs::read(format!(
-        "{}/src/usenet/archive/testdata/{name}",
+        "{}/src/archive/testdata/{name}",
         env!("CARGO_MANIFEST_DIR")
     ))
     .expect("fixture exists")

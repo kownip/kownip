@@ -1,5 +1,5 @@
 // Derived from InfiniDysk (MIT), https://github.com/infinidysk/infinidysk crates/testkit/src/corpus.rs at aef7af05. See LICENSES/infinidysk-MIT.txt.
-use crate::usenet::yenc::crc32;
+use crate::yenc::crc32;
 
 /// One logical file split into yEnc articles, as a provider would serve it.
 #[derive(Debug, Clone)]

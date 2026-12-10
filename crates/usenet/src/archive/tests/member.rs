@@ -6,12 +6,12 @@ use std::sync::Arc;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 
 use super::fixture;
-use crate::usenet::archive::crypt::Crypt;
-use crate::usenet::archive::{rar, sevenzip, Member, MemberReader, Part};
-use crate::usenet::layout::Layout;
-use crate::usenet::reader::{Budget, ReaderOpts};
-use crate::usenet::testkit::{self, post, LoopbackServer};
-use crate::usenet::yenc::crc32;
+use crate::archive::crypt::Crypt;
+use crate::archive::{rar, sevenzip, Member, MemberReader, Part};
+use crate::layout::Layout;
+use crate::reader::{Budget, ReaderOpts};
+use crate::testkit::{self, post, LoopbackServer};
+use crate::yenc::crc32;
 
 const ARTICLE_SIZE: usize = 4 * 1024;
 

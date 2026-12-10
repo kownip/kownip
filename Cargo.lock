@@ -3167,7 +3167,6 @@ dependencies = [
 name = "moss"
 version = "0.1.0"
 dependencies = [
- "aes",
  "argon2",
  "async-trait",
  "aws-lc-rs",
@@ -3176,7 +3175,6 @@ dependencies = [
  "bytes",
  "chrono",
  "chrono-tz",
- "crc32fast",
  "croner",
  "flate2",
  "fuser",
@@ -3203,7 +3201,6 @@ dependencies = [
  "itoa",
  "jsonschema",
  "librqbit",
- "lzma-rs",
  "md-5",
  "moss",
  "moss-release",
@@ -3211,8 +3208,6 @@ dependencies = [
  "openidconnect",
  "percent-encoding",
  "postgres",
- "quick-xml 0.42.0",
- "quick_cache",
  "rcgen",
  "regex",
  "reqwest 0.12.28",
@@ -3227,7 +3222,6 @@ dependencies = [
  "serde_yaml",
  "sha1 0.10.7",
  "sha2 0.10.9",
- "socket2",
  "sqlx",
  "subtle",
  "sysinfo",
@@ -3250,9 +3244,7 @@ dependencies = [
  "webauthn-authenticator-rs",
  "webauthn-rs",
  "webauthn-rs-proto",
- "webpki-roots",
  "x509-parser",
- "yencoding",
 ]
 
 [[package]]
@@ -3264,6 +3256,37 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.21",
  "unicode-normalization",
+]
+
+[[package]]
+name = "moss-usenet"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "aws-lc-rs",
+ "bytes",
+ "crc32fast",
+ "flate2",
+ "futures-util",
+ "hmac 0.12.1",
+ "lzma-rs",
+ "quick-xml 0.42.0",
+ "quick_cache",
+ "rcgen",
+ "regex",
+ "rustls",
+ "serde",
+ "serde_json",
+ "sha1 0.10.7",
+ "sha2 0.10.9",
+ "socket2",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-rustls",
+ "tokio-util",
+ "tracing",
+ "webpki-roots",
+ "yencoding",
 ]
 
 [[package]]

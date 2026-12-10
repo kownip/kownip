@@ -11,8 +11,8 @@ pub(crate) use server::{Impairment, LoopbackServer};
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::usenet::layout::{Layout, Segment};
-use crate::usenet::nntp::{Client, ClientOptions, NoMetrics, Provider, Secret};
+use crate::layout::{Layout, Segment};
+use crate::nntp::{Client, ClientOptions, NoMetrics, Provider, Secret};
 
 /// A client over plain-TCP `servers`, tried in order, each allowing `max_connections`
 /// with 4 pipelined requests per connection.

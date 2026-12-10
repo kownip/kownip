@@ -12,9 +12,9 @@ use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncSeek, ReadBuf};
 
 use super::crypt::{Cipher, Crypt, BLOCK};
-use crate::usenet::layout::{self, Layout};
-use crate::usenet::nntp::Client;
-use crate::usenet::reader::{seek_target, Budget, ReaderOpts, SegmentReader};
+use crate::layout::{self, Layout};
+use crate::nntp::Client;
+use crate::reader::{seek_target, Budget, ReaderOpts, SegmentReader};
 
 /// Where a stored (uncompressed) member's bytes are: spans of its volumes, in order,
 /// and the encryption when it has one.

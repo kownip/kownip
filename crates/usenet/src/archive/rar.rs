@@ -8,7 +8,7 @@
 
 use std::ops::Range;
 
-use crate::usenet::yenc::crc32;
+use crate::yenc::crc32;
 use sha2::{Digest, Sha256};
 
 use super::crypt::{Cipher, Derived, Encryption, Kdf, BLOCK, MAX_LG2};

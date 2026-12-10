@@ -13,7 +13,7 @@ use quick_cache::sync::DefaultLifecycle;
 use quick_cache::{OptionsBuilder, Weighter};
 use tokio::sync::watch;
 
-use crate::usenet::nntp::{BodyOpts, Client, Error, Progress, Stage, Workload};
+use crate::nntp::{BodyOpts, Client, Error, Progress, Stage, Workload};
 
 /// Typical article size, to size the cache's index up front.
 const TYPICAL_SEGMENT: u64 = 700 * 1024;
@@ -288,7 +288,7 @@ impl Drop for Landing {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::usenet::nntp::{ClientOptions, NoMetrics};
+    use crate::nntp::{ClientOptions, NoMetrics};
 
     #[tokio::test]
     async fn urgent_work_never_joins_a_less_urgent_flight() {

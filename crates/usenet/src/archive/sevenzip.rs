@@ -8,7 +8,7 @@
 use std::io::Read;
 use std::ops::Range;
 
-use crate::usenet::yenc::crc32;
+use crate::yenc::crc32;
 use lzma_rs::decompress::{Options, UnpackedSize};
 
 use super::crypt::{Cipher, Derived, Encryption, Kdf, BLOCK, MAX_LG2};

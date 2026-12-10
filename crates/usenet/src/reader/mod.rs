@@ -29,8 +29,8 @@ pub use blocking::BlockingReader;
 pub use cache::{Cache, CacheStats};
 pub use gaps::Gaps;
 
-use crate::usenet::layout::{Layout, Segment};
-use crate::usenet::nntp::{BodyOpts, Client, Error, Progress, Stage, Workload};
+use crate::layout::{Layout, Segment};
+use crate::nntp::{BodyOpts, Client, Error, Progress, Stage, Workload};
 
 /// Cap on initial segment bytes queued before sequential reading ramps up.
 const INITIAL_AHEAD_BYTES: u64 = 16 * 1024 * 1024;

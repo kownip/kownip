@@ -7,14 +7,14 @@ use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 
 use super::{eventually, new_client, options, provider, slot, Recorder, ARTICLE_SIZE};
-use crate::usenet::nntp::breaker::Outcome as Verdict;
-use crate::usenet::nntp::metrics::{Metrics, Outcome, Reason};
-use crate::usenet::nntp::pool::health_reserve;
-use crate::usenet::nntp::{
+use crate::nntp::breaker::Outcome as Verdict;
+use crate::nntp::metrics::{Metrics, Outcome, Reason};
+use crate::nntp::pool::health_reserve;
+use crate::nntp::{
     Body, BodyOpts, Client, ClientOptions, Error, Progress, Provider, Stage, Workload,
 };
-use crate::usenet::testkit::{encode, post, Article, Corpus, Impairment, LoopbackServer};
-use crate::usenet::yenc::crc32;
+use crate::testkit::{encode, post, Article, Corpus, Impairment, LoopbackServer};
+use crate::yenc::crc32;
 
 async fn body(client: &Client, id: &str) -> Result<Body, Error> {
     client.body(id, Workload::Stream, BodyOpts::default()).await
@@ -109,7 +109,7 @@ async fn repaired_bodies_and_stat_use_no_provider_or_request_slot() {
                     part: Some(2),
                     total: Some(3),
                 }))
-            }) as crate::usenet::nntp::RepairFuture<'_>
+            }) as crate::nntp::RepairFuture<'_>
         })
     }));
     let available = client.free_permits();

@@ -1175,10 +1175,10 @@ mod tests {
 
     #[tokio::test]
     async fn expired_admission_reuses_an_idle_connection_but_never_opens_one() {
-        let server = crate::usenet::testkit::LoopbackServer::start(Vec::new())
+        let server = crate::testkit::LoopbackServer::start(Vec::new())
             .await
             .unwrap();
-        let pool = crate::usenet::nntp::tests::pool(&server, 2, 2, Downloads::new(4, 0));
+        let pool = crate::nntp::tests::pool(&server, 2, 2, Downloads::new(4, 0));
         let deadline = Some(tokio::time::Instant::now());
         assert!(matches!(
             pool.worker(Workload::Stream, false, deadline).await,
@@ -1251,7 +1251,7 @@ mod tests {
             min_connections: 0,
         };
         let port = listener.local_addr().unwrap().port();
-        let pool = crate::usenet::nntp::tests::pool_with(port, config, Downloads::new(1, 0));
+        let pool = crate::nntp::tests::pool_with(port, config, Downloads::new(1, 0));
         let (opened, peer) = tokio::join!(pool.worker(Workload::Stream, false, None), async {
             let (mut peer, _) = listener.accept().await.unwrap();
             tokio::io::AsyncWriteExt::write_all(&mut peer, b"200 ready\r\n")

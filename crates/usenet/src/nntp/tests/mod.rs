@@ -14,7 +14,7 @@ use super::downloads::Downloads;
 use super::metrics::{Metrics, Outcome, Reason, Workload};
 use super::pool::{Pool, PoolConfig};
 use super::{Client, ClientOptions, Provider, Secret};
-use crate::usenet::testkit::LoopbackServer;
+use crate::testkit::LoopbackServer;
 
 pub(crate) const ARTICLE_SIZE: usize = 16 * 1024;
 

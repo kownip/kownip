@@ -1,7 +1,7 @@
 // Derived from InfiniDysk (MIT), https://github.com/infinidysk/infinidysk crates/archive/tests/rar.rs at aef7af05. See LICENSES/infinidysk-MIT.txt.
-use crate::usenet::archive::rar::{Entry, Scanner, Step, Volume};
-use crate::usenet::archive::Error;
-use crate::usenet::yenc::crc32;
+use crate::archive::rar::{Entry, Scanner, Step, Volume};
+use crate::archive::Error;
+use crate::yenc::crc32;
 
 use super::fixture;
 

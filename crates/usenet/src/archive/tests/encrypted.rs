@@ -4,8 +4,8 @@
 //! encrypted headers, `-v4k` for volumes; `aes-4long` uses [`LONG`]); 7z with
 //! `7zz a -mx0 -ptest` (`-mhe=on`, `-v4k`).
 
-use crate::usenet::archive::crypt::{Cipher, Encryption};
-use crate::usenet::archive::{rar, sevenzip, Error};
+use crate::archive::crypt::{Cipher, Encryption};
+use crate::archive::{rar, sevenzip, Error};
 
 use super::fixture;
 

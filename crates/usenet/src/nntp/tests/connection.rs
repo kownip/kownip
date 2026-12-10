@@ -8,15 +8,15 @@ use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::TcpListener;
 
 use super::provider;
-use crate::usenet::nntp::connection::{Connection, Endpoint};
-use crate::usenet::nntp::tls;
-use crate::usenet::nntp::{Error, Secret};
-use crate::usenet::testkit::{Article, Corpus, LoopbackServer};
+use crate::nntp::connection::{Connection, Endpoint};
+use crate::nntp::tls;
+use crate::nntp::{Error, Secret};
+use crate::testkit::{Article, Corpus, LoopbackServer};
 
 const ARTICLE_SIZE: usize = 64 * 1024;
 
 fn endpoint(port: u16, password: &str, timeout: Duration) -> Endpoint {
-    let provider = crate::usenet::nntp::Provider {
+    let provider = crate::nntp::Provider {
         user: "user".to_owned(),
         secret: Secret::new(password.to_owned()),
         ..provider(port, 0)
@@ -138,7 +138,7 @@ async fn a_handshake_ends_by_the_connect_deadline() {
 
 #[test]
 fn the_secret_never_shows_in_debug_output() {
-    let provider = crate::usenet::nntp::Provider {
+    let provider = crate::nntp::Provider {
         secret: Secret::new("hunter2".to_owned()),
         ..provider(119, 0)
     };
@@ -212,7 +212,7 @@ async fn connect_tls(
     port: u16,
     ca: &rcgen::CertifiedIssuer<'static, rcgen::KeyPair>,
 ) -> Result<Connection, Error> {
-    let provider = crate::usenet::nntp::Provider {
+    let provider = crate::nntp::Provider {
         tls: true,
         ..provider(port, 0)
     };

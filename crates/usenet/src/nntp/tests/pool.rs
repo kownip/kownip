@@ -8,10 +8,10 @@ use tokio::net::{TcpListener, TcpStream};
 use tokio::task::JoinSet;
 
 use super::{eventually, pool, pool_with, ARTICLE_SIZE};
-use crate::usenet::nntp::downloads::Downloads;
-use crate::usenet::nntp::pool::{health_reserve, Command, Pool, PoolConfig, Tag};
-use crate::usenet::nntp::{Error, Workload};
-use crate::usenet::testkit::{Corpus, Impairment, LoopbackServer};
+use crate::nntp::downloads::Downloads;
+use crate::nntp::pool::{health_reserve, Command, Pool, PoolConfig, Tag};
+use crate::nntp::{Error, Workload};
+use crate::testkit::{Corpus, Impairment, LoopbackServer};
 
 const DOWNLOADS: usize = 64;
 
@@ -336,7 +336,7 @@ async fn cold_start_requests_wait_for_their_own_connection_rather_than_queue() {
     );
 }
 
-/// Request slots for one pool as a [`Client`](crate::usenet::nntp::Client) sizes them.
+/// Request slots for one pool as a [`Client`](crate::nntp::Client) sizes them.
 fn downloads_for(max_connections: usize, pipeline_depth: usize) -> Arc<Downloads> {
     Downloads::new(
         max_connections * pipeline_depth,
