@@ -423,9 +423,12 @@ const ADDRESS_FREE_FAILURES: i64 = 30;
 const USERNAME_FREE_FAILURES: i64 = 30;
 /// Past [`USERNAME_FREE_FAILURES`], one attempt per this long for the
 /// username, from all addresses together, and no doubling. Anyone can reach
-/// the count (made-up addresses are cheap), so it must not become a lock: a
-/// fixed short wait keeps guessing at 120 an hour while the owner waits at
-/// most this long to sign in.
+/// the count (made-up addresses are cheap), so it must not become a lock
+/// that grows: a fixed short wait keeps guessing at 120 an hour. It does not
+/// promise the owner a slot within this time: the slots are shared, so an
+/// attacker with many addresses can take most of them and keep the owner
+/// out for longer. The real fix is a device cookie that lets a known browser
+/// skip this count (parked in docs/backlog.md).
 const USERNAME_THROTTLE_MS: i64 = 30_000;
 /// The first block, doubled for every failure after it.
 const BASE_LOCK_MS: i64 = MINUTE.0 / 1_000_000;
