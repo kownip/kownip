@@ -34,6 +34,8 @@ pub enum Done {
         user: User,
         /// The kow route to go to.
         next: String,
+        /// The link it signed in through, recorded on the session.
+        link_id: String,
     },
     /// The outside account is now linked to the user.
     Linked {
@@ -179,7 +181,11 @@ impl Service {
                 Err(e) => Err(e),
             },
             UnknownUsers::Create => match self.make_user(provider, account, false).await {
-                Ok(user) => Ok(Ok(Done::SignedIn { user, next })),
+                Ok((user, link_id)) => Ok(Ok(Done::SignedIn {
+                    user,
+                    next,
+                    link_id,
+                })),
                 Err(Error::LinkTaken) => {
                     let link = self
                         .store
@@ -220,7 +226,11 @@ impl Service {
                 (self.now)(),
             )
             .await?;
-        Ok(Ok(Done::SignedIn { user, next }))
+        Ok(Ok(Done::SignedIn {
+            user,
+            next,
+            link_id: link.id.clone(),
+        }))
     }
 
     async fn approval_requested_at(&self, user_id: &str) -> Result<Option<Timestamp>> {
@@ -243,12 +253,13 @@ impl Service {
 
     /// Makes a user for `account` with the provider's roles and the link, in
     /// one transaction; locked and waiting for approval when `pending`.
+    /// Answers the user and the link id.
     async fn make_user(
         &self,
         provider: &Provider,
         account: &Account,
         pending: bool,
-    ) -> Result<User> {
+    ) -> Result<(User, String)> {
         let now = (self.now)();
         let db = self.store.db();
         let mut tx = db.begin().await.map_err(super::store::Error::from)?;
@@ -349,7 +360,7 @@ impl Service {
             pending,
             "sign-in: a provider made an account"
         );
-        Ok(user)
+        Ok((user, link.id))
     }
 
     /// Links `account` to `user_id` for a link flow, if the session that

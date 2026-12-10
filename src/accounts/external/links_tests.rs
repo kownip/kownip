@@ -174,3 +174,51 @@ async fn only_a_link_asks_the_provider_to_pick_an_account() {
     );
     assert_eq!(prompt_of(&k.start().await.redirect_to), None);
 }
+
+#[tokio::test]
+async fn an_admin_unlink_ends_the_sessions_the_link_made() {
+    let k = kit(UnknownUsers::Create).await;
+    let checked = k.checked("carol-sub", json!({})).await.unwrap();
+    let (carol, link_id) = match k.service.finish(checked).await.unwrap() {
+        Ok(Done::SignedIn { user, link_id, .. }) => (user.id, link_id),
+        other => panic!("{other:?}"),
+    };
+    let through_link = k
+        .users
+        .create_session_through(&carol, HOUR, Some(&link_id))
+        .await
+        .unwrap();
+    let other_way = k.users.create_session(&carol, HOUR).await.unwrap();
+    let mut ended = k.users.subscribe_ended();
+
+    k.service.unlink(&carol, &link_id, false).await.unwrap();
+    assert!(!k
+        .users
+        .session_open(&through_link.session.id)
+        .await
+        .unwrap());
+    assert!(k.users.session_open(&other_way.session.id).await.unwrap());
+    assert_eq!(
+        ended.try_recv().unwrap(),
+        crate::platform::identity::SessionEnd::Session(through_link.session.id.clone())
+    );
+}
+
+#[tokio::test]
+async fn unlinking_ones_own_keeps_the_sessions() {
+    let k = kit(UnknownUsers::Refuse).await;
+    let (erin, session) = signed_in_user(&k, "erin").await;
+    link(&k, &erin, &session, "erin-sub").await.unwrap();
+    let link_id = k.service.links_of(&erin).await.unwrap()[0].id.clone();
+    let through_link = k
+        .users
+        .create_session_through(&erin, HOUR, Some(&link_id))
+        .await
+        .unwrap();
+    k.service.unlink(&erin, &link_id, true).await.unwrap();
+    assert!(k
+        .users
+        .session_open(&through_link.session.id)
+        .await
+        .unwrap());
+}

@@ -268,12 +268,23 @@ impl Service {
 
     /// Starts a session for `user`.
     async fn issue(&self, user: &users::User) -> Result<LoginResult> {
+        self.issue_through(user, None).await
+    }
+
+    async fn issue_through(
+        &self,
+        user: &users::User,
+        signin_link_id: Option<&str>,
+    ) -> Result<LoginResult> {
         let ttl = if self.cfg.max_age < self.cfg.ttl {
             self.cfg.max_age
         } else {
             self.cfg.ttl
         };
-        let issued = self.users.create_session(&user.id, ttl).await?;
+        let issued = self
+            .users
+            .create_session_through(&user.id, ttl, signin_link_id)
+            .await?;
         Ok(LoginResult {
             token: issued.token,
             expires_at: issued.session.expires_at,
@@ -284,6 +295,16 @@ impl Service {
     /// Starts a session for a user another sign-in method has already checked (a passkey).
     pub async fn issue_session(&self, user: &users::User) -> Result<LoginResult> {
         self.issue(user).await
+    }
+
+    /// Starts a session for a user who signed in with the outside account
+    /// of link `link_id`; unlinking it ends the session.
+    pub async fn issue_session_through_link(
+        &self,
+        user: &users::User,
+        link_id: &str,
+    ) -> Result<LoginResult> {
+        self.issue_through(user, Some(link_id)).await
     }
 
     /// Resolves `token` to an enabled user and records activity.

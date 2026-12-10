@@ -42,8 +42,10 @@ impl Service {
 
     /// Removes link `link_id` of `user_id`. With `keep_a_way_in` (the user
     /// unlinking their own) it is refused with [`Error::LastSignInMethod`]
-    /// when the user would be left with no way to sign in; an admin may
-    /// remove any link and then hand out a sign-in code.
+    /// when the user would be left with no way to sign in. Without it (an
+    /// admin, who may then hand out a sign-in code) the sessions that signed
+    /// in through the link end too: an admin unlinks an account they no
+    /// longer trust.
     pub async fn unlink(&self, user_id: &str, link_id: &str, keep_a_way_in: bool) -> Result<()> {
         let db = self.store.db();
         let mut tx = db.begin().await.map_err(super::store::Error::from)?;
@@ -74,6 +76,12 @@ impl Service {
             return Err(Error::LastSignInMethod);
         }
         tx.commit().await.map_err(super::store::Error::from)?;
+        if !keep_a_way_in {
+            self.users
+                .revoke_link_sessions(link_id)
+                .await
+                .map_err(Error::Users)?;
+        }
         Ok(())
     }
 }

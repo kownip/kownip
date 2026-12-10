@@ -14,7 +14,7 @@ async fn sign_in(
 
 fn signed_in(done: std::result::Result<Done, Refusal>) -> User {
     match done {
-        Ok(Done::SignedIn { user, next }) => {
+        Ok(Done::SignedIn { user, next, .. }) => {
             assert_eq!(next, "/library");
             user
         }

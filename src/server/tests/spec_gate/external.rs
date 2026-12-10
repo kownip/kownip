@@ -308,4 +308,6 @@ async fn links(g: &Gate, mock: &MockProvider, id: &str, off_id: &str, carol: &st
         204,
     )
     .await;
+    // Carol's session came from that link: the admin unlink ended it.
+    g.send(get("/api/v1/auth/me").token(carol), 401).await;
 }

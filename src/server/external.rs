@@ -472,7 +472,11 @@ async fn callback(
     };
     let refused = |refusal| refusal_route(&kind, refusal, provider.as_deref());
     let response = match route {
-        Ok(Done::SignedIn { user, next }) => match ctx.auth.issue_session(&user).await {
+        Ok(Done::SignedIn {
+            user,
+            next,
+            link_id,
+        }) => match ctx.auth.issue_session_through_link(&user, &link_id).await {
             Ok(result) => auth::with_set_cookie(
                 redirect(&kow_url(&ctx, &next)),
                 &cookie.set(&result.token, result.expires_at),

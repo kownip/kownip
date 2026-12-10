@@ -8967,7 +8967,7 @@ paths:
       description: |
         Answers 409 `last_sign_in_method` when the account would have no
         way to sign in left (no password, no passkey, no other link of a
-        provider that is on). Unlinking ends no session.
+        provider that is on). Unlinking your own ends no session.
       tags: [user]
       security:
         - bearerAuth: []
@@ -9468,8 +9468,8 @@ paths:
       summary: Unlink a user's outside account
       description: |
         Has no last-sign-in-method check: an administrator can give the user
-        a login code afterwards. An unknown user or link answers 404
-        `not_found`.
+        a login code afterwards. The sessions that signed in through the link
+        end. An unknown user or link answers 404 `not_found`.
       tags: [admin]
       security:
         - bearerAuth: []

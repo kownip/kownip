@@ -57,9 +57,13 @@ CREATE TABLE auth_sessions (
 	-- When a session's user last proved who they are: the sign-in that issued
 	-- the session, or a later password or passkey check on it. Adding a passkey
 	-- needs one in the last ten minutes.
-	signed_in_at BIGINT NOT NULL DEFAULT 0
+	signed_in_at BIGINT NOT NULL DEFAULT 0,
+	-- The outside account link the session signed in through, so an admin
+	-- unlink ends the sessions it made. NULL for every other way in.
+	signin_link_id TEXT
 );
 CREATE INDEX auth_sessions_user_id ON auth_sessions (user_id);
+CREATE INDEX auth_sessions_signin_link ON auth_sessions (signin_link_id);
 
 -- Outside OpenID Connect providers people sign in to kownip with (Pocket ID,
 -- Authelia, Authentik, a second moss). `secret` is the client secret, sealed

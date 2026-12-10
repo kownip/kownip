@@ -709,11 +709,16 @@ impl Store {
     }
 
     /// Inserts `session`, storing only `token_hash`.
-    pub async fn create_session(&self, session: &AuthSession, token_hash: &str) -> Result<()> {
+    pub async fn create_session(
+        &self,
+        session: &AuthSession,
+        token_hash: &str,
+        signin_link_id: Option<&str>,
+    ) -> Result<()> {
         self.db
             .query(
-                "INSERT INTO auth_sessions (id, user_id, token_hash, created_at, last_seen_at, expires_at, revoked_at, signed_in_at) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                "INSERT INTO auth_sessions (id, user_id, token_hash, created_at, last_seen_at, expires_at, revoked_at, signed_in_at, signin_link_id) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
             )
             .bind(session.id.clone())
             .bind(session.user_id.clone())
@@ -723,9 +728,34 @@ impl Store {
             .bind(session.expires_at.0)
             .bind(session.revoked_at.map(|t| t.0))
             .bind(session.signed_in_at.0)
+            .bind(signin_link_id.map(str::to_string))
             .execute(&self.db)
             .await?;
         Ok(())
+    }
+
+    /// Revokes at `at` the open sessions that signed in through the outside
+    /// account link `link_id`, and answers their ids.
+    pub async fn revoke_link_sessions(&self, link_id: &str, at: Timestamp) -> Result<Vec<String>> {
+        let rows = self
+            .db
+            .query("SELECT id FROM auth_sessions WHERE signin_link_id = ? AND revoked_at IS NULL")
+            .bind(link_id.to_string())
+            .fetch_all(&self.db)
+            .await?;
+        let ids = rows
+            .iter()
+            .map(|row| row.get("id"))
+            .collect::<std::result::Result<Vec<String>, _>>()?;
+        self.db
+            .query(
+                "UPDATE auth_sessions SET revoked_at = ? WHERE signin_link_id = ? AND revoked_at IS NULL",
+            )
+            .bind(at.0)
+            .bind(link_id.to_string())
+            .execute(&self.db)
+            .await?;
+        Ok(ids)
     }
 
     /// Sets `signed_in_at` of an open session. A revoked or unknown id
@@ -1321,6 +1351,17 @@ impl Service {
         user_id: &str,
         ttl: crate::timestamp::Duration,
     ) -> Result<NewSession> {
+        self.create_session_through(user_id, ttl, None).await
+    }
+
+    /// Like [`Service::create_session`], for a sign-in through the outside
+    /// account link `signin_link_id` when it is set.
+    pub async fn create_session_through(
+        &self,
+        user_id: &str,
+        ttl: crate::timestamp::Duration,
+        signin_link_id: Option<&str>,
+    ) -> Result<NewSession> {
         let token = URL_SAFE_NO_PAD.encode(random::bytes::<TOKEN_BYTES>());
         let id = random::hex(SESSION_ID_BYTES);
         let now = (self.now)();
@@ -1334,7 +1375,7 @@ impl Service {
             signed_in_at: now,
         };
         self.store
-            .create_session(&session, &hash_token(&token))
+            .create_session(&session, &hash_token(&token), signin_link_id)
             .await?;
         Ok(NewSession { token, session })
     }
@@ -1415,6 +1456,20 @@ impl Service {
         self.evict_session(id);
         self.announce(SessionEnd::Session(id.to_string()));
         result
+    }
+
+    /// Revokes the open sessions that signed in through the outside account
+    /// link `link_id`.
+    pub async fn revoke_link_sessions(&self, link_id: &str) -> Result<()> {
+        let ids = self
+            .store
+            .revoke_link_sessions(link_id, (self.now)())
+            .await?;
+        for id in ids {
+            self.evict_session(&id);
+            self.announce(SessionEnd::Session(id));
+        }
+        Ok(())
     }
 
     /// Revokes every session of `user_id` that is still open.
