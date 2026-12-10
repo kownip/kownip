@@ -3017,7 +3017,7 @@ async fn a_start_answers_the_files_segments() {
         .expect("files")
         .files
         .remove(0);
-    let key = crate::segments::content_key(file.size, file.duration_ms);
+    let key = moss_metadata::segments::content_key(file.size, file.duration_ms);
     for (id, key, kind, start, end, last) in [
         ("s1", key.as_str(), "intro", 1_000, Some(30_000), false),
         ("s2", key.as_str(), "credits", 50_000, None, true),

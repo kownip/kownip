@@ -10,7 +10,7 @@ use axum::response::{IntoResponse, Response};
 use axum::Router;
 use http::Request;
 
-use crate::metadata::{self, Provider, SeriesProvider};
+use crate::{Provider, SeriesProvider};
 use moss_platform::timestamp::{Duration, SECOND};
 
 use super::{Client, Config, MAX_429_RETRIES, MAX_5XX_RETRIES, MAX_RETRY_AFTER};
@@ -19,7 +19,7 @@ use moss_platform::secrets::Secret;
 const TEST_KEY: &str = "0123456789abcdef0123456789abcdef";
 
 fn fixture(name: &str) -> Vec<u8> {
-    let path = format!("{}/testdata/tmdb/{name}", env!("CARGO_MANIFEST_DIR"));
+    let path = format!("{}/../../testdata/tmdb/{name}", env!("CARGO_MANIFEST_DIR"));
     std::fs::read(&path).unwrap_or_else(|e| panic!("read {path}: {e}"))
 }
 
@@ -235,7 +235,7 @@ trait ChangesProviderLike {
 
 impl ChangesProviderLike for Client {
     fn name(&self) -> &str {
-        metadata::ChangesProvider::name(self)
+        crate::ChangesProvider::name(self)
     }
 }
 
@@ -253,10 +253,10 @@ async fn mixed_search_keeps_tmdb_order_and_skips_people() {
     let client = fake.client(keyed());
     let results = client.search_mixed("Silo").await.expect("mixed search");
     assert_eq!(results.len(), 2);
-    assert_eq!(results[0].0, metadata::Kind::Series);
+    assert_eq!(results[0].0, crate::Kind::Series);
     assert_eq!(results[0].1.external_id, "125988");
     assert_eq!(results[0].1.year, 2023);
-    assert_eq!(results[1].0, metadata::Kind::Movie);
+    assert_eq!(results[1].0, crate::Kind::Movie);
     assert_eq!(results[1].1.year, 2021);
 
     let requests = fake.state.lock().unwrap();
@@ -271,7 +271,7 @@ async fn search_movie() {
     for year in [1999, 0] {
         let fake = Fake::new().await;
         let client = fake.client(keyed());
-        let query = metadata::Query {
+        let query = crate::Query {
             title: "The Matrix".to_string(),
             year,
         };
@@ -313,7 +313,7 @@ async fn search_movie_empty() {
     );
     let got = Provider::search_movie(
         &fake.client(keyed()),
-        &metadata::Query {
+        &crate::Query {
             title: "zzz".to_string(),
             year: 0,
         },
@@ -352,7 +352,7 @@ async fn movie_mapping() {
     assert_eq!(got.content_rating, "R");
     assert_eq!(
         got.ratings,
-        vec![metadata::Rating {
+        vec![crate::Rating {
             source: "tmdb".to_string(),
             value: 8.2,
             votes: 25000,
@@ -519,7 +519,7 @@ async fn not_configured() {
     let client = fake.client(Config::default());
     let error = Provider::search_movie(
         &client,
-        &metadata::Query {
+        &crate::Query {
             title: "x".to_string(),
             year: 0,
         },
@@ -561,7 +561,7 @@ async fn transport_error_does_not_leak_key() {
     // The port is free now: connection refused.
     let error = Provider::search_movie(
         &client,
-        &metadata::Query {
+        &crate::Query {
             title: "x".to_string(),
             year: 0,
         },
@@ -580,7 +580,7 @@ async fn transport_error_does_not_leak_key() {
     .expect("client");
     let error = Provider::search_movie(
         &bad,
-        &metadata::Query {
+        &crate::Query {
             title: "x".to_string(),
             year: 0,
         },
@@ -607,7 +607,7 @@ async fn retry_after_429() {
     });
     let got = Provider::search_movie(
         &fake.client(keyed()),
-        &metadata::Query {
+        &crate::Query {
             title: "x".to_string(),
             year: 0,
         },
@@ -631,7 +631,7 @@ async fn retry_429_gives_up() {
     });
     Provider::search_movie(
         &fake.client(keyed()),
-        &metadata::Query {
+        &crate::Query {
             title: "x".to_string(),
             year: 0,
         },
@@ -655,7 +655,7 @@ async fn retry_5_xx() {
     });
     Provider::search_movie(
         &fake.client(keyed()),
-        &metadata::Query {
+        &crate::Query {
             title: "x".to_string(),
             year: 0,
         },
@@ -674,7 +674,7 @@ async fn retry_5_xx_gives_up() {
     });
     Provider::search_movie(
         &fake.client(keyed()),
-        &metadata::Query {
+        &crate::Query {
             title: "x".to_string(),
             year: 0,
         },
@@ -693,7 +693,7 @@ async fn other_4_xx_not_retried() {
     });
     Provider::search_movie(
         &fake.client(keyed()),
-        &metadata::Query {
+        &crate::Query {
             title: "x".to_string(),
             year: 0,
         },
@@ -791,7 +791,7 @@ async fn search_series() {
     let fake = Fake::new().await;
     let got = SeriesProvider::search_series(
         &fake.client(keyed()),
-        &metadata::Query {
+        &crate::Query {
             title: "Game of Thrones".to_string(),
             year: 2011,
         },
@@ -894,7 +894,7 @@ async fn tv_not_configured() {
     let client = fake.client(Config::default());
     let error = SeriesProvider::search_series(
         &client,
-        &metadata::Query {
+        &crate::Query {
             title: "x".to_string(),
             year: 0,
         },
@@ -918,7 +918,7 @@ async fn changes_pages_and_window() {
     let since = until.sub(moss_platform::timestamp::Duration(
         30 * 24 * moss_platform::timestamp::HOUR.0,
     ));
-    let ids = metadata::ChangesProvider::movie_changes(&client, since, until)
+    let ids = crate::ChangesProvider::movie_changes(&client, since, until)
         .await
         .expect("changes");
     // Page 2 has no fixture, so the stub answers 404 and the call fails; the
@@ -952,7 +952,7 @@ async fn changes_bad_body() {
     fake.set_body("/tv/changes", "not json");
     let client = fake.client(keyed());
     let now = moss_platform::timestamp::Timestamp(1_700_000_000_000);
-    let error = metadata::ChangesProvider::series_changes(&client, now, now)
+    let error = crate::ChangesProvider::series_changes(&client, now, now)
         .await
         .expect_err("bad body");
     assert!(!error.to_string().is_empty());
@@ -964,7 +964,7 @@ async fn changes_not_configured() {
     let fake = Fake::new().await;
     let client = fake.client(Config::default());
     let now = moss_platform::timestamp::Timestamp(1_700_000_000_000);
-    let error = metadata::ChangesProvider::movie_changes(&client, now, now)
+    let error = crate::ChangesProvider::movie_changes(&client, now, now)
         .await
         .expect_err("not configured");
     assert!(error.is_not_configured());
@@ -1019,11 +1019,11 @@ async fn client_uses_the_limiter_class_from_context() {
     config.limiter = Some(clock.limiter(10.0, 10, 0.5));
     let client = fake.client(config);
     // Task traffic: bucket of 5, then waits.
-    metadata::task_traffic(async {
+    crate::task_traffic(async {
         for _ in 0..7 {
             Provider::search_movie(
                 &client,
-                &metadata::Query {
+                &crate::Query {
                     title: "x".to_string(),
                     year: 0,
                 },
@@ -1044,7 +1044,7 @@ async fn client_uses_the_limiter_class_from_context() {
     for _ in 0..7 {
         Provider::search_movie(
             &client,
-            &metadata::Query {
+            &crate::Query {
                 title: "x".to_string(),
                 year: 0,
             },
@@ -1081,10 +1081,10 @@ async fn context_cancel_during_retry_after() {
         canceller.cancel();
     });
     let start = std::time::Instant::now();
-    let error = metadata::with_cancel(cancel, async {
+    let error = crate::with_cancel(cancel, async {
         Provider::search_movie(
             &*client,
-            &metadata::Query {
+            &crate::Query {
                 title: "x".to_string(),
                 year: 0,
             },
@@ -1247,7 +1247,7 @@ async fn outages_are_unavailable() {
     fake.set_override(|_request| Some((http::StatusCode::SERVICE_UNAVAILABLE, "").into_response()));
     let error = Provider::search_movie(
         &fake.client(keyed()),
-        &metadata::Query {
+        &crate::Query {
             title: "x".to_string(),
             year: 0,
         },
@@ -1270,7 +1270,7 @@ async fn outages_are_unavailable() {
     });
     let error = Provider::search_movie(
         &fake.client(keyed()),
-        &metadata::Query {
+        &crate::Query {
             title: "x".to_string(),
             year: 0,
         },
@@ -1285,7 +1285,7 @@ async fn outages_are_unavailable() {
     fake.close(); // connection refused
     let error = Provider::search_movie(
         &client,
-        &metadata::Query {
+        &crate::Query {
             title: "x".to_string(),
             year: 0,
         },
@@ -1299,7 +1299,7 @@ async fn outages_are_unavailable() {
     fake.set_override(|_request| Some(http::StatusCode::UNAUTHORIZED.into_response()));
     let error = Provider::search_movie(
         &fake.client(keyed()),
-        &metadata::Query {
+        &crate::Query {
             title: "x".to_string(),
             year: 0,
         },
@@ -1412,7 +1412,7 @@ async fn live_search() {
     .expect("client");
     let found = Provider::search_movie(
         &client,
-        &metadata::Query {
+        &crate::Query {
             title: "The Matrix".to_string(),
             year: 1999,
         },
@@ -1434,7 +1434,7 @@ async fn a_new_key_applies_to_the_next_request() {
     let fake = Fake::new().await;
     let client = fake.client(Config::default());
     assert!(!client.is_configured());
-    let query = metadata::Query {
+    let query = crate::Query {
         title: "The Matrix".to_string(),
         year: 0,
     };

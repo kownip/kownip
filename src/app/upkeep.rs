@@ -8,7 +8,6 @@ use std::sync::Arc;
 
 use serde_json::json;
 
-use crate::metadata;
 use moss_platform::background::Background;
 use moss_platform::db::{self, Db};
 use moss_platform::logging;
@@ -55,7 +54,7 @@ pub const SNAPSHOT: OneTaskJob = OneTaskJob {
 #[derive(Clone)]
 pub struct Deps {
     pub tasks: Arc<TaskSettings>,
-    pub metadata: Arc<metadata::Service>,
+    pub metadata: Arc<moss_metadata::Service>,
     /// The provider-data max age in nanoseconds, read at each sweep.
     pub max_age: Arc<AtomicI64>,
     /// The provider-data cache limit in GB, read at each sweep.

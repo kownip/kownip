@@ -14,6 +14,8 @@ mod timer;
 mod walk;
 
 #[cfg(test)]
+mod metadata_tests;
+#[cfg(test)]
 mod tests;
 
 use std::sync::Arc;

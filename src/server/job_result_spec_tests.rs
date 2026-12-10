@@ -294,7 +294,7 @@ fn kinds() -> Vec<(&'static str, &'static str, Vec<Value>)> {
     vec![
         (crate::scan::JOB_KIND, "ScanResult", scan_results()),
         (
-            crate::metadata::JOB_KIND,
+            moss_metadata::JOB_KIND,
             "MetadataResult",
             metadata_results(),
         ),
@@ -334,9 +334,9 @@ fn kinds() -> Vec<(&'static str, &'static str, Vec<Value>)> {
 
 /// Job kinds that never set a result.
 const NO_RESULT: [&str; 3] = [
-    crate::segments::tasks::JOB_KIND,
-    crate::segments::tasks::JOB_KIND_NOW,
-    crate::segments::community::JOB_KIND,
+    moss_metadata::segments::tasks::JOB_KIND,
+    moss_metadata::segments::tasks::JOB_KIND_NOW,
+    moss_metadata::segments::community::JOB_KIND,
 ];
 
 #[test]

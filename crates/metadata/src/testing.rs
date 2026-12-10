@@ -1,14 +1,21 @@
-//! The in-memory fakes the Go metadata tests use: `fakeStore` (an in-memory
-//! catalog with failure injection) and `fakeProvider` (scripted answers that
-//! record calls).
+//! The fakes and fixtures the metadata tests share, for the tests of this
+//! crate and of the crates above it (feature `testing`): the in-memory fakes
+//! the Go metadata tests use, `fakeStore` (an in-memory catalog with failure
+//! injection) and `fakeProvider` (scripted answers that record calls); a
+//! fixture over the real catalog store with a fake provider; and the image
+//! helpers for the art tests.
 
 use std::collections::BTreeMap;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 
 use super::store::Store;
-use super::{Candidate, Error, MovieInfo, Query, Result, SeasonInfo, SeriesInfo, SeriesProvider};
+use super::{
+    service, Candidate, CollectionRef, EpisodeInfo, Error, ImageRef, MovieInfo, Outcome, Provider,
+    Query, Rating, Result, SeasonInfo, SeriesInfo, SeriesProvider, Service,
+};
+use moss_catalog::Store as CatalogStore;
 use moss_catalog::{
     Credit, Episode, EpisodeUpdate, Image, Library, Movie, MovieUpdate, Season, Series,
     SeriesUpdate,
@@ -891,4 +898,323 @@ impl super::GuideProvider for ScriptedGuide {
             None => Ok(self.seasons.clone()),
         }
     }
+}
+
+// --- a catalog store with a library and a fake provider -------------------
+
+/// A refresh token that is never cancelled.
+pub fn token() -> tokio_util::sync::CancellationToken {
+    tokio_util::sync::CancellationToken::new()
+}
+
+/// Runs a movie or series refresh and folds Go's `(Outcome, error)` pair back
+/// into a `Result`, for the tests whose subject is not the pair itself.
+pub async fn outcome_of(service: &Service, id: &str, series: bool) -> Result<Outcome> {
+    let (outcome, error) = if series {
+        service.refresh_series(id, &token()).await
+    } else {
+        service.refresh_movie(id, &token()).await
+    };
+    match error {
+        Some(error) => Err(error),
+        None => outcome.ok_or_else(|| Error::message("metadata: no outcome")),
+    }
+}
+
+// --- a fake provider ------------------------------------------------------
+
+#[derive(Clone, Default)]
+pub struct FakeProvider {
+    pub name: String,
+    pub movies: BTreeMap<String, MovieInfo>,
+    pub series: BTreeMap<String, SeriesInfo>,
+    pub seasons: BTreeMap<(String, i64), SeasonInfo>,
+    pub candidates: Vec<Candidate>,
+    pub series_candidates: Vec<Candidate>,
+    pub not_configured: bool,
+    pub unavailable: bool,
+    pub searches: Arc<Mutex<Vec<String>>>,
+    pub fetches: Arc<Mutex<Vec<String>>>,
+}
+
+#[async_trait]
+impl Provider for FakeProvider {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    async fn search_movie(&self, q: &Query) -> Result<Vec<Candidate>> {
+        if let Ok(mut searches) = self.searches.lock() {
+            searches.push(q.title.clone());
+        }
+        if self.not_configured {
+            return Err(Error::NotConfigured);
+        }
+        if self.unavailable {
+            return Err(Error::Unavailable("boom".into()));
+        }
+        Ok(self.candidates.clone())
+    }
+
+    async fn movie(&self, external_id: &str) -> Result<MovieInfo> {
+        if let Ok(mut fetches) = self.fetches.lock() {
+            fetches.push(external_id.to_string());
+        }
+        if self.not_configured {
+            return Err(Error::NotConfigured);
+        }
+        if self.unavailable {
+            return Err(Error::Unavailable("boom".into()));
+        }
+        self.movies
+            .get(external_id)
+            .cloned()
+            .ok_or_else(|| Error::not_found(format!("metadata: not found: {external_id}")))
+    }
+
+    fn as_series(&self) -> Option<&dyn SeriesProvider> {
+        Some(self)
+    }
+}
+
+#[async_trait]
+impl SeriesProvider for FakeProvider {
+    async fn search_series(&self, q: &Query) -> Result<Vec<Candidate>> {
+        if let Ok(mut searches) = self.searches.lock() {
+            searches.push(q.title.clone());
+        }
+        if self.not_configured {
+            return Err(Error::NotConfigured);
+        }
+        Ok(self.series_candidates.clone())
+    }
+
+    async fn series(&self, external_id: &str) -> Result<SeriesInfo> {
+        if let Ok(mut fetches) = self.fetches.lock() {
+            fetches.push(external_id.to_string());
+        }
+        if self.not_configured {
+            return Err(Error::NotConfigured);
+        }
+        self.series
+            .get(external_id)
+            .cloned()
+            .ok_or_else(|| Error::not_found(format!("metadata: not found: {external_id}")))
+    }
+
+    async fn season(&self, external_id: &str, season_number: i64) -> Result<SeasonInfo> {
+        self.seasons
+            .get(&(external_id.to_string(), season_number))
+            .cloned()
+            .ok_or_else(|| Error::not_found("metadata: not found"))
+    }
+}
+
+// --- a store with a library, a movie and a file --------------------------
+
+pub struct Fixture {
+    pub db: moss_platform::db::dbtest::TestDb,
+    pub store: Arc<CatalogStore>,
+    pub lib: moss_catalog::Library,
+    pub dir: tempfile::TempDir,
+}
+
+impl Fixture {
+    pub async fn new(kind: &str) -> Fixture {
+        let db = moss_platform::db::dbtest::open_test_db().await;
+        let store = Arc::new(CatalogStore::new(db.db().clone()));
+        let dir = tempfile::tempdir().expect("temp dir");
+        let mut lib = moss_catalog::Library {
+            name: "Films".to_string(),
+            kind: kind.to_string(),
+            storage_type: "local".to_string(),
+            root_path: dir.path().to_string_lossy().into_owned(),
+            auto_metadata: true,
+            ..moss_catalog::Library::default()
+        };
+        store.create_library(&mut lib).await.expect("library");
+        Fixture {
+            db,
+            store,
+            lib,
+            dir,
+        }
+    }
+
+    pub async fn movie(&self, title: &str, year: i64) -> moss_catalog::Movie {
+        let mut movie = moss_catalog::Movie {
+            library_id: self.lib.id.clone(),
+            title: title.to_string(),
+            sort_title: title.to_lowercase(),
+            year,
+            ..moss_catalog::Movie::default()
+        };
+        self.store.create_movie(&mut movie).await.expect("movie");
+        movie
+    }
+
+    pub fn service(&self, provider: FakeProvider) -> Service {
+        Service::new(
+            Arc::clone(&self.store) as Arc<dyn Store>,
+            vec![Arc::new(provider) as Arc<dyn Provider>],
+            service::Config {
+                data_dir: self.dir.path().to_string_lossy().into_owned(),
+                ..service::Config::default()
+            },
+        )
+        .expect("service")
+    }
+}
+
+pub fn movie_info(id: &str) -> MovieInfo {
+    MovieInfo {
+        provider: "fake".into(),
+        external_id: id.into(),
+        title: "Dune".into(),
+        original_title: "Dune".into(),
+        original_language: "en".into(),
+        year: 2021,
+        release_date: "2021-09-15".into(),
+        runtime_s: 9_600,
+        status: "Released".into(),
+        overview: "Paul Atreides travels to the most dangerous planet.".into(),
+        tagline: "Beyond fear, destiny awaits.".into(),
+        homepage: "https://example.test/dune".into(),
+        content_rating: "PG-13".into(),
+        ratings: vec![Rating {
+            source: "tmdb".into(),
+            value: 8.2,
+            votes: 1000,
+        }],
+        genres: vec!["Science Fiction".into()],
+        keywords: vec!["desert".into()],
+        production_companies: vec!["Legendary".into()],
+        production_countries: vec!["United States of America".into()],
+        spoken_languages: vec!["English".into()],
+        collection_name: "Dune Collection".into(),
+        collection: Some(CollectionRef {
+            provider: "fake".into(),
+            provider_id: "10".into(),
+            name: "Dune Collection".into(),
+            overview: "The desert planet.".into(),
+        }),
+        raw: br#"{"id":438631}"#.to_vec(),
+        ..MovieInfo::default()
+    }
+}
+
+pub fn candidate(id: &str, title: &str, year: i64, popularity: f64) -> Candidate {
+    Candidate {
+        external_id: id.into(),
+        title: title.into(),
+        year,
+        popularity,
+        ..Candidate::default()
+    }
+}
+
+/// A provider that knows Breaking Bad (TMDB 1396) with one season of two
+/// episodes.
+pub fn breaking_bad_provider() -> FakeProvider {
+    let info = SeriesInfo {
+        provider: "fake".into(),
+        external_id: "1396".into(),
+        title: "Breaking Bad".into(),
+        year: 2008,
+        first_air_date: "2008-01-20".into(),
+        seasons: vec![SeasonInfo {
+            number: 1,
+            title: "Season 1".into(),
+            ..SeasonInfo::default()
+        }],
+        ..SeriesInfo::default()
+    };
+    let episode = |number: i64, title: &str| EpisodeInfo {
+        external_id: number.to_string(),
+        season_number: 1,
+        number,
+        title: title.into(),
+        air_date: "2008-01-20".into(),
+        ..EpisodeInfo::default()
+    };
+    let season_info = SeasonInfo {
+        provider: "fake".into(),
+        series_id: "1396".into(),
+        number: 1,
+        title: "Season 1".into(),
+        episodes: vec![episode(1, "Pilot"), episode(2, "Cat's in the Bag...")],
+        ..SeasonInfo::default()
+    };
+    FakeProvider {
+        name: "fake".into(),
+        series: BTreeMap::from([("1396".to_string(), info)]),
+        seasons: BTreeMap::from([(("1396".to_string(), 1), season_info)]),
+        series_candidates: vec![candidate("1396", "Breaking Bad", 2008, 80.0)],
+        ..FakeProvider::default()
+    }
+}
+
+// --- art --------------------------------------------------------------------
+
+/// The fixed clock of the image tests.
+pub fn fixed_now() -> Timestamp {
+    Timestamp(1_767_323_045_000)
+}
+
+/// A TMDB provider that finds "Dune" (id 1) with the media server's poster.
+pub fn dune_provider(server: &MediaServer) -> ScriptedProvider {
+    let mut provider = ScriptedProvider::new("tmdb");
+    provider.search = vec![Candidate {
+        external_id: "1".into(),
+        title: "Dune".into(),
+        year: 2021,
+        popularity: 1.0,
+        ..Candidate::default()
+    }];
+    provider.infos.insert(
+        "1".to_string(),
+        MovieInfo {
+            external_id: "1".into(),
+            title: "Dune".into(),
+            year: 2021,
+            posters: vec![ImageRef {
+                url: format!("{}/poster", server.url),
+                ..ImageRef::default()
+            }],
+            ..MovieInfo::default()
+        },
+    );
+    provider
+}
+
+/// Refreshes the film `id` and asserts that it succeeded.
+pub async fn refresh_ok(service: &Service, id: &str) {
+    let (_, error) = service.refresh_movie(id, &token()).await;
+    assert!(error.is_none(), "refresh {id}: {error:?}");
+}
+
+/// The number of image rows of `owner_kind` in the catalog of `env`.
+pub async fn image_rows(env: &moss_catalog::testing::Env, owner_kind: &str) -> i64 {
+    moss_catalog::testing::count(
+        &env.db,
+        "SELECT COUNT(*) AS n FROM images WHERE owner_kind = ?",
+        &[owner_kind.into()],
+    )
+    .await
+}
+
+/// A TMDB provider whose "Dune" (id 1) has a poster, backdrop and logo on
+/// the media server.
+pub fn dune_art_provider(server: &MediaServer) -> ScriptedProvider {
+    let mut provider = dune_provider(server);
+    let info = provider.infos.get_mut("1").expect("dune");
+    let image = |path: &str| {
+        vec![ImageRef {
+            url: format!("{}/{path}", server.url),
+            ..ImageRef::default()
+        }]
+    };
+    info.backdrops = image("backdrop");
+    info.logos = image("png");
+    provider
 }

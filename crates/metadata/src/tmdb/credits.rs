@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use crate::metadata::{Error, Result};
+use crate::{Error, Result};
 use moss_catalog::Credit;
 
 use super::client::pick_size;
@@ -16,32 +16,32 @@ pub(crate) struct CreditPerson {
     #[serde(default)]
     id: i64,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     credit_id: String,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     name: String,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     original_name: String,
     #[serde(default)]
     gender: i64,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     known_for_department: String,
     #[serde(default)]
     popularity: f64,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     profile_path: String,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     character: String,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     department: String,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     job: String,
     #[serde(default)]
     order: Option<i64>,
@@ -54,10 +54,10 @@ pub(crate) struct CreditPerson {
 #[derive(Debug, Default, Deserialize)]
 struct Role {
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     credit_id: String,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     character: String,
     #[serde(default)]
     episode_count: i64,
@@ -66,10 +66,10 @@ struct Role {
 #[derive(Debug, Default, Deserialize)]
 struct JobEntry {
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     credit_id: String,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     job: String,
     #[serde(default)]
     episode_count: i64,

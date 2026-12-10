@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 use tokio_util::sync::CancellationToken;
 
-use super::fake::{Failure, FakeStore, ScriptedProvider};
 use super::store::Store as MetadataStore;
 use super::*;
+use crate::testing::{Failure, FakeStore, ScriptedProvider};
 use moss_catalog::{CollectionRef, Episode, Movie, MovieUpdate, Season, Series};
 
 /// Go's `fixedNow`: 2026-01-02T03:04:05Z.
@@ -938,7 +938,7 @@ async fn refresh_series(service: &Service, id: &str) -> Result<Outcome> {
 
 #[tokio::test]
 async fn refresh_series_applies_every_field() {
-    let server = super::fake::MediaServer::start().await;
+    let server = crate::testing::MediaServer::start().await;
     let store = Arc::new(series_store());
     let info = SeriesInfo {
         provider: "tmdb".into(),
@@ -1844,7 +1844,7 @@ fn files_under(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
 #[tokio::test]
 async fn guide_still_files_go_with_their_rows() {
     use moss_platform::db::dbtest;
-    let server = super::fake::MediaServer::start().await;
+    let server = crate::testing::MediaServer::start().await;
     let db = dbtest::open_test_db().await;
     let cat = Arc::new(moss_catalog::Store::new(db.db().clone()));
     let still = |number: i64| EpisodeInfo {
@@ -1970,7 +1970,7 @@ async fn stored_guide(
     owned: &[i64],
     listed: &[i64],
     groups: Option<Vec<moss_catalog::GuideSeason>>,
-    guide: Option<&Arc<super::fake::ScriptedGuide>>,
+    guide: Option<&Arc<crate::testing::ScriptedGuide>>,
     tvdb_id: bool,
     provider_ref: &mut Option<Arc<ScriptedProvider>>,
 ) -> Vec<(String, i64, i64, String)> {
@@ -2055,7 +2055,7 @@ fn episodes_of(rows: &[(String, i64, i64, String)]) -> Vec<(i64, i64, &str)> {
 async fn guide_from_the_provider_when_no_source_splits_its_seasons() {
     // The guide provider numbers as many seasons as TMDB lists, and no
     // group splits them: the guide is TMDB's own list.
-    let guide = Arc::new(super::fake::ScriptedGuide::new(
+    let guide = Arc::new(crate::testing::ScriptedGuide::new(
         "tvdb",
         vec![guide_season(1, "tvdb", 2), guide_season(2, "tvdb", 1)],
     ));
@@ -2106,7 +2106,7 @@ async fn guide_from_a_tmdb_group_when_the_season_list_is_folded() {
 
 #[tokio::test]
 async fn guide_from_the_guide_provider_when_it_splits_the_list() {
-    let guide = Arc::new(super::fake::ScriptedGuide::new(
+    let guide = Arc::new(crate::testing::ScriptedGuide::new(
         "tvdb",
         vec![guide_season(1, "tvdb", 2), guide_season(2, "tvdb", 1)],
     ));
@@ -2184,7 +2184,7 @@ async fn guide_provider_titles_reach_owned_episodes_tmdb_cannot_match() {
     .into_iter()
     .collect();
     let p = Arc::new(tmdb_series_provider(info, seasons));
-    let guide = Arc::new(super::fake::ScriptedGuide::new(
+    let guide = Arc::new(crate::testing::ScriptedGuide::new(
         "tvdb",
         vec![guide_season(1, "tvdb", 1), guide_season(2, "tvdb", 1)],
     ));
@@ -2225,7 +2225,7 @@ async fn guide_falls_back_to_the_providers_own_list() {
     let own = vec![(1, 1, "tmdb S1E1")];
 
     // The series has no id at the guide provider.
-    let guide = Arc::new(super::fake::ScriptedGuide::new(
+    let guide = Arc::new(crate::testing::ScriptedGuide::new(
         "tvdb",
         vec![guide_season(1, "tvdb", 2)],
     ));
@@ -2239,7 +2239,7 @@ async fn guide_falls_back_to_the_providers_own_list() {
     assert_eq!(episodes_of(&rows), own);
 
     // The guide provider fails.
-    let mut failing = super::fake::ScriptedGuide::new("tvdb", vec![guide_season(1, "tvdb", 2)]);
+    let mut failing = crate::testing::ScriptedGuide::new("tvdb", vec![guide_season(1, "tvdb", 2)]);
     failing.failure = Some(Failure::Unavailable);
     let failing = Arc::new(failing);
     let rows = stored_guide(owned, listed, None, Some(&failing), true, &mut p).await;
@@ -2247,11 +2247,11 @@ async fn guide_falls_back_to_the_providers_own_list() {
     assert_eq!(failing.asked(), vec!["99"], "it was tried first");
 
     // The guide provider has no key (not configured) or lists nothing.
-    let mut unkeyed = super::fake::ScriptedGuide::new("tvdb", Vec::new());
+    let mut unkeyed = crate::testing::ScriptedGuide::new("tvdb", Vec::new());
     unkeyed.failure = Some(Failure::NotConfigured);
     let rows = stored_guide(owned, listed, None, Some(&Arc::new(unkeyed)), true, &mut p).await;
     assert_eq!(episodes_of(&rows), own);
-    let empty = Arc::new(super::fake::ScriptedGuide::new("tvdb", Vec::new()));
+    let empty = Arc::new(crate::testing::ScriptedGuide::new("tvdb", Vec::new()));
     let rows = stored_guide(owned, listed, None, Some(&empty), true, &mut p).await;
     assert_eq!(episodes_of(&rows), own);
 }
@@ -2259,7 +2259,7 @@ async fn guide_falls_back_to_the_providers_own_list() {
 #[tokio::test]
 async fn still_downloads_coalesce_and_preserve_last_view() {
     use moss_catalog::StillFetcher;
-    let server = super::fake::MediaServer::start().await;
+    let server = crate::testing::MediaServer::start().await;
     let store = Arc::new(FakeStore::default());
     let viewed = Timestamp(12345);
     store.with(|state| {
@@ -2310,7 +2310,7 @@ async fn still_downloads_coalesce_and_preserve_last_view() {
 #[tokio::test]
 async fn still_downloads_respect_off_policy() {
     use moss_catalog::StillFetcher;
-    let server = super::fake::MediaServer::start().await;
+    let server = crate::testing::MediaServer::start().await;
     let store = Arc::new(FakeStore::default());
     store.with(|state| {
         state.images.insert(
@@ -2433,7 +2433,7 @@ async fn still_cleanup_enforces_size_age_and_off() {
 
 #[tokio::test]
 async fn still_refresh_respects_retention_policy() {
-    let server = super::fake::MediaServer::start().await;
+    let server = crate::testing::MediaServer::start().await;
     let store = Arc::new(FakeStore::default());
     let live = Arc::new(moss_platform::live::Live::new(StillPolicy {
         max_age: moss_platform::timestamp::Duration(1_000_000_000),
@@ -2478,7 +2478,7 @@ async fn still_refresh_respects_retention_policy() {
 
 #[tokio::test]
 async fn series_refresh_defers_or_disables_stills() {
-    let server = super::fake::MediaServer::start().await;
+    let server = crate::testing::MediaServer::start().await;
     for off in [false, true] {
         let store = Arc::new(series_store());
         let info = SeriesInfo {
@@ -2634,7 +2634,7 @@ async fn episode_rows(cat: &moss_catalog::Store, series_id: &str) -> Vec<(i64, i
 #[tokio::test]
 async fn refresh_stores_credits_for_episodes_without_a_file() {
     use moss_platform::db::dbtest;
-    let server = super::fake::MediaServer::start().await;
+    let server = crate::testing::MediaServer::start().await;
     let db = dbtest::open_test_db().await;
     let cat = Arc::new(moss_catalog::Store::new(db.db().clone()));
     let library = moss_catalog::testing::show_library(&cat).await;
@@ -2692,7 +2692,7 @@ async fn refresh_stores_credits_for_episodes_without_a_file() {
 #[tokio::test]
 async fn refresh_creates_a_row_for_every_listed_episode() {
     use moss_platform::db::dbtest;
-    let server = super::fake::MediaServer::start().await;
+    let server = crate::testing::MediaServer::start().await;
     let db = dbtest::open_test_db().await;
     let cat = Arc::new(moss_catalog::Store::new(db.db().clone()));
     let library = moss_catalog::testing::show_library(&cat).await;
@@ -2770,7 +2770,7 @@ async fn refresh_creates_a_row_for_every_listed_episode() {
 #[tokio::test]
 async fn a_scanned_file_joins_the_listed_episode_row() {
     use moss_platform::db::dbtest;
-    let server = super::fake::MediaServer::start().await;
+    let server = crate::testing::MediaServer::start().await;
     let db = dbtest::open_test_db().await;
     let cat = Arc::new(moss_catalog::Store::new(db.db().clone()));
     let library = moss_catalog::testing::show_library(&cat).await;
@@ -2798,7 +2798,7 @@ async fn a_scanned_file_joins_the_listed_episode_row() {
 #[tokio::test]
 async fn a_dropped_episode_goes_without_a_file_and_unmatches_with_one() {
     use moss_platform::db::dbtest;
-    let server = super::fake::MediaServer::start().await;
+    let server = crate::testing::MediaServer::start().await;
     let db = dbtest::open_test_db().await;
     let cat = Arc::new(moss_catalog::Store::new(db.db().clone()));
     let library = moss_catalog::testing::show_library(&cat).await;
@@ -2851,7 +2851,7 @@ async fn a_dropped_episode_goes_without_a_file_and_unmatches_with_one() {
 #[tokio::test]
 async fn a_provider_error_deletes_no_row() {
     use moss_platform::db::dbtest;
-    let server = super::fake::MediaServer::start().await;
+    let server = crate::testing::MediaServer::start().await;
     let db = dbtest::open_test_db().await;
     let cat = Arc::new(moss_catalog::Store::new(db.db().clone()));
     let library = moss_catalog::testing::show_library(&cat).await;
@@ -2874,7 +2874,7 @@ async fn a_provider_error_deletes_no_row() {
 #[tokio::test]
 async fn off_creates_no_rows_and_switching_to_off_deletes_them() {
     use moss_platform::db::dbtest;
-    let server = super::fake::MediaServer::start().await;
+    let server = crate::testing::MediaServer::start().await;
     let db = dbtest::open_test_db().await;
     let cat = Arc::new(moss_catalog::Store::new(db.db().clone()));
     let library = moss_catalog::testing::show_library(&cat).await;
@@ -2923,7 +2923,7 @@ async fn off_creates_no_rows_and_switching_to_off_deletes_them() {
 #[tokio::test]
 async fn a_cached_title_keeps_its_stills_on_the_guide_rows() {
     use moss_platform::db::dbtest;
-    let server = super::fake::MediaServer::start().await;
+    let server = crate::testing::MediaServer::start().await;
     let db = dbtest::open_test_db().await;
     let cat = Arc::new(moss_catalog::Store::new(db.db().clone()));
     let (service, _) = rows_service(&cat, rows_provider(&server.url, &[(1, &[1, 2])]), true);
@@ -3127,7 +3127,7 @@ async fn switching_the_episode_order_moves_the_rows_and_keeps_them() {
         ..SeasonInfo::default()
     };
     let p = Arc::new(tmdb_series_provider(info, vec![(1, listing)]));
-    let guide = Arc::new(super::fake::ScriptedGuide::new(
+    let guide = Arc::new(crate::testing::ScriptedGuide::new(
         "tvdb",
         vec![guide_season(1, "tvdb", 3), guide_season(2, "tvdb", 3)],
     ));
@@ -3279,7 +3279,7 @@ async fn profile_of(cat: &moss_catalog::Store, person_id: &str) -> Option<moss_c
 #[tokio::test]
 async fn credits_store_each_photo_once_and_drop_a_cleared_one() {
     use moss_platform::db::dbtest;
-    let server = super::fake::MediaServer::start().await;
+    let server = crate::testing::MediaServer::start().await;
     let db = dbtest::open_test_db().await;
     let cat = Arc::new(moss_catalog::Store::new(db.db().clone()));
     let dir = tempfile::tempdir().expect("data dir");
@@ -3373,7 +3373,7 @@ async fn credits_store_each_photo_once_and_drop_a_cleared_one() {
 #[tokio::test]
 async fn credit_photos_stop_on_cancel_and_survive_a_failed_download() {
     use moss_platform::db::dbtest;
-    let server = super::fake::MediaServer::start().await;
+    let server = crate::testing::MediaServer::start().await;
     let db = dbtest::open_test_db().await;
     let cat = Arc::new(moss_catalog::Store::new(db.db().clone()));
     let dir = tempfile::tempdir().expect("data dir");
@@ -3430,7 +3430,7 @@ async fn credit_photos_stop_on_cancel_and_survive_a_failed_download() {
 #[tokio::test]
 async fn series_refresh_stores_series_and_episode_credit_photos() {
     use moss_platform::db::dbtest;
-    let server = super::fake::MediaServer::start().await;
+    let server = crate::testing::MediaServer::start().await;
     let db = dbtest::open_test_db().await;
     let cat = Arc::new(moss_catalog::Store::new(db.db().clone()));
     let library = moss_catalog::testing::show_library(&cat).await;

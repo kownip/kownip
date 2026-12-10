@@ -367,7 +367,7 @@ async fn busy_reads_the_scheduler() {
     let store = env.app.tasks.store();
 
     assert!(!env.app.busy(&library.id).await, "no jobs, yet busy");
-    for kind in [scan::JOB_KIND, metadata::JOB_KIND] {
+    for kind in [scan::JOB_KIND, moss_metadata::JOB_KIND] {
         let (job, _, _) = store
             .insert_job(
                 &NewJob {

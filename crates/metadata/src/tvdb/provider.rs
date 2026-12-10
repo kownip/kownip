@@ -8,8 +8,8 @@ use async_trait::async_trait;
 use super::lang::{code2, english_name};
 use super::wire::{Artwork, Character, Envelope, Extended, Hit};
 use super::{absolute_image, Client, TvdbEpisode};
-use crate::metadata::tmdb::query_escape;
-use crate::metadata::{
+use crate::tmdb::query_escape;
+use crate::{
     normalize_title, Alias, Candidate, EpisodeInfo, Error, ImageRef, MovieInfo, PosterResolver,
     Provider, Query, Result, SeasonInfo, SeriesInfo, SeriesProvider,
 };

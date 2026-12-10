@@ -116,14 +116,14 @@ pub struct Config {
 
 impl Client {
     /// Applies defaults to `cfg` and returns a client.
-    pub fn new(cfg: Config) -> crate::metadata::Result<Client> {
+    pub fn new(cfg: Config) -> crate::Result<Client> {
         let base = cfg.base_url.trim_end_matches('/').to_string();
         let hc = match cfg.http_client {
             Some(hc) => hc,
             None => reqwest::Client::builder()
                 .timeout(Duration(15 * moss_platform::timestamp::SECOND.0).std())
                 .build()
-                .map_err(|e| crate::metadata::Error::message(format!("tmdb: http client: {e}")))?,
+                .map_err(|e| crate::Error::message(format!("tmdb: http client: {e}")))?,
         };
         Ok(Client {
             key: std::sync::RwLock::new(cfg.api_key),
@@ -208,7 +208,7 @@ impl Client {
 }
 
 /// The TMDB client with a fixed base URL, for the tests and the stub.
-pub fn new_client(api_key: &str, base_url: &str) -> crate::metadata::Result<Client> {
+pub fn new_client(api_key: &str, base_url: &str) -> crate::Result<Client> {
     Client::new(Config {
         api_key: Secret::new(api_key),
         base_url: base_url.to_string(),
@@ -267,14 +267,11 @@ impl super::Provider for Client {
         "tmdb"
     }
 
-    async fn search_movie(
-        &self,
-        q: &super::Query,
-    ) -> crate::metadata::Result<Vec<super::Candidate>> {
+    async fn search_movie(&self, q: &super::Query) -> crate::Result<Vec<super::Candidate>> {
         Client::search_movie(self, q).await
     }
 
-    async fn movie(&self, external_id: &str) -> crate::metadata::Result<super::MovieInfo> {
+    async fn movie(&self, external_id: &str) -> crate::Result<super::MovieInfo> {
         Client::movie(self, external_id).await
     }
 
@@ -293,14 +290,11 @@ impl super::Provider for Client {
 
 #[async_trait::async_trait]
 impl super::SeriesProvider for Client {
-    async fn search_series(
-        &self,
-        q: &super::Query,
-    ) -> crate::metadata::Result<Vec<super::Candidate>> {
+    async fn search_series(&self, q: &super::Query) -> crate::Result<Vec<super::Candidate>> {
         Client::search_series(self, q).await
     }
 
-    async fn series(&self, external_id: &str) -> crate::metadata::Result<super::SeriesInfo> {
+    async fn series(&self, external_id: &str) -> crate::Result<super::SeriesInfo> {
         Client::series(self, external_id).await
     }
 
@@ -308,7 +302,7 @@ impl super::SeriesProvider for Client {
         &self,
         external_id: &str,
         season_number: i64,
-    ) -> crate::metadata::Result<super::SeasonInfo> {
+    ) -> crate::Result<super::SeasonInfo> {
         Client::season(self, external_id, season_number).await
     }
 
@@ -327,7 +321,7 @@ impl super::SeasonGroupsProvider for Client {
         &self,
         series_id: &str,
         listed: i64,
-    ) -> crate::metadata::Result<Option<Vec<moss_catalog::GuideSeason>>> {
+    ) -> crate::Result<Option<Vec<moss_catalog::GuideSeason>>> {
         Client::season_groups(self, series_id, listed).await
     }
 }
@@ -339,7 +333,7 @@ impl super::EpisodeCreditsProvider for Client {
         series_id: &str,
         season: i64,
         episode: i64,
-    ) -> crate::metadata::Result<Vec<moss_catalog::Credit>> {
+    ) -> crate::Result<Vec<moss_catalog::Credit>> {
         Client::episode_credits(self, series_id, season, episode).await
     }
 }
@@ -358,7 +352,7 @@ impl super::ChangesProvider for Client {
         &self,
         since: Timestamp,
         until: Timestamp,
-    ) -> crate::metadata::Result<Vec<String>> {
+    ) -> crate::Result<Vec<String>> {
         self.changes("/movie/changes", since, until).await
     }
 
@@ -366,7 +360,7 @@ impl super::ChangesProvider for Client {
         &self,
         since: Timestamp,
         until: Timestamp,
-    ) -> crate::metadata::Result<Vec<String>> {
+    ) -> crate::Result<Vec<String>> {
         self.changes("/tv/changes", since, until).await
     }
 }

@@ -10,7 +10,7 @@ pub(super) async fn run() -> Report {
     // Detection needs an ffmpeg path to be on; no file is read here.
     let w = World::build_with(|cfg| cfg.ffmpeg_path = "/nonexistent/ffmpeg".into()).await;
     let g = &w.g;
-    crate::segments::store::import_chapters(&g.env.app.db)
+    moss_metadata::segments::store::import_chapters(&g.env.app.db)
         .await
         .expect("chapters");
     let file = "/api/v1/admin/segments/files/{id}";

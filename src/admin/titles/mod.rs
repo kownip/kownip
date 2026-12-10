@@ -133,7 +133,7 @@ pub trait Regroup: Send + Sync {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>>;
 }
 
-impl Regroup for crate::metadata::Tasks {
+impl Regroup for moss_metadata::Tasks {
     fn regroup<'a>(
         &'a self,
         series_id: &'a str,

@@ -11,9 +11,9 @@ use super::files::FailedProbe;
 use super::{
     JobFuture, JobResults, Libraries, MetadataStarter, Probes, ScanStarter, TitleLinkRef, Titles,
 };
-use crate::metadata::{self, Tasks};
 use crate::scan::{self, Starter};
 use moss_catalog::{Library, Store, VideoFile};
+use moss_metadata::Tasks;
 use moss_platform::tasks::{self, Job, Priority, RawJson, TaskState};
 
 #[async_trait::async_trait]
@@ -58,7 +58,7 @@ impl MetadataStarter for Tasks {
         Box::pin(async move {
             Tasks::refresh_title(
                 self,
-                &metadata::TitleRef {
+                &moss_metadata::TitleRef {
                     kind: kind.to_string(),
                     id: id.to_string(),
                 },
@@ -80,7 +80,7 @@ impl MetadataStarter for Tasks {
     }
 }
 
-fn to_catalog(error: metadata::Error) -> moss_catalog::Error {
+fn to_catalog(error: moss_metadata::Error) -> moss_catalog::Error {
     if error.is_not_found() {
         return moss_catalog::Error::NotFound;
     }
@@ -213,9 +213,9 @@ fn is_zero(value: &i64) -> bool {
 
 impl Results {
     async fn metadata_result(&self, job: &Job) -> tasks::Result<MetadataResultJson> {
-        let counts: metadata::Counts = match &job.result {
+        let counts: moss_metadata::Counts = match &job.result {
             Some(value) => serde_json::from_str(value.get()).unwrap_or_default(),
-            None => metadata::Counts::default(),
+            None => moss_metadata::Counts::default(),
         };
         let mut out = MetadataResultJson {
             matched: counts.matched,
@@ -257,7 +257,7 @@ impl JobResults for Results {
                         .map_err(|e| tasks::Error::Message(e.to_string()))?;
                     Ok(Some(tasks::to_raw(&result)))
                 }
-                metadata::JOB_KIND => {
+                moss_metadata::JOB_KIND => {
                     let result = self.metadata_result(job).await?;
                     Ok(Some(tasks::to_raw(&result)))
                 }

@@ -9,9 +9,9 @@ use serde::{Deserialize, Serialize};
 use super::probe::probe_task;
 use super::shows::ShowIndex;
 use super::{add_failures, FileError, Owner, Progress, Result as ScanResult, Scanner};
-use crate::metadata::TitleRef;
 use moss_catalog::parse::is_video_file;
 use moss_catalog::{Library, VideoFile};
+use moss_metadata::TitleRef;
 use moss_platform::tasks::{self, NewTask, Priority, Runtime, Task, TaskFailure};
 use moss_platform::timestamp::Timestamp;
 use moss_vodengine::storage::local::{is_legacy_of, version_of};
@@ -308,7 +308,7 @@ impl Walker<'_> {
         }
         let refs = std::mem::take(&mut self.created);
         let count = refs.len();
-        if let Err(e) = crate::metadata::hand_off(&self.rt, &self.lib, self.prio, refs).await {
+        if let Err(e) = moss_metadata::hand_off(&self.rt, &self.lib, self.prio, refs).await {
             if !self.rt.cancel_token().is_cancelled() {
                 self.rt
                     .warn(&format!(

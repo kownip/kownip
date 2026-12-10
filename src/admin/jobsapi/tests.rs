@@ -1293,7 +1293,7 @@ impl ScanStarter for FakeScans {
 struct FakeMetadata {
     store: Arc<Store>,
     known: Vec<String>,
-    refreshed: Mutex<Vec<crate::metadata::TitleRef>>,
+    refreshed: Mutex<Vec<moss_metadata::TitleRef>>,
 }
 
 impl MetadataStarter for FakeMetadata {
@@ -1350,7 +1350,7 @@ impl MetadataStarter for FakeMetadata {
     {
         Box::pin(async move {
             if let Ok(mut refreshed) = self.refreshed.lock() {
-                refreshed.push(crate::metadata::TitleRef {
+                refreshed.push(moss_metadata::TitleRef {
                     kind: kind.to_string(),
                     id: id.to_string(),
                 });
@@ -1826,11 +1826,11 @@ async fn refresh_title_queues_one_task_per_linked_movie_and_series() {
     assert_eq!(
         refreshed,
         vec![
-            crate::metadata::TitleRef {
+            moss_metadata::TitleRef {
                 kind: moss_catalog::OWNER_MOVIE.to_string(),
                 id: "m1".to_string()
             },
-            crate::metadata::TitleRef {
+            moss_metadata::TitleRef {
                 kind: moss_catalog::OWNER_SERIES.to_string(),
                 id: "s1".to_string()
             },

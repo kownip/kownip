@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use crate::metadata::tmdb::{Client, Config};
-use crate::metadata::{Provider, Query, SeriesProvider};
+use crate::tmdb::{Client, Config};
+use crate::{Provider, Query, SeriesProvider};
 use moss_platform::secrets::Secret;
 
 use moss_mock::tmdb::Server;
@@ -138,8 +138,8 @@ async fn poster_variant_control() {
 /// details, and the episode list the guide and the seasons are cut from.
 #[tokio::test]
 async fn tvdb_client_against_stub() {
-    use crate::metadata::tvdb;
-    use crate::metadata::GuideProvider;
+    use crate::tvdb;
+    use crate::GuideProvider;
 
     let stub = Server::start(Vec::new()).await;
     let client = tvdb::Client::new(tvdb::Config {

@@ -94,7 +94,9 @@ async fn library_round_trip() {
 
 #[tokio::test]
 async fn find_movie() {
-    let (store, _db) = store().await;
+    // "Dune" of any year is the older row: the clock must move between the
+    // two inserts, or both get the same added_at and the id decides.
+    let (store, _db) = clock_store().await;
     let library = library(&store).await;
     let dune = movie(&store, &library, "Dune", 2021).await;
     movie(&store, &library, "Dune", 1984).await;

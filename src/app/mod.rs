@@ -21,10 +21,9 @@ use crate::admin::metricshistory::{self, Ring, Sampler};
 use crate::admin::settings::{
     self, service::Applier, service::Service as Settings, workdir::LibraryRoots,
 };
-use crate::metadata;
-use crate::metadata::tmdb;
 use moss_accounts::{access, preferences, users};
 use moss_catalog::Store;
+use moss_metadata::tmdb;
 use moss_platform::background::Background;
 use moss_platform::changes;
 use moss_platform::config::{self, Config, SettingValue};
@@ -190,13 +189,13 @@ pub struct App {
     pub lounges: Arc<crate::lounge::registry::Registry>,
     /// Intro and credits detection; `None` when it is switched off or there
     /// is no ffmpeg.
-    pub segments: Option<Arc<crate::segments::tasks::Tasks>>,
+    pub segments: Option<Arc<moss_metadata::segments::tasks::Tasks>>,
     /// Data licence lines the server info shows (community sources that are on).
     pub attributions: Vec<String>,
     /// Starts metadata work.
-    pub metadata: Arc<metadata::Tasks>,
+    pub metadata: Arc<moss_metadata::Tasks>,
     /// Downloads missing episode stills.
-    pub still_fetcher: Arc<metadata::StillDownloads>,
+    pub still_fetcher: Arc<moss_metadata::StillDownloads>,
     /// Rebuilds the search index as a job.
     pub reindex: Arc<search::tasks::Starter>,
     /// When the server timers last ran and run next.
@@ -578,7 +577,7 @@ impl App {
         };
         // The TVDB client always exists; it answers "not configured" until a
         // key is set, so a key saved in the admin settings applies live.
-        let tvdb_client = match metadata::tvdb::Client::new(metadata::tvdb::Config {
+        let tvdb_client = match moss_metadata::tvdb::Client::new(moss_metadata::tvdb::Config {
             api_key: cfg.tvdb_api_key.clone(),
             base_url: cfg.tvdb_base_url.clone(),
             language: cfg.metadata_language.clone(),
@@ -599,12 +598,12 @@ impl App {
         };
         // Both providers are always registered; the routing decides which
         // answers for movies and for series, and follows the setting live.
-        let providers: Vec<Arc<dyn metadata::Provider>> = vec![
-            Arc::clone(&provider) as Arc<dyn metadata::Provider>,
-            Arc::clone(&tvdb_client) as Arc<dyn metadata::Provider>,
+        let providers: Vec<Arc<dyn moss_metadata::Provider>> = vec![
+            Arc::clone(&provider) as Arc<dyn moss_metadata::Provider>,
+            Arc::clone(&tvdb_client) as Arc<dyn moss_metadata::Provider>,
         ];
-        let routing = metadata::Routing::new(
-            metadata::Choice::parse(&cfg.metadata_provider).unwrap_or_default(),
+        let routing = moss_metadata::Routing::new(
+            moss_metadata::Choice::parse(&cfg.metadata_provider).unwrap_or_default(),
         );
         let provider_infos: Arc<dyn Fn() -> Vec<MetadataProviderInfo> + Send + Sync> = {
             let tmdb = Arc::clone(&provider);
@@ -624,18 +623,18 @@ impl App {
         };
 
         // 19. the metadata service.
-        let still_policy = Arc::new(Live::new(metadata::StillPolicy {
+        let still_policy = Arc::new(Live::new(moss_metadata::StillPolicy {
             off: cfg.metadata_stills == "off",
             max_bytes: cfg.metadata_stills_max_size.saturating_mul(1_000_000_000),
             max_age: cfg.metadata_stills_max_age,
         }));
         let keep_missing = Arc::new(Live::new(cfg.metadata_episodes_without_files != "off"));
-        let service = match metadata::Service::new(
-            Arc::clone(&store) as Arc<dyn metadata::Store>,
+        let service = match moss_metadata::Service::new(
+            Arc::clone(&store) as Arc<dyn moss_metadata::Store>,
             providers,
-            metadata::ServiceConfig {
+            moss_metadata::ServiceConfig {
                 data_dir: cfg.data_dir.clone(),
-                ..metadata::ServiceConfig::default()
+                ..moss_metadata::ServiceConfig::default()
             },
         ) {
             Ok(service) => Arc::new(
@@ -644,7 +643,7 @@ impl App {
                     .with_keep_missing(Arc::clone(&keep_missing))
                     .with_routing(Arc::clone(&routing))
                     .with_guide_provider(
-                        Arc::clone(&tvdb_client) as Arc<dyn metadata::GuideProvider>
+                        Arc::clone(&tvdb_client) as Arc<dyn moss_metadata::GuideProvider>
                     )
                     // Open season requests follow the episode rows a
                     // refresh moves (an episode order change).
@@ -678,7 +677,7 @@ impl App {
         let server_zone = Arc::new(moss_platform::schedule::ServerZone::new(cfg.server_zone()));
         // Detection reads files only in its quiet hours and while nobody is
         // watching (docs/media-segments.md).
-        let segments_governor = Arc::new(crate::segments::governor::Governor::new(
+        let segments_governor = Arc::new(moss_metadata::segments::governor::Governor::new(
             moss_platform::schedule::QuietHours::parse(&cfg.segments_quiet_hours).unwrap_or(None),
             Arc::clone(&server_zone),
             {
@@ -711,11 +710,11 @@ impl App {
             )
             .await);
         }
-        let metadata_tasks = metadata::register(
+        let metadata_tasks = moss_metadata::register(
             &scheduler,
             Arc::clone(&service),
-            metadata::Deps {
-                feeds: vec![Arc::clone(&provider) as Arc<dyn metadata::ChangesProvider>],
+            moss_metadata::Deps {
+                feeds: vec![Arc::clone(&provider) as Arc<dyn moss_metadata::ChangesProvider>],
                 clock: None,
                 zone: Some(Arc::clone(&server_zone)),
             },
@@ -734,23 +733,23 @@ impl App {
         let segments_tasks = if cfg.segments_detect_off || cfg.ffmpeg_path.is_empty() {
             None
         } else {
-            let detect = crate::segments::tasks::Config {
+            let detect = moss_metadata::segments::tasks::Config {
                 ffmpeg: std::path::PathBuf::from(&cfg.ffmpeg_path),
-                decode: crate::segments::tasks::decode_for(
+                decode: moss_metadata::segments::tasks::decode_for(
                     &cfg.hw_accel,
                     &cfg.hw_accel_device,
                     &cfg.hw_accel_decode,
                 ),
-                cache: crate::segments::cache::FeatureCache::in_data_dir(std::path::Path::new(
-                    &cfg.data_dir,
-                )),
-                params: crate::segments::detect::Params::default(),
+                cache: moss_metadata::segments::cache::FeatureCache::in_data_dir(
+                    std::path::Path::new(&cfg.data_dir),
+                ),
+                params: moss_metadata::segments::detect::Params::default(),
                 scorer: credits_model(&cfg.segments_credits_model),
                 new_anytime: !cfg.segments_new_off,
                 trust_community: cfg.segments_trust_community,
                 zone: Arc::clone(&server_zone),
             };
-            match crate::segments::tasks::register(&scheduler, database.clone(), detect) {
+            match moss_metadata::segments::tasks::register(&scheduler, database.clone(), detect) {
                 Ok(t) => Some(t),
                 Err(e) => {
                     return Err(fail_engine(
@@ -769,13 +768,13 @@ impl App {
         // default (one download a day, nothing about the library is sent); the
         // lookups that send ids are off by default. With all off nothing is
         // registered and no request leaves the server.
-        let attributions = crate::segments::community::sources(&cfg).attributions();
-        let community = if crate::segments::community::sources(&cfg).any() {
-            match crate::segments::community::register(
+        let attributions = moss_metadata::segments::community::sources(&cfg).attributions();
+        let community = if moss_metadata::segments::community::sources(&cfg).any() {
+            match moss_metadata::segments::community::register(
                 &scheduler,
                 database.clone(),
-                crate::segments::community::sources(&cfg),
-                crate::segments::community::Endpoints::default(),
+                moss_metadata::segments::community::sources(&cfg),
+                moss_metadata::segments::community::Endpoints::default(),
             ) {
                 Ok(c) => Some(c),
                 Err(e) => {
@@ -1259,12 +1258,12 @@ impl App {
             let policy = Arc::clone(&search_policy);
             let adapters: Vec<Arc<dyn search::online::OnlineProvider>> = vec![
                 Arc::new(OnlineProviderAdapter {
-                    provider: Arc::clone(&provider) as Arc<dyn metadata::Provider>,
+                    provider: Arc::clone(&provider) as Arc<dyn moss_metadata::Provider>,
                     routing: Arc::clone(&routing),
                     tmdb: Some(Arc::clone(&provider)),
                 }),
                 Arc::new(OnlineProviderAdapter {
-                    provider: Arc::clone(&tvdb_client) as Arc<dyn metadata::Provider>,
+                    provider: Arc::clone(&tvdb_client) as Arc<dyn moss_metadata::Provider>,
                     routing: Arc::clone(&routing),
                     tmdb: None,
                 }),
@@ -1493,7 +1492,7 @@ impl App {
             segments: segments_tasks,
             attributions,
             metadata: metadata_tasks,
-            still_fetcher: Arc::new(metadata::StillDownloads::new(
+            still_fetcher: Arc::new(moss_metadata::StillDownloads::new(
                 Arc::clone(&service),
                 background.clone(),
             )),
@@ -1587,7 +1586,7 @@ impl App {
     /// Whether a scan, metadata job or title move is queued, running or
     /// paused for the library. A store failure counts as busy.
     pub async fn busy(&self, library_id: &str) -> bool {
-        for kind in [scan::JOB_KIND, metadata::JOB_KIND] {
+        for kind in [scan::JOB_KIND, moss_metadata::JOB_KIND] {
             match self.tasks.store().active_job(kind, library_id).await {
                 Ok(job) => {
                     if job.is_some() {
@@ -1677,8 +1676,8 @@ impl LibraryRoots for LibraryRootsSource {
 
 /// Adapts a metadata provider to online search, as Go's `onlineProvider` did.
 struct OnlineProviderAdapter {
-    provider: Arc<dyn metadata::Provider>,
-    routing: Arc<metadata::Routing>,
+    provider: Arc<dyn moss_metadata::Provider>,
+    routing: Arc<moss_metadata::Routing>,
     tmdb: Option<Arc<tmdb::Client>>,
 }
 
@@ -1690,9 +1689,9 @@ impl search::online::OnlineProvider for OnlineProviderAdapter {
 
     fn serves(&self, kind: &str) -> bool {
         let kind = if kind == crate::search::KIND_SERIES {
-            metadata::Kind::Series
+            moss_metadata::Kind::Series
         } else {
-            metadata::Kind::Movie
+            moss_metadata::Kind::Movie
         };
         self.routing.serves(self.provider.name(), kind)
     }
@@ -1707,7 +1706,7 @@ impl search::online::OnlineProvider for OnlineProviderAdapter {
         query: &str,
         year: i64,
     ) -> std::result::Result<Vec<search::online::OnlineResult>, search::online::ProviderError> {
-        let q = metadata::Query {
+        let q = moss_metadata::Query {
             title: query.to_string(),
             year,
         };
@@ -1743,8 +1742,8 @@ impl search::online::MixedOnlineProvider for tmdb::Client {
         let mut results = Vec::with_capacity(candidates.len());
         for (kind, candidate) in candidates {
             let kind = match kind {
-                metadata::Kind::Movie => search::KIND_MOVIE,
-                metadata::Kind::Series => search::KIND_SERIES,
+                moss_metadata::Kind::Movie => search::KIND_MOVIE,
+                moss_metadata::Kind::Series => search::KIND_SERIES,
             };
             results.push((kind, online_result(candidate, Some(self)).await));
         }
@@ -1752,16 +1751,16 @@ impl search::online::MixedOnlineProvider for tmdb::Client {
     }
 }
 
-fn online_provider_error(error: metadata::Error) -> search::online::ProviderError {
+fn online_provider_error(error: moss_metadata::Error) -> search::online::ProviderError {
     match error {
-        metadata::Error::NotConfigured => search::online::ProviderError::NotConfigured,
+        moss_metadata::Error::NotConfigured => search::online::ProviderError::NotConfigured,
         error => search::online::ProviderError::Failed(error.to_string()),
     }
 }
 
 async fn online_result(
-    candidate: metadata::Candidate,
-    resolver: Option<&dyn metadata::PosterResolver>,
+    candidate: moss_metadata::Candidate,
+    resolver: Option<&dyn moss_metadata::PosterResolver>,
 ) -> search::online::OnlineResult {
     let poster_url = match resolver {
         Some(resolver) if !candidate.poster_path.is_empty() => resolver
@@ -1793,7 +1792,7 @@ struct SettingsApplier {
     ttl: Arc<AtomicI64>,
     search: Arc<search::Index>,
     policy: Arc<Live<OnlinePolicy>>,
-    still_policy: Arc<Live<metadata::StillPolicy>>,
+    still_policy: Arc<Live<moss_metadata::StillPolicy>>,
     keep_missing: Arc<Live<bool>>,
     max_age: Arc<AtomicI64>,
     max_size: Arc<AtomicI64>,
@@ -1807,8 +1806,8 @@ struct SettingsApplier {
     zone: Arc<moss_platform::schedule::ServerZone>,
     /// The scheduler's dispatch wake: a new time zone moves the quiet hours.
     dispatch_wake: Arc<tokio::sync::Notify>,
-    changes: Arc<metadata::Tasks>,
-    metadata_service: Arc<metadata::Service>,
+    changes: Arc<moss_metadata::Tasks>,
+    metadata_service: Arc<moss_metadata::Service>,
     /// The title sweep's schedule.
     sweep: Arc<moss_platform::schedule::Live>,
     /// The job history prune's schedule.
@@ -1816,8 +1815,8 @@ struct SettingsApplier {
     schedules: Arc<moss_platform::schedules::Registry>,
     engine: Arc<dyn moss_vodengine::Engine>,
     tmdb: Arc<tmdb::Client>,
-    tvdb: Arc<metadata::tvdb::Client>,
-    routing: Arc<metadata::Routing>,
+    tvdb: Arc<moss_metadata::tvdb::Client>,
+    routing: Arc<moss_metadata::Routing>,
     requests: Arc<crate::acquisition::requests::Requests>,
     export_strm: Arc<crate::export::strm::Export>,
     webdav: Arc<crate::export::dav::Switch>,
@@ -1864,7 +1863,7 @@ impl Applier for SettingsApplier {
     }
 
     fn set_metadata_provider(&self, choice: &str) {
-        if let Some(choice) = metadata::Choice::parse(choice) {
+        if let Some(choice) = moss_metadata::Choice::parse(choice) {
             self.routing.set(choice);
         }
     }
@@ -2296,11 +2295,13 @@ fn generate_signing_key() -> Secret {
 /// The credits model of `KOWNIP_SEGMENTS_CREDITS_MODEL` (kownip/moss#8):
 /// `None` when the setting is empty or the model cannot be opened (logged;
 /// detection runs without it).
-fn credits_model(path: &str) -> Option<Arc<dyn crate::segments::detect::score::FrameScorer>> {
+fn credits_model(
+    path: &str,
+) -> Option<Arc<dyn moss_metadata::segments::detect::score::FrameScorer>> {
     if path.is_empty() {
         return None;
     }
-    match crate::segments::detect::score::load(std::path::Path::new(path)) {
+    match moss_metadata::segments::detect::score::load(std::path::Path::new(path)) {
         Ok(model) => Some(model),
         Err(error) => {
             tracing::warn!(%error, "segments: running without a credits model");

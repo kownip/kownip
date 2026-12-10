@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use crate::metadata::{
+use crate::{
     Alias, Candidate, EpisodeInfo, Error, ImageRef, Query, Rating, Result, SeasonInfo, SeriesInfo,
 };
 
@@ -16,7 +16,7 @@ use super::{Client, BACKDROP_SIZE, POSTER_SIZE, STILL_LARGE_SIZE, STILL_SIZE};
 #[derive(Debug, Default, Deserialize)]
 struct NamedItem {
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     name: String,
 }
 
@@ -31,24 +31,24 @@ pub(super) struct SearchResult {
     #[serde(default)]
     id: i64,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     name: String,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     first_air_date: String,
     #[serde(default)]
     popularity: f64,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     original_name: String,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     original_language: String,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     overview: String,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     poster_path: String,
 }
 
@@ -83,22 +83,22 @@ struct ContentRatings {
 #[derive(Debug, Default, Deserialize)]
 struct ContentRating {
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     iso_3166_1: String,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     rating: String,
 }
 
 #[derive(Debug, Default, Deserialize)]
 struct ExternalIds {
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     imdb_id: String,
     #[serde(default)]
     tvdb_id: Option<i64>,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     wikidata_id: String,
 }
 
@@ -111,10 +111,10 @@ struct AlternativeTitles {
 #[derive(Debug, Default, Deserialize, Clone)]
 pub(crate) struct AltTitle {
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     iso_3166_1: String,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     title: String,
     #[serde(default, rename = "type")]
     kind: String,
@@ -129,7 +129,7 @@ pub(crate) struct Translations {
 #[derive(Debug, Default, Deserialize)]
 struct Translation {
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     iso_639_1: String,
     #[serde(default)]
     data: TranslationData,
@@ -138,10 +138,10 @@ struct Translation {
 #[derive(Debug, Default, Deserialize)]
 struct TranslationData {
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     title: String,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     name: String,
 }
 
@@ -158,25 +158,25 @@ struct Images {
 #[derive(Debug, Default, Deserialize)]
 struct SpokenLanguage {
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     english_name: String,
 }
 
 #[derive(Debug, Default, Deserialize)]
 struct SeasonSummary {
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     air_date: String,
     #[serde(default)]
     episode_count: i64,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     name: String,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     overview: String,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     poster_path: String,
     #[serde(default)]
     season_number: i64,
@@ -191,28 +191,28 @@ struct TvDetails {
     #[serde(default)]
     id: i64,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     name: String,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     original_name: String,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     original_language: String,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     first_air_date: String,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     status: String,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     overview: String,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     tagline: String,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     homepage: String,
     #[serde(default)]
     adult: bool,
@@ -254,18 +254,18 @@ struct TvSeasonDetails {
     #[allow(dead_code)]
     id: i64,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     name: String,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     overview: String,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     air_date: String,
     #[serde(default)]
     season_number: i64,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     poster_path: String,
     #[serde(default)]
     episodes: Vec<EpisodeSummary>,
@@ -274,28 +274,28 @@ struct TvSeasonDetails {
 #[derive(Debug, Default, Deserialize)]
 struct EpisodeSummary {
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_i64")]
+    #[serde(deserialize_with = "crate::tmdb::null_i64")]
     id: i64,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     name: String,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     overview: String,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     air_date: String,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_i64")]
+    #[serde(deserialize_with = "crate::tmdb::null_i64")]
     episode_number: i64,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_i64")]
+    #[serde(deserialize_with = "crate::tmdb::null_i64")]
     season_number: i64,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_i64")]
+    #[serde(deserialize_with = "crate::tmdb::null_i64")]
     runtime: i64,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     still_path: String,
 }
 
@@ -334,22 +334,22 @@ struct GroupSeason {
 #[derive(Debug, Default, Deserialize)]
 struct GroupEpisode {
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     name: String,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     overview: String,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     air_date: String,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_i64")]
+    #[serde(deserialize_with = "crate::tmdb::null_i64")]
     runtime: i64,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_i64")]
+    #[serde(deserialize_with = "crate::tmdb::null_i64")]
     order: i64,
     #[serde(default)]
-    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    #[serde(deserialize_with = "crate::tmdb::null_string")]
     still_path: String,
 }
 

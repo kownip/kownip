@@ -1051,14 +1051,14 @@ async fn online_search_retries_count_against_the_rate_limit() {
 async fn sweep_titles() {
     let e = new_env().await;
     let stub = moss_mock::tmdb::Server::start(Vec::new()).await;
-    let client = crate::metadata::tmdb::new_client("stub", stub.url()).expect("client");
+    let client = moss_metadata::tmdb::new_client("stub", stub.url()).expect("client");
     let dir = tempfile::tempdir().expect("tempdir");
-    let service = crate::metadata::Service::new(
-        Arc::clone(&e.store) as Arc<dyn crate::metadata::Store>,
-        vec![Arc::new(client) as Arc<dyn crate::metadata::Provider>],
-        crate::metadata::ServiceConfig {
+    let service = moss_metadata::Service::new(
+        Arc::clone(&e.store) as Arc<dyn moss_metadata::Store>,
+        vec![Arc::new(client) as Arc<dyn moss_metadata::Provider>],
+        moss_metadata::ServiceConfig {
             data_dir: dir.path().to_string_lossy().into_owned(),
-            ..crate::metadata::ServiceConfig::default()
+            ..moss_metadata::ServiceConfig::default()
         },
     )
     .expect("service");
@@ -1067,7 +1067,7 @@ async fn sweep_titles() {
     let movie = e.unmatched_movie(&films, "Amelie", 2001).await;
     let cancel = tokio_util::sync::CancellationToken::new();
     let (outcome, error) = service.refresh_movie(&movie.id, &cancel).await;
-    assert_eq!(outcome, Some(crate::metadata::Outcome::Matched));
+    assert_eq!(outcome, Some(moss_metadata::Outcome::Matched));
     assert!(
         error.is_none(),
         "refresh movie: {:?}",
@@ -1161,14 +1161,14 @@ async fn sweep_titles() {
 async fn metadata_refresh_links_titles() {
     let e = new_env().await;
     let stub = moss_mock::tmdb::Server::start(Vec::new()).await;
-    let client = crate::metadata::tmdb::new_client("stub", stub.url()).expect("client");
+    let client = moss_metadata::tmdb::new_client("stub", stub.url()).expect("client");
     let dir = tempfile::tempdir().expect("tempdir");
-    let service = crate::metadata::Service::new(
-        Arc::clone(&e.store) as Arc<dyn crate::metadata::Store>,
-        vec![Arc::new(client) as Arc<dyn crate::metadata::Provider>],
-        crate::metadata::ServiceConfig {
+    let service = moss_metadata::Service::new(
+        Arc::clone(&e.store) as Arc<dyn moss_metadata::Store>,
+        vec![Arc::new(client) as Arc<dyn moss_metadata::Provider>],
+        moss_metadata::ServiceConfig {
             data_dir: dir.path().to_string_lossy().into_owned(),
-            ..crate::metadata::ServiceConfig::default()
+            ..moss_metadata::ServiceConfig::default()
         },
     )
     .expect("service");
@@ -1179,7 +1179,7 @@ async fn metadata_refresh_links_titles() {
     let (outcome, error) = service.refresh_movie(&movie.id, &cancel).await;
     assert_eq!(
         outcome,
-        Some(crate::metadata::Outcome::Matched),
+        Some(moss_metadata::Outcome::Matched),
         "refresh movie: {:?}",
         error.map(|e| e.to_string())
     );
@@ -1238,7 +1238,7 @@ async fn metadata_refresh_links_titles() {
     let (outcome, error) = service.refresh_series(&series.id, &cancel).await;
     assert_eq!(
         outcome,
-        Some(crate::metadata::Outcome::Matched),
+        Some(moss_metadata::Outcome::Matched),
         "refresh series: {:?}",
         error.map(|e| e.to_string())
     );

@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use crate::metadata::{Error, PosterResolver, Result};
+use crate::{Error, PosterResolver, Result};
 use moss_platform::timestamp::{Duration, SECOND};
 
 use super::{
@@ -61,7 +61,7 @@ impl Client {
         }
         // Go built every request with the caller's context; the refresh scopes
         // its token around the provider call.
-        let cancel = crate::metadata::current_cancel();
+        let cancel = crate::current_cancel();
         if cancel.as_ref().is_some_and(|c| c.is_cancelled()) {
             return Err(Error::Canceled);
         }
@@ -80,7 +80,7 @@ impl Client {
         loop {
             if let Some(limiter) = &self.limiter {
                 limiter
-                    .wait_cancelled(crate::metadata::is_task_traffic(), cancel_ref)
+                    .wait_cancelled(crate::is_task_traffic(), cancel_ref)
                     .await?;
             }
             let mut request = self

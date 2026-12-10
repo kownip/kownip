@@ -79,7 +79,7 @@ pub struct Deps {
     /// The task scheduler; when set, the job, task and queue routes are served.
     pub scheduler: Option<Arc<moss_platform::tasks::Scheduler>>,
     /// The metadata tasks; when set, the metadata refresh routes are served.
-    pub metadata: Option<Arc<crate::metadata::Tasks>>,
+    pub metadata: Option<Arc<moss_metadata::Tasks>>,
     /// The search handler; when set, the search routes are served.
     pub search: Option<Arc<crate::search::Handler>>,
     /// The admin search handler; when set, `GET /api/v1/admin/search` is served.
@@ -169,7 +169,7 @@ pub struct Deps {
     /// Issues users sent; when set, the issue routes are served.
     pub issues: Option<Arc<crate::admin::issues::Service>>,
     /// The admin segment routes (`/api/v1/admin/segments/...`).
-    pub segments: Option<Arc<crate::segments::http::Handler>>,
+    pub segments: Option<Arc<moss_metadata::segments::http::Handler>>,
     /// Data licence lines shown in `GET /api/v1/server` (the IntroDB ODbL
     /// line while that source is on).
     pub attributions: Vec<String>,
@@ -1188,7 +1188,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
             Arc::clone(&app.fast_start),
             Arc::clone(&app.tasks),
         ))),
-        segments: Some(Arc::new(crate::segments::http::Handler::new(
+        segments: Some(Arc::new(moss_metadata::segments::http::Handler::new(
             app.db.clone(),
             app.segments.clone(),
         ))),
