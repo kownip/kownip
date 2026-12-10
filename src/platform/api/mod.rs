@@ -404,7 +404,7 @@ async fn read_body(body: Body) -> Result<Vec<u8>, Failure> {
     let mut body = body;
     let mut out = Vec::new();
     while let Some(frame) = body.frame().await {
-        let frame = frame.map_err(|e| Failure::internal(BodyReadError(e.to_string())))?;
+        let frame = frame.map_err(body_failure)?;
         if let Some(data) = frame.data_ref() {
             if out.len() + data.len() > MAX_BODY_BYTES {
                 return Err(Failure::Api(error(
@@ -416,6 +416,34 @@ async fn read_body(body: Body) -> Result<Vec<u8>, Failure> {
         }
     }
     Ok(out)
+}
+
+/// What a failed body read answers: 408 `body_timeout` when the body did not
+/// arrive in time (a public body past its total deadline, or any body that
+/// stalled past its frame limit), else an internal error.
+fn body_failure(e: axum::Error) -> Failure {
+    if timed_out(&e) {
+        return Failure::Api(error(
+            ErrorCode::BodyTimeout,
+            "the request body did not arrive in time",
+        ));
+    }
+    Failure::internal(BodyReadError(e.to_string()))
+}
+
+/// Whether `e`, or an error it wraps, is a body deadline that passed.
+fn timed_out(e: &(dyn std::error::Error + 'static)) -> bool {
+    let mut next = Some(e);
+    while let Some(e) = next {
+        let deadline = e.is::<tower_http::timeout::TimeoutError>()
+            || e.downcast_ref::<std::io::Error>()
+                .is_some_and(|e| e.kind() == std::io::ErrorKind::TimedOut);
+        if deadline {
+            return true;
+        }
+        next = e.source();
+    }
+    false
 }
 
 /// A body read failure. Kept as its own type so the log names the cause.

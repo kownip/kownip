@@ -21,7 +21,7 @@ use crate::acquisition::usenet_release::UsenetReleases;
 use crate::catalog::history::event;
 use crate::catalog::{Library, Movie, VideoFile, KIND_MOVIES, OWNER_MOVIE};
 use crate::download::engine_usenet::{
-    Activity, DataFile, Par2Segment, Server, UsenetEngine, UsenetRelease,
+    self, DataFile, Par2Segment, Server, UsenetEngine, UsenetRelease,
 };
 use crate::download::usenet_testkit::{counting_proxy, nzb_bytes, posted, Posted, ARTICLE};
 use crate::download::{OnUnhealthy, Repair as RepairSetting};
@@ -718,7 +718,7 @@ async fn a_repair_keeps_at_most_ten_requests_in_flight() {
 async fn a_repair_waits_while_a_stream_is_open() {
     let _serial = SERIAL.lock().await;
     let e = env(Setup::new("rp7")).await;
-    let open = Activity::start();
+    let open = engine_usenet::engine(&e.server).await.unwrap().activity();
     let h = e.health.check(&e.file_id).await.unwrap().unwrap();
     assert_eq!(h.state, state::REPAIRING);
     tokio::time::sleep(StdDuration::from_millis(1500)).await;
@@ -726,6 +726,51 @@ async fn a_repair_waits_while_a_stream_is_open() {
     assert_eq!(e.state().await.as_deref(), Some(state::REPAIRING));
     assert!(!e.patch_dir().exists());
     drop(open);
+    tokio::time::timeout(
+        StdDuration::from_secs(120),
+        e.health.repairs().wait(&e.file_id),
+    )
+    .await
+    .expect("the repair ends");
+    assert_eq!(e.state().await.as_deref(), Some(state::REPAIRED));
+}
+
+/// Adds a second client with a provider of its own, whose engine does not
+/// run yet.
+async fn second_provider(e: &Env, enabled: bool) -> Server {
+    let nntp = LoopbackServer::start(Vec::new()).await.unwrap();
+    let nntp: &'static LoopbackServer = Box::leak(Box::new(nntp));
+    let settings = ClientSettings {
+        name: "Usenet B".into(),
+        enabled,
+        ..client(nntp.addr().port(), RepairSetting::On, 2)
+    };
+    let secret = Secret::new("");
+    ClientStore::new(e.db.db().clone())
+        .create_client("u1", &settings, &secret, Timestamp::now())
+        .await
+        .unwrap();
+    Server::of(&settings.connection(&secret))
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_repair_waits_for_a_stream_on_an_engine_that_started_after_it() {
+    let _serial = SERIAL.lock().await;
+    let e = env(Setup::new("rp7b")).await;
+    let other = second_provider(&e, true).await;
+    let own = engine_usenet::engine(&e.server).await.unwrap().activity();
+    let h = e.health.check(&e.file_id).await.unwrap().unwrap();
+    assert_eq!(h.state, state::REPAIRING);
+    // The repair waits for the first stream. The other provider's engine
+    // starts only now, and its stream holds the repair after the first ends.
+    assert!(engine_usenet::running(&other.key()).await.is_none());
+    let late = engine_usenet::engine(&other).await.unwrap().activity();
+    drop(own);
+    tokio::time::sleep(StdDuration::from_millis(1500)).await;
+    assert!(e.health.repairs().pending(&e.file_id));
+    assert_eq!(e.state().await.as_deref(), Some(state::REPAIRING));
+    assert!(!e.patch_dir().exists());
+    drop(late);
     tokio::time::timeout(
         StdDuration::from_secs(120),
         e.health.repairs().wait(&e.file_id),

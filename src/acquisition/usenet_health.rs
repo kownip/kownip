@@ -258,10 +258,12 @@ async fn seed(db: &Db, not_usenet: &Mutex<HashSet<String>>, now: i64) -> Result<
 }
 
 /// Makes due now the files a playback read zero-filled an article of
-/// ([`engine_usenet::note_miss`]). Their state stays.
+/// ([`UsenetEngine::take_misses`]), on the providers set up in `db`. Their
+/// state stays.
 pub async fn drain_misses(db: &Db, now: i64) -> Result<u64, db::Error> {
+    let engines = Providers::of(db).await?.engines().await;
     let mut n = 0;
-    for key in engine_usenet::take_misses() {
+    for key in engines.iter().flat_map(|e| e.take_misses()) {
         n += db
             .query(
                 "UPDATE usenet_health SET next_check_at = ?, updated_at = ? \
@@ -647,6 +649,7 @@ impl UsenetHealth {
         let now = Timestamp::now().0;
         drain_misses(&self.db, now).await?;
         self.seed(now).await?;
+        let providers = Providers::of(&self.db).await?;
         let ids = due(&self.db, now, 1000).await?;
         let mut result = TickResult::default();
         for (i, id) in ids.iter().enumerate() {
@@ -654,7 +657,7 @@ impl UsenetHealth {
                 result.left = ids.len() - i;
                 break;
             }
-            if engine_usenet::busy() {
+            if providers.busy().await {
                 result.yielded = true;
                 result.left = ids.len() - i;
                 break;
@@ -873,7 +876,17 @@ impl UsenetHealth {
         };
         let outcome = match self.repair_input(&target).await? {
             Ok((engine, release, meta, name, job, action)) => {
-                let o = repair::repair(engine.client(), &release, &meta, &name, &job, cancel).await;
+                let gives_way_to = Providers::of(&self.db).await?;
+                let o = repair::repair(
+                    engine.client(),
+                    &gives_way_to,
+                    &release,
+                    &meta,
+                    &name,
+                    &job,
+                    cancel,
+                )
+                .await;
                 (o, action, job)
             }
             Err(why) => {
@@ -1257,6 +1270,62 @@ pub(crate) async fn usenet_clients(db: &Db) -> Result<Vec<(Server, OnUnhealthy, 
             )
         })
         .collect())
+}
+
+/// The providers of the built-in Usenet clients set up in one database,
+/// enabled or not: playback reads through a disabled client's provider too.
+/// Background work on Usenet gives way to their streams and downloads and
+/// takes their misses. Their engines are looked up on each call: an engine
+/// starts on its first stream, so one that was not running a moment ago may
+/// be now.
+///
+/// An engine stopped while readers are open (its client was deleted or no
+/// longer uses the provider) is not found any more: its last streams, which
+/// end soon after, are not yielded to, and their misses are not taken.
+#[derive(Clone, Default)]
+pub(crate) struct Providers(Vec<String>);
+
+impl Providers {
+    /// The providers of the clients in `db`.
+    pub(crate) async fn of(db: &Db) -> Result<Providers, db::Error> {
+        let clients = ClientStore::new(db.clone())
+            .list_clients()
+            .await
+            .map_err(|e| db::Error::Query {
+                context: "usenet providers".into(),
+                detail: e.to_string(),
+            })?;
+        Ok(Providers(
+            clients
+                .iter()
+                .filter(|c| c.settings.client_kind() == ClientKind::BuiltinUsenet)
+                .map(|c| Server::of(&c.settings.connection(&c.secret)).key())
+                .collect(),
+        ))
+    }
+
+    /// The engines of these providers that run now.
+    pub(crate) async fn engines(&self) -> Vec<Arc<UsenetEngine>> {
+        let mut engines = Vec::with_capacity(self.0.len());
+        for key in &self.0 {
+            if let Some(engine) = engine_usenet::running(key).await {
+                engines.push(engine);
+            }
+        }
+        engines
+    }
+
+    /// Whether a stream is open or a download runs on one of these
+    /// providers.
+    pub(crate) async fn busy(&self) -> bool {
+        engine_usenet::busy(&self.engines().await)
+    }
+
+    /// Returns once no stream is open and no download runs on any of these
+    /// providers.
+    pub(crate) async fn wait_idle(&self) {
+        engine_usenet::wait_idle(|| self.engines()).await;
+    }
 }
 
 /// The client a marker of `server` reads through: the one with that key,

@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
-use super::usenet_health::{pick, read_marker, usenet_clients};
+use super::usenet_health::{pick, read_marker, usenet_clients, Providers};
 use crate::accounts::users;
 use crate::catalog::{self, VideoFile};
 use crate::download::engine_usenet::{self, Server};
@@ -625,9 +625,10 @@ impl FastStart {
             return Ok(Outcome::Off);
         }
         if want.reason.waits() {
+            let providers = Providers::of(&self.db).await.map_err(|e| e.to_string())?;
             tokio::select! {
                 () = cancel.cancelled() => return Ok(Outcome::Cancelled),
-                () = engine_usenet::wait_idle() => {}
+                () = providers.wait_idle() => {}
             }
         }
         if let Some(job) = &job {
