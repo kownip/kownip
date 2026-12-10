@@ -759,8 +759,7 @@ impl Export {
 
 impl moss_platform::config::SettingsCheck for Export {
     fn covers(&self, key: &str) -> bool {
-        key.starts_with(moss_admin::settings::service::EXPORT_PREFIX)
-            || key == moss_admin::settings::service::PUBLIC_URL_KEY
+        key.starts_with(KEY_PREFIX) || key == PUBLIC_URL_KEY
     }
 
     fn check<'a>(
