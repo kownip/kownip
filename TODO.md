@@ -386,28 +386,35 @@ Each item starts from `perf/optimization-high` on its own branch. One commit per
 
 ### Then: make vod a native part of moss
 
-- [ ] **VM1. Design review: vod inside moss** (several reviewers, then the user decides). After the items above and section 4 of
-  `vod/TODO.md`. Decided 2026-12-08: vod ends as a module of moss, not a crate and not a copied-in repo. The user wants a full
-  examination first. No code moves before the user approves the design.
-  Decided 2026-12-09 (replaces the 2026-12-08 shape): vod becomes its own crate in moss's workspace, "still a part of the moss
-  project entirely": same repo and CI, and it uses moss's shared crates for runtime, settings, logs, jobs and caches. Timing
-  (option C): the review starts once the layout of the moss crate split (another agent's work) is settled; not before. vod V-X2,
-  V-X6 with M-X2's index part, V-X4 with M-X9, and V-X3 wait and become steps of this design; every other item goes on.
-  Review plan proposed: four reviewers (runtime and resources; crate layout, the adapter `src/vodengine/` and
-  `scripts/check-vod-boundary.sh`; tests, goldens, fuzz, vod-test, the 514 MB `vod/tests`, git history and open vod branches;
-  build cost, measured), then a checker against the code, then one design in `kownip/docs/`. Questions:
-  - **Run natively.** What does vod look like if it is written as moss code: threads, cancellation, errors, settings, logs, metrics,
-    HTTP? Does `src/vodengine/` (the adapter) still have a purpose? Which parsing stays synchronous, and why?
-  - **Share resources.** Database, caches and memory limits, open files and Usenet connections, ffmpeg processes (V-X3), disk and
-    CPU limits. Which of them do moss and vod each have today?
-  - **Jobs.** Which vod work fits the jobs feature (probing, MKV indexes, hardware checks, removing old indexes, converting ahead of
-    time)? `kownip/docs/task-scheduler.md` says that live playback and live conversion are not tasks, because a viewer waits and
-    the work cannot be queued. Check that rule again. Should background jobs slow down while someone watches?
-  - **Merge the code.** What do both do (file parsing, subtitles, ranges, process handling, `look_path`)? Keep which version? What
-    can be deleted?
-  - **Keep it safe.** How the goldens, the fuzz targets and `vod-test` run afterwards, what builds cost (measure), how git history
-    moves, and what happens to open vod work (`fix/mkv-open-gop-lead`, 3 stashes, 51 unmerged branches on 2026-12-08).
-
-  Gate: independent reviews by at least three agents, each from a different angle, with claims checked against the code; one design
-  in `kownip/docs/` with the options, a recommendation, measurements and steps that each keep playback working; approved by the
-  user. The steps then become items here, each with its own gate.
+- [ ] **VM1. vod inside moss: owner decision, then the move** (Opus; Sonnet for steps 3 and 12). Decided 2026-12-09: vod is its
+  own crate in moss's workspace, part of the moss project (same repo and CI, moss's runtime, settings, logs, jobs and caches).
+  Research done 2026-12-10 (owner asked): `docs/vm1-vod-crate-report-opus.md`, `docs/vm1-vod-crate-report-fable.md`, merged plan
+  in `docs/vm1-vod-crate-comparison.md` (local files). vod V-X2, V-X6 with M-X2's index part, V-X4 with M-X9, and V-X3 are
+  steps 7-11 here. Starts after M-L2.
+  Owner answers 2026-12-10 to the comparison's questions: (1) the vod engine depends on moss's shared crates **directly**
+  (Cargo dependency on moss-platform and the others it needs), not through injection; (2) vod may be two or three crates;
+  (3) `make check` may require the 63 MB corpus cache and ffmpeg; (4) `tests/corpus/real` stays local only, never committed;
+  (5) the move happens **before** the core-repo migration; (6) the 49 stale October branches are archived as a bundle
+  without review.
+  Layers: `vod-core` (parsers and packagers, no moss dependency, so fuzz builds stay small), a small interface crate (types,
+  `Source`/`File`, `Engine`; what the middle crates may name), `vod` (engine; depends on moss-platform directly and absorbs
+  moss-vodengine's adapter over steps 7-12; only the top crate and `moss-mock` depend on it).
+  Playback gate: snapshots byte-identical, `make vod-check`, `make check`, a manual play.
+  - Step 0. Clean vod: gc, stashes to branches, decide the worktrees, land the vod TODO items that do not wait on VM1.
+    Gate: `git status` clean; vod tests green.
+  - Step 1. In vod's repo: retire the nginx reference targets, repoint or drop check-goldens/-grammar/-http, rename the goldens
+    as vod snapshots, one corpus helper, the test server as its own bin crate, delete `[workspace]` and the profiles, measure
+    the test run time. Gate: `make -C tests ci` green with no Docker; snapshots byte-identical.
+  - Step 2. filter-repo main and the two live branches into `crates/vod`, merge, one lockfile, fuzz excluded; the boundary
+    script rejects vod test features outside dev-dependencies. Gate: `make check` from a fresh worktree with no vod symlink;
+    `git blame` shows the old history; build times measured again.
+  - Step 3. Repoint vod-test, `./dev`, the AGENTS files (moss/AGENTS.md's `../vod/crates/vod` is already stale: the path is
+    `../vod`) and `docs/core-repo-migration.md`; archive the vod repo. Gate: vod-test passes from the new path.
+  - Step 4. moss CI: workspace job, vod job on `crates/vod*`, fuzz job. Gate: all green on a no-op change.
+  - Step 5. Cut the catalog → vodengine edge (`crates/catalog/src/lib.rs:73`); add the interface crate.
+    Gate: `--timings` shows that a vod touch no longer rebuilds catalog; `make check`.
+  - Step 6. Split `vod-core`; point fuzz at it. Gate: the fuzz lockfile does not grow; snapshots identical.
+  - Steps 7-11. One per merge: logs to `tracing`; V-X6 with M-X2's index part; V-X2; V-X3 (supervisor in a leaf crate);
+    V-X4 with M-X9. Gate: the item's own gate and the playback gate.
+  - Step 12. vod V-C2 and V-P3-1; fold what is left of moss-vodengine into `vod`; replace `scripts/check-vod-boundary.sh`
+    with the Cargo rule (only the top crate and moss-mock depend on `vod`; nothing depends on it from below). Gate: clippy `-D warnings` with no crate-wide allows.
