@@ -5695,8 +5695,8 @@ export interface paths {
          *     passkey, `createUser`, `createLoginCode`, `createAccessKey`, and
          *     `updateUser` when it makes a user an enabled admin, sets a password,
          *     or changes or verifies an email, `patchConfig` for the settings it lists,
-         *     `createOIDCClient`, `replaceOIDCClient`, `createOIDCClientSecret`)
-         *     answer 403
+         *     `createOIDCClient`, `replaceOIDCClient`, `createOIDCClientSecret`,
+         *     `startSignInLink`) answer 403
          *     `recent_sign_in_required` until then. A wrong
          *     password counts toward the same limiter as `changePassword` (429
          *     `too_many_attempts`).
@@ -5807,6 +5807,34 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/external/{id}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start a sign-in with an outside provider
+         * @description For a "Sign in with <label>" button (`signin.providers` of
+         *     `getServer`). Answers the provider's authorization URL; the page
+         *     sends the browser there (a top-level navigation, not fetch). Sets the
+         *     `moss_signin_flow` cookie (HttpOnly, 10 minutes, path
+         *     `/auth/external/`) that binds the sign-in to this browser. The page
+         *     must be on `KOWNIP_SERVER_PUBLIC_URL` (`Origin` is checked), because
+         *     the provider sends the browser back there. One address may start 20
+         *     sign-ins a minute. The end of the flow is a redirect to the web app,
+         *     see `externalSignInCallback`.
+         */
+        post: operations["startExternalSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/auth/login-code": {
         parameters: {
             query?: never;
@@ -5871,6 +5899,79 @@ export interface paths {
         head?: never;
         /** Rename one of your passkeys */
         patch: operations["renameMyPasskey"];
+        trace?: never;
+    };
+    "/api/v1/me/sign-in-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List your linked outside accounts
+         * @description Oldest first. Links of a provider that is off are listed but do not sign in.
+         */
+        get: operations["listMySignInLinks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/sign-in-links/{provider_id}/start": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Start linking an outside account
+         * @description As `startExternalSignIn`, for the signed-in user: the provider sends
+         *     the browser back to `externalSignInCallback`, which links the outside
+         *     account and redirects to
+         *     `/app/#/preferences/security?linked=<provider id>`, or
+         *     `?link_error=<code>` (`link_taken`: the account is linked to someone
+         *     else; `link_session_ended`: this session ended meanwhile; or a
+         *     sign-in refusal code). Linking an account that is linked to you
+         *     already is not an error. A link is a lasting way in, so the session
+         *     must have signed in (or confirmed with `reauthenticate`) in the last
+         *     10 minutes; otherwise 403 `recent_sign_in_required`. Only a sign-in
+         *     session can link, not an access key. Shares the 20 starts a minute of
+         *     sign-in starts.
+         */
+        post: operations["startSignInLink"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/sign-in-links/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Unlink one of your outside accounts
+         * @description Answers 409 `last_sign_in_method` when the account would have no
+         *     way to sign in left (no password, no passkey, no other link of a
+         *     provider that is on). Unlinking ends no session.
+         */
+        delete: operations["deleteMySignInLink"];
+        options?: never;
+        head?: never;
+        patch?: never;
         trace?: never;
     };
     "/api/v1/admin/users": {
@@ -6069,6 +6170,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/users/{id}/sign-in-links": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List a user's linked outside accounts
+         * @description Oldest first. An unknown user answers 404 `not_found`.
+         */
+        get: operations["listUserSignInLinks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/users/{id}/sign-in-links/{link_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Unlink a user's outside account
+         * @description Has no last-sign-in-method check: an administrator can give the user
+         *     a login code afterwards. An unknown user or link answers 404
+         *     `not_found`.
+         */
+        delete: operations["deleteUserSignInLink"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/users/{id}/login-codes": {
         parameters: {
             query?: never;
@@ -6154,6 +6297,40 @@ export interface paths {
          * @description The active signing key and every retired key that can still have unexpired tokens. Answers 404 `not_found` when the server is not an OpenID Connect provider.
          */
         get: operations["getJWKS"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/auth/external/{provider}/callback": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The outside provider's answer
+         * @description The redirect URI of a sign-in provider. Not a JSON endpoint: every
+         *     answer is a 303 to the web app under the public URL, with
+         *     `Cache-Control: no-store`, and clears the `moss_signin_flow` cookie.
+         *
+         *     - A sign-in: `/app/#<next>`, with the session cookie set.
+         *     - A refused sign-in: `/app/#/login?signin_error=<code>`.
+         *     - A link: `/app/#/account?linked=<provider id>`, or
+         *       `/app/#/account?link_error=<code>`.
+         *
+         *     Codes: `signin_expired` (unknown, used or expired state, or another
+         *     browser), `signin_cancelled`, `signin_provider_error`,
+         *     `signin_invalid_response`, `signin_provider_off`,
+         *     `signin_unknown_account`, `signin_pending_approval`,
+         *     `account_disabled`, `link_taken`, `link_session_ended`. Nothing the
+         *     provider says is shown.
+         */
+        get: operations["externalSignInCallback"];
         put?: never;
         post?: never;
         delete?: never;
@@ -6733,6 +6910,154 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/sign-in-providers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The outside sign-in providers
+         * @description The OpenID Connect providers people may sign in to kownip with
+         *     (Pocket ID, Authelia, Authentik, a second moss), in button order.
+         */
+        get: operations["listSignInProviders"];
+        put?: never;
+        /**
+         * Add an outside sign-in provider
+         * @description Usually saved off first: the answer's `redirect_uri` goes into the
+         *     provider's client settings, then the provider is turned on with PUT.
+         *     Turning on (here or with PUT) needs `KOWNIP_SERVER_PUBLIC_URL`, a
+         *     client id, a passing test, and a client secret unless the provider
+         *     takes clients without one (it lists `none` and PKCE `S256`).
+         */
+        post: operations["createSignInProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/sign-in-providers/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** An outside sign-in provider */
+        get: operations["getSignInProvider"];
+        /**
+         * Replace an outside sign-in provider
+         * @description Replaces every field; `client_secret` left out keeps the stored
+         *     secret. The issuer cannot change while people have linked accounts
+         *     from it (`issuer_has_links`): the same `sub` at another issuer is
+         *     another person. Changing the client id keeps the links.
+         */
+        put: operations["replaceSignInProvider"];
+        post?: never;
+        /**
+         * Delete an outside sign-in provider
+         * @description Deletes the provider with every outside account linked through it,
+         *     its roles, and the accounts it made that still wait for approval.
+         *     Refused with `provider_has_dependents` (`details.count`) while
+         *     someone could then sign in no other way, unless
+         *     `?dependents=remove`: they keep their account and need a sign-in
+         *     code. Sign-ins in progress fail.
+         */
+        delete: operations["deleteSignInProvider"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/sign-in-providers/{id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test an outside sign-in provider
+         * @description Runs discovery and fetches the signing keys with the stored
+         *     settings now. Nothing is stored. A failure is 502
+         *     `signin_provider_unreachable` with `details.class`.
+         */
+        post: operations["testSignInProvider"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/sign-in-approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Accounts waiting for approval
+         * @description Accounts a provider with `unknown_users: pending` made at a first
+         *     sign-in, oldest first. They are disabled until approved. A provider
+         *     holds at most 50; past that, new people are refused
+         *     (`signin_unknown_account`).
+         */
+        get: operations["listSignInApprovals"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/sign-in-approvals/{user_id}/approve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Approve a waiting account
+         * @description Turns the account on; the person signs in with the provider. Turning
+         *     the user on through the user routes approves it too.
+         */
+        post: operations["approveSignIn"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/sign-in-approvals/{user_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Refuse a waiting account
+         * @description Deletes the account, which never signed in, with its link and roles.
+         */
+        delete: operations["refuseSignIn"];
         options?: never;
         head?: never;
         patch?: never;
@@ -7529,7 +7854,7 @@ export interface components {
          *     - `invalid_client_field` (400): A client field is invalid; the message names it.
          *     - `invalid_collection_id` (400): The collection filter is too long.
          *     - `invalid_cursor` (400): The pagination cursor is malformed.
-         *     - `invalid_dependents` (400): The `dependents` value is not `keep` or `redownload`.
+         *     - `invalid_dependents` (400): The `dependents` value is not one the route allows (`keep` or `redownload`; `remove` for a sign-in provider).
          *     - `invalid_download_client` (400): The download client settings are invalid.
          *     - `invalid_email` (400): The email address is not valid.
          *     - `invalid_format` (400): The custom format is invalid.
@@ -7557,6 +7882,7 @@ export interface components {
          *     - `invalid_preferences` (400): The preferences document is invalid.
          *     - `invalid_priority` (400): The priority is not one of the allowed values.
          *     - `invalid_profile` (400): The quality profile is invalid.
+         *     - `invalid_provider_field` (400): A sign-in provider field is invalid; `details.field` names it and the message says why.
          *     - `invalid_quality` (400): The quality definition is invalid.
          *     - `invalid_query` (400): The search query is invalid.
          *     - `invalid_query_string` (400): The query string is malformed.
@@ -7602,6 +7928,7 @@ export interface components {
          *     - `online_search_disabled` (403): Online search is turned off for users.
          *     - `password_signin_off` (403): Password sign-in is off. Sign in with a passkey or a one-time code.
          *     - `permission_denied` (403): The server may not read the path.
+         *     - `public_url_mismatch` (403): Outside sign-ins start only from a page on KOWNIP_SERVER_PUBLIC_URL; `details.public_url` names it.
          *     - `recent_sign_in_required` (403): The action (adding a passkey, creating a user, an access key or a login code, making a user an admin, setting a password, changing or verifying an email, changing a setting that controls access, adding or changing an app or its secrets) needs a sign-in in the last 10 minutes; confirm with POST /api/v1/auth/reauthenticate and retry.
          *     - `file_not_found` (404): The file does not belong to the item.
          *     - `no_preference` (404): Nothing is stored for the preference.
@@ -7623,6 +7950,8 @@ export interface components {
          *     - `history_not_failable` (409): Only a grabbed or imported history row of a download can be marked failed.
          *     - `indexer_limit_reached` (409): The indexer's grab limit is used up, or it said its download limit is reached; `details.until` says when it frees up.
          *     - `indexer_name_taken` (409): Another indexer has that name.
+         *     - `issuer_has_links` (409): People have linked accounts from the issuer, so it cannot change; add a new provider instead.
+         *     - `issuer_taken` (409): Another sign-in provider uses the issuer.
          *     - `job_inactive` (409): The task's job was canceled or failed.
          *     - `last_admin` (409): The change would leave no enabled administrator.
          *     - `last_sign_in_method` (409): The change would leave the account with no way to sign in.
@@ -7645,11 +7974,15 @@ export interface components {
          *     - `pause_unsupported` (409): The download client cannot pause or resume the download, or it was deleted.
          *     - `path_mapping_taken` (409): Another mapping has that host and remote folder.
          *     - `profile_name_taken` (409): Another profile has that name.
+         *     - `provider_has_dependents` (409): People can sign in only with this provider; `details.count` says how many. Retry with `?dependents=remove`.
+         *     - `provider_label_taken` (409): Another sign-in provider has the label.
+         *     - `public_url_required` (409): Outside sign-in needs KOWNIP_SERVER_PUBLIC_URL: the provider sends people back to it.
          *     - `request_exists` (409): The film already has an open request in that library; `details.request_id` names it.
          *     - `request_state` (409): The request is not in a state that allows this.
          *     - `role_name_taken` (409): Another role has that name.
          *     - `role_restricts_client` (409): The role is the last one an app lets sign in; remove it from the app first.
          *     - `reauthentication_required` (409): The app asked the user to sign in again; sign in and retry.
+         *     - `signin_provider_off` (409): The sign-in provider is turned off.
          *     - `too_many_secrets` (409): The client keeps the most secrets allowed.
          *     - `username_taken` (409): Another user has that username.
          *     - `user_in_room` (409): The user is already in a Lounge Room.
@@ -7668,14 +8001,16 @@ export interface components {
          *     - `download_client_error` (502): The download client failed or could not be reached.
          *     - `indexer_error` (502): The indexer failed or could not be reached.
          *     - `provider_error` (502): No metadata provider answered.
+         *     - `signin_provider_unreachable` (502): The sign-in provider could not be used; `details.class` says why.
          *     - `no_providers` (503): No metadata provider is configured.
          *     - `preparing` (503): The file is being prepared for its first play; retry after Retry-After.
+         *     - `signin_busy` (503): Too many outside sign-ins are in progress; retry in a minute.
          *     - `source_unavailable` (503): The file streams from a download source that is not available now; `details.reason` says why.
          *     - `transcode_busy` (503): Transcoding is at capacity.
          *     - `unhealthy` (503): The database is unreachable.
          * @enum {string}
          */
-        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_client_field" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_reason" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "recent_sign_in_required" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "client_has_dependents" | "client_is_public" | "detection_off" | "download_client_name_taken" | "email_taken" | "export_off" | "format_name_taken" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "folder_taken" | "library_busy" | "library_exists" | "no_download_client" | "no_profile" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_runnable" | "not_running" | "not_usenet_client" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "pause_unsupported" | "path_mapping_taken" | "profile_name_taken" | "request_exists" | "request_state" | "role_name_taken" | "role_restricts_client" | "reauthentication_required" | "too_many_secrets" | "username_taken" | "user_in_room" | "body_too_large" | "unsupported_media_type" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "no_providers" | "preparing" | "source_unavailable" | "transcode_busy" | "unhealthy";
+        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_client_field" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_provider_field" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_reason" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "files_not_writable" | "forbidden" | "forbidden_origin" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "public_url_mismatch" | "recent_sign_in_required" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "already_running" | "already_set_up" | "client_has_dependents" | "client_is_public" | "detection_off" | "download_client_name_taken" | "email_taken" | "export_off" | "format_name_taken" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "issuer_has_links" | "issuer_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "folder_taken" | "library_busy" | "library_exists" | "no_download_client" | "no_profile" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_runnable" | "not_running" | "not_usenet_client" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "pause_unsupported" | "path_mapping_taken" | "profile_name_taken" | "provider_has_dependents" | "provider_label_taken" | "public_url_required" | "request_exists" | "request_state" | "role_name_taken" | "role_restricts_client" | "reauthentication_required" | "signin_provider_off" | "too_many_secrets" | "username_taken" | "user_in_room" | "body_too_large" | "unsupported_media_type" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "signin_provider_unreachable" | "no_providers" | "preparing" | "signin_busy" | "source_unavailable" | "transcode_busy" | "unhealthy";
         User: {
             id: string;
             username: string;
@@ -9868,8 +10203,117 @@ export interface components {
             /** @description Data licence lines a client shows on its about page, for example the IntroDB ODbL line while `KOWNIP_SEGMENTS_INTRODB` is on. Empty when no such data is used. */
             attributions: string[];
         };
+        /** @description An outside account linked to a user. Its subject at the provider is not shown. */
+        SignInLink: {
+            id: string;
+            provider_id: string;
+            /** @description The provider's label, or empty when it is gone. */
+            provider_label: string;
+            /** @description The address the provider gave at linking, for display only. */
+            email: string | null;
+            /** @description The provider's `preferred_username` at linking, for display only. */
+            username: string | null;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            last_used_at: string | null;
+        };
+        /**
+         * @description An outside OpenID Connect provider people sign in to kownip with.
+         *     The client secret is never returned; `client_secret_set` says
+         *     whether one is stored.
+         */
+        SignInProvider: {
+            id: string;
+            /** @description The button text: "Sign in with <label>". */
+            label: string;
+            enabled: boolean;
+            /** @description Exactly the issuer discovery names. */
+            issuer: string;
+            client_id: string;
+            client_secret_set: boolean;
+            /** @description Space separated; always holds `openid`. */
+            scopes: string;
+            /**
+             * @description What someone gets whose outside account no kownip account uses:
+             *     `refuse` (they link an account they have), `pending` (a locked
+             *     account waits for an admin; at most 50 per provider), `create`
+             *     (an account at once). No account is ever matched by email.
+             * @enum {string}
+             */
+            unknown_users: "refuse" | "pending" | "create";
+            /** @description Roles of the accounts this provider makes. */
+            role_ids: string[];
+            /** @description Plain http to the issuer's own host, only on a home-network address. */
+            allow_http: boolean;
+            /** @description Extra trusted CA certificates, PEM. */
+            ca_cert: string | null;
+            /** @description `<public URL>/auth/external/<id>/callback`, to copy into the provider's client settings. Null while the public URL is unset. */
+            redirect_uri: string | null;
+            /** @description Outside accounts linked through the provider. */
+            link_count: number;
+            /** @description Accounts it made that wait for approval. */
+            pending_count: number;
+            status: {
+                /** Format: date-time */
+                checked_at: string | null;
+                /** @description The class of the last failed fetch (see `signin_provider_unreachable`); null after a success. */
+                error: string | null;
+            };
+            /** @description The button order. */
+            position: number;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        /**
+         * @description A provider to store. `client_secret` is write-only: left out keeps
+         *     the stored value, an empty string clears it.
+         */
+        SignInProviderInput: {
+            label: string;
+            /** @default false */
+            enabled?: boolean;
+            /** @description An absolute https URL (http only with `allow_http`, on a home-network address), no query, fragment or user info. */
+            issuer: string;
+            client_id?: string;
+            client_secret?: string;
+            /** @default openid profile email */
+            scopes?: string;
+            /**
+             * @default refuse
+             * @enum {string}
+             */
+            unknown_users?: "refuse" | "pending" | "create";
+            role_ids?: string[];
+            /** @default false */
+            allow_http?: boolean;
+            ca_cert?: string | null;
+            position?: number;
+        };
+        SignInApproval: {
+            user_id: string;
+            username: string;
+            display_name: string;
+            /** @description A verified email from the provider that no other user has. */
+            email: string | null;
+            provider_id: string;
+            provider_label: string;
+            /** Format: date-time */
+            requested_at: string;
+        };
         /** @description What the sign-in page offers and shows. */
         SigninInfo: {
+            /**
+             * @description The "Sign in with ..." buttons, in order: the enabled outside
+             *     sign-in providers. Empty while `KOWNIP_SERVER_PUBLIC_URL` is
+             *     unset. A button calls `startExternalSignIn`.
+             */
+            providers: {
+                id: string;
+                label: string;
+            }[];
             /**
              * @description The ways to sign in that work now, in display order. `passkey` is
              *     listed when `KOWNIP_ACCOUNTS_SIGNIN_METHODS` is `both` or `passkey`
@@ -12676,6 +13120,30 @@ export interface components {
          *     `invalid_json`.
          */
         InvalidUser: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description A provider field is invalid (`invalid_provider_field`); `error.details.field` names it and the message says why. */
+        ProviderFieldInvalid: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
+         * @description The provider could not be used (`signin_provider_unreachable`).
+         *     `error.details.class` is one of `timeout`, `dns`, `tls`, `connect`,
+         *     `refused_address`, `insecure_http`, `http_status <n>`, `too_large`,
+         *     `not_json`, `issuer_mismatch`, `no_signing_keys`, `bad_url`. Nothing
+         *     the provider sent is shown.
+         */
+        SignInProviderUnreachable: {
             headers: {
                 [name: string]: unknown;
             };
@@ -20746,6 +21214,80 @@ export interface operations {
             429: components["responses"]["TooManyAttempts"];
         };
     };
+    startExternalSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /**
+                     * @description The web app route to open after the sign-in, such as
+                     *     `/authorize/<interaction id>`. One leading `/`, at most 512
+                     *     bytes, no `#` or backslash; anything else is `/`.
+                     */
+                    next?: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Where the browser goes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        redirect_to: string;
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            /** @description `public_url_mismatch`: the page is not on the public URL (`details.public_url` names it), or `forbidden_origin` for a page of another site. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description `signin_provider_off`, or `public_url_required`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `rate_limited`, with `Retry-After`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            502: components["responses"]["SignInProviderUnreachable"];
+            /** @description `signin_busy`: 10 000 sign-ins are in progress. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     redeemLoginCode: {
         parameters: {
             query?: never;
@@ -20874,6 +21416,123 @@ export interface operations {
             };
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    listMySignInLinks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The links. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["SignInLink"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+        };
+    };
+    startSignInLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                provider_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Where the browser goes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        redirect_to: string;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            /** @description `recent_sign_in_required`; `public_url_mismatch` (the page is not on the public URL); or `forbidden_origin`. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description `signin_provider_off`, or `public_url_required`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description `rate_limited`, with `Retry-After`. */
+            429: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            502: components["responses"]["SignInProviderUnreachable"];
+            /** @description `signin_busy`: too many sign-ins are in progress. */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deleteMySignInLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Unlinked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+            /** @description It is the last way to sign in (`last_sign_in_method`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     listUsers: {
@@ -21317,6 +21976,57 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    listUserSignInLinks: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The links. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["SignInLink"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    deleteUserSignInLink: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                link_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Unlinked. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     createLoginCode: {
         parameters: {
             query?: never;
@@ -21414,6 +22124,33 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
+        };
+    };
+    externalSignInCallback: {
+        parameters: {
+            query?: {
+                code?: string;
+                state?: string;
+                iss?: string;
+                error?: string;
+                error_description?: string;
+            };
+            header?: never;
+            path: {
+                provider: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description To the web app. */
+            303: {
+                headers: {
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
         };
     };
     authorizeGet: {
@@ -22269,6 +23006,278 @@ export interface operations {
                         };
                     };
                 };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listSignInProviders: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every provider. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["SignInProvider"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createSignInProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignInProviderInput"];
+            };
+        };
+        responses: {
+            /** @description The provider now stored. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInProvider"];
+                };
+            };
+            400: components["responses"]["ProviderFieldInvalid"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            /** @description `provider_label_taken`, `issuer_taken`, or `public_url_required` (turning on without a public URL). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            502: components["responses"]["SignInProviderUnreachable"];
+        };
+    };
+    getSignInProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The provider. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInProvider"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    replaceSignInProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SignInProviderInput"];
+            };
+        };
+        responses: {
+            /** @description The provider now stored. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SignInProvider"];
+                };
+            };
+            400: components["responses"]["ProviderFieldInvalid"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description `provider_label_taken`, `issuer_taken`, `issuer_has_links`, or `public_url_required`. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            502: components["responses"]["SignInProviderUnreachable"];
+        };
+    };
+    deleteSignInProvider: {
+        parameters: {
+            query?: {
+                dependents?: "remove";
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description `invalid_dependents`: the value is not `remove`. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description `provider_has_dependents`; `details.count` says how many people. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    testSignInProvider: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description What the provider publishes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        issuer: string;
+                        authorization_endpoint: string;
+                        token_endpoint: string;
+                        userinfo_endpoint: string | null;
+                        /** @description How many signing keys the key set holds (at most 20 are kept). */
+                        signing_keys: number;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            502: components["responses"]["SignInProviderUnreachable"];
+        };
+    };
+    listSignInApprovals: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The waiting accounts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["SignInApproval"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    approveSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Approved. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    refuseSignIn: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                user_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
