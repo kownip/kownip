@@ -46,6 +46,12 @@ of the same moss endpoints; they share one implementation, `@kow/shared`, and on
   call to `GET /api/v1/auth/me` finds the session. Nothing else is needed.
 - **Refusal.** moss loads `/app/#/login?signin_error=<code>&provider=<id>`. The page shows `callbackErrorText(code,
   label)` until the person does something. A link that fails comes back to `/preferences/security?link_error=<code>`.
+- **Linking.** Sign-in & security (`apps/app/src/preferences/LinkedAccounts.tsx`) lists the linked accounts and has
+  "Link <label> account" for each provider that is on and not linked yet. Link posts to
+  `POST /api/v1/me/sign-in-links/{provider_id}/start` and sends the page to `redirect_to`. 403
+  `recent_sign_in_required` opens the shared `ConfirmItsYou`, then starts again once. moss returns to
+  `/preferences/security?linked=<id>` (a toast) or `?link_error=<code>` (an error line). The page then drops these
+  from the address. Unlink answers 409 `last_sign_in_method` for the last way in. kow never matches accounts by email.
 - Code: `packages/shared/src/api/externalSignIn.ts`.
 
 ## First run
