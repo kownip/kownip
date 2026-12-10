@@ -45,7 +45,8 @@ of the same moss endpoints; they share one implementation, `@kow/shared`, and on
 - **Return.** moss sets the `moss_session` cookie and loads `/app/#<next>` again. That is a new page load, so the boot
   call to `GET /api/v1/auth/me` finds the session. Nothing else is needed.
 - **Refusal.** moss loads `/app/#/login?signin_error=<code>&provider=<id>`. The page shows `callbackErrorText(code,
-  label)` until the person does something. A link that fails comes back to `/preferences/security?link_error=<code>`.
+  label)` until the person does something. The page reads the code once and
+  removes `signin_error` and `provider` from the address (replace), so a reload does not show it again. A link that fails comes back to `/preferences/security?link_error=<code>`.
 - **Linking.** Sign-in & security (`apps/app/src/preferences/LinkedAccounts.tsx`) lists the linked accounts and has
   "Link <label> account" for each provider that is on and not linked yet. Link posts to
   `POST /api/v1/me/sign-in-links/{provider_id}/start` and sends the page to `redirect_to`. 403

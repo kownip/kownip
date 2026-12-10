@@ -42,7 +42,7 @@ type View = 'choose' | 'password' | 'passkey' | 'none'
 export function Login({ home = '/', setupPath }: LoginProps) {
   const { state, signIn, completeSignIn } = useAuth()
   const { loading, needsSetup } = useNeedsSetup()
-  const [params] = useSearchParams()
+  const [params, setParams] = useSearchParams()
   const next = safeNext(params.get('next'), home)
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
@@ -51,6 +51,18 @@ export function Login({ home = '/', setupPath }: LoginProps) {
   const [picked, setPicked] = useState<'password' | null>(null)
   // A refused outside sign-in comes back as `?signin_error=<code>&provider=<id>`. Its text shows until the person acts.
   const [returnSeen, setReturnSeen] = useState(false)
+  // Read once, then dropped from the address, so a reload or a later visit does not show it again.
+  const [returned] = useState(() => ({ code: params.get('signin_error'), provider: params.get('provider') }))
+  const inAddress = params.has('signin_error') || params.has('provider')
+  useEffect(() => {
+    if (!inAddress) return
+    setParams((prev) => {
+      const kept = new URLSearchParams(prev)
+      kept.delete('signin_error')
+      kept.delete('provider')
+      return kept
+    }, { replace: true })
+  }, [inAddress, setParams])
   // The error is about the username and password: the fields are marked invalid. A provider error is not.
   const [fieldsWrong, setFieldsWrong] = useState(false)
   const usernameField = useRef<HTMLInputElement>(null)
@@ -179,9 +191,8 @@ export function Login({ home = '/', setupPath }: LoginProps) {
 
   // With no server name, the title ends in the name as the logo draws it.
   const title = info.data?.name ? `Sign in to ${info.data.name}` : <>Sign in to <KownipName className="auth-name" /></>
-  const returned = params.get('signin_error')
-  const returnedText = returned && !returnSeen
-    ? callbackErrorText(returned, providers.find((p) => p.id === params.get('provider'))?.label)
+  const returnedText = returned.code && !returnSeen
+    ? callbackErrorText(returned.code, providers.find((p) => p.id === returned.provider)?.label)
     : null
   const shown = error ?? returnedText
   const alert = shown && <p className="auth-error" role="alert">{shown}</p>

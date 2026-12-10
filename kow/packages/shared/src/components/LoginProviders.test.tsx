@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { MemoryRouter, Route, Routes } from 'react-router'
+import { MemoryRouter, Route, Routes, useLocation } from 'react-router'
 import { AuthProvider } from '../api/auth'
 import { Login } from './Login'
 
@@ -28,12 +28,17 @@ function mock(providers: { id: string; label: string }[] = [POCKET], methods = [
   vi.stubGlobal('location', { href: 'http://kow.test/app/', origin: 'http://kow.test', pathname: '/app/', search: '', hash: '', assign })
 }
 
+function Where() {
+  const location = useLocation()
+  return <output aria-label="address">{location.pathname + location.search}</output>
+}
+
 const view = (entry = '/login?next=%2Ftitle%2F7') => render(
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>
     <AuthProvider>
       <MemoryRouter initialEntries={[entry]}>
         <Routes>
-          <Route path="/login" element={<Login />} />
+          <Route path="/login" element={<><Login /><Where /></>} />
           <Route path="/" element={<p>home</p>} />
           <Route path="/title/:id" element={<p>title page</p>} />
         </Routes>
@@ -118,4 +123,11 @@ test('a browser without passkeys on a passkey-only server still shows the provid
   view()
   expect(await screen.findByRole('button', { name: 'Sign in with Pocket ID' })).toBeInTheDocument()
   expect(screen.getByText('This browser cannot use passkeys. Sign in with a different account.')).toBeInTheDocument()
+})
+
+test('the returned code is read once and leaves the address, keeping next', async () => {
+  view('/login?next=%2Ftitle%2F7&signin_error=signin_expired&provider=p1')
+  expect(await screen.findByRole('alert')).toHaveTextContent('The sign-in took too long')
+  await waitFor(() => expect(screen.getByRole('status', { name: 'address' })).toHaveTextContent(/^\/login\?next=%2Ftitle%2F7$/))
+  expect(screen.getByRole('alert')).toHaveTextContent('The sign-in took too long')
 })
