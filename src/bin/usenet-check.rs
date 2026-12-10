@@ -11,7 +11,7 @@
 
 use std::process::ExitCode;
 
-use moss::acquisition::usenet_check::{run, Command};
+use moss_acquisition::usenet_check::{run, Command};
 
 #[tokio::main]
 async fn main() -> ExitCode {

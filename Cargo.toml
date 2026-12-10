@@ -15,6 +15,7 @@ license = "UNLICENSED"
 [workspace.dependencies]
 moss-platform = { path = "crates/platform" }
 moss-release = { path = "crates/release" }
+moss-acquisition = { path = "crates/acquisition" }
 moss-accounts = { path = "crates/accounts" }
 moss-catalog = { path = "crates/catalog" }
 moss-download = { path = "crates/download" }
@@ -159,6 +160,7 @@ path = "src/bin/tmdb-stub.rs"
 required-features = ["mock"]
 
 [dependencies]
+moss-acquisition.workspace = true
 moss-accounts.workspace = true
 moss-catalog.workspace = true
 moss-download.workspace = true
@@ -253,6 +255,7 @@ rcgen.workspace = true
 md-5.workspace = true
 webauthn-authenticator-rs.workspace = true
 tokio-tungstenite.workspace = true
+moss-acquisition = { workspace = true, features = ["testing"] }
 moss-accounts = { workspace = true, features = ["testing"] }
 moss-catalog = { workspace = true, features = ["testing"] }
 moss-download = { workspace = true, features = ["testing"] }

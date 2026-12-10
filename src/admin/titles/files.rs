@@ -20,9 +20,9 @@ use serde_json::{json, Value as Json};
 
 use super::store::{FileRow, Kind};
 use super::{not_found, present, store_error, Handler};
-use crate::acquisition::blocklist::Blocklist;
-use crate::acquisition::grab::{state as grab_state, GrabStore};
-use crate::acquisition::usenet_health::{self, CheckError, Health};
+use moss_acquisition::blocklist::Blocklist;
+use moss_acquisition::grab::{state as grab_state, GrabStore};
+use moss_acquisition::usenet_health::{self, CheckError, Health};
 use moss_catalog::history::{self, event, Record};
 use moss_catalog::libraries::Removed;
 use moss_platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Query};
@@ -71,7 +71,7 @@ struct FileBody<'a> {
 /// Scores file names under one quality profile.
 struct Scorer {
     profile: Option<moss_release::Profile>,
-    formats: Vec<crate::acquisition::quality::StoredFormat>,
+    formats: Vec<moss_acquisition::quality::StoredFormat>,
 }
 
 impl Scorer {
@@ -225,7 +225,7 @@ impl Handler {
             profile = self.quality.get_profile(id).await.ok();
         }
         if profile.is_none() {
-            let id = crate::acquisition::requests::default_profile_id(
+            let id = moss_acquisition::requests::default_profile_id(
                 &self.quality,
                 Some(&self.defaults),
                 library_id,
@@ -634,8 +634,7 @@ pub(super) async fn mark_failed(
     .map_err(Failure::internal)?;
     tx.commit().await.map_err(Failure::internal)?;
     remove_failed_download(&h, &grab).await;
-    crate::acquisition::grab_history::download_failed(h.store.db(), &grab, MARKED_FAILED, true)
-        .await;
+    moss_acquisition::grab_history::download_failed(h.store.db(), &grab, MARKED_FAILED, true).await;
     if let Some(events) = &h.events {
         events.failed(&grab.id, MARKED_FAILED, true, false).await;
     }
@@ -650,13 +649,13 @@ pub(super) async fn mark_failed(
 /// client failed): once the grab is `failed` the poller no longer follows
 /// it, so nothing else would. A client that is gone or cannot be reached is
 /// logged; the mark stands.
-async fn remove_failed_download(h: &Handler, grab: &crate::acquisition::grab::GrabRecord) {
+async fn remove_failed_download(h: &Handler, grab: &moss_acquisition::grab::GrabRecord) {
     let Some(client_id) = grab.client_id.as_deref() else {
         return;
     };
     let stored = match h.defaults.get_client(client_id).await {
         Ok(stored) => stored,
-        Err(crate::acquisition::clients::store::Error::NotFound) => return,
+        Err(moss_acquisition::clients::store::Error::NotFound) => return,
         Err(e) => {
             tracing::warn!(grab = %grab.id, error = %e, "titles: cannot read the download client");
             return;

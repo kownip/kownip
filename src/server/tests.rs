@@ -689,8 +689,8 @@ pub(crate) async fn test_deps() -> DepsFixture {
             None,
         ))),
         download_clients_changed: None,
-        fast_start: Some(Arc::new(crate::acquisition::fast_start_http::Handler::new(
-            Arc::new(crate::acquisition::fast_start::FastStart::new(
+        fast_start: Some(Arc::new(moss_acquisition::fast_start_http::Handler::new(
+            Arc::new(moss_acquisition::fast_start::FastStart::new(
                 db.db().clone(),
                 Arc::clone(&progress_store),
                 Arc::clone(&store),
@@ -699,21 +699,21 @@ pub(crate) async fn test_deps() -> DepsFixture {
             )),
             Arc::clone(&scheduler_holder),
         ))),
-        poll_waker: crate::acquisition::poll::PollWaker::default(),
+        poll_waker: moss_acquisition::poll::PollWaker::default(),
         background: moss_platform::background::Background::new(),
         usenet_health: Some(Arc::new(
-            crate::acquisition::usenet_health::UsenetHealth::new(
+            moss_acquisition::usenet_health::UsenetHealth::new(
                 db.db().clone(),
                 Arc::clone(&store),
                 None,
                 &moss_platform::background::Background::new(),
             ),
         )),
-        requests: Some(Arc::new(crate::acquisition::requests::Requests::from_db(
+        requests: Some(Arc::new(moss_acquisition::requests::Requests::from_db(
             db.db().clone(),
             Arc::clone(&store),
             moss_platform::background::Background::new(),
-            crate::acquisition::poll::PollWaker::default(),
+            moss_acquisition::poll::PollWaker::default(),
         ))),
         issues: Some(Arc::new(crate::admin::issues::Service::new(
             crate::admin::issues::Store::new(db.db().clone()),
@@ -895,7 +895,7 @@ fn test_server_logging_to(
         fast_start: None,
         requests: None,
         usenet_health: None,
-        poll_waker: crate::acquisition::poll::PollWaker::default(),
+        poll_waker: moss_acquisition::poll::PollWaker::default(),
         background: moss_platform::background::Background::new(),
         issues: None,
         version: "test".to_string(),

@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use tower::ServiceExt as _;
 
 use super::*;
-use crate::acquisition::clients::store::Store;
+use moss_acquisition::clients::store::Store;
 use moss_mock::http::{closed_port, ok, FakeHttp, Seen};
 use moss_platform::db::dbtest;
 use moss_platform::identity::{with_user, User};
@@ -16,8 +16,8 @@ fn router(db: &moss_platform::db::Db) -> axum::Router {
     let mut mux = api::Mux::new();
     Handler::new(
         Store::new(db.clone()),
-        crate::acquisition::quality::Store::new(db.clone()),
-        crate::acquisition::poll::PollWaker::default(),
+        moss_acquisition::quality::Store::new(db.clone()),
+        moss_acquisition::poll::PollWaker::default(),
     )
     .routes(&mut mux);
     mux.router()
@@ -415,10 +415,10 @@ async fn indexer_limits_status_and_resume() {
 
     // A failure shows in the status; resuming clears it.
     let id = limited["id"].as_str().unwrap().to_string();
-    let health = crate::acquisition::health::Health::new(db.db().clone());
+    let health = moss_acquisition::health::Health::new(db.db().clone());
     let now = Timestamp::now();
     health
-        .record(&id, crate::acquisition::health::HitKind::Query, 4, now)
+        .record(&id, moss_acquisition::health::HitKind::Query, 4, now)
         .await
         .unwrap();
     health
@@ -472,7 +472,7 @@ async fn indexer_limits_status_and_resume() {
     .await;
     let tiny_id = tiny["id"].as_str().unwrap();
     health
-        .record(tiny_id, crate::acquisition::health::HitKind::Query, 4, now)
+        .record(tiny_id, moss_acquisition::health::HitKind::Query, 4, now)
         .await
         .unwrap();
     let (_, got) = call(
@@ -945,7 +945,7 @@ async fn a_release_search_shows_every_release_with_its_verdict() {
         "formats": {"min": 0, "cutoff": 0, "min_upgrade": 1},
     }))
     .unwrap();
-    crate::acquisition::quality::Store::new(db.db().clone())
+    moss_acquisition::quality::Store::new(db.db().clone())
         .create_profile("p1", &profile, Timestamp::now())
         .await
         .unwrap();
@@ -1072,7 +1072,7 @@ async fn the_same_release_from_two_indexers_is_listed_twice() {
         "formats": {"min": 0, "cutoff": 0, "min_upgrade": 1},
     }))
     .unwrap();
-    crate::acquisition::quality::Store::new(db.db().clone())
+    moss_acquisition::quality::Store::new(db.db().clone())
         .create_profile("p1", &profile, Timestamp::now())
         .await
         .unwrap();
@@ -1392,18 +1392,18 @@ async fn a_poll_pass_cannot_undo_a_remove_it_raced() {
     assert_eq!(status, StatusCode::CREATED, "{grab}");
     let id = grab["id"].as_str().unwrap().to_string();
 
-    let grabs = crate::acquisition::grab::GrabStore::new(db.db().clone());
-    let poller = crate::acquisition::poll::Poller::new(
+    let grabs = moss_acquisition::grab::GrabStore::new(db.db().clone());
+    let poller = moss_acquisition::poll::Poller::new(
         grabs.clone(),
         Store::new(db.db().clone()),
-        crate::acquisition::blocklist::Blocklist::new(db.db().clone()),
-        crate::acquisition::import::Importer::new(
+        moss_acquisition::blocklist::Blocklist::new(db.db().clone()),
+        moss_acquisition::import::Importer::new(
             std::sync::Arc::new(moss_catalog::Store::new(db.db().clone())),
-            crate::acquisition::naming::Store::new(db.db().clone()),
-            crate::acquisition::quality::Store::new(db.db().clone()),
+            moss_acquisition::naming::Store::new(db.db().clone()),
+            moss_acquisition::quality::Store::new(db.db().clone()),
             None,
         ),
-        crate::acquisition::poll::PollWaker::default(),
+        moss_acquisition::poll::PollWaker::default(),
     );
     let go = gate.arm(listing);
     let pass = tokio::spawn(async move { poller.poll_once().await });
@@ -1470,7 +1470,7 @@ async fn a_remove_does_not_take_a_grab_whose_import_runs() {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{grab}");
     let id = grab["id"].as_str().unwrap().to_string();
-    let grabs = crate::acquisition::grab::GrabStore::new(db.db().clone());
+    let grabs = moss_acquisition::grab::GrabStore::new(db.db().clone());
     let uri = format!("/api/v1/admin/grabs/{id}?blocklist=true");
     let deletes = || fake.seen().iter().filter(|s| client_delete(s)).count();
     let blocked = async || {
@@ -1587,7 +1587,7 @@ async fn the_queue_shows_live_progress_and_a_download_can_be_removed() {
     assert_eq!(entry["can_pause"], true);
 
     // A grab whose import failed stays in the queue, with its message.
-    let grabs = crate::acquisition::grab::GrabStore::new(db.db().clone());
+    let grabs = moss_acquisition::grab::GrabStore::new(db.db().clone());
     grabs
         .put_state(
             grab["id"].as_str().unwrap(),
@@ -1681,7 +1681,7 @@ async fn the_queue_shows_live_progress_and_a_download_can_be_removed() {
         )
         .await
         .unwrap();
-    let grabs = crate::acquisition::grab::GrabStore::new(db.db().clone());
+    let grabs = moss_acquisition::grab::GrabStore::new(db.db().clone());
     let mut open = grabs
         .get(grab["id"].as_str().unwrap())
         .await
@@ -1735,7 +1735,7 @@ async fn a_release_already_being_downloaded_is_refused() {
     assert_eq!(body["error"]["details"]["grab_id"], first["id"]);
 
     // Once the first is over, the release can be grabbed again.
-    let grabs = crate::acquisition::grab::GrabStore::new(db.db().clone());
+    let grabs = moss_acquisition::grab::GrabStore::new(db.db().clone());
     grabs
         .put_state(
             first["id"].as_str().unwrap(),
@@ -1821,7 +1821,7 @@ async fn a_download_pauses_and_resumes() {
         ADMIN,
     )
     .await;
-    let grabs = crate::acquisition::grab::GrabStore::new(db.db().clone());
+    let grabs = moss_acquisition::grab::GrabStore::new(db.db().clone());
     let record = grabs.get(&id).await.unwrap().unwrap();
     for (grab_id, client_id) in [
         ("g-hole", Some(hole["id"].as_str().unwrap().to_string())),
@@ -1879,11 +1879,11 @@ async fn a_download_pauses_and_resumes() {
 #[tokio::test]
 async fn a_failed_import_can_be_retried_or_removed() {
     let (app, db) = app().await;
-    let grabs = crate::acquisition::grab::GrabStore::new(db.db().clone());
+    let grabs = moss_acquisition::grab::GrabStore::new(db.db().clone());
     for (id, state) in [("g-failed", "import_failed"), ("g-done", "imported")] {
         let now = Timestamp::now();
         grabs
-            .insert(&crate::acquisition::grab::GrabRecord {
+            .insert(&moss_acquisition::grab::GrabRecord {
                 custom_formats: Vec::new(),
                 languages: Vec::new(),
                 id: id.into(),
@@ -1974,7 +1974,7 @@ async fn a_failed_import_can_be_retried_or_removed() {
 struct Removals(std::sync::Mutex<Vec<(String, bool)>>);
 
 #[async_trait::async_trait]
-impl crate::acquisition::poll::GrabEvents for Removals {
+impl moss_acquisition::poll::GrabEvents for Removals {
     async fn imported(&self, _grab_id: &str) {}
     async fn failed(&self, _grab_id: &str, _reason: &str, _research: bool, _transient: bool) {}
     async fn removed(&self, grab_id: &str, blocked: bool) {
@@ -1989,17 +1989,17 @@ async fn deleting_a_grab_tells_the_listeners_whether_it_was_blocked() {
     let mut mux = api::Mux::new();
     Handler::new(
         Store::new(db.db().clone()),
-        crate::acquisition::quality::Store::new(db.db().clone()),
-        crate::acquisition::poll::PollWaker::default(),
+        moss_acquisition::quality::Store::new(db.db().clone()),
+        moss_acquisition::poll::PollWaker::default(),
     )
     .with_events(events.clone())
     .routes(&mut mux);
     let app = mux.router();
-    let grabs = crate::acquisition::grab::GrabStore::new(db.db().clone());
+    let grabs = moss_acquisition::grab::GrabStore::new(db.db().clone());
     for id in ["g1", "g2"] {
         let now = Timestamp::now();
         grabs
-            .insert(&crate::acquisition::grab::GrabRecord {
+            .insert(&moss_acquisition::grab::GrabRecord {
                 custom_formats: Vec::new(),
                 languages: Vec::new(),
                 id: id.into(),
@@ -2091,12 +2091,12 @@ async fn client_on_import_failure() {
 #[tokio::test]
 async fn the_grab_history_pages_and_filters() {
     let (app, db) = app().await;
-    let grabs = crate::acquisition::grab::GrabStore::new(db.db().clone());
+    let grabs = moss_acquisition::grab::GrabStore::new(db.db().clone());
     let states = ["imported", "failed", "downloading", "imported", "lost"];
     for (n, state) in states.iter().enumerate() {
         let at = Timestamp(1_700_000_000_000 + n as i64 * 1000);
         grabs
-            .insert(&crate::acquisition::grab::GrabRecord {
+            .insert(&moss_acquisition::grab::GrabRecord {
                 custom_formats: Vec::new(),
                 languages: Vec::new(),
                 id: format!("g{n}"),
@@ -2286,7 +2286,7 @@ async fn a_library_default_profile_is_kept() {
         "formats": {"min": 0, "cutoff": 0, "min_upgrade": 1},
     }))
     .unwrap();
-    crate::acquisition::quality::Store::new(db.db().clone())
+    moss_acquisition::quality::Store::new(db.db().clone())
         .create_profile("p1", &profile, Timestamp::now())
         .await
         .unwrap();
@@ -2586,7 +2586,7 @@ async fn usenet_client_fast_start_settings() {
 
 #[test]
 fn fast_start_budget_is_bounded_by_the_data_volume() {
-    use crate::acquisition::clients::model::{check_fast_start, FastStartInput};
+    use moss_acquisition::clients::model::{check_fast_start, FastStartInput};
     use moss_download::fast_start::GB;
     const CODE: ErrorCode = ErrorCode::InvalidDownloadClient;
     let budget = |bytes: i64, ceiling: Option<u64>| {
@@ -2626,7 +2626,7 @@ fn a_stored_client_without_fast_start_fields_takes_the_defaults() {
     let settings: ClientSettings = serde_json::from_value(stored).unwrap();
     assert_eq!(
         settings.fast_start,
-        crate::acquisition::clients::model::FastStartFields::default()
+        moss_acquisition::clients::model::FastStartFields::default()
     );
     assert_eq!(
         settings.fast_start_settings(),
@@ -3015,7 +3015,7 @@ async fn a_found_release_lists_its_languages_and_custom_formats() {
     })
     .await;
     let (app, db) = app().await;
-    let quality = crate::acquisition::quality::Store::new(db.db().clone());
+    let quality = moss_acquisition::quality::Store::new(db.db().clone());
     let format = |name: &str, pattern: &str| -> moss_release::CustomFormat {
         serde_json::from_value(json!({
             "name": name,

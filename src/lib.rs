@@ -12,7 +12,6 @@
 //! must not use them.
 #![deny(unsafe_code)]
 
-pub mod acquisition;
 pub mod admin;
 pub mod app;
 pub mod export;

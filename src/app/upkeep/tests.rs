@@ -7,7 +7,7 @@ use std::time::Duration as Std;
 use tokio::time::Instant;
 
 use super::*;
-use crate::acquisition::{poll, requests};
+use moss_acquisition::{poll, requests};
 use moss_platform::schedule::{Live, Schedule, ServerZone};
 
 const START_MS: i64 = 1_700_000_000_000;

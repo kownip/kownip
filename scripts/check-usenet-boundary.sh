@@ -14,7 +14,15 @@
 #   - an allowed file reaches below a public submodule (`moss_usenet::nntp::pool::...`);
 #   - `allow(unsafe_code)` appears anywhere but crates/usenet/src/yenc/simd.rs, or
 #     `unsafe` appears in crates/usenet/src/ outside that file;
-#   - a crate root (src/lib.rs, crates/*/src/lib.rs) no longer denies unsafe code.
+#   - a crate root (src/lib.rs, crates/*/src/lib.rs) no longer denies unsafe code;
+#   - a file outside the InfiniDysk list below names an `infinidysk_*` crate.
+#
+# InfiniDysk fence. The InfiniDysk crates are the stopgap engine that
+# moss-usenet replaces (docs/usenet-engine.md: the build order ends with no
+# infinidysk in `cargo tree`). Until then they stay in the files that use them
+# today, so the swap does not grow. `infinidysk_testkit` is also allowed in
+# test files (`tests.rs`, `*_tests.rs`, `tests/`, `testing.rs`). Delete this
+# section, and the list, together with InfiniDysk.
 #
 # Usage: scripts/check-usenet-boundary.sh
 
@@ -60,6 +68,37 @@ while IFS=: read -r file line text; do
     [[ "$file" == "$simd" ]] && continue
     fail "$file:$line: unsafe code is allowed only in $simd: $text"
 done < <(grep -rn --include='*.rs' -E '(^|[^[:alnum:]_`])unsafe([^[:alnum:]_`]|$)' "$engine/src" || true)
+
+# The InfiniDysk fence (see the header). Text matches count too: log-target
+# strings (`"infinidysk_nntp::pool"`) name the crates as well.
+infinidysk_files=(
+    crates/download/src/engine_prefetch_tests.rs
+    crates/download/src/engine_usenet.rs
+    crates/download/src/engine_usenet_tests.rs
+    crates/download/src/fast_start/prefetch.rs
+    crates/download/src/usenet_testkit.rs
+    crates/platform/src/logs/tests.rs
+    crates/acquisition/src/fast_start_tests.rs
+    crates/acquisition/src/usenet_check.rs
+    crates/acquisition/src/usenet_health.rs
+    crates/acquisition/src/usenet_health_tests.rs
+    crates/acquisition/src/usenet_repair.rs
+    crates/acquisition/src/usenet_repair_tests.rs
+    crates/acquisition/src/testing/usenet_health.rs
+)
+while IFS=: read -r file line text; do
+    [[ -z "$file" ]] && continue
+    allowed=0
+    for f in "${infinidysk_files[@]}"; do
+        [[ "$file" == "$f" ]] && allowed=1 && break
+    done
+    if [[ $allowed -eq 0 ]] && [[ "$file" =~ (^|/)(tests\.rs|[a-z0-9_]+_tests\.rs|testing\.rs)$|(^|/)tests/ ]] \
+        && ! grep -qE '\binfinidysk_[a-z_]+' <<<"${text//infinidysk_testkit/}"; then
+        allowed=1 # only infinidysk_testkit, in a test file
+    fi
+    [[ $allowed -eq 1 ]] && continue
+    fail "$file:$line: InfiniDysk (the stopgap engine) is used only in the files listed in this script: $text"
+done < <(grep -rn --include='*.rs' -E '\binfinidysk_[a-z_]+' src tests benches examples crates 2>/dev/null || true)
 
 for lib in src/lib.rs crates/*/src/lib.rs; do
     [[ -f "$lib" ]] || continue

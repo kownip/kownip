@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 
 use super::market::{self, Shop};
 use super::{delete, get, post, put, Report};
-use crate::acquisition::health::Health;
+use moss_acquisition::health::Health;
 use moss_download::indexer::client::FetchError;
 use moss_platform::timestamp::Timestamp;
 
@@ -314,7 +314,7 @@ pub(super) async fn grabs() -> Report {
 
     // A failed import can be tried again; a removed grab is closed.
     let set = async |id: &str, state: &str| {
-        crate::acquisition::grab::GrabStore::new(g.env.app.db.clone())
+        moss_acquisition::grab::GrabStore::new(g.env.app.db.clone())
             .put_state(id, state, Some("no video file"), Timestamp::now())
             .await
             .expect("state");

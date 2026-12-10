@@ -13,7 +13,7 @@ use http::StatusCode;
 use serde::Serialize;
 
 use super::{lookup_error, no_content, ClientSettings, Handler, CLIENT_TAKEN};
-use crate::acquisition::clients::store::Stored;
+use moss_acquisition::clients::store::Stored;
 use moss_download::engine_usenet::{self, provider_key};
 use moss_download::{fast_start, ClientKind};
 use moss_platform::api::{self, ErrorCode, Failure};

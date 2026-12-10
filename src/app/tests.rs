@@ -891,7 +891,7 @@ async fn new_starts_metadata_and_reindex_on_the_scheduler() {
 /// starts only after every service its kinds need exists.
 #[tokio::test]
 async fn a_request_search_left_pending_runs_at_start() {
-    use crate::acquisition::requests::{JOB_KIND, KIND_RUN};
+    use moss_acquisition::requests::{JOB_KIND, KIND_RUN};
     let base = tempfile::tempdir().expect("temp dir");
     let data_dir = base.path().join("data");
     std::fs::create_dir_all(&data_dir).expect("data dir");

@@ -10,9 +10,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 
 use super::{client_problem, Handler};
-use crate::acquisition::grab::{protocol_key, GrabError, GrabRecord, GrabRequest};
-use crate::acquisition::import::Target;
-use crate::acquisition::search::MatchedFormat;
+use moss_acquisition::grab::{protocol_key, GrabError, GrabRecord, GrabRequest};
+use moss_acquisition::import::Target;
+use moss_acquisition::search::MatchedFormat;
 use moss_platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid};
 use moss_platform::timestamp::Timestamp;
 use moss_release::{Protocol, LANGUAGES};

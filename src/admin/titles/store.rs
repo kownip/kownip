@@ -419,7 +419,7 @@ impl Store {
             .or(guide_title)
             .unwrap_or_default();
         let year = year.filter(|y| *y > 0).or(guide_year);
-        Ok(crate::acquisition::titles::title_subject(
+        Ok(moss_acquisition::titles::title_subject(
             &title,
             year,
             kind == Kind::Movie,
