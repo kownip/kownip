@@ -363,3 +363,48 @@ impl Live {
         matches!(self.get(), Schedule::Every(_))
     }
 }
+
+/// A daily span of local time, in minutes after midnight; `start == end`
+/// means all day. It may wrap past midnight (`22:00-06:00`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct QuietHours {
+    pub start_min: u32,
+    pub end_min: u32,
+}
+
+impl QuietHours {
+    /// Parses `HH:MM-HH:MM`. Empty text means no limit (`None`).
+    pub fn parse(text: &str) -> Result<Option<QuietHours>, String> {
+        let text = text.trim();
+        if text.is_empty() {
+            return Ok(None);
+        }
+        let bad = || format!("quiet hours {text:?}: want HH:MM-HH:MM");
+        let (a, b) = text.split_once('-').ok_or_else(bad)?;
+        let minute = |t: &str| -> Option<u32> {
+            let (h, m) = t.trim().split_once(':')?;
+            let (h, m): (u32, u32) = (h.parse().ok()?, m.parse().ok()?);
+            (h < 24 && m < 60).then_some(h * 60 + m)
+        };
+        Ok(Some(QuietHours {
+            start_min: minute(a).ok_or_else(bad)?,
+            end_min: minute(b).ok_or_else(bad)?,
+        }))
+    }
+
+    /// Whether `minute` (after local midnight) is inside the span.
+    pub fn contains(&self, minute: u32) -> bool {
+        let (s, e) = (self.start_min, self.end_min);
+        match s.cmp(&e) {
+            std::cmp::Ordering::Equal => true,
+            std::cmp::Ordering::Less => (s..e).contains(&minute),
+            std::cmp::Ordering::Greater => minute >= s || minute < e,
+        }
+    }
+
+    /// The text form, `HH:MM-HH:MM`.
+    pub fn text(&self) -> String {
+        let f = |m: u32| format!("{:02}:{:02}", m / 60, m % 60);
+        format!("{}-{}", f(self.start_min), f(self.end_min))
+    }
+}

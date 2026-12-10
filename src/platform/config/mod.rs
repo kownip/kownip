@@ -827,7 +827,7 @@ pub fn load_with(env: &dyn Env) -> Result<Config, Error> {
     if let Some(raw) = non_empty(env, "KOWNIP_SEGMENTS_CREDITS_MODEL") {
         cfg.segments_credits_model = raw;
     }
-    crate::segments::governor::QuietHours::parse(&cfg.segments_quiet_hours)
+    crate::schedule::QuietHours::parse(&cfg.segments_quiet_hours)
         .map_err(|e| Error::msg(format!("config: KOWNIP_SEGMENTS_QUIET_HOURS: {e}")))?;
     if !cfg.segments_schedule.is_empty() {
         crate::schedule::Schedule::parse(&cfg.segments_schedule, false)

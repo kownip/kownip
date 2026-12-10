@@ -675,7 +675,7 @@ impl App {
         // Detection reads files only in its quiet hours and while nobody is
         // watching (docs/media-segments.md).
         let segments_governor = Arc::new(crate::segments::governor::Governor::new(
-            crate::segments::governor::QuietHours::parse(&cfg.segments_quiet_hours).unwrap_or(None),
+            crate::schedule::QuietHours::parse(&cfg.segments_quiet_hours).unwrap_or(None),
             Arc::clone(&server_zone),
             {
                 let limit = Arc::clone(&limit);
