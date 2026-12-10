@@ -188,7 +188,7 @@ fn clean_path(path: &str) -> String {
 }
 
 /// Go's `path.Join`.
-pub(crate) fn path_join(rel: &str, name: &str) -> String {
+pub fn path_join(rel: &str, name: &str) -> String {
     if rel.is_empty() {
         return name.to_string();
     }

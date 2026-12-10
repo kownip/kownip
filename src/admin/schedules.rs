@@ -13,8 +13,8 @@ use axum::response::Response;
 use http::StatusCode;
 use serde::Serialize;
 
-use crate::catalog::Library;
 use crate::scan::LibraryLister;
+use moss_catalog::Library;
 use moss_platform::api::{self, Failure, Level};
 use moss_platform::identity::CurrentUser;
 use moss_platform::schedules::{cadence_of, Registry, RunError, Schedule, Started};
@@ -124,7 +124,7 @@ impl Handler {
     }
 
     /// Every schedule: the server timers by id, then each library's scan by name.
-    pub async fn items(&self) -> crate::catalog::Result<Vec<Schedule>> {
+    pub async fn items(&self) -> moss_catalog::Result<Vec<Schedule>> {
         let now = self.registry.now();
         let mut items = self.registry.snapshot();
         let mut libraries = self.libraries.list_libraries().await?;

@@ -34,10 +34,10 @@ use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 use crate::acquisition::clients::store::Store as ClientStore;
-use crate::catalog::history;
-use crate::catalog::libraries::{delete_catalog_file, Invalidator, Removed};
 use crate::download::engine_usenet::{self, Server, UsenetEngine};
 use crate::download::{ClientKind, OnUnhealthy, Repair};
+use moss_catalog::history;
+use moss_catalog::libraries::{delete_catalog_file, Invalidator, Removed};
 use moss_platform::db::{self, Db};
 use moss_platform::tasks::{self, Kind, Priority, Scheduler, TaskFailure};
 use moss_platform::timestamp::{Duration, Timestamp, MINUTE};
@@ -587,7 +587,7 @@ pub struct TickResult {
 #[derive(Clone)]
 pub struct UsenetHealth {
     db: Db,
-    catalog: Arc<crate::catalog::Store>,
+    catalog: Arc<moss_catalog::Store>,
     invalidator: Option<Arc<dyn Invalidator>>,
     research: Option<Arc<dyn Research>>,
     in_flight: usize,
@@ -603,7 +603,7 @@ impl UsenetHealth {
     /// Checks over `db`; removals go through `catalog` and `invalidator`.
     pub fn new(
         db: Db,
-        catalog: Arc<crate::catalog::Store>,
+        catalog: Arc<moss_catalog::Store>,
         invalidator: Option<Arc<dyn Invalidator>>,
         background: &moss_platform::background::Background,
     ) -> UsenetHealth {
@@ -1221,7 +1221,7 @@ pub async fn monitored_owner(
     id: &str,
 ) -> Result<Option<Owner>, db::Error> {
     let on = match owner_kind {
-        crate::catalog::OWNER_MOVIE => db
+        moss_catalog::OWNER_MOVIE => db
             .query("SELECT monitored FROM movies WHERE id = ?")
             .bind(id)
             .fetch_optional(db)
@@ -1230,7 +1230,7 @@ pub async fn monitored_owner(
             .transpose()?
             .unwrap_or(false)
             .then(|| Owner::Movie(id.to_string())),
-        crate::catalog::OWNER_EPISODE => {
+        moss_catalog::OWNER_EPISODE => {
             let row = db
                 .query(
                     "SELECT e.monitored AS e, s.monitored AS s, t.monitored AS t \

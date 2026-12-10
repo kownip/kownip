@@ -94,7 +94,7 @@ impl Store {
 
     /// How many times rows of one title merged in this process; a merge
     /// deletes rows, so ids read before it may name none.
-    pub(crate) fn merge_count(&self) -> u64 {
+    pub fn merge_count(&self) -> u64 {
         self.merges.load(std::sync::atomic::Ordering::SeqCst)
     }
 
@@ -106,7 +106,7 @@ impl Store {
     }
 
     /// Announces that a file may have moved in the export tree
-    /// ([`crate::export::tree`]): a library made, renamed or deleted; a file
+    /// (`moss::export::tree`): a library made, renamed or deleted; a file
     /// saved, renamed, moved, removed or restored; a title deleted. Called
     /// after the change is committed; the exports listen for it.
     pub(crate) fn tree_changed(&self) {
@@ -529,7 +529,7 @@ impl Store {
     }
 
     /// As [`Self::get_movie`], on one held connection.
-    pub(crate) async fn get_movie_on(&self, db: &mut DbRef<'_>, id: &str) -> Result<Movie> {
+    pub async fn get_movie_on(&self, db: &mut DbRef<'_>, id: &str) -> Result<Movie> {
         let query = format!("SELECT {MOVIE_SELECT_COLS} FROM movies WHERE id = ?");
         let row = self
             .db
@@ -602,7 +602,7 @@ impl Store {
     }
 
     /// As [`Self::owner_library_id`], on one held connection.
-    pub(crate) async fn owner_library_id_on(
+    pub async fn owner_library_id_on(
         &self,
         db: &mut DbRef<'_>,
         owner_kind: &str,
@@ -739,7 +739,7 @@ impl Store {
     }
 
     /// As [`Self::list_movie_files`], on one held connection.
-    pub(crate) async fn list_movie_files_on(
+    pub async fn list_movie_files_on(
         &self,
         db: &mut DbRef<'_>,
         movie_id: &str,
@@ -821,7 +821,7 @@ impl Store {
     }
 
     /// As [`Self::get_series`], on one held connection.
-    pub(crate) async fn get_series_on(&self, db: &mut DbRef<'_>, id: &str) -> Result<Series> {
+    pub async fn get_series_on(&self, db: &mut DbRef<'_>, id: &str) -> Result<Series> {
         let query = format!("SELECT {SERIES_SELECT_COLS} FROM series WHERE id = ?");
         let row = self
             .db
@@ -1023,7 +1023,7 @@ impl Store {
     }
 
     /// As [`Self::get_season`], on one held connection.
-    pub(crate) async fn get_season_on(&self, db: &mut DbRef<'_>, id: &str) -> Result<Season> {
+    pub async fn get_season_on(&self, db: &mut DbRef<'_>, id: &str) -> Result<Season> {
         let query = format!("SELECT {SEASON_COLS} FROM seasons WHERE id = ?");
         let row = self
             .db
@@ -1071,7 +1071,7 @@ impl Store {
     }
 
     /// As [`Self::list_seasons`], on one held connection.
-    pub(crate) async fn list_seasons_on(
+    pub async fn list_seasons_on(
         &self,
         db: &mut DbRef<'_>,
         series_id: &str,
@@ -1175,7 +1175,7 @@ impl Store {
     }
 
     /// As [`Self::get_episode`], on one held connection.
-    pub(crate) async fn get_episode_on(&self, db: &mut DbRef<'_>, id: &str) -> Result<Episode> {
+    pub async fn get_episode_on(&self, db: &mut DbRef<'_>, id: &str) -> Result<Episode> {
         let query = format!("SELECT {EPISODE_COLS} FROM episodes WHERE id = ?");
         let row = self
             .db
@@ -1213,7 +1213,7 @@ impl Store {
     }
 
     /// As [`Self::list_episodes`], on one held connection.
-    pub(crate) async fn list_episodes_on(
+    pub async fn list_episodes_on(
         &self,
         db: &mut DbRef<'_>,
         season_id: &str,
@@ -1260,7 +1260,7 @@ impl Store {
     }
 
     /// As [`Self::list_episode_files`], on one held connection.
-    pub(crate) async fn list_episode_files_on(
+    pub async fn list_episode_files_on(
         &self,
         db: &mut DbRef<'_>,
         episode_id: &str,
@@ -2593,7 +2593,7 @@ pub(crate) fn parse_list(row: &db::Row, column: &str) -> Result<Vec<String>> {
 pub(crate) const FILE_BATCH: usize = 500;
 
 /// A random UUID version 4.
-pub(crate) fn new_id() -> String {
+pub fn new_id() -> String {
     moss_platform::random::uuid_v4()
 }
 

@@ -21,10 +21,10 @@ use tokio::sync::mpsc;
 
 use super::linux::Linux;
 use super::{mountinfo, Found, MountBackend, Needs, Supervisor, Target};
-use crate::catalog::{self, Store};
 use crate::export::keys::Keys;
 use crate::export::nfs::{Nfs, Settings};
 use crate::playback::mediabytes::Counter;
+use moss_catalog::Store;
 use moss_platform::db::Db;
 use moss_platform::schedules::{MountState, MountStatus};
 use moss_platform::timestamp::Timestamp;
@@ -107,11 +107,11 @@ async fn catalog_in(dir: &Path) -> (Db, String) {
     .expect("user");
     let store = Store::new(db.clone());
     let root = dir.join("films");
-    let mut library = catalog::Library {
+    let mut library = moss_catalog::Library {
         name: "Films".to_string(),
-        kind: catalog::KIND_MOVIES.to_string(),
+        kind: moss_catalog::KIND_MOVIES.to_string(),
         root_path: root.to_string_lossy().into_owned(),
-        ..catalog::Library::default()
+        ..moss_catalog::Library::default()
     };
     store.create_library(&mut library).await.expect("library");
     let big = pattern(BIG);
@@ -123,22 +123,22 @@ async fn catalog_in(dir: &Path) -> (Db, String) {
         let path = root.join(rel);
         std::fs::create_dir_all(path.parent().expect("parent")).expect("dirs");
         std::fs::write(&path, bytes).expect("write");
-        let mut movie = catalog::Movie {
+        let mut movie = moss_catalog::Movie {
             library_id: library.id.clone(),
             title: rel.to_string(),
             sort_title: rel.to_string(),
-            ..catalog::Movie::default()
+            ..moss_catalog::Movie::default()
         };
         store.create_movie(&mut movie).await.expect("movie");
-        let mut video = catalog::VideoFile {
-            owner_kind: catalog::OWNER_MOVIE.to_string(),
+        let mut video = moss_catalog::VideoFile {
+            owner_kind: moss_catalog::OWNER_MOVIE.to_string(),
             owner_id: movie.id.clone(),
             library_id: library.id.clone(),
             rel_path: rel.to_string(),
             size: i64::try_from(bytes.len()).expect("size"),
             mtime: Timestamp(1_700_000_000_000),
             version: "v1".to_string(),
-            ..catalog::VideoFile::default()
+            ..moss_catalog::VideoFile::default()
         };
         store
             .save_video_file(&mut video, &mut [])

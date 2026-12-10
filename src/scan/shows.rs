@@ -4,8 +4,8 @@
 use std::collections::HashMap;
 
 use super::Owner;
-use crate::catalog::parse::{parse_show, show_folder, sort_title, ParsedShow};
-use crate::catalog::{self, Store};
+use moss_catalog::parse::{parse_show, show_folder, sort_title, ParsedShow};
+use moss_catalog::Store;
 
 /// Resolves the series, seasons and episodes of a shows library during one
 /// scan, caching what it finds or creates.
@@ -17,7 +17,7 @@ pub(crate) struct ShowIndex {
     episodes: HashMap<String, String>,
     /// Each series' episode rows as the scan found them, to resolve a file
     /// named in the other episode order.
-    places: HashMap<String, Vec<catalog::EpisodePlace>>,
+    places: HashMap<String, Vec<moss_catalog::EpisodePlace>>,
     /// The series this index created, for the metadata hand-off.
     pub(crate) created: Vec<String>,
     /// The store's merge count when the caches above were filled: a merge
@@ -45,7 +45,7 @@ impl ShowIndex {
     /// The records for the file at `rel`; `None` for a file with no episode
     /// marker or no determinable series title. A multi-episode file belongs to
     /// its first episode.
-    pub(crate) async fn owner_for(&mut self, rel: &str) -> catalog::Result<Option<Owner>> {
+    pub(crate) async fn owner_for(&mut self, rel: &str) -> moss_catalog::Result<Option<Owner>> {
         let parsed = parse_show(rel);
         if parsed.episodes.is_empty() || parsed.title.is_empty() {
             return Ok(None);
@@ -74,7 +74,7 @@ impl ShowIndex {
             };
             if i == 0 {
                 first = Owner {
-                    kind: crate::catalog::OWNER_EPISODE.to_string(),
+                    kind: moss_catalog::OWNER_EPISODE.to_string(),
                     id: episode_id,
                     edition: String::new(),
                 };
@@ -84,19 +84,19 @@ impl ShowIndex {
     }
 
     /// The stored row a file's marker names, by its place or its place in
-    /// the other episode order ([`catalog::at_place`]); `None` when no row
+    /// the other episode order ([`moss_catalog::at_place`]); `None` when no row
     /// the scan started with is either.
     async fn stored_episode(
         &mut self,
         series_id: &str,
         season: i64,
         number: i64,
-    ) -> catalog::Result<Option<String>> {
+    ) -> moss_catalog::Result<Option<String>> {
         if !self.places.contains_key(series_id) {
             let places = self.store.episode_places(series_id).await?;
             self.places.insert(series_id.to_string(), places);
         }
-        Ok(catalog::at_place(
+        Ok(moss_catalog::at_place(
             &self.places[series_id],
             (season, number),
             |p| p.place,
@@ -111,7 +111,7 @@ impl ShowIndex {
     /// its name that holds files of its show folder already
     /// ([`Store::series_holding_folder`]), else the one its folder title
     /// names ([`Store::find_series`]), else a new one.
-    async fn series_for(&mut self, parsed: &ParsedShow, rel: &str) -> catalog::Result<String> {
+    async fn series_for(&mut self, parsed: &ParsedShow, rel: &str) -> moss_catalog::Result<String> {
         let key = parsed.key();
         if let Some(id) = self.series.get(&key) {
             return Ok(id.clone());
@@ -136,13 +136,13 @@ impl ShowIndex {
             .await
         {
             Ok(series) => series,
-            Err(catalog::Error::NotFound) => {
-                let mut series = catalog::Series {
+            Err(moss_catalog::Error::NotFound) => {
+                let mut series = moss_catalog::Series {
                     library_id: self.library_id.clone(),
                     title: parsed.title.clone(),
                     sort_title: sort_title(&parsed.title),
                     year: parsed.year,
-                    ..catalog::Series::default()
+                    ..moss_catalog::Series::default()
                 };
                 self.store.create_series(&mut series).await?;
                 self.created.push(series.id.clone());
@@ -151,7 +151,7 @@ impl ShowIndex {
             Err(e) => return Err(e),
         };
         if series.id.is_empty() {
-            return Err(catalog::Error::Message(
+            return Err(moss_catalog::Error::Message(
                 "scan: series has no id".to_string(),
             ));
         }
@@ -159,18 +159,18 @@ impl ShowIndex {
         Ok(series.id)
     }
 
-    async fn season_for(&mut self, series_id: &str, number: i64) -> catalog::Result<String> {
+    async fn season_for(&mut self, series_id: &str, number: i64) -> moss_catalog::Result<String> {
         let key = format!("{series_id}|{number}");
         if let Some(id) = self.seasons.get(&key) {
             return Ok(id.clone());
         }
         let season = match self.store.find_season(series_id, number).await {
             Ok(season) => season,
-            Err(catalog::Error::NotFound) => {
-                let mut season = catalog::Season {
+            Err(moss_catalog::Error::NotFound) => {
+                let mut season = moss_catalog::Season {
                     series_id: series_id.to_string(),
                     number,
-                    ..catalog::Season::default()
+                    ..moss_catalog::Season::default()
                 };
                 self.store.create_season(&mut season).await?;
                 season
@@ -188,19 +188,19 @@ impl ShowIndex {
         series_id: &str,
         season_id: &str,
         number: i64,
-    ) -> catalog::Result<String> {
+    ) -> moss_catalog::Result<String> {
         let key = format!("{season_id}|{number}");
         if let Some(id) = self.episodes.get(&key) {
             return Ok(id.clone());
         }
         let episode = match self.store.find_episode(season_id, number).await {
             Ok(episode) => episode,
-            Err(catalog::Error::NotFound) => {
-                let mut episode = catalog::Episode {
+            Err(moss_catalog::Error::NotFound) => {
+                let mut episode = moss_catalog::Episode {
                     season_id: season_id.to_string(),
                     series_id: series_id.to_string(),
                     number,
-                    ..catalog::Episode::default()
+                    ..moss_catalog::Episode::default()
                 };
                 self.store.save_episode(&mut episode).await?;
                 episode

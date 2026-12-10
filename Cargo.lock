@@ -3203,6 +3203,7 @@ dependencies = [
  "librqbit",
  "md-5",
  "moss-accounts",
+ "moss-catalog",
  "moss-mock",
  "moss-platform",
  "moss-release",
@@ -3286,6 +3287,36 @@ dependencies = [
  "webauthn-authenticator-rs",
  "webauthn-rs",
  "webauthn-rs-proto",
+]
+
+[[package]]
+name = "moss-catalog"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "base64 0.22.1",
+ "bytes",
+ "hex",
+ "http",
+ "http-body-util",
+ "image",
+ "itoa",
+ "moss-accounts",
+ "moss-platform",
+ "moss-release",
+ "moss-vodengine",
+ "percent-encoding",
+ "regex",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tower",
+ "tracing",
 ]
 
 [[package]]

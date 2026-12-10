@@ -342,32 +342,32 @@ async fn removed_file_lifecycle() {
         .expect("open database");
     database.migrate().await.expect("migrate");
     let located_store = Store::new(database.clone());
-    let mut library = crate::catalog::Library {
+    let mut library = crate::Library {
         name: "Films".to_string(),
-        kind: crate::catalog::KIND_MOVIES.to_string(),
+        kind: crate::KIND_MOVIES.to_string(),
         storage_type: "local".to_string(),
         root_path: "/media/films".to_string(),
-        ..crate::catalog::Library::default()
+        ..crate::Library::default()
     };
     located_store
         .create_library(&mut library)
         .await
         .expect("library");
-    let mut movie = crate::catalog::Movie {
+    let mut movie = crate::Movie {
         library_id: library.id.clone(),
         title: "Dune".to_string(),
         sort_title: "Dune".to_string(),
         year: 2021,
-        ..crate::catalog::Movie::default()
+        ..crate::Movie::default()
     };
     located_store.create_movie(&mut movie).await.expect("movie");
-    let mut file = crate::catalog::VideoFile {
-        owner_kind: crate::catalog::OWNER_MOVIE.to_string(),
+    let mut file = crate::VideoFile {
+        owner_kind: crate::OWNER_MOVIE.to_string(),
         owner_id: movie.id.clone(),
         library_id: library.id.clone(),
         rel_path: "Dune (2021).mkv".to_string(),
         version: "v".to_string(),
-        ..crate::catalog::VideoFile::default()
+        ..crate::VideoFile::default()
     };
     located_store
         .save_video_file(&mut file, &mut [])

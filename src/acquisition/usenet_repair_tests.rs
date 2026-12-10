@@ -18,13 +18,13 @@ use crate::acquisition::clients::model::ClientSettings;
 use crate::acquisition::clients::store::Store as ClientStore;
 use crate::acquisition::usenet_health::{state, UsenetHealth};
 use crate::acquisition::usenet_release::UsenetReleases;
-use crate::catalog::history::event;
-use crate::catalog::{Library, Movie, VideoFile, KIND_MOVIES, OWNER_MOVIE};
 use crate::download::engine_usenet::{
     self, DataFile, Par2Segment, Server, UsenetEngine, UsenetRelease,
 };
 use crate::download::usenet_testkit::{counting_proxy, nzb_bytes, posted, Posted, ARTICLE};
 use crate::download::{OnUnhealthy, Repair as RepairSetting};
+use moss_catalog::history::event;
+use moss_catalog::{Library, Movie, VideoFile, KIND_MOVIES, OWNER_MOVIE};
 use moss_platform::db::dbtest;
 use moss_platform::secrets::Secret;
 use moss_vodengine::storage::stream::{self, Marker};
@@ -217,7 +217,7 @@ fn volume_names_group_and_count_blocks() {
 
 struct Env {
     db: dbtest::TestDb,
-    catalog: Arc<crate::catalog::Store>,
+    catalog: Arc<moss_catalog::Store>,
     health: UsenetHealth,
     server: Server,
     job: String,
@@ -377,7 +377,7 @@ async fn env(setup: Setup<'_>) -> Env {
         .unwrap();
     let server = Server::of(&settings.connection(&secret));
 
-    let catalog = Arc::new(crate::catalog::Store::new(db.db().clone()));
+    let catalog = Arc::new(moss_catalog::Store::new(db.db().clone()));
     let root = tempfile::tempdir().unwrap();
     let mut library = Library {
         name: "Films".into(),

@@ -35,8 +35,8 @@ use super::requests::{
     Requests, TitleOptions, MONITOR_VALUES, RESEARCH_AFTER,
 };
 use super::titles::{MINIMUM_AVAILABILITY, MONITOR_NEW_SEASONS, SERIES_TYPES};
-use crate::catalog::tables::TitleTable;
 use moss_accounts::permissions::{self, REQUEST_ADVANCED};
+use moss_catalog::tables::TitleTable;
 use moss_platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Level};
 use moss_platform::identity::{CurrentUser, User};
 use moss_platform::timestamp::Timestamp;
@@ -214,9 +214,9 @@ fn view<'a>(r: &'a RequestRecord, names: &Names, searching: bool) -> RequestView
         episodes_total: names.coverage.get(&r.id).map(|c| c.total),
         episodes_covered: names.coverage.get(&r.id).map(|c| c.covered),
         next_search_at: next_search_at(r),
-        poster_url: art(crate::catalog::IMAGE_POSTER),
-        backdrop_url: art(crate::catalog::IMAGE_BACKDROP),
-        logo_url: art(crate::catalog::IMAGE_LOGO),
+        poster_url: art(moss_catalog::IMAGE_POSTER),
+        backdrop_url: art(moss_catalog::IMAGE_BACKDROP),
+        logo_url: art(moss_catalog::IMAGE_LOGO),
     }
 }
 
@@ -457,7 +457,7 @@ pub struct Handler {
     permissions: Option<permissions::Store>,
     client_http: reqwest::Client,
     /// Serves the requested titles' art; `None` registers no image routes.
-    images: Option<Arc<crate::catalog::browse::Handler>>,
+    images: Option<Arc<moss_catalog::browse::Handler>>,
 }
 
 impl Handler {
@@ -473,7 +473,7 @@ impl Handler {
     }
 
     /// Serves the request image routes from the images `images` reads.
-    pub fn with_images(mut self, images: Arc<crate::catalog::browse::Handler>) -> Handler {
+    pub fn with_images(mut self, images: Arc<moss_catalog::browse::Handler>) -> Handler {
         self.images = Some(images);
         self
     }
@@ -587,13 +587,13 @@ impl Handler {
         for (pattern, kind) in [
             (
                 "GET /images/requests/{id}/poster",
-                crate::catalog::IMAGE_POSTER,
+                moss_catalog::IMAGE_POSTER,
             ),
             (
                 "GET /images/requests/{id}/backdrop",
-                crate::catalog::IMAGE_BACKDROP,
+                moss_catalog::IMAGE_BACKDROP,
             ),
-            ("GET /images/requests/{id}/logo", crate::catalog::IMAGE_LOGO),
+            ("GET /images/requests/{id}/logo", moss_catalog::IMAGE_LOGO),
         ] {
             let images = Arc::clone(&images);
             routes.add(
@@ -613,8 +613,8 @@ impl Handler {
     async fn resolve_title(&self, id: &str) -> Result<Option<(Option<String>, TitleIds)>, Failure> {
         let db = self.requests.store().db();
         let tables = [
-            (TitleTable::Movies, crate::catalog::OWNER_MOVIE, true),
-            (TitleTable::Series, crate::catalog::OWNER_SERIES, false),
+            (TitleTable::Movies, moss_catalog::OWNER_MOVIE, true),
+            (TitleTable::Series, moss_catalog::OWNER_SERIES, false),
         ];
         // The catalog row: by its own id, else by its guide row.
         let mut catalog: Option<(String, &str, bool, Option<String>)> = None;
@@ -659,7 +659,7 @@ impl Handler {
         };
         let mut ids = match (&facts, &catalog) {
             (Some(f), _) => TitleIds {
-                movie: f.kind == crate::catalog::TITLE_MOVIE,
+                movie: f.kind == moss_catalog::TITLE_MOVIE,
                 tmdb_id: f.tmdb_id,
                 tvdb_id: f.tvdb_id,
                 imdb_id: f.imdb_id.clone(),
@@ -1241,7 +1241,7 @@ async fn image(
     CurrentUser(user): CurrentUser,
     Path(id): Path<String>,
     request: Request,
-    images: Arc<crate::catalog::browse::Handler>,
+    images: Arc<moss_catalog::browse::Handler>,
     kind: &'static str,
 ) -> Result<Response, Failure> {
     let actor = actor(user);

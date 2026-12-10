@@ -59,7 +59,7 @@ async fn env_with(reindex: bool) -> Env {
     }
     let mut mux = api::Mux::new();
     handler.routes(&mut mux);
-    let router = crate::catalog::tests::with_users(mux.router());
+    let router = moss_catalog::testing::with_users(mux.router());
     Env {
         router,
         store,
@@ -1152,7 +1152,7 @@ async fn job_log_stream_stays_open_for_a_running_job_and_ends_on_cancel() {
     );
     let mut mux = api::Mux::new();
     handler.routes(&mut mux);
-    let router = crate::catalog::tests::with_users(mux.router());
+    let router = moss_catalog::testing::with_users(mux.router());
 
     let (job, _) = scheduler
         .start_job(
@@ -1239,7 +1239,7 @@ async fn job_log_stream_stays_open_for_a_running_job_and_ends_on_cancel() {
 use std::collections::BTreeMap;
 use std::sync::Mutex;
 
-use crate::catalog::{self, Library, VideoFile};
+use moss_catalog::{Library, VideoFile};
 
 struct FakeScans {
     store: Arc<Store>,
@@ -1251,10 +1251,10 @@ impl ScanStarter for FakeScans {
         &'a self,
         library_id: &'a str,
         created_by: &'a str,
-    ) -> JobFuture<'a, catalog::Result<(Job, bool)>> {
+    ) -> JobFuture<'a, moss_catalog::Result<(Job, bool)>> {
         Box::pin(async move {
             if !self.known.iter().any(|id| id == library_id) {
-                return Err(catalog::Error::NotFound);
+                return Err(moss_catalog::Error::NotFound);
             }
             let (job, result, conflict) = self
                 .store
@@ -1270,19 +1270,22 @@ impl ScanStarter for FakeScans {
                     &[NewTask::new("scan.walk", library_id)],
                 )
                 .await
-                .map_err(|e| catalog::Error::Message(e.to_string()))?;
+                .map_err(|e| moss_catalog::Error::Message(e.to_string()))?;
             let promoted = conflict.is_some();
             let _ = result;
             Ok((job, promoted))
         })
     }
 
-    fn latest<'a>(&'a self, library_id: &'a str) -> JobFuture<'a, catalog::Result<Option<Job>>> {
+    fn latest<'a>(
+        &'a self,
+        library_id: &'a str,
+    ) -> JobFuture<'a, moss_catalog::Result<Option<Job>>> {
         Box::pin(async move {
             self.store
                 .latest_job("scan", library_id)
                 .await
-                .map_err(|e| catalog::Error::Message(e.to_string()))
+                .map_err(|e| moss_catalog::Error::Message(e.to_string()))
         })
     }
 }
@@ -1299,10 +1302,10 @@ impl MetadataStarter for FakeMetadata {
         library_id: &'a str,
         priority: Priority,
         created_by: &'a str,
-    ) -> JobFuture<'a, catalog::Result<(Job, bool)>> {
+    ) -> JobFuture<'a, moss_catalog::Result<(Job, bool)>> {
         Box::pin(async move {
             if !self.known.iter().any(|id| id == library_id) {
-                return Err(catalog::Error::NotFound);
+                return Err(moss_catalog::Error::NotFound);
             }
             let (job, _, conflict) = self
                 .store
@@ -1318,7 +1321,7 @@ impl MetadataStarter for FakeMetadata {
                     &[NewTask::new("metadata.movie", library_id)],
                 )
                 .await
-                .map_err(|e| catalog::Error::Message(e.to_string()))?;
+                .map_err(|e| moss_catalog::Error::Message(e.to_string()))?;
             // Claim the seed task so the job reads as running, as a worker
             // would have done.
             if let Ok(pending) = self
@@ -1334,7 +1337,7 @@ impl MetadataStarter for FakeMetadata {
                 .store
                 .get_job(&job.id)
                 .await
-                .map_err(|e| catalog::Error::Message(e.to_string()))?;
+                .map_err(|e| moss_catalog::Error::Message(e.to_string()))?;
             Ok((job, conflict.is_some()))
         })
     }
@@ -1343,7 +1346,8 @@ impl MetadataStarter for FakeMetadata {
         &'a self,
         kind: &'a str,
         id: &'a str,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = catalog::Result<()>> + Send + 'a>> {
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = moss_catalog::Result<()>> + Send + 'a>>
+    {
         Box::pin(async move {
             if let Ok(mut refreshed) = self.refreshed.lock() {
                 refreshed.push(crate::metadata::TitleRef {
@@ -1358,12 +1362,12 @@ impl MetadataStarter for FakeMetadata {
     fn latest_library<'a>(
         &'a self,
         library_id: &'a str,
-    ) -> JobFuture<'a, catalog::Result<Option<Job>>> {
+    ) -> JobFuture<'a, moss_catalog::Result<Option<Job>>> {
         Box::pin(async move {
             self.store
                 .latest_job("metadata", library_id)
                 .await
-                .map_err(|e| catalog::Error::Message(e.to_string()))
+                .map_err(|e| moss_catalog::Error::Message(e.to_string()))
         })
     }
 }
@@ -1378,7 +1382,8 @@ impl Titles for FakeTitles {
     fn title_exists<'a>(
         &'a self,
         id: &'a str,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = catalog::Result<()>> + Send + 'a>> {
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = moss_catalog::Result<()>> + Send + 'a>>
+    {
         Box::pin(async move {
             if self
                 .exists
@@ -1388,7 +1393,7 @@ impl Titles for FakeTitles {
             {
                 Ok(())
             } else {
-                Err(catalog::Error::NotFound)
+                Err(moss_catalog::Error::NotFound)
             }
         })
     }
@@ -1397,7 +1402,7 @@ impl Titles for FakeTitles {
         &'a self,
         id: &'a str,
     ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = catalog::Result<Vec<TitleLinkRef>>> + Send + 'a>,
+        Box<dyn std::future::Future<Output = moss_catalog::Result<Vec<TitleLinkRef>>> + Send + 'a>,
     > {
         Box::pin(async move {
             Ok(self
@@ -1418,25 +1423,25 @@ struct FakeLibraries {
 }
 
 impl Libraries for FakeLibraries {
-    fn get_library<'a>(&'a self, id: &'a str) -> JobFuture<'a, catalog::Result<Library>> {
+    fn get_library<'a>(&'a self, id: &'a str) -> JobFuture<'a, moss_catalog::Result<Library>> {
         Box::pin(async move {
             self.libraries
                 .get(id)
                 .cloned()
-                .ok_or(catalog::Error::NotFound)
+                .ok_or(moss_catalog::Error::NotFound)
         })
     }
 
-    fn get_video_file<'a>(&'a self, id: &'a str) -> JobFuture<'a, catalog::Result<VideoFile>> {
+    fn get_video_file<'a>(&'a self, id: &'a str) -> JobFuture<'a, moss_catalog::Result<VideoFile>> {
         Box::pin(async move {
             if self.unknown_file.as_deref() == Some(id) {
-                return Err(catalog::Error::NotFound);
+                return Err(moss_catalog::Error::NotFound);
             }
             self.files
                 .iter()
                 .find(|file| file.id == id)
                 .cloned()
-                .ok_or(catalog::Error::NotFound)
+                .ok_or(moss_catalog::Error::NotFound)
         })
     }
 
@@ -1445,10 +1450,10 @@ impl Libraries for FakeLibraries {
         library_id: &'a str,
         after: &'a str,
         limit: i64,
-    ) -> JobFuture<'a, catalog::Result<(Vec<VideoFile>, i64)>> {
+    ) -> JobFuture<'a, moss_catalog::Result<(Vec<VideoFile>, i64)>> {
         Box::pin(async move {
             if !self.libraries.contains_key(library_id) {
-                return Err(catalog::Error::NotFound);
+                return Err(moss_catalog::Error::NotFound);
             }
             let all: Vec<VideoFile> = self
                 .files
@@ -1478,7 +1483,7 @@ struct FakeProbes {
 impl Probes for FakeProbes {
     fn failed_probes<'a>(
         &'a self,
-    ) -> JobFuture<'a, Result<BTreeMap<String, FailedProbe>, catalog::Error>> {
+    ) -> JobFuture<'a, Result<BTreeMap<String, FailedProbe>, moss_catalog::Error>> {
         Box::pin(async move { Ok(self.probes.clone()) })
     }
 }
@@ -1567,15 +1572,15 @@ async fn collab_env() -> CollabEnv {
         "tm1".to_string(),
         vec![
             TitleLinkRef {
-                owner_kind: catalog::OWNER_MOVIE.to_string(),
+                owner_kind: moss_catalog::OWNER_MOVIE.to_string(),
                 owner_id: "m1".to_string(),
             },
             TitleLinkRef {
-                owner_kind: catalog::OWNER_SERIES.to_string(),
+                owner_kind: moss_catalog::OWNER_SERIES.to_string(),
                 owner_id: "s1".to_string(),
             },
             TitleLinkRef {
-                owner_kind: catalog::OWNER_EPISODE.to_string(),
+                owner_kind: moss_catalog::OWNER_EPISODE.to_string(),
                 owner_id: "e1".to_string(),
             },
         ],
@@ -1599,7 +1604,7 @@ async fn collab_env() -> CollabEnv {
     let mut mux = api::Mux::new();
     handler.routes(&mut mux);
     CollabEnv {
-        router: crate::catalog::tests::with_users(mux.router()),
+        router: moss_catalog::testing::with_users(mux.router()),
         store,
         metadata,
         titles,
@@ -1822,11 +1827,11 @@ async fn refresh_title_queues_one_task_per_linked_movie_and_series() {
         refreshed,
         vec![
             crate::metadata::TitleRef {
-                kind: catalog::OWNER_MOVIE.to_string(),
+                kind: moss_catalog::OWNER_MOVIE.to_string(),
                 id: "m1".to_string()
             },
             crate::metadata::TitleRef {
-                kind: catalog::OWNER_SERIES.to_string(),
+                kind: moss_catalog::OWNER_SERIES.to_string(),
                 id: "s1".to_string()
             },
         ]

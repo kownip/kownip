@@ -8,7 +8,6 @@ use super::merge::build_update;
 use super::merge::merge_infos;
 use super::store::Store;
 use super::{Error, LibraryRefreshResult, MovieInfo, Outcome, Progress, Provider, Query, Result};
-use crate::catalog;
 use moss_platform::timestamp::{Duration, Timestamp};
 
 /// Configures a [`Service`].
@@ -33,7 +32,7 @@ pub struct Service {
     /// own season list is the fallback.
     pub(super) guide: Option<Arc<dyn super::GuideProvider>>,
     /// Told when a refresh moves episode rows.
-    pub(super) regroup_hook: Option<Arc<dyn catalog::RegroupHook>>,
+    pub(super) regroup_hook: Option<Arc<dyn moss_catalog::RegroupHook>>,
     /// Which providers answer for a movie and for a series; every provider
     /// until a choice is set.
     pub(super) routing: Arc<super::Routing>,
@@ -100,7 +99,7 @@ impl Service {
     }
 
     /// Tells `hook` when a refresh moves a series' episode rows.
-    pub fn with_regroup_hook(mut self, hook: Arc<dyn catalog::RegroupHook>) -> Service {
+    pub fn with_regroup_hook(mut self, hook: Arc<dyn moss_catalog::RegroupHook>) -> Service {
         self.regroup_hook = Some(hook);
         self
     }
@@ -141,12 +140,12 @@ impl Service {
             Ok(movie) => movie,
             Err(e) => return (None, Some(Error::Catalog(e).context("metadata: get movie"))),
         };
-        if movie.match_status == catalog::MATCH_MANUAL {
+        if movie.match_status == moss_catalog::MATCH_MANUAL {
             return (Some(Outcome::Skipped), None);
         }
         let stored = match self
             .store
-            .external_ids(catalog::OWNER_MOVIE, movie_id)
+            .external_ids(moss_catalog::OWNER_MOVIE, movie_id)
             .await
         {
             Ok(stored) => stored,
@@ -214,7 +213,7 @@ impl Service {
         for (name, value) in &merged.other_ids {
             if let Err(e) = self
                 .store
-                .set_external_id(catalog::OWNER_MOVIE, movie_id, name, value)
+                .set_external_id(moss_catalog::OWNER_MOVIE, movie_id, name, value)
                 .await
             {
                 return (
@@ -235,7 +234,7 @@ impl Service {
             if let Some(credits) = &info.credits {
                 if let Err(e) = self
                     .store_credits(
-                        catalog::OWNER_MOVIE,
+                        moss_catalog::OWNER_MOVIE,
                         movie_id,
                         &info.provider,
                         credits,
@@ -250,7 +249,7 @@ impl Service {
                 if let Err(e) = self
                     .store
                     .set_external_id(
-                        catalog::OWNER_MOVIE,
+                        moss_catalog::OWNER_MOVIE,
                         movie_id,
                         &info.provider,
                         &info.external_id,
@@ -287,16 +286,18 @@ impl Service {
 
         // The film may have merged into an older row of its library.
         let (meta, movie_id) =
-            match super::titles::link_title(self, catalog::OWNER_MOVIE, movie_id, title).await {
+            match super::titles::link_title(self, moss_catalog::OWNER_MOVIE, movie_id, title).await
+            {
                 Ok(linked) => linked,
                 Err(e) => return (Some(Outcome::Matched), Some(e)),
             };
         let movie_id = movie_id.as_str();
-        super::titles::keep_title_ids(self, catalog::OWNER_MOVIE, &meta, &merged.other_ids).await;
+        super::titles::keep_title_ids(self, moss_catalog::OWNER_MOVIE, &meta, &merged.other_ids)
+            .await;
         // The art goes on the title's metadata row, shared by every library
         // that holds the film.
         let (owner_kind, owner_id) =
-            catalog::image_owner::art_owner(catalog::OWNER_MOVIE, movie_id, Some(&meta));
+            moss_catalog::image_owner::art_owner(moss_catalog::OWNER_MOVIE, movie_id, Some(&meta));
         if let Err(e) = self
             .refresh_images(owner_kind, &owner_id, &merged, cancel)
             .await
@@ -314,7 +315,7 @@ impl Service {
     async fn lookup(
         &self,
         provider: &dyn Provider,
-        movie: &catalog::Movie,
+        movie: &moss_catalog::Movie,
         stored_id: Option<String>,
     ) -> Result<(Option<MovieInfo>, bool)> {
         if let Some(stored_id) = stored_id.filter(|id| !id.is_empty()) {

@@ -12,7 +12,7 @@ use super::wanted::{
 use crate::acquisition::clients::model::{ClientSettings, IndexerSettings};
 use crate::acquisition::clients::store::Store as AcqStore;
 use crate::acquisition::quality::Store as QualityStore;
-use crate::catalog::{
+use moss_catalog::{
     Episode, Library, Movie, Season, Series, VideoFile, KIND_MOVIES, KIND_SHOWS, OWNER_EPISODE,
     OWNER_MOVIE, TITLE_MOVIE, TITLE_SERIES,
 };
@@ -117,7 +117,7 @@ fn indexer(name: &str, url: &str, rss: bool) -> IndexerSettings {
 }
 
 struct Env {
-    catalog: Arc<crate::catalog::Store>,
+    catalog: Arc<moss_catalog::Store>,
     search: Arc<TitleSearch>,
     wanted: Arc<Wanted>,
     acq: AcqStore,
@@ -133,7 +133,7 @@ async fn env() -> Env {
     let db = dbtest::open_test_db().await;
     let feed: Feed = Arc::default();
     let fake = FakeHttp::start(responder(Arc::clone(&feed))).await;
-    let catalog = Arc::new(crate::catalog::Store::new(db.db().clone()));
+    let catalog = Arc::new(moss_catalog::Store::new(db.db().clone()));
     let quality = QualityStore::new(db.db().clone());
     // "A 720p" sorts first by name, so it is the fallback profile.
     for (id, p) in [
@@ -398,7 +398,7 @@ impl Env {
         rel: &str,
         release: &str,
     ) {
-        crate::catalog::file_quality::put_import_mark(
+        moss_catalog::file_quality::put_import_mark(
             self.db.db(),
             &library.id,
             rel,
@@ -2099,10 +2099,10 @@ async fn the_rss_job_matches_releases_by_the_other_order() {
 /// A (season, number) place.
 type At = (i64, i64);
 
-fn moves(list: &[(At, At)], ids: &[String]) -> Vec<crate::catalog::EpisodeMove> {
+fn moves(list: &[(At, At)], ids: &[String]) -> Vec<moss_catalog::EpisodeMove> {
     list.iter()
         .zip(ids)
-        .map(|((from, to), id)| crate::catalog::EpisodeMove {
+        .map(|((from, to), id)| moss_catalog::EpisodeMove {
             id: id.clone(),
             from: *from,
             to: *to,
@@ -2258,7 +2258,7 @@ async fn a_grab_follows_its_episode_when_the_order_switches_and_imports_onto_the
     )
     .await;
     for k in ["1.1", "1.2"] {
-        crate::catalog::tests::episode_file(
+        moss_catalog::testing::episode_file(
             &env.catalog,
             &shows,
             &eps[k],
@@ -2280,7 +2280,7 @@ async fn a_grab_follows_its_episode_when_the_order_switches_and_imports_onto_the
         &[&series.id],
     )
     .await;
-    let plan = crate::catalog::Regroup {
+    let plan = moss_catalog::Regroup {
         target: vec![(1, 1), (1, 2), (2, 1)],
         sources: vec![vec![(1, 1), (1, 2), (1, 3)], vec![(1, 1), (1, 2), (2, 1)]],
         alternate: vec![(1, 1), (1, 2), (1, 3)],
@@ -2351,7 +2351,7 @@ async fn a_grab_follows_its_episode_when_the_order_switches_and_imports_onto_the
         id: owner.id.clone(),
         ..Episode::default()
     };
-    crate::catalog::tests::episode_file(&env.catalog, &shows, &row, &rel).await;
+    moss_catalog::testing::episode_file(&env.catalog, &shows, &row, &rel).await;
     settle(&env, &grab, "imported").await;
     env.exec("UPDATE episodes SET searched_at = NULL", &[])
         .await;
@@ -2490,7 +2490,7 @@ async fn request_seasons_follow_the_library_series_episode_order() {
         &[&series_id],
     )
     .await;
-    let plan = crate::catalog::Regroup {
+    let plan = moss_catalog::Regroup {
         target: vec![(1, 1), (1, 2), (2, 1)],
         sources: vec![vec![(1, 1), (1, 2), (1, 3)]],
         alternate: vec![(1, 1), (1, 2), (1, 3)],

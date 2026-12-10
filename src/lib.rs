@@ -18,7 +18,6 @@ pub mod playback;
 pub mod acquisition;
 pub mod admin;
 pub mod app;
-pub mod catalog;
 pub mod download;
 pub mod export;
 pub mod indexer;

@@ -1025,8 +1025,8 @@ impl Store {
     }
 
     /// How many guide rows hang under a `titles_metadata` row.
-    #[cfg(test)]
-    pub(crate) async fn guide_rows_for_test(&self, parent: &str) -> Result<i64> {
+    #[cfg(any(test, feature = "testing"))]
+    pub async fn guide_rows_for_test(&self, parent: &str) -> Result<i64> {
         let row = self
             .db
             .query(&self.q("SELECT COUNT(*) AS n FROM titles_metadata \
@@ -1042,8 +1042,8 @@ impl Store {
 
     /// Every guide row under a `titles_metadata` row as (provider, season,
     /// episode, title); a season row has episode 0.
-    #[cfg(test)]
-    pub(crate) async fn guide_titles_for_test(
+    #[cfg(any(test, feature = "testing"))]
+    pub async fn guide_titles_for_test(
         &self,
         parent: &str,
     ) -> Result<Vec<(String, i64, i64, String)>> {
@@ -1070,7 +1070,7 @@ impl Store {
     }
 
     /// The seasons of the guide stored under the series titles_metadata row
-    /// `metadata_id` (by a refresh or [`crate::metadata::Service::fetch_title_guide`]),
+    /// `metadata_id` (by a refresh or `moss::metadata::Service::fetch_title_guide`),
     /// in number order, each as (number, name, episode count, air date).
     /// Empty when no guide is stored.
     pub async fn title_guide_seasons(

@@ -19,9 +19,9 @@ use axum::response::Response;
 use http::StatusCode;
 use serde::Serialize;
 
-use crate::catalog::{self, Store};
 use crate::export::bytes::{self, segment, text_page, Disposition};
 use crate::playback::signedlink::Signer;
+use moss_catalog::Store;
 use moss_platform::api::{self, Failure, Level};
 use moss_platform::identity::{self, CurrentUser};
 use moss_platform::timestamp::{Duration, Timestamp};
@@ -103,16 +103,19 @@ impl Downloads {
 
     /// The catalog row and library root of a present file, or `None` when the
     /// file is unknown or removed.
-    async fn locate(&self, file_id: &str) -> Result<Option<(catalog::VideoFile, String)>, Failure> {
-        let internal = |e: catalog::Error| Failure::internal(DownloadError(e.to_string()));
+    async fn locate(
+        &self,
+        file_id: &str,
+    ) -> Result<Option<(moss_catalog::VideoFile, String)>, Failure> {
+        let internal = |e: moss_catalog::Error| Failure::internal(DownloadError(e.to_string()));
         let file = match self.store.get_video_file(file_id).await {
             Ok(file) if !file.removed() => file,
-            Ok(_) | Err(catalog::Error::NotFound) => return Ok(None),
+            Ok(_) | Err(moss_catalog::Error::NotFound) => return Ok(None),
             Err(e) => return Err(internal(e)),
         };
         let library = match self.store.get_library(&file.library_id).await {
             Ok(library) => library,
-            Err(catalog::Error::NotFound) => return Ok(None),
+            Err(moss_catalog::Error::NotFound) => return Ok(None),
             Err(e) => return Err(internal(e)),
         };
         Ok(Some((file, library.root_path)))

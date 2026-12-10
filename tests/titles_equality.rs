@@ -22,7 +22,7 @@
 
 use std::path::Path;
 
-use moss::catalog::{
+use moss_catalog::{
     Store, TitleCursor, TitleFilter, TitleQuery, TitleScope, OWNER_EPISODE, OWNER_SERIES,
     TITLE_SERIES,
 };

@@ -30,9 +30,9 @@ use super::import::{Target, TargetEpisode};
 use super::search::{Error as SearchError, Found, Outcome, SearchInput, Searcher};
 use crate::acquisition::clients::store::Store as AcquisitionStore;
 use crate::acquisition::quality::{Error as QualityError, Store as QualityStore};
-use crate::catalog::tables::TitleTable;
-use crate::catalog::{OWNER_EPISODE, OWNER_MOVIE, TITLE_MOVIE, TITLE_SERIES};
 use crate::indexer::Query;
+use moss_catalog::tables::TitleTable;
+use moss_catalog::{OWNER_EPISODE, OWNER_MOVIE, TITLE_MOVIE, TITLE_SERIES};
 use moss_platform::db::{self, Db, Row};
 use moss_platform::tasks::{self, Job, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure};
 use moss_platform::timestamp::{Duration, Timestamp, MINUTE};
@@ -1229,7 +1229,7 @@ impl TitleSearch {
             let Some(target) = &grab.target else {
                 continue;
             };
-            let refs = crate::catalog::history::targets(&self.db, target).await?;
+            let refs = moss_catalog::history::targets(&self.db, target).await?;
             for r in refs.iter().filter(|r| r.id == title.id) {
                 match (&r.episode_id, title.kind) {
                     (Some(episode), _) => {

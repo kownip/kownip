@@ -30,7 +30,7 @@ use axum::response::Response;
 use http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use tokio_util::sync::{CancellationToken, DropGuard};
 
-use crate::catalog::VideoFile;
+use moss_catalog::VideoFile;
 use moss_platform::timestamp::Timestamp;
 use moss_vodengine::storage::stream::{self, Marker, Opener, Unavailable};
 use moss_vodengine::File;

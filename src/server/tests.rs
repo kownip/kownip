@@ -363,7 +363,7 @@ impl crate::admin::hardware::Source for FakeCapabilities {
 /// A library is never busy in the route-table fixture.
 struct NotBusy;
 
-impl crate::catalog::libraries::Busy for NotBusy {
+impl moss_catalog::libraries::Busy for NotBusy {
     fn busy<'a>(
         &'a self,
         _library_id: &'a str,
@@ -375,7 +375,7 @@ impl crate::catalog::libraries::Busy for NotBusy {
 /// Drops nothing; the fixture never deletes a library through the engine.
 struct IgnoreInvalidations;
 
-impl crate::catalog::libraries::Invalidator for IgnoreInvalidations {
+impl moss_catalog::libraries::Invalidator for IgnoreInvalidations {
     fn invalidate<'a>(
         &'a self,
         _id: &'a str,
@@ -423,7 +423,7 @@ impl crate::admin::settings::workdir::LibraryRoots for NoRoots {
 pub(crate) struct DepsFixture {
     pub(crate) deps: Deps,
     pub(crate) db: dbtest::TestDb,
-    pub(crate) store: Arc<crate::catalog::Store>,
+    pub(crate) store: Arc<moss_catalog::Store>,
     pub(crate) signer: Arc<crate::playback::signedlink::Signer>,
     pub(crate) sessions: Arc<crate::playback::sessions::Registry>,
     pub(crate) users: Arc<users::Service>,
@@ -447,7 +447,7 @@ pub(crate) async fn test_deps() -> DepsFixture {
         None,
     )));
     let scheduler = test_scheduler(db.db().clone());
-    let store = Arc::new(crate::catalog::Store::new(db.db().clone()));
+    let store = Arc::new(moss_catalog::Store::new(db.db().clone()));
     // The app composition (step 8) hands the metadata tasks in; the server
     // mounts the metadata routes whenever they are set (handoff O16).
     let service = Arc::new(
@@ -461,10 +461,10 @@ pub(crate) async fn test_deps() -> DepsFixture {
     let metadata = crate::metadata::register(&scheduler, service, crate::metadata::Deps::default());
     // Step 6: the search routes, the admin search box and the reindex starter,
     // as the app composition (step 8) mounts them.
-    let mut catalog = crate::catalog::Store::new(db.db().clone());
+    let mut catalog = moss_catalog::Store::new(db.db().clone());
     let index = Arc::new(crate::search::Index::new(db.db().clone()));
     index.ensure_schema().await.expect("search schema");
-    catalog.set_indexer(Some(Arc::clone(&index) as Arc<dyn crate::catalog::Indexer>));
+    catalog.set_indexer(Some(Arc::clone(&index) as Arc<dyn moss_catalog::Indexer>));
     let store = Arc::new(catalog);
     let store_for_fixture = Arc::clone(&store);
     crate::search::tasks::register(&scheduler, &index).expect("register reindex");
@@ -678,9 +678,9 @@ pub(crate) async fn test_deps() -> DepsFixture {
             tokio_util::sync::CancellationToken::new(),
         )),
         accessadmin: true,
-        libraries_busy: Some(Arc::new(NotBusy) as Arc<dyn crate::catalog::libraries::Busy>),
+        libraries_busy: Some(Arc::new(NotBusy) as Arc<dyn moss_catalog::libraries::Busy>),
         libraries_invalidator: Some(
-            Arc::new(IgnoreInvalidations) as Arc<dyn crate::catalog::libraries::Invalidator>
+            Arc::new(IgnoreInvalidations) as Arc<dyn moss_catalog::libraries::Invalidator>
         ),
         library_scan_schedule: Some(Arc::new(|| "manual".to_string())),
         diagnostics: Some(Arc::clone(&diagnostics)),
@@ -855,7 +855,7 @@ fn test_server_logging_to(
         users: Arc::clone(&users),
         auth: auth_service,
         preferences: prefs,
-        catalog: Some(Arc::new(crate::catalog::Store::new(db.db().clone()))),
+        catalog: Some(Arc::new(moss_catalog::Store::new(db.db().clone()))),
         still_fetcher: None,
         scheduler: Some(test_scheduler(db.db().clone())),
         metadata: None,
@@ -2274,11 +2274,11 @@ async fn library_patch_delete_and_progress() {
     assert_eq!(patched.json()["name"], "Movies");
     assert_eq!(patched.json()["scan_interval_s"], 3600);
 
-    let mut movie = crate::catalog::Movie {
+    let mut movie = moss_catalog::Movie {
         library_id: id.clone(),
         title: "Dune".to_string(),
         sort_title: "Dune".to_string(),
-        ..crate::catalog::Movie::default()
+        ..moss_catalog::Movie::default()
     };
     store.create_movie(&mut movie).await.expect("movie");
     let put = server
@@ -2341,19 +2341,19 @@ async fn special_characters_in_a_title_survive_the_response() {
     server.create_user("root", true).await;
     let token = server.token("root").await;
 
-    let mut library = crate::catalog::Library {
+    let mut library = moss_catalog::Library {
         name: "Films".to_string(),
-        kind: crate::catalog::KIND_MOVIES.to_string(),
+        kind: moss_catalog::KIND_MOVIES.to_string(),
         storage_type: "local".to_string(),
         root_path: "/media/films".to_string(),
-        ..crate::catalog::Library::default()
+        ..moss_catalog::Library::default()
     };
     store.create_library(&mut library).await.expect("library");
-    let mut movie = crate::catalog::Movie {
+    let mut movie = moss_catalog::Movie {
         library_id: library.id.clone(),
         title: TITLE.to_string(),
         sort_title: TITLE.to_string(),
-        ..crate::catalog::Movie::default()
+        ..moss_catalog::Movie::default()
     };
     store.create_movie(&mut movie).await.expect("movie");
 
@@ -2367,67 +2367,67 @@ async fn special_characters_in_a_title_survive_the_response() {
 
 #[tokio::test]
 async fn series_progress_through_the_store() {
-    const KIND_SHOWS: &str = crate::catalog::KIND_SHOWS;
+    const KIND_SHOWS: &str = moss_catalog::KIND_SHOWS;
     let fixture = test_deps().await;
     let store = Arc::clone(&fixture.store);
     let server = from_deps(fixture.deps, Arc::clone(&fixture.users), fixture.db);
     server.create_user("root", true).await;
     let token = server.token("root").await;
 
-    let mut library = crate::catalog::Library {
+    let mut library = moss_catalog::Library {
         name: "Shows".to_string(),
         kind: KIND_SHOWS.to_string(),
         storage_type: "local".to_string(),
         root_path: "/media/shows".to_string(),
-        ..crate::catalog::Library::default()
+        ..moss_catalog::Library::default()
     };
     store.create_library(&mut library).await.expect("library");
-    let mut series = crate::catalog::Series {
+    let mut series = moss_catalog::Series {
         library_id: library.id.clone(),
         title: "Show".to_string(),
         sort_title: "Show".to_string(),
-        ..crate::catalog::Series::default()
+        ..moss_catalog::Series::default()
     };
     store.create_series(&mut series).await.expect("series");
-    let mut season = crate::catalog::Season {
+    let mut season = moss_catalog::Season {
         series_id: series.id.clone(),
         number: 1,
-        ..crate::catalog::Season::default()
+        ..moss_catalog::Season::default()
     };
     store.create_season(&mut season).await.expect("season");
-    let mut first = crate::catalog::Episode {
+    let mut first = moss_catalog::Episode {
         season_id: season.id.clone(),
         series_id: series.id.clone(),
         number: 1,
         title: "One".to_string(),
-        ..crate::catalog::Episode::default()
+        ..moss_catalog::Episode::default()
     };
     store.save_episode(&mut first).await.expect("episode");
     // A second episode, and a special (season 0) that must come first.
-    let mut second = crate::catalog::Episode {
+    let mut second = moss_catalog::Episode {
         season_id: season.id.clone(),
         series_id: series.id.clone(),
         number: 2,
         title: "Two".to_string(),
-        ..crate::catalog::Episode::default()
+        ..moss_catalog::Episode::default()
     };
     store.save_episode(&mut second).await.expect("episode");
-    let mut specials = crate::catalog::Season {
+    let mut specials = moss_catalog::Season {
         series_id: series.id.clone(),
         number: 0,
-        ..crate::catalog::Season::default()
+        ..moss_catalog::Season::default()
     };
     store.create_season(&mut specials).await.expect("specials");
-    let mut special = crate::catalog::Episode {
+    let mut special = moss_catalog::Episode {
         season_id: specials.id.clone(),
         series_id: series.id.clone(),
         number: 1,
         title: "Special".to_string(),
-        ..crate::catalog::Episode::default()
+        ..moss_catalog::Episode::default()
     };
     store.save_episode(&mut special).await.expect("special");
     for (n, episode) in [&first, &second, &special].into_iter().enumerate() {
-        crate::catalog::tests::episode_file(&store, &library, episode, &format!("e{n}.mkv")).await;
+        moss_catalog::testing::episode_file(&store, &library, episode, &format!("e{n}.mkv")).await;
     }
 
     let path = format!("/api/v1/series/{}/progress", series.id);

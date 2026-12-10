@@ -28,8 +28,8 @@ use super::poll::GrabEvents;
 use super::search::{SearchInput, Searcher};
 use super::titles::{JobResult, OutcomeKind, RequestScope, RequestTarget, TitleKind, TitleSearch};
 use crate::acquisition::quality::Store as QualityStore;
-use crate::catalog::tables::TitleTable;
 use crate::indexer::Query;
+use moss_catalog::tables::TitleTable;
 use moss_platform::changes::Change;
 use moss_platform::db::{self, Db, Row};
 use moss_platform::tasks::{self, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure};
@@ -208,7 +208,7 @@ pub const MONITOR_VALUES: &[&str] = &[
 /// The options a request carries besides what it asks for, kept as JSON in
 /// `requests.options`. A field left `None` takes the default (see
 /// [`Requests::options`]). The catalog reads the title settings from the
-/// same JSON (`catalog::monitoring::RequestSettings`).
+/// same JSON (`moss_catalog::monitoring::RequestSettings`).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TitleOptions {
@@ -312,8 +312,8 @@ impl TitleFacts {
     pub fn needs_details(&self) -> bool {
         !self.detailed
             || match self.kind.as_str() {
-                crate::catalog::TITLE_MOVIE => self.imdb_id.is_none(),
-                crate::catalog::TITLE_SERIES => self.tvdb_id.is_none(),
+                moss_catalog::TITLE_MOVIE => self.imdb_id.is_none(),
+                moss_catalog::TITLE_SERIES => self.tvdb_id.is_none(),
                 _ => false,
             }
     }
@@ -327,7 +327,7 @@ pub trait Titles: Send + Sync {
     /// Marks the title as wanted, so the metadata sweep keeps it.
     async fn set_wanted(&self, id: &str, wanted: bool) -> Result<(), String>;
     /// Monitors what an approved request asks for when its title is in the
-    /// request's library (see `catalog::Store::monitor_wanted`).
+    /// request's library (see `moss_catalog::Store::monitor_wanted`).
     /// A title not in the library yet is left alone.
     async fn monitor(&self, _r: &RequestRecord) -> Result<(), String> {
         Ok(())
@@ -403,17 +403,17 @@ pub struct LibraryTitle {
 }
 
 #[async_trait]
-impl Titles for crate::catalog::Store {
+impl Titles for moss_catalog::Store {
     async fn title(&self, id: &str) -> Result<Option<TitleFacts>, String> {
         let t = match self.get_title_metadata(id).await {
             Ok(t) => t,
-            Err(crate::catalog::Error::NotFound) => return Ok(None),
+            Err(moss_catalog::Error::NotFound) => return Ok(None),
             Err(e) => return Err(e.to_string()),
         };
-        let owner = if t.kind == crate::catalog::TITLE_MOVIE {
-            crate::catalog::OWNER_MOVIE
+        let owner = if t.kind == moss_catalog::TITLE_MOVIE {
+            moss_catalog::OWNER_MOVIE
         } else {
-            crate::catalog::OWNER_SERIES
+            moss_catalog::OWNER_SERIES
         };
         // The ids the metadata refresh kept for the guide row (none for a
         // title only seen in a search).
@@ -441,12 +441,12 @@ impl Titles for crate::catalog::Store {
 
     async fn monitor(&self, r: &RequestRecord) -> Result<(), String> {
         let options = serde_json::to_string(&r.options).expect("options are JSON");
-        let wanted = crate::catalog::monitoring::Wanted {
+        let wanted = moss_catalog::monitoring::Wanted {
             kind: r.kind.clone(),
             season: r.season.map(i64::from),
             episodes: r.episodes.iter().map(|n| i64::from(*n)).collect(),
             request_id: r.id.clone(),
-            settings: crate::catalog::monitoring::RequestSettings::parse(Some(&options)),
+            settings: moss_catalog::monitoring::RequestSettings::parse(Some(&options)),
         };
         self.monitor_wanted(&r.metadata_id, &r.library_id, &wanted)
             .await
@@ -510,7 +510,7 @@ impl Titles for crate::catalog::Store {
                     .await
                     .map_err(|e| e.to_string())?;
                 let rels: Vec<String> = files.files.into_iter().map(|f| f.rel_path).collect();
-                if let Some(folder) = crate::catalog::title_remove::title_folder(&rels, series) {
+                if let Some(folder) = moss_catalog::title_remove::title_folder(&rels, series) {
                     return Ok(Some(folder));
                 }
             }
@@ -558,37 +558,37 @@ impl Titles for crate::catalog::Store {
             .get_title_metadata(metadata_id)
             .await
             .map_err(|e| e.to_string())?;
-        let movie = t.kind == crate::catalog::TITLE_MOVIE;
+        let movie = t.kind == moss_catalog::TITLE_MOVIE;
         let owner = if movie {
-            crate::catalog::OWNER_MOVIE
+            moss_catalog::OWNER_MOVIE
         } else {
-            crate::catalog::OWNER_SERIES
+            moss_catalog::OWNER_SERIES
         };
         let id = if movie {
-            let mut row = crate::catalog::Movie {
+            let mut row = moss_catalog::Movie {
                 library_id: library_id.to_string(),
                 title: t.title.clone(),
-                sort_title: crate::catalog::parse::sort_title(&t.title),
+                sort_title: moss_catalog::parse::sort_title(&t.title),
                 year: t.year,
-                match_status: crate::catalog::MATCH_MATCHED.to_string(),
+                match_status: moss_catalog::MATCH_MATCHED.to_string(),
                 original_title: t.original_title.clone(),
                 original_language: t.original_language.clone(),
-                ..crate::catalog::Movie::default()
+                ..moss_catalog::Movie::default()
             };
             self.create_movie(&mut row)
                 .await
                 .map_err(|e| e.to_string())?;
             row.id
         } else {
-            let mut row = crate::catalog::Series {
+            let mut row = moss_catalog::Series {
                 library_id: library_id.to_string(),
                 title: t.title.clone(),
-                sort_title: crate::catalog::parse::sort_title(&t.title),
+                sort_title: moss_catalog::parse::sort_title(&t.title),
                 year: t.year,
-                match_status: crate::catalog::MATCH_MATCHED.to_string(),
+                match_status: moss_catalog::MATCH_MATCHED.to_string(),
                 original_title: t.original_title.clone(),
                 original_language: t.original_language.clone(),
-                ..crate::catalog::Series::default()
+                ..moss_catalog::Series::default()
             };
             self.create_series(&mut row)
                 .await
@@ -655,9 +655,9 @@ impl Titles for crate::catalog::Store {
 
 /// The image kinds a request shows, as its image route names them.
 pub const REQUEST_ART: [&str; 3] = [
-    crate::catalog::IMAGE_POSTER,
-    crate::catalog::IMAGE_BACKDROP,
-    crate::catalog::IMAGE_LOGO,
+    moss_catalog::IMAGE_POSTER,
+    moss_catalog::IMAGE_BACKDROP,
+    moss_catalog::IMAGE_LOGO,
 ];
 
 /// Fetches a title's full details from its metadata provider.
@@ -1263,7 +1263,7 @@ type Remapped = Vec<(u32, Option<Vec<u32>>)>;
 
 /// Where the episodes of `r` went in `moves`, by new season. A whole-season
 /// request stays whole for each new season it fills completely.
-fn remap_request(r: &RequestRecord, moves: &[crate::catalog::EpisodeMove]) -> Option<Remapped> {
+fn remap_request(r: &RequestRecord, moves: &[moss_catalog::EpisodeMove]) -> Option<Remapped> {
     let season = i64::from(r.season?);
     let mut to_of = std::collections::HashMap::new();
     let mut new_sizes: std::collections::BTreeMap<i64, usize> = Default::default();
@@ -1313,11 +1313,11 @@ impl RequestStore {
     /// other is cancelled as a duplicate. The grab targets of the series
     /// follow too (see [`super::grab_regroup::remap_grabs`]). One
     /// transaction; the regroup itself runs the same work in its own
-    /// transaction (the [`crate::catalog::RegroupHook`]).
+    /// transaction (the [`moss_catalog::RegroupHook`]).
     pub async fn remap_series(
         &self,
         series_id: &str,
-        moves: &[crate::catalog::EpisodeMove],
+        moves: &[moss_catalog::EpisodeMove],
         now: Timestamp,
     ) -> Result<(), db::Error> {
         let mut tx = self.db.begin().await?;
@@ -1333,7 +1333,7 @@ impl RequestStore {
 async fn remap_requests(
     tx: &mut db::Tx,
     series_id: &str,
-    moves: &[crate::catalog::EpisodeMove],
+    moves: &[moss_catalog::EpisodeMove],
     now: Timestamp,
 ) -> Result<(), db::Error> {
     let Some(series) = tx
@@ -1430,7 +1430,7 @@ async fn remap_requests(
             None => {
                 let copy = !kept.insert(k);
                 let id = if copy {
-                    crate::catalog::new_id()
+                    moss_catalog::new_id()
                 } else {
                     r.id.clone()
                 };
@@ -1572,12 +1572,12 @@ async fn hand_over(tx: &mut db::Tx, r: &RequestRecord, heir: &str) -> Result<(),
 }
 
 #[async_trait::async_trait]
-impl crate::catalog::RegroupHook for RequestStore {
+impl moss_catalog::RegroupHook for RequestStore {
     async fn regrouped(
         &self,
         tx: &mut db::Tx,
         series_id: &str,
-        moves: &[crate::catalog::EpisodeMove],
+        moves: &[moss_catalog::EpisodeMove],
     ) -> Result<(), db::Error> {
         remap_requests(tx, series_id, moves, Timestamp::now()).await?;
         super::grab_regroup::remap_grabs(tx, series_id, moves).await
@@ -2115,7 +2115,7 @@ impl Requests {
     /// `background`.
     pub fn from_db(
         db: Db,
-        catalog: Arc<crate::catalog::Store>,
+        catalog: Arc<moss_catalog::Store>,
         background: moss_platform::background::Background,
         waker: super::poll::PollWaker,
     ) -> Requests {
@@ -2186,7 +2186,7 @@ impl Requests {
 
     /// Whether a library of `library_kind` takes a title of `title_kind`.
     fn fits(title_kind: &str, library_kind: &str) -> bool {
-        if title_kind == crate::catalog::TITLE_MOVIE {
+        if title_kind == moss_catalog::TITLE_MOVIE {
             library_kind == "movies"
         } else {
             library_kind != "movies"
@@ -2277,7 +2277,7 @@ impl Requests {
     /// A grab target naming the title in `library_id`, for its tags.
     fn tag_target(title: &TitleFacts, library_id: &str) -> serde_json::Value {
         serde_json::json!({
-            "kind": if title.kind == crate::catalog::TITLE_MOVIE { "movie" } else { "episode" },
+            "kind": if title.kind == moss_catalog::TITLE_MOVIE { "movie" } else { "episode" },
             "library_id": library_id,
             "tmdb_id": title.tmdb_id,
             "tvdb_id": title.tvdb_id,
@@ -2438,7 +2438,7 @@ impl Requests {
                 }
             }
             let mut record = template.clone();
-            record.id = crate::catalog::new_id();
+            record.id = moss_catalog::new_id();
             record.season = season;
             match self.store.insert(&record).await {
                 Ok(()) => return Ok((record, Placed::Made)),
@@ -2481,8 +2481,8 @@ impl Requests {
             .map_err(store_err)?
             .ok_or(RequestError::NoTitle)?;
         let movie = match title.kind.as_str() {
-            crate::catalog::TITLE_MOVIE => true,
-            crate::catalog::TITLE_SERIES => false,
+            moss_catalog::TITLE_MOVIE => true,
+            moss_catalog::TITLE_SERIES => false,
             _ => {
                 return Err(RequestError::Mismatch(
                     "ask for a film or a series, not a season or an episode".into(),
@@ -2949,8 +2949,8 @@ impl Requests {
             .map_err(store_err)?
             .ok_or(RequestError::NoTitle)?;
         let movie = match title.kind.as_str() {
-            crate::catalog::TITLE_MOVIE => true,
-            crate::catalog::TITLE_SERIES => false,
+            moss_catalog::TITLE_MOVIE => true,
+            moss_catalog::TITLE_SERIES => false,
             _ => {
                 return Err(RequestError::Mismatch(
                     "ask for a film or a series, not a season or an episode".into(),
@@ -3759,7 +3759,7 @@ impl Requests {
         let mut film = false;
         for g in imported {
             let Some(target) = &g.target else { continue };
-            for t in crate::catalog::history::targets(&db, target).await? {
+            for t in moss_catalog::history::targets(&db, target).await? {
                 if t.id != title_id {
                     continue;
                 }
@@ -3788,7 +3788,7 @@ impl Requests {
                 .query(
                     "SELECT id FROM video_files WHERE owner_kind = ? AND owner_id = ?                      AND removed_at IS NULL LIMIT 1",
                 )
-                .bind(crate::catalog::OWNER_MOVIE)
+                .bind(moss_catalog::OWNER_MOVIE)
                 .bind(title_id.as_str())
                 .fetch_optional(&db)
                 .await?
@@ -3809,7 +3809,7 @@ impl Requests {
         sql.push_str(" ORDER BY s.number, e.number");
         let mut q = db
             .query(&sql)
-            .bind(crate::catalog::OWNER_EPISODE)
+            .bind(moss_catalog::OWNER_EPISODE)
             .bind(title_id.as_str());
         if let Some(season) = r.season {
             q = q.bind(i64::from(season));

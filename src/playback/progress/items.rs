@@ -6,15 +6,15 @@ use std::collections::HashSet;
 use async_trait::async_trait;
 
 use super::{KIND_EPISODE, KIND_MOVIE};
-use crate::catalog::browse::{
+use crate::playback::{NextLookup, SkippedEpisode};
+use moss_catalog::browse::{
     backdrop_url, episode_still_url, episode_thumb_url, logo_url, poster_url, series_backdrop_url,
     series_logo_url, series_poster_url,
 };
-use crate::catalog::{
-    self, Store, IMAGE_BACKDROP, IMAGE_LOGO, IMAGE_POSTER, IMAGE_STILL, IMAGE_THUMB, OWNER_EPISODE,
+use moss_catalog::{
+    Store, IMAGE_BACKDROP, IMAGE_LOGO, IMAGE_POSTER, IMAGE_STILL, IMAGE_THUMB, OWNER_EPISODE,
     OWNER_MOVIE, OWNER_SERIES,
 };
-use crate::playback::{NextLookup, SkippedEpisode};
 
 /// The item data continue-watching needs to render a card. For an episode it is
 /// the series title and year, because the card represents the show; the episode
@@ -65,22 +65,27 @@ pub struct CardArt {
 #[async_trait]
 pub trait Items: Send + Sync {
     /// Reports which kind of owner `id` names: `(kind, exists)`.
-    async fn item_kind(&self, id: &str) -> catalog::Result<(String, bool)>;
+    async fn item_kind(&self, id: &str) -> moss_catalog::Result<(String, bool)>;
     /// Whether `file_id` belongs to the item.
-    async fn file_exists(&self, kind: &str, item_id: &str, file_id: &str) -> catalog::Result<bool>;
+    async fn file_exists(
+        &self,
+        kind: &str,
+        item_id: &str,
+        file_id: &str,
+    ) -> moss_catalog::Result<bool>;
     /// The card data for an item.
-    async fn summary(&self, kind: &str, id: &str) -> catalog::Result<Summary>;
+    async fn summary(&self, kind: &str, id: &str) -> moss_catalog::Result<Summary>;
     /// The art of each card, in the order of `cards`. One call for the whole
     /// row, so the entries a row drops cost no image reads.
-    async fn card_art(&self, cards: &[&Summary]) -> catalog::Result<Vec<CardArt>>;
+    async fn card_art(&self, cards: &[&Summary]) -> moss_catalog::Result<Vec<CardArt>>;
     /// The episode that follows `episode_id`.
-    async fn next_episode(&self, episode_id: &str) -> catalog::Result<NextLookup>;
+    async fn next_episode(&self, episode_id: &str) -> moss_catalog::Result<NextLookup>;
     /// The ids of every episode of a series in watch order: seasons by number,
     /// then episodes by number. The bool is false when the series does not
     /// exist.
-    async fn series_episodes(&self, series_id: &str) -> catalog::Result<(Vec<String>, bool)>;
+    async fn series_episodes(&self, series_id: &str) -> moss_catalog::Result<(Vec<String>, bool)>;
     /// The episodes of a series that have no file, in watch order.
-    async fn series_missing(&self, _series_id: &str) -> catalog::Result<Vec<SkippedEpisode>> {
+    async fn series_missing(&self, _series_id: &str) -> moss_catalog::Result<Vec<SkippedEpisode>> {
         Ok(Vec::new())
     }
 }
@@ -108,20 +113,25 @@ fn url_if(kinds: Option<&HashSet<String>>, kind: &str, url: impl FnOnce() -> Str
 
 #[async_trait]
 impl Items for CatalogItems {
-    async fn item_kind(&self, id: &str) -> catalog::Result<(String, bool)> {
+    async fn item_kind(&self, id: &str) -> moss_catalog::Result<(String, bool)> {
         match self.store.get_movie(id).await {
             Ok(_) => return Ok((KIND_MOVIE.to_string(), true)),
-            Err(catalog::Error::NotFound) => {}
+            Err(moss_catalog::Error::NotFound) => {}
             Err(e) => return Err(e),
         }
         match self.store.get_episode(id).await {
             Ok(_) => Ok((KIND_EPISODE.to_string(), true)),
-            Err(catalog::Error::NotFound) => Ok((String::new(), false)),
+            Err(moss_catalog::Error::NotFound) => Ok((String::new(), false)),
             Err(e) => Err(e),
         }
     }
 
-    async fn file_exists(&self, kind: &str, item_id: &str, file_id: &str) -> catalog::Result<bool> {
+    async fn file_exists(
+        &self,
+        kind: &str,
+        item_id: &str,
+        file_id: &str,
+    ) -> moss_catalog::Result<bool> {
         let files = match kind {
             KIND_MOVIE => self.store.list_movie_files(item_id).await?,
             KIND_EPISODE => self.store.list_episode_files(item_id).await?,
@@ -130,7 +140,7 @@ impl Items for CatalogItems {
         Ok(files.iter().any(|file| file.id == file_id))
     }
 
-    async fn summary(&self, kind: &str, id: &str) -> catalog::Result<Summary> {
+    async fn summary(&self, kind: &str, id: &str) -> moss_catalog::Result<Summary> {
         match kind {
             KIND_MOVIE => {
                 let movie = self.store.get_movie(id).await?;
@@ -162,13 +172,13 @@ impl Items for CatalogItems {
                     overview: series.overview,
                 })
             }
-            _ => Err(catalog::Error::Message(format!(
+            _ => Err(moss_catalog::Error::Message(format!(
                 "progress: summary: unknown owner kind {kind:?}"
             ))),
         }
     }
 
-    async fn card_art(&self, cards: &[&Summary]) -> catalog::Result<Vec<CardArt>> {
+    async fn card_art(&self, cards: &[&Summary]) -> moss_catalog::Result<Vec<CardArt>> {
         // A movie draws its own art; an episode its series' art and its own
         // still or thumbnail.
         let mut owners: Vec<(&str, &str)> = Vec::with_capacity(cards.len() * 2);
@@ -215,14 +225,14 @@ impl Items for CatalogItems {
             .collect())
     }
 
-    async fn next_episode(&self, episode_id: &str) -> catalog::Result<NextLookup> {
+    async fn next_episode(&self, episode_id: &str) -> moss_catalog::Result<NextLookup> {
         crate::playback::find_next_episode(&self.store, episode_id).await
     }
 
-    async fn series_episodes(&self, series_id: &str) -> catalog::Result<(Vec<String>, bool)> {
+    async fn series_episodes(&self, series_id: &str) -> moss_catalog::Result<(Vec<String>, bool)> {
         match self.store.get_series(series_id).await {
             Ok(_) => {}
-            Err(catalog::Error::NotFound) => return Ok((Vec::new(), false)),
+            Err(moss_catalog::Error::NotFound) => return Ok((Vec::new(), false)),
             Err(e) => return Err(e),
         }
         let mut ids = Vec::new();
@@ -234,7 +244,7 @@ impl Items for CatalogItems {
         Ok((ids, true))
     }
 
-    async fn series_missing(&self, series_id: &str) -> catalog::Result<Vec<SkippedEpisode>> {
+    async fn series_missing(&self, series_id: &str) -> moss_catalog::Result<Vec<SkippedEpisode>> {
         let mut out = Vec::new();
         for season in self.store.list_seasons(series_id).await? {
             for episode in self.store.list_episodes(&season.id).await? {

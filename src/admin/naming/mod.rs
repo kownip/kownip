@@ -30,8 +30,8 @@ use serde::{Deserialize, Serialize};
 
 use self::plan::{Item, Proposal, Status};
 use crate::acquisition::naming::Store;
-use crate::catalog::libraries::{can_delete_files, Busy, Invalidator};
-use crate::catalog::Store as Catalog;
+use moss_catalog::libraries::{can_delete_files, Busy, Invalidator};
+use moss_catalog::Store as Catalog;
 use moss_platform::api::{self, Failure, Level};
 use moss_platform::timestamp::Timestamp;
 use moss_release::naming::{Config, FormatKind, Limits};
@@ -112,11 +112,9 @@ fn internal(error: impl std::error::Error + Send + Sync + 'static) -> Failure {
     Failure::internal(error)
 }
 
-fn library_error(error: crate::catalog::Error) -> Failure {
+fn library_error(error: moss_catalog::Error) -> Failure {
     match error {
-        crate::catalog::Error::NotFound => {
-            api::not_found("library", "", "library not found").into()
-        }
+        moss_catalog::Error::NotFound => api::not_found("library", "", "library not found").into(),
         other => Failure::internal(other),
     }
 }
@@ -495,7 +493,7 @@ async fn rename_preview(
         .into_iter()
         .filter(|i| i.status != Status::Unchanged)
         .collect();
-    let plan_id = crate::catalog::new_id();
+    let plan_id = moss_catalog::new_id();
     {
         let mut plans = h.plans.lock().expect("plans lock");
         plans.retain(|_, p| p.made.elapsed() < PLAN_TTL);
@@ -592,7 +590,7 @@ impl Handler {
                     }
                 }
             }
-            Ok(_) | Err(crate::catalog::Error::NotFound) => return outcome("changed", None),
+            Ok(_) | Err(moss_catalog::Error::NotFound) => return outcome("changed", None),
             Err(e) => return outcome("failed", Some(e.to_string())),
         }
         let (r, from, to) = (root.to_path_buf(), item.from.clone(), item.to.clone());
@@ -618,7 +616,7 @@ impl Handler {
             };
             return outcome("failed", Some(why));
         }
-        crate::catalog::history::file_renamed_by_id(
+        moss_catalog::history::file_renamed_by_id(
             self.catalog.db(),
             &item.file_id,
             &item.from,

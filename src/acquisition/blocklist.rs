@@ -69,7 +69,7 @@ fn new_entry(
     now: Timestamp,
 ) -> BlockEntry {
     BlockEntry {
-        id: crate::catalog::new_id(),
+        id: moss_catalog::new_id(),
         release_title: release_title.to_string(),
         info_hash: info_hash.map(str::to_ascii_lowercase),
         protocol: protocol_key(protocol).to_string(),

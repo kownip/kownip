@@ -133,7 +133,7 @@ fn router(src: Sources) -> axum::routing::Router {
     let handler = Arc::new(Handler::new(src));
     let mut mux = api::Mux::new();
     handler.routes(&mut mux);
-    crate::catalog::tests::with_users(mux.router())
+    moss_catalog::testing::with_users(mux.router())
 }
 
 struct Reply {

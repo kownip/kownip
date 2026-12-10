@@ -502,7 +502,7 @@ impl Client {
         &self,
         series_id: &str,
         listed: i64,
-    ) -> Result<Option<Vec<crate::catalog::GuideSeason>>> {
+    ) -> Result<Option<Vec<moss_catalog::GuideSeason>>> {
         if listed <= 0
             || series_id
                 .parse::<u64>()
@@ -543,10 +543,7 @@ impl Client {
 
     /// The numbered seasons of an episode group, episodes numbered by their
     /// order in the group.
-    async fn group_seasons(
-        &self,
-        details: GroupDetails,
-    ) -> Result<Vec<crate::catalog::GuideSeason>> {
+    async fn group_seasons(&self, details: GroupDetails) -> Result<Vec<moss_catalog::GuideSeason>> {
         let config = self.images().await?;
         let base = config.base_url.trim_end_matches('/').to_string();
         let size = pick_size(&config.still_sizes, STILL_SIZE);
@@ -558,16 +555,16 @@ impl Client {
                 format!("{base}/{size}/{}", path.trim_start_matches('/'))
             }
         };
-        let mut out: Vec<crate::catalog::GuideSeason> = details
+        let mut out: Vec<moss_catalog::GuideSeason> = details
             .groups
             .into_iter()
             .map(|group| {
                 let mut episodes = group.episodes;
                 episodes.sort_by_key(|e| e.order);
-                let episodes: Vec<crate::catalog::GuideEpisode> = episodes
+                let episodes: Vec<moss_catalog::GuideEpisode> = episodes
                     .into_iter()
                     .enumerate()
-                    .map(|(i, e)| crate::catalog::GuideEpisode {
+                    .map(|(i, e)| moss_catalog::GuideEpisode {
                         number: i as i64 + 1,
                         absolute_number: 0,
                         title: e.name,
@@ -576,14 +573,14 @@ impl Client {
                         runtime_s: e.runtime * 60,
                         still_url: still(&size, &e.still_path),
                         large_still_url: still(&large, &e.still_path),
-                        ..crate::catalog::GuideEpisode::default()
+                        ..moss_catalog::GuideEpisode::default()
                     })
                     .collect();
-                crate::catalog::GuideSeason {
+                moss_catalog::GuideSeason {
                     number: group.order,
                     episode_count: episodes.len() as i64,
                     episodes,
-                    ..crate::catalog::GuideSeason::default()
+                    ..moss_catalog::GuideSeason::default()
                 }
             })
             .filter(|s| s.number > 0)

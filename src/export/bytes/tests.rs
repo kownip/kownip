@@ -11,7 +11,7 @@ use http::{header, Method, StatusCode};
 use http_body_util::BodyExt as _;
 
 use super::*;
-use crate::catalog::VideoFile;
+use moss_catalog::VideoFile;
 use moss_platform::timestamp::Timestamp;
 use moss_vodengine::storage::local::testing::CursorOpener;
 use moss_vodengine::storage::stream::{Marker, OpenError, Opener, Stream, Unavailable};

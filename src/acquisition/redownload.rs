@@ -13,7 +13,7 @@ use super::grab::{GrabError, GrabStore};
 use super::poll::GrabEvents;
 use super::requests::RequestStore;
 use super::titles::{Error as SearchError, TitleKind, TitleSearch};
-use crate::catalog::history::{self, TitleRef};
+use moss_catalog::history::{self, TitleRef};
 use moss_platform::background::Background;
 use moss_platform::db::Db;
 

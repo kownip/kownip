@@ -17,10 +17,10 @@ use http_body_util::BodyExt as _;
 
 use super::library::Library;
 use super::{parse, xml, Dav, Switch, ALLOW, ALLOW_FOLDER, CHALLENGE};
-use crate::catalog::{self, Store};
 use crate::export::bytes::{self, REASON_HEADER};
 use crate::export::keys::Keys;
 use crate::playback::mediabytes::Counter;
+use moss_catalog::Store;
 use moss_platform::db::dbtest::TestDb;
 use moss_platform::identity;
 use moss_platform::timestamp::Timestamp;
@@ -302,11 +302,11 @@ fn basic(user: &str, password: &str) -> String {
 
 /// A movie library `name` at `root`; returns its id.
 async fn add_library(store: &Store, name: &str, root: &std::path::Path) -> String {
-    let mut library = catalog::Library {
+    let mut library = moss_catalog::Library {
         name: name.to_string(),
-        kind: catalog::KIND_MOVIES.to_string(),
+        kind: moss_catalog::KIND_MOVIES.to_string(),
         root_path: root.to_string_lossy().into_owned(),
-        ..catalog::Library::default()
+        ..moss_catalog::Library::default()
     };
     store.create_library(&mut library).await.expect("library");
     library.id
@@ -325,22 +325,22 @@ async fn add_file(
     let path = root.join(rel);
     std::fs::create_dir_all(path.parent().expect("parent")).expect("dirs");
     std::fs::write(&path, bytes).expect("write");
-    let mut movie = catalog::Movie {
+    let mut movie = moss_catalog::Movie {
         library_id: library.to_string(),
         title: rel.to_string(),
         sort_title: rel.to_string(),
-        ..catalog::Movie::default()
+        ..moss_catalog::Movie::default()
     };
     store.create_movie(&mut movie).await.expect("movie");
-    let mut file = catalog::VideoFile {
-        owner_kind: catalog::OWNER_MOVIE.to_string(),
+    let mut file = moss_catalog::VideoFile {
+        owner_kind: moss_catalog::OWNER_MOVIE.to_string(),
         owner_id: movie.id.clone(),
         library_id: library.to_string(),
         rel_path: rel.to_string(),
         size,
         mtime: MTIME,
         version: "v1".to_string(),
-        ..catalog::VideoFile::default()
+        ..moss_catalog::VideoFile::default()
     };
     store
         .save_video_file(&mut file, &mut [])

@@ -9,7 +9,7 @@ use tokio_util::sync::CancellationToken;
 use super::fake::{Failure, FakeStore, ScriptedProvider};
 use super::store::Store as MetadataStore;
 use super::*;
-use crate::catalog::{self, CollectionRef, Episode, Movie, MovieUpdate, Season, Series};
+use moss_catalog::{CollectionRef, Episode, Movie, MovieUpdate, Season, Series};
 
 /// Go's `fixedNow`: 2026-01-02T03:04:05Z.
 fn fixed_now() -> Timestamp {
@@ -44,7 +44,7 @@ fn dune() -> Movie {
         library_id: "lib".to_string(),
         title: "Dune".to_string(),
         year: 2021,
-        match_status: catalog::MATCH_UNMATCHED.to_string(),
+        match_status: moss_catalog::MATCH_UNMATCHED.to_string(),
         ..Movie::default()
     }
 }
@@ -367,7 +367,7 @@ async fn refresh_movie_matches_and_applies_every_field() {
         production_countries: vec!["US".into()],
         spoken_languages: vec!["en".into()],
         collection_name: "Dune Collection".into(),
-        match_status: catalog::MATCH_MATCHED.into(),
+        match_status: moss_catalog::MATCH_MATCHED.into(),
         ..MovieUpdate::default()
     };
     let applied = store.with(|state| state.applied.clone());
@@ -471,7 +471,7 @@ async fn stored_id_not_found_falls_back_to_search() {
 #[tokio::test]
 async fn manual_skipped() {
     let mut m = dune();
-    m.match_status = catalog::MATCH_MANUAL.into();
+    m.match_status = moss_catalog::MATCH_MANUAL.into();
     let store = Arc::new(FakeStore::new(vec![m]));
     let p = tmdb_provider(vec![MovieInfo {
         external_id: "1".into(),
@@ -680,11 +680,11 @@ async fn refresh_library() {
         ..Movie::default()
     };
     let store = Arc::new(FakeStore::new(vec![
-        mk("a", "Alpha", catalog::MATCH_UNMATCHED),
-        mk("b", "Beta", catalog::MATCH_UNMATCHED),
-        mk("c", "Gamma", catalog::MATCH_MANUAL),
-        mk("d", "Delta", catalog::MATCH_UNMATCHED),
-        mk("e", "Epsilon", catalog::MATCH_UNMATCHED),
+        mk("a", "Alpha", moss_catalog::MATCH_UNMATCHED),
+        mk("b", "Beta", moss_catalog::MATCH_UNMATCHED),
+        mk("c", "Gamma", moss_catalog::MATCH_MANUAL),
+        mk("d", "Delta", moss_catalog::MATCH_UNMATCHED),
+        mk("e", "Epsilon", moss_catalog::MATCH_UNMATCHED),
     ]));
     store.with(|state| {
         state
@@ -749,7 +749,7 @@ async fn refresh_library_caps_errors() {
             id: format!("m{i:03}"),
             library_id: "lib".to_string(),
             title: "Movie".to_string(),
-            match_status: catalog::MATCH_UNMATCHED.to_string(),
+            match_status: moss_catalog::MATCH_UNMATCHED.to_string(),
             ..Movie::default()
         })
         .collect();
@@ -821,7 +821,7 @@ async fn refresh_library_counts_a_matched_title_that_was_canceled() {
         library_id: "lib".to_string(),
         title: title.to_string(),
         year: 2000,
-        match_status: catalog::MATCH_UNMATCHED.to_string(),
+        match_status: moss_catalog::MATCH_UNMATCHED.to_string(),
         ..Movie::default()
     };
     let store = Arc::new(FakeStore::new(vec![mk("a", "Dune"), mk("b", "Other")]));
@@ -857,7 +857,7 @@ async fn refresh_library_counts_a_matched_title_that_was_canceled() {
     assert_eq!(done.lock().expect("done").clone(), vec![0]);
     assert_eq!(
         store.with(|state| state.movies["a"].match_status.clone()),
-        catalog::MATCH_MATCHED
+        moss_catalog::MATCH_MATCHED
     );
 }
 
@@ -873,7 +873,7 @@ fn series_store() -> FakeStore {
                 library_id: "lib".to_string(),
                 title: "game of thrones".to_string(),
                 year: 2011,
-                match_status: catalog::MATCH_UNMATCHED.to_string(),
+                match_status: moss_catalog::MATCH_UNMATCHED.to_string(),
                 ..Series::default()
             },
         );
@@ -1034,7 +1034,7 @@ async fn refresh_series_applies_every_field() {
 
     let outcome = refresh_series(&svc, "s1").await.expect("refresh");
     assert_eq!(outcome, Outcome::Matched);
-    let want = catalog::SeriesUpdate {
+    let want = moss_catalog::SeriesUpdate {
         title: "Game of Thrones".into(),
         sort_title: "game of thrones".into(),
         original_title: "Game of Thrones".into(),
@@ -1053,8 +1053,8 @@ async fn refresh_series_applies_every_field() {
         production_countries: vec!["US".into()],
         spoken_languages: vec!["English".into()],
         networks: vec!["HBO".into()],
-        match_status: catalog::MATCH_MATCHED.into(),
-        ..catalog::SeriesUpdate::default()
+        match_status: moss_catalog::MATCH_MATCHED.into(),
+        ..moss_catalog::SeriesUpdate::default()
     };
     let applied = store.with(|state| state.series_applied.clone());
     assert_eq!(applied.len(), 1);
@@ -1075,29 +1075,29 @@ async fn refresh_series_applies_every_field() {
     assert_eq!(data.fetched_at, fixed_now());
 
     let want_episodes = vec![
-        catalog::EpisodeUpdate {
+        moss_catalog::EpisodeUpdate {
             absolute_number: 100,
             title: "Winter Is Coming".into(),
             overview: "Ned.".into(),
             air_date: "2011-04-17".into(),
             runtime_s: 3720,
-            match_status: catalog::MATCH_MATCHED.into(),
+            match_status: moss_catalog::MATCH_MATCHED.into(),
         },
-        catalog::EpisodeUpdate {
+        moss_catalog::EpisodeUpdate {
             absolute_number: 7,
             title: "old 2".into(),
             overview: "The kingsroad.".into(),
             air_date: "2011-04-24".into(),
             runtime_s: 3360,
-            match_status: catalog::MATCH_MATCHED.into(),
+            match_status: moss_catalog::MATCH_MATCHED.into(),
         },
-        catalog::EpisodeUpdate {
+        moss_catalog::EpisodeUpdate {
             absolute_number: 0,
             title: "The North Remembers".into(),
             overview: String::new(),
             air_date: String::new(),
             runtime_s: 3180,
-            match_status: catalog::MATCH_MATCHED.into(),
+            match_status: moss_catalog::MATCH_MATCHED.into(),
         },
     ];
     assert_eq!(
@@ -1124,24 +1124,30 @@ async fn refresh_series_applies_every_field() {
         })
     };
     let ser = kinds("s1");
-    assert_eq!(ser[catalog::IMAGE_POSTER].file_path, "images/s1/poster.jpg");
     assert_eq!(
-        ser[catalog::IMAGE_BACKDROP].file_path,
+        ser[moss_catalog::IMAGE_POSTER].file_path,
+        "images/s1/poster.jpg"
+    );
+    assert_eq!(
+        ser[moss_catalog::IMAGE_BACKDROP].file_path,
         "images/s1/backdrop.jpg"
     );
-    assert_eq!(ser[catalog::IMAGE_POSTER].owner_kind, catalog::OWNER_SERIES);
-    let season_poster = kinds("se1")[catalog::IMAGE_POSTER].clone();
-    assert_eq!(season_poster.owner_kind, catalog::OWNER_SEASON);
+    assert_eq!(
+        ser[moss_catalog::IMAGE_POSTER].owner_kind,
+        moss_catalog::OWNER_SERIES
+    );
+    let season_poster = kinds("se1")[moss_catalog::IMAGE_POSTER].clone();
+    assert_eq!(season_poster.owner_kind, moss_catalog::OWNER_SEASON);
     assert_eq!(season_poster.file_path, "images/se1/poster.jpg");
-    let thumb = kinds("ep1")[catalog::IMAGE_THUMB].clone();
-    assert_eq!(thumb.owner_kind, catalog::OWNER_EPISODE);
+    let thumb = kinds("ep1")[moss_catalog::IMAGE_THUMB].clone();
+    assert_eq!(thumb.owner_kind, moss_catalog::OWNER_EPISODE);
     assert_eq!(thumb.file_path, "images/ep1/thumb.jpg");
-    let still = kinds("ep1")[catalog::IMAGE_STILL].clone();
-    assert_eq!(still.owner_kind, catalog::OWNER_EPISODE);
+    let still = kinds("ep1")[moss_catalog::IMAGE_STILL].clone();
+    assert_eq!(still.owner_kind, moss_catalog::OWNER_EPISODE);
     assert_eq!(still.file_path, "images/ep1/still.jpg");
-    assert!(!kinds("ep2").contains_key(catalog::IMAGE_THUMB));
-    assert!(!kinds("ep2").contains_key(catalog::IMAGE_STILL));
-    assert!(!kinds("ep4").contains_key(catalog::IMAGE_THUMB));
+    assert!(!kinds("ep2").contains_key(moss_catalog::IMAGE_THUMB));
+    assert!(!kinds("ep2").contains_key(moss_catalog::IMAGE_STILL));
+    assert!(!kinds("ep4").contains_key(moss_catalog::IMAGE_THUMB));
 }
 
 #[tokio::test]
@@ -1363,9 +1369,9 @@ async fn refresh_series_library() {
     store.with(|state| {
         for id in ["s1", "s2", "s3", "s4"] {
             let status = if id == "s3" {
-                catalog::MATCH_MANUAL
+                moss_catalog::MATCH_MANUAL
             } else {
-                catalog::MATCH_UNMATCHED
+                moss_catalog::MATCH_UNMATCHED
             };
             state.series.insert(
                 id.to_string(),
@@ -1684,7 +1690,7 @@ fn unused(_: CollectionRef) {}
 async fn wanted_title_gets_its_guide_without_a_library() {
     use moss_platform::db::dbtest;
     let db = dbtest::open_test_db().await;
-    let cat = Arc::new(catalog::Store::new(db.db().clone()));
+    let cat = Arc::new(moss_catalog::Store::new(db.db().clone()));
     let info = SeriesInfo {
         provider: "tmdb".into(),
         external_id: "42".into(),
@@ -1725,12 +1731,12 @@ async fn wanted_title_gets_its_guide_without_a_library() {
     )
     .expect("service");
 
-    let mut title = catalog::TitleMetadata {
-        kind: catalog::TITLE_SERIES.to_string(),
+    let mut title = moss_catalog::TitleMetadata {
+        kind: moss_catalog::TITLE_SERIES.to_string(),
         provider: "tmdb".to_string(),
         provider_id: "42".to_string(),
         title: "Requested".to_string(),
-        ..catalog::TitleMetadata::default()
+        ..moss_catalog::TitleMetadata::default()
     };
     cat.upsert_title_metadata(&mut title).await.expect("title");
     service.want_title(&title.id, &token()).await.expect("want");
@@ -1752,10 +1758,10 @@ async fn wanted_title_gets_its_guide_without_a_library() {
 async fn refresh_stores_provider_seasons_the_library_lacks_in_the_guide() {
     use moss_platform::db::dbtest;
     let db = dbtest::open_test_db().await;
-    let cat = Arc::new(catalog::Store::new(db.db().clone()));
-    let library = catalog::tests::show_library(&cat).await;
-    let series = catalog::tests::series(&cat, &library, "Lacking", 2020).await;
-    catalog::tests::season(&cat, &series, 1).await;
+    let cat = Arc::new(moss_catalog::Store::new(db.db().clone()));
+    let library = moss_catalog::testing::show_library(&cat).await;
+    let series = moss_catalog::testing::series(&cat, &library, "Lacking", 2020).await;
+    moss_catalog::testing::season(&cat, &series, 1).await;
 
     let episode = |season: i64, number: i64| EpisodeInfo {
         season_number: season,
@@ -1840,7 +1846,7 @@ async fn guide_still_files_go_with_their_rows() {
     use moss_platform::db::dbtest;
     let server = super::fake::MediaServer::start().await;
     let db = dbtest::open_test_db().await;
-    let cat = Arc::new(catalog::Store::new(db.db().clone()));
+    let cat = Arc::new(moss_catalog::Store::new(db.db().clone()));
     let still = |number: i64| EpisodeInfo {
         season_number: 1,
         number,
@@ -1879,12 +1885,12 @@ async fn guide_still_files_go_with_their_rows() {
     )
     .expect("service");
 
-    let mut title = catalog::TitleMetadata {
-        kind: catalog::TITLE_SERIES.to_string(),
+    let mut title = moss_catalog::TitleMetadata {
+        kind: moss_catalog::TITLE_SERIES.to_string(),
         provider: "tmdb".to_string(),
         provider_id: "43".to_string(),
         title: "Stills".to_string(),
-        ..catalog::TitleMetadata::default()
+        ..moss_catalog::TitleMetadata::default()
     };
     cat.upsert_title_metadata(&mut title).await.expect("title");
     service.want_title(&title.id, &token()).await.expect("want");
@@ -1942,18 +1948,18 @@ async fn guide_still_files_go_with_their_rows() {
 
 // --- which provider the guide comes from ---------------------------------
 
-fn guide_season(number: i64, title: &str, episodes: i64) -> catalog::GuideSeason {
-    catalog::GuideSeason {
+fn guide_season(number: i64, title: &str, episodes: i64) -> moss_catalog::GuideSeason {
+    moss_catalog::GuideSeason {
         number,
         episode_count: episodes,
         episodes: (1..=episodes)
-            .map(|n| catalog::GuideEpisode {
+            .map(|n| moss_catalog::GuideEpisode {
                 number: n,
                 title: format!("{title} S{number}E{n}"),
-                ..catalog::GuideEpisode::default()
+                ..moss_catalog::GuideEpisode::default()
             })
             .collect(),
-        ..catalog::GuideSeason::default()
+        ..moss_catalog::GuideSeason::default()
     }
 }
 
@@ -1963,18 +1969,18 @@ fn guide_season(number: i64, title: &str, episodes: i64) -> catalog::GuideSeason
 async fn stored_guide(
     owned: &[i64],
     listed: &[i64],
-    groups: Option<Vec<catalog::GuideSeason>>,
+    groups: Option<Vec<moss_catalog::GuideSeason>>,
     guide: Option<&Arc<super::fake::ScriptedGuide>>,
     tvdb_id: bool,
     provider_ref: &mut Option<Arc<ScriptedProvider>>,
 ) -> Vec<(String, i64, i64, String)> {
     use moss_platform::db::dbtest;
     let db = dbtest::open_test_db().await;
-    let cat = Arc::new(catalog::Store::new(db.db().clone()));
-    let library = catalog::tests::show_library(&cat).await;
-    let series = catalog::tests::series(&cat, &library, "Guide", 2020).await;
+    let cat = Arc::new(moss_catalog::Store::new(db.db().clone()));
+    let library = moss_catalog::testing::show_library(&cat).await;
+    let series = moss_catalog::testing::series(&cat, &library, "Guide", 2020).await;
     for number in owned {
-        catalog::tests::season(&cat, &series, *number).await;
+        moss_catalog::testing::season(&cat, &series, *number).await;
     }
     let mut other_ids = std::collections::BTreeMap::new();
     if tvdb_id {
@@ -2141,13 +2147,13 @@ async fn guide_from_the_guide_provider_when_it_splits_the_list() {
 async fn guide_provider_titles_reach_owned_episodes_tmdb_cannot_match() {
     use moss_platform::db::dbtest;
     let db = dbtest::open_test_db().await;
-    let cat = Arc::new(catalog::Store::new(db.db().clone()));
-    let library = catalog::tests::show_library(&cat).await;
-    let series = catalog::tests::series(&cat, &library, "Guide", 2020).await;
-    let s1 = catalog::tests::season(&cat, &series, 1).await;
-    let s2 = catalog::tests::season(&cat, &series, 2).await;
-    catalog::tests::episode(&cat, &s1, 1, "file one").await;
-    catalog::tests::episode(&cat, &s2, 1, "file two").await;
+    let cat = Arc::new(moss_catalog::Store::new(db.db().clone()));
+    let library = moss_catalog::testing::show_library(&cat).await;
+    let series = moss_catalog::testing::series(&cat, &library, "Guide", 2020).await;
+    let s1 = moss_catalog::testing::season(&cat, &series, 1).await;
+    let s2 = moss_catalog::testing::season(&cat, &series, 2).await;
+    moss_catalog::testing::episode(&cat, &s1, 1, "file one").await;
+    moss_catalog::testing::episode(&cat, &s2, 1, "file two").await;
     let mut other_ids = std::collections::BTreeMap::new();
     other_ids.insert("tvdb".to_string(), "99".to_string());
     let info = SeriesInfo {
@@ -2195,7 +2201,7 @@ async fn guide_provider_titles_reach_owned_episodes_tmdb_cannot_match() {
     .expect("service")
     .with_guide_provider(Arc::clone(&guide) as Arc<dyn super::GuideProvider>);
     refresh_series(&service, &series.id).await.expect("refresh");
-    let title = |season: &catalog::Season| {
+    let title = |season: &moss_catalog::Season| {
         let cat = Arc::clone(&cat);
         let id = season.id.clone();
         async move {
@@ -2252,17 +2258,17 @@ async fn guide_falls_back_to_the_providers_own_list() {
 
 #[tokio::test]
 async fn still_downloads_coalesce_and_preserve_last_view() {
-    use crate::catalog::StillFetcher;
+    use moss_catalog::StillFetcher;
     let server = super::fake::MediaServer::start().await;
     let store = Arc::new(FakeStore::default());
     let viewed = Timestamp(12345);
     store.with(|state| {
         state.images.insert(
             "episode1".into(),
-            vec![catalog::Image {
-                owner_kind: catalog::OWNER_EPISODE.into(),
+            vec![moss_catalog::Image {
+                owner_kind: moss_catalog::OWNER_EPISODE.into(),
                 owner_id: "episode1".into(),
-                kind: catalog::IMAGE_STILL.into(),
+                kind: moss_catalog::IMAGE_STILL.into(),
                 source_url: format!("{}/backdrop", server.url),
                 last_viewed_at: Some(viewed),
                 ..Default::default()
@@ -2275,12 +2281,12 @@ async fn still_downloads_coalesce_and_preserve_last_view() {
         moss_platform::background::Background::new(),
     );
     for _ in 0..5 {
-        fetcher.fetch(catalog::OWNER_EPISODE, "episode1");
+        fetcher.fetch(moss_catalog::OWNER_EPISODE, "episode1");
     }
     tokio::time::timeout(std::time::Duration::from_secs(5), async {
         loop {
             let row = store
-                .list_images(catalog::OWNER_EPISODE, "episode1")
+                .list_images(moss_catalog::OWNER_EPISODE, "episode1")
                 .await
                 .unwrap()
                 .remove(0);
@@ -2303,16 +2309,16 @@ async fn still_downloads_coalesce_and_preserve_last_view() {
 
 #[tokio::test]
 async fn still_downloads_respect_off_policy() {
-    use crate::catalog::StillFetcher;
+    use moss_catalog::StillFetcher;
     let server = super::fake::MediaServer::start().await;
     let store = Arc::new(FakeStore::default());
     store.with(|state| {
         state.images.insert(
             "episode1".into(),
-            vec![catalog::Image {
-                owner_kind: catalog::OWNER_EPISODE.into(),
+            vec![moss_catalog::Image {
+                owner_kind: moss_catalog::OWNER_EPISODE.into(),
                 owner_id: "episode1".into(),
-                kind: catalog::IMAGE_STILL.into(),
+                kind: moss_catalog::IMAGE_STILL.into(),
                 source_url: format!("{}/backdrop", server.url),
                 ..Default::default()
             }],
@@ -2327,11 +2333,11 @@ async fn still_downloads_respect_off_policy() {
         )),
     );
     StillDownloads::new(service, moss_platform::background::Background::new())
-        .fetch(catalog::OWNER_EPISODE, "episode1");
+        .fetch(moss_catalog::OWNER_EPISODE, "episode1");
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     assert_eq!(server.hits(), 0);
     assert!(store
-        .list_images(catalog::OWNER_EPISODE, "episode1")
+        .list_images(moss_catalog::OWNER_EPISODE, "episode1")
         .await
         .unwrap()[0]
         .file_path
@@ -2361,10 +2367,10 @@ async fn still_cleanup_enforces_size_age_and_off() {
         store.with(|s| {
             s.images.insert(
                 id.into(),
-                vec![catalog::Image {
+                vec![moss_catalog::Image {
                     id: id.into(),
                     owner_id: id.into(),
-                    kind: catalog::IMAGE_STILL.into(),
+                    kind: moss_catalog::IMAGE_STILL.into(),
                     file_path: path,
                     size_bytes: Some(10),
                     created_at: Timestamp(created),
@@ -2385,11 +2391,12 @@ async fn still_cleanup_enforces_size_age_and_off() {
         assert!(!std::path::Path::new(&service.data_dir)
             .join(format!("{id}.jpg"))
             .exists());
-        assert!(
-            store.list_images(catalog::OWNER_EPISODE, id).await.unwrap()[0]
-                .file_path
-                .is_empty()
-        );
+        assert!(store
+            .list_images(moss_catalog::OWNER_EPISODE, id)
+            .await
+            .unwrap()[0]
+            .file_path
+            .is_empty());
     }
     for id in ["c", "d"] {
         assert!(std::path::Path::new(&service.data_dir)
@@ -2417,7 +2424,7 @@ async fn still_cleanup_enforces_size_age_and_off() {
         .exists());
     for id in ["a", "b", "c", "d"] {
         assert!(store
-            .list_images(catalog::OWNER_EPISODE, id)
+            .list_images(moss_catalog::OWNER_EPISODE, id)
             .await
             .unwrap()
             .is_empty());
@@ -2435,7 +2442,7 @@ async fn still_refresh_respects_retention_policy() {
     let service = new_svc(Arc::clone(&store), vec![]).with_still_policy(Arc::clone(&live));
     let kinds = || {
         vec![super::images::ImageKinds {
-            kind: catalog::IMAGE_STILL.into(),
+            kind: moss_catalog::IMAGE_STILL.into(),
             refs: vec![ImageRef {
                 url: format!("{}/backdrop", server.url),
                 ..Default::default()
@@ -2443,11 +2450,11 @@ async fn still_refresh_respects_retention_policy() {
         }]
     };
     service
-        .refresh_images_for(catalog::OWNER_EPISODE, "e", kinds(), &token())
+        .refresh_images_for(moss_catalog::OWNER_EPISODE, "e", kinds(), &token())
         .await
         .unwrap();
     let rows = store
-        .list_images(catalog::OWNER_EPISODE, "e")
+        .list_images(moss_catalog::OWNER_EPISODE, "e")
         .await
         .unwrap();
     assert_eq!(rows.len(), 1);
@@ -2458,11 +2465,11 @@ async fn still_refresh_respects_retention_policy() {
         ..Default::default()
     });
     service
-        .refresh_images_for(catalog::OWNER_EPISODE, "e", kinds(), &token())
+        .refresh_images_for(moss_catalog::OWNER_EPISODE, "e", kinds(), &token())
         .await
         .unwrap();
     assert!(store
-        .list_images(catalog::OWNER_EPISODE, "e")
+        .list_images(moss_catalog::OWNER_EPISODE, "e")
         .await
         .unwrap()
         .is_empty());
@@ -2515,10 +2522,10 @@ async fn series_refresh_defers_or_disables_stills() {
         ));
         refresh_series(&service, "s1").await.unwrap();
         let images = store
-            .list_images(catalog::OWNER_EPISODE, "ep1")
+            .list_images(moss_catalog::OWNER_EPISODE, "ep1")
             .await
             .unwrap();
-        let still = images.iter().find(|i| i.kind == catalog::IMAGE_STILL);
+        let still = images.iter().find(|i| i.kind == moss_catalog::IMAGE_STILL);
         if off {
             assert!(still.is_none());
         } else {
@@ -2583,7 +2590,7 @@ fn rows_provider(url: &str, listed: &[(i64, &[i64])]) -> ScriptedProvider {
 }
 
 fn rows_service(
-    cat: &Arc<catalog::Store>,
+    cat: &Arc<moss_catalog::Store>,
     p: ScriptedProvider,
     keep: bool,
 ) -> (Service, Arc<moss_platform::live::Live<bool>>) {
@@ -2614,7 +2621,7 @@ async fn count_rows(db: &moss_platform::db::dbtest::TestDb, sql: &str, arg: &str
 }
 
 /// The (season, episode, has_file, match_status) of every episode row.
-async fn episode_rows(cat: &catalog::Store, series_id: &str) -> Vec<(i64, i64, bool, String)> {
+async fn episode_rows(cat: &moss_catalog::Store, series_id: &str) -> Vec<(i64, i64, bool, String)> {
     let mut out = Vec::new();
     for season in cat.list_seasons(series_id).await.expect("seasons") {
         for e in cat.list_episodes(&season.id).await.expect("episodes") {
@@ -2629,15 +2636,15 @@ async fn refresh_stores_credits_for_episodes_without_a_file() {
     use moss_platform::db::dbtest;
     let server = super::fake::MediaServer::start().await;
     let db = dbtest::open_test_db().await;
-    let cat = Arc::new(catalog::Store::new(db.db().clone()));
-    let library = catalog::tests::show_library(&cat).await;
-    let series = catalog::tests::series(&cat, &library, "Rows", 2020).await;
-    let s1 = catalog::tests::season(&cat, &series, 1).await;
-    let owned = catalog::tests::episode(&cat, &s1, 1, "file one").await;
-    catalog::tests::episode_file(&cat, &library, &owned, "one.mkv").await;
+    let cat = Arc::new(moss_catalog::Store::new(db.db().clone()));
+    let library = moss_catalog::testing::show_library(&cat).await;
+    let series = moss_catalog::testing::series(&cat, &library, "Rows", 2020).await;
+    let s1 = moss_catalog::testing::season(&cat, &series, 1).await;
+    let owned = moss_catalog::testing::episode(&cat, &s1, 1, "file one").await;
+    moss_catalog::testing::episode_file(&cat, &library, &owned, "one.mkv").await;
 
     let mut p = rows_provider(&server.url, &[(1, &[1, 2]), (2, &[1])]);
-    let credit = |name: &str| catalog::Credit {
+    let credit = |name: &str| moss_catalog::Credit {
         provider: "tmdb".into(),
         provider_id: name.into(),
         credit_id: name.into(),
@@ -2645,7 +2652,7 @@ async fn refresh_stores_credits_for_episodes_without_a_file() {
         kind: "crew".into(),
         department: "Directing".into(),
         job: "Director".into(),
-        ..catalog::Credit::default()
+        ..moss_catalog::Credit::default()
     };
     p.episode_credits = Some(std::collections::BTreeMap::from([
         ((1, 1), vec![credit("Owned Director")]),
@@ -2659,7 +2666,7 @@ async fn refresh_stores_credits_for_episodes_without_a_file() {
     for season in cat.list_seasons(&series.id).await.expect("seasons") {
         for e in cat.list_episodes(&season.id).await.expect("episodes") {
             let credits = cat
-                .list_credits(catalog::OWNER_EPISODE, &e.id, "crew", 10)
+                .list_credits(moss_catalog::OWNER_EPISODE, &e.id, "crew", 10)
                 .await
                 .expect("credits");
             assert_eq!(
@@ -2687,12 +2694,12 @@ async fn refresh_creates_a_row_for_every_listed_episode() {
     use moss_platform::db::dbtest;
     let server = super::fake::MediaServer::start().await;
     let db = dbtest::open_test_db().await;
-    let cat = Arc::new(catalog::Store::new(db.db().clone()));
-    let library = catalog::tests::show_library(&cat).await;
-    let series = catalog::tests::series(&cat, &library, "Rows", 2020).await;
-    let s1 = catalog::tests::season(&cat, &series, 1).await;
-    let owned = catalog::tests::episode(&cat, &s1, 1, "file one").await;
-    catalog::tests::episode_file(&cat, &library, &owned, "one.mkv").await;
+    let cat = Arc::new(moss_catalog::Store::new(db.db().clone()));
+    let library = moss_catalog::testing::show_library(&cat).await;
+    let series = moss_catalog::testing::series(&cat, &library, "Rows", 2020).await;
+    let s1 = moss_catalog::testing::season(&cat, &series, 1).await;
+    let owned = moss_catalog::testing::episode(&cat, &s1, 1, "file one").await;
+    moss_catalog::testing::episode_file(&cat, &library, &owned, "one.mkv").await;
 
     let (service, _) = rows_service(
         &cat,
@@ -2715,15 +2722,15 @@ async fn refresh_creates_a_row_for_every_listed_episode() {
     for episode in cat.list_seasons(&series.id).await.expect("seasons").iter() {
         for e in cat.list_episodes(&episode.id).await.expect("episodes") {
             let images = cat
-                .list_art(catalog::OWNER_EPISODE, &e.id)
+                .list_art(moss_catalog::OWNER_EPISODE, &e.id)
                 .await
                 .expect("images");
             assert!(
-                images.iter().any(|i| i.kind == catalog::IMAGE_THUMB),
+                images.iter().any(|i| i.kind == moss_catalog::IMAGE_THUMB),
                 "episode {} has its thumb",
                 e.number
             );
-            assert!(images.iter().any(|i| i.kind == catalog::IMAGE_STILL));
+            assert!(images.iter().any(|i| i.kind == moss_catalog::IMAGE_STILL));
         }
     }
     // Every still (a thumb and a still for each of the three episodes) is
@@ -2732,7 +2739,7 @@ async fn refresh_creates_a_row_for_every_listed_episode() {
         count_rows(
             &db,
             "SELECT COUNT(*) AS n FROM images WHERE owner_kind = ?",
-            catalog::OWNER_METADATA
+            moss_catalog::OWNER_METADATA
         )
         .await,
         6,
@@ -2742,7 +2749,7 @@ async fn refresh_creates_a_row_for_every_listed_episode() {
         count_rows(
             &db,
             "SELECT COUNT(*) AS n FROM images WHERE owner_kind = ?",
-            catalog::OWNER_EPISODE
+            moss_catalog::OWNER_EPISODE
         )
         .await,
         0,
@@ -2765,12 +2772,12 @@ async fn a_scanned_file_joins_the_listed_episode_row() {
     use moss_platform::db::dbtest;
     let server = super::fake::MediaServer::start().await;
     let db = dbtest::open_test_db().await;
-    let cat = Arc::new(catalog::Store::new(db.db().clone()));
-    let library = catalog::tests::show_library(&cat).await;
-    let series = catalog::tests::series(&cat, &library, "Rows", 2020).await;
+    let cat = Arc::new(moss_catalog::Store::new(db.db().clone()));
+    let library = moss_catalog::testing::show_library(&cat).await;
+    let series = moss_catalog::testing::series(&cat, &library, "Rows", 2020).await;
     let (service, _) = rows_service(&cat, rows_provider(&server.url, &[(1, &[1, 2])]), true);
     // Nothing is scanned yet; the refresh needs a season to start from.
-    catalog::tests::season(&cat, &series, 1).await;
+    moss_catalog::testing::season(&cat, &series, 1).await;
     refresh_series(&service, &series.id).await.expect("refresh");
     let s1 = cat.find_season(&series.id, 1).await.expect("season");
     let row = cat.find_episode(&s1.id, 2).await.expect("row");
@@ -2779,7 +2786,7 @@ async fn a_scanned_file_joins_the_listed_episode_row() {
 
     // The scan finds the episode by number and attaches the file.
     let found = cat.find_episode(&s1.id, 2).await.expect("found");
-    catalog::tests::episode_file(&cat, &library, &found, "two.mkv").await;
+    moss_catalog::testing::episode_file(&cat, &library, &found, "two.mkv").await;
     refresh_series(&service, &series.id).await.expect("again");
 
     let joined = cat.find_episode(&s1.id, 2).await.expect("joined");
@@ -2793,10 +2800,10 @@ async fn a_dropped_episode_goes_without_a_file_and_unmatches_with_one() {
     use moss_platform::db::dbtest;
     let server = super::fake::MediaServer::start().await;
     let db = dbtest::open_test_db().await;
-    let cat = Arc::new(catalog::Store::new(db.db().clone()));
-    let library = catalog::tests::show_library(&cat).await;
-    let series = catalog::tests::series(&cat, &library, "Rows", 2020).await;
-    catalog::tests::season(&cat, &series, 1).await;
+    let cat = Arc::new(moss_catalog::Store::new(db.db().clone()));
+    let library = moss_catalog::testing::show_library(&cat).await;
+    let series = moss_catalog::testing::series(&cat, &library, "Rows", 2020).await;
+    moss_catalog::testing::season(&cat, &series, 1).await;
     let (service, _) = rows_service(
         &cat,
         rows_provider(&server.url, &[(1, &[1, 2, 3]), (2, &[1])]),
@@ -2805,16 +2812,16 @@ async fn a_dropped_episode_goes_without_a_file_and_unmatches_with_one() {
     refresh_series(&service, &series.id).await.expect("refresh");
     let s1 = cat.find_season(&series.id, 1).await.expect("season");
     let with_file = cat.find_episode(&s1.id, 3).await.expect("e3");
-    catalog::tests::episode_file(&cat, &library, &with_file, "three.mkv").await;
+    moss_catalog::testing::episode_file(&cat, &library, &with_file, "three.mkv").await;
     let gone = cat.find_episode(&s1.id, 2).await.expect("e2");
     let gone_stills = cat
-        .list_art(catalog::OWNER_EPISODE, &gone.id)
+        .list_art(moss_catalog::OWNER_EPISODE, &gone.id)
         .await
         .expect("images");
     assert!(!gone_stills.is_empty());
     assert!(gone_stills
         .iter()
-        .all(|i| i.owner_kind == catalog::OWNER_METADATA));
+        .all(|i| i.owner_kind == moss_catalog::OWNER_METADATA));
 
     // The provider now lists only episode 1; season 2 is gone too.
     let (service, _) = rows_service(&cat, rows_provider(&server.url, &[(1, &[1])]), true);
@@ -2830,7 +2837,7 @@ async fn a_dropped_episode_goes_without_a_file_and_unmatches_with_one() {
     // The guide no longer lists it, so its guide row and stills went too.
     for image in &gone_stills {
         assert!(cat
-            .list_images(catalog::OWNER_METADATA, &image.owner_id)
+            .list_images(moss_catalog::OWNER_METADATA, &image.owner_id)
             .await
             .expect("images")
             .is_empty());
@@ -2846,10 +2853,10 @@ async fn a_provider_error_deletes_no_row() {
     use moss_platform::db::dbtest;
     let server = super::fake::MediaServer::start().await;
     let db = dbtest::open_test_db().await;
-    let cat = Arc::new(catalog::Store::new(db.db().clone()));
-    let library = catalog::tests::show_library(&cat).await;
-    let series = catalog::tests::series(&cat, &library, "Rows", 2020).await;
-    catalog::tests::season(&cat, &series, 1).await;
+    let cat = Arc::new(moss_catalog::Store::new(db.db().clone()));
+    let library = moss_catalog::testing::show_library(&cat).await;
+    let series = moss_catalog::testing::series(&cat, &library, "Rows", 2020).await;
+    moss_catalog::testing::season(&cat, &series, 1).await;
     let (service, _) = rows_service(&cat, rows_provider(&server.url, &[(1, &[1, 2])]), true);
     refresh_series(&service, &series.id).await.expect("refresh");
     let before = episode_rows(&cat, &series.id).await;
@@ -2869,14 +2876,14 @@ async fn off_creates_no_rows_and_switching_to_off_deletes_them() {
     use moss_platform::db::dbtest;
     let server = super::fake::MediaServer::start().await;
     let db = dbtest::open_test_db().await;
-    let cat = Arc::new(catalog::Store::new(db.db().clone()));
-    let library = catalog::tests::show_library(&cat).await;
+    let cat = Arc::new(moss_catalog::Store::new(db.db().clone()));
+    let library = moss_catalog::testing::show_library(&cat).await;
 
     // Off from the start: only the episode with a file has a row.
-    let series = catalog::tests::series(&cat, &library, "Rows", 2020).await;
-    let s1 = catalog::tests::season(&cat, &series, 1).await;
-    let owned = catalog::tests::episode(&cat, &s1, 1, "file one").await;
-    catalog::tests::episode_file(&cat, &library, &owned, "one.mkv").await;
+    let series = moss_catalog::testing::series(&cat, &library, "Rows", 2020).await;
+    let s1 = moss_catalog::testing::season(&cat, &series, 1).await;
+    let owned = moss_catalog::testing::episode(&cat, &s1, 1, "file one").await;
+    moss_catalog::testing::episode_file(&cat, &library, &owned, "one.mkv").await;
     let (service, live) = rows_service(
         &cat,
         rows_provider(&server.url, &[(1, &[1, 2]), (2, &[1])]),
@@ -2906,7 +2913,7 @@ async fn off_creates_no_rows_and_switching_to_off_deletes_them() {
         vec![(1, 1, true, "matched".to_string())]
     );
     assert!(cat
-        .list_images(catalog::OWNER_EPISODE, &missing)
+        .list_images(moss_catalog::OWNER_EPISODE, &missing)
         .await
         .expect("images")
         .is_empty());
@@ -2918,14 +2925,14 @@ async fn a_cached_title_keeps_its_stills_on_the_guide_rows() {
     use moss_platform::db::dbtest;
     let server = super::fake::MediaServer::start().await;
     let db = dbtest::open_test_db().await;
-    let cat = Arc::new(catalog::Store::new(db.db().clone()));
+    let cat = Arc::new(moss_catalog::Store::new(db.db().clone()));
     let (service, _) = rows_service(&cat, rows_provider(&server.url, &[(1, &[1, 2])]), true);
-    let mut title = catalog::TitleMetadata {
-        kind: catalog::TITLE_SERIES.to_string(),
+    let mut title = moss_catalog::TitleMetadata {
+        kind: moss_catalog::TITLE_SERIES.to_string(),
         provider: "tmdb".to_string(),
         provider_id: "88".to_string(),
         title: "Rows".to_string(),
-        ..catalog::TitleMetadata::default()
+        ..moss_catalog::TitleMetadata::default()
     };
     cat.upsert_title_metadata(&mut title).await.expect("title");
     service.want_title(&title.id, &token()).await.expect("want");
@@ -2933,7 +2940,7 @@ async fn a_cached_title_keeps_its_stills_on_the_guide_rows() {
         count_rows(
             &db,
             "SELECT COUNT(*) AS n FROM images WHERE owner_kind = ?",
-            catalog::OWNER_METADATA
+            moss_catalog::OWNER_METADATA
         )
         .await,
         4,
@@ -2947,7 +2954,7 @@ async fn a_cached_title_keeps_its_stills_on_the_guide_rows() {
 async fn cache_size_cap_deletes_the_least_recently_used_titles() {
     use moss_platform::db::dbtest;
     let db = dbtest::open_test_db().await;
-    let cat = Arc::new(catalog::Store::new(db.db().clone()));
+    let cat = Arc::new(moss_catalog::Store::new(db.db().clone()));
     let data_dir = tempfile::tempdir().expect("data dir").keep();
     let service = Service::new(
         Arc::clone(&cat) as Arc<dyn MetadataStore>,
@@ -2968,24 +2975,24 @@ async fn cache_size_cap_deletes_the_least_recently_used_titles() {
         let data_dir = data_dir.clone();
         let db = db.db().clone();
         async move {
-            let mut title = catalog::TitleMetadata {
-                kind: catalog::TITLE_SERIES.to_string(),
+            let mut title = moss_catalog::TitleMetadata {
+                kind: moss_catalog::TITLE_SERIES.to_string(),
                 provider: "tmdb".to_string(),
                 provider_id: name.to_string(),
                 title: name.to_string(),
                 detailed: true,
                 fetched_at: Timestamp(1),
-                ..catalog::TitleMetadata::default()
+                ..moss_catalog::TitleMetadata::default()
             };
             cat.upsert_title_metadata(&mut title).await.expect("title");
-            let mut guide = catalog::TitleMetadata {
-                kind: catalog::TITLE_EPISODE.to_string(),
+            let mut guide = moss_catalog::TitleMetadata {
+                kind: moss_catalog::TITLE_EPISODE.to_string(),
                 provider: "tmdb:guide".to_string(),
                 provider_id: format!("{name}-g"),
                 parent_id: title.id.clone(),
                 title: name.to_string(),
                 fetched_at: Timestamp(1),
-                ..catalog::TitleMetadata::default()
+                ..moss_catalog::TitleMetadata::default()
             };
             cat.upsert_title_metadata(&mut guide).await.expect("guide");
             let rel = format!("images/{name}.jpg");
@@ -3010,21 +3017,21 @@ async fn cache_size_cap_deletes_the_least_recently_used_titles() {
     let middle = add("middle", 20, 100).await;
     // A title a library holds is never deleted, whatever it costs.
     let held = add("held", 1, 100).await;
-    let mut library = catalog::Library {
+    let mut library = moss_catalog::Library {
         name: "Shows".into(),
-        kind: catalog::KIND_SHOWS.into(),
+        kind: moss_catalog::KIND_SHOWS.into(),
         root_path: "/media/shows".into(),
-        ..catalog::Library::default()
+        ..moss_catalog::Library::default()
     };
     cat.create_library(&mut library).await.expect("library");
-    let mut ser = catalog::Series {
+    let mut ser = moss_catalog::Series {
         library_id: library.id.clone(),
         title: "Held".into(),
         sort_title: "held".into(),
-        ..catalog::Series::default()
+        ..moss_catalog::Series::default()
     };
     cat.create_series(&mut ser).await.expect("series");
-    cat.link_metadata(catalog::OWNER_SERIES, &ser.id, &held.id, &[])
+    cat.link_metadata(moss_catalog::OWNER_SERIES, &ser.id, &held.id, &[])
         .await
         .expect("link");
 
@@ -3056,15 +3063,15 @@ async fn cache_size_cap_deletes_the_least_recently_used_titles() {
 
 /// Records the moves a refresh reports.
 #[derive(Default)]
-struct MoveSpy(std::sync::Mutex<Vec<Vec<catalog::EpisodeMove>>>);
+struct MoveSpy(std::sync::Mutex<Vec<Vec<moss_catalog::EpisodeMove>>>);
 
 #[async_trait::async_trait]
-impl catalog::RegroupHook for MoveSpy {
+impl moss_catalog::RegroupHook for MoveSpy {
     async fn regrouped(
         &self,
         _tx: &mut moss_platform::db::Tx,
         _series_id: &str,
-        moves: &[catalog::EpisodeMove],
+        moves: &[moss_catalog::EpisodeMove],
     ) -> std::result::Result<(), moss_platform::db::Error> {
         self.0.lock().unwrap().push(moves.to_vec());
         Ok(())
@@ -3075,22 +3082,22 @@ impl catalog::RegroupHook for MoveSpy {
 async fn switching_the_episode_order_moves_the_rows_and_keeps_them() {
     use moss_platform::db::dbtest;
     let db = dbtest::open_test_db().await;
-    let cat = Arc::new(catalog::Store::new(db.db().clone()));
-    let library = catalog::tests::show_library(&cat).await;
-    let series = catalog::tests::series(&cat, &library, "Folded", 2023).await;
+    let cat = Arc::new(moss_catalog::Store::new(db.db().clone()));
+    let library = moss_catalog::testing::show_library(&cat).await;
+    let series = moss_catalog::testing::series(&cat, &library, "Folded", 2023).await;
     // TMDB folds six episodes into season 1; TVDB airs them as 3 + 3. The
     // library holds season 1 only, E4 with a file.
-    let s1 = catalog::tests::season(&cat, &series, 1).await;
+    let s1 = moss_catalog::testing::season(&cat, &series, 1).await;
     let mut ids = Vec::new();
     for n in 1..=6 {
-        ids.push(catalog::tests::episode(&cat, &s1, n, "").await.id);
+        ids.push(moss_catalog::testing::episode(&cat, &s1, n, "").await.id);
     }
-    let e4 = catalog::tests::episode_file(
+    let e4 = moss_catalog::testing::episode_file(
         &cat,
         &library,
-        &catalog::Episode {
+        &moss_catalog::Episode {
             id: ids[3].clone(),
-            ..catalog::Episode::default()
+            ..moss_catalog::Episode::default()
         },
         "Folded/Season 01/Folded - S01E04.mkv",
     )
@@ -3137,7 +3144,7 @@ async fn switching_the_episode_order_moves_the_rows_and_keeps_them() {
     )
     .expect("service")
     .with_guide_provider(Arc::clone(&guide) as Arc<dyn super::GuideProvider>)
-    .with_regroup_hook(Arc::clone(&spy) as Arc<dyn catalog::RegroupHook>);
+    .with_regroup_hook(Arc::clone(&spy) as Arc<dyn moss_catalog::RegroupHook>);
 
     // (season, number, title) of each row, by id.
     let rows = || {
@@ -3235,7 +3242,7 @@ async fn switching_the_episode_order_moves_the_rows_and_keeps_them() {
     );
 }
 
-fn photo_service(cat: &Arc<catalog::Store>, data_dir: &std::path::Path) -> Service {
+fn photo_service(cat: &Arc<moss_catalog::Store>, data_dir: &std::path::Path) -> Service {
     Service::new(
         Arc::clone(cat) as Arc<dyn MetadataStore>,
         Vec::new(),
@@ -3248,8 +3255,8 @@ fn photo_service(cat: &Arc<catalog::Store>, data_dir: &std::path::Path) -> Servi
     .expect("service")
 }
 
-fn person_credit(id: &str, url: &str, character: &str) -> catalog::Credit {
-    catalog::Credit {
+fn person_credit(id: &str, url: &str, character: &str) -> moss_catalog::Credit {
+    moss_catalog::Credit {
         provider: "tmdb".into(),
         provider_id: id.into(),
         credit_id: format!("{id}-{character}"),
@@ -3257,16 +3264,16 @@ fn person_credit(id: &str, url: &str, character: &str) -> catalog::Credit {
         profile_url: url.into(),
         kind: "cast".into(),
         character: character.into(),
-        ..catalog::Credit::default()
+        ..moss_catalog::Credit::default()
     }
 }
 
-async fn profile_of(cat: &catalog::Store, person_id: &str) -> Option<catalog::Image> {
-    cat.list_images(catalog::OWNER_PERSON, person_id)
+async fn profile_of(cat: &moss_catalog::Store, person_id: &str) -> Option<moss_catalog::Image> {
+    cat.list_images(moss_catalog::OWNER_PERSON, person_id)
         .await
         .expect("images")
         .into_iter()
-        .find(|i| i.kind == catalog::IMAGE_PROFILE)
+        .find(|i| i.kind == moss_catalog::IMAGE_PROFILE)
 }
 
 #[tokio::test]
@@ -3274,7 +3281,7 @@ async fn credits_store_each_photo_once_and_drop_a_cleared_one() {
     use moss_platform::db::dbtest;
     let server = super::fake::MediaServer::start().await;
     let db = dbtest::open_test_db().await;
-    let cat = Arc::new(catalog::Store::new(db.db().clone()));
+    let cat = Arc::new(moss_catalog::Store::new(db.db().clone()));
     let dir = tempfile::tempdir().expect("data dir");
     let service = photo_service(&cat, dir.path());
     let photo = format!("{}/png?a", server.url);
@@ -3285,12 +3292,12 @@ async fn credits_store_each_photo_once_and_drop_a_cleared_one() {
         person_credit("2", "", "Other"),
     ];
     service
-        .store_credits(catalog::OWNER_MOVIE, "m1", "tmdb", &credits, &token())
+        .store_credits(moss_catalog::OWNER_MOVIE, "m1", "tmdb", &credits, &token())
         .await
         .expect("store");
     assert_eq!(server.hits(), 1, "a person credited twice is fetched once");
     let stored = cat
-        .list_credits(catalog::OWNER_MOVIE, "m1", "cast", 10)
+        .list_credits(moss_catalog::OWNER_MOVIE, "m1", "cast", 10)
         .await
         .expect("credits");
     let first = stored
@@ -3316,7 +3323,7 @@ async fn credits_store_each_photo_once_and_drop_a_cleared_one() {
 
     // The same source on another title is not fetched again.
     service
-        .store_credits(catalog::OWNER_MOVIE, "m2", "tmdb", &credits, &token())
+        .store_credits(moss_catalog::OWNER_MOVIE, "m2", "tmdb", &credits, &token())
         .await
         .expect("again");
     assert_eq!(server.hits(), 1, "an unchanged photo is not fetched again");
@@ -3325,7 +3332,7 @@ async fn credits_store_each_photo_once_and_drop_a_cleared_one() {
     let changed = format!("{}/poster", server.url);
     service
         .store_credits(
-            catalog::OWNER_MOVIE,
+            moss_catalog::OWNER_MOVIE,
             "m1",
             "tmdb",
             &[person_credit("1", &changed, "First")],
@@ -3346,7 +3353,7 @@ async fn credits_store_each_photo_once_and_drop_a_cleared_one() {
     let file = dir.path().join(&image.file_path);
     service
         .store_credits(
-            catalog::OWNER_MOVIE,
+            moss_catalog::OWNER_MOVIE,
             "m1",
             "tmdb",
             &[person_credit("1", "", "First")],
@@ -3357,7 +3364,7 @@ async fn credits_store_each_photo_once_and_drop_a_cleared_one() {
     assert!(profile_of(&cat, &first.person_id).await.is_none());
     assert!(!file.exists(), "the cleared photo's file is gone");
     let stored = cat
-        .list_credits(catalog::OWNER_MOVIE, "m1", "cast", 10)
+        .list_credits(moss_catalog::OWNER_MOVIE, "m1", "cast", 10)
         .await
         .expect("credits");
     assert!(!stored[0].has_photo);
@@ -3368,7 +3375,7 @@ async fn credit_photos_stop_on_cancel_and_survive_a_failed_download() {
     use moss_platform::db::dbtest;
     let server = super::fake::MediaServer::start().await;
     let db = dbtest::open_test_db().await;
-    let cat = Arc::new(catalog::Store::new(db.db().clone()));
+    let cat = Arc::new(moss_catalog::Store::new(db.db().clone()));
     let dir = tempfile::tempdir().expect("data dir");
     let service = photo_service(&cat, dir.path());
 
@@ -3376,7 +3383,7 @@ async fn credit_photos_stop_on_cancel_and_survive_a_failed_download() {
     cancel.cancel();
     let error = service
         .store_credits(
-            catalog::OWNER_MOVIE,
+            moss_catalog::OWNER_MOVIE,
             "m1",
             "tmdb",
             &[person_credit("1", &format!("{}/png", server.url), "A")],
@@ -3387,7 +3394,7 @@ async fn credit_photos_stop_on_cancel_and_survive_a_failed_download() {
     assert!(error.is_canceled(), "{error}");
     assert_eq!(server.hits(), 0);
     let stored = cat
-        .list_credits(catalog::OWNER_MOVIE, "m1", "cast", 10)
+        .list_credits(moss_catalog::OWNER_MOVIE, "m1", "cast", 10)
         .await
         .expect("credits");
     assert_eq!(stored.len(), 1, "the credits are stored before the photos");
@@ -3395,7 +3402,7 @@ async fn credit_photos_stop_on_cancel_and_survive_a_failed_download() {
     // A failed download is logged; the credits and the next person go on.
     service
         .store_credits(
-            catalog::OWNER_MOVIE,
+            moss_catalog::OWNER_MOVIE,
             "m1",
             "tmdb",
             &[
@@ -3407,7 +3414,7 @@ async fn credit_photos_stop_on_cancel_and_survive_a_failed_download() {
         .await
         .expect("a failed download does not fail the refresh");
     let stored = cat
-        .list_credits(catalog::OWNER_MOVIE, "m1", "cast", 10)
+        .list_credits(moss_catalog::OWNER_MOVIE, "m1", "cast", 10)
         .await
         .expect("credits");
     let photos: Vec<(String, bool)> = stored
@@ -3425,12 +3432,12 @@ async fn series_refresh_stores_series_and_episode_credit_photos() {
     use moss_platform::db::dbtest;
     let server = super::fake::MediaServer::start().await;
     let db = dbtest::open_test_db().await;
-    let cat = Arc::new(catalog::Store::new(db.db().clone()));
-    let library = catalog::tests::show_library(&cat).await;
-    let series = catalog::tests::series(&cat, &library, "Rows", 2020).await;
-    let s1 = catalog::tests::season(&cat, &series, 1).await;
-    let owned = catalog::tests::episode(&cat, &s1, 1, "file one").await;
-    catalog::tests::episode_file(&cat, &library, &owned, "one.mkv").await;
+    let cat = Arc::new(moss_catalog::Store::new(db.db().clone()));
+    let library = moss_catalog::testing::show_library(&cat).await;
+    let series = moss_catalog::testing::series(&cat, &library, "Rows", 2020).await;
+    let s1 = moss_catalog::testing::season(&cat, &series, 1).await;
+    let owned = moss_catalog::testing::episode(&cat, &s1, 1, "file one").await;
+    moss_catalog::testing::episode_file(&cat, &library, &owned, "one.mkv").await;
 
     let mut p = rows_provider(&server.url, &[(1, &[1])]);
     let lead = person_credit("lead", &format!("{}/png?lead", server.url), "Lead");
@@ -3445,12 +3452,12 @@ async fn series_refresh_stores_series_and_episode_credit_photos() {
     refresh_series(&service, &series.id).await.expect("refresh");
 
     let cast = cat
-        .list_credits(catalog::OWNER_SERIES, &series.id, "cast", 10)
+        .list_credits(moss_catalog::OWNER_SERIES, &series.id, "cast", 10)
         .await
         .expect("series credits");
     assert!(cast[0].has_photo, "the series credit has its photo");
     let crew = cat
-        .list_credits(catalog::OWNER_EPISODE, &owned.id, "crew", 10)
+        .list_credits(moss_catalog::OWNER_EPISODE, &owned.id, "crew", 10)
         .await
         .expect("episode credits");
     assert!(crew[0].has_photo, "the episode credit has its photo");

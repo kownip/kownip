@@ -9,9 +9,9 @@ use serde::{Deserialize, Serialize};
 use super::probe::probe_task;
 use super::shows::ShowIndex;
 use super::{add_failures, FileError, Owner, Progress, Result as ScanResult, Scanner};
-use crate::catalog::parse::is_video_file;
-use crate::catalog::{self, Library, VideoFile};
 use crate::metadata::TitleRef;
+use moss_catalog::parse::is_video_file;
+use moss_catalog::{Library, VideoFile};
 use moss_platform::tasks::{self, NewTask, Priority, Runtime, Task, TaskFailure};
 use moss_platform::timestamp::Timestamp;
 use moss_vodengine::storage::local::{is_legacy_of, version_of};
@@ -68,16 +68,16 @@ pub(crate) async fn walk(
 ) -> std::result::Result<(), TaskFailure> {
     let lib = match scanner.store.get_library(&task.key).await {
         Ok(lib) => lib,
-        Err(catalog::Error::NotFound) => {
+        Err(moss_catalog::Error::NotFound) => {
             return Err(TaskFailure::fatal(format!(
                 "scan: {}",
-                catalog::Error::NotFound
+                moss_catalog::Error::NotFound
             )))
         }
         Err(e) => return Err(TaskFailure::plain(format!("scan: {e}"))),
     };
     match lib.kind.as_str() {
-        catalog::KIND_MOVIES | catalog::KIND_SHOWS => {}
+        moss_catalog::KIND_MOVIES | moss_catalog::KIND_SHOWS => {}
         _ => {
             return Err(TaskFailure::fatal(format!(
                 "scan: library {:?} is {:?}, only movies and shows libraries are supported",
@@ -130,7 +130,7 @@ pub(crate) async fn walk(
         movie_merges: scanner.store.merge_count(),
         created: Vec::new(),
     };
-    if lib.kind == catalog::KIND_SHOWS {
+    if lib.kind == moss_catalog::KIND_SHOWS {
         walker.show = Some(ShowIndex::new(
             std::sync::Arc::clone(&scanner.store),
             &lib.id,
@@ -208,7 +208,7 @@ pub(crate) async fn walk(
     // detection plans on it.
     scanner
         .store
-        .db
+        .db()
         .announce(vec![moss_platform::changes::Change::scanned(
             lib.id.as_str(),
         )]);
@@ -273,7 +273,7 @@ impl Walker<'_> {
     /// Whether entry `name` of directory `rel` is excluded from the scan.
     fn skipped(&self, rel: &str, name: &str) -> bool {
         !self.excluded.is_empty()
-            && super::under_any(&crate::catalog::parse::path_join(rel, name), &self.excluded)
+            && super::under_any(&moss_catalog::parse::path_join(rel, name), &self.excluded)
     }
 
     fn report(&self, progress: Progress) {
@@ -375,7 +375,7 @@ impl Walker<'_> {
             .map(|e| e.name.clone())
             .collect();
         for name in dirs {
-            let child = crate::catalog::parse::path_join(rel, &name);
+            let child = moss_catalog::parse::path_join(rel, &name);
             Box::pin(self.dir(&child)).await?;
         }
         Ok(())
@@ -385,7 +385,7 @@ impl Walker<'_> {
     async fn files(&mut self, dir: &str, names: &[String]) -> std::result::Result<(), TaskFailure> {
         let rels: Vec<String> = names
             .iter()
-            .map(|name| crate::catalog::parse::path_join(dir, name))
+            .map(|name| moss_catalog::parse::path_join(dir, name))
             .collect();
         let found = stat_files(&self.lib.root_path, &rels).await;
 
@@ -569,28 +569,28 @@ impl Walker<'_> {
                 .map_err(|e| TaskFailure::plain(format!("scan: {e}")))?;
             for id in show.created.drain(..) {
                 self.created.push(TitleRef {
-                    kind: catalog::OWNER_SERIES.to_string(),
+                    kind: moss_catalog::OWNER_SERIES.to_string(),
                     id,
                 });
             }
             return Ok(owner);
         }
-        let parsed = crate::catalog::parse::parse_movie(rel);
+        let parsed = moss_catalog::parse::parse_movie(rel);
         let id = self.movie_for(parsed, rel).await?;
         Ok(Some(Owner {
-            kind: catalog::OWNER_MOVIE.to_string(),
+            kind: moss_catalog::OWNER_MOVIE.to_string(),
             id,
-            edition: crate::catalog::parse::parse_movie(rel).edition,
+            edition: moss_catalog::parse::parse_movie(rel).edition,
         }))
     }
 
     /// The movie of the file at `rel`: the one its folder resolved to
     /// earlier in this scan, else the one its import mark names (the title
     /// the import was for, whatever the folder is called), else the one its
-    /// folder title names ([`catalog::Store::find_movie`]), else a new one.
+    /// folder title names ([`moss_catalog::Store::find_movie`]), else a new one.
     async fn movie_for(
         &mut self,
-        parsed: crate::catalog::parse::ParsedMovie,
+        parsed: moss_catalog::parse::ParsedMovie,
         rel: &str,
     ) -> std::result::Result<String, TaskFailure> {
         let key = parsed.key();
@@ -619,13 +619,13 @@ impl Walker<'_> {
             .await
         {
             Ok(movie) => movie,
-            Err(catalog::Error::NotFound) => {
-                let mut movie = catalog::Movie {
+            Err(moss_catalog::Error::NotFound) => {
+                let mut movie = moss_catalog::Movie {
                     library_id: self.lib.id.clone(),
                     title: parsed.title.clone(),
-                    sort_title: crate::catalog::parse::sort_title(&parsed.title),
+                    sort_title: moss_catalog::parse::sort_title(&parsed.title),
                     year: parsed.year,
-                    ..catalog::Movie::default()
+                    ..moss_catalog::Movie::default()
                 };
                 self.scanner
                     .store
@@ -633,7 +633,7 @@ impl Walker<'_> {
                     .await
                     .map_err(|e| TaskFailure::plain(format!("scan: {e}")))?;
                 self.created.push(TitleRef {
-                    kind: catalog::OWNER_MOVIE.to_string(),
+                    kind: moss_catalog::OWNER_MOVIE.to_string(),
                     id: movie.id.clone(),
                 });
                 movie

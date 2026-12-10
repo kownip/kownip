@@ -7,20 +7,20 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use crate::catalog::{self, VideoFile};
 use crate::playback::start;
+use moss_catalog::VideoFile;
 use moss_vodengine::storage::stream::{self, Marker, Opener, Unavailable};
 
 /// Checks markers through the app's opener.
 pub struct StreamSources {
-    store: Arc<catalog::Store>,
+    store: Arc<moss_catalog::Store>,
     opener: Option<Arc<dyn Opener>>,
 }
 
 impl StreamSources {
     /// Checks the files of `store`'s libraries; with no opener an on-demand
     /// file's engine is stopped.
-    pub fn new(store: Arc<catalog::Store>) -> StreamSources {
+    pub fn new(store: Arc<moss_catalog::Store>) -> StreamSources {
         StreamSources {
             store,
             opener: None,
@@ -70,8 +70,8 @@ mod tests {
     use std::sync::Mutex;
 
     use super::*;
-    use crate::catalog::{Library, KIND_MOVIES};
     use crate::playback::start::Sources as _;
+    use moss_catalog::{Library, KIND_MOVIES};
     use moss_platform::db::dbtest;
     use moss_vodengine::storage::stream::{OpenError, Stream};
 
@@ -99,14 +99,14 @@ mod tests {
 
     struct Env {
         _db: dbtest::TestDb,
-        store: Arc<catalog::Store>,
+        store: Arc<moss_catalog::Store>,
         library: Library,
         root: tempfile::TempDir,
     }
 
     async fn env() -> Env {
         let db = dbtest::open_test_db().await;
-        let store = Arc::new(catalog::Store::new(db.db().clone()));
+        let store = Arc::new(moss_catalog::Store::new(db.db().clone()));
         let root = tempfile::tempdir().unwrap();
         let mut library = Library {
             name: "Films".into(),

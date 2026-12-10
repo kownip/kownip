@@ -378,7 +378,7 @@ fn routes_serve_logs_files_and_reports() {
         let (svc, _db) = service(dir.path(), handle).await;
         let mut mux = moss_platform::api::Mux::new();
         super::http::Handler::new(Arc::new(svc)).routes(&mut mux);
-        let router = crate::catalog::tests::with_users(mux.router());
+        let router = moss_catalog::testing::with_users(mux.router());
 
         let page = call(&router, "/api/v1/admin/logs?limit=1").await;
         assert_eq!(page.status, ::http::StatusCode::OK, "{}", page.raw);

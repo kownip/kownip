@@ -14,7 +14,7 @@ use super::resources::{
     Memory, MemoryStats, NoMemory, Resources,
 };
 use crate::admin::jobsapi::{JobJson, TaskCounts};
-use crate::catalog::{Library, LibraryCounts};
+use moss_catalog::{Library, LibraryCounts};
 use moss_platform::tasks::to_raw;
 use moss_platform::timestamp::Timestamp;
 

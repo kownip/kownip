@@ -258,11 +258,11 @@ impl Env {
             self.libraries
                 .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
         ));
-        let mut library = crate::catalog::Library {
+        let mut library = moss_catalog::Library {
             name: name.to_string(),
             kind: kind.to_string(),
             root_path: root.to_string_lossy().into_owned(),
-            ..crate::catalog::Library::default()
+            ..moss_catalog::Library::default()
         };
         self.app
             .store
@@ -848,24 +848,24 @@ async fn signin_posters_take_a_width() {
     let rel = "images/signin/poster.jpg";
     let path = std::path::Path::new(&env.app.config.data_dir).join(rel);
     std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
-    std::fs::write(&path, crate::catalog::image_sizes::tests::jpeg(1000, 1500)).expect("write");
+    std::fs::write(&path, moss_catalog::image_sizes::testing::jpeg(1000, 1500)).expect("write");
     for n in 0..3 {
         let movie =
-            crate::catalog::tests::movie(&env.app.store, &library, &format!("Film {n}"), 2000 + n)
+            moss_catalog::testing::movie(&env.app.store, &library, &format!("Film {n}"), 2000 + n)
                 .await;
-        let image = crate::catalog::Image {
-            owner_kind: crate::catalog::OWNER_MOVIE.to_string(),
+        let image = moss_catalog::Image {
+            owner_kind: moss_catalog::OWNER_MOVIE.to_string(),
             owner_id: movie.id.clone(),
-            kind: crate::catalog::IMAGE_POSTER.to_string(),
+            kind: moss_catalog::IMAGE_POSTER.to_string(),
             file_path: rel.to_string(),
-            ..crate::catalog::Image::default()
+            ..moss_catalog::Image::default()
         };
         env.app
             .store
             .replace_images(
-                crate::catalog::OWNER_MOVIE,
+                moss_catalog::OWNER_MOVIE,
                 &movie.id,
-                crate::catalog::IMAGE_POSTER,
+                moss_catalog::IMAGE_POSTER,
                 &[image],
             )
             .await
@@ -1819,12 +1819,12 @@ async fn contract_job_routes_match_the_spec() {
 
 /// A film guide row for requests.
 async fn film_title(env: &Env, provider_id: &str) -> String {
-    let mut title = crate::catalog::TitleMetadata {
+    let mut title = moss_catalog::TitleMetadata {
         kind: "movie".into(),
         provider: "tmdb".into(),
         provider_id: provider_id.into(),
         title: "Asked Film".into(),
-        ..crate::catalog::TitleMetadata::default()
+        ..moss_catalog::TitleMetadata::default()
     };
     env.app
         .store

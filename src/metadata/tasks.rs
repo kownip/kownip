@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 use super::{ChangesProvider, Error, Outcome, Result, Service};
-use crate::catalog::{self, Library};
+use moss_catalog::Library;
 use moss_platform::schedule::{Schedule, ServerZone};
 use moss_platform::tasks::{
     self, Clock, JobSpec, Kind, NewTask, Priority, Runtime, Scheduler, Task, TaskFailure,
@@ -234,7 +234,7 @@ fn classify(error: Error, rt: &Runtime) -> TaskFailure {
 /// Names a title by owner kind and id.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TitleRef {
-    /// [`catalog::OWNER_MOVIE`] or [`catalog::OWNER_SERIES`].
+    /// [`moss_catalog::OWNER_MOVIE`] or [`moss_catalog::OWNER_SERIES`].
     pub kind: String,
     /// The movie's or series' id.
     pub id: String,
@@ -244,8 +244,8 @@ impl TitleRef {
     /// The task that refreshes this title.
     fn task(&self) -> Result<NewTask> {
         match self.kind.as_str() {
-            catalog::OWNER_MOVIE => Ok(NewTask::new(KIND_MOVIE, &self.id)),
-            catalog::OWNER_SERIES => Ok(NewTask::new(KIND_SERIES, &self.id)),
+            moss_catalog::OWNER_MOVIE => Ok(NewTask::new(KIND_MOVIE, &self.id)),
+            moss_catalog::OWNER_SERIES => Ok(NewTask::new(KIND_SERIES, &self.id)),
             other => Err(Error::message(format!(
                 "metadata: unknown owner kind {other:?}"
             ))),
@@ -297,7 +297,7 @@ pub async fn hand_off(
         tasks,
     )
     .await
-    .map_err(|e| Error::Catalog(catalog::Error::Message(format!("metadata: {e}"))))?;
+    .map_err(|e| Error::Catalog(moss_catalog::Error::Message(format!("metadata: {e}"))))?;
     Ok(titles.len())
 }
 
@@ -317,7 +317,7 @@ impl Tasks {
             .await
             .map_err(|e| Error::Catalog(e).context("metadata: get library"))?;
         let mut refs = Vec::new();
-        if lib.kind == catalog::KIND_SHOWS {
+        if lib.kind == moss_catalog::KIND_SHOWS {
             let series = self
                 .svc
                 .store
@@ -325,9 +325,9 @@ impl Tasks {
                 .await
                 .map_err(|e| Error::Catalog(e).context("metadata: list series"))?;
             for show in series {
-                if show.match_status != catalog::MATCH_MANUAL {
+                if show.match_status != moss_catalog::MATCH_MANUAL {
                     refs.push(TitleRef {
-                        kind: catalog::OWNER_SERIES.to_string(),
+                        kind: moss_catalog::OWNER_SERIES.to_string(),
                         id: show.id,
                     });
                 }
@@ -340,9 +340,9 @@ impl Tasks {
                 .await
                 .map_err(|e| Error::Catalog(e).context("metadata: list movies"))?;
             for movie in movies {
-                if movie.match_status != catalog::MATCH_MANUAL {
+                if movie.match_status != moss_catalog::MATCH_MANUAL {
                     refs.push(TitleRef {
-                        kind: catalog::OWNER_MOVIE.to_string(),
+                        kind: moss_catalog::OWNER_MOVIE.to_string(),
                         id: movie.id,
                     });
                 }
@@ -638,8 +638,10 @@ impl Tasks {
         }
 
         let mut refs: Vec<TitleRef> = Vec::new();
-        let fetches: [(&str, bool); 2] =
-            [(catalog::OWNER_MOVIE, false), (catalog::OWNER_SERIES, true)];
+        let fetches: [(&str, bool); 2] = [
+            (moss_catalog::OWNER_MOVIE, false),
+            (moss_catalog::OWNER_SERIES, true),
+        ];
         for (owner_kind, series) in fetches {
             let ids = super::task_traffic(async {
                 if series {
@@ -668,7 +670,7 @@ impl Tasks {
                         kind: owner_kind.to_string(),
                         id: owner,
                     }),
-                    Err(catalog::Error::NotFound) => continue,
+                    Err(moss_catalog::Error::NotFound) => continue,
                     Err(e) => return Err(TaskFailure::plain(e.to_string())),
                 }
             }
@@ -699,5 +701,5 @@ impl Tasks {
 }
 
 fn tasks_error(error: tasks::Error) -> Error {
-    Error::Catalog(catalog::Error::Message(format!("metadata: {error}")))
+    Error::Catalog(moss_catalog::Error::Message(format!("metadata: {error}")))
 }

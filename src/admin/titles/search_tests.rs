@@ -14,12 +14,12 @@ use crate::acquisition::clients::model::{ClientSettings, IndexerSettings};
 use crate::acquisition::clients::store::Store as AcqStore;
 use crate::acquisition::quality::Store as QualityStore;
 use crate::acquisition::titles::{OutcomeKind, Starter, TitleKind, TitleSearch};
-use crate::catalog::history;
-use crate::catalog::{
+use crate::indexer::Query;
+use moss_catalog::history;
+use moss_catalog::{
     Episode, Library, Movie, Season, Series, VideoFile, KIND_MOVIES, KIND_SHOWS, OWNER_EPISODE,
     OWNER_MOVIE, TITLE_MOVIE, TITLE_SERIES,
 };
-use crate::indexer::Query;
 use moss_mock::http::{ok, FakeHttp, Seen};
 use moss_platform::db::dbtest;
 use moss_platform::identity::{with_user, User};
@@ -107,7 +107,7 @@ fn profile(name: &str, qualities: &[&str], cutoff: usize, upgrades: bool) -> Pro
 
 struct Env {
     app: axum::Router,
-    catalog: Arc<crate::catalog::Store>,
+    catalog: Arc<moss_catalog::Store>,
     search: Arc<TitleSearch>,
     quality: QualityStore,
     acq: AcqStore,
@@ -123,7 +123,7 @@ async fn env() -> Env {
     let db = dbtest::open_test_db().await;
     let feed: Arc<Mutex<Feed>> = Arc::default();
     let fake = FakeHttp::start(responder(Arc::clone(&feed))).await;
-    let catalog = Arc::new(crate::catalog::Store::new(db.db().clone()));
+    let catalog = Arc::new(moss_catalog::Store::new(db.db().clone()));
     let quality = QualityStore::new(db.db().clone());
     // "A" sorts first by name, so it is the fallback profile; "HD" is the
     // one a test makes the library default.

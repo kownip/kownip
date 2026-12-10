@@ -5,7 +5,6 @@ use super::http::OwnerLibraries;
 use super::items::{Items, Summary};
 use super::thresholds::Thresholds;
 use super::{Entry, KIND_EPISODE, KIND_MOVIE};
-use crate::catalog;
 use crate::playback::NextLookup;
 use moss_platform::identity;
 
@@ -34,7 +33,7 @@ pub struct Viewer<'a> {
 pub struct LibraryError {
     pub kind: String,
     pub id: String,
-    pub source: catalog::Error,
+    pub source: moss_catalog::Error,
 }
 
 /// Whether an item of `kind` is in a library `visible` allows; a missing
@@ -50,7 +49,7 @@ pub async fn can_see(
     };
     match owners.owner_library_id(kind, id).await {
         Ok(library_id) => Ok(visible(&library_id)),
-        Err(catalog::Error::NotFound) => Ok(false),
+        Err(moss_catalog::Error::NotFound) => Ok(false),
         Err(source) => Err(LibraryError {
             kind: kind.to_string(),
             id: id.to_string(),
@@ -102,7 +101,7 @@ pub async fn continue_row(
         }
         let summary = match items.summary(&entry.owner_kind, &entry.owner_id).await {
             Ok(summary) => summary,
-            Err(catalog::Error::NotFound) => continue,
+            Err(moss_catalog::Error::NotFound) => continue,
             Err(e) => {
                 tracing::warn!(item_id = %entry.owner_id, owner_kind = %entry.owner_kind, error = %e, "progress: continue-watching: load item");
                 continue;

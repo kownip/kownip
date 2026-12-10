@@ -37,7 +37,6 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use thiserror::Error;
 
-use crate::catalog;
 use moss_platform::timestamp::Timestamp;
 
 pub use images::{CleanStats, StillDownloads};
@@ -79,7 +78,7 @@ pub enum Error {
     Unavailable(String),
     /// The catalog failed.
     #[error(transparent)]
-    Catalog(#[from] catalog::Error),
+    Catalog(#[from] moss_catalog::Error),
     /// The refresh was cancelled. Go's `context.Canceled`; a refresh that had
     /// already written some changes reports it together with `Matched`.
     #[error("context canceled")]
@@ -103,7 +102,7 @@ impl Error {
     /// Whether this is Go's `metadata.ErrNotFound` after wrapping.
     pub fn is_not_found(&self) -> bool {
         matches!(self, Error::NotFound(_))
-            || matches!(self, Error::Catalog(catalog::Error::NotFound))
+            || matches!(self, Error::Catalog(moss_catalog::Error::NotFound))
     }
 
     /// Whether this is Go's `metadata.ErrNotConfigured`.
@@ -129,8 +128,8 @@ impl Error {
             Error::NotConfigured => Error::Message(message),
             Error::Unavailable(_) => Error::Unavailable(message),
             Error::Canceled => Error::Canceled,
-            Error::Catalog(catalog::Error::NotFound) => Error::NotFound(message),
-            Error::Catalog(e) => Error::Catalog(catalog::Error::Message(format!("{e}"))),
+            Error::Catalog(moss_catalog::Error::NotFound) => Error::NotFound(message),
+            Error::Catalog(e) => Error::Catalog(moss_catalog::Error::Message(format!("{e}"))),
             Error::Message(_) => Error::Message(message),
         }
     }
@@ -293,7 +292,7 @@ pub trait SeasonGroupsProvider: Send + Sync {
         &self,
         series_id: &str,
         listed: i64,
-    ) -> Result<Option<Vec<catalog::GuideSeason>>>;
+    ) -> Result<Option<Vec<moss_catalog::GuideSeason>>>;
 }
 
 /// A source of a series' seasons and episodes in aired order, keyed by that
@@ -304,7 +303,7 @@ pub trait GuideProvider: Send + Sync {
     fn name(&self) -> &str;
 
     /// Every season (specials as 0) with its episodes, or [`Error::NotFound`].
-    async fn guide(&self, external_id: &str) -> Result<Vec<catalog::GuideSeason>>;
+    async fn guide(&self, external_id: &str) -> Result<Vec<moss_catalog::GuideSeason>>;
 }
 
 /// Fetches complete credits for a single episode.
@@ -316,7 +315,7 @@ pub trait EpisodeCreditsProvider: Send + Sync {
         series_id: &str,
         season: i64,
         episode: i64,
-    ) -> Result<Vec<catalog::Credit>>;
+    ) -> Result<Vec<moss_catalog::Credit>>;
 }
 
 /// Describes what to look for, as parsed from a file or folder name.
@@ -363,7 +362,7 @@ pub trait PosterResolver: Send + Sync {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct MovieInfo {
     /// `None` when the provider did not supply credits.
-    pub credits: Option<Vec<catalog::Credit>>,
+    pub credits: Option<Vec<moss_catalog::Credit>>,
     /// The provider's name.
     pub provider: String,
     /// The movie's id at that provider.
@@ -485,7 +484,7 @@ pub struct ImageRef {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SeriesInfo {
     /// `None` when the provider did not supply credits.
-    pub credits: Option<Vec<catalog::Credit>>,
+    pub credits: Option<Vec<moss_catalog::Credit>>,
     /// The provider's name.
     pub provider: String,
     /// The series' id at that provider.
@@ -548,7 +547,7 @@ pub struct SeriesInfo {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SeasonInfo {
     /// `None` when the provider did not supply credits.
-    pub credits: Option<Vec<catalog::Credit>>,
+    pub credits: Option<Vec<moss_catalog::Credit>>,
     /// The provider's name.
     pub provider: String,
     /// The series' id at that provider.

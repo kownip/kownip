@@ -21,10 +21,10 @@ use crate::admin::metricshistory::{self, Ring, Sampler};
 use crate::admin::settings::{
     self, service::Applier, service::Service as Settings, workdir::LibraryRoots,
 };
-use crate::catalog::Store;
 use crate::metadata;
 use crate::metadata::tmdb;
 use moss_accounts::{access, preferences, users};
+use moss_catalog::Store;
 use moss_platform::background::Background;
 use moss_platform::changes;
 use moss_platform::config::{self, Config, SettingValue};
@@ -114,7 +114,7 @@ pub(crate) struct EngineInvalidator {
     pub(crate) engine: Arc<dyn moss_vodengine::Engine>,
 }
 
-impl crate::catalog::libraries::Invalidator for EngineInvalidator {
+impl moss_catalog::libraries::Invalidator for EngineInvalidator {
     fn invalidate<'a>(
         &'a self,
         id: &'a str,
@@ -400,7 +400,7 @@ impl App {
             &split_list(&cfg.search_alias_countries),
         );
         catalog.set_indexer(Some(
-            Arc::clone(&search_index) as Arc<dyn crate::catalog::Indexer>
+            Arc::clone(&search_index) as Arc<dyn moss_catalog::Indexer>
         ));
         let store = Arc::new(catalog);
 
@@ -1102,7 +1102,7 @@ impl App {
                 Box::pin(async move {
                     match scans.start(&library, &user).await {
                         Ok(started) => Ok(vec![started]),
-                        Err(crate::catalog::Error::NotFound) => Err(RunError::Unknown),
+                        Err(moss_catalog::Error::NotFound) => Err(RunError::Unknown),
                         Err(e) => Err(RunError::failed(e)),
                     }
                 })
@@ -1645,7 +1645,7 @@ impl App {
     }
 }
 
-impl crate::catalog::libraries::Busy for App {
+impl moss_catalog::libraries::Busy for App {
     fn busy<'a>(
         &'a self,
         library_id: &'a str,

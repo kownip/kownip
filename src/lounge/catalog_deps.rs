@@ -5,13 +5,13 @@ use std::sync::Arc;
 use async_trait::async_trait;
 
 use super::deps::{Deps, ItemFile};
-use crate::catalog::{self, VideoFile};
 use crate::playback::start::{choose_file, Items, Prober};
 use moss_accounts::access;
+use moss_catalog::VideoFile;
 
 /// What a room asks of the rest of moss, answered from the catalog.
 pub struct CatalogDeps {
-    store: Arc<catalog::Store>,
+    store: Arc<moss_catalog::Store>,
     access: Arc<access::Service>,
     prober: Arc<dyn Prober>,
 }
@@ -20,7 +20,7 @@ impl CatalogDeps {
     /// Deps over `store` and `access`; `prober` measures files the scan has
     /// not reached yet.
     pub fn new(
-        store: Arc<catalog::Store>,
+        store: Arc<moss_catalog::Store>,
         access: Arc<access::Service>,
         prober: Arc<dyn Prober>,
     ) -> CatalogDeps {

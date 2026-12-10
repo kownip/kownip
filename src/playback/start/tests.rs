@@ -14,7 +14,6 @@ use serde_json::Value;
 use tower::ServiceExt as _;
 
 use super::*;
-use crate::catalog;
 use crate::playback::selection::UnavailableTrack;
 use crate::playback::signedlink;
 use crate::playback::NextEpisode;
@@ -89,7 +88,7 @@ pub(crate) struct FakeItems {
 
 #[async_trait]
 impl Items for FakeItems {
-    async fn item_files(&self, id: &str) -> catalog::Result<ItemFiles> {
+    async fn item_files(&self, id: &str) -> moss_catalog::Result<ItemFiles> {
         if let Some(files) = self.files.get(id) {
             return Ok(ItemFiles {
                 owner_kind: OWNER_MOVIE.to_string(),
@@ -106,10 +105,10 @@ impl Items for FakeItems {
                 info: self.info.get(id).cloned().unwrap_or_default(),
             });
         }
-        Err(catalog::Error::NotFound)
+        Err(moss_catalog::Error::NotFound)
     }
 
-    async fn next_episode(&self, episode_id: &str) -> catalog::Result<NextLookup> {
+    async fn next_episode(&self, episode_id: &str) -> moss_catalog::Result<NextLookup> {
         Ok(self.next.get(episode_id).cloned().into())
     }
 }
@@ -239,7 +238,7 @@ impl FakeAdmission {
 #[derive(Default)]
 pub(crate) struct FakeProber {
     pub(crate) file: Option<VideoFile>,
-    pub(crate) err: Option<catalog::Error>,
+    pub(crate) err: Option<moss_catalog::Error>,
     pub(crate) block: bool,
     pub(crate) calls: Mutex<Vec<String>>,
     pub(crate) hand_offs: Mutex<Vec<(String, Duration)>>,
@@ -247,17 +246,19 @@ pub(crate) struct FakeProber {
 
 #[async_trait]
 impl Prober for FakeProber {
-    async fn probe_now(&self, file_id: &str) -> catalog::Result<VideoFile> {
+    async fn probe_now(&self, file_id: &str) -> moss_catalog::Result<VideoFile> {
         self.calls.lock().expect("calls").push(file_id.to_string());
         if self.block {
             // Wait out the handler's timeout instead of answering.
             std::future::pending::<()>().await;
         }
         match &self.err {
-            Some(catalog::Error::SourceUnavailable(why)) => {
-                Err(catalog::Error::SourceUnavailable(*why))
+            Some(moss_catalog::Error::SourceUnavailable(why)) => {
+                Err(moss_catalog::Error::SourceUnavailable(*why))
             }
-            Some(_) => Err(catalog::Error::Message("moov atom not found".to_string())),
+            Some(_) => Err(moss_catalog::Error::Message(
+                "moov atom not found".to_string(),
+            )),
             None => Ok(self.file.clone().unwrap_or_default()),
         }
     }
@@ -750,7 +751,9 @@ async fn probed_file_is_not_probed_again() {
 #[tokio::test]
 async fn probe_failed_every_attempt() {
     let prober = Arc::new(FakeProber {
-        err: Some(catalog::Error::Message("moov atom not found".to_string())),
+        err: Some(moss_catalog::Error::Message(
+            "moov atom not found".to_string(),
+        )),
         ..FakeProber::default()
     });
     let handler = handler(
@@ -2839,18 +2842,18 @@ async fn start_asks_the_engine_once() {
 /// (docs/rust-port-step11-plan.md, P2).
 #[tokio::test]
 async fn a_start_holds_one_connection_per_section() {
-    use crate::catalog::tests::{episode, file_of, season, series, show_library};
+    use moss_catalog::testing::{episode, file_of, season, series, show_library};
     use moss_platform::db::dbtest;
 
     let db = dbtest::open_test_db().await;
-    let store = Arc::new(crate::catalog::Store::new(db.db().clone()));
+    let store = Arc::new(moss_catalog::Store::new(db.db().clone()));
     let library = show_library(&store).await;
     let series = series(&store, &library, "Delta", 2000).await;
     let season = season(&store, &series, 1).await;
     let pilot = episode(&store, &season, 1, "Pilot").await;
     let mut file = file_of(
         &store,
-        crate::catalog::OWNER_EPISODE,
+        moss_catalog::OWNER_EPISODE,
         &pilot.id,
         &library,
         "pilot.mkv",
@@ -2867,7 +2870,7 @@ async fn a_start_holds_one_connection_per_section() {
     let later = episode(&store, &season, 2, "Next").await;
     let mut later_file = file_of(
         &store,
-        crate::catalog::OWNER_EPISODE,
+        moss_catalog::OWNER_EPISODE,
         &later.id,
         &library,
         "next.mkv",
@@ -2923,11 +2926,11 @@ async fn a_start_holds_one_connection_per_section() {
 /// named when nothing with a file follows.
 #[tokio::test]
 async fn episodes_without_a_file_are_skipped_and_never_played() {
-    use crate::catalog::tests::{episode, file_of, season, series, show_library};
+    use moss_catalog::testing::{episode, file_of, season, series, show_library};
     use moss_platform::db::dbtest;
 
     let db = dbtest::open_test_db().await;
-    let store = Arc::new(crate::catalog::Store::new(db.db().clone()));
+    let store = Arc::new(moss_catalog::Store::new(db.db().clone()));
     let library = show_library(&store).await;
     let series = series(&store, &library, "Gamma", 2000).await;
     let season = season(&store, &series, 1).await;
@@ -2937,7 +2940,7 @@ async fn episodes_without_a_file_are_skipped_and_never_played() {
         if with_file {
             let mut file = file_of(
                 &store,
-                crate::catalog::OWNER_EPISODE,
+                moss_catalog::OWNER_EPISODE,
                 &row.id,
                 &library,
                 &format!("e{number}.mkv"),
@@ -2985,18 +2988,18 @@ async fn episodes_without_a_file_are_skipped_and_never_played() {
 /// same list.
 #[tokio::test]
 async fn a_start_answers_the_files_segments() {
-    use crate::catalog::tests::{episode, file_of, season, series, show_library};
+    use moss_catalog::testing::{episode, file_of, season, series, show_library};
     use moss_platform::db::dbtest;
 
     let db = dbtest::open_test_db().await;
-    let store = Arc::new(crate::catalog::Store::new(db.db().clone()));
+    let store = Arc::new(moss_catalog::Store::new(db.db().clone()));
     let library = show_library(&store).await;
     let series = series(&store, &library, "Epsilon", 2000).await;
     let season = season(&store, &series, 1).await;
     let pilot = episode(&store, &season, 1, "Pilot").await;
     let mut file = file_of(
         &store,
-        crate::catalog::OWNER_EPISODE,
+        moss_catalog::OWNER_EPISODE,
         &pilot.id,
         &library,
         "pilot.mkv",
@@ -3239,7 +3242,7 @@ async fn a_probed_file_is_checked_and_plays_once_its_source_is_back() {
 async fn a_probe_that_finds_the_source_gone_answers_source_unavailable() {
     use moss_vodengine::storage::stream::Unavailable;
     let prober = Arc::new(FakeProber {
-        err: Some(catalog::Error::SourceUnavailable(
+        err: Some(moss_catalog::Error::SourceUnavailable(
             Unavailable::ProviderUnreachable,
         )),
         ..FakeProber::default()

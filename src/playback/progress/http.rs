@@ -13,7 +13,6 @@ use super::row::{self, MAX_CONTINUE_SCAN};
 use super::series::series_progress;
 use super::thresholds::{self, Thresholds};
 use super::{Error, SaveOrder, Store, KIND_EPISODE};
-use crate::catalog;
 use crate::playback::{NextEpisode, NextLookup, SkippedEpisode};
 use moss_platform::api::{self, Failure, Level};
 use moss_platform::db;
@@ -23,17 +22,25 @@ use moss_platform::timestamp::Timestamp;
 const DEFAULT_LIMIT: i64 = 20;
 const MAX_LIMIT: i64 = 100;
 
-/// Maps an item to the library that holds it. [`catalog::Store`] implements it.
+/// Maps an item to the library that holds it. [`moss_catalog::Store`] implements it.
 #[async_trait::async_trait]
 pub trait OwnerLibraries: Send + Sync {
     /// The library id of the item.
-    async fn owner_library_id(&self, owner_kind: &str, owner_id: &str) -> catalog::Result<String>;
+    async fn owner_library_id(
+        &self,
+        owner_kind: &str,
+        owner_id: &str,
+    ) -> moss_catalog::Result<String>;
 }
 
 #[async_trait::async_trait]
-impl OwnerLibraries for catalog::Store {
-    async fn owner_library_id(&self, owner_kind: &str, owner_id: &str) -> catalog::Result<String> {
-        catalog::Store::owner_library_id(self, owner_kind, owner_id).await
+impl OwnerLibraries for moss_catalog::Store {
+    async fn owner_library_id(
+        &self,
+        owner_kind: &str,
+        owner_id: &str,
+    ) -> moss_catalog::Result<String> {
+        moss_catalog::Store::owner_library_id(self, owner_kind, owner_id).await
     }
 }
 
@@ -320,7 +327,7 @@ fn internal(error: Error) -> Failure {
 }
 
 /// The catalog failures a progress route reports only through the log.
-fn catalog_internal(error: catalog::Error) -> Failure {
+fn catalog_internal(error: moss_catalog::Error) -> Failure {
     Failure::internal(ProgressError(error.to_string()))
 }
 

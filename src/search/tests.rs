@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use super::query::{KIND_EPISODE, KIND_LIBRARY, KIND_MOVIE, KIND_SERIES};
 use super::*;
-use crate::catalog::{
+use moss_catalog::{
     Episode, EpisodeUpdate, Library, LibraryPatch, Movie, MovieQuery, MovieUpdate, Season, Series,
     SeriesQuery, SeriesUpdate, Store, TitleMetadata, VideoFile, KIND_MOVIES, KIND_SHOWS,
     MATCH_MANUAL, OWNER_EPISODE, OWNER_MOVIE,
@@ -31,7 +31,7 @@ pub(crate) async fn new_env() -> Env {
     let index = Arc::new(Index::new(db.db().clone()));
     index.ensure_schema().await.expect("search schema");
     let mut store = Store::new(db.db().clone());
-    store.set_indexer(Some(Arc::clone(&index) as Arc<dyn crate::catalog::Indexer>));
+    store.set_indexer(Some(Arc::clone(&index) as Arc<dyn moss_catalog::Indexer>));
     Env {
         db,
         store: Arc::new(store),
@@ -60,7 +60,7 @@ impl Env {
         let mut store = Store::new(self.db.db().clone());
         if on {
             store.set_indexer(Some(
-                Arc::clone(&self.index) as Arc<dyn crate::catalog::Indexer>
+                Arc::clone(&self.index) as Arc<dyn moss_catalog::Indexer>
             ));
         }
         self.store = Arc::new(store);
@@ -995,7 +995,7 @@ impl Env {
             t.provider = "tmdb".to_string();
         }
         if t.kind.is_empty() {
-            t.kind = crate::catalog::TITLE_MOVIE.to_string();
+            t.kind = moss_catalog::TITLE_MOVIE.to_string();
         }
         t.detailed = true;
         self.store
@@ -1096,15 +1096,15 @@ async fn discovery() {
             year: 2021,
             original_language: "en".to_string(),
             aliases: vec![
-                crate::catalog::TitleAlias {
+                moss_catalog::TitleAlias {
                     country: "US".to_string(),
                     text: "Dune: Part One".to_string(),
-                    ..crate::catalog::TitleAlias::default()
+                    ..moss_catalog::TitleAlias::default()
                 },
-                crate::catalog::TitleAlias {
+                moss_catalog::TitleAlias {
                     language: "fr".to_string(),
                     text: "Dune : Première partie".to_string(),
-                    ..crate::catalog::TitleAlias::default()
+                    ..moss_catalog::TitleAlias::default()
                 },
             ],
             ..TitleMetadata::default()
@@ -1127,7 +1127,7 @@ async fn discovery() {
     })
     .await;
     e.title_row(TitleMetadata {
-        kind: crate::catalog::TITLE_SERIES.to_string(),
+        kind: moss_catalog::TITLE_SERIES.to_string(),
         provider_id: "90228".to_string(),
         title: "Dune: Prophecy".to_string(),
         year: 2024,
@@ -1377,17 +1377,17 @@ async fn title_metadata_store() {
             provider_id: "194".to_string(),
             title: "Amélie".to_string(),
             overview: "Detailed overview".to_string(),
-            aliases: vec![crate::catalog::TitleAlias {
+            aliases: vec![moss_catalog::TitleAlias {
                 country: "US".to_string(),
                 text: "Amelie from Montmartre".to_string(),
-                ..crate::catalog::TitleAlias::default()
+                ..moss_catalog::TitleAlias::default()
             }],
             ..TitleMetadata::default()
         })
         .await;
     // A later search result does not overwrite the detailed row.
     let mut res = TitleMetadata {
-        kind: crate::catalog::TITLE_MOVIE.to_string(),
+        kind: moss_catalog::TITLE_MOVIE.to_string(),
         provider: "tmdb".to_string(),
         provider_id: "194".to_string(),
         title: "Amelie (search)".to_string(),

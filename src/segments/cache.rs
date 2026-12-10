@@ -55,7 +55,7 @@ impl FeatureCache {
     pub fn save(&self, content_key: &str, features: &FileFeatures) -> std::io::Result<()> {
         std::fs::create_dir_all(&self.dir)?;
         let path = self.path(content_key);
-        let tmp = path.with_extension(format!("tmp-{}", crate::catalog::new_id()));
+        let tmp = path.with_extension(format!("tmp-{}", moss_catalog::new_id()));
         std::fs::write(&tmp, features.to_bytes())?;
         std::fs::rename(&tmp, &path).inspect_err(|_| {
             let _ = std::fs::remove_file(&tmp);

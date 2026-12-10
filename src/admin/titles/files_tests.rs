@@ -12,9 +12,9 @@ use super::store::Store;
 use super::*;
 use crate::acquisition::blocklist::Blocklist;
 use crate::acquisition::grab::{state as grab_state, GrabRecord, GrabStore};
-use crate::catalog::file_quality::put_import_mark;
-use crate::catalog::history;
-use crate::catalog::{
+use moss_catalog::file_quality::put_import_mark;
+use moss_catalog::history;
+use moss_catalog::{
     Episode, Library, Movie, Season, Series, VideoFile, KIND_MOVIES, KIND_SHOWS, OWNER_EPISODE,
     OWNER_MOVIE, TITLE_MOVIE, TITLE_SERIES,
 };
@@ -41,7 +41,7 @@ impl crate::acquisition::poll::GrabEvents for Events {
 
 struct Env {
     app: axum::Router,
-    catalog: Arc<crate::catalog::Store>,
+    catalog: Arc<moss_catalog::Store>,
     events: Arc<Events>,
     db: dbtest::TestDb,
     /// The library roots; kept so the folders live as long as the test.
@@ -50,7 +50,7 @@ struct Env {
 
 async fn env() -> Env {
     let db = dbtest::open_test_db().await;
-    let catalog = Arc::new(crate::catalog::Store::new(db.db().clone()));
+    let catalog = Arc::new(moss_catalog::Store::new(db.db().clone()));
     let events = Arc::new(Events::default());
     let mut mux = api::Mux::new();
     Handler::new(Store::new(db.db().clone()))

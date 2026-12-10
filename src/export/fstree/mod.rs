@@ -37,12 +37,12 @@ use std::time::{Duration, Instant};
 
 use tokio_util::sync::CancellationToken;
 
-use crate::catalog::{self, Store};
 use crate::export::bytes::{self, OpenFailure, Opened};
 use crate::export::keys::Keys;
 use crate::export::tree;
 use crate::playback::mediabytes::Counter;
 use ids::{Found, Id, Ids, Node, ROOT};
+use moss_catalog::Store;
 use moss_platform::identity;
 use moss_platform::timestamp::Timestamp;
 use moss_vodengine::storage::stream::{Marker, Opener};
@@ -584,7 +584,7 @@ impl Tree {
         let store = &self.inner.shared.store;
         let file = match store.get_video_file(&file_id).await {
             Ok(file) if !file.removed() => file,
-            Ok(_) | Err(catalog::Error::NotFound) => return Err(Error::Stale),
+            Ok(_) | Err(moss_catalog::Error::NotFound) => return Err(Error::Stale),
             Err(e) => {
                 tracing::error!(error = %e, "export tree: look the file up");
                 return Err(Error::Io);
@@ -595,7 +595,7 @@ impl Tree {
         }
         let library = match store.get_library(&file.library_id).await {
             Ok(library) => library,
-            Err(catalog::Error::NotFound) => return Err(Error::Stale),
+            Err(moss_catalog::Error::NotFound) => return Err(Error::Stale),
             Err(e) => {
                 tracing::error!(error = %e, "export tree: look the library up");
                 return Err(Error::Io);

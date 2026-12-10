@@ -11,7 +11,6 @@ use http::{header, HeaderMap, Method};
 use tower::ServiceExt as _;
 
 use super::*;
-use crate::catalog;
 use crate::export::bytes::CHUNK;
 use crate::server::video::VideoMount;
 use moss_platform::db::dbtest;
@@ -44,18 +43,18 @@ async fn fixture_with(opener: Arc<dyn moss_vodengine::storage::stream::Opener>) 
     let db = dbtest::open_test_db().await;
     let store = Arc::new(Store::new(db.db().clone()));
     let root = tempfile::tempdir().expect("root");
-    let mut library = catalog::Library {
+    let mut library = moss_catalog::Library {
         name: "Films".to_string(),
-        kind: catalog::KIND_MOVIES.to_string(),
+        kind: moss_catalog::KIND_MOVIES.to_string(),
         root_path: root.path().to_string_lossy().into_owned(),
-        ..catalog::Library::default()
+        ..moss_catalog::Library::default()
     };
     store.create_library(&mut library).await.expect("library");
-    let mut movie = catalog::Movie {
+    let mut movie = moss_catalog::Movie {
         library_id: library.id.clone(),
         title: "Heat".to_string(),
         sort_title: "heat".to_string(),
-        ..catalog::Movie::default()
+        ..moss_catalog::Movie::default()
     };
     store.create_movie(&mut movie).await.expect("movie");
     let signer =
@@ -96,15 +95,15 @@ impl Fixture {
     /// Writes `bytes` at `rel` and records it as the movie's file.
     async fn add_file(&self, rel: &str, bytes: &[u8]) -> String {
         std::fs::write(self.root.join(rel), bytes).expect("write");
-        let mut file = catalog::VideoFile {
-            owner_kind: catalog::OWNER_MOVIE.to_string(),
+        let mut file = moss_catalog::VideoFile {
+            owner_kind: moss_catalog::OWNER_MOVIE.to_string(),
             owner_id: self.movie.clone(),
             library_id: self.library.clone(),
             rel_path: rel.to_string(),
             size: bytes.len() as i64,
             mtime: Timestamp(1_000),
             version: "v1".to_string(),
-            ..catalog::VideoFile::default()
+            ..moss_catalog::VideoFile::default()
         };
         self.store
             .save_video_file(&mut file, &mut [])

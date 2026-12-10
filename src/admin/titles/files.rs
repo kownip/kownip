@@ -23,8 +23,8 @@ use super::{not_found, present, store_error, Handler};
 use crate::acquisition::blocklist::Blocklist;
 use crate::acquisition::grab::{state as grab_state, GrabStore};
 use crate::acquisition::usenet_health::{self, CheckError, Health};
-use crate::catalog::history::{self, event, Record};
-use crate::catalog::libraries::Removed;
+use moss_catalog::history::{self, event, Record};
+use moss_catalog::libraries::Removed;
 use moss_platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Query};
 use moss_platform::timestamp::Timestamp;
 use moss_release::{score_of, FormatSet, Protocol, Quality, Release, LANGUAGES};
@@ -211,7 +211,7 @@ struct DeleteFailure {
 
 impl Handler {
     /// The catalog; the files routes are only served with one.
-    fn catalog(&self) -> Result<&crate::catalog::Store, Failure> {
+    fn catalog(&self) -> Result<&moss_catalog::Store, Failure> {
         self.catalog
             .as_deref()
             .ok_or_else(|| Failure::internal(std::io::Error::other("titles: no catalog")))
@@ -368,7 +368,7 @@ pub(super) async fn patch_file(
         )
         .await
         .map_err(|e| match e {
-            crate::catalog::Error::NotFound => not_found("file", &id),
+            moss_catalog::Error::NotFound => not_found("file", &id),
             other => Failure::internal(other),
         })?;
     let files = h.files_json(kind, &title_id).await?;
@@ -419,7 +419,7 @@ pub(super) async fn delete_files(
     for id in &ids {
         match catalog.get_video_file(id).await {
             Ok(f) if !f.removed() => files.push(f),
-            Ok(_) | Err(crate::catalog::Error::NotFound) => unknown.push(id.clone()),
+            Ok(_) | Err(moss_catalog::Error::NotFound) => unknown.push(id.clone()),
             Err(e) => return Err(Failure::internal(e)),
         }
     }
@@ -441,7 +441,7 @@ pub(super) async fn delete_files(
             .get_library(&f.library_id)
             .await
             .map_err(Failure::internal)?;
-        if !crate::catalog::libraries::can_delete_files(&library.root_path) {
+        if !moss_catalog::libraries::can_delete_files(&library.root_path) {
             return Err(api::error(
                 ErrorCode::FilesNotWritable,
                 "the server cannot write to the library's folder, so it cannot delete its files",
@@ -455,7 +455,7 @@ pub(super) async fn delete_files(
     let mut failed = Vec::new();
     for f in files {
         let root = roots.get(&f.library_id).cloned().unwrap_or_default();
-        let removed = crate::catalog::libraries::delete_catalog_file(
+        let removed = moss_catalog::libraries::delete_catalog_file(
             catalog,
             h.invalidator.as_ref(),
             &root,
@@ -518,8 +518,8 @@ pub(super) async fn list_history(
         .await
         .map_err(store_error(kind.resource(), &id))?;
     let title_kind = match kind {
-        Kind::Series => crate::catalog::TITLE_SERIES,
-        Kind::Movie => crate::catalog::TITLE_MOVIE,
+        Kind::Series => moss_catalog::TITLE_SERIES,
+        Kind::Movie => moss_catalog::TITLE_MOVIE,
     };
     let mut page = history::page(
         h.store.db(),

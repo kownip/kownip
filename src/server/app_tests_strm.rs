@@ -5,7 +5,6 @@
 use http::Method;
 use serde_json::{json, Value};
 
-use crate::catalog;
 use crate::export::strm;
 use moss_platform::timestamp::Timestamp;
 
@@ -19,7 +18,7 @@ const REBUILD_OP: &str = "POST /api/v1/admin/exports/strm/rebuild";
 /// A movie library with one file on disk; returns the library, movie and
 /// file ids.
 async fn library_with_file(env: &Env, rel: &str) -> (String, String, String) {
-    let library_id = env.create_library("Films", catalog::KIND_MOVIES).await;
+    let library_id = env.create_library("Films", moss_catalog::KIND_MOVIES).await;
     let library = env
         .app
         .store
@@ -27,22 +26,22 @@ async fn library_with_file(env: &Env, rel: &str) -> (String, String, String) {
         .await
         .expect("library");
     std::fs::write(std::path::Path::new(&library.root_path).join(rel), b"movie").expect("write");
-    let mut movie = catalog::Movie {
+    let mut movie = moss_catalog::Movie {
         library_id: library_id.clone(),
         title: "Heat".to_string(),
         sort_title: "heat".to_string(),
-        ..catalog::Movie::default()
+        ..moss_catalog::Movie::default()
     };
     env.app.store.create_movie(&mut movie).await.expect("movie");
-    let mut file = catalog::VideoFile {
-        owner_kind: catalog::OWNER_MOVIE.to_string(),
+    let mut file = moss_catalog::VideoFile {
+        owner_kind: moss_catalog::OWNER_MOVIE.to_string(),
         owner_id: movie.id.clone(),
         library_id: library_id.clone(),
         rel_path: rel.to_string(),
         size: 5,
         mtime: Timestamp(1_000),
         version: "v1".to_string(),
-        ..catalog::VideoFile::default()
+        ..moss_catalog::VideoFile::default()
     };
     env.app
         .store
@@ -115,7 +114,9 @@ async fn catalog_changes_wake_the_export() {
     assert!(renamed);
     woken_after(&env, before, "a rename").await;
 
-    let other = env.create_library("More films", catalog::KIND_MOVIES).await;
+    let other = env
+        .create_library("More films", moss_catalog::KIND_MOVIES)
+        .await;
     let before = env.app.export_strm.wake_count();
     let moved = env
         .app
@@ -165,7 +166,7 @@ async fn access_changes_wake_the_export() {
     let mut env = new_env().await;
     env.sign_in("carol", false).await;
     let carol = env.user_id("carol").await;
-    let library = env.create_library("Films", catalog::KIND_MOVIES).await;
+    let library = env.create_library("Films", moss_catalog::KIND_MOVIES).await;
     let role = env.new_role("family").await;
 
     let changes = [

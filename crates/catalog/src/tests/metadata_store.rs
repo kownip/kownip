@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use crate::catalog::*;
+use crate::*;
 use moss_platform::timestamp::Timestamp;
 
 use super::{count, episode, library, movie, season, series, store};
@@ -501,7 +501,7 @@ async fn unprobed_files_lists_live_unprobed_files_by_path() {
     let (store, _db) = store().await;
     let lib = library(&store).await;
     let m = movie(&store, &lib, "X", 0).await;
-    let mut first = crate::catalog::VideoFile {
+    let mut first = crate::VideoFile {
         owner_kind: OWNER_MOVIE.to_string(),
         owner_id: m.id.clone(),
         library_id: lib.id.clone(),
@@ -514,7 +514,7 @@ async fn unprobed_files_lists_live_unprobed_files_by_path() {
         .save_video_file(&mut first, &mut [])
         .await
         .expect("file");
-    let mut second = crate::catalog::VideoFile {
+    let mut second = crate::VideoFile {
         owner_kind: first.owner_kind.clone(),
         owner_id: first.owner_id.clone(),
         library_id: first.library_id.clone(),
@@ -550,7 +550,7 @@ async fn files_by_path_returns_rows_keyed_by_path() {
     let lib = library(&store).await;
     let m = movie(&store, &lib, "X", 0).await;
     for rel in ["a.mkv", "b.mkv"] {
-        let mut file = crate::catalog::VideoFile {
+        let mut file = crate::VideoFile {
             owner_kind: OWNER_MOVIE.to_string(),
             owner_id: m.id.clone(),
             library_id: lib.id.clone(),
@@ -578,7 +578,7 @@ async fn locate_returns_the_root_and_path_of_a_live_file() {
     let (store, _db) = store().await;
     let lib = library(&store).await;
     let m = movie(&store, &lib, "X", 0).await;
-    let mut file = crate::catalog::VideoFile {
+    let mut file = crate::VideoFile {
         owner_kind: OWNER_MOVIE.to_string(),
         owner_id: m.id.clone(),
         library_id: lib.id.clone(),

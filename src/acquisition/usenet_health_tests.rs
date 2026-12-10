@@ -21,10 +21,10 @@ use super::grab::{state as grab_state, GrabRecord, GrabStore};
 use super::usenet_health::*;
 use crate::acquisition::clients::model::ClientSettings;
 use crate::acquisition::clients::store::Store as ClientStore;
-use crate::catalog::{Library, Movie, VideoFile, KIND_MOVIES, OWNER_MOVIE};
 use crate::download::engine_usenet::{self, Server};
 use crate::download::usenet_testkit::{counting_proxy, release, Release, ARTICLE};
 use crate::download::OnUnhealthy;
+use moss_catalog::{Library, Movie, VideoFile, KIND_MOVIES, OWNER_MOVIE};
 use moss_platform::api;
 use moss_platform::db::dbtest;
 use moss_platform::identity::{with_user, User};
@@ -99,7 +99,7 @@ impl Research for Searches {
 
 struct Env {
     db: dbtest::TestDb,
-    catalog: Arc<crate::catalog::Store>,
+    catalog: Arc<moss_catalog::Store>,
     health: Arc<UsenetHealth>,
     searches: Arc<Searches>,
     release: Release,
@@ -219,7 +219,7 @@ async fn env(setup: Setup<'_>) -> Env {
         .unwrap();
     let server = Server::of(&settings.connection(&secret));
 
-    let catalog = Arc::new(crate::catalog::Store::new(db.db().clone()));
+    let catalog = Arc::new(moss_catalog::Store::new(db.db().clone()));
     let root = tempfile::tempdir().unwrap();
     let mut library = Library {
         name: "Films".into(),
@@ -382,7 +382,7 @@ impl Env {
         self.db
             .db()
             .query("SELECT data FROM title_history WHERE event = ?")
-            .bind(crate::catalog::history::event::HEALTH_CHECK_FAILED)
+            .bind(moss_catalog::history::event::HEALTH_CHECK_FAILED)
             .fetch_all(self.db.db())
             .await
             .unwrap()

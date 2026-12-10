@@ -19,9 +19,8 @@ use super::online::{
 };
 use super::tests::{new_env, titles, Env};
 use super::*;
-use crate::catalog::{
-    self, Library, MovieUpdate, Store, TitleMetadata, KIND_MOVIES, KIND_SHOWS, OWNER_MOVIE,
-    OWNER_SERIES,
+use moss_catalog::{
+    Library, MovieUpdate, Store, TitleMetadata, KIND_MOVIES, KIND_SHOWS, OWNER_MOVIE, OWNER_SERIES,
 };
 use moss_platform::api;
 use moss_platform::identity;
@@ -88,7 +87,7 @@ impl HttpEnv {
         let handler = Arc::new(handler);
         let mut mux = api::Mux::new();
         handler.routes(&mut mux);
-        self.router = crate::catalog::tests::with_users(mux.router());
+        self.router = moss_catalog::testing::with_users(mux.router());
     }
 
     async fn library(&self, name: &str, kind: &str) -> Library {
@@ -101,7 +100,7 @@ impl HttpEnv {
         title: &str,
         year: i64,
         update: MovieUpdate,
-    ) -> catalog::Movie {
+    ) -> moss_catalog::Movie {
         self.env.movie(library, title, year, update).await
     }
 
@@ -111,7 +110,7 @@ impl HttpEnv {
         title: &str,
         year: i64,
         titles: &[&str],
-    ) -> (catalog::Series, Vec<catalog::Episode>) {
+    ) -> (moss_catalog::Series, Vec<moss_catalog::Episode>) {
         self.env.series(library, title, year, titles).await
     }
 
@@ -249,10 +248,10 @@ async fn http_shape() {
         .replace_images(
             OWNER_MOVIE,
             &movie.id,
-            crate::catalog::IMAGE_POSTER,
-            &[crate::catalog::Image {
+            moss_catalog::IMAGE_POSTER,
+            &[moss_catalog::Image {
                 file_path: "p.jpg".to_string(),
-                ..crate::catalog::Image::default()
+                ..moss_catalog::Image::default()
             }],
         )
         .await
@@ -262,10 +261,10 @@ async fn http_shape() {
         .store
         .apply_episode_metadata(
             &episodes[0].id,
-            &catalog::EpisodeUpdate {
+            &moss_catalog::EpisodeUpdate {
                 title: "The Target".to_string(),
                 overview: "A courtroom hearing introduces the detectives.".to_string(),
-                ..catalog::EpisodeUpdate::default()
+                ..moss_catalog::EpisodeUpdate::default()
             },
         )
         .await
@@ -275,10 +274,10 @@ async fn http_shape() {
         .replace_images(
             OWNER_SERIES,
             &series.id,
-            crate::catalog::IMAGE_POSTER,
-            &[crate::catalog::Image {
+            moss_catalog::IMAGE_POSTER,
+            &[moss_catalog::Image {
                 file_path: "s.jpg".to_string(),
-                ..crate::catalog::Image::default()
+                ..moss_catalog::Image::default()
             }],
         )
         .await
@@ -1111,7 +1110,7 @@ async fn sweep_titles() {
     assert!(
         matches!(
             e.store.get_title_metadata(&disc).await,
-            Err(crate::catalog::Error::NotFound)
+            Err(moss_catalog::Error::NotFound)
         ),
         "expired discovery row, want deleted"
     );
@@ -1207,31 +1206,31 @@ async fn metadata_refresh_links_titles() {
     );
 
     let shows = e.library("Shows", KIND_SHOWS).await;
-    let mut series = catalog::Series {
+    let mut series = moss_catalog::Series {
         library_id: shows.id.clone(),
         title: s("Breaking Bad"),
         sort_title: s("breaking bad"),
         year: 2008,
-        ..catalog::Series::default()
+        ..moss_catalog::Series::default()
     };
     e.store.create_series(&mut series).await.expect("series");
-    let mut season = catalog::Season {
+    let mut season = moss_catalog::Season {
         series_id: series.id.clone(),
         number: 1,
-        ..catalog::Season::default()
+        ..moss_catalog::Season::default()
     };
     e.store.create_season(&mut season).await.expect("season");
-    let mut episode = catalog::Episode {
+    let mut episode = moss_catalog::Episode {
         season_id: season.id.clone(),
         series_id: series.id.clone(),
         number: 2,
         title: String::new(),
-        ..catalog::Episode::default()
+        ..moss_catalog::Episode::default()
     };
     e.store.save_episode(&mut episode).await.expect("episode");
     e.file(
         &shows,
-        crate::catalog::OWNER_EPISODE,
+        moss_catalog::OWNER_EPISODE,
         &episode.id,
         "Breaking Bad/S01E02.mkv",
     )
@@ -1263,7 +1262,7 @@ async fn metadata_refresh_links_titles() {
         .await
         .expect("episode row");
     assert!(
-        episode_row.kind == crate::catalog::TITLE_EPISODE
+        episode_row.kind == moss_catalog::TITLE_EPISODE
             && episode_row.provider == "tmdb:guide"
             && episode_row.parent_id == series_row.id
             && episode_row.title == "Cat's in the Bag..."

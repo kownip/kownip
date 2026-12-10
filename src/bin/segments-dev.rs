@@ -336,7 +336,7 @@ fn episode_files(dirs: &[String]) -> Vec<(i64, i64, std::path::PathBuf)> {
             let p = e.path();
             if p.is_dir() {
                 walk(&p, out);
-            } else if moss::catalog::parse::is_video_file(&p.to_string_lossy()) {
+            } else if moss_catalog::parse::is_video_file(&p.to_string_lossy()) {
                 out.push(p);
             }
         }
@@ -349,7 +349,7 @@ fn episode_files(dirs: &[String]) -> Vec<(i64, i64, std::path::PathBuf)> {
         .into_iter()
         .filter_map(|p| {
             let name = p.file_name()?.to_string_lossy().into_owned();
-            let ep = moss::catalog::parse::parse_show(&name)
+            let ep = moss_catalog::parse::parse_show(&name)
                 .episodes
                 .into_iter()
                 .next()?;

@@ -163,7 +163,7 @@ pub async fn replace_candidates(
              is_final, confidence, ref_duration_ms, detail, created_at) \
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
-        .bind(crate::catalog::new_id())
+        .bind(moss_catalog::new_id())
         .bind(file_id)
         .bind(content_key)
         .bind(source.as_str())
@@ -318,7 +318,7 @@ pub async fn resolve_file(db: &Db, file_id: &str) -> Result<Vec<Segment>> {
             "INSERT INTO media_segments (id, file_id, content_key, kind, start_ms, end_ms, is_final, \
              source, confidence, locked, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
-        .bind(crate::catalog::new_id())
+        .bind(moss_catalog::new_id())
         .bind(file_id)
         .bind(key.as_str())
         .bind(s.kind.as_str())
@@ -534,8 +534,8 @@ pub async fn season_file_of(db: &Db, file_id: &str) -> Result<Option<SeasonFile>
 pub async fn segment_libraries(db: &Db) -> Result<Vec<(String, String)>> {
     let rows = db
         .query("SELECT id, kind FROM libraries WHERE kind IN (?, ?) ORDER BY id")
-        .bind(crate::catalog::KIND_SHOWS)
-        .bind(crate::catalog::KIND_MOVIES)
+        .bind(moss_catalog::KIND_SHOWS)
+        .bind(moss_catalog::KIND_MOVIES)
         .fetch_all(db)
         .await?;
     rows.iter()
@@ -548,8 +548,8 @@ pub async fn segment_libraries(db: &Db) -> Result<Vec<(String, String)>> {
 pub async fn segment_library_scans(db: &Db) -> Result<std::collections::HashMap<String, i64>> {
     let rows = db
         .query("SELECT id, last_scan_at FROM libraries WHERE kind IN (?, ?)")
-        .bind(crate::catalog::KIND_SHOWS)
-        .bind(crate::catalog::KIND_MOVIES)
+        .bind(moss_catalog::KIND_SHOWS)
+        .bind(moss_catalog::KIND_MOVIES)
         .fetch_all(db)
         .await?;
     rows.iter()
@@ -806,7 +806,7 @@ pub async fn set_manual(
              is_final, confidence, ref_duration_ms, detail, created_at) \
              VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, ?, ?)",
         )
-        .bind(crate::catalog::new_id())
+        .bind(moss_catalog::new_id())
         .bind(file_id)
         .bind(key.as_str())
         .bind(Source::Manual.as_str())
@@ -823,7 +823,7 @@ pub async fn set_manual(
             "INSERT INTO media_segments (id, file_id, content_key, kind, start_ms, end_ms, is_final, \
              source, confidence, locked, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
         )
-        .bind(crate::catalog::new_id())
+        .bind(moss_catalog::new_id())
         .bind(file_id)
         .bind(key.as_str())
         .bind(kind.as_str())

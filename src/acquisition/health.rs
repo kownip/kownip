@@ -342,7 +342,7 @@ impl Health {
         for _ in 0..n {
             self.db
                 .query("INSERT INTO indexer_hits (id, indexer_id, kind, at) VALUES (?, ?, ?, ?)")
-                .bind(crate::catalog::new_id())
+                .bind(moss_catalog::new_id())
                 .bind(indexer_id)
                 .bind(kind.key())
                 .bind(now.0)

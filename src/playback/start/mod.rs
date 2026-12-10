@@ -15,10 +15,10 @@ use axum::response::Response;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
-use crate::catalog::{self, VideoFile};
 use crate::playback::selection::{self, ClientProfile, DefaultsHolder, Preferences};
 use crate::playback::{NextLookup, SkippedEpisode};
 use crate::segments::store::PlaybackSegment;
+use moss_catalog::VideoFile;
 use moss_platform::api::{self, Error, Failure, Level};
 use moss_platform::db::{Db, DbConn, DbRef};
 use moss_platform::identity::{self, CurrentUser};
@@ -32,7 +32,7 @@ pub use user_defaults::{StoredPreferences, UserPreferences};
 
 /// The kinds of owner a playback start can resolve, and the owner kind of the
 /// item being played.
-pub use crate::catalog::{OWNER_EPISODE, OWNER_MOVIE};
+pub use moss_catalog::{OWNER_EPISODE, OWNER_MOVIE};
 
 /// An item id resolved to the kind of owner it names and that owner's live
 /// files.
@@ -65,7 +65,7 @@ pub struct ItemInfo {
 }
 
 /// Supplies the live files of a movie or an episode and, for episodes, the next
-/// episode. `item_files` reports [`catalog::Error::NotFound`] for an id that
+/// episode. `item_files` reports [`moss_catalog::Error::NotFound`] for an id that
 /// names neither.
 ///
 /// The `_on` forms run on a connection the start holds (handoff O34); the
@@ -73,23 +73,23 @@ pub struct ItemInfo {
 #[async_trait]
 pub trait Items: Send + Sync {
     /// Resolves an item id.
-    async fn item_files(&self, item_id: &str) -> catalog::Result<ItemFiles>;
+    async fn item_files(&self, item_id: &str) -> moss_catalog::Result<ItemFiles>;
     /// As [`Items::item_files`], on one held connection.
     async fn item_files_on(
         &self,
         _db: &mut DbRef<'_>,
         item_id: &str,
-    ) -> catalog::Result<ItemFiles> {
+    ) -> moss_catalog::Result<ItemFiles> {
         self.item_files(item_id).await
     }
     /// The episode that follows `episode_id`, if any.
-    async fn next_episode(&self, episode_id: &str) -> catalog::Result<NextLookup>;
+    async fn next_episode(&self, episode_id: &str) -> moss_catalog::Result<NextLookup>;
     /// As [`Items::next_episode`], on one held connection.
     async fn next_episode_on(
         &self,
         _db: &mut DbRef<'_>,
         episode_id: &str,
-    ) -> catalog::Result<NextLookup> {
+    ) -> moss_catalog::Result<NextLookup> {
         self.next_episode(episode_id).await
     }
 }
@@ -99,11 +99,11 @@ pub trait Items: Send + Sync {
 ///
 /// The store's file listing alone does not distinguish an unknown id from an
 /// item with no files, so the item lookup runs first to surface
-/// [`catalog::Error::NotFound`]. A movie wins when an id somehow names both,
+/// [`moss_catalog::Error::NotFound`]. A movie wins when an id somehow names both,
 /// because ids are opaque and movie resolution is the historical case.
 #[async_trait]
-impl Items for catalog::Store {
-    async fn item_files(&self, item_id: &str) -> catalog::Result<ItemFiles> {
+impl Items for moss_catalog::Store {
+    async fn item_files(&self, item_id: &str) -> moss_catalog::Result<ItemFiles> {
         match self.get_movie(item_id).await {
             Ok(movie) => {
                 let files = self.list_movie_files(item_id).await?;
@@ -118,7 +118,7 @@ impl Items for catalog::Store {
                     },
                 });
             }
-            Err(catalog::Error::NotFound) => {}
+            Err(moss_catalog::Error::NotFound) => {}
             Err(e) => return Err(e),
         }
 
@@ -140,11 +140,15 @@ impl Items for catalog::Store {
         })
     }
 
-    async fn next_episode(&self, episode_id: &str) -> catalog::Result<NextLookup> {
+    async fn next_episode(&self, episode_id: &str) -> moss_catalog::Result<NextLookup> {
         crate::playback::find_next_episode(self, episode_id).await
     }
 
-    async fn item_files_on(&self, db: &mut DbRef<'_>, item_id: &str) -> catalog::Result<ItemFiles> {
+    async fn item_files_on(
+        &self,
+        db: &mut DbRef<'_>,
+        item_id: &str,
+    ) -> moss_catalog::Result<ItemFiles> {
         match self.get_movie_on(db, item_id).await {
             Ok(movie) => {
                 let files = self.list_movie_files_on(db, item_id).await?;
@@ -159,7 +163,7 @@ impl Items for catalog::Store {
                     },
                 });
             }
-            Err(catalog::Error::NotFound) => {}
+            Err(moss_catalog::Error::NotFound) => {}
             Err(e) => return Err(e),
         }
 
@@ -185,7 +189,7 @@ impl Items for catalog::Store {
         &self,
         db: &mut DbRef<'_>,
         episode_id: &str,
-    ) -> catalog::Result<NextLookup> {
+    ) -> moss_catalog::Result<NextLookup> {
         crate::playback::find_next_episode_on(self, db, episode_id).await
     }
 }
@@ -276,7 +280,7 @@ impl<T: moss_vodengine::Engine> Engine for T {
 #[async_trait]
 pub trait Prober: Send + Sync {
     /// Probes one file.
-    async fn probe_now(&self, file_id: &str) -> catalog::Result<VideoFile>;
+    async fn probe_now(&self, file_id: &str) -> moss_catalog::Result<VideoFile>;
 
     /// Keeps the probe of `file_id` going for at most `max` after the
     /// caller stops waiting for it, and starts it if none runs (the caller
@@ -378,7 +382,11 @@ impl Held {
     }
 
     /// The item's live files and display data.
-    async fn item_files(&mut self, items: &dyn Items, item_id: &str) -> catalog::Result<ItemFiles> {
+    async fn item_files(
+        &mut self,
+        items: &dyn Items,
+        item_id: &str,
+    ) -> moss_catalog::Result<ItemFiles> {
         match self.db() {
             Some(mut db) => items.item_files_on(&mut db, item_id).await,
             None => items.item_files(item_id).await,
@@ -390,7 +398,7 @@ impl Held {
         &mut self,
         items: &dyn Items,
         episode_id: &str,
-    ) -> catalog::Result<NextLookup> {
+    ) -> moss_catalog::Result<NextLookup> {
         match self.db() {
             Some(mut db) => items.next_episode_on(&mut db, episode_id).await,
             None => items.next_episode(episode_id).await,
@@ -403,7 +411,7 @@ impl Held {
         owners: &dyn OwnerLibraries,
         owner_kind: &str,
         owner_id: &str,
-    ) -> catalog::Result<String> {
+    ) -> moss_catalog::Result<String> {
         match self.db() {
             Some(mut db) => {
                 owners
@@ -562,26 +570,34 @@ impl Admission for crate::playback::admission::Limiter {
     }
 }
 
-/// Maps an item to the library that holds it. [`catalog::Store`] implements it.
+/// Maps an item to the library that holds it. [`moss_catalog::Store`] implements it.
 #[async_trait]
 pub trait OwnerLibraries: Send + Sync {
     /// The library id of the item.
-    async fn owner_library_id(&self, owner_kind: &str, owner_id: &str) -> catalog::Result<String>;
+    async fn owner_library_id(
+        &self,
+        owner_kind: &str,
+        owner_id: &str,
+    ) -> moss_catalog::Result<String>;
     /// As [`OwnerLibraries::owner_library_id`], on one held connection.
     async fn owner_library_id_on(
         &self,
         _db: &mut DbRef<'_>,
         owner_kind: &str,
         owner_id: &str,
-    ) -> catalog::Result<String> {
+    ) -> moss_catalog::Result<String> {
         self.owner_library_id(owner_kind, owner_id).await
     }
 }
 
 #[async_trait]
-impl OwnerLibraries for catalog::Store {
-    async fn owner_library_id(&self, owner_kind: &str, owner_id: &str) -> catalog::Result<String> {
-        catalog::Store::owner_library_id(self, owner_kind, owner_id).await
+impl OwnerLibraries for moss_catalog::Store {
+    async fn owner_library_id(
+        &self,
+        owner_kind: &str,
+        owner_id: &str,
+    ) -> moss_catalog::Result<String> {
+        moss_catalog::Store::owner_library_id(self, owner_kind, owner_id).await
     }
 
     async fn owner_library_id_on(
@@ -589,8 +605,8 @@ impl OwnerLibraries for catalog::Store {
         db: &mut DbRef<'_>,
         owner_kind: &str,
         owner_id: &str,
-    ) -> catalog::Result<String> {
-        catalog::Store::owner_library_id_on(self, db, owner_kind, owner_id).await
+    ) -> moss_catalog::Result<String> {
+        moss_catalog::Store::owner_library_id_on(self, db, owner_kind, owner_id).await
     }
 }
 
@@ -829,7 +845,7 @@ impl Handler {
                     None => Err(api::not_found("item", item_id, "item not found").into()),
                 }
             }
-            Err(catalog::Error::NotFound) => {
+            Err(moss_catalog::Error::NotFound) => {
                 Err(api::not_found("item", item_id, "item not found").into())
             }
             Err(e) => Err(Failure::internal(StartError(format!(
@@ -865,7 +881,7 @@ impl Handler {
         };
         match probed_row {
             Ok(got) if probed(&got) => Ok(got),
-            Err(catalog::Error::SourceUnavailable(why)) => {
+            Err(moss_catalog::Error::SourceUnavailable(why)) => {
                 tracing::warn!(file = %file.id, reason = why.reason(), "start: the file's source is not available");
                 Err(source_unavailable(&file.id, why))
             }
@@ -976,7 +992,7 @@ async fn start(
     let mut held = h.held().await?;
     let item = match held.item_files(h.items.as_ref(), &item_id).await {
         Ok(item) => item,
-        Err(catalog::Error::NotFound) => {
+        Err(moss_catalog::Error::NotFound) => {
             return Err(api::not_found("item", &item_id, "item not found").into())
         }
         Err(e) => {
@@ -1280,7 +1296,7 @@ async fn segments(
     let mut held = h.held().await?;
     let item = match held.item_files(h.items.as_ref(), &item_id).await {
         Ok(item) => item,
-        Err(catalog::Error::NotFound) => {
+        Err(moss_catalog::Error::NotFound) => {
             return Err(api::not_found("item", &item_id, "item not found").into())
         }
         Err(e) => {

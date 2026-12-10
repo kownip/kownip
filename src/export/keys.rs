@@ -152,7 +152,7 @@ impl Keys {
             return Err(CreateError::UnknownUser);
         };
         let username: String = user.get_index(0)?;
-        let id = crate::catalog::new_id();
+        let id = moss_catalog::new_id();
         let secret = new_secret();
         self.db
             .query(

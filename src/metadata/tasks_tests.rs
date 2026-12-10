@@ -11,7 +11,7 @@ use tokio_util::sync::CancellationToken;
 use super::fake::{Failure, ScriptedProvider};
 use super::store::Store as MetadataStore;
 use super::*;
-use crate::catalog::{self, Library, Movie, Series};
+use moss_catalog::{Library, Movie, Series};
 use moss_platform::db::dbtest;
 use moss_platform::tasks::clock::FakeClock;
 use moss_platform::tasks::{
@@ -119,7 +119,7 @@ impl ChangesProvider for FakeFeed {
 struct Tfx {
     _db: dbtest::TestDb,
     fc: Arc<FakeClock>,
-    cat: Arc<catalog::Store>,
+    cat: Arc<moss_catalog::Store>,
     sched: Arc<Scheduler>,
     prov: Arc<ScriptedProvider>,
     feed: Arc<FakeFeed>,
@@ -131,10 +131,10 @@ struct Tfx {
 impl Tfx {
     async fn new() -> Tfx {
         let db = dbtest::open_test_db().await;
-        let cat = Arc::new(catalog::Store::new(db.db().clone()));
+        let cat = Arc::new(moss_catalog::Store::new(db.db().clone()));
         let mut lib = Library {
             name: "Films".to_string(),
-            kind: catalog::KIND_MOVIES.to_string(),
+            kind: moss_catalog::KIND_MOVIES.to_string(),
             storage_type: "local".to_string(),
             root_path: tempfile::tempdir()
                 .expect("root")
@@ -411,7 +411,7 @@ async fn kinds_are_registered() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn movie_task_refreshes_title() {
     let f = Tfx::new().await;
-    let movie = f.movie("the matrix", catalog::MATCH_UNMATCHED).await;
+    let movie = f.movie("the matrix", moss_catalog::MATCH_UNMATCHED).await;
     let (job, _) = f
         .sched
         .start_job(
@@ -431,7 +431,7 @@ async fn movie_task_refreshes_title() {
     assert_eq!(job.state, JobState::Completed, "{}", job.error);
     let got = f.get_movie(&movie.id).await;
     assert_eq!(got.title, "The Matrix");
-    assert_eq!(got.match_status, catalog::MATCH_MATCHED);
+    assert_eq!(got.match_status, moss_catalog::MATCH_MATCHED);
     assert_eq!(counts(&job).matched, 1);
     f.stop().await;
 }
@@ -443,7 +443,7 @@ async fn series_task_refreshes_series() {
         .series(
             &f.lib.id.clone(),
             "game of thrones",
-            catalog::MATCH_UNMATCHED,
+            moss_catalog::MATCH_UNMATCHED,
         )
         .await;
     let (job, _) = f
@@ -495,13 +495,13 @@ async fn title_task_for_vanished_title_is_done() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn full_refresh_seeds_one_task_per_non_manual_title() {
     let f = Tfx::new().await;
-    let matched = f.movie("the matrix", catalog::MATCH_MATCHED).await;
+    let matched = f.movie("the matrix", moss_catalog::MATCH_MATCHED).await;
     f.cat
-        .set_external_id(catalog::OWNER_MOVIE, &matched.id, "tmdb", "603")
+        .set_external_id(moss_catalog::OWNER_MOVIE, &matched.id, "tmdb", "603")
         .await
         .expect("external id");
-    f.movie("the matrix", catalog::MATCH_UNMATCHED).await;
-    let manual = f.movie("hand picked", catalog::MATCH_MANUAL).await;
+    f.movie("the matrix", moss_catalog::MATCH_UNMATCHED).await;
+    let manual = f.movie("hand picked", moss_catalog::MATCH_MANUAL).await;
 
     let (job, promoted) =
         f.m.start_library(&f.lib.id, Priority::Requested, "user-1")
@@ -527,7 +527,7 @@ async fn full_refresh_of_shows_library() {
     let f = Tfx::new().await;
     let mut lib = Library {
         name: "Shows".to_string(),
-        kind: catalog::KIND_SHOWS.to_string(),
+        kind: moss_catalog::KIND_SHOWS.to_string(),
         storage_type: "local".to_string(),
         root_path: tempfile::tempdir()
             .expect("root")
@@ -537,7 +537,7 @@ async fn full_refresh_of_shows_library() {
         ..Library::default()
     };
     f.cat.create_library(&mut lib).await.expect("library");
-    for status in [catalog::MATCH_UNMATCHED, catalog::MATCH_MANUAL] {
+    for status in [moss_catalog::MATCH_UNMATCHED, moss_catalog::MATCH_MANUAL] {
         let mut series = Series {
             library_id: lib.id.clone(),
             title: "game of thrones".to_string(),
@@ -561,7 +561,7 @@ async fn full_refresh_of_shows_library() {
 async fn full_refresh_while_job_active_promotes_it() {
     let f = Tfx::new().await;
     f.prov.set_fail(Some(Failure::Unavailable)); // keeps the first job active
-    f.movie("the matrix", catalog::MATCH_UNMATCHED).await;
+    f.movie("the matrix", moss_catalog::MATCH_UNMATCHED).await;
     let (first, _) =
         f.m.start_library(&f.lib.id, Priority::Background, "")
             .await
@@ -590,7 +590,7 @@ async fn start_library_unknown_library() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn manual_match_titles_are_skipped() {
     let f = Tfx::new().await;
-    let manual = f.movie("hand picked", catalog::MATCH_MANUAL).await;
+    let manual = f.movie("hand picked", moss_catalog::MATCH_MANUAL).await;
     let (job, _) = f
         .sched
         .start_job(
@@ -637,9 +637,9 @@ async fn hand_off_switch_off_skips_lookup() {
         .cat
         .update_library(
             &f.lib.id,
-            &catalog::LibraryPatch {
+            &moss_catalog::LibraryPatch {
                 auto_metadata: Some(false),
-                ..catalog::LibraryPatch::default()
+                ..moss_catalog::LibraryPatch::default()
             },
         )
         .await
@@ -650,7 +650,7 @@ async fn hand_off_switch_off_skips_lookup() {
         &lib,
         Priority::Normal,
         vec![TitleRef {
-            kind: catalog::OWNER_MOVIE.to_string(),
+            kind: moss_catalog::OWNER_MOVIE.to_string(),
             id: "m1".to_string(),
         }],
     )
@@ -671,11 +671,11 @@ async fn hand_off_switch_on_enqueues_into_library_job() {
         Priority::Background,
         vec![
             TitleRef {
-                kind: catalog::OWNER_MOVIE.to_string(),
+                kind: moss_catalog::OWNER_MOVIE.to_string(),
                 id: "m1".to_string(),
             },
             TitleRef {
-                kind: catalog::OWNER_SERIES.to_string(),
+                kind: moss_catalog::OWNER_SERIES.to_string(),
                 id: "s1".to_string(),
             },
         ],
@@ -724,10 +724,10 @@ async fn new_libraries_start_with_automatic_lookup_on() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn per_title_refresh_is_standalone_at_requested() {
     let f = Tfx::new().await;
-    let movie = f.movie("the matrix", catalog::MATCH_UNMATCHED).await;
+    let movie = f.movie("the matrix", moss_catalog::MATCH_UNMATCHED).await;
     f.prov.set_fail(Some(Failure::Unavailable)); // hold it pending to inspect it
     f.m.refresh_title(&TitleRef {
-        kind: catalog::OWNER_MOVIE.to_string(),
+        kind: moss_catalog::OWNER_MOVIE.to_string(),
         id: movie.id.clone(),
     })
     .await
@@ -758,7 +758,7 @@ async fn per_title_refresh_is_standalone_at_requested() {
     assert_eq!(task.priority, Priority::Requested);
     // Asking again does not double it.
     f.m.refresh_title(&TitleRef {
-        kind: catalog::OWNER_MOVIE.to_string(),
+        kind: moss_catalog::OWNER_MOVIE.to_string(),
         id: movie.id.clone(),
     })
     .await
@@ -774,7 +774,7 @@ async fn per_title_refresh_is_standalone_at_requested() {
     f.prov.set_fail(None);
     f.fc.advance(Duration(2 * tasks::DEFAULT_LANE_PAUSE.0));
     wait_async("the title to be refreshed", || async {
-        f.get_movie(&movie.id).await.match_status == catalog::MATCH_MATCHED
+        f.get_movie(&movie.id).await.match_status == moss_catalog::MATCH_MATCHED
     })
     .await;
     f.stop().await;
@@ -783,7 +783,7 @@ async fn per_title_refresh_is_standalone_at_requested() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn retries_on_provider_failure() {
     let f = Tfx::new().await;
-    let movie = f.movie("the matrix", catalog::MATCH_UNMATCHED).await;
+    let movie = f.movie("the matrix", moss_catalog::MATCH_UNMATCHED).await;
     f.prov.set_fail(Some(Failure::Other));
     let (job, _) = f
         .sched
@@ -817,7 +817,7 @@ async fn retries_on_provider_failure() {
     assert_eq!(job.tasks_failed, 0);
     assert_eq!(
         f.get_movie(&movie.id).await.match_status,
-        catalog::MATCH_MATCHED
+        moss_catalog::MATCH_MATCHED
     );
     f.stop().await;
 }
@@ -825,7 +825,7 @@ async fn retries_on_provider_failure() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn task_fails_after_attempts_are_used() {
     let f = Tfx::new().await;
-    let movie = f.movie("the matrix", catalog::MATCH_UNMATCHED).await;
+    let movie = f.movie("the matrix", moss_catalog::MATCH_UNMATCHED).await;
     f.prov.set_fail(Some(Failure::Other));
     let (job, _) = f
         .sched
@@ -860,7 +860,7 @@ async fn task_fails_after_attempts_are_used() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn movie_task_retries_per_q_20() {
     let f = Tfx::new().await;
-    let movie = f.movie("the matrix", catalog::MATCH_UNMATCHED).await;
+    let movie = f.movie("the matrix", moss_catalog::MATCH_UNMATCHED).await;
     f.prov.set_fail(Some(Failure::Other));
     let (job, _) = f
         .sched
@@ -889,7 +889,7 @@ async fn series_task_retries_per_q_20() {
         .series(
             &f.lib.id.clone(),
             "game of thrones",
-            catalog::MATCH_UNMATCHED,
+            moss_catalog::MATCH_UNMATCHED,
         )
         .await;
     f.prov.set_fail(Some(Failure::Other));
@@ -946,7 +946,7 @@ async fn changes_task_retries_per_q_20() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn provider_outage_is_unavailable() {
     let f = Tfx::new().await;
-    let movie = f.movie("the matrix", catalog::MATCH_UNMATCHED).await;
+    let movie = f.movie("the matrix", moss_catalog::MATCH_UNMATCHED).await;
     f.prov.set_fail(Some(Failure::Unavailable));
     let (job, _) = f
         .sched
@@ -1025,14 +1025,14 @@ async fn timed_refresh_first_run_only_records_now() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn timed_refresh_refreshes_only_changed_held_titles() {
     let f = Tfx::new().await;
-    let held = f.movie("the matrix", catalog::MATCH_MATCHED).await;
+    let held = f.movie("the matrix", moss_catalog::MATCH_MATCHED).await;
     f.cat
-        .set_external_id(catalog::OWNER_MOVIE, &held.id, "tmdb", "603")
+        .set_external_id(moss_catalog::OWNER_MOVIE, &held.id, "tmdb", "603")
         .await
         .expect("external id");
-    let other = f.movie("something else", catalog::MATCH_MATCHED).await;
+    let other = f.movie("something else", moss_catalog::MATCH_MATCHED).await;
     f.cat
-        .set_external_id(catalog::OWNER_MOVIE, &other.id, "tmdb", "999")
+        .set_external_id(moss_catalog::OWNER_MOVIE, &other.id, "tmdb", "999")
         .await
         .expect("external id");
     f.cat
@@ -1077,11 +1077,11 @@ async fn timed_refresh_refreshes_changed_series() {
         .series(
             &f.lib.id.clone(),
             "game of thrones",
-            catalog::MATCH_UNMATCHED,
+            moss_catalog::MATCH_UNMATCHED,
         )
         .await;
     f.cat
-        .set_external_id(catalog::OWNER_SERIES, &series.id, "tmdb", "1399")
+        .set_external_id(moss_catalog::OWNER_SERIES, &series.id, "tmdb", "1399")
         .await
         .expect("external id");
     f.cat
@@ -1105,9 +1105,9 @@ async fn timed_refresh_refreshes_changed_series() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn timed_refresh_gap_warning() {
     let f = Tfx::new().await;
-    let held = f.movie("the matrix", catalog::MATCH_MATCHED).await;
+    let held = f.movie("the matrix", moss_catalog::MATCH_MATCHED).await;
     f.cat
-        .set_external_id(catalog::OWNER_MOVIE, &held.id, "tmdb", "603")
+        .set_external_id(moss_catalog::OWNER_MOVIE, &held.id, "tmdb", "603")
         .await
         .expect("external id");
     f.cat
@@ -1297,13 +1297,13 @@ async fn run_timed_stops_with_context() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn queued_title_art_runs_on_the_requested_title() {
     let f = Tfx::new().await;
-    let mut hit = catalog::TitleMetadata {
-        kind: catalog::TITLE_MOVIE.into(),
+    let mut hit = moss_catalog::TitleMetadata {
+        kind: moss_catalog::TITLE_MOVIE.into(),
         provider: "tmdb".into(),
         provider_id: "603".into(),
         title: "The Matrix".into(),
         year: 1999,
-        ..catalog::TitleMetadata::default()
+        ..moss_catalog::TitleMetadata::default()
     };
     f.cat.upsert_title_metadata(&mut hit).await.expect("hit");
     assert!(!hit.detailed);

@@ -15,8 +15,8 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use super::usenet_health::{monitored_owner, Research};
-use crate::catalog::history;
-use crate::catalog::libraries::{delete_catalog_file, Invalidator, Removed};
+use moss_catalog::history;
+use moss_catalog::libraries::{delete_catalog_file, Invalidator, Removed};
 use moss_platform::db::{self, Db};
 use moss_platform::tasks::{self, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure};
 
@@ -50,7 +50,7 @@ pub struct Report {
 /// Removes the files of a plan and searches their titles again.
 pub struct Redownload {
     db: Db,
-    catalog: Arc<crate::catalog::Store>,
+    catalog: Arc<moss_catalog::Store>,
     invalidator: Option<Arc<dyn Invalidator>>,
     research: Option<Arc<dyn Research>>,
 }
@@ -59,7 +59,7 @@ impl Redownload {
     /// Removes files from `catalog` (telling `invalidator`) and searches with
     /// `research`; without it nothing is searched.
     pub fn new(
-        catalog: Arc<crate::catalog::Store>,
+        catalog: Arc<moss_catalog::Store>,
         invalidator: Option<Arc<dyn Invalidator>>,
         research: Option<Arc<dyn Research>>,
     ) -> Redownload {
@@ -170,7 +170,7 @@ pub fn register(scheduler: &Arc<Scheduler>, redownload: Arc<Redownload>) -> task
 
 /// Starts a job for `plan`, by `created_by`.
 pub async fn start(scheduler: &Arc<Scheduler>, plan: &Plan, created_by: &str) -> tasks::Result<()> {
-    let key = format!("{}:{}", plan.client_id, crate::catalog::new_id());
+    let key = format!("{}:{}", plan.client_id, moss_catalog::new_id());
     scheduler
         .start_job(
             &JobSpec {

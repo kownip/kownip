@@ -139,7 +139,7 @@ fn failed_item(id: &str, message: &str, retryable: bool) -> DownloadItem {
 /// A poller over `db` that reports to the returned events.
 fn poller(db: &dbtest::TestDb) -> (Poller, Arc<Events>) {
     let importer = Importer::new(
-        Arc::new(crate::catalog::Store::new(db.db().clone())),
+        Arc::new(moss_catalog::Store::new(db.db().clone())),
         NamingStore::new(db.db().clone()),
         QualityStore::new(db.db().clone()),
         None,
@@ -358,7 +358,7 @@ impl Refresh {
         let db = dbtest::open_test_db().await;
         let grabs = GrabStore::new(db.db().clone());
         let importer = Importer::new(
-            Arc::new(crate::catalog::Store::new(db.db().clone())),
+            Arc::new(moss_catalog::Store::new(db.db().clone())),
             NamingStore::new(db.db().clone()),
             QualityStore::new(db.db().clone()),
             None,

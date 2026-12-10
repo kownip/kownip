@@ -7,7 +7,7 @@ use std::time::{Duration as StdDuration, Instant};
 use super::tasks::register;
 use super::tests::{new_env, titles, Env};
 use super::*;
-use crate::catalog::{MovieUpdate, KIND_MOVIES};
+use moss_catalog::{MovieUpdate, KIND_MOVIES};
 use moss_platform::db::dbtest;
 use moss_platform::tasks::{self, Job, JobState, Scheduler, TaskState};
 use moss_platform::timestamp::{Duration, MILLISECOND};

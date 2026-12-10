@@ -9,7 +9,7 @@ use http::Method;
 use serde_json::{json, Value};
 
 use super::env;
-use crate::catalog::{folderimport, Library, KIND_MOVIES};
+use crate::{folderimport, Library, KIND_MOVIES};
 
 static SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -256,10 +256,7 @@ async fn import_libraries_limits() {
     let env = env().await;
     for items in [
         json!([]),
-        json!(vec![
-            json!({});
-            crate::catalog::libraries::MAX_IMPORT_ITEMS + 1
-        ]),
+        json!(vec![json!({}); crate::libraries::MAX_IMPORT_ITEMS + 1]),
     ] {
         let body = json!({ "items": items });
         let reply = env

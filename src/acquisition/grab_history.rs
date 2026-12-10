@@ -1,10 +1,10 @@
 //! The title history rows of a grab: sent, failed, not imported. A write
-//! never fails the action it records (see [`crate::catalog::history`]).
+//! never fails the action it records (see [`moss_catalog::history`]).
 
 use serde_json::{json, Map, Value as Json};
 
 use super::grab::GrabRecord;
-use crate::catalog::history::{event, targets, write, Entry};
+use moss_catalog::history::{event, targets, write, Entry};
 use moss_platform::db::Db;
 
 /// Writes `event` for every title row the grab's target names.

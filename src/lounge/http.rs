@@ -14,7 +14,6 @@ use super::actor::RoomHandle;
 use super::registry::{CreateError, Registry};
 use super::room::{Access, ListJoin, MemberView};
 use super::wire;
-use crate::catalog;
 use crate::playback::start::Items;
 use moss_accounts::{access, users};
 use moss_platform::api::{self, Failure, Level};
@@ -31,7 +30,7 @@ const CODE_MAX_USERS: usize = 10_000;
 /// What the lounge routes read from the rest of moss.
 pub struct Handler {
     pub(crate) registry: Registry,
-    store: Arc<catalog::Store>,
+    store: Arc<moss_catalog::Store>,
     pub(super) users: Arc<users::Service>,
     access: Arc<access::Service>,
     misses: SlidingWindow<String>,
@@ -163,7 +162,7 @@ impl Handler {
     /// The routes over `registry`.
     pub fn new(
         registry: Registry,
-        store: Arc<catalog::Store>,
+        store: Arc<moss_catalog::Store>,
         users: Arc<users::Service>,
         access: Arc<access::Service>,
     ) -> Handler {
@@ -192,7 +191,7 @@ impl Handler {
     async fn item_ref(&self, item_id: &str) -> ItemRef {
         match self.store.item_files(item_id).await {
             Ok(item) => {
-                let episode = item.owner_kind == catalog::OWNER_EPISODE;
+                let episode = item.owner_kind == moss_catalog::OWNER_EPISODE;
                 let info = item.info;
                 let title = if episode {
                     let code = format!("S{:02}E{:02}", info.season, info.episode);
@@ -242,7 +241,7 @@ impl Handler {
     ) -> Result<bool, Failure> {
         let item = match self.store.item_files(item_id).await {
             Ok(item) => item,
-            Err(catalog::Error::NotFound) => return Ok(false),
+            Err(moss_catalog::Error::NotFound) => return Ok(false),
             Err(e) => return Err(Failure::internal(e)),
         };
         if is_admin {
@@ -250,7 +249,7 @@ impl Handler {
         }
         let library = match self.store.owner_library_id(&item.owner_kind, item_id).await {
             Ok(library) => library,
-            Err(catalog::Error::NotFound) => return Ok(false),
+            Err(moss_catalog::Error::NotFound) => return Ok(false),
             Err(e) => return Err(Failure::internal(e)),
         };
         self.access

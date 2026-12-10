@@ -5,7 +5,7 @@
 use std::collections::{BTreeSet, HashMap};
 
 use super::import::{Target, TargetEpisode};
-use crate::catalog::EpisodeMove;
+use moss_catalog::EpisodeMove;
 use moss_platform::db;
 
 /// One episode row of the series, in its new place.

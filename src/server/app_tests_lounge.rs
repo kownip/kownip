@@ -4,7 +4,6 @@
 use http::Method;
 use serde_json::{json, Value};
 
-use crate::catalog;
 use crate::lounge::actor::{ConnectRequest, Connection, ServerEvent};
 use crate::lounge::room::{Caps, Command};
 use moss_platform::timestamp::Timestamp;
@@ -23,15 +22,15 @@ struct Fx {
 
 pub(super) async fn movie(env: &Env, lib: &str, title: &str) -> String {
     let store = &env.app.store;
-    let mut movie = catalog::Movie {
+    let mut movie = moss_catalog::Movie {
         library_id: lib.to_string(),
         title: title.to_string(),
         sort_title: title.to_lowercase(),
-        ..catalog::Movie::default()
+        ..moss_catalog::Movie::default()
     };
     store.create_movie(&mut movie).await.expect("movie");
-    let mut file = catalog::VideoFile {
-        owner_kind: catalog::OWNER_MOVIE.to_string(),
+    let mut file = moss_catalog::VideoFile {
+        owner_kind: moss_catalog::OWNER_MOVIE.to_string(),
         owner_id: movie.id.clone(),
         library_id: lib.to_string(),
         rel_path: format!("{title}.mkv"),
@@ -41,7 +40,7 @@ pub(super) async fn movie(env: &Env, lib: &str, title: &str) -> String {
         duration_ms: 600_000,
         media_info: "{}".to_string(),
         probed_at: Timestamp(2_000),
-        ..catalog::VideoFile::default()
+        ..moss_catalog::VideoFile::default()
     };
     store
         .save_video_file(&mut file, &mut [])
@@ -76,7 +75,7 @@ async fn expect<T>(conn: &mut Connection, pick: impl Fn(&ServerEvent) -> Option<
 /// A room of the admin "host" playing `movie`; "guest" holds a pass and is a
 /// member; "invitee" holds a pass but never joins.
 async fn fixture(env: &mut Env) -> (Fx, String, String, String) {
-    let lib = env.create_library("Films", catalog::KIND_MOVIES).await;
+    let lib = env.create_library("Films", moss_catalog::KIND_MOVIES).await;
     let movie_id = movie(env, &lib, "Heat").await;
     let other = movie(env, &lib, "Ronin").await;
     let host = env.user_id("admin").await;
@@ -185,9 +184,9 @@ async fn a_pass_only_member_plays_the_rooms_item() {
         .store
         .update_library(
             &fx.lib,
-            &catalog::LibraryPatch {
+            &moss_catalog::LibraryPatch {
                 lounge_sharing: Some(false),
-                ..catalog::LibraryPatch::default()
+                ..moss_catalog::LibraryPatch::default()
             },
         )
         .await
@@ -229,7 +228,7 @@ async fn own_access_ignores_the_room() {
 #[tokio::test]
 async fn revoking_a_members_grant_removes_them_from_the_room() {
     let mut env = new_env().await;
-    let lib = env.create_library("Films", catalog::KIND_MOVIES).await;
+    let lib = env.create_library("Films", moss_catalog::KIND_MOVIES).await;
     let movie_id = movie(&env, &lib, "Heat").await;
     let host = env.user_id("admin").await;
     env.sign_in("viewer", false).await;
@@ -265,7 +264,7 @@ async fn revoking_a_members_grant_removes_them_from_the_room() {
 #[tokio::test]
 async fn a_removed_file_ends_the_room() {
     let env = new_env().await;
-    let lib = env.create_library("Films", catalog::KIND_MOVIES).await;
+    let lib = env.create_library("Films", moss_catalog::KIND_MOVIES).await;
     let movie_id = movie(&env, &lib, "Heat").await;
     let host = env.user_id("admin").await;
     let handle = env

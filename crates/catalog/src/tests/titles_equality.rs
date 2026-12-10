@@ -14,7 +14,7 @@
 //! `crates/moss/tests/titles_equality.rs`.
 
 use super::*;
-use crate::catalog::tests::store::all_scope;
+use crate::tests::store::all_scope;
 use moss_platform::timestamp::Timestamp;
 
 /// Go's pre-O30 playable rule: at least one live, probed episode file.

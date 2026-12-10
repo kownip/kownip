@@ -10,8 +10,8 @@ use tower::ServiceExt as _;
 use super::plan::{self, Proposal, Status};
 use super::*;
 use crate::acquisition::naming::Store;
-use crate::catalog::tests as fixtures;
-use crate::catalog::{Library, Store as Catalog};
+use moss_catalog::testing as fixtures;
+use moss_catalog::{Library, Store as Catalog};
 use moss_platform::db::dbtest;
 use moss_platform::identity::{with_user, User};
 
@@ -109,7 +109,7 @@ impl Env {
         title: &str,
         year: i64,
         rel: &str,
-    ) -> crate::catalog::VideoFile {
+    ) -> moss_catalog::VideoFile {
         write(self.root.path(), rel);
         let movie = fixtures::movie(&self.catalog, library, title, year).await;
         fixtures::file(&self.catalog, library, &movie, rel).await

@@ -41,9 +41,9 @@ use super::store::{title_folder, Kind, Settings};
 use super::{normal_path, Handler, PatchBody};
 use crate::admin::jobsapi::StartedJson;
 use crate::admin::naming::plan;
-use crate::catalog::history::{self, Place};
-use crate::catalog::libraries::{can_delete_files, Busy, Invalidator};
-use crate::catalog::{Store as Catalog, KIND_MOVIES, KIND_SHOWS};
+use moss_catalog::history::{self, Place};
+use moss_catalog::libraries::{can_delete_files, Busy, Invalidator};
+use moss_catalog::{Store as Catalog, KIND_MOVIES, KIND_SHOWS};
 use moss_platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid};
 use moss_platform::tasks::{
     self, Job, JobSpec, JobState, NewTask, Priority, Scheduler, Store as TaskStore, TaskFailure,
@@ -389,7 +389,7 @@ impl Mover {
     }
 
     /// The library of each of `files`.
-    async fn file_libraries(&self, files: &[crate::catalog::TitleFile]) -> Vec<(String, String)> {
+    async fn file_libraries(&self, files: &[moss_catalog::TitleFile]) -> Vec<(String, String)> {
         let mut out = Vec::with_capacity(files.len());
         for file in files {
             if let Ok(row) = self.catalog.get_video_file(&file.id).await {
@@ -404,9 +404,9 @@ impl Mover {
     /// and its real path is the root plus the folder.
     async fn sweepable(
         &self,
-        library: &crate::catalog::Library,
+        library: &moss_catalog::Library,
         folder: &str,
-        owned: &crate::catalog::TitleFiles,
+        owned: &moss_catalog::TitleFiles,
     ) -> bool {
         let Ok(under) = self.catalog.live_files_under(&library.id, folder).await else {
             return false;
@@ -427,7 +427,7 @@ impl Mover {
             match std::fs::canonicalize(&path) {
                 Ok(real) if real == path && real.is_dir() => {
                     matches!(
-                        crate::catalog::title_remove::foreign_video(&real_root, &real, &rels),
+                        moss_catalog::title_remove::foreign_video(&real_root, &real, &rels),
                         Ok(false)
                     )
                 }
@@ -661,7 +661,7 @@ impl Handler {
         }
         let to_lib = match catalog.get_library(&to_library_id).await {
             Ok(l) => l,
-            Err(crate::catalog::Error::NotFound) => {
+            Err(moss_catalog::Error::NotFound) => {
                 return Err(invalid(
                     "library_id",
                     Got::Unknown,
@@ -768,7 +768,7 @@ impl Handler {
         catalog: &Catalog,
         kind: Kind,
         id: &str,
-        library: &crate::catalog::Library,
+        library: &moss_catalog::Library,
         folder: &str,
     ) -> Result<(), Failure> {
         let owned = catalog
@@ -819,7 +819,7 @@ impl Handler {
             if !ours {
                 return Disk::Taken;
             }
-            match crate::catalog::title_remove::foreign_video(&real_root, &target, &rels) {
+            match moss_catalog::title_remove::foreign_video(&real_root, &target, &rels) {
                 Ok(false) => Disk::Free,
                 _ => Disk::Taken,
             }

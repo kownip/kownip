@@ -15,7 +15,7 @@ use super::{
     fold, snippet, words, Cursor, Hit, Index, Query, Scope, Segment, KIND_EPISODE, KIND_LIBRARY,
     KIND_MOVIE, KIND_SERIES, TIER_EXACT, TIER_TITLE_PREFIX, TIER_WORD_PREFIX,
 };
-use crate::catalog::{self, Store, TitleLink, TitleMetadata};
+use moss_catalog::{Store, TitleLink, TitleMetadata};
 use moss_platform::api::{self, Failure, Level, Query as QueryString};
 use moss_platform::identity::{self, CurrentUser};
 use moss_platform::registry;
@@ -37,18 +37,18 @@ pub const SETTINGS_GROUP: i64 = 2;
 #[async_trait]
 pub trait Titles: Send + Sync {
     /// One stored title; `NotFound` when there is none.
-    async fn get_title_metadata(&self, id: &str) -> catalog::Result<TitleMetadata>;
+    async fn get_title_metadata(&self, id: &str) -> moss_catalog::Result<TitleMetadata>;
     /// The library items linked to one stored title.
-    async fn title_links(&self, id: &str) -> catalog::Result<Vec<TitleLink>>;
+    async fn title_links(&self, id: &str) -> moss_catalog::Result<Vec<TitleLink>>;
 }
 
 #[async_trait]
 impl Titles for Store {
-    async fn get_title_metadata(&self, id: &str) -> catalog::Result<TitleMetadata> {
+    async fn get_title_metadata(&self, id: &str) -> moss_catalog::Result<TitleMetadata> {
         Store::get_title_metadata(self, id).await
     }
 
-    async fn title_links(&self, id: &str) -> catalog::Result<Vec<TitleLink>> {
+    async fn title_links(&self, id: &str) -> moss_catalog::Result<Vec<TitleLink>> {
         Store::title_links(self, id).await
     }
 }
@@ -475,7 +475,7 @@ async fn get_title(
     };
     let t = match titles.get_title_metadata(&id).await {
         Ok(t) => t,
-        Err(catalog::Error::NotFound) => {
+        Err(moss_catalog::Error::NotFound) => {
             return Err(api::not_found("title", &id, "title not found").into())
         }
         Err(e) => return Err(Failure::internal(e)),

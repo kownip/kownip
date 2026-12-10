@@ -10,7 +10,6 @@ use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 
 use crate::admin::settings::store::Store as SettingsStore;
-use crate::catalog;
 use moss_mock::vod as stub;
 use moss_platform::config::{self, Config};
 use moss_platform::logging::Memory;
@@ -180,15 +179,15 @@ pub struct Env {
 impl Env {
     /// Adds a file under the library root and creates a movies library over
     /// it, as the Go `env.addMovieFile` did.
-    pub async fn add_movie_file(&self, rel: &str) -> catalog::Library {
+    pub async fn add_movie_file(&self, rel: &str) -> moss_catalog::Library {
         let path = self.root.join(rel);
         std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
         std::fs::write(&path, b"video").expect("write");
-        let mut library = catalog::Library {
+        let mut library = moss_catalog::Library {
             name: "Films".to_string(),
-            kind: catalog::KIND_MOVIES.to_string(),
+            kind: moss_catalog::KIND_MOVIES.to_string(),
             root_path: self.root.to_string_lossy().into_owned(),
-            ..catalog::Library::default()
+            ..moss_catalog::Library::default()
         };
         self.app
             .store
@@ -313,11 +312,11 @@ async fn new_creates_the_data_directory() {
 async fn close_closes_the_database() {
     let env = new_env(Secret::default()).await;
     env.app.close().await.expect("close");
-    let mut library = catalog::Library {
+    let mut library = moss_catalog::Library {
         name: "L".to_string(),
-        kind: catalog::KIND_MOVIES.to_string(),
+        kind: moss_catalog::KIND_MOVIES.to_string(),
         root_path: env.root.to_string_lossy().into_owned(),
-        ..catalog::Library::default()
+        ..moss_catalog::Library::default()
     };
     assert!(
         env.app.store.create_library(&mut library).await.is_err(),
@@ -410,16 +409,16 @@ async fn library_delete_refused_while_scan_active() {
     let env = new_env(Secret::default()).await;
     let library = env.add_movie_file("Dune (2021).mkv").await;
     let mut mux = Mux::new();
-    crate::catalog::routes_with(
+    moss_catalog::routes_with(
         &mut mux,
         Arc::clone(&env.app.store),
         None,
         &env.app.config.data_dir,
-        crate::catalog::RouteOptions {
+        moss_catalog::RouteOptions {
             still_fetcher: None,
-            busy: Some(Arc::clone(&env.app) as Arc<dyn crate::catalog::libraries::Busy>),
+            busy: Some(Arc::clone(&env.app) as Arc<dyn moss_catalog::libraries::Busy>),
             invalidator: Some(
-                Arc::new(IgnoreInvalidations) as Arc<dyn crate::catalog::libraries::Invalidator>
+                Arc::new(IgnoreInvalidations) as Arc<dyn moss_catalog::libraries::Invalidator>
             ),
             default_scan_schedule: None,
             lounges: None,
@@ -498,7 +497,7 @@ use tower::ServiceExt as _;
 /// Every engine invalidate is irrelevant to these tests.
 struct IgnoreInvalidations;
 
-impl crate::catalog::libraries::Invalidator for IgnoreInvalidations {
+impl moss_catalog::libraries::Invalidator for IgnoreInvalidations {
     fn invalidate<'a>(
         &'a self,
         _id: &'a str,
@@ -1099,11 +1098,11 @@ async fn transcode_work_dir_refuses_library_root() {
     let app = new_work_dir_app(work_dir_config(&data_dir), Arc::new(TestLog::default())).await;
     let root = base.path().join("library");
     std::fs::create_dir_all(&root).expect("library");
-    let mut library = catalog::Library {
+    let mut library = moss_catalog::Library {
         name: "Films".to_string(),
-        kind: catalog::KIND_MOVIES.to_string(),
+        kind: moss_catalog::KIND_MOVIES.to_string(),
         root_path: root.to_string_lossy().into_owned(),
-        ..catalog::Library::default()
+        ..moss_catalog::Library::default()
     };
     app.store
         .create_library(&mut library)
@@ -1194,11 +1193,11 @@ async fn unusable_stored_work_dir_falls_back() {
                 std::fs::write(work.join("notes.txt"), b"x").expect("write");
             }
             Mutate::InsideLibrary => {
-                let mut library = catalog::Library {
+                let mut library = moss_catalog::Library {
                     name: "Films".to_string(),
-                    kind: catalog::KIND_MOVIES.to_string(),
+                    kind: moss_catalog::KIND_MOVIES.to_string(),
                     root_path: work.parent().unwrap().to_string_lossy().into_owned(),
-                    ..catalog::Library::default()
+                    ..moss_catalog::Library::default()
                 };
                 first
                     .store

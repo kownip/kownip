@@ -163,7 +163,7 @@ pub async fn extract_with_subs(
     subs: Option<usize>,
     cancel: &CancellationToken,
 ) -> Result<(Vec<Features>, Option<Cues>), Error> {
-    let dir = std::env::temp_dir().join(format!("moss-segments-{}", crate::catalog::new_id()));
+    let dir = std::env::temp_dir().join(format!("moss-segments-{}", moss_catalog::new_id()));
     std::fs::create_dir_all(&dir)?;
     let pass = |decode: &Decode, subs: Option<usize>| Pass {
         ffmpeg,

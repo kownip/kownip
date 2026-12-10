@@ -13,7 +13,7 @@ pub mod start;
 
 use serde::{Deserialize, Serialize};
 
-use crate::catalog::{self, Store};
+use moss_catalog::Store;
 
 #[cfg(test)]
 mod tests;
@@ -92,7 +92,10 @@ impl NextLookup {
 ///
 /// A missing episode or season is reported as "no next episode" instead of an
 /// error, so a concurrent deletion cannot break playback.
-pub async fn find_next_episode(store: &Store, episode_id: &str) -> catalog::Result<NextLookup> {
+pub async fn find_next_episode(
+    store: &Store,
+    episode_id: &str,
+) -> moss_catalog::Result<NextLookup> {
     find_next_episode_on(
         store,
         &mut moss_platform::db::DbRef::Db(store.db()),
@@ -106,15 +109,15 @@ pub async fn find_next_episode_on(
     store: &Store,
     db: &mut moss_platform::db::DbRef<'_>,
     episode_id: &str,
-) -> catalog::Result<NextLookup> {
+) -> moss_catalog::Result<NextLookup> {
     let episode = match store.get_episode_on(db, episode_id).await {
         Ok(episode) => episode,
-        Err(catalog::Error::NotFound) => return Ok(NextLookup::default()),
+        Err(moss_catalog::Error::NotFound) => return Ok(NextLookup::default()),
         Err(e) => return Err(e),
     };
     let season = match store.get_season_on(db, &episode.season_id).await {
         Ok(season) => season,
-        Err(catalog::Error::NotFound) => return Ok(NextLookup::default()),
+        Err(moss_catalog::Error::NotFound) => return Ok(NextLookup::default()),
         Err(e) => return Err(e),
     };
 
@@ -152,7 +155,7 @@ fn found(mut next: NextEpisode, skipped: Vec<SkippedEpisode>) -> NextLookup {
 /// `episodes`, which is ordered by number. `after < 0` means "the first
 /// episode". Episodes without a file that it passes are added to `skipped`.
 fn next_in_season(
-    episodes: &[catalog::Episode],
+    episodes: &[moss_catalog::Episode],
     after: i64,
     season_number: i64,
     skipped: &mut Vec<SkippedEpisode>,

@@ -794,7 +794,7 @@ async fn create_indexer(
     let stored = h
         .store
         .create_indexer(
-            &crate::catalog::new_id(),
+            &moss_catalog::new_id(),
             &settings,
             &secret.unwrap_or_default(),
             base_local,
@@ -950,7 +950,7 @@ async fn create_client(
     let stored = h
         .store
         .create_client(
-            &crate::catalog::new_id(),
+            &moss_catalog::new_id(),
             &settings,
             &secret.unwrap_or_default(),
             Timestamp::now(),
@@ -1171,7 +1171,7 @@ async fn create_mapping(
     let mapping = input.check()?;
     let stored = h
         .store
-        .create_mapping(&crate::catalog::new_id(), &mapping, Timestamp::now())
+        .create_mapping(&moss_catalog::new_id(), &mapping, Timestamp::now())
         .await
         .map_err(map_error(MAPPING_TAKEN))?;
     Ok(api::write_json(StatusCode::CREATED, &mapping_body(&stored)))

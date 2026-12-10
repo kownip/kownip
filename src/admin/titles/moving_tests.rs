@@ -12,8 +12,8 @@ use tower::ServiceExt as _;
 use super::moving::{self, Mover};
 use super::store::Store;
 use super::*;
-use crate::catalog::history;
-use crate::catalog::{
+use moss_catalog::history;
+use moss_catalog::{
     Episode, Library, Movie, Season, Series, VideoFile, KIND_MOVIES, KIND_SHOWS, OWNER_EPISODE,
     OWNER_MOVIE, TITLE_MOVIE, TITLE_SERIES,
 };
@@ -25,7 +25,7 @@ use moss_platform::tasks::{Job, JobState, Options, Scheduler, Store as TaskStore
 #[derive(Default)]
 struct FakeBusy(Mutex<Vec<String>>);
 
-impl crate::catalog::libraries::Busy for FakeBusy {
+impl moss_catalog::libraries::Busy for FakeBusy {
     fn busy<'a>(
         &'a self,
         library_id: &'a str,
@@ -39,7 +39,7 @@ impl crate::catalog::libraries::Busy for FakeBusy {
 #[derive(Default)]
 struct FakeVod(Mutex<Vec<String>>);
 
-impl crate::catalog::libraries::Invalidator for FakeVod {
+impl moss_catalog::libraries::Invalidator for FakeVod {
     fn invalidate<'a>(
         &'a self,
         id: &'a str,
@@ -51,7 +51,7 @@ impl crate::catalog::libraries::Invalidator for FakeVod {
 
 struct Env {
     app: axum::Router,
-    catalog: Arc<crate::catalog::Store>,
+    catalog: Arc<moss_catalog::Store>,
     scheduler: Arc<Scheduler>,
     tasks: Arc<TaskStore>,
     busy: Arc<FakeBusy>,
@@ -63,7 +63,7 @@ struct Env {
 
 async fn env() -> Env {
     let db = dbtest::open_test_db().await;
-    let catalog = Arc::new(crate::catalog::Store::new(db.db().clone()));
+    let catalog = Arc::new(moss_catalog::Store::new(db.db().clone()));
     let tasks = Arc::new(TaskStore::new(db.db().clone()));
     let scheduler = Arc::new(Scheduler::new(Arc::clone(&tasks), Options::default()));
     let vod = Arc::new(FakeVod::default());
@@ -71,7 +71,7 @@ async fn env() -> Env {
         &scheduler,
         Arc::new(Mover::new(
             Arc::clone(&catalog),
-            Some(Arc::clone(&vod) as Arc<dyn crate::catalog::libraries::Invalidator>),
+            Some(Arc::clone(&vod) as Arc<dyn moss_catalog::libraries::Invalidator>),
         )),
     )
     .unwrap();
@@ -80,7 +80,7 @@ async fn env() -> Env {
     Handler::new(Store::new(db.db().clone()))
         .with_catalog(Arc::clone(&catalog))
         .with_busy(Some(
-            Arc::clone(&busy) as Arc<dyn crate::catalog::libraries::Busy>
+            Arc::clone(&busy) as Arc<dyn moss_catalog::libraries::Busy>
         ))
         .with_moves(Some(Arc::clone(&scheduler)))
         .routes(&mut mux);

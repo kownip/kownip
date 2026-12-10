@@ -2,11 +2,11 @@
 //! the hero draw.
 
 use super::*;
-use crate::catalog::tests::{
+use moss_catalog::testing::{
     episode, library, movie, season, series, set_movie_fields, set_series_fields, show_library,
     store,
 };
-use crate::catalog::{Image, TitleMetadata, OWNER_METADATA, TITLE_SERIES};
+use moss_catalog::{Image, TitleMetadata, OWNER_METADATA, TITLE_SERIES};
 use std::sync::Arc;
 
 async fn image(store: &Store, owner_kind: &str, owner_id: &str, kind: &str) {

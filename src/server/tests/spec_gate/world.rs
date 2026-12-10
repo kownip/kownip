@@ -10,7 +10,6 @@ use serde_json::{json, Value};
 use super::{get, post, Gate};
 use crate::app::tests::ProbeAnything;
 use crate::app::Deps;
-use crate::catalog;
 use moss_mock::tmdb;
 use moss_platform::secrets::Secret;
 use moss_vodengine::storage::stream::{Marker, MARKER_EXTENSION};
@@ -202,13 +201,13 @@ impl World {
         let file_path = format!("images/{owner_id}/{kind}.jpg");
         let path = std::path::Path::new(&app.config.data_dir).join(&file_path);
         std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
-        std::fs::write(&path, catalog::image_sizes::tests::jpeg(1000, 1500)).expect("write");
-        let image = catalog::Image {
+        std::fs::write(&path, moss_catalog::image_sizes::testing::jpeg(1000, 1500)).expect("write");
+        let image = moss_catalog::Image {
             owner_kind: owner_kind.to_string(),
             owner_id: owner_id.to_string(),
             kind: kind.to_string(),
             file_path,
-            ..catalog::Image::default()
+            ..moss_catalog::Image::default()
         };
         app.store
             .replace_images(owner_kind, owner_id, kind, &[image])
@@ -228,15 +227,35 @@ impl World {
         .await
         .expect("hdr");
         for (owner, id, kind) in [
-            (catalog::OWNER_MOVIE, &self.batman, catalog::IMAGE_LOGO),
-            (catalog::OWNER_SERIES, &self.series, catalog::IMAGE_LOGO),
-            (catalog::OWNER_SEASON, &self.season, catalog::IMAGE_POSTER),
-            (catalog::OWNER_EPISODE, &self.episode, catalog::IMAGE_THUMB),
-            (catalog::OWNER_EPISODE, &self.episode, catalog::IMAGE_STILL),
+            (
+                moss_catalog::OWNER_MOVIE,
+                &self.batman,
+                moss_catalog::IMAGE_LOGO,
+            ),
+            (
+                moss_catalog::OWNER_SERIES,
+                &self.series,
+                moss_catalog::IMAGE_LOGO,
+            ),
+            (
+                moss_catalog::OWNER_SEASON,
+                &self.season,
+                moss_catalog::IMAGE_POSTER,
+            ),
+            (
+                moss_catalog::OWNER_EPISODE,
+                &self.episode,
+                moss_catalog::IMAGE_THUMB,
+            ),
+            (
+                moss_catalog::OWNER_EPISODE,
+                &self.episode,
+                moss_catalog::IMAGE_STILL,
+            ),
         ] {
             self.art(owner, id, kind).await;
         }
-        let credit = |kind: &str, job: &str| catalog::Credit {
+        let credit = |kind: &str, job: &str| moss_catalog::Credit {
             provider: "tmdb".into(),
             provider_id: "31".into(),
             credit_id: format!("c-{kind}"),
@@ -256,15 +275,15 @@ impl World {
             job: job.into(),
             order: (kind == "cast").then_some(0),
             episode_count: 1,
-            ..catalog::Credit::default()
+            ..moss_catalog::Credit::default()
         };
         let credits = [credit("cast", ""), credit("crew", "Director")];
         let store = &self.g.env.app.store;
         for (owner, id) in [
-            (catalog::OWNER_MOVIE, &self.batman),
-            (catalog::OWNER_SERIES, &self.series),
-            (catalog::OWNER_SEASON, &self.season),
-            (catalog::OWNER_EPISODE, &self.episode),
+            (moss_catalog::OWNER_MOVIE, &self.batman),
+            (moss_catalog::OWNER_SERIES, &self.series),
+            (moss_catalog::OWNER_SEASON, &self.season),
+            (moss_catalog::OWNER_EPISODE, &self.episode),
         ] {
             let people = store
                 .replace_credits(owner, id, "tmdb", &credits)
@@ -272,8 +291,12 @@ impl World {
                 .expect("credits");
             self.person = people[0].person_id.clone();
         }
-        self.art(catalog::OWNER_PERSON, &self.person, catalog::IMAGE_PROFILE)
-            .await;
+        self.art(
+            moss_catalog::OWNER_PERSON,
+            &self.person,
+            moss_catalog::IMAGE_PROFILE,
+        )
+        .await;
     }
 
     async fn find_titles(&mut self) {

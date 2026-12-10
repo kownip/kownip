@@ -309,5 +309,7 @@ pub(crate) fn encodes(dir: &Path) -> usize {
         .unwrap_or_default()
 }
 
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;

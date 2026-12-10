@@ -179,7 +179,7 @@ pub trait Libraries: Send + Sync {
         Ok(Vec::new())
     }
     /// The folder under the library root that already holds the files of
-    /// the title `target` names (see [`crate::catalog::history::targets`]):
+    /// the title `target` names (see [`moss_catalog::history::targets`]):
     /// the first path component of its files, the most common when there
     /// are several (ties go to the oldest file). `None` when no title
     /// matches or it has no files.
@@ -197,14 +197,14 @@ pub trait Libraries: Send + Sync {
 }
 
 #[async_trait]
-impl Libraries for crate::catalog::Store {
+impl Libraries for moss_catalog::Store {
     async fn library_root(&self, id: &str) -> Result<Option<LibraryRoot>, String> {
         match self.get_library(id).await {
             Ok(l) => Ok(Some(LibraryRoot {
                 root_path: l.root_path,
                 kind: l.kind,
             })),
-            Err(crate::catalog::Error::NotFound) => Ok(None),
+            Err(moss_catalog::Error::NotFound) => Ok(None),
             Err(e) => Err(e.to_string()),
         }
     }
@@ -213,7 +213,7 @@ impl Libraries for crate::catalog::Store {
         let movie = matches!(target, Target::Movie { .. });
         let target = serde_json::to_value(target).map_err(|e| e.to_string())?;
         let db = self.db();
-        let titles = crate::catalog::history::targets(db, &target)
+        let titles = moss_catalog::history::targets(db, &target)
             .await
             .map_err(|e| e.to_string())?;
         // Folder -> (files, oldest file).
@@ -225,7 +225,7 @@ impl Libraries for crate::catalog::Store {
                     "SELECT rel_path, added_at FROM video_files \
                      WHERE owner_kind = ? AND owner_id = ? AND removed_at IS NULL",
                 )
-                .bind(crate::catalog::OWNER_MOVIE)
+                .bind(moss_catalog::OWNER_MOVIE)
                 .bind(title.id.as_str())
                 .fetch_all(db)
                 .await
@@ -235,7 +235,7 @@ impl Libraries for crate::catalog::Store {
                      WHERE owner_kind = ? AND removed_at IS NULL AND owner_id IN \
                      (SELECT id FROM episodes WHERE series_id = ?)",
                 )
-                .bind(crate::catalog::OWNER_EPISODE)
+                .bind(moss_catalog::OWNER_EPISODE)
                 .bind(title.id.as_str())
                 .fetch_all(db)
                 .await
@@ -266,7 +266,7 @@ impl Libraries for crate::catalog::Store {
     async fn specials(&self, target: &Target) -> Result<Vec<(u32, String)>, String> {
         let target = serde_json::to_value(target).map_err(|e| e.to_string())?;
         let db = self.db();
-        let titles = crate::catalog::history::targets(db, &target)
+        let titles = moss_catalog::history::targets(db, &target)
             .await
             .map_err(|e| e.to_string())?;
         let mut out = Vec::new();
@@ -376,7 +376,7 @@ pub enum ImportError {
 
 /// The wanted episodes (season, number, title) one video file stands for.
 /// Order: season and episode numbers first (with none listed, every episode
-/// of the target's season; else each by [`crate::catalog::at_place`]: the
+/// of the target's season; else each by [`moss_catalog::at_place`]: the
 /// wanted episode at that place, in the target's season or the one it
 /// names, else the one whose place in the other episode order it is), then
 /// absolute numbers against the target's absolute numbers, then, for a lone
@@ -408,7 +408,7 @@ fn match_episodes(
                 .episodes
                 .iter()
                 .filter_map(|n| {
-                    crate::catalog::at_place(
+                    moss_catalog::at_place(
                         wanted,
                         (i64::from(file_season), i64::from(*n)),
                         |e| (i64::from(e.season.unwrap_or(season)), i64::from(e.number)),
@@ -806,7 +806,7 @@ impl Importer {
 
     /// Leaves an import mark in `db` for each file written, so the scan
     /// takes the file's quality from the release name and writes the
-    /// `imported` history (see `catalog::file_quality`).
+    /// `imported` history (see `moss_catalog::file_quality`).
     pub fn with_marks(mut self, db: moss_platform::db::Db) -> Importer {
         self.marks = Some(db);
         self
@@ -895,7 +895,7 @@ impl Importer {
                 let rows = db
                     .query("SELECT data FROM title_history WHERE grab_id = ? AND event = ?")
                     .bind(grab)
-                    .bind(crate::catalog::history::event::GRABBED)
+                    .bind(moss_catalog::history::event::GRABBED)
                     .fetch_all(db)
                     .await
                     .map_err(store)?;
@@ -1331,7 +1331,7 @@ impl Importer {
                 let Some(rel) = rel_of(&library.root_path, to) else {
                     continue;
                 };
-                if let Err(e) = crate::catalog::file_quality::put_import_mark(
+                if let Err(e) = moss_catalog::file_quality::put_import_mark(
                     db,
                     &library_id,
                     &rel,
