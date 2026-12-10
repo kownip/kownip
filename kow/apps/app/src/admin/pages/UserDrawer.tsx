@@ -9,6 +9,7 @@ import {
   type Refusal,
 } from './usersModel'
 import { SignInLink } from './SignInLink'
+import { UserSignInLinks } from './UserSignInLinks'
 import '../components/ListPage.css'
 
 interface UserDrawerProps {
@@ -174,6 +175,7 @@ export function UserDrawer({ user, roles, focus, onClose, onSaved }: UserDrawerP
         </div>
       </form>
 
+      {user && <UserSignInLinks user={user} />}
       {user && !user.disabled && <SignInLink user={user} />}
 
       {user && !user.disabled && (

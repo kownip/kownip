@@ -412,7 +412,9 @@ people carry a warning "No access" pill (`.pill.warn`, in `ListPage.css`).
 - **Drawer (`UserDrawer.tsx`):** one form for add and edit. Rules sit beside their field and are tied with
   `aria-describedby`; moss's refusals (`username_taken`, `invalid_user`, `last_admin`) show beside the field
   they name via `refusalFor` in `usersModel.ts`, which branches on `error.code`. An edit ends with a Disable
-  section that says what it does.
+  section that says what it does. An edit also lists the person's linked outside accounts (`UserSignInLinks.tsx`: provider,
+  account, linked, last used) with an admin Unlink after a confirm. moss does no last-method check there, so the
+  confirm says to give a sign-in link if it was their only way in.
 - **Accounts waiting for approval** (`SignInApprovals.tsx`): a provider set to "Wait for approval" makes a locked
   account at a first outside sign-in. A panel above the table lists them, oldest first, with Approve and Refuse.
   Refuse deletes the account (it was never used) after a confirm. The panel is absent when nobody waits. The Users

@@ -14,6 +14,12 @@
 .user-access { display: grid; gap: 10px; margin: 0; padding: 12px 0 0; border: 0; border-top: 1px solid var(--rule); }
 .user-access legend { padding: 0; margin-bottom: 2px; color: var(--faint); font-size: var(--fs-md); }
 
+/* The outside accounts linked to a person, in the drawer: one row each, Unlink at the right. */
+.user-links { display: grid; gap: 10px; margin: 0; padding: 0; list-style: none; }
+.user-link { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.user-link > div { display: grid; gap: 2px; min-width: 0; }
+.user-link .drawer-note { margin: 0; overflow-wrap: anywhere; }
+
 /* Accounts that wait for approval: a panel above the table, one row each, the buttons at the right (under the text on
    a phone). */
 .approvals { margin-bottom: var(--space-md); }
