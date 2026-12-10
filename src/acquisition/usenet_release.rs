@@ -6,7 +6,7 @@
 //! of a stream marker. To find the set of a catalog file, read its marker
 //! and call [`UsenetReleases::get`] with the marker's `job`.
 
-use crate::download::engine_usenet::{DataFile, Par2Segment, Par2Volume, UsenetRelease};
+use moss_download::engine_usenet::{DataFile, Par2Segment, Par2Volume, UsenetRelease};
 use moss_platform::db::{self, Db};
 use moss_platform::timestamp::Timestamp;
 

@@ -30,9 +30,6 @@ use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 use super::usenet_health::{pick, read_marker, usenet_clients, Providers};
-use crate::download::engine_usenet::{self, Server};
-use crate::download::fast_start::{Filled, Settings, Store as FastStore, DEFAULT_HOVER_DWELL_MS};
-use crate::download::{OnUnhealthy, Repair};
 use crate::playback::progress::http::OwnerLibraries;
 use crate::playback::progress::items::{CatalogItems, Items};
 use crate::playback::progress::row::{self, MAX_CONTINUE_SCAN};
@@ -41,6 +38,9 @@ use crate::playback::progress::{Store as ProgressStore, Thresholds};
 use crate::playback::start;
 use moss_accounts::users;
 use moss_catalog::VideoFile;
+use moss_download::engine_usenet::{self, Server};
+use moss_download::fast_start::{Filled, Settings, Store as FastStore, DEFAULT_HOVER_DWELL_MS};
+use moss_download::{OnUnhealthy, Repair};
 use moss_platform::db::Db;
 use moss_platform::identity;
 use moss_platform::tasks::{

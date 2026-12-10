@@ -467,7 +467,7 @@ impl Handler {
         Handler {
             requests,
             permissions: None,
-            client_http: crate::download::http_client(),
+            client_http: moss_download::http_client(),
             images: None,
         }
     }

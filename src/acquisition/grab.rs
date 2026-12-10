@@ -17,7 +17,7 @@ use super::health::{Health, HitKind};
 use super::search::MatchedFormat;
 use crate::acquisition::clients::model::ClientSettings;
 use crate::acquisition::clients::store::{Store as ClientStore, Stored};
-use crate::download::{self, Grab, GrabSource};
+use moss_download::{Grab, GrabSource};
 use moss_platform::changes::Change;
 use moss_platform::db::{self, Db, Row};
 use moss_platform::timestamp::Timestamp;
@@ -198,7 +198,7 @@ pub enum GrabError {
     PinnedClient(String),
     /// The client refused or failed.
     #[error(transparent)]
-    Client(download::Error),
+    Client(moss_download::Error),
     /// The same release is already being downloaded (an active grab has
     /// its guid and indexer, or its info hash).
     #[error("grab: the release is already being downloaded")]
@@ -231,9 +231,9 @@ impl From<GrabError> for SourceError {
 /// error document.
 fn indexer_refusal(bytes: &[u8]) -> Option<SourceError> {
     let text = String::from_utf8_lossy(&bytes[..bytes.len().min(64 * 1024)]);
-    match crate::indexer::parse_caps(&text) {
+    match moss_download::indexer::parse_caps(&text) {
         Err(e) if e.is_limit() => Some(SourceError::Limited(None)),
-        Err(e @ crate::indexer::ParseError::Indexer { .. }) => {
+        Err(e @ moss_download::indexer::ParseError::Indexer { .. }) => {
             Some(GrabError::Fetch(e.to_string()).into())
         }
         _ => None,
@@ -619,7 +619,7 @@ pub struct Grabber {
     /// Fetches `.nzb` and `.torrent` links: an indexer gave them, so they
     /// go through the address rule (`indexer::outbound`). A redirect to a
     /// magnet link is not followed, so the link can be read.
-    fetch_http: crate::indexer::Outbound,
+    fetch_http: moss_download::indexer::Outbound,
 }
 
 /// A file name for the release: its name with path and control characters
@@ -647,8 +647,8 @@ impl Grabber {
             clients,
             grabs,
             waker,
-            client_http: download::http_client(),
-            fetch_http: crate::indexer::Outbound::new(),
+            client_http: moss_download::http_client(),
+            fetch_http: moss_download::indexer::Outbound::new(),
         }
     }
 
@@ -771,7 +771,7 @@ impl Grabber {
             );
         }
         let trusted = indexer.and_then(|i| {
-            crate::indexer::Trusted::of_base_url(
+            moss_download::indexer::Trusted::of_base_url(
                 &i.row.settings.base_url,
                 i.base_local == Some(true),
             )
@@ -783,9 +783,9 @@ impl Grabber {
             .map_err(|e| GrabError::Fetch(e.to_string()))?;
         let status = response.status();
         if status == reqwest::StatusCode::TOO_MANY_REQUESTS {
-            return Err(SourceError::Limited(crate::indexer::client::retry_after(
-                response.headers(),
-            )));
+            return Err(SourceError::Limited(
+                moss_download::indexer::client::retry_after(response.headers()),
+            ));
         }
         if status.is_redirection() {
             let location = response
@@ -801,13 +801,13 @@ impl Grabber {
         if !status.is_success() {
             return Err(GrabError::Fetch(format!("HTTP {}", status.as_u16())).into());
         }
-        let bytes = crate::indexer::read_body(response, MAX_FILE)
+        let bytes = moss_download::indexer::read_body(response, MAX_FILE)
             .await
             .map_err(|e| match e {
-                crate::indexer::BodyError::TooLarge => {
+                moss_download::indexer::BodyError::TooLarge => {
                     GrabError::Fetch("the file is larger than 20 MiB".into())
                 }
-                crate::indexer::BodyError::Read(m) => GrabError::Fetch(m),
+                moss_download::indexer::BodyError::Read(m) => GrabError::Fetch(m),
             })?;
         match req.protocol {
             Protocol::Usenet => {
@@ -1041,7 +1041,7 @@ impl Grabber {
                 });
             }
         };
-        let adapter = download::build(
+        let adapter = moss_download::build(
             client.settings.client_kind(),
             client.settings.connection(&client.secret),
             self.client_http.clone(),

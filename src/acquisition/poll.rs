@@ -34,9 +34,7 @@ use super::grab::{state, GrabRecord, GrabStore};
 use super::import::{Importer, Target};
 use crate::acquisition::clients::model::ClientSettings;
 use crate::acquisition::clients::store::{Error as StoreError, Store as ClientStore};
-use crate::download::{
-    self, map_path, DownloadItem, ItemStatus, OnImportFailure, RemotePathMapping,
-};
+use moss_download::{map_path, DownloadItem, ItemStatus, OnImportFailure, RemotePathMapping};
 use moss_platform::schedules::{OneTaskJob, Registry};
 use moss_platform::tasks::{self, Kind, Level, Priority, Scheduler, TaskFailure};
 use moss_platform::timer::{First, Timer, When};
@@ -185,7 +183,7 @@ impl Poller {
             blocklist,
             importer,
             events: None,
-            http: download::http_client(),
+            http: moss_download::http_client(),
             waker,
         }
     }
@@ -371,7 +369,7 @@ impl Poller {
                     continue;
                 }
             };
-            let adapter = download::build(
+            let adapter = moss_download::build(
                 stored.settings.client_kind(),
                 stored.settings.connection(&stored.secret),
                 self.http.clone(),
@@ -475,7 +473,7 @@ impl Poller {
         &self,
         grab: &GrabRecord,
         item: &DownloadItem,
-        adapter: &dyn download::DownloadClient,
+        adapter: &dyn moss_download::DownloadClient,
         settings: &ClientSettings,
     ) -> bool {
         let remove = settings.remove_failed;
@@ -522,7 +520,7 @@ impl Poller {
     /// the job (and its NZB) is removed. A failure is logged.
     async fn keep_usenet_release(&self, grab: &GrabRecord) {
         let id = &grab.client_item_id;
-        let Some(engine) = download::engine_usenet::with_job(id).await else {
+        let Some(engine) = moss_download::engine_usenet::with_job(id).await else {
             return;
         };
         let Some(release) = engine.release(id) else {
@@ -555,7 +553,7 @@ impl Poller {
         &self,
         grab: &GrabRecord,
         item: &DownloadItem,
-        adapter: &dyn download::DownloadClient,
+        adapter: &dyn moss_download::DownloadClient,
         mappings: &[RemotePathMapping],
         settings: &ClientSettings,
     ) -> bool {

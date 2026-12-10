@@ -56,8 +56,8 @@ use crate::acquisition::clients::model::{
 };
 use crate::acquisition::clients::store::{Error, Store, Stored, StoredIndexer, StoredMapping};
 use crate::acquisition::stream_sources;
-use crate::download::{self, map_path, DownloadItem, ItemStatus, RemotePathMapping};
-use crate::indexer::{self, Caps, FetchError};
+use moss_download::indexer::{self, Caps, FetchError};
+use moss_download::{map_path, DownloadItem, ItemStatus, RemotePathMapping};
 use moss_platform::api::{self, ErrorCode, Failure, Level};
 use moss_platform::identity::CurrentUser;
 use moss_platform::secrets::Secret;
@@ -152,7 +152,7 @@ fn client_body(s: &Stored<ClientSettings>) -> ClientBody<'_> {
     settings.redownload_failed = Some(settings.redownload_failed.unwrap_or(true));
     // A Usenet client saved before `verify`, `on_unhealthy` or `repair`
     // existed works as `full`, `research` and `on`.
-    if settings.client_kind() == crate::download::ClientKind::BuiltinUsenet {
+    if settings.client_kind() == moss_download::ClientKind::BuiltinUsenet {
         settings.verify = Some(settings.verify.unwrap_or_default());
         settings.on_unhealthy = Some(settings.on_unhealthy.unwrap_or_default());
         settings.repair = Some(settings.repair.unwrap_or_default());
@@ -220,14 +220,14 @@ pub(super) struct Problem {
     message: String,
 }
 
-pub(super) fn client_problem(e: &download::Error) -> Problem {
+pub(super) fn client_problem(e: &moss_download::Error) -> Problem {
     let code = match e {
-        download::Error::Connect(_) => "connect",
-        download::Error::Auth => "auth",
-        download::Error::Http(_) => "http",
-        download::Error::Answer(_) => "bad_answer",
-        download::Error::Refused(_) => "refused",
-        download::Error::Unsupported(_) => "unsupported",
+        moss_download::Error::Connect(_) => "connect",
+        moss_download::Error::Auth => "auth",
+        moss_download::Error::Http(_) => "http",
+        moss_download::Error::Answer(_) => "bad_answer",
+        moss_download::Error::Refused(_) => "refused",
+        moss_download::Error::Unsupported(_) => "unsupported",
     };
     Problem {
         code,
@@ -364,7 +364,7 @@ impl Handler {
             ),
             store,
             indexer_http,
-            client_http: download::http_client(),
+            client_http: moss_download::http_client(),
             scheduler: None,
             clients_changed: None,
         }
@@ -721,7 +721,7 @@ impl Handler {
     ) {
         match &gone {
             Some(stream_sources::Source::Usenet(key)) => {
-                crate::download::engine_usenet::stop(key).await;
+                moss_download::engine_usenet::stop(key).await;
             }
             Some(stream_sources::Source::Torrent) => {
                 tracing::info!(client = %id, "the last built-in torrent client is gone; the torrent engine keeps running until restart");
@@ -1008,7 +1008,7 @@ async fn put_client(
     // A new Usenet provider: suspect and inconclusive files start over.
     let moved = before.is_some_and(|b| {
         let (old, new) = (&b.settings, &stored.settings);
-        new.client_kind() == download::ClientKind::BuiltinUsenet
+        new.client_kind() == moss_download::ClientKind::BuiltinUsenet
             && (old.host != new.host || old.port != new.port || old.username != new.username)
     });
     if moved {
@@ -1074,7 +1074,7 @@ async fn client_items(
         &id,
         CLIENT_TAKEN,
     ))?;
-    let client = download::build(
+    let client = moss_download::build(
         stored.settings.client_kind(),
         stored.settings.connection(&stored.secret),
         h.client_http.clone(),
@@ -1126,7 +1126,7 @@ async fn test_client(State(h): State<Arc<Handler>>, request: Request) -> Result<
         None => None,
     };
     let secret = secret.or(saved_secret).unwrap_or_default();
-    let client = download::build(
+    let client = moss_download::build(
         settings.client_kind(),
         settings.connection(&secret),
         h.client_http.clone(),

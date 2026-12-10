@@ -16,7 +16,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::store::CHUNK;
 use super::{Store, Wanted};
-use crate::download::Error;
+use crate::Error;
 
 /// How a fill ended.
 #[derive(Debug, Clone, PartialEq, Eq)]

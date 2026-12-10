@@ -259,7 +259,7 @@ fn item(node: Node<'_, '_>) -> Option<IndexerRelease> {
         release.info_hash = release
             .magnet_url
             .as_deref()
-            .and_then(crate::download::info_hash_of_magnet);
+            .and_then(crate::info_hash_of_magnet);
     }
     // Flags from the volume factors, as Sonarr names them.
     const FACTORS: [(f64, &str); 4] = [

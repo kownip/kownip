@@ -10,7 +10,7 @@ use serde::Serialize;
 use thiserror::Error;
 
 use super::model::{ClientSettings, IndexerSettings, MappingSettings};
-use crate::indexer::Caps;
+use moss_download::indexer::Caps;
 use moss_platform::db::{self, Db, Row};
 use moss_platform::sealed::{self, SealError, SealingKey};
 use moss_platform::secrets::Secret;
@@ -422,7 +422,10 @@ impl Store {
     /// on the local network (an indexer saved by an older moss, or whose
     /// name did not resolve when saved). Run at start. A name that still
     /// does not resolve stays undecided, and so is treated as public.
-    pub async fn settle_base_local(&self, http: &crate::indexer::Outbound) -> Result<(), Error> {
+    pub async fn settle_base_local(
+        &self,
+        http: &moss_download::indexer::Outbound,
+    ) -> Result<(), Error> {
         let rows = self
             .db
             .query("SELECT id, body FROM indexers WHERE base_local IS NULL")

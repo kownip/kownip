@@ -27,7 +27,7 @@ use super::{client_problem, no_content, Handler};
 use crate::acquisition::activity::{Activity, Live};
 use crate::acquisition::blocklist::Blocklist;
 use crate::acquisition::grab::{state, GrabRecord, GrabStore};
-use crate::download::{self, ClientKind};
+use moss_download::ClientKind;
 use moss_platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Query};
 use moss_platform::timestamp::Timestamp;
 
@@ -132,7 +132,7 @@ impl Handler {
                 kind.key()
             )));
         }
-        let adapter = download::build(
+        let adapter = moss_download::build(
             kind,
             stored.settings.connection(&stored.secret),
             self.client_http.clone(),
@@ -142,7 +142,9 @@ impl Handler {
             Switch::Resume => adapter.resume(&grab.client_item_id).await,
         };
         done.map_err(|e| match e {
-            download::Error::Unsupported(what) => unsupported(&format!("{what} is not supported")),
+            moss_download::Error::Unsupported(what) => {
+                unsupported(&format!("{what} is not supported"))
+            }
             e => {
                 let problem = client_problem(&e);
                 Failure::from(
@@ -379,7 +381,7 @@ pub(super) async fn delete_grab(
     // and what follows the remove (history, the request) still happens.
     let client_failure = match client {
         Some(stored) => {
-            let adapter = download::build(
+            let adapter = moss_download::build(
                 stored.settings.client_kind(),
                 stored.settings.connection(&stored.secret),
                 h.client_http.clone(),

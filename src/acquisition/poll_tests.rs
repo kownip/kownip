@@ -13,7 +13,7 @@ use crate::acquisition::grab::{state, GrabRecord, GrabStore};
 use crate::acquisition::import::Importer;
 use crate::acquisition::naming::Store as NamingStore;
 use crate::acquisition::quality::Store as QualityStore;
-use crate::download::{self, ClientKind, ClientStatus, DownloadClient, DownloadItem, ItemStatus};
+use moss_download::{ClientKind, ClientStatus, DownloadClient, DownloadItem, ItemStatus};
 use moss_platform::db::dbtest;
 use moss_platform::timestamp::Timestamp;
 use moss_release::Protocol;
@@ -25,16 +25,16 @@ impl DownloadClient for NoClient {
     fn kind(&self) -> ClientKind {
         ClientKind::Sabnzbd
     }
-    async fn test(&self) -> Result<ClientStatus, download::Error> {
+    async fn test(&self) -> Result<ClientStatus, moss_download::Error> {
         unreachable!()
     }
-    async fn add(&self, _: &download::Grab) -> Result<String, download::Error> {
+    async fn add(&self, _: &moss_download::Grab) -> Result<String, moss_download::Error> {
         unreachable!()
     }
-    async fn items(&self) -> Result<Vec<DownloadItem>, download::Error> {
+    async fn items(&self) -> Result<Vec<DownloadItem>, moss_download::Error> {
         Ok(Vec::new())
     }
-    async fn remove(&self, _: &str, _: bool) -> Result<(), download::Error> {
+    async fn remove(&self, _: &str, _: bool) -> Result<(), moss_download::Error> {
         Ok(())
     }
 }

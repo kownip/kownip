@@ -305,7 +305,7 @@ impl App {
         // Indexers saved by an older moss: decide once whether each base URL
         // is on the local network (the indexer outbound rule).
         if let Err(e) = crate::acquisition::clients::store::Store::new(database.clone())
-            .settle_base_local(&crate::indexer::Outbound::new())
+            .settle_base_local(&moss_download::indexer::Outbound::new())
             .await
         {
             database.close().await;
@@ -1146,19 +1146,15 @@ impl App {
         requests.set_approval(!cfg.acquisition_approval_off);
         // The built-in torrent engine starts on first use; on-demand files
         // read through it.
-        crate::download::engine_torrent::configure(
-            crate::download::engine_torrent::EngineOptions {
-                folder: std::path::Path::new(&cfg.data_dir).join("torrents"),
-                listen_port: Some(0),
-                dht: true,
-                trackers: true,
-                persistence: true,
-                initial_peers: Vec::new(),
-            },
-        );
-        crate::download::engine_usenet::configure(
-            std::path::Path::new(&cfg.data_dir).join("usenet"),
-        );
+        moss_download::engine_torrent::configure(moss_download::engine_torrent::EngineOptions {
+            folder: std::path::Path::new(&cfg.data_dir).join("torrents"),
+            listen_port: Some(0),
+            dht: true,
+            trackers: true,
+            persistence: true,
+            initial_peers: Vec::new(),
+        });
+        moss_download::engine_usenet::configure(std::path::Path::new(&cfg.data_dir).join("usenet"));
         {
             use crate::acquisition::{blocklist, grab, import, poll};
             let clients = crate::acquisition::clients::store::Store::new(database.clone());
@@ -1185,7 +1181,7 @@ impl App {
                 )),
             );
             let waker = poller.waker();
-            crate::download::engine_usenet::on_settled(move || waker.wake());
+            moss_download::engine_usenet::on_settled(move || waker.wake());
             let registered = poller
                 .register(&scheduler)
                 .and_then(|()| requests.register_sweep(&scheduler));

@@ -665,7 +665,7 @@ async fn remove_failed_download(h: &Handler, grab: &crate::acquisition::grab::Gr
     if !stored.settings.remove_failed {
         return;
     }
-    let adapter = crate::download::build(
+    let adapter = moss_download::build(
         stored.settings.client_kind(),
         stored.settings.connection(&stored.secret),
         h.client_http.clone(),

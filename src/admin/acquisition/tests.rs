@@ -2418,7 +2418,7 @@ async fn usenet_client_connections() {
 
 #[tokio::test]
 async fn usenet_client_fast_start_settings() {
-    use crate::download::fast_start::{GB, MIB};
+    use moss_download::fast_start::{GB, MIB};
     let (app, _db) = app().await;
     let post = |body: Value| {
         let app = app.clone();
@@ -2587,7 +2587,7 @@ async fn usenet_client_fast_start_settings() {
 #[test]
 fn fast_start_budget_is_bounded_by_the_data_volume() {
     use crate::acquisition::clients::model::{check_fast_start, FastStartInput};
-    use crate::download::fast_start::GB;
+    use moss_download::fast_start::GB;
     const CODE: ErrorCode = ErrorCode::InvalidDownloadClient;
     let budget = |bytes: i64, ceiling: Option<u64>| {
         let input = FastStartInput {
@@ -2630,12 +2630,12 @@ fn a_stored_client_without_fast_start_fields_takes_the_defaults() {
     );
     assert_eq!(
         settings.fast_start_settings(),
-        crate::download::fast_start::Settings::default()
+        moss_download::fast_start::Settings::default()
     );
     let connection = settings.connection(&moss_platform::secrets::Secret::default());
     assert_eq!(
         connection.fast_start,
-        crate::download::fast_start::Settings::default()
+        moss_download::fast_start::Settings::default()
     );
     // Stored with values, they round trip flat.
     let mut with = settings.clone();
@@ -3153,7 +3153,7 @@ fn builtin(kind: &str, port: u16, category: &str, on_demand: bool) -> Value {
 /// Sets the Usenet engine's folder; the first call in the process wins.
 fn usenet_folder() {
     let folder: &'static tempfile::TempDir = Box::leak(Box::new(tempfile::tempdir().unwrap()));
-    crate::download::engine_usenet::configure(folder.path().to_path_buf());
+    moss_download::engine_usenet::configure(folder.path().to_path_buf());
 }
 
 #[tokio::test]
@@ -3216,7 +3216,7 @@ async fn an_on_demand_builtin_usenet_test_reports_no_folder() {
 /// or persistence, so it starts without a network.
 fn torrent_engine() {
     let folder: &'static tempfile::TempDir = Box::leak(Box::new(tempfile::tempdir().unwrap()));
-    crate::download::engine_torrent::configure(crate::download::engine_torrent::EngineOptions {
+    moss_download::engine_torrent::configure(moss_download::engine_torrent::EngineOptions {
         folder: folder.path().to_path_buf(),
         ..Default::default()
     });
@@ -3317,7 +3317,7 @@ async fn indexers_from_an_older_moss_are_decided_once_at_start() {
         .await
         .unwrap();
     store
-        .settle_base_local(&crate::indexer::Outbound::new())
+        .settle_base_local(&moss_download::indexer::Outbound::new())
         .await
         .unwrap();
     assert_eq!(

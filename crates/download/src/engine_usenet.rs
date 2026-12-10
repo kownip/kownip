@@ -911,7 +911,7 @@ fn err(e: impl std::fmt::Display) -> Error {
 }
 
 /// A file name safe as one path part.
-pub(crate) fn safe(part: &str) -> String {
+pub fn safe(part: &str) -> String {
     let clean: String = part
         .chars()
         .map(|c| {
@@ -1671,7 +1671,7 @@ impl UsenetEngine {
     }
 
     /// The NNTP client, for checks of stored layouts (see
-    /// [`crate::acquisition::usenet_check`]).
+    /// moss's `acquisition::usenet_check`).
     pub fn client(&self) -> &Arc<Client> {
         &self.client
     }

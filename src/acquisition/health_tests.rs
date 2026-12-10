@@ -13,7 +13,7 @@ use super::search::{SearchInput, Searcher, SkipReason};
 use crate::acquisition::clients::model::{ClientSettings, IndexerSettings, LimitPeriod};
 use crate::acquisition::clients::store::Store;
 use crate::acquisition::quality::Store as QualityStore;
-use crate::indexer::{FetchError, Query};
+use moss_download::indexer::{FetchError, Query};
 use moss_mock::http::{ok, FakeHttp, Reply, Seen};
 use moss_platform::db::dbtest;
 use moss_platform::secrets::Secret;
@@ -203,7 +203,11 @@ async fn setup(edit: impl FnOnce(&mut IndexerSettings)) -> Setup {
         .await
         .unwrap();
     Setup {
-        searcher: Searcher::new(store.clone(), quality, crate::indexer::Outbound::new()),
+        searcher: Searcher::new(
+            store.clone(),
+            quality,
+            moss_download::indexer::Outbound::new(),
+        ),
         grabber: Grabber::new(
             store.clone(),
             GrabStore::new(db.db().clone()),

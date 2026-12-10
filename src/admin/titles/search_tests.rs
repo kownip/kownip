@@ -14,12 +14,12 @@ use crate::acquisition::clients::model::{ClientSettings, IndexerSettings};
 use crate::acquisition::clients::store::Store as AcqStore;
 use crate::acquisition::quality::Store as QualityStore;
 use crate::acquisition::titles::{OutcomeKind, Starter, TitleKind, TitleSearch};
-use crate::indexer::Query;
 use moss_catalog::history;
 use moss_catalog::{
     Episode, Library, Movie, Season, Series, VideoFile, KIND_MOVIES, KIND_SHOWS, OWNER_EPISODE,
     OWNER_MOVIE, TITLE_MOVIE, TITLE_SERIES,
 };
+use moss_download::indexer::Query;
 use moss_mock::http::{ok, FakeHttp, Seen};
 use moss_platform::db::dbtest;
 use moss_platform::identity::{with_user, User};

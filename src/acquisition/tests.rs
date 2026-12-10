@@ -8,7 +8,7 @@ use super::search::*;
 use crate::acquisition::clients::model::IndexerSettings;
 use crate::acquisition::clients::store::Store as IndexerStore;
 use crate::acquisition::quality::Store as QualityStore;
-use crate::indexer::Query;
+use moss_download::indexer::Query;
 use moss_mock::http::{closed_port, ok, FakeHttp, Seen};
 use moss_platform::db::dbtest;
 use moss_platform::secrets::Secret;
@@ -123,7 +123,11 @@ async fn setup() -> Setup {
         .await
         .unwrap();
     Setup {
-        searcher: Searcher::new(indexers.clone(), quality, crate::indexer::Outbound::new()),
+        searcher: Searcher::new(
+            indexers.clone(),
+            quality,
+            moss_download::indexer::Outbound::new(),
+        ),
         indexers,
         _db: db,
     }
@@ -255,7 +259,7 @@ async fn a_search_merges_judges_and_ranks_every_indexer() {
     assert_eq!(outcome.failures[0].indexer_id, "i3");
     assert!(matches!(
         outcome.failures[0].error,
-        crate::indexer::FetchError::Connect(_)
+        moss_download::indexer::FetchError::Connect(_)
     ));
 
     // The query used the ids the caps allow, and the caps were kept.
@@ -346,8 +350,8 @@ mod grabs {
     use super::*;
     use crate::acquisition::clients::model::ClientSettings;
     use crate::acquisition::grab::{state, GrabError, GrabRequest, GrabStore, Grabber};
-    use crate::download::info_hash_of_file;
     use http::StatusCode;
+    use moss_download::info_hash_of_file;
 
     const NZB: &str =
         r#"<?xml version="1.0"?><nzb xmlns="http://www.newzbin.com/DTD/2003/nzb"></nzb>"#;
@@ -1760,7 +1764,7 @@ mod imports {
     /// A completed download whose job holds only a sample: the import
     /// fails. Runs two passes and returns what the store holds.
     async fn failed_import(
-        on_import_failure: Option<crate::download::OnImportFailure>,
+        on_import_failure: Option<moss_download::OnImportFailure>,
     ) -> (
         I,
         GrabStore,
@@ -1871,7 +1875,7 @@ mod imports {
     #[tokio::test]
     async fn a_failed_import_can_research() {
         let (i, grabs, blocklist, first, second) =
-            failed_import(Some(crate::download::OnImportFailure::Research)).await;
+            failed_import(Some(moss_download::OnImportFailure::Research)).await;
         assert_eq!(first.checked, 1);
         assert_eq!(second.checked, 0);
         let stored = grabs.get("g1").await.unwrap().unwrap();
@@ -2818,7 +2822,11 @@ mod request_flow {
                 films: films.path().to_str().unwrap().into(),
             }),
             quality.clone(),
-            Searcher::new(clients.clone(), quality, crate::indexer::Outbound::new()),
+            Searcher::new(
+                clients.clone(),
+                quality,
+                moss_download::indexer::Outbound::new(),
+            ),
             Grabber::new(
                 clients,
                 grabs.clone(),
@@ -4443,7 +4451,11 @@ mod request_settings {
             Arc::new(OneTitle),
             Arc::new(Lib),
             quality.clone(),
-            Searcher::new(clients.clone(), quality, crate::indexer::Outbound::new()),
+            Searcher::new(
+                clients.clone(),
+                quality,
+                moss_download::indexer::Outbound::new(),
+            ),
             Grabber::new(
                 clients.clone(),
                 GrabStore::new(db.db().clone()),

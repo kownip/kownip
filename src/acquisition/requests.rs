@@ -28,8 +28,8 @@ use super::poll::GrabEvents;
 use super::search::{SearchInput, Searcher};
 use super::titles::{JobResult, OutcomeKind, RequestScope, RequestTarget, TitleKind, TitleSearch};
 use crate::acquisition::quality::Store as QualityStore;
-use crate::indexer::Query;
 use moss_catalog::tables::TitleTable;
+use moss_download::indexer::Query;
 use moss_platform::changes::Change;
 use moss_platform::db::{self, Db, Row};
 use moss_platform::tasks::{self, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure};
@@ -2126,7 +2126,11 @@ impl Requests {
             Arc::clone(&catalog) as Arc<dyn Titles>,
             catalog as Arc<dyn Libraries>,
             quality.clone(),
-            Searcher::new(clients.clone(), quality, crate::indexer::Outbound::new()),
+            Searcher::new(
+                clients.clone(),
+                quality,
+                moss_download::indexer::Outbound::new(),
+            ),
             Grabber::new(clients.clone(), super::grab::GrabStore::new(db), waker),
             background,
         )

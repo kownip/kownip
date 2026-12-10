@@ -11,29 +11,29 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 /// The article size of the test posts.
-pub(crate) const ARTICLE: usize = 16 << 10;
+pub const ARTICLE: usize = 16 << 10;
 
 /// Segments of the video in [`release`].
-pub(crate) const VIDEO_SEGMENTS: usize = 200;
+pub const VIDEO_SEGMENTS: usize = 200;
 
 /// A segment the 5% sample does not probe out of [`VIDEO_SEGMENTS`] (it
 /// probes 0-2, 22, 61, 100, 139, 178, 198 and 199).
-pub(crate) const UNSAMPLED: usize = 50;
+pub const UNSAMPLED: usize = 50;
 
 /// `len` bytes behind a Matroska signature, so the planner sees a video.
-pub(crate) fn mkv(len: usize) -> Vec<u8> {
+pub fn mkv(len: usize) -> Vec<u8> {
     let mut data: Vec<u8> = (0..len as u32).map(|i| (i * 13 % 241) as u8).collect();
     data[..4].copy_from_slice(&[0x1A, 0x45, 0xDF, 0xA3]);
     data
 }
 
 /// The NZB article size for a payload: yEnc overhead added.
-pub(crate) fn nzb_bytes(payload: usize) -> usize {
+pub fn nzb_bytes(payload: usize) -> usize {
     payload + payload / 50 + 1
 }
 
 /// One posted file.
-pub(crate) struct Posted {
+pub struct Posted {
     pub name: String,
     pub len: usize,
     pub date: i64,
@@ -41,7 +41,7 @@ pub(crate) struct Posted {
 }
 
 /// Posts `data` as `name` with message ids `<prefix>-<n>@loopback`.
-pub(crate) fn posted(prefix: &str, name: &str, data: &[u8], date: i64) -> Posted {
+pub fn posted(prefix: &str, name: &str, data: &[u8], date: i64) -> Posted {
     Posted {
         name: name.into(),
         len: data.len(),
@@ -51,7 +51,7 @@ pub(crate) fn posted(prefix: &str, name: &str, data: &[u8], date: i64) -> Posted
 }
 
 /// An NZB of `files`.
-pub(crate) fn nzb_of(files: &[Posted]) -> Vec<u8> {
+pub fn nzb_of(files: &[Posted]) -> Vec<u8> {
     let mut xml = String::from("<?xml version=\"1.0\"?>\n<nzb>\n");
     for f in files {
         write!(
@@ -81,14 +81,14 @@ pub(crate) fn nzb_of(files: &[Posted]) -> Vec<u8> {
 /// (1 article, 1000 bytes) and a PAR2 volume (3 articles, 40000 bytes).
 /// The PAR2 data has no PAR2 header, so the planner does not use it.
 /// The earliest date is 1_700_000_000 s (the index).
-pub(crate) struct Release {
+pub struct Release {
     pub nzb: Vec<u8>,
     pub files: Vec<Posted>,
 }
 
 impl Release {
     /// Every article, less the video segments at `missing`.
-    pub(crate) fn served(&self, missing: &[usize]) -> Vec<Article> {
+    pub fn served(&self, missing: &[usize]) -> Vec<Article> {
         let mut out = Vec::new();
         for (fi, f) in self.files.iter().enumerate() {
             for (i, a) in f.articles.iter().enumerate() {
@@ -102,13 +102,13 @@ impl Release {
     }
 
     /// The message id of video segment `n`.
-    pub(crate) fn video_id(&self, n: usize) -> String {
+    pub fn video_id(&self, n: usize) -> String {
         self.files[0].articles[n].message_id.clone()
     }
 }
 
 /// [`Release`] with message ids under `prefix`.
-pub(crate) fn release(prefix: &str) -> Release {
+pub fn release(prefix: &str) -> Release {
     let name = "The.Movie.2021.1080p.WEB-DL.H.264-GRP";
     let files = vec![
         posted(
@@ -139,12 +139,12 @@ pub(crate) fn release(prefix: &str) -> Release {
 /// A TCP proxy in front of an NNTP server. The first connection that
 /// forwards `after` STAT commands is cut there (once); the others pass
 /// through.
-pub(crate) struct DropProxy {
+pub struct DropProxy {
     pub addr: SocketAddr,
     pub drops: Arc<AtomicUsize>,
 }
 
-pub(crate) async fn drop_proxy(upstream: SocketAddr, after: usize) -> DropProxy {
+pub async fn drop_proxy(upstream: SocketAddr, after: usize) -> DropProxy {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let drops = Arc::new(AtomicUsize::new(0));
@@ -207,17 +207,14 @@ async fn cut_after(client: TcpStream, server: TcpStream, after: usize, drops: Ar
 /// A TCP proxy in front of an NNTP server that counts STAT and BODY
 /// requests in flight (sent, reply not yet complete) and keeps the peak.
 /// Each reply waits `delay`, so requests pile up when nothing limits them.
-pub(crate) struct CountingProxy {
+pub struct CountingProxy {
     pub addr: SocketAddr,
     pub peak: Arc<AtomicUsize>,
     /// The message ids of the BODY requests, in the order sent.
     pub bodies: Arc<std::sync::Mutex<Vec<String>>>,
 }
 
-pub(crate) async fn counting_proxy(
-    upstream: SocketAddr,
-    delay: std::time::Duration,
-) -> CountingProxy {
+pub async fn counting_proxy(upstream: SocketAddr, delay: std::time::Duration) -> CountingProxy {
     let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = listener.local_addr().unwrap();
     let peak = Arc::new(AtomicUsize::new(0));

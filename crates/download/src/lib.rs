@@ -9,12 +9,14 @@
 //!
 //! moss keeps its downloads apart from the user's own by a category (default
 //! `kownip`): [`DownloadClient::items`] lists only items in it.
+#![deny(unsafe_code)]
 
 pub mod blackhole;
 pub mod deluge;
 pub mod engine_torrent;
 pub mod engine_usenet;
 pub mod fast_start;
+pub mod indexer;
 pub mod nzbget;
 pub mod paths;
 pub mod qbittorrent;
@@ -32,8 +34,8 @@ mod engine_torrent_tests;
 mod engine_usenet_tests;
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-pub(crate) mod usenet_testkit;
+#[cfg(any(test, feature = "testing"))]
+pub mod usenet_testkit;
 
 use std::time::Duration;
 

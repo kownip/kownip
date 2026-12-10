@@ -30,7 +30,7 @@ use infinidysk_par2::{Id, Rank, Reader, Repair};
 use tokio_util::sync::CancellationToken;
 
 use super::usenet_health::{error_text, segment_ids, Providers};
-use crate::download::engine_usenet::{self, Par2Volume, Patch, UsenetRelease};
+use moss_download::engine_usenet::{self, Par2Volume, Patch, UsenetRelease};
 use moss_platform::background::Background;
 use moss_platform::db::{self, Db};
 use moss_platform::timestamp::Timestamp;

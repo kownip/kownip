@@ -34,10 +34,10 @@ use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 use crate::acquisition::clients::store::Store as ClientStore;
-use crate::download::engine_usenet::{self, Server, UsenetEngine};
-use crate::download::{ClientKind, OnUnhealthy, Repair};
 use moss_catalog::history;
 use moss_catalog::libraries::{delete_catalog_file, Invalidator, Removed};
+use moss_download::engine_usenet::{self, Server, UsenetEngine};
+use moss_download::{ClientKind, OnUnhealthy, Repair};
 use moss_platform::db::{self, Db};
 use moss_platform::tasks::{self, Kind, Priority, Scheduler, TaskFailure};
 use moss_platform::timestamp::{Duration, Timestamp, MINUTE};

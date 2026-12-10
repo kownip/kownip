@@ -3204,6 +3204,7 @@ dependencies = [
  "md-5",
  "moss-accounts",
  "moss-catalog",
+ "moss-download",
  "moss-metadata",
  "moss-mock",
  "moss-platform",
@@ -3318,6 +3319,46 @@ dependencies = [
  "tokio",
  "tower",
  "tracing",
+]
+
+[[package]]
+name = "moss-download"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "base64 0.22.1",
+ "bytes",
+ "futures-util",
+ "hex",
+ "http",
+ "infinidysk-core",
+ "infinidysk-db",
+ "infinidysk-nntp",
+ "infinidysk-queue",
+ "infinidysk-stream",
+ "infinidysk-testkit",
+ "infinidysk-vfs",
+ "librqbit",
+ "moss-catalog",
+ "moss-mock",
+ "moss-platform",
+ "moss-release",
+ "moss-vodengine",
+ "percent-encoding",
+ "reqwest 0.12.28",
+ "roxmltree",
+ "rustix",
+ "serde",
+ "serde_json",
+ "sha1 0.10.7",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "tracing",
+ "url",
 ]
 
 [[package]]

@@ -37,9 +37,9 @@ while IFS=: read -r file line text; do
     [[ -z "$file" ]] && continue
     case "$file" in
         "$engine"/*) continue ;;
-        src/download/engine_usenet.rs) ;;
+        crates/download/src/engine_usenet.rs) ;;
         *)
-            fail "$file:$line: only src/download/engine_usenet.rs uses the engine: $text"
+            fail "$file:$line: only crates/download/src/engine_usenet.rs uses the engine: $text"
             continue
             ;;
     esac
