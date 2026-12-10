@@ -1,7 +1,9 @@
 //! The admin actions that need a sign-in in the last ten minutes (M-N8):
-//! creating a login code, a user or an access key, and making a user an
-//! admin. An old session is refused with 403 `recent_sign_in_required`; a
-//! fresh one, or the same one after `reauthenticate`, is allowed.
+//! creating a login code, a user, an access key or an app (and changing an
+//! app or adding its secret), making a user an admin, setting a password,
+//! changing or verifying an email, and changing the sign-in settings. An old
+//! session is refused with 403 `recent_sign_in_required`; a fresh one, or the
+//! same one after `reauthenticate`, is allowed.
 
 use http::Method;
 use serde_json::{json, Value};
@@ -365,6 +367,42 @@ async fn verifying_an_email_needs_a_recent_sign_in() {
         .call_with(Some(&stale), Method::PATCH, &path, verify)
         .await;
     assert_eq!(status, 200, "after reauthenticate: {body}");
+}
+
+/// A sign-in time after now (the clock set back) is not recent.
+#[tokio::test]
+async fn a_sign_in_in_the_future_is_not_recent() {
+    let env = new_env().await;
+    let token = sign_in(&env, "ahead", true).await;
+    let id = env.user_id("ahead").await;
+    let hour_ahead = crate::timestamp::Timestamp::now().0 + 3_600_000;
+    let db = &env.app.db;
+    db.query("UPDATE auth_sessions SET signed_in_at = ? WHERE user_id = ?")
+        .bind(hour_ahead)
+        .bind(id)
+        .execute(db)
+        .await
+        .expect("sign-in ahead");
+    let (status, body, _) = env
+        .call_with(
+            Some(&token),
+            Method::POST,
+            "/api/v1/admin/users",
+            Some(json!({"username": "erin", "password": PASSWORD})),
+        )
+        .await;
+    assert_refused(status, &body);
+
+    reauthenticate(&env, &token).await;
+    let (status, body, _) = env
+        .call_with(
+            Some(&token),
+            Method::POST,
+            "/api/v1/admin/users",
+            Some(json!({"username": "erin", "password": PASSWORD})),
+        )
+        .await;
+    assert_eq!(status, 201, "after reauthenticate: {body}");
 }
 
 /// Only a change that grants power or a way in is checked: kow's edit form
