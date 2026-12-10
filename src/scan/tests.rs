@@ -4012,7 +4012,7 @@ async fn series_of(f: &Fixture, rel: &str) -> (String, bool) {
             .expect("episode");
     (
         row.get::<String>("series_id").expect("series_id"),
-        row.get::<i64>("has_file").expect("has_file") != 0,
+        row.get::<bool>("has_file").expect("has_file"),
     )
 }
 

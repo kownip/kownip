@@ -36,7 +36,7 @@ fn to_absolute(n: i64, per: i64) -> Regroup {
 struct Row {
     season: i64,
     number: i64,
-    absolute: i64,
+    absolute: Option<i64>,
     alt: (Option<i64>, Option<i64>),
     monitored: bool,
     match_status: String,
@@ -150,7 +150,7 @@ async fn a_folded_season_splits_and_joins_again_keeping_every_row() {
     );
     let e7 = row(&db, &eps[6].id).await;
     assert_eq!((e7.season, e7.number), (2, 1));
-    assert_eq!(e7.absolute, 7);
+    assert_eq!(e7.absolute, Some(7));
     assert_eq!(e7.alt, (Some(1), Some(7)));
     assert_eq!(
         file_owner(&db, &file.id).await,
@@ -192,7 +192,7 @@ async fn a_folded_season_splits_and_joins_again_keeping_every_row() {
     for (i, e) in eps.iter().enumerate() {
         let r = row(&db, &e.id).await;
         let n = i as i64 + 1;
-        assert_eq!((r.season, r.number, r.absolute), (1, n, n), "E{n}");
+        assert_eq!((r.season, r.number, r.absolute), (1, n, Some(n)), "E{n}");
         assert_eq!(r.alt, (Some(1 + i as i64 / 6), Some(1 + i as i64 % 6)));
     }
     assert_eq!(file_owner(&db, &file.id).await, eps[6].id);
@@ -232,7 +232,7 @@ async fn a_row_with_a_file_keeps_its_place_over_one_without() {
     let s = row(&db, &stray.id).await;
     assert_eq!(
         (s.season, s.number, s.absolute),
-        (2, 1, 3),
+        (2, 1, Some(3)),
         "the filed row wins"
     );
     assert_eq!(file_owner(&db, &file.id).await, stray.id);
@@ -303,11 +303,11 @@ async fn a_row_that_loses_its_episode_takes_the_one_another_source_gives_it() {
     };
     store.regroup_episodes(&show.id, &plan, None).await.unwrap();
     let f = row(&db, &filed.id).await;
-    assert_eq!((f.season, f.number, f.absolute), (1, 3, 3));
+    assert_eq!((f.season, f.number, f.absolute), (1, 3, Some(3)));
     let l = row(&db, &e21.id).await;
     assert_eq!(
         (l.season, l.number, l.absolute, l.alt),
-        (2, 1, 4, (Some(1), Some(4))),
+        (2, 1, Some(4), (Some(1), Some(4))),
         "it is episode 4 in its own place"
     );
     assert_eq!(l.match_status, MATCH_MATCHED);
@@ -348,9 +348,9 @@ async fn a_copy_whose_every_episode_is_held_moves_off_the_new_guide() {
     };
     store.regroup_episodes(&show.id, &plan, None).await.unwrap();
     let e3 = row(&db, &eps[2].id).await;
-    assert_eq!((e3.season, e3.number, e3.absolute), (1, 3, 3));
+    assert_eq!((e3.season, e3.number, e3.absolute), (1, 3, Some(3)));
     let e4 = row(&db, &eps[3].id).await;
-    assert_eq!((e4.season, e4.number, e4.absolute), (2, 1, 4));
+    assert_eq!((e4.season, e4.number, e4.absolute), (2, 1, Some(4)));
     let c = row_place(&db, &copy.id).await;
     assert_eq!(c, (2, 2, MATCH_UNMATCHED.to_string()), "past episode 4");
     let absolute: Option<i64> = db
