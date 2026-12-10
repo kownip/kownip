@@ -13,11 +13,11 @@ use super::scope::{LibraryMode, LibraryScope, Scope};
 use super::store::{self, FileInfo, SeasonFile};
 use super::tasks::{self, by_season, compare, decode_for, plan, season_input, Rules};
 use super::{content_key, Kind, Source};
-use crate::platform::db::dbtest::open_test_db;
-use crate::platform::tasks::{self as sched, Governor as _, JobState, Priority, Scheduler};
-use crate::schedule::QuietHours;
-use crate::schedule::ServerZone;
-use crate::timestamp::{Duration, Timestamp, MILLISECOND};
+use moss_platform::db::dbtest::open_test_db;
+use moss_platform::schedule::QuietHours;
+use moss_platform::schedule::ServerZone;
+use moss_platform::tasks::{self as sched, Governor as _, JobState, Priority, Scheduler};
+use moss_platform::timestamp::{Duration, Timestamp, MILLISECOND};
 
 const DUR: i64 = 1_320_000;
 
@@ -443,7 +443,7 @@ fn compare_gives_each_version_its_own_candidates() {
 
 // ---- the job ----
 
-pub(super) async fn seed_season(db: &crate::platform::db::Db, n: i64) {
+pub(super) async fn seed_season(db: &moss_platform::db::Db, n: i64) {
     for sql in [
         "INSERT INTO libraries (id, name, kind, root_path, created_at) VALUES ('lib', 'TV', 'shows', '/media/tv', 0)",
         "INSERT INTO series (id, library_id, title, sort_title, added_at, updated_at) VALUES ('ser', 'lib', 'Show', 'show', 0, 0)",

@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use super::*;
-use crate::platform::db::dbtest;
+use moss_platform::db::dbtest;
 
 const START: i64 = 1_772_600_767_000;
 const CB: &str = "https://app.example.com/cb";

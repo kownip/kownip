@@ -56,7 +56,7 @@ impl Logouts {
 
     /// Stores `pending` and returns its id. Fails when the table is full.
     pub fn create(&self, pending: Pending) -> Result<String, LogoutError> {
-        let id = URL_SAFE_NO_PAD.encode(crate::platform::random::bytes::<32>());
+        let id = URL_SAFE_NO_PAD.encode(moss_platform::random::bytes::<32>());
         let now = (self.now)().0;
         let mut table = self.table();
         if table.len() >= MAX_PENDING {

@@ -84,7 +84,7 @@ impl std::fmt::Debug for Counter {
 
 // The metrics history sampler reads the byte total through its own trait so
 // the package does not depend on this one.
-impl crate::platform::metrics::ByteCounter for Counter {
+impl moss_platform::metrics::ByteCounter for Counter {
     fn total(&self) -> u64 {
         Counter::total(self)
     }

@@ -4,7 +4,7 @@
 use super::client_tests::{Seen, Server};
 use super::{Client, Config};
 use crate::metadata::{PosterResolver, Provider, Query, SeriesProvider};
-use crate::platform::secrets::Secret;
+use moss_platform::secrets::Secret;
 
 const SEARCH_SERIES: &str = include_str!("../../../testdata/tvdb/search_series.json");
 const SEARCH_MOVIE: &str = include_str!("../../../testdata/tvdb/search_movie.json");

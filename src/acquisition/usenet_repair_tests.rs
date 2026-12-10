@@ -25,9 +25,9 @@ use crate::download::engine_usenet::{
 };
 use crate::download::usenet_testkit::{counting_proxy, nzb_bytes, posted, Posted, ARTICLE};
 use crate::download::{OnUnhealthy, Repair as RepairSetting};
-use crate::platform::db::dbtest;
-use crate::platform::secrets::Secret;
 use crate::storage::stream::{self, Marker};
+use moss_platform::db::dbtest;
+use moss_platform::secrets::Secret;
 
 const TITLE: &str = "The.Movie.2021.1080p.WEB-DL.H.264-GRP";
 /// Slices of 1.5 articles, so slices and articles straddle.
@@ -443,7 +443,7 @@ async fn env(setup: Setup<'_>) -> Env {
         db.db().clone(),
         Arc::clone(&catalog),
         None,
-        &crate::platform::background::Background::new(),
+        &moss_platform::background::Background::new(),
     );
     health.seed(Timestamp::now().0).await.unwrap();
     db.db()
@@ -605,7 +605,7 @@ async fn two_missing_articles_are_repaired_and_read_byte_exact_also_after_a_rest
         e.db.db().clone(),
         Arc::clone(&e.catalog),
         None,
-        &crate::platform::background::Background::new(),
+        &moss_platform::background::Background::new(),
     );
     let h = health.check(&e.file_id).await.unwrap().unwrap();
     assert_eq!(h.state, state::REPAIRED);
@@ -802,7 +802,7 @@ async fn patches_go_with_the_file() {
 
 #[tokio::test]
 async fn two_repair_queues_do_not_share_state() {
-    let background = crate::platform::background::Background::new();
+    let background = moss_platform::background::Background::new();
     let a = Arc::new(Repairs::new(background.clone()));
     let b = Arc::new(Repairs::new(background.clone()));
     let (go, hold) = tokio::sync::oneshot::channel::<()>();

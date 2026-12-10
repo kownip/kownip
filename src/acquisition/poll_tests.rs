@@ -14,8 +14,8 @@ use crate::acquisition::import::Importer;
 use crate::acquisition::naming::Store as NamingStore;
 use crate::acquisition::quality::Store as QualityStore;
 use crate::download::{self, ClientKind, ClientStatus, DownloadClient, DownloadItem, ItemStatus};
-use crate::platform::db::dbtest;
-use crate::timestamp::Timestamp;
+use moss_platform::db::dbtest;
+use moss_platform::timestamp::Timestamp;
 use moss_release::Protocol;
 
 struct NoClient;
@@ -189,7 +189,7 @@ async fn an_outage_fails_the_grab_without_a_blocklist_but_missing_articles_do_no
 struct Refresh {
     db: dbtest::TestDb,
     grabs: GrabStore,
-    scheduler: Arc<crate::platform::tasks::Scheduler>,
+    scheduler: Arc<moss_platform::tasks::Scheduler>,
     cancel: tokio_util::sync::CancellationToken,
     run: tokio::task::JoinHandle<()>,
 }
@@ -211,9 +211,9 @@ impl Refresh {
             importer,
             crate::acquisition::poll::PollWaker::default(),
         ));
-        let scheduler = Arc::new(crate::platform::tasks::Scheduler::new(
-            Arc::new(crate::platform::tasks::Store::new(db.db().clone())),
-            crate::platform::tasks::Options::default(),
+        let scheduler = Arc::new(moss_platform::tasks::Scheduler::new(
+            Arc::new(moss_platform::tasks::Store::new(db.db().clone())),
+            moss_platform::tasks::Options::default(),
         ));
         poller.register(&scheduler).unwrap();
         let cancel = tokio_util::sync::CancellationToken::new();
@@ -239,7 +239,7 @@ impl Refresh {
         }
     }
 
-    async fn jobs(&self) -> Vec<crate::platform::tasks::Job> {
+    async fn jobs(&self) -> Vec<moss_platform::tasks::Job> {
         self.scheduler.store().list_jobs(&[]).await.unwrap()
     }
 
@@ -265,7 +265,7 @@ async fn a_download_client_that_stays_down_adds_one_failed_job() {
         .create_client(
             "c1",
             &settings(),
-            &crate::platform::secrets::Secret::new(""),
+            &moss_platform::secrets::Secret::new(""),
             Timestamp::now(),
         )
         .await

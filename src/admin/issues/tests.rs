@@ -9,10 +9,10 @@ use tracing::Instrument as _;
 use super::*;
 use crate::accounts::users;
 use crate::admin::diagnostics::Diagnostics;
-use crate::platform::api::requestid::{self, RequestId};
-use crate::platform::db::dbtest;
-use crate::platform::logging::{Handle, Level};
-use crate::platform::logs::{
+use moss_platform::api::requestid::{self, RequestId};
+use moss_platform::db::dbtest;
+use moss_platform::logging::{Handle, Level};
+use moss_platform::logs::{
     build, Options, CHANNEL_ROWS, DB_FILE, FILE_COUNT, FILE_MAX_BYTES, REQUEST_TARGET,
 };
 
@@ -35,7 +35,7 @@ fn options(dir: &Path) -> Options {
 fn log_requests(dir: &Path, requests: &[(&str, &str)]) -> Arc<dyn Handle> {
     let built = build(options(dir));
     let guard = built.guard.expect("writer");
-    crate::platform::testlog::with(built.subscriber, || {
+    moss_platform::testlog::with(built.subscriber, || {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()

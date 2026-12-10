@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use crate::catalog::*;
-use crate::timestamp::Timestamp;
+use moss_platform::timestamp::Timestamp;
 
 use super::{count, episode, library, movie, season, series, store};
 
@@ -38,7 +38,7 @@ fn full_update() -> MovieUpdate {
 
 #[tokio::test]
 async fn apply_movie_metadata_round_trip() {
-    let db = crate::platform::db::dbtest::open_test_db().await;
+    let db = moss_platform::db::dbtest::open_test_db().await;
     let mut store = Store::new(db.db().clone());
     let stamp = Timestamp(1_700_000_000_000);
     store.set_clock(Some(Arc::new(move || stamp.0)));

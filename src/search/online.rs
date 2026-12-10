@@ -18,10 +18,10 @@ use thiserror::Error as ThisError;
 use super::http::{to_hit_json, HitJson};
 use super::{fold, Handler, Index, KIND_MOVIE, KIND_SERIES, MAX_QUERY_LEN};
 use crate::catalog::{self, Store, TitleMetadata};
-use crate::platform::api::{self, Failure, Query as QueryString};
-use crate::platform::identity::{self, CurrentUser};
-use crate::platform::ratelimit::{self, SlidingWindow};
-use crate::timestamp::Timestamp;
+use moss_platform::api::{self, Failure, Query as QueryString};
+use moss_platform::identity::{self, CurrentUser};
+use moss_platform::ratelimit::{self, SlidingWindow};
+use moss_platform::timestamp::Timestamp;
 
 /// A provider that searches one remote metadata source. `kind` is
 /// [`KIND_MOVIE`] or [`KIND_SERIES`].
@@ -553,7 +553,7 @@ impl Index {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
-        let mut args: Vec<crate::platform::db::Value> = Vec::new();
+        let mut args: Vec<moss_platform::db::Value> = Vec::new();
         let mut visible = String::new();
         if !scope.all {
             if scope.libraries.is_empty() {
@@ -563,7 +563,7 @@ impl Index {
                     " AND d.library_id IN ({})",
                     super::placeholders(scope.libraries.len())
                 );
-                args.extend(scope.libraries.iter().map(crate::platform::db::Value::from));
+                args.extend(scope.libraries.iter().map(moss_platform::db::Value::from));
             }
         }
         let in_list = super::placeholders(ids.len());
@@ -575,8 +575,8 @@ impl Index {
 		   OR (d.discovery = 1 AND d.ref_id IN ({in_list})))
 		ORDER BY d.kind, d.ref_id"
         );
-        args.extend(ids.iter().map(crate::platform::db::Value::from));
-        args.extend(ids.iter().map(crate::platform::db::Value::from));
+        args.extend(ids.iter().map(moss_platform::db::Value::from));
+        args.extend(ids.iter().map(moss_platform::db::Value::from));
         let mut builder = self.db().query(&query);
         for value in &args {
             builder = builder.bind(value.clone());

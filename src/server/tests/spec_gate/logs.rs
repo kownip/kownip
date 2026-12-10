@@ -6,8 +6,8 @@ use serde_json::json;
 
 use super::{delete, get, patch, post, Gate, Report};
 use crate::app::Deps;
-use crate::platform::logging::{Handle, Level};
-use crate::platform::{logs, testlog};
+use moss_platform::logging::{Handle, Level};
+use moss_platform::{logs, testlog};
 
 pub(super) async fn run() -> Report {
     let dir = tempfile::tempdir().expect("temp dir");

@@ -6,8 +6,8 @@ use std::sync::Arc;
 use super::metadata::{Discovered, Status};
 use super::store::{Provider, SecretChange, UnknownUsers};
 use super::{Error, Result, Service};
-use crate::platform::random;
-use crate::platform::secrets::Secret;
+use moss_platform::random;
+use moss_platform::secrets::Secret;
 
 /// The longest label, in characters.
 pub const MAX_LABEL_CHARS: usize = 40;

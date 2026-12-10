@@ -7,8 +7,8 @@ use std::sync::Arc;
 use tokio_util::sync::CancellationToken;
 
 use crate::catalog::Library;
-use crate::schedule::{library_due, ServerZone};
-use crate::timestamp::{Duration, Timestamp, SECOND};
+use moss_platform::schedule::{library_due, ServerZone};
+use moss_platform::timestamp::{Duration, Timestamp, SECOND};
 
 /// How often the timer checks for libraries that are due.
 pub const DEFAULT_TICK: Duration = Duration(30 * SECOND.0);
@@ -98,7 +98,7 @@ impl Timer {
     /// Runs the timer on `background` until it is cancelled.
     pub fn start(
         self: &Arc<Self>,
-        background: &crate::platform::background::Background,
+        background: &moss_platform::background::Background,
     ) -> tokio::task::JoinHandle<()> {
         let timer = Arc::clone(self);
         let token = background.token();

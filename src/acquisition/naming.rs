@@ -2,8 +2,8 @@
 
 use thiserror::Error;
 
-use crate::platform::db::{self, Db};
-use crate::timestamp::Timestamp;
+use moss_platform::db::{self, Db};
+use moss_platform::timestamp::Timestamp;
 use moss_release::naming::Config;
 
 /// A naming store error.

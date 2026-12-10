@@ -5,19 +5,16 @@
 //! `internal/...`, `cmd/...` or `parity/...` paths point into that Go tree,
 //! which was removed and is kept at the git tag `go-final` (read it with
 //! `git show go-final:<path>`). Everything that every feature shares lives
-//! under [`platform`].
+//! in the `moss-platform` crate ([`moss_platform`]).
 //!
 //! Test and offline-development stand-ins live in `mock` (compiled for tests or
 //! with the `mock` feature only); product code must not use them.
 #![deny(unsafe_code)]
 
-pub mod http;
 pub mod lounge;
 #[cfg(any(test, feature = "mock"))]
 pub mod mock;
-pub mod platform;
 pub mod playback;
-pub mod timestamp;
 
 pub mod accounts;
 pub mod acquisition;
@@ -29,7 +26,6 @@ pub mod export;
 pub mod indexer;
 pub mod metadata;
 pub mod scan;
-pub mod schedule;
 pub mod search;
 pub mod segments;
 pub mod server;

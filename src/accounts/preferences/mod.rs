@@ -12,11 +12,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use thiserror::Error;
 
-use crate::platform::api::{self, Expected, Got};
-use crate::platform::changes::Change;
-use crate::platform::db::{self, Db, DbRef};
-use crate::platform::identity;
-use crate::timestamp::Timestamp;
+use moss_platform::api::{self, Expected, Got};
+use moss_platform::changes::Change;
+use moss_platform::db::{self, Db, DbRef};
+use moss_platform::identity;
+use moss_platform::timestamp::Timestamp;
 
 mod shapes;
 use shapes::Shape;

@@ -6,7 +6,7 @@ use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use thiserror::Error;
 
 use super::{Caps, SearchMode};
-use crate::platform::secrets::Secret;
+use moss_platform::secrets::Secret;
 
 /// Characters left as is in a query value (RFC 3986 unreserved).
 const VALUE: &AsciiSet = &NON_ALPHANUMERIC

@@ -27,8 +27,8 @@ use super::{client_problem, no_content, Handler};
 use crate::acquisition::activity::{Activity, Live};
 use crate::acquisition::grab::{state, GrabRecord};
 use crate::download::{self, ClientKind};
-use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Query};
-use crate::timestamp::Timestamp;
+use moss_platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Query};
+use moss_platform::timestamp::Timestamp;
 
 /// Grabs per history page when no limit is given.
 const DEFAULT_LIMIT: i64 = 50;

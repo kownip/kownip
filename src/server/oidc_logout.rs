@@ -19,9 +19,9 @@ use crate::accounts::oidc::logout::{LogoutError, Pending};
 use crate::accounts::oidc::tokens;
 use crate::accounts::signin::SignIn;
 use crate::accounts::{auth, users};
-use crate::platform::api::{self, Failure, Level};
-use crate::platform::identity::CurrentUser;
-use crate::timestamp::Timestamp;
+use moss_platform::api::{self, Failure, Level};
+use moss_platform::identity::CurrentUser;
+use moss_platform::timestamp::Timestamp;
 
 /// What the logout and apps routes need.
 #[derive(Clone)]

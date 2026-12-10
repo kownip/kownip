@@ -467,7 +467,7 @@ impl Service {
 }
 
 fn random_suffix() -> String {
-    crate::platform::random::hex(8)
+    moss_platform::random::hex(8)
 }
 
 #[cfg(unix)]
@@ -491,7 +491,7 @@ async fn set_mode_644(_path: &std::path::Path) -> std::result::Result<(), String
 pub struct StillDownloads {
     service: std::sync::Arc<Service>,
     busy: std::sync::Arc<std::sync::Mutex<std::collections::HashSet<(String, String)>>>,
-    background: crate::platform::background::Background,
+    background: moss_platform::background::Background,
 }
 
 impl StillDownloads {
@@ -499,7 +499,7 @@ impl StillDownloads {
     /// `background`.
     pub fn new(
         service: std::sync::Arc<Service>,
-        background: crate::platform::background::Background,
+        background: moss_platform::background::Background,
     ) -> Self {
         Self {
             service,

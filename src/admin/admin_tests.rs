@@ -14,8 +14,8 @@ use tower::ServiceExt as _;
 
 use crate::accounts::access;
 use crate::accounts::users;
-use crate::platform::api;
-use crate::platform::db::dbtest;
+use moss_platform::api;
+use moss_platform::db::dbtest;
 
 use super::accessadmin::Handler as AccessAdmin;
 use super::useradmin::Handler as UserAdmin;
@@ -102,7 +102,7 @@ impl Env {
     }
 
     async fn library(&self, id: &str) {
-        let now = crate::timestamp::Timestamp::now().0;
+        let now = moss_platform::timestamp::Timestamp::now().0;
         self.db
             .db()
             .query(
@@ -308,9 +308,9 @@ async fn users_list_stays_admin_only() {
         .body(Body::empty())
         .expect("request");
     // A signed-in user who is not an administrator.
-    crate::platform::identity::with_user(
+    moss_platform::identity::with_user(
         request.extensions_mut(),
-        crate::platform::identity::User {
+        moss_platform::identity::User {
             id: "viewer".to_string(),
             username: "viewer".to_string(),
             display_name: "Viewer".to_string(),

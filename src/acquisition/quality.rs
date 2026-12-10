@@ -4,8 +4,8 @@ use std::collections::HashMap;
 
 use thiserror::Error;
 
-use crate::platform::db::{self, Db, Row, Value};
-use crate::timestamp::Timestamp;
+use moss_platform::db::{self, Db, Row, Value};
+use moss_platform::timestamp::Timestamp;
 use moss_release::{CustomFormat, Profile, Quality, SizeLimits};
 
 /// A quality error.

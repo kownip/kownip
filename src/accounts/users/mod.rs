@@ -11,10 +11,10 @@ use base64::Engine as _;
 use subtle::ConstantTimeEq;
 use thiserror::Error;
 
-use crate::platform::db::{self, Db};
-use crate::platform::identity::SessionEnd;
-use crate::platform::random;
-use crate::timestamp::Timestamp;
+use moss_platform::db::{self, Db};
+use moss_platform::identity::SessionEnd;
+use moss_platform::random;
+use moss_platform::timestamp::Timestamp;
 
 // --- model -------------------------------------------------------------
 
@@ -453,7 +453,7 @@ impl Store {
     /// Postgres a unique violation would end the transaction, so the caller
     /// could not try another name.
     pub async fn insert_without_password_on(
-        tx: &mut crate::platform::db::Tx,
+        tx: &mut moss_platform::db::Tx,
         user: &User,
         approval_requested_at: Option<Timestamp>,
     ) -> Result<bool> {
@@ -481,14 +481,14 @@ impl Store {
 
     /// The user with `id`, or [`Error::NotFound`].
     pub async fn user_by_id(&self, id: &str) -> Result<User> {
-        self.user_by_id_on(&mut crate::platform::db::DbRef::Db(&self.db), id)
+        self.user_by_id_on(&mut moss_platform::db::DbRef::Db(&self.db), id)
             .await
     }
 
     /// As [`Store::user_by_id`], on one held connection.
     pub(crate) async fn user_by_id_on(
         &self,
-        db: &mut crate::platform::db::DbRef<'_>,
+        db: &mut moss_platform::db::DbRef<'_>,
         id: &str,
     ) -> Result<User> {
         let query = format!("SELECT {USER_COLUMNS} FROM users WHERE id = ?");
@@ -704,7 +704,7 @@ impl Store {
         // The admin or the disabled flag can change which libraries the user
         // may see; the exports listen for it.
         self.db
-            .announce(vec![crate::platform::changes::Change::access()]);
+            .announce(vec![moss_platform::changes::Change::access()]);
         Ok(())
     }
 
@@ -1108,7 +1108,7 @@ impl Service {
     /// As [`Service::by_id`], on one held connection.
     pub(crate) async fn by_id_on(
         &self,
-        db: &mut crate::platform::db::DbRef<'_>,
+        db: &mut moss_platform::db::DbRef<'_>,
         id: &str,
     ) -> Result<User> {
         self.store.user_by_id_on(db, id).await
@@ -1325,7 +1325,7 @@ impl Service {
     pub async fn create_session(
         &self,
         user_id: &str,
-        ttl: crate::timestamp::Duration,
+        ttl: moss_platform::timestamp::Duration,
     ) -> Result<NewSession> {
         self.create_session_through(user_id, ttl, None).await
     }
@@ -1335,7 +1335,7 @@ impl Service {
     pub async fn create_session_through(
         &self,
         user_id: &str,
-        ttl: crate::timestamp::Duration,
+        ttl: moss_platform::timestamp::Duration,
         signin_link_id: Option<&str>,
     ) -> Result<NewSession> {
         let token = URL_SAFE_NO_PAD.encode(random::bytes::<TOKEN_BYTES>());

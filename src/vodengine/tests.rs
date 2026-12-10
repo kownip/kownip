@@ -129,17 +129,17 @@ impl Source for Asked {
 /// mount cleans a path.
 #[tokio::test]
 async fn a_signed_link_opens_only_its_own_file() {
-    use crate::timestamp::{Timestamp, HOUR};
+    use moss_platform::timestamp::{Timestamp, HOUR};
     use std::sync::Arc;
     use tower::ServiceExt as _;
 
     let asked = Arc::new(Asked::default());
     let engine = adapter::engine_over_source(Arc::clone(&asked) as Arc<dyn Source>);
     let engine = Arc::new(adapter::VodAdapter::new(engine.expect("engine")));
-    let key = crate::platform::secrets::Secret::new("test-signing-key-0123456789");
+    let key = moss_platform::secrets::Secret::new("test-signing-key-0123456789");
     let signer = Arc::new(crate::playback::signedlink::Signer::new(&key).expect("signer"));
     let counter = crate::playback::mediabytes::Counter::new(None);
-    let mut mux = crate::platform::api::Mux::new();
+    let mut mux = moss_platform::api::Mux::new();
     Arc::new(crate::server::video::VideoMount::new(
         Arc::clone(&signer),
         engine,
@@ -244,7 +244,7 @@ async fn master(engine: &adapter::VodAdapter, id: &str) {
 /// once however often it is asked for.
 #[tokio::test]
 async fn the_default_media_cache_keeps_small_files() {
-    let (engine, loads) = fixture_engine(crate::platform::config::DEFAULT_MEDIA_CACHE_BYTES);
+    let (engine, loads) = fixture_engine(moss_platform::config::DEFAULT_MEDIA_CACHE_BYTES);
     for id in [
         "two-audio.mp4",
         "subtitles.mkv",

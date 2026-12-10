@@ -26,12 +26,12 @@ use crate::accounts::external::resolve::{Done, Pending};
 use crate::accounts::external::store::Link;
 use crate::accounts::external::{Error, Service};
 use crate::accounts::users;
-use crate::platform::api::{self, ErrorCode, Failure, Level};
-use crate::platform::http::client_addr;
-use crate::platform::identity::{self, CurrentUser};
-use crate::platform::ratelimit;
-use crate::platform::secrets::Secret;
-use crate::timestamp::Timestamp;
+use moss_platform::api::{self, ErrorCode, Failure, Level};
+use moss_platform::http::client_addr;
+use moss_platform::identity::{self, CurrentUser};
+use moss_platform::ratelimit;
+use moss_platform::secrets::Secret;
+use moss_platform::timestamp::Timestamp;
 
 /// What the routes need.
 #[derive(Clone)]

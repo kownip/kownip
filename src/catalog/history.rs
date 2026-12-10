@@ -13,8 +13,8 @@ use serde_json::{json, Value as Json};
 
 use super::tables::TitleTable;
 use super::{new_id, OWNER_EPISODE, OWNER_MOVIE, TITLE_MOVIE, TITLE_SERIES};
-use crate::platform::db::{self, Db, Row};
-use crate::timestamp::Timestamp;
+use moss_platform::db::{self, Db, Row};
+use moss_platform::timestamp::Timestamp;
 
 /// The `title_history.event` values written so far.
 pub mod event {

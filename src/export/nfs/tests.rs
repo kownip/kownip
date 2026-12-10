@@ -30,14 +30,14 @@ use crate::export::localmount::fuseops::{FuseOps, MAX_READ, ROOT_INO};
 use crate::export::localmount::tests::{Fake, FUSE_NEEDS};
 use crate::export::localmount::{MountBackend, Supervisor};
 use crate::export::{tree, Exports};
-use crate::platform::config::nfs::{ENABLED_KEY, MOUNT_KEY_KEY, PATH_KEY, PORT_KEY};
-use crate::platform::config::SettingValue;
-use crate::platform::db::dbtest::TestDb;
-use crate::platform::identity;
-use crate::platform::schedules::MountState;
 use crate::playback::mediabytes::Counter;
 use crate::storage::stream::{Marker, OpenError, Opener, Stream, Unavailable};
-use crate::timestamp::Timestamp;
+use moss_platform::config::nfs::{ENABLED_KEY, MOUNT_KEY_KEY, PATH_KEY, PORT_KEY};
+use moss_platform::config::SettingValue;
+use moss_platform::db::dbtest::TestDb;
+use moss_platform::identity;
+use moss_platform::schedules::MountState;
+use moss_platform::timestamp::Timestamp;
 
 /// The catalog time of every file.
 const MTIME: Timestamp = Timestamp(1_700_000_000_000);
@@ -150,7 +150,7 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> Fixture {
-        let db = crate::platform::db::dbtest::open_test_db().await;
+        let db = moss_platform::db::dbtest::open_test_db().await;
         add_users(&db).await;
         let store = Arc::new(Store::new(db.db().clone()));
         let films_root = tempfile::tempdir().expect("root");
@@ -291,7 +291,7 @@ impl Fixture {
             Arc::clone(&self.counter),
             Some(Arc::clone(&self.source) as Arc<dyn Opener>),
             settings,
-            crate::platform::background::Background::new(),
+            moss_platform::background::Background::new(),
         )
     }
 
@@ -984,7 +984,7 @@ fn free_port() -> u16 {
 #[test]
 fn settings_read_the_port_as_an_integer() {
     let mut s = Settings::default();
-    assert_eq!(s.port, crate::platform::config::nfs::DEFAULT_PORT);
+    assert_eq!(s.port, moss_platform::config::nfs::DEFAULT_PORT);
     assert!(s.set(PORT_KEY, &SettingValue::Integer(2049)));
     assert!(s.set(ENABLED_KEY, &text("true")));
     assert!(s.set(MOUNT_KEY_KEY, &text(" key-1 ")));
@@ -1058,7 +1058,7 @@ async fn the_listener_follows_the_settings_at_once() {
         key: key.id.clone(),
         mount_path: String::new(),
     });
-    let schedules = Arc::new(crate::platform::schedules::Registry::new());
+    let schedules = Arc::new(moss_platform::schedules::Registry::new());
     nfs.set_schedules(Arc::clone(&schedules));
     let listener = || {
         schedules
@@ -1643,7 +1643,7 @@ async fn a_real_mount_lists_reads_refuses_and_is_fast() {
     assert!(big_size >= GIB4, "{} is under 4 GiB", big_path.display());
     let probe_size = std::fs::metadata(&probe_path).expect("probe").len();
 
-    let db = crate::platform::db::dbtest::open_test_db().await;
+    let db = moss_platform::db::dbtest::open_test_db().await;
     add_users(&db).await;
     let store = Arc::new(Store::new(db.db().clone()));
     // The big file's own folder is a library (only read; nothing is
@@ -1698,7 +1698,7 @@ async fn a_real_mount_lists_reads_refuses_and_is_fast() {
             key: key.id.clone(),
             mount_path: String::new(),
         },
-        crate::platform::background::Background::new(),
+        moss_platform::background::Background::new(),
     ));
     nfs.apply().await;
     assert!(nfs.status().listening, "{:?}", nfs.status());

@@ -58,10 +58,10 @@ use crate::acquisition::clients::store::{Error, Store, Stored, StoredIndexer, St
 use crate::acquisition::stream_sources;
 use crate::download::{self, map_path, DownloadItem, ItemStatus, RemotePathMapping};
 use crate::indexer::{self, Caps, FetchError};
-use crate::platform::api::{self, ErrorCode, Failure, Level};
-use crate::platform::identity::CurrentUser;
-use crate::platform::secrets::Secret;
-use crate::timestamp::Timestamp;
+use moss_platform::api::{self, ErrorCode, Failure, Level};
+use moss_platform::identity::CurrentUser;
+use moss_platform::secrets::Secret;
+use moss_platform::timestamp::Timestamp;
 use moss_release::Protocol;
 
 pub(crate) fn protocol_key(p: Protocol) -> &'static str {
@@ -299,7 +299,7 @@ pub struct Handler {
     blocklist: crate::acquisition::blocklist::Blocklist,
     indexer_http: indexer::Outbound,
     client_http: reqwest::Client,
-    scheduler: Option<Arc<crate::platform::tasks::Scheduler>>,
+    scheduler: Option<Arc<moss_platform::tasks::Scheduler>>,
     clients_changed: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
@@ -372,7 +372,7 @@ impl Handler {
 
     /// Starts `dependents=redownload` jobs on `scheduler`; without one such
     /// a request with files to remove fails.
-    pub fn with_scheduler(mut self, scheduler: Arc<crate::platform::tasks::Scheduler>) -> Handler {
+    pub fn with_scheduler(mut self, scheduler: Arc<moss_platform::tasks::Scheduler>) -> Handler {
         self.scheduler = Some(scheduler);
         self
     }

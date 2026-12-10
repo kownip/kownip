@@ -16,11 +16,11 @@ use super::http::Handler;
 use super::items::{CardArt, Items, Summary};
 use super::{Entry, Store, KIND_EPISODE, KIND_MOVIE};
 use crate::catalog;
-use crate::platform::api;
-use crate::platform::db::dbtest;
-use crate::platform::identity;
 use crate::playback::{NextEpisode, NextLookup};
-use crate::timestamp::Timestamp;
+use moss_platform::api;
+use moss_platform::db::dbtest;
+use moss_platform::identity;
+use moss_platform::timestamp::Timestamp;
 
 /// The catalog answers the handler needs, hand-built so the tests need no
 /// database for their items.

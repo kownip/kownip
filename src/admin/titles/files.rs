@@ -24,8 +24,8 @@ use crate::acquisition::grab::state as grab_state;
 use crate::acquisition::usenet_health::{self, CheckError, Health};
 use crate::catalog::history::{self, event, Record};
 use crate::catalog::libraries::Removed;
-use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Query};
-use crate::timestamp::Timestamp;
+use moss_platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Query};
+use moss_platform::timestamp::Timestamp;
 use moss_release::{score_of, FormatSet, Protocol, Quality, Release, LANGUAGES};
 
 /// The most file ids one delete takes.

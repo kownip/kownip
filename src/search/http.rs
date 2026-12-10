@@ -16,9 +16,9 @@ use super::{
     KIND_MOVIE, KIND_SERIES, TIER_EXACT, TIER_TITLE_PREFIX, TIER_WORD_PREFIX,
 };
 use crate::catalog::{self, Store, TitleLink, TitleMetadata};
-use crate::platform::api::{self, Failure, Level, Query as QueryString};
-use crate::platform::identity::{self, CurrentUser};
-use crate::platform::registry;
+use moss_platform::api::{self, Failure, Level, Query as QueryString};
+use moss_platform::identity::{self, CurrentUser};
+use moss_platform::registry;
 
 /// The page size a request without `limit` gets.
 pub const DEFAULT_LIMIT: i64 = 20;
@@ -590,7 +590,7 @@ struct TitleJson {
     episode_number: i64,
     poster_url: String,
     detailed: bool,
-    fetched_at: crate::timestamp::Timestamp,
+    fetched_at: moss_platform::timestamp::Timestamp,
     aliases: Vec<AliasJson>,
     library_items: Vec<LinkJson>,
 }

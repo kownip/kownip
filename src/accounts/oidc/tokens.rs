@@ -63,7 +63,7 @@ pub fn access_token(
     ttl_s: i64,
     now_s: i64,
 ) -> Result<String, Unspecified> {
-    let id = crate::platform::random::bytes::<16>();
+    let id = moss_platform::random::bytes::<16>();
     let claims = json!({
         "iss": issuer,
         "sub": user_id,

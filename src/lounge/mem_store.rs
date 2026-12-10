@@ -7,7 +7,7 @@ use async_trait::async_trait;
 
 use super::room::SavedRoom;
 use super::store::{RoomStore, StoreError};
-use crate::timestamp::Timestamp;
+use moss_platform::timestamp::Timestamp;
 
 /// Keeps saved rooms in a map and enforces one room per user, as the real
 /// store does.

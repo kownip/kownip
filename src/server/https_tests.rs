@@ -29,10 +29,10 @@ use super::app_tests_download::library_with_file;
 use super::app_tests_lounge::movie;
 use super::app_tests_lounge_socket::{hello, recv, send};
 use super::listener::{Limits, Listeners};
-use crate::platform::config::Config;
-use crate::platform::tasks::{LogEvent, LogLine};
-use crate::platform::tls::tests::TestCert;
-use crate::timestamp::Timestamp;
+use moss_platform::config::Config;
+use moss_platform::tasks::{LogEvent, LogLine};
+use moss_platform::timestamp::Timestamp;
+use moss_platform::tls::testing::TestCert;
 
 const HOST: &str = "media.test";
 
@@ -456,7 +456,7 @@ async fn streams<S: super::app_tests_lounge_socket::Io>(env: &Env, ws: &mut WebS
     assert_eq!(recv(ws).await, json!({"t": "reset", "reason": "connected"}));
     env.app
         .db
-        .announce(vec![crate::platform::changes::Change::job("j1")]);
+        .announce(vec![moss_platform::changes::Change::job("j1")]);
     assert_eq!(
         recv(ws).await,
         json!({"t": "change", "kind": "job", "ids": ["j1"]})
@@ -574,7 +574,7 @@ async fn a_client_that_sends_nothing_is_closed_at_the_handshake_limit() {
     // The certificate is read on the real clock.
     let folder = tempfile::tempdir().expect("folder");
     let files = TestCert::write(folder.path(), &[HOST]);
-    let certificate = crate::platform::tls::Certificate::open(&files.cert, &files.key)
+    let certificate = moss_platform::tls::Certificate::open(&files.cert, &files.key)
         .await
         .expect("certificate");
     let config = Arc::new(certificate).server_config().expect("config");
@@ -742,7 +742,7 @@ async fn plain(router: &Router, peer: &str, host: &str, path: &str) -> (u16, Str
         .body(Body::empty())
         .expect("request");
     let peer: SocketAddr = peer.parse().expect("peer");
-    let local = crate::platform::http::LocalAddr("192.0.2.1:8080".parse().expect("addr"));
+    let local = moss_platform::http::LocalAddr("192.0.2.1:8080".parse().expect("addr"));
     request.extensions_mut().insert(ConnectInfo(peer));
     request.extensions_mut().insert(local);
     let answer = router.clone().oneshot(request).await.expect("answer");
@@ -1071,7 +1071,7 @@ async fn trickle_head(io: &mut Pipe) -> Option<Duration> {
 async fn an_idle_keep_alive_connection_lives_past_the_head_limit_and_closes_at_the_idle_limit() {
     let mut io = answered_once().await;
     // Still open after the head limit (hyper alone closed it at 10 s) ...
-    assert!(!closed_within(&mut io, crate::platform::http::idle::HEAD * 2).await);
+    assert!(!closed_within(&mut io, moss_platform::http::idle::HEAD * 2).await);
     // ... and a second request on it works ...
     let ask = format!("GET {OK} HTTP/1.1\r\nHost: {HOST}\r\n\r\n");
     io.write_all(ask.as_bytes()).await.expect("send");
@@ -1079,8 +1079,8 @@ async fn an_idle_keep_alive_connection_lives_past_the_head_limit_and_closes_at_t
     assert!(io.read(&mut answer).await.expect("answer") > 0);
     // ... until the idle limit, counted from the last traffic.
     let answered = tokio::time::Instant::now();
-    assert!(closed_within(&mut io, crate::platform::http::idle::IDLE * 2).await);
-    assert_at_limit(answered.elapsed(), crate::platform::http::idle::IDLE);
+    assert!(closed_within(&mut io, moss_platform::http::idle::IDLE * 2).await);
+    assert_at_limit(answered.elapsed(), moss_platform::http::idle::IDLE);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1089,7 +1089,7 @@ async fn a_slow_request_head_is_cut_at_the_head_limit_however_it_trickles() {
     // Each byte is traffic, the head is never complete.
     let cut = trickle_head(&mut io).await;
     let waited = cut.expect("the connection stayed open");
-    assert_at_limit(waited, crate::platform::http::idle::HEAD);
+    assert_at_limit(waited, moss_platform::http::idle::HEAD);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1099,7 +1099,7 @@ async fn a_silent_response_is_not_an_idle_connection() {
     let slow = Router::new().route(
         "/slow",
         get(|| async {
-            tokio::time::sleep(crate::platform::http::idle::IDLE * 2).await;
+            tokio::time::sleep(moss_platform::http::idle::IDLE * 2).await;
             "late"
         }),
     );
@@ -1107,7 +1107,7 @@ async fn a_silent_response_is_not_an_idle_connection() {
     let mut io = request_in_memory(memory_router(slow), &head).await;
     let mut answer = vec![0; 1024];
     let read =
-        tokio::time::timeout(crate::platform::http::idle::IDLE * 4, io.read(&mut answer)).await;
+        tokio::time::timeout(moss_platform::http::idle::IDLE * 4, io.read(&mut answer)).await;
     let n = read.expect("an answer").expect("read");
     assert!(String::from_utf8_lossy(&answer[..n]).starts_with("HTTP/1.1 200"));
 }
@@ -1342,7 +1342,7 @@ fn stalls() -> (Router, Arc<Dropped>) {
                         return None;
                     }
                     if n == 1 {
-                        tokio::time::sleep(crate::platform::http::idle::IDLE * 2).await;
+                        tokio::time::sleep(moss_platform::http::idle::IDLE * 2).await;
                     }
                     Some((Ok::<_, std::io::Error>(Bytes::from_static(b"x")), n + 1))
                 });
@@ -1360,12 +1360,12 @@ async fn a_request_body_that_stops_coming_ends_the_request_and_frees_the_slot() 
     let begun = tokio::time::Instant::now();
     let mut seen = Vec::new();
     let closed = tokio::time::timeout(
-        crate::platform::http::idle::BODY * 4,
+        moss_platform::http::idle::BODY * 4,
         io.read_to_end(&mut seen),
     )
     .await;
     assert!(closed.is_ok(), "the connection stayed open");
-    assert_at_limit(begun.elapsed(), crate::platform::http::idle::BODY);
+    assert_at_limit(begun.elapsed(), moss_platform::http::idle::BODY);
     assert!(
         String::from_utf8_lossy(&seen).starts_with("HTTP/1.1 4"),
         "{seen:?}"
@@ -1379,7 +1379,7 @@ async fn a_client_that_does_not_read_is_cut_when_a_write_stalls() {
     let _silent = request_in_memory(memory_router(extra), &head).await;
     // The pipe is full at once.
     let begun = tokio::time::Instant::now();
-    let limit = crate::platform::http::idle::WRITE_STALL;
+    let limit = moss_platform::http::idle::WRITE_STALL;
     let cut = tokio::time::timeout(limit * 3, dropped.wait()).await;
     cut.expect("never cut");
     assert_at_limit(begun.elapsed(), limit);
@@ -1392,7 +1392,7 @@ async fn a_handler_that_is_silent_between_chunks_is_not_cut() {
     let mut io = request_in_memory(memory_router(extra), &head).await;
     let mut seen = Vec::new();
     let read = tokio::time::timeout(
-        crate::platform::http::idle::IDLE * 4,
+        moss_platform::http::idle::IDLE * 4,
         io.read_to_end(&mut seen),
     )
     .await;
@@ -1504,9 +1504,9 @@ async fn an_http2_connection_without_streams_closes_a_minute_after_the_last_one(
     // the connection open, and the server's own pings are answered.
     let mut got = h2_frames(io, Some(Duration::from_secs(20)));
     until_stream_one_ends(&mut got).await;
-    let waited = until_closed(&mut got, crate::platform::http::idle::IDLE * 4).await;
+    let waited = until_closed(&mut got, moss_platform::http::idle::IDLE * 4).await;
     let waited = waited.expect("the connection stayed open");
-    assert_at_limit(waited, crate::platform::http::idle::IDLE);
+    assert_at_limit(waited, moss_platform::http::idle::IDLE);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1523,14 +1523,14 @@ async fn a_stream_with_a_silent_handler_is_not_cut_over_http2() {
         .body(http_body_util::Empty::<Bytes>::new())
         .expect("request");
     let answer = tokio::time::timeout(
-        crate::platform::http::idle::IDLE * 4,
+        moss_platform::http::idle::IDLE * 4,
         send.send_request(request),
     )
     .await
     .expect("an answer")
     .expect("send");
     let body = tokio::time::timeout(
-        crate::platform::http::idle::IDLE * 4,
+        moss_platform::http::idle::IDLE * 4,
         answer.into_body().collect(),
     )
     .await
@@ -1549,7 +1549,7 @@ async fn an_http2_client_that_gives_no_window_is_cut_after_the_stall_limit() {
     let io = h2_get(memory_router(extra), "/endless", &settings).await;
     let _frames = h2_frames(io, None);
     let begun = tokio::time::Instant::now();
-    let limit = crate::platform::http::idle::WRITE_STALL;
+    let limit = moss_platform::http::idle::WRITE_STALL;
     let cut = tokio::time::timeout(limit * 2, dropped.wait()).await;
     cut.expect("never cut");
     assert_at_limit(begun.elapsed(), limit);
@@ -1564,7 +1564,7 @@ async fn a_tunnel_that_ended_does_not_exempt_its_http2_connection() {
         "/tunnel",
         axum::routing::on(
             axum::routing::MethodFilter::GET.or(axum::routing::MethodFilter::CONNECT),
-            move |axum::Extension(tunnel): axum::Extension<crate::platform::http::idle::Tunnel>| {
+            move |axum::Extension(tunnel): axum::Extension<moss_platform::http::idle::Tunnel>| {
                 let seen = Arc::clone(&seen);
                 async move {
                     // Like a socket task: holds the tunnel, then ends.
@@ -1583,7 +1583,7 @@ async fn a_tunnel_that_ended_does_not_exempt_its_http2_connection() {
     let mut got = h2_frames(io, None);
     until_stream_one_ends(&mut got).await;
     // While the tunnel is held the connection is not idle, even past a minute.
-    tokio::time::sleep(crate::platform::http::idle::IDLE + Duration::from_secs(10)).await;
+    tokio::time::sleep(moss_platform::http::idle::IDLE + Duration::from_secs(10)).await;
     assert!(held.load(Ordering::SeqCst), "the tunnel task ended early");
     assert!(
         until_closed(&mut got, Duration::from_secs(1))
@@ -1592,11 +1592,11 @@ async fn a_tunnel_that_ended_does_not_exempt_its_http2_connection() {
         "closed while the tunnel was open"
     );
     // After it ends (at 90 s), the idle limit applies again.
-    let waited = until_closed(&mut got, crate::platform::http::idle::IDLE * 4).await;
+    let waited = until_closed(&mut got, moss_platform::http::idle::IDLE * 4).await;
     let waited = waited.expect("the connection stayed open for good");
     let ended =
-        Duration::from_secs(90) - (crate::platform::http::idle::IDLE + Duration::from_secs(11));
-    assert_at_limit(waited, ended + crate::platform::http::idle::IDLE);
+        Duration::from_secs(90) - (moss_platform::http::idle::IDLE + Duration::from_secs(11));
+    assert_at_limit(waited, ended + moss_platform::http::idle::IDLE);
 }
 
 #[tokio::test(start_paused = true)]
@@ -1617,14 +1617,14 @@ async fn a_connect_that_was_refused_does_not_turn_off_the_limits_of_its_connecti
     // The idle limit still applies, counted from the answer ...
     let mut io = refused().await;
     let answered = tokio::time::Instant::now();
-    assert!(closed_within(&mut io, crate::platform::http::idle::IDLE * 2).await);
-    assert_at_limit(answered.elapsed(), crate::platform::http::idle::IDLE);
+    assert!(closed_within(&mut io, moss_platform::http::idle::IDLE * 2).await);
+    assert_at_limit(answered.elapsed(), moss_platform::http::idle::IDLE);
     // ... and the head limit too.
     let mut io = refused().await;
     let cut = trickle_head(&mut io).await;
     assert_at_limit(
         cut.expect("the head trickled on"),
-        crate::platform::http::idle::HEAD,
+        moss_platform::http::idle::HEAD,
     );
 }
 
@@ -1656,7 +1656,7 @@ async fn a_public_request_body_has_a_total_deadline() {
             "the body trickled on"
         );
     }
-    assert_at_limit(begun.elapsed(), crate::platform::api::routes::PUBLIC_BODY);
+    assert_at_limit(begun.elapsed(), moss_platform::api::routes::PUBLIC_BODY);
     let seen = String::from_utf8_lossy(&seen);
     assert!(seen.starts_with("HTTP/1.1 408"), "{seen}");
     assert!(seen.contains(r#""code":"body_timeout""#), "{seen}");
@@ -1702,7 +1702,7 @@ async fn reader_cut_after(bytes: usize, every: Duration, within: Duration) -> Op
 
 #[tokio::test(start_paused = true)]
 async fn a_reader_that_takes_a_byte_a_minute_is_cut_but_a_slow_one_is_not() {
-    let stall = crate::platform::http::idle::WRITE_STALL;
+    let stall = moss_platform::http::idle::WRITE_STALL;
     // One byte every 59 s is no progress.
     let cut = reader_cut_after(1, Duration::from_secs(59), stall * 3).await;
     let cut = cut.expect("a trickle reader was not cut");
@@ -1717,7 +1717,7 @@ async fn a_reader_that_takes_a_byte_a_minute_is_cut_but_a_slow_one_is_not() {
 
 #[tokio::test]
 async fn the_wait_for_a_graceful_close_is_bounded() {
-    use crate::platform::http::idle::Activity;
+    use moss_platform::http::idle::Activity;
     // A connection that never ends, however it is asked to.
     let mut never = std::pin::pin!(std::future::pending::<()>());
     let activity = Activity::new(true);
@@ -1726,7 +1726,7 @@ async fn the_wait_for_a_graceful_close_is_bounded() {
     let begun = tokio::time::Instant::now();
     super::listener::watch(never.as_mut(), |_| {}, &activity, &stop).await;
     let waited = begun.elapsed();
-    let want = crate::platform::http::idle::IDLE + crate::platform::http::idle::HEAD;
+    let want = moss_platform::http::idle::IDLE + moss_platform::http::idle::HEAD;
     assert!(
         waited >= want && waited < want + Duration::from_secs(1),
         "{waited:?}"

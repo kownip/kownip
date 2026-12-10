@@ -5,7 +5,7 @@ use thiserror::Error;
 
 pub use crate::catalog::title_remove::title_folder;
 use crate::catalog::{OWNER_EPISODE, OWNER_MOVIE, TITLE_MOVIE, TITLE_SERIES};
-use crate::platform::db::{self, Db};
+use moss_platform::db::{self, Db};
 
 /// A store error.
 #[derive(Debug, Error)]
@@ -581,7 +581,7 @@ impl Store {
                 .execute_tx(&mut tx)
                 .await?;
             }
-            let now = crate::timestamp::Timestamp::now().0;
+            let now = moss_platform::timestamp::Timestamp::now().0;
             for tag in tags.iter().filter(|t| !current.contains(t)) {
                 tx.query(
                     "INSERT INTO title_tags (title_kind, title_id, tag, added_at) VALUES (?, ?, ?, ?)",

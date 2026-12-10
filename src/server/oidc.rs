@@ -16,9 +16,9 @@ use crate::accounts::oidc::clients::{Client, ClientError, Clients, Input, Secret
 use crate::accounts::oidc::Provider;
 use crate::accounts::signin::SignIn;
 use crate::accounts::{access, auth, users};
-use crate::platform::api::{self, Failure, Level};
-use crate::platform::identity;
-use crate::timestamp::Timestamp;
+use moss_platform::api::{self, Failure, Level};
+use moss_platform::identity;
+use moss_platform::timestamp::Timestamp;
 
 /// How long a client may reuse the discovery document and the JWKS.
 const CACHE: &str = "public, max-age=300";

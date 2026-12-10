@@ -8,8 +8,8 @@ use http::Method;
 
 use super::super::libraries;
 use super::*;
-use crate::platform::api;
-use crate::platform::db::dbtest;
+use moss_platform::api;
+use moss_platform::db::dbtest;
 
 /// A `Busy` a test can flip.
 struct FakeBusy(AtomicBool);

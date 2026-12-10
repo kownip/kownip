@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use crate::timestamp::{Duration, Timestamp, MILLISECOND};
+use moss_platform::timestamp::{Duration, Timestamp, MILLISECOND};
 
 /// How far back the delivered bitrate looks.
 const RATE_WINDOW_MS: i64 = 10_000;
@@ -176,7 +176,7 @@ impl Registry {
     pub fn start(&self, mut session: Session, now: Timestamp) -> String {
         // The registry's key is the id: it is built once, and `snapshot` fills
         // the listed copy from it (profile P5).
-        let id = crate::platform::random::hex(16);
+        let id = moss_platform::random::hex(16);
         session.started_at = now;
         session.last_seen_at = now;
 

@@ -12,8 +12,8 @@
 use serde_json::Value as Json;
 
 use crate::catalog::history;
-use crate::platform::api::{self, ErrorCode, Expected, Got, Invalid};
-use crate::platform::db::{self, Db};
+use moss_platform::api::{self, ErrorCode, Expected, Got, Invalid};
+use moss_platform::db::{self, Db};
 
 /// The longest tag, in characters.
 pub const MAX_TAG: usize = 40;

@@ -12,9 +12,9 @@ use crate::app::tests::ProbeAnything;
 use crate::app::Deps;
 use crate::catalog;
 use crate::mock::tmdb;
-use crate::platform::secrets::Secret;
 use crate::storage::stream::{Marker, MARKER_EXTENSION};
 use crate::vodengine::MediaInfo;
+use moss_platform::secrets::Secret;
 
 /// What every file holds: one video track, two audio tracks, two text
 /// subtitles, one picture subtitle and chapters.
@@ -88,7 +88,7 @@ impl World {
     }
 
     pub(super) async fn build_with(
-        extra: impl FnOnce(&mut crate::platform::config::Config),
+        extra: impl FnOnce(&mut moss_platform::config::Config),
     ) -> World {
         let tmdb = tmdb::Server::start(Vec::new()).await;
         let (url, tvdb) = (tmdb.url().to_string(), tmdb.tvdb_url());

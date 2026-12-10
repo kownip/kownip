@@ -13,8 +13,8 @@ use super::{
 };
 use crate::catalog::{self, Library, Store, VideoFile};
 use crate::metadata::{self, Tasks};
-use crate::platform::tasks::{self, Job, Priority, RawJson, TaskState};
 use crate::scan::{self, Starter};
+use moss_platform::tasks::{self, Job, Priority, RawJson, TaskState};
 
 #[async_trait::async_trait]
 impl ScanStarter for Starter {

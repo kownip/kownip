@@ -8,7 +8,7 @@ use tokio::time::Instant;
 
 use super::*;
 use crate::acquisition::{poll, requests};
-use crate::schedule::{Live, Schedule, ServerZone};
+use moss_platform::schedule::{Live, Schedule, ServerZone};
 
 const START_MS: i64 = 1_700_000_000_000;
 const MIN: u64 = 60;

@@ -16,7 +16,7 @@ use nfsserve::vfs::{DirEntry, NFSFileSystem, ReadDirResult, VFSCapabilities};
 
 use crate::export::fstree::ids::{self, Found, HandleError, Node, ROOT};
 use crate::export::fstree::{self, Attr, Shared, Tree};
-use crate::timestamp::Timestamp;
+use moss_platform::timestamp::Timestamp;
 
 pub use crate::export::fstree::{IDLE_CLOSE, MAX_OPEN};
 

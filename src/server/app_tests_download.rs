@@ -8,7 +8,7 @@ use serde_json::json;
 use tower::ServiceExt as _;
 
 use crate::catalog;
-use crate::timestamp::Timestamp;
+use moss_platform::timestamp::Timestamp;
 
 use super::app_tests::{new_env, str_at, Env};
 

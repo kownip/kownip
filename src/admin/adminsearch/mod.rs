@@ -13,9 +13,9 @@ use axum::response::Response;
 use http::StatusCode;
 use serde::Serialize;
 
-use crate::platform::api::{self, Failure, Level, Query};
-use crate::platform::registry;
-use crate::timestamp::Timestamp;
+use moss_platform::api::{self, Failure, Level, Query};
+use moss_platform::registry;
+use moss_platform::timestamp::Timestamp;
 
 /// The page size a request without `limit` gets.
 pub const DEFAULT_LIMIT: i64 = 8;

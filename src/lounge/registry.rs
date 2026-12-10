@@ -15,9 +15,9 @@ use super::metrics::Metrics;
 use super::names;
 use super::room::{Event, ListEntry, Room, RoomInit, SavedMember, Settings, UserId, ROOM_IDLE_END};
 use super::store::{RoomStore, StoreError};
-use crate::platform::random;
-use crate::platform::timer::{Timer, When};
-use crate::timestamp::Timestamp;
+use moss_platform::random;
+use moss_platform::timer::{Timer, When};
+use moss_platform::timestamp::Timestamp;
 
 /// Characters of a join code.
 const CODE_LEN: usize = 10;

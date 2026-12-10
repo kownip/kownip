@@ -9,13 +9,13 @@ use std::sync::Arc;
 use serde_json::json;
 
 use crate::metadata;
-use crate::platform::background::Background;
-use crate::platform::db::{self, Db};
-use crate::platform::logging;
-use crate::platform::schedules::{OneTaskJob, Registry};
-use crate::platform::tasks::{self, Kind, Level, Priority, Scheduler, TaskFailure};
-use crate::platform::timer::{First, Timer, When};
-use crate::timestamp::{Duration, Timestamp, DAY, HOUR, MINUTE};
+use moss_platform::background::Background;
+use moss_platform::db::{self, Db};
+use moss_platform::logging;
+use moss_platform::schedules::{OneTaskJob, Registry};
+use moss_platform::tasks::{self, Kind, Level, Priority, Scheduler, TaskFailure};
+use moss_platform::timer::{First, Timer, When};
+use moss_platform::timestamp::{Duration, Timestamp, DAY, HOUR, MINUTE};
 
 use super::tasksettings::TaskSettings;
 
@@ -242,12 +242,12 @@ async fn purge(d: &Deps, rt: &tasks::Runtime) -> Result<(), TaskFailure> {
 
 /// The schedules the upkeep timers follow.
 pub struct Plans {
-    pub prune: Arc<crate::schedule::Live>,
-    pub sweep: Arc<crate::schedule::Live>,
+    pub prune: Arc<moss_platform::schedule::Live>,
+    pub sweep: Arc<moss_platform::schedule::Live>,
 }
 
 /// The prune's timer: at start, then as its schedule plans.
-pub fn prune_timer(live: Arc<crate::schedule::Live>) -> Timer {
+pub fn prune_timer(live: Arc<moss_platform::schedule::Live>) -> Timer {
     Timer::new(
         PRUNE.job,
         When::Live {
@@ -260,7 +260,7 @@ pub fn prune_timer(live: Arc<crate::schedule::Live>) -> Timer {
 
 /// The sweep's timer: a minute after start (on an interval schedule), then
 /// as its schedule plans.
-pub fn sweep_timer(live: Arc<crate::schedule::Live>) -> Timer {
+pub fn sweep_timer(live: Arc<moss_platform::schedule::Live>) -> Timer {
     Timer::new(
         SWEEP.job,
         When::Live {
@@ -300,7 +300,7 @@ pub fn start(
     schedules.register(
         PURGE.job,
         "Stored log purge",
-        &crate::schedule::Schedule::Every(Duration(HOUR.0)),
+        &moss_platform::schedule::Schedule::Every(Duration(HOUR.0)),
         true,
     );
     let timers = [
@@ -320,7 +320,7 @@ pub fn start(
         schedules.register(
             SNAPSHOT.job,
             "Database snapshot",
-            &crate::schedule::Schedule::Every(Duration(DAY.0)),
+            &moss_platform::schedule::Schedule::Every(Duration(DAY.0)),
             true,
         );
         SNAPSHOT.every(

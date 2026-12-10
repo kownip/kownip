@@ -7,10 +7,10 @@ use async_trait::async_trait;
 use http::HeaderMap;
 
 use crate::catalog;
-use crate::platform::identity;
 use crate::playback::progress::http::{Handler, OwnerLibraries};
 use crate::playback::progress::testenv::{decode, error_code, request_full, router_for, Env};
 use crate::playback::progress::{Entry, KIND_EPISODE};
+use moss_platform::identity;
 
 fn watched_set(ids: &[&str]) -> impl Fn(&str) -> bool {
     let ids: Vec<String> = ids.iter().map(|id| (*id).to_string()).collect();

@@ -13,11 +13,11 @@ use tower::ServiceExt as _;
 use super::*;
 use crate::catalog;
 use crate::export::bytes::CHUNK;
-use crate::platform::db::dbtest;
-use crate::platform::secrets::Secret;
 use crate::server::video::VideoMount;
 use crate::storage::local::stream_tests::{CursorOpener, SlowOpener};
 use crate::storage::stream::Marker;
+use moss_platform::db::dbtest;
+use moss_platform::secrets::Secret;
 
 /// A catalog with one movie library, and a mount serving downloads from it.
 struct Fixture {
@@ -63,7 +63,7 @@ async fn fixture_with(opener: Arc<dyn crate::storage::stream::Opener>) -> Fixtur
     let downloads = Downloads::new(
         Arc::clone(&store),
         Arc::clone(&signer),
-        Arc::new(|| crate::timestamp::HOUR),
+        Arc::new(|| moss_platform::timestamp::HOUR),
     )
     .with_opener(opener);
     let mount = Arc::new(
@@ -116,12 +116,12 @@ impl Fixture {
     fn link(&self, file_id: &str, name: &str) -> String {
         let token = self
             .signer
-            .issue(file_id, crate::timestamp::HOUR, Timestamp::now());
+            .issue(file_id, moss_platform::timestamp::HOUR, Timestamp::now());
         format!("/video/{token}/download/{file_id}/{}", segment(name))
     }
 
     async fn get(&self, path: &str, range: Option<&str>) -> (u16, HeaderMap, Vec<u8>) {
-        let mut mux = crate::platform::api::Mux::new();
+        let mut mux = moss_platform::api::Mux::new();
         self.mount.routes(&mut mux);
         let mut request = Request::builder().uri(path);
         if let Some(range) = range {
@@ -221,7 +221,7 @@ async fn a_bad_or_expired_link_is_refused() {
 
     let expired = f.signer.issue(
         &id,
-        crate::timestamp::HOUR,
+        moss_platform::timestamp::HOUR,
         Timestamp(Timestamp::now().0 - 2 * 3_600_000),
     );
     let (status, _, _) = f
@@ -237,7 +237,7 @@ async fn a_bad_or_expired_link_is_refused() {
     // A valid token for one file does not open another.
     let token = f
         .signer
-        .issue(&id, crate::timestamp::HOUR, Timestamp::now());
+        .issue(&id, moss_platform::timestamp::HOUR, Timestamp::now());
     let (status, _, _) = f
         .get(&format!("/video/{token}/download/{other}/other.mkv"), None)
         .await;
@@ -315,7 +315,7 @@ async fn a_dropped_body_stops_reading_the_download() {
     let id = f
         .add_file("Slow.kownip-stream", &serde_json::to_vec(&marker).unwrap())
         .await;
-    let mut mux = crate::platform::api::Mux::new();
+    let mut mux = moss_platform::api::Mux::new();
     f.mount.routes(&mut mux);
     let request = Request::builder()
         .uri(f.link(&id, "Slow.mkv"))
@@ -347,7 +347,7 @@ async fn a_dropped_body_stops_reading_the_download() {
 async fn head_sends_the_headers_only() {
     let f = fixture().await;
     let id = f.add_file("heat.mkv", b"0123456789").await;
-    let mut mux = crate::platform::api::Mux::new();
+    let mut mux = moss_platform::api::Mux::new();
     f.mount.routes(&mut mux);
     let request = Request::builder()
         .method(Method::HEAD)

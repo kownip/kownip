@@ -15,10 +15,10 @@ use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use super::keys::{AccessKey, CreateError, Keys};
-use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Level};
-use crate::platform::db;
-use crate::platform::identity;
-use crate::timestamp::Timestamp;
+use moss_platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Level};
+use moss_platform::db;
+use moss_platform::identity;
+use moss_platform::timestamp::Timestamp;
 
 /// The longest key name, in characters.
 pub const MAX_NAME: usize = 200;

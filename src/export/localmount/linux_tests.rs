@@ -24,10 +24,10 @@ use super::{mountinfo, Found, MountBackend, Needs, Supervisor, Target};
 use crate::catalog::{self, Store};
 use crate::export::keys::Keys;
 use crate::export::nfs::{Nfs, Settings};
-use crate::platform::db::Db;
-use crate::platform::schedules::{MountState, MountStatus};
 use crate::playback::mediabytes::Counter;
-use crate::timestamp::Timestamp;
+use moss_platform::db::Db;
+use moss_platform::schedules::{MountState, MountStatus};
+use moss_platform::timestamp::Timestamp;
 
 /// The env var that makes [`child_serves_until_stdin_closes`] run: the
 /// database file, the mount folder and the key id, separated by tabs.
@@ -93,7 +93,7 @@ fn is_mounted(dir: &Path) -> bool {
 /// files on disk; returns the database and a mount key's id.
 async fn catalog_in(dir: &Path) -> (Db, String) {
     let file = dir.join("moss.db");
-    let db = crate::platform::db::open_sqlite(&file.to_string_lossy())
+    let db = moss_platform::db::open_sqlite(&file.to_string_lossy())
         .await
         .expect("db");
     db.migrate().await.expect("migrate");
@@ -166,7 +166,7 @@ fn export(db: &Db, key: &str, mount: &Path, logged: bool) -> Arc<Nfs> {
             key: key.to_string(),
             mount_path: mount.to_string_lossy().into_owned(),
         },
-        crate::platform::background::Background::new(),
+        moss_platform::background::Background::new(),
     );
     if !logged {
         return Arc::new(nfs);
@@ -428,7 +428,7 @@ async fn child_serves_until_stdin_closes() {
     let [db, mnt, key] = fields[..] else {
         panic!("{CHILD} has {} fields", fields.len());
     };
-    let db = crate::platform::db::open_sqlite(db).await.expect("db");
+    let db = moss_platform::db::open_sqlite(db).await.expect("db");
     let nfs = export(&db, key, Path::new(mnt), true);
     nfs.apply().await;
     let state = wait_state(&nfs, |s| s.state != MountState::Mounting)

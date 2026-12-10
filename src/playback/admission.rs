@@ -20,8 +20,8 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use crate::timestamp::{Duration, Timestamp, MILLISECOND};
 use crate::vodengine::{TranscodeEvent, TranscodeSpec};
+use moss_platform::timestamp::{Duration, Timestamp, MILLISECOND};
 
 /// The busy hint for a refused request. It matches vod's own `Retry-After` for
 /// a full concurrency cap; it is an estimate, not a promise.

@@ -20,12 +20,12 @@ use super::{Found, MountBackend, Needs, Supervisor, Target};
 use crate::catalog::{self, Store};
 use crate::export::keys::Keys;
 use crate::export::nfs::{Nfs, Settings};
-use crate::platform::config::nfs::PATH_KEY;
-use crate::platform::config::SettingValue;
-use crate::platform::db::Db;
-use crate::platform::schedules::{MountState, MountStatus};
 use crate::playback::mediabytes::Counter;
-use crate::timestamp::Timestamp;
+use moss_platform::config::nfs::PATH_KEY;
+use moss_platform::config::SettingValue;
+use moss_platform::db::Db;
+use moss_platform::schedules::{MountState, MountStatus};
+use moss_platform::timestamp::Timestamp;
 
 /// The env var that makes [`child_serves_until_stdin_closes`] run: the
 /// database file, port, mount folder (empty: no mount), `deadtimeout` and
@@ -77,7 +77,7 @@ fn is_mounted(dir: &Path) -> bool {
 /// files on disk; returns the database and a mount key's id.
 async fn catalog_in(dir: &Path) -> (Db, String) {
     let file = dir.join("moss.db");
-    let db = crate::platform::db::open_sqlite(&file.to_string_lossy())
+    let db = moss_platform::db::open_sqlite(&file.to_string_lossy())
         .await
         .expect("db");
     db.migrate().await.expect("migrate");
@@ -144,7 +144,7 @@ fn export(db: &Db, port: u16, key: &str, mount: &Path, backend: Arc<dyn MountBac
             key: key.to_string(),
             mount_path: mount.to_string_lossy().into_owned(),
         },
-        crate::platform::background::Background::new(),
+        moss_platform::background::Background::new(),
     );
     Arc::new(nfs.with_mount(Supervisor::new(backend)))
 }
@@ -337,7 +337,7 @@ async fn child_serves_until_stdin_closes() {
     let [db, port, mnt, deadtimeout, key] = fields[..] else {
         panic!("{CHILD} has {} fields", fields.len());
     };
-    let db = crate::platform::db::open_sqlite(db).await.expect("db");
+    let db = moss_platform::db::open_sqlite(db).await.expect("db");
     let port: u16 = port.parse().expect("port");
     let deadtimeout: u32 = deadtimeout.parse().expect("deadtimeout");
     let backend = Arc::new(Logged(MacOs::with_deadtimeout(deadtimeout)));

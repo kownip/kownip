@@ -12,10 +12,10 @@ use tokio_util::sync::CancellationToken;
 use crate::admin::settings::store::Store as SettingsStore;
 use crate::catalog;
 use crate::mock::vod as stub;
-use crate::platform::config::{self, Config};
-use crate::platform::logging::Memory;
-use crate::platform::secrets::Secret;
-use crate::platform::tasks::{JobState, LaneSizes, NewJob, NewTask, Priority, PrunePolicy};
+use moss_platform::config::{self, Config};
+use moss_platform::logging::Memory;
+use moss_platform::secrets::Secret;
+use moss_platform::tasks::{JobState, LaneSizes, NewJob, NewTask, Priority, PrunePolicy};
 
 use super::*;
 
@@ -395,7 +395,7 @@ async fn busy_reads_the_scheduler() {
 /// `TestLibraryDeleteRefusedWhileScanActive`. `App` is the handler's Busy.
 #[tokio::test]
 async fn library_delete_refused_while_scan_active() {
-    use crate::platform::api::Mux;
+    use moss_platform::api::Mux;
 
     let env = new_env(Secret::default()).await;
     let library = env.add_movie_file("Dune (2021).mkv").await;
@@ -447,7 +447,7 @@ async fn library_delete_refused_while_scan_active() {
 
 /// Answers one DELETE without an identity, as the Go test's httptest request
 /// did.
-async fn call(mux: crate::platform::api::Mux, path: &str) -> (u16, Vec<u8>, String) {
+async fn call(mux: moss_platform::api::Mux, path: &str) -> (u16, Vec<u8>, String) {
     let mut request = http::Request::builder()
         .method(http::Method::DELETE)
         .uri(path)
@@ -455,9 +455,9 @@ async fn call(mux: crate::platform::api::Mux, path: &str) -> (u16, Vec<u8>, Stri
         .expect("request");
     // The handler's gate is the server's; this test mounts the catalog routes
     // directly, so it presents an administrator as the gate would have.
-    crate::platform::identity::with_user(
+    moss_platform::identity::with_user(
         request.extensions_mut(),
-        crate::platform::identity::User {
+        moss_platform::identity::User {
             id: "admin".to_string(),
             username: "admin".to_string(),
             display_name: "Admin".to_string(),
@@ -596,18 +596,26 @@ fn transcode_runs_by_encoder() {
 fn record_tasks_counts_outcomes_duration_and_queue_wait() {
     let registry = Arc::new(Registry::new());
     let hooks = metrics::record_tasks(&registry);
-    (hooks.on_start)("probe", Duration(3 * crate::timestamp::SECOND.0));
+    (hooks.on_start)("probe", Duration(3 * moss_platform::timestamp::SECOND.0));
     (hooks.on_finish)(
         "probe",
         "succeeded",
-        Duration(2 * crate::timestamp::SECOND.0),
+        Duration(2 * moss_platform::timestamp::SECOND.0),
     );
-    (hooks.on_finish)("probe", "succeeded", Duration(crate::timestamp::SECOND.0));
-    (hooks.on_finish)("probe", "failed", Duration(crate::timestamp::SECOND.0));
+    (hooks.on_finish)(
+        "probe",
+        "succeeded",
+        Duration(moss_platform::timestamp::SECOND.0),
+    );
+    (hooks.on_finish)(
+        "probe",
+        "failed",
+        Duration(moss_platform::timestamp::SECOND.0),
+    );
     (hooks.on_finish)(
         "metadata.movie",
         "retried",
-        Duration(crate::timestamp::SECOND.0),
+        Duration(moss_platform::timestamp::SECOND.0),
     );
 
     let out = scrape(&registry);
@@ -661,7 +669,10 @@ async fn task_settings_apply_to_the_running_scheduler() {
             tmdb: 5
         }
     );
-    assert_eq!(live.age_after(), Duration(2 * crate::timestamp::HOUR.0));
+    assert_eq!(
+        live.age_after(),
+        Duration(2 * moss_platform::timestamp::HOUR.0)
+    );
 
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while env.lane_capacity("workers") != 7
@@ -681,7 +692,7 @@ async fn task_settings_apply_to_the_running_scheduler() {
         .await;
     assert_eq!(
         live.age_after(),
-        Duration(6 * crate::timestamp::HOUR.0),
+        Duration(6 * moss_platform::timestamp::HOUR.0),
         "age after reset"
     );
     assert_eq!(live.sizes().workers, 0, "workers after reset");
@@ -696,8 +707,8 @@ async fn retention_settings_change_the_prune_policy() {
         live.prune_policy(),
         PrunePolicy {
             keep_jobs: 200,
-            max_age: Duration(720 * crate::timestamp::HOUR.0),
-            log_max_age: Duration(168 * crate::timestamp::HOUR.0),
+            max_age: Duration(720 * moss_platform::timestamp::HOUR.0),
+            log_max_age: Duration(168 * moss_platform::timestamp::HOUR.0),
         }
     );
     env.patch(json!({
@@ -710,8 +721,8 @@ async fn retention_settings_change_the_prune_policy() {
         (policy.keep_jobs, policy.max_age, policy.log_max_age),
         (
             3,
-            Duration(48 * crate::timestamp::HOUR.0),
-            Duration(48 * crate::timestamp::HOUR.0)
+            Duration(48 * moss_platform::timestamp::HOUR.0),
+            Duration(48 * moss_platform::timestamp::HOUR.0)
         ),
         "keep 3, max age 48h and the log age capped by it"
     );
@@ -719,7 +730,7 @@ async fn retention_settings_change_the_prune_policy() {
         .await;
     assert_eq!(
         live.prune_policy().log_max_age,
-        Duration(96 * crate::timestamp::HOUR.0)
+        Duration(96 * moss_platform::timestamp::HOUR.0)
     );
 }
 
@@ -747,8 +758,8 @@ async fn retention_setting_drives_prune_of_finished_jobs() {
     store
         .prune(PrunePolicy {
             keep_jobs: 0,
-            max_age: crate::timestamp::Duration(1),
-            log_max_age: crate::timestamp::Duration(0),
+            max_age: moss_platform::timestamp::Duration(1),
+            log_max_age: moss_platform::timestamp::Duration(0),
         })
         .await
         .expect("clear the history");
@@ -984,7 +995,7 @@ async fn a_patch_applies_to_each_applier_group() {
     assert_eq!(handle.level(), Some(Level::Debug));
     assert_eq!(
         app.playback_link_ttl(),
-        Duration(2 * crate::timestamp::HOUR.0)
+        Duration(2 * moss_platform::timestamp::HOUR.0)
     );
     assert_eq!(app.server_name(), "After");
     assert_eq!(app.library_scan_schedule_default(), "1h0m0s");
@@ -1097,7 +1108,7 @@ async fn transcode_work_dir_refuses_library_root() {
         );
         let error = app.settings.patch(patch).await.expect_err("accepted");
         let code = match &error {
-            crate::platform::api::Failure::Api(e) => e.code,
+            moss_platform::api::Failure::Api(e) => e.code,
             other => panic!("not an API error: {other}"),
         };
         assert_eq!(code, "invalid_value", "work dir inside a library root");

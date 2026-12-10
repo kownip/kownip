@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use super::*;
-use crate::platform::db::dbtest;
+use moss_platform::db::dbtest;
 
 struct Harness {
     clients: Clients,

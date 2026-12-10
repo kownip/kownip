@@ -12,9 +12,9 @@ use super::store::{
 };
 use super::tables::{OwnedTable, TitleTable};
 use super::*;
-use crate::platform::db;
-use crate::platform::db::DbRef;
-use crate::timestamp::Timestamp;
+use moss_platform::db;
+use moss_platform::db::DbRef;
+use moss_platform::timestamp::Timestamp;
 
 /// One provider-derived column written by [`Store::apply_movie_metadata`].
 type UpdateColumn<T> = (&'static str, fn(&T) -> db::Value);

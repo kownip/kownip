@@ -31,8 +31,8 @@ mod titles;
 use async_trait::async_trait;
 use thiserror::Error;
 
-use crate::platform::db;
-use crate::timestamp::Timestamp;
+use moss_platform::db;
+use moss_platform::timestamp::Timestamp;
 
 pub use guide_rows::{
     at_place, EpisodeMove, EpisodePlace, GuideEpisodeRow, GuideLinks, Regroup, RegroupHook,
@@ -157,17 +157,17 @@ pub struct Library {
 
 impl Library {
     /// When this library is scanned on its own.
-    pub fn schedule(&self) -> crate::schedule::Schedule {
-        use crate::schedule::Schedule;
+    pub fn schedule(&self) -> moss_platform::schedule::Schedule {
+        use moss_platform::schedule::Schedule;
         if !self.scan_schedule.is_empty() {
             if let Ok(schedule) = Schedule::parse(&self.scan_schedule, true) {
                 return schedule;
             }
         }
         match self.scan_interval_s {
-            n if n > 0 => {
-                Schedule::Every(crate::timestamp::Duration(n * crate::timestamp::SECOND.0))
-            }
+            n if n > 0 => Schedule::Every(moss_platform::timestamp::Duration(
+                n * moss_platform::timestamp::SECOND.0,
+            )),
             _ => Schedule::Manual,
         }
     }
@@ -712,9 +712,9 @@ pub(crate) fn is_zero_timestamp(value: &Timestamp) -> bool {
 
 /// Registers every catalog route on `mux`. `data_dir` is where artwork lives.
 pub fn routes(
-    mux: &mut crate::platform::api::Mux,
+    mux: &mut moss_platform::api::Mux,
     store: std::sync::Arc<Store>,
-    access: Option<std::sync::Arc<dyn crate::platform::identity::Access>>,
+    access: Option<std::sync::Arc<dyn moss_platform::identity::Access>>,
     data_dir: &str,
 ) {
     routes_with(mux, store, access, data_dir, Default::default());
@@ -741,9 +741,9 @@ pub struct RouteOptions {
 /// [`routes`] with the app's extras. Go's `libraries.New(...).WithDelete(a,
 /// a.Engine, a.Config.DataDir)`.
 pub fn routes_with(
-    mux: &mut crate::platform::api::Mux,
+    mux: &mut moss_platform::api::Mux,
     store: std::sync::Arc<Store>,
-    access: Option<std::sync::Arc<dyn crate::platform::identity::Access>>,
+    access: Option<std::sync::Arc<dyn moss_platform::identity::Access>>,
     data_dir: &str,
     options: RouteOptions,
 ) {

@@ -7,12 +7,12 @@ use tower::ServiceExt as _;
 use super::*;
 use crate::acquisition::clients::store::Store;
 use crate::mock::http::{closed_port, ok, FakeHttp, Seen};
-use crate::platform::db::dbtest;
-use crate::platform::identity::{with_user, User};
+use moss_platform::db::dbtest;
+use moss_platform::identity::{with_user, User};
 
 const ADMIN: Option<bool> = Some(true);
 
-fn router(db: &crate::platform::db::Db) -> axum::Router {
+fn router(db: &moss_platform::db::Db) -> axum::Router {
     let mut mux = api::Mux::new();
     Handler::new(
         Store::new(db.clone()),
@@ -2391,7 +2391,7 @@ fn a_stored_client_without_fast_start_fields_takes_the_defaults() {
         settings.fast_start_settings(),
         crate::download::fast_start::Settings::default()
     );
-    let connection = settings.connection(&crate::platform::secrets::Secret::default());
+    let connection = settings.connection(&moss_platform::secrets::Secret::default());
     assert_eq!(
         connection.fast_start,
         crate::download::fast_start::Settings::default()

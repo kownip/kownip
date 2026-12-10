@@ -11,11 +11,11 @@ use super::app_tests::{new_env, new_env_with, sign_in, str_at, Env};
 use super::app_tests_exports::library_with_file;
 use super::from_app;
 use crate::export::keys;
-use crate::platform::api::{self, Failure, Level};
-use crate::platform::identity;
-use crate::platform::metrics::RoutePattern;
-use crate::platform::secrets::Secret;
-use crate::timestamp::{Timestamp, HOUR};
+use moss_platform::api::{self, Failure, Level};
+use moss_platform::identity;
+use moss_platform::metrics::RoutePattern;
+use moss_platform::secrets::Secret;
+use moss_platform::timestamp::{Timestamp, HOUR};
 
 struct Answer {
     status: u16,

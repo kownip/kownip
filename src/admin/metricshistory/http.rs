@@ -8,13 +8,13 @@ use axum::response::Response;
 use http::StatusCode;
 use serde::Serialize;
 
-use crate::platform::api::{self, Failure, Level, Query};
-use crate::timestamp::{Duration, Timestamp};
+use moss_platform::api::{self, Failure, Level, Query};
+use moss_platform::timestamp::{Duration, Timestamp};
 
 use super::{Ring, Sample, INTERVAL, RETENTION};
 
 /// The window a request gets when it names none.
-pub const DEFAULT_WINDOW: Duration = Duration(crate::timestamp::HOUR.0);
+pub const DEFAULT_WINDOW: Duration = Duration(moss_platform::timestamp::HOUR.0);
 /// The step a request gets when it names none.
 pub const DEFAULT_STEP: Duration = INTERVAL;
 
@@ -22,10 +22,10 @@ pub const DEFAULT_STEP: Duration = INTERVAL;
 /// so every bucket holds whole samples.
 fn steps() -> [Duration; 4] {
     [
-        Duration(10 * crate::timestamp::SECOND.0),
-        Duration(30 * crate::timestamp::SECOND.0),
-        Duration(crate::timestamp::MINUTE.0),
-        Duration(5 * crate::timestamp::MINUTE.0),
+        Duration(10 * moss_platform::timestamp::SECOND.0),
+        Duration(30 * moss_platform::timestamp::SECOND.0),
+        Duration(moss_platform::timestamp::MINUTE.0),
+        Duration(5 * moss_platform::timestamp::MINUTE.0),
     ]
 }
 

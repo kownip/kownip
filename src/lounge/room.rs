@@ -7,7 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use super::names;
-use crate::timestamp::{Duration, Timestamp, MILLISECOND, SECOND};
+use moss_platform::timestamp::{Duration, Timestamp, MILLISECOND, SECOND};
 
 /// A member's connection id within a room.
 pub type MemberId = String;
@@ -109,7 +109,7 @@ pub struct Settings {
 mod duration_ms {
     use serde::{Deserialize, Deserializer, Serializer};
 
-    use crate::timestamp::{Duration, MILLISECOND};
+    use moss_platform::timestamp::{Duration, MILLISECOND};
 
     pub fn serialize<S: Serializer>(d: &Duration, s: S) -> Result<S::Ok, S::Error> {
         s.serialize_i64(d.0 / MILLISECOND.0)

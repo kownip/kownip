@@ -23,8 +23,8 @@ use crate::export::download::Downloads;
 use crate::playback::mediabytes::{self, Counter};
 use crate::playback::sessions::Registry;
 use crate::playback::signedlink::{Reject, Signer};
-use crate::timestamp::Timestamp;
 use crate::vodengine::{Headers, VodRequest, VodResponse};
+use moss_platform::timestamp::Timestamp;
 
 /// Serve `/video/` requests: verify, track, then let vod answer.
 pub struct VideoMount {
@@ -70,7 +70,7 @@ impl VideoMount {
 
     /// Registers the mount on `mux`. Go registers it without the session gate:
     /// the signed link is `/video/`'s authority.
-    pub fn routes(self: &Arc<Self>, mux: &mut crate::platform::api::Mux) {
+    pub fn routes(self: &Arc<Self>, mux: &mut moss_platform::api::Mux) {
         let mount = Arc::clone(self);
         mux.handle("/video/", move |request: Request| {
             let mount = Arc::clone(&mount);

@@ -1,7 +1,7 @@
 //! Claims tests.
 
 use super::*;
-use crate::timestamp::Timestamp;
+use moss_platform::timestamp::Timestamp;
 
 fn user() -> users::User {
     users::User {

@@ -4,7 +4,7 @@
 use super::lounges::{dial, frame, serve};
 use super::world::World;
 use super::{get, Report};
-use crate::platform::changes::Change;
+use moss_platform::changes::Change;
 
 pub(super) async fn run() -> Report {
     let w = World::build().await;

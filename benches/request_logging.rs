@@ -12,10 +12,10 @@ use axum::extract::Request;
 use axum::middleware::{from_fn, Next};
 use axum::response::Response;
 use axum::routing::get;
-use moss::platform::api::requestid;
-use moss::platform::logging::{Handle as _, Level};
-use moss::platform::logs;
 use moss::server::{RequestLog, TracingRequestLog};
+use moss_platform::api::requestid;
+use moss_platform::logging::{Handle as _, Level};
+use moss_platform::logs;
 use tower::ServiceExt as _;
 
 const REQUESTS: u32 = 20_000;
@@ -79,11 +79,12 @@ fn with_logs(name: &str, level: Level, debug: bool, runtime: &tokio::runtime::Ru
     let guard = built.guard.expect("writer");
     tracing::subscriber::with_default(built.subscriber, || {
         if debug {
-            let until = moss::timestamp::Timestamp::now()
-                .add(moss::timestamp::Duration(moss::timestamp::HOUR.0));
+            let until = moss_platform::timestamp::Timestamp::now().add(
+                moss_platform::timestamp::Duration(moss_platform::timestamp::HOUR.0),
+            );
             levels.set_logs_setting(
-                moss::platform::config::LOGS_DEBUG_UNTIL,
-                &moss::platform::config::SettingValue::Text(until.rfc3339()),
+                moss_platform::config::LOGS_DEBUG_UNTIL,
+                &moss_platform::config::SettingValue::Text(until.rfc3339()),
             );
         }
         run(name, runtime);

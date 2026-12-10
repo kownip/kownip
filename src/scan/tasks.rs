@@ -10,8 +10,8 @@ use super::probe::{probe, ProbePayload};
 use super::walk::walk;
 use super::{classify_outcome, FileError, Result, Scanner, MAX_FAILED};
 use crate::catalog::{self, Store};
-use crate::platform::tasks::{self, Kind, NewJob, NewTask, Priority, Scheduler, TaskState};
-use crate::timestamp::Timestamp;
+use moss_platform::tasks::{self, Kind, NewJob, NewTask, Priority, Scheduler, TaskState};
+use moss_platform::timestamp::Timestamp;
 
 /// The job kind of a scan job; its key is the library id.
 pub const JOB_KIND: &str = "scan";

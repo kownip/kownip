@@ -7,8 +7,8 @@ use http::HeaderMap;
 use super::*;
 use crate::acquisition::fast_start_http::Handler;
 use crate::download::fast_start::DEFAULT_HOVER_DWELL_MS;
-use crate::platform::identity;
 use crate::playback::progress::testenv::request_full;
+use moss_platform::identity;
 
 /// Sees the libraries listed.
 struct FixedAccess(Vec<String>);
@@ -28,7 +28,7 @@ struct Routes {
 fn routes(e: &Env, fast: &Arc<FastStart>) -> Routes {
     let scheduler = scheduler(e.db.db(), fast);
     let handler = Arc::new(Handler::new(Arc::clone(fast), Arc::clone(&scheduler)));
-    let mut mux = crate::platform::api::Mux::new();
+    let mut mux = moss_platform::api::Mux::new();
     handler.routes(&mut mux);
     Routes {
         router: mux.router(),

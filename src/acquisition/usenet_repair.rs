@@ -31,9 +31,9 @@ use tokio_util::sync::CancellationToken;
 
 use super::usenet_health::{error_text, segment_ids, Providers};
 use crate::download::engine_usenet::{self, Par2Volume, Patch, UsenetRelease};
-use crate::platform::background::Background;
-use crate::platform::db::{self, Db};
-use crate::timestamp::Timestamp;
+use moss_platform::background::Background;
+use moss_platform::db::{self, Db};
+use moss_platform::timestamp::Timestamp;
 
 /// Article requests in flight for one repair.
 pub const MAX_IN_FLIGHT: usize = 10;

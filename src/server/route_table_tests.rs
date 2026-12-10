@@ -65,7 +65,11 @@ async fn full_server() -> (Server, (tempfile::TempDir, super::app_tests::Env)) {
 async fn route_table_matches_the_checked_in_file() {
     let (server, _keep) = full_server().await;
     let table = lines(&server).join("\n");
-    crate::platform::golden::check("routes.txt", &format!("{HEADER}{table}\n"));
+    moss_platform::golden::check(
+        env!("CARGO_MANIFEST_DIR"),
+        "routes.txt",
+        &format!("{HEADER}{table}\n"),
+    );
 }
 
 #[tokio::test]

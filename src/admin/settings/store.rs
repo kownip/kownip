@@ -3,8 +3,8 @@
 
 use std::collections::BTreeMap;
 
-use crate::platform::db::Db;
-use crate::timestamp::Timestamp;
+use moss_platform::db::Db;
+use moss_platform::timestamp::Timestamp;
 
 use super::Error;
 

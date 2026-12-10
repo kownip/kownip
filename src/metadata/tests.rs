@@ -7,7 +7,7 @@ use async_trait::async_trait;
 
 use super::store::Store;
 use crate::catalog::{self, Store as CatalogStore};
-use crate::timestamp::{Timestamp, HOUR};
+use moss_platform::timestamp::{Timestamp, HOUR};
 
 use super::*;
 
@@ -327,7 +327,7 @@ impl SeriesProvider for FakeProvider {
 // --- a store with a library, a movie and a file --------------------------
 
 struct Fixture {
-    db: crate::platform::db::dbtest::TestDb,
+    db: moss_platform::db::dbtest::TestDb,
     store: Arc<CatalogStore>,
     lib: catalog::Library,
     dir: tempfile::TempDir,
@@ -335,7 +335,7 @@ struct Fixture {
 
 impl Fixture {
     async fn new(kind: &str) -> Fixture {
-        let db = crate::platform::db::dbtest::open_test_db().await;
+        let db = moss_platform::db::dbtest::open_test_db().await;
         let store = Arc::new(CatalogStore::new(db.db().clone()));
         let dir = tempfile::tempdir().expect("temp dir");
         let mut lib = catalog::Library {
@@ -1024,9 +1024,9 @@ fn result_error_list_is_never_null() {
 #[tokio::test]
 async fn titles_registry_and_kinds_are_registered() {
     let fixture = Fixture::new(catalog::KIND_MOVIES).await;
-    let scheduler = Arc::new(crate::platform::tasks::Scheduler::new(
-        Arc::new(crate::platform::tasks::Store::new(fixture.db.db().clone())),
-        crate::platform::tasks::Options::default(),
+    let scheduler = Arc::new(moss_platform::tasks::Scheduler::new(
+        Arc::new(moss_platform::tasks::Store::new(fixture.db.db().clone())),
+        moss_platform::tasks::Options::default(),
     ));
     let service = Arc::new(
         Service::new(
@@ -1055,7 +1055,7 @@ async fn titles_registry_and_kinds_are_registered() {
     assert_eq!(pending[0].kind, KIND_MOVIE);
     assert_eq!(
         pending[0].priority,
-        crate::platform::tasks::Priority::Requested
+        moss_platform::tasks::Priority::Requested
     );
     assert!(pending[0].job_id.is_empty());
     let _ = fixture.db;
@@ -1071,9 +1071,9 @@ async fn start_library_seeds_one_task_per_non_manual_title() {
         .set_match_status(&arrival.id, catalog::MATCH_MANUAL)
         .await
         .expect("manual");
-    let scheduler = Arc::new(crate::platform::tasks::Scheduler::new(
-        Arc::new(crate::platform::tasks::Store::new(fixture.db.db().clone())),
-        crate::platform::tasks::Options::default(),
+    let scheduler = Arc::new(moss_platform::tasks::Scheduler::new(
+        Arc::new(moss_platform::tasks::Store::new(fixture.db.db().clone())),
+        moss_platform::tasks::Options::default(),
     ));
     let service = Arc::new(
         Service::new(
@@ -1087,7 +1087,7 @@ async fn start_library_seeds_one_task_per_non_manual_title() {
     let (job, promoted) = tasks
         .start_library(
             &fixture.lib.id,
-            crate::platform::tasks::Priority::Requested,
+            moss_platform::tasks::Priority::Requested,
             "user-1",
         )
         .await
@@ -1096,13 +1096,13 @@ async fn start_library_seeds_one_task_per_non_manual_title() {
     assert_eq!(job.kind, JOB_KIND);
     let seeded = scheduler
         .store()
-        .job_tasks(&job.id, crate::platform::tasks::TaskState::Pending, 0)
+        .job_tasks(&job.id, moss_platform::tasks::TaskState::Pending, 0)
         .await
         .expect("tasks");
     assert_eq!(seeded.len(), 1, "the manual movie is skipped");
     assert_eq!(seeded[0].key, dune.id);
     let error = tasks
-        .start_library("nope", crate::platform::tasks::Priority::Requested, "")
+        .start_library("nope", moss_platform::tasks::Priority::Requested, "")
         .await
         .expect_err("unknown library");
     assert!(
@@ -1117,9 +1117,9 @@ async fn hand_off_switch_off_skips_lookup() {
     let fixture = Fixture::new(catalog::KIND_MOVIES).await;
     let mut off = fixture.lib.clone();
     off.auto_metadata = false;
-    let scheduler = Arc::new(crate::platform::tasks::Scheduler::new(
-        Arc::new(crate::platform::tasks::Store::new(fixture.db.db().clone())),
-        crate::platform::tasks::Options::default(),
+    let scheduler = Arc::new(moss_platform::tasks::Scheduler::new(
+        Arc::new(moss_platform::tasks::Store::new(fixture.db.db().clone())),
+        moss_platform::tasks::Options::default(),
     ));
     let service = Arc::new(
         Service::new(
@@ -1152,8 +1152,8 @@ async fn timed_refresh_first_run_only_records_now() {
         fn name(&self) -> &str {
             "tmdb"
         }
-        fn changes_window(&self) -> crate::timestamp::Duration {
-            crate::timestamp::Duration(14 * 24 * HOUR.0)
+        fn changes_window(&self) -> moss_platform::timestamp::Duration {
+            moss_platform::timestamp::Duration(14 * 24 * HOUR.0)
         }
         async fn movie_changes(&self, _since: Timestamp, _until: Timestamp) -> Result<Vec<String>> {
             Ok(vec!["1".to_string()])
@@ -1167,9 +1167,9 @@ async fn timed_refresh_first_run_only_records_now() {
         }
     }
     let fixture = Fixture::new(catalog::KIND_MOVIES).await;
-    let scheduler = Arc::new(crate::platform::tasks::Scheduler::new(
-        Arc::new(crate::platform::tasks::Store::new(fixture.db.db().clone())),
-        crate::platform::tasks::Options::default(),
+    let scheduler = Arc::new(moss_platform::tasks::Scheduler::new(
+        Arc::new(moss_platform::tasks::Store::new(fixture.db.db().clone())),
+        moss_platform::tasks::Options::default(),
     ));
     let service = Arc::new(
         Service::new(
@@ -1197,7 +1197,7 @@ async fn timed_refresh_first_run_only_records_now() {
         .expect("sync")
         .is_none());
     let (job, _) = tasks
-        .start_changes("tmdb", crate::platform::tasks::Priority::Normal)
+        .start_changes("tmdb", moss_platform::tasks::Priority::Normal)
         .await
         .expect("start changes");
     assert_eq!(job.key, "changes:tmdb");

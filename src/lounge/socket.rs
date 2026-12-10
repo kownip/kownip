@@ -21,10 +21,10 @@ use crate::accounts::ws::{
     close, send_within, Session, GOING_AWAY, NORMAL, PING_EVERY, POLICY, PONG_TIMEOUT,
     SESSION_RECHECK, TOO_BIG, TRY_AGAIN, UNSUPPORTED,
 };
-use crate::platform::api::{self, Failure, Level};
-use crate::platform::http::origin::origin_allowed;
-use crate::platform::identity::{self, CurrentUser, User};
-use crate::timestamp::Timestamp;
+use moss_platform::api::{self, Failure, Level};
+use moss_platform::http::origin::origin_allowed;
+use moss_platform::identity::{self, CurrentUser, User};
+use moss_platform::timestamp::Timestamp;
 
 /// How long a new socket has to send `hello`.
 pub const HELLO_TIMEOUT: Duration = Duration::from_secs(10);
@@ -136,7 +136,7 @@ async fn ws(
     }
     let tunnel = request
         .extensions()
-        .get::<crate::platform::http::idle::Tunnel>()
+        .get::<moss_platform::http::idle::Tunnel>()
         .cloned();
     let (mut parts, _body) = request.into_parts();
     let upgrade = match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {

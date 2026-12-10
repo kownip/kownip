@@ -12,11 +12,11 @@ use super::keys::{self, Credential, Keys, MacKey};
 use super::tree::Entry;
 use super::{url_for, Exports};
 use crate::catalog::{self, Store};
-use crate::platform::db::dbtest::TestDb;
-use crate::platform::identity;
-use crate::platform::secrets::Secret;
 use crate::playback::mediabytes::Counter;
-use crate::timestamp::Timestamp;
+use moss_platform::db::dbtest::TestDb;
+use moss_platform::identity;
+use moss_platform::secrets::Secret;
+use moss_platform::timestamp::Timestamp;
 
 #[test]
 fn the_url_carries_the_key_the_mac_the_file_and_the_name() {
@@ -88,7 +88,7 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> Fixture {
-        let db = crate::platform::db::dbtest::open_test_db().await;
+        let db = moss_platform::db::dbtest::open_test_db().await;
         for (id, username, admin) in [("u-admin", "admin", true), ("u-bob", "bob", false)] {
             db.db()
                 .query(

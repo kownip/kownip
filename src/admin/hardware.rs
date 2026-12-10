@@ -11,8 +11,8 @@ use axum::response::Response;
 use http::StatusCode;
 use serde::Serialize;
 
-use crate::platform::api::{self, Level};
 use crate::vodengine::Capabilities;
+use moss_platform::api::{self, Level};
 
 /// The engine's capabilities, read per request because the probe finishes
 /// after startup.

@@ -10,9 +10,9 @@ use crate::acquisition::clients::store::Store as IndexerStore;
 use crate::acquisition::quality::Store as QualityStore;
 use crate::indexer::Query;
 use crate::mock::http::{closed_port, ok, FakeHttp, Seen};
-use crate::platform::db::dbtest;
-use crate::platform::secrets::Secret;
-use crate::timestamp::Timestamp;
+use moss_platform::db::dbtest;
+use moss_platform::secrets::Secret;
+use moss_platform::timestamp::Timestamp;
 use moss_release::{Blocked, Profile, Protocol};
 
 const GIB: u64 = 1 << 30;
@@ -1948,10 +1948,10 @@ mod imports {
             crate::acquisition::poll::PollWaker::default(),
         ));
         let waker = poller.waker();
-        let background = crate::platform::background::Background::new();
-        let scheduler = Arc::new(crate::platform::tasks::Scheduler::new(
-            Arc::new(crate::platform::tasks::Store::new(i.db.db().clone())),
-            crate::platform::tasks::Options::default(),
+        let background = moss_platform::background::Background::new();
+        let scheduler = Arc::new(moss_platform::tasks::Scheduler::new(
+            Arc::new(moss_platform::tasks::Store::new(i.db.db().clone())),
+            moss_platform::tasks::Options::default(),
         ));
         poller.register(&scheduler).unwrap();
         let run = {
@@ -1960,7 +1960,7 @@ mod imports {
         };
         let task = Arc::clone(&poller).start(
             Arc::clone(&scheduler),
-            Arc::new(crate::platform::schedules::Registry::new()),
+            Arc::new(moss_platform::schedules::Registry::new()),
             &background,
         );
         // Let the first (immediate) pass run on an empty store.
@@ -2222,7 +2222,7 @@ mod imports {
             library_id: library.id.clone(),
             rel_path: files[0].clone(),
             size: 4000,
-            mtime: crate::timestamp::Timestamp(1_000),
+            mtime: moss_platform::timestamp::Timestamp(1_000),
             version: "v1".into(),
             ..crate::catalog::VideoFile::default()
         };
@@ -2614,11 +2614,8 @@ mod request_flow {
     struct ZooAccess;
 
     #[async_trait]
-    impl crate::platform::identity::Access for ZooAccess {
-        async fn libraries(
-            &self,
-            _: &str,
-        ) -> Result<Vec<String>, crate::platform::identity::Error> {
+    impl moss_platform::identity::Access for ZooAccess {
+        async fn libraries(&self, _: &str) -> Result<Vec<String>, moss_platform::identity::Error> {
             Ok(vec!["lz".into(), "lm".into()])
         }
     }
@@ -2827,7 +2824,7 @@ mod request_flow {
                 grabs.clone(),
                 crate::acquisition::poll::PollWaker::default(),
             ),
-            crate::platform::background::Background::new(),
+            moss_platform::background::Background::new(),
         );
         if let Some(details) = details {
             requests = requests.with_title_details(details);
@@ -4452,7 +4449,7 @@ mod request_settings {
                 GrabStore::new(db.db().clone()),
                 crate::acquisition::poll::PollWaker::default(),
             ),
-            crate::platform::background::Background::new(),
+            moss_platform::background::Background::new(),
         )
         .with_library_defaults(clients.clone());
         let user = Actor {

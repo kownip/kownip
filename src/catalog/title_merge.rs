@@ -7,7 +7,7 @@
 
 use super::tables::TitleTable;
 use super::*;
-use crate::platform::db;
+use moss_platform::db;
 
 /// The statements that merge the pairs in the temporary table `title_merge`.
 const MERGE_SQL: &str = include_str!("title_merge.sql");

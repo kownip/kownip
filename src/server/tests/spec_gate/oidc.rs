@@ -4,7 +4,7 @@ use base64::Engine as _;
 use serde_json::{json, Value};
 
 use super::{delete, get, post, put, req, Answer, Gate, Report, Req, UNKNOWN};
-use crate::platform::secrets::Secret;
+use moss_platform::secrets::Secret;
 
 const CALLBACK: &str = "https://app.example.com/cb";
 const BYE: &str = "https://app.example.com/bye";

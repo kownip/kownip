@@ -14,11 +14,11 @@ use async_trait::async_trait;
 use tokio_util::sync::CancellationToken;
 
 use crate::catalog::{self, Store};
-use crate::platform::db::dbtest;
-use crate::platform::tasks::clock::FakeClock;
-use crate::platform::tasks::{self, Clock, JobState, Priority, Scheduler, TaskState};
-use crate::timestamp::{Duration, Timestamp, HOUR, MILLISECOND, MINUTE, SECOND};
 use crate::vodengine::{self, MediaInfo};
+use moss_platform::db::dbtest;
+use moss_platform::tasks::clock::FakeClock;
+use moss_platform::tasks::{self, Clock, JobState, Priority, Scheduler, TaskState};
+use moss_platform::timestamp::{Duration, Timestamp, HOUR, MILLISECOND, MINUTE, SECOND};
 
 use super::timer::{due, LibraryLister, TimedStarter};
 use super::*;
@@ -559,7 +559,7 @@ impl Fixture {
         let mut scanner = Scanner::new(
             Arc::clone(&store),
             Arc::clone(&engine) as Arc<dyn vodengine::Engine>,
-            crate::platform::background::Background::new(),
+            moss_platform::background::Background::new(),
         );
         scanner.set_clock(Some(Arc::new(move || {
             clock_read.lock().map(|c| *c).unwrap_or_default()
@@ -2581,7 +2581,7 @@ async fn timer_start_stops() {
     timer.now = Arc::new(move || now);
     timer.tick = Duration(MILLISECOND.0);
 
-    let background = crate::platform::background::Background::new();
+    let background = moss_platform::background::Background::new();
     let task = Arc::new(timer).start(&background);
     guard("the timer to start a scan", receiver.recv())
         .await
@@ -3252,7 +3252,7 @@ async fn slow_marker(f: &Fixture) -> (Arc<Scanner>, catalog::VideoFile, Arc<Atom
     let scanner = Arc::new(Scanner::new(
         Arc::clone(&f.store),
         Arc::new(engine),
-        crate::platform::background::Background::new(),
+        moss_platform::background::Background::new(),
     ));
     (scanner, file, read)
 }
@@ -3782,7 +3782,7 @@ fn big_marker() -> (String, u64) {
 async fn admin_get(f: &Fixture, uri: &str) -> serde_json::Value {
     use http_body_util::BodyExt as _;
     use tower::ServiceExt as _;
-    let mut mux = crate::platform::api::Mux::new();
+    let mut mux = moss_platform::api::Mux::new();
     crate::admin::titles::Handler::new(crate::admin::titles::store::Store::new(f.db.db().clone()))
         .with_catalog(Arc::clone(&f.store))
         .routes(&mut mux);
@@ -3790,9 +3790,9 @@ async fn admin_get(f: &Fixture, uri: &str) -> serde_json::Value {
         .uri(uri)
         .body(axum::body::Body::empty())
         .expect("request");
-    crate::platform::identity::with_user(
+    moss_platform::identity::with_user(
         request.extensions_mut(),
-        crate::platform::identity::User {
+        moss_platform::identity::User {
             id: "u1".into(),
             username: "u".into(),
             display_name: "U".into(),

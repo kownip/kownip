@@ -40,7 +40,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use thiserror::Error;
 
-use crate::platform::secrets::Secret;
+use moss_platform::secrets::Secret;
 use moss_release::Protocol;
 
 pub use paths::{map_path, RemotePathMapping};

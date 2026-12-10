@@ -1,9 +1,9 @@
 //! The RSS title index: what `TitleIndex::load` reads from the catalog.
 
 use super::{Candidate, TitleIndex, TitleKind};
-use crate::platform::db::dbtest;
+use moss_platform::db::dbtest;
 
-async fn exec(db: &crate::platform::db::Db, sql: &str, args: &[&str]) {
+async fn exec(db: &moss_platform::db::Db, sql: &str, args: &[&str]) {
     let mut q = db.query(sql);
     for a in args {
         q = q.bind(*a);

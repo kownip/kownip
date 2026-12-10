@@ -160,14 +160,14 @@ fn entries_skip_removed_files_and_keep_the_recorded_size() {
 /// A catalog with library "Films" for the database tests: a store, the
 /// library id and a movie id to own files.
 async fn catalog_fixture() -> (
-    crate::platform::db::dbtest::TestDb,
+    moss_platform::db::dbtest::TestDb,
     crate::catalog::Store,
     String,
     String,
 ) {
     use crate::catalog::{self, Store};
 
-    let db = crate::platform::db::dbtest::open_test_db().await;
+    let db = moss_platform::db::dbtest::open_test_db().await;
     let store = Store::new(db.db().clone());
     let mut lib = catalog::Library {
         name: "Films".to_string(),

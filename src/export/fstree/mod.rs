@@ -41,11 +41,11 @@ use crate::catalog::{self, Store};
 use crate::export::bytes::{self, OpenFailure, Opened};
 use crate::export::keys::Keys;
 use crate::export::tree;
-use crate::platform::identity;
 use crate::playback::mediabytes::Counter;
 use crate::storage::stream::{Marker, Opener};
-use crate::timestamp::Timestamp;
 use ids::{Found, Id, Ids, Node, ROOT};
+use moss_platform::identity;
+use moss_platform::timestamp::Timestamp;
 
 /// How many opened files are kept for the next read.
 pub const MAX_OPEN: usize = 32;
@@ -740,7 +740,7 @@ fn folder(id: Id, mtime: Option<Timestamp>) -> Attr {
 }
 
 /// [`Error::Io`] for a catalog error, logged with `what`.
-fn io(what: &'static str) -> impl Fn(crate::platform::db::Error) -> Error {
+fn io(what: &'static str) -> impl Fn(moss_platform::db::Error) -> Error {
     move |e| {
         tracing::error!(error = %e, "export tree: {what}");
         Error::Io

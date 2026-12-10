@@ -17,7 +17,7 @@ use http::{header, HeaderValue, StatusCode};
 use tower::ServiceExt as _;
 use tower_http::services::ServeDir;
 
-use crate::platform::api::{self, Level};
+use moss_platform::api::{self, Level};
 
 /// Registers the web app's routes when `dir` is set. An empty `dir` registers
 /// nothing, so a server without `KOWNIP_SERVER_WEB_DIR` is unchanged.

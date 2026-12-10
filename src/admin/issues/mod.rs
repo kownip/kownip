@@ -13,12 +13,12 @@ use std::sync::Arc;
 use serde::{Deserialize, Serialize};
 
 use crate::admin::diagnostics::{report, Diagnostics, Section, Target};
-use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid};
-use crate::platform::db::{Db, Row};
-use crate::platform::identity::User;
-use crate::platform::logs::read;
-use crate::platform::ratelimit::{self, SlidingWindow};
-use crate::timestamp::{Timestamp, DAY, HOUR};
+use moss_platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid};
+use moss_platform::db::{Db, Row};
+use moss_platform::identity::User;
+use moss_platform::logs::read;
+use moss_platform::ratelimit::{self, SlidingWindow};
+use moss_platform::timestamp::{Timestamp, DAY, HOUR};
 
 /// The longest note.
 pub const MAX_NOTE_CHARS: usize = 1000;
@@ -566,7 +566,7 @@ impl Service {
         }
         let mut owner = self.diagnostics.request_user(request_id).await?;
         if owner.is_none() {
-            let _ = tokio::task::spawn_blocking(crate::platform::logs::flush).await;
+            let _ = tokio::task::spawn_blocking(moss_platform::logs::flush).await;
             owner = self.diagnostics.request_user(request_id).await?;
         }
         match owner {
@@ -596,7 +596,7 @@ fn title_of(line: Option<&report::RequestLine>, code: &str, message: Option<&str
     };
     let clean = report::clean(&title, None);
     let mut out = String::new();
-    crate::platform::logs::escape_into(&mut out, &clean);
+    moss_platform::logs::escape_into(&mut out, &clean);
     out.chars().take(200).collect()
 }
 
@@ -621,7 +621,7 @@ fn sender_section(user: &User, note: &str, client: &Client, now: Timestamp) -> S
     ] {
         if let Some(value) = value.as_deref().filter(|v| !v.is_empty()) {
             let _ = write!(body, "{key}: ");
-            crate::platform::logs::escape_into(&mut body, value);
+            moss_platform::logs::escape_into(&mut body, value);
             body.push('\n');
         }
     }

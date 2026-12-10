@@ -1,8 +1,8 @@
 //! The Go tests of `internal/accounts/preferences`, ported.
 
 use super::*;
-use crate::platform::api::Failure;
-use crate::platform::db::dbtest;
+use moss_platform::api::Failure;
+use moss_platform::db::dbtest;
 
 const STYLE: &str = r#"{"version":1,"preset":"cinema","account":{"font":"serif"}}"#;
 
@@ -10,10 +10,10 @@ fn new_store(db: &dbtest::TestDb) -> Store {
     Store::new(db.db().clone(), None)
 }
 
-fn user() -> crate::platform::identity::User {
-    crate::platform::identity::User {
+fn user() -> moss_platform::identity::User {
+    moss_platform::identity::User {
         id: "u1".to_string(),
-        ..crate::platform::identity::User::default()
+        ..moss_platform::identity::User::default()
     }
 }
 
@@ -117,9 +117,9 @@ async fn handler_save_read_clear() {
     assert_eq!(status, 200);
     assert_eq!(value["value"]["preset"], "cinema");
 
-    let u2 = crate::platform::identity::User {
+    let u2 = moss_platform::identity::User {
         id: "u2".to_string(),
-        ..crate::platform::identity::User::default()
+        ..moss_platform::identity::User::default()
     };
     assert!(handler.get(&u2, "subtitle-style").await.is_err());
 
@@ -350,9 +350,9 @@ async fn item_subtitle_preferences_are_per_user_and_item() {
     let db = dbtest::open_test_db().await;
     let handler = Handler::new(new_store(&db));
     let u1 = user();
-    let u2 = crate::platform::identity::User {
+    let u2 = moss_platform::identity::User {
         id: "u2".to_string(),
-        ..crate::platform::identity::User::default()
+        ..moss_platform::identity::User::default()
     };
     let (status, _) = body(
         handler
@@ -402,6 +402,6 @@ trait IntoResponseForTest {
 
 impl IntoResponseForTest for Failure {
     fn into_response_for_test(self) -> axum::response::Response {
-        crate::platform::api::finish(Err(self))
+        moss_platform::api::finish(Err(self))
     }
 }

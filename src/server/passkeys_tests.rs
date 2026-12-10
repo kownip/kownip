@@ -9,7 +9,7 @@ use webauthn_rs::prelude::{
 
 use super::tests::{session_cookie, test_server_at, test_server_with, TestServer};
 use crate::accounts::passkeys::tests::{soft, ORIGIN};
-use crate::platform::config::publicurl::PublicUrl;
+use moss_platform::config::publicurl::PublicUrl;
 
 const PASSWORD: &str = "correct horse battery";
 
@@ -392,9 +392,9 @@ async fn sign_in_starts_are_limited_per_client_address() {
 /// A server whose clock the test moves, and the clock.
 async fn server_with_clock() -> (
     TestServer,
-    std::sync::Arc<std::sync::Mutex<crate::timestamp::Timestamp>>,
+    std::sync::Arc<std::sync::Mutex<moss_platform::timestamp::Timestamp>>,
 ) {
-    let clock = std::sync::Arc::new(std::sync::Mutex::new(crate::timestamp::Timestamp(
+    let clock = std::sync::Arc::new(std::sync::Mutex::new(moss_platform::timestamp::Timestamp(
         1_772_600_767_000,
     )));
     let read = std::sync::Arc::clone(&clock);
@@ -406,9 +406,9 @@ async fn server_with_clock() -> (
     (server, clock)
 }
 
-fn advance(clock: &std::sync::Mutex<crate::timestamp::Timestamp>, ms: i64) {
+fn advance(clock: &std::sync::Mutex<moss_platform::timestamp::Timestamp>, ms: i64) {
     let mut now = clock.lock().unwrap();
-    *now = crate::timestamp::Timestamp(now.0 + ms);
+    *now = moss_platform::timestamp::Timestamp(now.0 + ms);
 }
 
 async fn register_start(server: &TestServer, token: &str) -> super::tests::TestResponse {

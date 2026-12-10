@@ -1,8 +1,8 @@
 //! A file's `stream_sources` row: which engine source its marker reads
 //! from.
 
-use crate::platform::db::{self, Db};
 use crate::storage::stream::Marker;
+use moss_platform::db::{self, Db};
 
 /// The values of `stream_sources.kind`.
 pub mod kind {

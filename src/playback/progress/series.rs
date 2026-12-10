@@ -14,9 +14,9 @@ use super::items::Items;
 use super::row;
 use super::{Store, Thresholds, KIND_EPISODE};
 use crate::catalog;
-use crate::platform::api::{self, Failure, Revalidate};
-use crate::platform::identity::{self, CurrentUser};
 use crate::playback::SkippedEpisode;
+use moss_platform::api::{self, Failure, Revalidate};
+use moss_platform::identity::{self, CurrentUser};
 
 /// The progress of one episode of a series. Episodes with no progress are left
 /// out of the list.
@@ -96,7 +96,7 @@ pub(super) async fn series_progress(
         .acquire()
         .await
         .map_err(|e| failure("acquire", e))?;
-    let mut db = crate::platform::db::DbRef::Conn(&mut conn);
+    let mut db = moss_platform::db::DbRef::Conn(&mut conn);
     let revision = h
         .store
         .revision_on(&mut db, &user.id)

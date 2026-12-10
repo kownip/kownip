@@ -10,8 +10,8 @@ use tower::ServiceExt as _;
 
 use crate::catalog;
 use crate::export::keys;
-use crate::platform::secrets::Secret;
-use crate::timestamp::Timestamp;
+use moss_platform::secrets::Secret;
+use moss_platform::timestamp::Timestamp;
 
 use super::app_tests::{new_env, str_at, Env};
 

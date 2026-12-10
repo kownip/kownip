@@ -10,11 +10,11 @@ use http::HeaderMap;
 use tower::ServiceExt as _;
 
 use super::*;
-use crate::platform::secrets::Secret;
-use crate::timestamp::{Duration, Timestamp};
 use crate::vodengine::{
     Error, MediaInfo, Result as VodResult, Target, Verdict, VodRequest, VodResponse,
 };
+use moss_platform::secrets::Secret;
+use moss_platform::timestamp::{Duration, Timestamp};
 
 /// An engine that answers every request with its path, as Go's test engine did.
 struct EchoEngine;
@@ -94,7 +94,7 @@ fn mount() -> (Arc<VideoMount>, Arc<Signer>) {
 }
 
 async fn get(mount: &Arc<VideoMount>, path: &str) -> (u16, HeaderMap, Vec<u8>) {
-    let mut mux = crate::platform::api::Mux::new();
+    let mut mux = moss_platform::api::Mux::new();
     mount.routes(&mut mux);
     let request = Request::builder()
         .uri(path)

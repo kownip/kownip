@@ -11,10 +11,10 @@ use axum::Router;
 use http::Request;
 
 use crate::metadata::{self, Provider, SeriesProvider};
-use crate::timestamp::{Duration, SECOND};
+use moss_platform::timestamp::{Duration, SECOND};
 
 use super::{Client, Config, MAX_429_RETRIES, MAX_5XX_RETRIES, MAX_RETRY_AFTER};
-use crate::platform::secrets::Secret;
+use moss_platform::secrets::Secret;
 
 const TEST_KEY: &str = "0123456789abcdef0123456789abcdef";
 
@@ -106,7 +106,7 @@ impl Fake {
         let mut config = config;
         config.base_url = self.url.clone();
         let mut client = Client::new(config).expect("client");
-        client.set_backoff(Duration(crate::timestamp::MILLISECOND.0));
+        client.set_backoff(Duration(moss_platform::timestamp::MILLISECOND.0));
         client
     }
 
@@ -914,9 +914,9 @@ async fn changes_pages_and_window() {
         r#"{"page":1,"results":[{"id":1},{"id":2}],"total_pages":1}"#,
     );
     let client = fake.client(keyed());
-    let until = crate::timestamp::Timestamp(1_700_000_000_000);
-    let since = until.sub(crate::timestamp::Duration(
-        30 * 24 * crate::timestamp::HOUR.0,
+    let until = moss_platform::timestamp::Timestamp(1_700_000_000_000);
+    let since = until.sub(moss_platform::timestamp::Duration(
+        30 * 24 * moss_platform::timestamp::HOUR.0,
     ));
     let ids = metadata::ChangesProvider::movie_changes(&client, since, until)
         .await
@@ -935,11 +935,11 @@ async fn changes_pages_and_window() {
 #[test]
 fn date_only_formats_utc_days() {
     assert_eq!(
-        super::date_only(crate::timestamp::Timestamp(0)),
+        super::date_only(moss_platform::timestamp::Timestamp(0)),
         "1970-01-01"
     );
     assert_eq!(
-        super::date_only(crate::timestamp::Timestamp(1_700_000_000_000)),
+        super::date_only(moss_platform::timestamp::Timestamp(1_700_000_000_000)),
         "2023-11-14"
     );
 }
@@ -951,7 +951,7 @@ async fn changes_bad_body() {
     let fake = Fake::new().await;
     fake.set_body("/tv/changes", "not json");
     let client = fake.client(keyed());
-    let now = crate::timestamp::Timestamp(1_700_000_000_000);
+    let now = moss_platform::timestamp::Timestamp(1_700_000_000_000);
     let error = metadata::ChangesProvider::series_changes(&client, now, now)
         .await
         .expect_err("bad body");
@@ -963,7 +963,7 @@ async fn changes_bad_body() {
 async fn changes_not_configured() {
     let fake = Fake::new().await;
     let client = fake.client(Config::default());
-    let now = crate::timestamp::Timestamp(1_700_000_000_000);
+    let now = moss_platform::timestamp::Timestamp(1_700_000_000_000);
     let error = metadata::ChangesProvider::movie_changes(&client, now, now)
         .await
         .expect_err("not configured");
@@ -996,7 +996,7 @@ impl BucketClock {
                 burst,
                 task_share: share,
                 now: Some(Arc::new(move || {
-                    crate::timestamp::Timestamp(now.load(Ordering::SeqCst))
+                    moss_platform::timestamp::Timestamp(now.load(Ordering::SeqCst))
                 })),
                 sleep: Some(Arc::new(move |delay: Duration| {
                     let now = Arc::clone(&sleep_now);

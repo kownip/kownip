@@ -1,5 +1,5 @@
 use super::*;
-use crate::platform::db::dbtest::open_test_db;
+use moss_platform::db::dbtest::open_test_db;
 
 fn provider(id: &str, label: &str, issuer: &str) -> Provider {
     Provider {

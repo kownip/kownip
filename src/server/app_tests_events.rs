@@ -15,7 +15,7 @@ use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 use super::app_tests::{new_env, Env};
-use crate::platform::changes::Change;
+use moss_platform::changes::Change;
 
 type Ws = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
@@ -196,7 +196,7 @@ async fn signing_out_closes_the_stream_of_that_session_only() {
     let fx = fixture().await;
     let users = &fx.env.app.users;
     let other = users
-        .create_session(&fx.alice_id, crate::timestamp::HOUR)
+        .create_session(&fx.alice_id, moss_platform::timestamp::HOUR)
         .await
         .expect("second session");
     let mut phone = open(fx.addr, &fx.alice).await;
@@ -306,7 +306,7 @@ async fn a_saved_preference_reaches_that_users_devices_and_nobody_else() {
         .env
         .app
         .users
-        .create_session(&fx.alice_id, crate::timestamp::HOUR)
+        .create_session(&fx.alice_id, moss_platform::timestamp::HOUR)
         .await
         .expect("second session");
     let mut tablet = open(fx.addr, &other.token).await;

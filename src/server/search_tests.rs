@@ -13,11 +13,11 @@ use crate::accounts::preferences;
 use crate::accounts::users;
 use crate::admin::adminsearch;
 use crate::catalog::Store;
-use crate::platform::config;
-use crate::platform::db::dbtest;
-use crate::platform::metrics::Registry;
-use crate::platform::registry;
 use crate::search::{self, Online, OnlineProvider, OnlineResult};
+use moss_platform::config;
+use moss_platform::db::dbtest;
+use moss_platform::metrics::Registry;
+use moss_platform::registry;
 
 use super::tests::{from_deps, TestServer};
 use super::Deps;
@@ -78,12 +78,12 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
     index.ensure_schema().await.expect("search schema");
     catalog.set_indexer(Some(Arc::clone(&index) as Arc<dyn crate::catalog::Indexer>));
     let store = Arc::new(catalog);
-    let scheduler = Arc::new(crate::platform::tasks::Scheduler::new(
-        Arc::new(crate::platform::tasks::Store::new(db.db().clone())),
-        crate::platform::tasks::Options::default(),
+    let scheduler = Arc::new(moss_platform::tasks::Scheduler::new(
+        Arc::new(moss_platform::tasks::Store::new(db.db().clone())),
+        moss_platform::tasks::Options::default(),
     ));
     search::tasks::register(&scheduler, &index).expect("register reindex");
-    let access_trait = Arc::clone(&access_service) as Arc<dyn crate::platform::identity::Access>;
+    let access_trait = Arc::clone(&access_service) as Arc<dyn moss_platform::identity::Access>;
     let mut handler = search::Handler::new(Arc::clone(&index))
         .with_access(Some(Arc::clone(&access_trait)))
         .with_titles(Arc::clone(&store) as Arc<dyn search::Titles>)
@@ -183,12 +183,12 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
         db.db().clone(),
         Arc::clone(&users),
         Arc::new(crate::accounts::signin::SignIn::fixed(None, None)),
-        Arc::new(crate::timestamp::Timestamp::now),
+        Arc::new(moss_platform::timestamp::Timestamp::now),
     ));
     let login_codes_service = Arc::new(crate::accounts::logincodes::Service::new(
         db.db().clone(),
         Arc::clone(&users),
-        Arc::new(crate::timestamp::Timestamp::now),
+        Arc::new(moss_platform::timestamp::Timestamp::now),
     ));
     let deps = Deps {
         passkeys: passkeys_service,
@@ -196,13 +196,13 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
         signin: Arc::new(crate::accounts::signin::SignIn::fixed(None, None)),
         oidc_clients: Arc::new(crate::accounts::oidc::clients::Clients::new(
             db.db().clone(),
-            Arc::new(crate::timestamp::Timestamp::now),
+            Arc::new(moss_platform::timestamp::Timestamp::now),
         )),
         external: Arc::new(crate::accounts::external::Service::new(
             db.db().clone(),
             Arc::new(crate::accounts::signin::SignIn::fixed(None, None)),
             Arc::clone(&users),
-            Arc::new(crate::timestamp::Timestamp::now),
+            Arc::new(moss_platform::timestamp::Timestamp::now),
         )),
         db: db.db().clone(),
         users: Arc::clone(&users),
@@ -226,7 +226,7 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
         data_dir: String::new(),
         web_dir: String::new(),
         server_name: Arc::new(String::new) as Arc<dyn Fn() -> String + Send + Sync>,
-        started_at: crate::timestamp::Timestamp::now(),
+        started_at: moss_platform::timestamp::Timestamp::now(),
         metadata_providers: Arc::new(Vec::new),
         memory: None,
         settings: None,
@@ -250,18 +250,16 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
         requests: None,
         usenet_health: None,
         poll_waker: crate::acquisition::poll::PollWaker::default(),
-        background: crate::platform::background::Background::new(),
+        background: moss_platform::background::Background::new(),
         issues: None,
         version: "test".to_string(),
         metrics: Arc::new(Registry::new()),
         tls: Arc::default(),
-        trusted_proxies: Arc::new(
-            crate::platform::http::client_addr::TrustedProxies::from_text(
-                crate::platform::http::client_addr::DEFAULT_TRUSTED_PROXIES,
-            ),
-        ),
-        scrape_access: Arc::new(crate::platform::metrics::scrape::ScrapeAccess::new(
-            crate::platform::secrets::Secret::default(),
+        trusted_proxies: Arc::new(moss_platform::http::client_addr::TrustedProxies::from_text(
+            moss_platform::http::client_addr::DEFAULT_TRUSTED_PROXIES,
+        )),
+        scrape_access: Arc::new(moss_platform::metrics::scrape::ScrapeAccess::new(
+            moss_platform::secrets::Secret::default(),
         )),
     };
     from_deps(deps, users, db)

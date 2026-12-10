@@ -7,7 +7,7 @@
 //! SQLite's `BEGIN IMMEDIATE` already runs them one after the other; Postgres
 //! needs the row lock (READ COMMITTED would let both pass).
 
-use crate::platform::db::{self, Tx};
+use moss_platform::db::{self, Tx};
 
 /// How a user can sign in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]

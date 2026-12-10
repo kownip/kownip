@@ -10,7 +10,7 @@ use super::introdb::{self, Index};
 use super::plex::{self, Item, ItemKind, Marker, MossFile, PathMap};
 use super::resolve::resolve;
 use super::{store, Candidate, Kind, Segment, Source};
-use crate::platform::db::dbtest::open_test_db;
+use moss_platform::db::dbtest::open_test_db;
 
 pub(super) const DUR: i64 = 2_700_000;
 
@@ -719,7 +719,7 @@ fn candidates_csv_round_trips() {
 
 // ---- store ----
 
-pub(super) async fn seed(db: &crate::platform::db::Db, media_info: &str) {
+pub(super) async fn seed(db: &moss_platform::db::Db, media_info: &str) {
     for sql in [
         "INSERT INTO libraries (id, name, kind, root_path, created_at) VALUES ('lib', 'TV', 'shows', '/media/tv', 0)",
         "INSERT INTO series (id, library_id, title, sort_title, added_at, updated_at) VALUES ('ser', 'lib', 'Show', 'show', 0, 0)",

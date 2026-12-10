@@ -1,0 +1,33 @@
+//! Shared infrastructure, mirroring Go's `internal/platform`.
+//!
+//! Each module names the Go package it replaces. [`timestamp`] and
+//! [`schedule`] are the time types and recurrence rules everything above uses.
+#![deny(unsafe_code)]
+
+pub mod api;
+pub mod background;
+pub mod changes;
+pub mod config;
+pub mod db;
+#[cfg(any(test, feature = "testing"))]
+pub mod golden;
+pub mod http;
+pub mod identity;
+pub mod languagecode;
+pub mod live;
+pub mod logging;
+pub mod logs;
+pub mod metrics;
+pub mod random;
+pub mod ratelimit;
+pub mod registry;
+pub mod schedule;
+pub mod schedules;
+pub mod sealed;
+pub mod secrets;
+pub mod tasks;
+#[cfg(any(test, feature = "testing"))]
+pub mod testlog;
+pub mod timer;
+pub mod timestamp;
+pub mod tls;

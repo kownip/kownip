@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use super::{Entry, Error, Result, SaveOrder};
-use crate::platform::db::{Db, DbRef, Row};
-use crate::timestamp::Timestamp;
+use moss_platform::db::{Db, DbRef, Row};
+use moss_platform::timestamp::Timestamp;
 
 /// One stored progress row's columns, in the order every query selects them.
 const COLUMNS: &str =
@@ -241,7 +241,7 @@ impl Store {
     }
 }
 
-async fn bump_revision(tx: &mut crate::platform::db::Tx, user: &str) -> Result<()> {
+async fn bump_revision(tx: &mut moss_platform::db::Tx, user: &str) -> Result<()> {
     tx.execute(
         tx.query(
             "INSERT INTO progress_revisions (user_id, revision) VALUES (?, 1)

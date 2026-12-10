@@ -451,7 +451,7 @@ fn logged(run: impl FnOnce()) -> String {
         .with_max_level(tracing::Level::INFO)
         .finish();
     {
-        let _guard = crate::platform::testlog::capture(subscriber);
+        let _guard = moss_platform::testlog::capture(subscriber);
         run();
     }
     let bytes = capture.0.lock().unwrap().clone();

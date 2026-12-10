@@ -116,7 +116,7 @@ pub fn href(path: &[String], collection: bool) -> String {
 
 /// `at` as an RFC 3339 time in UTC (`2025-01-02T03:04:05Z`), or `None` for
 /// the not-set time.
-fn rfc3339(at: crate::timestamp::Timestamp) -> Option<String> {
+fn rfc3339(at: moss_platform::timestamp::Timestamp) -> Option<String> {
     if at.is_zero() {
         return None;
     }

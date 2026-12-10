@@ -13,7 +13,7 @@
 
 use super::tables::TitleTable;
 use super::*;
-use crate::platform::db::Tx;
+use moss_platform::db::Tx;
 
 /// The request states whose title should be monitored: approved and not
 /// closed. `available` is in because the import that makes a request
@@ -351,7 +351,7 @@ async fn mark_applied_tx(tx: &mut Tx, id: &str) -> Result<()> {
         .await?;
     if let Some(owner) = owner {
         let user_id: String = owner.get("user_id")?;
-        tx.announce(crate::platform::changes::Change::request(id, user_id));
+        tx.announce(moss_platform::changes::Change::request(id, user_id));
     }
     Ok(())
 }

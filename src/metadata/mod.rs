@@ -36,7 +36,7 @@ use async_trait::async_trait;
 use thiserror::Error;
 
 use crate::catalog;
-use crate::timestamp::Timestamp;
+use moss_platform::timestamp::Timestamp;
 
 pub use images::{CleanStats, StillDownloads};
 pub use matcher::{choose_candidate, normalize_title};
@@ -51,7 +51,7 @@ pub struct StillPolicy {
     /// Maximum storage in bytes; zero means unlimited.
     pub max_bytes: i64,
     /// Maximum time since last view; zero means unlimited.
-    pub max_age: crate::timestamp::Duration,
+    pub max_age: moss_platform::timestamp::Duration,
 }
 pub use store::{StaleStore, Store, TitleStore};
 pub use tasks::{
@@ -220,7 +220,7 @@ pub trait ChangesProvider: Send + Sync {
     fn name(&self) -> &str;
 
     /// How far back the feed reaches (TMDB: 14 days).
-    fn changes_window(&self) -> crate::timestamp::Duration;
+    fn changes_window(&self) -> moss_platform::timestamp::Duration;
 
     /// The movie ids that changed in `[since, until]`.
     async fn movie_changes(&self, since: Timestamp, until: Timestamp) -> Result<Vec<String>>;

@@ -45,9 +45,9 @@ use serde_json::json;
 
 use self::store::{Change, Dates, Error, Kind, Preset, Settings, Store, EPISODE_ORDERS, PRESETS};
 use crate::acquisition::titles::{MINIMUM_AVAILABILITY, MONITOR_NEW_SEASONS, SERIES_TYPES};
-use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Level};
-use crate::platform::identity::CurrentUser;
-use crate::timestamp::{Timestamp, DAY};
+use moss_platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Level};
+use moss_platform::identity::CurrentUser;
+use moss_platform::timestamp::{Timestamp, DAY};
 
 /// The most episode ids one bulk change takes.
 pub const MAX_BULK_EPISODES: usize = 1000;
@@ -192,7 +192,7 @@ fn dates_now() -> Dates {
     let day = |t: Timestamp| t.rfc3339().chars().take(10).collect::<String>();
     Dates {
         today: day(now),
-        recent_from: day(now.sub(crate::timestamp::Duration(RECENT_DAYS * DAY.0))),
+        recent_from: day(now.sub(moss_platform::timestamp::Duration(RECENT_DAYS * DAY.0))),
     }
 }
 
@@ -209,7 +209,7 @@ pub struct Handler {
     search: Option<Arc<crate::acquisition::titles::TitleSearch>>,
     starter: Option<crate::acquisition::titles::Starter>,
     busy: Option<Arc<dyn crate::catalog::libraries::Busy>>,
-    mover: Option<Arc<crate::platform::tasks::Scheduler>>,
+    mover: Option<Arc<moss_platform::tasks::Scheduler>>,
     health: Option<Arc<crate::acquisition::usenet_health::UsenetHealth>>,
     regroup: Option<Arc<dyn Regroup>>,
 }

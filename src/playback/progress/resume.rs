@@ -39,7 +39,7 @@ impl crate::playback::start::Progress for ResumeLookup {
     /// because failing to resume must not block playback.
     async fn resume_position(&self, user_id: &str, owner_kind: &str, item_id: &str) -> (i64, bool) {
         self.resume(
-            &mut crate::platform::db::DbRef::Db(self.store.db()),
+            &mut moss_platform::db::DbRef::Db(self.store.db()),
             user_id,
             owner_kind,
             item_id,
@@ -49,7 +49,7 @@ impl crate::playback::start::Progress for ResumeLookup {
 
     async fn resume_position_on(
         &self,
-        db: &mut crate::platform::db::DbRef<'_>,
+        db: &mut moss_platform::db::DbRef<'_>,
         user_id: &str,
         owner_kind: &str,
         item_id: &str,
@@ -62,7 +62,7 @@ impl ResumeLookup {
     /// [`crate::playback::start::Progress::resume_position`] on `db`.
     async fn resume(
         &self,
-        db: &mut crate::platform::db::DbRef<'_>,
+        db: &mut moss_platform::db::DbRef<'_>,
         user_id: &str,
         owner_kind: &str,
         item_id: &str,

@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use super::*;
 use crate::catalog::{Episode, Library, Season, Series, KIND_SHOWS};
-use crate::platform::db::dbtest;
+use moss_platform::db::dbtest;
 
 fn season_number_name(season: i64, number: i64) -> String {
     format!("{season}x{number}")
@@ -139,7 +139,7 @@ async fn remove_file_of(fixture: &ShowStore, key: &str) {
     for file in fixture.store.list_episode_files(id).await.expect("files") {
         fixture
             .store
-            .mark_file_removed(&file.id, crate::timestamp::Timestamp(1_000))
+            .mark_file_removed(&file.id, moss_platform::timestamp::Timestamp(1_000))
             .await
             .expect("remove");
     }

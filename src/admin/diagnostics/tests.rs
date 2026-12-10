@@ -9,11 +9,11 @@ use tracing::Instrument as _;
 use super::http::parse_filter;
 use super::report::{self, Report, Section};
 use super::*;
-use crate::platform::api::requestid::{self, RequestId};
-use crate::platform::api::Query;
-use crate::platform::db::dbtest;
-use crate::platform::logging::{Handle, Level};
-use crate::platform::logs::{
+use moss_platform::api::requestid::{self, RequestId};
+use moss_platform::api::Query;
+use moss_platform::db::dbtest;
+use moss_platform::logging::{Handle, Level};
+use moss_platform::logs::{
     build, Options, CHANNEL_ROWS, DB_FILE, FILE_COUNT, FILE_MAX_BYTES, REQUEST_TARGET,
 };
 
@@ -43,7 +43,7 @@ fn runtime() -> tokio::runtime::Runtime {
 fn log_requests(dir: &Path) -> Arc<dyn Handle> {
     let built = build(options(dir));
     let guard = built.guard.expect("writer");
-    crate::platform::testlog::with(built.subscriber, || {
+    moss_platform::testlog::with(built.subscriber, || {
         runtime().block_on(async {
             let ids = RequestId {
                 id: "req-1".to_string(),
@@ -173,11 +173,9 @@ fn report_for_an_unknown_job_is_not_found() {
     let handle = log_requests(dir.path());
     runtime().block_on(async {
         let (svc, db) = service(dir.path(), handle).await;
-        let store = Arc::new(crate::platform::tasks::Store::new(db.db().clone()));
-        let scheduler = crate::platform::tasks::Scheduler::new(
-            store,
-            crate::platform::tasks::Options::default(),
-        );
+        let store = Arc::new(moss_platform::tasks::Store::new(db.db().clone()));
+        let scheduler =
+            moss_platform::tasks::Scheduler::new(store, moss_platform::tasks::Options::default());
         let svc = svc.with_tasks(Arc::new(scheduler));
         let failure = svc
             .report(&Target {
@@ -186,7 +184,7 @@ fn report_for_an_unknown_job_is_not_found() {
             })
             .await
             .expect_err("not found");
-        let response = crate::platform::api::write_error(failure);
+        let response = moss_platform::api::write_error(failure);
         assert_eq!(response.status(), ::http::StatusCode::NOT_FOUND);
     });
 }
@@ -244,7 +242,7 @@ fn request_user_and_filters_read_the_stored_rows() {
 
 fn filter_error(query: &str) -> (String, serde_json::Value) {
     let failure = parse_filter(&Query::parse(query).expect("query")).expect_err("error");
-    let crate::platform::api::Failure::Api(error) = failure else {
+    let moss_platform::api::Failure::Api(error) = failure else {
         panic!("not an api error");
     };
     let details = error
@@ -378,7 +376,7 @@ fn routes_serve_logs_files_and_reports() {
     let handle = log_requests(dir.path());
     runtime().block_on(async {
         let (svc, _db) = service(dir.path(), handle).await;
-        let mut mux = crate::platform::api::Mux::new();
+        let mut mux = moss_platform::api::Mux::new();
         super::http::Handler::new(Arc::new(svc)).routes(&mut mux);
         let router = crate::catalog::tests::with_users(mux.router());
 

@@ -12,8 +12,8 @@ use super::*;
 use crate::acquisition::naming::Store;
 use crate::catalog::tests as fixtures;
 use crate::catalog::{Library, Store as Catalog};
-use crate::platform::db::dbtest;
-use crate::platform::identity::{with_user, User};
+use moss_platform::db::dbtest;
+use moss_platform::identity::{with_user, User};
 
 const ADMIN: Option<bool> = Some(true);
 

@@ -10,8 +10,8 @@ use serde::{Deserialize, Serialize};
 use super::{indexer_problem, protocol_key, Handler, Problem};
 use crate::acquisition::search::{Error as SearchError, Found, SearchInput, Searcher};
 use crate::indexer::Query;
-use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid};
-use crate::timestamp::Timestamp;
+use moss_platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid};
+use moss_platform::timestamp::Timestamp;
 
 /// The longest title or query text.
 const MAX_QUERY: usize = 300;

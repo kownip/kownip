@@ -11,7 +11,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use crate::metadata::Result;
-use crate::timestamp::{Duration, Timestamp, MILLISECOND, SECOND};
+use moss_platform::timestamp::{Duration, Timestamp, MILLISECOND, SECOND};
 
 /// Requests per second, every caller.
 pub const DEFAULT_RATE: f64 = 40.0;

@@ -14,8 +14,8 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use base64::Engine as _;
 
 use super::users;
-use crate::platform::db::{self, Db};
-use crate::timestamp::{Timestamp, DAY, MINUTE};
+use moss_platform::db::{self, Db};
+use moss_platform::timestamp::{Timestamp, DAY, MINUTE};
 
 /// The lifetime of a code when the caller gives none, in minutes.
 pub const DEFAULT_TTL_MINUTES: i64 = 60;
@@ -24,7 +24,7 @@ pub const MAX_TTL_MINUTES: i64 = 7 * 24 * 60;
 /// The longest code text `redeem` looks up, in bytes.
 const MAX_CODE_BYTES: usize = 128;
 /// Spent and expired rows are kept this long before they are deleted.
-const KEEP_ROWS: crate::timestamp::Duration = crate::timestamp::Duration(7 * DAY.0);
+const KEEP_ROWS: moss_platform::timestamp::Duration = moss_platform::timestamp::Duration(7 * DAY.0);
 
 /// A freshly created code. The code text is shown once and not stored.
 #[derive(Debug, Clone)]
@@ -84,8 +84,8 @@ impl Service {
         }
         self.users.by_id(user_id).await?;
 
-        let code = URL_SAFE_NO_PAD.encode(crate::platform::random::bytes::<32>());
-        let id = crate::platform::random::hex(16);
+        let code = URL_SAFE_NO_PAD.encode(moss_platform::random::bytes::<32>());
+        let id = moss_platform::random::hex(16);
         let now = (self.now)();
         let expires_at = now.add(MINUTE * ttl);
         let cutoff = now.sub(KEEP_ROWS).0;

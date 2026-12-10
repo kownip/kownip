@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use super::*;
 use crate::admin::settings::service::Stored;
-use crate::platform::config::BoxFuture;
+use moss_platform::config::BoxFuture;
 
 fn store(dir: &tempfile::TempDir) -> FileStore {
     FileStore::open(dir.path().join("settings.toml")).expect("open")

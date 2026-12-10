@@ -8,8 +8,8 @@ use serde_json::{json, Value};
 use super::http::Handler;
 use super::store;
 use super::tests::{seed, DUR};
-use crate::platform::api;
-use crate::platform::db::dbtest::open_test_db;
+use moss_platform::api;
+use moss_platform::db::dbtest::open_test_db;
 
 struct Reply {
     status: u16,

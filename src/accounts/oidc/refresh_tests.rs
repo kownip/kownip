@@ -6,8 +6,8 @@ use std::sync::{Arc, Mutex};
 use super::*;
 use crate::accounts::access;
 use crate::accounts::oidc::clients::{Clients, Input};
-use crate::platform::db::dbtest;
-use crate::timestamp::Timestamp;
+use moss_platform::db::dbtest;
+use moss_platform::timestamp::Timestamp;
 
 const START: i64 = 1_772_600_767_000;
 const CB: &str = "https://app.example.com/cb";
@@ -102,7 +102,7 @@ impl Harness {
     }
 
     async fn role(&self, name: &str) -> String {
-        let id = crate::platform::random::hex(8);
+        let id = moss_platform::random::hex(8);
         self.access
             .create_role(&access::Role {
                 id: id.clone(),

@@ -7,7 +7,7 @@ use axum::response::Response;
 use http::StatusCode;
 use serde::Serialize;
 
-use crate::platform::api::{self, Failure, Level, Query};
+use moss_platform::api::{self, Failure, Level, Query};
 
 use super::service::{Listing, Service, MAX_ENTRIES};
 

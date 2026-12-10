@@ -12,12 +12,12 @@ use tower::ServiceExt as _;
 use crate::app::tests::{test_config, TestLog};
 use crate::app::Log as _;
 use crate::app::{App, Deps};
-use crate::platform::api::requestid::RequestId;
-use crate::platform::config;
 use crate::server::{
     api_request_attrs, from_app as server_from_app, handler_panic_attrs, internal_error_attrs,
     RequestLog,
 };
+use moss_platform::api::requestid::RequestId;
+use moss_platform::config;
 
 use super::SPEC_VERSION;
 
@@ -128,7 +128,7 @@ pub(crate) async fn sign_in(env: &Env, username: &str, admin: bool) -> String {
     let session = env
         .app
         .users
-        .create_session(&user.id, crate::timestamp::HOUR)
+        .create_session(&user.id, moss_platform::timestamp::HOUR)
         .await
         .expect("session");
     session.token
@@ -1182,7 +1182,7 @@ async fn panics_carry_the_request_id() {
             super::recoverer,
         ))
         .layer(axum::middleware::from_fn(
-            crate::platform::api::requestid::assign,
+            moss_platform::api::requestid::assign,
         ));
     let request = Request::builder()
         .uri("/api/v1/x")
@@ -1247,7 +1247,7 @@ async fn config_endpoint() {
     assert_eq!(status, 200, "{body}");
     assert_eq!(
         env.app.playback_link_ttl(),
-        crate::timestamp::HOUR,
+        moss_platform::timestamp::HOUR,
         "the playback ttl did not apply live"
     );
 
@@ -1841,7 +1841,7 @@ async fn film_title(env: &Env, provider_id: &str) -> String {
     .expect("profile");
     // One profile, for requests to take by default.
     let _ = crate::acquisition::quality::Store::new(env.app.db.clone())
-        .create_profile("p1", &profile, crate::timestamp::Timestamp::now())
+        .create_profile("p1", &profile, moss_platform::timestamp::Timestamp::now())
         .await;
     title.id
 }

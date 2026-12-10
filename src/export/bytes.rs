@@ -32,8 +32,8 @@ use tokio_util::sync::{CancellationToken, DropGuard};
 
 use crate::catalog::VideoFile;
 use crate::storage::stream::{self, Marker, Opener, Unavailable};
-use crate::timestamp::Timestamp;
 use crate::vodengine::File;
+use moss_platform::timestamp::Timestamp;
 
 /// The header a 503 for an unavailable source names the reason in
 /// ([`Unavailable::reason`]).

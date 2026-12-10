@@ -5,7 +5,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use crate::platform::metrics::{Gauge, Histogram, Registry};
+use moss_platform::metrics::{Gauge, Histogram, Registry};
 
 /// Upper bounds of `kownip_lounge_drift_ms`.
 pub const DRIFT_BUCKETS_MS: [f64; 8] = [25.0, 50.0, 100.0, 250.0, 500.0, 1000.0, 2000.0, 5000.0];

@@ -95,7 +95,7 @@ impl NextLookup {
 pub async fn find_next_episode(store: &Store, episode_id: &str) -> catalog::Result<NextLookup> {
     find_next_episode_on(
         store,
-        &mut crate::platform::db::DbRef::Db(store.db()),
+        &mut moss_platform::db::DbRef::Db(store.db()),
         episode_id,
     )
     .await
@@ -104,7 +104,7 @@ pub async fn find_next_episode(store: &Store, episode_id: &str) -> catalog::Resu
 /// As [`find_next_episode`], on one held connection.
 pub async fn find_next_episode_on(
     store: &Store,
-    db: &mut crate::platform::db::DbRef<'_>,
+    db: &mut moss_platform::db::DbRef<'_>,
     episode_id: &str,
 ) -> catalog::Result<NextLookup> {
     let episode = match store.get_episode_on(db, episode_id).await {

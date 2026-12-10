@@ -22,7 +22,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::platform::http::address::{embedded_v4, is_refused, Lookup, SystemLookup};
+use moss_platform::http::address::{embedded_v4, is_refused, Lookup, SystemLookup};
 
 /// The largest answer read from a provider.
 pub const MAX_BODY: usize = 64 * 1024;

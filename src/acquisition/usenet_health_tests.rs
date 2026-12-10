@@ -25,12 +25,12 @@ use crate::catalog::{Library, Movie, VideoFile, KIND_MOVIES, OWNER_MOVIE};
 use crate::download::engine_usenet::{self, Server};
 use crate::download::usenet_testkit::{counting_proxy, release, Release, ARTICLE};
 use crate::download::OnUnhealthy;
-use crate::platform::api;
-use crate::platform::db::dbtest;
-use crate::platform::identity::{with_user, User};
-use crate::platform::secrets::Secret;
 use crate::storage::stream::{self, Marker};
-use crate::timestamp::Timestamp;
+use moss_platform::api;
+use moss_platform::db::dbtest;
+use moss_platform::identity::{with_user, User};
+use moss_platform::secrets::Secret;
+use moss_platform::timestamp::Timestamp;
 use moss_release::{
     decide, Context, FormatSet, Profile, Propers, Protocol, RejectionCode, Release as Candidate,
     TermSet,
@@ -312,7 +312,7 @@ async fn env(setup: Setup<'_>) -> Env {
             db.db().clone(),
             Arc::clone(&catalog),
             None,
-            &crate::platform::background::Background::new(),
+            &moss_platform::background::Background::new(),
         )
         .with_research(Arc::clone(&searches) as Arc<dyn Research>),
     );
@@ -702,7 +702,7 @@ async fn a_check_keeps_at_most_ten_requests_in_flight() {
         wide.db.db().clone(),
         Arc::clone(&wide.catalog),
         None,
-        &crate::platform::background::Background::new(),
+        &moss_platform::background::Background::new(),
     )
     .with_in_flight(60);
     health.seed(now()).await.unwrap();
@@ -932,10 +932,10 @@ async fn the_files_listing_shows_health_and_null_for_other_files() {
 
 // --- timed runs (question 29 (a)) --------------------------------------------
 
-fn health_scheduler(e: &Env) -> Arc<crate::platform::tasks::Scheduler> {
-    let s = Arc::new(crate::platform::tasks::Scheduler::new(
-        Arc::new(crate::platform::tasks::Store::new(e.db.db().clone())),
-        crate::platform::tasks::Options::default(),
+fn health_scheduler(e: &Env) -> Arc<moss_platform::tasks::Scheduler> {
+    let s = Arc::new(moss_platform::tasks::Scheduler::new(
+        Arc::new(moss_platform::tasks::Store::new(e.db.db().clone())),
+        moss_platform::tasks::Options::default(),
     ));
     register(&s, &e.health).unwrap();
     s
@@ -955,11 +955,11 @@ async fn a_timed_start_with_no_file_due_creates_no_job() {
     assert!(s.store().list_jobs(&[]).await.unwrap().is_empty());
 
     // The idle pass still counts as the last run: it checked for work.
-    let schedules = crate::platform::schedules::Registry::new();
+    let schedules = moss_platform::schedules::Registry::new();
     schedules.register(
         SCHEDULE_ID,
         "Usenet health check",
-        &crate::schedule::Schedule::Every(EVERY),
+        &moss_platform::schedule::Schedule::Every(EVERY),
         true,
     );
     pass(&s, &schedules).await;

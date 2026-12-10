@@ -9,10 +9,10 @@ use http::StatusCode;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::platform::api::{self, Failure, Level};
-use crate::platform::config::{Resolved, SettingType, SettingValue, Source};
-use crate::platform::http::client_addr::TrustedProxies;
-use crate::platform::identity::{self, CurrentUser};
+use moss_platform::api::{self, Failure, Level};
+use moss_platform::config::{Resolved, SettingType, SettingValue, Source};
+use moss_platform::http::client_addr::TrustedProxies;
+use moss_platform::identity::{self, CurrentUser};
 
 use super::service::Service;
 
@@ -129,7 +129,7 @@ fn resolve_keys(
     patch
         .iter()
         .filter_map(|(name, raw)| {
-            crate::platform::config::lookup_setting(name).map(|s| (s.key, raw.as_ref()))
+            moss_platform::config::lookup_setting(name).map(|s| (s.key, raw.as_ref()))
         })
         .collect()
 }
@@ -262,7 +262,7 @@ mod guard_tests {
     #[test]
     fn every_guarded_key_is_a_setting() {
         for key in super::RECENT_SIGN_IN_KEYS {
-            let setting = crate::platform::config::lookup_setting(key);
+            let setting = moss_platform::config::lookup_setting(key);
             assert_eq!(setting.map(|s| s.key).as_deref(), Some(key), "{key}");
         }
     }

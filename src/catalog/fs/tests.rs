@@ -11,7 +11,7 @@ use serde_json::Value;
 
 use super::http::Handler;
 use super::service::{parent_of as parent_of_path, Listing, Service, MAX_ENTRIES};
-use crate::platform::api::Failure;
+use moss_platform::api::Failure;
 
 static TEMP_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
@@ -388,12 +388,12 @@ async fn http_errors() {
 #[tokio::test]
 async fn http_refuses_a_non_admin() {
     use tower::ServiceExt as _;
-    let mut mux = crate::platform::api::Mux::new();
+    let mut mux = moss_platform::api::Mux::new();
     Handler::new().routes(&mut mux);
     let mut request = request("");
-    crate::platform::identity::with_user(
+    moss_platform::identity::with_user(
         request.extensions_mut(),
-        crate::platform::identity::User {
+        moss_platform::identity::User {
             id: "u1".to_string(),
             username: "viewer".to_string(),
             display_name: "Viewer".to_string(),

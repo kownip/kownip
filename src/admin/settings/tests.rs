@@ -16,14 +16,14 @@ use super::service::{Applier, HardwareSettings, Options, Service, Stored};
 use super::store::Store;
 use super::workdir::{LibraryRoots, WORK_DIR_KEY};
 use super::Error;
-use crate::platform::api::{self, Failure};
-use crate::platform::config::BoxFuture;
-use crate::platform::config::{Config, Resolved, SettingValue, Source};
-use crate::platform::db::dbtest;
-use crate::platform::identity;
-use crate::platform::logging::Level;
-use crate::platform::secrets::Secret;
-use crate::timestamp::{Duration, HOUR, MINUTE};
+use moss_platform::api::{self, Failure};
+use moss_platform::config::BoxFuture;
+use moss_platform::config::{Config, Resolved, SettingValue, Source};
+use moss_platform::db::dbtest;
+use moss_platform::identity;
+use moss_platform::logging::Level;
+use moss_platform::secrets::Secret;
+use moss_platform::timestamp::{Duration, HOUR, MINUTE};
 
 // --- fixtures ---------------------------------------------------------
 
@@ -782,7 +782,7 @@ fn find_setting(items: &[Value], key: &str) -> Option<Value> {
 
 #[tokio::test]
 async fn the_mount_folder_is_stored_canonical() {
-    let key = crate::platform::config::nfs::PATH_KEY;
+    let key = moss_platform::config::nfs::PATH_KEY;
     let base = TempDir::new();
     let real = base.join("real");
     std::fs::create_dir_all(format!("{real}/sub")).unwrap();
@@ -1358,7 +1358,7 @@ async fn get_config_lists_every_setting() {
 
 #[tokio::test]
 async fn get_config_reports_the_last_untrusted_forwarder() {
-    use crate::platform::http::client_addr::{TrustedProxies, DEFAULT_TRUSTED_PROXIES};
+    use moss_platform::http::client_addr::{TrustedProxies, DEFAULT_TRUSTED_PROXIES};
     let (handler, _, _) = new_test_handler();
     let proxies = Arc::new(TrustedProxies::from_text(DEFAULT_TRUSTED_PROXIES));
     let handler = Arc::into_inner(handler).expect("one owner");
@@ -1377,7 +1377,7 @@ async fn get_config_reports_the_last_untrusted_forwarder() {
 async fn patch_config_refuses_a_non_admin() {
     use tower::ServiceExt as _;
     let (handler, store, applier) = new_test_handler();
-    let mut mux = crate::platform::api::Mux::new();
+    let mut mux = moss_platform::api::Mux::new();
     Arc::into_inner(handler)
         .expect("one owner")
         .routes(&mut mux);
@@ -1386,9 +1386,9 @@ async fn patch_config_refuses_a_non_admin() {
         "/api/v1/admin/config",
         Some(r#"{"KOWNIP_TRANSCODE_MAX_STREAMS":3}"#),
     );
-    crate::platform::identity::with_user(
+    moss_platform::identity::with_user(
         request.extensions_mut(),
-        crate::platform::identity::User {
+        moss_platform::identity::User {
             id: "u1".to_string(),
             username: "viewer".to_string(),
             display_name: "Viewer".to_string(),
@@ -1581,7 +1581,7 @@ fn a_stored_secret_reaches_the_startup_config() {
         ),
     ]
     .into();
-    let cfg = crate::platform::config::apply_stored(&Config::default(), &stored).unwrap();
+    let cfg = moss_platform::config::apply_stored(&Config::default(), &stored).unwrap();
     assert_eq!(cfg.tmdb_api_key.reveal(), SECRET);
     assert_eq!(cfg.tvdb_api_key.reveal(), "tvdb-key");
 }

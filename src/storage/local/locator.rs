@@ -10,7 +10,7 @@
 
 use std::sync::{Condvar, Mutex};
 
-use crate::platform::db;
+use moss_platform::db;
 
 use super::Locator;
 

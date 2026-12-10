@@ -21,7 +21,7 @@ use std::time::Duration;
 
 use thiserror::Error;
 
-use crate::platform::http::address::{is_refused, Lookup, SystemLookup};
+use moss_platform::http::address::{is_refused, Lookup, SystemLookup};
 
 /// The most redirects one fetch follows.
 pub const MAX_REDIRECTS: usize = 10;

@@ -14,7 +14,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 use crate::catalog;
-use crate::platform::http::origin::origin_allowed;
+use moss_platform::http::origin::origin_allowed;
 
 use super::app_tests::{new_env, Env};
 use super::app_tests_lounge::movie;
@@ -232,10 +232,10 @@ async fn two_clients_join_and_a_play_reaches_both() {
 async fn ping_is_answered_with_both_server_times() {
     let fx = fixture().await;
     let (mut host, _) = fx.host().await;
-    let before = crate::timestamp::Timestamp::now().0;
+    let before = moss_platform::timestamp::Timestamp::now().0;
     send(&mut host, json!({"t":"ping","c0":123.5})).await;
     let pong = recv_t(&mut host, "pong").await;
-    let after = crate::timestamp::Timestamp::now().0;
+    let after = moss_platform::timestamp::Timestamp::now().0;
     assert_eq!(pong["c0"], 123.5);
     let (s1, s2) = (pong["s1"].as_i64().unwrap(), pong["s2"].as_i64().unwrap());
     assert!(before <= s1 && s1 <= s2 && s2 <= after, "{pong}");
@@ -905,7 +905,7 @@ async fn revoking_one_session_closes_only_its_sockets() {
         .await
         .expect("session");
     let other = users
-        .create_session(&fx.guest_id, crate::timestamp::HOUR)
+        .create_session(&fx.guest_id, moss_platform::timestamp::HOUR)
         .await
         .expect("second session");
     let mut phone = guest_on(&fx, &fx.guest_token, "phone").await;
@@ -960,7 +960,7 @@ async fn changing_the_password_keeps_the_session_that_changed_it() {
     let fx = fixture().await;
     let users = &fx._env.app.users;
     let other = users
-        .create_session(&fx.guest_id, crate::timestamp::HOUR)
+        .create_session(&fx.guest_id, moss_platform::timestamp::HOUR)
         .await
         .expect("second session");
     let mut phone = guest_on(&fx, &fx.guest_token, "phone").await;
@@ -995,7 +995,7 @@ async fn the_recheck_closes_a_socket_whose_session_ended_without_a_notice() {
     // Revoke in the store, past the service, so nothing is announced.
     users
         .store()
-        .revoke_session(&session.id, crate::timestamp::Timestamp::now())
+        .revoke_session(&session.id, moss_platform::timestamp::Timestamp::now())
         .await
         .expect("revoke");
     // The database work is done; only the socket's timer is left to wait for.

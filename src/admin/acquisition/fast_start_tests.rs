@@ -17,11 +17,11 @@ use crate::acquisition::clients::model::{ClientSettings, FastStartFields};
 use crate::acquisition::clients::store::Store;
 use crate::download::engine_usenet::{self, Server};
 use crate::download::fast_start::{self, store_dir};
-use crate::platform::api;
-use crate::platform::db::dbtest;
-use crate::platform::identity::{with_user, User};
-use crate::platform::secrets::Secret;
-use crate::timestamp::Timestamp;
+use moss_platform::api;
+use moss_platform::db::dbtest;
+use moss_platform::identity::{with_user, User};
+use moss_platform::secrets::Secret;
+use moss_platform::timestamp::Timestamp;
 
 const KIB: u64 = 1024;
 /// Smaller than head and tail: a whole file is in scope.

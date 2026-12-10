@@ -1,8 +1,8 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::platform::db::dbtest;
-use crate::timestamp::Timestamp;
+use moss_platform::db::dbtest;
+use moss_platform::timestamp::Timestamp;
 
 fn url(raw: &str) -> Option<PublicUrl> {
     Some(PublicUrl::parse(raw).expect("public url"))

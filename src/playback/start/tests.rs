@@ -15,13 +15,13 @@ use tower::ServiceExt as _;
 
 use super::*;
 use crate::catalog;
-use crate::platform::api;
-use crate::platform::identity;
 use crate::playback::selection::UnavailableTrack;
 use crate::playback::signedlink;
 use crate::playback::NextEpisode;
-use crate::timestamp::Timestamp;
 use crate::vodengine::{CapabilityEntry, Track, Verdict, VideoInfo};
+use moss_platform::api;
+use moss_platform::identity;
+use moss_platform::timestamp::Timestamp;
 
 pub(crate) const TEST_TOKEN: &str = "SECRETTOKEN";
 
@@ -1537,7 +1537,7 @@ async fn subtitle_url_follows_protocol() {
 #[tokio::test]
 async fn subtitle_url_passes_signed_link() {
     let signer = Arc::new(
-        signedlink::Signer::new(&crate::platform::secrets::Secret::new(
+        signedlink::Signer::new(&moss_platform::secrets::Secret::new(
             "subtitle-test-signing-key-0123456789",
         ))
         .expect("signer"),
@@ -2852,7 +2852,7 @@ async fn start_asks_the_engine_once() {
 #[tokio::test]
 async fn a_start_holds_one_connection_per_section() {
     use crate::catalog::tests::{episode, file_of, season, series, show_library};
-    use crate::platform::db::dbtest;
+    use moss_platform::db::dbtest;
 
     let db = dbtest::open_test_db().await;
     let store = Arc::new(crate::catalog::Store::new(db.db().clone()));
@@ -2936,7 +2936,7 @@ async fn a_start_holds_one_connection_per_section() {
 #[tokio::test]
 async fn episodes_without_a_file_are_skipped_and_never_played() {
     use crate::catalog::tests::{episode, file_of, season, series, show_library};
-    use crate::platform::db::dbtest;
+    use moss_platform::db::dbtest;
 
     let db = dbtest::open_test_db().await;
     let store = Arc::new(crate::catalog::Store::new(db.db().clone()));
@@ -2998,7 +2998,7 @@ async fn episodes_without_a_file_are_skipped_and_never_played() {
 #[tokio::test]
 async fn a_start_answers_the_files_segments() {
     use crate::catalog::tests::{episode, file_of, season, series, show_library};
-    use crate::platform::db::dbtest;
+    use moss_platform::db::dbtest;
 
     let db = dbtest::open_test_db().await;
     let store = Arc::new(crate::catalog::Store::new(db.db().clone()));

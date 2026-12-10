@@ -60,13 +60,13 @@ use super::detect::{self, extract, FileFeatures};
 use super::scope::{self, Scope};
 use super::store::{self, SeasonFile};
 use super::Source;
-use crate::platform::db::Db;
-use crate::platform::tasks::{
+use moss_platform::db::Db;
+use moss_platform::schedule::ServerZone;
+use moss_platform::tasks::{
     self, JobSpec, Kind, NewTask, Priority, Runtime, Scheduler, Task, TaskFailure,
 };
-use crate::platform::timer::{First, Timer, When};
-use crate::schedule::ServerZone;
-use crate::timestamp::{Duration, Timestamp, MINUTE};
+use moss_platform::timer::{First, Timer, When};
+use moss_platform::timestamp::{Duration, Timestamp, MINUTE};
 
 /// The library's detection job; its key is the library id.
 pub const JOB_KIND: &str = "segments";
@@ -553,7 +553,7 @@ impl std::fmt::Debug for Tasks {
     }
 }
 
-fn failure(context: &str) -> impl Fn(crate::platform::db::Error) -> TaskFailure + '_ {
+fn failure(context: &str) -> impl Fn(moss_platform::db::Error) -> TaskFailure + '_ {
     move |e| TaskFailure::plain(format!("{context}: {e}"))
 }
 
@@ -782,8 +782,8 @@ impl Tasks {
     async fn start_all_for(
         &self,
         user: &str,
-    ) -> Result<crate::platform::schedules::Started, crate::platform::schedules::RunError> {
-        use crate::platform::schedules::RunError;
+    ) -> Result<moss_platform::schedules::Started, moss_platform::schedules::RunError> {
+        use moss_platform::schedules::RunError;
         let libs = store::segment_libraries(&self.db)
             .await
             .map_err(RunError::failed)?;
@@ -805,10 +805,10 @@ impl Tasks {
     /// `background` until it is cancelled.
     pub fn start_timed(
         self: Arc<Self>,
-        schedule: Arc<crate::schedule::Live>,
+        schedule: Arc<moss_platform::schedule::Live>,
         scanned: Arc<tokio::sync::Notify>,
-        schedules: Arc<crate::platform::schedules::Registry>,
-        background: &crate::platform::background::Background,
+        schedules: Arc<moss_platform::schedules::Registry>,
+        background: &moss_platform::background::Background,
     ) {
         {
             let tasks = Arc::clone(&self);
@@ -827,7 +827,7 @@ impl Tasks {
             "segments.detect",
             When::Live {
                 live: schedule,
-                fallback: Duration(6 * crate::timestamp::HOUR.0).std(),
+                fallback: Duration(6 * moss_platform::timestamp::HOUR.0).std(),
             },
         )
         .first(First::Now)

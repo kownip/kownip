@@ -385,7 +385,7 @@ impl Gate {
 
     pub(super) async fn with(
         deps: Deps,
-        mutate: impl FnOnce(&mut crate::platform::config::Config),
+        mutate: impl FnOnce(&mut moss_platform::config::Config),
     ) -> Gate {
         let engine = deps.engine.unwrap_or_else(crate::app::tests::fake_engine);
         let deps = Deps {

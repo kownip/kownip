@@ -10,8 +10,8 @@ use serde_json::json;
 
 use super::{no_content, Handler};
 use crate::acquisition::blocklist::BlockEntry;
-use crate::platform::api::{self, Failure};
-use crate::timestamp::Timestamp;
+use moss_platform::api::{self, Failure};
+use moss_platform::timestamp::Timestamp;
 
 #[derive(Serialize)]
 struct EntryView<'a> {

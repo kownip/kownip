@@ -21,12 +21,12 @@ use crate::catalog::{
 };
 use crate::download::engine_usenet::{self, Server};
 use crate::download::fast_start::{Settings, Store as FastStore};
-use crate::platform::db::dbtest;
-use crate::platform::secrets::Secret;
-use crate::platform::tasks::{self as sched, Scheduler, TaskState};
 use crate::playback::progress::{self, Entry, Thresholds};
 use crate::storage::stream::{self, Marker};
-use crate::timestamp::{Duration, Timestamp, MILLISECOND};
+use moss_platform::db::dbtest;
+use moss_platform::secrets::Secret;
+use moss_platform::tasks::{self as sched, Scheduler, TaskState};
+use moss_platform::timestamp::{Duration, Timestamp, MILLISECOND};
 
 const ARTICLE: usize = 16 << 10;
 const ARTICLES: usize = 8;
@@ -281,7 +281,7 @@ async fn env(prefix: &str, fast_start: FastStartFields) -> Env {
     }
 }
 
-fn scheduler(db: &crate::platform::db::Db, fast: &Arc<FastStart>) -> Arc<Scheduler> {
+fn scheduler(db: &moss_platform::db::Db, fast: &Arc<FastStart>) -> Arc<Scheduler> {
     let s = Arc::new(Scheduler::new(
         Arc::new(sched::Store::new(db.clone())),
         sched::Options {
@@ -492,11 +492,11 @@ async fn a_task_waits_while_a_stream_is_open() {
 async fn a_saved_position_queues_the_next_episode() {
     let e = env("wak", FastStartFields::default()).await;
     let s = scheduler(e.db.db(), &e.fast);
-    let background = crate::platform::background::Background::new();
+    let background = moss_platform::background::Background::new();
     let timer = start_timer(
         Arc::clone(&e.fast),
         Arc::clone(&s),
-        Arc::new(crate::platform::schedules::Registry::new()),
+        Arc::new(moss_platform::schedules::Registry::new()),
         Arc::clone(&e.wake),
         Timing {
             every: StdDuration::from_secs(3600),

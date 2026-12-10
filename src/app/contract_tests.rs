@@ -11,8 +11,8 @@ use super::tests::test_config;
 use super::*;
 use crate::catalog;
 use crate::mock::vod as stub;
-use crate::platform::tasks::JobState;
 use crate::vodengine::{self, Target, VodRequest};
+use moss_platform::tasks::JobState;
 
 /// The corpus directory, or `None` when the caller did not name one.
 fn corpus_dir() -> Option<PathBuf> {

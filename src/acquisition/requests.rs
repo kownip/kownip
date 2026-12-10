@@ -30,11 +30,11 @@ use super::titles::{JobResult, OutcomeKind, RequestScope, RequestTarget, TitleKi
 use crate::acquisition::quality::Store as QualityStore;
 use crate::catalog::tables::TitleTable;
 use crate::indexer::Query;
-use crate::platform::changes::Change;
-use crate::platform::db::{self, Db, Row};
-use crate::platform::tasks::{self, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure};
-use crate::platform::timer::{First, Timer, When};
-use crate::timestamp::Timestamp;
+use moss_platform::changes::Change;
+use moss_platform::db::{self, Db, Row};
+use moss_platform::tasks::{self, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure};
+use moss_platform::timer::{First, Timer, When};
+use moss_platform::timestamp::Timestamp;
 
 /// How long a wanted request waits before the sweep searches it again.
 pub const RESEARCH_AFTER: Duration = Duration::from_secs(6 * 3600);
@@ -57,7 +57,7 @@ pub const JOB_KIND: &str = "request-search";
 pub const KIND_RUN: &str = "request-search.run";
 
 /// Ends a request search that has not moved on for this long.
-pub const NO_PROGRESS: crate::timestamp::Duration = super::titles::NO_PROGRESS;
+pub const NO_PROGRESS: moss_platform::timestamp::Duration = super::titles::NO_PROGRESS;
 
 /// How long [`Requests::run_search`] waits for the job before it answers
 /// with the request as it is.
@@ -174,7 +174,7 @@ pub fn sweep_timer() -> Timer {
 }
 
 /// The sweep as a job: one sweep per run.
-pub const SWEEP: crate::platform::schedules::OneTaskJob = crate::platform::schedules::OneTaskJob {
+pub const SWEEP: moss_platform::schedules::OneTaskJob = moss_platform::schedules::OneTaskJob {
     job: "requests.sweep",
     key: "requests.sweep",
     task: "requests.sweep",
@@ -1954,11 +1954,11 @@ pub struct Requests {
     /// The titles whose details were fetched, so each is fetched once.
     detailed: std::sync::Mutex<std::collections::HashSet<String>>,
     /// Which libraries a user may see; `None` lets everyone see all.
-    access: Option<Arc<dyn crate::platform::identity::Access>>,
+    access: Option<Arc<dyn moss_platform::identity::Access>>,
     /// Runs searches as `request-search` jobs; `None` searches inline.
     jobs: Option<Arc<Scheduler>>,
     /// Where the follow-up steps and queued searches run.
-    background: crate::platform::background::Background,
+    background: moss_platform::background::Background,
     /// This service's searches.
     searches: Arc<Searches>,
     /// Serializes the adds of titles to libraries, so two requests made at
@@ -1975,7 +1975,7 @@ impl Requests {
         quality: QualityStore,
         searcher: Searcher,
         grabber: Grabber,
-        background: crate::platform::background::Background,
+        background: moss_platform::background::Background,
     ) -> Requests {
         Requests {
             store,
@@ -2078,7 +2078,7 @@ impl Requests {
 
     /// Limits the libraries a user who is not an administrator may request
     /// into to those `access` lets them see.
-    pub fn with_access(mut self, access: Arc<dyn crate::platform::identity::Access>) -> Requests {
+    pub fn with_access(mut self, access: Arc<dyn moss_platform::identity::Access>) -> Requests {
         self.access = Some(access);
         self
     }
@@ -2116,7 +2116,7 @@ impl Requests {
     pub fn from_db(
         db: Db,
         catalog: Arc<crate::catalog::Store>,
-        background: crate::platform::background::Background,
+        background: moss_platform::background::Background,
         waker: super::poll::PollWaker,
     ) -> Requests {
         let clients = crate::acquisition::clients::store::Store::new(db.clone());
@@ -4008,7 +4008,8 @@ impl Requests {
     /// [`Requests::sweep_once`], stopping between requests once `stop` is
     /// cancelled.
     async fn sweep_until(&self, stop: &CancellationToken) -> usize {
-        let before = Timestamp::now().sub(crate::timestamp::Duration::from_std(RESEARCH_AFTER));
+        let before =
+            Timestamp::now().sub(moss_platform::timestamp::Duration::from_std(RESEARCH_AFTER));
         let due = match self.store.due(before).await {
             Ok(due) => due,
             Err(e) => {
@@ -4067,12 +4068,14 @@ impl Requests {
     pub fn start_sweep(
         self: Arc<Self>,
         scheduler: Arc<Scheduler>,
-        schedules: Arc<crate::platform::schedules::Registry>,
+        schedules: Arc<moss_platform::schedules::Registry>,
     ) -> tokio::task::JoinHandle<()> {
         schedules.register(
             SWEEP.job,
             "Request retry sweep",
-            &crate::schedule::Schedule::Every(crate::timestamp::Duration::from_std(SWEEP_EVERY)),
+            &moss_platform::schedule::Schedule::Every(
+                moss_platform::timestamp::Duration::from_std(SWEEP_EVERY),
+            ),
             true,
         );
         SWEEP.every(sweep_timer(), scheduler, schedules, &self.background)
@@ -4110,7 +4113,7 @@ impl GrabEvents for Requests {
             .await;
         if transient {
             let step = RETRY_BACKOFF[(r.retry_count as usize).min(RETRY_BACKOFF.len() - 1)];
-            let at = Timestamp::now().add(crate::timestamp::Duration::from_std(step));
+            let at = Timestamp::now().add(moss_platform::timestamp::Duration::from_std(step));
             r.retry_at = Some(at);
             r.retry_count += 1;
             if let Err(e) = self.store.set_retry(&r.id, r.retry_at, r.retry_count).await {

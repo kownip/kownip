@@ -7,7 +7,7 @@ use serde_json::{json, Value};
 use crate::catalog;
 use crate::lounge::actor::{ConnectRequest, Connection, ServerEvent};
 use crate::lounge::room::{Caps, Command};
-use crate::timestamp::Timestamp;
+use moss_platform::timestamp::Timestamp;
 
 use super::app_tests::{new_env, Env};
 

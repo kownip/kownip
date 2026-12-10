@@ -16,7 +16,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 use image::imageops::FilterType;
 use image::{DynamicImage, ImageDecoder, ImageReader};
 
-use crate::platform::api::{self, Failure};
+use moss_platform::api::{self, Failure};
 
 /// The widths a copy can have. A requested width snaps up to the next one.
 pub const WIDTHS: [u32; 5] = [320, 640, 960, 1280, 1920];

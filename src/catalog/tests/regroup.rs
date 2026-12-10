@@ -42,7 +42,7 @@ struct Row {
     match_status: String,
 }
 
-async fn row(db: &crate::platform::db::dbtest::TestDb, id: &str) -> Row {
+async fn row(db: &moss_platform::db::dbtest::TestDb, id: &str) -> Row {
     let r = db
         .query(
             "SELECT se.number AS season, e.number, e.absolute_number, e.alt_season, \
@@ -65,7 +65,7 @@ async fn row(db: &crate::platform::db::dbtest::TestDb, id: &str) -> Row {
 
 /// A row's season, number and match status (its absolute number may be
 /// unset).
-async fn row_place(db: &crate::platform::db::dbtest::TestDb, id: &str) -> (i64, i64, String) {
+async fn row_place(db: &moss_platform::db::dbtest::TestDb, id: &str) -> (i64, i64, String) {
     let r = db
         .query(
             "SELECT se.number AS season, e.number, e.match_status FROM episodes e \
@@ -82,10 +82,7 @@ async fn row_place(db: &crate::platform::db::dbtest::TestDb, id: &str) -> (i64, 
     )
 }
 
-async fn season_shape(
-    db: &crate::platform::db::dbtest::TestDb,
-    series_id: &str,
-) -> Vec<(i64, i64)> {
+async fn season_shape(db: &moss_platform::db::dbtest::TestDb, series_id: &str) -> Vec<(i64, i64)> {
     db.query(
         "SELECT se.number, COUNT(e.id) AS n FROM seasons se \
          LEFT JOIN episodes e ON e.season_id = se.id WHERE se.series_id = ? \
@@ -100,7 +97,7 @@ async fn season_shape(
     .collect()
 }
 
-async fn file_owner(db: &crate::platform::db::dbtest::TestDb, file_id: &str) -> String {
+async fn file_owner(db: &moss_platform::db::dbtest::TestDb, file_id: &str) -> String {
     db.query("SELECT owner_id FROM video_files WHERE id = ?")
         .bind(file_id)
         .fetch_one(db.db())

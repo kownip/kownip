@@ -13,8 +13,8 @@ use tower::ServiceExt as _;
 use super::tests::{test_server_on, TestServer};
 use crate::accounts::oidc::clients::{Clients, Input};
 use crate::accounts::oidc::Provider;
-use crate::platform::config::publicurl::PublicUrl;
-use crate::timestamp::Timestamp;
+use moss_platform::config::publicurl::PublicUrl;
+use moss_platform::timestamp::Timestamp;
 
 pub(super) const ISSUER: &str = "https://media.example.com";
 pub(super) const CB: &str = "https://app.example.com/cb";
@@ -56,7 +56,7 @@ impl Resp {
 pub(super) async fn fixture() -> Fixture {
     let dir = tempfile::tempdir().expect("tempdir");
     let url = PublicUrl::parse(ISSUER).unwrap();
-    let db = crate::platform::db::dbtest::open_test_db().await;
+    let db = moss_platform::db::dbtest::open_test_db().await;
     let provider = Provider::open(db.db().clone(), dir.path(), &url, Arc::new(Timestamp::now))
         .await
         .expect("provider");

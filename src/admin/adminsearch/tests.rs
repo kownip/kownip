@@ -11,8 +11,8 @@ use http_body_util::BodyExt as _;
 use tower::ServiceExt as _;
 
 use super::*;
-use crate::platform::api;
-use crate::platform::registry;
+use moss_platform::api;
+use moss_platform::registry;
 
 fn entry(kind: &str, name: &str, label: &str, description: &str, page: &str) -> registry::Entry {
     registry::Entry {

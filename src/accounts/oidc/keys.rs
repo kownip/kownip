@@ -16,7 +16,7 @@ use base64::Engine as _;
 
 use super::jwt::ALG;
 use crate::accounts::users;
-use crate::platform::db::{self, Db};
+use moss_platform::db::{self, Db};
 
 /// How long a retired key stays published, in milliseconds: 25 hours, one
 /// hour more than the longest token lifetime.
@@ -212,7 +212,7 @@ async fn generate(db: &Db, dir: &Path, now: &users::Clock) -> Result<Fresh, KeyE
         .await
         .map_err(|e| KeyError::Crypto(format!("generate key: {e}")))?
         .map_err(|e| KeyError::Crypto(format!("generate key: {e}")))?;
-    let kid = crate::platform::random::hex(8);
+    let kid = moss_platform::random::hex(8);
     let jwk = PublicJwk::of(&kid, &key);
     let path = key_path(dir, &kid);
     {

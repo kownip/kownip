@@ -6,7 +6,7 @@
 
 use serde_json::{Map, Value};
 
-use crate::platform::api::{self, Expected, Got, Invalid};
+use moss_platform::api::{self, Expected, Got, Invalid};
 
 /// The shapes. One per key; the keys that carry an id share one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

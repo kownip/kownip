@@ -77,8 +77,8 @@ pub fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<u64> {
     if let Ok(seconds) = value.parse::<u64>() {
         return Some(seconds);
     }
-    let at = crate::timestamp::Timestamp::parse_rfc2822(value)?;
-    let ms = at.since_ms(crate::timestamp::Timestamp::now());
+    let at = moss_platform::timestamp::Timestamp::parse_rfc2822(value)?;
+    let ms = at.since_ms(moss_platform::timestamp::Timestamp::now());
     Some(u64::try_from(ms / 1000).unwrap_or(0))
 }
 

@@ -6,8 +6,8 @@ use async_trait::async_trait;
 use thiserror::Error;
 
 use super::room::{SavedMember, SavedPhase, SavedRoom, Settings};
-use crate::platform::db::{self, Db, Row};
-use crate::timestamp::Timestamp;
+use moss_platform::db::{self, Db, Row};
+use moss_platform::timestamp::Timestamp;
 
 /// A store failure.
 #[derive(Debug, Error)]

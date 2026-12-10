@@ -5,14 +5,14 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use super::{CpuSource, Ring, Sample, INTERVAL};
-use crate::platform::metrics::ByteCounter;
-use crate::platform::timer::{Timer, When};
-use crate::timestamp::{Duration, Timestamp};
+use moss_platform::metrics::ByteCounter;
+use moss_platform::timer::{Timer, When};
+use moss_platform::timestamp::{Duration, Timestamp};
 
 /// The shortest gap a sample may follow. A reading closer than this to the
 /// last one would make the CPU percentage noise, so it is skipped and the next
 /// sample covers the longer gap.
-const MIN_ELAPSED: Duration = Duration(crate::timestamp::SECOND.0);
+const MIN_ELAPSED: Duration = Duration(moss_platform::timestamp::SECOND.0);
 
 /// Writes one sample into a [`Ring`] per interval. It is the only writer.
 pub struct Sampler {
@@ -71,7 +71,7 @@ impl Sampler {
     /// on `background` until it is cancelled.
     pub fn start(
         self: &Arc<Self>,
-        background: &crate::platform::background::Background,
+        background: &moss_platform::background::Background,
     ) -> tokio::task::JoinHandle<()> {
         let this = Arc::clone(self);
         let clock = {

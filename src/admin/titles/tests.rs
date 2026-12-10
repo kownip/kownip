@@ -13,8 +13,8 @@ use crate::catalog::{
     Episode, Library, Movie, Season, Series, VideoFile, KIND_MOVIES, KIND_SHOWS, OWNER_EPISODE,
     OWNER_MOVIE,
 };
-use crate::platform::db::dbtest;
-use crate::platform::identity::{with_user, User};
+use moss_platform::db::dbtest;
+use moss_platform::identity::{with_user, User};
 
 const ADMIN: Option<bool> = Some(true);
 
@@ -82,9 +82,9 @@ fn field(body: &Value) -> &str {
 fn day(days: i64) -> String {
     let now = Timestamp::now();
     let t = if days >= 0 {
-        now.add(crate::timestamp::Duration(days * DAY.0))
+        now.add(moss_platform::timestamp::Duration(days * DAY.0))
     } else {
-        now.sub(crate::timestamp::Duration(-days * DAY.0))
+        now.sub(moss_platform::timestamp::Duration(-days * DAY.0))
     };
     t.rfc3339()[..10].to_string()
 }
@@ -642,7 +642,7 @@ async fn settings_tags_replace_the_list() {
 #[tokio::test]
 async fn the_tags_route_counts_every_use() {
     use crate::acquisition::clients::model::{ClientSettings, IndexerSettings};
-    use crate::platform::secrets::Secret;
+    use moss_platform::secrets::Secret;
     let env = env().await;
     let show = show(&env.catalog).await;
     let library = library(&env.catalog, KIND_MOVIES).await;
@@ -1228,7 +1228,7 @@ async fn a_request_monitors_its_title_once_the_title_arrives() {
     let requests = Requests::from_db(
         env.db.db().clone(),
         Arc::clone(&env.catalog),
-        crate::platform::background::Background::new(),
+        moss_platform::background::Background::new(),
         crate::acquisition::poll::PollWaker::default(),
     );
     let admin = Actor {
@@ -1419,7 +1419,7 @@ async fn closed_or_pending_requests_monitor_nothing() {
     let requests = Requests::from_db(
         env.db.db().clone(),
         Arc::clone(&env.catalog),
-        crate::platform::background::Background::new(),
+        moss_platform::background::Background::new(),
         crate::acquisition::poll::PollWaker::default(),
     );
     let r = requests
@@ -1532,7 +1532,7 @@ async fn an_approved_request_monitors_what_it_asks_for() {
     let requests = Requests::from_db(
         env.db.db().clone(),
         Arc::clone(&env.catalog),
-        crate::platform::background::Background::new(),
+        moss_platform::background::Background::new(),
         crate::acquisition::poll::PollWaker::default(),
     );
     let user = Actor {
@@ -1667,7 +1667,7 @@ async fn requested_show(env: &Env) -> (Show, String, crate::acquisition::request
     let requests = crate::acquisition::requests::Requests::from_db(
         env.db.db().clone(),
         Arc::clone(&env.catalog),
-        crate::platform::background::Background::new(),
+        moss_platform::background::Background::new(),
         crate::acquisition::poll::PollWaker::default(),
     );
     (show, meta, requests)
@@ -1932,7 +1932,7 @@ async fn a_film_requests_options_are_written_to_the_title() {
     let requests = Requests::from_db(
         env.db.db().clone(),
         Arc::clone(&env.catalog),
-        crate::platform::background::Background::new(),
+        moss_platform::background::Background::new(),
         crate::acquisition::poll::PollWaker::default(),
     );
     requests

@@ -6,8 +6,8 @@ use crate::catalog::{
     Episode, Library, LibraryPatch, Movie, Season, Series, Store, KIND_MOVIES, KIND_SHOWS,
     OWNER_EPISODE, OWNER_MOVIE,
 };
-use crate::platform::db::dbtest;
-use crate::timestamp::Timestamp;
+use moss_platform::db::dbtest;
+use moss_platform::timestamp::Timestamp;
 
 /// Probes every file to a 5 s duration.
 struct FakeProber(Arc<Store>);
@@ -21,7 +21,7 @@ impl Prober for FakeProber {
         file.probed_at = Timestamp(2_000);
         Ok(file)
     }
-    async fn probe_in_background(&self, _: &str, _: crate::timestamp::Duration) {}
+    async fn probe_in_background(&self, _: &str, _: moss_platform::timestamp::Duration) {}
 }
 
 struct Fx {

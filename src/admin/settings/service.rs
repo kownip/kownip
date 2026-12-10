@@ -5,14 +5,14 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde_json::value::RawValue;
 
-use crate::platform::api::{self, Failure};
-use crate::platform::config::{
+use moss_platform::api::{self, Failure};
+use moss_platform::config::{
     self, resolve, BoxFuture, Config, Resolved, Setting, SettingType, SettingValue, SettingsCheck,
     Source,
 };
-use crate::platform::logging::Level;
-use crate::platform::secrets::Secret;
-use crate::timestamp::Duration;
+use moss_platform::logging::Level;
+use moss_platform::secrets::Secret;
+use moss_platform::timestamp::Duration;
 
 use super::mediadir::{check_media_dir, MEDIA_DIR_KEY};
 use super::workdir::{canonical_dir, prepare_work_dir, same_path, LibraryRoots, WORK_DIR_KEY};
@@ -303,7 +303,7 @@ impl Service {
                 change.value = Some(SettingValue::Text(resolved));
             }
             if (setting.key == EXPORT_DIR_KEY
-                || setting.key == crate::platform::config::nfs::PATH_KEY)
+                || setting.key == moss_platform::config::nfs::PATH_KEY)
                 && !change.remove
             {
                 // Stored canonical, so the folder the checks see is the one
@@ -509,10 +509,10 @@ impl Service {
                 applier.set_search_setting(r.key(), &r.value)
             }
             "KOWNIP_EXPORT_WEBDAV_ENABLED" => applier.set_webdav_enabled(r.value.text() == "true"),
-            crate::platform::config::nfs::ENABLED_KEY
-            | crate::platform::config::nfs::PORT_KEY
-            | crate::platform::config::nfs::MOUNT_KEY_KEY
-            | crate::platform::config::nfs::PATH_KEY => applier.set_nfs_setting(r.key(), &r.value),
+            moss_platform::config::nfs::ENABLED_KEY
+            | moss_platform::config::nfs::PORT_KEY
+            | moss_platform::config::nfs::MOUNT_KEY_KEY
+            | moss_platform::config::nfs::PATH_KEY => applier.set_nfs_setting(r.key(), &r.value),
             key if key.starts_with(EXPORT_PREFIX) => applier.set_export_setting(key, &r.value),
             _ => {}
         }

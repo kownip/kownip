@@ -1,9 +1,7 @@
 //! Administrative image storage usage.
-use crate::{
-    catalog,
-    platform::api::{self, Failure, Level},
-};
+use crate::catalog;
 use axum::{extract::State, response::Response};
+use moss_platform::api::{self, Failure, Level};
 use serde::Serialize;
 use std::sync::Arc;
 

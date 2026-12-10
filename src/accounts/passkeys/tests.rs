@@ -10,7 +10,7 @@ use webauthn_rs::prelude::{
 };
 
 use super::*;
-use crate::platform::db::dbtest;
+use moss_platform::db::dbtest;
 
 const PASSWORD: &str = "correct horse battery";
 pub(crate) const ORIGIN: &str = "https://media.example.com";

@@ -10,9 +10,9 @@ use thiserror::Error;
 
 use crate::accounts::oidc::refresh as oidc_refresh;
 use crate::accounts::users;
-use crate::platform::db::{self, Db};
-use crate::platform::identity;
-use crate::timestamp::Timestamp;
+use moss_platform::db::{self, Db};
+use moss_platform::identity;
+use moss_platform::timestamp::Timestamp;
 
 /// A named group of users.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -91,7 +91,7 @@ impl Store {
     /// The exports listen for it.
     fn changed(&self) {
         self.db
-            .announce(vec![crate::platform::changes::Change::access()]);
+            .announce(vec![moss_platform::changes::Change::access()]);
     }
 
     /// Inserts `role`. A taken name reports [`Error::NameTaken`].
@@ -529,7 +529,7 @@ impl Service {
     /// Creates a role named `name`.
     pub async fn create_role(&self, name: &str) -> Result<Role> {
         validate_name(name)?;
-        let id = crate::platform::random::hex(16);
+        let id = moss_platform::random::hex(16);
         let role = Role {
             id,
             name: name.to_string(),

@@ -11,8 +11,8 @@ use serde::Serialize;
 use super::*;
 
 type R<T> = std::result::Result<T, Failure>;
-use crate::platform::api::{self, Failure, Level};
-use crate::platform::identity::{self, CurrentUser};
+use moss_platform::api::{self, Failure, Level};
+use moss_platform::identity::{self, CurrentUser};
 
 const DEFAULT_LIMIT: i64 = 50;
 const MAX_LIMIT: i64 = 200;

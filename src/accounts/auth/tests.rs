@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex};
 
 use super::*;
 use crate::accounts::users;
-use crate::platform::db::dbtest;
-use crate::timestamp::{HOUR, MINUTE, SECOND};
+use moss_platform::db::dbtest;
+use moss_platform::timestamp::{HOUR, MINUTE, SECOND};
 
 const TEST_PASSWORD: &str = "correct horse battery";
 

@@ -15,8 +15,8 @@ use crate::catalog::{
     SeriesQuery, SeriesUpdate, Store, TitleMetadata, VideoFile, KIND_MOVIES, KIND_SHOWS,
     MATCH_MANUAL, OWNER_EPISODE, OWNER_MOVIE,
 };
-use crate::platform::db::dbtest;
-use crate::timestamp::Timestamp;
+use moss_platform::db::dbtest;
+use moss_platform::timestamp::Timestamp;
 
 /// A search environment: a migrated database, the catalog over it and the
 /// index keeping up with it.

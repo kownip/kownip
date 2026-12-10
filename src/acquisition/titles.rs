@@ -33,9 +33,9 @@ use crate::acquisition::quality::{Error as QualityError, Store as QualityStore};
 use crate::catalog::tables::TitleTable;
 use crate::catalog::{OWNER_EPISODE, OWNER_MOVIE, TITLE_MOVIE, TITLE_SERIES};
 use crate::indexer::Query;
-use crate::platform::db::{self, Db, Row};
-use crate::platform::tasks::{self, Job, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure};
-use crate::timestamp::{Duration, Timestamp, MINUTE};
+use moss_platform::db::{self, Db, Row};
+use moss_platform::tasks::{self, Job, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure};
+use moss_platform::timestamp::{Duration, Timestamp, MINUTE};
 use moss_release::{score_of, FormatSet, Held, Profile, Protocol, Quality, Release};
 
 /// The values of `series.series_type`.

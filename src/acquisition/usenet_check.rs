@@ -251,7 +251,7 @@ impl Command {
 
 /// Runs the command on an open database. Errors never hold the provider's
 /// host, user name or password.
-pub async fn run(cmd: &Command, db: &crate::platform::db::Db) -> Result<Report, String> {
+pub async fn run(cmd: &Command, db: &moss_platform::db::Db) -> Result<Report, String> {
     use crate::download::engine_usenet::{client_for, Server};
     use crate::storage::stream::Marker;
 

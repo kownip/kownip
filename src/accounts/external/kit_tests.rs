@@ -13,10 +13,10 @@ use super::Service;
 use crate::accounts::signin::SignIn;
 use crate::accounts::users;
 use crate::mock::oidc::Provider as MockProvider;
-use crate::platform::config::publicurl::PublicUrl;
-use crate::platform::db::dbtest::{open_test_db, TestDb};
-use crate::platform::secrets::Secret;
-use crate::timestamp::Timestamp;
+use moss_platform::config::publicurl::PublicUrl;
+use moss_platform::db::dbtest::{open_test_db, TestDb};
+use moss_platform::secrets::Secret;
+use moss_platform::timestamp::Timestamp;
 
 /// The public URL of the test server.
 pub const PUBLIC: &str = "https://media.example.com";

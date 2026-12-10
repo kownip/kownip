@@ -6,8 +6,8 @@ use std::sync::Arc;
 
 use super::tables::{LibraryRowTable, TitleTable};
 use super::*;
-use crate::platform::db::{self, Db, DbRef, Tx};
-use crate::timestamp::Timestamp;
+use moss_platform::db::{self, Db, DbRef, Tx};
+use moss_platform::timestamp::Timestamp;
 
 const LIBRARY_COLS: &str = "id, name, kind, storage_type, root_path, scan_interval_s, scan_schedule, last_scan_at, created_at, auto_metadata, lounge_sharing";
 
@@ -111,7 +111,7 @@ impl Store {
     /// after the change is committed; the exports listen for it.
     pub(crate) fn tree_changed(&self) {
         self.db
-            .announce(vec![crate::platform::changes::Change::tree()]);
+            .announce(vec![moss_platform::changes::Change::tree()]);
     }
 
     /// Replaces the wall clock, as Go's unexported `Store.now` field let its
@@ -2594,7 +2594,7 @@ pub(crate) const FILE_BATCH: usize = 500;
 
 /// A random UUID version 4.
 pub(crate) fn new_id() -> String {
-    crate::platform::random::uuid_v4()
+    moss_platform::random::uuid_v4()
 }
 
 pub(crate) fn ms_or_null(time: Timestamp) -> db::Value {

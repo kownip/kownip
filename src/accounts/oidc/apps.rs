@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 
 use crate::accounts::users;
-use crate::platform::db::{self, Db};
+use moss_platform::db::{self, Db};
 
 /// One connected app.
 #[derive(Debug, Clone, PartialEq, Eq)]

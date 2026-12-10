@@ -10,7 +10,7 @@ use super::normalize::{
 use super::{Field, Index, Result, FIELD_SERIES, FIELD_TITLE};
 use crate::catalog;
 use crate::catalog::tables::TitleTable;
-use crate::platform::db::Value;
+use moss_platform::db::Value;
 
 /// A movie.
 pub const KIND_MOVIE: &str = catalog::OWNER_MOVIE;

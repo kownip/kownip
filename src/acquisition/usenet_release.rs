@@ -7,8 +7,8 @@
 //! and call [`UsenetReleases::get`] with the marker's `job`.
 
 use crate::download::engine_usenet::{DataFile, Par2Segment, Par2Volume, UsenetRelease};
-use crate::platform::db::{self, Db};
-use crate::timestamp::Timestamp;
+use moss_platform::db::{self, Db};
+use moss_platform::timestamp::Timestamp;
 
 /// A stored release.
 #[derive(Debug, Clone, PartialEq, Eq)]

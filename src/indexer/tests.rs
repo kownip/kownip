@@ -1,5 +1,5 @@
 use super::*;
-use crate::platform::secrets::Secret;
+use moss_platform::secrets::Secret;
 use moss_release::Protocol;
 
 const CAPS: &str = r#"<?xml version="1.0" encoding="UTF-8"?>

@@ -8,8 +8,8 @@ use base64::Engine as _;
 use http::Method;
 
 use super::*;
-use crate::platform::identity;
-use crate::timestamp::Timestamp;
+use moss_platform::identity;
+use moss_platform::timestamp::Timestamp;
 
 /// Lists the libraries each user may see, as Go's `fixedAccess`.
 #[derive(Clone, Default)]
@@ -71,7 +71,7 @@ async fn shows(store: &Store) -> Library {
 }
 
 /// Adds the users the tests sign in as; shortcuts belong to a user row.
-async fn insert_user(db: &crate::platform::db::dbtest::TestDb, id: &str) {
+async fn insert_user(db: &moss_platform::db::dbtest::TestDb, id: &str) {
     let now = Timestamp::now().0;
     db.query(
         "INSERT INTO users (id, username, display_name, created_at, updated_at) VALUES (?, ?, ?, ?, ?)",

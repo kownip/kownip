@@ -5,7 +5,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::tables::OwnedTable;
 use super::*;
-use crate::platform::db;
+use moss_platform::db;
 
 /// What [`Store::link_guide_episodes`] did.
 #[derive(Debug, Clone, Default)]

@@ -43,10 +43,10 @@ use crate::acquisition::clients::store::{Store as AcquisitionStore, StoredIndexe
 use crate::catalog::tables::TitleTable;
 use crate::catalog::{TITLE_MOVIE, TITLE_SERIES};
 use crate::indexer::IndexerRelease;
-use crate::platform::db::{self, Db};
-use crate::platform::tasks::{self, Kind, Priority, Runtime, Scheduler, TaskFailure};
-use crate::platform::timer::{First, Timer, When};
-use crate::timestamp::{Duration, Timestamp, DAY, HOUR, MINUTE};
+use moss_platform::db::{self, Db};
+use moss_platform::tasks::{self, Kind, Priority, Runtime, Scheduler, TaskFailure};
+use moss_platform::timer::{First, Timer, When};
+use moss_platform::timestamp::{Duration, Timestamp, DAY, HOUR, MINUTE};
 use moss_release::{Held, Profile, Release};
 
 /// The job kind of the missing search; its key is the kind.
@@ -1272,8 +1272,8 @@ fn task_kind(job: &str) -> &'static str {
 
 /// The one-task job of kind `job` (one of [`JOB_MISSING`], [`JOB_CUTOFF`],
 /// [`JOB_RSS`]); its key is the kind.
-pub fn job(job: &'static str) -> crate::platform::schedules::OneTaskJob {
-    crate::platform::schedules::OneTaskJob {
+pub fn job(job: &'static str) -> moss_platform::schedules::OneTaskJob {
+    moss_platform::schedules::OneTaskJob {
         job,
         key: job,
         task: task_kind(job),
@@ -1328,11 +1328,16 @@ pub const TIMERS: [(&str, &str, &str, Duration); 3] = [
 /// `background` until it is cancelled.
 pub fn start_timers(
     scheduler: Arc<Scheduler>,
-    schedules: Arc<crate::platform::schedules::Registry>,
-    background: &crate::platform::background::Background,
+    schedules: Arc<moss_platform::schedules::Registry>,
+    background: &moss_platform::background::Background,
 ) {
     for (job, id, label, every) in TIMERS {
-        schedules.register(id, label, &crate::schedule::Schedule::Every(every), true);
+        schedules.register(
+            id,
+            label,
+            &moss_platform::schedule::Schedule::Every(every),
+            true,
+        );
         schedules.set_runner(id, self::job(job).runner(Arc::clone(&scheduler)));
     }
     let token = background.token();

@@ -25,11 +25,11 @@ use super::dav;
 use super::keys::{self, Keys};
 use super::URL_PREFIX;
 use crate::catalog::{self, Store};
-use crate::platform::api;
-use crate::platform::identity;
 use crate::playback::mediabytes::Counter;
 use crate::storage::stream::Opener;
-use crate::timestamp::Timestamp;
+use moss_platform::api;
+use moss_platform::identity;
+use moss_platform::timestamp::Timestamp;
 
 /// Serves `/x/` and the access-key admin routes.
 pub struct Exports {

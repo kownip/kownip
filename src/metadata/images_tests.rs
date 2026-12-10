@@ -620,11 +620,11 @@ async fn sweep_deletes_a_title_row_with_its_own_and_child_art() {
     }
 
     let later = env_service_at(&env, ScriptedProvider::new("tmdb"), || {
-        Timestamp(fixed_now().0 + 400 * crate::timestamp::DAY.0)
+        Timestamp(fixed_now().0 + 400 * moss_platform::timestamp::DAY.0)
     });
     let swept = later
         .sweep_titles(
-            crate::timestamp::Duration(180 * crate::timestamp::DAY.0),
+            moss_platform::timestamp::Duration(180 * moss_platform::timestamp::DAY.0),
             &token(),
         )
         .await

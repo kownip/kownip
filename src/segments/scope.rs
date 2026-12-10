@@ -14,8 +14,8 @@
 
 use std::collections::HashMap;
 
-use crate::platform::db::{Db, Error};
-use crate::timestamp::Timestamp;
+use moss_platform::db::{Db, Error};
+use moss_platform::timestamp::Timestamp;
 
 type Result<T> = std::result::Result<T, Error>;
 

@@ -6,9 +6,9 @@ use std::fmt::Write as _;
 
 use serde::Serialize;
 
-use crate::platform::logs::{self, escape_into, read::StoredRow, scrub};
-use crate::platform::tasks::{Job, LogLine};
-use crate::timestamp::Timestamp;
+use moss_platform::logs::{self, escape_into, read::StoredRow, scrub};
+use moss_platform::tasks::{Job, LogLine};
+use moss_platform::timestamp::Timestamp;
 
 /// Lines of `moss.log` the report takes from its end.
 pub const FILE_TAIL_LINES: usize = 2000;

@@ -21,9 +21,9 @@ use crate::catalog::{self, Store};
 use crate::export::bytes::{self, text_page, Disposition};
 use crate::export::keys::Holder;
 use crate::export::tree;
-use crate::platform::identity;
 use crate::playback::mediabytes::Counter;
 use crate::storage::stream::Opener;
+use moss_platform::identity;
 
 /// The root's folder name under `/dav/`.
 pub const NAME: &str = "library";
