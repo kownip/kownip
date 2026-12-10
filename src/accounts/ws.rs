@@ -11,8 +11,8 @@ use axum::extract::ws::{CloseFrame, Message, WebSocket};
 use tokio::time::timeout;
 
 use crate::accounts::users;
+use crate::platform::http::idle::WRITE_STALL;
 use crate::platform::identity::SessionEnd;
-use crate::server::WRITE_STALL;
 
 /// How often moss sends a WebSocket Ping frame.
 pub const PING_EVERY: Duration = Duration::from_secs(20);

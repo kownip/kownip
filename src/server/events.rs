@@ -198,7 +198,10 @@ async fn open(
     if !session.open().await {
         return Err(identity::sign_in_required());
     }
-    let tunnel = request.extensions().get::<crate::server::Tunnel>().cloned();
+    let tunnel = request
+        .extensions()
+        .get::<crate::platform::http::idle::Tunnel>()
+        .cloned();
     let (mut parts, _body) = request.into_parts();
     let upgrade = match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
         Ok(upgrade) => upgrade,

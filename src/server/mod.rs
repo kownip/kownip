@@ -9,8 +9,6 @@
 
 pub mod events;
 mod https_redirect;
-mod idle;
-pub(crate) use idle::{Tunnel, WRITE_STALL};
 pub mod listener;
 mod login_codes;
 mod oidc;

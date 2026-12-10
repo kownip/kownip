@@ -33,13 +33,13 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 
 /// The longest between the first byte of a request head and its end.
-pub(super) const HEAD: Duration = Duration::from_secs(10);
+pub(crate) const HEAD: Duration = Duration::from_secs(10);
 /// The longest a connection may sit without a request in flight. A client that
 /// reuses a connection (a player between two range requests) is quiet for
 /// longer than [`HEAD`], so this is a minute, as long as the HTTP/2 ping.
-pub(super) const IDLE: Duration = Duration::from_secs(60);
+pub(crate) const IDLE: Duration = Duration::from_secs(60);
 /// The longest a request body may stall while the server waits for it.
-pub(super) const BODY: Duration = Duration::from_secs(30);
+pub(crate) const BODY: Duration = Duration::from_secs(30);
 /// The longest a response may make no progress: the socket takes less than
 /// [`WRITE_PROGRESS`] while data waits, or hyper is not asked for the next
 /// frame. Five minutes, because a paused player (a browser, AVPlayer, rclone on
@@ -48,15 +48,15 @@ pub(super) const BODY: Duration = Duration::from_secs(30);
 pub(crate) const WRITE_STALL: Duration = Duration::from_secs(300);
 /// What must be delivered within [`WRITE_STALL`] to count as progress. A client
 /// that reads one byte a minute is stalled, one at 55 bytes a second is not.
-pub(super) const WRITE_PROGRESS: usize = 16 * 1024;
+pub(crate) const WRITE_PROGRESS: usize = 16 * 1024;
 /// A request body that ends the request when no data comes for [`BODY`].
-pub(super) fn body<B>(body: B) -> tower_http::timeout::TimeoutBody<B> {
+pub(crate) fn body<B>(body: B) -> tower_http::timeout::TimeoutBody<B> {
     tower_http::timeout::TimeoutBody::new(BODY, body)
 }
 
 /// What the connection did last, shared by its socket, its requests and its
 /// watcher.
-pub(super) struct Activity {
+pub(crate) struct Activity {
     state: Mutex<State>,
     /// Woken when a deadline may have moved earlier.
     changed: Notify,
@@ -81,7 +81,7 @@ struct State {
 
 /// What to do with a connection whose deadline passed.
 #[derive(Debug, PartialEq, Eq, Clone, Copy)]
-pub(super) enum Cut {
+pub(crate) enum Cut {
     /// A slow head or a stalled write: close at once.
     Hard,
     /// Idle: finish and close.
@@ -89,7 +89,7 @@ pub(super) enum Cut {
 }
 
 impl Activity {
-    pub(super) fn new(http2: bool) -> Arc<Activity> {
+    pub(crate) fn new(http2: bool) -> Arc<Activity> {
         Arc::new(Activity {
             state: Mutex::new(State {
                 http2,
@@ -171,13 +171,13 @@ impl Activity {
     }
 
     /// Whether the connection is HTTP/2.
-    pub(super) fn is_http2(&self) -> bool {
+    pub(crate) fn is_http2(&self) -> bool {
         self.state().http2
     }
 
     /// A request head is complete and its handler starts. The guard ends it
     /// when the response, body included, is dropped.
-    pub(super) fn begin(self: &Arc<Self>) -> Arc<Flight> {
+    pub(crate) fn begin(self: &Arc<Self>) -> Arc<Flight> {
         let mut s = self.state();
         s.in_flight += 1;
         s.head_since = None;
@@ -189,13 +189,13 @@ impl Activity {
 
     /// The connection is handed over (a WebSocket): no limit of this module
     /// applies any more.
-    pub(super) fn upgraded(&self) {
+    pub(crate) fn upgraded(&self) {
         self.state().upgraded = true;
         self.changed.notify_one();
     }
 
     /// The next time to look at the connection, and what then.
-    pub(super) fn deadline(&self) -> Option<(Instant, Cut)> {
+    pub(crate) fn deadline(&self) -> Option<(Instant, Cut)> {
         let s = self.state();
         let stall = s
             .write_stalled
@@ -217,7 +217,7 @@ impl Activity {
     }
 
     /// Resolves when a deadline may have moved earlier.
-    pub(super) async fn changed(&self) {
+    pub(crate) async fn changed(&self) {
         self.changed.notified().await;
     }
 }
@@ -230,7 +230,7 @@ pub(crate) struct Flight(Arc<Activity>);
 /// life of the tunnel, so its stream stays a request in flight. Over HTTP/2
 /// the stream, not the connection, is the tunnel.
 #[derive(Clone)]
-pub(crate) struct Tunnel(#[allow(dead_code)] pub(super) Arc<Flight>);
+pub(crate) struct Tunnel(#[allow(dead_code)] pub(crate) Arc<Flight>);
 
 impl Drop for Flight {
     fn drop(&mut self) {
@@ -244,13 +244,13 @@ impl Drop for Flight {
 }
 
 /// A connection's socket that reports its traffic to an [`Activity`].
-pub(super) struct Tracked<I> {
+pub(crate) struct Tracked<I> {
     inner: I,
     activity: Arc<Activity>,
 }
 
 impl<I> Tracked<I> {
-    pub(super) fn new(inner: I, activity: Arc<Activity>) -> Self {
+    pub(crate) fn new(inner: I, activity: Arc<Activity>) -> Self {
         Tracked { inner, activity }
     }
 }
@@ -322,7 +322,7 @@ impl<I: AsyncWrite + Unpin> AsyncWrite for Tracked<I> {
 /// never counts; a frame that hyper does not ask past (a client that does not
 /// read: a full socket, or no HTTP/2 window) counts from the frame on. It also
 /// keeps the request in flight until the body is dropped.
-pub(super) struct Watched {
+pub(crate) struct Watched {
     body: axum::body::Body,
     activity: Arc<Activity>,
     id: u64,
@@ -330,7 +330,7 @@ pub(super) struct Watched {
 }
 
 impl Watched {
-    pub(super) fn new(
+    pub(crate) fn new(
         body: axum::body::Body,
         activity: Arc<Activity>,
         flight: Arc<Flight>,
