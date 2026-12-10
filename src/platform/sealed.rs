@@ -1,7 +1,8 @@
-//! Secrets sealed at rest: indexer API keys and download-client passwords
-//! are stored encrypted (AES-256-GCM), with a key that is not in the
-//! database. A copy of the database alone (a backup, a stolen file, a
-//! Postgres dump) then holds no usable key or password.
+//! Secrets sealed at rest: indexer API keys, download-client passwords and
+//! the client secrets of sign-in providers are stored encrypted
+//! (AES-256-GCM), with a key that is not in the database. A copy of the
+//! database alone (a backup, a stolen file, a Postgres dump) then holds no
+//! usable key or password.
 //!
 //! The key is 32 random bytes in `<data dir>/secret.key` (hex, mode 0600),
 //! created on the first start. A sealed value is text:
@@ -267,10 +268,13 @@ struct SealedTable {
 }
 
 /// The tables with a sealed `secret` column, keyed by `id`.
-const TABLES: [SealedTable; 2] = [
+const TABLES: [SealedTable; 3] = [
     SealedTable { name: "indexers" },
     SealedTable {
         name: "download_clients",
+    },
+    SealedTable {
+        name: "signin_providers",
     },
 ];
 
