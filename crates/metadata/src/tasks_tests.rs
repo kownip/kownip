@@ -8,9 +8,9 @@ use std::time::{Duration as StdDuration, Instant};
 use async_trait::async_trait;
 use tokio_util::sync::CancellationToken;
 
-use super::fake::{Failure, ScriptedProvider};
 use super::store::Store as MetadataStore;
 use super::*;
+use crate::testing::{Failure, ScriptedProvider};
 use moss_catalog::{Library, Movie, Series};
 use moss_platform::db::dbtest;
 use moss_platform::tasks::clock::FakeClock;

@@ -283,10 +283,10 @@ impl OnlineProvider for StubProvider {
         query: &str,
         _year: i64,
     ) -> Result<Vec<OnlineResult>, search::ProviderError> {
-        let client = crate::metadata::tmdb::new_client("stub", self.stub.url()).expect("client");
-        let q = crate::metadata::Query {
+        let client = moss_metadata::tmdb::new_client("stub", self.stub.url()).expect("client");
+        let q = moss_metadata::Query {
             title: query.to_string(),
-            ..crate::metadata::Query::default()
+            ..moss_metadata::Query::default()
         };
         let candidates = match kind {
             search::KIND_MOVIE => client.search_movie(&q).await,
@@ -295,7 +295,7 @@ impl OnlineProvider for StubProvider {
         .map_err(|e| search::ProviderError::Failed(e.to_string()))?;
         // Go's adapter turns each poster path into an absolute URL through the
         // provider's resolver; a missing poster costs the result nothing.
-        use crate::metadata::Provider as _;
+        use moss_metadata::Provider as _;
         let resolver = client.as_poster_resolver();
         let mut out = Vec::with_capacity(candidates.len());
         for c in candidates {

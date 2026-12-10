@@ -305,7 +305,7 @@ impl Client {
         Client {
             http: reqwest::Client::builder()
                 .timeout(REQUEST_TIMEOUT)
-                .user_agent(crate::metadata::tmdb::USER_AGENT)
+                .user_agent(crate::tmdb::USER_AGENT)
                 .build()
                 .unwrap_or_default(),
             ends,

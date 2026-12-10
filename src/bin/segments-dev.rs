@@ -10,10 +10,10 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use moss::segments::detect::{self, FileFeatures};
-use moss::segments::introdb::{self, Index};
-use moss::segments::plex::{self, PathMap};
-use moss::segments::{eval, store, Source};
+use moss_metadata::segments::detect::{self, FileFeatures};
+use moss_metadata::segments::introdb::{self, Index};
+use moss_metadata::segments::plex::{self, PathMap};
+use moss_metadata::segments::{eval, store, Source};
 use moss_platform::db::{self, Db};
 
 const USAGE: &str = "usage:
@@ -448,7 +448,7 @@ fn decode_legacy(b: &[u8]) -> Option<FileFeatures> {
 
 /// Candidates, and each episode file's duration.
 type Detected = (
-    Vec<(introdb::EpisodeKey, moss::segments::Candidate)>,
+    Vec<(introdb::EpisodeKey, moss_metadata::segments::Candidate)>,
     std::collections::HashMap<introdb::EpisodeKey, i64>,
 );
 

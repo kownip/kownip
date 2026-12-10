@@ -681,7 +681,7 @@ pub trait TitleDetails: Send + Sync {
 }
 
 #[async_trait]
-impl TitleDetails for crate::metadata::Service {
+impl TitleDetails for moss_metadata::Service {
     async fn fetch_details(&self, id: &str) -> Result<(), String> {
         self.fetch_title_details(id)
             .await
@@ -718,7 +718,7 @@ pub trait TitleArt: Send + Sync {
 }
 
 #[async_trait]
-impl TitleArt for crate::metadata::Tasks {
+impl TitleArt for moss_metadata::Tasks {
     async fn queue(&self, id: &str) -> Result<(), String> {
         self.queue_title_art(id).await.map_err(|e| e.to_string())
     }

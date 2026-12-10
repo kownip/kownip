@@ -6,14 +6,13 @@ use std::sync::Arc;
 
 use tokio_util::sync::CancellationToken;
 
-use super::fake::{FakeStore, MediaServer, ScriptedProvider};
 use super::store::Store as MetadataStore;
 use super::*;
+use crate::testing::{
+    dune_art_provider, dune_provider, fixed_now, image_rows, refresh_ok, FakeStore, MediaServer,
+    ScriptedProvider,
+};
 use moss_catalog::{Image, Movie};
-
-fn fixed_now() -> Timestamp {
-    Timestamp(1_767_323_045_000)
-}
 
 fn dune() -> Movie {
     Movie {
@@ -480,46 +479,6 @@ fn env_service_at(
         },
     )
     .expect("service")
-}
-
-/// A TMDB provider that finds "Dune" (id 1) with the media server's poster.
-fn dune_provider(server: &MediaServer) -> ScriptedProvider {
-    let mut provider = ScriptedProvider::new("tmdb");
-    provider.search = vec![Candidate {
-        external_id: "1".into(),
-        title: "Dune".into(),
-        year: 2021,
-        popularity: 1.0,
-        ..Candidate::default()
-    }];
-    provider.infos.insert(
-        "1".to_string(),
-        MovieInfo {
-            external_id: "1".into(),
-            title: "Dune".into(),
-            year: 2021,
-            posters: vec![ImageRef {
-                url: format!("{}/poster", server.url),
-                ..ImageRef::default()
-            }],
-            ..MovieInfo::default()
-        },
-    );
-    provider
-}
-
-async fn refresh_ok(service: &Service, id: &str) {
-    let (_, error) = service.refresh_movie(id, &token()).await;
-    assert!(error.is_none(), "refresh {id}: {error:?}");
-}
-
-async fn image_rows(env: &moss_catalog::testing::Env, owner_kind: &str) -> i64 {
-    moss_catalog::testing::count(
-        &env.db,
-        "SELECT COUNT(*) AS n FROM images WHERE owner_kind = ?",
-        &[owner_kind.into()],
-    )
-    .await
 }
 
 #[tokio::test]
@@ -1007,111 +966,6 @@ async fn storing_a_guide_deletes_the_old_episode_rows_and_their_files() {
 
 // --- art of a requested title ---------------------------------------------
 
-/// A TMDB provider whose "Dune" (id 1) has a poster, backdrop and logo on
-/// the media server.
-fn dune_art_provider(server: &MediaServer) -> ScriptedProvider {
-    let mut provider = dune_provider(server);
-    let info = provider.infos.get_mut("1").expect("dune");
-    let image = |path: &str| {
-        vec![ImageRef {
-            url: format!("{}/{path}", server.url),
-            ..ImageRef::default()
-        }]
-    };
-    info.backdrops = image("backdrop");
-    info.logos = image("png");
-    provider
-}
-
-#[tokio::test]
-async fn requested_title_art_is_stored_on_its_metadata_row_once() {
-    use crate::acquisition::requests::Titles;
-    let env = moss_catalog::testing::env().await;
-    let server = MediaServer::start().await;
-    let provider = Arc::new(dune_art_provider(&server));
-    let service = Service::new(
-        Arc::clone(&env.store) as Arc<dyn MetadataStore>,
-        vec![Arc::clone(&provider) as Arc<dyn Provider>],
-        super::ServiceConfig {
-            data_dir: env.data_dir.to_string_lossy().into_owned(),
-            now: Some(Arc::new(fixed_now)),
-            ..super::ServiceConfig::default()
-        },
-    )
-    .expect("service");
-    // A search hit: not detailed, in no library.
-    let mut hit = moss_catalog::TitleMetadata {
-        kind: moss_catalog::TITLE_MOVIE.into(),
-        provider: "tmdb".into(),
-        provider_id: "1".into(),
-        title: "Dune".into(),
-        year: 2021,
-        ..moss_catalog::TitleMetadata::default()
-    };
-    env.store
-        .upsert_title_metadata(&mut hit)
-        .await
-        .expect("hit");
-
-    service
-        .store_title_art(&hit.id, &token())
-        .await
-        .expect("art");
-    assert_eq!(server.hits(), 3, "poster, backdrop and logo");
-    assert_eq!(provider.fetches(), ["1"]);
-    let kinds = env
-        .store
-        .metadata_image_kinds(
-            &[hit.id.as_str()],
-            &crate::acquisition::requests::REQUEST_ART,
-        )
-        .await
-        .expect("kinds");
-    assert_eq!(
-        kinds.get(&hit.id).map(Vec::as_slice),
-        Some(["backdrop".to_string(), "logo".into(), "poster".into()].as_slice())
-    );
-    assert!(
-        env.store
-            .get_title_metadata(&hit.id)
-            .await
-            .unwrap()
-            .detailed,
-        "the same answer stores the details"
-    );
-
-    // Stored art asks no provider and downloads nothing.
-    service
-        .store_title_art(&hit.id, &token())
-        .await
-        .expect("again");
-    assert_eq!(server.hits(), 3);
-    assert_eq!(provider.fetches(), ["1"]);
-
-    // Approval adds the title to a library and refreshes it: the library
-    // row shows the same files and nothing is downloaded again.
-    let films = moss_catalog::testing::library(&env.store).await;
-    let (added, _) = env
-        .store
-        .add_to_library(&hit.id, &films.id)
-        .await
-        .expect("add")
-        .expect("a row");
-    refresh_ok(&service, &added.id).await;
-    assert_eq!(
-        server.hits(),
-        3,
-        "the library refresh reuses the request's art"
-    );
-    assert_eq!(image_rows(&env, moss_catalog::OWNER_METADATA).await, 3);
-    assert_eq!(image_rows(&env, moss_catalog::OWNER_MOVIE).await, 0);
-    let reply = env
-        .get(&format!("/images/movies/{}/backdrop", added.id))
-        .await;
-    assert_eq!(reply.status, 200);
-    assert_eq!(reply.body, b"BACKDROP");
-}
-
 #[tokio::test]
 async fn requested_title_art_failure_leaves_it_absent() {
     let env = moss_catalog::testing::env().await;
@@ -1138,7 +992,12 @@ async fn requested_title_art_failure_leaves_it_absent() {
         .store
         .metadata_image_kinds(
             &[hit.id.as_str()],
-            &crate::acquisition::requests::REQUEST_ART,
+            // The kinds store_title_art downloads.
+            &[
+                moss_catalog::IMAGE_POSTER,
+                moss_catalog::IMAGE_BACKDROP,
+                moss_catalog::IMAGE_LOGO,
+            ],
         )
         .await
         .unwrap();

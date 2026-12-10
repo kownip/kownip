@@ -9,7 +9,7 @@ use axum::Router;
 use http::Request;
 
 use super::{Client, Config};
-use crate::metadata::GuideProvider;
+use crate::GuideProvider;
 use moss_platform::secrets::Secret;
 
 /// One request the server saw.

@@ -17,6 +17,7 @@ moss-platform = { path = "crates/platform" }
 moss-release = { path = "crates/release" }
 moss-accounts = { path = "crates/accounts" }
 moss-catalog = { path = "crates/catalog" }
+moss-metadata = { path = "crates/metadata" }
 moss-mock = { path = "crates/mock" }
 moss-vodengine = { path = "crates/vodengine" }
 vod = { path = "../vod" }
@@ -158,6 +159,7 @@ required-features = ["mock"]
 [dependencies]
 moss-accounts.workspace = true
 moss-catalog.workspace = true
+moss-metadata.workspace = true
 moss-platform.workspace = true
 moss-release.workspace = true
 moss-vodengine.workspace = true
@@ -249,6 +251,7 @@ webauthn-authenticator-rs.workspace = true
 tokio-tungstenite.workspace = true
 moss-accounts = { workspace = true, features = ["testing"] }
 moss-catalog = { workspace = true, features = ["testing"] }
+moss-metadata = { workspace = true, features = ["testing"] }
 moss-mock.workspace = true
 jsonschema.workspace = true
 

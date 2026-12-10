@@ -3,14 +3,14 @@
 
 use super::client_tests::{Seen, Server};
 use super::{Client, Config};
-use crate::metadata::{PosterResolver, Provider, Query, SeriesProvider};
+use crate::{PosterResolver, Provider, Query, SeriesProvider};
 use moss_platform::secrets::Secret;
 
-const SEARCH_SERIES: &str = include_str!("../../../testdata/tvdb/search_series.json");
-const SEARCH_MOVIE: &str = include_str!("../../../testdata/tvdb/search_movie.json");
-const SERIES: &str = include_str!("../../../testdata/tvdb/series_extended.json");
-const MOVIE: &str = include_str!("../../../testdata/tvdb/movie_extended.json");
-const EPISODES: &str = include_str!("../../../testdata/tvdb/episodes.json");
+const SEARCH_SERIES: &str = include_str!("../../../../testdata/tvdb/search_series.json");
+const SEARCH_MOVIE: &str = include_str!("../../../../testdata/tvdb/search_movie.json");
+const SERIES: &str = include_str!("../../../../testdata/tvdb/series_extended.json");
+const MOVIE: &str = include_str!("../../../../testdata/tvdb/movie_extended.json");
+const EPISODES: &str = include_str!("../../../../testdata/tvdb/episodes.json");
 
 fn route(seen: &Seen) -> (u16, String) {
     let path = seen.path.as_str();
@@ -66,8 +66,8 @@ async fn searching_series_gives_candidates_titled_in_the_query_language() {
     // The English name matches the query when normalised, so the matcher can
     // accept it.
     assert_eq!(
-        crate::metadata::normalize_title(&first.title),
-        crate::metadata::normalize_title("Jujutsu Kaisen")
+        crate::normalize_title(&first.title),
+        crate::normalize_title("Jujutsu Kaisen")
     );
     assert!(first
         .poster_path

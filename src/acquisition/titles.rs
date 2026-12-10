@@ -720,7 +720,7 @@ impl TitleSearch {
             runtime_minutes: minutes(runtime_s),
             monitored: row.get("monitored")?,
             anime: series_type == "anime",
-            absolute_order: episode_order == crate::metadata::episode_order::ORDER_ABSOLUTE,
+            absolute_order: episode_order == moss_metadata::episode_order::ORDER_ABSOLUTE,
             profile_id,
             profile,
             formats: FormatSet::new(formats.iter().map(|f| (f.id.as_str(), &f.format))),

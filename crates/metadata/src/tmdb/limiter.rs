@@ -10,7 +10,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
-use crate::metadata::Result;
+use crate::Result;
 use moss_platform::timestamp::{Duration, Timestamp, MILLISECOND, SECOND};
 
 /// Requests per second, every caller.
@@ -141,7 +141,7 @@ impl Limiter {
         self.wait_cancelled(task_traffic, &never).await
     }
 
-    /// [`wait`](Self::wait), stopping with [`Error::Canceled`](crate::metadata::Error::Canceled)
+    /// [`wait`](Self::wait), stopping with [`Error::Canceled`](crate::Error::Canceled)
     /// when `cancel` ends, as Go's limiter observed the request context.
     pub async fn wait_cancelled(
         &self,
@@ -150,7 +150,7 @@ impl Limiter {
     ) -> Result<()> {
         loop {
             if cancel.is_cancelled() {
-                return Err(crate::metadata::Error::Canceled);
+                return Err(crate::Error::Canceled);
             }
             let wait;
             let mut wait_once = false;
@@ -195,7 +195,7 @@ impl Limiter {
             let sleeper = Arc::clone(&self.sleep);
             tokio::select! {
                 _ = cancel.cancelled() => {
-                    return Err(crate::metadata::Error::Canceled);
+                    return Err(crate::Error::Canceled);
                 }
                 _ = sleeper(wait) => {}
             }
@@ -389,10 +389,7 @@ mod tests {
         let cancel = tokio_util::sync::CancellationToken::new();
         cancel.cancel();
         let result = limiter.wait_cancelled(true, &cancel).await;
-        assert!(
-            matches!(result, Err(crate::metadata::Error::Canceled)),
-            "{result:?}"
-        );
+        assert!(matches!(result, Err(crate::Error::Canceled)), "{result:?}");
     }
 
     #[test]

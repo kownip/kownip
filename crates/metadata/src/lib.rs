@@ -4,7 +4,9 @@
 //! Sources implement [`Provider`] and return the provider-neutral [`MovieInfo`]
 //! and [`SeriesInfo`], so nothing else depends on the shape of any one
 //! source's API. TMDB is the first, in [`tmdb`].
+#![deny(unsafe_code)]
 
+pub mod segments;
 pub mod tmdb;
 pub mod tvdb;
 
@@ -20,8 +22,6 @@ mod tasks;
 mod titles;
 
 #[cfg(test)]
-mod fake;
-#[cfg(test)]
 mod images_tests;
 #[cfg(test)]
 mod mock_tmdb_tests;
@@ -29,6 +29,8 @@ mod mock_tmdb_tests;
 mod service_tests;
 #[cfg(test)]
 mod tasks_tests;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 #[cfg(test)]
 mod tests;
 

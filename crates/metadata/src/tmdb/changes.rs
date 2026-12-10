@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::metadata::{Error, Result};
+use crate::{Error, Result};
 use moss_platform::timestamp::{Duration, Timestamp, DAY};
 
 use super::{date_only, Client};

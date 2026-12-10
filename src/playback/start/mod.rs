@@ -17,8 +17,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::playback::selection::{self, ClientProfile, DefaultsHolder, Preferences};
 use crate::playback::{NextLookup, SkippedEpisode};
-use crate::segments::store::PlaybackSegment;
 use moss_catalog::VideoFile;
+use moss_metadata::segments::store::PlaybackSegment;
 use moss_platform::api::{self, Error, Failure, Level};
 use moss_platform::db::{Db, DbConn, DbRef};
 use moss_platform::identity::{self, CurrentUser};
@@ -476,8 +476,8 @@ impl Held {
         let Some(mut db) = self.db() else {
             return Vec::new();
         };
-        let key = crate::segments::content_key(file.size, file.duration_ms);
-        match crate::segments::store::playback_segments_on(&mut db, &file.id, &key).await {
+        let key = moss_metadata::segments::content_key(file.size, file.duration_ms);
+        match moss_metadata::segments::store::playback_segments_on(&mut db, &file.id, &key).await {
             Ok(segments) => segments,
             Err(e) => {
                 tracing::warn!(file = %file.id, error = %e, "start: read segments");

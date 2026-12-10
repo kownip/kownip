@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Deserializer};
 
-use crate::metadata::tmdb::{null_i64, null_string};
+use crate::tmdb::{null_i64, null_string};
 
 /// A string that TVDB sends as a string or a number, or not at all.
 pub(super) fn loose_string<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {

@@ -5,7 +5,7 @@
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crate::metadata::tmdb::limiter::{Limiter, LimiterConfig};
+use moss_metadata::tmdb::limiter::{Limiter, LimiterConfig};
 use moss_platform::config::{self, Config, SettingValue};
 use moss_platform::tasks::{LaneSizes, PrunePolicy, Scheduler};
 use moss_platform::timestamp::Duration;

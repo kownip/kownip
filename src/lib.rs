@@ -21,8 +21,6 @@ pub mod app;
 pub mod download;
 pub mod export;
 pub mod indexer;
-pub mod metadata;
 pub mod scan;
 pub mod search;
-pub mod segments;
 pub mod server;

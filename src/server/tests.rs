@@ -451,14 +451,14 @@ pub(crate) async fn test_deps() -> DepsFixture {
     // The app composition (step 8) hands the metadata tasks in; the server
     // mounts the metadata routes whenever they are set (handoff O16).
     let service = Arc::new(
-        crate::metadata::Service::new(
-            Arc::clone(&store) as Arc<dyn crate::metadata::Store>,
+        moss_metadata::Service::new(
+            Arc::clone(&store) as Arc<dyn moss_metadata::Store>,
             Vec::new(),
-            crate::metadata::ServiceConfig::default(),
+            moss_metadata::ServiceConfig::default(),
         )
         .expect("metadata service"),
     );
-    let metadata = crate::metadata::register(&scheduler, service, crate::metadata::Deps::default());
+    let metadata = moss_metadata::register(&scheduler, service, moss_metadata::Deps::default());
     // Step 6: the search routes, the admin search box and the reindex starter,
     // as the app composition (step 8) mounts them.
     let mut catalog = moss_catalog::Store::new(db.db().clone());
@@ -685,7 +685,7 @@ pub(crate) async fn test_deps() -> DepsFixture {
         library_scan_schedule: Some(Arc::new(|| "manual".to_string())),
         diagnostics: Some(Arc::clone(&diagnostics)),
         attributions: Vec::new(),
-        segments: Some(Arc::new(crate::segments::http::Handler::new(
+        segments: Some(Arc::new(moss_metadata::segments::http::Handler::new(
             db.db().clone(),
             None,
         ))),

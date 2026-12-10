@@ -1070,7 +1070,7 @@ impl Store {
     }
 
     /// The seasons of the guide stored under the series titles_metadata row
-    /// `metadata_id` (by a refresh or `moss::metadata::Service::fetch_title_guide`),
+    /// `metadata_id` (by a refresh or `moss_metadata::Service::fetch_title_guide`),
     /// in number order, each as (number, name, episode count, air date).
     /// Empty when no guide is stored.
     pub async fn title_guide_seasons(
