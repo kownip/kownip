@@ -19,6 +19,11 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
   - V-X5: moss built against it; Linux.
   - V-C3: the checks of V-P1-4.
 
+- [ ] **MR2. Green vod tests before vod moves into moss** (owner, 2026-12-10). Unit U2 of `kownip/docs/monorepo-plan.md` (local).
+  Covers the next two items (the vod-test suite and `make ci-server`) and the vod-test half of V-X7. Gate: both suites pass with
+  no skipped or loosened test. Branch: fix/vod-tests-green (in vod and in vod-test, the latter from perf/vod-test-server),
+  worktrees: /Users/littlerandom/development/kownip-worktrees/vod-tests-green/vod and .../vod-tests-green/vod-test
+
 - [ ] **vod-test suite is not green**: 15 failures, identical on Go and Rust
   (2026-12-09, on perf/vod-test-server: 9 remain: q1, q2 x6, q18, the Chrome-version table; q7, q10, q11, q12, q14, q17 pass after
   V-T1. The Safari test r2 needs Safari quit first: never run it while the owner's Safari is open.)
