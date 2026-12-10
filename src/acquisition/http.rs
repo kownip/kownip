@@ -732,16 +732,16 @@ async fn create(
     let folder = match body.folder {
         None => None,
         Some(folder) => {
-            if let Some(problem) = crate::admin::titles::moving::folder_name_problem(&folder) {
+            if let Some(problem) = crate::naming::folder::folder_name_problem(&folder) {
                 let got = if folder.is_empty() {
                     Got::Missing
-                } else if folder.len() > crate::admin::titles::moving::MAX_FOLDER_NAME {
+                } else if folder.len() > crate::naming::folder::MAX_FOLDER_NAME {
                     Got::TooLong
                 } else {
                     Got::Malformed
                 };
                 return Err(Invalid::new("folder", Expected::String, got)
-                    .range(1, crate::admin::titles::moving::MAX_FOLDER_NAME)
+                    .range(1, crate::naming::folder::MAX_FOLDER_NAME)
                     .error(ErrorCode::InvalidRequest, format!("folder: {problem}"))
                     .into());
             }

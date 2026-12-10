@@ -1090,7 +1090,7 @@ impl Importer {
         // no file lands outside the library.
         if let Some(problem) = target
             .folder()
-            .and_then(crate::admin::titles::moving::folder_name_problem)
+            .and_then(crate::naming::folder::folder_name_problem)
         {
             return Err(ImportError::Io(format!("the request's {problem}")));
         }
