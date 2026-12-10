@@ -289,7 +289,7 @@ impl App {
 
         // 3. the database and its migrations.
         let database = db::open(&cfg).await?;
-        if let Err(e) = migrate_with_snapshot(&cfg, &database).await {
+        if let Err(e) = migrate_with_snapshot(&cfg, &database, db::MIGRATIONS).await {
             database.close().await;
             return Err(e.into());
         }
@@ -2248,9 +2248,16 @@ fn snapshots_apply(cfg: &Config) -> bool {
 /// Applies the pending migrations. On a SQLite file that already has applied
 /// migrations, it first writes a snapshot, so a failed or wrong migration can
 /// be undone by restoring that file. When the snapshot fails, no migration
-/// runs and the server does not start.
-async fn migrate_with_snapshot(cfg: &Config, database: &Db) -> std::result::Result<(), String> {
-    let plan = db::plan(database).await.map_err(|e| e.to_string())?;
+/// runs and the server does not start. `migrations` is [`db::MIGRATIONS`]
+/// outside tests.
+async fn migrate_with_snapshot(
+    cfg: &Config,
+    database: &Db,
+    migrations: &[(&'static str, &'static str)],
+) -> std::result::Result<(), String> {
+    let plan = db::plan_with(database, migrations)
+        .await
+        .map_err(|e| e.to_string())?;
     if snapshots_apply(cfg) && plan.applied > 0 && !plan.pending.is_empty() {
         let dir = db::backup::dir(&cfg.data_dir);
         let path = db::backup::snapshot(
@@ -2270,7 +2277,9 @@ async fn migrate_with_snapshot(cfg: &Config, database: &Db) -> std::result::Resu
             tracing::warn!(error = %e, "db: cannot prune old snapshots");
         }
     }
-    db::migrate(database).await.map_err(|e| e.to_string())
+    db::migrate_with(database, migrations)
+        .await
+        .map_err(|e| e.to_string())
 }
 
 /// A signing key for this run: 32 random bytes in hex. It is kept nowhere, so

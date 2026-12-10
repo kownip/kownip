@@ -3,8 +3,7 @@
 //! row merges the rows into the oldest one (by `added_at`, then id), with
 //! everything that points at them; `title_merge.sql` holds the merge. The
 //! unique indexes `movies_library_metadata` and `series_library_metadata`
-//! (migration 0070, which merged the duplicates an older moss left) keep the
-//! rule in the schema.
+//! keep the rule in the schema.
 
 use super::tables::TitleTable;
 use super::*;

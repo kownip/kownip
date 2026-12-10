@@ -39,6 +39,7 @@ use crate::platform::changes::{Bus, Change};
 use crate::platform::config::Config;
 
 pub use migrate::{migrate, plan, Plan, MIGRATIONS};
+pub(crate) use migrate::{migrate_with, plan_with};
 
 /// Which database a [`Db`] talks to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

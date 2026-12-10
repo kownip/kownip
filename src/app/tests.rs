@@ -1288,21 +1288,18 @@ async fn pending_migrations_on_an_old_database_write_a_snapshot_first() {
     let data = tempfile::tempdir().unwrap();
     let cfg = sqlite_file_config(data.path());
     let database = db::open(&cfg).await.unwrap();
-    // A database one migration behind this build.
-    let (_, first) = db::MIGRATIONS[0];
-    database
-        .execute("CREATE TABLE IF NOT EXISTS schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)")
+    // A database one migration behind a build that has one more.
+    database.migrate().await.unwrap();
+    let mut migrations = db::MIGRATIONS.to_vec();
+    migrations.push(("0002_test_marker", "CREATE TABLE test_marker (id INTEGER)"));
+
+    migrate_with_snapshot(&cfg, &database, &migrations)
         .await
         .unwrap();
-    let mut tx = database.begin().await.unwrap();
-    tx.execute_raw(first).await.unwrap();
-    let insert = tx
-        .query("INSERT INTO schema_migrations (version, applied_at) VALUES (?, CURRENT_TIMESTAMP)")
-        .bind(db::MIGRATIONS[0].0);
-    tx.execute(insert).await.unwrap();
-    tx.commit().await.unwrap();
-
-    migrate_with_snapshot(&cfg, &database).await.unwrap();
+    database
+        .execute("SELECT COUNT(*) FROM test_marker")
+        .await
+        .expect("the new migration ran");
     database.close().await;
 
     let names = snapshot_names(data.path());
@@ -1315,8 +1312,12 @@ async fn a_fresh_or_current_database_writes_no_snapshot() {
     let data = tempfile::tempdir().unwrap();
     let cfg = sqlite_file_config(data.path());
     let database = db::open(&cfg).await.unwrap();
-    migrate_with_snapshot(&cfg, &database).await.unwrap();
-    migrate_with_snapshot(&cfg, &database).await.unwrap();
+    migrate_with_snapshot(&cfg, &database, db::MIGRATIONS)
+        .await
+        .unwrap();
+    migrate_with_snapshot(&cfg, &database, db::MIGRATIONS)
+        .await
+        .unwrap();
     database.close().await;
     assert!(snapshot_names(data.path()).is_empty());
 }
