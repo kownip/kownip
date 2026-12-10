@@ -134,6 +134,29 @@ async fn catalog_schema_sqlite() {
     assert_eq!(count(&db, "movies").await, 0, "movies after library delete");
 }
 
+/// The images table takes only the kinds moss stores; a fresh database
+/// refuses any other kind.
+#[tokio::test]
+async fn refuses_an_image_of_unknown_kind() {
+    let db = dbtest::open_test_db().await;
+    let insert = |id: &'static str, kind: &'static str| {
+        db.query(
+            "INSERT INTO images (id, owner_kind, owner_id, kind, file_path, created_at) \
+             VALUES (?, 'movie', 'mov', ?, 'x.jpg', 1)",
+        )
+        .bind(id)
+        .bind(kind)
+    };
+    insert("poster", "poster")
+        .execute(&db)
+        .await
+        .expect("poster");
+    assert!(
+        insert("portrait", "portrait").execute(&db).await.is_err(),
+        "an image of kind 'portrait' was accepted"
+    );
+}
+
 async fn open_file_db() -> (tempfile::TempDir, Db) {
     let dir = tempfile::TempDir::new().unwrap();
     let db = open(&Config {
