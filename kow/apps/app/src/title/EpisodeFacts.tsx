@@ -75,10 +75,11 @@ function PeopleGrid({ people }: { people: Person[] }) {
 
 /** What the episode details show under the overview: who made it, the guest stars (the regulars when there are no
     guests) in a row, then the rest of the cast, the crew and the file folded, and links out. `credits` holds the cast and
-    crew from moss: the full episode's (undefined for an episode the server does not hold), or the series' for a season.
-    `what` names the thing in the empty and loading text. */
-export function EpisodeFacts({ credits: from, what = 'episode', pending, file, links }: {
-  credits?: { cast?: Credit[]; crew?: Credit[] }; what?: string; pending: boolean; file?: VideoFile; links: { label: string; href: string }[]
+    crew from moss: the full episode's (undefined for an episode the server does not hold), or the season's (the series'
+    for a season only the guide lists). `what` names the thing in the empty and loading text. `failed` says that the
+    credits could not be loaded. */
+export function EpisodeFacts({ credits: from, what = 'episode', pending, failed, file, links }: {
+  credits?: { cast?: Credit[]; crew?: Credit[] }; what?: string; pending: boolean; failed?: boolean; file?: VideoFile; links: { label: string; href: string }[]
 }) {
   if (pending) {
     return (
@@ -97,6 +98,7 @@ export function EpisodeFacts({ credits: from, what = 'episode', pending, file, l
     <div className="ef">
       {made.length > 0 && <dl className="ef-made">{made.map(([k, names]) => <div key={k}><dt>{k}</dt><dd>{names.join(', ')}</dd></div>)}</dl>}
       {strip.people.length > 0 && <Strip title={strip.title} people={strip.people} />}
+      {failed && <p className="ef-none" role="alert">The cast and crew could not be loaded.</p>}
       {from && empty && <p className="ef-none">No cast or crew is known for this {what}.</p>}
       {(castFolded || crewCount > 0 || file) && (
         <div className="ef-folds">

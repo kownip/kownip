@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { AuthProvider, ToastProvider } from '@kow/shared'
@@ -9,7 +9,7 @@ import { LoungeContext, type Lounge } from '../lounge/useLounge'
 import { expectWire, makeLounge, makeMember, makeRoom } from '../lounge/testing'
 import { TitleDetail } from './TitleDetail'
 import { episodeMenu } from './detail/EpisodeRow'
-import { type LoadedTitle, loadEpisode, loadSeriesEpisodes, loadSeriesProgress } from '../queries/titleCalls'
+import { type LoadedTitle, loadEpisode, loadSeason, loadSeriesEpisodes, loadSeriesProgress } from '../queries/titleCalls'
 import { resetWarmed } from '../fast-start/warm'
 
 vi.mock('../queries/titleCalls', async (importOriginal) => ({
@@ -26,6 +26,7 @@ vi.mock('../queries/titleCalls', async (importOriginal) => ({
   loadLibrary: vi.fn(async () => ({ id: 'l1', name: 'Films' })),
   loadMore: vi.fn(async () => []),
   loadEpisode: vi.fn(async () => { throw new Error('not found') }),
+  loadSeason: vi.fn(async () => null),
 }))
 
 beforeEach(() => {
@@ -36,7 +37,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); resetWarmed() })
 
 const movie = { kind: 'movie', movie: { id: 'm1', library_id: 'l1', title: 'Dune', year: 2021, genres: [], runtime_s: 7000, files: [{ id: 'f1', playable: true, tracks: [] }], spoken_languages: [], production_companies: [], production_countries: [], keywords: [], ratings: [] } } as unknown as LoadedTitle
-const series = { kind: 'series', series: { id: 's1', library_id: 'l1', title: 'Ashfall', year: 2024, genres: [], seasons: [{ id: 'se1', number: 1, cast: [], crew: [] }], ratings: [] } } as unknown as LoadedTitle
+const series = { kind: 'series', series: { id: 's1', library_id: 'l1', title: 'Ashfall', year: 2024, genres: [], seasons: [{ id: 'se1', number: 1 }], ratings: [] } } as unknown as LoadedTitle
 
 const sam = makeMember({ id: 'u2:d2', user_id: 'u2', name: 'Sam' })
 const inRoom = (room = {}, me = makeMember()) => makeLounge({ room: makeRoom(room), memberId: me.id, members: [me, sam], send: vi.fn(expectWire) })
@@ -168,7 +169,7 @@ test('a viewer gets no title actions in More', async () => {
 /* ---- phone width (760px and below) ---- */
 
 const phoneWidth = () => vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query.includes('max-width'), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
-const twoSeasons = { kind: 'series', series: { id: 's1', library_id: 'l1', title: 'Ashfall', year: 2024, genres: ['Drama'], seasons: [{ id: 'se1', number: 1, cast: [], crew: [] }, { id: 'se2', number: 2, cast: [], crew: [] }], ratings: [] } } as unknown as LoadedTitle
+const twoSeasons = { kind: 'series', series: { id: 's1', library_id: 'l1', title: 'Ashfall', year: 2024, genres: ['Drama'], seasons: [{ id: 'se1', number: 1 }, { id: 'se2', number: 2 }], ratings: [] } } as unknown as LoadedTitle
 const guide = {
   seasons: [{ number: 1, title: 'Season 1', episode_count: 1, available_count: 1 }, { number: 2, title: 'Season 2', episode_count: 1, available_count: 1 }],
   items: [
@@ -358,6 +359,71 @@ test('wide: Details opens the panel with the credits; Next steps to the next epi
   expect(within(next).getByRole('button', { name: 'Next episode' })).toBeDisabled()
 })
 
+/* ---- season details ---- */
+
+const seasonOne = { id: 'se1', series_id: 's1', number: 1, cast: [credit('Sia Season', { character: 'Lead', order: 0 })], crew: [credit('Dee Rector', { department: 'Directing', job: 'Director' })] }
+
+test('wide: the season details read the season route when they open, and again for the next season', async () => {
+  vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
+  let answer!: (s: typeof seasonOne) => void
+  vi.mocked(loadSeason).mockImplementation((_id, number) => (number === 1 ? new Promise((r) => { answer = r }) : Promise.resolve({ ...seasonOne, id: 'se2', number: 2, cast: [], crew: [] })) as never)
+  mount(twoSeasons, null)
+  await screen.findByRole('button', { name: 'Details for Pilot' })
+  expect(loadSeason).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'About Season 1' }))
+  const panel = await screen.findByRole('dialog', { name: 'Ashfall · Season 1' })
+  expect(loadSeason).toHaveBeenCalledWith('s1', 1)
+  expect(within(panel).getByLabelText('Loading season details')).toHaveAttribute('aria-busy', 'true')
+  answer(seasonOne)
+  await waitFor(() => expect(within(panel).getByText('Directed by').nextElementSibling).toHaveTextContent('Dee Rector'))
+  expect(within(within(panel).getByRole('region', { name: 'Cast' })).getByText('Sia Season')).toBeInTheDocument()
+  fireEvent.click(within(panel).getByRole('button', { name: 'Next season' }))
+  const next = await screen.findByRole('dialog', { name: 'Ashfall · Season 2' })
+  expect(loadSeason).toHaveBeenCalledWith('s1', 2)
+  await waitFor(() => expect(within(next).getByText('No cast or crew is known for this season.')).toBeInTheDocument())
+})
+
+test('wide: a season only the guide lists (404) shows the series credits', async () => {
+  vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
+  vi.mocked(loadSeason).mockResolvedValue(null)
+  const withCast = { kind: 'series', series: { ...(twoSeasons as { series: object }).series, cast: [credit('Sam Series', { character: 'Hero', order: 0 })], crew: [] } } as unknown as LoadedTitle
+  mount(withCast, null)
+  fireEvent.click(await screen.findByRole('button', { name: 'About Season 1' }))
+  const panel = await screen.findByRole('dialog', { name: 'Ashfall · Season 1' })
+  expect(await within(panel).findByText('Sam Series')).toBeInTheDocument()
+  expect(within(panel).queryByRole('alert')).toBeNull()
+})
+
+test('wide: a season whose credits fail to load says so and keeps its links', async () => {
+  vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
+  vi.mocked(loadSeason).mockRejectedValue(new Error('server down'))
+  const withTmdb = { kind: 'series', series: { ...(twoSeasons as { series: object }).series, external_ids: { tmdb: '42' } } } as unknown as LoadedTitle
+  mount(withTmdb, null)
+  fireEvent.click(await screen.findByRole('button', { name: 'About Season 1' }))
+  const panel = await screen.findByRole('dialog', { name: 'Ashfall · Season 1' })
+  expect(await within(panel).findByRole('alert')).toHaveTextContent('The cast and crew could not be loaded.')
+  expect(within(panel).queryByText(/No cast or crew/)).toBeNull()
+  expect(within(panel).getByRole('link', { name: /TMDB/ })).toHaveAttribute('href', 'https://www.themoviedb.org/tv/42/season/1')
+})
+
+test('wide: a failed reload of a season keeps the credits it has and shows no error', async () => {
+  vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
+  vi.mocked(loadSeason).mockReset().mockResolvedValueOnce(seasonOne as never).mockRejectedValue(new Error('server down'))
+  mount(twoSeasons, null)
+  fireEvent.click(await screen.findByRole('button', { name: 'About Season 1' }))
+  let panel = await screen.findByRole('dialog', { name: 'Ashfall · Season 1' })
+  expect(await within(panel).findByText('Sia Season')).toBeInTheDocument()
+  fireEvent.click(within(panel).getByRole('button', { name: 'Close' }))
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Ashfall · Season 1' })).toBeNull())
+  // Opening it again reads the season again (the answer is old), and that read fails.
+  fireEvent.click(screen.getByRole('button', { name: 'About Season 1' }))
+  panel = await screen.findByRole('dialog', { name: 'Ashfall · Season 1' })
+  await waitFor(() => expect(loadSeason).toHaveBeenCalledTimes(2))
+  await act(async () => { await Promise.resolve() })
+  expect(within(panel).getByText('Sia Season')).toBeInTheDocument()
+  expect(within(panel).queryByRole('alert')).toBeNull()
+})
+
 test('wide: a missing episode fetches its full details, shows the air date and Not downloaded once in its row', async () => {
   vi.mocked(loadSeriesEpisodes).mockResolvedValue({
     ...guide,
@@ -398,7 +464,7 @@ function monitoringServer({ is_admin = true, fail = false, series = true } = {})
   const calls: Call[] = []
   let flags = {
     id: 's1', monitored: series,
-    seasons: [{ id: 'se1', series_id: 's1', number: 1, cast: [], crew: [], monitored: true }, { id: 'se2', series_id: 's1', number: 2, cast: [], crew: [], monitored: false }],
+    seasons: [{ id: 'se1', series_id: 's1', number: 1, monitored: true }, { id: 'se2', series_id: 's1', number: 2, monitored: false }],
     episodes: [
       { id: 'e1', series_id: 's1', season_id: 'se1', season: 1, number: 1, monitored: true },
       { id: 'e2', series_id: 's1', season_id: 'se1', season: 1, number: 2, monitored: false },

@@ -5,7 +5,7 @@
 `api/sync.sh`.
 
 - `info.version`: 0.46.0
-- moss commit: `f5e64d45cf08587efade3c16fa7413e9a692b0fc` (`fix(acquisition): start when one sealed secret does not open`)
+- moss commit: `5074430842f48f8597ffc618269accb9a9dca18e` (`feat(progress): carry the hero text on continue watching items`)
 - Copied: 2026-12-09, from a clean working tree (no uncommitted changes under `api/`)
 - Method: `api/sync.sh` copies the file and rewrites this record, as leaned in C2 of `DISCUSSION.md`.
 

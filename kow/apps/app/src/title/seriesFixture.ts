@@ -31,7 +31,7 @@ export const seriesAnswer = (extra: object = {}) => ({
   overview: OVERVIEW, tagline: '', homepage: '', content_rating: 'TV-MA', adult: false, ratings: [], genres: ['Drama', 'Mystery'], keywords: [],
   production_companies: [], production_countries: [], spoken_languages: [], match_status: 'matched', external_ids: {}, added_at: '',
   first_air_date: '', networks: [], poster_url: `/api/v1/images/${SERIES_ID}`,
-  seasons: Array.from({ length: SEASONS }, (_, i) => ({ id: `${SERIES_ID}-s${i + 1}`, series_id: SERIES_ID, number: i + 1, cast: [], crew: [], episode_count: 10, available_count: 10, title: '', overview: '', air_date: '', added_at: '', updated_at: '' })),
+  seasons: Array.from({ length: SEASONS }, (_, i) => ({ id: `${SERIES_ID}-s${i + 1}`, series_id: SERIES_ID, number: i + 1, episode_count: 10, available_count: 10, title: '', overview: '', air_date: '', added_at: '', updated_at: '' })),
   ...extra,
 })
 

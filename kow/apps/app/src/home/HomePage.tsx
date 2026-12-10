@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type RefObject } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { EmptyState, HeroActions, HeroButton, Hero, HeroTitle, InfoIcon, PlayIcon, getConfig, isKeyboardInput, posterSrc, useAuth } from '@kow/shared'
+import { EmptyState, HeroActions, HeroButton, Hero, HeroTitle, InfoIcon, PlayIcon, isKeyboardInput, useAuth } from '@kow/shared'
 import { ChromeProvider, type Chrome } from './chrome'
 import { useHeroIntent } from './heroIntent'
 import { useContinueWatching, useDeferredRows, useHomeRows, type DeferredRow, type HomeRow } from './useHomeRows'
@@ -13,7 +13,7 @@ import { useCardSize } from '../cardSize'
 import { SetItemAnswers } from '../lounge/roomPlay'
 import { useHomeScopes } from './homeScopes'
 import { usePhoneLayout } from '../phone/PhoneChrome'
-import { heroBackdropSrc, heroLogoSrc, heroReadyQuery, seedHeroes, type ReadyHero } from './heroReady'
+import { heroBackdropSrc, heroLogoSrc, heroPictures, heroReadyQuery, picturesOf, seedHeroes, type ReadyHero } from './heroReady'
 import { heroArtQuery } from '../queries/titles'
 import { PhoneHero } from './PhoneHero'
 import { useFastStart, warm } from '../fast-start/warm'
@@ -50,9 +50,10 @@ function Billboard({ t, sectionRef, next, previous, onNext, onPrevious, slide, r
 }
 
 function CarouselPreview({ t }: { t: Title }) {
-  const { data } = useQuery(heroArtQuery(t))
-  const backdrop = heroBackdropSrc(posterSrc(data?.backdrop_url, getConfig().apiBase))
-  const logo = heroLogoSrc(posterSrc(data?.logo_url, getConfig().apiBase))
+  const { data } = useQuery({ ...heroArtQuery(t), enabled: !t.hero })
+  const pictures = picturesOf(t.hero ?? data)
+  const backdrop = heroBackdropSrc(pictures.backdrop)
+  const logo = heroLogoSrc(pictures.logo)
   return <><div className="hero-fill" style={{ '--hh': t.hue } as CSSProperties}><div className="hero-art hero-blur" style={{ background: backdrop ? `url("${backdrop}") center / cover` : art() }} /><div className="hero-art hero-wide-blur" style={{ background: backdrop ? `url("${backdrop}")` : art(), backgroundSize: '115% 100%', backgroundPosition: '35% center', backgroundRepeat: 'no-repeat' }} /><div className="hero-art hero-picture" style={{ background: backdrop ? `url("${backdrop}") right center / auto 100% no-repeat` : art() }} /><div className="hero-scrim" /></div><div className="hero-copy">{!t.resume && <p className="hero-eyebrow">Just added</p>}<HeroTitle title={t.title} src={logo} /><p className="hero-meta">{[t.resume?.label, t.year || undefined, t.genres.join(', ') || undefined].filter(Boolean).join(' · ')}</p></div></>
 }
 
@@ -60,8 +61,6 @@ function CarouselPreview({ t }: { t: Title }) {
     from every library; a library page fills it from that library alone. */
 export interface HomeData {
   resuming: Title[]
-  resumeSlots?: { id: string; title?: Title; pending: boolean }[]
-  resumeListReady?: boolean
   resumeReady: boolean
   rows: HomeRow[]
   rowsReady: boolean
@@ -146,7 +145,7 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
   }, [])
   useHomeScopes(page, skipHeroKeyboard)
   useFirstShelfHeight(page, skipHeroKeyboard)
-  const { resuming, resumeReady, resumeSlots, resumeListReady = resumeReady, rows, rowsReady, collections = [], libraryRows = [], deferredRows = [], scope = '' } = data
+  const { resuming, resumeReady, rows, rowsReady, collections = [], libraryRows = [], deferredRows = [], scope = '' } = data
   // A title deleted just now leaves the hero at once, even when the person last pointed at it.
   const featured = !showHero ? undefined : (hovered && !isDropped(hovered.id) ? hovered : undefined) ?? (resumeReady ? resuming[0] ?? (rowsReady ? rows[0]?.items[0] : undefined) : undefined)
   const { data: readyHero } = useQuery(heroReadyQuery(client, featured))
@@ -206,9 +205,9 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
           for (const item of ordered) {
             if (cancelled) return
             try {
-              const detail = await client.fetchQuery(heroArtQuery(item))
+              const pictures = await heroPictures(client, item)
               if (cancelled) return
-              const urls = [heroBackdropSrc(posterSrc(detail.backdrop_url, getConfig().apiBase)), heroLogoSrc(posterSrc(detail.logo_url, getConfig().apiBase))]
+              const urls = [heroBackdropSrc(pictures.backdrop), heroLogoSrc(pictures.logo)]
                 .filter((url): url is string => !!url)
               await Promise.all(urls.map((url) => new Promise<void>((resolve) => {
                 const image = new Image()
@@ -305,11 +304,10 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
       <div ref={page} className={embedded ? 'hm hm--embedded' : 'hm'} data-size={size} data-skin={chrome.skin}>
         {top}
         <Main embedded={embedded}>
-          {loading && !featured && (!resumeListReady || !resumeSlots?.length) && <HomeLoading showShelf={!resumeListReady} />}
-          {loading && !featured && resumeListReady && !!resumeSlots?.length && <div aria-busy="true"><HeroLoading sectionRef={hero} /></div>}
+          {loading && !featured && <HomeLoading showShelf={!resumeReady} />}
           {featured && phoneHero && <PhoneHero row={phoneRow} index={Math.max(0, at)} sectionRef={hero} onIndex={(i) => setHovered(phoneRow[i])} onPlay={(t) => void playHero(t)} />}
           {featured && !phoneHero && (readyHero ? <Billboard t={featured} sectionRef={hero} slide={slide} ready={readyHero} next={next} previous={previous} onNext={next && (() => stepHero(1))} onPrevious={previous && (() => stepHero(-1))} /> : <div aria-busy="true"><HeroLoading sectionRef={hero} /></div>)}
-          {resumeSlots ? resumeSlots.some((slot) => slot.title || slot.pending) && <ContinueShelf slots={resumeSlots} preview={preview} featured={featured} /> : resuming.length > 0 && <Shelf name="Continue watching" items={resuming} wide preview={preview} reveal fade heroTitle={featured} />}
+          {resuming.length > 0 && <ContinueShelf items={resuming} preview={preview} featured={featured} />}
           {shelves(rows, resuming.length === 0)}
           {shelves(collections)}
           {shelves(libraryRows)}
@@ -326,10 +324,10 @@ export function HomePage({ chrome }: { chrome: Chrome }) {
   const { state } = useAuth()
   const client = useQueryClient()
   const scope = homeScope(state.status === 'signedIn' ? state.user.id : '')
-  const { items: resuming, slots: resumeSlots, ready: resumeReady, listReady: resumeListReady } = useContinueWatching(scope)
+  const { items: resuming, ready: resumeReady } = useContinueWatching(scope)
   const { rows, ready: rowsReady } = useHomeRows(scope)
   const deferredRows = useDeferredRows(scope)
   useState(() => seedHeroes(client, scope))
   useSaveHomeCopy(scope)
-  return <><SetItemAnswers /><HomeBody chrome={chrome} top={<TopBar />} data={{ resuming, resumeSlots, resumeListReady, resumeReady, rows, rowsReady, deferredRows, scope }} /></>
+  return <><SetItemAnswers /><HomeBody chrome={chrome} top={<TopBar />} data={{ resuming, resumeReady, rows, rowsReady, deferredRows, scope }} /></>
 }

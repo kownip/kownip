@@ -391,8 +391,10 @@ export interface paths {
          *     A job of the schedule that is already queued, running or paused is
          *     raised instead and listed with `promoted: true`. Most schedules start
          *     one job; the changes feed starts one per provider, intro and credits
-         *     detection one per library, and the Usenet fast start none when no
-         *     file is wanted (`jobs` is then empty). The timer keeps its own plan.
+         *     detection one per library, and the Usenet fast start
+         *     (`usenet.fast_start`) none when no file is wanted, and the community
+         *     intro and credits data (`segments.community`) none when nothing is
+         *     due (`jobs` is then empty). The timer keeps its own plan.
          */
         post: operations["runSchedule"];
         delete?: never;
@@ -4050,6 +4052,33 @@ export interface paths {
          *     for a missing series.
          */
         get: operations["getSeriesProgress"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/series/{id}/seasons/{number}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description The season number (0 is specials). */
+                number: number;
+            };
+            cookie?: never;
+        };
+        /**
+         * Get one season of a series with its cast and crew
+         * @description A season the library holds, with the season's own cast and crew.
+         *     `getSeries` lists the seasons without credits; ask here when a client
+         *     shows one season. Seasons that only the provider's guide lists (see
+         *     `listSeriesEpisodes`) are a 404 here.
+         */
+        get: operations["getSeason"];
         put?: never;
         post?: never;
         delete?: never;
@@ -9313,9 +9342,11 @@ export interface components {
             /** Format: date-time */
             added_at: string;
         };
+        /**
+         * @description A season in `getSeries`. It carries no cast or crew; `getSeason` serves
+         *     one season with its credits.
+         */
         Season: {
-            cast: components["schemas"]["Credit"][];
-            crew: components["schemas"]["Credit"][];
             id: string;
             series_id: string;
             number: number;
@@ -9331,6 +9362,11 @@ export interface components {
             added_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        /** @description One season from `getSeason`, with its cast and crew. */
+        SeasonDetail: components["schemas"]["Season"] & {
+            cast: components["schemas"]["Credit"][];
+            crew: components["schemas"]["Credit"][];
         };
         Series: {
             cast: components["schemas"]["Credit"][];
@@ -10053,11 +10089,35 @@ export interface components {
         };
         /**
          * @description One card of `listContinueWatching`. `kind` names the catalog route for
-         *     `item_id`; the episode fields are null for movies, so a client can draw
-         *     the card without calling `getEpisode`.
+         *     `item_id`; the episode fields are null for movies. The card and image
+         *     fields let a client draw the card (and a hero) without calling
+         *     `getMovie`, `getEpisode` or `getSeries`.
          */
         ContinueItem: {
             item_id: string;
+            /** @description The library of the movie, or of the episode's series. */
+            library_id: string;
+            /** @description The movie's genres, or the series' genres for an episode. */
+            genres: string[];
+            /** @description The movie or series poster. Omitted when there is none. */
+            poster_url?: string;
+            /** @description The episode's still, else its thumbnail (as `getEpisode` gives it). Omitted for movies and when there is neither. */
+            still_url?: string;
+            /** @description The movie or series backdrop. Omitted when there is none. */
+            backdrop_url?: string;
+            /** @description The movie or series logo. Omitted when there is none. */
+            logo_url?: string;
+            /**
+             * @description For the hero: the movie's tagline, or the series' tagline for an
+             *     episode (the hero shows the series, as `title` and the art do).
+             *     Omitted when empty.
+             */
+            tagline?: string;
+            /**
+             * @description For the hero: the movie's overview, or the series' overview for an
+             *     episode (not the episode's own). Omitted when empty.
+             */
+            overview?: string;
             /**
              * @description Which catalog route `item_id` belongs to (`getMovie` or `getEpisode`).
              * @enum {string}
@@ -18419,6 +18479,41 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SeriesProgress"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getSeason: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                /** @description The season number (0 is specials). */
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The season. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeasonDetail"];
+                };
+            };
+            /** @description The season number is not an integer (`invalid_season`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
             401: components["responses"]["Unauthenticated"];

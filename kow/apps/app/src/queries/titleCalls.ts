@@ -6,6 +6,7 @@ import { ApiError, api, getConfig, imageWidthFor, posterSrc, type components } f
 export type Movie = components['schemas']['Movie']
 export type Series = components['schemas']['Series']
 export type Episode = components['schemas']['Episode']
+export type SeasonDetail = components['schemas']['SeasonDetail']
 export type VideoFile = components['schemas']['VideoFile']
 export type ContinueItem = components['schemas']['ContinueItem']
 
@@ -45,6 +46,16 @@ export async function loadItem(id: string, priority?: RequestPriority): Promise<
 
 /** Every season and episode of a series, the ones the server does not hold included. */
 export const loadSeriesEpisodes = (id: string) => api.get('/api/v1/series/{id}/episodes', { path: { id } })
+
+/** One season with its cast and crew, or null for a season that only the provider's guide lists (moss answers 404). */
+export async function loadSeason(seriesId: string, number: number): Promise<SeasonDetail | null> {
+  try {
+    return await api.get('/api/v1/series/{id}/seasons/{number}', { path: { id: seriesId, number } })
+  } catch (err) {
+    if (!isNotFound(err)) throw err
+    return null
+  }
+}
 
 export const loadSeriesProgress = (id: string) => api.get('/api/v1/series/{id}/progress', { path: { id } })
 
