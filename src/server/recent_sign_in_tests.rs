@@ -284,6 +284,89 @@ async fn adding_or_changing_an_app_needs_a_recent_sign_in() {
     .await;
 }
 
+#[tokio::test]
+async fn changing_an_email_needs_a_recent_sign_in() {
+    let mut env = new_env().await;
+    env.sign_in("dora", false).await;
+    let dora = env.user_id("dora").await;
+    let path = format!("/api/v1/admin/users/{dora}");
+    refused_until_recent(
+        &env,
+        "stale",
+        Method::PATCH,
+        &path,
+        |n| Some(json!({"email": format!("dora{n}@example.com")})),
+        200,
+    )
+    .await;
+    let user = env.app.users.by_id(&dora).await.expect("dora");
+    assert_eq!(user.email.as_deref(), Some("dora2@example.com"));
+
+    // Clearing it is a change too; sending the same address is not.
+    let stale = stale_admin(&env, "stale2").await;
+    let send = |body: Value| {
+        let (env, stale, path) = (&env, stale.clone(), path.clone());
+        async move {
+            env.call_with(Some(&stale), Method::PATCH, &path, Some(body))
+                .await
+        }
+    };
+    let (status, body, _) = send(json!({"email": null})).await;
+    assert_refused(status, &body);
+    let (status, body, _) = send(json!({"email": "Dora2@Example.com", "display_name": "D"})).await;
+    assert_eq!(status, 200, "the same address: {body}");
+}
+
+#[tokio::test]
+async fn verifying_an_email_needs_a_recent_sign_in() {
+    let mut env = new_env().await;
+    env.sign_in("dora", false).await;
+    let dora = env.user_id("dora").await;
+    let path = format!("/api/v1/admin/users/{dora}");
+    let (status, body, _) = env
+        .call(
+            Method::PATCH,
+            &path,
+            Some(json!({"email": "dora@example.com"})),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    let verify = Some(json!({"email_verified": true}));
+    let unverify = Some(json!({"email_verified": false}));
+
+    let stale = stale_admin(&env, "stale").await;
+    let (status, body, _) = env
+        .call_with(Some(&stale), Method::PATCH, &path, verify.clone())
+        .await;
+    assert_refused(status, &body);
+    assert!(
+        !env.app
+            .users
+            .by_id(&dora)
+            .await
+            .expect("dora")
+            .email_verified
+    );
+
+    let (status, body, _) = env.call(Method::PATCH, &path, verify.clone()).await;
+    assert_eq!(status, 200, "fresh session: {body}");
+    // Already verified: sending true again, or false, needs nothing.
+    let (status, body, _) = env
+        .call_with(Some(&stale), Method::PATCH, &path, verify.clone())
+        .await;
+    assert_eq!(status, 200, "unchanged: {body}");
+    let (status, body, _) = env
+        .call_with(Some(&stale), Method::PATCH, &path, unverify)
+        .await;
+    assert_eq!(status, 200, "unverify: {body}");
+
+    reauthenticate(&env, &stale).await;
+    let (status, body, _) = env
+        .call_with(Some(&stale), Method::PATCH, &path, verify)
+        .await;
+    assert_eq!(status, 200, "after reauthenticate: {body}");
+}
+
 /// Only a change that grants power or a way in is checked: kow's edit form
 /// sends `is_admin` with every save, so an unchanged flag must pass.
 #[tokio::test]

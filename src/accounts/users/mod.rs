@@ -1091,9 +1091,13 @@ impl Service {
         }
         // Checked under `admin_mu` against the row read here, before any write.
         if update.stale_sign_in {
-            if let Some(change) =
-                sensitive_change(was_enabled_admin, will_be_enabled_admin, &update)
-            {
+            if let Some(change) = sensitive_change(
+                &user,
+                was_enabled_admin,
+                will_be_enabled_admin,
+                &update,
+                new_email.as_ref(),
+            ) {
                 return Err(Error::RecentSignInRequired(change));
             }
         }
@@ -1409,19 +1413,31 @@ pub enum SensitiveChange {
     Promotion,
     /// Sets a password: whoever sets it can sign in with it.
     Password,
+    /// Changes the email address or marks it verified: apps that sign in
+    /// through kownip read it, and one that links accounts by verified email
+    /// would hand the account to whoever owns the address.
+    Email,
 }
 
 /// The first change in `update` that needs a recent sign-in, if any.
+/// `new_email` is the normalized address the update sets.
 fn sensitive_change(
+    user: &User,
     was_enabled_admin: bool,
     will_be_enabled_admin: bool,
     update: &Update,
+    new_email: Option<&Option<String>>,
 ) -> Option<SensitiveChange> {
     if !was_enabled_admin && will_be_enabled_admin {
         return Some(SensitiveChange::Promotion);
     }
     if update.password.is_some() {
         return Some(SensitiveChange::Password);
+    }
+    let email_changes = new_email.is_some_and(|email| *email != user.email);
+    let verifies = update.email_verified == Some(true) && !user.email_verified;
+    if email_changes || verifies {
+        return Some(SensitiveChange::Email);
     }
     None
 }

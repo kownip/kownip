@@ -360,6 +360,7 @@ fn map_error(error: users::Error, id: Option<&str>) -> Failure {
             identity::recent_sign_in_required(match change {
                 users::SensitiveChange::Promotion => "making a user an admin",
                 users::SensitiveChange::Password => "setting a password",
+                users::SensitiveChange::Email => "changing or verifying an email address",
             })
         }
         users::Error::LastAdmin => api::conflict(
