@@ -304,13 +304,12 @@ fn all_off_is_all_false_and_the_default_dwell() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_warm_task_does_not_wait_while_a_stream_is_open() {
-    let _signals = SIGNALS.lock().await;
     let e = env("wbs", FastStartFields::default()).await;
     let w = Want {
         file_id: e.movie_a.1.clone(),
         reason: Reason::Hover,
     };
-    let _open = Activity::start();
+    let _open = e.stream_open().await;
     let outcome = tokio::time::timeout(
         StdDuration::from_secs(30),
         e.fast.prefetch(&w, &CancellationToken::new()),

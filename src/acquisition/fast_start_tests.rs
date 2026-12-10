@@ -19,7 +19,7 @@ use crate::catalog::{
     Episode, Library, Movie, Season, Series, VideoFile, KIND_MOVIES, KIND_SHOWS, OWNER_EPISODE,
     OWNER_MOVIE,
 };
-use crate::download::engine_usenet::{self, Activity, Server};
+use crate::download::engine_usenet::{self, Server};
 use crate::download::fast_start::{Settings, Store as FastStore};
 use crate::platform::db::dbtest;
 use crate::platform::secrets::Secret;
@@ -30,9 +30,6 @@ use crate::timestamp::{Duration, Timestamp, MILLISECOND};
 
 const ARTICLE: usize = 16 << 10;
 const ARTICLES: usize = 8;
-
-/// Tests that hold the process-wide stream count run one at a time.
-static SIGNALS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// `(item id, file id)`.
 type Item = (String, String);
@@ -58,7 +55,19 @@ struct Env {
     series: String,
     catalog: Arc<crate::catalog::Store>,
     wake: Arc<tokio::sync::Notify>,
+    /// The provider of the client.
+    server: Server,
     _root: tempfile::TempDir,
+}
+
+impl Env {
+    /// An open stream on the provider of this test's client.
+    async fn stream_open(&self) -> engine_usenet::Activity {
+        engine_usenet::engine(&self.server)
+            .await
+            .unwrap()
+            .activity()
+    }
 }
 
 fn client(port: u16, fast_start: FastStartFields) -> ClientSettings {
@@ -267,6 +276,7 @@ async fn env(prefix: &str, fast_start: FastStartFields) -> Env {
         series: series.id,
         catalog,
         wake,
+        server,
         _root: root,
     }
 }
@@ -442,13 +452,12 @@ async fn queueing_again_coalesces_per_file() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_task_waits_while_a_stream_is_open() {
-    let _signals = SIGNALS.lock().await;
     let e = env("bsy", FastStartFields::default()).await;
     let w = Want {
         file_id: e.movie_a.1.clone(),
         reason: Reason::Continue,
     };
-    let open = Activity::start();
+    let open = e.stream_open().await;
     let fast = Arc::clone(&e.fast);
     let task = tokio::spawn(async move { fast.prefetch(&w, &CancellationToken::new()).await });
     tokio::time::sleep(StdDuration::from_millis(300)).await;
@@ -465,7 +474,7 @@ async fn a_task_waits_while_a_stream_is_open() {
     );
 
     // Cancelled while it waits: it ends without reading.
-    let open = Activity::start();
+    let open = e.stream_open().await;
     let cancel = CancellationToken::new();
     cancel.cancel();
     let w = Want {

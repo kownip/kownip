@@ -21,7 +21,7 @@ use crate::acquisition::usenet_release::UsenetReleases;
 use crate::catalog::history::event;
 use crate::catalog::{Library, Movie, VideoFile, KIND_MOVIES, OWNER_MOVIE};
 use crate::download::engine_usenet::{
-    Activity, DataFile, Par2Segment, Server, UsenetEngine, UsenetRelease,
+    self, DataFile, Par2Segment, Server, UsenetEngine, UsenetRelease,
 };
 use crate::download::usenet_testkit::{counting_proxy, nzb_bytes, posted, Posted, ARTICLE};
 use crate::download::{OnUnhealthy, Repair as RepairSetting};
@@ -718,7 +718,7 @@ async fn a_repair_keeps_at_most_ten_requests_in_flight() {
 async fn a_repair_waits_while_a_stream_is_open() {
     let _serial = SERIAL.lock().await;
     let e = env(Setup::new("rp7")).await;
-    let open = Activity::start();
+    let open = engine_usenet::engine(&e.server).await.unwrap().activity();
     let h = e.health.check(&e.file_id).await.unwrap().unwrap();
     assert_eq!(h.state, state::REPAIRING);
     tokio::time::sleep(StdDuration::from_millis(1500)).await;

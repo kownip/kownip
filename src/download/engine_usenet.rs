@@ -402,76 +402,78 @@ pub struct UsenetEngine {
     fast_start: Option<Arc<super::fast_start::Store>>,
     /// One download ahead fill at a time, whatever lane started it.
     fill_gate: super::fast_start::Gate,
+    /// What this engine's readers and downloads tell the background work.
+    signals: Arc<Signals>,
 }
 
-/// Usenet readers open for playback, plus downloads running. The health
-/// check does not start a file while it is above 0.
-static OPEN: AtomicUsize = AtomicUsize::new(0);
+/// What the readers and downloads of one engine tell the background work
+/// on Usenet (health checks, repairs, fast start), which gives way to them.
+/// Each engine has its own, so the signals of one server's providers are
+/// not mixed with another's.
+#[derive(Default)]
+struct Signals {
+    /// Readers open for playback, plus downloads running.
+    open: AtomicUsize,
+    /// Notified when `open` drops to 0.
+    idle: tokio::sync::Notify,
+    /// Layout keys ([`crate::storage::stream::layout_key`]) of files a
+    /// reader zero-filled an article for, since the health check last took
+    /// them.
+    misses: Mutex<HashSet<String>>,
+}
 
-/// Notified when [`OPEN`] drops to 0.
-static IDLE: tokio::sync::Notify = tokio::sync::Notify::const_new();
+impl Signals {
+    /// Notes that a read zero-filled an article of the file with layout key
+    /// `key`. A key already noted is a no-op, so a burst of misses costs one
+    /// set lookup each.
+    fn note_miss(&self, key: &str) {
+        let mut misses = self.misses.lock().expect("misses");
+        if !misses.contains(key) {
+            misses.insert(key.to_string());
+        }
+    }
+}
 
-/// Layout keys ([`crate::storage::stream::layout_key`]) of files a reader
-/// zero-filled an article for, since the health check last took them.
-static MISSES: Mutex<Option<HashSet<String>>> = Mutex::new(None);
-
-/// Counts one open stream or running download while it lives.
-pub struct Activity(());
+/// Counts one open stream or running download of an engine while it lives.
+pub struct Activity(Arc<Signals>);
 
 impl Activity {
-    /// Counts one more.
-    pub fn start() -> Activity {
-        OPEN.fetch_add(1, Ordering::SeqCst);
-        Activity(())
+    fn start(signals: &Arc<Signals>) -> Activity {
+        signals.open.fetch_add(1, Ordering::SeqCst);
+        Activity(Arc::clone(signals))
     }
 }
 
 impl Drop for Activity {
     fn drop(&mut self) {
-        if OPEN.fetch_sub(1, Ordering::SeqCst) == 1 {
-            IDLE.notify_waiters();
+        if self.0.open.fetch_sub(1, Ordering::SeqCst) == 1 {
+            self.0.idle.notify_waiters();
         }
     }
 }
 
-/// Whether a Usenet stream is open or a download runs.
-pub fn busy() -> bool {
-    OPEN.load(Ordering::SeqCst) > 0
+/// Whether a stream is open or a download runs on any of `engines`.
+pub fn busy(engines: &[Arc<UsenetEngine>]) -> bool {
+    engines.iter().any(|e| e.busy())
 }
 
-/// Returns once no Usenet stream is open and no download runs.
-pub async fn wait_idle() {
+/// Returns once no stream is open and no download runs on any of
+/// `engines`.
+pub async fn wait_idle(engines: &[Arc<UsenetEngine>]) {
     loop {
-        let idle = IDLE.notified();
-        tokio::pin!(idle);
+        let mut idle: Vec<_> = engines
+            .iter()
+            .map(|e| Box::pin(e.signals.idle.notified()))
+            .collect();
         // Registered before the check, so a drop to 0 in between wakes it.
-        idle.as_mut().enable();
-        if !busy() {
+        for wait in &mut idle {
+            wait.as_mut().enable();
+        }
+        if !busy(engines) {
             return;
         }
-        idle.await;
+        futures_util::future::select_all(idle).await;
     }
-}
-
-/// Notes that a read zero-filled an article of the file with layout key
-/// `key`. A key already noted is a no-op, so a burst of misses costs one
-/// set lookup each.
-pub fn note_miss(key: &str) {
-    let mut misses = MISSES.lock().expect("misses");
-    let set = misses.get_or_insert_with(HashSet::new);
-    if !set.contains(key) {
-        set.insert(key.to_string());
-    }
-}
-
-/// Takes the layout keys noted by [`note_miss`].
-pub fn take_misses() -> Vec<String> {
-    MISSES
-        .lock()
-        .expect("misses")
-        .take()
-        .map(|s| s.into_iter().collect())
-        .unwrap_or_default()
 }
 
 /// One rebuilt article, written by the PAR2 repair
@@ -1019,6 +1021,7 @@ impl UsenetEngine {
             rewarm: Arc::new(tokio::sync::Notify::new()),
             fast_start,
             fill_gate: super::fast_start::Gate::default(),
+            signals: Arc::default(),
         });
         engine.spawn_warm();
         engine.resume();
@@ -1515,7 +1518,7 @@ impl UsenetEngine {
             }
             // The strict reader: a missing article fails the job instead of
             // writing filler into the file.
-            let _activity = Activity::start();
+            let _activity = self.activity();
             let mut reader = self.vfs.open_meta(meta).map_err(err)?;
             let tmp = target.with_extension("kownip-partial");
             let mut out = tokio::fs::File::create(&tmp).await.map_err(err)?;
@@ -1641,16 +1644,35 @@ impl UsenetEngine {
         &self.client
     }
 
+    /// Counts one more open stream or running download of this engine while
+    /// the value lives.
+    pub fn activity(&self) -> Activity {
+        Activity::start(&self.signals)
+    }
+
+    /// Whether a stream of this engine is open or one of its downloads runs.
+    pub fn busy(&self) -> bool {
+        self.signals.open.load(Ordering::SeqCst) > 0
+    }
+
+    /// Takes the layout keys of the files a reader of this engine
+    /// zero-filled an article for since the last call.
+    pub fn take_misses(&self) -> Vec<String> {
+        std::mem::take(&mut *self.signals.misses.lock().expect("misses"))
+            .into_iter()
+            .collect()
+    }
+
     /// A seekable playback reader over the file `name` whose layout is
     /// `blob` (from [`UsenetEngine::files`]): stream priority, [`READ_AHEAD`]
     /// in flight within the shared budget, prewarm and hedging. `name`
     /// picks the filler for a missing article (TS null packets for `.ts`).
     ///
-    /// The reader counts as activity ([`busy`]) while open; with fast start
+    /// The reader counts as activity ([`busy`](Self::busy)) while open; with fast start
     /// on, from its first read the store cannot serve. Fast start serves
     /// the file's stored head and tail from disk and stores what the
     /// provider returns there ([`super::fast_start`]). A zero-filled article
-    /// notes the file for the health check ([`note_miss`]) and drops it from
+    /// notes the file for the health check ([`take_misses`](Self::take_misses)) and drops it from
     /// the store, for plain, archive and encrypted layouts alike.
     pub fn open_blob(&self, blob: &str, name: &str) -> Result<Pin<Box<dyn Stream>>, Error> {
         let raw = base64::engine::general_purpose::STANDARD
@@ -1661,9 +1683,10 @@ impl UsenetEngine {
         let store = self.fast_start.as_ref().filter(|s| s.enabled()).cloned();
         let report_key = key.clone();
         let report_store = store.clone();
+        let signals = Arc::clone(&self.signals);
         // A zero-filled article must not stay in the store.
         let report: infinidysk_stream::Report = Arc::new(move |_, _| {
-            note_miss(&report_key);
+            signals.note_miss(&report_key);
             if let Some(store) = &report_store {
                 store.poison(&report_key);
             }
@@ -1676,7 +1699,7 @@ impl UsenetEngine {
         let Some(store) = store else {
             return Ok(Box::pin(Counted {
                 inner: Box::pin(reader),
-                _activity: Activity::start(),
+                _activity: self.activity(),
             }));
         };
         Ok(Box::pin(super::fast_start::FastStart::new(
@@ -1684,7 +1707,10 @@ impl UsenetEngine {
             key,
             meta.size(),
             Box::pin(reader),
-            Box::new(|| Box::new(Activity::start())),
+            {
+                let signals = Arc::clone(&self.signals);
+                Box::new(move || Box::new(Activity::start(&signals)))
+            },
         )))
     }
 

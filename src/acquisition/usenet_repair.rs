@@ -30,7 +30,7 @@ use infinidysk_par2::{Id, Rank, Reader, Repair};
 use tokio_util::sync::CancellationToken;
 
 use super::usenet_health::{error_text, segment_ids};
-use crate::download::engine_usenet::{self, Par2Volume, Patch, UsenetRelease};
+use crate::download::engine_usenet::{self, Par2Volume, Patch, UsenetEngine, UsenetRelease};
 use crate::platform::background::Background;
 use crate::platform::db::{self, Db};
 use crate::timestamp::Timestamp;
@@ -99,13 +99,20 @@ fn unrepairable(why: &str) -> Fail {
     Fail::Unrepairable(why.to_string())
 }
 
-/// Waits while a Usenet stream or download is open.
-async fn gate(cancel: &CancellationToken) -> Result<(), Stop> {
+/// Where a repair reads: the engine's shared client, and the engines whose
+/// streams and downloads it gives way to.
+struct Link<'a> {
+    client: &'a Client,
+    gives_way_to: &'a [Arc<UsenetEngine>],
+}
+
+/// Waits while a stream or download of `link`'s engines is open.
+async fn gate(link: &Link<'_>, cancel: &CancellationToken) -> Result<(), Stop> {
     loop {
         if cancel.is_cancelled() {
             return Err(Stop::Cancelled);
         }
-        if !engine_usenet::busy() {
+        if !engine_usenet::busy(link.gives_way_to) {
             return Ok(());
         }
         tokio::select! {
@@ -123,18 +130,18 @@ fn stop(e: &infinidysk_nntp::Error) -> Stop {
     }
 }
 
-async fn body(client: &Client, id: &str, cancel: &CancellationToken) -> Result<Body, Stop> {
-    gate(cancel).await?;
+async fn body(link: &Link<'_>, id: &str, cancel: &CancellationToken) -> Result<Body, Stop> {
+    gate(link, cancel).await?;
     tokio::select! {
-        r = client.body_with(id, Workload::Health, None, None, None) => r.map_err(|e| stop(&e)),
+        r = link.client.body_with(id, Workload::Health, None, None, None) => r.map_err(|e| stop(&e)),
         _ = cancel.cancelled() => Err(Stop::Cancelled),
     }
 }
 
-async fn stat(client: &Client, id: &str, cancel: &CancellationToken) -> Result<(), Stop> {
-    gate(cancel).await?;
+async fn stat(link: &Link<'_>, id: &str, cancel: &CancellationToken) -> Result<(), Stop> {
+    gate(link, cancel).await?;
     tokio::select! {
-        r = client.stat(id, Workload::Health, None) => r.map_err(|e| stop(&e)),
+        r = link.client.stat(id, Workload::Health, None) => r.map_err(|e| stop(&e)),
         _ = cancel.cancelled() => Err(Stop::Cancelled),
     }
 }
@@ -171,16 +178,22 @@ impl Source {
 }
 
 /// Repairs the file with layout `meta` (named `name`) of job `job` from
-/// `release`'s PAR2 set, and writes the patches.
+/// `release`'s PAR2 set, and writes the patches. It reads through `client`
+/// and pauses while a stream or download of `gives_way_to` is open.
 pub async fn repair(
     client: &Client,
+    gives_way_to: &[Arc<UsenetEngine>],
     release: &UsenetRelease,
     meta: &FileMeta,
     name: &str,
     job: &str,
     cancel: &CancellationToken,
 ) -> Outcome {
-    let rebuilt = match run(client, release, meta, name, cancel).await {
+    let link = Link {
+        client,
+        gives_way_to,
+    };
+    let rebuilt = match run(&link, release, meta, name, cancel).await {
         Ok(r) => r,
         Err(Fail::Unrepairable(why)) => return Outcome::Unrepairable(why),
         Err(Fail::Retry(why)) => return Outcome::Retry(why),
@@ -202,7 +215,7 @@ pub async fn repair(
 type Rebuilt = (String, u64, u64, Vec<u8>);
 
 async fn run(
-    client: &Client,
+    link: &Link<'_>,
     release: &UsenetRelease,
     meta: &FileMeta,
     name: &str,
@@ -222,7 +235,7 @@ async fn run(
     if release.par2.is_empty() {
         return Err(unrepairable("the release has no PAR2 volumes"));
     }
-    let heads = heads(client, &posted, cancel).await?;
+    let heads = heads(link, &posted, cancel).await?;
     let mut covered = false;
     let mut out = Vec::new();
     for group in groups(&release.par2) {
@@ -230,7 +243,7 @@ async fn run(
         let mut pushed = HashSet::new();
         // The metadata: the smallest volume that has it.
         for &v in &group {
-            read_volume(client, &release.par2[v], &mut reader, cancel).await?;
+            read_volume(link, &release.par2[v], &mut reader, cancel).await?;
             pushed.insert(v);
             if !reader.sets().is_empty() {
                 break;
@@ -256,7 +269,7 @@ async fn run(
             let mut restarts = 0;
             loop {
                 let fixed = fix_set(
-                    client,
+                    link,
                     &release.par2,
                     &group,
                     &mut reader,
@@ -315,7 +328,7 @@ fn posted_files(release: &UsenetRelease, meta: &FileMeta, name: &str) -> Result<
 /// the MD5 of the first 16 KiB. A file whose first article is gone is read
 /// from its second (its offset is the article size).
 async fn heads(
-    client: &Client,
+    link: &Link<'_>,
     posted: &[Posted],
     cancel: &CancellationToken,
 ) -> Result<Vec<Head>, Fail> {
@@ -325,7 +338,7 @@ async fn heads(
             let Some(first) = p.ids.first() else {
                 return Ok(Head::default());
             };
-            match body(client, first, cancel).await {
+            match body(link, first, cancel).await {
                 Ok(b) => Ok(Head {
                     file_size: Some(b.file_size),
                     part: Some(b.data.len() as u64),
@@ -333,7 +346,7 @@ async fn heads(
                         .then(|| infinidysk_par2::hash_16k(&b.data)),
                 }),
                 Err(Stop::Gone) => match p.ids.get(1) {
-                    Some(second) => match body(client, second, cancel).await {
+                    Some(second) => match body(link, second, cancel).await {
                         Ok(b) => Ok(Head {
                             file_size: Some(b.file_size),
                             part: Some(b.offset),
@@ -409,14 +422,14 @@ fn named_blocks(volumes: &[Par2Volume], group: &[usize]) -> Option<u64> {
 /// Reads a whole PAR2 volume into `reader`, in order. A gone article is
 /// a gap (the packet it was in is lost).
 async fn read_volume(
-    client: &Client,
+    link: &Link<'_>,
     volume: &Par2Volume,
     reader: &mut Reader,
     cancel: &CancellationToken,
 ) -> Result<(), Fail> {
     let ids: Vec<String> = volume.segments.iter().map(|s| s.id.clone()).collect();
     let mut bodies = futures_util::stream::iter(ids)
-        .map(|id| async move { body(client, &id, cancel).await })
+        .map(|id| async move { body(link, &id, cancel).await })
         .buffered(MAX_IN_FLIGHT);
     while let Some(r) = bodies.next().await {
         match r {
@@ -503,7 +516,7 @@ fn slices_of(start: u64, end: u64, size: u64) -> std::ops::RangeInclusive<usize>
 /// rebuilt articles. `known` are articles found gone by an earlier pass.
 #[allow(clippy::too_many_arguments)]
 async fn fix_set(
-    client: &Client,
+    link: &Link<'_>,
     volumes: &[Par2Volume],
     group: &[usize],
     reader: &mut Reader,
@@ -544,7 +557,7 @@ async fn fix_set(
     let mut stats = futures_util::stream::iter(checks)
         .map(|(si, k)| async move {
             let id = &posted[sources_ref[si].posted].ids[k];
-            (si, k, stat(client, id, cancel).await)
+            (si, k, stat(link, id, cancel).await)
         })
         .buffer_unordered(MAX_IN_FLIGHT);
     while let Some((si, k, r)) = stats.next().await {
@@ -591,7 +604,7 @@ async fn fix_set(
         if !pushed.insert(v) {
             continue;
         }
-        read_volume(client, &volumes[v], reader, cancel).await?;
+        read_volume(link, &volumes[v], reader, cancel).await?;
         from = reader
             .recovery_rank(set, size as usize, from, &mut rank)
             .map_err(par2)?;
@@ -631,7 +644,7 @@ async fn fix_set(
             .collect();
         let mut slice = SliceBuf::default();
         let mut bodies = futures_util::stream::iter(wanted)
-            .map(|k| async move { (k, body(client, &posted[s.posted].ids[k], cancel).await) })
+            .map(|k| async move { (k, body(link, &posted[s.posted].ids[k], cancel).await) })
             .buffered(MAX_IN_FLIGHT);
         while let Some((k, r)) = bodies.next().await {
             let b = match r {

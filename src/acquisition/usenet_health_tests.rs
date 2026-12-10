@@ -22,7 +22,7 @@ use super::usenet_health::*;
 use crate::acquisition::clients::model::ClientSettings;
 use crate::acquisition::clients::store::Store as ClientStore;
 use crate::catalog::{Library, Movie, VideoFile, KIND_MOVIES, OWNER_MOVIE};
-use crate::download::engine_usenet::{self, Activity, Server};
+use crate::download::engine_usenet::{self, Server};
 use crate::download::usenet_testkit::{counting_proxy, release, Release, ARTICLE};
 use crate::download::OnUnhealthy;
 use crate::platform::api;
@@ -41,10 +41,6 @@ const JOB_ID: &str = "job1";
 const POSTED: i64 = 1_700_000_000_000;
 const MIN: i64 = 60_000;
 const DAY: i64 = 24 * 60 * MIN;
-
-/// Tests that hold or read the process-wide stream signals run one at a
-/// time.
-static SIGNALS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 // ---- schedule ----
 
@@ -713,10 +709,9 @@ async fn a_check_keeps_at_most_ten_requests_in_flight() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_job_does_not_start_a_file_while_a_stream_is_open() {
-    let _signals = SIGNALS.lock().await;
     let e = env(Setup::new("cy")).await;
     e.health.seed(now()).await.unwrap();
-    let open = Activity::start();
+    let open = engine_usenet::engine(&e.server).await.unwrap().activity();
     let result = e.health.tick(BUDGET, &|_| {}).await.unwrap();
     assert!(result.yielded, "{result:?}");
     assert_eq!(result.checked, 0);
@@ -727,7 +722,6 @@ async fn the_job_does_not_start_a_file_while_a_stream_is_open() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_stream_counts_as_open_from_its_first_provider_read_until_dropped() {
-    let _signals = SIGNALS.lock().await;
     let e = env(Setup::new("co")).await;
     let engine = engine_usenet::engine(&e.server).await.unwrap();
     let mut reader = engine
@@ -737,13 +731,12 @@ async fn a_stream_counts_as_open_from_its_first_provider_read_until_dropped() {
     // the provider and counts the stream.
     let mut byte = [0u8; 1];
     reader.read_exact(&mut byte).await.unwrap();
-    assert!(engine_usenet::busy());
+    assert!(engine.busy());
     drop(reader);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_streaming_miss_makes_the_file_due_and_keeps_its_state() {
-    let _signals = SIGNALS.lock().await;
     let e = env(Setup {
         missing: &[3],
         verify: Some("full"),
