@@ -12,6 +12,7 @@ pub mod golden;
 pub mod http;
 pub mod identity;
 pub mod languagecode;
+pub mod live;
 pub mod logging;
 pub mod logs;
 pub mod metrics;

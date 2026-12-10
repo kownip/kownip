@@ -13,7 +13,7 @@ pub(crate) mod tests;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex};
 
 use crate::accounts::{access, preferences, users};
 use crate::admin::metricshistory::{self, Ring, Sampler};
@@ -34,6 +34,7 @@ use crate::platform::metrics::Registry;
 use crate::platform::secrets::Secret;
 use crate::platform::tasks::{self, Scheduler};
 
+use crate::platform::live::Live;
 use crate::playback::{activity, admission, mediabytes, progress, selection, sessions, signedlink};
 use crate::scan;
 use crate::search::{self, online::OnlinePolicy};
@@ -103,32 +104,6 @@ impl Log for TracingLog {
             tracing::Level::DEBUG => tracing::enabled!(target: "moss::app", tracing::Level::DEBUG),
             tracing::Level::TRACE => tracing::enabled!(target: "moss::app", tracing::Level::TRACE),
         }
-    }
-}
-
-/// A value read on every use and replaced without tearing. The app's live
-/// settings use it so a PATCH applies without a restart (handoff O22; a small
-/// stand-in for `arc_swap`).
-pub struct Live<T> {
-    value: RwLock<Arc<T>>,
-}
-
-impl<T> Live<T> {
-    /// A live value with `value` as its content.
-    pub fn new(value: T) -> Live<T> {
-        Live {
-            value: RwLock::new(Arc::new(value)),
-        }
-    }
-
-    /// The value now.
-    pub fn load(&self) -> Arc<T> {
-        Arc::clone(&self.value.read().expect("app: live lock"))
-    }
-
-    /// Replaces the value.
-    pub fn store(&self, value: T) {
-        *self.value.write().expect("app: live lock") = Arc::new(value);
     }
 }
 
