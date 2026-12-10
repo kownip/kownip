@@ -193,10 +193,9 @@ impl Service {
         peer: Option<std::net::IpAddr>,
     ) -> Result<LoginResult> {
         let address = peer.map(address_key);
-        let account = match &address {
-            Some(address) => format!("{username}@{address}"),
-            None => username.to_string(),
-        };
+        // Every sign-in key has an `@`, and an unknown address leaves it
+        // empty, so no username typed at sign-in can name another key.
+        let account = format!("{username}@{}", address.as_deref().unwrap_or(""));
         let user = self
             .verify_limited(username, password, &account, address.as_deref(), true)
             .await?;
@@ -330,10 +329,10 @@ impl Service {
 
     /// Replaces the password of the user `token` belongs to, after checking
     /// `current`. It revokes the user's other sessions and keeps this one. A
-    /// wrong current password counts toward the same limiter as login.
+    /// wrong current password counts on the user's re-authentication key.
     pub async fn change_password(&self, token: &str, current: &str, password: &str) -> Result<()> {
         let (session, user) = self.users.lookup_session(token).await?;
-        self.verify_limited(&user.username, current, &user.username, None, false)
+        self.verify_limited(&user.username, current, &reauth_key(&user.id), None, false)
             .await?;
         self.users
             .change_password(&user.id, password, &session.id)
@@ -347,16 +346,18 @@ impl Service {
         signed_in_at.within_ms_before((self.cfg.now)(), RECENT_SIGN_IN.0 / 1_000_000)
     }
 
-    /// Checks the password of `username`, the user of session `session_id`,
-    /// and records the check as a fresh sign-in on that session. A wrong
-    /// password counts toward the same limiter as a password change.
+    /// Checks the password of `username`, the user `user_id` of session
+    /// `session_id`, and records the check as a fresh sign-in on that
+    /// session. A wrong password counts toward the same limiter key as a
+    /// password change.
     pub async fn confirm_password(
         &self,
         session_id: &str,
+        user_id: &str,
         username: &str,
         password: &str,
     ) -> Result<()> {
-        self.verify_limited(username, password, username, None, false)
+        self.verify_limited(username, password, &reauth_key(user_id), None, false)
             .await?;
         self.users.confirm_sign_in(session_id).await?;
         Ok(())
@@ -400,6 +401,16 @@ impl Service {
 }
 
 // --- limiter -----------------------------------------------------------
+
+/// The limiter key for password checks on an open session (re-authentication
+/// and password change), by user id. A sign-in key always has an `@` and a
+/// user id never does, so no sign-in key can match it: failed sign-ins, with
+/// or without a client address, cannot block what only the user's own
+/// session can do. (In production every request has a client address; only
+/// the in-process router used by tests has none.)
+fn reauth_key(user_id: &str) -> String {
+    format!("reauth:{user_id}")
+}
 
 /// How many consecutive failures a username gets before the limiter blocks it.
 const FREE_FAILURES: i64 = 10;

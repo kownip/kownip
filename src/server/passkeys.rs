@@ -306,7 +306,7 @@ async fn reauthenticate(
                 .into());
             }
             ctx.auth
-                .confirm_password(&session_id, &user.username, &password)
+                .confirm_password(&session_id, &user.id, &user.username, &password)
                 .await
                 .map_err(|e| match e {
                     auth::Error::TooManyAttempts(wait) => {

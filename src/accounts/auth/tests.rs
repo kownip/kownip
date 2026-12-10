@@ -629,7 +629,7 @@ async fn the_username_count_throttles_and_never_locks() {
 #[tokio::test]
 async fn session_checks_are_not_blocked_by_strangers() {
     let h = Harness::new(ten_hours(), thirty_hours()).await;
-    h.create_user("alice", false).await;
+    let alice = h.create_user("alice", false).await;
     let login = h
         .service
         .login("alice", TEST_PASSWORD)
@@ -645,14 +645,47 @@ async fn session_checks_are_not_blocked_by_strangers() {
     assert!(h.service.usernames.blocked("alice").is_some(), "throttled");
     let (session, _) = h.users.lookup_session(&login.token).await.unwrap();
     h.service
-        .confirm_password(&session.id, "alice", TEST_PASSWORD)
+        .confirm_password(&session.id, &alice.id, "alice", TEST_PASSWORD)
         .await
         .expect("re-authentication");
     h.service
         .change_password(&login.token, TEST_PASSWORD, "a new long password")
         .await
         .expect("password change");
-    assert_eq!(failures(&h.service.limiter, "alice"), 0);
+    assert_eq!(failures(&h.service.limiter, &reauth_key(&alice.id)), 0);
+}
+
+/// Failed sign-ins with no known client address use their own key, so they
+/// cannot block re-authentication or a password change, and a username
+/// shaped like the session key does not reach it either.
+#[tokio::test]
+async fn address_less_sign_ins_do_not_share_the_session_key() {
+    let h = Harness::new(ten_hours(), thirty_hours()).await;
+    let alice = h.create_user("alice", false).await;
+    let login = h
+        .service
+        .login("alice", TEST_PASSWORD)
+        .await
+        .expect("login");
+    let session_key = reauth_key(&alice.id);
+    for _ in 0..FREE_FAILURES {
+        let _ = h.service.login("alice", "wrong password").await;
+        let _ = h.service.login(&session_key, "wrong password").await;
+    }
+    assert!(matches!(
+        h.service.login("alice", TEST_PASSWORD).await,
+        Err(Error::TooManyAttempts(_))
+    ));
+    assert_eq!(failures(&h.service.limiter, &session_key), 0);
+    let (session, _) = h.users.lookup_session(&login.token).await.unwrap();
+    h.service
+        .confirm_password(&session.id, &alice.id, "alice", TEST_PASSWORD)
+        .await
+        .expect("re-authentication");
+    h.service
+        .change_password(&login.token, TEST_PASSWORD, "a new long password")
+        .await
+        .expect("password change");
 }
 
 #[tokio::test]
@@ -846,7 +879,7 @@ async fn parallel_wrong_guesses_are_each_counted_before_the_check() {
 #[tokio::test]
 async fn parallel_guesses_at_the_current_password_are_counted() {
     let h = Harness::new(ten_hours(), thirty_hours()).await;
-    h.create_user("alice", false).await;
+    let alice = h.create_user("alice", false).await;
     let login = h
         .service
         .login("alice", TEST_PASSWORD)
@@ -861,11 +894,14 @@ async fn parallel_guesses_at_the_current_password_are_counted() {
     assert!(results
         .iter()
         .all(|r| matches!(r, Err(Error::Users(users::Error::InvalidCredentials)))));
-    assert_eq!(failures(&h.service.limiter, "alice"), FREE_FAILURES);
+    assert_eq!(
+        failures(&h.service.limiter, &reauth_key(&alice.id)),
+        FREE_FAILURES
+    );
     let (session, _) = h.users.lookup_session(&login.token).await.unwrap();
     assert!(matches!(
         h.service
-            .confirm_password(&session.id, "alice", TEST_PASSWORD)
+            .confirm_password(&session.id, &alice.id, "alice", TEST_PASSWORD)
             .await,
         Err(Error::TooManyAttempts(_))
     ));
