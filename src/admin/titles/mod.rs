@@ -43,10 +43,8 @@ use http::StatusCode;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
 
-use self::store::{
-    Change, Dates, Error, Kind, Preset, Settings, Store, EPISODE_ORDERS, MINIMUM_AVAILABILITY,
-    MONITOR_NEW_SEASONS, PRESETS, SERIES_TYPES,
-};
+use self::store::{Change, Dates, Error, Kind, Preset, Settings, Store, EPISODE_ORDERS, PRESETS};
+use crate::acquisition::titles::{MINIMUM_AVAILABILITY, MONITOR_NEW_SEASONS, SERIES_TYPES};
 use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Level};
 use crate::platform::identity::CurrentUser;
 use crate::timestamp::{Timestamp, DAY};

@@ -205,10 +205,6 @@ pub mod state {
 pub const MONITOR_VALUES: &[&str] = &[
     "all", "future", "missing", "existing", "first", "latest", "none",
 ];
-/// The `monitor_new_seasons`, `series_type` and `minimum_availability`
-/// values: those of the title settings.
-pub use crate::admin::titles::store::{MINIMUM_AVAILABILITY, MONITOR_NEW_SEASONS, SERIES_TYPES};
-
 /// The options a request carries besides what it asks for, kept as JSON in
 /// `requests.options`. A field left `None` takes the default (see
 /// [`Requests::options`]). The catalog reads the title settings from the
@@ -230,13 +226,13 @@ pub struct TitleOptions {
     /// One of [`MONITOR_VALUES`] (series).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub monitor: Option<String>,
-    /// One of [`MONITOR_NEW_SEASONS`] (series).
+    /// One of [`MONITOR_NEW_SEASONS`](super::titles::MONITOR_NEW_SEASONS) (series).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub monitor_new_seasons: Option<String>,
-    /// One of [`SERIES_TYPES`] (series).
+    /// One of [`SERIES_TYPES`](super::titles::SERIES_TYPES) (series).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub series_type: Option<String>,
-    /// One of [`MINIMUM_AVAILABILITY`] (film).
+    /// One of [`MINIMUM_AVAILABILITY`](super::titles::MINIMUM_AVAILABILITY) (film).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub minimum_availability: Option<String>,
     /// Whether to search when the request is made or approved; when false

@@ -38,6 +38,13 @@ use crate::platform::tasks::{self, Job, JobSpec, Kind, NewTask, Priority, Schedu
 use crate::release::{score_of, FormatSet, Held, Profile, Protocol, Quality, Release};
 use crate::timestamp::{Duration, Timestamp, MINUTE};
 
+/// The values of `series.series_type`.
+pub const SERIES_TYPES: &[&str] = &["standard", "daily", "anime"];
+/// The values of `series.monitor_new_seasons`.
+pub const MONITOR_NEW_SEASONS: &[&str] = &["all", "none"];
+/// The values of `movies.minimum_availability`.
+pub const MINIMUM_AVAILABILITY: &[&str] = &["announced", "in_cinemas", "released"];
+
 /// The scheduler job kind of a title search; its key is `series:<id>` or
 /// `movie:<id>`.
 pub const JOB_KIND: &str = "title-search";

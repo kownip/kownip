@@ -32,9 +32,9 @@ use super::import::Target;
 use super::redownload::researching;
 use super::requests::{
     state as req_state, Actor, Coverage, ListFilter, NewRequest, RequestError, RequestRecord,
-    Requests, TitleOptions, MINIMUM_AVAILABILITY, MONITOR_NEW_SEASONS, MONITOR_VALUES,
-    RESEARCH_AFTER, SERIES_TYPES,
+    Requests, TitleOptions, MONITOR_VALUES, RESEARCH_AFTER,
 };
+use super::titles::{MINIMUM_AVAILABILITY, MONITOR_NEW_SEASONS, SERIES_TYPES};
 use crate::accounts::permissions::{self, REQUEST_ADVANCED};
 use crate::catalog::tables::TitleTable;
 use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Level};
