@@ -581,6 +581,37 @@ async fn made_up_addresses_do_not_reset_the_username_count() {
         .expect("bob");
 }
 
+/// Strangers failing to sign in as alice from many addresses cannot block
+/// what only alice's own session can do.
+#[tokio::test]
+async fn session_checks_are_not_blocked_by_strangers() {
+    let h = Harness::new(ten_hours(), thirty_hours()).await;
+    h.create_user("alice", false).await;
+    let login = h
+        .service
+        .login("alice", TEST_PASSWORD)
+        .await
+        .expect("login");
+    for n in 0..USERNAME_FREE_FAILURES + 5 {
+        let address = format!("203.0.113.{}", n + 1);
+        let _ = h
+            .service
+            .login_from("alice", "wrong password", ip(&address))
+            .await;
+    }
+    assert!(h.service.usernames.blocked("alice").is_some(), "throttled");
+    let (session, _) = h.users.lookup_session(&login.token).await.unwrap();
+    h.service
+        .confirm_password(&session.id, "alice", TEST_PASSWORD)
+        .await
+        .expect("re-authentication");
+    h.service
+        .change_password(&login.token, TEST_PASSWORD, "a new long password")
+        .await
+        .expect("password change");
+    assert_eq!(failures(&h.service.limiter, "alice"), 0);
+}
+
 #[tokio::test]
 async fn login_from_loopback_is_limited_like_any_address() {
     let h = Harness::new(ten_hours(), thirty_hours()).await;

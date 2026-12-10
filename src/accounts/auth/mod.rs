@@ -194,22 +194,28 @@ impl Service {
             None => username.to_string(),
         };
         let user = self
-            .verify_limited(username, password, &account, address.as_deref())
+            .verify_limited(username, password, &account, address.as_deref(), true)
             .await?;
         self.issue(&user).await
     }
 
     /// Checks `password` for `username` with a failure slot held on the
-    /// account key `account` and, when given, on the client `address`, so
-    /// parallel guesses are each counted before any is checked. A wrong
-    /// password keeps both failures; a right one clears the account and
-    /// gives the address its slot back; any other error gives both back.
+    /// account key `account`, when given on the client `address`, and for a
+    /// sign-in (`sign_in`) on the username from all addresses, so parallel
+    /// guesses are each counted before any is checked. A wrong password keeps
+    /// the failures; a right one clears the account and gives the others
+    /// their slots back; any other error gives all back.
+    ///
+    /// A check on an open session (re-authentication, password change) is
+    /// not a sign-in: only the session's user can make it, so it counts on
+    /// the account alone, and strangers failing to sign in cannot block it.
     async fn verify_limited(
         &self,
         username: &str,
         password: &str,
         account: &str,
         address: Option<&str>,
+        sign_in: bool,
     ) -> Result<users::User> {
         let account_slot = match self.limiter.reserve(account) {
             Ok(slot) => slot,
@@ -220,7 +226,10 @@ impl Service {
                 ));
             }
         };
-        let username_slot = match self.usernames.reserve(username) {
+        let username_slot = match sign_in
+            .then(|| self.usernames.reserve(username))
+            .transpose()
+        {
             Ok(slot) => slot,
             Err(wait) => return Err(Error::TooManyAttempts(wait)),
         };
@@ -234,15 +243,17 @@ impl Service {
                 drop(username_slot);
                 // Only the account starts clean: a client that knows one
                 // password must not clear its address count by signing in
-                // between guesses.
+                // between guesses, and the owner signing in must not give
+                // strangers guessing the username a fresh count.
                 self.limiter.reset(account);
-                self.usernames.reset(username);
                 drop(address_slot);
                 Ok(user)
             }
             Err(e @ users::Error::InvalidCredentials) => {
                 account_slot.keep();
-                username_slot.keep();
+                if let Some(slot) = username_slot {
+                    slot.keep();
+                }
                 if let Some(slot) = address_slot {
                     slot.keep();
                 }
@@ -318,7 +329,7 @@ impl Service {
     /// wrong current password counts toward the same limiter as login.
     pub async fn change_password(&self, token: &str, current: &str, password: &str) -> Result<()> {
         let (session, user) = self.users.lookup_session(token).await?;
-        self.verify_limited(&user.username, current, &user.username, None)
+        self.verify_limited(&user.username, current, &user.username, None, false)
             .await?;
         self.users
             .change_password(&user.id, password, &session.id)
@@ -341,7 +352,7 @@ impl Service {
         username: &str,
         password: &str,
     ) -> Result<()> {
-        self.verify_limited(username, password, username, None)
+        self.verify_limited(username, password, username, None, false)
             .await?;
         self.users.confirm_sign_in(session_id).await?;
         Ok(())
