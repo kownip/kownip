@@ -8,6 +8,7 @@
 //! web UI.
 
 pub mod events;
+mod external;
 mod https_redirect;
 pub mod listener;
 mod login_codes;
@@ -67,6 +68,8 @@ pub struct Deps {
     pub signin: Arc<crate::accounts::signin::SignIn>,
     /// The OpenID Connect clients; always available.
     pub oidc_clients: Arc<crate::accounts::oidc::clients::Clients>,
+    /// Signing in with outside OpenID Connect providers.
+    pub external: Arc<crate::accounts::external::Service>,
     /// The preferences handler.
     pub preferences: Arc<preferences::Handler>,
     /// The catalog store.
@@ -331,6 +334,7 @@ impl Server {
             name: Arc::clone(&deps.server_name),
             version: deps.version.clone(),
             signin: Arc::clone(&deps.signin),
+            external: Arc::clone(&deps.external),
             art: signin_art.clone(),
             attributions: deps.attributions.clone(),
         };
@@ -371,6 +375,7 @@ impl Server {
         passkeys::routes(&mut mux, &deps);
         login_codes::routes(&mut mux, &deps);
         oidc::routes(&mut mux, &deps);
+        external::routes(&mut mux, &deps);
 
         // --- preferences -------------------------------------------------
         api::routes(&mut mux, Arc::clone(&deps.preferences))
@@ -1104,6 +1109,12 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
             app.db.clone(),
             Arc::new(Timestamp::now),
         )),
+        external: Arc::new(crate::accounts::external::Service::new(
+            app.db.clone(),
+            Arc::clone(&app.signin),
+            Arc::clone(&app.users),
+            Arc::new(Timestamp::now),
+        )),
         preferences: Arc::new(crate::accounts::preferences::Handler::new(
             (*app.preferences).clone(),
         )),
@@ -1419,6 +1430,7 @@ struct ServerInfo {
     name: Arc<dyn Fn() -> String + Send + Sync>,
     version: String,
     signin: Arc<crate::accounts::signin::SignIn>,
+    external: Arc<crate::accounts::external::Service>,
     art: Option<Arc<crate::catalog::signin_art::SigninArt>>,
     attributions: Vec<String>,
 }
@@ -1436,15 +1448,24 @@ struct ServerInfoBody {
 #[derive(Serialize)]
 struct SigninInfoBody {
     methods: Vec<&'static str>,
+    /// The outside sign-in buttons, in order.
+    providers: Vec<SigninProviderBody>,
     artwork: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     posters: Option<Vec<String>>,
+}
+
+#[derive(Serialize)]
+struct SigninProviderBody {
+    id: String,
+    label: String,
 }
 
 /// What the sign-in page offers and shows. Posters fall back to the forest
 /// photo when the libraries hold too few.
 async fn signin_info(
     signin: &crate::accounts::signin::SignIn,
+    external: &crate::accounts::external::Service,
     art: Option<&crate::catalog::signin_art::SigninArt>,
 ) -> SigninInfoBody {
     use crate::platform::config::SigninArtwork;
@@ -1457,15 +1478,30 @@ async fn signin_info(
             posters = Some(pick.paths());
         }
     }
+    // The page still loads when the buttons cannot be read.
+    let providers = match external.sign_in_buttons().await {
+        Ok(list) => list
+            .into_iter()
+            .map(|p| SigninProviderBody {
+                id: p.id,
+                label: p.label,
+            })
+            .collect(),
+        Err(e) => {
+            tracing::error!(error = %e, "reading the sign-in providers");
+            Vec::new()
+        }
+    };
     SigninInfoBody {
         methods: signin.methods(),
+        providers,
         artwork: artwork.as_str(),
         posters,
     }
 }
 
 async fn server_info(State(info): State<Arc<ServerInfo>>) -> Response {
-    let signin = signin_info(&info.signin, info.art.as_deref()).await;
+    let signin = signin_info(&info.signin, &info.external, info.art.as_deref()).await;
     api::write_json(
         StatusCode::OK,
         &ServerInfoBody {

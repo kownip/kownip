@@ -198,6 +198,12 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
             db.db().clone(),
             Arc::new(crate::timestamp::Timestamp::now),
         )),
+        external: Arc::new(crate::accounts::external::Service::new(
+            db.db().clone(),
+            Arc::new(crate::accounts::signin::SignIn::fixed(None, None)),
+            Arc::clone(&users),
+            Arc::new(crate::timestamp::Timestamp::now),
+        )),
         db: db.db().clone(),
         users: Arc::clone(&users),
         auth: auth_service,

@@ -27,6 +27,7 @@ mod accounts;
 mod acquisition;
 mod events;
 mod exports;
+mod external;
 mod images;
 mod jobs;
 mod libraries;
@@ -96,6 +97,7 @@ areas! {
     event_stream: events::run,
     exports: exports::run,
     first_setup: accounts::first_setup,
+    outside_sign_in: external::run,
     grabs: acquisition::grabs,
     images: images::run,
     indexers: acquisition::indexers,

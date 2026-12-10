@@ -446,6 +446,43 @@ impl Store {
         Ok(())
     }
 
+    /// Inserts `user` with no password, inside `tx`: a sign-in provider made
+    /// it, and the person signs in through that provider. With
+    /// `approval_requested_at` it waits for an admin (it should be disabled).
+    pub async fn insert_without_password_on(
+        tx: &mut crate::platform::db::Tx,
+        user: &User,
+        approval_requested_at: Option<Timestamp>,
+    ) -> Result<()> {
+        let result = tx
+            .execute(
+                tx.query(
+                    "INSERT INTO users (id, username, display_name, is_admin, disabled, created_at, \
+                     updated_at, email, email_verified, approval_requested_at) \
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                )
+                .bind(user.id.clone())
+                .bind(user.username.clone())
+                .bind(user.display_name.clone())
+                .bind(user.is_admin)
+                .bind(user.disabled)
+                .bind(user.created_at.0)
+                .bind(user.updated_at.0)
+                .bind(user.email.clone())
+                .bind(user.email_verified)
+                .bind(approval_requested_at.map(|t| t.0)),
+            )
+            .await;
+        match result {
+            Err(e) if is_unique_violation(&e) && e.to_string().contains("email") => {
+                Err(Error::EmailTaken)
+            }
+            Err(e) if is_unique_violation(&e) => Err(Error::UsernameTaken),
+            Err(e) => Err(Error::Db(e)),
+            Ok(_) => Ok(()),
+        }
+    }
+
     /// The user with `id`, or [`Error::NotFound`].
     pub async fn user_by_id(&self, id: &str) -> Result<User> {
         self.user_by_id_on(&mut crate::platform::db::DbRef::Db(&self.db), id)
@@ -640,6 +677,15 @@ impl Store {
     /// Sets the disabled flag of `id` and bumps `updated_at`. Only the flag:
     /// [`Service::update`] ends the user's sessions and other sign-ins.
     pub async fn set_disabled(&self, id: &str, disabled: bool) -> Result<()> {
+        if !disabled {
+            // An account that waited for approval is approved when it is
+            // turned on, by any route.
+            self.db
+                .query("UPDATE users SET approval_requested_at = NULL WHERE id = ?")
+                .bind(id.to_string())
+                .execute(&self.db)
+                .await?;
+        }
         self.set_flag(UserFlag::Disabled, id, disabled).await
     }
 
@@ -733,6 +779,26 @@ impl Store {
             .fetch_optional(&self.db)
             .await?;
         Ok(row.is_some())
+    }
+
+    /// The user of session `id` when it is open at `now` (as
+    /// [`Store::session_open`]).
+    pub async fn session_owner(&self, id: &str, now: Timestamp) -> Result<Option<String>> {
+        let row = self
+            .db
+            .query(
+                "SELECT s.user_id FROM auth_sessions s JOIN users u ON u.id = s.user_id \
+                 WHERE s.id = ? AND s.revoked_at IS NULL AND s.expires_at > ? AND u.disabled = ?",
+            )
+            .bind(id.to_string())
+            .bind(now.0)
+            .bind(false)
+            .fetch_optional(&self.db)
+            .await?;
+        Ok(match row {
+            Some(row) => Some(row.get("user_id")?),
+            None => None,
+        })
     }
 
     /// Marks session `id` revoked at `at`. Revoking an already revoked session
@@ -956,6 +1022,11 @@ impl Service {
     /// not disabled.
     pub async fn session_open(&self, id: &str) -> Result<bool> {
         self.store.session_open(id, (self.now)()).await
+    }
+
+    /// The user of session `id` when it is open.
+    pub async fn session_owner(&self, id: &str) -> Result<Option<String>> {
+        self.store.session_owner(id, (self.now)()).await
     }
 
     /// The store, for callers that need a read the service does not offer.

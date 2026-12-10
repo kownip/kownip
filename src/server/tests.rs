@@ -605,6 +605,12 @@ pub(crate) async fn test_deps() -> DepsFixture {
             db.db().clone(),
             Arc::new(Timestamp::now),
         )),
+        external: Arc::new(crate::accounts::external::Service::new(
+            db.db().clone(),
+            Arc::new(crate::accounts::signin::SignIn::fixed(None, None)),
+            Arc::clone(&users),
+            Arc::new(crate::timestamp::Timestamp::now),
+        )),
         playback: Some(playback),
         progress: Some(progress),
         activity: Some(activity),
@@ -836,10 +842,16 @@ fn test_server_logging_to(
     let deps = Deps {
         passkeys: passkeys_service,
         login_codes: login_codes_service,
-        signin,
+        signin: Arc::clone(&signin),
         oidc_clients: Arc::new(crate::accounts::oidc::clients::Clients::new(
             db.db().clone(),
             Arc::new(Timestamp::now),
+        )),
+        external: Arc::new(crate::accounts::external::Service::new(
+            db.db().clone(),
+            Arc::clone(&signin),
+            Arc::clone(&users),
+            Arc::new(crate::timestamp::Timestamp::now),
         )),
         db: db.db().clone(),
         users: Arc::clone(&users),
@@ -2026,9 +2038,10 @@ async fn routes_stay_inside_reserved_prefixes() {
                 || path == "/openapi.yaml"
                 || path == "/openapi.json"
                 || path.starts_with("/.well-known/")
-                || path.starts_with("/oidc/"),
+                || path.starts_with("/oidc/")
+                || path.starts_with("/auth/"),
             "route {route:?} is outside /api/, /video/, /x/, /dav/, /images/, /.well-known/, /oidc/, \
-             /healthz, /metrics and the spec documents"
+             /auth/, /healthz, /metrics and the spec documents"
         );
     }
 }

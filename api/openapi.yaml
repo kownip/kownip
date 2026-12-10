@@ -8690,6 +8690,73 @@ paths:
               schema: { $ref: "#/components/schemas/Error" }
         "429":
           $ref: "#/components/responses/TooManyAttempts"
+  /api/v1/auth/external/{id}/start:
+    post:
+      operationId: startExternalSignIn
+      summary: Start a sign-in with an outside provider
+      description: |
+        For a "Sign in with <label>" button (`signin.providers` of
+        `getServer`). Answers the provider's authorization URL; the page
+        sends the browser there (a top-level navigation, not fetch). Sets the
+        `moss_signin_flow` cookie (HttpOnly, 10 minutes, path
+        `/auth/external/`) that binds the sign-in to this browser. The page
+        must be on `KOWNIP_SERVER_PUBLIC_URL` (`Origin` is checked), because
+        the provider sends the browser back there. One address may start 20
+        sign-ins a minute. The end of the flow is a redirect to the web app,
+        see `externalSignInCallback`.
+      tags: [admin, user]
+      security: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                next:
+                  type: string
+                  description: |
+                    The web app route to open after the sign-in, such as
+                    `/authorize/<interaction id>`. One leading `/`, at most 512
+                    bytes, no `#` or backslash; anything else is `/`.
+      responses:
+        "200":
+          description: Where the browser goes.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [redirect_to]
+                properties:
+                  redirect_to: { type: string }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          description: "`public_url_mismatch`: the page is not on the public URL (`details.public_url` names it), or `forbidden_origin` for a page of another site."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "`signin_provider_off`, or `public_url_required`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429":
+          description: "`rate_limited`, with `Retry-After`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "502":
+          $ref: "#/components/responses/SignInProviderUnreachable"
+        "503":
+          description: "`signin_busy`: 10 000 sign-ins are in progress."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/v1/auth/login-code:
     post:
       operationId: redeemLoginCode
@@ -9355,6 +9422,40 @@ paths:
               schema: { $ref: "#/components/schemas/JWKS" }
         "404":
           $ref: "#/components/responses/NotFound"
+  /auth/external/{provider}/callback:
+    get:
+      operationId: externalSignInCallback
+      summary: The outside provider's answer
+      description: |
+        The redirect URI of a sign-in provider. Not a JSON endpoint: every
+        answer is a 303 to the web app under the public URL, with
+        `Cache-Control: no-store`, and clears the `moss_signin_flow` cookie.
+
+        - A sign-in: `/app/#<next>`, with the session cookie set.
+        - A refused sign-in: `/app/#/login?signin_error=<code>`.
+        - A link: `/app/#/account?linked=<provider id>`, or
+          `/app/#/account?link_error=<code>`.
+
+        Codes: `signin_expired` (unknown, used or expired state, or another
+        browser), `signin_cancelled`, `signin_provider_error`,
+        `signin_invalid_response`, `signin_provider_off`,
+        `signin_unknown_account`, `signin_pending_approval`,
+        `account_disabled`, `link_taken`, `link_session_ended`. Nothing the
+        provider says is shown.
+      tags: [admin, user]
+      security: []
+      parameters:
+        - { name: provider, in: path, required: true, schema: { type: string } }
+        - { name: code, in: query, schema: { type: string } }
+        - { name: state, in: query, schema: { type: string } }
+        - { name: iss, in: query, schema: { type: string } }
+        - { name: error, in: query, schema: { type: string } }
+        - { name: error_description, in: query, schema: { type: string } }
+      responses:
+        "303":
+          description: To the web app.
+          headers:
+            Location: { schema: { type: string } }
   /oidc/authorize:
     get:
       operationId: authorizeGet
@@ -10308,6 +10409,277 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/admin/sign-in-providers:
+    get:
+      operationId: listSignInProviders
+      summary: The outside sign-in providers
+      description: |
+        The OpenID Connect providers people may sign in to kownip with
+        (Pocket ID, Authelia, Authentik, a second moss), in button order.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: Every provider.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/SignInProvider" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: createSignInProvider
+      summary: Add an outside sign-in provider
+      description: |
+        Usually saved off first: the answer's `redirect_uri` goes into the
+        provider's client settings, then the provider is turned on with PUT.
+        Turning on (here or with PUT) needs `KOWNIP_SERVER_PUBLIC_URL`, a
+        client id, a passing test, and a client secret unless the provider
+        takes clients without one (it lists `none` and PKCE `S256`).
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SignInProviderInput" }
+      responses:
+        "201":
+          description: The provider now stored.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SignInProvider" }
+        "400":
+          $ref: "#/components/responses/ProviderFieldInvalid"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: "`provider_label_taken`, `issuer_taken`, or `public_url_required` (turning on without a public URL)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "502":
+          $ref: "#/components/responses/SignInProviderUnreachable"
+  /api/v1/admin/sign-in-providers/{id}:
+    get:
+      operationId: getSignInProvider
+      summary: An outside sign-in provider
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The provider.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SignInProvider" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      operationId: replaceSignInProvider
+      summary: Replace an outside sign-in provider
+      description: |
+        Replaces every field; `client_secret` left out keeps the stored
+        secret. The issuer cannot change while people have linked accounts
+        from it (`issuer_has_links`): the same `sub` at another issuer is
+        another person. Changing the client id keeps the links.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SignInProviderInput" }
+      responses:
+        "200":
+          description: The provider now stored.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SignInProvider" }
+        "400":
+          $ref: "#/components/responses/ProviderFieldInvalid"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "`provider_label_taken`, `issuer_taken`, `issuer_has_links`, or `public_url_required`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "502":
+          $ref: "#/components/responses/SignInProviderUnreachable"
+    delete:
+      operationId: deleteSignInProvider
+      summary: Delete an outside sign-in provider
+      description: |
+        Deletes the provider with every account linked through it and its
+        roles. Refused with `provider_has_dependents` (`details.count`) while
+        someone could then sign in no other way, unless
+        `?dependents=remove`: they keep their account and need a sign-in
+        code. Sign-ins in progress fail.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - name: dependents
+          in: query
+          required: false
+          schema: { type: string, enum: [remove] }
+      responses:
+        "204":
+          description: Deleted.
+        "400":
+          description: "`invalid_dependents`: the value is not `remove`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "`provider_has_dependents`; `details.count` says how many people."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/admin/sign-in-providers/{id}/test:
+    post:
+      operationId: testSignInProvider
+      summary: Test an outside sign-in provider
+      description: |
+        Runs discovery and fetches the signing keys with the stored
+        settings now. Nothing is stored. A failure is 502
+        `signin_provider_unreachable` with `details.class`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: What the provider publishes.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [issuer, authorization_endpoint, token_endpoint, userinfo_endpoint, signing_keys]
+                properties:
+                  issuer: { type: string }
+                  authorization_endpoint: { type: string }
+                  token_endpoint: { type: string }
+                  userinfo_endpoint: { type: [string, "null"] }
+                  signing_keys: { type: integer, description: "How many signing keys the key set holds (at most 20 are kept)." }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "502":
+          $ref: "#/components/responses/SignInProviderUnreachable"
+  /api/v1/admin/sign-in-approvals:
+    get:
+      operationId: listSignInApprovals
+      summary: Accounts waiting for approval
+      description: |
+        Accounts a provider with `unknown_users: pending` made at a first
+        sign-in, oldest first. They are disabled until approved. A provider
+        holds at most 50; past that, new people are refused
+        (`signin_unknown_account`).
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The waiting accounts.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/SignInApproval" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/sign-in-approvals/{user_id}/approve:
+    post:
+      operationId: approveSignIn
+      summary: Approve a waiting account
+      description: |
+        Turns the account on; the person signs in with the provider. Turning
+        the user on through the user routes approves it too.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - { name: user_id, in: path, required: true, schema: { type: string } }
+      responses:
+        "204":
+          description: Approved.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/sign-in-approvals/{user_id}:
+    delete:
+      operationId: refuseSignIn
+      summary: Refuse a waiting account
+      description: Deletes the account, which never signed in, with its link and roles.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - { name: user_id, in: path, required: true, schema: { type: string } }
+      responses:
+        "204":
+          description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /video/{token}/{path}:
     get:
       operationId: getMedia
@@ -10906,6 +11278,21 @@ components:
         `username`, `password` or `display_name`. An invalid email is
         `invalid_email` with the field `email`. Malformed JSON is
         `invalid_json`.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    ProviderFieldInvalid:
+      description: A provider field is invalid (`invalid_provider_field`); `error.details.field` names it and the message says why.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    SignInProviderUnreachable:
+      description: |
+        The provider could not be used (`signin_provider_unreachable`).
+        `error.details.class` is one of `timeout`, `dns`, `tls`, `connect`,
+        `refused_address`, `insecure_http`, `http_status <n>`, `too_large`,
+        `not_json`, `issuer_mismatch`, `no_signing_keys`, `bad_url`. Nothing
+        the provider sent is shown.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -11765,7 +12152,7 @@ components:
         - `invalid_client_field` (400): A client field is invalid; the message names it.
         - `invalid_collection_id` (400): The collection filter is too long.
         - `invalid_cursor` (400): The pagination cursor is malformed.
-        - `invalid_dependents` (400): The `dependents` value is not `keep` or `redownload`.
+        - `invalid_dependents` (400): The `dependents` value is not one the route allows (`keep` or `redownload`; `remove` for a sign-in provider).
         - `invalid_download_client` (400): The download client settings are invalid.
         - `invalid_email` (400): The email address is not valid.
         - `invalid_format` (400): The custom format is invalid.
@@ -11793,6 +12180,7 @@ components:
         - `invalid_preferences` (400): The preferences document is invalid.
         - `invalid_priority` (400): The priority is not one of the allowed values.
         - `invalid_profile` (400): The quality profile is invalid.
+        - `invalid_provider_field` (400): A sign-in provider field is invalid; `details.field` names it and the message says why.
         - `invalid_quality` (400): The quality definition is invalid.
         - `invalid_query` (400): The search query is invalid.
         - `invalid_query_string` (400): The query string is malformed.
@@ -11840,6 +12228,7 @@ components:
         - `online_search_disabled` (403): Online search is turned off for users.
         - `password_signin_off` (403): Password sign-in is off. Sign in with a passkey or a one-time code.
         - `permission_denied` (403): The server may not read the path.
+        - `public_url_mismatch` (403): Outside sign-ins start only from a page on KOWNIP_SERVER_PUBLIC_URL; `details.public_url` names it.
         - `recent_sign_in_required` (403): The action (adding a passkey, creating a user, an access key or a login code, making a user an admin, setting a password, changing or verifying an email, changing a setting that controls access, adding or changing an app or its secrets) needs a sign-in in the last 10 minutes; confirm with POST /api/v1/auth/reauthenticate and retry.
         - `file_not_found` (404): The file does not belong to the item.
         - `no_preference` (404): Nothing is stored for the preference.
@@ -11862,6 +12251,8 @@ components:
         - `history_not_failable` (409): Only a grabbed or imported history row of a download can be marked failed.
         - `indexer_limit_reached` (409): The indexer's grab limit is used up, or it said its download limit is reached; `details.until` says when it frees up.
         - `indexer_name_taken` (409): Another indexer has that name.
+        - `issuer_has_links` (409): People have linked accounts from the issuer, so it cannot change; add a new provider instead.
+        - `issuer_taken` (409): Another sign-in provider uses the issuer.
         - `job_inactive` (409): The task's job was canceled or failed.
         - `last_admin` (409): The change would leave no enabled administrator.
         - `last_sign_in_method` (409): The change would leave the account with no way to sign in.
@@ -11884,11 +12275,15 @@ components:
         - `pause_unsupported` (409): The download client cannot pause or resume the download, or it was deleted.
         - `path_mapping_taken` (409): Another mapping has that host and remote folder.
         - `profile_name_taken` (409): Another profile has that name.
+        - `provider_has_dependents` (409): People can sign in only with this provider; `details.count` says how many. Retry with `?dependents=remove`.
+        - `provider_label_taken` (409): Another sign-in provider has the label.
+        - `public_url_required` (409): Outside sign-in needs KOWNIP_SERVER_PUBLIC_URL: the provider sends people back to it.
         - `request_exists` (409): The film already has an open request in that library; `details.request_id` names it.
         - `request_state` (409): The request is not in a state that allows this.
         - `role_name_taken` (409): Another role has that name.
         - `role_restricts_client` (409): The role is the last one an app lets sign in; remove it from the app first.
         - `reauthentication_required` (409): The app asked the user to sign in again; sign in and retry.
+        - `signin_provider_off` (409): The sign-in provider is turned off.
         - `too_many_secrets` (409): The client keeps the most secrets allowed.
         - `username_taken` (409): Another user has that username.
         - `user_in_room` (409): The user is already in a Lounge Room.
@@ -11907,8 +12302,10 @@ components:
         - `download_client_error` (502): The download client failed or could not be reached.
         - `indexer_error` (502): The indexer failed or could not be reached.
         - `provider_error` (502): No metadata provider answered.
+        - `signin_provider_unreachable` (502): The sign-in provider could not be used; `details.class` says why.
         - `no_providers` (503): No metadata provider is configured.
         - `preparing` (503): The file is being prepared for its first play; retry after Retry-After.
+        - `signin_busy` (503): Too many outside sign-ins are in progress; retry in a minute.
         - `source_unavailable` (503): The file streams from a download source that is not available now; `details.reason` says why.
         - `transcode_busy` (503): Transcoding is at capacity.
         - `unhealthy` (503): The database is unreachable.
@@ -11949,6 +12346,7 @@ components:
         - invalid_preferences
         - invalid_priority
         - invalid_profile
+        - invalid_provider_field
         - invalid_quality
         - invalid_query
         - invalid_query_string
@@ -11996,6 +12394,7 @@ components:
         - online_search_disabled
         - password_signin_off
         - permission_denied
+        - public_url_mismatch
         - recent_sign_in_required
         - file_not_found
         - no_preference
@@ -12018,6 +12417,8 @@ components:
         - history_not_failable
         - indexer_limit_reached
         - indexer_name_taken
+        - issuer_has_links
+        - issuer_taken
         - job_inactive
         - last_admin
         - last_sign_in_method
@@ -12040,11 +12441,15 @@ components:
         - pause_unsupported
         - path_mapping_taken
         - profile_name_taken
+        - provider_has_dependents
+        - provider_label_taken
+        - public_url_required
         - request_exists
         - request_state
         - role_name_taken
         - role_restricts_client
         - reauthentication_required
+        - signin_provider_off
         - too_many_secrets
         - username_taken
         - user_in_room
@@ -12063,8 +12468,10 @@ components:
         - download_client_error
         - indexer_error
         - provider_error
+        - signin_provider_unreachable
         - no_providers
         - preparing
+        - signin_busy
         - source_unavailable
         - transcode_busy
         - unhealthy
@@ -14582,11 +14989,94 @@ components:
           type: array
           items: { type: string }
           description: Data licence lines a client shows on its about page, for example the IntroDB ODbL line while `KOWNIP_SEGMENTS_INTRODB` is on. Empty when no such data is used.
+    SignInProvider:
+      type: object
+      description: |
+        An outside OpenID Connect provider people sign in to kownip with.
+        The client secret is never returned; `client_secret_set` says
+        whether one is stored.
+      required: [id, label, enabled, issuer, client_id, client_secret_set, scopes, unknown_users,
+                 role_ids, allow_http, ca_cert, redirect_uri, link_count, pending_count, status,
+                 position, created_at, updated_at]
+      properties:
+        id: { type: string }
+        label: { type: string, description: "The button text: \"Sign in with <label>\"." }
+        enabled: { type: boolean }
+        issuer: { type: string, description: "Exactly the issuer discovery names." }
+        client_id: { type: string }
+        client_secret_set: { type: boolean }
+        scopes: { type: string, description: "Space separated; always holds `openid`." }
+        unknown_users:
+          type: string
+          enum: [refuse, pending, create]
+          description: |
+            What someone gets whose outside account no kownip account uses:
+            `refuse` (they link an account they have), `pending` (a locked
+            account waits for an admin; at most 50 per provider), `create`
+            (an account at once). No account is ever matched by email.
+        role_ids: { type: array, items: { type: string }, description: "Roles of the accounts this provider makes." }
+        allow_http: { type: boolean, description: "Plain http to the issuer's own host, only on a home-network address." }
+        ca_cert: { type: [string, "null"], description: "Extra trusted CA certificates, PEM." }
+        redirect_uri:
+          type: [string, "null"]
+          description: "`<public URL>/auth/external/<id>/callback`, to copy into the provider's client settings. Null while the public URL is unset."
+        link_count: { type: integer, description: "Outside accounts linked through the provider." }
+        pending_count: { type: integer, description: "Accounts it made that wait for approval." }
+        status:
+          type: object
+          required: [checked_at, error]
+          properties:
+            checked_at: { type: [string, "null"], format: date-time }
+            error: { type: [string, "null"], description: "The class of the last failed fetch (see `signin_provider_unreachable`); null after a success." }
+        position: { type: integer, description: "The button order." }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    SignInProviderInput:
+      type: object
+      description: |
+        A provider to store. `client_secret` is write-only: left out keeps
+        the stored value, an empty string clears it.
+      required: [label, issuer]
+      properties:
+        label: { type: string, minLength: 1, maxLength: 40 }
+        enabled: { type: boolean, default: false }
+        issuer: { type: string, description: "An absolute https URL (http only with `allow_http`, on a home-network address), no query, fragment or user info." }
+        client_id: { type: string, maxLength: 255 }
+        client_secret: { type: string }
+        scopes: { type: string, default: "openid profile email" }
+        unknown_users: { type: string, enum: [refuse, pending, create], default: refuse }
+        role_ids: { type: array, items: { type: string } }
+        allow_http: { type: boolean, default: false }
+        ca_cert: { type: [string, "null"] }
+        position: { type: integer, minimum: 0 }
+    SignInApproval:
+      type: object
+      required: [user_id, username, display_name, email, provider_id, provider_label, requested_at]
+      properties:
+        user_id: { type: string }
+        username: { type: string }
+        display_name: { type: string }
+        email: { type: [string, "null"], description: "A verified email from the provider that no other user has." }
+        provider_id: { type: string }
+        provider_label: { type: string }
+        requested_at: { type: string, format: date-time }
     SigninInfo:
       type: object
       description: What the sign-in page offers and shows.
-      required: [methods, artwork]
+      required: [methods, providers, artwork]
       properties:
+        providers:
+          type: array
+          description: |
+            The "Sign in with ..." buttons, in order: the enabled outside
+            sign-in providers. Empty while `KOWNIP_SERVER_PUBLIC_URL` is
+            unset. A button calls `startExternalSignIn`.
+          items:
+            type: object
+            required: [id, label]
+            properties:
+              id: { type: string }
+              label: { type: string }
         methods:
           type: array
           description: |

@@ -24,6 +24,8 @@ DELETE /api/v1/admin/remote-path-mappings/{id} admin
 DELETE /api/v1/admin/roles/{id} admin
 DELETE /api/v1/admin/segments/files/{id}/{kind} admin
 DELETE /api/v1/admin/series/{id} admin
+DELETE /api/v1/admin/sign-in-approvals/{user_id} admin
+DELETE /api/v1/admin/sign-in-providers/{id} admin
 DELETE /api/v1/admin/users/{id}/passkeys/{passkey_id} admin
 DELETE /api/v1/auth/password user
 DELETE /api/v1/items/{id}/progress user
@@ -96,6 +98,9 @@ GET /api/v1/admin/series/{id}/history admin
 GET /api/v1/admin/series/{id}/monitoring admin
 GET /api/v1/admin/series/{id}/settings admin
 GET /api/v1/admin/server/tls admin
+GET /api/v1/admin/sign-in-approvals admin
+GET /api/v1/admin/sign-in-providers admin
+GET /api/v1/admin/sign-in-providers/{id} admin
 GET /api/v1/admin/streams admin
 GET /api/v1/admin/tags admin
 GET /api/v1/admin/transcode/hardware admin
@@ -158,6 +163,7 @@ GET /api/v1/titles user
 GET /api/v1/titles/{id}/acquisition user
 GET /app public
 GET /app/ public
+GET /auth/external/{provider}/callback public
 GET /healthz public
 GET /images/episodes/{id}/still user
 GET /images/episodes/{id}/thumb user
@@ -234,8 +240,12 @@ POST /api/v1/admin/segments/files/{id}/resolve admin
 POST /api/v1/admin/segments/files/{id}/{kind}/lock admin
 POST /api/v1/admin/series/{id}/monitoring admin
 POST /api/v1/admin/series/{id}/search admin
+POST /api/v1/admin/sign-in-approvals/{user_id}/approve admin
+POST /api/v1/admin/sign-in-providers admin
+POST /api/v1/admin/sign-in-providers/{id}/test admin
 POST /api/v1/admin/users admin
 POST /api/v1/admin/users/{id}/login-codes admin
+POST /api/v1/auth/external/{id}/start public
 POST /api/v1/auth/login public
 POST /api/v1/auth/login-code public
 POST /api/v1/auth/logout public
@@ -286,6 +296,7 @@ PUT /api/v1/admin/remote-path-mappings/{id} admin
 PUT /api/v1/admin/segments/files/{id}/{kind} admin
 PUT /api/v1/admin/segments/scope/libraries/{id} admin
 PUT /api/v1/admin/segments/scope/series/{id} admin
+PUT /api/v1/admin/sign-in-providers/{id} admin
 PUT /api/v1/admin/users/{id}/roles admin
 PUT /api/v1/items/{id}/progress user
 PUT /api/v1/me/preferences/{key} user
