@@ -138,6 +138,8 @@ codes! {
     NotFound = "not_found", NOT_FOUND, "The resource does not exist; `details` names it.";
     PathNotFound = "path_not_found", NOT_FOUND, "The directory does not exist.";
     UnknownPreference = "unknown_preference", NOT_FOUND, "No preference has that name.";
+    // 408
+    BodyTimeout = "body_timeout", REQUEST_TIMEOUT, "The request body did not arrive in time.";
     // 409
     AlreadyRunning = "already_running", CONFLICT, "The same job is already running.";
     AlreadySetUp = "already_set_up", CONFLICT, "An administrator already exists.";

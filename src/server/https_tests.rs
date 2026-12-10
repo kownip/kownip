@@ -1640,6 +1640,7 @@ async fn a_public_request_body_has_a_total_deadline() {
     let mut io = request_in_memory(router, &head).await;
     let begun = tokio::time::Instant::now();
     // A byte every 8 s: well inside the frame limit, never done.
+    let mut seen = Vec::new();
     loop {
         if io.write_all(b" ").await.is_err() {
             break;
@@ -1647,7 +1648,8 @@ async fn a_public_request_body_has_a_total_deadline() {
         let mut chunk = [0; 512];
         match tokio::time::timeout(Duration::from_secs(8), io.read(&mut chunk)).await {
             Ok(Ok(0)) | Ok(Err(_)) => break,
-            Ok(Ok(_)) | Err(_) => {}
+            Ok(Ok(n)) => seen.extend_from_slice(&chunk[..n]),
+            Err(_) => {}
         }
         assert!(
             begun.elapsed() < Duration::from_secs(60),
@@ -1655,6 +1657,9 @@ async fn a_public_request_body_has_a_total_deadline() {
         );
     }
     assert_at_limit(begun.elapsed(), crate::platform::api::routes::PUBLIC_BODY);
+    let seen = String::from_utf8_lossy(&seen);
+    assert!(seen.starts_with("HTTP/1.1 408"), "{seen}");
+    assert!(seen.contains(r#""code":"body_timeout""#), "{seen}");
     tokio::time::resume();
     env.app.close().await.expect("close");
 }

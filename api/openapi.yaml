@@ -11847,6 +11847,7 @@ components:
         - `not_found` (404): The resource does not exist; `details` names it.
         - `path_not_found` (404): The directory does not exist.
         - `unknown_preference` (404): No preference has that name.
+        - `body_timeout` (408): The request body did not arrive in time.
         - `already_running` (409): The same job is already running.
         - `already_set_up` (409): An administrator already exists.
         - `client_has_dependents` (409): Library files stream from the download client; choose `dependents=keep` or `dependents=redownload`. `details` has the counts.
@@ -12002,6 +12003,7 @@ components:
         - not_found
         - path_not_found
         - unknown_preference
+        - body_timeout
         - already_running
         - already_set_up
         - client_has_dependents
