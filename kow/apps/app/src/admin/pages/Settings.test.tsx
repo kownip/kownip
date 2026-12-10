@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router'
 import { PagesMount } from '../testMount'
 import { adminPath } from '../router'
 import { ToastProvider } from '@kow/shared'
+import { cancelConfirm, confirmItsMe, withRecentSignInCheck } from '../testRecentSignIn'
 
 afterEach(() => {
   cleanup()
@@ -752,4 +753,33 @@ test('a failed stills usage shows an error with a retry and the settings still s
   ok = true
   fireEvent.click(screen.getByRole('button', { name: /retry/i }))
   expect(await screen.findByText('Full-size episode stills use 1.2 GB in 3,400 files.')).toBeTruthy()
+})
+
+test("trusted proxies after an old sign-in: Confirm it's you saves them; Cancel keeps the typed list and shows no error", async () => {
+  localStorage.setItem('kow.settings.advanced', '1')
+  items.push(proxies())
+  const patched: unknown[] = []
+  mount((_url, init) => {
+    if (init?.method === 'PATCH') {
+      patched.push(JSON.parse(String(init.body)))
+      items[items.length - 1] = proxies({ value: '127.0.0.0/8, ::1, 10.0.3.100', source: 'file' })
+    }
+    return json({ items })
+  })
+  const check = withRecentSignInCheck(globalThis.fetch as (url: string, init?: RequestInit) => Promise<Response>,
+    (method, _path, body) => method === 'PATCH' && 'KOWNIP_SERVER_TRUSTED_PROXIES' in (body as object))
+  vi.stubGlobal('fetch', check.fetch)
+  const section = (await screen.findByRole('heading', { name: 'Proxy' })).closest('section')!
+  const field = within(section).getByRole('textbox', { name: 'Trusted Proxies' }) as HTMLTextAreaElement
+  fireEvent.change(field, { target: { value: '127.0.0.0/8\n::1\n10.0.3.100' } })
+  fireEvent.blur(field)
+  await cancelConfirm()
+  expect(field.value).toBe('127.0.0.0/8\n::1\n10.0.3.100')
+  expect(within(section).queryByRole('alert')).toBeNull()
+  expect(patched).toEqual([])
+
+  fireEvent.blur(field)
+  await confirmItsMe()
+  await waitFor(() => expect(patched).toEqual([{ KOWNIP_SERVER_TRUSTED_PROXIES: '127.0.0.0/8, ::1, 10.0.3.100' }]))
+  expect(check.state.guardedCalls).toHaveLength(3)
 })

@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router'
 import { AuthProvider } from '@kow/shared'
 import { PagesMount } from '../testMount'
 import { adminPath } from '../router'
+import { cancelConfirm, confirmItsMe, withRecentSignInCheck } from '../testRecentSignIn'
 
 interface Key { id: string; name: string; user_id: string; username: string; created_at: string; last_used_at: string | null; revoked_at: string | null }
 interface Setting { key: string; type: string; value?: string | number; minimum?: number; default?: string | number; source: string; writable: boolean; restart_required: boolean; description: string; options?: string[] }
@@ -459,4 +460,64 @@ test('a mount that recovered still shows its last error', async () => {
   mountStatus = { state: 'mounted', path: '/Users/ada/kownip', since, error: null, note: null, last_error: 'the folder did not answer', last_error_at: since }
   renderAt('/apps/mount')
   expect(await screen.findByText(/Last error, 5 min ago: The folder did not answer\./)).toBeTruthy()
+})
+
+/* Changes that need a recent sign-in */
+
+/** Puts the recent-sign-in check in front of the fake server, for new keys and the .strm base URL and key. */
+function oldSignIn() {
+  const check = withRecentSignInCheck(globalThis.fetch as (url: string, init?: RequestInit) => Promise<Response>, (method, path, body) =>
+    (method === 'POST' && path === '/api/v1/admin/access-keys')
+    || (method === 'PATCH' && path === '/api/v1/admin/config' && ['KOWNIP_EXPORT_STRM_BASE_URL', 'KOWNIP_EXPORT_STRM_KEY'].some((k) => k in (body as object))))
+  vi.stubGlobal('fetch', check.fetch)
+  return check.state
+}
+
+async function fillNewKey() {
+  const form = await openCreate()
+  await waitFor(() => expect(within(form).getByRole('option', { name: 'Ada (ada)' })).toBeTruthy())
+  fireEvent.change(within(form).getByLabelText('Name'), { target: { value: 'Infuse' } })
+  fireEvent.change(within(form).getByLabelText('User'), { target: { value: 'u-ada' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Make key' }))
+  return form
+}
+
+test("a new key after an old sign-in: Confirm it's you, then the same request again and the secret", async () => {
+  const state = oldSignIn()
+  await fillNewKey()
+  await confirmItsMe()
+  const dialog = await screen.findByRole('alertdialog')
+  expect(within(dialog).getByLabelText('Secret').textContent).toBe('ksk_secret-shown-once')
+  expect(state.guardedCalls).toEqual(['POST /api/v1/admin/access-keys', 'POST /api/v1/admin/access-keys'])
+  // The refused request never reaches the fake server behind the check; the one sent again does, with the same body.
+  expect(sent('POST /api/v1/admin/access-keys').map((c) => c.body)).toEqual([{ name: 'Infuse', user_id: 'u-ada' }])
+})
+
+test('a new key after an old sign-in, then Cancel: the form keeps its values and shows no error', async () => {
+  const state = oldSignIn()
+  const form = await fillNewKey()
+  await cancelConfirm()
+  expect(within(form).getByLabelText('Name')).toHaveValue('Infuse')
+  expect(within(form).getByLabelText('User')).toHaveValue('u-ada')
+  expect(within(form).queryByRole('alert')).toBeNull()
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Make key' })).toBeEnabled()
+  expect(state.guardedCalls).toHaveLength(1)
+})
+
+test("the .strm base URL after an old sign-in: Confirm it's you saves it; Cancel keeps the typed text", async () => {
+  const state = oldSignIn()
+  renderAt('/apps/strm')
+  const input = within(await screen.findByText('Base URL', { selector: '.kow-set-name' }).then((n) => n.closest('li')!)).getByRole('textbox')
+  fireEvent.change(input, { target: { value: 'https://strm.example.com' } })
+  fireEvent.blur(input)
+  await cancelConfirm()
+  expect(input).toHaveValue('https://strm.example.com')
+  expect(within(rowNamed('Base URL')).queryByRole('alert')).toBeNull()
+
+  fireEvent.keyDown(input, { key: 'Enter' })
+  fireEvent.blur(input)
+  await confirmItsMe()
+  expect(await within(rowNamed('Base URL')).findByText('Saved')).toBeTruthy()
+  expect(state.guardedCalls).toHaveLength(3)
 })
