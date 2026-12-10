@@ -33,9 +33,13 @@
 # and prints the call, the inherent methods found and their visibility.
 #
 # It fails closed: a `mod x;` whose file is missing is an error unless a
-# platform `cfg` guards it. Trait impls inside `macro_rules!` bodies name
-# metavariables that cannot be resolved: one whose method calls a method of
-# its own name fails, the others are listed on stderr as not checked.
+# platform `cfg` guards it, and so is an impl whose type is a workspace path
+# (`crate::..`, `moss_x::..`) that does not resolve. Items in const and static
+# initializers are walked like fn bodies. Trait impls in `macro_rules!` bodies
+# and in macro calls are not resolved: one whose method calls a method of its
+# own name fails, the others are listed on stderr as not checked. A qualified
+# call through a trait that does not resolve (one outside the workspace) is
+# listed on stderr too.
 #
 # Types from outside the workspace (std, vod, ..) and blanket impls over a
 # generic parameter are skipped: their inherent methods are not in the tree.
@@ -413,15 +417,30 @@ class FileParser:
             elif word == "macro_rules":
                 j = q + 3
                 if self.is_p(j, "{") or self.is_p(j, "(") or self.is_p(j, "["):
-                    self.macro_impls(j + 1, self.match[j], self.t(q + 2))
+                    self.macro_impls(j + 1, self.match[j], f"macro_rules! {self.t(q + 2)}")
                     k = self.match[j] + 1
                 else:
                     k = j
-            elif word in ("const", "static") or (q > k and word is None):
+            elif word in ("const", "static"):
+                # The initializer may hold items (`const _: () = { impl .. };`):
+                # walk its blocks the way fn bodies are walked.
+                e = self.skip_to_semi(q, end)
+                j = q + 1
+                while j < e - 1:
+                    if self.is_p(j, "{"):
+                        self.items(j + 1, self.match[j], modpath, dirpath, block=True)
+                        j = self.match[j]
+                    elif self.is_p(j, "(") or self.is_p(j, "["):
+                        self.items(j + 1, self.match[j], modpath, dirpath, block=True)
+                        j = self.match[j]
+                    j += 1
+                k = e
+            elif q > k and word is None:
                 k = self.skip_to_semi(q, end)
             elif self.is_id(q) and self.is_p(q + 1, "!") and (
                 self.is_p(q + 2, "{") or self.is_p(q + 2, "(") or self.is_p(q + 2, "[")
             ):
+                self.macro_impls(q + 3, self.match[q + 2], f"the {self.t(q)}! call")
                 k = self.match[q + 2] + 1
             elif block and (self.is_p(q, "{") or self.is_p(q, "(") or self.is_p(q, "[")):
                 e = self.match[q]
@@ -434,8 +453,9 @@ class FileParser:
                 k = q + 1
 
     def macro_impls(self, k, end, macro):
-        """Records the trait impls in a macro_rules! body. Their types are
-        metavariables, so they cannot be resolved: a method that calls a method
+        """Records the trait impls in a macro_rules! body or a macro call's
+        tokens. Their types may be metavariables or the macro's own output, so
+        they are not resolved: a method that calls a method
         of its own name (`self.n(..)`, `X::n`) is a finding, the rest are
         listed as not checked."""
         def name_at(i):
@@ -608,6 +628,8 @@ class FileParser:
                     out.append((name, vis, line, None))
                     k = j + 1
             elif self.is_id(q) and self.is_p(q + 1, "!"):
+                if q + 2 in self.match:
+                    self.macro_impls(q + 3, self.match[q + 2], f"the {self.t(q)}! call")
                 k = self.match[q + 2] + 1 if q + 2 in self.match else q + 2
             else:
                 k = self.skip_to_semi(q, end)
@@ -635,6 +657,7 @@ class FileParser:
 # ---------------------------------------------------------------- crates
 
 EXTERN = {}  # package dir -> {extern name: lib crate id} (its dependencies and its own lib)
+OUTSIDE = {}  # package dir -> extern names of its dependencies outside the workspace, and std
 PKG_OF = {}  # crate id -> package dir
 ROOTS = []  # (crate id, root file)
 
@@ -682,6 +705,7 @@ for pkg in packages:
     pname = package_name(pkg)
     name = pname.replace("-", "_")
     ext = {}
+    outside = {"std", "core", "alloc"}
     if name in LIB_OF_PACKAGE.values():
         ext[name] = name  # bins, tests, benches and examples name their own lib
     for key, dep in toml_deps(open(os.path.join(pkg, "Cargo.toml")).read(), DEP_TABLE.match).items():
@@ -691,7 +715,10 @@ for pkg in packages:
         package = package or key
         if package in LIB_OF_PACKAGE:
             ext[key.replace("-", "_")] = LIB_OF_PACKAGE[package]
+        else:
+            outside.add(key.replace("-", "_"))
     EXTERN[pkg] = ext
+    OUTSIDE[pkg] = outside
     lib = os.path.normpath(os.path.join(pkg, "src", "lib.rs"))
     if os.path.exists(lib):
         ROOTS.append((name, lib))
@@ -767,6 +794,8 @@ def resolve(crate, path, segs, depth=0):
         ext = EXTERN[PKG_OF[crate]]
         if cur is None and first in ext and ext[first] != crate:
             cur = ("mod", ext[first], ())
+        if cur is None and first in OUTSIDE[PKG_OF[crate]]:
+            return ("extern", first)  # a type of a crate outside the workspace
     for s in rest:
         if cur is None or cur[0] != "mod":
             return None
@@ -887,6 +916,13 @@ checked = 0
 for imp in TRAIT_IMPLS:
     ident = resolve(imp["crate"], imp["mod"], imp["type"])
     if not ident or ident[0] != "item":
+        first = imp["type"][0]
+        if ident is None and (first in ("crate", "self", "super") or first in EXTERN[PKG_OF[imp["crate"]]]):
+            # A path into the workspace that does not resolve: the parser
+            # missed something, and this impl would go unchecked.
+            ERRORS.append(f"{imp['parser'].file}:{imp['line']}: `impl {'::'.join(imp['trait'])} for "
+                          f"{'::'.join(imp['type'])}`: the type names a workspace path that does not "
+                          f"resolve, so the impl cannot be checked")
         continue
     trait_ident = resolve(imp["crate"], imp["mod"], imp["trait"])
     p = imp["parser"]
@@ -918,7 +954,14 @@ for imp in TRAIT_IMPLS:
                     continue
                 if qtrait is not None:
                     checked += 1
-                    if trait_ident is not None and resolve(imp["crate"], imp["mod"], qtrait) == trait_ident:
+                    qident = resolve(imp["crate"], imp["mod"], qtrait)
+                    if qident is None or trait_ident is None:
+                        # Outside the workspace (or not resolved): not a
+                        # cross-crate question, but say it was not checked.
+                        print(f"cross-crate recursion: note: not checked (trait not resolved): "
+                              f"{p.file}:{line}: `<{'::'.join(qty)} as {'::'.join(qtrait)}>::{name}` "
+                              f"in `impl {trait} for {ty}`", file=sys.stderr)
+                    elif qident == trait_ident:
                         findings.append(f"{p.file}:{line}: in `impl {trait} for {ty}`, `fn {name}` calls "
                                         f"`<{'::'.join(qty)} as {'::'.join(qtrait)}>::{name}`: this same "
                                         f"trait method (unbounded recursion)")
@@ -937,9 +980,9 @@ for imp in TRAIT_IMPLS:
                             f"not visible from {imp['crate']}")
 
 for m in MACRO_IMPLS:
-    where = f"{m['file']}:{m['line']}: `impl {m['header']}` in macro_rules! {m['macro']}"
+    where = f"{m['file']}:{m['line']}: `impl {m['header']}` in {m['macro']}"
     if m["forwards"]:
-        findings.append(f"{where}: its types are metavariables, so a call of a method of the same name "
+        findings.append(f"{where}: macro-generated, so a call of a method of the same name "
                         f"({', '.join(m['forwards'])}) cannot be resolved; call the inherent method by "
                         f"a path the check can follow, or name the trait")
     else:
