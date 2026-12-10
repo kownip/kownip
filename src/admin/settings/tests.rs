@@ -781,7 +781,7 @@ fn find_setting(items: &[Value], key: &str) -> Option<Value> {
 
 #[tokio::test]
 async fn the_mount_folder_is_stored_canonical() {
-    let key = crate::export::nfs::PATH_KEY;
+    let key = crate::platform::config::nfs::PATH_KEY;
     let base = TempDir::new();
     let real = base.join("real");
     std::fs::create_dir_all(format!("{real}/sub")).unwrap();

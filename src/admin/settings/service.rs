@@ -151,7 +151,7 @@ pub struct HardwareSettings {
 
 /// Checks the settings of one feature that a patch would put in effect, before
 /// anything is stored. [`crate::export::strm::Export`],
-/// [`crate::export::nfs::Nfs`] and [`crate::platform::tls::Tls`] implement it.
+/// [`crate::platform::config::nfs::Nfs`] and [`crate::platform::tls::Tls`] implement it.
 pub trait SettingsCheck: Send + Sync {
     /// Whether a change to `key` needs this check.
     fn covers(&self, key: &str) -> bool;
@@ -318,7 +318,8 @@ impl Service {
                     .map_err(|reason| Failure::Api(invalid_value(MEDIA_DIR_KEY, &reason)))?;
                 change.value = Some(SettingValue::Text(resolved));
             }
-            if (setting.key == EXPORT_DIR_KEY || setting.key == crate::export::nfs::PATH_KEY)
+            if (setting.key == EXPORT_DIR_KEY
+                || setting.key == crate::platform::config::nfs::PATH_KEY)
                 && !change.remove
             {
                 // Stored canonical, so the folder the checks see is the one
@@ -524,10 +525,10 @@ impl Service {
                 applier.set_search_setting(r.key(), &r.value)
             }
             "KOWNIP_EXPORT_WEBDAV_ENABLED" => applier.set_webdav_enabled(r.value.text() == "true"),
-            crate::export::nfs::ENABLED_KEY
-            | crate::export::nfs::PORT_KEY
-            | crate::export::nfs::MOUNT_KEY_KEY
-            | crate::export::nfs::PATH_KEY => applier.set_nfs_setting(r.key(), &r.value),
+            crate::platform::config::nfs::ENABLED_KEY
+            | crate::platform::config::nfs::PORT_KEY
+            | crate::platform::config::nfs::MOUNT_KEY_KEY
+            | crate::platform::config::nfs::PATH_KEY => applier.set_nfs_setting(r.key(), &r.value),
             key if key.starts_with(EXPORT_PREFIX) => applier.set_export_setting(key, &r.value),
             _ => {}
         }

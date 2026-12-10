@@ -6,6 +6,7 @@ use http::Method;
 use serde_json::{json, Value};
 
 use crate::export::nfs;
+use crate::platform::config::nfs::{DEFAULT_PORT, ENABLED_KEY, MOUNT_KEY_KEY, PATH_KEY, PORT_KEY};
 use crate::platform::schedules::MountState;
 
 use super::app_tests::{new_env, str_at};
@@ -43,22 +44,22 @@ async fn the_export_needs_a_key_and_listens_when_turned_on() {
         .await;
     let status = listener(&body);
     assert_eq!(status["listening"], json!(false), "{status}");
-    assert_eq!(status["port"], json!(nfs::DEFAULT_PORT), "{status}");
+    assert_eq!(status["port"], json!(DEFAULT_PORT), "{status}");
     assert_eq!(status["error"], Value::Null, "{status}");
 
     // On without a key, or with a key that does not exist: refused, and
     // nothing stored.
     for patch in [
-        json!({nfs::ENABLED_KEY: "true"}),
-        json!({nfs::ENABLED_KEY: "true", nfs::MOUNT_KEY_KEY: "no-such-key"}),
-        json!({nfs::MOUNT_KEY_KEY: "no-such-key"}),
+        json!({ENABLED_KEY: "true"}),
+        json!({ENABLED_KEY: "true", MOUNT_KEY_KEY: "no-such-key"}),
+        json!({MOUNT_KEY_KEY: "no-such-key"}),
     ] {
         let (status, body, _) = env.call(Method::PATCH, CONFIG, Some(patch.clone())).await;
         assert_eq!(status, 400, "{patch} -> {body}");
         assert_eq!(str_at(&body, &["error", "code"]), "invalid_value", "{body}");
         assert_eq!(
             str_at(&body, &["error", "details", "key"]),
-            nfs::MOUNT_KEY_KEY,
+            MOUNT_KEY_KEY,
             "{patch} -> {body}"
         );
     }
@@ -80,9 +81,9 @@ async fn the_export_needs_a_key_and_listens_when_turned_on() {
             Method::PATCH,
             CONFIG,
             Some(json!({
-                nfs::MOUNT_KEY_KEY: key,
-                nfs::PORT_KEY: port,
-                nfs::ENABLED_KEY: "true",
+                MOUNT_KEY_KEY: key,
+                PORT_KEY: port,
+                ENABLED_KEY: "true",
             })),
         )
         .await;
@@ -111,11 +112,7 @@ async fn the_export_needs_a_key_and_listens_when_turned_on() {
     );
 
     let (status, body, _) = env
-        .call(
-            Method::PATCH,
-            CONFIG,
-            Some(json!({nfs::ENABLED_KEY: "false"})),
-        )
+        .call(Method::PATCH, CONFIG, Some(json!({ENABLED_KEY: "false"})))
         .await;
     assert_eq!(status, 200, "{body}");
     env.app.nfs.apply().await;
@@ -136,12 +133,7 @@ fn spec_documents_the_nfs_export() {
         &spec,
         &["components", "schemas", "ConfigPatch", "properties"],
     );
-    for key in [
-        nfs::ENABLED_KEY,
-        nfs::PORT_KEY,
-        nfs::MOUNT_KEY_KEY,
-        nfs::PATH_KEY,
-    ] {
+    for key in [ENABLED_KEY, PORT_KEY, MOUNT_KEY_KEY, PATH_KEY] {
         assert!(patch.contains(&key.to_string()), "ConfigPatch has no {key}");
         let writable = crate::platform::config::settings::settings()
             .into_iter()

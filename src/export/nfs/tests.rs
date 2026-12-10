@@ -22,7 +22,7 @@ use nfsserve::vfs::NFSFileSystem;
 use tokio::io::{AsyncRead, AsyncSeek, ReadBuf};
 
 use super::ids::ROOT;
-use super::{Fs, Nfs, Settings, Shared, ENABLED_KEY, MOUNT_KEY_KEY, PATH_KEY, PORT_KEY};
+use super::{Fs, Nfs, Settings, Shared};
 use crate::catalog::{self, Store};
 use crate::export::fstree::Tree;
 use crate::export::keys::{self, Credential, Keys, MacKey};
@@ -30,6 +30,7 @@ use crate::export::localmount::fuseops::{FuseOps, MAX_READ, ROOT_INO};
 use crate::export::localmount::tests::{Fake, FUSE_NEEDS};
 use crate::export::localmount::{MountBackend, Supervisor};
 use crate::export::{tree, Exports};
+use crate::platform::config::nfs::{ENABLED_KEY, MOUNT_KEY_KEY, PATH_KEY, PORT_KEY};
 use crate::platform::config::SettingValue;
 use crate::platform::db::dbtest::TestDb;
 use crate::platform::identity;
@@ -983,7 +984,7 @@ fn free_port() -> u16 {
 #[test]
 fn settings_read_the_port_as_an_integer() {
     let mut s = Settings::default();
-    assert_eq!(s.port, super::DEFAULT_PORT);
+    assert_eq!(s.port, crate::platform::config::nfs::DEFAULT_PORT);
     assert!(s.set(PORT_KEY, &SettingValue::Integer(2049)));
     assert!(s.set(ENABLED_KEY, &text("true")));
     assert!(s.set(MOUNT_KEY_KEY, &text(" key-1 ")));

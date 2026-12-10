@@ -5,6 +5,7 @@
 //! so tests can present an exact environment without mutating the process's;
 //! [`load`] is the real entry point.
 
+pub mod nfs;
 pub mod publicurl;
 pub mod settings;
 
@@ -517,7 +518,7 @@ impl Default for Config {
             export_strm_files: String::new(),
             export_webdav_enabled: false,
             export_nfs_enabled: false,
-            export_nfs_port: crate::export::nfs::DEFAULT_PORT,
+            export_nfs_port: nfs::DEFAULT_PORT,
             export_mount_key: String::new(),
             export_mount_path: String::new(),
         }

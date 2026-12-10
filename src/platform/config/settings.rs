@@ -1619,7 +1619,7 @@ pub(super) fn apply_value(cfg: &mut Config, key: &str, v: &SettingValue) {
         "KOWNIP_EXPORT_WEBDAV_ENABLED" => cfg.export_webdav_enabled = text == "true",
         "KOWNIP_EXPORT_NFS_ENABLED" => cfg.export_nfs_enabled = text == "true",
         "KOWNIP_EXPORT_NFS_PORT" => {
-            cfg.export_nfs_port = u16::try_from(int).unwrap_or(crate::export::nfs::DEFAULT_PORT)
+            cfg.export_nfs_port = u16::try_from(int).unwrap_or(super::nfs::DEFAULT_PORT)
         }
         "KOWNIP_EXPORT_MOUNT_KEY" => cfg.export_mount_key = text.to_string(),
         "KOWNIP_EXPORT_MOUNT_PATH" => cfg.export_mount_path = text.to_string(),

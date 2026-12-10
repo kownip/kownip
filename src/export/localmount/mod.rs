@@ -53,8 +53,6 @@ use crate::export::fstree::Shared;
 use crate::platform::schedules::{MountState, MountStatus, Registry};
 use crate::timestamp::Timestamp;
 
-/// The folder to mount the library at; empty for no mount.
-pub const PATH_KEY: &str = "KOWNIP_EXPORT_MOUNT_PATH";
 /// The server timers' id of the mount.
 pub const SCHEDULE_ID: &str = "export.mount";
 /// How often a mounted folder is checked.
