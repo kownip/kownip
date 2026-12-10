@@ -30,11 +30,11 @@ use crate::serve::fuse::{FuseOps, MAX_READ, ROOT_INO};
 use crate::tree::fs::Tree;
 use crate::{tree, Exports};
 use moss_catalog::Store;
+use moss_jobs::schedules::MountState;
 use moss_platform::config::nfs::{ENABLED_KEY, MOUNT_KEY_KEY, PATH_KEY, PORT_KEY};
 use moss_platform::config::SettingValue;
 use moss_platform::db::dbtest::TestDb;
 use moss_platform::identity;
-use moss_platform::schedules::MountState;
 use moss_platform::timestamp::Timestamp;
 use moss_playback::mediabytes::Counter;
 use moss_vodengine::storage::stream::{Marker, OpenError, Opener, Stream, Unavailable};
@@ -1058,7 +1058,7 @@ async fn the_listener_follows_the_settings_at_once() {
         key: key.id.clone(),
         mount_path: String::new(),
     });
-    let schedules = Arc::new(moss_platform::schedules::Registry::new());
+    let schedules = Arc::new(moss_jobs::schedules::Registry::new());
     nfs.set_schedules(Arc::clone(&schedules));
     let listener = || {
         schedules

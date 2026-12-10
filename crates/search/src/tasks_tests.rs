@@ -8,8 +8,8 @@ use super::tasks::register;
 use super::tests::{new_env, titles, Env};
 use super::*;
 use moss_catalog::{MovieUpdate, KIND_MOVIES};
+use moss_jobs::tasks::{self, Job, JobState, Scheduler, TaskState};
 use moss_platform::db::dbtest;
-use moss_platform::tasks::{self, Job, JobState, Scheduler, TaskState};
 use moss_platform::timestamp::{Duration, MILLISECOND};
 
 /// Runs a scheduler with the `search.reindex` kind registered.

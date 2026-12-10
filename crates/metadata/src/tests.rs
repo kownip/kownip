@@ -645,9 +645,9 @@ fn result_error_list_is_never_null() {
 #[tokio::test]
 async fn titles_registry_and_kinds_are_registered() {
     let fixture = Fixture::new(moss_catalog::KIND_MOVIES).await;
-    let scheduler = Arc::new(moss_platform::tasks::Scheduler::new(
-        Arc::new(moss_platform::tasks::Store::new(fixture.db.db().clone())),
-        moss_platform::tasks::Options::default(),
+    let scheduler = Arc::new(moss_jobs::tasks::Scheduler::new(
+        Arc::new(moss_jobs::tasks::Store::new(fixture.db.db().clone())),
+        moss_jobs::tasks::Options::default(),
     ));
     let service = Arc::new(
         Service::new(
@@ -674,10 +674,7 @@ async fn titles_registry_and_kinds_are_registered() {
     let pending = scheduler.store().list_pending().await.expect("pending");
     assert_eq!(pending.len(), 1);
     assert_eq!(pending[0].kind, KIND_MOVIE);
-    assert_eq!(
-        pending[0].priority,
-        moss_platform::tasks::Priority::Requested
-    );
+    assert_eq!(pending[0].priority, moss_jobs::tasks::Priority::Requested);
     assert!(pending[0].job_id.is_empty());
     let _ = fixture.db;
 }
@@ -692,9 +689,9 @@ async fn start_library_seeds_one_task_per_non_manual_title() {
         .set_match_status(&arrival.id, moss_catalog::MATCH_MANUAL)
         .await
         .expect("manual");
-    let scheduler = Arc::new(moss_platform::tasks::Scheduler::new(
-        Arc::new(moss_platform::tasks::Store::new(fixture.db.db().clone())),
-        moss_platform::tasks::Options::default(),
+    let scheduler = Arc::new(moss_jobs::tasks::Scheduler::new(
+        Arc::new(moss_jobs::tasks::Store::new(fixture.db.db().clone())),
+        moss_jobs::tasks::Options::default(),
     ));
     let service = Arc::new(
         Service::new(
@@ -708,7 +705,7 @@ async fn start_library_seeds_one_task_per_non_manual_title() {
     let (job, promoted) = tasks
         .start_library(
             &fixture.lib.id,
-            moss_platform::tasks::Priority::Requested,
+            moss_jobs::tasks::Priority::Requested,
             "user-1",
         )
         .await
@@ -717,13 +714,13 @@ async fn start_library_seeds_one_task_per_non_manual_title() {
     assert_eq!(job.kind, JOB_KIND);
     let seeded = scheduler
         .store()
-        .job_tasks(&job.id, moss_platform::tasks::TaskState::Pending, 0)
+        .job_tasks(&job.id, moss_jobs::tasks::TaskState::Pending, 0)
         .await
         .expect("tasks");
     assert_eq!(seeded.len(), 1, "the manual movie is skipped");
     assert_eq!(seeded[0].key, dune.id);
     let error = tasks
-        .start_library("nope", moss_platform::tasks::Priority::Requested, "")
+        .start_library("nope", moss_jobs::tasks::Priority::Requested, "")
         .await
         .expect_err("unknown library");
     assert!(
@@ -738,9 +735,9 @@ async fn hand_off_switch_off_skips_lookup() {
     let fixture = Fixture::new(moss_catalog::KIND_MOVIES).await;
     let mut off = fixture.lib.clone();
     off.auto_metadata = false;
-    let scheduler = Arc::new(moss_platform::tasks::Scheduler::new(
-        Arc::new(moss_platform::tasks::Store::new(fixture.db.db().clone())),
-        moss_platform::tasks::Options::default(),
+    let scheduler = Arc::new(moss_jobs::tasks::Scheduler::new(
+        Arc::new(moss_jobs::tasks::Store::new(fixture.db.db().clone())),
+        moss_jobs::tasks::Options::default(),
     ));
     let service = Arc::new(
         Service::new(
@@ -788,9 +785,9 @@ async fn timed_refresh_first_run_only_records_now() {
         }
     }
     let fixture = Fixture::new(moss_catalog::KIND_MOVIES).await;
-    let scheduler = Arc::new(moss_platform::tasks::Scheduler::new(
-        Arc::new(moss_platform::tasks::Store::new(fixture.db.db().clone())),
-        moss_platform::tasks::Options::default(),
+    let scheduler = Arc::new(moss_jobs::tasks::Scheduler::new(
+        Arc::new(moss_jobs::tasks::Store::new(fixture.db.db().clone())),
+        moss_jobs::tasks::Options::default(),
     ));
     let service = Arc::new(
         Service::new(
@@ -818,7 +815,7 @@ async fn timed_refresh_first_run_only_records_now() {
         .expect("sync")
         .is_none());
     let (job, _) = tasks
-        .start_changes("tmdb", moss_platform::tasks::Priority::Normal)
+        .start_changes("tmdb", moss_jobs::tasks::Priority::Normal)
         .await
         .expect("start changes");
     assert_eq!(job.key, "changes:tmdb");

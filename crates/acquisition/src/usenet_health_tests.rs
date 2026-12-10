@@ -466,10 +466,10 @@ async fn a_streaming_miss_of_a_disabled_client_is_taken() {
 
 // --- timed runs (question 29 (a)) --------------------------------------------
 
-fn health_scheduler(e: &Env) -> Arc<moss_platform::tasks::Scheduler> {
-    let s = Arc::new(moss_platform::tasks::Scheduler::new(
-        Arc::new(moss_platform::tasks::Store::new(e.db.db().clone())),
-        moss_platform::tasks::Options::default(),
+fn health_scheduler(e: &Env) -> Arc<moss_jobs::tasks::Scheduler> {
+    let s = Arc::new(moss_jobs::tasks::Scheduler::new(
+        Arc::new(moss_jobs::tasks::Store::new(e.db.db().clone())),
+        moss_jobs::tasks::Options::default(),
     ));
     register(&s, &e.health).unwrap();
     s
@@ -489,7 +489,7 @@ async fn a_timed_start_with_no_file_due_creates_no_job() {
     assert!(s.store().list_jobs(&[]).await.unwrap().is_empty());
 
     // The idle pass still counts as the last run: it checked for work.
-    let schedules = moss_platform::schedules::Registry::new();
+    let schedules = moss_jobs::schedules::Registry::new();
     schedules.register(
         SCHEDULE_ID,
         "Usenet health check",

@@ -15,7 +15,7 @@ use super::resources::{
 };
 use crate::jobsapi::{JobJson, TaskCounts};
 use moss_catalog::{Library, LibraryCounts};
-use moss_platform::tasks::to_raw;
+use moss_jobs::tasks::to_raw;
 use moss_platform::timestamp::Timestamp;
 
 /// A fake allocator: the values are the test's, not the process's.

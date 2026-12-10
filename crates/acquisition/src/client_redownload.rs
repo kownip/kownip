@@ -17,8 +17,8 @@ use serde::{Deserialize, Serialize};
 use super::usenet_health::{monitored_owner, Research};
 use moss_catalog::history;
 use moss_catalog::libraries::{delete_catalog_file, Invalidator, Removed};
+use moss_jobs::tasks::{self, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure};
 use moss_platform::db::{self, Db};
-use moss_platform::tasks::{self, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure};
 
 /// The job kind; its key is the download client id and a fresh id.
 pub const JOB: &str = "download-client-redownload";

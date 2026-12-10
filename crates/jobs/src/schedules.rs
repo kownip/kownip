@@ -13,9 +13,9 @@ use std::sync::{Arc, Mutex};
 
 use serde::Serialize;
 
-use crate::api;
 use crate::tasks::{self, Job, JobSpec, NewTask, Priority, Scheduler};
-use crate::timestamp::Timestamp;
+use moss_platform::api;
+use moss_platform::timestamp::Timestamp;
 
 /// One recurring runner, as the route lists it.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -198,7 +198,7 @@ impl OneTaskJob {
         timer: crate::timer::Timer,
         scheduler: Arc<Scheduler>,
         schedules: Arc<Registry>,
-        background: &crate::background::Background,
+        background: &moss_platform::background::Background,
     ) -> tokio::task::JoinHandle<()> {
         schedules.set_runner(self.job, self.runner(Arc::clone(&scheduler)));
         let cancel = background.token();
@@ -265,14 +265,14 @@ impl RunError {
 pub struct Registry {
     now: Arc<dyn Fn() -> Timestamp + Send + Sync>,
     entries: Mutex<BTreeMap<String, Schedule>>,
-    zone: Arc<crate::schedule::ServerZone>,
+    zone: Arc<moss_platform::schedule::ServerZone>,
     runners: Mutex<BTreeMap<String, Runner>>,
     scans: Mutex<Option<ScanRunner>>,
 }
 
 impl Registry {
     /// Uses `zone` for cron times.
-    pub fn with_zone(mut self, zone: Arc<crate::schedule::ServerZone>) -> Registry {
+    pub fn with_zone(mut self, zone: Arc<moss_platform::schedule::ServerZone>) -> Registry {
         self.zone = zone;
         self
     }
@@ -292,7 +292,7 @@ impl Registry {
         Registry {
             now,
             entries: Mutex::new(BTreeMap::new()),
-            zone: Arc::new(crate::schedule::ServerZone::default()),
+            zone: Arc::new(moss_platform::schedule::ServerZone::default()),
             runners: Mutex::new(BTreeMap::new()),
             scans: Mutex::new(None),
         }
@@ -333,7 +333,7 @@ impl Registry {
         &self,
         id: &str,
         label: &str,
-        schedule: &crate::schedule::Schedule,
+        schedule: &moss_platform::schedule::Schedule,
         runs_as_task: bool,
     ) {
         let entry = Schedule {
@@ -374,7 +374,7 @@ impl Registry {
     }
 
     /// Changes the schedule of `id`. The next run stays unknown until the timer plans it.
-    pub fn set_schedule(&self, id: &str, schedule: &crate::schedule::Schedule) {
+    pub fn set_schedule(&self, id: &str, schedule: &moss_platform::schedule::Schedule) {
         if let Some(e) = self.entries.lock().expect("schedules").get_mut(id) {
             e.schedule = schedule.text();
             e.cadence_s = cadence_of(schedule);
@@ -426,7 +426,7 @@ impl Default for Registry {
     }
 }
 
-pub fn cadence_of(schedule: &crate::schedule::Schedule) -> Option<i64> {
+pub fn cadence_of(schedule: &moss_platform::schedule::Schedule) -> Option<i64> {
     match schedule.every_seconds() {
         0 => None,
         n => Some(n),

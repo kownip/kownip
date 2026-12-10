@@ -43,9 +43,9 @@ use crate::clients::store::{Store as AcquisitionStore, StoredIndexer};
 use moss_catalog::tables::TitleTable;
 use moss_catalog::{TITLE_MOVIE, TITLE_SERIES};
 use moss_download::indexer::IndexerRelease;
+use moss_jobs::tasks::{self, Kind, Priority, Runtime, Scheduler, TaskFailure};
+use moss_jobs::timer::{First, Timer, When};
 use moss_platform::db::{self, Db};
-use moss_platform::tasks::{self, Kind, Priority, Runtime, Scheduler, TaskFailure};
-use moss_platform::timer::{First, Timer, When};
 use moss_platform::timestamp::{Duration, Timestamp, DAY, HOUR, MINUTE};
 use moss_release::{Held, Profile, Release};
 
@@ -1272,8 +1272,8 @@ fn task_kind(job: &str) -> &'static str {
 
 /// The one-task job of kind `job` (one of [`JOB_MISSING`], [`JOB_CUTOFF`],
 /// [`JOB_RSS`]); its key is the kind.
-pub fn job(job: &'static str) -> moss_platform::schedules::OneTaskJob {
-    moss_platform::schedules::OneTaskJob {
+pub fn job(job: &'static str) -> moss_jobs::schedules::OneTaskJob {
+    moss_jobs::schedules::OneTaskJob {
         job,
         key: job,
         task: task_kind(job),
@@ -1328,7 +1328,7 @@ pub const TIMERS: [(&str, &str, &str, Duration); 3] = [
 /// `background` until it is cancelled.
 pub fn start_timers(
     scheduler: Arc<Scheduler>,
-    schedules: Arc<moss_platform::schedules::Registry>,
+    schedules: Arc<moss_jobs::schedules::Registry>,
     background: &moss_platform::background::Background,
 ) {
     for (job, id, label, every) in TIMERS {

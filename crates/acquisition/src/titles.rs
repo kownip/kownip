@@ -33,8 +33,8 @@ use crate::quality::{Error as QualityError, Store as QualityStore};
 use moss_catalog::tables::TitleTable;
 use moss_catalog::{OWNER_EPISODE, OWNER_MOVIE, TITLE_MOVIE, TITLE_SERIES};
 use moss_download::indexer::Query;
+use moss_jobs::tasks::{self, Job, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure};
 use moss_platform::db::{self, Db, Row};
-use moss_platform::tasks::{self, Job, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure};
 use moss_platform::timestamp::{Duration, Timestamp, MINUTE};
 use moss_release::{score_of, FormatSet, Held, Profile, Protocol, Quality, Release};
 

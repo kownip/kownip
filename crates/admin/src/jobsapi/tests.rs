@@ -9,12 +9,12 @@ use http_body_util::BodyExt as _;
 use serde_json::{json, Value};
 use tower::ServiceExt as _;
 
-use moss_platform::api;
-use moss_platform::db::dbtest;
-use moss_platform::tasks::{
+use moss_jobs::tasks::{
     self, FailSpec, Job, JobData, LogFilter, LogLine, NewJob, NewTask, Options, Priority,
     Scheduler, Store,
 };
+use moss_platform::api;
+use moss_platform::db::dbtest;
 use moss_platform::timestamp::Timestamp;
 
 use super::*;

@@ -11,8 +11,8 @@ use super::shows::ShowIndex;
 use super::{add_failures, FileError, Owner, Progress, Result as ScanResult, Scanner};
 use moss_catalog::parse::is_video_file;
 use moss_catalog::{Library, VideoFile};
+use moss_jobs::tasks::{self, NewTask, Priority, Runtime, Task, TaskFailure};
 use moss_metadata::TitleRef;
-use moss_platform::tasks::{self, NewTask, Priority, Runtime, Task, TaskFailure};
 use moss_platform::timestamp::Timestamp;
 use moss_vodengine::storage::local::{is_legacy_of, version_of};
 use moss_vodengine::storage::stream::{self, Marker};
@@ -223,7 +223,7 @@ pub(crate) async fn walk(
         dir: String::new(),
     });
     walker.rt.log(
-        moss_platform::tasks::Level::Info,
+        moss_jobs::tasks::Level::Info,
         "scan: walk finished",
         vec![
             ("found", walker.state.result.found.into()),

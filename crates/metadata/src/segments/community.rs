@@ -36,11 +36,11 @@ use super::introdb;
 use super::scope::{self, Scope};
 use super::store;
 use super::{content_key, Candidate, Kind, Source};
-use moss_platform::config::Config;
-use moss_platform::db::Db;
-use moss_platform::tasks::{
+use moss_jobs::tasks::{
     self, JobSpec, Kind as TaskKind, NewTask, Priority, Runtime, Scheduler, Task, TaskFailure,
 };
+use moss_platform::config::Config;
+use moss_platform::db::Db;
 use moss_platform::timestamp::Timestamp;
 
 /// The community job; one at a time, key [`JOB_KEY`].
@@ -715,8 +715,8 @@ pub struct Community {
 
 /// The timer of the community passes: at once, then [`PASS_EVERY`] after
 /// each pass ends.
-pub(crate) fn timer() -> moss_platform::timer::Timer {
-    use moss_platform::timer::{First, Timer, When};
+pub(crate) fn timer() -> moss_jobs::timer::Timer {
+    use moss_jobs::timer::{First, Timer, When};
     Timer::new(SCHEDULE_ID, When::Every(PASS_EVERY)).first(First::Now)
 }
 
@@ -839,10 +839,10 @@ impl Community {
     /// cancelled.
     pub fn start_timer(
         self: Arc<Self>,
-        schedules: Arc<moss_platform::schedules::Registry>,
+        schedules: Arc<moss_jobs::schedules::Registry>,
         background: &moss_platform::background::Background,
     ) -> tokio::task::JoinHandle<()> {
-        use moss_platform::schedules::RunError;
+        use moss_jobs::schedules::RunError;
         schedules.register(
             SCHEDULE_ID,
             "Community intro and credits data",

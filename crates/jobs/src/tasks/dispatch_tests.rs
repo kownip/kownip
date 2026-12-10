@@ -18,10 +18,10 @@ use tokio_util::sync::CancellationToken;
 
 use serde_json::json;
 
-use crate::db::{dbtest, Db};
 use crate::tasks::clock::FakeClock;
 use crate::tasks::*;
-use crate::timestamp::{Duration, Timestamp, HOUR, MILLISECOND, MINUTE, SECOND};
+use moss_platform::db::{dbtest, Db};
+use moss_platform::timestamp::{Duration, Timestamp, HOUR, MILLISECOND, MINUTE, SECOND};
 
 /// How long a test waits for an event before failing.
 const WAIT: StdDuration = StdDuration::from_secs(5);
@@ -255,7 +255,7 @@ impl Harness {
             .with_ansi(false)
             .with_max_level(tracing::Level::DEBUG)
             .finish();
-        let log_guard = crate::testlog::capture(subscriber);
+        let log_guard = moss_platform::testlog::capture(subscriber);
 
         let sizes_source = Arc::clone(&sizes);
         let age_source = Arc::clone(&age_after);

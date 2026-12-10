@@ -1341,8 +1341,8 @@ impl Setting {
             SettingType::Path
                 if self.key == "KOWNIP_EXPORT_STRM_DIR"
                     || self.key == "KOWNIP_EXPORT_MOUNT_PATH"
-                    || self.key == crate::tls::CERT
-                    || self.key == crate::tls::KEY =>
+                    || self.key == crate::config::tls::CERT
+                    || self.key == crate::config::tls::KEY =>
             {
                 let dir = raw.trim();
                 if !dir.is_empty() && !std::path::Path::new(dir).is_absolute() {
@@ -1602,7 +1602,7 @@ pub(super) fn apply_value(cfg: &mut Config, key: &str, v: &SettingValue) {
         "KOWNIP_SERVER_TRUSTED_PROXIES" => cfg.trusted_proxies = text.to_string(),
         "KOWNIP_SERVER_TLS" => cfg.tls = text == "true",
         "KOWNIP_SERVER_TLS_PORT" => {
-            cfg.tls_port = u16::try_from(int).unwrap_or(crate::tls::DEFAULT_PORT)
+            cfg.tls_port = u16::try_from(int).unwrap_or(crate::config::tls::DEFAULT_PORT)
         }
         "KOWNIP_SERVER_TLS_CERT" => cfg.tls_cert = text.to_string(),
         "KOWNIP_SERVER_TLS_KEY" => cfg.tls_key = text.to_string(),

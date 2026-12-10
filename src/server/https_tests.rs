@@ -29,10 +29,10 @@ use super::app_tests_download::library_with_file;
 use super::app_tests_lounge::movie;
 use super::app_tests_lounge_socket::{hello, recv, send};
 use super::listener::{Limits, Listeners};
+use crate::tls::testing::TestCert;
+use moss_jobs::tasks::{LogEvent, LogLine};
 use moss_platform::config::Config;
-use moss_platform::tasks::{LogEvent, LogLine};
 use moss_platform::timestamp::Timestamp;
-use moss_platform::tls::testing::TestCert;
 
 const HOST: &str = "media.test";
 
@@ -572,7 +572,7 @@ async fn a_client_that_sends_nothing_is_closed_at_the_handshake_limit() {
     // The certificate is read on the real clock.
     let folder = tempfile::tempdir().expect("folder");
     let files = TestCert::write(folder.path(), &[HOST]);
-    let certificate = moss_platform::tls::Certificate::open(&files.cert, &files.key)
+    let certificate = crate::tls::Certificate::open(&files.cert, &files.key)
         .await
         .expect("certificate");
     let config = Arc::new(certificate).server_config().expect("config");

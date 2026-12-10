@@ -6,8 +6,8 @@ use std::fmt::Write as _;
 
 use serde::Serialize;
 
+use moss_jobs::tasks::{Job, LogLine};
 use moss_platform::logs::{self, escape_into, read::StoredRow, scrub};
-use moss_platform::tasks::{Job, LogLine};
 use moss_platform::timestamp::Timestamp;
 
 /// Lines of `moss.log` the report takes from its end.

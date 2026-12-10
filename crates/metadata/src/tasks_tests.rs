@@ -12,11 +12,11 @@ use super::store::Store as MetadataStore;
 use super::*;
 use crate::testing::{Failure, ScriptedProvider};
 use moss_catalog::{Library, Movie, Series};
-use moss_platform::db::dbtest;
-use moss_platform::tasks::clock::FakeClock;
-use moss_platform::tasks::{
+use moss_jobs::tasks::clock::FakeClock;
+use moss_jobs::tasks::{
     self, Clock, Job, JobSpec, JobState, NewTask, Priority, Scheduler, TaskState,
 };
+use moss_platform::db::dbtest;
 use moss_platform::timestamp::{Duration, Timestamp, HOUR, MILLISECOND, MINUTE};
 
 const WAIT: StdDuration = StdDuration::from_secs(5);

@@ -10,11 +10,11 @@ use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 
 use moss_admin::settings::store::Store as SettingsStore;
+use moss_jobs::tasks::{JobState, LaneSizes, NewJob, NewTask, Priority, PrunePolicy};
 use moss_mock::vod as stub;
 use moss_platform::config::{self, Config};
 use moss_platform::logging::Memory;
 use moss_platform::secrets::Secret;
-use moss_platform::tasks::{JobState, LaneSizes, NewJob, NewTask, Priority, PrunePolicy};
 
 use super::*;
 

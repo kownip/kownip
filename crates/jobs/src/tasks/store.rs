@@ -10,9 +10,9 @@
 
 use std::sync::{Arc, Mutex};
 
-use crate::changes::Change;
-use crate::db::{Db, Query, Row, Tx, Value};
-use crate::timestamp::Timestamp;
+use moss_platform::changes::Change;
+use moss_platform::db::{Db, Query, Row, Tx, Value};
+use moss_platform::timestamp::Timestamp;
 
 use super::{
     placeholders, Cancellation, EnqueueResult, Error, FailSpec, Job, JobData, JobState, NewJob,
@@ -295,7 +295,7 @@ impl Store {
             ));
         }
         // The request that asked for the job, when it runs in a request.
-        let request_id = crate::api::requestid::current_id().unwrap_or_default();
+        let request_id = moss_platform::api::requestid::current_id().unwrap_or_default();
         self.in_tx("insert job", async |tx| {
             let now = self.now();
             let mut active_conflict: Option<Job> = None;
@@ -1463,5 +1463,5 @@ fn str_or_null(s: &str) -> Value {
 }
 
 fn new_id() -> String {
-    crate::random::uuid_v4()
+    moss_platform::random::uuid_v4()
 }

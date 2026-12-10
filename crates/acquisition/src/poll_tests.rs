@@ -348,7 +348,7 @@ async fn only_one_of_two_passes_imports_a_completed_grab() {
 struct Refresh {
     db: dbtest::TestDb,
     grabs: GrabStore,
-    scheduler: Arc<moss_platform::tasks::Scheduler>,
+    scheduler: Arc<moss_jobs::tasks::Scheduler>,
     cancel: tokio_util::sync::CancellationToken,
     run: tokio::task::JoinHandle<()>,
 }
@@ -370,9 +370,9 @@ impl Refresh {
             importer,
             crate::poll::PollWaker::default(),
         ));
-        let scheduler = Arc::new(moss_platform::tasks::Scheduler::new(
-            Arc::new(moss_platform::tasks::Store::new(db.db().clone())),
-            moss_platform::tasks::Options::default(),
+        let scheduler = Arc::new(moss_jobs::tasks::Scheduler::new(
+            Arc::new(moss_jobs::tasks::Store::new(db.db().clone())),
+            moss_jobs::tasks::Options::default(),
         ));
         poller.register(&scheduler).unwrap();
         let cancel = tokio_util::sync::CancellationToken::new();
@@ -398,7 +398,7 @@ impl Refresh {
         }
     }
 
-    async fn jobs(&self) -> Vec<moss_platform::tasks::Job> {
+    async fn jobs(&self) -> Vec<moss_jobs::tasks::Job> {
         self.scheduler.store().list_jobs(&[]).await.unwrap()
     }
 

@@ -12,7 +12,7 @@
 
 use std::sync::Arc;
 
-use crate::timestamp::{Duration, Timestamp};
+use moss_platform::timestamp::{Duration, Timestamp};
 
 use super::{PendingTask, Priority};
 

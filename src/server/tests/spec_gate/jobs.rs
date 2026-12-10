@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 
 use super::world::World;
 use super::{delete, get, post, Report};
-use moss_platform::tasks::{LogEvent, LogLine, NewJob, NewTask, Priority};
+use moss_jobs::tasks::{LogEvent, LogLine, NewJob, NewTask, Priority};
 use moss_platform::timestamp::Timestamp;
 
 /// The JSON of the first event in `answer`.

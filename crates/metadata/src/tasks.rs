@@ -9,10 +9,10 @@ use tokio_util::sync::CancellationToken;
 
 use super::{ChangesProvider, Error, Outcome, Result, Service};
 use moss_catalog::Library;
-use moss_platform::schedule::{Schedule, ServerZone};
-use moss_platform::tasks::{
+use moss_jobs::tasks::{
     self, Clock, JobSpec, Kind, NewTask, Priority, Runtime, Scheduler, Task, TaskFailure,
 };
+use moss_platform::schedule::{Schedule, ServerZone};
 use moss_platform::timestamp::{Duration, Timestamp, HOUR, MINUTE, SECOND};
 
 /// Called with the time of the next planned pass.

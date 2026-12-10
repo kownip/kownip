@@ -2,8 +2,8 @@ use std::sync::Mutex;
 
 use super::*;
 use chrono_tz::Tz;
+use moss_jobs::schedules::Runner;
 use moss_platform::schedule::Schedule as Plan;
-use moss_platform::schedules::Runner;
 use moss_platform::timestamp::{Duration, HOUR};
 
 /// A timestamp `n` seconds after the epoch (a `Timestamp` counts milliseconds).

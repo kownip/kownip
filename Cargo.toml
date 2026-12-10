@@ -14,6 +14,7 @@ license = "UNLICENSED"
 # `x.workspace = true`.
 [workspace.dependencies]
 moss-platform = { path = "crates/platform" }
+moss-jobs = { path = "crates/jobs" }
 moss-release = { path = "crates/release" }
 moss-acquisition = { path = "crates/acquisition" }
 moss-admin = { path = "crates/admin" }
@@ -174,6 +175,7 @@ moss-metadata.workspace = true
 moss-playback.workspace = true
 moss-scan.workspace = true
 moss-platform.workspace = true
+moss-jobs.workspace = true
 moss-release.workspace = true
 moss-vodengine.workspace = true
 moss-mock = { workspace = true, optional = true }
@@ -209,9 +211,12 @@ chrono-tz.workspace = true
 tower-http.workspace = true
 rustls.workspace = true
 tokio-rustls.workspace = true
+x509-parser.workspace = true
 
 [dev-dependencies]
 moss-platform = { workspace = true, features = ["testing"] }
+rcgen.workspace = true
+moss-jobs = { workspace = true, features = ["testing"] }
 moss-vodengine = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["test-util"] }
 tempfile.workspace = true

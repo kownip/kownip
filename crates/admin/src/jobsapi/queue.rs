@@ -12,8 +12,8 @@ fn is_zero(value: &Timestamp) -> bool {
     value.is_zero()
 }
 
+use moss_jobs::tasks::{self, Priority, TaskState};
 use moss_platform::api::{self, Failure};
-use moss_platform::tasks::{self, Priority, TaskState};
 use moss_platform::timestamp::Timestamp;
 
 use super::{internal, query_of, Handler};

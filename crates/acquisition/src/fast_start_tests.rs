@@ -21,9 +21,9 @@ use moss_catalog::{
 };
 use moss_download::engine_usenet::{self, Server};
 use moss_download::fast_start::{Settings, Store as FastStore};
+use moss_jobs::tasks::{self as sched, Scheduler, TaskState};
 use moss_platform::db::dbtest;
 use moss_platform::secrets::Secret;
-use moss_platform::tasks::{self as sched, Scheduler, TaskState};
 use moss_platform::timestamp::{Duration, Timestamp, MILLISECOND};
 use moss_playback::progress::{self, Entry, Thresholds};
 use moss_vodengine::storage::stream::{self, Marker};
@@ -496,7 +496,7 @@ async fn a_saved_position_queues_the_next_episode() {
     let timer = start_timer(
         Arc::clone(&e.fast),
         Arc::clone(&s),
-        Arc::new(moss_platform::schedules::Registry::new()),
+        Arc::new(moss_jobs::schedules::Registry::new()),
         Arc::clone(&e.wake),
         Timing {
             every: StdDuration::from_secs(3600),

@@ -2,7 +2,7 @@
 //! task with the scheduler's additions, the lane table, the running tasks and
 //! the history pruner. Port of `internal/platform/tasks/observe.go`.
 
-use crate::timestamp::{Duration, Timestamp, HOUR};
+use moss_platform::timestamp::{Duration, Timestamp, HOUR};
 
 use super::{
     Error, LaneSizes, Priority, Result, Scheduler, Task, DEFAULT_MAX_ATTEMPTS, LANE_CPU, LANE_DISK,

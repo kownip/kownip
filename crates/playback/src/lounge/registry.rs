@@ -15,8 +15,8 @@ use super::metrics::Metrics;
 use super::names;
 use super::room::{Event, ListEntry, Room, RoomInit, SavedMember, Settings, UserId, ROOM_IDLE_END};
 use super::store::{RoomStore, StoreError};
+use moss_jobs::timer::{Timer, When};
 use moss_platform::random;
-use moss_platform::timer::{Timer, When};
 use moss_platform::timestamp::Timestamp;
 
 /// Characters of a join code.

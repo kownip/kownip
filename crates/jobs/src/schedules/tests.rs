@@ -1,8 +1,8 @@
 use std::sync::atomic::{AtomicI64, Ordering};
 
 use super::*;
-use crate::schedule::Schedule as Plan;
-use crate::timestamp::HOUR;
+use moss_platform::schedule::Schedule as Plan;
+use moss_platform::timestamp::HOUR;
 
 /// A timestamp `n` seconds after the epoch (a `Timestamp` counts milliseconds).
 fn ts(n: i64) -> Timestamp {

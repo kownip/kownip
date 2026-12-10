@@ -1,9 +1,9 @@
 //! History: recovery at startup, pruning, and the stored job log. Port of
 //! `internal/platform/tasks/maintenance.go`.
 
-use crate::db::Value;
-use crate::logs::scrub;
-use crate::timestamp::{Duration, Timestamp};
+use moss_platform::db::Value;
+use moss_platform::logs::scrub;
+use moss_platform::timestamp::{Duration, Timestamp};
 
 use super::{placeholders, Error, LogLine, Result, Store};
 

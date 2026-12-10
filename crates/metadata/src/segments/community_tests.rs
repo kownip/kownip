@@ -17,9 +17,9 @@ use super::scope::{LibraryMode, LibraryScope, Scope};
 use super::store;
 use super::tasks_tests::{seed_season, wait_job};
 use super::{Kind, Source};
+use moss_jobs::tasks::{self as sched, JobState, Scheduler};
 use moss_mock::http::{ok, FakeHttp};
 use moss_platform::db::dbtest::open_test_db;
-use moss_platform::tasks::{self as sched, JobState, Scheduler};
 use moss_platform::timestamp::{Duration, MILLISECOND};
 
 const DUR: i64 = 1_320_000;
@@ -384,7 +384,7 @@ async fn the_passes_have_a_schedules_row_and_run_now() {
     };
     let c = community::register(&s, db.db().clone(), sources, stub_ends(&stub.url()))
         .expect("register");
-    let schedules = Arc::new(moss_platform::schedules::Registry::new());
+    let schedules = Arc::new(moss_jobs::schedules::Registry::new());
     let background = moss_platform::background::Background::new();
     // The scheduler does not run: the timer's first pass and "Run now" join
     // one job, so what "Run now" did stays in view.

@@ -7,9 +7,9 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::json;
 
-use crate::db::{dbtest, Db};
 use crate::tasks::*;
-use crate::timestamp::{Duration, Timestamp, HOUR, MINUTE, SECOND};
+use moss_platform::db::{dbtest, Db};
+use moss_platform::timestamp::{Duration, Timestamp, HOUR, MINUTE, SECOND};
 
 /// Asserts that an operation failed with `kind`.
 macro_rules! assert_err {
@@ -2083,7 +2083,7 @@ async fn failed_tasks_lists_a_kinds_failures_newest_first() {
 /// the request finds its job; one created outside a request has none.
 #[tokio::test]
 async fn insert_job_records_the_request_id() {
-    use crate::api::requestid::{scope, RequestId};
+    use moss_platform::api::requestid::{scope, RequestId};
     let f = Fixture::new().await;
     let ids = RequestId {
         id: "req-42".to_string(),
@@ -2170,8 +2170,10 @@ async fn append_logs_scrubs_secrets() {
 }
 
 /// The jobs each batch on the bus named, in order, with nothing left over.
-fn announced(rx: &mut tokio::sync::broadcast::Receiver<crate::changes::Batch>) -> Vec<Vec<String>> {
-    use crate::changes::{Audience, Kind};
+fn announced(
+    rx: &mut tokio::sync::broadcast::Receiver<moss_platform::changes::Batch>,
+) -> Vec<Vec<String>> {
+    use moss_platform::changes::{Audience, Kind};
     let mut out = Vec::new();
     while let Ok(batch) = rx.try_recv() {
         out.push(

@@ -298,7 +298,7 @@ pub struct Handler {
     blocklist: moss_acquisition::blocklist::Blocklist,
     indexer_http: indexer::Outbound,
     client_http: reqwest::Client,
-    scheduler: Option<Arc<moss_platform::tasks::Scheduler>>,
+    scheduler: Option<Arc<moss_jobs::tasks::Scheduler>>,
     clients_changed: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
@@ -367,7 +367,7 @@ impl Handler {
 
     /// Starts `dependents=redownload` jobs on `scheduler`; without one such
     /// a request with files to remove fails.
-    pub fn with_scheduler(mut self, scheduler: Arc<moss_platform::tasks::Scheduler>) -> Handler {
+    pub fn with_scheduler(mut self, scheduler: Arc<moss_jobs::tasks::Scheduler>) -> Handler {
         self.scheduler = Some(scheduler);
         self
     }

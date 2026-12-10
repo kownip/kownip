@@ -5,9 +5,9 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-# Test helpers (golden files, log capture, scheduler hooks) for the tests of
+# Test helpers (golden files, log capture) for the tests of
 # the crates above. Product builds leave it off.
-testing = ["dep:rcgen"]
+testing = []
 
 [dependencies]
 async-trait.workspace = true
@@ -26,12 +26,9 @@ http-body-util.workspace = true
 iana-time-zone.workspace = true
 ipnet.workspace = true
 percent-encoding.workspace = true
-# For the `testing` feature only (tls::testing makes test certificates).
-rcgen = { workspace = true, optional = true }
 postgres.workspace = true
 regex.workspace = true
 rusqlite.workspace = true
-rustls.workspace = true
 serde.workspace = true
 serde_ignored.workspace = true
 serde_json.workspace = true
@@ -47,13 +44,11 @@ tracing.workspace = true
 tracing-subscriber.workspace = true
 unicode-normalization.workspace = true
 url.workspace = true
-x509-parser.workspace = true
 
 [dev-dependencies]
 futures-util.workspace = true
 hyper = { workspace = true, features = ["client"] }
 infinidysk-nntp.workspace = true
-rcgen.workspace = true
 serde_yaml.workspace = true
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

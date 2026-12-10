@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::Value;
 use tokio::sync::mpsc;
 
-use crate::timestamp::Timestamp;
+use moss_platform::timestamp::Timestamp;
 
 /// How many lines the live stream remembers per running task.
 pub const RECENT_PER_TASK: usize = 100;
@@ -154,11 +154,11 @@ impl LogHub {
     /// belongs to a job, for the stored log. A slow subscriber loses lines.
     /// The line is scrubbed first, so the live stream never shows a secret.
     pub fn publish(&self, mut e: LogEvent, store: bool) {
-        if let std::borrow::Cow::Owned(clean) = crate::logs::scrub::scrub(&e.line.message) {
+        if let std::borrow::Cow::Owned(clean) = moss_platform::logs::scrub::scrub(&e.line.message) {
             e.line.message = clean;
         }
         if let Some(attrs) = e.line.attrs.as_mut() {
-            crate::logs::scrub::scrub_json(attrs);
+            moss_platform::logs::scrub::scrub_json(attrs);
         }
         let Ok(mut inner) = self.inner.lock() else {
             return;

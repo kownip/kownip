@@ -44,10 +44,10 @@ use crate::naming::plan;
 use moss_catalog::history::{self, Place};
 use moss_catalog::libraries::{can_delete_files, Busy, Invalidator};
 use moss_catalog::{Store as Catalog, KIND_MOVIES, KIND_SHOWS};
-use moss_platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid};
-use moss_platform::tasks::{
+use moss_jobs::tasks::{
     self, Job, JobSpec, JobState, NewTask, Priority, Scheduler, Store as TaskStore, TaskFailure,
 };
+use moss_platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid};
 use moss_release::naming::folder::plain_folder;
 
 /// The scheduler job kind of a title move; its key is `series:<id>` or

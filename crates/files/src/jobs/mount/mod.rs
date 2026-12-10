@@ -48,7 +48,7 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 
 use crate::tree::fs::Shared;
-use moss_platform::schedules::{MountState, MountStatus, Registry};
+use moss_jobs::schedules::{MountState, MountStatus, Registry};
 use moss_platform::timestamp::Timestamp;
 
 /// The server timers' id of the mount.

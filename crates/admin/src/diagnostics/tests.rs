@@ -173,9 +173,9 @@ fn report_for_an_unknown_job_is_not_found() {
     let handle = log_requests(dir.path());
     runtime().block_on(async {
         let (svc, db) = service(dir.path(), handle).await;
-        let store = Arc::new(moss_platform::tasks::Store::new(db.db().clone()));
+        let store = Arc::new(moss_jobs::tasks::Store::new(db.db().clone()));
         let scheduler =
-            moss_platform::tasks::Scheduler::new(store, moss_platform::tasks::Options::default());
+            moss_jobs::tasks::Scheduler::new(store, moss_jobs::tasks::Options::default());
         let svc = svc.with_tasks(Arc::new(scheduler));
         let failure = svc
             .report(&Target {

@@ -38,8 +38,8 @@ use moss_catalog::history;
 use moss_catalog::libraries::{delete_catalog_file, Invalidator, Removed};
 use moss_download::engine_usenet::{self, Server, UsenetEngine};
 use moss_download::{ClientKind, OnUnhealthy, Repair};
+use moss_jobs::tasks::{self, Kind, Priority, Scheduler, TaskFailure};
 use moss_platform::db::{self, Db};
-use moss_platform::tasks::{self, Kind, Priority, Scheduler, TaskFailure};
 use moss_platform::timestamp::{Duration, Timestamp, MINUTE};
 use moss_release::Protocol;
 use moss_vodengine::storage::stream::{self, Marker};
@@ -1398,7 +1398,7 @@ pub fn register(scheduler: &Arc<Scheduler>, health: &Arc<UsenetHealth>) -> tasks
 }
 
 /// The job: one check task.
-const JOB_RUN: moss_platform::schedules::OneTaskJob = moss_platform::schedules::OneTaskJob {
+const JOB_RUN: moss_jobs::schedules::OneTaskJob = moss_jobs::schedules::OneTaskJob {
     job: JOB,
     key: JOB,
     task: KIND,
@@ -1432,10 +1432,7 @@ pub async fn start(scheduler: &Arc<Scheduler>) -> tasks::Result<Start> {
 /// run" on the Schedules page means the last pass that checked for work,
 /// whether or not it found any (as for every timer); a pass left out
 /// because the last job still runs is not one.
-pub(crate) async fn pass(
-    scheduler: &Arc<Scheduler>,
-    schedules: &moss_platform::schedules::Registry,
-) {
+pub(crate) async fn pass(scheduler: &Arc<Scheduler>, schedules: &moss_jobs::schedules::Registry) {
     match start(scheduler).await {
         Ok(Start::Started | Start::Idle) => schedules.ran(SCHEDULE_ID),
         Ok(Start::Running) => tracing::debug!("usenet health: the last job still runs"),
@@ -1448,7 +1445,7 @@ pub(crate) async fn pass(
 /// file is due. Runs on `background` until it is cancelled.
 pub fn start_timer(
     scheduler: Arc<Scheduler>,
-    schedules: Arc<moss_platform::schedules::Registry>,
+    schedules: Arc<moss_jobs::schedules::Registry>,
     health: Arc<UsenetHealth>,
     wake: Arc<Notify>,
     background: &moss_platform::background::Background,

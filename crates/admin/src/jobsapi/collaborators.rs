@@ -12,8 +12,8 @@ use super::{
     JobFuture, JobResults, Libraries, MetadataStarter, Probes, ScanStarter, TitleLinkRef, Titles,
 };
 use moss_catalog::{Library, Store, VideoFile};
+use moss_jobs::tasks::{self, Job, Priority, RawJson, TaskState};
 use moss_metadata::Tasks;
-use moss_platform::tasks::{self, Job, Priority, RawJson, TaskState};
 use moss_scan::Starter;
 
 #[async_trait::async_trait]

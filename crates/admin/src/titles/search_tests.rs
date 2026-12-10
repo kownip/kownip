@@ -20,11 +20,11 @@ use moss_catalog::{
     OWNER_MOVIE, TITLE_MOVIE, TITLE_SERIES,
 };
 use moss_download::indexer::Query;
+use moss_jobs::tasks::{JobState, Options, Scheduler, Store as TaskStore};
 use moss_mock::http::{ok, FakeHttp, Seen};
 use moss_platform::db::dbtest;
 use moss_platform::identity::{with_user, User};
 use moss_platform::secrets::Secret;
-use moss_platform::tasks::{JobState, Options, Scheduler, Store as TaskStore};
 use moss_platform::timestamp::Timestamp;
 use moss_release::Profile;
 

@@ -9,6 +9,7 @@ mod check;
 pub mod nfs;
 pub mod publicurl;
 pub mod settings;
+pub mod tls;
 
 use std::fmt;
 use std::io;
@@ -507,7 +508,7 @@ impl Default for Config {
             public_url: String::new(),
             trusted_proxies: String::new(),
             tls: false,
-            tls_port: crate::tls::DEFAULT_PORT,
+            tls_port: crate::config::tls::DEFAULT_PORT,
             tls_cert: String::new(),
             tls_key: String::new(),
             tls_redirect: false,

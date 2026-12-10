@@ -13,6 +13,7 @@ http.workspace = true
 moss-catalog.workspace = true
 moss-metadata.workspace = true
 moss-platform.workspace = true
+moss-jobs.workspace = true
 regex.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -28,6 +29,7 @@ moss-catalog = { workspace = true, features = ["testing"] }
 moss-metadata = { workspace = true, features = ["testing"] }
 moss-mock.workspace = true
 moss-platform = { workspace = true, features = ["testing"] }
+moss-jobs = { workspace = true, features = ["testing"] }
 tempfile.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tokio-util.workspace = true

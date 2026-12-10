@@ -400,11 +400,11 @@ pub(crate) fn from_deps(deps: Deps, users: Arc<users::Service>, db: dbtest::Test
 }
 
 /// A scheduler over `db`, with no kinds: enough for the routes to exist.
-fn test_scheduler(db: moss_platform::db::Db) -> Arc<moss_platform::tasks::Scheduler> {
-    let store = Arc::new(moss_platform::tasks::Store::new(db));
-    Arc::new(moss_platform::tasks::Scheduler::new(
+fn test_scheduler(db: moss_platform::db::Db) -> Arc<moss_jobs::tasks::Scheduler> {
+    let store = Arc::new(moss_jobs::tasks::Store::new(db));
+    Arc::new(moss_jobs::tasks::Scheduler::new(
         store,
-        moss_platform::tasks::Options::default(),
+        moss_jobs::tasks::Options::default(),
     ))
 }
 
@@ -654,7 +654,7 @@ pub(crate) async fn test_deps() -> DepsFixture {
         metrics_history: Some(Arc::new(moss_admin::metricshistory::Ring::new())),
         fs: true,
         schedules: Some((
-            Arc::new(moss_platform::schedules::Registry::new()),
+            Arc::new(moss_jobs::schedules::Registry::new()),
             Arc::clone(&store) as Arc<dyn moss_scan::LibraryLister>,
         )),
         hardware_source: Some(Arc::new(FakeCapabilities(Arc::clone(&store_for_hardware)))
