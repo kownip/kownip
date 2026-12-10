@@ -5,7 +5,7 @@ use crate::settings::service::Stored;
 use moss_platform::config::BoxFuture;
 
 fn open(path: impl Into<PathBuf>) -> Result<FileStore, Error> {
-    let settings = moss_platform::config::Registry::new(moss_platform::config::Config::default());
+    let settings = moss_config::Registry::new(moss_config::Config::default());
     FileStore::open(path, Arc::new(settings))
 }
 

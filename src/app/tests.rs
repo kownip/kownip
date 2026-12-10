@@ -10,9 +10,10 @@ use serde_json::{json, Value};
 use tokio_util::sync::CancellationToken;
 
 use moss_admin::settings::store::Store as SettingsStore;
+use moss_config::Config;
 use moss_jobs::tasks::{JobState, LaneSizes, NewJob, NewTask, Priority, PrunePolicy};
 use moss_mock::vod as stub;
-use moss_platform::config::{self, Config};
+use moss_platform::config;
 use moss_platform::logging::Memory;
 use moss_platform::secrets::Secret;
 
@@ -53,11 +54,11 @@ pub fn test_config(dir: &std::path::Path) -> Config {
         db_driver: "sqlite".to_string(),
         db_dsn: dir.join("moss.db").to_string_lossy().into_owned(),
         log_level: "info".to_string(),
-        session_idle: config::DEFAULT_SESSION_IDLE,
-        session_drop: config::DEFAULT_SESSION_DROP,
+        session_idle: moss_config::DEFAULT_SESSION_IDLE,
+        session_drop: moss_config::DEFAULT_SESSION_DROP,
         auth_session_ttl: config::DEFAULT_AUTH_SESSION_TTL,
         auth_session_max_age: config::DEFAULT_AUTH_SESSION_MAX_AGE,
-        playback_link_ttl: config::DEFAULT_PLAYBACK_LINK_TTL,
+        playback_link_ttl: moss_config::DEFAULT_PLAYBACK_LINK_TTL,
         library_scan_schedule: "manual".to_string(),
         metadata_language: "en-US".to_string(),
         metadata_country: "US".to_string(),
@@ -1233,7 +1234,7 @@ async fn unusable_stored_work_dir_falls_back() {
         assert!(!setting.restart_required, "{}", case.name);
         let stored = moss_admin::settings::file::FileStore::open(
             std::path::Path::new(&cfg.data_dir).join("settings.toml"),
-            Arc::new(config::Registry::new(cfg.clone())),
+            Arc::new(moss_config::Registry::new(cfg.clone())),
         )
         .expect("settings file")
         .all();
@@ -1388,7 +1389,7 @@ async fn the_debug_window_setting_is_cleared_when_the_window_ends() {
     let handle = Arc::new(Window::default());
     let changed = Arc::new(tokio::sync::Notify::new());
     let settings = Arc::new(Settings::new(
-        Arc::new(config::Registry::new(cfg)),
+        Arc::new(moss_config::Registry::new(cfg)),
         Arc::new(SettingsStore::new(database.clone())),
         Some(Arc::new(WindowApplier {
             handle: Arc::clone(&handle),

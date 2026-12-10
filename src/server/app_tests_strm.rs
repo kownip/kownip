@@ -494,6 +494,37 @@ async fn rebuild_writes_the_files_and_reports_the_status() {
     );
 }
 
+/// The keys in moss-files are copies of the settings registry's: each names the
+/// setting it says, and the prefix takes exactly the export's settings.
+#[test]
+fn the_setting_keys_are_the_registrys() {
+    use strm::{
+        BASE_URL_KEY, DIR_KEY, ENABLED_KEY, FILES_KEY, KEY_KEY, KEY_PREFIX, PUBLIC_URL_KEY,
+    };
+    let named = [
+        (ENABLED_KEY, "admin.settings.export.strm.enabled"),
+        (DIR_KEY, "admin.settings.export.strm.dir"),
+        (KEY_KEY, "admin.settings.export.strm.key"),
+        (BASE_URL_KEY, "admin.settings.export.strm.base_url"),
+        (FILES_KEY, "admin.settings.export.strm.files"),
+        (PUBLIC_URL_KEY, "admin.settings.server.public_url"),
+    ];
+    let registry = moss_config::settings();
+    for (key, name) in named {
+        let setting = registry.iter().find(|s| s.key == key);
+        assert_eq!(setting.map(|s| s.name.as_str()), Some(name), "{key}");
+    }
+    let prefixed: Vec<&str> = registry
+        .iter()
+        .map(|s| s.key.as_str())
+        .filter(|key| key.starts_with(KEY_PREFIX))
+        .collect();
+    assert_eq!(
+        prefixed,
+        [ENABLED_KEY, DIR_KEY, KEY_KEY, BASE_URL_KEY, FILES_KEY]
+    );
+}
+
 /// Every export setting is in the spec's `ConfigPatch`, and the schedule
 /// lists its status.
 #[test]
@@ -503,7 +534,7 @@ fn spec_documents_the_export() {
         &spec,
         &["components", "schemas", "ConfigPatch", "properties"],
     );
-    let writable: Vec<String> = moss_platform::config::settings()
+    let writable: Vec<String> = moss_config::settings()
         .into_iter()
         .filter(|s| s.writable && s.key.starts_with(strm::KEY_PREFIX))
         .map(|s| s.key.clone())

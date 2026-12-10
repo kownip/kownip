@@ -108,7 +108,7 @@ fn spec_config_patch_matches_the_registry() {
         serde_json::from_slice(openapi::json().expect("json")).expect("spec");
     let listed = &spec["components"]["schemas"]["ConfigPatch"]["properties"];
     let mut listed = listed.as_object().expect("properties").clone();
-    for setting in moss_platform::config::settings() {
+    for setting in moss_config::settings() {
         if !setting.writable {
             continue;
         }
@@ -498,8 +498,8 @@ pub(crate) async fn test_deps() -> DepsFixture {
         .expect("signer"),
     );
     let session_registry = Arc::new(moss_playback::sessions::Registry::new(
-        config::DEFAULT_SESSION_IDLE,
-        config::DEFAULT_SESSION_DROP,
+        moss_config::DEFAULT_SESSION_IDLE,
+        moss_config::DEFAULT_SESSION_DROP,
     ));
     let media_bytes = moss_playback::mediabytes::Counter::new(None);
     let thresholds = moss_playback::progress::Thresholds::new(
@@ -527,7 +527,7 @@ pub(crate) async fn test_deps() -> DepsFixture {
             Arc::clone(&store) as Arc<dyn moss_playback::start::Items>,
             Arc::clone(&engine) as Arc<dyn moss_playback::start::Engine>,
             Arc::clone(&signer) as Arc<dyn moss_playback::start::Signer>,
-            config::DEFAULT_PLAYBACK_LINK_TTL,
+            moss_config::DEFAULT_PLAYBACK_LINK_TTL,
         )
         .with_progress(Arc::new(
             moss_playback::progress::resume::ResumeLookup::new(Arc::clone(&progress_store))
@@ -546,7 +546,7 @@ pub(crate) async fn test_deps() -> DepsFixture {
         .with_admission(Arc::new(moss_playback::admission::Limiter::new(
             0,
             0,
-            config::DEFAULT_PLAYBACK_LINK_TTL,
+            moss_config::DEFAULT_PLAYBACK_LINK_TTL,
         )))
         .with_sessions(Arc::new(crate::server::playback::StartSessions::new(
             Arc::clone(&session_registry),
@@ -646,7 +646,7 @@ pub(crate) async fn test_deps() -> DepsFixture {
         metadata_providers: Arc::new(Vec::new),
         memory: None,
         settings: Some(Arc::new(moss_admin::settings::service::Service::new(
-            Arc::new(config::Registry::new(config::Config::default())),
+            Arc::new(moss_config::Registry::new(moss_config::Config::default())),
             Arc::new(moss_admin::settings::store::Store::new(db.db().clone())),
             None,
             moss_admin::settings::service::Options::default(),

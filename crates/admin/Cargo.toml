@@ -38,6 +38,7 @@ infinidysk-testkit.workspace = true
 moss-acquisition = { workspace = true, features = ["testing"] }
 moss-accounts = { workspace = true, features = ["testing"] }
 moss-catalog = { workspace = true, features = ["testing"] }
+moss-config.workspace = true
 moss-download = { workspace = true, features = ["testing"] }
 moss-metadata = { workspace = true, features = ["testing"] }
 moss-mock.workspace = true

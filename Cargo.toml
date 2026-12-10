@@ -14,6 +14,7 @@ license = "UNLICENSED"
 # `x.workspace = true`.
 [workspace.dependencies]
 moss-platform = { path = "crates/platform" }
+moss-config = { path = "crates/config" }
 moss-jobs = { path = "crates/jobs" }
 moss-release = { path = "crates/release" }
 moss-acquisition = { path = "crates/acquisition" }
@@ -170,6 +171,7 @@ moss-files.workspace = true
 moss-search.workspace = true
 moss-accounts.workspace = true
 moss-catalog.workspace = true
+moss-config.workspace = true
 moss-download.workspace = true
 moss-metadata.workspace = true
 moss-playback.workspace = true

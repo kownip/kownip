@@ -16,10 +16,11 @@ use serde::Serialize;
 use tokio::net::TcpListener;
 use x509_parser::extensions::GeneralName;
 
+use moss_config::Config;
 use moss_jobs::timer::{Timer, When};
 use moss_platform::background::Background;
 use moss_platform::config::tls::{CERT, DEFAULT_PORT, KEY, ON, PORT};
-use moss_platform::config::{BoxFuture, Config, Resolved, SettingsCheck};
+use moss_platform::config::{BoxFuture, Resolved, SettingsCheck};
 use moss_platform::timestamp::Timestamp;
 
 /// How often the certificate files are read again.

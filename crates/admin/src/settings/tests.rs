@@ -16,9 +16,10 @@ use super::service::{Applier, Options, Service, Stored};
 use super::store::Store;
 use super::workdir::WORK_DIR_KEY;
 use super::Error;
+use moss_config::{Config, Registry};
 use moss_platform::api::{self, Failure};
 use moss_platform::config::BoxFuture;
-use moss_platform::config::{Config, Registry, Resolved, SettingValue, Settings, Source};
+use moss_platform::config::{Resolved, SettingValue, Settings, Source};
 use moss_platform::db::dbtest;
 use moss_platform::identity;
 use moss_platform::paths::LibraryRoots;
@@ -1624,7 +1625,7 @@ fn a_stored_secret_reaches_the_startup_config() {
         ),
     ]
     .into();
-    let cfg = moss_platform::config::apply_stored(&Config::default(), &stored).unwrap();
+    let cfg = moss_config::apply_stored(&Config::default(), &stored).unwrap();
     assert_eq!(cfg.tmdb_api_key.reveal(), SECRET);
     assert_eq!(cfg.tvdb_api_key.reveal(), "tvdb-key");
 }

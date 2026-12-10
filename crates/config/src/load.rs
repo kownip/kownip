@@ -9,15 +9,15 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::registry::{self, lookup_setting};
-use super::{
+use crate::registry::{self, lookup_setting};
+use moss_platform::config::{
     default_log_dir, nfs, publicurl, tls, Error, SigninArtwork, SigninMethods,
     DEFAULT_AUTH_SESSION_MAX_AGE, DEFAULT_AUTH_SESSION_TTL, DEFAULT_LOGS_MAX_AGE_HIGH,
     DEFAULT_LOGS_MAX_AGE_LOW, DEFAULT_LOGS_MAX_AGE_NORMAL, DEFAULT_LOGS_MAX_SIZE_MB,
     DEFAULT_MEDIA_CACHE_BYTES, LOGS_DEBUG_UNTIL,
 };
-use crate::secrets::Secret;
-use crate::timestamp::{Duration, HOUR, MINUTE, SECOND};
+use moss_platform::secrets::Secret;
+use moss_platform::timestamp::{Duration, HOUR, MINUTE, SECOND};
 
 /// 150 days: provider data is fetched again well inside TMDB's 6-month cache
 /// limit even with a day between sweeps.
@@ -518,7 +518,7 @@ pub fn load_with(env: &dyn Env) -> Result<Config, Error> {
         trusted_proxies: env_str(
             env,
             "KOWNIP_SERVER_TRUSTED_PROXIES",
-            crate::http::client_addr::DEFAULT_TRUSTED_PROXIES,
+            moss_platform::http::client_addr::DEFAULT_TRUSTED_PROXIES,
         ),
         library_scan_schedule: env_str(env, "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE", "manual"),
         media_dir: env_str(env, "KOWNIP_MEDIA_DIR", "").trim().to_string(),
@@ -765,10 +765,10 @@ pub fn load_with(env: &dyn Env) -> Result<Config, Error> {
     if let Some(raw) = non_empty(env, "KOWNIP_SEGMENTS_CREDITS_MODEL") {
         cfg.segments_credits_model = raw;
     }
-    crate::schedule::QuietHours::parse(&cfg.segments_quiet_hours)
+    moss_platform::schedule::QuietHours::parse(&cfg.segments_quiet_hours)
         .map_err(|e| Error::msg(format!("config: KOWNIP_SEGMENTS_QUIET_HOURS: {e}")))?;
     if !cfg.segments_schedule.is_empty() {
-        crate::schedule::Schedule::parse(&cfg.segments_schedule, false)
+        moss_platform::schedule::Schedule::parse(&cfg.segments_schedule, false)
             .map_err(|e| Error::msg(format!("config: KOWNIP_SEGMENTS_SCHEDULE: {e}")))?;
     }
     if let Some(raw) = non_empty(env, "KOWNIP_ACQUISITION_REQUIRE_APPROVAL") {
@@ -1010,7 +1010,7 @@ impl Config {
                 )));
             }
         }
-        if let Err(e) = crate::http::client_addr::parse_list(&self.trusted_proxies) {
+        if let Err(e) = moss_platform::http::client_addr::parse_list(&self.trusted_proxies) {
             errs.push(Error::msg(format!(
                 "config: KOWNIP_SERVER_TRUSTED_PROXIES: {e}"
             )));
@@ -1046,47 +1046,49 @@ impl Config {
 
     /// When the metadata provider is checked for changes: the setting, or
     /// every 24 hours when it is empty or unreadable.
-    pub fn changes_schedule(&self) -> crate::schedule::Schedule {
-        crate::schedule::Schedule::parse(&self.metadata_changes_schedule, false).unwrap_or_else(
-            |_| {
-                crate::schedule::Schedule::parse(DEFAULT_METADATA_CHANGES_SCHEDULE, false)
+    pub fn changes_schedule(&self) -> moss_platform::schedule::Schedule {
+        moss_platform::schedule::Schedule::parse(&self.metadata_changes_schedule, false)
+            .unwrap_or_else(|_| {
+                moss_platform::schedule::Schedule::parse(DEFAULT_METADATA_CHANGES_SCHEDULE, false)
                     .expect("the default schedule is valid")
-            },
-        )
+            })
     }
 
     /// When libraries are planned for intro and credits detection: the
     /// setting, or every 6 hours.
-    pub fn segments_schedule(&self) -> crate::schedule::Schedule {
-        crate::schedule::Schedule::parse(&self.segments_schedule, false).unwrap_or_else(|_| {
-            crate::schedule::Schedule::parse(DEFAULT_SEGMENTS_SCHEDULE, false)
-                .expect("the default schedule is valid")
-        })
-    }
-
-    /// When stored title data is swept: the setting, or every 24 hours when it
-    /// is empty or unreadable.
-    pub fn sweep_schedule(&self) -> crate::schedule::Schedule {
-        crate::schedule::Schedule::parse(&self.metadata_sweep_schedule, false).unwrap_or_else(
+    pub fn segments_schedule(&self) -> moss_platform::schedule::Schedule {
+        moss_platform::schedule::Schedule::parse(&self.segments_schedule, false).unwrap_or_else(
             |_| {
-                crate::schedule::Schedule::parse(DEFAULT_METADATA_SWEEP_SCHEDULE, false)
+                moss_platform::schedule::Schedule::parse(DEFAULT_SEGMENTS_SCHEDULE, false)
                     .expect("the default schedule is valid")
             },
         )
     }
 
+    /// When stored title data is swept: the setting, or every 24 hours when it
+    /// is empty or unreadable.
+    pub fn sweep_schedule(&self) -> moss_platform::schedule::Schedule {
+        moss_platform::schedule::Schedule::parse(&self.metadata_sweep_schedule, false)
+            .unwrap_or_else(|_| {
+                moss_platform::schedule::Schedule::parse(DEFAULT_METADATA_SWEEP_SCHEDULE, false)
+                    .expect("the default schedule is valid")
+            })
+    }
+
     /// When finished jobs are pruned: the setting, or every hour when it is
     /// empty or unreadable.
-    pub fn prune_schedule(&self) -> crate::schedule::Schedule {
-        crate::schedule::Schedule::parse(&self.jobs_prune_schedule, false).unwrap_or_else(|_| {
-            crate::schedule::Schedule::parse(DEFAULT_JOBS_PRUNE_SCHEDULE, false)
-                .expect("the default schedule is valid")
-        })
+    pub fn prune_schedule(&self) -> moss_platform::schedule::Schedule {
+        moss_platform::schedule::Schedule::parse(&self.jobs_prune_schedule, false).unwrap_or_else(
+            |_| {
+                moss_platform::schedule::Schedule::parse(DEFAULT_JOBS_PRUNE_SCHEDULE, false)
+                    .expect("the default schedule is valid")
+            },
+        )
     }
 
     /// The server time zone: the setting, or the host's.
     pub fn server_zone(&self) -> chrono_tz::Tz {
-        crate::schedule::zone_or_host(&self.timezone)
+        moss_platform::schedule::zone_or_host(&self.timezone)
     }
 
     /// The job history rules with the defaults applied. The log age never

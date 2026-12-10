@@ -23,11 +23,12 @@ use moss_accounts::{access, preferences, users};
 use moss_admin::metricshistory::{self, Ring, Sampler};
 use moss_admin::settings::{self, service::Applier, service::Service as Settings};
 use moss_catalog::Store;
+use moss_config::Config;
 use moss_jobs::tasks::{self, Scheduler};
 use moss_metadata::tmdb;
 use moss_platform::background::Background;
 use moss_platform::changes;
-use moss_platform::config::{self, Config, SettingValue};
+use moss_platform::config::{self, SettingValue};
 use moss_platform::db::{self, Db};
 use moss_platform::http::client_addr::{self, TrustedProxies};
 use moss_platform::logging::{self, Level};
@@ -325,7 +326,8 @@ impl App {
 
         // 5. stored settings beat the environment; keep the environment layer
         // for the settings service to report and fall back to.
-        let setting_list: Arc<dyn config::Settings> = Arc::new(config::Registry::new(cfg.clone()));
+        let setting_list: Arc<dyn config::Settings> =
+            Arc::new(moss_config::Registry::new(cfg.clone()));
         let settings_file =
             match settings::file::FileStore::open(&cfg.settings_file, Arc::clone(&setting_list)) {
                 Ok(file) => Arc::new(file),
@@ -358,7 +360,7 @@ impl App {
                 return Err(e);
             }
         };
-        let cfg = match config::apply_stored(&cfg, &stored) {
+        let cfg = match moss_config::apply_stored(&cfg, &stored) {
             Ok(cfg) => cfg,
             Err(e) => {
                 database.close().await;
@@ -376,9 +378,9 @@ impl App {
             .clone()
             .unwrap_or_else(|| Arc::new(logging::Memory::new()) as Arc<dyn logging::Handle>);
         log_handle.set_level(Level::parse(&cfg.log_level));
-        for s in config::settings() {
+        for s in moss_config::settings() {
             if s.key.starts_with("KOWNIP_LOGS_") {
-                log_handle.set_logs_setting(&s.key, &config::config_value(&cfg, &s.key));
+                log_handle.set_logs_setting(&s.key, &moss_config::config_value(&cfg, &s.key));
             }
         }
 
@@ -418,7 +420,7 @@ impl App {
 
         // 9. the link lifetime.
         let ttl = if cfg.playback_link_ttl.nanos() == 0 {
-            config::DEFAULT_PLAYBACK_LINK_TTL
+            moss_config::DEFAULT_PLAYBACK_LINK_TTL
         } else {
             cfg.playback_link_ttl
         };
@@ -430,12 +432,12 @@ impl App {
 
         // 11. the session registry.
         let session_idle = if cfg.session_idle.nanos() == 0 {
-            config::DEFAULT_SESSION_IDLE
+            moss_config::DEFAULT_SESSION_IDLE
         } else {
             cfg.session_idle
         };
         let session_drop = if cfg.session_drop.nanos() == 0 {
-            config::DEFAULT_SESSION_DROP
+            moss_config::DEFAULT_SESSION_DROP
         } else {
             cfg.session_drop
         };
@@ -1363,11 +1365,11 @@ impl App {
             Some(applier),
             settings::service::Options {
                 running_work_dir: cfg.transcode_work_dir.clone(),
-                running: config::settings()
+                running: moss_config::settings()
                     .into_iter()
                     .filter(|s| s.startup)
                     .map(|s| {
-                        let text = s.format(&config::config_value(&cfg, &s.key));
+                        let text = s.format(&moss_config::config_value(&cfg, &s.key));
                         (s.key, text)
                     })
                     .collect(),
@@ -1786,7 +1788,7 @@ impl live_settings::Components for SettingsApplier {
 
     fn set_playback_link_ttl(&self, ttl: Duration) {
         let ttl = if ttl.nanos() == 0 {
-            config::DEFAULT_PLAYBACK_LINK_TTL
+            moss_config::DEFAULT_PLAYBACK_LINK_TTL
         } else {
             ttl
         };
@@ -1845,13 +1847,14 @@ impl live_settings::Components for SettingsApplier {
         let timer = match key {
             "KOWNIP_METADATA_CHANGES_SCHEDULE" => Some((
                 "metadata.changes",
-                config::DEFAULT_METADATA_CHANGES_SCHEDULE,
+                moss_config::DEFAULT_METADATA_CHANGES_SCHEDULE,
             )),
-            "KOWNIP_METADATA_SWEEP_SCHEDULE" => {
-                Some(("metadata.sweep", config::DEFAULT_METADATA_SWEEP_SCHEDULE))
-            }
+            "KOWNIP_METADATA_SWEEP_SCHEDULE" => Some((
+                "metadata.sweep",
+                moss_config::DEFAULT_METADATA_SWEEP_SCHEDULE,
+            )),
             "KOWNIP_JOBS_PRUNE_SCHEDULE" => {
-                Some(("tasks.prune", config::DEFAULT_JOBS_PRUNE_SCHEDULE))
+                Some(("tasks.prune", moss_config::DEFAULT_JOBS_PRUNE_SCHEDULE))
             }
             _ => None,
         };

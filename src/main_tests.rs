@@ -3,6 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use super::*;
+use moss_platform::config;
 use moss_platform::logging::Level;
 use tracing_subscriber::filter::LevelFilter;
 
@@ -34,11 +35,11 @@ fn test_config(dir: &std::path::Path) -> Config {
         db_driver: "sqlite".to_string(),
         db_dsn: dir.join("moss.db").to_string_lossy().into_owned(),
         log_level: "info".to_string(),
-        session_idle: config::DEFAULT_SESSION_IDLE,
-        session_drop: config::DEFAULT_SESSION_DROP,
+        session_idle: moss_config::DEFAULT_SESSION_IDLE,
+        session_drop: moss_config::DEFAULT_SESSION_DROP,
         auth_session_ttl: config::DEFAULT_AUTH_SESSION_TTL,
         auth_session_max_age: config::DEFAULT_AUTH_SESSION_MAX_AGE,
-        playback_link_ttl: config::DEFAULT_PLAYBACK_LINK_TTL,
+        playback_link_ttl: moss_config::DEFAULT_PLAYBACK_LINK_TTL,
         library_scan_schedule: "manual".to_string(),
         ..Config::default()
     };

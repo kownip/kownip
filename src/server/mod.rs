@@ -842,7 +842,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
 
     // The server settings registry as search entries: the admin search and an
     // administrator's app search use it.
-    let admin_settings: Vec<registry::Entry> = moss_platform::config::settings()
+    let admin_settings: Vec<registry::Entry> = moss_config::settings()
         .into_iter()
         .map(|s| registry::Entry {
             kind: "setting".to_string(),

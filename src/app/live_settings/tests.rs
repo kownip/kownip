@@ -2,7 +2,8 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 
 use super::*;
-use moss_platform::config::{self, Config, SettingType, Settings as _};
+use moss_config::Config;
+use moss_platform::config::{SettingType, Settings as _};
 use moss_platform::timestamp::MINUTE;
 
 /// Records what each component was told.
@@ -114,7 +115,7 @@ fn apply_over(live: &LiveSettings<Fake>, cfg: Config, pairs: &[(&str, &str)]) {
         .iter()
         .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
         .collect();
-    let resolved = config::Registry::new(cfg)
+    let resolved = moss_config::Registry::new(cfg)
         .resolve(&stored, &|_| None)
         .expect("resolve");
     let changed: Vec<&str> = pairs.iter().map(|(k, _)| *k).collect();
@@ -132,7 +133,7 @@ fn apply(pairs: &[(&str, &str)]) -> Fake {
 #[test]
 fn every_live_setting_has_a_target() {
     const READ_ELSEWHERE: [&str; 2] = ["KOWNIP_MEDIA_DIR", "KOWNIP_TRANSCODE_WORK_DIR"];
-    for s in config::settings() {
+    for s in moss_config::settings() {
         let live = s.writable && !s.startup && !READ_ELSEWHERE.contains(&s.key.as_str());
         assert_eq!(target(&s.key).is_some(), live, "{}", s.key);
         let secret = s.setting_type == SettingType::Secret;

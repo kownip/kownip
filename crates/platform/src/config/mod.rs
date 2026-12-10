@@ -1,12 +1,11 @@
 //! What a KOWNIP_* setting is, and the settings and defaults the crates name.
-//! [`load`] reads the configuration and [`registry`] lists the settings.
+//! The list of every setting, the configuration and its loader are in
+//! moss-config.
 
 mod check;
 mod list;
-pub mod load;
 pub mod nfs;
 pub mod publicurl;
-pub mod registry;
 mod setting;
 pub mod tls;
 
@@ -18,10 +17,6 @@ use crate::timestamp::{Duration, HOUR};
 
 pub use check::{BoxFuture, SettingsCheck};
 pub use list::Settings;
-pub use load::*;
-pub use registry::{
-    apply_stored, config_value, lookup_setting, resolve, secret_value, settings, Registry,
-};
 pub use setting::{env_name, Resolved, Rule, Setting, SettingType, SettingValue, Source};
 
 /// The memory vod may keep parsed media files in, in bytes

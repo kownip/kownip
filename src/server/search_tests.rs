@@ -39,7 +39,7 @@ fn user_setting_entries() -> Vec<registry::Entry> {
 
 /// The admin settings registry as search entries.
 fn admin_setting_entries() -> Vec<registry::Entry> {
-    config::settings()
+    moss_config::settings()
         .into_iter()
         .map(|s| registry::Entry {
             kind: "setting".to_string(),

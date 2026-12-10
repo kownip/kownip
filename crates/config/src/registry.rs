@@ -4,13 +4,13 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::LazyLock;
 
-use super::load::{Config, DEFAULT_PLAYBACK_LINK_TTL, DEFAULT_TASK_AGE_AFTER};
-use super::{
+use crate::load::{Config, DEFAULT_PLAYBACK_LINK_TTL, DEFAULT_TASK_AGE_AFTER};
+use moss_platform::config::{
     env_name, nfs, tls, Error, Resolved, Rule, Setting, SettingType, SettingValue, Settings,
     SigninArtwork, SigninMethods, Source, DEFAULT_AUTH_SESSION_MAX_AGE, DEFAULT_AUTH_SESSION_TTL,
 };
-use crate::secrets::Secret;
-use crate::timestamp::Duration;
+use moss_platform::secrets::Secret;
+use moss_platform::timestamp::Duration;
 
 /// A type a [`Config`] field is shown and set as.
 trait FieldValue: Sized + 'static {
@@ -561,7 +561,7 @@ static REGISTRY: LazyLock<Vec<Entry>> = LazyLock::new(|| {
             |c| c.trusted_proxies.clone(),
         )
         .rule(Rule::ProxyList)
-        .default_value(crate::http::client_addr::DEFAULT_TRUSTED_PROXIES)
+        .default_value(moss_platform::http::client_addr::DEFAULT_TRUSTED_PROXIES)
         // Trusting every address lets a client make up its address and start
         // fresh sign-in limiter counts.
         .recent_sign_in()
@@ -641,7 +641,7 @@ static REGISTRY: LazyLock<Vec<Entry>> = LazyLock::new(|| {
             |c| c.timezone.clone(),
         )
         .rule(Rule::TimeZone)
-        .default_value(crate::schedule::host_zone().name())
+        .default_value(moss_platform::schedule::host_zone().name())
         .writable(|c, v| c.timezone = v),
         text(
             "admin.settings.libraries.default_scan_schedule",
@@ -1368,7 +1368,7 @@ pub fn settings() -> Vec<Setting> {
 static SETTINGS: LazyLock<Vec<Setting>> =
     LazyLock::new(|| REGISTRY.iter().map(|e| e.setting.clone()).collect());
 
-/// The registry over the configuration [`super::load::load`] built from the
+/// The registry over the configuration [`crate::load`] built from the
 /// environment and defaults.
 pub struct Registry {
     cfg: Config,
@@ -1410,7 +1410,7 @@ pub fn lookup_setting(key: &str) -> Option<Setting> {
 
 /// Merges the three layers for every setting: a stored value beats the
 /// environment and the environment beats the default. `cfg` is the
-/// configuration [`super::load::load`] built from the environment and defaults;
+/// configuration [`crate::load`] built from the environment and defaults;
 /// `stored` holds the writable values set through the settings API.
 ///
 /// `lookup_env` behaves like `os.LookupEnv`: `None` means unset and `Some("")`
@@ -1499,7 +1499,7 @@ fn normalize_value(r: &mut Resolved) {
 }
 
 /// Whether the environment supplies this setting. An empty variable counts as
-/// unset, matching [`super::load::load`].
+/// unset, matching [`crate::load`].
 fn env_set<F>(s: &Setting, lookup_env: &F) -> bool
 where
     F: Fn(&str) -> Option<String>,
@@ -1519,7 +1519,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::timestamp::{HOUR, MINUTE};
+    use moss_platform::timestamp::{HOUR, MINUTE};
 
     #[test]
     fn env_names_derive_from_the_dotted_name_and_never_collide() {
@@ -2099,12 +2099,12 @@ mod tests {
     fn zero_config_uses_retention_and_limit_defaults() {
         let cfg = Config::default();
         let (keep, max_age, log_age) = cfg.job_retention();
-        assert_eq!(keep, super::super::load::DEFAULT_JOB_KEEP);
-        assert_eq!(max_age, super::super::load::DEFAULT_JOB_MAX_AGE);
-        assert_eq!(log_age, super::super::load::DEFAULT_JOB_LOG_MAX_AGE);
+        assert_eq!(keep, crate::load::DEFAULT_JOB_KEEP);
+        assert_eq!(max_age, crate::load::DEFAULT_JOB_MAX_AGE);
+        assert_eq!(log_age, crate::load::DEFAULT_JOB_LOG_MAX_AGE);
         let (rate, burst, share) = cfg.tmdb_limits();
-        assert_eq!(rate, super::super::load::DEFAULT_TMDB_RATE as f64);
-        assert_eq!(burst, super::super::load::DEFAULT_TMDB_BURST);
+        assert_eq!(rate, crate::load::DEFAULT_TMDB_RATE as f64);
+        assert_eq!(burst, crate::load::DEFAULT_TMDB_BURST);
         assert_eq!(share, 0.8);
     }
 
@@ -2132,9 +2132,9 @@ mod tests {
             s.parse("2026-01-02T15:04:05.250Z").unwrap(),
             SettingValue::Text("2026-01-02T15:04:05Z".to_string())
         );
-        let before = crate::timestamp::Timestamp::now();
+        let before = moss_platform::timestamp::Timestamp::now();
         let value = s.parse("1h").unwrap();
-        let at = crate::timestamp::Timestamp::parse_rfc3339(value.text()).expect("a time");
+        let at = moss_platform::timestamp::Timestamp::parse_rfc3339(value.text()).expect("a time");
         assert!(at.0 >= before.0 + 3_599_000 && at.0 <= before.0 + 3_601_000);
         for bad in ["soon", "-1h", "2026-01-02T15:04:05+02:00"] {
             assert!(s.parse(bad).is_err(), "{bad}");
@@ -2145,7 +2145,7 @@ mod tests {
     /// [`Config`] shows.
     fn sample(s: &Setting) -> String {
         match (s.key.as_str(), s.setting_type) {
-            (crate::config::LOGS_DEBUG_UNTIL, _) => "2026-01-02T15:04:05Z".to_string(),
+            (moss_platform::config::LOGS_DEBUG_UNTIL, _) => "2026-01-02T15:04:05Z".to_string(),
             ("KOWNIP_SERVER_TIMEZONE", _) => "Europe/London".to_string(),
             ("KOWNIP_SERVER_PUBLIC_URL" | "KOWNIP_EXPORT_STRM_BASE_URL", _) => {
                 "https://media.example.com".to_string()
@@ -2197,7 +2197,7 @@ mod tests {
     /// An environment that sets one variable.
     struct OneVar(String, String);
 
-    impl crate::config::Env for OneVar {
+    impl crate::Env for OneVar {
         fn var(&self, key: &str) -> Option<String> {
             (key == self.0).then(|| self.1.clone())
         }
@@ -2217,7 +2217,7 @@ mod tests {
             let mut value = sample(&s);
             let load = |value: &str| {
                 let env = OneVar(s.key.clone(), value.to_string());
-                let cfg = crate::config::load_with(&env).unwrap_or_else(|e| panic!("{e}"));
+                let cfg = crate::load_with(&env).unwrap_or_else(|e| panic!("{e}"));
                 shown(&cfg)[&s.key].clone()
             };
             let without = load("");
@@ -2255,8 +2255,8 @@ mod tests {
     fn a_time_zone_from_the_environment_is_shown() {
         let key = "KOWNIP_SERVER_TIMEZONE";
         let env = OneVar(key.to_string(), "Europe/London".to_string());
-        let cfg = crate::config::load_with(&env).unwrap();
-        let lookup = |k: &str| crate::config::Env::var(&env, k);
+        let cfg = crate::load_with(&env).unwrap();
+        let lookup = |k: &str| crate::Env::var(&env, k);
         let resolved = resolve(&cfg, &HashMap::new(), lookup).unwrap();
         let zone = resolved.iter().find(|r| r.key() == key).unwrap();
         assert_eq!(zone.source, Source::Env);
