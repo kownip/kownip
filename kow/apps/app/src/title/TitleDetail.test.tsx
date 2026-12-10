@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, onTestFinished, test, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { AuthProvider, ToastProvider } from '@kow/shared'
@@ -404,6 +404,24 @@ test('wide: a season whose credits fail to load says so and keeps its links', as
   expect(await within(panel).findByRole('alert')).toHaveTextContent('The cast and crew could not be loaded.')
   expect(within(panel).queryByText(/No cast or crew/)).toBeNull()
   expect(within(panel).getByRole('link', { name: /TMDB/ })).toHaveAttribute('href', 'https://www.themoviedb.org/tv/42/season/1')
+})
+
+test('wide: a failed reload of a season keeps the credits it has and shows no error', async () => {
+  vi.mocked(loadSeriesEpisodes).mockResolvedValue(guide as never)
+  vi.mocked(loadSeason).mockReset().mockResolvedValueOnce(seasonOne as never).mockRejectedValue(new Error('server down'))
+  mount(twoSeasons, null)
+  fireEvent.click(await screen.findByRole('button', { name: 'About Season 1' }))
+  let panel = await screen.findByRole('dialog', { name: 'Ashfall · Season 1' })
+  expect(await within(panel).findByText('Sia Season')).toBeInTheDocument()
+  fireEvent.click(within(panel).getByRole('button', { name: 'Close' }))
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Ashfall · Season 1' })).toBeNull())
+  // Opening it again reads the season again (the answer is old), and that read fails.
+  fireEvent.click(screen.getByRole('button', { name: 'About Season 1' }))
+  panel = await screen.findByRole('dialog', { name: 'Ashfall · Season 1' })
+  await waitFor(() => expect(loadSeason).toHaveBeenCalledTimes(2))
+  await act(async () => { await Promise.resolve() })
+  expect(within(panel).getByText('Sia Season')).toBeInTheDocument()
+  expect(within(panel).queryByRole('alert')).toBeNull()
 })
 
 test('wide: a missing episode fetches its full details, shows the air date and Not downloaded once in its row', async () => {

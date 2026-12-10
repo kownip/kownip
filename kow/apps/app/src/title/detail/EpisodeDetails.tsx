@@ -181,7 +181,7 @@ export function SeasonDetails({ series, seasons, number, episodes, progress, pla
         </div>
       )}
       {season.overview && <p className="td-details-d">{season.overview}</p>}
-      <EpisodeFacts credits={credits} what="season" pending={stored.isPending} failed={stored.isError} links={links} />
+      <EpisodeFacts credits={credits} what="season" pending={stored.isPending} failed={stored.isError && stored.data === undefined} links={links} />
       </div>
     </Drawer>
   )

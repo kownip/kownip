@@ -158,8 +158,8 @@ export function HeroLoading({ sectionRef }: { sectionRef?: RefObject<HTMLElement
   </Hero>
 }
 
-function LoadingCard({ wide = false }: { wide?: boolean }) {
-  return <div className={`hm-card${wide ? ' hm-card--wide' : ''}`} aria-hidden="true">
+function LoadingCard() {
+  return <div className="hm-card" aria-hidden="true">
     <PosterArt className="hm-art"><span className="hm-image-loading sk" /></PosterArt>
     <span className="hm-cap"><SkeletonBar width="75%" className="hm-sk-line" /><SkeletonBar width="45%" /></span>
   </div>
