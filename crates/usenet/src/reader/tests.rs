@@ -249,7 +249,15 @@ async fn the_window_opens_fully_once_the_first_segment_is_read() {
         .await
         .unwrap();
     let (client, layout) = setup(&corpus, &[&server]);
-    let mut reader = SegmentReader::new(client, layout, playback(32), budget());
+    // Strict, so the byte waits for the whole first segment: a playback read
+    // can be served from the head's streamed prefix, and that does not count
+    // as reading the segment (the window stays at 8 when the body arrives in
+    // pieces).
+    let opts = ReaderOpts {
+        strict: true,
+        ..playback(32)
+    };
+    let mut reader = SegmentReader::new(client, layout, opts, budget());
     reader.read_exact(&mut [0; 1]).await.unwrap();
     assert_eq!(
         reader.queued_end(),
@@ -290,6 +298,13 @@ async fn presets_keep_their_windows() {
         (ReaderOpts::download(), 64, 64),
     ] {
         let (client, layout) = setup(&corpus, &[&server]);
+        // Strict, so the second read waits for the whole first segment instead
+        // of taking a byte from its streamed prefix, which does not open the
+        // window. The windows do not depend on it.
+        let opts = ReaderOpts {
+            strict: true,
+            ..opts
+        };
         let mut reader = SegmentReader::new(client, layout, opts, budget());
         std::future::poll_fn(|cx| {
             let mut byte = [0; 1];
