@@ -8901,7 +8901,9 @@ paths:
       operationId: startSignInLink
       summary: Start linking an outside account
       description: |
-        As `startExternalSignIn`, for the signed-in user: the provider sends
+        As `startExternalSignIn`, for the signed-in user, and the
+        authorization URL carries `prompt=select_account` so the provider
+        shows its account picker. The provider sends
         the browser back to `externalSignInCallback`, which links the outside
         account and redirects to
         `/app/#/preferences/security?linked=<provider id>`, or

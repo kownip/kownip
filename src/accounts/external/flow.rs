@@ -293,6 +293,10 @@ impl Service {
         let verifier = random_text();
         let nonce = random_text();
         let challenge = URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()));
+        // A link asks the provider to show its account picker, so a browser
+        // still signed in to someone else's account there (an attacker's,
+        // say) cannot link that account without the person seeing it.
+        let select_account = matches!(intent, Intent::Link { .. });
         let now = (self.now)();
         self.flows.insert(
             now,
@@ -320,6 +324,10 @@ impl Service {
             .append_pair("nonce", &nonce)
             .append_pair("code_challenge", &challenge)
             .append_pair("code_challenge_method", "S256");
+        if select_account {
+            url.query_pairs_mut()
+                .append_pair("prompt", "select_account");
+        }
         Ok(Started {
             redirect_to: url.to_string(),
             binding,

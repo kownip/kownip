@@ -150,3 +150,27 @@ async fn unlinking_keeps_a_way_in() {
         Err(Error::NotFound)
     ));
 }
+
+fn prompt_of(url: &str) -> Option<String> {
+    url::Url::parse(url)
+        .unwrap()
+        .query_pairs()
+        .find(|(k, _)| k == "prompt")
+        .map(|(_, v)| v.into_owned())
+}
+
+#[tokio::test]
+async fn only_a_link_asks_the_provider_to_pick_an_account() {
+    let k = kit(UnknownUsers::Refuse).await;
+    let (alice, session) = signed_in_user(&k, "alice").await;
+    let link = k
+        .service
+        .start_link(&alice, &session, &k.provider_id, Some(PUBLIC), None)
+        .await
+        .unwrap();
+    assert_eq!(
+        prompt_of(&link.redirect_to).as_deref(),
+        Some("select_account")
+    );
+    assert_eq!(prompt_of(&k.start().await.redirect_to), None);
+}
