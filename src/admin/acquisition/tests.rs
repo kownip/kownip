@@ -1431,9 +1431,10 @@ async fn a_poll_pass_cannot_undo_a_remove_it_raced() {
     );
 }
 
-/// A grab whose import runs cannot be removed: refused when the remove reads
-/// it `importing`, and when the import starts while the remove waits on the
-/// client. The import's end then still moves it on.
+/// A grab whose import runs cannot be removed, and the client is not asked.
+/// A remove claims the grab before it asks the client, so no import starts
+/// while the client deletes the download. A client that fails leaves the
+/// grab removed and the response says so.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_remove_does_not_take_a_grab_whose_import_runs() {
     let gate = std::sync::Arc::new(Gate::default());
@@ -1447,7 +1448,7 @@ async fn a_remove_does_not_take_a_grab_whose_import_runs() {
         .await
     };
     let (app, db) = app().await;
-    let (status, _) = call(
+    let (status, client) = call(
         &app,
         Method::POST,
         "/api/v1/admin/download-clients",
@@ -1471,6 +1472,7 @@ async fn a_remove_does_not_take_a_grab_whose_import_runs() {
     let id = grab["id"].as_str().unwrap().to_string();
     let grabs = crate::acquisition::grab::GrabStore::new(db.db().clone());
     let uri = format!("/api/v1/admin/grabs/{id}?blocklist=true");
+    let deletes = || fake.seen().iter().filter(|s| client_delete(s)).count();
     let blocked = async || {
         let (_, blocked) = call(&app, Method::GET, "/api/v1/admin/blocklist", None, ADMIN).await;
         blocked["items"].as_array().map_or(0, Vec::len)
@@ -1485,12 +1487,13 @@ async fn a_remove_does_not_take_a_grab_whose_import_runs() {
     assert_eq!(status, StatusCode::CONFLICT, "{body}");
     assert_eq!(code(&body), "grab_closed");
     assert_eq!(body["error"]["details"]["state"], "importing");
-    assert!(!fake.seen().iter().any(client_delete));
+    assert_eq!(deletes(), 0, "the client was not asked");
+    assert_eq!(blocked().await, 0);
 
-    // Read `downloading`; the import starts while the remove waits on the
-    // client.
+    // Read `completed`; while the client deletes the download, a poll pass
+    // that read it `completed` tries to claim its import.
     grabs
-        .put_state(&id, "downloading", None, Timestamp::now())
+        .put_state(&id, "completed", None, Timestamp::now())
         .await
         .unwrap();
     let go = gate.arm(client_delete);
@@ -1499,24 +1502,44 @@ async fn a_remove_does_not_take_a_grab_whose_import_runs() {
         tokio::spawn(async move { call(&app, Method::DELETE, &uri, None, ADMIN).await })
     };
     gate.reached.notified().await;
+    assert_eq!(grabs.get(&id).await.unwrap().unwrap().state, "removed");
     let claimed = grabs
-        .transition(&id, &["downloading"], "importing", None, Timestamp::now())
+        .transition(&id, &["completed"], "importing", None, Timestamp::now())
         .await
         .unwrap();
-    assert!(claimed);
+    assert!(!claimed, "no import starts under the client's delete");
     go.send(()).unwrap();
     let (status, body) = remove.await.unwrap();
-    assert_eq!(status, StatusCode::CONFLICT, "{body}");
-    assert_eq!(code(&body), "grab_closed");
-    assert_eq!(body["error"]["details"]["state"], "importing");
-    assert_eq!(blocked().await, 0);
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert!(deletes() > 0, "the client deleted the download");
+    assert!(fake
+        .seen()
+        .iter()
+        .filter(|s| client_delete(s))
+        .all(|s| s.q("value") == "nzo_1"));
+    assert_eq!(grabs.get(&id).await.unwrap().unwrap().state, "removed");
+    assert_eq!(blocked().await, 1);
 
-    // The import ends.
-    let imported = grabs
-        .transition(&id, &["importing"], "imported", None, Timestamp::now())
+    // A client that cannot be reached: the grab stays removed, and the
+    // response is the client error.
+    let store = Store::new(db.db().clone());
+    let client_id = client["id"].as_str().unwrap();
+    let mut settings = store.get_client(client_id).await.unwrap().settings;
+    settings.port = closed_port().await;
+    store
+        .update_client(client_id, &settings, None, Timestamp::now())
         .await
         .unwrap();
-    assert!(imported, "the remove left the import alone");
+    grabs
+        .put_state(&id, "downloading", None, Timestamp::now())
+        .await
+        .unwrap();
+    let (status, body) = call(&app, Method::DELETE, &uri, None, ADMIN).await;
+    assert_eq!(status, StatusCode::BAD_GATEWAY, "{body}");
+    assert_eq!(code(&body), "download_client_error");
+    assert_eq!(grabs.get(&id).await.unwrap().unwrap().state, "removed");
+    let (status, body) = call(&app, Method::DELETE, &uri, None, ADMIN).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
 }
 
 #[tokio::test]
