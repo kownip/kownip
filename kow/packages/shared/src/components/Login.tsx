@@ -5,7 +5,8 @@ import { describeError, tooManyAttemptsText } from '../api/errors'
 import { passkeySignInError, passkeysOn, passwordsOn, signInWithPasskey, useServerInfo } from '../api/passkeys'
 import { conditionalSupported, passkeysSupported } from '../api/webauthn'
 import { ApiError } from '../api/request'
-import { KeyIcon, KownipName, LockIcon } from '../icons'
+import { ExternalIcon, KeyIcon, KownipName, LockIcon } from '../icons'
+import { callbackErrorText, leaveForProvider, signInProviders, startErrorText, startExternalSignIn, type SignInProvider } from '../api/externalSignIn'
 import { AuthCard, AuthField, AuthPending } from './AuthCard'
 
 /** `next` is a path inside KOW. Anything else (another site, the login page itself) goes `home`. */
@@ -41,12 +42,15 @@ type View = 'choose' | 'password' | 'passkey' | 'none'
 export function Login({ home = '/', setupPath }: LoginProps) {
   const { state, signIn, completeSignIn } = useAuth()
   const { loading, needsSetup } = useNeedsSetup()
-  const next = safeNext(useSearchParams()[0].get('next'), home)
+  const [params] = useSearchParams()
+  const next = safeNext(params.get('next'), home)
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const [picked, setPicked] = useState<'password' | null>(null)
+  // A refused outside sign-in comes back as `?signin_error=<code>&provider=<id>`. Its text shows until the person acts.
+  const [returnSeen, setReturnSeen] = useState(false)
   const usernameField = useRef<HTMLInputElement>(null)
 
   const info = useServerInfo()
@@ -60,6 +64,7 @@ export function Login({ home = '/', setupPath }: LoginProps) {
     : passwordOn ? 'password'
     : 'none'
   useEffect(() => usernameField.current?.focus(), [loading, view])
+  const providers = signInProviders(info.data)
 
   const signedIn = state.status === 'signedIn'
   // The autofill ceremony belongs to the password form: its username field offers the saved passkeys.
@@ -100,6 +105,7 @@ export function Login({ home = '/', setupPath }: LoginProps) {
     if (busy) return
     setBusy(true)
     setError(null)
+    setReturnSeen(true)
     try {
       await signIn(username.trim(), password)
     } catch (err) {
@@ -116,6 +122,7 @@ export function Login({ home = '/', setupPath }: LoginProps) {
     autofill.current?.abort()
     setBusy(true)
     setError(null)
+    setReturnSeen(true)
     try {
       await autofillTask.current?.catch(() => {})
       const user = await signInWithPasskey()
@@ -136,9 +143,44 @@ export function Login({ home = '/', setupPath }: LoginProps) {
     setPicked(to)
   }
 
+  // The provider's page loads in place of this one. On success moss loads the app again with the session cookie set.
+  const signInWithProvider = async (provider: SignInProvider) => {
+    if (busy) return
+    autofill.current?.abort()
+    setBusy(true)
+    setError(null)
+    setReturnSeen(true)
+    try {
+      const { redirect_to } = await startExternalSignIn(provider.id, next)
+      if (leaveForProvider(redirect_to)) return
+      setError(`Could not start the sign-in with ${provider.label}.`)
+    } catch (err) {
+      setError(startErrorText(err, provider.label))
+      // The provider was turned off or deleted while the page was open: show the buttons that work now.
+      if (err instanceof ApiError && (err.code === 'signin_provider_off' || err.code === 'not_found')) void info.refetch()
+    }
+    setBusy(false)
+    setRound((n) => n + 1)
+  }
+
+  const providerButtons = providers.length > 0 && (
+    <div className="auth-form auth-providers" role="group" aria-label="Sign in with a different account">
+      {providers.map((provider) => (
+        <button key={provider.id} type="button" className="btn" disabled={busy} onClick={() => void signInWithProvider(provider)}>
+          <ExternalIcon />Sign in with {provider.label}
+        </button>
+      ))}
+    </div>
+  )
+
   // With no server name, the title ends in the name as the logo draws it.
   const title = info.data?.name ? `Sign in to ${info.data.name}` : <>Sign in to <KownipName className="auth-name" /></>
-  const alert = error && <p className="auth-error" role="alert">{error}</p>
+  const returned = params.get('signin_error')
+  const returnedText = returned && !returnSeen
+    ? callbackErrorText(returned, providers.find((p) => p.id === params.get('provider'))?.label)
+    : null
+  const shown = error ?? returnedText
+  const alert = shown && <p className="auth-error" role="alert">{shown}</p>
   const passkeyButton = (
     <button type="button" className="btn primary" disabled={busy} onClick={() => void signInWithKey()}>
       <KeyIcon />Sign in with a passkey
@@ -156,6 +198,7 @@ export function Login({ home = '/', setupPath }: LoginProps) {
           </button>
           {alert}
         </div>
+        {providerButtons}
       </AuthCard>
     )
   }
@@ -167,6 +210,16 @@ export function Login({ home = '/', setupPath }: LoginProps) {
           {passkeyButton}
           {alert}
         </div>
+        {providerButtons}
+      </AuthCard>
+    )
+  }
+
+  if (view === 'none' && providers.length > 0) {
+    return (
+      <AuthCard title={title} lead="This browser cannot use passkeys. Sign in with a different account.">
+        {providerButtons}
+        {alert && <div className="auth-form">{alert}</div>}
       </AuthCard>
     )
   }
@@ -215,6 +268,7 @@ export function Login({ home = '/', setupPath }: LoginProps) {
           {busy ? 'Signing in…' : 'Sign in'}
         </button>
       </form>
+      {providerButtons}
     </AuthCard>
   )
 }

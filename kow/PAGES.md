@@ -490,7 +490,10 @@ Login follows moss's `signin.methods` (`GET /api/v1/server`): with passkeys and 
 button, password button), and the password form has "Other ways to sign in" in the footer to go back. Passwords only:
 the form at once. Passkeys only: the passkey button and "No passkey? Ask your admin for a sign-in link." Passkeys only
 in a browser with no passkeys: a message and no button. The title is "Sign in to <server name>"; with no name it ends in the logo's "kownip." (`KownipName`). Passkey
-autofill runs on the password form only. The behaviour contract (gate, `next`, 401 handling) is in `AUTH.md`.
+autofill runs on the password form only. Outside sign-in providers (`signin.providers`) add one "Sign in with <label>"
+button each, in a group under the other ways to sign in, after a hairline (`.auth-providers`). A passkey-only server
+in a browser with no passkeys still shows them. A refused outside sign-in (`?signin_error=`) is the page's one error
+line. The behaviour contract (gate, `next`, 401 handling) is in `AUTH.md`.
 
 ## Dashboard
 
