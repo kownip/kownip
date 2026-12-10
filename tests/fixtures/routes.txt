@@ -151,6 +151,7 @@ GET /api/v1/series/{id} user
 GET /api/v1/series/{id}/episodes user
 GET /api/v1/series/{id}/languages user
 GET /api/v1/series/{id}/progress user
+GET /api/v1/series/{id}/seasons/{number} user
 GET /api/v1/server public
 GET /api/v1/tasks/{id} admin
 GET /api/v1/titles user

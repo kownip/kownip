@@ -2177,10 +2177,12 @@ async fn open_requests(env: &Env) -> Vec<(Option<u32>, Vec<u32>, String)> {
         .iter()
         .map(|r| {
             let season: Option<i64> = r.get("season").unwrap();
-            let episodes: String = r.get("episodes").unwrap();
+            let episodes: Option<String> = r.get("episodes").unwrap();
             (
                 season.map(|s| s as u32),
-                serde_json::from_str(&episodes).unwrap_or_default(),
+                episodes
+                    .map(|e| serde_json::from_str(&e).expect("episodes json"))
+                    .unwrap_or_default(),
                 r.get("id").unwrap(),
             )
         })

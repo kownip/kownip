@@ -6549,6 +6549,41 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/series/{id}/seasons/{number}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+      - name: number
+        in: path
+        required: true
+        description: The season number (0 is specials).
+        schema: { type: integer }
+    get:
+      operationId: getSeason
+      summary: Get one season of a series with its cast and crew
+      description: |
+        A season the library holds, with the season's own cast and crew.
+        `getSeries` lists the seasons without credits; ask here when a client
+        shows one season. Seasons that only the provider's guide lists (see
+        `listSeriesEpisodes`) are a 404 here.
+      tags: [user, admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "200":
+          description: The season.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SeasonDetail" }
+        "400":
+          description: The season number is not an integer (`invalid_season`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/episodes/{id}:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -13879,10 +13914,11 @@ components:
         added_at: { type: string, format: date-time }
     Season:
       type: object
-      required: [cast, crew, id, series_id, number, title, overview, air_date, added_at, updated_at, episode_count, available_count]
+      description: |
+        A season in `getSeries`. It carries no cast or crew; `getSeason` serves
+        one season with its credits.
+      required: [id, series_id, number, title, overview, air_date, added_at, updated_at, episode_count, available_count]
       properties:
-        cast: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Credit' } }
-        crew: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Credit' } }
         id: { type: string }
         series_id: { type: string }
         number: { type: integer }
@@ -13894,6 +13930,15 @@ components:
         available_count: { type: integer, description: Episodes of the season with a file. }
         added_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    SeasonDetail:
+      description: One season from `getSeason`, with its cast and crew.
+      allOf:
+        - $ref: "#/components/schemas/Season"
+        - type: object
+          required: [cast, crew]
+          properties:
+            cast: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Credit' } }
+            crew: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Credit' } }
     Series:
       type: object
       required:

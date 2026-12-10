@@ -1093,7 +1093,7 @@ impl RequestStore {
             .fetch_optional(&self.db)
             .await?;
         Ok(match row {
-            Some(row) => row.get::<i64>("held")? != 0,
+            Some(row) => row.get::<bool>("held")?,
             None => false,
         })
     }
