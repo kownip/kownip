@@ -10108,6 +10108,17 @@ export interface components {
             /** @description The movie or series logo. Omitted when there is none. */
             logo_url?: string;
             /**
+             * @description For the hero: the movie's tagline, or the series' tagline for an
+             *     episode (the hero shows the series, as `title` and the art do).
+             *     Omitted when empty.
+             */
+            tagline?: string;
+            /**
+             * @description For the hero: the movie's overview, or the series' overview for an
+             *     episode (not the episode's own). Omitted when empty.
+             */
+            overview?: string;
+            /**
              * @description Which catalog route `item_id` belongs to (`getMovie` or `getEpisode`).
              * @enum {string}
              */

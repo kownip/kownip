@@ -14886,6 +14886,17 @@ components:
         logo_url:
           description: The movie or series logo. Omitted when there is none.
           type: string
+        tagline:
+          description: |
+            For the hero: the movie's tagline, or the series' tagline for an
+            episode (the hero shows the series, as `title` and the art do).
+            Omitted when empty.
+          type: string
+        overview:
+          description: |
+            For the hero: the movie's overview, or the series' overview for an
+            episode (not the episode's own). Omitted when empty.
+          type: string
         kind:
           description: Which catalog route `item_id` belongs to (`getMovie` or `getEpisode`).
           type: string
