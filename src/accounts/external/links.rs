@@ -76,6 +76,9 @@ impl Service {
             return Err(Error::LastSignInMethod);
         }
         let ended = if keep_a_way_in {
+            users::forget_link_on(&mut tx, link_id)
+                .await
+                .map_err(super::store::Error::from)?;
             Vec::new()
         } else {
             users::revoke_link_sessions_on(&mut tx, &[link_id.to_string()], (self.now)())

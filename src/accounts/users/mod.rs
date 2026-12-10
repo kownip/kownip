@@ -1593,3 +1593,15 @@ pub async fn revoke_link_sessions_on(
     tx.execute(update).await?;
     Ok(ids)
 }
+
+/// Clears, in `tx`, the link of sessions that signed in through link
+/// `link_id`, which the caller deletes while keeping those sessions open: no
+/// session points at a link that is gone.
+pub async fn forget_link_on(tx: &mut db::Tx, link_id: &str) -> std::result::Result<(), db::Error> {
+    tx.execute(
+        tx.query("UPDATE auth_sessions SET signin_link_id = NULL WHERE signin_link_id = ?")
+            .bind(link_id.to_string()),
+    )
+    .await?;
+    Ok(())
+}

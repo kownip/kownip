@@ -221,6 +221,14 @@ async fn unlinking_ones_own_keeps_the_sessions() {
         .session_open(&through_link.session.id)
         .await
         .unwrap());
+    // It no longer points at the deleted link.
+    let row =
+        k.db.query("SELECT signin_link_id FROM auth_sessions WHERE id = ?")
+            .bind(through_link.session.id.clone())
+            .fetch_one(k.db.db())
+            .await
+            .unwrap();
+    assert_eq!(row.get::<Option<String>>("signin_link_id").unwrap(), None);
 }
 
 #[tokio::test]
