@@ -2,8 +2,11 @@
 # The Usenet engine boundary check (docs/usenet-engine.md, section 1).
 #
 # The engine is the `moss-usenet` crate in crates/usenet/. Only the
-# download-client adapter uses it, and only through the public submodules listed below: never a deeper path. Its one `unsafe` code is
-# the yEnc SIMD kernels.
+# download-client adapter uses it, and only through the public submodules
+# listed below: never a deeper path. Its one `unsafe` code is the yEnc SIMD
+# kernels. A crate that does not depend on moss-usenet (moss-vodengine with
+# the storage layer, for one) cannot name it: the compiler enforces that, and
+# the scan below still covers every crate.
 #
 # Fails when:
 #   - a file other than the allowed ones names `moss_usenet` (or an old
