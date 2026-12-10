@@ -274,7 +274,7 @@ entry in `kownip/docs/` (README section "Recording decisions, changes and verifi
 the branch; merge into `main` only when the user asks.
 
 - [ ] **FU1. Follow-ups decided 2026-12-04 (after the merge of the four optimization branches).** Gate per line; `make check`.
-  - [ ] **FU1b.** Port the Linux localmount idle sweep to `platform::timer` (skipped in M-P1-3: it does not compile on macOS).
+  - [ ] **FU1b.** Port the Linux localmount idle sweep to `moss_jobs::timer` (skipped in M-P1-3: it does not compile on macOS).
     Gate: `cargo check --features fuse` and its tests in the local `rust:1.100.0-slim-bookworm` Docker image.
   - [ ] **FU1e.** Run the x86_64 yEnc SIMD tests (SSE2, AVX2) on an x86 host (starr, in a Rust container, no providers) before U4.
     Gate: the yEnc fuzz and golden tests pass there.
@@ -335,7 +335,7 @@ Take them in this order.
   types and test helpers go (`mock` stays test-only); extraction order, bottom up; rebuild times measured before and after
   (incremental rebuild after touching one leaf module and one low module, plus a clean build). Also where vod's crate fits (VM1
   waits for this layout). Gate for the plan: the Fable comparison is resolved. Gate per extracted crate: `make check`, the cycle script, the route table test.
-  Status 2026-12-10: steps 0–14 merged into main (moss-release, moss-usenet, moss-platform, moss-vodengine, moss-mock, moss-accounts, moss-catalog, moss-metadata, moss-download, moss-playback, moss-acquisition, moss-admin, moss-search, moss-files, moss-scan; last merge 47b6f37); step 16 in progress; step 15 waits for an owner decision. Run the recursion scanner (see docs/crate-split.md Measurements notes; to be made a script) in each later step's gate on refactor/crate-split. Layout: docs/crate-split.md, Decision. Branch: refactor/crate-split, worktree: /Users/littlerandom/development/kownip-worktrees/crate-split/moss
+  Status 2026-12-10: steps 0–14 and 16 merged into main (moss-release, moss-usenet, moss-platform, moss-vodengine, moss-mock, moss-accounts, moss-catalog, moss-metadata, moss-download, moss-playback, moss-acquisition, moss-admin, moss-search, moss-files, moss-scan, moss-jobs; last merge b9d7493); step 15 waits for an owner decision. Run the recursion scanner (see docs/crate-split.md Measurements notes; to be made a script) in each later step's gate on refactor/crate-split. Layout: docs/crate-split.md, Decision. Branch: refactor/crate-split, worktree: /Users/littlerandom/development/kownip-worktrees/crate-split/moss
   Owner decisions 2026-12-10: step 12 names the export crate `moss-files` (layout core/ serve/ jobs/, http.rs; header says the
   catalog's file records stay in moss-catalog); new step 16 makes `moss-jobs` (tasks, schedule, schedules, timer; background.rs
   stays in platform; admin jobsapi stays in moss-admin for now); step 14 extracts scan as `moss-scan` after cutting its edges to
