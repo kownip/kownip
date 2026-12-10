@@ -251,11 +251,6 @@ CREATE TABLE provider_sync (
 	PRIMARY KEY (provider, scope)
 );
 
--- The search index's own state (src/search, which also creates the table):
--- the schema version the index was built by, so another version rebuilds it
--- from the catalog at start.
-CREATE TABLE search_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-
 -- ========================================================================
 -- Libraries and catalog
 -- ========================================================================
