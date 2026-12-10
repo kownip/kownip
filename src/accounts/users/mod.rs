@@ -89,6 +89,10 @@ pub enum Error {
     /// A change that would leave no enabled administrator.
     #[error("users: last enabled administrator")]
     LastAdmin,
+    /// A change that needs a recent sign-in, from a caller whose sign-in is
+    /// not recent ([`Update::stale_sign_in`]).
+    #[error("users: {0:?} needs a recent sign-in")]
+    RecentSignInRequired(SensitiveChange),
     /// A failed sign-in. It covers an unknown user, a wrong password and a
     /// disabled account alike, so a caller cannot tell them apart.
     #[error("users: invalid credentials")]
@@ -1085,6 +1089,18 @@ impl Service {
             let disabled = update.disabled.unwrap_or(user.disabled);
             will_be_enabled_admin = is_admin && !disabled;
         }
+        // Checked under `admin_mu` against the row read here, before any write.
+        if update.stale_sign_in {
+            if let Some(change) = sensitive_change(
+                &user,
+                was_enabled_admin,
+                will_be_enabled_admin,
+                &update,
+                new_email.as_ref(),
+            ) {
+                return Err(Error::RecentSignInRequired(change));
+            }
+        }
         if was_enabled_admin && !will_be_enabled_admin {
             let n = self.store.count_enabled_admins().await?;
             if n <= 1 {
@@ -1382,6 +1398,48 @@ pub struct Update {
     pub email_verified: Option<bool>,
     /// A new password.
     pub password: Option<String>,
+    /// The caller's sign-in is not recent: refuse a [`SensitiveChange`] with
+    /// [`Error::RecentSignInRequired`]. The admin API sets it; in-process
+    /// callers leave it off.
+    pub stale_sign_in: bool,
+}
+
+/// A change to a user that gives a way into the account or more power, so a
+/// stolen session must not make it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SensitiveChange {
+    /// Makes the user an enabled administrator (admin flag set, or an admin
+    /// enabled again).
+    Promotion,
+    /// Sets a password: whoever sets it can sign in with it.
+    Password,
+    /// Changes the email address or marks it verified: apps that sign in
+    /// through kownip read it, and one that links accounts by verified email
+    /// would hand the account to whoever owns the address.
+    Email,
+}
+
+/// The first change in `update` that needs a recent sign-in, if any.
+/// `new_email` is the normalized address the update sets.
+fn sensitive_change(
+    user: &User,
+    was_enabled_admin: bool,
+    will_be_enabled_admin: bool,
+    update: &Update,
+    new_email: Option<&Option<String>>,
+) -> Option<SensitiveChange> {
+    if !was_enabled_admin && will_be_enabled_admin {
+        return Some(SensitiveChange::Promotion);
+    }
+    if update.password.is_some() {
+        return Some(SensitiveChange::Password);
+    }
+    let email_changes = new_email.is_some_and(|email| *email != user.email);
+    let verifies = update.email_verified == Some(true) && !user.email_verified;
+    if email_changes || verifies {
+        return Some(SensitiveChange::Email);
+    }
+    None
 }
 
 /// A freshly issued login: the token handed to the client and the session row

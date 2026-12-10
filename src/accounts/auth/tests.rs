@@ -550,6 +550,144 @@ async fn login_address_cap_spans_usernames() {
         .expect("another address");
 }
 
+/// A client that makes up a new address for every guess still runs into the
+/// count per username.
+#[tokio::test]
+async fn made_up_addresses_do_not_reset_the_username_count() {
+    let h = Harness::new(ten_hours(), thirty_hours()).await;
+    h.create_user("alice", false).await;
+    for n in 0..USERNAME_FREE_FAILURES {
+        let address = format!("203.0.113.{}", n + 1);
+        let refused = h
+            .service
+            .login_from("alice", "wrong password", ip(&address))
+            .await;
+        assert!(
+            matches!(refused, Err(Error::Users(users::Error::InvalidCredentials))),
+            "guess {n}: {refused:?}"
+        );
+    }
+    assert!(matches!(
+        h.service
+            .login_from("alice", TEST_PASSWORD, ip("198.51.100.4"))
+            .await,
+        Err(Error::TooManyAttempts(_))
+    ));
+    // Another username is not touched.
+    h.create_user("bob", false).await;
+    h.service
+        .login_from("bob", TEST_PASSWORD, ip("198.51.100.4"))
+        .await
+        .expect("bob");
+}
+
+/// Past the free failures from all addresses, a username gets one guess per
+/// 30 s, however many addresses try and however long it goes on; the owner
+/// waits at most that long.
+#[tokio::test]
+async fn the_username_count_throttles_and_never_locks() {
+    let h = Harness::new(ten_hours(), thirty_hours()).await;
+    h.create_user("alice", false).await;
+    let mut address = 0u32;
+    let mut guess = |password: &'static str| {
+        address += 1;
+        let peer = ip(&format!("198.51.{}.{}", address / 250, address % 250 + 1));
+        let service = &h.service;
+        async move { service.login_from("alice", password, peer).await }
+    };
+    let wrong =
+        |r: &Result<LoginResult>| matches!(r, Err(Error::Users(users::Error::InvalidCredentials)));
+    let throttled = |r: &Result<LoginResult>| matches!(r, Err(Error::TooManyAttempts(_)));
+    for _ in 0..USERNAME_FREE_FAILURES {
+        assert!(wrong(&guess("wrong password").await));
+    }
+    for round in 0..10 {
+        assert!(
+            throttled(&guess("wrong password").await),
+            "round {round}: at once"
+        );
+        h.advance(Duration((USERNAME_THROTTLE_MS - 1) * 1_000_000));
+        assert!(
+            throttled(&guess("wrong password").await),
+            "round {round}: 1 ms early"
+        );
+        h.advance(Duration(1_000_000));
+        assert!(
+            wrong(&guess("wrong password").await),
+            "round {round}: on time"
+        );
+    }
+    // The wait never grew past 30 s, and the owner gets in after it.
+    h.advance(Duration(USERNAME_THROTTLE_MS * 1_000_000));
+    guess(TEST_PASSWORD)
+        .await
+        .expect("the owner after the wait");
+}
+
+/// Strangers failing to sign in as alice from many addresses cannot block
+/// what only alice's own session can do.
+#[tokio::test]
+async fn session_checks_are_not_blocked_by_strangers() {
+    let h = Harness::new(ten_hours(), thirty_hours()).await;
+    let alice = h.create_user("alice", false).await;
+    let login = h
+        .service
+        .login("alice", TEST_PASSWORD)
+        .await
+        .expect("login");
+    for n in 0..USERNAME_FREE_FAILURES + 5 {
+        let address = format!("203.0.113.{}", n + 1);
+        let _ = h
+            .service
+            .login_from("alice", "wrong password", ip(&address))
+            .await;
+    }
+    assert!(h.service.usernames.blocked("alice").is_some(), "throttled");
+    let (session, _) = h.users.lookup_session(&login.token).await.unwrap();
+    h.service
+        .confirm_password(&session.id, &alice.id, "alice", TEST_PASSWORD)
+        .await
+        .expect("re-authentication");
+    h.service
+        .change_password(&login.token, TEST_PASSWORD, "a new long password")
+        .await
+        .expect("password change");
+    assert_eq!(failures(&h.service.limiter, &reauth_key(&alice.id)), 0);
+}
+
+/// Failed sign-ins with no known client address use their own key, so they
+/// cannot block re-authentication or a password change, and a username
+/// shaped like the session key does not reach it either.
+#[tokio::test]
+async fn address_less_sign_ins_do_not_share_the_session_key() {
+    let h = Harness::new(ten_hours(), thirty_hours()).await;
+    let alice = h.create_user("alice", false).await;
+    let login = h
+        .service
+        .login("alice", TEST_PASSWORD)
+        .await
+        .expect("login");
+    let session_key = reauth_key(&alice.id);
+    for _ in 0..FREE_FAILURES {
+        let _ = h.service.login("alice", "wrong password").await;
+        let _ = h.service.login(&session_key, "wrong password").await;
+    }
+    assert!(matches!(
+        h.service.login("alice", TEST_PASSWORD).await,
+        Err(Error::TooManyAttempts(_))
+    ));
+    assert_eq!(failures(&h.service.limiter, &session_key), 0);
+    let (session, _) = h.users.lookup_session(&login.token).await.unwrap();
+    h.service
+        .confirm_password(&session.id, &alice.id, "alice", TEST_PASSWORD)
+        .await
+        .expect("re-authentication");
+    h.service
+        .change_password(&login.token, TEST_PASSWORD, "a new long password")
+        .await
+        .expect("password change");
+}
+
 #[tokio::test]
 async fn login_from_loopback_is_limited_like_any_address() {
     let h = Harness::new(ten_hours(), thirty_hours()).await;
@@ -619,6 +757,62 @@ fn a_full_limiter_prunes_without_deadlock() {
     assert!(limiter.entries().len() <= MAX_ENTRIES);
 }
 
+/// Made-up usernames that are all throttled at once still cannot grow the
+/// map past its cap, and the blocks that end soonest are the ones dropped.
+#[test]
+fn a_full_limiter_stays_bounded_when_every_entry_is_blocked() {
+    let at = Arc::new(Mutex::new(Timestamp(1_000_000_000)));
+    let read = Arc::clone(&at);
+    let limiter = Limiter::throttle(
+        Arc::new(move || *read.lock().expect("clock")),
+        1,
+        USERNAME_THROTTLE_MS,
+    );
+    for n in 0..MAX_ENTRIES + 50 {
+        {
+            let mut clock = at.lock().expect("clock");
+            *clock = clock.add(Duration(1_000_000));
+        }
+        limiter.fail(&format!("made-up-{n}"));
+    }
+    let entries = limiter.entries();
+    assert!(entries.len() <= MAX_ENTRIES, "{}", entries.len());
+    assert!(
+        !entries.contains_key("made-up-0"),
+        "the soonest-ending block goes"
+    );
+    assert!(entries.contains_key(&format!("made-up-{}", MAX_ENTRIES + 49)));
+}
+
+/// A username past its free failures, between throttle slots, is not
+/// pushed out of a full map by junk keys with one failure each, so its
+/// count is not reset.
+#[test]
+fn a_full_limiter_keeps_a_throttled_username_between_slots() {
+    let at = Arc::new(Mutex::new(Timestamp(1_000_000_000)));
+    let read = Arc::clone(&at);
+    let limiter = Limiter::throttle(
+        Arc::new(move || *read.lock().expect("clock")),
+        USERNAME_FREE_FAILURES,
+        USERNAME_THROTTLE_MS,
+    );
+    for _ in 0..USERNAME_FREE_FAILURES + 1 {
+        limiter.fail("alice");
+    }
+    {
+        let mut clock = at.lock().expect("clock");
+        *clock = clock.add(Duration(USERNAME_THROTTLE_MS * 1_000_000));
+    }
+    assert!(limiter.blocked("alice").is_none(), "between slots");
+    for n in 0..MAX_ENTRIES {
+        limiter.fail(&format!("junk-{n}"));
+    }
+    assert!(limiter.entries().len() <= MAX_ENTRIES);
+    assert_eq!(failures(&limiter, "alice"), USERNAME_FREE_FAILURES + 1);
+    limiter.fail("alice");
+    assert!(limiter.blocked("alice").is_some(), "still throttled");
+}
+
 #[test]
 fn a_full_limiter_keeps_locked_entries() {
     let at = Arc::new(Mutex::new(Timestamp(1_000_000_000)));
@@ -685,7 +879,7 @@ async fn parallel_wrong_guesses_are_each_counted_before_the_check() {
 #[tokio::test]
 async fn parallel_guesses_at_the_current_password_are_counted() {
     let h = Harness::new(ten_hours(), thirty_hours()).await;
-    h.create_user("alice", false).await;
+    let alice = h.create_user("alice", false).await;
     let login = h
         .service
         .login("alice", TEST_PASSWORD)
@@ -700,11 +894,14 @@ async fn parallel_guesses_at_the_current_password_are_counted() {
     assert!(results
         .iter()
         .all(|r| matches!(r, Err(Error::Users(users::Error::InvalidCredentials)))));
-    assert_eq!(failures(&h.service.limiter, "alice"), FREE_FAILURES);
+    assert_eq!(
+        failures(&h.service.limiter, &reauth_key(&alice.id)),
+        FREE_FAILURES
+    );
     let (session, _) = h.users.lookup_session(&login.token).await.unwrap();
     assert!(matches!(
         h.service
-            .confirm_password(&session.id, "alice", TEST_PASSWORD)
+            .confirm_password(&session.id, &alice.id, "alice", TEST_PASSWORD)
             .await,
         Err(Error::TooManyAttempts(_))
     ));

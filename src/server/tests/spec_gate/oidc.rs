@@ -122,6 +122,15 @@ async fn administration(g: &Gate) -> App<'_> {
     let phone = phone.json["client"]["id"].as_str().expect("id").to_string();
     g.send(get(clients), 200).await;
     g.send(get(CLIENT).p("id", &id), 200).await;
+    let stale = g.stale_admin("stale").await;
+    for req in [
+        post(clients).json(grafana.clone()),
+        put(CLIENT).p("id", &id).json(grafana.clone()),
+        post(SECRETS).p("id", &id),
+    ] {
+        let refused = g.send(req.token(&stale), 403).await;
+        assert_eq!(refused.json["error"]["code"], "recent_sign_in_required");
+    }
     g.send(put(CLIENT).p("id", &id).json(grafana), 200).await;
     g.send(
         put(CLIENT)

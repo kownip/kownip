@@ -27,6 +27,16 @@ pub(super) async fn run() -> Report {
         .await;
     g.send(post(keys).json(json!({"name": "", "user_id": admin})), 400)
         .await;
+    let stale = g.stale_admin("stale").await;
+    let refused = g
+        .send(
+            post(keys)
+                .token(&stale)
+                .json(json!({"name": "Infuse", "user_id": admin})),
+            403,
+        )
+        .await;
+    assert_eq!(refused.json["error"]["code"], "recent_sign_in_required");
     let (id, secret) = (key.s("id"), key.s("secret"));
 
     let mac_key = keys::MacKey::of(&Secret::new(secret.clone()));

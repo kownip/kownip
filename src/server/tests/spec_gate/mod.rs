@@ -405,6 +405,20 @@ impl Gate {
         }
     }
 
+    /// A token of a new admin whose sign-in is long past: the actions that
+    /// need a recent sign-in answer it 403 `recent_sign_in_required`.
+    pub(super) async fn stale_admin(&self, username: &str) -> String {
+        let token = crate::server::app_tests::sign_in(&self.env, username, true).await;
+        let id = self.env.user_id(username).await;
+        let db = &self.env.app.db;
+        db.query("UPDATE auth_sessions SET signed_in_at = 0 WHERE user_id = ?")
+            .bind(id)
+            .execute(db)
+            .await
+            .expect("old sign-in");
+        token
+    }
+
     pub(super) fn report(self) -> Report {
         Report {
             seen: self.seen.into_inner().expect("seen"),

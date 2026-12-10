@@ -168,6 +168,56 @@ pub(super) async fn users_and_roles() -> Report {
         409,
     )
     .await;
+    // After the last-admin check: this second admin would let it pass.
+    let stale = g.stale_admin("stale").await;
+    let refused = g
+        .send(
+            post("/api/v1/admin/users")
+                .token(&stale)
+                .json(json!({"username": "erin", "password": PASSWORD})),
+            403,
+        )
+        .await;
+    assert_eq!(refused.json["error"]["code"], "recent_sign_in_required");
+    let refused = g
+        .send(
+            patch("/api/v1/admin/users/{id}")
+                .p("id", &dave)
+                .token(&stale)
+                .json(json!({"is_admin": true})),
+            403,
+        )
+        .await;
+    assert_eq!(refused.json["error"]["code"], "recent_sign_in_required");
+    let refused = g
+        .send(
+            patch("/api/v1/admin/users/{id}")
+                .p("id", &dave)
+                .token(&stale)
+                .json(json!({"password": "a stolen long phrase"})),
+            403,
+        )
+        .await;
+    assert_eq!(refused.json["error"]["code"], "recent_sign_in_required");
+    let refused = g
+        .send(
+            patch("/api/v1/admin/users/{id}")
+                .p("id", &dave)
+                .token(&stale)
+                .json(json!({"email": "stolen@example.com", "email_verified": true})),
+            403,
+        )
+        .await;
+    assert_eq!(refused.json["error"]["code"], "recent_sign_in_required");
+    let refused = g
+        .send(
+            post("/api/v1/admin/users/{id}/login-codes")
+                .p("id", &dave)
+                .token(&stale),
+            403,
+        )
+        .await;
+    assert_eq!(refused.json["error"]["code"], "recent_sign_in_required");
     g.send(
         put("/api/v1/admin/users/{id}/roles")
             .p("id", &dave)

@@ -83,19 +83,44 @@ pub fn session_from(extensions: &Extensions) -> Option<&str> {
     extensions.get::<CurrentSession>().map(|s| s.0.as_str())
 }
 
-/// When the user of the request's session last proved who they are (see
-/// `users::AuthSession::signed_in_at`).
+/// Marks a request whose session's user signed in, or re-authenticated, in the
+/// last ten minutes (`auth::Service::signed_in_recently` over
+/// `users::AuthSession::signed_in_at`). Only the session lookup sets it, so a
+/// request without a session never has it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub struct SignedInAt(pub crate::timestamp::Timestamp);
+pub struct RecentSignIn;
 
-/// Stores when the session's user last signed in.
-pub fn with_signed_in_at(extensions: &mut Extensions, at: crate::timestamp::Timestamp) {
-    extensions.insert(SignedInAt(at));
+/// Marks the request's session as signed in recently.
+pub fn with_recent_sign_in(extensions: &mut Extensions) {
+    extensions.insert(RecentSignIn);
 }
 
-/// When the session's user last signed in, if the request has a session.
-pub fn signed_in_at_from(extensions: &Extensions) -> Option<crate::timestamp::Timestamp> {
-    extensions.get::<SignedInAt>().map(|s| s.0)
+/// Whether the request's session signed in in the last ten minutes.
+pub fn signed_in_recently(extensions: &Extensions) -> bool {
+    extensions.get::<RecentSignIn>().is_some()
+}
+
+/// The 403 for an action that gives a lasting way in or more power: a stolen
+/// session must not be able to do it. `action` names it, such as "adding a
+/// passkey".
+pub fn recent_sign_in_required(action: &str) -> Failure {
+    api::error(
+        api::ErrorCode::RecentSignInRequired,
+        format!(
+            "{action} needs a sign-in in the last 10 minutes; confirm with POST /api/v1/auth/reauthenticate"
+        ),
+    )
+    .into()
+}
+
+/// Fails with [`recent_sign_in_required`] unless the request's session signed
+/// in in the last ten minutes.
+pub fn require_recent_sign_in(extensions: &Extensions, action: &str) -> Result<(), Failure> {
+    if signed_in_recently(extensions) {
+        Ok(())
+    } else {
+        Err(recent_sign_in_required(action))
+    }
 }
 
 /// A sign-in session ended: signed out, revoked, or its user disabled.

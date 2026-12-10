@@ -13,6 +13,7 @@ use crate::accounts::access;
 use crate::accounts::permissions;
 use crate::accounts::users::{self, User};
 use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Query};
+use crate::platform::identity;
 use crate::server::{self, Level};
 use crate::timestamp::Timestamp;
 
@@ -158,6 +159,8 @@ async fn list(State(h): State<Arc<Handler>>, request: Request) -> Result<Respons
 }
 
 async fn create(State(h): State<Arc<Handler>>, request: Request) -> Result<Response, Failure> {
+    // A new account is a lasting way in, so a stolen session must not make one.
+    identity::require_recent_sign_in(request.extensions(), "creating a user")?;
     let body: CreateRequest = api::decode_json(request).await?;
     if let Some(list) = &body.permissions {
         check_permissions(list)?;
@@ -195,6 +198,9 @@ async fn patch(
     Path(id): Path<String>,
     request: Request,
 ) -> Result<Response, Failure> {
+    // A stolen session must not grant admin power or a way into an account;
+    // `update` decides under its lock whether the change does.
+    let stale_sign_in = !identity::signed_in_recently(request.extensions());
     let body: PatchRequest = api::decode_json(request).await?;
     if let Some(list) = &body.permissions {
         check_permissions(list)?;
@@ -210,6 +216,7 @@ async fn patch(
                 email: body.email,
                 email_verified: body.email_verified,
                 password: body.password,
+                stale_sign_in,
             },
         )
         .await
@@ -349,6 +356,13 @@ fn map_error(error: users::Error, id: Option<&str>) -> Failure {
             "that username is already in use",
         )
         .into(),
+        users::Error::RecentSignInRequired(change) => {
+            identity::recent_sign_in_required(match change {
+                users::SensitiveChange::Promotion => "making a user an admin",
+                users::SensitiveChange::Password => "setting a password",
+                users::SensitiveChange::Email => "changing or verifying an email address",
+            })
+        }
         users::Error::LastAdmin => api::conflict(
             api::ErrorCode::LastAdmin,
             "this would leave no enabled administrator",

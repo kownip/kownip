@@ -58,6 +58,16 @@ pub(super) async fn run() -> Report {
         400,
     )
     .await;
+    let stale = g.stale_admin("stale").await;
+    let refused = g
+        .send(
+            patch("/api/v1/admin/config")
+                .token(&stale)
+                .json(json!({"KOWNIP_ACCOUNTS_SIGNIN_METHODS": "password"})),
+            403,
+        )
+        .await;
+    assert_eq!(refused.json["error"]["code"], "recent_sign_in_required");
     g.send(get("/api/v1/admin/dashboard").q("jobs=3&activity=3"), 200)
         .await;
     g.send(get("/api/v1/admin/dashboard").q("jobs=99"), 400)

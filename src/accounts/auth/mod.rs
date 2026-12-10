@@ -110,6 +110,11 @@ pub struct Service {
     limiter: Limiter,
     /// Failures per address, across every username.
     addresses: Limiter,
+    /// Failures per username, from every address. The address of a request
+    /// comes from `X-Forwarded-For` when a trusted proxy sent it, so a client
+    /// that can make up addresses would start a fresh count with each one;
+    /// this count does not depend on the address.
+    usernames: Limiter,
     setup_mu: tokio::sync::Mutex<()>,
 }
 
@@ -124,11 +129,17 @@ impl Service {
         }
         let limiter = Limiter::new(cfg.now.clone());
         let addresses = Limiter::with_free_failures(cfg.now.clone(), ADDRESS_FREE_FAILURES);
+        let usernames = Limiter::throttle(
+            cfg.now.clone(),
+            USERNAME_FREE_FAILURES,
+            USERNAME_THROTTLE_MS,
+        );
         Service {
             users,
             cfg,
             limiter,
             addresses,
+            usernames,
             setup_mu: tokio::sync::Mutex::new(()),
         }
     }
@@ -169,9 +180,12 @@ impl Service {
     /// [`Service::login`] from the client address `peer`.
     ///
     /// With a known address, failures count against the username on that
-    /// address, so a stranger cannot lock an account for everyone, and against
-    /// the address across all usernames, so one client cannot try many names.
-    /// With no known address, failures count against the username alone.
+    /// address, so a stranger cannot lock an account for everyone quickly, and
+    /// against the address across all usernames, so one client cannot try many
+    /// names. With no known address, failures count against the username
+    /// alone. Every failure also counts against the username from all
+    /// addresses, with a higher allowance, so made-up addresses cannot reset
+    /// the count.
     pub async fn login_from(
         &self,
         username: &str,
@@ -179,27 +193,32 @@ impl Service {
         peer: Option<std::net::IpAddr>,
     ) -> Result<LoginResult> {
         let address = peer.map(address_key);
-        let account = match &address {
-            Some(address) => format!("{username}@{address}"),
-            None => username.to_string(),
-        };
+        // Every sign-in key has an `@`, and an unknown address leaves it
+        // empty, so no username typed at sign-in can name another key.
+        let account = format!("{username}@{}", address.as_deref().unwrap_or(""));
         let user = self
-            .verify_limited(username, password, &account, address.as_deref())
+            .verify_limited(username, password, &account, address.as_deref(), true)
             .await?;
         self.issue(&user).await
     }
 
     /// Checks `password` for `username` with a failure slot held on the
-    /// account key `account` and, when given, on the client `address`, so
-    /// parallel guesses are each counted before any is checked. A wrong
-    /// password keeps both failures; a right one clears the account and
-    /// gives the address its slot back; any other error gives both back.
+    /// account key `account`, when given on the client `address`, and for a
+    /// sign-in (`sign_in`) on the username from all addresses, so parallel
+    /// guesses are each counted before any is checked. A wrong password keeps
+    /// the failures; a right one clears the account and gives the others
+    /// their slots back; any other error gives all back.
+    ///
+    /// A check on an open session (re-authentication, password change) is
+    /// not a sign-in: only the session's user can make it, so it counts on
+    /// the account alone, and strangers failing to sign in cannot block it.
     async fn verify_limited(
         &self,
         username: &str,
         password: &str,
         account: &str,
         address: Option<&str>,
+        sign_in: bool,
     ) -> Result<users::User> {
         let account_slot = match self.limiter.reserve(account) {
             Ok(slot) => slot,
@@ -210,6 +229,13 @@ impl Service {
                 ));
             }
         };
+        let username_slot = match sign_in
+            .then(|| self.usernames.reserve(username))
+            .transpose()
+        {
+            Ok(slot) => slot,
+            Err(wait) => return Err(Error::TooManyAttempts(wait)),
+        };
         let address_slot = match address.map(|a| self.addresses.reserve(a)).transpose() {
             Ok(slot) => slot,
             Err(wait) => return Err(Error::TooManyAttempts(wait)),
@@ -217,15 +243,20 @@ impl Service {
         match self.users.verify(username, password).await {
             Ok(user) => {
                 drop(account_slot);
+                drop(username_slot);
                 // Only the account starts clean: a client that knows one
                 // password must not clear its address count by signing in
-                // between guesses.
+                // between guesses, and the owner signing in must not give
+                // strangers guessing the username a fresh count.
                 self.limiter.reset(account);
                 drop(address_slot);
                 Ok(user)
             }
             Err(e @ users::Error::InvalidCredentials) => {
                 account_slot.keep();
+                if let Some(slot) = username_slot {
+                    slot.keep();
+                }
                 if let Some(slot) = address_slot {
                     slot.keep();
                 }
@@ -298,10 +329,10 @@ impl Service {
 
     /// Replaces the password of the user `token` belongs to, after checking
     /// `current`. It revokes the user's other sessions and keeps this one. A
-    /// wrong current password counts toward the same limiter as login.
+    /// wrong current password counts on the user's re-authentication key.
     pub async fn change_password(&self, token: &str, current: &str, password: &str) -> Result<()> {
         let (session, user) = self.users.lookup_session(token).await?;
-        self.verify_limited(&user.username, current, &user.username, None)
+        self.verify_limited(&user.username, current, &reauth_key(&user.id), None, false)
             .await?;
         self.users
             .change_password(&user.id, password, &session.id)
@@ -310,21 +341,23 @@ impl Service {
     }
 
     /// Whether a sign-in at `signed_in_at` is recent enough: no more than
-    /// [`RECENT_SIGN_IN`] ago.
+    /// [`RECENT_SIGN_IN`] ago; a time after now is not recent.
     pub fn signed_in_recently(&self, signed_in_at: Timestamp) -> bool {
-        (self.cfg.now)().since_ms(signed_in_at) <= RECENT_SIGN_IN.0 / 1_000_000
+        signed_in_at.within_ms_before((self.cfg.now)(), RECENT_SIGN_IN.0 / 1_000_000)
     }
 
-    /// Checks the password of `username`, the user of session `session_id`,
-    /// and records the check as a fresh sign-in on that session. A wrong
-    /// password counts toward the same limiter as a password change.
+    /// Checks the password of `username`, the user `user_id` of session
+    /// `session_id`, and records the check as a fresh sign-in on that
+    /// session. A wrong password counts toward the same limiter key as a
+    /// password change.
     pub async fn confirm_password(
         &self,
         session_id: &str,
+        user_id: &str,
         username: &str,
         password: &str,
     ) -> Result<()> {
-        self.verify_limited(username, password, username, None)
+        self.verify_limited(username, password, &reauth_key(user_id), None, false)
             .await?;
         self.users.confirm_sign_in(session_id).await?;
         Ok(())
@@ -369,11 +402,34 @@ impl Service {
 
 // --- limiter -----------------------------------------------------------
 
+/// The limiter key for password checks on an open session (re-authentication
+/// and password change), by user id. A sign-in key always has an `@` and a
+/// user id never does, so no sign-in key can match it: failed sign-ins, with
+/// or without a client address, cannot block what only the user's own
+/// session can do. (In production every request has a client address; only
+/// the in-process router used by tests has none.)
+fn reauth_key(user_id: &str) -> String {
+    format!("reauth:{user_id}")
+}
+
 /// How many consecutive failures a username gets before the limiter blocks it.
 const FREE_FAILURES: i64 = 10;
 /// How many failures one address gets, across every username, before the
 /// address limiter blocks it.
 const ADDRESS_FREE_FAILURES: i64 = 30;
+/// How many failures one username gets, from every address together, before
+/// it is throttled for everyone. Higher than [`FREE_FAILURES`], so one
+/// stranger on one address does not reach it.
+const USERNAME_FREE_FAILURES: i64 = 30;
+/// Past [`USERNAME_FREE_FAILURES`], one attempt per this long for the
+/// username, from all addresses together, and no doubling. Anyone can reach
+/// the count (made-up addresses are cheap), so it must not become a lock
+/// that grows: a fixed short wait keeps guessing at 120 an hour. It does not
+/// promise the owner a slot within this time: the slots are shared, so an
+/// attacker with many addresses can take most of them and keep the owner
+/// out for longer. The real fix is a device cookie that lets a known browser
+/// skip this count (parked in docs/backlog.md).
+const USERNAME_THROTTLE_MS: i64 = 30_000;
 /// The first block, doubled for every failure after it.
 const BASE_LOCK_MS: i64 = MINUTE.0 / 1_000_000;
 /// The cap on the doubling.
@@ -389,7 +445,17 @@ const STALE_AFTER_MS: i64 = 60 * MINUTE.0 / 1_000_000;
 pub struct Limiter {
     now: users::Clock,
     free_failures: i64,
+    lock: LockPolicy,
     entries: Mutex<std::collections::HashMap<String, Entry>>,
+}
+
+/// How long a [`Limiter`] blocks a key past its free failures.
+#[derive(Clone, Copy)]
+enum LockPolicy {
+    /// [`BASE_LOCK_MS`], doubled per failure, up to [`MAX_LOCK_MS`].
+    Doubling,
+    /// The same wait every time: a throttle, not a lock.
+    Every(i64),
 }
 
 #[derive(Default, Clone, Copy)]
@@ -406,12 +472,31 @@ impl Limiter {
         Limiter::with_free_failures(now, FREE_FAILURES)
     }
 
-    /// A limiter that blocks a key after `free_failures` failures.
+    /// A limiter that blocks a key after `free_failures` failures, for a
+    /// time that doubles with each failure after them.
     pub fn with_free_failures(now: users::Clock, free_failures: i64) -> Limiter {
         Limiter {
             now,
             free_failures,
+            lock: LockPolicy::Doubling,
             entries: Mutex::new(std::collections::HashMap::new()),
+        }
+    }
+
+    /// A limiter that, after `free_failures` failures, lets one attempt
+    /// through per `every_ms` and never waits longer.
+    pub fn throttle(now: users::Clock, free_failures: i64, every_ms: i64) -> Limiter {
+        Limiter {
+            lock: LockPolicy::Every(every_ms),
+            ..Limiter::with_free_failures(now, free_failures)
+        }
+    }
+
+    /// How long a key waits after its `over`-th failure past the free ones.
+    fn lock_ms(&self, over: i64) -> i64 {
+        match self.lock {
+            LockPolicy::Doubling => lock_for(over),
+            LockPolicy::Every(ms) => ms,
         }
     }
 
@@ -472,7 +557,7 @@ impl Limiter {
         };
         entry.failures = (entry.failures - 1).max(0);
         entry.locked_until = if entry.failures >= self.free_failures {
-            Timestamp(entry.last_fail.0 + lock_for(entry.failures - self.free_failures))
+            Timestamp(entry.last_fail.0 + self.lock_ms(entry.failures - self.free_failures))
         } else {
             Timestamp::default()
         };
@@ -491,21 +576,45 @@ impl Limiter {
         entry.failures += 1;
         entry.last_fail = now;
         if entry.failures >= self.free_failures {
-            entry.locked_until = Timestamp(now.0 + lock_for(entry.failures - self.free_failures));
+            entry.locked_until =
+                Timestamp(now.0 + self.lock_ms(entry.failures - self.free_failures));
         }
         if entries.len() > MAX_ENTRIES {
             entries.retain(|_, e| {
                 !(now.since_ms(e.last_fail) > STALE_AFTER_MS && now >= e.locked_until)
             });
             if entries.len() > MAX_ENTRIES {
-                let mut by_age: Vec<(String, Timestamp)> = entries
+                // Entries below their free failures go first, fewest
+                // failures first, then oldest activity: junk keys with one
+                // failure each push out only each other. An entry at or past
+                // its free failures (blocked, or throttled and between
+                // slots) goes only when nothing below that is left, the one
+                // whose wait ends soonest first, so the map stays bounded
+                // however many made-up keys reach their count at once.
+                //
+                // What holds: to push out a counted entry, MAX_ENTRIES other
+                // keys must each be at or past their free failures at the
+                // same time, and an unblocked one stays until it is stale,
+                // so that costs at least MAX_ENTRIES times the free
+                // failures in password checks within STALE_AFTER_MS (for
+                // the username throttle, 300,000 checks within an hour).
+                // What it buys is a fresh count for that key, not an open
+                // door: the other counts still apply. A key per account and
+                // address can be skipped more cheaply with a new address
+                // anyway; the username throttle is the bound that matters.
+                let mut order: Vec<(bool, i64, Timestamp, String)> = entries
                     .iter()
-                    .filter(|(_, e)| now >= e.locked_until)
-                    .map(|(k, e)| (k.clone(), e.last_fail))
+                    .map(|(k, e)| {
+                        if e.failures < self.free_failures {
+                            (false, e.failures, e.last_fail, k.clone())
+                        } else {
+                            (true, 0, e.locked_until, k.clone())
+                        }
+                    })
                     .collect();
-                by_age.sort_by_key(|(_, at)| *at);
+                order.sort();
                 let excess = entries.len() - MAX_ENTRIES;
-                for (key, _) in by_age.into_iter().take(excess) {
+                for (_, _, _, key) in order.into_iter().take(excess) {
                     entries.remove(&key);
                 }
             }

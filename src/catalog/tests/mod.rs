@@ -517,6 +517,8 @@ pub(crate) fn with_users(router: axum::routing::Router) -> axum::routing::Router
                         is_admin: admin,
                     },
                 );
+                // It stands in for a session that has just signed in.
+                crate::platform::identity::with_recent_sign_in(request.extensions_mut());
             }
             let response: Response = next.run(request).await;
             response

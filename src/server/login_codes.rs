@@ -13,7 +13,7 @@ use crate::accounts::auth;
 use crate::accounts::logincodes::{self, Error};
 use crate::accounts::users;
 use crate::platform::api::{self, Failure};
-use crate::platform::identity::CurrentUser;
+use crate::platform::identity::{self, CurrentUser};
 use crate::timestamp::Timestamp;
 
 /// What the login code routes need.
@@ -63,6 +63,9 @@ async fn create(
     CurrentUser(admin): CurrentUser,
     request: Request,
 ) -> Result<Response, Failure> {
+    // A login code signs its holder in as the user, so a stolen session must
+    // not make one.
+    identity::require_recent_sign_in(request.extensions(), "creating a login code")?;
     let body: CreateRequest = api::decode_optional_json(request).await?;
     let created = ctx
         .codes
