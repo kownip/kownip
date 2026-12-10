@@ -272,11 +272,13 @@ async fn count_requests(
                 tokio::time::sleep(delay).await;
                 done = true;
             }
-            if cw.write_all(&line).await.is_err() {
-                break;
-            }
+            // A finished request leaves the count before its last line goes
+            // out: the client may send the next one as soon as it reads it.
             if done {
                 replies.fetch_sub(1, Ordering::SeqCst);
+            }
+            if cw.write_all(&line).await.is_err() {
+                break;
             }
         }
     });
