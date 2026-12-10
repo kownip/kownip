@@ -393,6 +393,12 @@ pub(crate) struct ContinueItem {
     backdrop_url: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     logo_url: Option<String>,
+    /// The hero's text: the movie's, or the series' for an episode, so a
+    /// client needs no `getMovie` or `getSeries`. Omitted when empty.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    tagline: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    overview: Option<String>,
     position_ms: i64,
     duration_ms: i64,
     updated_at: Timestamp,
@@ -424,6 +430,8 @@ fn continue_item(
         still_url: present(art.still_url),
         backdrop_url: present(art.backdrop_url),
         logo_url: present(art.logo_url),
+        tagline: present(summary.tagline.clone()),
+        overview: present(summary.overview.clone()),
         position_ms: entry.position_ms,
         duration_ms: entry.duration_ms,
         updated_at: entry.updated_at,
