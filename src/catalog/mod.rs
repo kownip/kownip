@@ -734,7 +734,7 @@ pub struct RouteOptions {
     /// none.
     pub default_scan_schedule: Option<std::sync::Arc<dyn Fn() -> String + Send + Sync>>,
     /// The Lounge Rooms, told when a library changes or goes.
-    pub lounges: Option<crate::lounge::registry::Registry>,
+    pub lounges: Option<std::sync::Arc<dyn libraries::Lounges>>,
 }
 
 /// [`routes`] with the app's extras. Go's `libraries.New(...).WithDelete(a,

@@ -52,6 +52,16 @@ pub trait Invalidator: Send + Sync {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>>;
 }
 
+/// The Lounge Rooms, as the library routes tell them about changes.
+pub trait Lounges: Send + Sync {
+    /// Rechecks every room in the background, after access or a library
+    /// changed.
+    fn recheck_soon(&self);
+    /// Drops `file_ids` from the rooms in the background, then rechecks
+    /// them, after a library delete removed the files.
+    fn files_gone_soon(&self, file_ids: Vec<String>);
+}
+
 /// Serves the library endpoints.
 pub struct Handler {
     store: Arc<Store>,
@@ -63,7 +73,7 @@ pub struct Handler {
     delete_configured: bool,
     /// Lists the folders an import offers.
     dirs: crate::catalog::fs::Service,
-    lounges: Option<crate::lounge::registry::Registry>,
+    lounges: Option<Arc<dyn Lounges>>,
 }
 
 impl Handler {
@@ -113,7 +123,7 @@ impl Handler {
     }
 
     /// Has the Lounge Rooms react to library changes and deletes.
-    pub fn with_lounges(mut self, lounges: Option<crate::lounge::registry::Registry>) -> Handler {
+    pub fn with_lounges(mut self, lounges: Option<Arc<dyn Lounges>>) -> Handler {
         self.lounges = lounges;
         self
     }

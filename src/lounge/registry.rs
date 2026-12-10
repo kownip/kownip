@@ -425,6 +425,16 @@ impl crate::playback::start::RoomPasses for Registry {
     }
 }
 
+impl crate::catalog::libraries::Lounges for Registry {
+    fn recheck_soon(&self) {
+        Registry::recheck_soon(self);
+    }
+
+    fn files_gone_soon(&self, file_ids: Vec<String>) {
+        Registry::files_gone_soon(self, file_ids);
+    }
+}
+
 #[cfg(test)]
 #[path = "registry_tests.rs"]
 mod registry_tests;

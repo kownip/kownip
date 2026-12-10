@@ -405,7 +405,9 @@ impl Server {
                     still_fetcher: deps.still_fetcher.clone(),
                     busy: deps.libraries_busy.clone(),
                     invalidator: deps.libraries_invalidator.clone(),
-                    lounges: deps.lounges.clone(),
+                    lounges: deps.lounges.clone().map(|lounges| {
+                        Arc::new(lounges) as Arc<dyn crate::catalog::libraries::Lounges>
+                    }),
                     default_scan_schedule: deps.library_scan_schedule.clone(),
                 },
             );
