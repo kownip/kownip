@@ -62,7 +62,7 @@ pub struct Handler {
     data_dir: String,
     delete_configured: bool,
     /// Lists the folders an import offers.
-    dirs: crate::admin::fs::Service,
+    dirs: crate::catalog::fs::Service,
     lounges: Option<crate::lounge::registry::Registry>,
 }
 
@@ -77,7 +77,7 @@ impl Handler {
             invalidator: None,
             data_dir: String::new(),
             delete_configured: false,
-            dirs: crate::admin::fs::Service::new(crate::admin::fs::MAX_ENTRIES),
+            dirs: crate::catalog::fs::Service::new(crate::catalog::fs::MAX_ENTRIES),
             lounges: None,
         }
     }

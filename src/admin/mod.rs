@@ -8,7 +8,6 @@ pub mod acquisition;
 pub mod adminsearch;
 pub mod dashboard;
 pub mod diagnostics;
-pub mod fs;
 pub mod hardware;
 pub mod images;
 pub mod issues;

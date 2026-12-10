@@ -501,7 +501,7 @@ impl Server {
             crate::admin::metricshistory::http::Handler::new(history).routes(&mut mux);
         }
         if deps.fs {
-            crate::admin::fs::http::Handler::new().routes(&mut mux);
+            crate::catalog::fs::http::Handler::new().routes(&mut mux);
         }
         crate::admin::quality::Handler::new(crate::acquisition::quality::Store::new(
             deps.db.clone(),

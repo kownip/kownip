@@ -6,6 +6,7 @@ pub mod browse;
 pub mod collections;
 pub mod file_quality;
 pub mod folderimport;
+pub mod fs;
 mod guide_rows;
 pub mod history;
 pub mod image_owner;
