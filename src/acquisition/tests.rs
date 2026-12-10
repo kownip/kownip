@@ -9,7 +9,7 @@ use crate::acquisition::clients::model::IndexerSettings;
 use crate::acquisition::clients::store::Store as IndexerStore;
 use crate::acquisition::quality::Store as QualityStore;
 use crate::indexer::Query;
-use crate::mock::http::{closed_port, ok, FakeHttp, Seen};
+use moss_mock::http::{closed_port, ok, FakeHttp, Seen};
 use moss_platform::db::dbtest;
 use moss_platform::secrets::Secret;
 use moss_platform::timestamp::Timestamp;
@@ -39,7 +39,7 @@ fn feed(items: &[String]) -> String {
     )
 }
 
-fn newznab(seen: &Seen) -> crate::mock::http::Reply {
+fn newznab(seen: &Seen) -> moss_mock::http::Reply {
     match seen.q("t") {
         "caps" => ok(CAPS),
         _ => ok(feed(&[
@@ -50,7 +50,7 @@ fn newznab(seen: &Seen) -> crate::mock::http::Reply {
     }
 }
 
-fn torznab(seen: &Seen) -> crate::mock::http::Reply {
+fn torznab(seen: &Seen) -> moss_mock::http::Reply {
     let seeders = |n: u32| format!(r#"<newznab:attr name="seeders" value="{n}"/>"#);
     match seen.q("t") {
         "caps" => ok(CAPS),
@@ -356,7 +356,7 @@ mod grabs {
 
     /// One fake that is both the indexer (`/get/...`) and the client (SABnzbd
     /// `/api`, qBittorrent `/api/v2/...`).
-    fn responder(seen: &Seen) -> crate::mock::http::Reply {
+    fn responder(seen: &Seen) -> moss_mock::http::Reply {
         match seen.path.as_str() {
             "/get/nzb" => ok(NZB),
             "/get/html" => ok("<html>please log in</html>"),
@@ -2629,12 +2629,12 @@ mod request_flow {
 
     /// The indexer (`/api?t=...`, `/get/...`) and SABnzbd (`/api?mode=...`)
     /// in one fake.
-    fn responder(seen: &Seen) -> crate::mock::http::Reply {
+    fn responder(seen: &Seen) -> moss_mock::http::Reply {
         indexer(seen, CAPS)
     }
 
     /// Like NZBgeek: a text-only film or show search finds nothing.
-    fn nzbgeek(seen: &Seen) -> crate::mock::http::Reply {
+    fn nzbgeek(seen: &Seen) -> moss_mock::http::Reply {
         let by_text = match seen.q("t") {
             "movie" => seen.q("imdbid").is_empty(),
             "tvsearch" => seen.q("tvdbid").is_empty() && seen.q("imdbid").is_empty(),
@@ -2646,7 +2646,7 @@ mod request_flow {
         indexer(seen, NZBGEEK_CAPS)
     }
 
-    fn indexer(seen: &Seen, caps: &str) -> crate::mock::http::Reply {
+    fn indexer(seen: &Seen, caps: &str) -> moss_mock::http::Reply {
         if seen.path.starts_with("/get/") {
             return ok(r#"<?xml version="1.0"?><nzb></nzb>"#);
         }
@@ -2731,7 +2731,7 @@ mod request_flow {
 
     async fn setup_with(
         profile_json: serde_json::Value,
-        responder: fn(&Seen) -> crate::mock::http::Reply,
+        responder: fn(&Seen) -> moss_mock::http::Reply,
         details: Option<(Arc<FakeTitles>, Arc<dyn TitleDetails>)>,
     ) -> R {
         setup_full(profile_json, responder, details, false).await
@@ -2744,7 +2744,7 @@ mod request_flow {
 
     async fn setup_full(
         profile_json: serde_json::Value,
-        responder: fn(&Seen) -> crate::mock::http::Reply,
+        responder: fn(&Seen) -> moss_mock::http::Reply,
         details: Option<(Arc<FakeTitles>, Arc<dyn TitleDetails>)>,
         zoo: bool,
     ) -> R {
@@ -3107,7 +3107,7 @@ mod request_flow {
     /// The service whose searches the spy reads.
     static SPIED: Mutex<Option<std::sync::Weak<Requests>>> = Mutex::new(None);
 
-    fn spying(seen: &Seen) -> crate::mock::http::Reply {
+    fn spying(seen: &Seen) -> moss_mock::http::Reply {
         if matches!(seen.q("t"), "movie" | "search" | "tvsearch") {
             let spied = SPIED
                 .lock()
@@ -3276,10 +3276,10 @@ mod request_flow {
     }
 
     /// An indexer that answers its caps and fails every search.
-    fn broken(seen: &Seen) -> crate::mock::http::Reply {
+    fn broken(seen: &Seen) -> moss_mock::http::Reply {
         match seen.q("t") {
             "caps" => ok(CAPS),
-            _ => crate::mock::http::status(http::StatusCode::INTERNAL_SERVER_ERROR),
+            _ => moss_mock::http::status(http::StatusCode::INTERNAL_SERVER_ERROR),
         }
     }
 

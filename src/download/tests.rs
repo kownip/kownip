@@ -8,7 +8,7 @@ use std::time::Duration;
 use http::{Method, StatusCode};
 
 use super::*;
-use crate::mock::http::{ok, FakeHttp as Fake, Reply, Seen};
+use moss_mock::http::{ok, FakeHttp as Fake, Reply, Seen};
 
 trait Connect {
     fn connection(&self, secret: &str) -> Connection;
@@ -274,7 +274,7 @@ async fn sabnzbd_bad_answers_and_http_errors() {
 
 #[tokio::test]
 async fn an_unreachable_client_is_a_connect_error() {
-    let port = crate::mock::http::closed_port().await;
+    let port = moss_mock::http::closed_port().await;
     let connection = Connection {
         host: "127.0.0.1".into(),
         port,

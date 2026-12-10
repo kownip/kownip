@@ -656,7 +656,7 @@ async fn an_unreachable_provider_keeps_the_repair_for_later() {
     let h = e.health.check(&e.file_id).await.unwrap().unwrap();
     assert_eq!(h.state, state::REPAIRING);
     let mut moved = e.settings.clone();
-    moved.port = crate::mock::http::closed_port().await;
+    moved.port = moss_mock::http::closed_port().await;
     ClientStore::new(e.db.db().clone())
         .update_client(&e.client_id, &moved, None, Timestamp::now())
         .await

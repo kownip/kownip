@@ -11,7 +11,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::admin::settings::store::Store as SettingsStore;
 use crate::catalog;
-use crate::mock::vod as stub;
+use moss_mock::vod as stub;
 use moss_platform::config::{self, Config};
 use moss_platform::logging::Memory;
 use moss_platform::secrets::Secret;

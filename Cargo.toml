@@ -15,6 +15,7 @@ license = "UNLICENSED"
 [workspace.dependencies]
 moss-platform = { path = "crates/platform" }
 moss-release = { path = "crates/release" }
+moss-mock = { path = "crates/mock" }
 moss-vodengine = { path = "crates/vodengine" }
 vod = { path = "../vod" }
 argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
@@ -126,9 +127,10 @@ edition.workspace = true
 license.workspace = true
 
 [features]
-# Test and offline-development stand-ins (src/mock/). Not part of the product:
-# the release server is built without them.
-mock = []
+# Test and offline-development stand-ins (the moss-mock crate), for the
+# tmdb-stub binary. Not part of the product: the release server is built
+# without them.
+mock = ["dep:moss-mock"]
 # The Linux library mount over FUSE (src/export/localmount/linux): the
 # `fuser` crate with its pure-Rust mount (fusermount3 at run time, no libfuse
 # to link). Off by default; it does nothing on other platforms.
@@ -155,6 +157,7 @@ required-features = ["mock"]
 moss-platform.workspace = true
 moss-release.workspace = true
 moss-vodengine.workspace = true
+moss-mock = { workspace = true, optional = true }
 argon2.workspace = true
 async-trait.workspace = true
 aws-lc-rs.workspace = true
@@ -240,8 +243,7 @@ rcgen.workspace = true
 md-5.workspace = true
 webauthn-authenticator-rs.workspace = true
 tokio-tungstenite.workspace = true
-# Lets tests/, benches/ and examples/ use src/mock/ without a feature flag.
-moss = { path = ".", features = ["mock"] }
+moss-mock.workspace = true
 jsonschema.workspace = true
 
 # Our InfiniDysk fork (branch `kownip` of ../infinidysk), on top of the pinned rev

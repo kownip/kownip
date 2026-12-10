@@ -24,6 +24,8 @@ mod fake;
 #[cfg(test)]
 mod images_tests;
 #[cfg(test)]
+mod mock_tmdb_tests;
+#[cfg(test)]
 mod service_tests;
 #[cfg(test)]
 mod tasks_tests;

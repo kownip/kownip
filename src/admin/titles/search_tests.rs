@@ -20,7 +20,7 @@ use crate::catalog::{
     OWNER_MOVIE, TITLE_MOVIE, TITLE_SERIES,
 };
 use crate::indexer::Query;
-use crate::mock::http::{ok, FakeHttp, Seen};
+use moss_mock::http::{ok, FakeHttp, Seen};
 use moss_platform::db::dbtest;
 use moss_platform::identity::{with_user, User};
 use moss_platform::secrets::Secret;
@@ -51,7 +51,7 @@ struct Feed {
     text_only: bool,
 }
 
-fn responder(feed: Arc<Mutex<Feed>>) -> impl Fn(&Seen) -> crate::mock::http::Reply {
+fn responder(feed: Arc<Mutex<Feed>>) -> impl Fn(&Seen) -> moss_mock::http::Reply {
     move |seen: &Seen| {
         if seen.path.starts_with("/get/") {
             return ok(NZB);

@@ -14,7 +14,7 @@ use crate::acquisition::clients::model::{ClientSettings, IndexerSettings, LimitP
 use crate::acquisition::clients::store::Store;
 use crate::acquisition::quality::Store as QualityStore;
 use crate::indexer::{FetchError, Query};
-use crate::mock::http::{ok, FakeHttp, Reply, Seen};
+use moss_mock::http::{ok, FakeHttp, Reply, Seen};
 use moss_platform::db::dbtest;
 use moss_platform::secrets::Secret;
 use moss_platform::timestamp::{Duration, Timestamp, MINUTE, SECOND};

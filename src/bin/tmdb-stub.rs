@@ -52,7 +52,7 @@ async fn main() -> ExitCode {
     };
     println!("tmdb-stub: serving on http://{addr}");
     println!("tmdb-stub: KOWNIP_METADATA_TMDB_BASE_URL=http://{addr}/3");
-    match moss::mock::tmdb::serve(listener, Vec::new()).await {
+    match moss_mock::tmdb::serve(listener, Vec::new()).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("tmdb-stub: {e}");

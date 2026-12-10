@@ -1051,7 +1051,7 @@ async fn online_search_retries_count_against_the_rate_limit() {
 #[tokio::test]
 async fn sweep_titles() {
     let e = new_env().await;
-    let stub = crate::mock::tmdb::Server::start(Vec::new()).await;
+    let stub = moss_mock::tmdb::Server::start(Vec::new()).await;
     let client = crate::metadata::tmdb::new_client("stub", stub.url()).expect("client");
     let dir = tempfile::tempdir().expect("tempdir");
     let service = crate::metadata::Service::new(
@@ -1161,7 +1161,7 @@ async fn sweep_titles() {
 #[tokio::test]
 async fn metadata_refresh_links_titles() {
     let e = new_env().await;
-    let stub = crate::mock::tmdb::Server::start(Vec::new()).await;
+    let stub = moss_mock::tmdb::Server::start(Vec::new()).await;
     let client = crate::metadata::tmdb::new_client("stub", stub.url()).expect("client");
     let dir = tempfile::tempdir().expect("tempdir");
     let service = crate::metadata::Service::new(
