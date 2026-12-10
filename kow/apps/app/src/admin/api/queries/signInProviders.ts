@@ -44,7 +44,8 @@ export function useSaveProvider() {
   })
 }
 
-/** Deletes a provider. `removeLinks` also removes the links of the people who can sign in no other way. */
+/** Deletes a provider. `removeLinks` also removes the links of the people who can sign in no other way. It needs a
+    recent sign-in: it asks "Confirm it's you". */
 export function useDeleteProvider() {
   const client = useQueryClient()
   return useGuardedMutation({
@@ -87,7 +88,7 @@ function afterApproval(client: ReturnType<typeof useQueryClient>) {
   ])
 }
 
-/** Approving turns an account on: it hands out access, so it is guarded like a user change. */
+/** Approving turns an account on. It needs a recent sign-in: it asks "Confirm it's you". */
 export function useApproveSignIn() {
   const client = useQueryClient()
   return useGuardedMutation({
@@ -96,7 +97,7 @@ export function useApproveSignIn() {
   })
 }
 
-/** Refusing deletes the account, which never signed in. Guarded like approve. */
+/** Refusing deletes the account, which never signed in. It needs a recent sign-in: it asks "Confirm it's you". */
 export function useRefuseSignIn() {
   const client = useQueryClient()
   return useGuardedMutation({
@@ -112,7 +113,7 @@ export function useUserSignInLinks(userId: string) {
   })
 }
 
-/** Unlinking can take away a way to sign in, so it is guarded like a user change. */
+/** Unlinking ends the sessions that signed in through the link. It needs a recent sign-in: it asks "Confirm it's you". */
 export function useUnlinkUser(userId: string) {
   const client = useQueryClient()
   return useGuardedMutation({

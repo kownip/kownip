@@ -315,3 +315,15 @@ test('Refuse that needs a recent sign-in asks "Confirm it\'s you", then deletes 
   expect(await screen.findByText('Refused Kim. The account is deleted.')).toBeTruthy()
   expect(check.state.guardedCalls).toEqual(['DELETE /api/v1/admin/sign-in-approvals/u-kim', 'DELETE /api/v1/admin/sign-in-approvals/u-kim'])
 })
+
+test('Approve that needs a recent sign-in asks "Confirm it\'s you", then approves', async () => {
+  approvals = [waiting('u-kim', 'Kim')]
+  const check = withRecentSignInCheck(fakeServer(), (_method, path) => path.startsWith('/api/v1/admin/sign-in-approvals/'))
+  vi.stubGlobal('fetch', check.fetch)
+  renderUsers()
+  const panel = await screen.findByRole('region', { name: 'Accounts waiting for approval' })
+  fireEvent.click(within(panel).getByRole('button', { name: 'Approve Kim' }))
+  await confirmItsMe()
+  expect(await screen.findByText('Approved Kim. They can sign in with Pocket ID now.')).toBeTruthy()
+  expect(check.state.guardedCalls).toEqual(['POST /api/v1/admin/sign-in-approvals/u-kim/approve', 'POST /api/v1/admin/sign-in-approvals/u-kim/approve'])
+})

@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router'
 import { ToastProvider } from '@kow/shared'
 import { RecentSignInProvider } from '../api/recentSignIn'
 import { SignInProviders } from './SignInProviders'
+import { confirmItsMe, withRecentSignInCheck } from '../testRecentSignIn'
 
 const json = (status: number, body?: unknown) => new Response(body === undefined ? null : JSON.stringify(body), { status })
 const refuse = (status: number, code: string, details?: unknown) => json(status, { error: { code, message: `${code} message`, details } })
@@ -219,4 +220,37 @@ test('delete with dependents offers to remove the links too', async () => {
   fireEvent.click(within(second.closest('[role="alertdialog"]') as HTMLElement).getByRole('button', { name: 'Remove links too' }))
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Edit Pocket ID' })).toBeNull())
   expect(sent.some((s) => s.method === 'DELETE' && s.query === 'dependents=remove')).toBe(true)
+})
+
+/** moss wants a recent sign-in for every provider write. */
+function oldSignIn() {
+  const check = withRecentSignInCheck(fakeMoss(), (method, path) => method !== 'GET' && path.startsWith('/api/v1/admin/sign-in-providers') && !path.endsWith('/test'))
+  vi.stubGlobal('fetch', check.fetch)
+  return check.state
+}
+
+test('adding a provider that needs a recent sign-in asks "Confirm it\'s you", then saves', async () => {
+  const state = oldSignIn()
+  show()
+  fireEvent.click(await screen.findByRole('button', { name: 'Add provider' }))
+  const form = await dialog('Add sign-in provider')
+  fireEvent.change(within(form).getByLabelText('Label'), { target: { value: 'Authelia' } })
+  fireEvent.change(within(form).getByLabelText('Issuer URL'), { target: { value: 'https://auth.home.example' } })
+  fireEvent.click(within(form).getByRole('button', { name: 'Save' }))
+  await confirmItsMe()
+  expect(await dialog('Edit Authelia')).toBeInTheDocument()
+  expect(state.guardedCalls).toEqual(['POST /api/v1/admin/sign-in-providers', 'POST /api/v1/admin/sign-in-providers'])
+})
+
+test('deleting a provider that needs a recent sign-in asks "Confirm it\'s you", then deletes', async () => {
+  const state = oldSignIn()
+  show()
+  fireEvent.click(await screen.findByRole('button', { name: 'Edit Pocket ID' }))
+  const form = await dialog('Edit Pocket ID')
+  fireEvent.click(within(form).getByRole('button', { name: 'Delete' }))
+  const ask = (await screen.findByText('Delete Pocket ID?')).closest('[role="alertdialog"]') as HTMLElement
+  fireEvent.click(within(ask).getByRole('button', { name: 'Delete' }))
+  await confirmItsMe()
+  await waitFor(() => expect(screen.queryByRole('button', { name: 'Edit Pocket ID' })).toBeNull())
+  expect(state.guardedCalls).toEqual(['DELETE /api/v1/admin/sign-in-providers/p1', 'DELETE /api/v1/admin/sign-in-providers/p1'])
 })
