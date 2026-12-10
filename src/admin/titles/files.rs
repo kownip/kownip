@@ -20,7 +20,8 @@ use serde_json::{json, Value as Json};
 
 use super::store::{FileRow, Kind};
 use super::{not_found, present, store_error, Handler};
-use crate::acquisition::grab::state as grab_state;
+use crate::acquisition::blocklist::Blocklist;
+use crate::acquisition::grab::{state as grab_state, GrabStore};
 use crate::acquisition::usenet_health::{self, CheckError, Health};
 use crate::catalog::history::{self, event, Record};
 use crate::catalog::libraries::Removed;
@@ -570,26 +571,69 @@ pub(super) async fn mark_failed(
         .await
         .map_err(Failure::internal)?
         .ok_or_else(|| not_failable("the download is no longer known"))?;
-    if grab.state == grab_state::FAILED {
-        return Err(not_failable("the download is already marked failed"));
-    }
-    let now = Timestamp::now();
-    h.blocklist
-        .add(
-            &grab.release_title,
-            grab.info_hash.as_deref(),
-            grab.protocol,
-            grab.indexer_id.as_deref(),
-            Some(&grab.id),
-            MARKED_FAILED,
-            now,
+    // The state the grab is in when it cannot be marked: already failed,
+    // or an import that is writing its files (its end would lose to the
+    // mark and leave the files in the library under a failed grab).
+    let refused = |state: &str| -> Option<Failure> {
+        let why = match state {
+            grab_state::FAILED => "the download is already marked failed",
+            grab_state::IMPORTING => "the download is being imported",
+            _ => return None,
+        };
+        Some(
+            api::conflict(ErrorCode::HistoryNotFailable, why.to_string())
+                .with_details(json!({ "event": record.event, "state": state }))
+                .into(),
         )
-        .await
-        .map_err(Failure::internal)?;
-    h.grabs
-        .set_state(&grab.id, grab_state::FAILED, Some(MARKED_FAILED), now)
-        .await
-        .map_err(Failure::internal)?;
+    };
+    if let Some(refused) = refused(&grab.state) {
+        return Err(refused);
+    }
+    // From any other state, checked as it is written: a second mark or an
+    // import that started since the read is a conflict, and the poller
+    // cannot put an open state back over this one. The blocklist entry goes
+    // with it.
+    let now = Timestamp::now();
+    let markable: Vec<&str> = grab_state::ALL
+        .into_iter()
+        .filter(|s| *s != grab_state::FAILED && *s != grab_state::IMPORTING)
+        .collect();
+    let mut tx = h.store.db().begin().await.map_err(Failure::internal)?;
+    let moved = GrabStore::transition_tx(
+        &mut tx,
+        &grab.id,
+        &markable,
+        grab_state::FAILED,
+        Some(MARKED_FAILED),
+        now,
+    )
+    .await
+    .map_err(Failure::internal)?;
+    if !moved {
+        tx.rollback().await.map_err(Failure::internal)?;
+        let now_in = h
+            .grabs
+            .get(&grab.id)
+            .await
+            .map_err(Failure::internal)?
+            .ok_or_else(|| not_failable("the download is no longer known"))?;
+        return Err(refused(&now_in.state)
+            .unwrap_or_else(|| not_failable("the download changed; try again")));
+    }
+    Blocklist::add_tx(
+        &mut tx,
+        &grab.release_title,
+        grab.info_hash.as_deref(),
+        grab.protocol,
+        grab.indexer_id.as_deref(),
+        Some(&grab.id),
+        MARKED_FAILED,
+        now,
+    )
+    .await
+    .map_err(Failure::internal)?;
+    tx.commit().await.map_err(Failure::internal)?;
+    remove_failed_download(&h, &grab).await;
     crate::acquisition::grab_history::download_failed(h.store.db(), &grab, MARKED_FAILED, true)
         .await;
     if let Some(events) = &h.events {
@@ -598,4 +642,35 @@ pub(super) async fn mark_failed(
     let mut response = Response::new(axum::body::Body::empty());
     *response.status_mut() = StatusCode::NO_CONTENT;
     Ok(response)
+}
+
+/// Removes a download marked failed from its client, with its data, when
+/// the client is set to remove failed downloads. The writer that moves a
+/// grab to `failed` owns this cleanup (the poller does it for a download the
+/// client failed): once the grab is `failed` the poller no longer follows
+/// it, so nothing else would. A client that is gone or cannot be reached is
+/// logged; the mark stands.
+async fn remove_failed_download(h: &Handler, grab: &crate::acquisition::grab::GrabRecord) {
+    let Some(client_id) = grab.client_id.as_deref() else {
+        return;
+    };
+    let stored = match h.defaults.get_client(client_id).await {
+        Ok(stored) => stored,
+        Err(crate::acquisition::clients::store::Error::NotFound) => return,
+        Err(e) => {
+            tracing::warn!(grab = %grab.id, error = %e, "titles: cannot read the download client");
+            return;
+        }
+    };
+    if !stored.settings.remove_failed {
+        return;
+    }
+    let adapter = crate::download::build(
+        stored.settings.client_kind(),
+        stored.settings.connection(&stored.secret),
+        h.client_http.clone(),
+    );
+    if let Err(e) = adapter.remove(&grab.client_item_id, true).await {
+        tracing::warn!(grab = %grab.id, error = %e, "titles: cannot remove the failed download");
+    }
 }

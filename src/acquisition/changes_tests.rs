@@ -39,7 +39,7 @@ async fn every_grab_write_announces_the_grab_to_admins() {
         "missed a poll"
     );
     store
-        .set_state("g1", state::IMPORTING, None, now)
+        .put_state("g1", state::IMPORTING, None, now)
         .await
         .expect("state");
     assert_eq!(announced(&mut rx), vec![Change::grab("g1")], "a new state");

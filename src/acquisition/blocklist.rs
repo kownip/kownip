@@ -56,6 +56,42 @@ fn scan(row: &Row) -> Result<BlockEntry, db::Error> {
     })
 }
 
+const INSERT: &str = "INSERT INTO blocklist (id, release_title, info_hash, protocol, indexer_id, \
+                      grab_id, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)";
+
+fn new_entry(
+    release_title: &str,
+    info_hash: Option<&str>,
+    protocol: Protocol,
+    indexer_id: Option<&str>,
+    grab_id: Option<&str>,
+    reason: &str,
+    now: Timestamp,
+) -> BlockEntry {
+    BlockEntry {
+        id: crate::catalog::new_id(),
+        release_title: release_title.to_string(),
+        info_hash: info_hash.map(str::to_ascii_lowercase),
+        protocol: protocol_key(protocol).to_string(),
+        indexer_id: indexer_id.map(str::to_string),
+        grab_id: grab_id.map(str::to_string),
+        reason: reason.to_string(),
+        created_at: now,
+    }
+}
+
+fn bind_entry(query: db::Query, entry: &BlockEntry) -> db::Query {
+    query
+        .bind(entry.id.as_str())
+        .bind(entry.release_title.as_str())
+        .bind(entry.info_hash.clone())
+        .bind(entry.protocol.as_str())
+        .bind(entry.indexer_id.clone())
+        .bind(entry.grab_id.clone())
+        .bind(entry.reason.as_str())
+        .bind(entry.created_at.0)
+}
+
 impl Blocklist {
     /// A blocklist over `db`.
     pub fn new(db: Db) -> Blocklist {
@@ -74,31 +110,43 @@ impl Blocklist {
         reason: &str,
         now: Timestamp,
     ) -> Result<BlockEntry, db::Error> {
-        let entry = BlockEntry {
-            id: crate::catalog::new_id(),
-            release_title: release_title.to_string(),
-            info_hash: info_hash.map(str::to_ascii_lowercase),
-            protocol: protocol_key(protocol).to_string(),
-            indexer_id: indexer_id.map(str::to_string),
-            grab_id: grab_id.map(str::to_string),
-            reason: reason.to_string(),
-            created_at: now,
-        };
-        self.db
-            .query(
-                "INSERT INTO blocklist (id, release_title, info_hash, protocol, indexer_id, \
-                 grab_id, reason, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
-            )
-            .bind(entry.id.as_str())
-            .bind(entry.release_title.as_str())
-            .bind(entry.info_hash.clone())
-            .bind(entry.protocol.as_str())
-            .bind(entry.indexer_id.clone())
-            .bind(entry.grab_id.clone())
-            .bind(entry.reason.as_str())
-            .bind(now.0)
+        let entry = new_entry(
+            release_title,
+            info_hash,
+            protocol,
+            indexer_id,
+            grab_id,
+            reason,
+            now,
+        );
+        bind_entry(self.db.query(INSERT), &entry)
             .execute(&self.db)
             .await?;
+        Ok(entry)
+    }
+
+    /// [`Blocklist::add`] inside `tx`.
+    #[allow(clippy::too_many_arguments)]
+    pub async fn add_tx(
+        tx: &mut db::Tx,
+        release_title: &str,
+        info_hash: Option<&str>,
+        protocol: Protocol,
+        indexer_id: Option<&str>,
+        grab_id: Option<&str>,
+        reason: &str,
+        now: Timestamp,
+    ) -> Result<BlockEntry, db::Error> {
+        let entry = new_entry(
+            release_title,
+            info_hash,
+            protocol,
+            indexer_id,
+            grab_id,
+            reason,
+            now,
+        );
+        bind_entry(tx.query(INSERT), &entry).execute_tx(tx).await?;
         Ok(entry)
     }
 
