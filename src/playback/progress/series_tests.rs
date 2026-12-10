@@ -6,7 +6,6 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use http::HeaderMap;
 
-use crate::catalog;
 use crate::playback::progress::http::{Handler, OwnerLibraries};
 use crate::playback::progress::testenv::{decode, error_code, request_full, router_for, Env};
 use crate::playback::progress::{Entry, KIND_EPISODE};
@@ -192,10 +191,14 @@ struct SeriesLibraries(std::collections::BTreeMap<String, String>);
 
 #[async_trait]
 impl OwnerLibraries for SeriesLibraries {
-    async fn owner_library_id(&self, owner_kind: &str, owner_id: &str) -> catalog::Result<String> {
+    async fn owner_library_id(
+        &self,
+        owner_kind: &str,
+        owner_id: &str,
+    ) -> moss_catalog::Result<String> {
         match self.0.get(owner_id) {
-            Some(library) if owner_kind == catalog::OWNER_SERIES => Ok(library.clone()),
-            _ => Err(catalog::Error::NotFound),
+            Some(library) if owner_kind == moss_catalog::OWNER_SERIES => Ok(library.clone()),
+            _ => Err(moss_catalog::Error::NotFound),
         }
     }
 }

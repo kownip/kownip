@@ -1,25 +1,7 @@
-//! The Go tests of `internal/catalog` and of `catalog/{browse, collections,
-//! libraries}`, ported. One module per Go package:
-//!
-//! - [`store`][]: `internal/catalog` (the store's SQL and the title lists)
-//! - [`browse`][]: `internal/catalog/browse` (the read endpoints and images)
-//! - [`collections`][]: `internal/catalog/collections`
-//! - [`libraries`][]: `internal/catalog/libraries`
-//!
-//! Everything they share lives here: fixtures that build a library, a title and
-//! a file, raw SQL for rows a later step writes, and an in-process HTTP harness
-//! that drives the axum router the way `httptest` drove Go's mux.
-
-mod browse;
-mod collections;
-mod import;
-mod libraries;
-mod metadata_store;
-mod regroup;
-mod step5_store;
-mod store;
-mod title_merge;
-mod titles_equality;
+//! The fixtures the catalog tests share, for the tests of this crate and of
+//! the crates above it (feature `testing`): they build a library, a title and
+//! a file, write raw SQL for rows a later step writes, and drive the axum
+//! router in process the way `httptest` drove Go's mux.
 
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
@@ -32,7 +14,7 @@ use http::Method;
 use http_body_util::BodyExt as _;
 use tower::ServiceExt as _;
 
-use super::*;
+use crate::*;
 use moss_platform::api;
 use moss_platform::db::{self, dbtest};
 use moss_platform::timestamp::Timestamp;
@@ -41,7 +23,7 @@ use moss_platform::timestamp::Timestamp;
 
 /// A store on a fresh test database, with the system clock, as Go's
 /// `newTestStore`.
-pub(crate) async fn store() -> (Arc<Store>, dbtest::TestDb) {
+pub async fn store() -> (Arc<Store>, dbtest::TestDb) {
     let db = dbtest::open_test_db().await;
     (Arc::new(Store::new(db.db().clone())), db)
 }
@@ -49,7 +31,7 @@ pub(crate) async fn store() -> (Arc<Store>, dbtest::TestDb) {
 /// A store whose clock moves one second per read, as Go's `clockStore`: rows
 /// created in order have distinct `added_at` values, so `added_desc` is the
 /// order they were created in without sleeping.
-pub(crate) async fn clock_store() -> (Arc<Store>, dbtest::TestDb) {
+pub async fn clock_store() -> (Arc<Store>, dbtest::TestDb) {
     let db = dbtest::open_test_db().await;
     let mut store = Store::new(db.db().clone());
     install_tick_clock(&mut store);
@@ -59,11 +41,11 @@ pub(crate) async fn clock_store() -> (Arc<Store>, dbtest::TestDb) {
 // --- fixtures ----------------------------------------------------------
 
 /// A movies library named `Films`.
-pub(crate) async fn library(store: &Store) -> Library {
+pub async fn library(store: &Store) -> Library {
     library_named(store, "Films", KIND_MOVIES).await
 }
 
-pub(crate) async fn library_named(store: &Store, name: &str, kind: &str) -> Library {
+pub async fn library_named(store: &Store, name: &str, kind: &str) -> Library {
     let mut library = Library {
         name: name.to_string(),
         kind: kind.to_string(),
@@ -74,11 +56,11 @@ pub(crate) async fn library_named(store: &Store, name: &str, kind: &str) -> Libr
     library
 }
 
-pub(crate) async fn show_library(store: &Store) -> Library {
+pub async fn show_library(store: &Store) -> Library {
     library_named(store, "Shows", KIND_SHOWS).await
 }
 
-pub(crate) async fn movie(store: &Store, library: &Library, title: &str, year: i64) -> Movie {
+pub async fn movie(store: &Store, library: &Library, title: &str, year: i64) -> Movie {
     let mut movie = Movie {
         library_id: library.id.clone(),
         title: title.to_string(),
@@ -90,7 +72,7 @@ pub(crate) async fn movie(store: &Store, library: &Library, title: &str, year: i
     movie
 }
 
-pub(crate) async fn series(store: &Store, library: &Library, title: &str, year: i64) -> Series {
+pub async fn series(store: &Store, library: &Library, title: &str, year: i64) -> Series {
     let mut series = Series {
         library_id: library.id.clone(),
         title: title.to_string(),
@@ -102,7 +84,7 @@ pub(crate) async fn series(store: &Store, library: &Library, title: &str, year: 
     series
 }
 
-pub(crate) async fn season(store: &Store, series: &Series, number: i64) -> Season {
+pub async fn season(store: &Store, series: &Series, number: i64) -> Season {
     let mut season = Season {
         series_id: series.id.clone(),
         number,
@@ -112,7 +94,7 @@ pub(crate) async fn season(store: &Store, series: &Series, number: i64) -> Seaso
     season
 }
 
-pub(crate) async fn episode(store: &Store, season: &Season, number: i64, title: &str) -> Episode {
+pub async fn episode(store: &Store, season: &Season, number: i64, title: &str) -> Episode {
     let mut episode = Episode {
         season_id: season.id.clone(),
         series_id: season.series_id.clone(),
@@ -125,7 +107,7 @@ pub(crate) async fn episode(store: &Store, season: &Season, number: i64, title: 
 }
 
 /// One video file of `owner`, unprobed unless `probed` is set.
-pub(crate) async fn file_of(
+pub async fn file_of(
     store: &Store,
     owner_kind: &str,
     owner_id: &str,
@@ -156,20 +138,15 @@ pub(crate) async fn file_of(
 }
 
 /// A movie's file.
-pub(crate) async fn file(store: &Store, library: &Library, movie: &Movie, rel: &str) -> VideoFile {
+pub async fn file(store: &Store, library: &Library, movie: &Movie, rel: &str) -> VideoFile {
     file_of(store, OWNER_MOVIE, &movie.id, library, rel, false).await
 }
 
-pub(crate) async fn probed_file(
-    store: &Store,
-    library: &Library,
-    movie: &Movie,
-    rel: &str,
-) -> VideoFile {
+pub async fn probed_file(store: &Store, library: &Library, movie: &Movie, rel: &str) -> VideoFile {
     file_of(store, OWNER_MOVIE, &movie.id, library, rel, true).await
 }
 
-pub(crate) async fn episode_file(
+pub async fn episode_file(
     store: &Store,
     library: &Library,
     episode: &Episode,
@@ -180,7 +157,7 @@ pub(crate) async fn episode_file(
 
 /// A series with one season, one probed episode and a live file, so a title
 /// list shows it.
-pub(crate) async fn playable_series(store: &Store, library: &Library, title: &str) -> Series {
+pub async fn playable_series(store: &Store, library: &Library, title: &str) -> Series {
     let series = series(store, library, title, 0).await;
     let season = season(store, &series, 1).await;
     let episode = episode(store, &season, 1, "Pilot").await;
@@ -200,7 +177,7 @@ pub(crate) async fn playable_series(store: &Store, library: &Library, title: &st
 
 /// Records one image of `kind` for an owner, replacing whatever that kind held,
 /// as the metadata step's `ReplaceImages` does. The tests here only read them.
-pub(crate) async fn insert_image(
+pub async fn insert_image(
     db: &dbtest::TestDb,
     owner_kind: &str,
     owner_id: &str,
@@ -231,7 +208,7 @@ pub(crate) async fn insert_image(
     id
 }
 
-pub(crate) async fn insert_external_id(
+pub async fn insert_external_id(
     db: &dbtest::TestDb,
     owner_kind: &str,
     owner_id: &str,
@@ -250,7 +227,7 @@ pub(crate) async fn insert_external_id(
     .expect("external id");
 }
 
-pub(crate) async fn insert_movie_provider_data(
+pub async fn insert_movie_provider_data(
     db: &dbtest::TestDb,
     movie_id: &str,
     provider: &str,
@@ -269,7 +246,7 @@ pub(crate) async fn insert_movie_provider_data(
     .expect("provider data");
 }
 
-pub(crate) async fn insert_watch_progress(db: &dbtest::TestDb, owner_kind: &str, owner_id: &str) {
+pub async fn insert_watch_progress(db: &dbtest::TestDb, owner_kind: &str, owner_id: &str) {
     db.query(
         "INSERT INTO watch_progress \
          (user_id, owner_kind, owner_id, position_ms, duration_ms, watched, updated_at) \
@@ -283,7 +260,7 @@ pub(crate) async fn insert_watch_progress(db: &dbtest::TestDb, owner_kind: &str,
 }
 
 /// A collection row plus the movies that belong to it.
-pub(crate) async fn insert_collection(
+pub async fn insert_collection(
     db: &dbtest::TestDb,
     id: &str,
     library_id: &str,
@@ -306,7 +283,7 @@ pub(crate) async fn insert_collection(
     .expect("collection");
 }
 
-pub(crate) async fn link_collection(db: &dbtest::TestDb, movie_id: &str, collection_id: &str) {
+pub async fn link_collection(db: &dbtest::TestDb, movie_id: &str, collection_id: &str) {
     // The metadata step writes both columns: the link and the provider's name.
     db.query(
         "UPDATE movies SET collection_id = ?, \
@@ -321,7 +298,7 @@ pub(crate) async fn link_collection(db: &dbtest::TestDb, movie_id: &str, collect
 }
 
 /// Updates a movie's provider-derived fields the way the metadata step does.
-pub(crate) async fn set_movie_fields(
+pub async fn set_movie_fields(
     db: &dbtest::TestDb,
     movie_id: &str,
     release_date: &str,
@@ -353,7 +330,7 @@ pub(crate) async fn set_movie_fields(
 }
 
 /// Updates a series' provider-derived fields.
-pub(crate) async fn set_series_fields(
+pub async fn set_series_fields(
     db: &dbtest::TestDb,
     series_id: &str,
     first_air_date: &str,
@@ -387,7 +364,7 @@ pub(crate) async fn set_series_fields(
 // --- raw reads ---------------------------------------------------------
 
 /// Sets a movie's match status, as the metadata step does.
-pub(crate) async fn set_match_status(db: &dbtest::TestDb, movie_id: &str, status: &str) {
+pub async fn set_match_status(db: &dbtest::TestDb, movie_id: &str, status: &str) {
     db.query("UPDATE movies SET match_status = ? WHERE id = ?")
         .bind(status)
         .bind(movie_id)
@@ -397,7 +374,7 @@ pub(crate) async fn set_match_status(db: &dbtest::TestDb, movie_id: &str, status
 }
 
 /// Sets a series' match status.
-pub(crate) async fn set_series_match_status(db: &dbtest::TestDb, series_id: &str, status: &str) {
+pub async fn set_series_match_status(db: &dbtest::TestDb, series_id: &str, status: &str) {
     db.query("UPDATE series SET match_status = ? WHERE id = ?")
         .bind(status)
         .bind(series_id)
@@ -407,7 +384,7 @@ pub(crate) async fn set_series_match_status(db: &dbtest::TestDb, series_id: &str
 }
 
 /// Sets an episode's match status.
-pub(crate) async fn set_episode_match_status(db: &dbtest::TestDb, id: &str, status: &str) {
+pub async fn set_episode_match_status(db: &dbtest::TestDb, id: &str, status: &str) {
     db.query("UPDATE episodes SET match_status = ? WHERE id = ?")
         .bind(status)
         .bind(id)
@@ -416,7 +393,7 @@ pub(crate) async fn set_episode_match_status(db: &dbtest::TestDb, id: &str, stat
         .expect("episode match status");
 }
 
-pub(crate) async fn count(db: &dbtest::TestDb, sql: &str, args: &[db::Value]) -> i64 {
+pub async fn count(db: &dbtest::TestDb, sql: &str, args: &[db::Value]) -> i64 {
     let mut query = db.query(sql);
     for arg in args {
         query = query.bind(arg.clone());
@@ -434,16 +411,16 @@ pub(crate) async fn count(db: &dbtest::TestDb, sql: &str, args: &[db::Value]) ->
 // --- HTTP harness ------------------------------------------------------
 
 /// The HTTP surface the catalog routes offer, driven in process.
-pub(crate) struct Env {
-    pub(crate) store: Arc<Store>,
-    pub(crate) db: dbtest::TestDb,
-    pub(crate) data_dir: std::path::PathBuf,
+pub struct Env {
+    pub store: Arc<Store>,
+    pub db: dbtest::TestDb,
+    pub data_dir: std::path::PathBuf,
     _dir: tempfile::TempDir,
-    router: axum::routing::Router,
+    pub router: axum::routing::Router,
 }
 
 /// Serves the catalog routes over a fresh database and data directory.
-pub(crate) async fn env() -> Env {
+pub async fn env() -> Env {
     env_with(None).await
 }
 
@@ -458,7 +435,7 @@ fn install_tick_clock(store: &mut Store) {
 
 /// The three `Deps` the catalog routes need: a store, a database and a data
 /// directory, named as Go's `env` did.
-pub(crate) async fn browse_store() -> (Arc<Store>, dbtest::TestDb) {
+pub async fn browse_store() -> (Arc<Store>, dbtest::TestDb) {
     let db = dbtest::open_test_db().await;
     let mut store = Store::new(db.db().clone());
     install_tick_clock(&mut store);
@@ -467,7 +444,7 @@ pub(crate) async fn browse_store() -> (Arc<Store>, dbtest::TestDb) {
 
 /// Serves the catalog routes with `access` deciding what a user may see. Go's
 /// `titlesEnv` did the same with `X-User` naming the signed-in user.
-pub(crate) async fn env_with(access: Option<Arc<dyn moss_platform::identity::Access>>) -> Env {
+pub async fn env_with(access: Option<Arc<dyn moss_platform::identity::Access>>) -> Env {
     let (store, db) = browse_store().await;
     let dir = tempfile::tempdir().expect("tempdir");
     // Nested so `../../outside.jpg` resolves next to the data directory, as in
@@ -494,7 +471,7 @@ pub(crate) async fn env_with(access: Option<Arc<dyn moss_platform::identity::Acc
 /// Puts the identity the `X-User` header names into the request extensions, as
 /// the Go tests did with a context, and marks `X-Admin: 1` as an administrator.
 /// The route gate reads it before any handler runs.
-pub(crate) fn with_users(router: axum::routing::Router) -> axum::routing::Router {
+pub fn with_users(router: axum::routing::Router) -> axum::routing::Router {
     router.layer(axum::middleware::from_fn(
         |mut request: Request, next: Next| async move {
             if let Some(user) = request
@@ -528,13 +505,13 @@ pub(crate) fn with_users(router: axum::routing::Router) -> axum::routing::Router
 
 impl Env {
     /// Writes a file below the data directory.
-    pub(crate) fn write_file(&self, rel: &str, content: &[u8]) {
+    pub fn write_file(&self, rel: &str, content: &[u8]) {
         let path = self.data_dir.join(rel);
         std::fs::create_dir_all(path.parent().expect("parent")).expect("mkdir");
         std::fs::write(path, content).expect("write");
     }
 
-    pub(crate) async fn call(
+    pub async fn call(
         &self,
         method: Method,
         target: &str,
@@ -587,22 +564,22 @@ impl Env {
     /// A GET as the harness's signed-in user. The routes are `Level::User`, so
     /// every request the Go tests sent without an `X-User` still needs an
     /// identity here; `call` with `user: None` is the unauthenticated case.
-    pub(crate) async fn get(&self, target: &str) -> Reply {
+    pub async fn get(&self, target: &str) -> Reply {
         self.call(Method::GET, target, Some("harness"), false, None)
             .await
     }
 
-    pub(crate) async fn get_as(&self, user: &str, target: &str) -> Reply {
+    pub async fn get_as(&self, user: &str, target: &str) -> Reply {
         self.call(Method::GET, target, Some(user), false, None)
             .await
     }
 
-    pub(crate) async fn get_as_admin(&self, target: &str) -> Reply {
+    pub async fn get_as_admin(&self, target: &str) -> Reply {
         self.call(Method::GET, target, Some("root"), true, None)
             .await
     }
 
-    pub(crate) async fn request(
+    pub async fn request(
         &self,
         method: Method,
         target: &str,
@@ -616,23 +593,23 @@ impl Env {
 }
 
 /// One response, with the accessors the Go tests used.
-pub(crate) struct Reply {
-    pub(crate) status: u16,
-    pub(crate) headers: http::HeaderMap,
-    pub(crate) body: Vec<u8>,
+pub struct Reply {
+    pub status: u16,
+    pub headers: http::HeaderMap,
+    pub body: Vec<u8>,
 }
 
 impl Reply {
-    pub(crate) fn text(&self) -> String {
+    pub fn text(&self) -> String {
         String::from_utf8_lossy(&self.body).to_string()
     }
 
     /// The body as JSON; `null` when it is empty or not JSON.
-    pub(crate) fn json(&self) -> serde_json::Value {
+    pub fn json(&self) -> serde_json::Value {
         serde_json::from_slice(&self.body).unwrap_or(serde_json::Value::Null)
     }
 
-    pub(crate) fn header(&self, name: http::header::HeaderName) -> String {
+    pub fn header(&self, name: http::header::HeaderName) -> String {
         self.headers
             .get(name)
             .and_then(|value| value.to_str().ok())
@@ -641,7 +618,7 @@ impl Reply {
     }
 
     /// `error.code`, or `""`.
-    pub(crate) fn error_code(&self) -> String {
+    pub fn error_code(&self) -> String {
         self.json()
             .get("error")
             .and_then(|error| error.get("code"))
@@ -651,7 +628,7 @@ impl Reply {
     }
 
     /// The `title` of every item of a list response, in order.
-    pub(crate) fn titles(&self) -> Vec<String> {
+    pub fn titles(&self) -> Vec<String> {
         self.json()
             .get("items")
             .and_then(|items| items.as_array())
@@ -669,7 +646,7 @@ impl Reply {
             .unwrap_or_default()
     }
 
-    pub(crate) fn item_count(&self) -> usize {
+    pub fn item_count(&self) -> usize {
         self.json()
             .get("items")
             .and_then(|items| items.as_array())
@@ -677,7 +654,7 @@ impl Reply {
             .unwrap_or(0)
     }
 
-    pub(crate) fn next_cursor(&self) -> Option<String> {
+    pub fn next_cursor(&self) -> Option<String> {
         self.json()
             .get("next_cursor")
             .and_then(|cursor| cursor.as_str())

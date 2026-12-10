@@ -3,8 +3,8 @@
 
 use thiserror::Error;
 
-pub use crate::catalog::title_remove::title_folder;
-use crate::catalog::{OWNER_EPISODE, OWNER_MOVIE, TITLE_MOVIE, TITLE_SERIES};
+pub use moss_catalog::title_remove::title_folder;
+use moss_catalog::{OWNER_EPISODE, OWNER_MOVIE, TITLE_MOVIE, TITLE_SERIES};
 use moss_platform::db::{self, Db};
 
 /// A store error.

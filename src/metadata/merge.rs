@@ -1,7 +1,7 @@
 //! Combining provider results and turning them into catalog writes. Port of
 //! `internal/catalog/metadata/merge.go`.
 
-use crate::catalog::{Episode, EpisodeUpdate, Movie, MovieUpdate, Series, SeriesUpdate};
+use moss_catalog::{Episode, EpisodeUpdate, Movie, MovieUpdate, Series, SeriesUpdate};
 
 use super::matcher::sort_title;
 use super::{EpisodeInfo, MovieInfo, Rating, SeriesInfo};
@@ -112,7 +112,7 @@ pub fn merge_series_infos(infos: &[SeriesInfo]) -> SeriesInfo {
 }
 
 /// The ratings JSON column.
-fn ratings_json(ratings: &[Rating]) -> crate::catalog::Result<String> {
+fn ratings_json(ratings: &[Rating]) -> moss_catalog::Result<String> {
     #[derive(serde::Serialize)]
     struct RatingJson<'a> {
         source: &'a str,
@@ -128,12 +128,12 @@ fn ratings_json(ratings: &[Rating]) -> crate::catalog::Result<String> {
         })
         .collect();
     serde_json::to_string(&rows)
-        .map_err(|e| crate::catalog::Error::Message(format!("metadata: ratings: {e}")))
+        .map_err(|e| moss_catalog::Error::Message(format!("metadata: ratings: {e}")))
 }
 
 /// Turns merged info into the movie write. Title and year fall back to the
 /// movie's own so a sparse provider cannot blank them.
-pub fn build_update(current: &Movie, m: &MovieInfo) -> crate::catalog::Result<MovieUpdate> {
+pub fn build_update(current: &Movie, m: &MovieInfo) -> moss_catalog::Result<MovieUpdate> {
     let mut u = MovieUpdate {
         title: m.title.clone(),
         original_title: m.original_title.clone(),
@@ -156,16 +156,13 @@ pub fn build_update(current: &Movie, m: &MovieInfo) -> crate::catalog::Result<Mo
         production_countries: m.production_countries.clone(),
         spoken_languages: m.spoken_languages.clone(),
         collection_name: m.collection_name.clone(),
-        collection: m
-            .collection
-            .as_ref()
-            .map(|c| crate::catalog::CollectionRef {
-                provider: c.provider.clone(),
-                provider_id: c.provider_id.clone(),
-                name: c.name.clone(),
-                overview: c.overview.clone(),
-            }),
-        match_status: crate::catalog::MATCH_MATCHED.to_string(),
+        collection: m.collection.as_ref().map(|c| moss_catalog::CollectionRef {
+            provider: c.provider.clone(),
+            provider_id: c.provider_id.clone(),
+            name: c.name.clone(),
+            overview: c.overview.clone(),
+        }),
+        match_status: moss_catalog::MATCH_MATCHED.to_string(),
         ..MovieUpdate::default()
     };
     if u.title.is_empty() {
@@ -182,10 +179,7 @@ pub fn build_update(current: &Movie, m: &MovieInfo) -> crate::catalog::Result<Mo
 }
 
 /// Turns merged info into the series write.
-pub fn build_series_update(
-    current: &Series,
-    m: &SeriesInfo,
-) -> crate::catalog::Result<SeriesUpdate> {
+pub fn build_series_update(current: &Series, m: &SeriesInfo) -> moss_catalog::Result<SeriesUpdate> {
     let mut u = SeriesUpdate {
         title: m.title.clone(),
         original_title: m.original_title.clone(),
@@ -204,7 +198,7 @@ pub fn build_series_update(
         production_countries: m.production_countries.clone(),
         spoken_languages: m.spoken_languages.clone(),
         networks: m.networks.clone(),
-        match_status: crate::catalog::MATCH_MATCHED.to_string(),
+        match_status: moss_catalog::MATCH_MATCHED.to_string(),
         ..SeriesUpdate::default()
     };
     if u.title.is_empty() {
@@ -228,7 +222,7 @@ pub fn build_episode_update(current: &Episode, e: &EpisodeInfo) -> EpisodeUpdate
         overview: e.overview.clone(),
         air_date: e.air_date.clone(),
         runtime_s: e.runtime_s,
-        match_status: crate::catalog::MATCH_MATCHED.to_string(),
+        match_status: moss_catalog::MATCH_MATCHED.to_string(),
     };
     if u.title.is_empty() {
         u.title = current.title.clone();

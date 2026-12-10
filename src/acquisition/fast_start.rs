@@ -30,7 +30,6 @@ use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
 use super::usenet_health::{pick, read_marker, usenet_clients, Providers};
-use crate::catalog::{self, VideoFile};
 use crate::download::engine_usenet::{self, Server};
 use crate::download::fast_start::{Filled, Settings, Store as FastStore, DEFAULT_HOVER_DWELL_MS};
 use crate::download::{OnUnhealthy, Repair};
@@ -41,6 +40,7 @@ use crate::playback::progress::series;
 use crate::playback::progress::{Store as ProgressStore, Thresholds};
 use crate::playback::start;
 use moss_accounts::users;
+use moss_catalog::VideoFile;
 use moss_platform::db::Db;
 use moss_platform::identity;
 use moss_platform::tasks::{
@@ -258,7 +258,7 @@ impl FastStart {
     pub fn new(
         db: Db,
         progress: Arc<ProgressStore>,
-        catalog: Arc<catalog::Store>,
+        catalog: Arc<moss_catalog::Store>,
         access: Option<Arc<dyn identity::Access>>,
         thresholds: Arc<Thresholds>,
     ) -> FastStart {
@@ -374,7 +374,7 @@ impl FastStart {
     async fn file_for(&self, item_id: &str, file_id: &str) -> Option<VideoFile> {
         let files = match self.files.item_files(item_id).await {
             Ok(f) => f.files,
-            Err(catalog::Error::NotFound) => return None,
+            Err(moss_catalog::Error::NotFound) => return None,
             Err(e) => {
                 tracing::warn!(item_id, error = %e, "fast start: cannot read the files");
                 return None;
@@ -451,11 +451,11 @@ impl FastStart {
         let kind = if found {
             kind
         } else {
-            catalog::OWNER_SERIES.to_string()
+            moss_catalog::OWNER_SERIES.to_string()
         };
         let library = match self.owners.owner_library_id(&kind, item_id).await {
             Ok(l) => l,
-            Err(catalog::Error::NotFound) => return Err(WarmError::Missing),
+            Err(moss_catalog::Error::NotFound) => return Err(WarmError::Missing),
             Err(e) => return Err(WarmError::Failed(e.to_string())),
         };
         if self.access.is_some() {
@@ -470,7 +470,7 @@ impl FastStart {
         if !clients.iter().any(|(s, _, _)| reason.on(&s.fast_start)) {
             return Ok(None);
         }
-        let play = if kind == catalog::OWNER_SERIES {
+        let play = if kind == moss_catalog::OWNER_SERIES {
             let user_id = user.map(|u| u.id.as_str()).unwrap_or_default();
             let episode = series::play_episode(
                 &*self.items,

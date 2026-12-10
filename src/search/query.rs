@@ -8,18 +8,17 @@ use super::normalize::{
     words,
 };
 use super::{Field, Index, Result, FIELD_SERIES, FIELD_TITLE};
-use crate::catalog;
-use crate::catalog::tables::TitleTable;
+use moss_catalog::tables::TitleTable;
 use moss_platform::db::Value;
 
 /// A movie.
-pub const KIND_MOVIE: &str = catalog::OWNER_MOVIE;
+pub const KIND_MOVIE: &str = moss_catalog::OWNER_MOVIE;
 /// A series.
-pub const KIND_SERIES: &str = catalog::OWNER_SERIES;
+pub const KIND_SERIES: &str = moss_catalog::OWNER_SERIES;
 /// An episode.
-pub const KIND_EPISODE: &str = catalog::OWNER_EPISODE;
+pub const KIND_EPISODE: &str = moss_catalog::OWNER_EPISODE;
 /// A library.
-pub const KIND_LIBRARY: &str = catalog::INDEX_LIBRARY;
+pub const KIND_LIBRARY: &str = moss_catalog::INDEX_LIBRARY;
 
 /// The kinds [`Search`] returns when the caller names none.
 pub const ALL_KINDS: [&str; 4] = [KIND_MOVIE, KIND_SERIES, KIND_EPISODE, KIND_LIBRARY];
@@ -686,12 +685,12 @@ impl Index {
             return Ok(());
         }
         // Title art is stored on the metadata row a movie, series or episode
-        // links (see `catalog::image_owner`); look those rows up too.
+        // links (see `moss_catalog::image_owner`); look those rows up too.
         let metadata = self.art_metadata_ids(hits).await?;
         owners.extend(metadata.values().cloned());
         let mut args: Vec<Value> = owners.iter().map(Value::from).collect();
-        args.push(Value::from(catalog::IMAGE_POSTER));
-        args.push(Value::from(catalog::IMAGE_THUMB));
+        args.push(Value::from(moss_catalog::IMAGE_POSTER));
+        args.push(Value::from(moss_catalog::IMAGE_THUMB));
         let query = format!(
             "SELECT owner_kind, owner_id, kind FROM images
 		WHERE owner_id IN ({}) AND kind IN (?, ?)",
@@ -720,7 +719,7 @@ impl Index {
                 image_kind.to_string(),
             )) || metadata.get(id).is_some_and(|meta| {
                 have.contains(&(
-                    catalog::OWNER_METADATA.to_string(),
+                    moss_catalog::OWNER_METADATA.to_string(),
                     meta.clone(),
                     image_kind.to_string(),
                 ))
@@ -729,10 +728,11 @@ impl Index {
         for h in hits.iter_mut() {
             let kind = h.kind.as_str();
             if kind == KIND_MOVIE || kind == KIND_SERIES {
-                h.poster = has(&h.kind, &h.id, catalog::IMAGE_POSTER);
+                h.poster = has(&h.kind, &h.id, moss_catalog::IMAGE_POSTER);
             } else if kind == KIND_EPISODE {
-                h.poster = has(&h.kind, &h.id, catalog::IMAGE_THUMB);
-                h.parent_art = !h.poster && has(KIND_SERIES, &h.parent_id, catalog::IMAGE_POSTER);
+                h.poster = has(&h.kind, &h.id, moss_catalog::IMAGE_THUMB);
+                h.parent_art =
+                    !h.poster && has(KIND_SERIES, &h.parent_id, moss_catalog::IMAGE_POSTER);
             }
         }
         Ok(())

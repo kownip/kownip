@@ -64,7 +64,7 @@ struct Libs(Vec<Library>);
 
 #[async_trait::async_trait]
 impl LibraryLister for Libs {
-    async fn list_libraries(&self) -> crate::catalog::Result<Vec<Library>> {
+    async fn list_libraries(&self) -> moss_catalog::Result<Vec<Library>> {
         Ok(self.0.clone())
     }
 }

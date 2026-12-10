@@ -136,11 +136,11 @@ pub(super) async fn run() -> Report {
     .await;
 
     // Files are not deleted below a root that is no full path.
-    let mut odd = crate::catalog::Library {
+    let mut odd = moss_catalog::Library {
         name: "Odd".to_string(),
         kind: "movies".to_string(),
         root_path: "no-such-folder".to_string(),
-        ..crate::catalog::Library::default()
+        ..moss_catalog::Library::default()
     };
     let store = &g.env.app.store;
     store.create_library(&mut odd).await.expect("library");

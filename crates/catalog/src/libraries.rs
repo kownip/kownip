@@ -72,7 +72,7 @@ pub struct Handler {
     data_dir: String,
     delete_configured: bool,
     /// Lists the folders an import offers.
-    dirs: crate::catalog::fs::Service,
+    dirs: crate::fs::Service,
     lounges: Option<Arc<dyn Lounges>>,
 }
 
@@ -87,7 +87,7 @@ impl Handler {
             invalidator: None,
             data_dir: String::new(),
             delete_configured: false,
-            dirs: crate::catalog::fs::Service::new(crate::catalog::fs::MAX_ENTRIES),
+            dirs: crate::fs::Service::new(crate::fs::MAX_ENTRIES),
             lounges: None,
         }
     }
@@ -659,7 +659,7 @@ pub(crate) struct CountsJson {
 }
 
 #[derive(Serialize)]
-pub(crate) struct LibraryJson {
+pub struct LibraryJson {
     id: String,
     name: String,
     kind: String,
@@ -679,7 +679,7 @@ pub(crate) struct LibraryJson {
     size_bytes: Option<i64>,
 }
 
-pub(crate) fn to_json(library: &Library, counts: Option<&LibraryCounts>) -> LibraryJson {
+pub fn to_json(library: &Library, counts: Option<&LibraryCounts>) -> LibraryJson {
     let mut out = LibraryJson {
         id: library.id.clone(),
         name: library.name.clone(),
@@ -757,7 +757,7 @@ fn clean_path(path: &Path) -> PathBuf {
 /// the top of the disk ([`safe_root`]), and the server's user can write to it
 /// and search it. Go called `syscall.Access(root, W_OK|X_OK)`; `rustix` gives
 /// the same check without `unsafe`.
-pub(crate) fn can_delete_files(root: &str) -> bool {
+pub fn can_delete_files(root: &str) -> bool {
     safe_root(root)
         && rustix::fs::access(
             clean_path(Path::new(root)),
@@ -767,7 +767,7 @@ pub(crate) fn can_delete_files(root: &str) -> bool {
 }
 
 /// What deleting one media file did.
-pub(crate) enum Removed {
+pub enum Removed {
     /// It was deleted.
     Deleted,
     /// It was not there.
@@ -800,7 +800,7 @@ pub(crate) fn remove_file(root: &str, rel: &str) -> Removed {
 /// Deletes catalog file `id` (at `rel` below `root`), marks it removed and
 /// tells vod. When the delete fails the row is kept. The caller writes the
 /// history. Used by the admin file delete and the Usenet health check.
-pub(crate) async fn delete_catalog_file(
+pub async fn delete_catalog_file(
     catalog: &Store,
     invalidator: Option<&Arc<dyn Invalidator>>,
     root: &str,

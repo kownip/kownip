@@ -1398,7 +1398,7 @@ async fn a_poll_pass_cannot_undo_a_remove_it_raced() {
         Store::new(db.db().clone()),
         crate::acquisition::blocklist::Blocklist::new(db.db().clone()),
         crate::acquisition::import::Importer::new(
-            std::sync::Arc::new(crate::catalog::Store::new(db.db().clone())),
+            std::sync::Arc::new(moss_catalog::Store::new(db.db().clone())),
             crate::acquisition::naming::Store::new(db.db().clone()),
             crate::acquisition::quality::Store::new(db.db().clone()),
             None,

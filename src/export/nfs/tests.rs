@@ -23,7 +23,6 @@ use tokio::io::{AsyncRead, AsyncSeek, ReadBuf};
 
 use super::ids::ROOT;
 use super::{Fs, Nfs, Settings, Shared};
-use crate::catalog::{self, Store};
 use crate::export::fstree::Tree;
 use crate::export::keys::{self, Credential, Keys, MacKey};
 use crate::export::localmount::fuseops::{FuseOps, MAX_READ, ROOT_INO};
@@ -31,6 +30,7 @@ use crate::export::localmount::tests::{Fake, FUSE_NEEDS};
 use crate::export::localmount::{MountBackend, Supervisor};
 use crate::export::{tree, Exports};
 use crate::playback::mediabytes::Counter;
+use moss_catalog::Store;
 use moss_platform::config::nfs::{ENABLED_KEY, MOUNT_KEY_KEY, PATH_KEY, PORT_KEY};
 use moss_platform::config::SettingValue;
 use moss_platform::db::dbtest::TestDb;
@@ -321,11 +321,11 @@ async fn add_users(db: &TestDb) {
 
 /// A movie library `name` at `root`; returns its id.
 async fn add_library(store: &Store, name: &str, root: &Path) -> String {
-    let mut library = catalog::Library {
+    let mut library = moss_catalog::Library {
         name: name.to_string(),
-        kind: catalog::KIND_MOVIES.to_string(),
+        kind: moss_catalog::KIND_MOVIES.to_string(),
         root_path: root.to_string_lossy().into_owned(),
-        ..catalog::Library::default()
+        ..moss_catalog::Library::default()
     };
     store.create_library(&mut library).await.expect("library");
     library.id
@@ -341,22 +341,22 @@ async fn add_file(store: &Store, library: &str, root: &Path, rel: &str, bytes: &
 
 /// The catalog row of a movie file `rel` of `size` bytes; returns its id.
 async fn add_row(store: &Store, library: &str, rel: &str, size: u64) -> String {
-    let mut movie = catalog::Movie {
+    let mut movie = moss_catalog::Movie {
         library_id: library.to_string(),
         title: rel.to_string(),
         sort_title: rel.to_string(),
-        ..catalog::Movie::default()
+        ..moss_catalog::Movie::default()
     };
     store.create_movie(&mut movie).await.expect("movie");
-    let mut file = catalog::VideoFile {
-        owner_kind: catalog::OWNER_MOVIE.to_string(),
+    let mut file = moss_catalog::VideoFile {
+        owner_kind: moss_catalog::OWNER_MOVIE.to_string(),
         owner_id: movie.id.clone(),
         library_id: library.to_string(),
         rel_path: rel.to_string(),
         size: i64::try_from(size).expect("size"),
         mtime: MTIME,
         version: "v1".to_string(),
-        ..catalog::VideoFile::default()
+        ..moss_catalog::VideoFile::default()
     };
     store
         .save_video_file(&mut file, &mut [])

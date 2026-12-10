@@ -20,7 +20,7 @@ use axum::response::Response;
 use http::StatusCode;
 use serde::Serialize;
 
-use crate::catalog::{self, is_zero_timestamp, Library, VideoFile};
+use moss_catalog::{is_zero_timestamp, Library, VideoFile};
 use moss_platform::api::query::query_param;
 use moss_platform::api::{self, Failure, Level, Query};
 use moss_platform::identity::CurrentUser;
@@ -41,13 +41,13 @@ pub trait ScanStarter: Send + Sync {
         &'a self,
         library_id: &'a str,
         created_by: &'a str,
-    ) -> JobFuture<'a, crate::catalog::Result<(Job, bool)>>;
+    ) -> JobFuture<'a, moss_catalog::Result<(Job, bool)>>;
 
     /// The newest scan job of a library, or `None`.
     fn latest<'a>(
         &'a self,
         library_id: &'a str,
-    ) -> JobFuture<'a, crate::catalog::Result<Option<Job>>>;
+    ) -> JobFuture<'a, moss_catalog::Result<Option<Job>>>;
 }
 
 /// Starts library metadata jobs and per-title refreshes.
@@ -58,29 +58,27 @@ pub trait MetadataStarter: Send + Sync {
         library_id: &'a str,
         priority: Priority,
         created_by: &'a str,
-    ) -> JobFuture<'a, crate::catalog::Result<(Job, bool)>>;
+    ) -> JobFuture<'a, moss_catalog::Result<(Job, bool)>>;
 
     /// Queues one standalone refresh for a title.
     fn refresh_title<'a>(
         &'a self,
         kind: &'a str,
         id: &'a str,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = crate::catalog::Result<()>> + Send + 'a>>;
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = moss_catalog::Result<()>> + Send + 'a>>;
 
     /// The newest metadata job of a library, or `None`.
     fn latest_library<'a>(
         &'a self,
         library_id: &'a str,
-    ) -> JobFuture<'a, crate::catalog::Result<Option<Job>>>;
+    ) -> JobFuture<'a, moss_catalog::Result<Option<Job>>>;
 }
 
 /// Starts a search index rebuild.
 pub trait ReindexStarter: Send + Sync {
     /// The job and whether it already existed and was raised.
-    fn start<'a>(
-        &'a self,
-        created_by: &'a str,
-    ) -> JobFuture<'a, crate::catalog::Result<(Job, bool)>>;
+    fn start<'a>(&'a self, created_by: &'a str)
+        -> JobFuture<'a, moss_catalog::Result<(Job, bool)>>;
 }
 
 /// Starts a `.strm` export pass.
@@ -96,7 +94,7 @@ pub trait StrmStarter: Send + Sync {
 /// One title that uses a metadata row: what a per-title refresh queues.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct TitleLinkRef {
-    /// [`catalog::OWNER_MOVIE`] or [`catalog::OWNER_SERIES`].
+    /// [`moss_catalog::OWNER_MOVIE`] or [`moss_catalog::OWNER_SERIES`].
     pub owner_kind: String,
     /// The movie's or series' id.
     pub owner_id: String,
@@ -108,29 +106,24 @@ pub trait Titles: Send + Sync {
     fn title_exists<'a>(
         &'a self,
         id: &'a str,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = crate::catalog::Result<()>> + Send + 'a>>;
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = moss_catalog::Result<()>> + Send + 'a>>;
 
     /// The titles linked to one metadata row.
     fn title_links<'a>(
         &'a self,
         id: &'a str,
     ) -> std::pin::Pin<
-        Box<
-            dyn std::future::Future<Output = crate::catalog::Result<Vec<TitleLinkRef>>> + Send + 'a,
-        >,
+        Box<dyn std::future::Future<Output = moss_catalog::Result<Vec<TitleLinkRef>>> + Send + 'a>,
     >;
 }
 
 /// Reads what a library's file list needs.
 pub trait Libraries: Send + Sync {
     /// One library.
-    fn get_library<'a>(&'a self, id: &'a str) -> JobFuture<'a, crate::catalog::Result<Library>>;
+    fn get_library<'a>(&'a self, id: &'a str) -> JobFuture<'a, moss_catalog::Result<Library>>;
 
     /// One video file.
-    fn get_video_file<'a>(
-        &'a self,
-        id: &'a str,
-    ) -> JobFuture<'a, crate::catalog::Result<VideoFile>>;
+    fn get_video_file<'a>(&'a self, id: &'a str) -> JobFuture<'a, moss_catalog::Result<VideoFile>>;
 
     /// A library's unprobed files by path, after `after`, and the total.
     fn unprobed_files<'a>(
@@ -138,7 +131,7 @@ pub trait Libraries: Send + Sync {
         library_id: &'a str,
         after: &'a str,
         limit: i64,
-    ) -> JobFuture<'a, crate::catalog::Result<(Vec<VideoFile>, i64)>>;
+    ) -> JobFuture<'a, moss_catalog::Result<(Vec<VideoFile>, i64)>>;
 }
 
 /// Renders a job's kind-specific result (a scan's probe failures, a metadata
@@ -707,11 +700,9 @@ fn format_message(message: &'static str, state: &str) -> String {
 // --- start routes ------------------------------------------------------
 
 /// A start route's failure for library `id`.
-fn library_failure(id: &str, error: crate::catalog::Error) -> Failure {
+fn library_failure(id: &str, error: moss_catalog::Error) -> Failure {
     match error {
-        crate::catalog::Error::NotFound => {
-            api::not_found("library", id, "library not found").into()
-        }
+        moss_catalog::Error::NotFound => api::not_found("library", id, "library not found").into(),
         other => internal(other),
     }
 }
@@ -773,7 +764,7 @@ async fn refresh_title(
     };
     match titles.title_exists(&id).await {
         Ok(_) => {}
-        Err(crate::catalog::Error::NotFound) => {
+        Err(moss_catalog::Error::NotFound) => {
             return Err(api::not_found("title", &id, "title not found").into())
         }
         Err(e) => return Err(internal(e)),
@@ -781,7 +772,9 @@ async fn refresh_title(
     let links = titles.title_links(&id).await.map_err(internal)?;
     let mut queued = 0;
     for link in links {
-        if link.owner_kind != catalog::OWNER_MOVIE && link.owner_kind != catalog::OWNER_SERIES {
+        if link.owner_kind != moss_catalog::OWNER_MOVIE
+            && link.owner_kind != moss_catalog::OWNER_SERIES
+        {
             continue;
         }
         meta.refresh_title(&link.owner_kind, &link.owner_id)

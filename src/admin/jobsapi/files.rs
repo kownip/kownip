@@ -9,7 +9,7 @@ use axum::response::Response;
 use http::StatusCode;
 use serde::Serialize;
 
-use crate::catalog::{self, VideoFile};
+use moss_catalog::VideoFile;
 use moss_platform::timestamp::Timestamp;
 
 fn is_zero(value: &Timestamp) -> bool {
@@ -40,7 +40,7 @@ pub trait Probes: Send + Sync {
     /// Failed probes by file id, latest first.
     fn failed_probes<'a>(
         &'a self,
-    ) -> super::JobFuture<'a, Result<BTreeMap<String, FailedProbe>, crate::catalog::Error>>;
+    ) -> super::JobFuture<'a, Result<BTreeMap<String, FailedProbe>, moss_catalog::Error>>;
 }
 
 /// A file that has not been probed: waiting for its probe, or failed.
@@ -114,7 +114,7 @@ pub(super) async fn library_files(
     let after = query.get("after").unwrap_or("").to_string();
     match libraries.get_library(&id).await {
         Ok(_) => {}
-        Err(catalog::Error::NotFound) => {
+        Err(moss_catalog::Error::NotFound) => {
             return Err(api::not_found("library", &id, "library not found").into())
         }
         Err(e) => return Err(internal(e)),
@@ -162,7 +162,7 @@ pub(super) async fn library_files(
     for (file_id, probe) in &probes {
         let file = match libraries.get_video_file(file_id).await {
             Ok(file) => file,
-            Err(catalog::Error::NotFound) => continue,
+            Err(moss_catalog::Error::NotFound) => continue,
             Err(e) => return Err(internal(e)),
         };
         if file.library_id != id

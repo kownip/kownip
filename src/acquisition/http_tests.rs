@@ -145,9 +145,9 @@ async fn setup() -> Setup {
         )
         .await
         .unwrap();
-    let catalog = Arc::new(crate::catalog::Store::new(d.clone()));
+    let catalog = Arc::new(moss_catalog::Store::new(d.clone()));
     let data = tempfile::tempdir().unwrap();
-    let images = Arc::new(crate::catalog::browse::Handler::new(
+    let images = Arc::new(moss_catalog::browse::Handler::new(
         Arc::clone(&catalog),
         data.path().to_str().unwrap(),
     ));

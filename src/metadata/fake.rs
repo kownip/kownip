@@ -9,8 +9,8 @@ use async_trait::async_trait;
 
 use super::store::Store;
 use super::{Candidate, Error, MovieInfo, Query, Result, SeasonInfo, SeriesInfo, SeriesProvider};
-use crate::catalog::{
-    self, Credit, Episode, EpisodeUpdate, Image, Library, Movie, MovieUpdate, Season, Series,
+use moss_catalog::{
+    Credit, Episode, EpisodeUpdate, Image, Library, Movie, MovieUpdate, Season, Series,
     SeriesUpdate,
 };
 use moss_platform::timestamp::Timestamp;
@@ -76,10 +76,10 @@ impl FakeStore {
 
 #[async_trait]
 impl Store for FakeStore {
-    async fn get_library(&self, id: &str) -> catalog::Result<Library> {
+    async fn get_library(&self, id: &str) -> moss_catalog::Result<Library> {
         self.with(|state| match state.libraries.get(id) {
             Some(library) => Ok(library.clone()),
-            None => Err(catalog::Error::NotFound),
+            None => Err(moss_catalog::Error::NotFound),
         })
     }
 
@@ -88,7 +88,7 @@ impl Store for FakeStore {
         owner_kind: &str,
         provider: &str,
         external_id: &str,
-    ) -> catalog::Result<String> {
+    ) -> moss_catalog::Result<String> {
         self.with(|state| {
             let mut found: Vec<String> = Vec::new();
             for (owner, ids) in &state.ids {
@@ -96,13 +96,13 @@ impl Store for FakeStore {
                     continue;
                 }
                 let is_movie = state.movies.contains_key(owner);
-                if (owner_kind == catalog::OWNER_MOVIE) == is_movie {
+                if (owner_kind == moss_catalog::OWNER_MOVIE) == is_movie {
                     found.push(owner.clone());
                 }
             }
             match found.into_iter().next() {
                 Some(owner) => Ok(owner),
-                None => Err(catalog::Error::NotFound),
+                None => Err(moss_catalog::Error::NotFound),
             }
         })
     }
@@ -111,7 +111,7 @@ impl Store for FakeStore {
         &self,
         provider: &str,
         scope: &str,
-    ) -> catalog::Result<Option<Timestamp>> {
+    ) -> moss_catalog::Result<Option<Timestamp>> {
         self.with(|state| Ok(state.sync.get(&format!("{provider}/{scope}")).copied()))
     }
 
@@ -120,27 +120,27 @@ impl Store for FakeStore {
         provider: &str,
         scope: &str,
         at: Timestamp,
-    ) -> catalog::Result<()> {
+    ) -> moss_catalog::Result<()> {
         self.with(|state| {
             state.sync.insert(format!("{provider}/{scope}"), at);
         });
         Ok(())
     }
 
-    async fn get_movie(&self, id: &str) -> catalog::Result<Movie> {
+    async fn get_movie(&self, id: &str) -> moss_catalog::Result<Movie> {
         self.with(|state| {
             if let Some(message) = state.fail_get.get(id) {
-                return Err(catalog::Error::Message(message.clone()));
+                return Err(moss_catalog::Error::Message(message.clone()));
             }
             state
                 .movies
                 .get(id)
                 .cloned()
-                .ok_or(catalog::Error::NotFound)
+                .ok_or(moss_catalog::Error::NotFound)
         })
     }
 
-    async fn list_movies(&self, library_id: &str) -> catalog::Result<Vec<Movie>> {
+    async fn list_movies(&self, library_id: &str) -> moss_catalog::Result<Vec<Movie>> {
         self.with(|state| {
             Ok(state
                 .order
@@ -152,10 +152,14 @@ impl Store for FakeStore {
         })
     }
 
-    async fn apply_movie_metadata(&self, movie_id: &str, u: &MovieUpdate) -> catalog::Result<()> {
+    async fn apply_movie_metadata(
+        &self,
+        movie_id: &str,
+        u: &MovieUpdate,
+    ) -> moss_catalog::Result<()> {
         self.with(|state| {
             let Some(mut movie) = state.movies.get(movie_id).cloned() else {
-                return Err(catalog::Error::NotFound);
+                return Err(moss_catalog::Error::NotFound);
             };
             state.writes += 1;
             state.applied.push(u.clone());
@@ -191,7 +195,7 @@ impl Store for FakeStore {
         owner_id: &str,
         provider: &str,
         external_id: &str,
-    ) -> catalog::Result<()> {
+    ) -> moss_catalog::Result<()> {
         self.with(|state| {
             state.writes += 1;
             state
@@ -207,7 +211,7 @@ impl Store for FakeStore {
         &self,
         _owner_kind: &str,
         owner_id: &str,
-    ) -> catalog::Result<BTreeMap<String, String>> {
+    ) -> moss_catalog::Result<BTreeMap<String, String>> {
         self.with(|state| Ok(state.ids.get(owner_id).cloned().unwrap_or_default()))
     }
 
@@ -217,7 +221,7 @@ impl Store for FakeStore {
         provider: &str,
         fetched_at: Timestamp,
         payload: &[u8],
-    ) -> catalog::Result<()> {
+    ) -> moss_catalog::Result<()> {
         self.with(|state| {
             state.writes += 1;
             state.data.entry(movie_id.to_string()).or_default().insert(
@@ -237,7 +241,7 @@ impl Store for FakeStore {
         owner_id: &str,
         image_kind: &str,
         images: &[Image],
-    ) -> catalog::Result<()> {
+    ) -> moss_catalog::Result<()> {
         self.with(|state| {
             state.writes += 1;
             state.replaced += 1;
@@ -258,7 +262,11 @@ impl Store for FakeStore {
         Ok(())
     }
 
-    async fn list_images(&self, _owner_kind: &str, owner_id: &str) -> catalog::Result<Vec<Image>> {
+    async fn list_images(
+        &self,
+        _owner_kind: &str,
+        owner_id: &str,
+    ) -> moss_catalog::Result<Vec<Image>> {
         self.with(|state| {
             let mut images = state.images.get(owner_id).cloned().unwrap_or_default();
             images.sort_by(|a, b| a.kind.cmp(&b.kind));
@@ -266,17 +274,17 @@ impl Store for FakeStore {
         })
     }
 
-    async fn stored_stills(&self) -> catalog::Result<Vec<Image>> {
+    async fn stored_stills(&self) -> moss_catalog::Result<Vec<Image>> {
         self.with(|s| {
             Ok(s.images
                 .values()
                 .flatten()
-                .filter(|i| i.kind == catalog::IMAGE_STILL && !i.file_path.is_empty())
+                .filter(|i| i.kind == moss_catalog::IMAGE_STILL && !i.file_path.is_empty())
                 .cloned()
                 .collect())
         })
     }
-    async fn evict_image(&self, id: &str) -> catalog::Result<()> {
+    async fn evict_image(&self, id: &str) -> moss_catalog::Result<()> {
         self.with(|s| {
             for image in s.images.values_mut().flatten().filter(|i| i.id == id) {
                 image.file_path.clear();
@@ -285,7 +293,7 @@ impl Store for FakeStore {
         });
         Ok(())
     }
-    async fn delete_images_of_kind(&self, kind: &str) -> catalog::Result<Vec<String>> {
+    async fn delete_images_of_kind(&self, kind: &str) -> moss_catalog::Result<Vec<String>> {
         self.with(|s| {
             let mut paths = Vec::new();
             for images in s.images.values_mut() {
@@ -308,7 +316,7 @@ impl Store for FakeStore {
         _owner_id: &str,
         _provider: &str,
         _credits: &[Credit],
-    ) -> catalog::Result<Vec<catalog::PersonPhoto>> {
+    ) -> moss_catalog::Result<Vec<moss_catalog::PersonPhoto>> {
         Ok(Vec::new())
     }
 
@@ -317,9 +325,9 @@ impl Store for FakeStore {
         _series_id: &str,
         _provider: &str,
         _external_id: &str,
-        _seasons: &[catalog::GuideSeason],
-    ) -> catalog::Result<catalog::GuideStored> {
-        Ok(catalog::GuideStored::default())
+        _seasons: &[moss_catalog::GuideSeason],
+    ) -> moss_catalog::Result<moss_catalog::GuideStored> {
+        Ok(moss_catalog::GuideStored::default())
     }
 
     /// Finds the stored rows of the episodes the guide lists. The fake does
@@ -327,9 +335,9 @@ impl Store for FakeStore {
     async fn ensure_guide_episodes(
         &self,
         series_id: &str,
-        seasons: &[catalog::GuideSeason],
+        seasons: &[moss_catalog::GuideSeason],
         _create: bool,
-    ) -> catalog::Result<Vec<catalog::GuideEpisodeRow>> {
+    ) -> moss_catalog::Result<Vec<moss_catalog::GuideEpisodeRow>> {
         self.with(|state| {
             let mut rows = Vec::new();
             for listed in seasons {
@@ -345,7 +353,7 @@ impl Store for FakeStore {
                     if let Some(row) =
                         stored.and_then(|all| all.iter().find(|e| e.number == episode.number))
                     {
-                        rows.push(catalog::GuideEpisodeRow {
+                        rows.push(moss_catalog::GuideEpisodeRow {
                             episode: row.clone(),
                             season_number: listed.number,
                             created: false,
@@ -360,46 +368,49 @@ impl Store for FakeStore {
     async fn drop_unlisted_episodes(
         &self,
         _series_id: &str,
-        _seasons: &[catalog::GuideSeason],
-    ) -> catalog::Result<Vec<String>> {
+        _seasons: &[moss_catalog::GuideSeason],
+    ) -> moss_catalog::Result<Vec<String>> {
         Ok(Vec::new())
     }
 
     async fn regroup_episodes(
         &self,
         _series_id: &str,
-        _plan: &catalog::Regroup,
-        _hook: Option<&dyn catalog::RegroupHook>,
-    ) -> catalog::Result<catalog::Regrouped> {
-        Ok(catalog::Regrouped::default())
+        _plan: &moss_catalog::Regroup,
+        _hook: Option<&dyn moss_catalog::RegroupHook>,
+    ) -> moss_catalog::Result<moss_catalog::Regrouped> {
+        Ok(moss_catalog::Regrouped::default())
     }
 
-    async fn episode_order(&self, _series_id: &str) -> catalog::Result<String> {
+    async fn episode_order(&self, _series_id: &str) -> moss_catalog::Result<String> {
         Ok("seasons".to_string())
     }
 
-    async fn link_guide_episodes(&self, _series_id: &str) -> catalog::Result<catalog::GuideLinks> {
-        Ok(catalog::GuideLinks::default())
+    async fn link_guide_episodes(
+        &self,
+        _series_id: &str,
+    ) -> moss_catalog::Result<moss_catalog::GuideLinks> {
+        Ok(moss_catalog::GuideLinks::default())
     }
 
-    async fn delete_episodes_without_files(&self) -> catalog::Result<Vec<String>> {
+    async fn delete_episodes_without_files(&self) -> moss_catalog::Result<Vec<String>> {
         Ok(Vec::new())
     }
 
-    async fn get_series(&self, id: &str) -> catalog::Result<Series> {
+    async fn get_series(&self, id: &str) -> moss_catalog::Result<Series> {
         self.with(|state| {
             if let Some(message) = state.fail_get.get(id) {
-                return Err(catalog::Error::Message(message.clone()));
+                return Err(moss_catalog::Error::Message(message.clone()));
             }
             state
                 .series
                 .get(id)
                 .cloned()
-                .ok_or(catalog::Error::NotFound)
+                .ok_or(moss_catalog::Error::NotFound)
         })
     }
 
-    async fn list_series(&self, library_id: &str) -> catalog::Result<Vec<Series>> {
+    async fn list_series(&self, library_id: &str) -> moss_catalog::Result<Vec<Series>> {
         self.with(|state| {
             Ok(state
                 .series_order
@@ -415,10 +426,10 @@ impl Store for FakeStore {
         &self,
         series_id: &str,
         u: &SeriesUpdate,
-    ) -> catalog::Result<()> {
+    ) -> moss_catalog::Result<()> {
         self.with(|state| {
             let Some(mut series) = state.series.get(series_id).cloned() else {
-                return Err(catalog::Error::NotFound);
+                return Err(moss_catalog::Error::NotFound);
             };
             state.writes += 1;
             state.series_applied.push(u.clone());
@@ -448,7 +459,7 @@ impl Store for FakeStore {
         provider: &str,
         fetched_at: Timestamp,
         payload: &[u8],
-    ) -> catalog::Result<()> {
+    ) -> moss_catalog::Result<()> {
         self.with(|state| {
             state.writes += 1;
             state
@@ -466,11 +477,11 @@ impl Store for FakeStore {
         Ok(())
     }
 
-    async fn list_seasons(&self, series_id: &str) -> catalog::Result<Vec<Season>> {
+    async fn list_seasons(&self, series_id: &str) -> moss_catalog::Result<Vec<Season>> {
         self.with(|state| Ok(state.seasons.get(series_id).cloned().unwrap_or_default()))
     }
 
-    async fn list_episodes(&self, season_id: &str) -> catalog::Result<Vec<Episode>> {
+    async fn list_episodes(&self, season_id: &str) -> moss_catalog::Result<Vec<Episode>> {
         self.with(|state| Ok(state.episodes.get(season_id).cloned().unwrap_or_default()))
     }
 
@@ -478,7 +489,7 @@ impl Store for FakeStore {
         &self,
         episode_id: &str,
         u: &EpisodeUpdate,
-    ) -> catalog::Result<()> {
+    ) -> moss_catalog::Result<()> {
         self.with(|state| {
             for (season_id, episodes) in state.episodes.iter_mut() {
                 for episode in episodes.iter_mut() {
@@ -508,7 +519,7 @@ impl Store for FakeStore {
                     return Ok(());
                 }
             }
-            Err(catalog::Error::NotFound)
+            Err(moss_catalog::Error::NotFound)
         })
     }
 }
@@ -648,7 +659,7 @@ pub struct ScriptedProvider {
     pub season_fail: Option<Failure>,
     /// The aired-order seasons the provider's episode groups give; `None` means
     /// no group fits.
-    pub groups: Option<Vec<crate::catalog::GuideSeason>>,
+    pub groups: Option<Vec<moss_catalog::GuideSeason>>,
     /// The season counts the groups were asked for.
     pub group_requests: Mutex<Vec<i64>>,
     /// Fails every call while set, as Go's `lockedProvider.setFail`.
@@ -662,7 +673,7 @@ pub struct ScriptedProvider {
     pub season_fetches: Mutex<Vec<String>>,
     /// Episode credits by (season, episode); `None` means the provider has
     /// no per-episode credits, and an unlisted episode is not found.
-    pub episode_credits: Option<BTreeMap<(i64, i64), Vec<crate::catalog::Credit>>>,
+    pub episode_credits: Option<BTreeMap<(i64, i64), Vec<moss_catalog::Credit>>>,
 }
 
 impl ScriptedProvider {
@@ -819,7 +830,7 @@ impl super::EpisodeCreditsProvider for ScriptedProvider {
         _series_id: &str,
         season: i64,
         episode: i64,
-    ) -> Result<Vec<crate::catalog::Credit>> {
+    ) -> Result<Vec<moss_catalog::Credit>> {
         self.episode_credits
             .as_ref()
             .and_then(|credits| credits.get(&(season, episode)))
@@ -834,7 +845,7 @@ impl super::SeasonGroupsProvider for ScriptedProvider {
         &self,
         _series_id: &str,
         seasons: i64,
-    ) -> Result<Option<Vec<crate::catalog::GuideSeason>>> {
+    ) -> Result<Option<Vec<moss_catalog::GuideSeason>>> {
         if let Ok(mut requests) = self.group_requests.lock() {
             requests.push(seasons);
         }
@@ -845,13 +856,13 @@ impl super::SeasonGroupsProvider for ScriptedProvider {
 /// A guide provider with a scripted answer that records the ids it was asked for.
 pub struct ScriptedGuide {
     pub name: String,
-    pub seasons: Vec<crate::catalog::GuideSeason>,
+    pub seasons: Vec<moss_catalog::GuideSeason>,
     pub failure: Option<Failure>,
     pub asked: Mutex<Vec<String>>,
 }
 
 impl ScriptedGuide {
-    pub fn new(name: &str, seasons: Vec<crate::catalog::GuideSeason>) -> ScriptedGuide {
+    pub fn new(name: &str, seasons: Vec<moss_catalog::GuideSeason>) -> ScriptedGuide {
         ScriptedGuide {
             name: name.to_string(),
             seasons,
@@ -871,7 +882,7 @@ impl super::GuideProvider for ScriptedGuide {
         &self.name
     }
 
-    async fn guide(&self, external_id: &str) -> Result<Vec<crate::catalog::GuideSeason>> {
+    async fn guide(&self, external_id: &str) -> Result<Vec<moss_catalog::GuideSeason>> {
         if let Ok(mut asked) = self.asked.lock() {
             asked.push(external_id.to_string());
         }

@@ -17,7 +17,7 @@ use thiserror::Error as ThisError;
 
 use super::http::{to_hit_json, HitJson};
 use super::{fold, Handler, Index, KIND_MOVIE, KIND_SERIES, MAX_QUERY_LEN};
-use crate::catalog::{self, Store, TitleMetadata};
+use moss_catalog::{Store, TitleMetadata};
 use moss_platform::api::{self, Failure, Query as QueryString};
 use moss_platform::identity::{self, CurrentUser};
 use moss_platform::ratelimit::{self, SlidingWindow};
@@ -99,12 +99,12 @@ pub struct OnlineResult {
 #[async_trait]
 pub trait OnlineStore: Send + Sync {
     /// Inserts or updates `t`, and fills in its id.
-    async fn upsert_title_metadata(&self, t: &mut TitleMetadata) -> catalog::Result<()>;
+    async fn upsert_title_metadata(&self, t: &mut TitleMetadata) -> moss_catalog::Result<()>;
 }
 
 #[async_trait]
 impl OnlineStore for Store {
-    async fn upsert_title_metadata(&self, t: &mut TitleMetadata) -> catalog::Result<()> {
+    async fn upsert_title_metadata(&self, t: &mut TitleMetadata) -> moss_catalog::Result<()> {
         Store::upsert_title_metadata(self, t).await
     }
 }
@@ -513,7 +513,7 @@ impl Online {
         &self,
         provider: &str,
         results: Vec<(&str, OnlineResult)>,
-    ) -> catalog::Result<Vec<String>> {
+    ) -> moss_catalog::Result<Vec<String>> {
         let mut ids = Vec::with_capacity(results.len());
         for (kind, r) in results {
             if r.provider_id.is_empty() || r.title.trim().is_empty() {

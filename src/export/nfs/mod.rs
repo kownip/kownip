@@ -30,10 +30,10 @@ use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
 use crate::admin::settings::workdir::LibraryRoots;
-use crate::catalog::Store;
 use crate::export::keys::Keys;
 use crate::export::localmount::{self, MountBackend, Needs, Supervisor, Target};
 use crate::playback::mediabytes::Counter;
+use moss_catalog::Store;
 use moss_platform::changes::Hook;
 use moss_platform::config::nfs::{DEFAULT_PORT, ENABLED_KEY, MOUNT_KEY_KEY, PATH_KEY, PORT_KEY};
 use moss_platform::config::BoxFuture;

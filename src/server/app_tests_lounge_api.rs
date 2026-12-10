@@ -3,7 +3,6 @@
 use http::Method;
 use serde_json::{json, Value};
 
-use crate::catalog;
 use crate::lounge::room::{Access, Command, SettingsPatch};
 
 use super::app_tests::{new_env, Env};
@@ -65,7 +64,7 @@ async fn set_access(
 #[tokio::test]
 async fn create_checks_visibility_name_and_one_room() {
     let mut env = new_env().await;
-    let lib = env.create_library("Films", catalog::KIND_MOVIES).await;
+    let lib = env.create_library("Films", moss_catalog::KIND_MOVIES).await;
     let heat = movie(&env, &lib, "Heat").await;
     let (outsider, _) = {
         let token = env.sign_in("outsider", false).await;
@@ -105,11 +104,11 @@ async fn create_checks_visibility_name_and_one_room() {
 
     // An item with no file.
     let store = &env.app.store;
-    let mut bare = catalog::Movie {
+    let mut bare = moss_catalog::Movie {
         library_id: lib.clone(),
         title: "Bare".into(),
         sort_title: "bare".into(),
-        ..catalog::Movie::default()
+        ..moss_catalog::Movie::default()
     };
     store.create_movie(&mut bare).await.expect("movie");
     let [(other_token, _)] = viewers(&mut env, &["other"], &lib)
@@ -126,7 +125,7 @@ async fn create_checks_visibility_name_and_one_room() {
 #[tokio::test]
 async fn the_list_shows_what_each_user_may_see_in_order() {
     let mut env = new_env().await;
-    let lib = env.create_library("Films", catalog::KIND_MOVIES).await;
+    let lib = env.create_library("Films", moss_catalog::KIND_MOVIES).await;
     let heat = movie(&env, &lib, "Heat").await;
     let [(t_open, id_open), (t_closed, id_closed), (t_hidden, id_hidden), (t_watcher, _)] =
         <[_; 4]>::try_from(viewers(&mut env, &["ann", "bob", "cat", "watcher"], &lib).await)
@@ -200,7 +199,7 @@ async fn the_list_shows_what_each_user_may_see_in_order() {
 #[tokio::test]
 async fn current_and_by_code() {
     let mut env = new_env().await;
-    let lib = env.create_library("Films", catalog::KIND_MOVIES).await;
+    let lib = env.create_library("Films", moss_catalog::KIND_MOVIES).await;
     let heat = movie(&env, &lib, "Heat").await;
     let admin = env.token.clone();
     let [(t_other, _)] = viewers(&mut env, &["other"], &lib)
@@ -243,7 +242,7 @@ async fn current_and_by_code() {
 #[tokio::test]
 async fn wrong_codes_are_rate_limited_per_user() {
     let mut env = new_env().await;
-    let lib = env.create_library("Films", catalog::KIND_MOVIES).await;
+    let lib = env.create_library("Films", moss_catalog::KIND_MOVIES).await;
     let heat = movie(&env, &lib, "Heat").await;
     let admin = env.token.clone();
     let (_, made) = create(&env, &admin, json!({"item_id": heat})).await;
@@ -266,7 +265,7 @@ async fn wrong_codes_are_rate_limited_per_user() {
 #[tokio::test]
 async fn the_admin_list_shows_hidden_rooms_and_needs_an_admin() {
     let mut env = new_env().await;
-    let lib = env.create_library("Films", catalog::KIND_MOVIES).await;
+    let lib = env.create_library("Films", moss_catalog::KIND_MOVIES).await;
     let heat = movie(&env, &lib, "Heat").await;
     let [(t_host, id_host)] = viewers(&mut env, &["hosty"], &lib)
         .await
@@ -295,7 +294,7 @@ async fn the_admin_list_shows_hidden_rooms_and_needs_an_admin() {
 #[tokio::test]
 async fn invitable_lists_other_enabled_users_for_a_host() {
     let mut env = new_env().await;
-    let lib = env.create_library("Films", catalog::KIND_MOVIES).await;
+    let lib = env.create_library("Films", moss_catalog::KIND_MOVIES).await;
     let heat = movie(&env, &lib, "Heat").await;
     let seen = viewers(&mut env, &["zed", "amy", "bob"], &lib).await;
     let nolib = env.sign_in("carl", false).await;
@@ -355,7 +354,7 @@ async fn invitable_lists_other_enabled_users_for_a_host() {
 #[tokio::test]
 async fn a_room_created_without_an_item_has_no_title_and_needs_no_access_to_join() {
     let mut env = new_env().await;
-    let lib = env.create_library("Films", catalog::KIND_MOVIES).await;
+    let lib = env.create_library("Films", moss_catalog::KIND_MOVIES).await;
     let _heat = movie(&env, &lib, "Heat").await;
     let admin = env.token.clone();
     // The outsider has no library access at all.
@@ -404,7 +403,7 @@ async fn a_room_created_without_an_item_has_no_title_and_needs_no_access_to_join
 #[tokio::test]
 async fn a_closed_room_without_a_title_is_listed_as_locked_to_other_users() {
     let mut env = new_env().await;
-    let lib = env.create_library("Films", catalog::KIND_MOVIES).await;
+    let lib = env.create_library("Films", moss_catalog::KIND_MOVIES).await;
     let _heat = movie(&env, &lib, "Heat").await;
     let [(t_host, id_host)] = viewers(&mut env, &["hosty"], &lib)
         .await

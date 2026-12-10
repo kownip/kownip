@@ -4,7 +4,7 @@
 
 use super::images::ImageKinds;
 use super::{Alias, Error, ImageRef, MovieInfo, Result, SeriesInfo, Service};
-use crate::catalog::{
+use moss_catalog::{
     TitleAlias, TitleMetadata, IMAGE_BACKDROP, IMAGE_LOGO, IMAGE_POSTER, OWNER_METADATA,
 };
 use moss_platform::timestamp::{Duration, DAY};
@@ -53,7 +53,7 @@ pub(super) fn first_url(images: &[super::ImageRef]) -> String {
 /// The primary provider's own description of the movie.
 pub(super) fn movie_title(info: &MovieInfo) -> TitleMetadata {
     TitleMetadata {
-        kind: crate::catalog::TITLE_MOVIE.to_string(),
+        kind: moss_catalog::TITLE_MOVIE.to_string(),
         provider: info.provider.clone(),
         provider_id: info.external_id.clone(),
         title: info.title.clone(),
@@ -84,7 +84,7 @@ pub(super) fn movie_title(info: &MovieInfo) -> TitleMetadata {
 /// The primary provider's own description of the series.
 pub(super) fn series_title(info: &SeriesInfo) -> TitleMetadata {
     TitleMetadata {
-        kind: crate::catalog::TITLE_SERIES.to_string(),
+        kind: moss_catalog::TITLE_SERIES.to_string(),
         provider: info.provider.clone(),
         provider_id: info.external_id.clone(),
         title: info.title.clone(),
@@ -151,7 +151,7 @@ pub(super) async fn keep_title_ids(
 /// Stores `t` in titles_metadata and links the item to it. Returns the
 /// metadata row's id and the id of the library row that holds the link: a
 /// movie or series whose library already holds the title merges into the
-/// older row ([`crate::catalog::Store::link_metadata`]), and the rest of a
+/// older row ([`moss_catalog::Store::link_metadata`]), and the rest of a
 /// refresh goes on with that row.
 pub(super) async fn link_title(
     service: &Service,
@@ -170,7 +170,7 @@ pub(super) async fn link_title(
         .map_err(|e| Error::Catalog(e).context("metadata: store title metadata"))?;
     let ids: &[(&str, &str)] = if matches!(
         owner_kind,
-        crate::catalog::OWNER_MOVIE | crate::catalog::OWNER_SERIES
+        moss_catalog::OWNER_MOVIE | moss_catalog::OWNER_SERIES
     ) && !t.provider_id.is_empty()
     {
         &[(t.provider.as_str(), t.provider_id.as_str())]
@@ -274,17 +274,17 @@ impl Service {
             ]
         };
         match row.kind.as_str() {
-            crate::catalog::TITLE_MOVIE => {
+            moss_catalog::TITLE_MOVIE => {
                 let info = provider.movie(&row.provider_id).await.map_err(ctx)?;
                 let info = super::service::complete(info, provider.as_ref(), &row.provider_id);
                 Ok(Described {
-                    owner_kind: crate::catalog::OWNER_MOVIE,
+                    owner_kind: moss_catalog::OWNER_MOVIE,
                     title: movie_title(&info),
                     images: art(&info.posters, &info.backdrops, &info.logos),
                     ids: info.other_ids,
                 })
             }
-            crate::catalog::TITLE_SERIES => {
+            moss_catalog::TITLE_SERIES => {
                 let series = provider.as_series().ok_or_else(|| {
                     Error::message(format!("metadata: {} describes no series", row.provider))
                 })?;
@@ -292,7 +292,7 @@ impl Service {
                 let info =
                     super::service::complete_series(info, provider.as_ref(), &row.provider_id);
                 Ok(Described {
-                    owner_kind: crate::catalog::OWNER_SERIES,
+                    owner_kind: moss_catalog::OWNER_SERIES,
                     title: series_title(&info),
                     images: art(&info.posters, &info.backdrops, &info.logos),
                     ids: info.other_ids,
@@ -394,8 +394,8 @@ impl Service {
                 return Err(Error::Canceled);
             }
             let (outcome, error) = match link.owner_kind.as_str() {
-                crate::catalog::OWNER_MOVIE => self.refresh_movie(&link.owner_id, cancel).await,
-                crate::catalog::OWNER_SERIES => self.refresh_series(&link.owner_id, cancel).await,
+                moss_catalog::OWNER_MOVIE => self.refresh_movie(&link.owner_id, cancel).await,
+                moss_catalog::OWNER_SERIES => self.refresh_series(&link.owner_id, cancel).await,
                 _ => (Some(super::Outcome::Skipped), None),
             };
             match (outcome, error) {

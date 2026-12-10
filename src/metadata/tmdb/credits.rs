@@ -5,8 +5,8 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
-use crate::catalog::Credit;
 use crate::metadata::{Error, Result};
+use moss_catalog::Credit;
 
 use super::client::pick_size;
 use super::{Client, PROFILE_SIZE};

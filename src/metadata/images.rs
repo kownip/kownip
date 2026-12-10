@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use std::sync::OnceLock;
 
 use super::{Error, ImageRef, MovieInfo, Result, Service};
-use crate::catalog::{self, Image};
+use moss_catalog::Image;
 
 /// The largest image moss will store.
 pub const MAX_IMAGE_BYTES: usize = 20 << 20;
@@ -45,7 +45,7 @@ impl Service {
                 tracing::warn!(path = rel, "metadata: image path escapes data directory");
                 continue;
             };
-            catalog::image_sizes::remove_variants(&self.data_dir, rel);
+            moss_catalog::image_sizes::remove_variants(&self.data_dir, rel);
             if let Err(e) = std::fs::remove_file(&path) {
                 if e.kind() != std::io::ErrorKind::NotFound {
                     tracing::warn!(path = %path.display(), error = %e, "metadata: remove image");
@@ -72,7 +72,7 @@ impl Service {
         let Some(path) = safe_rel(&self.data_dir, rel) else {
             return Err(Error::message("metadata: invalid still path"));
         };
-        catalog::image_sizes::remove_variants(&self.data_dir, rel);
+        moss_catalog::image_sizes::remove_variants(&self.data_dir, rel);
         match std::fs::remove_file(path) {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -88,7 +88,7 @@ impl Service {
         if policy.off {
             let paths = self
                 .store
-                .delete_images_of_kind(catalog::IMAGE_STILL)
+                .delete_images_of_kind(moss_catalog::IMAGE_STILL)
                 .await?;
             for path in &paths {
                 if let Err(error) = self.remove_still_file(path) {
@@ -156,7 +156,7 @@ pub(super) struct ImageKinds {
 
 impl Service {
     /// Downloads the best poster, backdrop and logo of a movie onto its art
-    /// owner (see [`catalog::image_owner::art_owner`]).
+    /// owner (see [`moss_catalog::image_owner::art_owner`]).
     pub(super) async fn refresh_images(
         &self,
         owner_kind: &str,
@@ -169,15 +169,15 @@ impl Service {
             owner_id,
             vec![
                 ImageKinds {
-                    kind: catalog::IMAGE_POSTER.to_string(),
+                    kind: moss_catalog::IMAGE_POSTER.to_string(),
                     refs: m.posters.clone(),
                 },
                 ImageKinds {
-                    kind: catalog::IMAGE_BACKDROP.to_string(),
+                    kind: moss_catalog::IMAGE_BACKDROP.to_string(),
                     refs: m.backdrops.clone(),
                 },
                 ImageKinds {
-                    kind: catalog::IMAGE_LOGO.to_string(),
+                    kind: moss_catalog::IMAGE_LOGO.to_string(),
                     refs: m.logos.clone(),
                 },
             ],
@@ -193,7 +193,7 @@ impl Service {
         owner_kind: &str,
         owner_id: &str,
         provider: &str,
-        credits: &[catalog::Credit],
+        credits: &[moss_catalog::Credit],
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<()> {
         let people = self
@@ -211,7 +211,7 @@ impl Service {
     /// Download failures are logged; store errors and cancellation return.
     pub(super) async fn refresh_person_photos(
         &self,
-        people: &[catalog::PersonPhoto],
+        people: &[moss_catalog::PersonPhoto],
         cancel: &tokio_util::sync::CancellationToken,
     ) -> Result<()> {
         for person in people {
@@ -221,15 +221,18 @@ impl Service {
             if person.profile_url.is_empty() {
                 let existing = self
                     .store
-                    .list_images(catalog::OWNER_PERSON, &person.person_id)
+                    .list_images(moss_catalog::OWNER_PERSON, &person.person_id)
                     .await
                     .map_err(|e| Error::Catalog(e).context("metadata: list images"))?;
-                if let Some(old) = existing.iter().find(|i| i.kind == catalog::IMAGE_PROFILE) {
+                if let Some(old) = existing
+                    .iter()
+                    .find(|i| i.kind == moss_catalog::IMAGE_PROFILE)
+                {
                     self.store
                         .replace_images(
-                            catalog::OWNER_PERSON,
+                            moss_catalog::OWNER_PERSON,
                             &person.person_id,
-                            catalog::IMAGE_PROFILE,
+                            moss_catalog::IMAGE_PROFILE,
                             &[],
                         )
                         .await
@@ -239,10 +242,10 @@ impl Service {
                 continue;
             }
             self.refresh_images_for(
-                catalog::OWNER_PERSON,
+                moss_catalog::OWNER_PERSON,
                 &person.person_id,
                 vec![ImageKinds {
-                    kind: catalog::IMAGE_PROFILE.to_string(),
+                    kind: moss_catalog::IMAGE_PROFILE.to_string(),
                     refs: vec![ImageRef {
                         url: person.profile_url.clone(),
                         ..ImageRef::default()
@@ -272,7 +275,7 @@ impl Service {
             .map_err(|e| Error::Catalog(e).context("metadata: list images"))?;
         for kind in kinds {
             let old = existing.iter().find(|image| image.kind == kind.kind);
-            if kind.kind == catalog::IMAGE_STILL && self.still_policy.load().off {
+            if kind.kind == moss_catalog::IMAGE_STILL && self.still_policy.load().off {
                 if let Some(old) = old {
                     self.remove_image_files(std::slice::from_ref(&old.file_path));
                     self.store
@@ -284,7 +287,9 @@ impl Service {
             let Some(source) = kind.refs.first().map(|r| r.url.clone()) else {
                 continue;
             };
-            if kind.kind == catalog::IMAGE_STILL && self.still_policy.load().max_age.nanos() > 0 {
+            if kind.kind == moss_catalog::IMAGE_STILL
+                && self.still_policy.load().max_age.nanos() > 0
+            {
                 if old.is_none_or(|image| image.source_url != source) {
                     if let Some(old) = old {
                         self.remove_image_files(std::slice::from_ref(&old.file_path));
@@ -349,7 +354,7 @@ impl Service {
             // The extension may differ from the old file's; drop the orphan.
             // Its smaller copies go either way: they show the old artwork.
             if let Some(old) = old {
-                catalog::image_sizes::remove_variants(&self.data_dir, &old.file_path);
+                moss_catalog::image_sizes::remove_variants(&self.data_dir, &old.file_path);
                 if old.file_path != rel {
                     if let Some(path) = safe_rel(&self.data_dir, &old.file_path) {
                         let _ = tokio::fs::remove_file(path).await;
@@ -509,7 +514,7 @@ impl StillDownloads {
     }
 }
 
-impl catalog::StillFetcher for StillDownloads {
+impl moss_catalog::StillFetcher for StillDownloads {
     fn fetch(&self, owner_kind: &str, owner_id: &str) {
         if self.service.still_policy.load().off || !super::service::safe_id(owner_id) {
             return;
@@ -538,7 +543,9 @@ impl catalog::StillFetcher for StillDownloads {
             let _guard = Guard(busy, key.clone());
             let result: Result<()> = async {
                 let images = service.store.list_images(&key.0, &key.1).await?;
-                let Some(mut image) = images.into_iter().find(|i| i.kind == catalog::IMAGE_STILL)
+                let Some(mut image) = images
+                    .into_iter()
+                    .find(|i| i.kind == moss_catalog::IMAGE_STILL)
                 else {
                     return Ok(());
                 };
@@ -550,7 +557,7 @@ impl catalog::StillFetcher for StillDownloads {
                 let rel = service
                     .download(
                         &key.1,
-                        catalog::IMAGE_STILL,
+                        moss_catalog::IMAGE_STILL,
                         &image.source_url,
                         &tokio_util::sync::CancellationToken::new(),
                     )
@@ -566,7 +573,7 @@ impl catalog::StillFetcher for StillDownloads {
                 image.created_at = (service.now)();
                 service
                     .store
-                    .replace_images(&key.0, &key.1, catalog::IMAGE_STILL, &[image])
+                    .replace_images(&key.0, &key.1, moss_catalog::IMAGE_STILL, &[image])
                     .await?;
                 Ok(())
             }

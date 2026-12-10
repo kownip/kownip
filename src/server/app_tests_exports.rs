@@ -8,7 +8,6 @@ use http_body_util::BodyExt as _;
 use serde_json::json;
 use tower::ServiceExt as _;
 
-use crate::catalog;
 use crate::export::keys;
 use moss_platform::secrets::Secret;
 use moss_platform::timestamp::Timestamp;
@@ -19,7 +18,7 @@ const KEYS: &str = "/api/v1/admin/access-keys";
 
 /// A movie library with one file on disk; returns the library and file ids.
 pub(super) async fn library_with_file(env: &Env, rel: &str, bytes: &[u8]) -> (String, String) {
-    let library_id = env.create_library("Films", catalog::KIND_MOVIES).await;
+    let library_id = env.create_library("Films", moss_catalog::KIND_MOVIES).await;
     let library = env
         .app
         .store
@@ -27,22 +26,22 @@ pub(super) async fn library_with_file(env: &Env, rel: &str, bytes: &[u8]) -> (St
         .await
         .expect("library");
     std::fs::write(std::path::Path::new(&library.root_path).join(rel), bytes).expect("write");
-    let mut movie = catalog::Movie {
+    let mut movie = moss_catalog::Movie {
         library_id: library_id.clone(),
         title: "Heat".to_string(),
         sort_title: "heat".to_string(),
-        ..catalog::Movie::default()
+        ..moss_catalog::Movie::default()
     };
     env.app.store.create_movie(&mut movie).await.expect("movie");
-    let mut file = catalog::VideoFile {
-        owner_kind: catalog::OWNER_MOVIE.to_string(),
+    let mut file = moss_catalog::VideoFile {
+        owner_kind: moss_catalog::OWNER_MOVIE.to_string(),
         owner_id: movie.id.clone(),
         library_id: library_id.clone(),
         rel_path: rel.to_string(),
         size: bytes.len() as i64,
         mtime: Timestamp(1_000),
         version: "v1".to_string(),
-        ..catalog::VideoFile::default()
+        ..moss_catalog::VideoFile::default()
     };
     env.app
         .store

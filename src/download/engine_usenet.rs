@@ -1190,7 +1190,7 @@ impl UsenetEngine {
     ) -> Result<String, Error> {
         let xml = infinidysk_queue::nzb::decompress(nzb).map_err(err)?;
         infinidysk_queue::nzb::parse(&xml).map_err(err)?;
-        let id = crate::catalog::new_id();
+        let id = moss_catalog::new_id();
         let dir = self.folder.join(safe(category)).join(safe(name));
         self.jobs.lock().expect("jobs").insert(
             id.clone(),

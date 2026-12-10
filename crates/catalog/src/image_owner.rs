@@ -58,7 +58,7 @@ pub fn has_image_args(owner_kind: &str, kind: &str) -> [db::Value; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::catalog::{OWNER_EPISODE, OWNER_MOVIE, OWNER_SEASON, OWNER_SERIES};
+    use crate::{OWNER_EPISODE, OWNER_MOVIE, OWNER_SEASON, OWNER_SERIES};
 
     #[test]
     fn metadata_row_owns_the_art_when_linked() {

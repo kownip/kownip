@@ -1444,54 +1444,54 @@ mod imports {
     /// A show library whose series "The Show (2008)" already has a file in
     /// `The Show (2008)/Season 01/`, and an importer over the real catalog.
     async fn show_with_a_folder(i: &I, with_file: bool) -> (Importer, std::path::PathBuf, String) {
-        let catalog = Arc::new(crate::catalog::Store::new(i.db.db().clone()));
+        let catalog = Arc::new(moss_catalog::Store::new(i.db.db().clone()));
         let root = i.shows.path().to_path_buf();
-        let mut library = crate::catalog::Library {
+        let mut library = moss_catalog::Library {
             name: "Shows".into(),
-            kind: crate::catalog::KIND_SHOWS.into(),
+            kind: moss_catalog::KIND_SHOWS.into(),
             root_path: root.to_str().unwrap().into(),
-            ..crate::catalog::Library::default()
+            ..moss_catalog::Library::default()
         };
         catalog.create_library(&mut library).await.unwrap();
-        let mut series = crate::catalog::Series {
+        let mut series = moss_catalog::Series {
             library_id: library.id.clone(),
             title: "The Show".into(),
             sort_title: "The Show".into(),
             year: 2008,
-            ..crate::catalog::Series::default()
+            ..moss_catalog::Series::default()
         };
         catalog.create_series(&mut series).await.unwrap();
         i.db.query(
             "INSERT INTO external_ids (owner_kind, owner_id, provider, external_id) VALUES (?, ?, 'tvdb', '81189')",
         )
-        .bind(crate::catalog::OWNER_SERIES)
+        .bind(moss_catalog::OWNER_SERIES)
         .bind(series.id.as_str())
         .execute(i.db.db())
         .await
         .unwrap();
         if with_file {
-            let mut season = crate::catalog::Season {
+            let mut season = moss_catalog::Season {
                 series_id: series.id.clone(),
                 number: 1,
-                ..crate::catalog::Season::default()
+                ..moss_catalog::Season::default()
             };
             catalog.create_season(&mut season).await.unwrap();
-            let mut episode = crate::catalog::Episode {
+            let mut episode = moss_catalog::Episode {
                 season_id: season.id.clone(),
                 series_id: series.id.clone(),
                 number: 1,
-                ..crate::catalog::Episode::default()
+                ..moss_catalog::Episode::default()
             };
             catalog.save_episode(&mut episode).await.unwrap();
-            let mut file = crate::catalog::VideoFile {
-                owner_kind: crate::catalog::OWNER_EPISODE.into(),
+            let mut file = moss_catalog::VideoFile {
+                owner_kind: moss_catalog::OWNER_EPISODE.into(),
                 owner_id: episode.id.clone(),
                 library_id: library.id.clone(),
                 rel_path: "The Show (2008)/Season 01/The Show - S01E01.mkv".into(),
                 size: 100,
                 mtime: Timestamp(1_000),
                 version: "v1".into(),
-                ..crate::catalog::VideoFile::default()
+                ..moss_catalog::VideoFile::default()
             };
             catalog.save_video_file(&mut file, &mut []).await.unwrap();
         }
@@ -1785,27 +1785,27 @@ mod imports {
                 .join("sample.mkv"),
             10,
         );
-        let catalog = crate::catalog::Store::new(i.db.db().clone());
-        let mut library = crate::catalog::Library {
+        let catalog = moss_catalog::Store::new(i.db.db().clone());
+        let mut library = moss_catalog::Library {
             id: "lm".into(),
             name: "Films".into(),
-            kind: crate::catalog::KIND_MOVIES.into(),
+            kind: moss_catalog::KIND_MOVIES.into(),
             root_path: i.movies.path().to_str().unwrap().into(),
-            ..crate::catalog::Library::default()
+            ..moss_catalog::Library::default()
         };
         catalog.create_library(&mut library).await.unwrap();
-        let mut movie = crate::catalog::Movie {
+        let mut movie = moss_catalog::Movie {
             library_id: "lm".into(),
             title: "The Movie".into(),
             sort_title: "The Movie".into(),
             year: 2021,
-            ..crate::catalog::Movie::default()
+            ..moss_catalog::Movie::default()
         };
         catalog.create_movie(&mut movie).await.unwrap();
         i.db.query(
             "INSERT INTO external_ids (owner_kind, owner_id, provider, external_id) VALUES (?, ?, 'tmdb', '603')",
         )
-        .bind(crate::catalog::OWNER_MOVIE)
+        .bind(moss_catalog::OWNER_MOVIE)
         .bind(movie.id.as_str())
         .execute(i.db.db())
         .await
@@ -2116,14 +2116,14 @@ mod imports {
     #[tokio::test]
     async fn the_import_mark_keeps_the_target() {
         let i = setup().await;
-        let mut library = crate::catalog::Library {
+        let mut library = moss_catalog::Library {
             id: "lm".into(),
             name: "Films".into(),
-            kind: crate::catalog::KIND_MOVIES.into(),
+            kind: moss_catalog::KIND_MOVIES.into(),
             root_path: i.movies.path().to_str().unwrap().into(),
-            ..crate::catalog::Library::default()
+            ..moss_catalog::Library::default()
         };
-        crate::catalog::Store::new(i.db.db().clone())
+        moss_catalog::Store::new(i.db.db().clone())
             .create_library(&mut library)
             .await
             .unwrap();
@@ -2159,12 +2159,12 @@ mod imports {
     #[tokio::test]
     async fn imported_files_take_their_quality_from_the_release_name() {
         let i = setup().await;
-        let catalog = crate::catalog::Store::new(i.db.db().clone());
-        let mut library = crate::catalog::Library {
+        let catalog = moss_catalog::Store::new(i.db.db().clone());
+        let mut library = moss_catalog::Library {
             name: "Films".into(),
-            kind: crate::catalog::KIND_MOVIES.into(),
+            kind: moss_catalog::KIND_MOVIES.into(),
             root_path: i.movies.path().to_str().unwrap().into(),
-            ..crate::catalog::Library::default()
+            ..moss_catalog::Library::default()
         };
         catalog.create_library(&mut library).await.unwrap();
         let importer = Importer::new(
@@ -2208,23 +2208,23 @@ mod imports {
         assert_eq!(files.len(), 1, "{files:?}");
 
         // What the scan does next: add the film and its file.
-        let mut movie = crate::catalog::Movie {
+        let mut movie = moss_catalog::Movie {
             library_id: library.id.clone(),
             title: "The Movie".into(),
             sort_title: "The Movie".into(),
             year: 2021,
-            ..crate::catalog::Movie::default()
+            ..moss_catalog::Movie::default()
         };
         catalog.create_movie(&mut movie).await.unwrap();
-        let mut file = crate::catalog::VideoFile {
-            owner_kind: crate::catalog::OWNER_MOVIE.into(),
+        let mut file = moss_catalog::VideoFile {
+            owner_kind: moss_catalog::OWNER_MOVIE.into(),
             owner_id: movie.id.clone(),
             library_id: library.id.clone(),
             rel_path: files[0].clone(),
             size: 4000,
             mtime: moss_platform::timestamp::Timestamp(1_000),
             version: "v1".into(),
-            ..crate::catalog::VideoFile::default()
+            ..moss_catalog::VideoFile::default()
         };
         catalog.save_video_file(&mut file, &mut []).await.unwrap();
 
@@ -2247,9 +2247,9 @@ mod imports {
                 .await
                 .unwrap();
         assert_eq!(marks.get::<i64>("n").unwrap(), 0, "the mark is used up");
-        let history = crate::catalog::history::page(
+        let history = moss_catalog::history::page(
             i.db.db(),
-            crate::catalog::TITLE_MOVIE,
+            moss_catalog::TITLE_MOVIE,
             &movie.id,
             None,
             None,
@@ -2284,9 +2284,9 @@ mod imports {
         file.size = 5000;
         file.version = "v2".into();
         catalog.save_video_file(&mut file, &mut []).await.unwrap();
-        let history = crate::catalog::history::page(
+        let history = moss_catalog::history::page(
             i.db.db(),
-            crate::catalog::TITLE_MOVIE,
+            moss_catalog::TITLE_MOVIE,
             &movie.id,
             None,
             None,
@@ -3421,16 +3421,16 @@ mod request_flow {
 
         // The film in library `lm`, tagged `kids`: the indexer is asked, but
         // the only client is tagged `4k`, so nothing is grabbed.
-        let catalog = crate::catalog::Store::new(r._db.db().clone());
-        let mut library = crate::catalog::Library {
+        let catalog = moss_catalog::Store::new(r._db.db().clone());
+        let mut library = moss_catalog::Library {
             id: "lm".into(),
             name: "Films".into(),
-            kind: crate::catalog::KIND_MOVIES.into(),
+            kind: moss_catalog::KIND_MOVIES.into(),
             root_path: "/films".into(),
             ..Default::default()
         };
         catalog.create_library(&mut library).await.unwrap();
-        let mut movie = crate::catalog::Movie {
+        let mut movie = moss_catalog::Movie {
             library_id: "lm".into(),
             title: "The Movie".into(),
             sort_title: "The Movie".into(),

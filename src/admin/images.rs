@@ -1,5 +1,4 @@
 //! Administrative image storage usage.
-use crate::catalog;
 use axum::{extract::State, response::Response};
 use moss_platform::api::{self, Failure, Level};
 use serde::Serialize;
@@ -18,11 +17,11 @@ struct Usage {
 }
 
 /// Registers the image usage endpoint.
-pub fn routes(mux: &mut api::Mux, store: Arc<catalog::Store>) {
+pub fn routes(mux: &mut api::Mux, store: Arc<moss_catalog::Store>) {
     api::routes(mux, store).add("GET /api/v1/admin/images/usage", Level::Admin, usage);
 }
 
-async fn usage(State(store): State<Arc<catalog::Store>>) -> Result<Response, Failure> {
+async fn usage(State(store): State<Arc<moss_catalog::Store>>) -> Result<Response, Failure> {
     let kinds: Vec<Kind> = store
         .image_usage()
         .await

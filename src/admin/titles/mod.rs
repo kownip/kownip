@@ -204,12 +204,12 @@ pub struct Handler {
     /// Talks to download clients (removing a download marked failed).
     client_http: reqwest::Client,
     grabs: crate::acquisition::grab::GrabStore,
-    catalog: Option<Arc<crate::catalog::Store>>,
-    invalidator: Option<Arc<dyn crate::catalog::libraries::Invalidator>>,
+    catalog: Option<Arc<moss_catalog::Store>>,
+    invalidator: Option<Arc<dyn moss_catalog::libraries::Invalidator>>,
     events: Option<Arc<dyn crate::acquisition::poll::GrabEvents>>,
     search: Option<Arc<crate::acquisition::titles::TitleSearch>>,
     starter: Option<crate::acquisition::titles::Starter>,
-    busy: Option<Arc<dyn crate::catalog::libraries::Busy>>,
+    busy: Option<Arc<dyn moss_catalog::libraries::Busy>>,
     mover: Option<Arc<moss_platform::tasks::Scheduler>>,
     health: Option<Arc<crate::acquisition::usenet_health::UsenetHealth>>,
     regroup: Option<Arc<dyn Regroup>>,
@@ -254,7 +254,7 @@ impl Handler {
     }
 
     /// Serves the files routes over `catalog`.
-    pub fn with_catalog(mut self, catalog: Arc<crate::catalog::Store>) -> Handler {
+    pub fn with_catalog(mut self, catalog: Arc<moss_catalog::Store>) -> Handler {
         self.catalog = Some(catalog);
         self
     }
@@ -262,7 +262,7 @@ impl Handler {
     /// Tells vod about deleted files.
     pub fn with_invalidator(
         mut self,
-        invalidator: Option<Arc<dyn crate::catalog::libraries::Invalidator>>,
+        invalidator: Option<Arc<dyn moss_catalog::libraries::Invalidator>>,
     ) -> Handler {
         self.invalidator = invalidator;
         self

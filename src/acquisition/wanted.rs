@@ -40,9 +40,9 @@ use super::titles::{
     TitleKind, TitleSearch,
 };
 use crate::acquisition::clients::store::{Store as AcquisitionStore, StoredIndexer};
-use crate::catalog::tables::TitleTable;
-use crate::catalog::{TITLE_MOVIE, TITLE_SERIES};
 use crate::indexer::IndexerRelease;
+use moss_catalog::tables::TitleTable;
+use moss_catalog::{TITLE_MOVIE, TITLE_SERIES};
 use moss_platform::db::{self, Db};
 use moss_platform::tasks::{self, Kind, Priority, Runtime, Scheduler, TaskFailure};
 use moss_platform::timer::{First, Timer, When};
@@ -300,7 +300,7 @@ impl InFlight {
         let Some(target) = &grab.target else {
             return Ok(());
         };
-        for r in crate::catalog::history::targets(db, target).await? {
+        for r in moss_catalog::history::targets(db, target).await? {
             match (r.kind.as_str(), r.episode_id) {
                 (TITLE_MOVIE, _) => {
                     self.movies.insert(r.id);

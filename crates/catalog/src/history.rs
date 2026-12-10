@@ -45,13 +45,13 @@ pub mod event {
 
 /// One history row to write.
 #[derive(Debug, Clone, PartialEq)]
-pub(crate) struct Entry {
-    pub(crate) title: TitleRef,
-    pub(crate) event: &'static str,
-    pub(crate) source_title: Option<String>,
-    pub(crate) quality: Option<String>,
-    pub(crate) grab_id: Option<String>,
-    pub(crate) data: Json,
+pub struct Entry {
+    pub title: TitleRef,
+    pub event: &'static str,
+    pub source_title: Option<String>,
+    pub quality: Option<String>,
+    pub grab_id: Option<String>,
+    pub data: Json,
 }
 
 /// The film or series a row belongs to, and the episode when it is about one.
@@ -123,7 +123,7 @@ async fn insert(db: &Db, entry: &Entry) -> Result<(), db::Error> {
 }
 
 /// Writes `entries`, logging a failure.
-pub(crate) async fn write(db: &Db, entries: &[Entry]) {
+pub async fn write(db: &Db, entries: &[Entry]) {
     for entry in entries {
         if let Err(e) = insert(db, entry).await {
             tracing::warn!(event = entry.event, title = %entry.title.id, error = %e, "history: cannot write a row");

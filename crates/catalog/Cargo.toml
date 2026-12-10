@@ -1,0 +1,42 @@
+[package]
+name = "moss-catalog"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# Test helpers for the tests of the crates above. Product builds leave it off.
+testing = ["dep:http-body-util", "dep:tempfile", "dep:tower"]
+
+[dependencies]
+async-trait.workspace = true
+axum.workspace = true
+base64.workspace = true
+bytes.workspace = true
+hex.workspace = true
+http.workspace = true
+http-body-util = { workspace = true, optional = true }
+image.workspace = true
+itoa.workspace = true
+moss-accounts.workspace = true
+moss-platform.workspace = true
+moss-release.workspace = true
+moss-vodengine.workspace = true
+percent-encoding.workspace = true
+regex.workspace = true
+rustix.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+tempfile = { workspace = true, optional = true }
+thiserror.workspace = true
+tokio.workspace = true
+tower = { workspace = true, optional = true }
+tracing.workspace = true
+
+[dev-dependencies]
+http-body-util.workspace = true
+moss-platform = { workspace = true, features = ["testing"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+tower.workspace = true

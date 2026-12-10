@@ -125,7 +125,7 @@ pub async fn put_import_mark(
 impl Store {
     /// The title the import mark of the file at `rel_path` in `library_id`
     /// names: of the movies or series in this library that its target names
-    /// (by [`crate::catalog::history::targets`]), the oldest. `None` with no
+    /// (by [`crate::history::targets`]), the oldest. `None` with no
     /// mark, a mark without a target, or a target naming no title here.
     pub async fn marked_title(&self, library_id: &str, rel_path: &str) -> Result<Option<String>> {
         let row = self
@@ -150,7 +150,7 @@ impl Store {
             Some("episode") => TitleTable::Series,
             _ => return Ok(None),
         };
-        let mut ids: Vec<String> = crate::catalog::history::targets(&self.db, &target)
+        let mut ids: Vec<String> = crate::history::targets(&self.db, &target)
             .await?
             .into_iter()
             .map(|t| t.id)

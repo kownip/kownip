@@ -13,7 +13,7 @@ use std::time::{Duration as StdDuration, Instant};
 use async_trait::async_trait;
 use tokio_util::sync::CancellationToken;
 
-use crate::catalog::{self, Store};
+use moss_catalog::Store;
 use moss_platform::db::dbtest;
 use moss_platform::tasks::clock::FakeClock;
 use moss_platform::tasks::{self, Clock, JobState, Priority, Scheduler, TaskState};
@@ -544,7 +544,7 @@ struct Fixture {
     /// The scanner's clock (removal and probe times).
     clock: Arc<Mutex<Timestamp>>,
     hook: Arc<WalkHook>,
-    lib: catalog::Library,
+    lib: moss_catalog::Library,
     root: std::path::PathBuf,
     runs: Mutex<Vec<(CancellationToken, tokio::task::JoinHandle<()>)>>,
     schedulers: Mutex<Vec<Arc<Scheduler>>>,
@@ -559,12 +559,12 @@ impl Fixture {
         let db = dbtest::open_test_db().await;
         let store = Arc::new(Store::new(db.db().clone()));
         let root = tempfile::tempdir().expect("temp dir").keep();
-        let mut lib = catalog::Library {
+        let mut lib = moss_catalog::Library {
             name: name.to_string(),
             kind: kind.to_string(),
             storage_type: "local".to_string(),
             root_path: root.to_string_lossy().into_owned(),
-            ..catalog::Library::default()
+            ..moss_catalog::Library::default()
         };
         store.create_library(&mut lib).await.expect("library");
         let engine = Arc::new(FakeEngine::new(Arc::clone(&store)));
@@ -615,11 +615,11 @@ impl Fixture {
     }
 
     async fn movies() -> Fixture {
-        Fixture::new(catalog::KIND_MOVIES, "Films").await
+        Fixture::new(moss_catalog::KIND_MOVIES, "Films").await
     }
 
     async fn shows() -> Fixture {
-        Fixture::new(catalog::KIND_SHOWS, "Shows").await
+        Fixture::new(moss_catalog::KIND_SHOWS, "Shows").await
     }
 
     /// (Re)starts the scheduler over the fixture's database. Calling it after
@@ -772,7 +772,7 @@ impl Fixture {
         }
     }
 
-    async fn file(&self, rel: &str) -> catalog::VideoFile {
+    async fn file(&self, rel: &str) -> moss_catalog::VideoFile {
         let files = self
             .store
             .list_video_files(&self.lib.id)
@@ -784,7 +784,7 @@ impl Fixture {
             .unwrap_or_else(|| panic!("no video file {rel:?} in the catalog"))
     }
 
-    async fn episode_files(&self) -> Vec<catalog::VideoFile> {
+    async fn episode_files(&self) -> Vec<moss_catalog::VideoFile> {
         self.store
             .list_video_files(&self.lib.id)
             .await
@@ -1229,7 +1229,12 @@ async fn scan_empty_root_removes_nothing() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn scan_purges_after_grace_period() {
-    let f = Fixture::with_grace(catalog::KIND_MOVIES, "Films", Some(Duration(24 * HOUR.0))).await;
+    let f = Fixture::with_grace(
+        moss_catalog::KIND_MOVIES,
+        "Films",
+        Some(Duration(24 * HOUR.0)),
+    )
+    .await;
     f.write("Dune (2021).mkv", "aa");
     f.write("Arrival (2016).mkv", "bb");
     f.scan().await;
@@ -1280,7 +1285,7 @@ async fn scan_purges_after_grace_period() {
     );
     assert!(matches!(
         f.store.find_movie(&f.lib.id, "Dune", 2021).await,
-        Err(catalog::Error::NotFound)
+        Err(moss_catalog::Error::NotFound)
     ));
     f.store
         .find_movie(&f.lib.id, "Arrival", 2016)
@@ -1462,7 +1467,7 @@ async fn scan_accepts_shows_libraries() {
     );
     assert!(matches!(
         f.starter.start("nope", "").await,
-        Err(catalog::Error::NotFound)
+        Err(moss_catalog::Error::NotFound)
     ));
     f.stop().await;
 }
@@ -1536,16 +1541,16 @@ async fn start_scan_promotes_active_job() {
 async fn scans_of_different_libraries_are_independent() {
     let f = Fixture::movies().await;
     f.write("Dune (2021).mkv", "aa");
-    let mut other = catalog::Library {
+    let mut other = moss_catalog::Library {
         name: "Other".to_string(),
-        kind: catalog::KIND_MOVIES.to_string(),
+        kind: moss_catalog::KIND_MOVIES.to_string(),
         storage_type: "local".to_string(),
         root_path: tempfile::tempdir()
             .expect("dir")
             .keep()
             .to_string_lossy()
             .into_owned(),
-        ..catalog::Library::default()
+        ..moss_catalog::Library::default()
     };
     f.store.create_library(&mut other).await.expect("library");
     let (a, _) = f.starter.start(&f.lib.id, "").await.expect("start a");
@@ -1983,7 +1988,7 @@ async fn scan_show_lifecycle() {
         .await
         .expect("the wire");
     assert_eq!(wire.sort_title, "wire");
-    assert_eq!(wire.match_status, catalog::MATCH_UNMATCHED);
+    assert_eq!(wire.match_status, moss_catalog::MATCH_UNMATCHED);
     f.store
         .find_series(&f.lib.id, "Other Show", 0)
         .await
@@ -2004,7 +2009,7 @@ async fn scan_show_lifecycle() {
     assert_eq!(episodes[0].season_id, seasons[0].id);
 
     let e1 = f.file(WIRE_E1).await;
-    assert_eq!(e1.owner_kind, catalog::OWNER_EPISODE);
+    assert_eq!(e1.owner_kind, moss_catalog::OWNER_EPISODE);
     assert_eq!(e1.owner_id, episodes[0].id);
     assert_eq!(e1.edition, "");
     assert!(!e1.probed_at.is_zero());
@@ -2215,8 +2220,8 @@ async fn scan_show_links_a_file_named_in_the_other_order() {
     let f = Fixture::shows().await;
     // Two shows: "Aired" in seasons order (2 + 1), "Flat" in absolute order
     // (one season of 3). Both air 2 + 1 elsewhere.
-    let aired = catalog::tests::series(&f.store, &f.lib, "Aired", 2020).await;
-    let flat = catalog::tests::series(&f.store, &f.lib, "Flat", 2020).await;
+    let aired = moss_catalog::testing::series(&f.store, &f.lib, "Aired", 2020).await;
+    let flat = moss_catalog::testing::series(&f.store, &f.lib, "Flat", 2020).await;
     let set_alt = |id: String, s: i64, n: i64| {
         let db = f.db.db().clone();
         async move {
@@ -2229,18 +2234,18 @@ async fn scan_show_links_a_file_named_in_the_other_order() {
                 .expect("alt");
         }
     };
-    let a1 = catalog::tests::season(&f.store, &aired, 1).await;
-    let a2 = catalog::tests::season(&f.store, &aired, 2).await;
+    let a1 = moss_catalog::testing::season(&f.store, &aired, 1).await;
+    let a2 = moss_catalog::testing::season(&f.store, &aired, 2).await;
     for n in 1..=2 {
-        let e = catalog::tests::episode(&f.store, &a1, n, "").await;
+        let e = moss_catalog::testing::episode(&f.store, &a1, n, "").await;
         set_alt(e.id, 1, n).await;
     }
-    let aired_third = catalog::tests::episode(&f.store, &a2, 1, "").await;
+    let aired_third = moss_catalog::testing::episode(&f.store, &a2, 1, "").await;
     set_alt(aired_third.id.clone(), 1, 3).await;
-    let f1 = catalog::tests::season(&f.store, &flat, 1).await;
+    let f1 = moss_catalog::testing::season(&f.store, &flat, 1).await;
     let mut flat_third = String::new();
     for n in 1..=3 {
-        let e = catalog::tests::episode(&f.store, &f1, n, "").await;
+        let e = moss_catalog::testing::episode(&f.store, &f1, n, "").await;
         let (s, m) = if n <= 2 { (1, n) } else { (2, 1) };
         set_alt(e.id.clone(), s, m).await;
         flat_third = e.id;
@@ -2253,7 +2258,7 @@ async fn scan_show_links_a_file_named_in_the_other_order() {
     assert_eq!(f.file(AIRED).await.owner_id, aired_third.id);
     assert_eq!(f.file(FLAT).await.owner_id, flat_third);
     let numbers =
-        |seasons: Vec<catalog::Season>| seasons.iter().map(|s| s.number).collect::<Vec<_>>();
+        |seasons: Vec<moss_catalog::Season>| seasons.iter().map(|s| s.number).collect::<Vec<_>>();
     assert_eq!(
         numbers(f.store.list_seasons(&aired.id).await.unwrap()),
         vec![1, 2]
@@ -2273,7 +2278,12 @@ async fn scan_show_links_a_file_named_in_the_other_order() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn scan_show_purges_after_grace_period() {
-    let f = Fixture::with_grace(catalog::KIND_SHOWS, "Shows", Some(Duration(24 * HOUR.0))).await;
+    let f = Fixture::with_grace(
+        moss_catalog::KIND_SHOWS,
+        "Shows",
+        Some(Duration(24 * HOUR.0)),
+    )
+    .await;
     const REL: &str = "Show (2020)/Season 1/Show - S01E01.mkv";
     f.write(REL, "aa");
     f.scan().await;
@@ -2325,19 +2335,19 @@ async fn scan_show_purges_after_grace_period() {
     );
     assert!(matches!(
         f.store.get_video_file(&file.id).await,
-        Err(catalog::Error::NotFound)
+        Err(moss_catalog::Error::NotFound)
     ));
     // The emptied owner chain goes with the file: no episode, no season, no
     // series.
     assert!(matches!(
         f.store.get_episode(&file.owner_id).await,
-        Err(catalog::Error::NotFound)
+        Err(moss_catalog::Error::NotFound)
     ));
     let seasons = f.store.list_seasons(&series.id).await.expect("seasons");
     assert_eq!(seasons.len(), 0);
     assert!(matches!(
         f.store.get_series(&series.id).await,
-        Err(catalog::Error::NotFound)
+        Err(moss_catalog::Error::NotFound)
     ));
     f.stop().await;
 }
@@ -2394,12 +2404,12 @@ async fn failed_probes_lists_failures_by_file() {
 // --- the timer -----------------------------------------------------------
 
 struct FakeLister {
-    libs: Vec<catalog::Library>,
+    libs: Vec<moss_catalog::Library>,
 }
 
 #[async_trait]
 impl LibraryLister for FakeLister {
-    async fn list_libraries(&self) -> catalog::Result<Vec<catalog::Library>> {
+    async fn list_libraries(&self) -> moss_catalog::Result<Vec<moss_catalog::Library>> {
         Ok(self.libs.clone())
     }
 }
@@ -2438,7 +2448,7 @@ impl FakeStarter {
 
 #[async_trait]
 impl TimedStarter for FakeStarter {
-    async fn start_timed(&self, library_id: &str) -> catalog::Result<bool> {
+    async fn start_timed(&self, library_id: &str) -> moss_catalog::Result<bool> {
         if let Ok(mut ids) = self.ids.lock() {
             ids.push(library_id.to_string());
         }
@@ -2453,7 +2463,7 @@ impl TimedStarter for FakeStarter {
             .map(|ids| ids.iter().any(|id| id == library_id))
             .unwrap_or(false);
         if failed {
-            return Err(catalog::Error::Message("boom".to_string()));
+            return Err(moss_catalog::Error::Message("boom".to_string()));
         }
         Ok(!self.busy.load(Ordering::SeqCst))
     }
@@ -2464,7 +2474,7 @@ struct FixtureStarter(Starter);
 
 #[async_trait]
 impl TimedStarter for FixtureStarter {
-    async fn start_timed(&self, library_id: &str) -> catalog::Result<bool> {
+    async fn start_timed(&self, library_id: &str) -> moss_catalog::Result<bool> {
         self.0.start_timed(library_id).await
     }
 }
@@ -2473,26 +2483,26 @@ impl TimedStarter for FixtureStarter {
 async fn timer_starts_due_libraries() {
     let now = Timestamp(1_000_000_000_000);
     let libs = vec![
-        catalog::Library {
+        moss_catalog::Library {
             id: "due".to_string(),
             scan_interval_s: 3600,
             last_scan_at: Timestamp(now.0 - 2 * HOUR.0 / 1_000_000),
-            ..catalog::Library::default()
+            ..moss_catalog::Library::default()
         },
-        catalog::Library {
+        moss_catalog::Library {
             id: "never".to_string(),
             scan_interval_s: 60,
-            ..catalog::Library::default()
+            ..moss_catalog::Library::default()
         },
-        catalog::Library {
+        moss_catalog::Library {
             id: "fresh".to_string(),
             scan_interval_s: 3600,
             last_scan_at: Timestamp(now.0 - 30 * SECOND.0 / 1_000_000),
-            ..catalog::Library::default()
+            ..moss_catalog::Library::default()
         },
-        catalog::Library {
+        moss_catalog::Library {
             id: "manual".to_string(),
-            ..catalog::Library::default()
+            ..moss_catalog::Library::default()
         },
     ];
     let starter = Arc::new(FakeStarter::default());
@@ -2513,10 +2523,10 @@ async fn timer_skips_active_scan_without_warning() {
     let warned_ref = Arc::clone(&warned);
     let mut timer = Timer::new(
         Arc::new(FakeLister {
-            libs: vec![catalog::Library {
+            libs: vec![moss_catalog::Library {
                 id: "lib".to_string(),
                 scan_interval_s: 60,
-                ..catalog::Library::default()
+                ..moss_catalog::Library::default()
             }],
         }),
         starter.clone(),
@@ -2547,15 +2557,15 @@ async fn timer_logs_errors_and_continues() {
     let mut timer = Timer::new(
         Arc::new(FakeLister {
             libs: vec![
-                catalog::Library {
+                moss_catalog::Library {
                     id: "bad".to_string(),
                     scan_interval_s: 60,
-                    ..catalog::Library::default()
+                    ..moss_catalog::Library::default()
                 },
-                catalog::Library {
+                moss_catalog::Library {
                     id: "good".to_string(),
                     scan_interval_s: 60,
-                    ..catalog::Library::default()
+                    ..moss_catalog::Library::default()
                 },
             ],
         }),
@@ -2585,10 +2595,10 @@ async fn timer_start_stops() {
     let mut receiver = starter.on_start();
     let mut timer = Timer::new(
         Arc::new(FakeLister {
-            libs: vec![catalog::Library {
+            libs: vec![moss_catalog::Library {
                 id: "lib".to_string(),
                 scan_interval_s: 60,
-                ..catalog::Library::default()
+                ..moss_catalog::Library::default()
             }],
         }),
         starter.clone(),
@@ -2620,10 +2630,10 @@ async fn timer_throttles_retries_of_unrecorded_scans() {
     let read = Arc::clone(&current);
     let mut timer = Timer::new(
         Arc::new(FakeLister {
-            libs: vec![catalog::Library {
+            libs: vec![moss_catalog::Library {
                 id: "broken".to_string(),
                 scan_interval_s: 600,
-                ..catalog::Library::default()
+                ..moss_catalog::Library::default()
             }],
         }),
         starter.clone(),
@@ -2703,35 +2713,35 @@ async fn timer_starts_normal_scans() {
 fn due_rules() {
     let now = Timestamp(1_700_000_000_000);
     assert!(!due(
-        &catalog::Library {
+        &moss_catalog::Library {
             scan_interval_s: 0,
-            ..catalog::Library::default()
+            ..moss_catalog::Library::default()
         },
         now,
         chrono_tz::Tz::UTC
     ));
     assert!(due(
-        &catalog::Library {
+        &moss_catalog::Library {
             scan_interval_s: 60,
-            ..catalog::Library::default()
+            ..moss_catalog::Library::default()
         },
         now,
         chrono_tz::Tz::UTC
     ));
     assert!(due(
-        &catalog::Library {
+        &moss_catalog::Library {
             scan_interval_s: 60,
             last_scan_at: Timestamp(now.0 - 120_000),
-            ..catalog::Library::default()
+            ..moss_catalog::Library::default()
         },
         now,
         chrono_tz::Tz::UTC
     ));
     assert!(!due(
-        &catalog::Library {
+        &moss_catalog::Library {
             scan_interval_s: 60,
             last_scan_at: Timestamp(now.0 - 1_000),
-            ..catalog::Library::default()
+            ..moss_catalog::Library::default()
         },
         now,
         chrono_tz::Tz::UTC
@@ -2807,7 +2817,7 @@ async fn scan_refreshes_name_quality_but_keeps_release_and_manual() {
     let imported = "Arrival (2016)/Arrival (2016).mkv";
     let manual = "Heat (1995)/Heat.1995.720p.WEB-DL-AAA.mkv";
     // An import mark gives the imported file its release's values.
-    crate::catalog::file_quality::put_import_mark(
+    moss_catalog::file_quality::put_import_mark(
         f.db.db(),
         &f.lib.id,
         imported,
@@ -2911,16 +2921,9 @@ async fn a_reimport_of_an_unchanged_file_writes_the_imported_row() {
         let db = f.db.db().clone();
         let lib = f.lib.id.clone();
         async move {
-            crate::catalog::file_quality::put_import_mark(
-                &db,
-                &lib,
-                rel,
-                release,
-                Some(grab),
-                None,
-            )
-            .await
-            .expect("mark");
+            moss_catalog::file_quality::put_import_mark(&db, &lib, rel, release, Some(grab), None)
+                .await
+                .expect("mark");
         }
     };
     mark("g1").await;
@@ -2978,12 +2981,12 @@ async fn a_reimport_of_an_unchanged_file_writes_the_imported_row() {
 
 // --- scan exclusions (title delete) ---------------------------------------
 
-async fn remove(f: &Fixture, kind: catalog::title_remove::TitleKind, id: &str, exclude: bool) {
-    catalog::title_remove::remove_title(
+async fn remove(f: &Fixture, kind: moss_catalog::title_remove::TitleKind, id: &str, exclude: bool) {
+    moss_catalog::title_remove::remove_title(
         &f.store,
         kind,
         id,
-        catalog::title_remove::RemoveOptions {
+        moss_catalog::title_remove::RemoveOptions {
             delete_files: false,
             exclude,
         },
@@ -2994,7 +2997,7 @@ async fn remove(f: &Fixture, kind: catalog::title_remove::TitleKind, id: &str, e
 
 #[tokio::test]
 async fn rescan_skips_a_title_deleted_with_exclusion() {
-    use catalog::title_remove::TitleKind;
+    use moss_catalog::title_remove::TitleKind;
     let f = Fixture::movies().await;
     f.write("Dune (2021)/Dune (2021).mkv", "aaaa");
     f.write("Dune (2021)/Extras/Dune (2021) - Trailer.mkv", "bb");
@@ -3049,7 +3052,7 @@ async fn rescan_skips_a_title_deleted_with_exclusion() {
 
 #[tokio::test]
 async fn rescan_re_adds_a_title_deleted_without_exclusion() {
-    use catalog::title_remove::TitleKind;
+    use moss_catalog::title_remove::TitleKind;
     let f = Fixture::movies().await;
     f.write("Dune (2021)/Dune (2021).mkv", "aaaa");
     f.scan().await;
@@ -3078,7 +3081,7 @@ async fn rescan_re_adds_a_title_deleted_without_exclusion() {
 
 #[tokio::test]
 async fn rescan_skips_a_series_deleted_with_exclusion() {
-    use catalog::title_remove::TitleKind;
+    use moss_catalog::title_remove::TitleKind;
     let f = Fixture::shows().await;
     const WIRE: &str = "The Wire (2002)/Season 1/The Wire - S01E01 - The Target.mkv";
     const OTHER: &str = "Other Show/Season 1/other.show.1x01.mkv";
@@ -3236,7 +3239,7 @@ impl moss_vodengine::storage::stream::Opener for SlowOpener {
 
 /// An unprobed on-demand file of 1 GiB behind a slow download, and a scanner
 /// over the real vod engine that reads it. Returns the read counter.
-async fn slow_marker(f: &Fixture) -> (Arc<Scanner>, catalog::VideoFile, Arc<AtomicUsize>) {
+async fn slow_marker(f: &Fixture) -> (Arc<Scanner>, moss_catalog::VideoFile, Arc<AtomicUsize>) {
     let rel = "Slow (2020).kownip-stream";
     let marker = moss_vodengine::storage::stream::Marker::Torrent {
         hash: "abc".into(),
@@ -3437,7 +3440,7 @@ async fn a_follower_outlives_the_caller_that_started_the_probe() {
 /// `timeout` for a probe and then hands it off for at most `hand_off`.
 fn start_over(
     f: &Fixture,
-    file: &catalog::VideoFile,
+    file: &moss_catalog::VideoFile,
     timeout: StdDuration,
     hand_off: StdDuration,
 ) -> crate::playback::start::tests::Harness {
@@ -3452,7 +3455,7 @@ fn start_over(
 /// [`start_over`] with any prober.
 fn start_with(
     prober: Arc<dyn crate::playback::start::Prober>,
-    file: &catalog::VideoFile,
+    file: &moss_catalog::VideoFile,
     timeout: StdDuration,
     hand_off: StdDuration,
 ) -> crate::playback::start::tests::Harness {
@@ -3478,7 +3481,7 @@ struct LateProber {
 
 #[async_trait]
 impl crate::playback::start::Prober for LateProber {
-    async fn probe_now(&self, file_id: &str) -> catalog::Result<catalog::VideoFile> {
+    async fn probe_now(&self, file_id: &str) -> moss_catalog::Result<moss_catalog::VideoFile> {
         self.joining.cancelled().await;
         super::probe::probe_now(&self.scanner, file_id).await
     }
@@ -3493,12 +3496,15 @@ impl crate::playback::start::Prober for LateProber {
 /// saved row. Reading that row is real work, so this start's wait for the
 /// prober is the hang guard: the short wait of the start that handed the probe
 /// off would race the database.
-fn later_start(f: &Fixture, file: &catalog::VideoFile) -> crate::playback::start::tests::Harness {
+fn later_start(
+    f: &Fixture,
+    file: &moss_catalog::VideoFile,
+) -> crate::playback::start::tests::Harness {
     start_over(f, file, HANG_GUARD, StdDuration::from_secs(60))
 }
 
 /// A file the scan left unprobed, with the engine's probes held at a gate.
-async fn gated_file(f: &Fixture) -> (catalog::VideoFile, CancellationToken) {
+async fn gated_file(f: &Fixture) -> (moss_catalog::VideoFile, CancellationToken) {
     f.write("Dune (2021).mkv", "aa");
     f.engine.fail("Dune (2021).mkv");
     f.scan().await;
@@ -3954,19 +3960,19 @@ async fn a_scan_fixes_a_marker_row_with_its_disk_size() {
 
 /// A series row `title` in the fixture's library with TMDB id `tmdb`.
 async fn series_with_tmdb(f: &Fixture, title: &str, original: Option<&str>, tmdb: &str) -> String {
-    let mut series = catalog::Series {
+    let mut series = moss_catalog::Series {
         library_id: f.lib.id.clone(),
         title: title.to_string(),
         sort_title: title.to_string(),
         original_title: original.unwrap_or_default().to_string(),
-        ..catalog::Series::default()
+        ..moss_catalog::Series::default()
     };
     f.store.create_series(&mut series).await.expect("series");
     f.db.db()
         .query(
             "INSERT INTO external_ids (owner_kind, owner_id, provider, external_id) VALUES (?, ?, 'tmdb', ?)",
         )
-        .bind(catalog::OWNER_SERIES)
+        .bind(moss_catalog::OWNER_SERIES)
         .bind(series.id.as_str())
         .bind(tmdb)
         .execute(f.db.db())
@@ -3979,7 +3985,7 @@ async fn series_with_tmdb(f: &Fixture, title: &str, original: Option<&str>, tmdb
 /// episode has a file (what keeps the wanted search off it).
 async fn series_of(f: &Fixture, rel: &str) -> (String, bool) {
     let file = f.file(rel).await;
-    assert_eq!(file.owner_kind, catalog::OWNER_EPISODE);
+    assert_eq!(file.owner_kind, moss_catalog::OWNER_EPISODE);
     let row =
         f.db.db()
             .query("SELECT series_id, has_file FROM episodes WHERE id = ?")
@@ -4053,7 +4059,7 @@ async fn scan_show_puts_an_imported_file_on_the_series_it_was_imported_for() {
     })
     .to_string();
     for rel in [e1, e2] {
-        crate::catalog::file_quality::put_import_mark(
+        moss_catalog::file_quality::put_import_mark(
             f.db.db(),
             &f.lib.id,
             rel,
@@ -4077,7 +4083,7 @@ async fn scan_show_puts_an_imported_file_on_the_series_it_was_imported_for() {
 async fn import_marked(f: &Fixture, rels: &[&str], target: &serde_json::Value) {
     let target = target.to_string();
     for rel in rels {
-        crate::catalog::file_quality::put_import_mark(
+        moss_catalog::file_quality::put_import_mark(
             f.db.db(),
             &f.lib.id,
             rel,
@@ -4162,12 +4168,12 @@ async fn scan_show_finds_the_series_by_its_ids_when_the_named_row_is_gone() {
 #[tokio::test]
 async fn scan_movie_finds_a_film_whose_title_the_folder_name_changed() {
     let f = Fixture::movies().await;
-    let mut movie = catalog::Movie {
+    let mut movie = moss_catalog::Movie {
         library_id: f.lib.id.clone(),
         title: "Star Wars: Episode IV".to_string(),
         sort_title: "Star Wars: Episode IV".to_string(),
         year: 1977,
-        ..catalog::Movie::default()
+        ..moss_catalog::Movie::default()
     };
     f.store.create_movie(&mut movie).await.expect("movie");
     let rel = "Star Wars - Episode IV (1977)/Star Wars - Episode IV (1977).mkv";
@@ -4178,7 +4184,7 @@ async fn scan_movie_finds_a_film_whose_title_the_folder_name_changed() {
         1
     );
     let file = f.file(rel).await;
-    assert_eq!(file.owner_kind, catalog::OWNER_MOVIE);
+    assert_eq!(file.owner_kind, moss_catalog::OWNER_MOVIE);
     assert_eq!(file.owner_id, movie.id);
     f.stop().await;
 }
@@ -4188,19 +4194,19 @@ async fn scan_movie_finds_a_film_whose_title_the_folder_name_changed() {
 #[tokio::test]
 async fn scan_movie_puts_an_imported_file_on_the_film_it_was_imported_for() {
     let f = Fixture::movies().await;
-    let mut movie = catalog::Movie {
+    let mut movie = moss_catalog::Movie {
         library_id: f.lib.id.clone(),
         title: "The Movie".to_string(),
         sort_title: "The Movie".to_string(),
         year: 2021,
-        ..catalog::Movie::default()
+        ..moss_catalog::Movie::default()
     };
     f.store.create_movie(&mut movie).await.expect("movie");
     f.db.db()
         .query(
             "INSERT INTO external_ids (owner_kind, owner_id, provider, external_id) VALUES (?, ?, 'tmdb', '603')",
         )
-        .bind(catalog::OWNER_MOVIE)
+        .bind(moss_catalog::OWNER_MOVIE)
         .bind(movie.id.as_str())
         .execute(f.db.db())
         .await
@@ -4213,7 +4219,7 @@ async fn scan_movie_puts_an_imported_file_on_the_film_it_was_imported_for() {
         "tmdb_id": 603,
     })
     .to_string();
-    crate::catalog::file_quality::put_import_mark(
+    moss_catalog::file_quality::put_import_mark(
         f.db.db(),
         &f.lib.id,
         rel,

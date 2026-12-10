@@ -621,7 +621,7 @@ async fn job_compares_a_stored_season_and_resolves_it() {
         Some(off.id.clone()),
         "first look only records"
     );
-    crate::catalog::Store::new(db.db().clone())
+    moss_catalog::Store::new(db.db().clone())
         .touch_scan("lib", Timestamp::now())
         .await
         .expect("a scan finishes");

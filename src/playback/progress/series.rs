@@ -13,7 +13,6 @@ use super::http::Handler;
 use super::items::Items;
 use super::row;
 use super::{Store, Thresholds, KIND_EPISODE};
-use crate::catalog;
 use crate::playback::SkippedEpisode;
 use moss_platform::api::{self, Failure, Revalidate};
 use moss_platform::identity::{self, CurrentUser};
@@ -59,7 +58,7 @@ impl Handler {
             .await
             .map_err(|e| Failure::internal(SeriesError(e.to_string())))?;
         if !self
-            .can_see_item(&visible, catalog::OWNER_SERIES, id)
+            .can_see_item(&visible, moss_catalog::OWNER_SERIES, id)
             .await?
         {
             return Err(api::not_found("series", id, format!("series {id:?} not found")).into());

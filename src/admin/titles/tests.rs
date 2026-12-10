@@ -9,7 +9,7 @@ use tower::ServiceExt as _;
 
 use super::store::{title_folder, Store};
 use super::*;
-use crate::catalog::{
+use moss_catalog::{
     Episode, Library, Movie, Season, Series, VideoFile, KIND_MOVIES, KIND_SHOWS, OWNER_EPISODE,
     OWNER_MOVIE,
 };
@@ -20,7 +20,7 @@ const ADMIN: Option<bool> = Some(true);
 
 struct Env {
     app: axum::Router,
-    catalog: Arc<crate::catalog::Store>,
+    catalog: Arc<moss_catalog::Store>,
     db: dbtest::TestDb,
 }
 
@@ -30,7 +30,7 @@ async fn env() -> Env {
     Handler::new(Store::new(db.db().clone())).routes(&mut mux);
     Env {
         app: mux.router(),
-        catalog: Arc::new(crate::catalog::Store::new(db.db().clone())),
+        catalog: Arc::new(moss_catalog::Store::new(db.db().clone())),
         db,
     }
 }
@@ -89,7 +89,7 @@ fn day(days: i64) -> String {
     t.rfc3339()[..10].to_string()
 }
 
-async fn library(catalog: &crate::catalog::Store, kind: &str) -> Library {
+async fn library(catalog: &moss_catalog::Store, kind: &str) -> Library {
     let mut library = Library {
         name: kind.to_string(),
         kind: kind.to_string(),
@@ -100,7 +100,7 @@ async fn library(catalog: &crate::catalog::Store, kind: &str) -> Library {
     library
 }
 
-async fn season(catalog: &crate::catalog::Store, series: &Series, number: i64) -> Season {
+async fn season(catalog: &moss_catalog::Store, series: &Series, number: i64) -> Season {
     let mut season = Season {
         series_id: series.id.clone(),
         number,
@@ -111,7 +111,7 @@ async fn season(catalog: &crate::catalog::Store, series: &Series, number: i64) -
 }
 
 async fn episode(
-    catalog: &crate::catalog::Store,
+    catalog: &moss_catalog::Store,
     season: &Season,
     number: i64,
     air_date: &str,
@@ -129,7 +129,7 @@ async fn episode(
 }
 
 async fn file(
-    catalog: &crate::catalog::Store,
+    catalog: &moss_catalog::Store,
     library: &Library,
     owner_kind: &str,
     owner_id: &str,
@@ -163,7 +163,7 @@ struct Show {
     episodes: BTreeMap<String, Episode>,
 }
 
-async fn show(catalog: &crate::catalog::Store) -> Show {
+async fn show(catalog: &moss_catalog::Store) -> Show {
     let library = library(catalog, KIND_SHOWS).await;
     let mut series = Series {
         library_id: library.id.clone(),
@@ -408,7 +408,7 @@ async fn changing_the_episode_order_regroups_the_episodes() {
         .routes(&mut mux);
     let env = Env {
         app: mux.router(),
-        catalog: Arc::new(crate::catalog::Store::new(db.db().clone())),
+        catalog: Arc::new(moss_catalog::Store::new(db.db().clone())),
         db,
     };
     let show = show(&env.catalog).await;
@@ -1203,23 +1203,23 @@ async fn a_request_monitors_its_title_once_the_title_arrives() {
     create_profile(&env.db, "p1").await;
     let shows = library(&env.catalog, KIND_SHOWS).await;
     let films = library(&env.catalog, KIND_MOVIES).await;
-    let mut series_meta = crate::catalog::TitleMetadata {
+    let mut series_meta = moss_catalog::TitleMetadata {
         kind: "series".into(),
         provider: "tmdb".into(),
         provider_id: "10".into(),
         title: "Later".into(),
-        ..crate::catalog::TitleMetadata::default()
+        ..moss_catalog::TitleMetadata::default()
     };
     env.catalog
         .upsert_title_metadata(&mut series_meta)
         .await
         .unwrap();
-    let mut movie_meta = crate::catalog::TitleMetadata {
+    let mut movie_meta = moss_catalog::TitleMetadata {
         kind: "movie".into(),
         provider: "tmdb".into(),
         provider_id: "11".into(),
         title: "Later Film".into(),
-        ..crate::catalog::TitleMetadata::default()
+        ..moss_catalog::TitleMetadata::default()
     };
     env.catalog
         .upsert_title_metadata(&mut movie_meta)
@@ -1292,12 +1292,7 @@ async fn a_request_monitors_its_title_once_the_title_arrives() {
     // that one: a library holds one row per title.
     let series_id = env
         .catalog
-        .link_metadata(
-            crate::catalog::OWNER_SERIES,
-            &series.id,
-            &series_meta.id,
-            &[],
-        )
+        .link_metadata(moss_catalog::OWNER_SERIES, &series.id, &series_meta.id, &[])
         .await
         .unwrap();
     assert_ne!(series_id, series.id, "the request's row is older");
@@ -1392,7 +1387,7 @@ async fn a_request_monitors_its_title_once_the_title_arrives() {
         .unwrap();
     assert!(!settings.monitored);
     env.catalog
-        .link_metadata(crate::catalog::OWNER_MOVIE, &movie.id, &movie_meta.id, &[])
+        .link_metadata(moss_catalog::OWNER_MOVIE, &movie.id, &movie_meta.id, &[])
         .await
         .unwrap();
     let settings = titles
@@ -1408,12 +1403,12 @@ async fn closed_or_pending_requests_monitor_nothing() {
     let env = env().await;
     create_profile(&env.db, "p1").await;
     let films = library(&env.catalog, KIND_MOVIES).await;
-    let mut meta = crate::catalog::TitleMetadata {
+    let mut meta = moss_catalog::TitleMetadata {
         kind: "movie".into(),
         provider: "tmdb".into(),
         provider_id: "12".into(),
         title: "Declined".into(),
-        ..crate::catalog::TitleMetadata::default()
+        ..moss_catalog::TitleMetadata::default()
     };
     env.catalog.upsert_title_metadata(&mut meta).await.unwrap();
     let requests = Requests::from_db(
@@ -1472,7 +1467,7 @@ async fn closed_or_pending_requests_monitor_nothing() {
         };
         env.catalog.create_movie(&mut movie).await.unwrap();
         env.catalog
-            .link_metadata(crate::catalog::OWNER_MOVIE, &movie.id, &meta.id, &[])
+            .link_metadata(moss_catalog::OWNER_MOVIE, &movie.id, &meta.id, &[])
             .await
             .unwrap();
         let settings = titles
@@ -1487,7 +1482,7 @@ async fn closed_or_pending_requests_monitor_nothing() {
 fn open_request_states_are_the_request_states() {
     use crate::acquisition::requests::state;
     assert_eq!(
-        crate::catalog::monitoring::OPEN_REQUEST_STATES,
+        moss_catalog::monitoring::OPEN_REQUEST_STATES,
         [state::WANTED, state::GRABBED, state::AVAILABLE]
     );
 }
@@ -1495,12 +1490,12 @@ fn open_request_states_are_the_request_states() {
 // --- requests --------------------------------------------------------------
 
 async fn link_metadata(env: &Env, table: &str, id: &str, kind: &str, provider_id: &str) -> String {
-    let mut title = crate::catalog::TitleMetadata {
+    let mut title = moss_catalog::TitleMetadata {
         kind: kind.to_string(),
         provider: "tmdb".into(),
         provider_id: provider_id.into(),
         title: "Asked".into(),
-        ..crate::catalog::TitleMetadata::default()
+        ..moss_catalog::TitleMetadata::default()
     };
     env.catalog.upsert_title_metadata(&mut title).await.unwrap();
     env.db
@@ -1628,12 +1623,12 @@ async fn an_approved_request_monitors_what_it_asks_for() {
     assert!(settings.monitored);
 
     // A title in no library yet: the request goes on, nothing to flag.
-    let mut absent = crate::catalog::TitleMetadata {
+    let mut absent = moss_catalog::TitleMetadata {
         kind: "movie".into(),
         provider: "tmdb".into(),
         provider_id: "3".into(),
         title: "Elsewhere".into(),
-        ..crate::catalog::TitleMetadata::default()
+        ..moss_catalog::TitleMetadata::default()
     };
     env.catalog
         .upsert_title_metadata(&mut absent)
@@ -1865,11 +1860,11 @@ async fn new_episodes_follow_the_requests_monitor_rule() {
 async fn a_series_request_with_no_seasons_takes_every_guide_season_but_the_specials() {
     let env = env().await;
     let (show, meta, requests) = requested_show(&env).await;
-    let season = |number: i64, episodes: i64| crate::catalog::GuideSeason {
+    let season = |number: i64, episodes: i64| moss_catalog::GuideSeason {
         number,
         episode_count: episodes,
         episodes: (1..=episodes)
-            .map(|n| crate::catalog::GuideEpisode {
+            .map(|n| moss_catalog::GuideEpisode {
                 number: n,
                 ..Default::default()
             })

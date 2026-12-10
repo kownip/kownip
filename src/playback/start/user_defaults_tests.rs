@@ -8,7 +8,6 @@ use async_trait::async_trait;
 
 use super::tests::{handler, FakeEngine, FakeItems, Harness, TEST_TOKEN, VALID_BODY};
 use super::*;
-use crate::catalog;
 use crate::playback::selection::{Defaults, DefaultsHolder};
 
 /// Serves stored documents by key for the one test user.
@@ -67,7 +66,7 @@ fn two_language_media_info() -> String {
     .to_string()
 }
 
-fn two_language_file() -> catalog::VideoFile {
+fn two_language_file() -> moss_catalog::VideoFile {
     let mut file = crate::playback::start::tests::probed_file("f1", "", "a.mkv");
     file.media_info = two_language_media_info();
     file

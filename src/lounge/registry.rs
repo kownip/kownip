@@ -425,7 +425,7 @@ impl crate::playback::start::RoomPasses for Registry {
     }
 }
 
-impl crate::catalog::libraries::Lounges for Registry {
+impl moss_catalog::libraries::Lounges for Registry {
     fn recheck_soon(&self) {
         Registry::recheck_soon(self);
     }

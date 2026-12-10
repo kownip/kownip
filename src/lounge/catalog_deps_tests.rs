@@ -1,11 +1,11 @@
 //! [`CatalogDeps`] against a real test catalog.
 
 use super::*;
-use crate::catalog::{
+use moss_accounts::users;
+use moss_catalog::{
     Episode, Library, LibraryPatch, Movie, Season, Series, Store, KIND_MOVIES, KIND_SHOWS,
     OWNER_EPISODE, OWNER_MOVIE,
 };
-use moss_accounts::users;
 use moss_platform::db::dbtest;
 use moss_platform::timestamp::Timestamp;
 
@@ -14,7 +14,7 @@ struct FakeProber(Arc<Store>);
 
 #[async_trait]
 impl Prober for FakeProber {
-    async fn probe_now(&self, file_id: &str) -> catalog::Result<VideoFile> {
+    async fn probe_now(&self, file_id: &str) -> moss_catalog::Result<VideoFile> {
         let mut file = self.0.get_video_file(file_id).await?;
         file.duration_ms = 5_000;
         file.media_info = "{}".to_string();

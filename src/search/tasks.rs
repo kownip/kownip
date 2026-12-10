@@ -116,7 +116,7 @@ impl Starter {
     /// What the admin button calls: a rebuild at the requested level. A rebuild
     /// already queued, running or paused is promoted to requested and returned,
     /// and `promoted` is true. `created_by` is the user id.
-    pub async fn start(&self, created_by: &str) -> crate::catalog::Result<(Job, bool)> {
+    pub async fn start(&self, created_by: &str) -> moss_catalog::Result<(Job, bool)> {
         self.sched
             .start_job(
                 &JobSpec {
@@ -130,7 +130,7 @@ impl Starter {
                 vec![NewTask::new(KIND_REINDEX, JOB_KEY)],
             )
             .await
-            .map_err(|e| crate::catalog::Error::Message(format!("search: {e}")))
+            .map_err(|e| moss_catalog::Error::Message(format!("search: {e}")))
     }
 }
 
@@ -138,7 +138,7 @@ impl crate::admin::jobsapi::ReindexStarter for Starter {
     fn start<'a>(
         &'a self,
         created_by: &'a str,
-    ) -> crate::admin::jobsapi::JobFuture<'a, crate::catalog::Result<(Job, bool)>> {
+    ) -> crate::admin::jobsapi::JobFuture<'a, moss_catalog::Result<(Job, bool)>> {
         Box::pin(async move { Starter::start(self, created_by).await })
     }
 }

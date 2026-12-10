@@ -979,7 +979,7 @@ impl Tasks {
         let kind = store::library_kind(&self.db, &task.key)
             .await
             .map_err(failure("segments: plan"))?;
-        if kind.as_deref() == Some(crate::catalog::KIND_MOVIES) {
+        if kind.as_deref() == Some(moss_catalog::KIND_MOVIES) {
             return self.run_plan_movies(task, rt).await;
         }
         let mut rules = self.rules(&task.key).await?;

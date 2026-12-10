@@ -1057,7 +1057,7 @@ impl Grabber {
             Protocol::Usenet => None,
         };
         let record = GrabRecord {
-            id: crate::catalog::new_id(),
+            id: moss_catalog::new_id(),
             client_id: Some(client.id.clone()),
             client_name: client.settings.name.clone(),
             client_item_id: item_id,

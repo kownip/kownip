@@ -8,12 +8,12 @@ use http::Method;
 use serde_json::Value;
 
 use crate::admin::adminsearch;
-use crate::catalog::Store;
 use crate::search::{self, Online, OnlineProvider, OnlineResult};
 use moss_accounts::access;
 use moss_accounts::auth;
 use moss_accounts::preferences;
 use moss_accounts::users;
+use moss_catalog::Store;
 use moss_platform::config;
 use moss_platform::db::dbtest;
 use moss_platform::metrics::Registry;
@@ -76,7 +76,7 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
     let mut catalog = Store::new(db.db().clone());
     let index = Arc::new(search::Index::new(db.db().clone()));
     index.ensure_schema().await.expect("search schema");
-    catalog.set_indexer(Some(Arc::clone(&index) as Arc<dyn crate::catalog::Indexer>));
+    catalog.set_indexer(Some(Arc::clone(&index) as Arc<dyn moss_catalog::Indexer>));
     let store = Arc::new(catalog);
     let scheduler = Arc::new(moss_platform::tasks::Scheduler::new(
         Arc::new(moss_platform::tasks::Store::new(db.db().clone())),

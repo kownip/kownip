@@ -9,7 +9,6 @@ use std::sync::Arc;
 
 use super::tests::test_config;
 use super::*;
-use crate::catalog;
 use moss_mock::vod as stub;
 use moss_platform::tasks::JobState;
 use moss_vodengine::{Target, VodRequest};
@@ -50,14 +49,14 @@ fn targets() -> Vec<Target> {
 /// library holding `corpus_file` under a name the scanner parses.
 async fn real_app(
     corpus_file: &str,
-) -> Option<(Arc<App>, catalog::Library, PathBuf, tempfile::TempDir)> {
+) -> Option<(Arc<App>, moss_catalog::Library, PathBuf, tempfile::TempDir)> {
     real_app_with(corpus_file, |_| {}).await
 }
 
 async fn real_app_with(
     corpus_file: &str,
     mutate: impl FnOnce(&mut Config),
-) -> Option<(Arc<App>, catalog::Library, PathBuf, tempfile::TempDir)> {
+) -> Option<(Arc<App>, moss_catalog::Library, PathBuf, tempfile::TempDir)> {
     let dir = corpus_dir()?;
     let source = dir.join(corpus_file);
     let bytes = match std::fs::read(&source) {
@@ -84,11 +83,11 @@ async fn real_app_with(
     let app = App::new(cfg, Deps::default())
         .await
         .unwrap_or_else(|e| panic!("app: {e}"));
-    let mut library = catalog::Library {
+    let mut library = moss_catalog::Library {
         name: "Films".to_string(),
-        kind: catalog::KIND_MOVIES.to_string(),
+        kind: moss_catalog::KIND_MOVIES.to_string(),
         root_path: root.to_string_lossy().into_owned(),
-        ..catalog::Library::default()
+        ..moss_catalog::Library::default()
     };
     app.store
         .create_library(&mut library)
@@ -197,7 +196,7 @@ async fn real_engine_serves_scanned_files() {
 
 async fn check_real_engine_serves(
     app: &Arc<App>,
-    library: &catalog::Library,
+    library: &moss_catalog::Library,
     path: &Path,
     file: &str,
 ) {

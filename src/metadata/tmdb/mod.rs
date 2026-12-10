@@ -327,7 +327,7 @@ impl super::SeasonGroupsProvider for Client {
         &self,
         series_id: &str,
         listed: i64,
-    ) -> crate::metadata::Result<Option<Vec<crate::catalog::GuideSeason>>> {
+    ) -> crate::metadata::Result<Option<Vec<moss_catalog::GuideSeason>>> {
         Client::season_groups(self, series_id, listed).await
     }
 }
@@ -339,7 +339,7 @@ impl super::EpisodeCreditsProvider for Client {
         series_id: &str,
         season: i64,
         episode: i64,
-    ) -> crate::metadata::Result<Vec<crate::catalog::Credit>> {
+    ) -> crate::metadata::Result<Vec<moss_catalog::Credit>> {
         Client::episode_credits(self, series_id, season, episode).await
     }
 }

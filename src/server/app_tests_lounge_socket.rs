@@ -13,7 +13,6 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
-use crate::catalog;
 use moss_platform::http::origin::origin_allowed;
 
 use super::app_tests::{new_env, Env};
@@ -144,7 +143,7 @@ struct Fx {
 /// has none.
 async fn fixture() -> Fx {
     let mut env = new_env().await;
-    let lib = env.create_library("Films", catalog::KIND_MOVIES).await;
+    let lib = env.create_library("Films", moss_catalog::KIND_MOVIES).await;
     let heat = movie(&env, &lib, "Heat").await;
     let guest_token = env.sign_in("guest", false).await;
     let guest_id = env.user_id("guest").await;

@@ -7,8 +7,8 @@
 
 use async_trait::async_trait;
 
-use crate::catalog::{
-    self, Credit, Episode, EpisodeUpdate, Image, Library, Movie, MovieUpdate, Season, Series,
+use moss_catalog::{
+    Credit, Episode, EpisodeUpdate, Image, Library, Movie, MovieUpdate, Season, Series,
     SeriesUpdate, TitleLink, TitleMetadata,
 };
 use moss_platform::timestamp::Timestamp;
@@ -17,33 +17,37 @@ use moss_platform::timestamp::Timestamp;
 #[async_trait]
 pub trait Store: Send + Sync {
     /// The library, or `Err(NotFound)`.
-    async fn get_library(&self, id: &str) -> catalog::Result<Library>;
+    async fn get_library(&self, id: &str) -> moss_catalog::Result<Library>;
     /// The owner id holding `external_id` at `provider`.
     async fn find_by_external_id(
         &self,
         owner_kind: &str,
         provider: &str,
         external_id: &str,
-    ) -> catalog::Result<String>;
+    ) -> moss_catalog::Result<String>;
     /// When a provider's changes feed was last read.
     async fn provider_sync_at(
         &self,
         provider: &str,
         scope: &str,
-    ) -> catalog::Result<Option<Timestamp>>;
+    ) -> moss_catalog::Result<Option<Timestamp>>;
     /// Records when a provider's changes feed was read.
     async fn set_provider_sync_at(
         &self,
         provider: &str,
         scope: &str,
         at: Timestamp,
-    ) -> catalog::Result<()>;
+    ) -> moss_catalog::Result<()>;
     /// One movie.
-    async fn get_movie(&self, id: &str) -> catalog::Result<Movie>;
+    async fn get_movie(&self, id: &str) -> moss_catalog::Result<Movie>;
     /// Every movie of the library, ordered by sort title.
-    async fn list_movies(&self, library_id: &str) -> catalog::Result<Vec<Movie>>;
+    async fn list_movies(&self, library_id: &str) -> moss_catalog::Result<Vec<Movie>>;
     /// Writes a movie's provider-derived columns.
-    async fn apply_movie_metadata(&self, movie_id: &str, u: &MovieUpdate) -> catalog::Result<()>;
+    async fn apply_movie_metadata(
+        &self,
+        movie_id: &str,
+        u: &MovieUpdate,
+    ) -> moss_catalog::Result<()>;
     /// Inserts or replaces the id for `(owner, provider)`.
     async fn set_external_id(
         &self,
@@ -51,13 +55,13 @@ pub trait Store: Send + Sync {
         owner_id: &str,
         provider: &str,
         external_id: &str,
-    ) -> catalog::Result<()>;
+    ) -> moss_catalog::Result<()>;
     /// Provider to external id for the owner.
     async fn external_ids(
         &self,
         owner_kind: &str,
         owner_id: &str,
-    ) -> catalog::Result<std::collections::BTreeMap<String, String>>;
+    ) -> moss_catalog::Result<std::collections::BTreeMap<String, String>>;
     /// Inserts or replaces the raw payload for `(movie, provider)`.
     async fn save_provider_data(
         &self,
@@ -65,7 +69,7 @@ pub trait Store: Send + Sync {
         provider: &str,
         fetched_at: Timestamp,
         payload: &[u8],
-    ) -> catalog::Result<()>;
+    ) -> moss_catalog::Result<()>;
     /// Replaces all images of one kind for one owner.
     async fn replace_images(
         &self,
@@ -73,15 +77,19 @@ pub trait Store: Send + Sync {
         owner_id: &str,
         image_kind: &str,
         images: &[Image],
-    ) -> catalog::Result<()>;
+    ) -> moss_catalog::Result<()>;
     /// The owner's images.
-    async fn list_images(&self, owner_kind: &str, owner_id: &str) -> catalog::Result<Vec<Image>>;
+    async fn list_images(
+        &self,
+        owner_kind: &str,
+        owner_id: &str,
+    ) -> moss_catalog::Result<Vec<Image>>;
     /// Stored stills with files.
-    async fn stored_stills(&self) -> catalog::Result<Vec<Image>>;
+    async fn stored_stills(&self) -> moss_catalog::Result<Vec<Image>>;
     /// Clears a stored image's file reference.
-    async fn evict_image(&self, id: &str) -> catalog::Result<()>;
+    async fn evict_image(&self, id: &str) -> moss_catalog::Result<()>;
     /// Deletes images of a kind and returns their paths.
-    async fn delete_images_of_kind(&self, kind: &str) -> catalog::Result<Vec<String>>;
+    async fn delete_images_of_kind(&self, kind: &str) -> moss_catalog::Result<Vec<String>>;
     /// Replaces one provider's credits for one owner; returns each credited
     /// person once with their photo URL.
     async fn replace_credits(
@@ -90,55 +98,61 @@ pub trait Store: Send + Sync {
         owner_id: &str,
         provider: &str,
         credits: &[Credit],
-    ) -> catalog::Result<Vec<catalog::PersonPhoto>>;
+    ) -> moss_catalog::Result<Vec<moss_catalog::PersonPhoto>>;
     /// Replaces a series' provider guide (every listed season and episode).
     async fn replace_series_guide(
         &self,
         series_id: &str,
         provider: &str,
         external_id: &str,
-        seasons: &[catalog::GuideSeason],
-    ) -> catalog::Result<catalog::GuideStored>;
+        seasons: &[moss_catalog::GuideSeason],
+    ) -> moss_catalog::Result<moss_catalog::GuideStored>;
     /// Finds (and with `create`, creates) the season and episode rows for
     /// every episode the guide lists.
     async fn ensure_guide_episodes(
         &self,
         series_id: &str,
-        seasons: &[catalog::GuideSeason],
+        seasons: &[moss_catalog::GuideSeason],
         create: bool,
-    ) -> catalog::Result<Vec<catalog::GuideEpisodeRow>>;
+    ) -> moss_catalog::Result<Vec<moss_catalog::GuideEpisodeRow>>;
     /// Deletes or unmatches the episodes the guide no longer lists; returns the
     /// image files of the deleted rows.
     async fn drop_unlisted_episodes(
         &self,
         series_id: &str,
-        seasons: &[catalog::GuideSeason],
-    ) -> catalog::Result<Vec<String>>;
+        seasons: &[moss_catalog::GuideSeason],
+    ) -> moss_catalog::Result<Vec<String>>;
     /// Moves a series' numbered episode rows to their place in a new guide
-    /// (see [`catalog::Store::regroup_episodes`]); `hook` follows the moves
+    /// (see [`moss_catalog::Store::regroup_episodes`]); `hook` follows the moves
     /// in the same transaction.
     async fn regroup_episodes(
         &self,
         series_id: &str,
-        plan: &catalog::Regroup,
-        hook: Option<&dyn catalog::RegroupHook>,
-    ) -> catalog::Result<catalog::Regrouped>;
+        plan: &moss_catalog::Regroup,
+        hook: Option<&dyn moss_catalog::RegroupHook>,
+    ) -> moss_catalog::Result<moss_catalog::Regrouped>;
     /// The series' episode order (`seasons` or `absolute`).
-    async fn episode_order(&self, series_id: &str) -> catalog::Result<String>;
+    async fn episode_order(&self, series_id: &str) -> moss_catalog::Result<String>;
     /// Links each episode of a library series to its stored guide row
     /// and deletes its old per-episode rows nothing links (see
-    /// [`catalog::Store::link_guide_episodes`]).
-    async fn link_guide_episodes(&self, series_id: &str) -> catalog::Result<catalog::GuideLinks>;
+    /// [`moss_catalog::Store::link_guide_episodes`]).
+    async fn link_guide_episodes(
+        &self,
+        series_id: &str,
+    ) -> moss_catalog::Result<moss_catalog::GuideLinks>;
     /// Deletes the episodes that have no file in matched series; returns the
     /// image files of the deleted rows.
-    async fn delete_episodes_without_files(&self) -> catalog::Result<Vec<String>>;
+    async fn delete_episodes_without_files(&self) -> moss_catalog::Result<Vec<String>>;
     /// One series.
-    async fn get_series(&self, id: &str) -> catalog::Result<Series>;
+    async fn get_series(&self, id: &str) -> moss_catalog::Result<Series>;
     /// Every series of the library, ordered by sort title.
-    async fn list_series(&self, library_id: &str) -> catalog::Result<Vec<Series>>;
+    async fn list_series(&self, library_id: &str) -> moss_catalog::Result<Vec<Series>>;
     /// Writes a series' provider-derived columns.
-    async fn apply_series_metadata(&self, series_id: &str, u: &SeriesUpdate)
-        -> catalog::Result<()>;
+    async fn apply_series_metadata(
+        &self,
+        series_id: &str,
+        u: &SeriesUpdate,
+    ) -> moss_catalog::Result<()>;
     /// Inserts or replaces the raw payload for `(series, provider)`.
     async fn save_series_provider_data(
         &self,
@@ -146,17 +160,17 @@ pub trait Store: Send + Sync {
         provider: &str,
         fetched_at: Timestamp,
         payload: &[u8],
-    ) -> catalog::Result<()>;
+    ) -> moss_catalog::Result<()>;
     /// The series' seasons ordered by number.
-    async fn list_seasons(&self, series_id: &str) -> catalog::Result<Vec<Season>>;
+    async fn list_seasons(&self, series_id: &str) -> moss_catalog::Result<Vec<Season>>;
     /// The season's episodes ordered by number.
-    async fn list_episodes(&self, season_id: &str) -> catalog::Result<Vec<Episode>>;
+    async fn list_episodes(&self, season_id: &str) -> moss_catalog::Result<Vec<Episode>>;
     /// Writes an episode's provider-derived columns.
     async fn apply_episode_metadata(
         &self,
         episode_id: &str,
         u: &EpisodeUpdate,
-    ) -> catalog::Result<()>;
+    ) -> moss_catalog::Result<()>;
 
     /// The `titles_metadata` capability, when the store has one.
     fn titles(&self) -> Option<&dyn TitleStore> {
@@ -173,22 +187,22 @@ pub trait Store: Send + Sync {
 #[async_trait]
 pub trait TitleStore: Send + Sync {
     /// Inserts or updates a titles_metadata row and fills its id.
-    async fn upsert_title_metadata(&self, t: &mut TitleMetadata) -> catalog::Result<()>;
+    async fn upsert_title_metadata(&self, t: &mut TitleMetadata) -> moss_catalog::Result<()>;
     /// Points a library item at a titles_metadata row and stores `ids`
     /// (provider, external id) on it in the same transaction. Returns the
     /// row that holds the link: a library row that meets another row of the
-    /// same title merges with it ([`catalog::Store::link_metadata`]).
+    /// same title merges with it ([`moss_catalog::Store::link_metadata`]).
     async fn link_metadata(
         &self,
         owner_kind: &str,
         owner_id: &str,
         metadata_id: &str,
         ids: &[(&str, &str)],
-    ) -> catalog::Result<String>;
+    ) -> moss_catalog::Result<String>;
     /// One titles_metadata row.
-    async fn get_title_metadata(&self, id: &str) -> catalog::Result<TitleMetadata>;
+    async fn get_title_metadata(&self, id: &str) -> moss_catalog::Result<TitleMetadata>;
     /// Marks a title as wanted by a request, or clears the mark.
-    async fn set_title_wanted(&self, id: &str, wanted: bool) -> catalog::Result<()>;
+    async fn set_title_wanted(&self, id: &str, wanted: bool) -> moss_catalog::Result<()>;
     /// Replaces the guide under a titles_metadata series row; returns each
     /// episode's row id with its still URL and the files of dropped rows' images.
     async fn replace_title_guide(
@@ -196,8 +210,8 @@ pub trait TitleStore: Send + Sync {
         parent: &str,
         provider: &str,
         external_id: &str,
-        seasons: &[catalog::GuideSeason],
-    ) -> catalog::Result<catalog::GuideStored>;
+        seasons: &[moss_catalog::GuideSeason],
+    ) -> moss_catalog::Result<moss_catalog::GuideStored>;
 }
 
 /// The part of the catalog the cache sweep needs.
@@ -208,20 +222,22 @@ pub trait StaleStore: Send + Sync {
     async fn stale_titles(
         &self,
         before: Timestamp,
-    ) -> catalog::Result<(Vec<TitleLink>, Vec<String>)>;
+    ) -> moss_catalog::Result<(Vec<TitleLink>, Vec<String>)>;
     /// Deletes unlinked rows; returns how many went and their image files.
     async fn delete_title_metadata(
         &self,
         ids: &[String],
-    ) -> catalog::Result<catalog::titles_store::DeletedTitles>;
+    ) -> moss_catalog::Result<moss_catalog::titles_store::DeletedTitles>;
     /// The cached titles no library holds, with their image bytes.
-    async fn cache_titles(&self) -> catalog::Result<Vec<catalog::titles_store::CachedTitle>>;
+    async fn cache_titles(
+        &self,
+    ) -> moss_catalog::Result<Vec<moss_catalog::titles_store::CachedTitle>>;
 }
 
 #[async_trait]
-impl Store for catalog::Store {
-    async fn get_library(&self, id: &str) -> catalog::Result<Library> {
-        catalog::Store::get_library(self, id).await
+impl Store for moss_catalog::Store {
+    async fn get_library(&self, id: &str) -> moss_catalog::Result<Library> {
+        moss_catalog::Store::get_library(self, id).await
     }
 
     async fn find_by_external_id(
@@ -229,16 +245,16 @@ impl Store for catalog::Store {
         owner_kind: &str,
         provider: &str,
         external_id: &str,
-    ) -> catalog::Result<String> {
-        catalog::Store::find_by_external_id(self, owner_kind, provider, external_id).await
+    ) -> moss_catalog::Result<String> {
+        moss_catalog::Store::find_by_external_id(self, owner_kind, provider, external_id).await
     }
 
     async fn provider_sync_at(
         &self,
         provider: &str,
         scope: &str,
-    ) -> catalog::Result<Option<Timestamp>> {
-        catalog::Store::provider_sync_at(self, provider, scope).await
+    ) -> moss_catalog::Result<Option<Timestamp>> {
+        moss_catalog::Store::provider_sync_at(self, provider, scope).await
     }
 
     async fn set_provider_sync_at(
@@ -246,20 +262,24 @@ impl Store for catalog::Store {
         provider: &str,
         scope: &str,
         at: Timestamp,
-    ) -> catalog::Result<()> {
-        catalog::Store::set_provider_sync_at(self, provider, scope, at).await
+    ) -> moss_catalog::Result<()> {
+        moss_catalog::Store::set_provider_sync_at(self, provider, scope, at).await
     }
 
-    async fn get_movie(&self, id: &str) -> catalog::Result<Movie> {
-        catalog::Store::get_movie(self, id).await
+    async fn get_movie(&self, id: &str) -> moss_catalog::Result<Movie> {
+        moss_catalog::Store::get_movie(self, id).await
     }
 
-    async fn list_movies(&self, library_id: &str) -> catalog::Result<Vec<Movie>> {
-        catalog::Store::list_movies(self, library_id).await
+    async fn list_movies(&self, library_id: &str) -> moss_catalog::Result<Vec<Movie>> {
+        moss_catalog::Store::list_movies(self, library_id).await
     }
 
-    async fn apply_movie_metadata(&self, movie_id: &str, u: &MovieUpdate) -> catalog::Result<()> {
-        catalog::Store::apply_movie_metadata(self, movie_id, u).await
+    async fn apply_movie_metadata(
+        &self,
+        movie_id: &str,
+        u: &MovieUpdate,
+    ) -> moss_catalog::Result<()> {
+        moss_catalog::Store::apply_movie_metadata(self, movie_id, u).await
     }
 
     async fn set_external_id(
@@ -268,16 +288,17 @@ impl Store for catalog::Store {
         owner_id: &str,
         provider: &str,
         external_id: &str,
-    ) -> catalog::Result<()> {
-        catalog::Store::set_external_id(self, owner_kind, owner_id, provider, external_id).await
+    ) -> moss_catalog::Result<()> {
+        moss_catalog::Store::set_external_id(self, owner_kind, owner_id, provider, external_id)
+            .await
     }
 
     async fn external_ids(
         &self,
         owner_kind: &str,
         owner_id: &str,
-    ) -> catalog::Result<std::collections::BTreeMap<String, String>> {
-        catalog::Store::external_ids(self, owner_kind, owner_id).await
+    ) -> moss_catalog::Result<std::collections::BTreeMap<String, String>> {
+        moss_catalog::Store::external_ids(self, owner_kind, owner_id).await
     }
 
     async fn save_provider_data(
@@ -286,8 +307,8 @@ impl Store for catalog::Store {
         provider: &str,
         fetched_at: Timestamp,
         payload: &[u8],
-    ) -> catalog::Result<()> {
-        catalog::Store::save_provider_data(self, movie_id, provider, fetched_at, payload).await
+    ) -> moss_catalog::Result<()> {
+        moss_catalog::Store::save_provider_data(self, movie_id, provider, fetched_at, payload).await
     }
 
     async fn replace_images(
@@ -296,22 +317,26 @@ impl Store for catalog::Store {
         owner_id: &str,
         image_kind: &str,
         images: &[Image],
-    ) -> catalog::Result<()> {
-        catalog::Store::replace_images(self, owner_kind, owner_id, image_kind, images).await
+    ) -> moss_catalog::Result<()> {
+        moss_catalog::Store::replace_images(self, owner_kind, owner_id, image_kind, images).await
     }
 
-    async fn list_images(&self, owner_kind: &str, owner_id: &str) -> catalog::Result<Vec<Image>> {
-        catalog::Store::list_images(self, owner_kind, owner_id).await
+    async fn list_images(
+        &self,
+        owner_kind: &str,
+        owner_id: &str,
+    ) -> moss_catalog::Result<Vec<Image>> {
+        moss_catalog::Store::list_images(self, owner_kind, owner_id).await
     }
 
-    async fn stored_stills(&self) -> catalog::Result<Vec<Image>> {
-        catalog::Store::stored_stills(self).await
+    async fn stored_stills(&self) -> moss_catalog::Result<Vec<Image>> {
+        moss_catalog::Store::stored_stills(self).await
     }
-    async fn evict_image(&self, id: &str) -> catalog::Result<()> {
-        catalog::Store::evict_image(self, id).await
+    async fn evict_image(&self, id: &str) -> moss_catalog::Result<()> {
+        moss_catalog::Store::evict_image(self, id).await
     }
-    async fn delete_images_of_kind(&self, kind: &str) -> catalog::Result<Vec<String>> {
-        catalog::Store::delete_images_of_kind(self, kind).await
+    async fn delete_images_of_kind(&self, kind: &str) -> moss_catalog::Result<Vec<String>> {
+        moss_catalog::Store::delete_images_of_kind(self, kind).await
     }
 
     async fn replace_credits(
@@ -320,8 +345,8 @@ impl Store for catalog::Store {
         owner_id: &str,
         provider: &str,
         credits: &[Credit],
-    ) -> catalog::Result<Vec<catalog::PersonPhoto>> {
-        catalog::Store::replace_credits(self, owner_kind, owner_id, provider, credits).await
+    ) -> moss_catalog::Result<Vec<moss_catalog::PersonPhoto>> {
+        moss_catalog::Store::replace_credits(self, owner_kind, owner_id, provider, credits).await
     }
 
     async fn replace_series_guide(
@@ -329,63 +354,67 @@ impl Store for catalog::Store {
         series_id: &str,
         provider: &str,
         external_id: &str,
-        seasons: &[catalog::GuideSeason],
-    ) -> catalog::Result<catalog::GuideStored> {
-        catalog::Store::replace_series_guide(self, series_id, provider, external_id, seasons).await
+        seasons: &[moss_catalog::GuideSeason],
+    ) -> moss_catalog::Result<moss_catalog::GuideStored> {
+        moss_catalog::Store::replace_series_guide(self, series_id, provider, external_id, seasons)
+            .await
     }
 
     async fn ensure_guide_episodes(
         &self,
         series_id: &str,
-        seasons: &[catalog::GuideSeason],
+        seasons: &[moss_catalog::GuideSeason],
         create: bool,
-    ) -> catalog::Result<Vec<catalog::GuideEpisodeRow>> {
-        catalog::Store::ensure_guide_episodes(self, series_id, seasons, create).await
+    ) -> moss_catalog::Result<Vec<moss_catalog::GuideEpisodeRow>> {
+        moss_catalog::Store::ensure_guide_episodes(self, series_id, seasons, create).await
     }
 
     async fn drop_unlisted_episodes(
         &self,
         series_id: &str,
-        seasons: &[catalog::GuideSeason],
-    ) -> catalog::Result<Vec<String>> {
-        catalog::Store::drop_unlisted_episodes(self, series_id, seasons).await
+        seasons: &[moss_catalog::GuideSeason],
+    ) -> moss_catalog::Result<Vec<String>> {
+        moss_catalog::Store::drop_unlisted_episodes(self, series_id, seasons).await
     }
 
     async fn regroup_episodes(
         &self,
         series_id: &str,
-        plan: &catalog::Regroup,
-        hook: Option<&dyn catalog::RegroupHook>,
-    ) -> catalog::Result<catalog::Regrouped> {
-        catalog::Store::regroup_episodes(self, series_id, plan, hook).await
+        plan: &moss_catalog::Regroup,
+        hook: Option<&dyn moss_catalog::RegroupHook>,
+    ) -> moss_catalog::Result<moss_catalog::Regrouped> {
+        moss_catalog::Store::regroup_episodes(self, series_id, plan, hook).await
     }
 
-    async fn episode_order(&self, series_id: &str) -> catalog::Result<String> {
-        catalog::Store::episode_order(self, series_id).await
+    async fn episode_order(&self, series_id: &str) -> moss_catalog::Result<String> {
+        moss_catalog::Store::episode_order(self, series_id).await
     }
 
-    async fn link_guide_episodes(&self, series_id: &str) -> catalog::Result<catalog::GuideLinks> {
-        catalog::Store::link_guide_episodes(self, series_id).await
+    async fn link_guide_episodes(
+        &self,
+        series_id: &str,
+    ) -> moss_catalog::Result<moss_catalog::GuideLinks> {
+        moss_catalog::Store::link_guide_episodes(self, series_id).await
     }
 
-    async fn delete_episodes_without_files(&self) -> catalog::Result<Vec<String>> {
-        catalog::Store::delete_episodes_without_files(self).await
+    async fn delete_episodes_without_files(&self) -> moss_catalog::Result<Vec<String>> {
+        moss_catalog::Store::delete_episodes_without_files(self).await
     }
 
-    async fn get_series(&self, id: &str) -> catalog::Result<Series> {
-        catalog::Store::get_series(self, id).await
+    async fn get_series(&self, id: &str) -> moss_catalog::Result<Series> {
+        moss_catalog::Store::get_series(self, id).await
     }
 
-    async fn list_series(&self, library_id: &str) -> catalog::Result<Vec<Series>> {
-        catalog::Store::list_series(self, library_id).await
+    async fn list_series(&self, library_id: &str) -> moss_catalog::Result<Vec<Series>> {
+        moss_catalog::Store::list_series(self, library_id).await
     }
 
     async fn apply_series_metadata(
         &self,
         series_id: &str,
         u: &SeriesUpdate,
-    ) -> catalog::Result<()> {
-        catalog::Store::apply_series_metadata(self, series_id, u).await
+    ) -> moss_catalog::Result<()> {
+        moss_catalog::Store::apply_series_metadata(self, series_id, u).await
     }
 
     async fn save_series_provider_data(
@@ -394,25 +423,27 @@ impl Store for catalog::Store {
         provider: &str,
         fetched_at: Timestamp,
         payload: &[u8],
-    ) -> catalog::Result<()> {
-        catalog::Store::save_series_provider_data(self, series_id, provider, fetched_at, payload)
-            .await
+    ) -> moss_catalog::Result<()> {
+        moss_catalog::Store::save_series_provider_data(
+            self, series_id, provider, fetched_at, payload,
+        )
+        .await
     }
 
-    async fn list_seasons(&self, series_id: &str) -> catalog::Result<Vec<Season>> {
-        catalog::Store::list_seasons(self, series_id).await
+    async fn list_seasons(&self, series_id: &str) -> moss_catalog::Result<Vec<Season>> {
+        moss_catalog::Store::list_seasons(self, series_id).await
     }
 
-    async fn list_episodes(&self, season_id: &str) -> catalog::Result<Vec<Episode>> {
-        catalog::Store::list_episodes(self, season_id).await
+    async fn list_episodes(&self, season_id: &str) -> moss_catalog::Result<Vec<Episode>> {
+        moss_catalog::Store::list_episodes(self, season_id).await
     }
 
     async fn apply_episode_metadata(
         &self,
         episode_id: &str,
         u: &EpisodeUpdate,
-    ) -> catalog::Result<()> {
-        catalog::Store::apply_episode_metadata(self, episode_id, u).await
+    ) -> moss_catalog::Result<()> {
+        moss_catalog::Store::apply_episode_metadata(self, episode_id, u).await
     }
 
     fn titles(&self) -> Option<&dyn TitleStore> {
@@ -425,9 +456,9 @@ impl Store for catalog::Store {
 }
 
 #[async_trait]
-impl TitleStore for catalog::Store {
-    async fn upsert_title_metadata(&self, t: &mut TitleMetadata) -> catalog::Result<()> {
-        catalog::Store::upsert_title_metadata(self, t).await
+impl TitleStore for moss_catalog::Store {
+    async fn upsert_title_metadata(&self, t: &mut TitleMetadata) -> moss_catalog::Result<()> {
+        moss_catalog::Store::upsert_title_metadata(self, t).await
     }
 
     async fn link_metadata(
@@ -436,16 +467,16 @@ impl TitleStore for catalog::Store {
         owner_id: &str,
         metadata_id: &str,
         ids: &[(&str, &str)],
-    ) -> catalog::Result<String> {
-        catalog::Store::link_metadata(self, owner_kind, owner_id, metadata_id, ids).await
+    ) -> moss_catalog::Result<String> {
+        moss_catalog::Store::link_metadata(self, owner_kind, owner_id, metadata_id, ids).await
     }
 
-    async fn get_title_metadata(&self, id: &str) -> catalog::Result<TitleMetadata> {
-        catalog::Store::get_title_metadata(self, id).await
+    async fn get_title_metadata(&self, id: &str) -> moss_catalog::Result<TitleMetadata> {
+        moss_catalog::Store::get_title_metadata(self, id).await
     }
 
-    async fn set_title_wanted(&self, id: &str, wanted: bool) -> catalog::Result<()> {
-        catalog::Store::set_title_wanted(self, id, wanted).await
+    async fn set_title_wanted(&self, id: &str, wanted: bool) -> moss_catalog::Result<()> {
+        moss_catalog::Store::set_title_wanted(self, id, wanted).await
     }
 
     async fn replace_title_guide(
@@ -453,29 +484,31 @@ impl TitleStore for catalog::Store {
         parent: &str,
         provider: &str,
         external_id: &str,
-        seasons: &[catalog::GuideSeason],
-    ) -> catalog::Result<catalog::GuideStored> {
-        catalog::Store::replace_title_guide(self, parent, provider, external_id, seasons).await
+        seasons: &[moss_catalog::GuideSeason],
+    ) -> moss_catalog::Result<moss_catalog::GuideStored> {
+        moss_catalog::Store::replace_title_guide(self, parent, provider, external_id, seasons).await
     }
 }
 
 #[async_trait]
-impl StaleStore for catalog::Store {
+impl StaleStore for moss_catalog::Store {
     async fn stale_titles(
         &self,
         before: Timestamp,
-    ) -> catalog::Result<(Vec<TitleLink>, Vec<String>)> {
-        catalog::Store::stale_titles(self, before).await
+    ) -> moss_catalog::Result<(Vec<TitleLink>, Vec<String>)> {
+        moss_catalog::Store::stale_titles(self, before).await
     }
 
     async fn delete_title_metadata(
         &self,
         ids: &[String],
-    ) -> catalog::Result<catalog::titles_store::DeletedTitles> {
-        catalog::Store::delete_title_metadata(self, ids).await
+    ) -> moss_catalog::Result<moss_catalog::titles_store::DeletedTitles> {
+        moss_catalog::Store::delete_title_metadata(self, ids).await
     }
 
-    async fn cache_titles(&self) -> catalog::Result<Vec<catalog::titles_store::CachedTitle>> {
-        catalog::Store::cache_titles(self).await
+    async fn cache_titles(
+        &self,
+    ) -> moss_catalog::Result<Vec<moss_catalog::titles_store::CachedTitle>> {
+        moss_catalog::Store::cache_titles(self).await
     }
 }

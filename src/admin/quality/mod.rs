@@ -335,7 +335,7 @@ async fn create_profile(
 ) -> Result<Response, Failure> {
     let profile = read_profile(request).await?;
     h.check_scores(&profile).await?;
-    let id = crate::catalog::new_id();
+    let id = moss_catalog::new_id();
     let stored = h
         .store
         .create_profile(&id, &profile, Timestamp::now())

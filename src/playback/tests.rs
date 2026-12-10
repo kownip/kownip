@@ -4,7 +4,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
-use crate::catalog::{Episode, Library, Season, Series, KIND_SHOWS};
+use moss_catalog::{Episode, Library, Season, Series, KIND_SHOWS};
 use moss_platform::db::dbtest;
 
 fn season_number_name(season: i64, number: i64) -> String {
@@ -62,7 +62,7 @@ async fn new_show_store() -> ShowStore {
                 ..Episode::default()
             };
             store.save_episode(&mut episode).await.expect("episode");
-            crate::catalog::tests::episode_file(
+            moss_catalog::testing::episode_file(
                 &store,
                 &library,
                 &episode,

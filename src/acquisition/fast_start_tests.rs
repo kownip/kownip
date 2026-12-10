@@ -15,13 +15,13 @@ use tokio_util::sync::CancellationToken;
 use super::fast_start::*;
 use crate::acquisition::clients::model::{ClientSettings, FastStartFields};
 use crate::acquisition::clients::store::Store as ClientStore;
-use crate::catalog::{
-    Episode, Library, Movie, Season, Series, VideoFile, KIND_MOVIES, KIND_SHOWS, OWNER_EPISODE,
-    OWNER_MOVIE,
-};
 use crate::download::engine_usenet::{self, Server};
 use crate::download::fast_start::{Settings, Store as FastStore};
 use crate::playback::progress::{self, Entry, Thresholds};
+use moss_catalog::{
+    Episode, Library, Movie, Season, Series, VideoFile, KIND_MOVIES, KIND_SHOWS, OWNER_EPISODE,
+    OWNER_MOVIE,
+};
 use moss_platform::db::dbtest;
 use moss_platform::secrets::Secret;
 use moss_platform::tasks::{self as sched, Scheduler, TaskState};
@@ -53,7 +53,7 @@ struct Env {
     ep2: Item,
     /// The show of `ep1` and `ep2`.
     series: String,
-    catalog: Arc<crate::catalog::Store>,
+    catalog: Arc<moss_catalog::Store>,
     wake: Arc<tokio::sync::Notify>,
     /// The provider of the client.
     server: Server,
@@ -160,7 +160,7 @@ async fn env(prefix: &str, fast_start: FastStartFields) -> Env {
         .unwrap();
     let server = Server::of(&settings.connection(&secret));
 
-    let catalog = Arc::new(crate::catalog::Store::new(db.db().clone()));
+    let catalog = Arc::new(moss_catalog::Store::new(db.db().clone()));
     let root = tempfile::tempdir().unwrap();
     let mut movies = Library {
         name: "Films".into(),
@@ -538,7 +538,7 @@ async fn the_sweep_keeps_live_layouts_and_skips_on_an_error() {
     // A marker that cannot be read: nothing is dropped.
     let rel = format!("D/a{}", stream::MARKER_EXTENSION);
     let mut broken = file(&e.movies, OWNER_MOVIE, &e.movie_c.0, &rel, b"not json");
-    crate::catalog::Store::new(e.db.db().clone())
+    moss_catalog::Store::new(e.db.db().clone())
         .save_video_file(&mut broken, &mut [])
         .await
         .unwrap();

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use tokio_util::sync::CancellationToken;
 
-use crate::catalog::Library;
+use moss_catalog::Library;
 use moss_platform::schedule::{library_due, ServerZone};
 use moss_platform::timestamp::{Duration, Timestamp, SECOND};
 
@@ -17,28 +17,28 @@ pub const DEFAULT_TICK: Duration = Duration(30 * SECOND.0);
 #[async_trait::async_trait]
 pub trait LibraryLister: Send + Sync {
     /// Every library.
-    async fn list_libraries(&self) -> crate::catalog::Result<Vec<Library>>;
+    async fn list_libraries(&self) -> moss_catalog::Result<Vec<Library>>;
 }
 
 /// Starts a timed scan of one library.
 #[async_trait::async_trait]
 pub trait TimedStarter: Send + Sync {
     /// Whether a scan was started.
-    async fn start_timed(&self, library_id: &str) -> crate::catalog::Result<bool>;
+    async fn start_timed(&self, library_id: &str) -> moss_catalog::Result<bool>;
 }
 
 // The app composition wires the catalog and the scan starter straight in,
 // as Go's `scan.NewTimer(store, scans, logger)` took them.
 #[async_trait::async_trait]
-impl LibraryLister for crate::catalog::Store {
-    async fn list_libraries(&self) -> crate::catalog::Result<Vec<Library>> {
-        crate::catalog::Store::list_libraries(self).await
+impl LibraryLister for moss_catalog::Store {
+    async fn list_libraries(&self) -> moss_catalog::Result<Vec<Library>> {
+        moss_catalog::Store::list_libraries(self).await
     }
 }
 
 #[async_trait::async_trait]
 impl TimedStarter for super::tasks::Starter {
-    async fn start_timed(&self, library_id: &str) -> crate::catalog::Result<bool> {
+    async fn start_timed(&self, library_id: &str) -> moss_catalog::Result<bool> {
         super::tasks::Starter::start_timed(self, library_id).await
     }
 }

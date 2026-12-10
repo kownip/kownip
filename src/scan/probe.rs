@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use tokio_util::sync::CancellationToken;
 
 use super::Scanner;
-use crate::catalog::{self, VideoFile};
+use moss_catalog::VideoFile;
 use moss_platform::tasks::{NewTask, Task, TaskFailure};
 use moss_vodengine::storage::stream::Unavailable;
 
@@ -60,7 +60,7 @@ pub(crate) async fn probe(
     };
     let file = match scanner.store.get_video_file(&payload.file_id).await {
         Ok(file) => file,
-        Err(catalog::Error::NotFound) => return Ok(()),
+        Err(moss_catalog::Error::NotFound) => return Ok(()),
         Err(e) => return Err(TaskFailure::plain(format!("probe: {e}"))),
     };
     if file.removed()
@@ -130,17 +130,17 @@ const FAILURE_MEMORY: std::time::Duration = std::time::Duration::from_secs(10 * 
 
 /// Probes one file right away and returns the saved row. It skips the queue,
 /// for a person who asked to play a file the scan has not reached yet.
-pub async fn probe_now(scanner: &Scanner, file_id: &str) -> catalog::Result<VideoFile> {
+pub async fn probe_now(scanner: &Scanner, file_id: &str) -> moss_catalog::Result<VideoFile> {
     let file = scanner
         .store
         .get_video_file(file_id)
         .await
         .map_err(|e| match e {
-            catalog::Error::NotFound => catalog::Error::NotFound,
-            other => catalog::Error::Message(format!("probe: {other}")),
+            moss_catalog::Error::NotFound => moss_catalog::Error::NotFound,
+            other => moss_catalog::Error::Message(format!("probe: {other}")),
         })?;
     if file.removed() {
-        return Err(catalog::Error::Message(
+        return Err(moss_catalog::Error::Message(
             "probe: catalog: not found".to_string(),
         ));
     }
@@ -151,15 +151,15 @@ pub async fn probe_now(scanner: &Scanner, file_id: &str) -> catalog::Result<Vide
     // new attempt.
     let key = format!("{}@{}", file.id, file.version);
     if let Some(failure) = scanner.flights.failure(&key) {
-        return Err(catalog::Error::Message(failure.message().to_string()));
+        return Err(moss_catalog::Error::Message(failure.message().to_string()));
     }
     // The playback start gives up by dropping this future; the flight's
     // guard then cancels the probe if nobody else waits for it.
     join_probe(scanner, file, &CancellationToken::new(), true)
         .await
         .map_err(|e| match e {
-            ProbeError::Unavailable(u, _) => catalog::Error::SourceUnavailable(u),
-            other => catalog::Error::Message(other.message().to_string()),
+            ProbeError::Unavailable(u, _) => moss_catalog::Error::SourceUnavailable(u),
+            other => moss_catalog::Error::Message(other.message().to_string()),
         })
 }
 
@@ -439,7 +439,7 @@ fn cancelled() -> ProbeError {
 /// What a flight needs from the scanner, owned so the probe can run in its
 /// own task.
 struct Parts {
-    store: Arc<catalog::Store>,
+    store: Arc<moss_catalog::Store>,
     engine: Arc<dyn moss_vodengine::Engine>,
     now: Arc<dyn Fn() -> moss_platform::timestamp::Timestamp + Send + Sync>,
 }
@@ -494,7 +494,7 @@ async fn probe_and_save(
         .map_err(|e| ProbeError::BadMediaInfo(format!("probe: media info does not encode: {e}")))?;
     let current = match scanner.store.get_video_file(&file.id).await {
         Ok(current) => current,
-        Err(catalog::Error::NotFound) => return Ok(VideoFile::default()),
+        Err(moss_catalog::Error::NotFound) => return Ok(VideoFile::default()),
         Err(e) => return Err(ProbeError::Other(format!("probe: {e}"))),
     };
     if current.version != file.version {

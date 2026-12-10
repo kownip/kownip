@@ -92,7 +92,7 @@ pub(super) async fn create_format(
     request: Request,
 ) -> Result<Response, Failure> {
     let format = read_format(request).await?;
-    let id = crate::catalog::new_id();
+    let id = moss_catalog::new_id();
     let stored = h
         .store
         .create_format(&id, &format, Timestamp::now())

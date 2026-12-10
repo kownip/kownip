@@ -17,11 +17,11 @@ use axum::response::Response;
 use http::StatusCode;
 
 use super::{internal, Error, Props, Resource, Root};
-use crate::catalog::{self, Store};
 use crate::export::bytes::{self, text_page, Disposition};
 use crate::export::keys::Holder;
 use crate::export::tree;
 use crate::playback::mediabytes::Counter;
+use moss_catalog::Store;
 use moss_platform::identity;
 use moss_vodengine::storage::stream::Opener;
 
@@ -114,7 +114,7 @@ impl Root for Library {
         let method = request.method().clone();
         let file = match self.store.get_video_file(id).await {
             Ok(file) if !file.removed() => file,
-            Ok(_) | Err(catalog::Error::NotFound) => {
+            Ok(_) | Err(moss_catalog::Error::NotFound) => {
                 return text_page(StatusCode::NOT_FOUND, &method)
             }
             Err(e) => return internal("look the file up", &e, &method),
@@ -127,7 +127,7 @@ impl Root for Library {
         }
         let library = match self.store.get_library(&file.library_id).await {
             Ok(library) => library,
-            Err(catalog::Error::NotFound) => return text_page(StatusCode::NOT_FOUND, &method),
+            Err(moss_catalog::Error::NotFound) => return text_page(StatusCode::NOT_FOUND, &method),
             Err(e) => return internal("look the library up", &e, &method),
         };
         let response = bytes::serve(

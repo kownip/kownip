@@ -4,7 +4,6 @@
 use http::Method;
 use serde_json::{json, Value};
 
-use crate::catalog;
 use moss_platform::timestamp::Timestamp;
 
 use super::app_tests::{new_env, strs, Env};
@@ -21,18 +20,18 @@ pub(crate) struct Fixture {
 
 pub(crate) async fn fixture(env: &Env) -> Fixture {
     let store = &env.app.store;
-    let movie_lib = env.create_library("Films", catalog::KIND_MOVIES).await;
-    let show_lib = env.create_library("Shows", catalog::KIND_SHOWS).await;
+    let movie_lib = env.create_library("Films", moss_catalog::KIND_MOVIES).await;
+    let show_lib = env.create_library("Shows", moss_catalog::KIND_SHOWS).await;
 
-    let mut movie = catalog::Movie {
+    let mut movie = moss_catalog::Movie {
         library_id: movie_lib.clone(),
         title: "Heat".to_string(),
         sort_title: "heat".to_string(),
-        ..catalog::Movie::default()
+        ..moss_catalog::Movie::default()
     };
     store.create_movie(&mut movie).await.expect("movie");
-    let mut file = catalog::VideoFile {
-        owner_kind: catalog::OWNER_MOVIE.to_string(),
+    let mut file = moss_catalog::VideoFile {
+        owner_kind: moss_catalog::OWNER_MOVIE.to_string(),
         owner_id: movie.id.clone(),
         library_id: movie_lib.clone(),
         rel_path: "heat.mkv".to_string(),
@@ -40,36 +39,36 @@ pub(crate) async fn fixture(env: &Env) -> Fixture {
         mtime: Timestamp(1_000),
         version: "v1".to_string(),
         probed_at: Timestamp(2_000),
-        ..catalog::VideoFile::default()
+        ..moss_catalog::VideoFile::default()
     };
     store
         .save_video_file(&mut file, &mut [])
         .await
         .expect("file");
 
-    let mut series = catalog::Series {
+    let mut series = moss_catalog::Series {
         library_id: show_lib.clone(),
         title: "Show".to_string(),
         sort_title: "show".to_string(),
-        ..catalog::Series::default()
+        ..moss_catalog::Series::default()
     };
     store.create_series(&mut series).await.expect("series");
-    let mut season = catalog::Season {
+    let mut season = moss_catalog::Season {
         series_id: series.id.clone(),
         number: 1,
-        ..catalog::Season::default()
+        ..moss_catalog::Season::default()
     };
     store.create_season(&mut season).await.expect("season");
-    let mut episode = catalog::Episode {
+    let mut episode = moss_catalog::Episode {
         series_id: series.id.clone(),
         season_id: season.id.clone(),
         number: 1,
         title: "Pilot".to_string(),
-        ..catalog::Episode::default()
+        ..moss_catalog::Episode::default()
     };
     store.save_episode(&mut episode).await.expect("episode");
-    let mut episode_file = catalog::VideoFile {
-        owner_kind: catalog::OWNER_EPISODE.to_string(),
+    let mut episode_file = moss_catalog::VideoFile {
+        owner_kind: moss_catalog::OWNER_EPISODE.to_string(),
         owner_id: episode.id.clone(),
         library_id: show_lib.clone(),
         rel_path: "s01e01.mkv".to_string(),
@@ -77,7 +76,7 @@ pub(crate) async fn fixture(env: &Env) -> Fixture {
         mtime: Timestamp(1_000),
         version: "v1".to_string(),
         probed_at: Timestamp(2_000),
-        ..catalog::VideoFile::default()
+        ..moss_catalog::VideoFile::default()
     };
     store
         .save_video_file(&mut episode_file, &mut [])
@@ -89,24 +88,24 @@ pub(crate) async fn fixture(env: &Env) -> Fixture {
     std::fs::write(images.join("p.jpg"), b"jpeg").expect("image");
     store
         .replace_images(
-            catalog::OWNER_MOVIE,
+            moss_catalog::OWNER_MOVIE,
             &movie.id,
-            catalog::IMAGE_POSTER,
-            &[catalog::Image {
+            moss_catalog::IMAGE_POSTER,
+            &[moss_catalog::Image {
                 file_path: "img/p.jpg".to_string(),
-                ..catalog::Image::default()
+                ..moss_catalog::Image::default()
             }],
         )
         .await
         .expect("movie image");
     store
         .replace_images(
-            catalog::OWNER_EPISODE,
+            moss_catalog::OWNER_EPISODE,
             &episode.id,
-            catalog::IMAGE_THUMB,
-            &[catalog::Image {
+            moss_catalog::IMAGE_THUMB,
+            &[moss_catalog::Image {
                 file_path: "img/p.jpg".to_string(),
-                ..catalog::Image::default()
+                ..moss_catalog::Image::default()
             }],
         )
         .await
@@ -485,16 +484,20 @@ fn keep(body: &Value, key: &str) -> Vec<String> {
 /// `TestTitleListsExposeMetadataIDWithinLibraryAccess`.
 #[tokio::test]
 async fn title_lists_expose_metadata_id_within_library_access() {
-    use crate::catalog::{TitleMetadata, OWNER_SERIES};
     use http::Method;
+    use moss_catalog::{TitleMetadata, OWNER_SERIES};
 
-    for kind in [crate::catalog::TITLE_MOVIE, crate::catalog::TITLE_SERIES] {
+    for kind in [moss_catalog::TITLE_MOVIE, moss_catalog::TITLE_SERIES] {
         let mut env = new_env().await;
         let f = fixture(&env).await;
-        let (library, item, owner) = if kind == crate::catalog::TITLE_SERIES {
+        let (library, item, owner) = if kind == moss_catalog::TITLE_SERIES {
             (f.show_lib.clone(), f.series.clone(), OWNER_SERIES)
         } else {
-            (f.movie_lib.clone(), f.movie.clone(), catalog::OWNER_MOVIE)
+            (
+                f.movie_lib.clone(),
+                f.movie.clone(),
+                moss_catalog::OWNER_MOVIE,
+            )
         };
         let path = format!("/api/v1/libraries/{library}/titles");
         let viewer = env.sign_in("viewer", false).await;
@@ -583,10 +586,10 @@ async fn image_usage_counts_known_bytes() {
     env.app
         .store
         .replace_images(
-            catalog::OWNER_EPISODE,
+            moss_catalog::OWNER_EPISODE,
             &f.episode,
-            catalog::IMAGE_STILL,
-            &[catalog::Image {
+            moss_catalog::IMAGE_STILL,
+            &[moss_catalog::Image {
                 file_path: "still.jpg".into(),
                 size_bytes: Some(123),
                 ..Default::default()

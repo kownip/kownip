@@ -1,7 +1,7 @@
 //! Moving a series' episode rows when its episode order or its seasons
 //! layout changes (`Store::regroup_episodes`).
 
-use crate::catalog::*;
+use crate::*;
 
 use super::{episode, episode_file, insert_watch_progress, season, series, show_library, store};
 

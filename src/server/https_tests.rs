@@ -362,9 +362,7 @@ async fn a_slow_stream_does_not_hold_up_the_others() {
 
 /// A room of the admin.
 async fn room(env: &Env) -> String {
-    let library = env
-        .create_library("Films", crate::catalog::KIND_MOVIES)
-        .await;
+    let library = env.create_library("Films", moss_catalog::KIND_MOVIES).await;
     let heat = movie(env, &library, "Heat").await;
     let body = Some(json!({"item_id": heat}));
     let (status, made, _) = env.call(Method::POST, "/api/v1/lounges", body).await;

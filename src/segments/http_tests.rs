@@ -78,7 +78,7 @@ async fn admin_routes_edit_lock_and_scope() {
 
     let mut mux = api::Mux::new();
     Arc::new(Handler::new(db.db().clone(), None)).routes(&mut mux);
-    let router = crate::catalog::tests::with_users(mux.router());
+    let router = moss_catalog::testing::with_users(mux.router());
     let r = &router;
 
     // Admins only.

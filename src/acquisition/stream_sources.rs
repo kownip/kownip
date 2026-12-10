@@ -22,8 +22,8 @@ use serde::Serialize;
 
 use crate::acquisition::clients::model::ClientSettings;
 use crate::acquisition::clients::store::Stored;
-use crate::catalog::{OWNER_EPISODE, OWNER_MOVIE};
 use crate::download::{engine_usenet, ClientKind};
+use moss_catalog::{OWNER_EPISODE, OWNER_MOVIE};
 use moss_platform::db::{self, Db};
 use moss_vodengine::storage::stream::{self, Marker};
 use moss_vodengine::storage::stream_sources::{kind, source_key};

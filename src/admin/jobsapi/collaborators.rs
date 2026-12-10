@@ -11,9 +11,9 @@ use super::files::FailedProbe;
 use super::{
     JobFuture, JobResults, Libraries, MetadataStarter, Probes, ScanStarter, TitleLinkRef, Titles,
 };
-use crate::catalog::{self, Library, Store, VideoFile};
 use crate::metadata::{self, Tasks};
 use crate::scan::{self, Starter};
+use moss_catalog::{Library, Store, VideoFile};
 use moss_platform::tasks::{self, Job, Priority, RawJson, TaskState};
 
 #[async_trait::async_trait]
@@ -22,11 +22,14 @@ impl ScanStarter for Starter {
         &'a self,
         library_id: &'a str,
         created_by: &'a str,
-    ) -> JobFuture<'a, catalog::Result<(Job, bool)>> {
+    ) -> JobFuture<'a, moss_catalog::Result<(Job, bool)>> {
         Box::pin(async move { Starter::start(self, library_id, created_by).await })
     }
 
-    fn latest<'a>(&'a self, library_id: &'a str) -> JobFuture<'a, catalog::Result<Option<Job>>> {
+    fn latest<'a>(
+        &'a self,
+        library_id: &'a str,
+    ) -> JobFuture<'a, moss_catalog::Result<Option<Job>>> {
         Box::pin(async move { Starter::latest(self, library_id).await })
     }
 }
@@ -38,7 +41,7 @@ impl MetadataStarter for Tasks {
         library_id: &'a str,
         priority: Priority,
         created_by: &'a str,
-    ) -> JobFuture<'a, catalog::Result<(Job, bool)>> {
+    ) -> JobFuture<'a, moss_catalog::Result<(Job, bool)>> {
         Box::pin(async move {
             Tasks::start_library(self, library_id, priority, created_by)
                 .await
@@ -50,7 +53,8 @@ impl MetadataStarter for Tasks {
         &'a self,
         kind: &'a str,
         id: &'a str,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = catalog::Result<()>> + Send + 'a>> {
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = moss_catalog::Result<()>> + Send + 'a>>
+    {
         Box::pin(async move {
             Tasks::refresh_title(
                 self,
@@ -67,7 +71,7 @@ impl MetadataStarter for Tasks {
     fn latest_library<'a>(
         &'a self,
         library_id: &'a str,
-    ) -> JobFuture<'a, catalog::Result<Option<Job>>> {
+    ) -> JobFuture<'a, moss_catalog::Result<Option<Job>>> {
         Box::pin(async move {
             Tasks::latest_library(self, library_id)
                 .await
@@ -76,11 +80,11 @@ impl MetadataStarter for Tasks {
     }
 }
 
-fn to_catalog(error: metadata::Error) -> catalog::Error {
+fn to_catalog(error: metadata::Error) -> moss_catalog::Error {
     if error.is_not_found() {
-        return catalog::Error::NotFound;
+        return moss_catalog::Error::NotFound;
     }
-    catalog::Error::Message(error.to_string())
+    moss_catalog::Error::Message(error.to_string())
 }
 
 #[async_trait::async_trait]
@@ -88,7 +92,8 @@ impl Titles for Store {
     fn title_exists<'a>(
         &'a self,
         id: &'a str,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = catalog::Result<()>> + Send + 'a>> {
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = moss_catalog::Result<()>> + Send + 'a>>
+    {
         Box::pin(async move { self.get_title_metadata(id).await.map(|_| ()) })
     }
 
@@ -96,7 +101,7 @@ impl Titles for Store {
         &'a self,
         id: &'a str,
     ) -> std::pin::Pin<
-        Box<dyn std::future::Future<Output = catalog::Result<Vec<TitleLinkRef>>> + Send + 'a>,
+        Box<dyn std::future::Future<Output = moss_catalog::Result<Vec<TitleLinkRef>>> + Send + 'a>,
     > {
         Box::pin(async move {
             Ok(self
@@ -114,11 +119,11 @@ impl Titles for Store {
 
 #[async_trait::async_trait]
 impl Libraries for Store {
-    fn get_library<'a>(&'a self, id: &'a str) -> JobFuture<'a, catalog::Result<Library>> {
+    fn get_library<'a>(&'a self, id: &'a str) -> JobFuture<'a, moss_catalog::Result<Library>> {
         Box::pin(async move { Store::get_library(self, id).await })
     }
 
-    fn get_video_file<'a>(&'a self, id: &'a str) -> JobFuture<'a, catalog::Result<VideoFile>> {
+    fn get_video_file<'a>(&'a self, id: &'a str) -> JobFuture<'a, moss_catalog::Result<VideoFile>> {
         Box::pin(async move { Store::get_video_file(self, id).await })
     }
 
@@ -127,7 +132,7 @@ impl Libraries for Store {
         library_id: &'a str,
         after: &'a str,
         limit: i64,
-    ) -> JobFuture<'a, catalog::Result<(Vec<VideoFile>, i64)>> {
+    ) -> JobFuture<'a, moss_catalog::Result<(Vec<VideoFile>, i64)>> {
         Box::pin(async move { Store::unprobed_files(self, library_id, after, limit).await })
     }
 }
@@ -148,7 +153,7 @@ impl ScanProbes {
 impl Probes for ScanProbes {
     fn failed_probes<'a>(
         &'a self,
-    ) -> JobFuture<'a, Result<BTreeMap<String, FailedProbe>, catalog::Error>> {
+    ) -> JobFuture<'a, Result<BTreeMap<String, FailedProbe>, moss_catalog::Error>> {
         Box::pin(async move {
             let failed = scan::failed_probes(&self.store).await?;
             Ok(failed

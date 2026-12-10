@@ -73,9 +73,9 @@ pub struct Deps {
     /// The preferences handler.
     pub preferences: Arc<preferences::Handler>,
     /// The catalog store.
-    pub catalog: Option<Arc<crate::catalog::Store>>,
+    pub catalog: Option<Arc<moss_catalog::Store>>,
     /// Background downloads for missing stills.
-    pub still_fetcher: Option<Arc<dyn crate::catalog::StillFetcher>>,
+    pub still_fetcher: Option<Arc<dyn moss_catalog::StillFetcher>>,
     /// The task scheduler; when set, the job, task and queue routes are served.
     pub scheduler: Option<Arc<moss_platform::tasks::Scheduler>>,
     /// The metadata tasks; when set, the metadata refresh routes are served.
@@ -158,9 +158,9 @@ pub struct Deps {
     /// Mounts the role and library-grant administration routes.
     pub accessadmin: bool,
     /// The scan/metadata busy check a library delete goes through.
-    pub libraries_busy: Option<Arc<dyn crate::catalog::libraries::Busy>>,
+    pub libraries_busy: Option<Arc<dyn moss_catalog::libraries::Busy>>,
     /// Drops vod's cache for a deleted file.
-    pub libraries_invalidator: Option<Arc<dyn crate::catalog::libraries::Invalidator>>,
+    pub libraries_invalidator: Option<Arc<dyn moss_catalog::libraries::Invalidator>>,
     /// The scan interval a library created without one gets.
     pub library_scan_schedule: Option<Arc<dyn Fn() -> String + Send + Sync>>,
     /// The stored log and the report; when set, the admin log and
@@ -329,7 +329,7 @@ impl Server {
         let signin_art = deps
             .catalog
             .clone()
-            .map(|store| Arc::new(crate::catalog::signin_art::SigninArt::new(store)));
+            .map(|store| Arc::new(moss_catalog::signin_art::SigninArt::new(store)));
         let info = ServerInfo {
             name: Arc::clone(&deps.server_name),
             version: deps.version.clone(),
@@ -342,7 +342,7 @@ impl Server {
         if let (Some(art), Some(store)) = (signin_art, deps.catalog.clone()) {
             let posters = SigninPosters {
                 art,
-                browse: crate::catalog::browse::Handler::new(store, &deps.data_dir),
+                browse: moss_catalog::browse::Handler::new(store, &deps.data_dir),
                 signin: Arc::clone(&deps.signin),
             };
             api::routes(&mut mux, Arc::new(posters)).add(
@@ -399,17 +399,17 @@ impl Server {
         // The catalog, browse, collections and libraries routes.
         if let Some(store) = deps.catalog.clone() {
             let access = deps.access.clone().map(|a| a as Arc<dyn identity::Access>);
-            crate::catalog::routes_with(
+            moss_catalog::routes_with(
                 &mut mux,
                 store,
                 access,
                 &deps.data_dir,
-                crate::catalog::RouteOptions {
+                moss_catalog::RouteOptions {
                     still_fetcher: deps.still_fetcher.clone(),
                     busy: deps.libraries_busy.clone(),
                     invalidator: deps.libraries_invalidator.clone(),
                     lounges: deps.lounges.clone().map(|lounges| {
-                        Arc::new(lounges) as Arc<dyn crate::catalog::libraries::Lounges>
+                        Arc::new(lounges) as Arc<dyn moss_catalog::libraries::Lounges>
                     }),
                     default_scan_schedule: deps.library_scan_schedule.clone(),
                 },
@@ -494,7 +494,7 @@ impl Server {
         // --- the admin portal -------------------------------------------
         crate::admin::images::routes(
             &mut mux,
-            Arc::new(crate::catalog::Store::new(deps.db.clone())),
+            Arc::new(moss_catalog::Store::new(deps.db.clone())),
         );
         if let Some(settings) = deps.settings.clone() {
             crate::admin::settings::http::Handler::new(settings)
@@ -506,7 +506,7 @@ impl Server {
             crate::admin::metricshistory::http::Handler::new(history).routes(&mut mux);
         }
         if deps.fs {
-            crate::catalog::fs::http::Handler::new().routes(&mut mux);
+            moss_catalog::fs::http::Handler::new().routes(&mut mux);
         }
         crate::admin::quality::Handler::new(crate::acquisition::quality::Store::new(
             deps.db.clone(),
@@ -540,7 +540,7 @@ impl Server {
             let mut handler = crate::acquisition::http::Handler::new(requests)
                 .with_permissions(moss_accounts::permissions::Store::new(deps.db.clone()));
             if let Some(store) = deps.catalog.clone() {
-                handler = handler.with_images(Arc::new(crate::catalog::browse::Handler::new(
+                handler = handler.with_images(Arc::new(moss_catalog::browse::Handler::new(
                     store,
                     &deps.data_dir,
                 )));
@@ -1081,12 +1081,12 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         Arc::new(move || app.library_scan_schedule_default())
             as Arc<dyn Fn() -> String + Send + Sync>
     };
-    let invalidator: Arc<dyn crate::catalog::libraries::Invalidator> =
+    let invalidator: Arc<dyn moss_catalog::libraries::Invalidator> =
         Arc::new(crate::app::EngineInvalidator {
             engine: Arc::clone(&app.engine),
         });
-    let busy: Arc<dyn crate::catalog::libraries::Busy> =
-        Arc::clone(app) as Arc<dyn crate::catalog::libraries::Busy>;
+    let busy: Arc<dyn moss_catalog::libraries::Busy> =
+        Arc::clone(app) as Arc<dyn moss_catalog::libraries::Busy>;
 
     let diagnostics = Arc::new(
         crate::admin::diagnostics::Diagnostics::new(
@@ -1119,7 +1119,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
             (*app.preferences).clone(),
         )),
         catalog: Some(Arc::clone(&app.store)),
-        still_fetcher: Some(Arc::clone(&app.still_fetcher) as Arc<dyn crate::catalog::StillFetcher>),
+        still_fetcher: Some(Arc::clone(&app.still_fetcher) as Arc<dyn moss_catalog::StillFetcher>),
         scheduler: Some(Arc::clone(&app.tasks)),
         metadata: Some(Arc::clone(&app.metadata)),
         search: Some(search),
@@ -1431,7 +1431,7 @@ struct ServerInfo {
     version: String,
     signin: Arc<moss_accounts::signin::SignIn>,
     external: Arc<moss_accounts::external::Service>,
-    art: Option<Arc<crate::catalog::signin_art::SigninArt>>,
+    art: Option<Arc<moss_catalog::signin_art::SigninArt>>,
     attributions: Vec<String>,
 }
 
@@ -1466,7 +1466,7 @@ struct SigninProviderBody {
 async fn signin_info(
     signin: &moss_accounts::signin::SignIn,
     external: &moss_accounts::external::Service,
-    art: Option<&crate::catalog::signin_art::SigninArt>,
+    art: Option<&moss_catalog::signin_art::SigninArt>,
 ) -> SigninInfoBody {
     use moss_platform::config::SigninArtwork;
     let mut artwork = SigninArtwork::Forest;
@@ -1517,8 +1517,8 @@ async fn server_info(State(info): State<Arc<ServerInfo>>) -> Response {
 
 /// What the sign-in posters are served from.
 struct SigninPosters {
-    art: Arc<crate::catalog::signin_art::SigninArt>,
-    browse: crate::catalog::browse::Handler,
+    art: Arc<moss_catalog::signin_art::SigninArt>,
+    browse: moss_catalog::browse::Handler,
     signin: Arc<moss_accounts::signin::SignIn>,
 }
 
@@ -1552,8 +1552,8 @@ async fn signin_poster(
     }
     let (kind, id) = pick.owners.get(slot).ok_or_else(not_found)?;
     let kind = match kind.as_str() {
-        "movie" => crate::catalog::OWNER_MOVIE,
-        "series" => crate::catalog::OWNER_SERIES,
+        "movie" => moss_catalog::OWNER_MOVIE,
+        "series" => moss_catalog::OWNER_SERIES,
         _ => return Err(not_found()),
     };
     posters
@@ -1823,7 +1823,7 @@ fn dashboard_sources(
             Box::pin(async move { store.library_counts().await.map_err(|e| e.to_string()) })
                 as dashboard::http::BoxFuture<
                     'static,
-                    std::result::Result<Vec<crate::catalog::LibraryCounts>, String>,
+                    std::result::Result<Vec<moss_catalog::LibraryCounts>, String>,
                 >
         }) as dashboard::http::CountsFn
     });
@@ -1879,7 +1879,7 @@ fn dashboard_sources(
             Box::pin(async move { store.list_libraries().await.map_err(|e| e.to_string()) })
                 as dashboard::http::BoxFuture<
                     'static,
-                    std::result::Result<Vec<crate::catalog::Library>, String>,
+                    std::result::Result<Vec<moss_catalog::Library>, String>,
                 >
         }) as dashboard::http::LibrariesFn
     });

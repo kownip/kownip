@@ -161,26 +161,26 @@ fn entries_skip_removed_files_and_keep_the_recorded_size() {
 /// library id and a movie id to own files.
 async fn catalog_fixture() -> (
     moss_platform::db::dbtest::TestDb,
-    crate::catalog::Store,
+    moss_catalog::Store,
     String,
     String,
 ) {
-    use crate::catalog::{self, Store};
+    use moss_catalog::Store;
 
     let db = moss_platform::db::dbtest::open_test_db().await;
     let store = Store::new(db.db().clone());
-    let mut lib = catalog::Library {
+    let mut lib = moss_catalog::Library {
         name: "Films".to_string(),
-        kind: catalog::KIND_MOVIES.to_string(),
+        kind: moss_catalog::KIND_MOVIES.to_string(),
         root_path: "/nowhere/films".to_string(),
-        ..catalog::Library::default()
+        ..moss_catalog::Library::default()
     };
     store.create_library(&mut lib).await.expect("library");
-    let mut movie = catalog::Movie {
+    let mut movie = moss_catalog::Movie {
         library_id: lib.id.clone(),
         title: "Heat".to_string(),
         sort_title: "heat".to_string(),
-        ..catalog::Movie::default()
+        ..moss_catalog::Movie::default()
     };
     store.create_movie(&mut movie).await.expect("movie");
     (db, store, lib.id, movie.id)
@@ -188,21 +188,21 @@ async fn catalog_fixture() -> (
 
 /// Saves a live file at `rel` with time `mtime`; returns its id.
 async fn save(
-    store: &crate::catalog::Store,
+    store: &moss_catalog::Store,
     lib: &str,
     movie: &str,
     rel: &str,
     mtime: i64,
 ) -> String {
-    let mut file = crate::catalog::VideoFile {
-        owner_kind: crate::catalog::OWNER_MOVIE.to_string(),
+    let mut file = moss_catalog::VideoFile {
+        owner_kind: moss_catalog::OWNER_MOVIE.to_string(),
         owner_id: movie.to_string(),
         library_id: lib.to_string(),
         rel_path: rel.to_string(),
         size: 7,
         mtime: Timestamp(mtime),
         version: format!("v-{rel}"),
-        ..crate::catalog::VideoFile::default()
+        ..moss_catalog::VideoFile::default()
     };
     store
         .save_video_file(&mut file, &mut [])
@@ -258,11 +258,11 @@ async fn load_reads_the_catalog_and_the_marker_names() {
 #[tokio::test]
 async fn a_folder_reads_only_the_rows_under_it() {
     let (db, store, lib, movie) = catalog_fixture().await;
-    let mut other = crate::catalog::Library {
+    let mut other = moss_catalog::Library {
         name: "Other".to_string(),
-        kind: crate::catalog::KIND_MOVIES.to_string(),
+        kind: moss_catalog::KIND_MOVIES.to_string(),
         root_path: "/nowhere/other".to_string(),
-        ..crate::catalog::Library::default()
+        ..moss_catalog::Library::default()
     };
     store.create_library(&mut other).await.expect("library");
     let top = save(&store, &lib, &movie, "Top.mkv", 1_000).await;
@@ -278,13 +278,13 @@ async fn a_folder_reads_only_the_rows_under_it() {
         .mark_file_removed(&gone, Timestamp(10_000))
         .await
         .expect("remove");
-    let mut elsewhere = crate::catalog::VideoFile {
-        owner_kind: crate::catalog::OWNER_MOVIE.to_string(),
+    let mut elsewhere = moss_catalog::VideoFile {
+        owner_kind: moss_catalog::OWNER_MOVIE.to_string(),
         owner_id: movie.clone(),
         library_id: other.id.clone(),
         rel_path: "Show/Else.mkv".to_string(),
         version: "v".to_string(),
-        ..crate::catalog::VideoFile::default()
+        ..moss_catalog::VideoFile::default()
     };
     store
         .save_video_file(&mut elsewhere, &mut [])

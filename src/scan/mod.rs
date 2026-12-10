@@ -18,7 +18,7 @@ mod tests;
 
 use std::sync::Arc;
 
-use crate::catalog::Store;
+use moss_catalog::Store;
 use moss_platform::timestamp::{Duration, Timestamp};
 
 pub use probe::{probe_in_background, probe_now};
@@ -241,10 +241,10 @@ pub(crate) fn audio_profile(track: &moss_vodengine::Track) -> String {
 }
 
 /// The queryable tracks of one probe result.
-pub(crate) fn tracks_from(info: &moss_vodengine::MediaInfo) -> Vec<crate::catalog::Track> {
+pub(crate) fn tracks_from(info: &moss_vodengine::MediaInfo) -> Vec<moss_catalog::Track> {
     let mut tracks = Vec::with_capacity(info.tracks.len());
     for t in &info.tracks {
-        let mut track = crate::catalog::Track {
+        let mut track = moss_catalog::Track {
             r#type: t.track_type.clone(),
             number: t.number,
             codec: t.codec_name.clone(),
@@ -253,7 +253,7 @@ pub(crate) fn tracks_from(info: &moss_vodengine::MediaInfo) -> Vec<crate::catalo
             default: t.default,
             forced: t.forced,
             profile: audio_profile(t),
-            ..crate::catalog::Track::default()
+            ..moss_catalog::Track::default()
         };
         if let Some(video) = &t.video {
             track.width = video.width;
@@ -283,7 +283,7 @@ pub(crate) const PROBE_BACKOFF_SECOND: Duration = Duration(10 * moss_platform::t
 // same scanner, as Go's `start.WithProber(a.Scanner, ...)` did.
 #[async_trait::async_trait]
 impl crate::playback::start::Prober for Scanner {
-    async fn probe_now(&self, file_id: &str) -> crate::catalog::Result<crate::catalog::VideoFile> {
+    async fn probe_now(&self, file_id: &str) -> moss_catalog::Result<moss_catalog::VideoFile> {
         probe::probe_now(self, file_id).await
     }
 

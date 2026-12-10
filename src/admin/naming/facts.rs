@@ -6,7 +6,7 @@
 
 use std::collections::HashMap;
 
-use crate::catalog::{Episode, Movie, Series, Track, VideoFile};
+use moss_catalog::{Episode, Movie, Series, Track, VideoFile};
 use moss_release::naming::{
     EpisodeInfo, FileInfo, MediaFacts, MovieInfo, QualityName, SeriesInfo, SeriesKind,
 };

@@ -24,8 +24,8 @@ use super::bytes::{self, text_page, Disposition};
 use super::dav;
 use super::keys::{self, Keys};
 use super::URL_PREFIX;
-use crate::catalog::{self, Store};
 use crate::playback::mediabytes::Counter;
+use moss_catalog::Store;
 use moss_platform::api;
 use moss_platform::identity;
 use moss_platform::timestamp::Timestamp;
@@ -135,7 +135,7 @@ impl Exports {
 
         let file = match self.store.get_video_file(file_id).await {
             Ok(file) if !file.removed() => file,
-            Ok(_) | Err(catalog::Error::NotFound) => {
+            Ok(_) | Err(moss_catalog::Error::NotFound) => {
                 return text_page(StatusCode::NOT_FOUND, &method)
             }
             Err(e) => return internal("look the file up", &e, &method),
@@ -148,7 +148,7 @@ impl Exports {
         }
         let library = match self.store.get_library(&file.library_id).await {
             Ok(library) => library,
-            Err(catalog::Error::NotFound) => return text_page(StatusCode::NOT_FOUND, &method),
+            Err(moss_catalog::Error::NotFound) => return text_page(StatusCode::NOT_FOUND, &method),
             Err(e) => return internal("look the library up", &e, &method),
         };
 

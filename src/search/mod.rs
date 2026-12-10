@@ -37,7 +37,7 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::catalog::{self, IndexRef};
+use moss_catalog::IndexRef;
 use moss_platform::db::{self, Db, Row, Tx, Value};
 
 pub use http::Handler;
@@ -91,7 +91,7 @@ const DEFAULT_ALIAS_LANGUAGES: &[&str] = &["en"];
 /// The default alias filter's countries.
 const DEFAULT_ALIAS_COUNTRIES: &[&str] = &["US"];
 
-/// The search index. It implements [`catalog::Indexer`].
+/// The search index. It implements [`moss_catalog::Indexer`].
 pub struct Index {
     db: Db,
     pg: bool,
@@ -532,11 +532,11 @@ async fn load_chunk(
     let query: String;
     let mut args: Vec<Value>;
     match kind {
-        catalog::INDEX_LIBRARY => {
+        moss_catalog::INDEX_LIBRARY => {
             query = format!("SELECT id, name FROM libraries WHERE id IN ({in_list})");
             args = text_args(ids);
         }
-        catalog::OWNER_MOVIE => {
+        moss_catalog::OWNER_MOVIE => {
             query = format!(
                 "SELECT m.id, m.library_id, m.title, m.sort_title, m.year, m.match_status,
 			m.original_title, m.overview, m.tagline, m.genres, m.keywords, m.production_companies,
@@ -545,10 +545,10 @@ async fn load_chunk(
 				WHERE f.owner_kind = ? AND f.owner_id = m.id AND f.removed_at IS NULL)
 			FROM movies m WHERE m.id IN ({in_list})"
             );
-            args = vec![Value::from(catalog::OWNER_MOVIE)];
+            args = vec![Value::from(moss_catalog::OWNER_MOVIE)];
             args.extend(text_args(ids));
         }
-        catalog::OWNER_SERIES => {
+        moss_catalog::OWNER_SERIES => {
             query = format!(
                 "SELECT s.id, s.library_id, s.title, s.sort_title, s.year, s.match_status,
 			s.original_title, s.overview, s.tagline, s.genres, s.keywords, s.production_companies,
@@ -558,10 +558,10 @@ async fn load_chunk(
 				WHERE f.owner_kind = ? AND f.owner_id = e.id AND f.removed_at IS NULL))
 			FROM series s WHERE s.id IN ({in_list})"
             );
-            args = vec![Value::from(catalog::OWNER_EPISODE)];
+            args = vec![Value::from(moss_catalog::OWNER_EPISODE)];
             args.extend(text_args(ids));
         }
-        catalog::OWNER_EPISODE => {
+        moss_catalog::OWNER_EPISODE => {
             query = format!(
                 "SELECT e.id, s.library_id, e.series_id, s.title, e.title, e.number, n.number,
 			e.air_date, e.match_status,
@@ -572,10 +572,10 @@ async fn load_chunk(
 			JOIN seasons n ON n.id = e.season_id
 			WHERE e.id IN ({in_list})"
             );
-            args = vec![Value::from(catalog::OWNER_EPISODE)];
+            args = vec![Value::from(moss_catalog::OWNER_EPISODE)];
             args.extend(text_args(ids));
         }
-        catalog::INDEX_TITLE => {
+        moss_catalog::INDEX_TITLE => {
             // Discovery entries: movie and series rows; seasons and episodes of
             // discovery series are not searchable.
             query = format!(
@@ -584,8 +584,8 @@ async fn load_chunk(
 			FROM titles_metadata WHERE kind IN (?, ?) AND id IN ({in_list})"
             );
             args = vec![
-                Value::from(catalog::TITLE_MOVIE),
-                Value::from(catalog::TITLE_SERIES),
+                Value::from(moss_catalog::TITLE_MOVIE),
+                Value::from(moss_catalog::TITLE_SERIES),
             ];
             args.extend(text_args(ids));
         }
@@ -659,7 +659,7 @@ fn scan_doc(kind: &str, row: &Row) -> Result<Doc> {
         ..Doc::default()
     };
     match kind {
-        catalog::INDEX_LIBRARY => {
+        moss_catalog::INDEX_LIBRARY => {
             d.ref_id = row.get_index(0)?;
             d.title = row.get_index(1)?;
             d.library_id = d.ref_id.clone();
@@ -667,7 +667,7 @@ fn scan_doc(kind: &str, row: &Row) -> Result<Doc> {
             d.searchable = true;
             d.add(FIELD_TITLE, &d.title.clone());
         }
-        catalog::OWNER_MOVIE | catalog::OWNER_SERIES => {
+        moss_catalog::OWNER_MOVIE | moss_catalog::OWNER_SERIES => {
             d.ref_id = row.get_index(0)?;
             d.library_id = row.get_index(1)?;
             d.title = row.get_index(2)?;
@@ -688,7 +688,7 @@ fn scan_doc(kind: &str, row: &Row) -> Result<Doc> {
             d.original_language = original_language.unwrap_or_default();
             d.year = year.unwrap_or(0);
             d.sort_title = sort_key(&sort_title.unwrap_or_default(), &d.title.clone());
-            d.searchable = live && matched != catalog::MATCH_UNMATCHED;
+            d.searchable = live && matched != moss_catalog::MATCH_UNMATCHED;
             d.add(FIELD_TITLE, &d.title.clone());
             let original = original.unwrap_or_default();
             if !equal_fold(&original, &d.title.clone()) {
@@ -698,16 +698,16 @@ fn scan_doc(kind: &str, row: &Row) -> Result<Doc> {
             d.add(FIELD_OVERVIEW, &overview.unwrap_or_default());
             d.add(FIELD_GENRES, &join_list(genres));
             d.add(FIELD_KEYWORDS, &join_list(keywords));
-            if kind == catalog::OWNER_MOVIE {
+            if kind == moss_catalog::OWNER_MOVIE {
                 d.add(FIELD_COLLECTION, &last.clone().unwrap_or_default());
             }
             d.add(FIELD_COMPANIES, &join_list(companies));
-            if kind == catalog::OWNER_SERIES {
+            if kind == moss_catalog::OWNER_SERIES {
                 d.add(FIELD_NETWORKS, &join_list(last));
             }
             d.add(FIELD_YEAR, &year_text(d.year));
         }
-        catalog::OWNER_EPISODE => {
+        moss_catalog::OWNER_EPISODE => {
             d.ref_id = row.get_index(0)?;
             d.library_id = row.get_index(1)?;
             d.parent_id = row.get_index(2)?;
@@ -725,12 +725,12 @@ fn scan_doc(kind: &str, row: &Row) -> Result<Doc> {
                 d.year = air[..4].parse::<i64>().unwrap_or(0);
             }
             d.sort_title = fold(&d.title);
-            d.searchable = live && matched != catalog::MATCH_UNMATCHED;
+            d.searchable = live && matched != moss_catalog::MATCH_UNMATCHED;
             d.add(FIELD_TITLE, &d.title.clone());
             d.add(FIELD_SERIES, &d.parent_title.clone());
             d.add(FIELD_YEAR, &year_text(d.year));
         }
-        catalog::INDEX_TITLE => {
+        moss_catalog::INDEX_TITLE => {
             d.ref_id = row.get_index(0)?;
             d.kind = row.get_index(1)?;
             d.provider = row.get_index(2)?;
@@ -993,20 +993,20 @@ async fn sync(
     Ok(())
 }
 
-// --- catalog::Indexer --------------------------------------------------------
+// --- moss_catalog::Indexer --------------------------------------------------------
 
 #[async_trait]
-impl catalog::Indexer for Index {
+impl moss_catalog::Indexer for Index {
     /// Rewrites the entries of `refs`. A refreshed episode also refreshes its
     /// series, which is searchable only while one of its episodes has a live
     /// file.
-    async fn reindex(&self, tx: &mut Tx, refs: &[IndexRef]) -> catalog::Result<()> {
+    async fn reindex(&self, tx: &mut Tx, refs: &[IndexRef]) -> moss_catalog::Result<()> {
         inner(self, tx, refs)
             .await
-            .map_err(|e| catalog::Error::Index(e.to_string()))
+            .map_err(|e| moss_catalog::Error::Index(e.to_string()))
     }
 
-    async fn drop_library(&self, tx: &mut Tx, library_id: &str) -> catalog::Result<()> {
+    async fn drop_library(&self, tx: &mut Tx, library_id: &str) -> moss_catalog::Result<()> {
         let mut q = Querier(tx);
         delete_where(
             self,
@@ -1015,11 +1015,11 @@ impl catalog::Indexer for Index {
             &[Value::from(library_id.to_string())],
         )
         .await
-        .map_err(|e| catalog::Error::Index(e.to_string()))
+        .map_err(|e| moss_catalog::Error::Index(e.to_string()))
     }
 
     /// Deletes the library's entries whose catalog rows are gone.
-    async fn prune_library(&self, tx: &mut Tx, library_id: &str) -> catalog::Result<()> {
+    async fn prune_library(&self, tx: &mut Tx, library_id: &str) -> moss_catalog::Result<()> {
         let mut q = Querier(tx);
         delete_where(
             self,
@@ -1030,13 +1030,13 @@ impl catalog::Indexer for Index {
 		(kind = ? AND NOT EXISTS (SELECT 1 FROM episodes e WHERE e.id = search_docs.ref_id)))",
             &[
                 Value::from(library_id.to_string()),
-                Value::from(catalog::OWNER_MOVIE),
-                Value::from(catalog::OWNER_SERIES),
-                Value::from(catalog::OWNER_EPISODE),
+                Value::from(moss_catalog::OWNER_MOVIE),
+                Value::from(moss_catalog::OWNER_SERIES),
+                Value::from(moss_catalog::OWNER_EPISODE),
             ],
         )
         .await
-        .map_err(|e| catalog::Error::Index(e.to_string()))
+        .map_err(|e| moss_catalog::Error::Index(e.to_string()))
     }
 
     /// A subquery of the ids of the library's titles of `owner_kind` whose
@@ -1080,7 +1080,7 @@ impl catalog::Indexer for Index {
     }
 }
 
-/// The body of [`catalog::Indexer::reindex`], in the search's own error type.
+/// The body of [`moss_catalog::Indexer::reindex`], in the search's own error type.
 async fn inner(index: &Index, tx: &mut Tx, refs: &[IndexRef]) -> Result<()> {
     let mut q = Querier(tx);
     let mut ids: HashMap<String, Vec<String>> = HashMap::new();
@@ -1095,26 +1095,26 @@ async fn inner(index: &Index, tx: &mut Tx, refs: &[IndexRef]) -> Result<()> {
     };
     for r in refs {
         add(&r.kind, &r.id, &mut ids);
-        if r.kind == catalog::OWNER_SERIES && r.tree {
+        if r.kind == moss_catalog::OWNER_SERIES && r.tree {
             let eps = episode_ids(&mut q, &r.id).await?;
             for id in eps {
-                add(catalog::OWNER_EPISODE, &id, &mut ids);
+                add(moss_catalog::OWNER_EPISODE, &id, &mut ids);
             }
         }
     }
-    if let Some(eps) = ids.get(catalog::OWNER_EPISODE).cloned() {
+    if let Some(eps) = ids.get(moss_catalog::OWNER_EPISODE).cloned() {
         if !eps.is_empty() {
-            let docs = load(index, &mut q, catalog::OWNER_EPISODE, &eps).await?;
-            sync(index, &mut q, catalog::OWNER_EPISODE, &eps, &docs).await?;
+            let docs = load(index, &mut q, moss_catalog::OWNER_EPISODE, &eps).await?;
+            sync(index, &mut q, moss_catalog::OWNER_EPISODE, &eps, &docs).await?;
             for d in &docs {
-                add(catalog::OWNER_SERIES, &d.parent_id, &mut ids);
+                add(moss_catalog::OWNER_SERIES, &d.parent_id, &mut ids);
             }
         }
     }
     for kind in [
-        catalog::INDEX_LIBRARY,
-        catalog::OWNER_MOVIE,
-        catalog::OWNER_SERIES,
+        moss_catalog::INDEX_LIBRARY,
+        moss_catalog::OWNER_MOVIE,
+        moss_catalog::OWNER_SERIES,
     ] {
         let Some(list) = ids.get(kind).cloned() else {
             continue;
@@ -1125,9 +1125,9 @@ async fn inner(index: &Index, tx: &mut Tx, refs: &[IndexRef]) -> Result<()> {
         let docs = load(index, &mut q, kind, &list).await?;
         sync(index, &mut q, kind, &list, &docs).await?;
     }
-    if let Some(titles) = ids.get(catalog::INDEX_TITLE).cloned() {
+    if let Some(titles) = ids.get(moss_catalog::INDEX_TITLE).cloned() {
         if !titles.is_empty() {
-            let docs = load(index, &mut q, catalog::INDEX_TITLE, &titles).await?;
+            let docs = load(index, &mut q, moss_catalog::INDEX_TITLE, &titles).await?;
             let found: HashSet<&str> = docs.iter().map(|d| d.ref_id.as_str()).collect();
             for d in &docs {
                 write(index, &mut q, d, false).await?;
@@ -1196,12 +1196,12 @@ async fn fill(
     progress: Option<&(dyn Fn(i64, i64) + Send + Sync)>,
 ) -> Result<()> {
     let sources: [(&str, &str); 5] = [
-        (catalog::INDEX_LIBRARY, "SELECT id FROM libraries"),
-        (catalog::OWNER_MOVIE, "SELECT id FROM movies"),
-        (catalog::OWNER_SERIES, "SELECT id FROM series"),
-        (catalog::OWNER_EPISODE, "SELECT id FROM episodes"),
+        (moss_catalog::INDEX_LIBRARY, "SELECT id FROM libraries"),
+        (moss_catalog::OWNER_MOVIE, "SELECT id FROM movies"),
+        (moss_catalog::OWNER_SERIES, "SELECT id FROM series"),
+        (moss_catalog::OWNER_EPISODE, "SELECT id FROM episodes"),
         (
-            catalog::INDEX_TITLE,
+            moss_catalog::INDEX_TITLE,
             "SELECT id FROM titles_metadata WHERE kind IN ('movie', 'series')",
         ),
     ];

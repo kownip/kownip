@@ -1103,7 +1103,7 @@ async fn serve_image() {
 
 // --- image sizes -------------------------------------------------------
 
-use crate::catalog::image_sizes::tests::{jpeg, png_with_alpha};
+use crate::image_sizes::testing::{jpeg, png_with_alpha};
 
 /// A movie whose `kind` image is `bytes` at `rel`; returns the movie id, the
 /// image id and the route.
@@ -1257,7 +1257,7 @@ async fn image_width_reuses_the_cached_copy() {
     )
     .await;
     let first = env.get(&format!("{route}?w=640")).await;
-    let files = walk(&env.data_dir.join(crate::catalog::image_sizes::CACHE_DIR));
+    let files = walk(&env.data_dir.join(crate::image_sizes::CACHE_DIR));
     assert_eq!(files.len(), 1, "{files:?}");
     let cache = files[0].parent().expect("cache folder").to_path_buf();
     let written = std::fs::metadata(&files[0])
@@ -1266,7 +1266,7 @@ async fn image_width_reuses_the_cached_copy() {
         .expect("mtime");
     let second = env.get(&format!("{route}?w=640")).await;
     assert_eq!(first.body, second.body);
-    assert_eq!(crate::catalog::image_sizes::encodes(&cache), 1);
+    assert_eq!(crate::image_sizes::encodes(&cache), 1);
     assert_eq!(
         std::fs::metadata(&files[0])
             .expect("meta")
@@ -1328,8 +1328,8 @@ async fn image_width_on_guide_and_episode_routes() {
     let env = env().await;
     let library = shows(&env.store).await;
     let show = super::series(&env.store, &library, "Guide", 2020).await;
-    let season = crate::catalog::tests::season(&env.store, &show, 1).await;
-    let episode = crate::catalog::tests::episode(&env.store, &season, 1, "Pilot").await;
+    let season = crate::testing::season(&env.store, &show, 1).await;
+    let episode = crate::testing::episode(&env.store, &season, 1, "Pilot").await;
     let rel = format!("images/{}/thumb.jpg", episode.id);
     env.write_file(&rel, &jpeg(1280, 720));
     insert_image(&env.db, OWNER_EPISODE, &episode.id, IMAGE_THUMB, &rel).await;
@@ -3698,12 +3698,12 @@ async fn title_etag_changes_when_a_library_changes() {
     assert_ne!(after, before, "the ETag did not change after a new title");
 
     // A metadata write moves the stamp too, even though no title is added.
-    let update = crate::catalog::MovieUpdate {
+    let update = crate::MovieUpdate {
         title: "Echo".to_string(),
         sort_title: "Echo".to_string(),
         ratings: r#"[{"source":"tmdb","value":8,"votes":1}]"#.to_string(),
-        match_status: crate::catalog::MATCH_MATCHED.to_string(),
-        ..crate::catalog::MovieUpdate::default()
+        match_status: crate::MATCH_MATCHED.to_string(),
+        ..crate::MovieUpdate::default()
     };
     env.store
         .apply_movie_metadata(&movie.id, &update)

@@ -13,7 +13,7 @@ use std::sync::Arc;
 use serde::Deserialize;
 
 use super::{Error, GuideProvider, Result};
-use crate::catalog::{GuideEpisode, GuideSeason};
+use moss_catalog::{GuideEpisode, GuideSeason};
 use moss_platform::secrets::Secret;
 use moss_platform::timestamp::Duration;
 

@@ -9,7 +9,7 @@ use serde::{Deserialize, Serialize};
 use super::probe::{probe, ProbePayload};
 use super::walk::walk;
 use super::{classify_outcome, FileError, Result, Scanner, MAX_FAILED};
-use crate::catalog::{self, Store};
+use moss_catalog::Store;
 use moss_platform::tasks::{self, Kind, NewJob, NewTask, Priority, Scheduler, TaskState};
 use moss_platform::timestamp::Timestamp;
 
@@ -78,7 +78,7 @@ impl Starter {
         &self,
         library_id: &str,
         created_by: &str,
-    ) -> catalog::Result<(tasks::Job, bool)> {
+    ) -> moss_catalog::Result<(tasks::Job, bool)> {
         self.start_at(library_id, Priority::Requested, created_by)
             .await
     }
@@ -86,7 +86,7 @@ impl Starter {
     /// What the timer calls: a scan at [`Priority::Normal`]. If the library
     /// already has an active scan it does nothing and reports `false`; the
     /// timer never promotes anything.
-    pub async fn start_timed(&self, library_id: &str) -> catalog::Result<bool> {
+    pub async fn start_timed(&self, library_id: &str) -> moss_catalog::Result<bool> {
         if let Some(_active) = self
             .sched
             .store()
@@ -105,14 +105,14 @@ impl Starter {
         library_id: &str,
         priority: Priority,
         created_by: &str,
-    ) -> catalog::Result<(tasks::Job, bool)> {
+    ) -> moss_catalog::Result<(tasks::Job, bool)> {
         self.store
             .get_library(library_id)
             .await
             .map_err(|e| match e {
                 // Go wraps with %w, so errors.Is(err, ErrNotFound) holds.
-                catalog::Error::NotFound => catalog::Error::NotFound,
-                other => catalog::Error::Message(format!("scan: {other}")),
+                moss_catalog::Error::NotFound => moss_catalog::Error::NotFound,
+                other => moss_catalog::Error::Message(format!("scan: {other}")),
             })?;
         self.sched
             .start_job(
@@ -131,7 +131,7 @@ impl Starter {
     }
 
     /// The newest scan job of a library.
-    pub async fn latest(&self, library_id: &str) -> catalog::Result<Option<tasks::Job>> {
+    pub async fn latest(&self, library_id: &str) -> moss_catalog::Result<Option<tasks::Job>> {
         self.sched
             .store()
             .latest_job(JOB_KIND, library_id)
@@ -140,8 +140,8 @@ impl Starter {
     }
 }
 
-fn tasks_error(error: tasks::Error) -> catalog::Error {
-    catalog::Error::Message(format!("scan: {error}"))
+fn tasks_error(error: tasks::Error) -> moss_catalog::Error {
+    moss_catalog::Error::Message(format!("scan: {error}"))
 }
 
 /// Starts the library's scan job at `priority`, or joins and raises the active
@@ -152,10 +152,10 @@ pub async fn start_job(
     library_id: &str,
     priority: Priority,
     created_by: &str,
-) -> catalog::Result<(tasks::Job, bool)> {
+) -> moss_catalog::Result<(tasks::Job, bool)> {
     store.get_library(library_id).await.map_err(|e| match e {
-        catalog::Error::NotFound => catalog::Error::NotFound,
-        other => catalog::Error::Message(format!("scan: {other}")),
+        moss_catalog::Error::NotFound => moss_catalog::Error::NotFound,
+        other => moss_catalog::Error::Message(format!("scan: {other}")),
     })?;
     sched
         .start_job(
@@ -175,10 +175,10 @@ pub async fn start_job(
 
 /// Reads a scan job's result: the walk's counters, plus the probe failures
 /// taken from the job's failed tasks, and the outcome.
-pub async fn job_result(store: &tasks::Store, job: &tasks::Job) -> catalog::Result<Result> {
+pub async fn job_result(store: &tasks::Store, job: &tasks::Job) -> moss_catalog::Result<Result> {
     let mut result = match &job.result {
         Some(value) => serde_json::from_str::<Result>(value.get())
-            .map_err(|e| catalog::Error::Message(format!("scan: job result: {e}")))?,
+            .map_err(|e| moss_catalog::Error::Message(format!("scan: job result: {e}")))?,
         None => Result::default(),
     };
     let probe_failures = job.tasks_failed;
@@ -234,7 +234,9 @@ pub const MAX_FAILED_PROBES: i64 = 5000;
 
 /// The stored failed probe tasks by file id, latest failure first when a file
 /// has more than one.
-pub async fn failed_probes(store: &tasks::Store) -> catalog::Result<BTreeMap<String, FailedProbe>> {
+pub async fn failed_probes(
+    store: &tasks::Store,
+) -> moss_catalog::Result<BTreeMap<String, FailedProbe>> {
     let failed = store
         .failed_tasks(KIND_PROBE, MAX_FAILED_PROBES)
         .await

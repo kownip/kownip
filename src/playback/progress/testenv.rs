@@ -15,7 +15,6 @@ use tower::ServiceExt as _;
 use super::http::Handler;
 use super::items::{CardArt, Items, Summary};
 use super::{Entry, Store, KIND_EPISODE, KIND_MOVIE};
-use crate::catalog;
 use crate::playback::{NextEpisode, NextLookup};
 use moss_platform::api;
 use moss_platform::db::dbtest;
@@ -119,7 +118,7 @@ impl FakeItems {
 
 #[async_trait]
 impl Items for FakeItems {
-    async fn item_kind(&self, id: &str) -> catalog::Result<(String, bool)> {
+    async fn item_kind(&self, id: &str) -> moss_catalog::Result<(String, bool)> {
         if self.movies.lock().expect("movies").contains_key(id) {
             return Ok((KIND_MOVIE.to_string(), true));
         }
@@ -134,7 +133,7 @@ impl Items for FakeItems {
         _kind: &str,
         item_id: &str,
         file_id: &str,
-    ) -> catalog::Result<bool> {
+    ) -> moss_catalog::Result<bool> {
         Ok(self
             .files
             .lock()
@@ -143,7 +142,7 @@ impl Items for FakeItems {
             .is_some_and(|files| files.iter().any(|id| id == file_id)))
     }
 
-    async fn summary(&self, kind: &str, id: &str) -> catalog::Result<Summary> {
+    async fn summary(&self, kind: &str, id: &str) -> moss_catalog::Result<Summary> {
         if kind == KIND_EPISODE {
             return self
                 .episodes
@@ -151,17 +150,17 @@ impl Items for FakeItems {
                 .expect("episodes")
                 .get(id)
                 .cloned()
-                .ok_or(catalog::Error::NotFound);
+                .ok_or(moss_catalog::Error::NotFound);
         }
         self.movies
             .lock()
             .expect("movies")
             .get(id)
             .cloned()
-            .ok_or(catalog::Error::NotFound)
+            .ok_or(moss_catalog::Error::NotFound)
     }
 
-    async fn card_art(&self, cards: &[&Summary]) -> catalog::Result<Vec<CardArt>> {
+    async fn card_art(&self, cards: &[&Summary]) -> moss_catalog::Result<Vec<CardArt>> {
         self.art_reads
             .lock()
             .expect("art reads")
@@ -173,7 +172,7 @@ impl Items for FakeItems {
             .collect())
     }
 
-    async fn next_episode(&self, episode_id: &str) -> catalog::Result<NextLookup> {
+    async fn next_episode(&self, episode_id: &str) -> moss_catalog::Result<NextLookup> {
         Ok(self
             .next
             .lock()
@@ -183,7 +182,7 @@ impl Items for FakeItems {
             .into())
     }
 
-    async fn series_episodes(&self, series_id: &str) -> catalog::Result<(Vec<String>, bool)> {
+    async fn series_episodes(&self, series_id: &str) -> moss_catalog::Result<(Vec<String>, bool)> {
         match self.series.lock().expect("series").get(series_id) {
             Some(ids) => Ok((ids.clone(), true)),
             None => Ok((Vec::new(), false)),

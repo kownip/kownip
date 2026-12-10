@@ -6,7 +6,7 @@
 
 use std::collections::BTreeMap;
 
-use crate::catalog::{self, GuideSeason};
+use moss_catalog::GuideSeason;
 
 /// The `seasons` episode order: episodes in their aired seasons.
 pub const ORDER_SEASONS: &str = "seasons";
@@ -49,14 +49,14 @@ pub struct GuidePlan {
 impl GuidePlan {
     /// The regroup that moves stored rows to `target`. Rows may follow any of
     /// the three layouts (the listing first, then the absolute list).
-    pub fn regroup(&self) -> catalog::Regroup {
+    pub fn regroup(&self) -> moss_catalog::Regroup {
         let mut sources = vec![self.listing.clone()];
         for other in [&self.flat, &self.layout] {
             if !sources.contains(other) {
                 sources.push(other.clone());
             }
         }
-        catalog::Regroup {
+        moss_catalog::Regroup {
             target: self.target.clone(),
             sources,
             alternate: self.alternate.clone(),
@@ -76,7 +76,7 @@ impl GuidePlan {
 }
 
 /// The numbered episodes of `seasons` in order, each with its season.
-fn numbered(seasons: &[GuideSeason]) -> Vec<(i64, catalog::GuideEpisode)> {
+fn numbered(seasons: &[GuideSeason]) -> Vec<(i64, moss_catalog::GuideEpisode)> {
     let mut list: Vec<&GuideSeason> = seasons
         .iter()
         .filter(|s| s.number > 0 && !s.episodes.is_empty())
@@ -100,7 +100,7 @@ pub fn plan(listing: &[GuideSeason], layout: Option<&[GuideSeason]>, order: &str
     let layout_eps = layout.map(numbered).unwrap_or_else(|| listed_eps.clone());
     let total = listed_eps.len().max(layout_eps.len());
 
-    let mut details: Vec<catalog::GuideEpisode> = Vec::with_capacity(total);
+    let mut details: Vec<moss_catalog::GuideEpisode> = Vec::with_capacity(total);
     let mut listing_at: Vec<Place> = Vec::with_capacity(total);
     for (season, episode) in &listed_eps {
         listing_at.push((*season, episode.number));
@@ -182,7 +182,7 @@ pub fn plan(listing: &[GuideSeason], layout: Option<&[GuideSeason]>, order: &str
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::catalog::GuideEpisode;
+    use moss_catalog::GuideEpisode;
 
     fn season(number: i64, count: i64) -> GuideSeason {
         GuideSeason {

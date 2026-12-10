@@ -1,6 +1,7 @@
 //! Libraries, movies, shows, video files and tracks, and the title lists built
 //! from them. Port of `internal/catalog` (the store half; metadata and scan come
 //! with their own steps).
+#![deny(unsafe_code)]
 
 pub mod browse;
 pub mod collections;
@@ -24,8 +25,10 @@ pub mod title_remove;
 pub mod titles_store;
 
 mod store;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 #[cfg(test)]
-pub(crate) mod tests;
+mod tests;
 mod titles;
 
 use async_trait::async_trait;
@@ -706,7 +709,7 @@ impl TitleSort {
 }
 
 /// Whether a timestamp is the not-set value, for `omitzero`.
-pub(crate) fn is_zero_timestamp(value: &Timestamp) -> bool {
+pub fn is_zero_timestamp(value: &Timestamp) -> bool {
     value.is_zero()
 }
 

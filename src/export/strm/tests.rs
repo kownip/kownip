@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use super::*;
 use crate::admin::settings::workdir::BoxFuture;
-use crate::catalog::{self, Store};
+use moss_catalog::Store;
 use moss_platform::db::dbtest::TestDb;
 use moss_platform::timestamp::Timestamp;
 use tokio_util::sync::CancellationToken;
@@ -171,11 +171,11 @@ fn list(dir: &Path, rel: &str, out: &mut BTreeMap<String, String>) {
 }
 
 async fn add_library(store: &Store, name: &str, root: &Path) -> String {
-    let mut library = catalog::Library {
+    let mut library = moss_catalog::Library {
         name: name.to_string(),
-        kind: catalog::KIND_MOVIES.to_string(),
+        kind: moss_catalog::KIND_MOVIES.to_string(),
         root_path: root.to_string_lossy().into_owned(),
-        ..catalog::Library::default()
+        ..moss_catalog::Library::default()
     };
     store.create_library(&mut library).await.expect("library");
     library.id
@@ -184,22 +184,22 @@ async fn add_library(store: &Store, name: &str, root: &Path) -> String {
 /// A movie with one file `rel` in `library`; returns the file id.
 async fn add_file(store: &Store, library: &str, root: &Path, rel: &str) -> String {
     std::fs::write(root.join(rel), rel.as_bytes()).expect("write");
-    let mut movie = catalog::Movie {
+    let mut movie = moss_catalog::Movie {
         library_id: library.to_string(),
         title: rel.to_string(),
         sort_title: rel.to_string(),
-        ..catalog::Movie::default()
+        ..moss_catalog::Movie::default()
     };
     store.create_movie(&mut movie).await.expect("movie");
-    let mut file = catalog::VideoFile {
-        owner_kind: catalog::OWNER_MOVIE.to_string(),
+    let mut file = moss_catalog::VideoFile {
+        owner_kind: moss_catalog::OWNER_MOVIE.to_string(),
         owner_id: movie.id.clone(),
         library_id: library.to_string(),
         rel_path: rel.to_string(),
         size: rel.len() as i64,
         mtime: Timestamp(1_000),
         version: "v1".to_string(),
-        ..catalog::VideoFile::default()
+        ..moss_catalog::VideoFile::default()
     };
     store
         .save_video_file(&mut file, &mut [])

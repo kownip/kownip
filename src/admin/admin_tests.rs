@@ -36,7 +36,7 @@ async fn env() -> Env {
     let mut mux = api::Mux::new();
     UserAdmin::new(Arc::clone(&users), Arc::clone(&access)).routes(&mut mux);
     AccessAdmin::new(Arc::clone(&access)).routes(&mut mux);
-    let router = crate::catalog::tests::with_users(mux.router());
+    let router = moss_catalog::testing::with_users(mux.router());
     Env { router, users, db }
 }
 

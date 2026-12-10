@@ -4,7 +4,6 @@ use serde_json::{json, Value};
 
 use super::market::Shop;
 use super::{delete, get, patch, post, put, Gate, Report};
-use crate::catalog;
 
 const REQUEST: &str = "/api/v1/requests/{id}";
 
@@ -77,11 +76,11 @@ pub(super) async fn run() -> Report {
     )
     .await;
     for kind in [
-        catalog::IMAGE_POSTER,
-        catalog::IMAGE_BACKDROP,
-        catalog::IMAGE_LOGO,
+        moss_catalog::IMAGE_POSTER,
+        moss_catalog::IMAGE_BACKDROP,
+        moss_catalog::IMAGE_LOGO,
     ] {
-        w.art(catalog::OWNER_METADATA, &film, kind).await;
+        w.art(moss_catalog::OWNER_METADATA, &film, kind).await;
     }
     let id = wanted.s("id");
     for template in [

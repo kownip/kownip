@@ -16,9 +16,9 @@ use super::stream_sources::{self, Dependents, Source};
 use super::usenet_health::{Owner, Research};
 use crate::acquisition::clients::model::ClientSettings;
 use crate::acquisition::clients::store::{Store as ClientStore, Stored};
-use crate::catalog::history;
-use crate::catalog::{Library, Movie, VideoFile, KIND_MOVIES, OWNER_EPISODE, OWNER_MOVIE};
 use crate::download::engine_usenet::{self, Server};
+use moss_catalog::history;
+use moss_catalog::{Library, Movie, VideoFile, KIND_MOVIES, OWNER_EPISODE, OWNER_MOVIE};
 use moss_platform::api;
 use moss_platform::db::dbtest;
 use moss_platform::identity::{with_user, User};
@@ -44,7 +44,7 @@ impl Research for Searches {
 
 struct Env {
     db: dbtest::TestDb,
-    catalog: Arc<crate::catalog::Store>,
+    catalog: Arc<moss_catalog::Store>,
     clients: ClientStore,
     tasks: Arc<TaskStore>,
     searches: Arc<Searches>,
@@ -56,7 +56,7 @@ struct Env {
 
 async fn env() -> Env {
     let db = dbtest::open_test_db().await;
-    let catalog = Arc::new(crate::catalog::Store::new(db.db().clone()));
+    let catalog = Arc::new(moss_catalog::Store::new(db.db().clone()));
     let root = tempfile::tempdir().unwrap();
     let mut library = Library {
         name: "Films".into(),
@@ -365,7 +365,7 @@ async fn the_health_seed_seeds_stream_sources_too() {
         .await;
     super::usenet_health::UsenetHealth::new(
         env.db.db().clone(),
-        Arc::new(crate::catalog::Store::new(env.db.db().clone())),
+        Arc::new(moss_catalog::Store::new(env.db.db().clone())),
         None,
         &moss_platform::background::Background::new(),
     )

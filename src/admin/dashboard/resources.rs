@@ -7,7 +7,7 @@
 use std::sync::Arc;
 
 use super::http::{BoxFuture, LibrariesFn};
-use crate::catalog::Library;
+use moss_catalog::Library;
 
 /// Process memory use. Go read `runtime.MemStats`; moss-server supplies the
 /// allocator's own figures (handoff O20).

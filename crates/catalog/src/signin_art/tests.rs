@@ -1,8 +1,8 @@
 use std::sync::Mutex as StdMutex;
 
 use super::*;
-use crate::catalog::tests::{insert_image, library, movie, series, show_library, store};
-use crate::catalog::{IMAGE_BACKDROP, IMAGE_POSTER, OWNER_MOVIE, OWNER_SERIES};
+use crate::testing::{insert_image, library, movie, series, show_library, store};
+use crate::{IMAGE_BACKDROP, IMAGE_POSTER, OWNER_MOVIE, OWNER_SERIES};
 
 /// A clock the test moves by hand.
 fn clock() -> (Clock, Arc<StdMutex<Instant>>) {

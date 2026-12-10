@@ -6,7 +6,7 @@ use std::sync::{Arc, Mutex};
 use async_trait::async_trait;
 
 use super::store::Store;
-use crate::catalog::{self, Store as CatalogStore};
+use moss_catalog::Store as CatalogStore;
 use moss_platform::timestamp::{Timestamp, HOUR};
 
 use super::*;
@@ -329,7 +329,7 @@ impl SeriesProvider for FakeProvider {
 struct Fixture {
     db: moss_platform::db::dbtest::TestDb,
     store: Arc<CatalogStore>,
-    lib: catalog::Library,
+    lib: moss_catalog::Library,
     dir: tempfile::TempDir,
 }
 
@@ -338,13 +338,13 @@ impl Fixture {
         let db = moss_platform::db::dbtest::open_test_db().await;
         let store = Arc::new(CatalogStore::new(db.db().clone()));
         let dir = tempfile::tempdir().expect("temp dir");
-        let mut lib = catalog::Library {
+        let mut lib = moss_catalog::Library {
             name: "Films".to_string(),
             kind: kind.to_string(),
             storage_type: "local".to_string(),
             root_path: dir.path().to_string_lossy().into_owned(),
             auto_metadata: true,
-            ..catalog::Library::default()
+            ..moss_catalog::Library::default()
         };
         store.create_library(&mut lib).await.expect("library");
         Fixture {
@@ -355,13 +355,13 @@ impl Fixture {
         }
     }
 
-    async fn movie(&self, title: &str, year: i64) -> catalog::Movie {
-        let mut movie = catalog::Movie {
+    async fn movie(&self, title: &str, year: i64) -> moss_catalog::Movie {
+        let mut movie = moss_catalog::Movie {
             library_id: self.lib.id.clone(),
             title: title.to_string(),
             sort_title: title.to_lowercase(),
             year,
-            ..catalog::Movie::default()
+            ..moss_catalog::Movie::default()
         };
         self.store.create_movie(&mut movie).await.expect("movie");
         movie
@@ -429,7 +429,7 @@ fn candidate(id: &str, title: &str, year: i64, popularity: f64) -> Candidate {
 
 #[tokio::test]
 async fn refresh_end_to_end() {
-    let fixture = Fixture::new(catalog::KIND_MOVIES).await;
+    let fixture = Fixture::new(moss_catalog::KIND_MOVIES).await;
     let movie = fixture.movie("Dune", 2021).await;
     let provider = FakeProvider {
         name: "fake".into(),
@@ -444,7 +444,7 @@ async fn refresh_end_to_end() {
     let got = fixture.store.get_movie(&movie.id).await.expect("movie");
     assert_eq!(got.title, "Dune");
     assert_eq!(got.year, 2021);
-    assert_eq!(got.match_status, catalog::MATCH_MATCHED);
+    assert_eq!(got.match_status, moss_catalog::MATCH_MATCHED);
     assert_eq!(
         got.overview,
         "Paul Atreides travels to the most dangerous planet."
@@ -460,7 +460,7 @@ async fn refresh_end_to_end() {
     assert!(!got.metadata_updated_at.is_zero());
     let ids = fixture
         .store
-        .external_ids(catalog::OWNER_MOVIE, &movie.id)
+        .external_ids(moss_catalog::OWNER_MOVIE, &movie.id)
         .await
         .expect("ids");
     assert_eq!(ids.get("fake"), Some(&"438631".to_string()));
@@ -472,7 +472,7 @@ async fn refresh_end_to_end() {
     assert_eq!(payload, br#"{"id":438631}"#);
     let images = fixture
         .store
-        .list_images(catalog::OWNER_MOVIE, &movie.id)
+        .list_images(moss_catalog::OWNER_MOVIE, &movie.id)
         .await
         .expect("images");
     assert!(images.is_empty(), "no candidate images, so no downloads");
@@ -482,7 +482,7 @@ async fn refresh_end_to_end() {
         .await
         .expect("title metadata");
     assert_eq!(titles.title, "Dune");
-    assert_eq!(titles.kind, catalog::TITLE_MOVIE);
+    assert_eq!(titles.kind, moss_catalog::TITLE_MOVIE);
     assert!(titles.detailed);
     assert_eq!(titles.provider_id, "438631");
     // The search happened once and the id was fetched once.
@@ -491,11 +491,11 @@ async fn refresh_end_to_end() {
 
 #[tokio::test]
 async fn refresh_movie_manual_and_unmatched() {
-    let fixture = Fixture::new(catalog::KIND_MOVIES).await;
+    let fixture = Fixture::new(moss_catalog::KIND_MOVIES).await;
     let movie = fixture.movie("Dune", 2021).await;
     fixture
         .store
-        .set_match_status(&movie.id, catalog::MATCH_MANUAL)
+        .set_match_status(&movie.id, moss_catalog::MATCH_MANUAL)
         .await
         .expect("manual");
     let provider = FakeProvider {
@@ -509,7 +509,7 @@ async fn refresh_movie_manual_and_unmatched() {
         .expect("refresh");
     assert_eq!(outcome, Outcome::Skipped);
     let got = fixture.store.get_movie(&movie.id).await.expect("movie");
-    assert_eq!(got.match_status, catalog::MATCH_MANUAL);
+    assert_eq!(got.match_status, moss_catalog::MATCH_MANUAL);
     assert_eq!(got.overview, "");
 
     // Unmatched: no candidate title matches, and nothing is written.
@@ -524,13 +524,13 @@ async fn refresh_movie_manual_and_unmatched() {
         .expect("refresh");
     assert_eq!(outcome, Outcome::Unmatched);
     let got = fixture.store.get_movie(&other.id).await.expect("movie");
-    assert_eq!(got.match_status, catalog::MATCH_UNMATCHED);
+    assert_eq!(got.match_status, moss_catalog::MATCH_UNMATCHED);
     let _ = fixture.db;
 }
 
 #[tokio::test]
 async fn refresh_without_api_key_skips_silently() {
-    let fixture = Fixture::new(catalog::KIND_MOVIES).await;
+    let fixture = Fixture::new(moss_catalog::KIND_MOVIES).await;
     let movie = fixture.movie("Dune", 2021).await;
     let provider = FakeProvider {
         name: "fake".into(),
@@ -542,13 +542,13 @@ async fn refresh_without_api_key_skips_silently() {
         .expect("refresh");
     assert_eq!(outcome, Outcome::Skipped);
     let got = fixture.store.get_movie(&movie.id).await.expect("movie");
-    assert_eq!(got.match_status, catalog::MATCH_UNMATCHED);
+    assert_eq!(got.match_status, moss_catalog::MATCH_UNMATCHED);
     let _ = fixture.db;
 }
 
 #[tokio::test]
 async fn refresh_provider_error_writes_nothing() {
-    let fixture = Fixture::new(catalog::KIND_MOVIES).await;
+    let fixture = Fixture::new(moss_catalog::KIND_MOVIES).await;
     let movie = fixture.movie("Dune", 2021).await;
     let provider = FakeProvider {
         name: "fake".into(),
@@ -560,14 +560,14 @@ async fn refresh_provider_error_writes_nothing() {
         .expect_err("provider error");
     assert!(error.is_unavailable(), "{error}");
     let got = fixture.store.get_movie(&movie.id).await.expect("movie");
-    assert_eq!(got.match_status, catalog::MATCH_UNMATCHED);
+    assert_eq!(got.match_status, moss_catalog::MATCH_UNMATCHED);
     assert_eq!(got.overview, "");
     let _ = fixture.db;
 }
 
 #[tokio::test]
 async fn unsafe_movie_id_rejected() {
-    let fixture = Fixture::new(catalog::KIND_MOVIES).await;
+    let fixture = Fixture::new(moss_catalog::KIND_MOVIES).await;
     let provider = FakeProvider {
         name: "fake".into(),
         ..FakeProvider::default()
@@ -581,11 +581,11 @@ async fn unsafe_movie_id_rejected() {
 
 #[tokio::test]
 async fn stored_external_id_skips_search() {
-    let fixture = Fixture::new(catalog::KIND_MOVIES).await;
+    let fixture = Fixture::new(moss_catalog::KIND_MOVIES).await;
     let movie = fixture.movie("Dune", 2021).await;
     fixture
         .store
-        .set_external_id(catalog::OWNER_MOVIE, &movie.id, "fake", "438631")
+        .set_external_id(moss_catalog::OWNER_MOVIE, &movie.id, "fake", "438631")
         .await
         .expect("external id");
     let searches = Arc::new(Mutex::new(Vec::new()));
@@ -605,34 +605,34 @@ async fn stored_external_id_skips_search() {
 
 #[tokio::test]
 async fn refresh_series_end_to_end() {
-    let fixture = Fixture::new(catalog::KIND_SHOWS).await;
-    let mut series = catalog::Series {
+    let fixture = Fixture::new(moss_catalog::KIND_SHOWS).await;
+    let mut series = moss_catalog::Series {
         library_id: fixture.lib.id.clone(),
         title: "Breaking Bad".to_string(),
         sort_title: "breaking bad".to_string(),
         year: 2008,
-        ..catalog::Series::default()
+        ..moss_catalog::Series::default()
     };
     fixture
         .store
         .create_series(&mut series)
         .await
         .expect("series");
-    let mut season = catalog::Season {
+    let mut season = moss_catalog::Season {
         series_id: series.id.clone(),
         number: 1,
-        ..catalog::Season::default()
+        ..moss_catalog::Season::default()
     };
     fixture
         .store
         .create_season(&mut season)
         .await
         .expect("season");
-    let mut episode = catalog::Episode {
+    let mut episode = moss_catalog::Episode {
         season_id: season.id.clone(),
         series_id: series.id.clone(),
         number: 1,
-        ..catalog::Episode::default()
+        ..moss_catalog::Episode::default()
     };
     fixture
         .store
@@ -697,7 +697,7 @@ async fn refresh_series_end_to_end() {
         .expect("refresh");
     assert_eq!(outcome, Outcome::Matched);
     let got = fixture.store.get_series(&series.id).await.expect("series");
-    assert_eq!(got.match_status, catalog::MATCH_MATCHED);
+    assert_eq!(got.match_status, moss_catalog::MATCH_MATCHED);
     assert_eq!(
         got.overview,
         "A chemistry teacher turns to making methamphetamine."
@@ -711,7 +711,7 @@ async fn refresh_series_end_to_end() {
         .expect("episode");
     assert_eq!(episode.title, "Pilot");
     assert_eq!(episode.runtime_s, 58 * 60);
-    assert_eq!(episode.match_status, catalog::MATCH_MATCHED);
+    assert_eq!(episode.match_status, moss_catalog::MATCH_MATCHED);
     let seasons = fixture
         .store
         .list_seasons(&series.id)
@@ -722,14 +722,14 @@ async fn refresh_series_end_to_end() {
         .get_title_metadata(&got.metadata_id)
         .await
         .expect("series title");
-    assert_eq!(titles.kind, catalog::TITLE_SERIES);
+    assert_eq!(titles.kind, moss_catalog::TITLE_SERIES);
     assert_eq!(seasons.len(), 1);
     let season_title = fixture
         .store
         .title_metadata_by_provider("fake", "1396/s1")
         .await
         .expect("season title");
-    assert_eq!(season_title.kind, catalog::TITLE_SEASON);
+    assert_eq!(season_title.kind, moss_catalog::TITLE_SEASON);
     assert_eq!(season_title.parent_id, titles.id);
     // The episode links its row in the series' guide.
     let link: String = fixture
@@ -747,7 +747,7 @@ async fn refresh_series_end_to_end() {
         .get_title_metadata(&link)
         .await
         .expect("episode title");
-    assert_eq!(episode_title.kind, catalog::TITLE_EPISODE);
+    assert_eq!(episode_title.kind, moss_catalog::TITLE_EPISODE);
     assert_eq!(episode_title.provider, "fake:guide");
     assert_eq!(episode_title.parent_id, titles.id);
     assert_eq!(episode_title.title, "Pilot");
@@ -801,21 +801,21 @@ fn breaking_bad_provider() -> FakeProvider {
 /// its episode and file.
 #[tokio::test]
 async fn a_second_folder_of_a_series_merges_into_the_first_row() {
-    let fixture = Fixture::new(catalog::KIND_SHOWS).await;
+    let fixture = Fixture::new(moss_catalog::KIND_SHOWS).await;
     let service = fixture.service(breaking_bad_provider());
     let file_at = |owner: String, rel: &'static str| {
         let lib = fixture.lib.id.clone();
         let store = Arc::clone(&fixture.store);
         async move {
-            let mut file = catalog::VideoFile {
-                owner_kind: catalog::OWNER_EPISODE.to_string(),
+            let mut file = moss_catalog::VideoFile {
+                owner_kind: moss_catalog::OWNER_EPISODE.to_string(),
                 owner_id: owner,
                 library_id: lib,
                 rel_path: rel.to_string(),
                 size: 100,
                 mtime: Timestamp(1_000),
                 version: "v1".to_string(),
-                ..catalog::VideoFile::default()
+                ..moss_catalog::VideoFile::default()
             };
             store
                 .save_video_file(&mut file, &mut [])
@@ -863,7 +863,7 @@ async fn a_second_folder_of_a_series_merges_into_the_first_row() {
     );
     assert!(matches!(
         fixture.store.get_series(&second).await,
-        Err(catalog::Error::NotFound)
+        Err(moss_catalog::Error::NotFound)
     ));
     let all = fixture
         .store
@@ -924,13 +924,13 @@ async fn a_second_folder_of_a_series_merges_into_the_first_row() {
 
 #[tokio::test]
 async fn refresh_series_manual_skipped() {
-    let fixture = Fixture::new(catalog::KIND_SHOWS).await;
-    let mut series = catalog::Series {
+    let fixture = Fixture::new(moss_catalog::KIND_SHOWS).await;
+    let mut series = moss_catalog::Series {
         library_id: fixture.lib.id.clone(),
         title: "Breaking Bad".to_string(),
         year: 2008,
-        match_status: catalog::MATCH_MANUAL.to_string(),
-        ..catalog::Series::default()
+        match_status: moss_catalog::MATCH_MANUAL.to_string(),
+        ..moss_catalog::Series::default()
     };
     fixture
         .store
@@ -950,7 +950,7 @@ async fn refresh_series_manual_skipped() {
 
 #[tokio::test]
 async fn refresh_library_counts_and_caps_errors() {
-    let fixture = Fixture::new(catalog::KIND_MOVIES).await;
+    let fixture = Fixture::new(moss_catalog::KIND_MOVIES).await;
     for i in 0..(MAX_ERRORS + 5) {
         fixture.movie(&format!("Film {i}"), 2020).await;
     }
@@ -985,12 +985,12 @@ async fn refresh_library_counts_and_caps_errors() {
 
 #[tokio::test]
 async fn refresh_library_end_to_end() {
-    let fixture = Fixture::new(catalog::KIND_MOVIES).await;
+    let fixture = Fixture::new(moss_catalog::KIND_MOVIES).await;
     let dune = fixture.movie("Dune", 2021).await;
     let arrival = fixture.movie("Arrival", 2016).await;
     fixture
         .store
-        .set_match_status(&arrival.id, catalog::MATCH_MANUAL)
+        .set_match_status(&arrival.id, moss_catalog::MATCH_MANUAL)
         .await
         .expect("manual");
     let provider = FakeProvider {
@@ -1009,7 +1009,7 @@ async fn refresh_library_end_to_end() {
     assert_eq!(result.failed, 0);
     assert!(result.errors.is_empty());
     let got = fixture.store.get_movie(&dune.id).await.expect("movie");
-    assert_eq!(got.match_status, catalog::MATCH_MATCHED);
+    assert_eq!(got.match_status, moss_catalog::MATCH_MATCHED);
     let _ = fixture.db;
 }
 
@@ -1023,7 +1023,7 @@ fn result_error_list_is_never_null() {
 
 #[tokio::test]
 async fn titles_registry_and_kinds_are_registered() {
-    let fixture = Fixture::new(catalog::KIND_MOVIES).await;
+    let fixture = Fixture::new(moss_catalog::KIND_MOVIES).await;
     let scheduler = Arc::new(moss_platform::tasks::Scheduler::new(
         Arc::new(moss_platform::tasks::Store::new(fixture.db.db().clone())),
         moss_platform::tasks::Options::default(),
@@ -1045,7 +1045,7 @@ async fn titles_registry_and_kinds_are_registered() {
     let movie = fixture.movie("Dune", 2021).await;
     tasks
         .refresh_title(&TitleRef {
-            kind: catalog::OWNER_MOVIE.to_string(),
+            kind: moss_catalog::OWNER_MOVIE.to_string(),
             id: movie.id.clone(),
         })
         .await
@@ -1063,12 +1063,12 @@ async fn titles_registry_and_kinds_are_registered() {
 
 #[tokio::test]
 async fn start_library_seeds_one_task_per_non_manual_title() {
-    let fixture = Fixture::new(catalog::KIND_MOVIES).await;
+    let fixture = Fixture::new(moss_catalog::KIND_MOVIES).await;
     let dune = fixture.movie("Dune", 2021).await;
     let arrival = fixture.movie("Arrival", 2016).await;
     fixture
         .store
-        .set_match_status(&arrival.id, catalog::MATCH_MANUAL)
+        .set_match_status(&arrival.id, moss_catalog::MATCH_MANUAL)
         .await
         .expect("manual");
     let scheduler = Arc::new(moss_platform::tasks::Scheduler::new(
@@ -1114,7 +1114,7 @@ async fn start_library_seeds_one_task_per_non_manual_title() {
 
 #[tokio::test]
 async fn hand_off_switch_off_skips_lookup() {
-    let fixture = Fixture::new(catalog::KIND_MOVIES).await;
+    let fixture = Fixture::new(moss_catalog::KIND_MOVIES).await;
     let mut off = fixture.lib.clone();
     off.auto_metadata = false;
     let scheduler = Arc::new(moss_platform::tasks::Scheduler::new(
@@ -1166,7 +1166,7 @@ async fn timed_refresh_first_run_only_records_now() {
             Ok(Vec::new())
         }
     }
-    let fixture = Fixture::new(catalog::KIND_MOVIES).await;
+    let fixture = Fixture::new(moss_catalog::KIND_MOVIES).await;
     let scheduler = Arc::new(moss_platform::tasks::Scheduler::new(
         Arc::new(moss_platform::tasks::Store::new(fixture.db.db().clone())),
         moss_platform::tasks::Options::default(),
@@ -1208,7 +1208,7 @@ async fn timed_refresh_first_run_only_records_now() {
 
 #[tokio::test]
 async fn refresh_leaves_unmatched_movies_untouched() {
-    let fixture = Fixture::new(catalog::KIND_MOVIES).await;
+    let fixture = Fixture::new(moss_catalog::KIND_MOVIES).await;
     let movie = fixture.movie("Totally Unknown Film", 2001).await;
     // The fake search only knows Dune.
     let provider = FakeProvider {
@@ -1223,18 +1223,18 @@ async fn refresh_leaves_unmatched_movies_untouched() {
         .expect("refresh");
     assert_eq!(outcome, Outcome::Unmatched);
     let got = fixture.store.get_movie(&movie.id).await.expect("movie");
-    assert_eq!(got.match_status, catalog::MATCH_UNMATCHED);
+    assert_eq!(got.match_status, moss_catalog::MATCH_UNMATCHED);
     assert_eq!(got.overview, "");
     assert!(got.metadata_updated_at.is_zero());
     let ids = fixture
         .store
-        .external_ids(catalog::OWNER_MOVIE, &movie.id)
+        .external_ids(moss_catalog::OWNER_MOVIE, &movie.id)
         .await
         .expect("ids");
     assert!(ids.is_empty(), "{ids:?}");
     let images = fixture
         .store
-        .list_images(catalog::OWNER_MOVIE, &movie.id)
+        .list_images(moss_catalog::OWNER_MOVIE, &movie.id)
         .await
         .expect("images");
     assert!(images.is_empty(), "{images:?}");
@@ -1244,7 +1244,7 @@ async fn refresh_leaves_unmatched_movies_untouched() {
 
 #[tokio::test]
 async fn refresh_respects_locked_fields_and_manual_matches() {
-    let fixture = Fixture::new(catalog::KIND_MOVIES).await;
+    let fixture = Fixture::new(moss_catalog::KIND_MOVIES).await;
     let movie = fixture.movie("The Matrix", 1999).await;
 
     // The admin edits the overview and locks it.
@@ -1252,12 +1252,12 @@ async fn refresh_respects_locked_fields_and_manual_matches() {
         .store
         .apply_movie_metadata(
             &movie.id,
-            &catalog::MovieUpdate {
+            &moss_catalog::MovieUpdate {
                 title: "The Matrix".into(),
                 sort_title: "matrix".into(),
                 year: 1999,
                 overview: "My own overview".into(),
-                ..catalog::MovieUpdate::default()
+                ..moss_catalog::MovieUpdate::default()
             },
         )
         .await
@@ -1300,7 +1300,7 @@ async fn refresh_respects_locked_fields_and_manual_matches() {
     // A manual match is left alone and costs no requests.
     fixture
         .store
-        .set_match_status(&movie.id, catalog::MATCH_MANUAL)
+        .set_match_status(&movie.id, moss_catalog::MATCH_MANUAL)
         .await
         .expect("manual");
     let provider = FakeProvider {
@@ -1344,7 +1344,7 @@ impl Provider for RejectingProvider {
 
 #[tokio::test]
 async fn refresh_with_wrong_api_key_fails_without_leaking_it() {
-    let fixture = Fixture::new(catalog::KIND_MOVIES).await;
+    let fixture = Fixture::new(moss_catalog::KIND_MOVIES).await;
     let movie = fixture.movie("The Matrix", 1999).await;
     let service = Service::new(
         Arc::clone(&fixture.store) as Arc<dyn Store>,
@@ -1365,7 +1365,7 @@ async fn refresh_with_wrong_api_key_fails_without_leaking_it() {
         "the API key appears in the error: {error}"
     );
     let got = fixture.store.get_movie(&movie.id).await.expect("movie");
-    assert_eq!(got.match_status, catalog::MATCH_UNMATCHED);
+    assert_eq!(got.match_status, moss_catalog::MATCH_UNMATCHED);
     assert_eq!(got.overview, "");
     let _ = fixture.db;
 }
@@ -1374,13 +1374,13 @@ async fn refresh_with_wrong_api_key_fails_without_leaking_it() {
 
 /// A search hit as `GET /search/online` stores it: no details, no ids.
 async fn search_hit(store: &CatalogStore, kind: &str, provider_id: &str, title: &str) -> String {
-    let mut t = catalog::TitleMetadata {
+    let mut t = moss_catalog::TitleMetadata {
         kind: kind.into(),
         provider: "tmdb".into(),
         provider_id: provider_id.into(),
         title: title.into(),
         year: 2021,
-        ..catalog::TitleMetadata::default()
+        ..moss_catalog::TitleMetadata::default()
     };
     store.upsert_title_metadata(&mut t).await.expect("hit");
     t.id
@@ -1389,8 +1389,8 @@ async fn search_hit(store: &CatalogStore, kind: &str, provider_id: &str, title: 
 #[tokio::test]
 async fn fetch_title_details_fills_a_search_hit_film() {
     use crate::acquisition::requests::Titles;
-    let fixture = Fixture::new(catalog::KIND_MOVIES).await;
-    let id = search_hit(&fixture.store, catalog::TITLE_MOVIE, "438631", "Dune").await;
+    let fixture = Fixture::new(moss_catalog::KIND_MOVIES).await;
+    let id = search_hit(&fixture.store, moss_catalog::TITLE_MOVIE, "438631", "Dune").await;
     let before = fixture.store.title(&id).await.unwrap().unwrap();
     assert!(before.needs_details());
     assert_eq!(before.imdb_id, None);
@@ -1424,10 +1424,10 @@ async fn fetch_title_details_fills_a_search_hit_film() {
 #[tokio::test]
 async fn fetch_title_details_fills_a_search_hit_series() {
     use crate::acquisition::requests::Titles;
-    let fixture = Fixture::new(catalog::KIND_SHOWS).await;
+    let fixture = Fixture::new(moss_catalog::KIND_SHOWS).await;
     let id = search_hit(
         &fixture.store,
-        catalog::TITLE_SERIES,
+        moss_catalog::TITLE_SERIES,
         "1396",
         "Breaking Bad",
     )
@@ -1460,8 +1460,8 @@ async fn fetch_title_details_fills_a_search_hit_series() {
 #[tokio::test]
 async fn fetch_title_details_failure_keeps_the_row() {
     use crate::acquisition::requests::Titles;
-    let fixture = Fixture::new(catalog::KIND_MOVIES).await;
-    let id = search_hit(&fixture.store, catalog::TITLE_MOVIE, "438631", "Dune").await;
+    let fixture = Fixture::new(moss_catalog::KIND_MOVIES).await;
+    let id = search_hit(&fixture.store, moss_catalog::TITLE_MOVIE, "438631", "Dune").await;
     let service = fixture.service(FakeProvider {
         name: "tmdb".into(),
         unavailable: true,

@@ -480,7 +480,7 @@ async fn admin_routes_list_resolve_and_delete() {
         .expect("send");
     let mut mux = api::Mux::new();
     super::http::Handler::new(Arc::new(env.svc)).routes(&mut mux);
-    let router = crate::catalog::tests::with_users(mux.router());
+    let router = moss_catalog::testing::with_users(mux.router());
     let admin = &env.admin;
 
     let summary = call(&router, "GET", "/api/v1/admin/issues/summary", admin, None).await;
@@ -576,7 +576,7 @@ async fn the_send_route_answers_created_then_ok() {
     let alice = env.alice.clone();
     let mut mux = api::Mux::new();
     super::http::Handler::new(Arc::new(env.svc)).routes(&mut mux);
-    let router = crate::catalog::tests::with_users(mux.router());
+    let router = moss_catalog::testing::with_users(mux.router());
     let first = call(
         &router,
         "POST",

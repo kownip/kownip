@@ -10,8 +10,8 @@ use super::{
     EpisodeInfo, Error, LibraryRefreshResult, Outcome, Progress, Provider, Query, Result,
     SeasonInfo, SeriesInfo, SeriesProvider,
 };
-use crate::catalog::TitleMetadata;
-use crate::catalog::{self, Episode, Season};
+use moss_catalog::TitleMetadata;
+use moss_catalog::{Episode, Season};
 
 /// Names the series' titles_metadata row, under which season and episode rows
 /// are stored.
@@ -39,7 +39,7 @@ struct GuideIds<'a> {
 }
 
 /// A provider season as a guide season.
-fn guide_season(info: &SeriesInfo, number: i64, season: &SeasonInfo) -> catalog::GuideSeason {
+fn guide_season(info: &SeriesInfo, number: i64, season: &SeasonInfo) -> moss_catalog::GuideSeason {
     let title = if season.title.is_empty() {
         info.seasons
             .iter()
@@ -49,7 +49,7 @@ fn guide_season(info: &SeriesInfo, number: i64, season: &SeasonInfo) -> catalog:
     } else {
         season.title.clone()
     };
-    catalog::GuideSeason {
+    moss_catalog::GuideSeason {
         number,
         title,
         overview: season.overview.clone(),
@@ -58,7 +58,7 @@ fn guide_season(info: &SeriesInfo, number: i64, season: &SeasonInfo) -> catalog:
         episodes: season
             .episodes
             .iter()
-            .map(|e| catalog::GuideEpisode {
+            .map(|e| moss_catalog::GuideEpisode {
                 number: e.number,
                 absolute_number: e.absolute_number,
                 title: e.title.clone(),
@@ -71,7 +71,7 @@ fn guide_season(info: &SeriesInfo, number: i64, season: &SeasonInfo) -> catalog:
                     .first()
                     .map(|s| s.url.clone())
                     .unwrap_or_default(),
-                ..catalog::GuideEpisode::default()
+                ..moss_catalog::GuideEpisode::default()
             })
             .collect(),
     }
@@ -91,11 +91,11 @@ fn still_kinds(thumb_url: String, large_url: String) -> Vec<super::images::Image
     };
     vec![
         super::images::ImageKinds {
-            kind: catalog::IMAGE_THUMB.to_string(),
+            kind: moss_catalog::IMAGE_THUMB.to_string(),
             refs: url_ref(thumb_url),
         },
         super::images::ImageKinds {
-            kind: catalog::IMAGE_STILL.to_string(),
+            kind: moss_catalog::IMAGE_STILL.to_string(),
             refs: url_ref(large_url),
         },
     ]
@@ -137,12 +137,12 @@ impl Service {
                 )
             }
         };
-        if series.match_status == catalog::MATCH_MANUAL {
+        if series.match_status == moss_catalog::MATCH_MANUAL {
             return (Some(Outcome::Skipped), None);
         }
         let stored = match self
             .store
-            .external_ids(catalog::OWNER_SERIES, series_id)
+            .external_ids(moss_catalog::OWNER_SERIES, series_id)
             .await
         {
             Ok(stored) => stored,
@@ -216,7 +216,7 @@ impl Service {
         for (name, value) in &merged.other_ids {
             if let Err(e) = self
                 .store
-                .set_external_id(catalog::OWNER_SERIES, series_id, name, value)
+                .set_external_id(moss_catalog::OWNER_SERIES, series_id, name, value)
                 .await
             {
                 return (
@@ -237,7 +237,7 @@ impl Service {
             if let Some(credits) = &info.credits {
                 if let Err(e) = self
                     .store_credits(
-                        catalog::OWNER_SERIES,
+                        moss_catalog::OWNER_SERIES,
                         series_id,
                         &info.provider,
                         credits,
@@ -252,7 +252,7 @@ impl Service {
                 if let Err(e) = self
                     .store
                     .set_external_id(
-                        catalog::OWNER_SERIES,
+                        moss_catalog::OWNER_SERIES,
                         series_id,
                         &info.provider,
                         &info.external_id,
@@ -293,15 +293,20 @@ impl Service {
         // The series may have merged into an older row of its library: the
         // guide and the art go on that one.
         let (series_meta, series_id) =
-            match link_title(self, catalog::OWNER_SERIES, series_id, title).await {
+            match link_title(self, moss_catalog::OWNER_SERIES, series_id, title).await {
                 Ok(linked) => linked,
                 Err(e) => return (Some(Outcome::Matched), Some(e)),
             };
         let series_id = series_id.as_str();
         // The guide row keeps the other providers' ids too, so a request for
         // the show can search by its TVDB or IMDb id.
-        super::titles::keep_title_ids(self, catalog::OWNER_SERIES, &series_meta, &merged.other_ids)
-            .await;
+        super::titles::keep_title_ids(
+            self,
+            moss_catalog::OWNER_SERIES,
+            &series_meta,
+            &merged.other_ids,
+        )
+        .await;
         // Seasons and episodes come from the highest-priority provider that
         // matched, because a season's episodes belong to one numbering.
         let Some(sp) = provider.as_series() else {
@@ -315,23 +320,26 @@ impl Service {
         }
         // The art goes on the title's metadata row, shared by every library
         // that holds the show.
-        let (art_kind, art_id) =
-            catalog::image_owner::art_owner(catalog::OWNER_SERIES, series_id, Some(&series_meta));
+        let (art_kind, art_id) = moss_catalog::image_owner::art_owner(
+            moss_catalog::OWNER_SERIES,
+            series_id,
+            Some(&series_meta),
+        );
         if let Err(e) = self
             .refresh_images_for(
                 art_kind,
                 &art_id,
                 vec![
                     super::images::ImageKinds {
-                        kind: catalog::IMAGE_POSTER.to_string(),
+                        kind: moss_catalog::IMAGE_POSTER.to_string(),
                         refs: merged.posters.clone(),
                     },
                     super::images::ImageKinds {
-                        kind: catalog::IMAGE_BACKDROP.to_string(),
+                        kind: moss_catalog::IMAGE_BACKDROP.to_string(),
                         refs: merged.backdrops.clone(),
                     },
                     super::images::ImageKinds {
-                        kind: catalog::IMAGE_LOGO.to_string(),
+                        kind: moss_catalog::IMAGE_LOGO.to_string(),
                         refs: merged.logos.clone(),
                     },
                 ],
@@ -356,7 +364,7 @@ impl Service {
         &self,
         provider: &dyn Provider,
         sp: &dyn SeriesProvider,
-        series: &catalog::Series,
+        series: &moss_catalog::Series,
         stored_id: Option<String>,
     ) -> Result<(Option<SeriesInfo>, bool)> {
         let query = Query {
@@ -462,7 +470,7 @@ impl Service {
                 }
                 if let Some(credits) = &season_info.credits {
                     self.store_credits(
-                        catalog::OWNER_SEASON,
+                        moss_catalog::OWNER_SEASON,
                         &season.id,
                         &info.provider,
                         credits,
@@ -517,7 +525,7 @@ impl Service {
                 if cancel.is_cancelled() {
                     return Err(Error::Canceled);
                 }
-                if episode.match_status == catalog::MATCH_UNMATCHED {
+                if episode.match_status == moss_catalog::MATCH_UNMATCHED {
                     continue;
                 }
                 let at = if plan.as_listed {
@@ -550,7 +558,7 @@ impl Service {
                     }
                 };
                 self.store_credits(
-                    catalog::OWNER_EPISODE,
+                    moss_catalog::OWNER_EPISODE,
                     &episode.id,
                     &info.provider,
                     &credits,
@@ -653,7 +661,7 @@ impl Service {
         listed: &std::collections::BTreeMap<i64, SeasonInfo>,
         order: &str,
     ) -> Result<GuidePlan> {
-        let listing: Vec<catalog::GuideSeason> = listed
+        let listing: Vec<moss_catalog::GuideSeason> = listed
             .iter()
             .map(|(number, season)| guide_season(info, *number, season))
             .collect();
@@ -661,12 +669,12 @@ impl Service {
             .iter()
             .filter(|s| s.number > 0 && !s.episodes.is_empty())
             .count() as i64;
-        let mut layout: Option<Vec<catalog::GuideSeason>> = None;
+        let mut layout: Option<Vec<moss_catalog::GuideSeason>> = None;
         let mut from_guide = false;
         if let (Some(guide), Some(id)) = (&self.guide, info.other_ids.get(self.guide_name())) {
             match guide.guide(id).await {
                 Ok(found) => {
-                    let seasons: Vec<catalog::GuideSeason> = found
+                    let seasons: Vec<moss_catalog::GuideSeason> = found
                         .into_iter()
                         .filter(|s| s.number > 0 && !s.episodes.is_empty())
                         .collect();
@@ -718,7 +726,7 @@ impl Service {
             .get_title_metadata(metadata_id)
             .await
             .map_err(|e| Error::Catalog(e).context("metadata: get title"))?;
-        if title.kind != catalog::TITLE_SERIES {
+        if title.kind != moss_catalog::TITLE_SERIES {
             return Err(Error::message("metadata: only a series has a guide"));
         }
         titles
@@ -743,7 +751,7 @@ impl Service {
             .get_title_metadata(metadata_id)
             .await
             .map_err(|e| Error::Catalog(e).context("metadata: get title"))?;
-        if title.kind != catalog::TITLE_SERIES {
+        if title.kind != moss_catalog::TITLE_SERIES {
             return Err(Error::message("metadata: only a series has a guide"));
         }
         let Some(provider) = self.providers.iter().find(|p| p.name() == title.provider) else {
@@ -783,7 +791,7 @@ impl Service {
         &self,
         target: GuideTarget<'_>,
         ids: GuideIds<'_>,
-        seasons: &[catalog::GuideSeason],
+        seasons: &[moss_catalog::GuideSeason],
         handled: &[i64],
         complete: bool,
         cancel: &tokio_util::sync::CancellationToken,
@@ -800,7 +808,7 @@ impl Service {
                         .replace_title_guide(metadata_id, ids.provider, ids.external_id, seasons)
                         .await
                 }
-                None => Ok(catalog::GuideStored::default()),
+                None => Ok(moss_catalog::GuideStored::default()),
             },
         }
         .map_err(|e| Error::Catalog(e).context("metadata: replace series guide"))?;
@@ -815,7 +823,7 @@ impl Service {
                 return Err(Error::Canceled);
             }
             self.refresh_images_for(
-                catalog::OWNER_METADATA,
+                moss_catalog::OWNER_METADATA,
                 &still.id,
                 still_kinds(still.thumb_url, still.large_url),
                 cancel,
@@ -837,7 +845,7 @@ impl Service {
     async fn store_library_guide(
         &self,
         series_id: &str,
-        seasons: &[catalog::GuideSeason],
+        seasons: &[moss_catalog::GuideSeason],
         handled: &[i64],
         complete: bool,
         cancel: &tokio_util::sync::CancellationToken,
@@ -848,7 +856,7 @@ impl Service {
             .ensure_guide_episodes(series_id, seasons, keep)
             .await
             .map_err(|e| Error::Catalog(e).context("metadata: create guide episodes"))?;
-        let catalog::GuideLinks {
+        let moss_catalog::GuideLinks {
             links,
             removed_paths,
         } = self
@@ -890,8 +898,8 @@ impl Service {
             if !keep && !row.episode.has_file {
                 continue;
             }
-            let (owner_kind, owner_id) = catalog::image_owner::art_owner(
-                catalog::OWNER_EPISODE,
+            let (owner_kind, owner_id) = moss_catalog::image_owner::art_owner(
+                moss_catalog::OWNER_EPISODE,
                 &row.episode.id,
                 links.get(&row.episode.id).map(String::as_str),
             );
@@ -947,10 +955,10 @@ impl Service {
             };
             (season_meta, _) = link_title(
                 self,
-                catalog::OWNER_SEASON,
+                moss_catalog::OWNER_SEASON,
                 &season.id,
                 TitleMetadata {
-                    kind: catalog::TITLE_SEASON.to_string(),
+                    kind: moss_catalog::TITLE_SEASON.to_string(),
                     provider: parent.provider.clone(),
                     provider_id: season_provider_id(&parent.external_id, season.number),
                     parent_id: parent.id.clone(),
@@ -966,13 +974,16 @@ impl Service {
             .await?;
         }
         // The poster goes on the season's metadata row when it has one.
-        let (art_kind, art_id) =
-            catalog::image_owner::art_owner(catalog::OWNER_SEASON, &season.id, Some(&season_meta));
+        let (art_kind, art_id) = moss_catalog::image_owner::art_owner(
+            moss_catalog::OWNER_SEASON,
+            &season.id,
+            Some(&season_meta),
+        );
         self.refresh_images_for(
             art_kind,
             &art_id,
             vec![super::images::ImageKinds {
-                kind: catalog::IMAGE_POSTER.to_string(),
+                kind: moss_catalog::IMAGE_POSTER.to_string(),
                 refs: season_info.posters.clone(),
             }],
             cancel,
