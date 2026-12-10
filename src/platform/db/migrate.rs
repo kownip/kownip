@@ -89,9 +89,47 @@ async fn check_applied(
         .await
         .map_err(|e| Error::query("create schema_migrations", e))?;
     let applied = applied_versions(db).await?;
+    // check_known runs first: a database from before the checksum column
+    // records versions this build does not have (`0001_init` and on), and its
+    // table has no `checksum` column to read. Checking the versions first
+    // refuses it as another build's database instead of failing on the
+    // missing column.
     check_known(&applied, migrations)?;
+    if !has_checksum_column(db).await? {
+        // An empty table from before the checksum column: no versions to
+        // refuse, but the same older build made it.
+        return Err(other_build(
+            "its schema_migrations table has no checksum column",
+        ));
+    }
     check_checksums(db, migrations).await?;
     Ok(applied)
+}
+
+/// Whether `schema_migrations` has the `checksum` column. `CREATE TABLE IF
+/// NOT EXISTS` leaves a table from an older build as it was.
+async fn has_checksum_column(db: &Db) -> Result<bool, Error> {
+    let query = if db.is_postgres() {
+        "SELECT 1 FROM information_schema.columns \
+         WHERE table_schema = current_schema() \
+         AND table_name = 'schema_migrations' AND column_name = 'checksum'"
+    } else {
+        "SELECT 1 FROM pragma_table_info('schema_migrations') WHERE name = 'checksum'"
+    };
+    let row = db
+        .fetch_optional(query)
+        .await
+        .map_err(|e| Error::query("read schema_migrations columns", e))?;
+    Ok(row.is_some())
+}
+
+/// The refusal for a database another moss build wrote; `detail` says how
+/// this one can tell.
+fn other_build(detail: &str) -> Error {
+    Error::Message(format!(
+        "the database {detail}: a different moss build wrote it; recreate the data folder \
+         in pre-alpha (`./dev reset`), or restore a snapshot from the backups folder"
+    ))
 }
 
 /// The SHA-256 of a migration body, in lowercase hex.
@@ -116,10 +154,8 @@ fn check_known(
         return Ok(());
     }
     unknown.sort_unstable();
-    Err(Error::Message(format!(
-        "the database records migrations this build does not have ({}): a different moss \
-         build wrote it; recreate the data folder in pre-alpha (`./dev reset`), or restore a \
-         snapshot from the backups folder",
+    Err(other_build(&format!(
+        "records migrations this build does not have ({})",
         unknown.join(", ")
     )))
 }

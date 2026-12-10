@@ -424,6 +424,67 @@ async fn refuses_a_schema_with_unknown_migrations() {
     assert!(err.contains("9999_from_the_future"), "{err}");
 }
 
+/// Replaces `schema_migrations` with the shape older builds made (no
+/// `checksum` column), holding `rows`, and checks that `migrate` and `plan`
+/// refuse the database as another build's.
+async fn assert_refuses_an_old_shape(db: &Db, rows: &[&str]) {
+    exec(db, "DROP TABLE IF EXISTS schema_migrations")
+        .await
+        .unwrap();
+    exec(
+        db,
+        "CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)",
+    )
+    .await
+    .unwrap();
+    for version in rows {
+        db.query(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (?, CURRENT_TIMESTAMP)",
+        )
+        .bind(*version)
+        .execute(db)
+        .await
+        .unwrap();
+    }
+    for err in [
+        db.migrate().await.unwrap_err().to_string(),
+        super::plan(db).await.unwrap_err().to_string(),
+    ] {
+        assert!(err.contains("different moss build"), "{rows:?}: {err}");
+        assert!(err.contains("./dev reset"), "{rows:?}: {err}");
+        for version in rows {
+            assert!(err.contains(version), "{rows:?}: {err}");
+        }
+    }
+}
+
+/// A database from before the baseline (its `schema_migrations` records
+/// `0001_init` and has no checksum column) is refused with the reset
+/// message, and so is an empty table of that shape, rather than failing on
+/// the missing column.
+#[tokio::test]
+async fn refuses_a_database_from_before_the_checksum_column() {
+    for rows in [&["0001_init"][..], &[][..]] {
+        let db = open(&Config {
+            db_driver: "sqlite".to_string(),
+            db_dsn: ":memory:".to_string(),
+            ..Config::default()
+        })
+        .await
+        .unwrap();
+        assert_refuses_an_old_shape(&db, rows).await;
+
+        // On Postgres when the suite runs against it.
+        if !std::env::var(dbtest::ENV_POSTGRES_DSN)
+            .unwrap_or_default()
+            .is_empty()
+        {
+            let db = dbtest::open_test_db().await;
+            assert_refuses_an_old_shape(&db, rows).await;
+        }
+    }
+}
+
 #[tokio::test]
 async fn migrates_postgres() {
     let dsn = std::env::var(dbtest::ENV_POSTGRES_DSN).unwrap_or_default();
