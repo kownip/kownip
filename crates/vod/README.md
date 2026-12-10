@@ -6,9 +6,10 @@ re-encoded. An optional transcode mode re-encodes to H.264/AAC HLS (MPEG-TS or
 fMP4) on demand, segment by segment, when ffmpeg is configured. It is a library
 crate: the moss media server embeds it, and there is no stand-alone server.
 
-The output is byte-verified against the pinned nginx-vod-module reference
-(`reference/nginx-vod-module`, see `docs/parity-report.md`). The original Go
-implementation was removed; it lives at git tag `go-final`.
+vod began as a port of nginx-vod-module (pinned in `reference/` for reading).
+Since 2026-12-09 it is developed on its own terms; its goldens are snapshots of
+its own output. The original Go implementation was removed; it lives at git tag
+`go-final`.
 
 ## Try it
 
