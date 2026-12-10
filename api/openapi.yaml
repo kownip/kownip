@@ -2041,6 +2041,9 @@ paths:
         Sonarr's "remove and blocklist, search for replacement". A download
         that is over, or one being imported (`importing`), is `grab_closed`
         (409, `details.state`).
+        The grab is marked `removed` before the client is asked; when the
+        client then fails (502 `download_client_error`) the grab stays
+        removed and the download may still be in the client.
       tags: [admin]
       security:
         - bearerAuth: []

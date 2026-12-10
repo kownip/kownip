@@ -330,34 +330,20 @@ pub(super) async fn delete_grab(
         return Err(closed(message, &grab.state));
     }
     // A client that is gone has nothing left to remove.
-    if let Some(client_id) = grab.client_id.as_deref() {
-        match h.store.get_client(client_id).await {
-            Ok(stored) => {
-                let adapter = download::build(
-                    stored.settings.client_kind(),
-                    stored.settings.connection(&stored.secret),
-                    h.client_http.clone(),
-                );
-                adapter
-                    .remove(&grab.client_item_id, delete_data)
-                    .await
-                    .map_err(|e| {
-                        let problem = client_problem(&e);
-                        Failure::from(
-                            api::Error::new(ErrorCode::DownloadClientError, problem.message)
-                                .with_details(json!({ "reason": problem.code })),
-                        )
-                    })?;
-            }
-            Err(crate::acquisition::clients::store::Error::NotFound) => {}
+    let client = match grab.client_id.as_deref() {
+        Some(client_id) => match h.store.get_client(client_id).await {
+            Ok(stored) => Some(stored),
+            Err(crate::acquisition::clients::store::Error::NotFound) => None,
             Err(e) => return Err(Failure::internal(e)),
-        }
-    }
-    // The poller (or a second remove) may have moved the grab on since it
-    // was read: the remove wins over any state it may take, and the
-    // blocklist entry is written only with it. A grab that is over by now
-    // (imported, failed, lost, removed) or whose import started is a
-    // conflict, as above.
+        },
+        None => None,
+    };
+    // The grab is claimed before the client is asked: a poll pass that
+    // read it cannot start an import of a download the client is deleting,
+    // and a second remove is a conflict. The remove wins over any state it
+    // may take, and the blocklist entry is written only with it. A grab
+    // that is over by now (imported, failed, lost, removed) or whose import
+    // started is a conflict, as above.
     let now = Timestamp::now();
     let mut tx = h.grab_store.db().begin().await.map_err(Failure::internal)?;
     let moved = GrabStore::transition_tx(
@@ -389,6 +375,30 @@ pub(super) async fn delete_grab(
         .map_err(Failure::internal)?;
     }
     tx.commit().await.map_err(Failure::internal)?;
+    // The grab stays removed when the client fails: the response says so,
+    // and what follows the remove (history, the request) still happens.
+    let client_failure = match client {
+        Some(stored) => {
+            let adapter = download::build(
+                stored.settings.client_kind(),
+                stored.settings.connection(&stored.secret),
+                h.client_http.clone(),
+            );
+            adapter
+                .remove(&grab.client_item_id, delete_data)
+                .await
+                .err()
+                .map(|e| {
+                    tracing::warn!(grab = %grab.id, error = %e, "downloads: removed, but the client could not remove the download");
+                    let problem = client_problem(&e);
+                    Failure::from(
+                        api::Error::new(ErrorCode::DownloadClientError, problem.message)
+                            .with_details(json!({ "reason": problem.code })),
+                    )
+                })
+        }
+        None => None,
+    };
     if block {
         crate::acquisition::grab_history::download_failed(
             h.grab_store.db(),
@@ -401,7 +411,10 @@ pub(super) async fn delete_grab(
     if let Some(events) = &h.events {
         events.removed(&grab.id, block).await;
     }
-    Ok(no_content())
+    match client_failure {
+        Some(failure) => Err(failure),
+        None => Ok(no_content()),
+    }
 }
 
 const RETRY_CLOSED: &str = "only a download whose import failed can be retried";
