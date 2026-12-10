@@ -197,7 +197,7 @@ impl Service {
     }
 
     /// The provider `id` when it is on and the public URL is set.
-    async fn usable(&self, id: &str) -> Result<Provider> {
+    pub(super) async fn usable(&self, id: &str) -> Result<Provider> {
         let provider = self.store.get(id).await?;
         if !provider.enabled {
             return Err(Error::ProviderOff);
@@ -233,7 +233,7 @@ impl Service {
 
     /// Refuses a start whose page is not on the public URL: the callback
     /// lands there, and a cookie set on another host would not.
-    fn check_origin(&self, origin: Option<&str>) -> Result<()> {
+    pub(super) fn check_origin(&self, origin: Option<&str>) -> Result<()> {
         let public = self.signin.public_url().ok_or(Error::PublicUrlRequired)?;
         let ok = origin.is_some_and(|o| {
             url::Url::parse(o).is_ok_and(|u| u.origin().ascii_serialization() == public.origin())
@@ -256,14 +256,21 @@ impl Service {
     ) -> Result<Started> {
         let provider = self.usable(id).await?;
         self.check_origin(origin)?;
-        let address = address_of(client);
-        self.starts
-            .take(&address, crate::accounts::passkeys::LOGIN_STARTS_PER_WINDOW)
-            .map_err(Error::RateLimited)?;
+        let address = self.take_start(client)?;
         let intent = Intent::SignIn {
             next: clean_next(next),
         };
         self.start(&provider, intent, address).await
+    }
+
+    /// Counts a start by the client at `client` against its limit and
+    /// answers its address key.
+    pub(super) fn take_start(&self, client: Option<IpAddr>) -> Result<String> {
+        let address = address_of(client);
+        self.starts
+            .take(&address, crate::accounts::passkeys::LOGIN_STARTS_PER_WINDOW)
+            .map_err(Error::RateLimited)?;
+        Ok(address)
     }
 
     /// Stores a new flow for `provider` and builds the authorization URL.

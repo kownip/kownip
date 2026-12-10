@@ -5,9 +5,9 @@
 //! The callback is a top-level GET from the provider, not under `/api/`, so
 //! the same-origin check does not apply to it; the flow's browser binding
 //! cookie stands in for it. It always answers 303 to kow: `/app/#<next>`
-//! after a sign-in, `/app/#/login?signin_error=<code>` after a refusal,
-//! `/app/#/account?linked=<provider id>` or `?link_error=<code>` after a
-//! link.
+//! after a sign-in, `/app/#/login?signin_error=<code>&provider=<id>` after
+//! a refusal, `/app/#/preferences/security?linked=<provider id>` or
+//! `?link_error=<code>` after a link.
 
 use std::sync::Arc;
 
@@ -23,9 +23,12 @@ use crate::accounts::external::admin::{Input, TestResult, View};
 use crate::accounts::external::callback::{Kind, Params, Refusal};
 use crate::accounts::external::flow;
 use crate::accounts::external::resolve::{Done, Pending};
+use crate::accounts::external::store::Link;
 use crate::accounts::external::{Error, Service};
+use crate::accounts::users;
 use crate::platform::api::{self, ErrorCode, Failure, Level};
 use crate::platform::http::client_addr;
+use crate::platform::identity::{self, CurrentUser};
 use crate::platform::ratelimit;
 use crate::platform::secrets::Secret;
 use crate::timestamp::Timestamp;
@@ -35,6 +38,7 @@ use crate::timestamp::Timestamp;
 struct Ctx {
     external: Arc<Service>,
     auth: Arc<auth::Service>,
+    users: Arc<users::Service>,
 }
 
 /// Mounts the routes.
@@ -42,8 +46,30 @@ pub(super) fn routes(mux: &mut api::Mux, deps: &Deps) {
     let ctx = Ctx {
         external: Arc::clone(&deps.external),
         auth: Arc::clone(&deps.auth),
+        users: Arc::clone(&deps.users),
     };
     api::routes(mux, ctx)
+        .add("GET /api/v1/me/sign-in-links", Level::User, my_links)
+        .add(
+            "POST /api/v1/me/sign-in-links/{provider_id}/start",
+            Level::User,
+            start_link,
+        )
+        .add(
+            "DELETE /api/v1/me/sign-in-links/{id}",
+            Level::User,
+            unlink_mine,
+        )
+        .add(
+            "GET /api/v1/admin/users/{id}/sign-in-links",
+            Level::Admin,
+            user_links,
+        )
+        .add(
+            "DELETE /api/v1/admin/users/{id}/sign-in-links/{link_id}",
+            Level::Admin,
+            unlink_for_user,
+        )
         .add(
             "POST /api/v1/auth/external/{id}/start",
             Level::Public,
@@ -399,10 +425,15 @@ fn kow_url(ctx: &Ctx, route: &str) -> String {
     format!("{}/app/#{route}", ctx.external.public_base())
 }
 
-fn refusal_route(kind: &Kind, refusal: Refusal) -> String {
-    match kind {
-        Kind::SignIn => format!("/login?signin_error={}", refusal.code()),
-        Kind::Link => format!("/account?link_error={}", refusal.code()),
+/// The kow route of a refusal. `provider` is the callback's path segment,
+/// passed on only when it is a known provider id.
+fn refusal_route(kind: &Kind, refusal: Refusal, provider: Option<&str>) -> String {
+    match (kind, provider) {
+        (Kind::SignIn, Some(id)) => {
+            format!("/login?signin_error={}&provider={id}", refusal.code())
+        }
+        (Kind::SignIn, None) => format!("/login?signin_error={}", refusal.code()),
+        (Kind::Link, _) => format!("/preferences/security?link_error={}", refusal.code()),
     }
 }
 
@@ -434,6 +465,12 @@ async fn callback(
             }
         },
     };
+    // Only a known id goes back into the URL kow reads.
+    let provider = match ctx.external.store().get(&id).await {
+        Ok(p) => Some(p.id),
+        Err(_) => None,
+    };
+    let refused = |refusal| refusal_route(&kind, refusal, provider.as_deref());
     let response = match route {
         Ok(Done::SignedIn { user, next }) => match ctx.auth.issue_session(&user).await {
             Ok(result) => auth::with_set_cookie(
@@ -442,16 +479,14 @@ async fn callback(
             ),
             Err(e) => {
                 tracing::error!(error = %e, "sign-in callback: issuing the session");
-                redirect(&kow_url(
-                    &ctx,
-                    &refusal_route(&kind, Refusal::ProviderError),
-                ))
+                redirect(&kow_url(&ctx, &refused(Refusal::ProviderError)))
             }
         },
-        Ok(Done::Linked { provider_id }) => {
-            redirect(&kow_url(&ctx, &format!("/account?linked={provider_id}")))
-        }
-        Err(refusal) => redirect(&kow_url(&ctx, &refusal_route(&kind, refusal))),
+        Ok(Done::Linked { provider_id }) => redirect(&kow_url(
+            &ctx,
+            &format!("/preferences/security?linked={provider_id}"),
+        )),
+        Err(refusal) => redirect(&kow_url(&ctx, &refused(refusal))),
     };
     Ok(auth::with_set_cookie(
         response,
@@ -556,5 +591,148 @@ async fn refuse(State(ctx): State<Ctx>, Path(user_id): Path<String>) -> Result<R
         .refuse_pending(&user_id)
         .await
         .map_err(|e| pending_failure(e, &user_id))?;
+    Ok(auth::no_content())
+}
+
+// --- links --------------------------------------------------------------
+
+/// The wire shape of a link. The `sub` is not shown: it identifies the
+/// person at the provider, and kow has no use for it.
+#[derive(Serialize)]
+struct LinkBody {
+    id: String,
+    provider_id: String,
+    provider_label: String,
+    email: Option<String>,
+    username: Option<String>,
+    created_at: Timestamp,
+    last_used_at: Option<Timestamp>,
+}
+
+impl From<Link> for LinkBody {
+    fn from(l: Link) -> LinkBody {
+        LinkBody {
+            id: l.id,
+            provider_id: l.provider_id,
+            provider_label: l.provider_label,
+            email: l.email,
+            username: l.username,
+            created_at: l.created_at,
+            last_used_at: l.last_used_at,
+        }
+    }
+}
+
+async fn links_response(ctx: &Ctx, user_id: &str) -> Result<Response, Failure> {
+    let items: Vec<LinkBody> = ctx
+        .external
+        .links_of(user_id)
+        .await
+        .map_err(|e| failure(e, ""))?
+        .into_iter()
+        .map(LinkBody::from)
+        .collect();
+    Ok(api::write_json(StatusCode::OK, &json!({ "items": items })))
+}
+
+fn link_failure(error: Error, id: &str) -> Failure {
+    match error {
+        Error::NotFound => api::not_found("sign_in_link", id, "no such linked account").into(),
+        e => failure(e, id),
+    }
+}
+
+async fn my_links(
+    State(ctx): State<Ctx>,
+    CurrentUser(user): CurrentUser,
+) -> Result<Response, Failure> {
+    links_response(&ctx, &user.id).await
+}
+
+/// `POST /api/v1/me/sign-in-links/{provider_id}/start`: as a sign-in start,
+/// for the signed-in user's session, which must have signed in in the last
+/// 10 minutes: a link is a lasting way in.
+async fn start_link(
+    State(ctx): State<Ctx>,
+    CurrentUser(user): CurrentUser,
+    Path(provider_id): Path<String>,
+    request: Request,
+) -> Result<Response, Failure> {
+    identity::require_recent_sign_in(request.extensions(), "linking an outside account")?;
+    // Only a sign-in session can link: the callback checks it is still open.
+    let Some(session_id) = identity::session_from(request.extensions()).map(str::to_string) else {
+        return Err(identity::recent_sign_in_required(
+            "linking an outside account",
+        ));
+    };
+    let client = client_addr::client_addr(&request);
+    let origin = request
+        .headers()
+        .get(http::header::ORIGIN)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_string);
+    let started = ctx
+        .external
+        .start_link(
+            &user.id,
+            &session_id,
+            &provider_id,
+            origin.as_deref(),
+            client,
+        )
+        .await
+        .map_err(|e| failure(e, &provider_id))?;
+    Ok(auth::with_set_cookie(
+        api::write_json(
+            StatusCode::OK,
+            &json!({ "redirect_to": started.redirect_to }),
+        ),
+        &ctx.external.flow_cookie(&started.binding),
+    ))
+}
+
+async fn unlink_mine(
+    State(ctx): State<Ctx>,
+    CurrentUser(user): CurrentUser,
+    Path(id): Path<String>,
+) -> Result<Response, Failure> {
+    ctx.external
+        .unlink(&user.id, &id, true)
+        .await
+        .map_err(|e| link_failure(e, &id))?;
+    Ok(auth::no_content())
+}
+
+/// Fails with 404 `not_found` (resource `user`) unless the user exists.
+async fn require_user(ctx: &Ctx, id: &str) -> Result<(), Failure> {
+    match ctx.users.by_id(id).await {
+        Ok(_) => Ok(()),
+        Err(users::Error::NotFound) => Err(api::not_found("user", id, "user not found").into()),
+        Err(e) => Err(Failure::internal(e)),
+    }
+}
+
+async fn user_links(State(ctx): State<Ctx>, Path(id): Path<String>) -> Result<Response, Failure> {
+    require_user(&ctx, &id).await?;
+    links_response(&ctx, &id).await
+}
+
+#[derive(Deserialize)]
+struct UserLink {
+    id: String,
+    link_id: String,
+}
+
+/// An admin removes any link, with no last-way-in check: they can hand
+/// out a sign-in code, as for passkeys.
+async fn unlink_for_user(
+    State(ctx): State<Ctx>,
+    Path(UserLink { id, link_id }): Path<UserLink>,
+) -> Result<Response, Failure> {
+    require_user(&ctx, &id).await?;
+    ctx.external
+        .unlink(&id, &link_id, false)
+        .await
+        .map_err(|e| link_failure(e, &link_id))?;
     Ok(auth::no_content())
 }

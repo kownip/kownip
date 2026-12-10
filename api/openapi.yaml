@@ -8474,8 +8474,8 @@ paths:
         passkey, `createUser`, `createLoginCode`, `createAccessKey`, and
         `updateUser` when it makes a user an enabled admin, sets a password,
         or changes or verifies an email, `patchConfig` for the settings it lists,
-        `createOIDCClient`, `replaceOIDCClient`, `createOIDCClientSecret`)
-        answer 403
+        `createOIDCClient`, `replaceOIDCClient`, `createOIDCClientSecret`,
+        `startSignInLink`) answer 403
         `recent_sign_in_required` until then. A wrong
         password counts toward the same limiter as `changePassword` (429
         `too_many_attempts`).
@@ -8864,6 +8864,117 @@ paths:
       responses:
         "204":
           description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: It is the last way to sign in (`last_sign_in_method`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/me/sign-in-links:
+    get:
+      operationId: listMySignInLinks
+      summary: List your linked outside accounts
+      description: Oldest first. Links of a provider that is off are listed but do not sign in.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The links.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/SignInLink" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+  /api/v1/me/sign-in-links/{provider_id}/start:
+    post:
+      operationId: startSignInLink
+      summary: Start linking an outside account
+      description: |
+        As `startExternalSignIn`, for the signed-in user: the provider sends
+        the browser back to `externalSignInCallback`, which links the outside
+        account and redirects to
+        `/app/#/preferences/security?linked=<provider id>`, or
+        `?link_error=<code>` (`link_taken`: the account is linked to someone
+        else; `link_session_ended`: this session ended meanwhile; or a
+        sign-in refusal code). Linking an account that is linked to you
+        already is not an error. A link is a lasting way in, so the session
+        must have signed in (or confirmed with `reauthenticate`) in the last
+        10 minutes; otherwise 403 `recent_sign_in_required`. Only a sign-in
+        session can link, not an access key. Shares the 20 starts a minute of
+        sign-in starts.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: provider_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "200":
+          description: Where the browser goes.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [redirect_to]
+                properties:
+                  redirect_to: { type: string }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          description: "`recent_sign_in_required`; `public_url_mismatch` (the page is not on the public URL); or `forbidden_origin`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: "`signin_provider_off`, or `public_url_required`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429":
+          description: "`rate_limited`, with `Retry-After`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "502":
+          $ref: "#/components/responses/SignInProviderUnreachable"
+        "503":
+          description: "`signin_busy`: too many sign-ins are in progress."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/me/sign-in-links/{id}:
+    delete:
+      operationId: deleteMySignInLink
+      summary: Unlink one of your outside accounts
+      description: |
+        Answers 409 `last_sign_in_method` when the account would have no
+        way to sign in left (no password, no passkey, no other link of a
+        provider that is on). Unlinking ends no session.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204":
+          description: Unlinked.
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "404":
@@ -9314,6 +9425,62 @@ paths:
       responses:
         "204":
           description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/users/{id}/sign-in-links:
+    get:
+      operationId: listUserSignInLinks
+      summary: List a user's linked outside accounts
+      description: Oldest first. An unknown user answers 404 `not_found`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The links.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/SignInLink" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/users/{id}/sign-in-links/{link_id}:
+    delete:
+      operationId: deleteUserSignInLink
+      summary: Unlink a user's outside account
+      description: |
+        Has no last-sign-in-method check: an administrator can give the user
+        a login code afterwards. An unknown user or link answers 404
+        `not_found`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+        - name: link_id
+          in: path
+          required: true
+          schema: { type: string }
+      responses:
+        "204":
+          description: Unlinked.
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
@@ -14990,6 +15157,26 @@ components:
           type: array
           items: { type: string }
           description: Data licence lines a client shows on its about page, for example the IntroDB ODbL line while `KOWNIP_SEGMENTS_INTRODB` is on. Empty when no such data is used.
+    SignInLink:
+      type: object
+      description: An outside account linked to a user. Its subject at the provider is not shown.
+      required: [id, provider_id, provider_label, email, username, created_at, last_used_at]
+      properties:
+        id: { type: string }
+        provider_id: { type: string }
+        provider_label:
+          type: string
+          description: The provider's label, or empty when it is gone.
+        email:
+          type: string
+          nullable: true
+          description: The address the provider gave at linking, for display only.
+        username:
+          type: string
+          nullable: true
+          description: The provider's `preferred_username` at linking, for display only.
+        created_at: { type: string, format: date-time }
+        last_used_at: { type: string, format: date-time, nullable: true }
     SignInProvider:
       type: object
       description: |

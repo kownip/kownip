@@ -14,6 +14,7 @@ pub mod admin;
 pub mod callback;
 pub mod fetch;
 pub mod flow;
+pub mod links;
 pub mod metadata;
 pub mod resolve;
 pub mod store;

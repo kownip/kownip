@@ -3,7 +3,7 @@
 
 use serde_json::{json, Value};
 
-use super::{delete, get, post, put, Gate, Report};
+use super::{delete, get, post, put, Answer, Gate, Report, Req};
 use crate::mock::oidc::Provider as MockProvider;
 
 const PUBLIC: &str = "https://media.example.com";
@@ -28,16 +28,30 @@ fn provider(label: &str, issuer: &str, enabled: bool, unknown: &str, role: &str)
 /// A whole sign-in of `sub` at `mock` through provider `id`; answers where
 /// the callback sends the browser.
 async fn sign_in(g: &Gate, mock: &MockProvider, id: &str, sub: &str) -> String {
-    let started = g
-        .send(
-            post(START)
-                .p("id", id)
-                .anon()
-                .header("origin", PUBLIC)
-                .json(json!({"next": "/"})),
-            200,
-        )
-        .await;
+    let start = post(START)
+        .p("id", id)
+        .anon()
+        .header("origin", PUBLIC)
+        .json(json!({"next": "/"}));
+    finish(g, mock, id, sub, start).await.header("location")
+}
+
+/// The session token a callback answer sets, if any.
+fn session_token(answer: &Answer) -> Option<String> {
+    answer
+        .headers
+        .get_all("set-cookie")
+        .iter()
+        .filter_map(|v| v.to_str().ok())
+        .filter_map(|c| c.split(';').next()?.split_once('='))
+        .find(|(name, value)| name.ends_with("moss_session") && !value.is_empty())
+        .map(|(_, value)| value.to_string())
+}
+
+/// Runs the flow `start` begins: `sub` signs in at `mock`, and the browser
+/// comes back to the callback of provider `id`.
+async fn finish(g: &Gate, mock: &MockProvider, id: &str, sub: &str, start: Req) -> Answer {
+    let started = g.send(start, 200).await;
     let cookie = started.header("set-cookie");
     let binding = cookie.split(';').next().expect("cookie pair").to_string();
     let back = mock.authorize(&started.s("redirect_to"), sub, json!({}));
@@ -46,17 +60,15 @@ async fn sign_in(g: &Gate, mock: &MockProvider, id: &str, sub: &str) -> String {
         .append_pair("state", &back.state)
         .append_pair("iss", &mock.issuer)
         .finish();
-    let answer = g
-        .send(
-            get(CALLBACK)
-                .p("provider", id)
-                .q(&query)
-                .anon()
-                .header("cookie", &binding),
-            303,
-        )
-        .await;
-    answer.header("location")
+    g.send(
+        get(CALLBACK)
+            .p("provider", id)
+            .q(&query)
+            .anon()
+            .header("cookie", &binding),
+        303,
+    )
+    .await
 }
 
 pub(super) async fn run() -> Report {
@@ -173,8 +185,15 @@ pub(super) async fn run() -> Report {
     .await;
 
     // A first sign-in makes an account; one with the wrong cookie fails.
-    let to = sign_in(&g, &mock, &id, "sub-1").await;
-    assert_eq!(to, format!("{PUBLIC}/app/#/"));
+    let start = post(START)
+        .p("id", &id)
+        .anon()
+        .header("origin", PUBLIC)
+        .json(json!({"next": "/"}));
+    let first = finish(&g, &mock, &id, "sub-1", start).await;
+    assert_eq!(first.header("location"), format!("{PUBLIC}/app/#/"));
+    let carol = session_token(&first).expect("a session cookie");
+    links(&g, &mock, &id, &other_id, &carol).await;
     let refused = g
         .send(
             get(CALLBACK).p("provider", &id).q("state=made-up").anon(),
@@ -183,7 +202,7 @@ pub(super) async fn run() -> Report {
         .await;
     assert_eq!(
         refused.header("location"),
-        format!("{PUBLIC}/app/#/login?signin_error=signin_expired")
+        format!("{PUBLIC}/app/#/login?signin_error=signin_expired&provider={id}")
     );
 
     // Approvals.
@@ -196,7 +215,12 @@ pub(super) async fn run() -> Report {
     .await;
     for sub in ["sub-2", "sub-3"] {
         let to = sign_in(&g, &mock, &id, sub).await;
-        assert!(to.ends_with("signin_error=signin_pending_approval"), "{to}");
+        assert!(
+            to.ends_with(&format!(
+                "signin_error=signin_pending_approval&provider={id}"
+            )),
+            "{to}"
+        );
     }
     let waiting = g.send(get("/api/v1/admin/sign-in-approvals"), 200).await;
     let user = |n: usize| {
@@ -224,4 +248,64 @@ pub(super) async fn run() -> Report {
         .await;
     g.send(delete(PROVIDER).p("id", &other_id), 204).await;
     g.report()
+}
+
+const MY_LINKS: &str = "/api/v1/me/sign-in-links";
+const MY_LINK: &str = "/api/v1/me/sign-in-links/{id}";
+const LINK_START: &str = "/api/v1/me/sign-in-links/{provider_id}/start";
+
+/// Links and unlinks: `carol` is the session of a user the provider made,
+/// whose only way in is the link.
+async fn links(g: &Gate, mock: &MockProvider, id: &str, off_id: &str, carol: &str) {
+    let carol_id = g
+        .send(get("/api/v1/auth/me").token(carol), 200)
+        .await
+        .s("id");
+    let mine = g.send(get(MY_LINKS).token(carol), 200).await;
+    let carol_link = mine.json["items"][0]["id"]
+        .as_str()
+        .expect("link id")
+        .to_string();
+    g.send(delete(MY_LINK).p("id", &carol_link).token(carol), 409)
+        .await;
+
+    // The admin links an account of their own (their session is fresh).
+    let start = post(LINK_START)
+        .p("provider_id", id)
+        .header("origin", PUBLIC);
+    let linked = finish(g, mock, id, "admin-sub", start).await;
+    assert_eq!(
+        linked.header("location"),
+        format!("{PUBLIC}/app/#/preferences/security?linked={id}")
+    );
+    g.send(
+        post(LINK_START)
+            .p("provider_id", id)
+            .header("origin", "https://evil.example.com"),
+        403,
+    )
+    .await;
+    g.send(
+        post(LINK_START)
+            .p("provider_id", off_id)
+            .header("origin", PUBLIC),
+        409,
+    )
+    .await;
+    let own = g.send(get(MY_LINKS), 200).await;
+    let own_link = own.json["items"][0]["id"]
+        .as_str()
+        .expect("link id")
+        .to_string();
+    g.send(delete(MY_LINK).p("id", &own_link), 204).await;
+
+    let user_links = "/api/v1/admin/users/{id}/sign-in-links";
+    g.send(get(user_links).p("id", &carol_id), 200).await;
+    g.send(
+        delete("/api/v1/admin/users/{id}/sign-in-links/{link_id}")
+            .p("id", &carol_id)
+            .p("link_id", &carol_link),
+        204,
+    )
+    .await;
 }

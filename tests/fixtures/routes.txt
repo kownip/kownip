@@ -27,6 +27,7 @@ DELETE /api/v1/admin/series/{id} admin
 DELETE /api/v1/admin/sign-in-approvals/{user_id} admin
 DELETE /api/v1/admin/sign-in-providers/{id} admin
 DELETE /api/v1/admin/users/{id}/passkeys/{passkey_id} admin
+DELETE /api/v1/admin/users/{id}/sign-in-links/{link_id} admin
 DELETE /api/v1/auth/password user
 DELETE /api/v1/items/{id}/progress user
 DELETE /api/v1/libraries/{id} admin
@@ -34,6 +35,7 @@ DELETE /api/v1/me/oidc/apps/{client_id} user
 DELETE /api/v1/me/passkeys/{id} user
 DELETE /api/v1/me/preferences/{key} user
 DELETE /api/v1/me/shortcuts/{id} user
+DELETE /api/v1/me/sign-in-links/{id} user
 DELETE /api/v1/requests/{id} user
 GET / public
 GET /.well-known/jwks.json public
@@ -108,6 +110,7 @@ GET /api/v1/admin/users admin
 GET /api/v1/admin/users/{id} admin
 GET /api/v1/admin/users/{id}/passkeys admin
 GET /api/v1/admin/users/{id}/roles admin
+GET /api/v1/admin/users/{id}/sign-in-links admin
 GET /api/v1/auth/me user
 GET /api/v1/auth/setup public
 GET /api/v1/collections user
@@ -140,6 +143,7 @@ GET /api/v1/me/passkeys user
 GET /api/v1/me/preferences/{key} user
 GET /api/v1/me/settings user
 GET /api/v1/me/shortcuts user
+GET /api/v1/me/sign-in-links user
 GET /api/v1/metadata/{id} user
 GET /api/v1/movies/{id} user
 GET /api/v1/oidc/interactions/{id} public
@@ -270,6 +274,7 @@ POST /api/v1/libraries/{id}/metadata/refresh admin
 POST /api/v1/libraries/{id}/scan admin
 POST /api/v1/lounges user
 POST /api/v1/me/shortcuts user
+POST /api/v1/me/sign-in-links/{provider_id}/start user
 POST /api/v1/metadata/{id}/refresh admin
 POST /api/v1/oidc/interactions/{id}/complete user
 POST /api/v1/oidc/logouts/{id}/complete user
