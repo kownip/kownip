@@ -19,18 +19,28 @@ use super::service::Service;
 
 const SIGNIN_METHODS_KEY: &str = "KOWNIP_ACCOUNTS_SIGNIN_METHODS";
 
-/// Settings that open a way into accounts, so a stolen session must not
-/// change them: the sign-in methods (turn password sign-in back on), the
-/// session lifetimes (keep a stolen session alive for years), and the public
-/// URL (login code links, the passkey site and the OIDC issuer point at it),
-/// and the trusted proxies (trusting every address lets a client make up its
-/// address and start fresh sign-in limiter counts).
-const RECENT_SIGN_IN_KEYS: [&str; 5] = [
+/// Settings that open a way into accounts or hand out access, so a stolen
+/// session must not change them: the sign-in methods (turn password sign-in
+/// back on), the session lifetimes (keep a stolen session alive for years),
+/// the public URL (login code links, the passkey site and the OIDC issuer
+/// point at it), the trusted proxies (trusting every address lets a client
+/// make up its address and start fresh sign-in limiter counts), the `.strm`
+/// base URL and key (where the files' signed links point, and whose access
+/// they carry), the web folder and the ffmpeg path (files kownip serves or
+/// runs), and the Secure cookie flag and the HTTPS redirect (whether the
+/// session cookie can cross plain HTTP).
+const RECENT_SIGN_IN_KEYS: [&str; 11] = [
     SIGNIN_METHODS_KEY,
     "KOWNIP_ACCOUNTS_SESSION_TTL",
     "KOWNIP_ACCOUNTS_SESSION_MAX_AGE",
     super::service::PUBLIC_URL_KEY,
     "KOWNIP_SERVER_TRUSTED_PROXIES",
+    "KOWNIP_EXPORT_STRM_BASE_URL",
+    "KOWNIP_EXPORT_STRM_KEY",
+    "KOWNIP_SERVER_WEB_DIR",
+    "KOWNIP_TRANSCODE_FFMPEG_PATH",
+    "KOWNIP_ACCOUNTS_COOKIE_SECURE",
+    "KOWNIP_SERVER_TLS_REDIRECT",
 ];
 
 /// Serves `GET` and `PATCH /api/v1/admin/config`.
@@ -145,7 +155,7 @@ pub(super) async fn patch(
             .any(|(key, _)| RECENT_SIGN_IN_KEYS.contains(&key.as_str()))
     {
         return Err(identity::recent_sign_in_required(
-            "changing how people sign in",
+            "changing a setting that controls access",
         ));
     }
     h.check_passkey_only(&caller.id, &sent).await?;
@@ -245,4 +255,16 @@ fn item_json(r: &Resolved) -> SettingJson {
 
 fn source_str(source: Source) -> &'static str {
     source.as_str()
+}
+
+#[cfg(test)]
+mod guard_tests {
+    /// A guarded key that names no setting would guard nothing.
+    #[test]
+    fn every_guarded_key_is_a_setting() {
+        for key in super::RECENT_SIGN_IN_KEYS {
+            let setting = crate::platform::config::lookup_setting(key);
+            assert_eq!(setting.map(|s| s.key).as_deref(), Some(key), "{key}");
+        }
+    }
 }

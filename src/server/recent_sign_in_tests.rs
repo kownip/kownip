@@ -556,6 +556,38 @@ async fn made_up_forwarded_addresses_still_lock_the_username() {
     );
 }
 
+/// Settings that hand out access or run code are guarded too.
+#[tokio::test]
+async fn settings_that_hand_out_access_need_a_recent_sign_in() {
+    let env = new_env().await;
+    let stale = stale_admin(&env, "stale").await;
+    for (name, value) in [
+        (
+            "KOWNIP_EXPORT_STRM_BASE_URL",
+            json!("https://elsewhere.example.com"),
+        ),
+        ("KOWNIP_EXPORT_STRM_KEY", json!("someone-elses-key")),
+        ("KOWNIP_SERVER_WEB_DIR", json!("/tmp/elsewhere")),
+        (
+            "admin.settings.transcode.ffmpeg_path",
+            json!("/tmp/not-ffmpeg"),
+        ),
+        ("KOWNIP_ACCOUNTS_COOKIE_SECURE", json!("false")),
+        ("KOWNIP_SERVER_TLS_REDIRECT", json!(null)),
+    ] {
+        let (status, body, _) = env
+            .call_with(
+                Some(&stale),
+                Method::PATCH,
+                "/api/v1/admin/config",
+                Some(json!({ name: value })),
+            )
+            .await;
+        assert_eq!(status, 403, "{name}: {body}");
+        assert_eq!(body["error"]["code"], "recent_sign_in_required", "{name}");
+    }
+}
+
 /// Only a change that grants power or a way in is checked: kow's edit form
 /// sends `is_admin` with every save, so an unchanged flag must pass.
 #[tokio::test]

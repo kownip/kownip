@@ -379,12 +379,16 @@ paths:
         `details`. Send the port and both files in the request that turns HTTPS
         on, or before it.
 
-        A request that sends `KOWNIP_ACCOUNTS_SIGNIN_METHODS`,
-        `KOWNIP_ACCOUNTS_SESSION_TTL`, `KOWNIP_ACCOUNTS_SESSION_MAX_AGE`,
-        `KOWNIP_SERVER_PUBLIC_URL` or `KOWNIP_SERVER_TRUSTED_PROXIES` (a value
-        or `null`, under either name of the setting) opens or keeps a way into
-        accounts, so it needs a sign-in in the last 10 minutes; otherwise 403
-        `recent_sign_in_required` and nothing changes. Other keys do not.
+        A request that sends one of these settings (a value or `null`, under
+        either name of the setting) opens a way into accounts or hands out
+        access, so it needs a sign-in in the last 10 minutes; otherwise 403
+        `recent_sign_in_required` and nothing changes:
+        `KOWNIP_ACCOUNTS_SIGNIN_METHODS`, `KOWNIP_ACCOUNTS_SESSION_TTL`,
+        `KOWNIP_ACCOUNTS_SESSION_MAX_AGE`, `KOWNIP_ACCOUNTS_COOKIE_SECURE`,
+        `KOWNIP_SERVER_PUBLIC_URL`, `KOWNIP_SERVER_TRUSTED_PROXIES`,
+        `KOWNIP_SERVER_TLS_REDIRECT`, `KOWNIP_SERVER_WEB_DIR`,
+        `KOWNIP_TRANSCODE_FFMPEG_PATH`, `KOWNIP_EXPORT_STRM_BASE_URL` and
+        `KOWNIP_EXPORT_STRM_KEY`. Other keys do not.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -8429,7 +8433,7 @@ paths:
         the caller's own. Operations that need a recent sign-in (adding a
         passkey, `createUser`, `createLoginCode`, `createAccessKey`, and
         `updateUser` when it makes a user an enabled admin, sets a password,
-        or changes or verifies an email, `patchConfig` for the sign-in settings,
+        or changes or verifies an email, `patchConfig` for the settings it lists,
         `createOIDCClient`, `replaceOIDCClient`, `createOIDCClientSecret`)
         answer 403
         `recent_sign_in_required` until then. A wrong
@@ -11786,7 +11790,7 @@ components:
         - `online_search_disabled` (403): Online search is turned off for users.
         - `password_signin_off` (403): Password sign-in is off. Sign in with a passkey or a one-time code.
         - `permission_denied` (403): The server may not read the path.
-        - `recent_sign_in_required` (403): The action (adding a passkey, creating a user, an access key or a login code, making a user an admin, setting a password, changing or verifying an email, changing the sign-in settings, adding or changing an app or its secrets) needs a sign-in in the last 10 minutes; confirm with POST /api/v1/auth/reauthenticate and retry.
+        - `recent_sign_in_required` (403): The action (adding a passkey, creating a user, an access key or a login code, making a user an admin, setting a password, changing or verifying an email, changing a setting that controls access, adding or changing an app or its secrets) needs a sign-in in the last 10 minutes; confirm with POST /api/v1/auth/reauthenticate and retry.
         - `file_not_found` (404): The file does not belong to the item.
         - `no_preference` (404): Nothing is stored for the preference.
         - `no_progress` (404): No progress is stored for the item.
