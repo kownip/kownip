@@ -46,7 +46,7 @@ pub(super) const BODY: Duration = Duration::from_secs(30);
 /// frame. Five minutes, because a paused player (a browser, AVPlayer, rclone on
 /// a long `/x/` or `/dav` file) stops reading and may stay paused a while; the
 /// per-address share bounds what that costs.
-pub(super) const WRITE_STALL: Duration = Duration::from_secs(300);
+pub(crate) const WRITE_STALL: Duration = Duration::from_secs(300);
 /// What must be delivered within [`WRITE_STALL`] to count as progress. A client
 /// that reads one byte a minute is stalled, one at 55 bytes a second is not.
 pub(super) const WRITE_PROGRESS: usize = 16 * 1024;

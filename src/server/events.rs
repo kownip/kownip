@@ -40,8 +40,8 @@ use crate::platform::api::{self, Failure};
 use crate::platform::changes::{Batch, Bus, Kind};
 use crate::platform::identity::{self, CurrentUser};
 use crate::server::ws::{
-    close, origin_allowed, Session, GOING_AWAY, NORMAL, PING_EVERY, POLICY, PONG_TIMEOUT,
-    SESSION_RECHECK, TOO_BIG, UNSUPPORTED,
+    close, origin_allowed, send_within, Session, GOING_AWAY, NORMAL, PING_EVERY, POLICY,
+    PONG_TIMEOUT, SESSION_RECHECK, TOO_BIG, UNSUPPORTED,
 };
 use crate::server::{self, Level};
 
@@ -227,10 +227,7 @@ async fn open(
 }
 
 async fn send(socket: &mut WebSocket, frame: &Frame) -> bool {
-    socket
-        .send(Message::Text(frame.to_json().into()))
-        .await
-        .is_ok()
+    send_within(socket, Message::Text(frame.to_json().into())).await
 }
 
 /// Runs the socket until it ends; returns the close code.
@@ -267,7 +264,7 @@ async fn serve(socket: &mut WebSocket, mut feed: Feed, mut session: Session) -> 
                 }
             }
             _ = ping.tick() => {
-                if socket.send(Message::Ping(Vec::new().into())).await.is_err() {
+                if !send_within(socket, Message::Ping(Vec::new().into())).await {
                     return NORMAL;
                 }
             }

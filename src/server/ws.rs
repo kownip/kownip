@@ -12,6 +12,7 @@ use tokio::time::timeout;
 
 use crate::accounts::users;
 use crate::platform::identity::SessionEnd;
+use crate::server::WRITE_STALL;
 
 /// How often moss sends a WebSocket Ping frame.
 pub const PING_EVERY: Duration = Duration::from_secs(20);
@@ -33,13 +34,28 @@ pub const TRY_AGAIN: u16 = 1013;
 
 pub use crate::platform::http::origin::origin_allowed;
 
+/// Sends one message, giving the peer [`WRITE_STALL`] to take it. A peer that
+/// stops reading (over HTTP/2 its window stays shut, and nothing errors) would
+/// otherwise block the task in its send for good, and the pong timeout, which
+/// is another arm of the same loop, could not fire. False when the message was
+/// not sent.
+pub async fn send_within<S>(sink: &mut S, message: Message) -> bool
+where
+    S: futures_util::Sink<Message> + Unpin,
+{
+    matches!(
+        timeout(WRITE_STALL, futures_util::SinkExt::send(sink, message)).await,
+        Ok(Ok(()))
+    )
+}
+
 /// Sends a Close frame and waits briefly for the peer's.
 pub async fn close(mut socket: WebSocket, code: u16) {
     let frame = CloseFrame {
         code,
         reason: "".into(),
     };
-    if socket.send(Message::Close(Some(frame))).await.is_err() {
+    if !send_within(&mut socket, Message::Close(Some(frame))).await {
         return;
     }
     let _ = timeout(CLOSE_GRACE, async {
@@ -94,5 +110,51 @@ impl Session {
     /// next check or notification decides.
     pub async fn open(&self) -> bool {
         self.users.session_open(&self.id).await.unwrap_or(true)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::pin::Pin;
+    use std::task::{Context, Poll};
+
+    use super::*;
+
+    /// A sink that takes `room` messages and then never takes another.
+    struct Stuck {
+        room: usize,
+    }
+
+    impl futures_util::Sink<Message> for Stuck {
+        type Error = std::convert::Infallible;
+        fn poll_ready(
+            mut self: Pin<&mut Self>,
+            _: &mut Context<'_>,
+        ) -> Poll<Result<(), Self::Error>> {
+            if self.room == 0 {
+                Poll::Pending
+            } else {
+                self.room -= 1;
+                Poll::Ready(Ok(()))
+            }
+        }
+        fn start_send(self: Pin<&mut Self>, _: Message) -> Result<(), Self::Error> {
+            Ok(())
+        }
+        fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            Poll::Ready(Ok(()))
+        }
+        fn poll_close(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            Poll::Ready(Ok(()))
+        }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_peer_that_takes_nothing_is_given_up_after_the_stall_limit() {
+        let mut sink = Stuck { room: 1 };
+        assert!(send_within(&mut sink, Message::Text("a".into())).await);
+        let begun = tokio::time::Instant::now();
+        assert!(!send_within(&mut sink, Message::Text("b".into())).await);
+        assert_eq!(begun.elapsed(), WRITE_STALL);
     }
 }

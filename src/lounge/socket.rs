@@ -20,8 +20,8 @@ use super::wire::{ClientMsg, RoomOut, ServerMsg};
 use crate::platform::api::{self, Failure};
 use crate::platform::identity::{self, CurrentUser, User};
 use crate::server::ws::{
-    close, origin_allowed, Session, GOING_AWAY, NORMAL, PING_EVERY, POLICY, PONG_TIMEOUT,
-    SESSION_RECHECK, TOO_BIG, TRY_AGAIN, UNSUPPORTED,
+    close, origin_allowed, send_within, Session, GOING_AWAY, NORMAL, PING_EVERY, POLICY,
+    PONG_TIMEOUT, SESSION_RECHECK, TOO_BIG, TRY_AGAIN, UNSUPPORTED,
 };
 use crate::server::{self, Level};
 use crate::timestamp::Timestamp;
@@ -61,10 +61,7 @@ impl Bucket {
 }
 
 async fn send(socket: &mut WebSocket, msg: &ServerMsg) -> bool {
-    socket
-        .send(Message::Text(msg.to_json().into()))
-        .await
-        .is_ok()
+    send_within(socket, Message::Text(msg.to_json().into())).await
 }
 
 /// Sends `error {code}` and closes.
@@ -292,7 +289,7 @@ async fn serve(
                 }
             }
             _ = ping.tick() => {
-                if socket.send(Message::Ping(Vec::new().into())).await.is_err() {
+                if !send_within(socket, Message::Ping(Vec::new().into())).await {
                     return NORMAL;
                 }
                 ping_sent.get_or_insert_with(Instant::now);
