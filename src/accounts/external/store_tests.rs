@@ -245,3 +245,73 @@ async fn delete_refuses_dependents_unless_told_and_removes_links_and_roles() {
         Err(Error::NotFound)
     ));
 }
+
+/// A delete holds the rows of the provider's linked users, so it waits for
+/// a removal of another way in that holds one (ways_in::lock_user), and
+/// counts dependents after it. Postgres only: SQLite runs writers in turn.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn delete_waits_for_a_held_user_row() {
+    let db = open_test_db().await;
+    if !db.is_postgres() {
+        return;
+    }
+    let store = Store::new(db.db().clone());
+    store
+        .insert(&provider("p1", "Pocket ID", "https://id.example.com"))
+        .await
+        .unwrap();
+    db.query(
+        "INSERT INTO users (id, username, display_name, is_admin, disabled, created_at, updated_at) \
+         VALUES ('u1', 'alice', 'Alice', ?, ?, 1, 1)",
+    )
+    .bind(false)
+    .bind(false)
+    .execute(&db)
+    .await
+    .unwrap();
+    db.query("INSERT INTO credentials (user_id, password_hash, updated_at) VALUES ('u1', 'x', 1)")
+        .execute(&db)
+        .await
+        .unwrap();
+    store
+        .insert_link(&link("l1", "u1", "p1", "https://id.example.com", "a"))
+        .await
+        .unwrap();
+    // A password removal in flight: it holds the row and drops the password.
+    let mut removal = db.begin().await.unwrap();
+    crate::accounts::ways_in::lock_user(&mut removal, "u1")
+        .await
+        .unwrap();
+    removal
+        .execute(removal.query("DELETE FROM credentials WHERE user_id = 'u1'"))
+        .await
+        .unwrap();
+    let delete = tokio::spawn({
+        let store = Store::new(db.db().clone());
+        async move { store.delete("p1", false).await }
+    });
+    // Wait until the delete is blocked on the row lock.
+    loop {
+        let waiting: i64 = db
+            .query(
+                "SELECT COUNT(*) AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' \
+                 AND query LIKE '%signin_links WHERE provider_id%FOR NO KEY UPDATE%'",
+            )
+            .fetch_one(&db)
+            .await
+            .unwrap()
+            .get("n")
+            .unwrap();
+        if waiting > 0 {
+            break;
+        }
+        assert!(!delete.is_finished(), "the delete must wait for the row");
+        tokio::task::yield_now().await;
+    }
+    removal.commit().await.unwrap();
+    // Now u1 depends on the provider alone.
+    assert!(matches!(
+        delete.await.unwrap(),
+        Err(Error::HasDependents(1))
+    ));
+}

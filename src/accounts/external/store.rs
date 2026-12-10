@@ -433,6 +433,18 @@ impl Store {
         if found.is_none() {
             return Err(Error::NotFound);
         }
+        // Hold the linked users' rows, as ways_in::lock_user does, so a
+        // password or passkey removed meanwhile cannot slip past the count.
+        if tx.is_postgres() {
+            tx.fetch_all(
+                tx.query(
+                    "SELECT id FROM users WHERE id IN \
+                     (SELECT user_id FROM signin_links WHERE provider_id = ?) FOR NO KEY UPDATE",
+                )
+                .bind(id.to_string()),
+            )
+            .await?;
+        }
         if !remove_dependents {
             let n = dependents_on(&mut tx, id).await?;
             if n > 0 {
