@@ -135,9 +135,6 @@ export function SeasonDetails({ series, seasons, number, episodes, progress, pla
   // TMDB has posters for seasons, no backdrops: the season's poster is the picture, else the series backdrop.
   const backdrop = heroSrc(season.poster_url ?? series.backdrop_url ?? series.poster_url)
   const tint = usePosterTint(backdrop)
-  // The guide's seasons carry no credits; the series lists the seasons the library holds, with theirs.
-  const stored = series.seasons.find((s) => s.number === number)
-  const credits = stored?.cast.length || stored?.crew.length ? stored : series
   // Watched so far, of the aired episodes, and the time the rest take (less what is already seen of a part-watched one).
   const watched = aired.filter((e) => e.id && progress.get(e.id)?.watched).length
   const restMs = aired.reduce((ms, e) => {
@@ -181,7 +178,7 @@ export function SeasonDetails({ series, seasons, number, episodes, progress, pla
         </div>
       )}
       {season.overview && <p className="td-details-d">{season.overview}</p>}
-      <EpisodeFacts credits={credits} what="season" pending={false} links={links} />
+      <EpisodeFacts credits={series} what="season" pending={false} links={links} />
       </div>
     </Drawer>
   )
