@@ -104,8 +104,13 @@ impl Redownload {
     /// Searches for the items of grab `grab_id` now. Does nothing when a
     /// request holds the grab. Errors are logged.
     pub async fn research(&self, grab_id: &str) {
-        if !matches!(self.requests.holds_grab(grab_id).await, Ok(false)) {
-            return;
+        match self.requests.holds_grab(grab_id).await {
+            Ok(false) => {}
+            Ok(true) => return,
+            Err(e) => {
+                tracing::warn!(grab = %grab_id, error = %e, "redownload: cannot read who holds the grab");
+                return;
+            }
         }
         let grab = match GrabStore::new(self.db.clone()).get(grab_id).await {
             Ok(Some(grab)) => grab,
