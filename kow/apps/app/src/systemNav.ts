@@ -10,8 +10,8 @@ export interface NavItem {
   label: string
   to: string
   /** A count shown on the icon. `issues` is the number of open issues; `requests` the requests that wait for
-      approval. */
-  badge?: 'issues' | 'requests'
+      approval; `approvals` the accounts that wait for approval after an outside sign-in. */
+  badge?: 'issues' | 'requests' | 'approvals'
 }
 
 /** Every destination, in the groups the desktop side rail separates with a divider. A new page is added
@@ -25,7 +25,7 @@ export const NAV_GROUPS: NavItem[][] = [
     { icon: 'download', label: 'Download', to: '/download' },
   ],
   [
-    { icon: 'users', label: 'Users', to: '/users' },
+    { icon: 'users', label: 'Users', to: '/users', badge: 'approvals' },
     { icon: 'apps', label: 'Apps', to: '/apps' },
     { icon: 'playback', label: 'Playback', to: '/playback' },
     { icon: 'segments', label: 'Segments', to: '/segments' },

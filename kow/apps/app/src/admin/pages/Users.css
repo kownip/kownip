@@ -14,6 +14,17 @@
 .user-access { display: grid; gap: 10px; margin: 0; padding: 12px 0 0; border: 0; border-top: 1px solid var(--rule); }
 .user-access legend { padding: 0; margin-bottom: 2px; color: var(--faint); font-size: var(--fs-md); }
 
+/* Accounts that wait for approval: a panel above the table, one row each, the buttons at the right (under the text on
+   a phone). */
+.approvals { margin-bottom: var(--space-md); }
+.approvals-lead { margin: 0 0 12px; color: var(--muted); font-size: var(--fs-sm); }
+.approvals-list { display: grid; margin: 0; padding: 0; list-style: none; }
+.approval { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px var(--space-md); padding: 12px 0; }
+.approval + .approval { border-top: 1px solid var(--rule); }
+.approval-who { display: grid; gap: 2px; min-width: 0; }
+.approval-sub { color: var(--faint); font-size: var(--fs-sm); overflow-wrap: anywhere; }
+.approval-actions { display: flex; gap: 8px; }
+
 /* Phone and tablet: the card layout. Name and menu on the first lines, the last time seen under the username,
    access and status last. Created stays in the table settings menu only. */
 @media (max-width: 1320px) {

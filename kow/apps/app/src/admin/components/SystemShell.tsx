@@ -3,6 +3,7 @@ import { useNavigate as useAppNavigate } from 'react-router'
 import { AccountMenu, NavIcon, PhoneTopBar, Shell, usePhoneLayout, ToastProvider, originLabel, originPath, originTarget, goToOrigin, slideTo, type ShellItem } from '@kow/shared'
 import { PENDING_REQUESTS, useRequests } from '../api/queries/requests'
 import { useIssueSummary } from '../api/queries/issues'
+import { useSignInApprovals } from '../api/queries/signInProviders'
 import { useNavPrimary } from '../hooks/useNavPrimary'
 import { adminPath, useLocation, useNavigate } from '../router'
 import { DownloadsButton } from './DownloadsButton'
@@ -30,7 +31,7 @@ const isIn = (pathname: string, page: string) => pathname === page || pathname.s
 
 /** The destinations. Pages with their own settings unfold their subnavigation while you are on them, and
     fold them when you leave. */
-const groupsFor = (pathname: string, openIssues: number, waitingRequests: number): ShellItem[][] =>
+const groupsFor = (pathname: string, openIssues: number, waitingRequests: number, waitingAccounts: number): ShellItem[][] =>
   NAV_GROUPS.map((group) =>
     group.map((item) => ({
       to: adminPath(item.to),
@@ -43,6 +44,10 @@ const groupsFor = (pathname: string, openIssues: number, waitingRequests: number
       ...(item.badge === 'requests' && waitingRequests > 0 && {
         badge: waitingRequests,
         badgeLabel: `${waitingRequests} waiting`,
+      }),
+      ...(item.badge === 'approvals' && waitingAccounts > 0 && {
+        badge: waitingAccounts,
+        badgeLabel: `${waitingAccounts} waiting for approval`,
       }),
       ...SUB_NAVS.filter((nav) => nav.page === item.to).map((nav) => ({
         sub: nav.sub(),
@@ -78,7 +83,9 @@ function Frame() {
   const openIssues = issues.data?.open ?? 0
   // How many requests wait for approval: the Requests page's first section shares this query, asked for every 30 seconds.
   const waitingRequests = useRequests(PENDING_REQUESTS).data?.total ?? 0
-  const groups = useMemo(() => groupsFor(section, openIssues, waitingRequests), [section, openIssues, waitingRequests])
+  // How many accounts wait for approval after an outside sign-in: the Users page's panel shares this query (30 s).
+  const waitingAccounts = useSignInApprovals().data?.length ?? 0
+  const groups = useMemo(() => groupsFor(section, openIssues, waitingRequests, waitingAccounts), [section, openIssues, waitingRequests, waitingAccounts])
   const adminPrimary = useMemo(() => new Set([...navPrimary].map(adminPath)), [navPrimary])
   // At 760px and below the portal wears the app's phone chrome: the top bar and the app's tab strip (Home, Library),
   // with no tab current. The System pages are one step in from More → System (`#/more/system`): on a page itself (or one of
