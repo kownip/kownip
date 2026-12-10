@@ -174,21 +174,21 @@ pub struct Deps {
     /// line while that source is on).
     pub attributions: Vec<String>,
     /// Title requests (`/api/v1/requests`, `/api/v1/admin/requests/...`).
-    pub requests: Option<Arc<crate::acquisition::requests::Requests>>,
+    pub requests: Option<Arc<moss_acquisition::requests::Requests>>,
     /// Wakes the download poller after a grab made through the routes.
-    pub poll_waker: crate::acquisition::poll::PollWaker,
+    pub poll_waker: moss_acquisition::poll::PollWaker,
     /// The app's tracked background work: a search a route starts (remove
     /// and blocklist) runs on it, so shutdown stops and waits for it.
     pub background: moss_platform::background::Background,
     /// The Usenet health checks the check-now route runs (the app's, so a
     /// check by hand and the job share one set of claims and repairs).
-    pub usenet_health: Option<Arc<crate::acquisition::usenet_health::UsenetHealth>>,
+    pub usenet_health: Option<Arc<moss_acquisition::usenet_health::UsenetHealth>>,
     /// Called after a download client is created or updated; the app makes
     /// the scanner forget remembered probe failures.
     pub download_clients_changed: Option<Arc<dyn Fn() + Send + Sync>>,
     /// The download ahead user routes (`/api/v1/fast-start`,
     /// `/api/v1/items/{id}/warm`).
-    pub fast_start: Option<Arc<crate::acquisition::fast_start_http::Handler>>,
+    pub fast_start: Option<Arc<moss_acquisition::fast_start_http::Handler>>,
 }
 
 /// The process log the request middleware writes through. Go logged both
@@ -508,13 +508,11 @@ impl Server {
         if deps.fs {
             moss_catalog::fs::http::Handler::new().routes(&mut mux);
         }
-        crate::admin::quality::Handler::new(crate::acquisition::quality::Store::new(
-            deps.db.clone(),
-        ))
-        .routes(&mut mux);
+        crate::admin::quality::Handler::new(moss_acquisition::quality::Store::new(deps.db.clone()))
+            .routes(&mut mux);
         let mut acquisition = crate::admin::acquisition::Handler::new(
-            crate::acquisition::clients::store::Store::new(deps.db.clone()),
-            crate::acquisition::quality::Store::new(deps.db.clone()),
+            moss_acquisition::clients::store::Store::new(deps.db.clone()),
+            moss_acquisition::quality::Store::new(deps.db.clone()),
             deps.poll_waker.clone(),
         );
         if let Some(scheduler) = deps.scheduler.clone() {
@@ -525,9 +523,9 @@ impl Server {
         }
         match deps.requests.clone() {
             Some(requests) => acquisition
-                .with_events(crate::acquisition::redownload::events(
+                .with_events(moss_acquisition::redownload::events(
                     requests,
-                    Arc::new(crate::acquisition::titles::TitleSearch::from_db(
+                    Arc::new(moss_acquisition::titles::TitleSearch::from_db(
                         deps.db.clone(),
                         deps.poll_waker.clone(),
                     )),
@@ -537,7 +535,7 @@ impl Server {
             None => acquisition.routes(&mut mux),
         }
         if let Some(requests) = deps.requests.clone() {
-            let mut handler = crate::acquisition::http::Handler::new(requests)
+            let mut handler = moss_acquisition::http::Handler::new(requests)
                 .with_permissions(moss_accounts::permissions::Store::new(deps.db.clone()));
             if let Some(store) = deps.catalog.clone() {
                 handler = handler.with_images(Arc::new(moss_catalog::browse::Handler::new(
@@ -565,9 +563,9 @@ impl Server {
                 titles = titles.with_catalog(catalog);
             }
             if let Some(requests) = deps.requests.clone() {
-                titles = titles.with_events(crate::acquisition::redownload::events(
+                titles = titles.with_events(moss_acquisition::redownload::events(
                     requests,
-                    Arc::new(crate::acquisition::titles::TitleSearch::from_db(
+                    Arc::new(moss_acquisition::titles::TitleSearch::from_db(
                         deps.db.clone(),
                         deps.poll_waker.clone(),
                     )),
@@ -577,20 +575,20 @@ impl Server {
             // The `title-search` job kind is registered in `app` (step 20);
             // the routes only start jobs of it.
             titles = titles.with_search(
-                Arc::new(crate::acquisition::titles::TitleSearch::from_db(
+                Arc::new(moss_acquisition::titles::TitleSearch::from_db(
                     deps.db.clone(),
                     deps.poll_waker.clone(),
                 )),
                 deps.scheduler
                     .clone()
-                    .map(crate::acquisition::titles::Starter::new),
+                    .map(moss_acquisition::titles::Starter::new),
             );
             titles.routes(&mut mux);
         }
         if let Some(catalog) = deps.catalog.clone() {
             crate::admin::naming::Handler::new(
-                crate::acquisition::naming::Store::new(deps.db.clone()),
-                crate::acquisition::quality::Store::new(deps.db.clone()),
+                moss_acquisition::naming::Store::new(deps.db.clone()),
+                moss_acquisition::quality::Store::new(deps.db.clone()),
                 catalog,
             )
             .with_busy(deps.libraries_busy.clone())
@@ -1184,7 +1182,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         usenet_health: Some(Arc::clone(&app.usenet_health)),
         poll_waker: app.poll_waker.clone(),
         background: app.background().clone(),
-        fast_start: Some(Arc::new(crate::acquisition::fast_start_http::Handler::new(
+        fast_start: Some(Arc::new(moss_acquisition::fast_start_http::Handler::new(
             Arc::clone(&app.fast_start),
             Arc::clone(&app.tasks),
         ))),

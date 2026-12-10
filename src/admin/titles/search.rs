@@ -16,9 +16,9 @@ use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use super::{not_found, Handler};
-use crate::acquisition::titles::{Error, OutcomeKind, Reason, TitleKind};
 use crate::admin::acquisition::{grab_failure, grab_view, release_search_response, GrabView};
 use crate::admin::jobsapi::StartedJson;
+use moss_acquisition::titles::{Error, OutcomeKind, Reason, TitleKind};
 use moss_platform::api::{self, ErrorCode, Failure};
 use moss_platform::identity::CurrentUser;
 

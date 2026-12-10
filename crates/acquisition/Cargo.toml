@@ -1,0 +1,56 @@
+[package]
+name = "moss-acquisition"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[features]
+# Test fixtures for the tests of the crates above. Product builds leave it off.
+testing = ["dep:infinidysk-testkit", "dep:tempfile", "moss-download/testing", "moss-platform/testing"]
+
+[dependencies]
+infinidysk-testkit = { workspace = true, optional = true }
+tempfile = { workspace = true, optional = true }
+async-trait.workspace = true
+axum.workspace = true
+base64.workspace = true
+chrono.workspace = true
+futures-util.workspace = true
+http.workspace = true
+infinidysk-core.workspace = true
+infinidysk-nntp.workspace = true
+infinidysk-par2.workspace = true
+infinidysk-queue.workspace = true
+moss-accounts.workspace = true
+moss-catalog.workspace = true
+moss-download.workspace = true
+moss-metadata.workspace = true
+moss-platform.workspace = true
+moss-playback.workspace = true
+moss-release.workspace = true
+moss-vodengine.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha1.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+http-body-util.workspace = true
+infinidysk-testkit.workspace = true
+md-5.workspace = true
+moss-catalog = { workspace = true, features = ["testing"] }
+moss-download = { workspace = true, features = ["testing"] }
+moss-metadata = { workspace = true, features = ["testing"] }
+moss-mock.workspace = true
+moss-platform = { workspace = true, features = ["testing"] }
+moss-playback = { workspace = true, features = ["testing"] }
+moss-vodengine = { workspace = true, features = ["testing"] }
+tempfile.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+tower.workspace = true
+tracing-subscriber.workspace = true

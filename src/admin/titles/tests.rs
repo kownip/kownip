@@ -250,7 +250,7 @@ async fn create_profile(db: &dbtest::TestDb, id: &str) {
         "formats": {"min": 0, "cutoff": 0, "min_upgrade": 1},
     }))
     .unwrap();
-    crate::acquisition::quality::Store::new(db.db().clone())
+    moss_acquisition::quality::Store::new(db.db().clone())
         .create_profile(id, &profile, Timestamp::now())
         .await
         .unwrap();
@@ -641,7 +641,7 @@ async fn settings_tags_replace_the_list() {
 
 #[tokio::test]
 async fn the_tags_route_counts_every_use() {
-    use crate::acquisition::clients::model::{ClientSettings, IndexerSettings};
+    use moss_acquisition::clients::model::{ClientSettings, IndexerSettings};
     use moss_platform::secrets::Secret;
     let env = env().await;
     let show = show(&env.catalog).await;
@@ -679,7 +679,7 @@ async fn the_tags_route_counts_every_use() {
         .await;
         assert_eq!(status, StatusCode::OK, "{body}");
     }
-    let acq = crate::acquisition::clients::store::Store::new(env.db.db().clone());
+    let acq = moss_acquisition::clients::store::Store::new(env.db.db().clone());
     let indexer = IndexerSettings {
         name: "Feed".into(),
         kind: "newznab".into(),
@@ -1198,7 +1198,7 @@ async fn new_specials_and_old_seasons_are_not_monitored() {
 /// rows unlinked, the metadata refresh links them and adds the guide rows.
 #[tokio::test]
 async fn a_request_monitors_its_title_once_the_title_arrives() {
-    use crate::acquisition::requests::{state, Actor, NewRequest, Requests};
+    use moss_acquisition::requests::{state, Actor, NewRequest, Requests};
     let env = env().await;
     create_profile(&env.db, "p1").await;
     let shows = library(&env.catalog, KIND_SHOWS).await;
@@ -1229,7 +1229,7 @@ async fn a_request_monitors_its_title_once_the_title_arrives() {
         env.db.db().clone(),
         Arc::clone(&env.catalog),
         moss_platform::background::Background::new(),
-        crate::acquisition::poll::PollWaker::default(),
+        moss_acquisition::poll::PollWaker::default(),
     );
     let admin = Actor {
         id: "u1".into(),
@@ -1399,7 +1399,7 @@ async fn a_request_monitors_its_title_once_the_title_arrives() {
 
 #[tokio::test]
 async fn closed_or_pending_requests_monitor_nothing() {
-    use crate::acquisition::requests::{state, Actor, NewRequest, Requests};
+    use moss_acquisition::requests::{state, Actor, NewRequest, Requests};
     let env = env().await;
     create_profile(&env.db, "p1").await;
     let films = library(&env.catalog, KIND_MOVIES).await;
@@ -1415,7 +1415,7 @@ async fn closed_or_pending_requests_monitor_nothing() {
         env.db.db().clone(),
         Arc::clone(&env.catalog),
         moss_platform::background::Background::new(),
-        crate::acquisition::poll::PollWaker::default(),
+        moss_acquisition::poll::PollWaker::default(),
     );
     let r = requests
         .create(
@@ -1480,7 +1480,7 @@ async fn closed_or_pending_requests_monitor_nothing() {
 
 #[test]
 fn open_request_states_are_the_request_states() {
-    use crate::acquisition::requests::state;
+    use moss_acquisition::requests::state;
     assert_eq!(
         moss_catalog::monitoring::OPEN_REQUEST_STATES,
         [state::WANTED, state::GRABBED, state::AVAILABLE]
@@ -1510,7 +1510,7 @@ async fn link_metadata(env: &Env, table: &str, id: &str, kind: &str, provider_id
 
 #[tokio::test]
 async fn an_approved_request_monitors_what_it_asks_for() {
-    use crate::acquisition::requests::{state, Actor, NewRequest, Requests};
+    use moss_acquisition::requests::{state, Actor, NewRequest, Requests};
     let env = env().await;
     create_profile(&env.db, "p1").await;
     let show = show(&env.catalog).await;
@@ -1528,7 +1528,7 @@ async fn an_approved_request_monitors_what_it_asks_for() {
         env.db.db().clone(),
         Arc::clone(&env.catalog),
         moss_platform::background::Background::new(),
-        crate::acquisition::poll::PollWaker::default(),
+        moss_acquisition::poll::PollWaker::default(),
     );
     let user = Actor {
         id: "u2".into(),
@@ -1655,20 +1655,20 @@ async fn an_approved_request_monitors_what_it_asks_for() {
 
 /// A show (see [`show`]) linked to a guide row, and requests over the
 /// catalog.
-async fn requested_show(env: &Env) -> (Show, String, crate::acquisition::requests::Requests) {
+async fn requested_show(env: &Env) -> (Show, String, moss_acquisition::requests::Requests) {
     create_profile(&env.db, "p1").await;
     let show = show(&env.catalog).await;
     let meta = link_metadata(env, "series", &show.series.id, "series", "1").await;
-    let requests = crate::acquisition::requests::Requests::from_db(
+    let requests = moss_acquisition::requests::Requests::from_db(
         env.db.db().clone(),
         Arc::clone(&env.catalog),
         moss_platform::background::Background::new(),
-        crate::acquisition::poll::PollWaker::default(),
+        moss_acquisition::poll::PollWaker::default(),
     );
     (show, meta, requests)
 }
 
-const T8_ADMIN: crate::acquisition::requests::Actor = crate::acquisition::requests::Actor {
+const T8_ADMIN: moss_acquisition::requests::Actor = moss_acquisition::requests::Actor {
     id: String::new(),
     is_admin: true,
 };
@@ -1677,9 +1677,9 @@ fn series_request(
     meta: &str,
     library: &str,
     seasons: &[u32],
-    options: crate::acquisition::requests::TitleOptions,
-) -> crate::acquisition::requests::NewRequest {
-    crate::acquisition::requests::NewRequest {
+    options: moss_acquisition::requests::TitleOptions,
+) -> moss_acquisition::requests::NewRequest {
+    moss_acquisition::requests::NewRequest {
         metadata_id: meta.to_string(),
         library_id: library.to_string(),
         seasons: seasons.to_vec(),
@@ -1699,7 +1699,7 @@ fn on_episodes(flags: &super::store::SeriesFlags) -> Vec<String> {
 
 #[tokio::test]
 async fn a_series_requests_options_are_written_to_the_title() {
-    use crate::acquisition::requests::{state, TitleOptions};
+    use moss_acquisition::requests::{state, TitleOptions};
     let env = env().await;
     let (show, meta, requests) = requested_show(&env).await;
     let made = requests
@@ -1768,7 +1768,7 @@ async fn a_series_requests_options_are_written_to_the_title() {
 
 #[tokio::test]
 async fn each_monitor_value_picks_its_episodes_inside_the_asked_seasons() {
-    use crate::acquisition::requests::TitleOptions;
+    use moss_acquisition::requests::TitleOptions;
     // The show: 0.1; 1.1 (file), 1.2; 2.1 (file, aired), 2.2 (airs later),
     // 2.3 (undated).
     let cases: &[(&str, &[u32], &[&str])] = &[
@@ -1819,7 +1819,7 @@ async fn each_monitor_value_picks_its_episodes_inside_the_asked_seasons() {
 
 #[tokio::test]
 async fn new_episodes_follow_the_requests_monitor_rule() {
-    use crate::acquisition::requests::TitleOptions;
+    use moss_acquisition::requests::TitleOptions;
     let env = env().await;
     let (show, meta, requests) = requested_show(&env).await;
     requests
@@ -1883,7 +1883,7 @@ async fn a_series_request_with_no_seasons_takes_every_guide_season_but_the_speci
     let made = requests
         .create_all(
             &T8_ADMIN,
-            crate::acquisition::requests::NewRequest {
+            moss_acquisition::requests::NewRequest {
                 metadata_id: meta.clone(),
                 ..Default::default()
             },
@@ -1912,7 +1912,7 @@ async fn a_series_request_with_no_seasons_takes_every_guide_season_but_the_speci
 
 #[tokio::test]
 async fn a_film_requests_options_are_written_to_the_title() {
-    use crate::acquisition::requests::{NewRequest, Requests, TitleOptions};
+    use moss_acquisition::requests::{NewRequest, Requests, TitleOptions};
     let env = env().await;
     create_profile(&env.db, "p1").await;
     let films = library(&env.catalog, KIND_MOVIES).await;
@@ -1928,7 +1928,7 @@ async fn a_film_requests_options_are_written_to_the_title() {
         env.db.db().clone(),
         Arc::clone(&env.catalog),
         moss_platform::background::Background::new(),
-        crate::acquisition::poll::PollWaker::default(),
+        moss_acquisition::poll::PollWaker::default(),
     );
     requests
         .create(

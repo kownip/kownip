@@ -1840,7 +1840,7 @@ async fn film_title(env: &Env, provider_id: &str) -> String {
     }))
     .expect("profile");
     // One profile, for requests to take by default.
-    let _ = crate::acquisition::quality::Store::new(env.app.db.clone())
+    let _ = moss_acquisition::quality::Store::new(env.app.db.clone())
         .create_profile("p1", &profile, moss_platform::timestamp::Timestamp::now())
         .await;
     title.id

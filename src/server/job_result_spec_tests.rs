@@ -3,15 +3,15 @@
 use serde_json::Value;
 
 use super::spec_check::Spec;
-use crate::acquisition::client_redownload::{self, Report};
-use crate::acquisition::fast_start::{self, Outcome as FastOutcome};
-use crate::acquisition::requests;
-use crate::acquisition::titles::{self, JobResult, OutcomeKind, SearchRecord, TitleKind};
-use crate::acquisition::usenet_health::{self, TickResult};
-use crate::acquisition::wanted::{RssIndexer, RssResult, WantedGrab, WantedResult};
 use crate::admin::jobsapi::collaborators::MetadataResultJson;
 use crate::admin::titles::moving::{self, FileOutcome, MoveResult};
 use crate::export::strm;
+use moss_acquisition::client_redownload::{self, Report};
+use moss_acquisition::fast_start::{self, Outcome as FastOutcome};
+use moss_acquisition::requests;
+use moss_acquisition::titles::{self, JobResult, OutcomeKind, SearchRecord, TitleKind};
+use moss_acquisition::usenet_health::{self, TickResult};
+use moss_acquisition::wanted::{RssIndexer, RssResult, WantedGrab, WantedResult};
 
 // --- representative results --------------------------------------------------
 

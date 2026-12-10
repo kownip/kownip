@@ -24,9 +24,9 @@ use serde_json::json;
 
 use super::grabs::{grab_view, GrabView};
 use super::{client_problem, no_content, Handler};
-use crate::acquisition::activity::{Activity, Live};
-use crate::acquisition::blocklist::Blocklist;
-use crate::acquisition::grab::{state, GrabRecord, GrabStore};
+use moss_acquisition::activity::{Activity, Live};
+use moss_acquisition::blocklist::Blocklist;
+use moss_acquisition::grab::{state, GrabRecord, GrabStore};
 use moss_download::ClientKind;
 use moss_platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Query};
 use moss_platform::timestamp::Timestamp;
@@ -119,7 +119,7 @@ impl Handler {
             None => return Err(unsupported("the download client was deleted")),
             Some(client_id) => match self.store.get_client(client_id).await {
                 Ok(stored) => stored,
-                Err(crate::acquisition::clients::store::Error::NotFound) => {
+                Err(moss_acquisition::clients::store::Error::NotFound) => {
                     return Err(unsupported("the download client was deleted"))
                 }
                 Err(e) => return Err(Failure::internal(e)),
@@ -335,7 +335,7 @@ pub(super) async fn delete_grab(
     let client = match grab.client_id.as_deref() {
         Some(client_id) => match h.store.get_client(client_id).await {
             Ok(stored) => Some(stored),
-            Err(crate::acquisition::clients::store::Error::NotFound) => None,
+            Err(moss_acquisition::clients::store::Error::NotFound) => None,
             Err(e) => return Err(Failure::internal(e)),
         },
         None => None,
@@ -402,7 +402,7 @@ pub(super) async fn delete_grab(
         None => None,
     };
     if block {
-        crate::acquisition::grab_history::download_failed(
+        moss_acquisition::grab_history::download_failed(
             h.grab_store.db(),
             &grab,
             "removed by an administrator",

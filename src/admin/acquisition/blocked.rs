@@ -9,7 +9,7 @@ use serde::Serialize;
 use serde_json::json;
 
 use super::{no_content, Handler};
-use crate::acquisition::blocklist::BlockEntry;
+use moss_acquisition::blocklist::BlockEntry;
 use moss_platform::api::{self, Failure};
 use moss_platform::timestamp::Timestamp;
 

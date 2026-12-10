@@ -10,10 +10,10 @@ use tower::ServiceExt as _;
 
 use super::store::Store;
 use super::*;
-use crate::acquisition::clients::model::{ClientSettings, IndexerSettings};
-use crate::acquisition::clients::store::Store as AcqStore;
-use crate::acquisition::quality::Store as QualityStore;
-use crate::acquisition::titles::{OutcomeKind, Starter, TitleKind, TitleSearch};
+use moss_acquisition::clients::model::{ClientSettings, IndexerSettings};
+use moss_acquisition::clients::store::Store as AcqStore;
+use moss_acquisition::quality::Store as QualityStore;
+use moss_acquisition::titles::{OutcomeKind, Starter, TitleKind, TitleSearch};
 use moss_catalog::history;
 use moss_catalog::{
     Episode, Library, Movie, Season, Series, VideoFile, KIND_MOVIES, KIND_SHOWS, OWNER_EPISODE,
@@ -216,9 +216,9 @@ async fn env() -> Env {
     ));
     let search = Arc::new(TitleSearch::from_db(
         db.db().clone(),
-        crate::acquisition::poll::PollWaker::default(),
+        moss_acquisition::poll::PollWaker::default(),
     ));
-    crate::acquisition::titles::register(&scheduler, &search).unwrap();
+    moss_acquisition::titles::register(&scheduler, &search).unwrap();
     let mut mux = api::Mux::new();
     Handler::new(Store::new(db.db().clone()))
         .with_catalog(Arc::clone(&catalog))
@@ -461,7 +461,7 @@ impl Env {
     }
 }
 
-fn noop(_: &crate::acquisition::titles::JobResult) {}
+fn noop(_: &moss_acquisition::titles::JobResult) {}
 
 // --- episode search: the three outcomes ------------------------------------
 
@@ -1125,7 +1125,7 @@ async fn a_grab_through_post_admin_grabs_writes_manual_history() {
     crate::admin::acquisition::Handler::new(
         env.acq.clone(),
         env.quality.clone(),
-        crate::acquisition::poll::PollWaker::default(),
+        moss_acquisition::poll::PollWaker::default(),
     )
     .routes(&mut mux);
     let app = mux.router();
@@ -1321,7 +1321,7 @@ async fn a_title_search_skips_an_indexer_whose_tags_do_not_match() {
     crate::admin::acquisition::Handler::new(
         env.acq.clone(),
         env.quality.clone(),
-        crate::acquisition::poll::PollWaker::default(),
+        moss_acquisition::poll::PollWaker::default(),
     )
     .routes(&mut mux);
     let (status, body) = call_with(
@@ -1382,7 +1382,7 @@ async fn a_manual_grab_for_a_title_needs_a_client_its_tags_allow() {
     crate::admin::acquisition::Handler::new(
         env.acq.clone(),
         env.quality.clone(),
-        crate::acquisition::poll::PollWaker::default(),
+        moss_acquisition::poll::PollWaker::default(),
     )
     .routes(&mut mux);
     let app = mux.router();

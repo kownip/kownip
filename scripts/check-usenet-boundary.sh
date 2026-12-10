@@ -78,12 +78,13 @@ infinidysk_files=(
     crates/download/src/fast_start/prefetch.rs
     crates/download/src/usenet_testkit.rs
     crates/platform/src/logs/tests.rs
-    src/acquisition/fast_start_tests.rs
-    src/acquisition/usenet_check.rs
-    src/acquisition/usenet_health.rs
-    src/acquisition/usenet_health_tests.rs
-    src/acquisition/usenet_repair.rs
-    src/acquisition/usenet_repair_tests.rs
+    crates/acquisition/src/fast_start_tests.rs
+    crates/acquisition/src/usenet_check.rs
+    crates/acquisition/src/usenet_health.rs
+    crates/acquisition/src/usenet_health_tests.rs
+    crates/acquisition/src/usenet_repair.rs
+    crates/acquisition/src/usenet_repair_tests.rs
+    crates/acquisition/src/testing/usenet_health.rs
 )
 while IFS=: read -r file line text; do
     [[ -z "$file" ]] && continue

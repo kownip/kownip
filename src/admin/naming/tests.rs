@@ -9,7 +9,7 @@ use tower::ServiceExt as _;
 
 use super::plan::{self, Proposal, Status};
 use super::*;
-use crate::acquisition::naming::Store;
+use moss_acquisition::naming::Store;
 use moss_catalog::testing as fixtures;
 use moss_catalog::{Library, Store as Catalog};
 use moss_platform::db::dbtest;
@@ -20,14 +20,14 @@ const ADMIN: Option<bool> = Some(true);
 struct Env {
     app: axum::Router,
     catalog: Arc<Catalog>,
-    quality: crate::acquisition::quality::Store,
+    quality: moss_acquisition::quality::Store,
     root: tempfile::TempDir,
     _db: dbtest::TestDb,
 }
 
 async fn env() -> Env {
     let (catalog, db) = fixtures::store().await;
-    let quality = crate::acquisition::quality::Store::new(db.db().clone());
+    let quality = moss_acquisition::quality::Store::new(db.db().clone());
     let handler = Handler::new(
         Store::new(db.db().clone()),
         quality.clone(),
@@ -816,7 +816,7 @@ async fn a_busy_library_is_not_renamed() {
     let (catalog, db) = fixtures::store().await;
     let handler = Handler::new(
         Store::new(db.db().clone()),
-        crate::acquisition::quality::Store::new(db.db().clone()),
+        moss_acquisition::quality::Store::new(db.db().clone()),
         Arc::clone(&catalog),
     )
     .with_busy(Some(Arc::new(AlwaysBusy)));

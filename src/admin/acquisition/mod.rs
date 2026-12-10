@@ -51,11 +51,11 @@ use http::StatusCode;
 use serde::Serialize;
 use serde_json::json;
 
-use crate::acquisition::clients::model::{
+use moss_acquisition::clients::model::{
     ClientInput, ClientSettings, IndexerInput, IndexerSettings, MappingSettings,
 };
-use crate::acquisition::clients::store::{Error, Store, Stored, StoredIndexer, StoredMapping};
-use crate::acquisition::stream_sources;
+use moss_acquisition::clients::store::{Error, Store, Stored, StoredIndexer, StoredMapping};
+use moss_acquisition::stream_sources;
 use moss_download::indexer::{self, Caps, FetchError};
 use moss_download::{map_path, DownloadItem, ItemStatus, RemotePathMapping};
 use moss_platform::api::{self, ErrorCode, Failure, Level};
@@ -156,9 +156,8 @@ fn client_body(s: &Stored<ClientSettings>) -> ClientBody<'_> {
         settings.verify = Some(settings.verify.unwrap_or_default());
         settings.on_unhealthy = Some(settings.on_unhealthy.unwrap_or_default());
         settings.repair = Some(settings.repair.unwrap_or_default());
-        settings.fast_start = crate::acquisition::clients::model::FastStartFields::of(
-            &settings.fast_start_settings(),
-        );
+        settings.fast_start =
+            moss_acquisition::clients::model::FastStartFields::of(&settings.fast_start_settings());
     }
     ClientBody {
         id: &s.id,
@@ -291,12 +290,12 @@ fn lookup_error<'a>(
 /// Serves the acquisition routes.
 pub struct Handler {
     store: Store,
-    events: Option<Arc<dyn crate::acquisition::poll::GrabEvents>>,
-    health: crate::acquisition::health::Health,
-    searcher: crate::acquisition::search::Searcher,
-    grabber: crate::acquisition::grab::Grabber,
-    grab_store: crate::acquisition::grab::GrabStore,
-    blocklist: crate::acquisition::blocklist::Blocklist,
+    events: Option<Arc<dyn moss_acquisition::poll::GrabEvents>>,
+    health: moss_acquisition::health::Health,
+    searcher: moss_acquisition::search::Searcher,
+    grabber: moss_acquisition::grab::Grabber,
+    grab_store: moss_acquisition::grab::GrabStore,
+    blocklist: moss_acquisition::blocklist::Blocklist,
     indexer_http: indexer::Outbound,
     client_http: reqwest::Client,
     scheduler: Option<Arc<moss_platform::tasks::Scheduler>>,
@@ -342,22 +341,18 @@ impl Handler {
     /// in `quality`.
     pub fn new(
         store: Store,
-        quality: crate::acquisition::quality::Store,
-        waker: crate::acquisition::poll::PollWaker,
+        quality: moss_acquisition::quality::Store,
+        waker: moss_acquisition::poll::PollWaker,
     ) -> Handler {
         let indexer_http = indexer::Outbound::new();
-        let grab_store = crate::acquisition::grab::GrabStore::new(store.db());
+        let grab_store = moss_acquisition::grab::GrabStore::new(store.db());
         Handler {
             events: None,
-            health: crate::acquisition::health::Health::new(store.db()),
-            grabber: crate::acquisition::grab::Grabber::new(
-                store.clone(),
-                grab_store.clone(),
-                waker,
-            ),
+            health: moss_acquisition::health::Health::new(store.db()),
+            grabber: moss_acquisition::grab::Grabber::new(store.clone(), grab_store.clone(), waker),
             grab_store,
-            blocklist: crate::acquisition::blocklist::Blocklist::new(store.db()),
-            searcher: crate::acquisition::search::Searcher::new(
+            blocklist: moss_acquisition::blocklist::Blocklist::new(store.db()),
+            searcher: moss_acquisition::search::Searcher::new(
                 store.clone(),
                 quality,
                 indexer_http.clone(),
@@ -386,7 +381,7 @@ impl Handler {
 
     /// Tells `events` when an administrator removes a grab (requests follow
     /// their grab).
-    pub fn with_events(mut self, events: Arc<dyn crate::acquisition::poll::GrabEvents>) -> Handler {
+    pub fn with_events(mut self, events: Arc<dyn moss_acquisition::poll::GrabEvents>) -> Handler {
         self.events = Some(events);
         self
     }
@@ -559,9 +554,9 @@ impl Handler {
     async fn status_of(
         &self,
         s: &StoredIndexer,
-        status: Option<crate::acquisition::health::Status>,
+        status: Option<moss_acquisition::health::Status>,
     ) -> Result<StatusBody, Failure> {
-        use crate::acquisition::health::{HitKind, PauseReason};
+        use moss_acquisition::health::{HitKind, PauseReason};
         let id = s.row.id.as_str();
         let settings = &s.row.settings;
         let now = Timestamp::now();
@@ -666,7 +661,7 @@ impl Handler {
         id: &str,
         gone: Option<&stream_sources::Source>,
         choice: Option<Dependents>,
-    ) -> Result<Option<crate::acquisition::client_redownload::Plan>, Failure> {
+    ) -> Result<Option<moss_acquisition::client_redownload::Plan>, Failure> {
         let db = self.store.db();
         let now = Timestamp::now().0;
         let counts = stream_sources::dependents(&db, id, gone, now)
@@ -700,7 +695,7 @@ impl Handler {
                         "no scheduler runs the redownload job",
                     )));
                 }
-                Ok(Some(crate::acquisition::client_redownload::Plan {
+                Ok(Some(moss_acquisition::client_redownload::Plan {
                     client_id: id.to_string(),
                     files,
                 }))
@@ -716,7 +711,7 @@ impl Handler {
         &self,
         id: &str,
         gone: Option<stream_sources::Source>,
-        plan: Option<crate::acquisition::client_redownload::Plan>,
+        plan: Option<moss_acquisition::client_redownload::Plan>,
         created_by: &str,
     ) {
         match &gone {
@@ -730,7 +725,7 @@ impl Handler {
         }
         if let (Some(plan), Some(scheduler)) = (plan, &self.scheduler) {
             if let Err(e) =
-                crate::acquisition::client_redownload::start(scheduler, &plan, created_by).await
+                moss_acquisition::client_redownload::start(scheduler, &plan, created_by).await
             {
                 tracing::warn!(client = %id, error = %e, "cannot start the redownload of a removed source");
             }
@@ -1014,7 +1009,7 @@ async fn put_client(
     if moved {
         let db = h.store.db();
         if let Err(e) =
-            crate::acquisition::usenet_health::provider_changed(&db, Timestamp::now().0).await
+            moss_acquisition::usenet_health::provider_changed(&db, Timestamp::now().0).await
         {
             tracing::warn!(error = %e, "usenet health: cannot reset after a provider change");
         }
@@ -1298,6 +1293,8 @@ pub(super) fn no_content() -> Response {
     response
 }
 
+#[cfg(test)]
+mod client_dependents_tests;
 #[cfg(test)]
 mod fast_start_tests;
 #[cfg(test)]

@@ -10,8 +10,8 @@ use tower::ServiceExt as _;
 
 use super::store::Store;
 use super::*;
-use crate::acquisition::blocklist::Blocklist;
-use crate::acquisition::grab::{state as grab_state, GrabRecord, GrabStore};
+use moss_acquisition::blocklist::Blocklist;
+use moss_acquisition::grab::{state as grab_state, GrabRecord, GrabStore};
 use moss_catalog::file_quality::put_import_mark;
 use moss_catalog::history;
 use moss_catalog::{
@@ -29,7 +29,7 @@ const ADMIN: Option<bool> = Some(true);
 struct Events(Mutex<Vec<(String, String)>>);
 
 #[async_trait::async_trait]
-impl crate::acquisition::poll::GrabEvents for Events {
+impl moss_acquisition::poll::GrabEvents for Events {
     async fn imported(&self, _grab_id: &str) {}
     async fn failed(&self, grab_id: &str, reason: &str, _research: bool, _transient: bool) {
         self.0
@@ -55,7 +55,7 @@ async fn env() -> Env {
     let mut mux = api::Mux::new();
     Handler::new(Store::new(db.db().clone()))
         .with_catalog(Arc::clone(&catalog))
-        .with_events(Arc::clone(&events) as Arc<dyn crate::acquisition::poll::GrabEvents>)
+        .with_events(Arc::clone(&events) as Arc<dyn moss_acquisition::poll::GrabEvents>)
         .routes(&mut mux);
     Env {
         app: mux.router(),
@@ -215,7 +215,7 @@ impl Env {
             "scores": scores,
         }))
         .unwrap();
-        crate::acquisition::quality::Store::new(self.db.db().clone())
+        moss_acquisition::quality::Store::new(self.db.db().clone())
             .create_profile(id, &profile, Timestamp::now())
             .await
             .unwrap();
@@ -227,7 +227,7 @@ impl Env {
             "conditions": [{"type": "group", "pattern": group}],
         }))
         .unwrap();
-        crate::acquisition::quality::Store::new(self.db.db().clone())
+        moss_acquisition::quality::Store::new(self.db.db().clone())
             .create_format(id, &format, Timestamp::now())
             .await
             .unwrap();
@@ -438,7 +438,7 @@ async fn file_scores_use_the_title_then_library_then_first_profile() {
     assert_eq!(body["items"][0]["episodes"], json!([]));
 
     // The library default.
-    crate::acquisition::clients::store::Store::new(env.db.db().clone())
+    moss_acquisition::clients::store::Store::new(env.db.db().clone())
         .set_library_profile(&library.id, "pb")
         .await
         .unwrap();
@@ -857,7 +857,7 @@ async fn marking_a_download_failed_blocklists_it() {
     let movie = env.movie(&films, "Film").await;
     env.tmdb("movie", &movie.id, "603").await;
     let grab = env.grab("g1", Some(movie_target(&films, 603))).await;
-    crate::acquisition::grab_history::grabbed(env.db.db(), &grab, Some("Indexer"), false).await;
+    moss_acquisition::grab_history::grabbed(env.db.db(), &grab, Some("Indexer"), false).await;
     let rows = env.history(TITLE_MOVIE, &movie.id).await;
     assert_eq!(rows.len(), 1);
 
@@ -904,8 +904,8 @@ async fn marking_a_download_failed_blocklists_it() {
 }
 
 /// A SABnzbd download client on `port`, set to remove failed downloads.
-fn removing_client(port: u16) -> crate::acquisition::clients::model::ClientSettings {
-    crate::acquisition::clients::model::ClientSettings {
+fn removing_client(port: u16) -> moss_acquisition::clients::model::ClientSettings {
+    moss_acquisition::clients::model::ClientSettings {
         name: "SAB".into(),
         kind: "sabnzbd".into(),
         host: "127.0.0.1".into(),
@@ -946,7 +946,7 @@ async fn marking_a_download_failed_removes_it_from_the_client_but_not_while_it_i
     })
     .await;
     let mut env = env().await;
-    crate::acquisition::clients::store::Store::new(env.db.db().clone())
+    moss_acquisition::clients::store::Store::new(env.db.db().clone())
         .create_client(
             "c1",
             &removing_client(fake.port),
@@ -965,7 +965,7 @@ async fn marking_a_download_failed_removes_it_from_the_client_but_not_while_it_i
         .execute(env.db.db())
         .await
         .unwrap();
-    crate::acquisition::grab_history::grabbed(env.db.db(), &grab, Some("Indexer"), false).await;
+    moss_acquisition::grab_history::grabbed(env.db.db(), &grab, Some("Indexer"), false).await;
     let rows = env.history(TITLE_MOVIE, &movie.id).await;
     let uri = format!("/api/v1/admin/history/{}/failed", rows[0].id);
     let grabs = GrabStore::new(env.db.db().clone());
@@ -1035,7 +1035,7 @@ async fn only_rows_of_a_known_download_can_be_marked_failed() {
         .await;
     // A grabbed row whose grab is gone.
     let grab = env.grab("g2", Some(movie_target(&films, 603))).await;
-    crate::acquisition::grab_history::grabbed(env.db.db(), &grab, None, false).await;
+    moss_acquisition::grab_history::grabbed(env.db.db(), &grab, None, false).await;
     env.db
         .query("DELETE FROM grabs WHERE id = 'g2'")
         .execute(env.db.db())
@@ -1072,7 +1072,7 @@ async fn grabbed_is_written_for_each_target_episode() {
         "season": 1, "episodes": [{"number": 1}, {"number": 2}],
     });
     let grab = env.grab("g1", Some(target)).await;
-    crate::acquisition::grab_history::grabbed(env.db.db(), &grab, Some("Indexer"), true).await;
+    moss_acquisition::grab_history::grabbed(env.db.db(), &grab, Some("Indexer"), true).await;
     let rows = env.history(TITLE_SERIES, &series.id).await;
     let mut episodes: Vec<&str> = rows
         .iter()
@@ -1105,7 +1105,7 @@ async fn grabbed_is_written_for_each_target_episode() {
             Some(json!({"kind": "episode", "library_id": shows.id, "title": "Show", "tmdb_id": 77, "season": 1})),
         )
         .await;
-    crate::acquisition::grab_history::grabbed(env.db.db(), &grab, None, false).await;
+    moss_acquisition::grab_history::grabbed(env.db.db(), &grab, None, false).await;
     let rows = env.history(TITLE_SERIES, &series.id).await;
     let season: Vec<_> = rows
         .iter()
@@ -1134,8 +1134,8 @@ async fn a_grab_without_a_known_title_writes_no_history() {
         ("g4", Some(json!({"kind": "music"}))),
     ] {
         let grab = env.grab(id, target).await;
-        crate::acquisition::grab_history::grabbed(env.db.db(), &grab, None, false).await;
-        crate::acquisition::grab_history::download_failed(env.db.db(), &grab, "boom", false).await;
+        moss_acquisition::grab_history::grabbed(env.db.db(), &grab, None, false).await;
+        moss_acquisition::grab_history::download_failed(env.db.db(), &grab, "boom", false).await;
     }
     let count = env
         .db
@@ -1155,8 +1155,7 @@ async fn download_failed_is_written_with_its_reason() {
     let movie = env.movie(&films, "Film").await;
     env.tmdb("movie", &movie.id, "603").await;
     let grab = env.grab("g1", Some(movie_target(&films, 603))).await;
-    crate::acquisition::grab_history::download_failed(env.db.db(), &grab, "bad archive", false)
-        .await;
+    moss_acquisition::grab_history::download_failed(env.db.db(), &grab, "bad archive", false).await;
     let rows = env.history(TITLE_MOVIE, &movie.id).await;
     assert_eq!(rows.len(), 1);
     assert_eq!(rows[0].event, history::event::DOWNLOAD_FAILED);

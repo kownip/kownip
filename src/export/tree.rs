@@ -22,7 +22,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use crate::acquisition::import::VIDEO_EXTENSIONS;
+use moss_acquisition::import::VIDEO_EXTENSIONS;
 use moss_catalog::VideoFile;
 use moss_platform::db::{self, Db};
 use moss_platform::timestamp::Timestamp;

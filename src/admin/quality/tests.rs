@@ -5,7 +5,7 @@ use serde_json::{json, Value};
 use tower::ServiceExt as _;
 
 use super::*;
-use crate::acquisition::quality::Store;
+use moss_acquisition::quality::Store;
 use moss_platform::db::dbtest;
 use moss_platform::identity::{with_user, User};
 

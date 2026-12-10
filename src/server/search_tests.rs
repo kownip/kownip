@@ -249,7 +249,7 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
         fast_start: None,
         requests: None,
         usenet_health: None,
-        poll_waker: crate::acquisition::poll::PollWaker::default(),
+        poll_waker: moss_acquisition::poll::PollWaker::default(),
         background: moss_platform::background::Background::new(),
         issues: None,
         version: "test".to_string(),

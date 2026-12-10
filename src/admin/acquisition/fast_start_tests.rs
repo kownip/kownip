@@ -13,8 +13,8 @@ use serde_json::Value;
 use tower::ServiceExt as _;
 
 use super::Handler;
-use crate::acquisition::clients::model::{ClientSettings, FastStartFields};
-use crate::acquisition::clients::store::Store;
+use moss_acquisition::clients::model::{ClientSettings, FastStartFields};
+use moss_acquisition::clients::store::Store;
 use moss_download::engine_usenet::{self, Server};
 use moss_download::fast_start::{self, store_dir};
 use moss_platform::api;
@@ -43,8 +43,8 @@ async fn env() -> Env {
     let mut mux = api::Mux::new();
     Handler::new(
         Store::new(db.db().clone()),
-        crate::acquisition::quality::Store::new(db.db().clone()),
-        crate::acquisition::poll::PollWaker::default(),
+        moss_acquisition::quality::Store::new(db.db().clone()),
+        moss_acquisition::poll::PollWaker::default(),
     )
     .routes(&mut mux);
     Env {

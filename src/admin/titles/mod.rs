@@ -29,6 +29,8 @@ mod tags;
 #[cfg(test)]
 mod files_tests;
 #[cfg(test)]
+mod health_tests;
+#[cfg(test)]
 mod moving_tests;
 #[cfg(test)]
 mod search_tests;
@@ -44,7 +46,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
 
 use self::store::{Change, Dates, Error, Kind, Preset, Settings, Store, EPISODE_ORDERS, PRESETS};
-use crate::acquisition::titles::{MINIMUM_AVAILABILITY, MONITOR_NEW_SEASONS, SERIES_TYPES};
+use moss_acquisition::titles::{MINIMUM_AVAILABILITY, MONITOR_NEW_SEASONS, SERIES_TYPES};
 use moss_platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Level};
 use moss_platform::identity::CurrentUser;
 use moss_platform::timestamp::{Timestamp, DAY};
@@ -199,19 +201,19 @@ fn dates_now() -> Dates {
 /// Serves the title management routes.
 pub struct Handler {
     store: Store,
-    quality: crate::acquisition::quality::Store,
-    defaults: crate::acquisition::clients::store::Store,
+    quality: moss_acquisition::quality::Store,
+    defaults: moss_acquisition::clients::store::Store,
     /// Talks to download clients (removing a download marked failed).
     client_http: reqwest::Client,
-    grabs: crate::acquisition::grab::GrabStore,
+    grabs: moss_acquisition::grab::GrabStore,
     catalog: Option<Arc<moss_catalog::Store>>,
     invalidator: Option<Arc<dyn moss_catalog::libraries::Invalidator>>,
-    events: Option<Arc<dyn crate::acquisition::poll::GrabEvents>>,
-    search: Option<Arc<crate::acquisition::titles::TitleSearch>>,
-    starter: Option<crate::acquisition::titles::Starter>,
+    events: Option<Arc<dyn moss_acquisition::poll::GrabEvents>>,
+    search: Option<Arc<moss_acquisition::titles::TitleSearch>>,
+    starter: Option<moss_acquisition::titles::Starter>,
     busy: Option<Arc<dyn moss_catalog::libraries::Busy>>,
     mover: Option<Arc<moss_platform::tasks::Scheduler>>,
-    health: Option<Arc<crate::acquisition::usenet_health::UsenetHealth>>,
+    health: Option<Arc<moss_acquisition::usenet_health::UsenetHealth>>,
     regroup: Option<Arc<dyn Regroup>>,
 }
 
@@ -220,10 +222,10 @@ impl Handler {
     pub fn new(store: Store) -> Handler {
         let db = store.db().clone();
         Handler {
-            quality: crate::acquisition::quality::Store::new(db.clone()),
-            defaults: crate::acquisition::clients::store::Store::new(db.clone()),
+            quality: moss_acquisition::quality::Store::new(db.clone()),
+            defaults: moss_acquisition::clients::store::Store::new(db.clone()),
             client_http: moss_download::http_client(),
-            grabs: crate::acquisition::grab::GrabStore::new(db),
+            grabs: moss_acquisition::grab::GrabStore::new(db),
             store,
             catalog: None,
             invalidator: None,
@@ -247,7 +249,7 @@ impl Handler {
     /// Serves `POST /api/v1/admin/files/{id}/health-check` with `health`.
     pub fn with_health(
         mut self,
-        health: Arc<crate::acquisition::usenet_health::UsenetHealth>,
+        health: Arc<moss_acquisition::usenet_health::UsenetHealth>,
     ) -> Handler {
         self.health = Some(health);
         self
@@ -270,7 +272,7 @@ impl Handler {
 
     /// Tells the requests about a download marked failed, so they search
     /// again.
-    pub fn with_events(mut self, events: Arc<dyn crate::acquisition::poll::GrabEvents>) -> Handler {
+    pub fn with_events(mut self, events: Arc<dyn moss_acquisition::poll::GrabEvents>) -> Handler {
         self.events = Some(events);
         self
     }
@@ -279,8 +281,8 @@ impl Handler {
     /// jobs also need `starter` (without it they answer 501).
     pub fn with_search(
         mut self,
-        search: Arc<crate::acquisition::titles::TitleSearch>,
-        starter: Option<crate::acquisition::titles::Starter>,
+        search: Arc<moss_acquisition::titles::TitleSearch>,
+        starter: Option<moss_acquisition::titles::Starter>,
     ) -> Handler {
         self.search = Some(search);
         self.starter = starter;
@@ -394,7 +396,7 @@ impl Handler {
             );
         }
         if search {
-            use crate::acquisition::titles::TitleKind;
+            use moss_acquisition::titles::TitleKind;
             routes
                 .add(
                     "POST /api/v1/admin/series/{id}/search",
@@ -499,7 +501,7 @@ async fn patch_settings(
         .await
         .map_err(store_error(kind.resource(), &id))?;
     if let Some(tags) = &common.tags {
-        let tags = crate::acquisition::tags::check(ErrorCode::InvalidRequest, "tags", tags)?;
+        let tags = moss_acquisition::tags::check(ErrorCode::InvalidRequest, "tags", tags)?;
         if tags != current.tags {
             change.tags = Some(tags);
         }

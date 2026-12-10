@@ -12,7 +12,7 @@ use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use super::{lookup_error, map_error, no_content, Handler};
-use crate::acquisition::quality::StoredFormat;
+use moss_acquisition::quality::StoredFormat;
 use moss_platform::api::{self, Failure};
 use moss_platform::timestamp::Timestamp;
 use moss_release::{parse, Candidate, Compiled, CustomFormat, FormatSet, ReleaseType};

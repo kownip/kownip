@@ -20,7 +20,7 @@ use axum::response::Response;
 use http::StatusCode;
 use serde::Serialize;
 
-use crate::acquisition::quality::{Error, Store, StoredProfile};
+use moss_acquisition::quality::{Error, Store, StoredProfile};
 use moss_platform::api::{self, Failure, Level};
 use moss_platform::timestamp::Timestamp;
 use moss_release::{Profile, Quality, SizeLimits};
