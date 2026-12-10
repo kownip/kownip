@@ -29,13 +29,13 @@ use nfsserve::tcp::NFSTcpListener;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-use crate::admin::settings::service::BoxFuture;
 use crate::admin::settings::workdir::LibraryRoots;
 use crate::catalog::Store;
 use crate::export::keys::Keys;
 use crate::export::localmount::{self, MountBackend, Needs, Supervisor, Target};
 use crate::platform::changes::Hook;
 use crate::platform::config::nfs::{DEFAULT_PORT, ENABLED_KEY, MOUNT_KEY_KEY, PATH_KEY, PORT_KEY};
+use crate::platform::config::BoxFuture;
 use crate::platform::config::{Config, Resolved, SettingValue};
 use crate::platform::identity;
 use crate::platform::schedules::{ListenerStatus, Registry};
@@ -488,7 +488,7 @@ async fn stop(running: Running) {
     tracing::info!(port = running.port, "nfs: stopped");
 }
 
-impl crate::admin::settings::service::SettingsCheck for Nfs {
+impl crate::platform::config::SettingsCheck for Nfs {
     fn covers(&self, key: &str) -> bool {
         matches!(key, ENABLED_KEY | PORT_KEY | MOUNT_KEY_KEY | PATH_KEY)
     }

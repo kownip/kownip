@@ -5,6 +5,7 @@
 //! so tests can present an exact environment without mutating the process's;
 //! [`load`] is the real entry point.
 
+mod check;
 pub mod nfs;
 pub mod publicurl;
 pub mod settings;
@@ -18,6 +19,7 @@ use thiserror::Error;
 use crate::platform::secrets::Secret;
 use crate::timestamp::{Duration, HOUR, MINUTE, SECOND};
 
+pub use check::{BoxFuture, SettingsCheck};
 pub use settings::{
     apply_stored, lookup_setting, resolve, settings, Resolved, Setting, SettingType, SettingValue,
     Source,

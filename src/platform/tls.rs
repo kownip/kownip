@@ -16,9 +16,8 @@ use serde::Serialize;
 use tokio::net::TcpListener;
 use x509_parser::extensions::GeneralName;
 
-use crate::admin::settings::service::{BoxFuture, SettingsCheck};
 use crate::platform::background::Background;
-use crate::platform::config::{Config, Resolved};
+use crate::platform::config::{BoxFuture, Config, Resolved, SettingsCheck};
 use crate::platform::timer::{Timer, When};
 use crate::timestamp::Timestamp;
 

@@ -2,14 +2,13 @@
 //! and applies changes live. Port of `internal/admin/settings/service.go`.
 
 use std::collections::{BTreeMap, HashMap};
-use std::future::Future;
-use std::pin::Pin;
 
 use serde_json::value::RawValue;
 
 use crate::platform::api::{self, Failure};
 use crate::platform::config::{
-    self, resolve, Config, Resolved, Setting, SettingType, SettingValue, Source,
+    self, resolve, BoxFuture, Config, Resolved, Setting, SettingType, SettingValue, SettingsCheck,
+    Source,
 };
 use crate::platform::logging::Level;
 use crate::platform::secrets::Secret;
@@ -18,9 +17,6 @@ use crate::timestamp::Duration;
 use super::mediadir::{check_media_dir, MEDIA_DIR_KEY};
 use super::workdir::{canonical_dir, prepare_work_dir, same_path, LibraryRoots, WORK_DIR_KEY};
 use super::Error;
-
-/// The applier's async return type, spelled once.
-pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// Reads an environment variable, as `os.LookupEnv` does.
 pub type LookupEnv = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
@@ -147,18 +143,6 @@ pub struct HardwareSettings {
     pub max_sessions: i64,
     /// `KOWNIP_TRANSCODE_HWACCEL_PREFER`.
     pub prefer: String,
-}
-
-/// Checks the settings of one feature that a patch would put in effect, before
-/// anything is stored. [`crate::export::strm::Export`],
-/// [`crate::platform::config::nfs::Nfs`] and [`crate::platform::tls::Tls`] implement it.
-pub trait SettingsCheck: Send + Sync {
-    /// Whether a change to `key` needs this check.
-    fn covers(&self, key: &str) -> bool;
-    /// `Ok` when the settings among `resolved` may be stored; else the key
-    /// to blame and why.
-    fn check<'a>(&'a self, resolved: &'a [Resolved])
-        -> BoxFuture<'a, Result<(), (String, String)>>;
 }
 
 /// The process facts the service needs beyond the configuration.

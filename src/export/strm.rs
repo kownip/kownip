@@ -757,7 +757,7 @@ impl Export {
     }
 }
 
-impl crate::admin::settings::service::SettingsCheck for Export {
+impl crate::platform::config::SettingsCheck for Export {
     fn covers(&self, key: &str) -> bool {
         key.starts_with(crate::admin::settings::service::EXPORT_PREFIX)
             || key == crate::admin::settings::service::PUBLIC_URL_KEY
@@ -766,7 +766,7 @@ impl crate::admin::settings::service::SettingsCheck for Export {
     fn check<'a>(
         &'a self,
         resolved: &'a [Resolved],
-    ) -> crate::admin::settings::service::BoxFuture<'a, Result<(), (String, String)>> {
+    ) -> crate::platform::config::BoxFuture<'a, Result<(), (String, String)>> {
         Box::pin(async move { Export::check(self, &Settings::of_resolved(resolved)).await })
     }
 }
