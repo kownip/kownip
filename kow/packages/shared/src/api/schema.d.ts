@@ -256,6 +256,17 @@ export interface paths {
          *     A failed check is `400 invalid_value` with the key and the reason in
          *     `details`. Send the port and both files in the request that turns HTTPS
          *     on, or before it.
+         *
+         *     A request that sends one of these settings (a value or `null`, under
+         *     either name of the setting) opens a way into accounts or hands out
+         *     access, so it needs a sign-in in the last 10 minutes; otherwise 403
+         *     `recent_sign_in_required` and nothing changes:
+         *     `KOWNIP_ACCOUNTS_SIGNIN_METHODS`, `KOWNIP_ACCOUNTS_SESSION_TTL`,
+         *     `KOWNIP_ACCOUNTS_SESSION_MAX_AGE`, `KOWNIP_ACCOUNTS_COOKIE_SECURE`,
+         *     `KOWNIP_SERVER_PUBLIC_URL`, `KOWNIP_SERVER_TRUSTED_PROXIES`,
+         *     `KOWNIP_SERVER_TLS_REDIRECT`, `KOWNIP_SERVER_WEB_DIR`,
+         *     `KOWNIP_TRANSCODE_FFMPEG_PATH`, `KOWNIP_EXPORT_STRM_BASE_URL` and
+         *     `KOWNIP_EXPORT_STRM_KEY`. Other keys do not.
          */
         patch: operations["patchConfig"];
         trace?: never;
@@ -2854,7 +2865,9 @@ export interface paths {
          *     The key acts as `user_id`: it reads only the libraries that user may
          *     see, checked on every request, and stops working when the user is
          *     disabled or deleted. The answer carries the secret, once; it is never
-         *     shown again.
+         *     shown again. The caller's session must have signed in (or confirmed
+         *     with `reauthenticate`) in the last 10 minutes; otherwise 403
+         *     `recent_sign_in_required`.
          */
         post: operations["createAccessKey"];
         delete?: never;
@@ -5679,7 +5692,12 @@ export interface paths {
          *     ceremony with `startPasskeySignIn` and send its `ceremony_id` and the
          *     `credential` from `navigator.credentials.get()`. The passkey must be
          *     the caller's own. Operations that need a recent sign-in (adding a
-         *     passkey) answer 403 `recent_sign_in_required` until then. A wrong
+         *     passkey, `createUser`, `createLoginCode`, `createAccessKey`, and
+         *     `updateUser` when it makes a user an enabled admin, sets a password,
+         *     or changes or verifies an email, `patchConfig` for the settings it lists,
+         *     `createOIDCClient`, `replaceOIDCClient`, `createOIDCClientSecret`)
+         *     answer 403
+         *     `recent_sign_in_required` until then. A wrong
          *     password counts toward the same limiter as `changePassword` (429
          *     `too_many_attempts`).
          */
@@ -5868,7 +5886,12 @@ export interface paths {
          */
         get: operations["listUsers"];
         put?: never;
-        /** Create a user */
+        /**
+         * Create a user
+         * @description A new account is a lasting way in, so the caller's session must have
+         *     signed in (or confirmed with `reauthenticate`) in the last 10
+         *     minutes; otherwise 403 `recent_sign_in_required`.
+         */
         post: operations["createUser"];
         delete?: never;
         options?: never;
@@ -5992,7 +6015,14 @@ export interface paths {
          *     every refresh token other apps hold for them (OpenID Connect). A
          *     change that would leave no
          *     enabled administrator (demoting or disabling the last one, yourself
-         *     included) answers 409 `last_admin`.
+         *     included) answers 409 `last_admin`. These changes need a sign-in in
+         *     the last 10 minutes, else 403 `recent_sign_in_required` and nothing
+         *     is written: one that makes the user an enabled administrator
+         *     (`is_admin` true on a non-admin, or `disabled` false on a disabled
+         *     admin); a `password` (any user's, your own too); an `email` other
+         *     than the current one (clearing it too); and `email_verified` true on
+         *     an unverified address. Other changes, also ones that send
+         *     `is_admin`, `email` or `email_verified` unchanged, do not.
          */
         patch: operations["updateUser"];
         trace?: never;
@@ -6054,7 +6084,10 @@ export interface paths {
          *     body is optional; without it the code lives 60 minutes. Creating a
          *     code cancels the user's earlier unused codes. An unknown user answers
          *     404 `not_found`; a `ttl_minutes` outside 1 to 10080 answers 400
-         *     `invalid_ttl`.
+         *     `invalid_ttl`. A code signs its holder in as the user, so the
+         *     caller's session must have signed in (or confirmed with
+         *     `reauthenticate`) in the last 10 minutes; otherwise 403
+         *     `recent_sign_in_required`.
          */
         post: operations["createLoginCode"];
         delete?: never;
@@ -6602,6 +6635,8 @@ export interface paths {
          *     native app (such as `com.example.app:/callback`), or any http only when
          *     `allow_http_redirects` is on. They are compared exactly. A public client
          *     always requires PKCE. Empty `role_ids` means every user may sign in.
+         *     An app gets lasting tokens for users, so this needs a sign-in in the
+         *     last 10 minutes, else 403 `recent_sign_in_required`.
          */
         post: operations["createOIDCClient"];
         delete?: never;
@@ -6622,6 +6657,9 @@ export interface paths {
         /**
          * Replace an OIDC client
          * @description Replaces every field. Changing a client to public deletes its secrets.
+         *     Redirect addresses and consent decide where users' tokens go, so this
+         *     needs a sign-in in the last 10 minutes, else 403
+         *     `recent_sign_in_required`.
          */
         put: operations["replaceOIDCClient"];
         post?: never;
@@ -6650,7 +6688,7 @@ export interface paths {
         put?: never;
         /**
          * Add a secret to a client
-         * @description The secret is shown once in this response and cannot be read again. A client keeps at most 20 secrets (409 `too_many_secrets`); a public client has none (409 `client_is_public`).
+         * @description The secret is shown once in this response and cannot be read again. A client keeps at most 20 secrets (409 `too_many_secrets`); a public client has none (409 `client_is_public`). Needs a sign-in in the last 10 minutes, else 403 `recent_sign_in_required`.
          */
         post: operations["createOIDCClientSecret"];
         delete?: never;
@@ -7564,7 +7602,7 @@ export interface components {
          *     - `online_search_disabled` (403): Online search is turned off for users.
          *     - `password_signin_off` (403): Password sign-in is off. Sign in with a passkey or a one-time code.
          *     - `permission_denied` (403): The server may not read the path.
-         *     - `recent_sign_in_required` (403): Adding a passkey needs a sign-in in the last 10 minutes; confirm with POST /api/v1/auth/reauthenticate and retry.
+         *     - `recent_sign_in_required` (403): The action (adding a passkey, creating a user, an access key or a login code, making a user an admin, setting a password, changing or verifying an email, changing a setting that controls access, adding or changing an app or its secrets) needs a sign-in in the last 10 minutes; confirm with POST /api/v1/auth/reauthenticate and retry.
          *     - `file_not_found` (404): The file does not belong to the item.
          *     - `no_preference` (404): Nothing is stored for the preference.
          *     - `no_progress` (404): No progress is stored for the item.
@@ -12680,6 +12718,20 @@ export interface components {
                 "application/json": components["schemas"]["Error"];
             };
         };
+        /**
+         * @description The caller is not an administrator (`forbidden`), or the session's
+         *     last sign-in is over 10 minutes old (`recent_sign_in_required`).
+         *     Confirm with `reauthenticate`, then retry. Only a session can do
+         *     this: a request without one answers 401.
+         */
+        ForbiddenOrNotRecent: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
         /** @description The server is shutting down (`shutting_down`). */
         ShuttingDown: {
             headers: {
@@ -13009,7 +13061,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForbiddenOrNotRecent"];
         };
     };
     getMetricsHistory: {
@@ -16656,7 +16708,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForbiddenOrNotRecent"];
         };
     };
     revokeAccessKey: {
@@ -20894,7 +20946,7 @@ export interface operations {
             };
             400: components["responses"]["InvalidUser"];
             401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForbiddenOrNotRecent"];
             /** @description The username is taken (`username_taken`). */
             409: {
                 headers: {
@@ -21201,7 +21253,7 @@ export interface operations {
             };
             400: components["responses"]["InvalidUser"];
             401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForbiddenOrNotRecent"];
             404: components["responses"]["NotFound"];
             /** @description The change would leave no enabled administrator (`last_admin`). */
             409: {
@@ -21294,7 +21346,7 @@ export interface operations {
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForbiddenOrNotRecent"];
             404: components["responses"]["NotFound"];
         };
     };
@@ -22009,7 +22061,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForbiddenOrNotRecent"];
         };
     };
     getOIDCClient: {
@@ -22071,7 +22123,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForbiddenOrNotRecent"];
             404: components["responses"]["NotFound"];
         };
     };
@@ -22149,7 +22201,7 @@ export interface operations {
                 };
             };
             401: components["responses"]["Unauthenticated"];
-            403: components["responses"]["Forbidden"];
+            403: components["responses"]["ForbiddenOrNotRecent"];
             404: components["responses"]["NotFound"];
             /** @description The client is public (`client_is_public`) or has the most secrets (`too_many_secrets`). */
             409: {

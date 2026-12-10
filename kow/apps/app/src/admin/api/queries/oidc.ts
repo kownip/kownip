@@ -3,6 +3,7 @@
 import { skipToken, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { ApiError, api, useServerInfo, type components } from '@kow/shared'
 import { markOld } from '../../../changed'
+import { useGuardedMutation } from '../recentSignIn'
 
 /** Keys of the apps. A save marks the list and the claims preview old. */
 export const oidcKeys = {
@@ -39,9 +40,10 @@ export function useOidcClients(enabled: boolean) {
   })
 }
 
+/** Adding or replacing a client needs a recent sign-in: it asks "Confirm it's you". */
 export function useSaveClient() {
   const client = useQueryClient()
-  return useMutation({
+  return useGuardedMutation({
     mutationFn: ({ id, input }: { id?: string; input: OIDCClientInput }) =>
       id
         ? api.put('/api/v1/admin/oidc/clients/{id}', { path: { id }, body: input }).then((c) => ({ client: c, secret: null }))
@@ -70,9 +72,10 @@ export function useClientSecrets(id: string, enabled: boolean) {
   })
 }
 
+/** A new secret needs a recent sign-in: it asks "Confirm it's you". */
 export function useAddSecret(id: string) {
   const client = useQueryClient()
-  return useMutation({
+  return useGuardedMutation({
     mutationFn: () => api.post('/api/v1/admin/oidc/clients/{id}/secrets', { path: { id } }),
     onSettled: () => client.invalidateQueries({ queryKey: oidcKeys.secrets(id) }),
   })

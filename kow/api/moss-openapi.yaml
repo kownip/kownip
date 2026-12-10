@@ -378,6 +378,17 @@ paths:
         A failed check is `400 invalid_value` with the key and the reason in
         `details`. Send the port and both files in the request that turns HTTPS
         on, or before it.
+
+        A request that sends one of these settings (a value or `null`, under
+        either name of the setting) opens a way into accounts or hands out
+        access, so it needs a sign-in in the last 10 minutes; otherwise 403
+        `recent_sign_in_required` and nothing changes:
+        `KOWNIP_ACCOUNTS_SIGNIN_METHODS`, `KOWNIP_ACCOUNTS_SESSION_TTL`,
+        `KOWNIP_ACCOUNTS_SESSION_MAX_AGE`, `KOWNIP_ACCOUNTS_COOKIE_SECURE`,
+        `KOWNIP_SERVER_PUBLIC_URL`, `KOWNIP_SERVER_TRUSTED_PROXIES`,
+        `KOWNIP_SERVER_TLS_REDIRECT`, `KOWNIP_SERVER_WEB_DIR`,
+        `KOWNIP_TRANSCODE_FFMPEG_PATH`, `KOWNIP_EXPORT_STRM_BASE_URL` and
+        `KOWNIP_EXPORT_STRM_KEY`. Other keys do not.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -398,7 +409,7 @@ paths:
         "400":
           $ref: "#/components/responses/BadRequest"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/ForbiddenOrNotRecent"
   /api/v1/admin/metrics:
     get:
       operationId: getMetricsHistory
@@ -4583,7 +4594,9 @@ paths:
         The key acts as `user_id`: it reads only the libraries that user may
         see, checked on every request, and stops working when the user is
         disabled or deleted. The answer carries the secret, once; it is never
-        shown again.
+        shown again. The caller's session must have signed in (or confirmed
+        with `reauthenticate`) in the last 10 minutes; otherwise 403
+        `recent_sign_in_required`.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -4621,7 +4634,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/ForbiddenOrNotRecent"
   /api/v1/admin/access-keys/{id}:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -8455,7 +8468,12 @@ paths:
         ceremony with `startPasskeySignIn` and send its `ceremony_id` and the
         `credential` from `navigator.credentials.get()`. The passkey must be
         the caller's own. Operations that need a recent sign-in (adding a
-        passkey) answer 403 `recent_sign_in_required` until then. A wrong
+        passkey, `createUser`, `createLoginCode`, `createAccessKey`, and
+        `updateUser` when it makes a user an enabled admin, sets a password,
+        or changes or verifies an email, `patchConfig` for the settings it lists,
+        `createOIDCClient`, `replaceOIDCClient`, `createOIDCClientSecret`)
+        answer 403
+        `recent_sign_in_required` until then. A wrong
         password counts toward the same limiter as `changePassword` (429
         `too_many_attempts`).
       tags: [admin, user]
@@ -8819,6 +8837,10 @@ paths:
     post:
       operationId: createUser
       summary: Create a user
+      description: |
+        A new account is a lasting way in, so the caller's session must have
+        signed in (or confirmed with `reauthenticate`) in the last 10
+        minutes; otherwise 403 `recent_sign_in_required`.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -8851,7 +8873,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/ForbiddenOrNotRecent"
         "409":
           description: The username is taken (`username_taken`).
           content:
@@ -9118,7 +9140,14 @@ paths:
         every refresh token other apps hold for them (OpenID Connect). A
         change that would leave no
         enabled administrator (demoting or disabling the last one, yourself
-        included) answers 409 `last_admin`.
+        included) answers 409 `last_admin`. These changes need a sign-in in
+        the last 10 minutes, else 403 `recent_sign_in_required` and nothing
+        is written: one that makes the user an enabled administrator
+        (`is_admin` true on a non-admin, or `disabled` false on a disabled
+        admin); a `password` (any user's, your own too); an `email` other
+        than the current one (clearing it too); and `email_verified` true on
+        an unverified address. Other changes, also ones that send
+        `is_admin`, `email` or `email_verified` unchanged, do not.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -9157,7 +9186,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/ForbiddenOrNotRecent"
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
@@ -9230,7 +9259,10 @@ paths:
         body is optional; without it the code lives 60 minutes. Creating a
         code cancels the user's earlier unused codes. An unknown user answers
         404 `not_found`; a `ttl_minutes` outside 1 to 10080 answers 400
-        `invalid_ttl`.
+        `invalid_ttl`. A code signs its holder in as the user, so the
+        caller's session must have signed in (or confirmed with
+        `reauthenticate`) in the last 10 minutes; otherwise 403
+        `recent_sign_in_required`.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -9256,7 +9288,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/ForbiddenOrNotRecent"
         "404":
           $ref: "#/components/responses/NotFound"
   /.well-known/openid-configuration:
@@ -10036,6 +10068,8 @@ paths:
         native app (such as `com.example.app:/callback`), or any http only when
         `allow_http_redirects` is on. They are compared exactly. A public client
         always requires PKCE. Empty `role_ids` means every user may sign in.
+        An app gets lasting tokens for users, so this needs a sign-in in the
+        last 10 minutes, else 403 `recent_sign_in_required`.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -10064,7 +10098,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/ForbiddenOrNotRecent"
   /api/v1/admin/oidc/clients/{id}:
     get:
       operationId: getOIDCClient
@@ -10093,6 +10127,9 @@ paths:
       summary: Replace an OIDC client
       description: |
         Replaces every field. Changing a client to public deletes its secrets.
+        Redirect addresses and consent decide where users' tokens go, so this
+        needs a sign-in in the last 10 minutes, else 403
+        `recent_sign_in_required`.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -10119,7 +10156,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/ForbiddenOrNotRecent"
         "404":
           $ref: "#/components/responses/NotFound"
     delete:
@@ -10176,7 +10213,7 @@ paths:
       operationId: createOIDCClientSecret
       summary: Add a secret to a client
       description: |
-        The secret is shown once in this response and cannot be read again. A client keeps at most 20 secrets (409 `too_many_secrets`); a public client has none (409 `client_is_public`).
+        The secret is shown once in this response and cannot be read again. A client keeps at most 20 secrets (409 `too_many_secrets`); a public client has none (409 `client_is_public`). Needs a sign-in in the last 10 minutes, else 403 `recent_sign_in_required`.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -10198,7 +10235,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/ForbiddenOrNotRecent"
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
@@ -10881,6 +10918,15 @@ components:
       description: |
         The caller is not allowed to do this (`forbidden`: the operation needs
         an administrator).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    ForbiddenOrNotRecent:
+      description: |
+        The caller is not an administrator (`forbidden`), or the session's
+        last sign-in is over 10 minutes old (`recent_sign_in_required`).
+        Confirm with `reauthenticate`, then retry. Only a session can do
+        this: a request without one answers 401.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -11781,7 +11827,7 @@ components:
         - `online_search_disabled` (403): Online search is turned off for users.
         - `password_signin_off` (403): Password sign-in is off. Sign in with a passkey or a one-time code.
         - `permission_denied` (403): The server may not read the path.
-        - `recent_sign_in_required` (403): Adding a passkey needs a sign-in in the last 10 minutes; confirm with POST /api/v1/auth/reauthenticate and retry.
+        - `recent_sign_in_required` (403): The action (adding a passkey, creating a user, an access key or a login code, making a user an admin, setting a password, changing or verifying an email, changing a setting that controls access, adding or changing an app or its secrets) needs a sign-in in the last 10 minutes; confirm with POST /api/v1/auth/reauthenticate and retry.
         - `file_not_found` (404): The file does not belong to the item.
         - `no_preference` (404): Nothing is stored for the preference.
         - `no_progress` (404): No progress is stored for the item.

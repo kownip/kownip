@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router'
 import { PagesMount } from '../testMount'
 import { adminPath } from '../router'
 import { AuthProvider } from '@kow/shared'
+import { cancelConfirm, confirmItsMe, withRecentSignInCheck } from '../testRecentSignIn'
 
 interface FakeUser { id: string; username: string; display_name: string; is_admin: boolean; disabled: boolean; created_at: string; updated_at: string }
 
@@ -194,4 +195,64 @@ test('enabling a disabled user needs no confirmation', async () => {
   openRowMenu('Tim')
   fireEvent.click(screen.getByRole('menuitem', { name: 'Enable' }))
   await waitFor(() => expect(within(rowOf('Tim')).queryByText('Disabled')).toBeNull())
+})
+
+/** The fake server, where creating a user and making someone an admin need a recent sign-in. */
+function oldSignIn() {
+  const check = withRecentSignInCheck(fakeServer(), (method, path, body) =>
+    (method === 'POST' && path === '/api/v1/admin/users') || (method === 'PATCH' && (body as { is_admin?: boolean }).is_admin === true))
+  vi.stubGlobal('fetch', check.fetch)
+  return check.state
+}
+
+async function fillNewUser() {
+  fireEvent.click(within(toolbar()).getByRole('button', { name: 'Add user' }))
+  const form = await screen.findByRole('form', { name: 'Add user' })
+  fireEvent.change(within(form).getByLabelText('Username'), { target: { value: 'newbie' } })
+  fireEvent.change(within(form).getByLabelText('Display name'), { target: { value: 'Newbie' } })
+  fireEvent.change(within(form).getByLabelText('Password'), { target: { value: 'correct horse battery' } })
+  fireEvent.click(within(form).getByRole('button', { name: 'Add user' }))
+  return form
+}
+
+test("adding a user after an old sign-in: Confirm it's you, then the same request again", async () => {
+  const state = oldSignIn()
+  renderUsers()
+  await screen.findByText('Linus')
+  await fillNewUser()
+  await confirmItsMe()
+  await waitFor(() => expect(rowOf('Newbie')).toBeTruthy())
+  expect(state.guardedCalls).toEqual(['POST /api/v1/admin/users', 'POST /api/v1/admin/users'])
+})
+
+test('adding a user after an old sign-in, then Cancel: the form keeps its values and shows no error', async () => {
+  const state = oldSignIn()
+  renderUsers()
+  await screen.findByText('Linus')
+  const form = await fillNewUser()
+  await cancelConfirm()
+  expect(within(form).getByLabelText('Username')).toHaveValue('newbie')
+  expect(within(form).getByLabelText('Display name')).toHaveValue('Newbie')
+  expect(within(form).getByLabelText('Password')).toHaveValue('correct horse battery')
+  expect(within(form).queryByRole('alert')).toBeNull()
+  expect(within(form).getByRole('button', { name: 'Add user' })).toBeEnabled()
+  expect(state.guardedCalls).toHaveLength(1)
+  expect(within(table()).queryByText('Newbie')).toBeNull()
+})
+
+test("making someone an admin after an old sign-in asks Confirm it's you; Cancel changes nothing", async () => {
+  const state = oldSignIn()
+  renderUsers()
+  await screen.findByText('Linus')
+
+  openRowMenu('Linus')
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Make admin' }))
+  await cancelConfirm()
+  expect(within(rowOf('Linus')).queryByText('Admin')).toBeNull()
+
+  openRowMenu('Linus')
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Make admin' }))
+  await confirmItsMe()
+  await waitFor(() => expect(within(rowOf('Linus')).getByText('Admin')).toBeTruthy())
+  expect(state.guardedCalls).toEqual(['PATCH /api/v1/admin/users/u-linus', 'PATCH /api/v1/admin/users/u-linus', 'PATCH /api/v1/admin/users/u-linus'])
 })

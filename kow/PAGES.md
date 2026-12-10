@@ -582,6 +582,11 @@ tooltip shows while it is narrow (persisted as `kow.rail`).
   takes a row above the buttons. A `FormRow` with `stacked` (label above) fits in a group and gets the same field box;
   `wide` spans every column.
 - Drawers and confirmations: `Drawer` (`variant="modal"` makes it a wide centred dialog; `description` is a line under the `h1` title; `footer` pins buttons under the body; `back` puts a back arrow before the title in place of the close button). Admin forms use the centred dialog, not the side drawer, on the Requests, Releases, Download and Libraries (Edit library) pages, `ConfirmDialog` (page- or drawer-level; `tone="danger"` for a destructive confirm).
+- Changes that need a recent sign-in: moss answers 403 `recent_sign_in_required` and writes nothing. In admin, make
+  the mutation with `useGuardedMutation` (`admin/api/recentSignIn.tsx`), not `useMutation`. It shows the shared
+  `ConfirmItsYou` dialog, and after a confirm it sends the same request once more. If the person cancels, the mutation
+  goes back to idle and no callback runs, so the form keeps its values. Users, sign-in links, access keys, settings, and
+  apps and their secrets use it.
 - A list page's root takes `list-page`; its shared rules (states, banner, drawer facts and
   stats, pills, progress cells) live in `components/ListPage.css`, so a new page imports
   nothing from `Libraries.css`.

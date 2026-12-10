@@ -1,6 +1,7 @@
 import { Navigate as AppNavigate, Route, Routes, useParams, useSearchParams } from 'react-router'
 import { RequireAuth } from '@kow/shared'
 import { useAdminRoot } from './adminRoot'
+import { RecentSignInProvider } from './api/recentSignIn'
 import { SystemShell } from './components/SystemShell'
 import { Dashboard } from './pages/Dashboard'
 import { Jobs } from './pages/Jobs'
@@ -55,60 +56,63 @@ function FromOldSettings({ page, first }: { page: string; first: string }) {
   return <Navigate to={`${page}/${useParams().area ?? first}`} replace />
 }
 
-/** The pages behind the shell, once the gate has let an admin in. */
+/** The pages behind the shell, once the gate has let an admin in. A change that needs a recent sign-in asks
+    "Confirm it's you" from here. */
 export function AdminPages() {
   return (
-    <Routes>
-      <Route element={<SystemShell />}>
-        <Route index element={<Navigate to="/dashboard" replace />} />
-        <Route path="dashboard" element={<Dashboard />} />
-        <Route path="library" element={<Libraries />} />
-        <Route path="library/settings" element={<Navigate to="/library/settings/defaults" replace />} />
-        <Route path="library/settings/:area" element={<Settings scope="library" />} />
-        <Route path="libraries" element={<Navigate to="/library" replace />} />
-        {/* A library's page is the app's; an old portal link goes there. */}
-        <Route path="libraries/:id" element={<ToLibrary />} />
-        <Route path="jobs" element={<Jobs />} />
-        <Route path="jobs/settings" element={<JobsSettings />} />
-        <Route path="jobs/:id" element={<JobPage />} />
-        <Route path="queue" element={<Queue />} />
-        <Route path="tasks/:id" element={<TaskPage />} />
-        <Route path="settings" element={<Settings />} />
-        <Route path="playback" element={<PlaybackSettings />} />
-        <Route path="segments" element={<Segments />} />
-        <Route path="segments/settings" element={<SegmentsSettings />} />
-        <Route path="segments/series/:id" element={<SegmentsSeries />} />
-        <Route path="segments/items/:id" element={<SegmentsItem />} />
-        <Route path="segments/files/:id" element={<SegmentsFile />} />
-        <Route path="users" element={<Users />} />
-        <Route path="apps" element={<Apps />} />
-        <Route path="apps/keys" element={<OtherApps view="keys" />} />
-        <Route path="apps/strm" element={<OtherApps view="strm" />} />
-        <Route path="apps/webdav" element={<OtherApps view="webdav" />} />
-        <Route path="apps/mount" element={<OtherApps view="mount" />} />
-        <Route path="requests" element={<Requests />} />
-        <Route path="requests/settings" element={<RequestSettings />} />
-        <Route path="releases" element={<Releases />} />
-        <Route path="releases/profiles" element={<ReleaseRules area="profiles" />} />
-        <Route path="releases/formats" element={<ReleaseRules area="formats" />} />
-        <Route path="releases/sizes" element={<ReleaseRules area="sizes" />} />
-        <Route path="releases/settings" element={<Navigate to="/releases/profiles" replace />} />
-        <Route path="releases/settings/:area" element={<FromOldSettings page="/releases" first="profiles" />} />
-        <Route path="download" element={<Download />} />
-        <Route path="download/history" element={<Download view="history" />} />
-        <Route path="download/blocklist" element={<Download view="blocklist" />} />
-        <Route path="download/indexers" element={<Download view="indexers" />} />
-        <Route path="download/clients" element={<Download view="clients" />} />
-        <Route path="download/settings" element={<Navigate to="/download/indexers" replace />} />
-        <Route path="download/settings/:area" element={<FromOldSettings page="/download" first="indexers" />} />
-        <Route path="acquisition" element={<FromAcquisition />} />
-        <Route path="issues" element={<Issues />} />
-        <Route path="logs" element={<Logs />} />
-        <Route path="developer" element={<Developer />} />
-        <Route path="more" element={<More />} />
-        <Route path="*" element={<Placeholder title="Not found" />} />
-      </Route>
-    </Routes>
+    <RecentSignInProvider>
+      <Routes>
+        <Route element={<SystemShell />}>
+          <Route index element={<Navigate to="/dashboard" replace />} />
+          <Route path="dashboard" element={<Dashboard />} />
+          <Route path="library" element={<Libraries />} />
+          <Route path="library/settings" element={<Navigate to="/library/settings/defaults" replace />} />
+          <Route path="library/settings/:area" element={<Settings scope="library" />} />
+          <Route path="libraries" element={<Navigate to="/library" replace />} />
+          {/* A library's page is the app's; an old portal link goes there. */}
+          <Route path="libraries/:id" element={<ToLibrary />} />
+          <Route path="jobs" element={<Jobs />} />
+          <Route path="jobs/settings" element={<JobsSettings />} />
+          <Route path="jobs/:id" element={<JobPage />} />
+          <Route path="queue" element={<Queue />} />
+          <Route path="tasks/:id" element={<TaskPage />} />
+          <Route path="settings" element={<Settings />} />
+          <Route path="playback" element={<PlaybackSettings />} />
+          <Route path="segments" element={<Segments />} />
+          <Route path="segments/settings" element={<SegmentsSettings />} />
+          <Route path="segments/series/:id" element={<SegmentsSeries />} />
+          <Route path="segments/items/:id" element={<SegmentsItem />} />
+          <Route path="segments/files/:id" element={<SegmentsFile />} />
+          <Route path="users" element={<Users />} />
+          <Route path="apps" element={<Apps />} />
+          <Route path="apps/keys" element={<OtherApps view="keys" />} />
+          <Route path="apps/strm" element={<OtherApps view="strm" />} />
+          <Route path="apps/webdav" element={<OtherApps view="webdav" />} />
+          <Route path="apps/mount" element={<OtherApps view="mount" />} />
+          <Route path="requests" element={<Requests />} />
+          <Route path="requests/settings" element={<RequestSettings />} />
+          <Route path="releases" element={<Releases />} />
+          <Route path="releases/profiles" element={<ReleaseRules area="profiles" />} />
+          <Route path="releases/formats" element={<ReleaseRules area="formats" />} />
+          <Route path="releases/sizes" element={<ReleaseRules area="sizes" />} />
+          <Route path="releases/settings" element={<Navigate to="/releases/profiles" replace />} />
+          <Route path="releases/settings/:area" element={<FromOldSettings page="/releases" first="profiles" />} />
+          <Route path="download" element={<Download />} />
+          <Route path="download/history" element={<Download view="history" />} />
+          <Route path="download/blocklist" element={<Download view="blocklist" />} />
+          <Route path="download/indexers" element={<Download view="indexers" />} />
+          <Route path="download/clients" element={<Download view="clients" />} />
+          <Route path="download/settings" element={<Navigate to="/download/indexers" replace />} />
+          <Route path="download/settings/:area" element={<FromOldSettings page="/download" first="indexers" />} />
+          <Route path="acquisition" element={<FromAcquisition />} />
+          <Route path="issues" element={<Issues />} />
+          <Route path="logs" element={<Logs />} />
+          <Route path="developer" element={<Developer />} />
+          <Route path="more" element={<More />} />
+          <Route path="*" element={<Placeholder title="Not found" />} />
+        </Route>
+      </Routes>
+    </RecentSignInProvider>
   )
 }
 

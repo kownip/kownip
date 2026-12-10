@@ -1,6 +1,6 @@
 import { useRef, useState } from 'react'
 import { ApiError, Segmented, copyText, describeError } from '@kow/shared'
-import { createLoginCode, loginLink, type LoginCode, type User } from '../api/queries/users'
+import { loginLink, useCreateLoginCode, type LoginCode, type User } from '../api/queries/users'
 
 const EXPIRY: Record<string, number> = { '1 hour': 60, '24 hours': 24 * 60, '7 days': 7 * 24 * 60 }
 
@@ -9,22 +9,19 @@ const EXPIRY: Record<string, number> = { '1 hour': 60, '24 hours': 24 * 60, '7 d
 export function SignInLink({ user }: { user: User }) {
   const [expiry, setExpiry] = useState('1 hour')
   const [made, setMade] = useState<{ code: LoginCode; link: string } | null>(null)
-  const [pending, setPending] = useState(false)
+  const createCode = useCreateLoginCode()
+  const pending = createCode.isPending
   const [error, setError] = useState<string | null>(null)
   const [copied, setCopied] = useState(false)
   const field = useRef<HTMLInputElement>(null)
 
-  const create = async () => {
-    setPending(true)
+  const create = () => {
     setError(null)
     setCopied(false)
-    try {
-      const code = await createLoginCode(user.id, EXPIRY[expiry] ?? 60)
-      setMade({ code, link: loginLink(code.code) })
-    } catch (err) {
-      setError(err instanceof ApiError && err.code === 'invalid_ttl' ? 'Pick a time from 1 minute to 7 days.' : describeError(err, '').message)
-    }
-    setPending(false)
+    createCode.mutate({ id: user.id, ttl_minutes: EXPIRY[expiry] ?? 60 }, {
+      onSuccess: (code) => setMade({ code, link: loginLink(code.code) }),
+      onError: (err) => setError(err instanceof ApiError && err.code === 'invalid_ttl' ? 'Pick a time from 1 minute to 7 days.' : describeError(err, '').message),
+    })
   }
 
   const copy = async () => {
@@ -51,7 +48,7 @@ export function SignInLink({ user }: { user: User }) {
           <p className="drawer-note">Let {user.display_name} sign in once without a password, for example to add a passkey.</p>
           <Segmented label="Link expires after" options={Object.keys(EXPIRY)} value={expiry} onChange={setExpiry} />
           {error && <p className="form-error" role="alert">{error}</p>}
-          <button className="btn" type="button" disabled={pending} onClick={() => void create()}>{pending ? 'Creating…' : 'Create sign-in link'}</button>
+          <button className="btn" type="button" disabled={pending} onClick={create}>{pending ? 'Creating…' : 'Create sign-in link'}</button>
         </>
       )}
     </section>

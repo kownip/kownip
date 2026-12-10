@@ -24,11 +24,19 @@ export interface ErrorDescription {
   details?: unknown
 }
 
-/** A wait as text: "30 seconds", "2 minutes". */
+/** A wait as text: "1 second", "30 seconds", "2 minutes". */
 export function waitText(seconds: number): string {
-  if (seconds < 90) return `${Math.max(1, Math.round(seconds))} seconds`
+  if (seconds < 90) {
+    const whole = Math.max(1, Math.round(seconds))
+    return whole === 1 ? '1 second' : `${whole} seconds`
+  }
   const minutes = Math.round(seconds / 60)
   return minutes === 1 ? '1 minute' : `${minutes} minutes`
+}
+
+/** The line for 429 `too_many_attempts` (sign-in, password change). `retryAfter` is moss's Retry-After in seconds. */
+export function tooManyAttemptsText(retryAfter?: number): string {
+  return retryAfter ? `Too many attempts. Try again in ${waitText(retryAfter)}.` : 'Too many attempts. Try again shortly.'
 }
 
 /** Messages for codes where moss's own message is not written for people. */

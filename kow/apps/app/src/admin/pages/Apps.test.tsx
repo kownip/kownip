@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router'
 import { PagesMount } from '../testMount'
 import { adminPath } from '../router'
 import { AuthProvider } from '@kow/shared'
+import { cancelConfirm, confirmItsMe, withRecentSignInCheck } from '../testRecentSignIn'
 
 interface Client {
   id: string; name: string; redirect_uris: string[]; post_logout_redirect_uris: string[]; is_public: boolean; require_pkce: boolean
@@ -276,4 +277,74 @@ test('rotates the signing key only after a confirm', async () => {
   fireEvent.click(within(dialog).getByRole('button', { name: 'Rotate key' }))
   await waitFor(() => expect(sent('POST /api/v1/admin/oidc/keys/rotate')).toHaveLength(1))
   await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+})
+
+/* Changes that need a recent sign-in: adding or replacing an app, adding a secret. */
+
+function oldSignIn() {
+  const check = withRecentSignInCheck(globalThis.fetch as (url: string, init?: RequestInit) => Promise<Response>, (method, path) =>
+    (method === 'POST' && path === '/api/v1/admin/oidc/clients') || (method === 'PUT' && path.startsWith('/api/v1/admin/oidc/clients/'))
+    || (method === 'POST' && path.endsWith('/secrets')))
+  vi.stubGlobal('fetch', check.fetch)
+  return check.state
+}
+
+async function fillNewApp() {
+  const form = await openAdd()
+  fireEvent.change(within(form).getByLabelText('Name'), { target: { value: 'Grafana' } })
+  fireEvent.change(within(form).getByLabelText('Redirect addresses'), { target: { value: 'https://g.example.com/cb' } })
+  fireEvent.click(within(form).getByRole('button', { name: 'Add app' }))
+  return form
+}
+
+test("adding an app after an old sign-in: Confirm it's you, then the same request again and the secret", async () => {
+  const state = oldSignIn()
+  await fillNewApp()
+  await confirmItsMe()
+  const dialog = await screen.findByRole('alertdialog')
+  expect(within(dialog).getByLabelText('Secret').textContent).toBe('sekret-value-1')
+  expect(state.guardedCalls).toEqual(['POST /api/v1/admin/oidc/clients', 'POST /api/v1/admin/oidc/clients'])
+})
+
+test('adding an app after an old sign-in, then Cancel: the form keeps its values and shows no error', async () => {
+  const state = oldSignIn()
+  const form = await fillNewApp()
+  await cancelConfirm()
+  expect(within(form).getByLabelText('Name')).toHaveValue('Grafana')
+  expect(within(form).getByLabelText('Redirect addresses')).toHaveValue('https://g.example.com/cb')
+  expect(within(form).queryByRole('alert')).toBeNull()
+  expect(within(form).getByRole('button', { name: 'Add app' })).toBeEnabled()
+  expect(state.guardedCalls).toHaveLength(1)
+})
+
+test("editing an app after an old sign-in: Cancel keeps the edit, Confirm it's you sends the same PUT", async () => {
+  const state = oldSignIn()
+  const form = await openEdit()
+  fireEvent.change(within(form).getByLabelText('Name'), { target: { value: 'Wiki 2' } })
+  fireEvent.click(within(form).getByRole('button', { name: 'Save' }))
+  await cancelConfirm()
+  expect(within(form).getByLabelText('Name')).toHaveValue('Wiki 2')
+  expect(sent('PUT /api/v1/admin/oidc/clients/c-wiki')).toHaveLength(0)
+
+  fireEvent.click(within(form).getByRole('button', { name: 'Save' }))
+  await confirmItsMe()
+  await waitFor(() => expect(sent('PUT /api/v1/admin/oidc/clients/c-wiki')).toHaveLength(1))
+  expect(sent('PUT /api/v1/admin/oidc/clients/c-wiki')[0]!.body).toMatchObject({ name: 'Wiki 2' })
+  expect(state.guardedCalls).toHaveLength(3)
+})
+
+test("adding a secret after an old sign-in: Cancel adds nothing, Confirm it's you shows the new secret", async () => {
+  const state = oldSignIn()
+  await openEdit()
+  const section = await screen.findByRole('region', { name: 'Secrets' })
+  fireEvent.click(await within(section).findByRole('button', { name: 'Add a secret' }))
+  await cancelConfirm()
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+  expect(within(section).queryByRole('alert')).toBeNull()
+
+  fireEvent.click(within(section).getByRole('button', { name: 'Add a secret' }))
+  await confirmItsMe()
+  const dialog = await screen.findByRole('alertdialog')
+  expect(within(dialog).getByLabelText('Secret').textContent).toBe('second-secret-2')
+  expect(state.guardedCalls).toEqual(['POST /api/v1/admin/oidc/clients/c-wiki/secrets', 'POST /api/v1/admin/oidc/clients/c-wiki/secrets', 'POST /api/v1/admin/oidc/clients/c-wiki/secrets'])
 })

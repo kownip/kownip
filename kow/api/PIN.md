@@ -5,7 +5,7 @@
 `api/sync.sh`.
 
 - `info.version`: 0.46.0
-- moss commit: `5074430842f48f8597ffc618269accb9a9dca18e` (`feat(progress): carry the hero text on continue watching items`)
+- moss commit: `52a08bab1a772547df9c48ccec82af9eceac21aa` (`merge: feat/recent-signin-admin (M-N8: admin changes that hand out access need a recent sign-in; sign-in limiter per username)`)
 - Copied: 2026-12-09, from a clean working tree (no uncommitted changes under `api/`)
 - Method: `api/sync.sh` copies the file and rewrites this record, as leaned in C2 of `DISCUSSION.md`.
 

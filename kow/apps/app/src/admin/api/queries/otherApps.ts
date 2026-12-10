@@ -3,6 +3,7 @@
 import { queryOptions, useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { POLL, api, pollWhile, type ApiBody, type components } from '@kow/shared'
 import { jobsChanged } from '../../../changed'
+import { useGuardedMutation } from '../recentSignIn'
 
 export type AccessKey = components['schemas']['AccessKey']
 export type AccessKeyCreated = components['schemas']['AccessKeyCreated']
@@ -30,9 +31,10 @@ export function useAccessKeys() {
   return useQuery(accessKeysQuery())
 }
 
+/** A new key needs a recent sign-in: it asks "Confirm it's you". */
 export function useCreateAccessKey() {
   const queryClient = useQueryClient()
-  return useMutation({
+  return useGuardedMutation({
     mutationFn: (body: ApiBody<'post', '/api/v1/admin/access-keys'>) => api.post('/api/v1/admin/access-keys', { body }),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: accessKeyKeys.all }),
   })

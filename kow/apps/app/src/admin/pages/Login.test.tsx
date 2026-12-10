@@ -54,7 +54,9 @@ test('safeNext keeps in-app paths and sends everything else home', () => {
 
 test('loginError never says which part was wrong and reads Retry-After', () => {
   expect(loginError(new ApiError(401, 'invalid_credentials', 'x'))).toBe('Wrong username or password.')
-  expect(loginError(new ApiError(429, 'too_many_attempts', 'x', undefined, 30))).toContain('30 seconds')
+  expect(loginError(new ApiError(429, 'too_many_attempts', 'x', undefined, 30))).toBe('Too many attempts. Try again in 30 seconds.')
+  expect(loginError(new ApiError(429, 'too_many_attempts', 'x', undefined, 900))).toBe('Too many attempts. Try again in 15 minutes.')
+  expect(loginError(new ApiError(429, 'too_many_attempts', 'x'))).toBe('Too many attempts. Try again shortly.')
   expect(loginError(new NetworkError('Failed to fetch'))).toContain("Can't reach the server")
 })
 
