@@ -15,6 +15,11 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
     home and public setup.
   - M-N2: the sealing tests of indexer and client secrets on Postgres.
 
+- [ ] **MR1. Own InfiniDysk: the ten crates moss uses move into `infinidysk/`** (owner, 2026-12-10). Unit U1 of
+  `kownip/docs/monorepo-plan.md` (local). Moves code and `Cargo.toml` paths only. Gate: `make check` in a worktree with no
+  `infinidysk` symlink; `Cargo.lock` unchanged; the crates' own tests run in `make check`; a title streams from Usenet.
+  Branch: feat/own-infinidysk, worktree: /Users/littlerandom/development/kownip-worktrees/own-infinidysk/moss
+
 - [ ] **DP1. Default port 23976.** (Decided 2026-12-08: 23.976 fps; unassigned at IANA, and no app in the self-hosted
   catalogs uses it. 8080 is the default of qBittorrent and SABnzbd.) One port serves the API, video and the web app
   (`KOWNIP_SERVER_WEB_DIR`, `/app/`). (1) Replace the two `127.0.0.1:8080` defaults (`platform/config/mod.rs`,
