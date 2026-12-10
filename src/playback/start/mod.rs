@@ -308,9 +308,12 @@ fn source_unavailable(file_id: &str, why: crate::storage::stream::Unavailable) -
 /// How long a start waits for an on-demand probe.
 pub const DEFAULT_PROBE_TIMEOUT: Duration = Duration(30 * 1_000_000_000);
 
+/// How long the scan's probe task may run.
+pub(crate) const PROBE_TIMEOUT: Duration = Duration(5 * crate::timestamp::MINUTE.0);
+
 /// How long a probe goes on in the background after a start gave up waiting:
 /// as long as the scan's probe task may run.
-pub const DEFAULT_PROBE_HAND_OFF: Duration = crate::scan::PROBE_TIMEOUT;
+pub const DEFAULT_PROBE_HAND_OFF: Duration = PROBE_TIMEOUT;
 
 /// The `Retry-After` of a `preparing` answer, in seconds.
 const PREPARING_RETRY_AFTER: i64 = 5;

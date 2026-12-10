@@ -281,7 +281,6 @@ pub(crate) fn under_any(rel: &str, prefixes: &[String]) -> bool {
 
 /// The constant a scan job uses for its kind: the queue's minute-based steps.
 pub(crate) const WALK_NO_PROGRESS: Duration = Duration(30 * crate::timestamp::MINUTE.0);
-pub(crate) const PROBE_TIMEOUT: Duration = Duration(5 * crate::timestamp::MINUTE.0);
 pub(crate) const PROBE_BACKOFF_FIRST: Duration = crate::timestamp::MINUTE;
 pub(crate) const PROBE_BACKOFF_SECOND: Duration = Duration(10 * crate::timestamp::MINUTE.0);
 
