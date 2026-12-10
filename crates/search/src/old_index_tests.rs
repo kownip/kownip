@@ -20,7 +20,7 @@ use moss_platform::db;
 
 const FIXTURE_DB: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/tests/fixtures/go-index/moss.db"
+    "/../../tests/fixtures/go-index/moss.db"
 );
 
 const QUERIES: [&str; 8] = [
@@ -90,7 +90,7 @@ fn router(db: &db::Db) -> axum::routing::Router {
             page: s.page.to_string(),
         })
         .collect();
-    let titles = Arc::clone(&store) as Arc<dyn crate::search::Titles>;
+    let titles = Arc::clone(&store) as Arc<dyn crate::Titles>;
     let handler = Arc::new(
         Handler::new(Arc::clone(&index))
             .with_titles(titles)
@@ -159,7 +159,7 @@ async fn answers_after_an_index_upgrade_match_the_checked_in_file() {
     }
     let text = serde_json::to_string_pretty(&answers).expect("json");
     moss_platform::golden::check(
-        env!("CARGO_MANIFEST_DIR"),
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../.."),
         "search-answers.json",
         &format!("{text}\n"),
     );

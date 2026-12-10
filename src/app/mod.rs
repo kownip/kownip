@@ -35,11 +35,11 @@ use moss_platform::metrics::Registry;
 use moss_platform::secrets::Secret;
 use moss_platform::tasks::{self, Scheduler};
 
-use crate::search::{self, online::OnlinePolicy};
 use moss_platform::live::Live;
 use moss_platform::timestamp::{Duration, Timestamp};
 use moss_playback::scan;
 use moss_playback::{activity, admission, mediabytes, progress, selection, sessions, signedlink};
+use moss_search::online::OnlinePolicy;
 use moss_vodengine::storage::local;
 use tokio_util::sync::CancellationToken;
 
@@ -159,11 +159,11 @@ pub struct App {
     /// The catalog.
     pub store: Arc<Store>,
     /// The `.strm` export.
-    pub export_strm: Arc<crate::export::strm::Export>,
+    pub export_strm: Arc<moss_files::jobs::strm::Export>,
     /// Whether `/dav/` is on (`KOWNIP_EXPORT_WEBDAV_ENABLED`, live).
-    pub webdav: Arc<crate::export::dav::Switch>,
+    pub webdav: Arc<moss_files::serve::dav::Switch>,
     /// The NFS export (`KOWNIP_EXPORT_NFS_*`, live).
-    pub nfs: Arc<crate::export::nfs::Nfs>,
+    pub nfs: Arc<moss_files::serve::nfs::Nfs>,
     /// Opens on-demand files through the download engines, on this app's
     /// runtime.
     pub opener: Arc<dyn moss_vodengine::storage::stream::Opener>,
@@ -176,9 +176,9 @@ pub struct App {
     /// Probes and packages media.
     pub engine: Arc<dyn moss_vodengine::Engine>,
     /// The search index over the catalog.
-    pub search: Arc<search::Index>,
+    pub search: Arc<moss_search::Index>,
     /// Online search through the metadata providers.
-    pub online: Arc<search::online::Online>,
+    pub online: Arc<moss_search::online::Online>,
     /// The task scheduler.
     pub tasks: Arc<Scheduler>,
     /// Starts scan jobs.
@@ -197,7 +197,7 @@ pub struct App {
     /// Downloads missing episode stills.
     pub still_fetcher: Arc<moss_metadata::StillDownloads>,
     /// Rebuilds the search index as a job.
-    pub reindex: Arc<search::tasks::Starter>,
+    pub reindex: Arc<moss_search::tasks::Starter>,
     /// When the server timers last ran and run next.
     pub schedules: Arc<moss_platform::schedules::Registry>,
     /// Issues and checks the `/video/` links.
@@ -383,7 +383,7 @@ impl App {
         }
 
         // 7. the search index, derived from the catalog.
-        let search_index = Arc::new(search::Index::new(database.clone()));
+        let search_index = Arc::new(moss_search::Index::new(database.clone()));
         let rebuilt = match search_index.ensure_schema().await {
             Ok(rebuilt) => rebuilt,
             Err(e) => {
@@ -719,7 +719,7 @@ impl App {
                 zone: Some(Arc::clone(&server_zone)),
             },
         );
-        if let Err(e) = search::tasks::register(&scheduler, &search_index) {
+        if let Err(e) = moss_search::tasks::register(&scheduler, &search_index) {
             return Err(fail_engine(
                 e.to_string(),
                 &engine,
@@ -885,13 +885,13 @@ impl App {
         // The .strm export; a catalog tree change, a scan or an access
         // change wakes it.
         let export_strm = Arc::new(
-            crate::export::strm::Export::new(
+            moss_files::jobs::strm::Export::new(
                 database.clone(),
                 Arc::new(LibraryRootsSource {
                     store: Arc::clone(&store),
                 }),
                 cfg.data_dir.clone(),
-                crate::export::strm::Settings::of_config(&cfg),
+                moss_files::jobs::strm::Settings::of_config(&cfg),
             )
             .with_access(Arc::clone(&access_service) as Arc<dyn moss_platform::identity::Access>),
         );
@@ -910,16 +910,18 @@ impl App {
             "export.strm.changes",
             export_strm.waker(),
         );
-        let webdav = Arc::new(crate::export::dav::Switch::new(cfg.export_webdav_enabled));
+        let webdav = Arc::new(moss_files::serve::dav::Switch::new(
+            cfg.export_webdav_enabled,
+        ));
         // The NFS export; a tree or access change makes it read the catalog
         // again. It starts listening once the timers' registry exists.
         let nfs = Arc::new(
-            crate::export::nfs::Nfs::new(
+            moss_files::serve::nfs::Nfs::new(
                 Arc::clone(&store),
                 Some(Arc::clone(&access_service) as Arc<dyn moss_platform::identity::Access>),
                 Arc::clone(&media_bytes),
                 Some(Arc::clone(&opener)),
-                crate::export::nfs::Settings::of_config(&cfg),
+                moss_files::serve::nfs::Settings::of_config(&cfg),
                 background.clone(),
             )
             .with_folders(
@@ -940,7 +942,7 @@ impl App {
             "export.nfs.changes",
             nfs.change_hook(),
         );
-        if let Err(e) = crate::export::strm::register(&scheduler, &export_strm) {
+        if let Err(e) = moss_files::jobs::strm::register(&scheduler, &export_strm) {
             return Err(fail_engine(
                 e.to_string(),
                 &engine,
@@ -1220,7 +1222,7 @@ impl App {
             moss_acquisition::fast_start::Timing::default(),
             &background,
         );
-        crate::export::strm::start_timer(
+        moss_files::jobs::strm::start_timer(
             Arc::clone(&export_strm),
             Arc::clone(&scheduler),
             Arc::clone(&schedules),
@@ -1252,21 +1254,21 @@ impl App {
         }));
         let online = {
             let policy = Arc::clone(&search_policy);
-            let adapters: Vec<Arc<dyn search::online::OnlineProvider>> = vec![
-                Arc::new(OnlineProviderAdapter {
+            let adapters: Vec<Arc<dyn moss_search::online::OnlineProvider>> = vec![
+                Arc::new(moss_search::provider::OnlineProviderAdapter {
                     provider: Arc::clone(&provider) as Arc<dyn moss_metadata::Provider>,
                     routing: Arc::clone(&routing),
                     tmdb: Some(Arc::clone(&provider)),
                 }),
-                Arc::new(OnlineProviderAdapter {
+                Arc::new(moss_search::provider::OnlineProviderAdapter {
                     provider: Arc::clone(&tvdb_client) as Arc<dyn moss_metadata::Provider>,
                     routing: Arc::clone(&routing),
                     tmdb: None,
                 }),
             ];
-            Arc::new(search::online::Online::new(
+            Arc::new(moss_search::online::Online::new(
                 Arc::clone(&search_index),
-                Arc::clone(&store) as Arc<dyn search::online::OnlineStore>,
+                Arc::clone(&store) as Arc<dyn moss_search::online::OnlineStore>,
                 adapters,
                 Some(Box::new(move || policy.load().as_ref().clone())),
             ))
@@ -1428,7 +1430,7 @@ impl App {
             ),
         );
 
-        let reindex = Arc::new(search::tasks::Starter::new(Arc::clone(&scheduler)));
+        let reindex = Arc::new(moss_search::tasks::Starter::new(Arc::clone(&scheduler)));
         let lounge_deps = Arc::new(moss_playback::lounge::catalog_deps::CatalogDeps::new(
             Arc::clone(&store),
             Arc::clone(&access_service),
@@ -1670,114 +1672,6 @@ impl LibraryRoots for LibraryRootsSource {
     }
 }
 
-/// Adapts a metadata provider to online search, as Go's `onlineProvider` did.
-struct OnlineProviderAdapter {
-    provider: Arc<dyn moss_metadata::Provider>,
-    routing: Arc<moss_metadata::Routing>,
-    tmdb: Option<Arc<tmdb::Client>>,
-}
-
-#[async_trait::async_trait]
-impl search::online::OnlineProvider for OnlineProviderAdapter {
-    fn name(&self) -> &str {
-        self.provider.name()
-    }
-
-    fn serves(&self, kind: &str) -> bool {
-        let kind = if kind == crate::search::KIND_SERIES {
-            moss_metadata::Kind::Series
-        } else {
-            moss_metadata::Kind::Movie
-        };
-        self.routing.serves(self.provider.name(), kind)
-    }
-
-    fn as_mixed(&self) -> Option<&dyn search::online::MixedOnlineProvider> {
-        self.tmdb.as_deref().map(|client| client as _)
-    }
-
-    async fn search(
-        &self,
-        kind: &str,
-        query: &str,
-        year: i64,
-    ) -> std::result::Result<Vec<search::online::OnlineResult>, search::online::ProviderError> {
-        let q = moss_metadata::Query {
-            title: query.to_string(),
-            year,
-        };
-        let candidates = match kind {
-            crate::search::KIND_MOVIE => self.provider.search_movie(&q).await,
-            crate::search::KIND_SERIES => match self.provider.as_series() {
-                Some(series) => series.search_series(&q).await,
-                None => return Ok(Vec::new()),
-            },
-            _ => Ok(Vec::new()),
-        };
-        let candidates = candidates.map_err(online_provider_error)?;
-        let mut results = Vec::with_capacity(candidates.len());
-        for candidate in candidates {
-            results.push(online_result(candidate, self.provider.as_poster_resolver()).await);
-        }
-        Ok(results)
-    }
-}
-
-#[async_trait::async_trait]
-impl search::online::MixedOnlineProvider for tmdb::Client {
-    async fn search_mixed(
-        &self,
-        query: &str,
-    ) -> std::result::Result<
-        Vec<(&'static str, search::online::OnlineResult)>,
-        search::online::ProviderError,
-    > {
-        let candidates = tmdb::Client::search_mixed(self, query)
-            .await
-            .map_err(online_provider_error)?;
-        let mut results = Vec::with_capacity(candidates.len());
-        for (kind, candidate) in candidates {
-            let kind = match kind {
-                moss_metadata::Kind::Movie => search::KIND_MOVIE,
-                moss_metadata::Kind::Series => search::KIND_SERIES,
-            };
-            results.push((kind, online_result(candidate, Some(self)).await));
-        }
-        Ok(results)
-    }
-}
-
-fn online_provider_error(error: moss_metadata::Error) -> search::online::ProviderError {
-    match error {
-        moss_metadata::Error::NotConfigured => search::online::ProviderError::NotConfigured,
-        error => search::online::ProviderError::Failed(error.to_string()),
-    }
-}
-
-async fn online_result(
-    candidate: moss_metadata::Candidate,
-    resolver: Option<&dyn moss_metadata::PosterResolver>,
-) -> search::online::OnlineResult {
-    let poster_url = match resolver {
-        Some(resolver) if !candidate.poster_path.is_empty() => resolver
-            .poster_url(&candidate.poster_path)
-            .await
-            .unwrap_or_default(),
-        _ => String::new(),
-    };
-    search::online::OnlineResult {
-        provider_id: candidate.external_id,
-        title: candidate.title,
-        original_title: candidate.original_title,
-        original_language: candidate.original_language,
-        year: candidate.year,
-        date: candidate.date,
-        overview: candidate.overview,
-        poster_url,
-        popularity: candidate.popularity,
-    }
-}
-
 /// The app's implementation of the settings applier: every live component.
 struct SettingsApplier {
     signin: Arc<moss_accounts::signin::SignIn>,
@@ -1786,7 +1680,7 @@ struct SettingsApplier {
     /// Notified when the debug window's setting changes.
     debug_window: Arc<tokio::sync::Notify>,
     ttl: Arc<AtomicI64>,
-    search: Arc<search::Index>,
+    search: Arc<moss_search::Index>,
     policy: Arc<Live<OnlinePolicy>>,
     still_policy: Arc<Live<moss_metadata::StillPolicy>>,
     keep_missing: Arc<Live<bool>>,
@@ -1814,9 +1708,9 @@ struct SettingsApplier {
     tvdb: Arc<moss_metadata::tvdb::Client>,
     routing: Arc<moss_metadata::Routing>,
     requests: Arc<moss_acquisition::requests::Requests>,
-    export_strm: Arc<crate::export::strm::Export>,
-    webdav: Arc<crate::export::dav::Switch>,
-    nfs: Arc<crate::export::nfs::Nfs>,
+    export_strm: Arc<moss_files::jobs::strm::Export>,
+    webdav: Arc<moss_files::serve::dav::Switch>,
+    nfs: Arc<moss_files::serve::nfs::Nfs>,
     background: Background,
 }
 

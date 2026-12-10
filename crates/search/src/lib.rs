@@ -7,11 +7,13 @@
 //! Text is folded before it reaches either, so both drivers match the same
 //! tokens. The index is derived data: the package owns its schema, and rebuilds
 //! it from the catalog when the schema version changes.
+#![deny(unsafe_code)]
 
 pub mod categories;
 pub mod http;
 pub mod normalize;
 pub mod online;
+pub mod provider;
 pub mod query;
 pub mod tasks;
 

@@ -19,5 +19,9 @@ fn fold_table_matches_the_checked_in_file() {
             writeln!(table, "{:X} {}", c as u32, hex::encode(folded)).expect("write");
         }
     }
-    moss_platform::golden::check(env!("CARGO_MANIFEST_DIR"), "search-fold.txt", &table);
+    moss_platform::golden::check(
+        concat!(env!("CARGO_MANIFEST_DIR"), "/../.."),
+        "search-fold.txt",
+        &table,
+    );
 }

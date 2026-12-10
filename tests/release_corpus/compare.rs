@@ -44,7 +44,7 @@ pub fn arr_quality(q: &str) -> &str {
 /// Lower case, letters and digits only, without a leading "the" and with
 /// "and" and "&" removed: how titles are matched.
 pub fn clean_title(s: &str) -> String {
-    let s = moss::search::normalize::fold(s);
+    let s = moss_search::normalize::fold(s);
     let mut words: Vec<String> = s
         .split(|c: char| !c.is_alphanumeric() && c != '\'')
         .filter(|w| !w.is_empty())

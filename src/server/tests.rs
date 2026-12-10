@@ -462,25 +462,25 @@ pub(crate) async fn test_deps() -> DepsFixture {
     // Step 6: the search routes, the admin search box and the reindex starter,
     // as the app composition (step 8) mounts them.
     let mut catalog = moss_catalog::Store::new(db.db().clone());
-    let index = Arc::new(crate::search::Index::new(db.db().clone()));
+    let index = Arc::new(moss_search::Index::new(db.db().clone()));
     index.ensure_schema().await.expect("search schema");
     catalog.set_indexer(Some(Arc::clone(&index) as Arc<dyn moss_catalog::Indexer>));
     let store = Arc::new(catalog);
     let store_for_fixture = Arc::clone(&store);
-    crate::search::tasks::register(&scheduler, &index).expect("register reindex");
+    moss_search::tasks::register(&scheduler, &index).expect("register reindex");
     let scheduler_holder = Arc::clone(&scheduler);
-    let online = Arc::new(crate::search::Online::new(
+    let online = Arc::new(moss_search::Online::new(
         Arc::clone(&index),
-        Arc::clone(&store) as Arc<dyn crate::search::OnlineStore>,
+        Arc::clone(&store) as Arc<dyn moss_search::OnlineStore>,
         Vec::new(),
         None,
     ));
     let search = Arc::new(
-        crate::search::Handler::new(Arc::clone(&index))
+        moss_search::Handler::new(Arc::clone(&index))
             .with_access(Some(
                 Arc::clone(&access_service) as Arc<dyn moss_platform::identity::Access>
             ))
-            .with_titles(Arc::clone(&store) as Arc<dyn crate::search::Titles>)
+            .with_titles(Arc::clone(&store) as Arc<dyn moss_search::Titles>)
             .with_online(online),
     );
     let admin_search = Arc::new(moss_admin::adminsearch::Handler::new(
@@ -556,7 +556,7 @@ pub(crate) async fn test_deps() -> DepsFixture {
     );
     let activity = moss_playback::activity::new(None, moss_playback::activity::Options::default());
     let downloads = Arc::new(
-        crate::export::download::Downloads::new(
+        moss_files::download::Downloads::new(
             Arc::clone(&store),
             Arc::clone(&signer),
             Arc::new(|| moss_platform::timestamp::HOUR),
@@ -573,7 +573,7 @@ pub(crate) async fn test_deps() -> DepsFixture {
         .with_downloads(Arc::clone(&downloads)),
     );
     let exports = Arc::new(
-        crate::export::Exports::new(Arc::clone(&store), media_bytes)
+        moss_files::Exports::new(Arc::clone(&store), media_bytes)
             .with_access(Arc::clone(&access_trait)),
     );
     let users_for_fixture = Arc::clone(&users);
@@ -626,15 +626,15 @@ pub(crate) async fn test_deps() -> DepsFixture {
         metadata: Some(metadata),
         search: Some(search),
         admin_search: Some(admin_search),
-        reindex: Some(Arc::new(crate::search::Starter::new(Arc::clone(
+        reindex: Some(Arc::new(moss_search::Starter::new(Arc::clone(
             &scheduler_holder,
         )))),
-        strm: Some(Arc::new(crate::export::strm::Starter::new(
-            Arc::new(crate::export::strm::Export::new(
+        strm: Some(Arc::new(moss_files::jobs::strm::Starter::new(
+            Arc::new(moss_files::jobs::strm::Export::new(
                 db.db().clone(),
                 Arc::new(NoRoots),
                 String::new(),
-                crate::export::strm::Settings::default(),
+                moss_files::jobs::strm::Settings::default(),
             )),
             Arc::clone(&scheduler_holder),
         ))),

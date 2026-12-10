@@ -5,7 +5,7 @@
 use http::Method;
 use serde_json::{json, Value};
 
-use crate::export::nfs;
+use moss_files::serve::nfs;
 use moss_platform::config::nfs::{DEFAULT_PORT, ENABLED_KEY, MOUNT_KEY_KEY, PATH_KEY, PORT_KEY};
 use moss_platform::schedules::MountState;
 

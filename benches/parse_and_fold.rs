@@ -29,7 +29,7 @@ fn main() {
         });
     }
     time("search::normalize::fold", 100_000, || {
-        black_box(moss::search::normalize::fold(black_box(
+        black_box(moss_search::normalize::fold(black_box(
             "Amélie – Le Fabuleux Destin",
         )));
     });

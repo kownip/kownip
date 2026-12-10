@@ -9,7 +9,7 @@
 //! runs off the async runtime (handoff O4).
 //!
 //! A signed path whose protocol segment is `download` is an original-file
-//! download ([`crate::export::download`]): the same token check, then the
+//! download ([`moss_files::download`]): the same token check, then the
 //! file's bytes instead of vod.
 
 use std::sync::Arc;
@@ -19,7 +19,7 @@ use axum::extract::Request;
 use axum::response::Response;
 use http::{header, HeaderName, HeaderValue, StatusCode};
 
-use crate::export::download::Downloads;
+use moss_files::download::Downloads;
 use moss_platform::timestamp::Timestamp;
 use moss_playback::mediabytes::{self, Counter};
 use moss_playback::sessions::Registry;
@@ -113,7 +113,7 @@ impl VideoMount {
         if let Some(downloads) = &self.downloads {
             if let Some(rest) = authorized
                 .path
-                .strip_prefix(&format!("/{}/", crate::export::download::PROTOCOL))
+                .strip_prefix(&format!("/{}/", moss_files::download::PROTOCOL))
             {
                 let file_id = rest.split('/').next().unwrap_or_default();
                 let response = downloads.serve(file_id, request).await;
@@ -229,6 +229,8 @@ fn reject_page(reject: Reject, method: &http::Method) -> Response {
     response
 }
 
+#[cfg(test)]
+mod download_tests;
 #[cfg(test)]
 mod engine_tests;
 #[cfg(test)]

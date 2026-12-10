@@ -14,5 +14,5 @@ fn main() {
         "sort title: {}",
         moss_catalog::parse::sort_title(&movie.title)
     );
-    println!("folded: {}", moss::search::normalize::fold(&movie.title));
+    println!("folded: {}", moss_search::normalize::fold(&movie.title));
 }
