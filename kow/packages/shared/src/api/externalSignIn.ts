@@ -96,7 +96,7 @@ export function callbackErrorText(code: string, label?: string): string {
     case 'signin_invalid_response': return `kownip cannot check the answer from ${name}. Ask the server admin to look at the provider settings.`
     case 'signin_provider_off': return `Sign-in with ${name} is turned off.`
     case 'signin_unknown_account': return `No kownip account uses this ${label ? `${label} ` : ''}account. Sign in a different way and link it in Sign-in & security, or ask the server admin for a sign-in link.`
-    case 'signin_pending_approval': return 'Your account is made. The server admin must approve it before you can sign in.'
+    case 'signin_pending_approval': return 'kownip made your account. The server admin must approve it before you can sign in.'
     case 'account_disabled': return 'This account is disabled. Ask the server admin.'
     case 'link_taken': return `That ${label ? `${label} ` : ''}account is linked to a different kownip account.`
     case 'link_session_ended': return 'You were signed out before the link was complete. Sign in and try again.'

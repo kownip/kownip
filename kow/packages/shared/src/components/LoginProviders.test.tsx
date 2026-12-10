@@ -65,6 +65,7 @@ test('a refused start shows its text and does not leave the page', async () => {
   view()
   fireEvent.click(await screen.findByRole('button', { name: 'Sign in with Pocket ID' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('Open kownip at https://media.example to sign in with Pocket ID.')
+  expect(screen.getByLabelText('Username')).not.toHaveAttribute('aria-invalid')
   expect(assign).not.toHaveBeenCalled()
 })
 

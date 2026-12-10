@@ -41,7 +41,8 @@ export function SignInApprovals() {
           <li key={item.user_id} className="approval">
             <div className="approval-who">
               <strong>{item.display_name}</strong>
-              <span className="approval-sub">@{item.username}{item.email ? ` · ${item.email}` : ''}</span>
+              <span className="approval-sub">@{item.username}</span>
+              {item.email && <span className="approval-sub">{item.email}</span>}
               <span className="approval-sub">{item.provider_label} · {when(item.requested_at)}</span>
             </div>
             <div className="approval-actions">

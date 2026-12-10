@@ -51,6 +51,8 @@ export function Login({ home = '/', setupPath }: LoginProps) {
   const [picked, setPicked] = useState<'password' | null>(null)
   // A refused outside sign-in comes back as `?signin_error=<code>&provider=<id>`. Its text shows until the person acts.
   const [returnSeen, setReturnSeen] = useState(false)
+  // The error is about the username and password: the fields are marked invalid. A provider error is not.
+  const [fieldsWrong, setFieldsWrong] = useState(false)
   const usernameField = useRef<HTMLInputElement>(null)
 
   const info = useServerInfo()
@@ -110,6 +112,7 @@ export function Login({ home = '/', setupPath }: LoginProps) {
       await signIn(username.trim(), password)
     } catch (err) {
       setError(loginError(err))
+      setFieldsWrong(true)
       setPassword('')
       setBusy(false)
       // An admin turned passwords off while the page was open: ask again, so the page shows what works now.
@@ -149,6 +152,7 @@ export function Login({ home = '/', setupPath }: LoginProps) {
     autofill.current?.abort()
     setBusy(true)
     setError(null)
+    setFieldsWrong(false)
     setReturnSeen(true)
     try {
       const { redirect_to } = await startExternalSignIn(provider.id, next)
@@ -250,7 +254,7 @@ export function Login({ home = '/', setupPath }: LoginProps) {
           spellCheck={false}
           required
           value={username}
-          aria-invalid={error ? true : undefined}
+          aria-invalid={error && fieldsWrong ? true : undefined}
           onChange={(e) => setUsername(e.target.value)}
         />
         <AuthField
@@ -260,7 +264,7 @@ export function Login({ home = '/', setupPath }: LoginProps) {
           autoComplete="current-password"
           required
           value={password}
-          aria-invalid={error ? true : undefined}
+          aria-invalid={error && fieldsWrong ? true : undefined}
           onChange={(e) => setPassword(e.target.value)}
         />
         {alert}
