@@ -1,0 +1,1600 @@
+table access_grants
+  kind table ncol=5 wr=0 strict=0
+  column 0|principal_type|TEXT|1|NULL|1|0
+  column 1|principal_id|TEXT|1|NULL|2|0
+  column 2|scope_type|TEXT|1|NULL|3|0
+  column 3|scope_id|TEXT|1|NULL|4|0
+  column 4|created_at|BIGINT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'principal_type'|0|BINARY|1
+    col 1|1|'principal_id'|0|BINARY|1
+    col 2|2|'scope_type'|0|BINARY|1
+    col 3|3|'scope_id'|0|BINARY|1
+    col 4|-1|NULL|0|BINARY|0
+  index access_grants_scope unique=0 origin=c partial=0
+    col 0|2|'scope_type'|0|BINARY|1
+    col 1|3|'scope_id'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+table access_keys
+  kind table ncol=7 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|name|TEXT|1|NULL|0|0
+  column 2|user_id|TEXT|1|NULL|0|0
+  column 3|secret_sha256|TEXT|1|NULL|0|0
+  column 4|created_at|BIGINT|1|NULL|0|0
+  column 5|last_used_at|BIGINT|0|NULL|0|0
+  column 6|revoked_at|BIGINT|0|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index access_keys_secret unique=1 origin=c partial=0
+    col 0|3|'secret_sha256'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index access_keys_user unique=0 origin=c partial=0
+    col 0|2|'user_id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  fk 0|0|users|user_id|'id'|NO ACTION|CASCADE|NONE
+table auth_sessions
+  kind table ncol=8 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|user_id|TEXT|1|NULL|0|0
+  column 2|token_hash|TEXT|1|NULL|0|0
+  column 3|created_at|BIGINT|1|NULL|0|0
+  column 4|last_seen_at|BIGINT|1|NULL|0|0
+  column 5|expires_at|BIGINT|1|NULL|0|0
+  column 6|revoked_at|BIGINT|0|NULL|0|0
+  column 7|signed_in_at|BIGINT|1|'0'|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index <auto> unique=1 origin=u partial=0
+    col 0|2|'token_hash'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index auth_sessions_user_id unique=0 origin=c partial=0
+    col 0|1|'user_id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+table blocklist
+  kind table ncol=8 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|release_title|TEXT|1|NULL|0|0
+  column 2|info_hash|TEXT|0|NULL|0|0
+  column 3|protocol|TEXT|1|NULL|0|0
+  column 4|indexer_id|TEXT|0|NULL|0|0
+  column 5|grab_id|TEXT|0|NULL|0|0
+  column 6|reason|TEXT|1|NULL|0|0
+  column 7|created_at|BIGINT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index blocklist_created unique=0 origin=c partial=0
+    col 0|7|'created_at'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+table collections
+  kind table ncol=9 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|library_id|TEXT|1|NULL|0|0
+  column 2|provider|TEXT|1|NULL|0|0
+  column 3|provider_id|TEXT|1|NULL|0|0
+  column 4|name|TEXT|1|NULL|0|0
+  column 5|overview|TEXT|0|NULL|0|0
+  column 6|poster_url|TEXT|0|NULL|0|0
+  column 7|backdrop_url|TEXT|0|NULL|0|0
+  column 8|created_at|BIGINT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index <auto> unique=1 origin=u partial=0
+    col 0|1|'library_id'|0|BINARY|1
+    col 1|2|'provider'|0|BINARY|1
+    col 2|3|'provider_id'|0|BINARY|1
+    col 3|-1|NULL|0|BINARY|0
+  index collections_library_name unique=0 origin=c partial=0
+    col 0|1|'library_id'|0|BINARY|1
+    col 1|4|'name'|0|BINARY|1
+    col 2|0|'id'|0|BINARY|1
+    col 3|-1|NULL|0|BINARY|0
+  fk 0|0|libraries|library_id|'id'|NO ACTION|CASCADE|NONE
+table credentials
+  kind table ncol=3 wr=0 strict=0
+  column 0|user_id|TEXT|0|NULL|1|0
+  column 1|password_hash|TEXT|1|NULL|0|0
+  column 2|updated_at|BIGINT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'user_id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+table credits
+  kind table ncol=12 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|owner_kind|TEXT|1|NULL|0|0
+  column 2|owner_id|TEXT|1|NULL|0|0
+  column 3|provider|TEXT|1|NULL|0|0
+  column 4|person_id|TEXT|1|NULL|0|0
+  column 5|provider_credit_id|TEXT|1|NULL|0|0
+  column 6|kind|TEXT|1|NULL|0|0
+  column 7|character_name|TEXT|1|NULL|0|0
+  column 8|department|TEXT|1|NULL|0|0
+  column 9|job|TEXT|1|NULL|0|0
+  column 10|billing_order|INTEGER|0|NULL|0|0
+  column 11|episode_count|INTEGER|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index credits_owner unique=0 origin=c partial=0
+    col 0|1|'owner_kind'|0|BINARY|1
+    col 1|2|'owner_id'|0|BINARY|1
+    col 2|6|'kind'|0|BINARY|1
+    col 3|10|'billing_order'|0|BINARY|1
+    col 4|-1|NULL|0|BINARY|0
+  index credits_person unique=0 origin=c partial=0
+    col 0|4|'person_id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  fk 0|0|people|person_id|'id'|NO ACTION|NO ACTION|NONE
+table custom_formats
+  kind table ncol=5 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|name_key|TEXT|1|NULL|0|0
+  column 2|body|TEXT|1|NULL|0|0
+  column 3|created_at|BIGINT|1|NULL|0|0
+  column 4|updated_at|BIGINT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index <auto> unique=1 origin=u partial=0
+    col 0|1|'name_key'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+table download_clients
+  kind table ncol=6 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|name_key|TEXT|1|NULL|0|0
+  column 2|body|TEXT|1|NULL|0|0
+  column 3|secret|TEXT|1|NULL|0|0
+  column 4|created_at|BIGINT|1|NULL|0|0
+  column 5|updated_at|BIGINT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index <auto> unique=1 origin=u partial=0
+    col 0|1|'name_key'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+table episodes
+  kind table ncol=20 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|season_id|TEXT|1|NULL|0|0
+  column 2|series_id|TEXT|1|NULL|0|0
+  column 3|number|INTEGER|1|NULL|0|0
+  column 4|absolute_number|INTEGER|0|NULL|0|0
+  column 5|title|TEXT|1|NULL|0|0
+  column 6|overview|TEXT|0|NULL|0|0
+  column 7|air_date|TEXT|0|NULL|0|0
+  column 8|runtime_s|INTEGER|0|NULL|0|0
+  column 9|match_status|TEXT|1|'''unmatched'''|0|0
+  column 10|locked_fields|TEXT|0|NULL|0|0
+  column 11|metadata_updated_at|BIGINT|0|NULL|0|0
+  column 12|added_at|BIGINT|1|NULL|0|0
+  column 13|updated_at|BIGINT|1|NULL|0|0
+  column 14|metadata_id|TEXT|0|NULL|0|0
+  column 15|has_file|BOOLEAN|1|'FALSE'|0|0
+  column 16|monitored|BOOLEAN|1|'FALSE'|0|0
+  column 17|searched_at|BIGINT|0|NULL|0|0
+  column 18|alt_season|INTEGER|0|NULL|0|0
+  column 19|alt_number|INTEGER|0|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index <auto> unique=1 origin=u partial=0
+    col 0|1|'season_id'|0|BINARY|1
+    col 1|3|'number'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+  index episodes_absolute unique=0 origin=c partial=0
+    col 0|2|'series_id'|0|BINARY|1
+    col 1|4|'absolute_number'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+  index episodes_metadata unique=0 origin=c partial=0
+    col 0|14|'metadata_id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index episodes_season_has_file unique=0 origin=c partial=0
+    col 0|1|'season_id'|0|BINARY|1
+    col 1|15|'has_file'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+  index episodes_series unique=0 origin=c partial=0
+    col 0|2|'series_id'|0|BINARY|1
+    col 1|3|'number'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+  fk 0|0|titles_metadata|metadata_id|'id'|NO ACTION|SET NULL|NONE
+  fk 1|0|series|series_id|'id'|NO ACTION|CASCADE|NONE
+  fk 2|0|seasons|season_id|'id'|NO ACTION|CASCADE|NONE
+table external_ids
+  kind table ncol=4 wr=0 strict=0
+  column 0|owner_kind|TEXT|1|NULL|1|0
+  column 1|owner_id|TEXT|1|NULL|2|0
+  column 2|provider|TEXT|1|NULL|3|0
+  column 3|external_id|TEXT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'owner_kind'|0|BINARY|1
+    col 1|1|'owner_id'|0|BINARY|1
+    col 2|2|'provider'|0|BINARY|1
+    col 3|-1|NULL|0|BINARY|0
+  index external_ids_lookup unique=0 origin=c partial=0
+    col 0|2|'provider'|0|BINARY|1
+    col 1|3|'external_id'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+table grabs
+  kind table ncol=20 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|client_id|TEXT|0|NULL|0|0
+  column 2|client_name|TEXT|1|NULL|0|0
+  column 3|client_item_id|TEXT|1|NULL|0|0
+  column 4|protocol|TEXT|1|NULL|0|0
+  column 5|indexer_id|TEXT|0|NULL|0|0
+  column 6|release_title|TEXT|1|NULL|0|0
+  column 7|guid|TEXT|1|NULL|0|0
+  column 8|info_hash|TEXT|0|NULL|0|0
+  column 9|size|BIGINT|0|NULL|0|0
+  column 10|quality|TEXT|0|NULL|0|0
+  column 11|target|TEXT|0|NULL|0|0
+  column 12|state|TEXT|1|NULL|0|0
+  column 13|message|TEXT|0|NULL|0|0
+  column 14|created_at|BIGINT|1|NULL|0|0
+  column 15|updated_at|BIGINT|1|NULL|0|0
+  column 16|missing_polls|INTEGER|1|'0'|0|0
+  column 17|request_id|TEXT|0|NULL|0|0
+  column 18|custom_formats|TEXT|1|'''[]'''|0|0
+  column 19|languages|TEXT|1|'''[]'''|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index grabs_created unique=0 origin=c partial=0
+    col 0|14|'created_at'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index grabs_request unique=0 origin=c partial=0
+    col 0|17|'request_id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index grabs_state unique=0 origin=c partial=0
+    col 0|12|'state'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  fk 0|0|download_clients|client_id|'id'|NO ACTION|SET NULL|NONE
+table images
+  kind table ncol=9 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|owner_kind|TEXT|1|NULL|0|0
+  column 2|owner_id|TEXT|1|NULL|0|0
+  column 3|kind|TEXT|1|NULL|0|0
+  column 4|file_path|TEXT|1|NULL|0|0
+  column 5|source_url|TEXT|0|NULL|0|0
+  column 6|created_at|BIGINT|1|NULL|0|0
+  column 7|last_viewed_at|BIGINT|0|NULL|0|0
+  column 8|size_bytes|BIGINT|0|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index images_owner unique=0 origin=c partial=0
+    col 0|1|'owner_kind'|0|BINARY|1
+    col 1|2|'owner_id'|0|BINARY|1
+    col 2|3|'kind'|0|BINARY|1
+    col 3|-1|NULL|0|BINARY|0
+table import_marks
+  kind table ncol=6 wr=0 strict=0
+  column 0|library_id|TEXT|1|NULL|1|0
+  column 1|rel_path|TEXT|1|NULL|2|0
+  column 2|release_title|TEXT|1|NULL|0|0
+  column 3|grab_id|TEXT|0|NULL|0|0
+  column 4|created_at|BIGINT|1|NULL|0|0
+  column 5|target|TEXT|0|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'library_id'|0|BINARY|1
+    col 1|1|'rel_path'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+  fk 0|0|libraries|library_id|'id'|NO ACTION|CASCADE|NONE
+table indexer_cache
+  kind table ncol=4 wr=0 strict=0
+  column 0|indexer_id|TEXT|1|NULL|1|0
+  column 1|query_key|TEXT|1|NULL|2|0
+  column 2|body|TEXT|1|NULL|0|0
+  column 3|fetched_at|BIGINT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'indexer_id'|0|BINARY|1
+    col 1|1|'query_key'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+  fk 0|0|indexers|indexer_id|'id'|NO ACTION|CASCADE|NONE
+table indexer_hits
+  kind table ncol=4 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|indexer_id|TEXT|1|NULL|0|0
+  column 2|kind|TEXT|1|NULL|0|0
+  column 3|at|BIGINT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index indexer_hits_window unique=0 origin=c partial=0
+    col 0|1|'indexer_id'|0|BINARY|1
+    col 1|2|'kind'|0|BINARY|1
+    col 2|3|'at'|0|BINARY|1
+    col 3|-1|NULL|0|BINARY|0
+  fk 0|0|indexers|indexer_id|'id'|NO ACTION|CASCADE|NONE
+table indexer_rss
+  kind table ncol=3 wr=0 strict=0
+  column 0|indexer_id|TEXT|0|NULL|1|0
+  column 1|last_published|BIGINT|0|NULL|0|0
+  column 2|read_at|BIGINT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'indexer_id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  fk 0|0|indexers|indexer_id|'id'|NO ACTION|CASCADE|NONE
+table indexer_status
+  kind table ncol=7 wr=0 strict=0
+  column 0|indexer_id|TEXT|0|NULL|1|0
+  column 1|failures|INTEGER|1|'0'|0|0
+  column 2|paused_until|BIGINT|0|NULL|0|0
+  column 3|pause_reason|TEXT|0|NULL|0|0
+  column 4|grabs_paused_until|BIGINT|0|NULL|0|0
+  column 5|last_error|TEXT|0|NULL|0|0
+  column 6|last_failure_at|BIGINT|0|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'indexer_id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  fk 0|0|indexers|indexer_id|'id'|NO ACTION|CASCADE|NONE
+table indexers
+  kind table ncol=8 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|name_key|TEXT|1|NULL|0|0
+  column 2|body|TEXT|1|NULL|0|0
+  column 3|secret|TEXT|1|NULL|0|0
+  column 4|caps|TEXT|0|NULL|0|0
+  column 5|created_at|BIGINT|1|NULL|0|0
+  column 6|updated_at|BIGINT|1|NULL|0|0
+  column 7|base_local|BOOLEAN|0|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index <auto> unique=1 origin=u partial=0
+    col 0|1|'name_key'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+table issues
+  kind table ncol=14 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|created_at|BIGINT|1|NULL|0|0
+  column 2|updated_at|BIGINT|1|NULL|0|0
+  column 3|reporter_id|TEXT|0|NULL|0|0
+  column 4|reporter_name|TEXT|1|NULL|0|0
+  column 5|request_id|TEXT|0|NULL|0|0
+  column 6|job_id|TEXT|0|NULL|0|0
+  column 7|code|TEXT|1|NULL|0|0
+  column 8|status|TEXT|1|NULL|0|0
+  column 9|title|TEXT|1|NULL|0|0
+  column 10|note|TEXT|1|NULL|0|0
+  column 11|report|TEXT|1|NULL|0|0
+  column 12|resolved_at|BIGINT|0|NULL|0|0
+  column 13|resolved_by|TEXT|0|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index issues_reporter_request unique=0 origin=c partial=0
+    col 0|3|'reporter_id'|0|BINARY|1
+    col 1|5|'request_id'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+  index issues_status unique=0 origin=c partial=0
+    col 0|8|'status'|0|BINARY|1
+    col 1|0|'id'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+  fk 0|0|users|reporter_id|'id'|NO ACTION|SET NULL|NONE
+table job_logs
+  kind table ncol=6 wr=0 strict=0
+  column 0|job_id|TEXT|1|NULL|1|0
+  column 1|seq|INTEGER|1|NULL|2|0
+  column 2|at|BIGINT|1|NULL|0|0
+  column 3|level|TEXT|1|NULL|0|0
+  column 4|message|TEXT|1|NULL|0|0
+  column 5|attrs|TEXT|0|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'job_id'|0|BINARY|1
+    col 1|1|'seq'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+  index job_logs_at unique=0 origin=c partial=0
+    col 0|2|'at'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  fk 0|0|jobs|job_id|'id'|NO ACTION|CASCADE|NONE
+table jobs
+  kind table ncol=19 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|kind|TEXT|1|NULL|0|0
+  column 2|key|TEXT|1|NULL|0|0
+  column 3|priority|INTEGER|1|NULL|0|0
+  column 4|state|TEXT|1|NULL|0|0
+  column 5|created_by|TEXT|0|NULL|0|0
+  column 6|params|TEXT|0|NULL|0|0
+  column 7|progress|TEXT|0|NULL|0|0
+  column 8|result|TEXT|0|NULL|0|0
+  column 9|warnings|TEXT|0|NULL|0|0
+  column 10|error|TEXT|0|NULL|0|0
+  column 11|tasks_total|INTEGER|1|'0'|0|0
+  column 12|tasks_done|INTEGER|1|'0'|0|0
+  column 13|tasks_failed|INTEGER|1|'0'|0|0
+  column 14|created_at|BIGINT|1|NULL|0|0
+  column 15|started_at|BIGINT|0|NULL|0|0
+  column 16|finished_at|BIGINT|0|NULL|0|0
+  column 17|request_id|TEXT|0|NULL|0|0
+  column 18|subject|TEXT|0|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index jobs_active unique=1 origin=c partial=1
+    col 0|1|'kind'|0|BINARY|1
+    col 1|2|'key'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+    sql CREATE UNIQUE INDEX jobs_active ON jobs (kind, key) WHERE state IN ('queued', 'running', 'paused')
+  index jobs_created unique=0 origin=c partial=0
+    col 0|14|'created_at'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index jobs_request unique=0 origin=c partial=0
+    col 0|17|'request_id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+table libraries
+  kind table ncol=12 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|name|TEXT|1|NULL|0|0
+  column 2|kind|TEXT|1|NULL|0|0
+  column 3|storage_type|TEXT|1|'''local'''|0|0
+  column 4|root_path|TEXT|1|NULL|0|0
+  column 5|scan_interval_s|INTEGER|1|'0'|0|0
+  column 6|last_scan_at|BIGINT|0|NULL|0|0
+  column 7|created_at|BIGINT|1|NULL|0|0
+  column 8|updated_at|BIGINT|1|'0'|0|0
+  column 9|auto_metadata|INTEGER|1|'1'|0|0
+  column 10|scan_schedule|TEXT|1|''''''|0|0
+  column 11|lounge_sharing|INTEGER|1|'1'|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+table library_profiles
+  kind table ncol=2 wr=0 strict=0
+  column 0|library_id|TEXT|0|NULL|1|0
+  column 1|profile_id|TEXT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'library_id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  fk 0|0|quality_profiles|profile_id|'id'|NO ACTION|CASCADE|NONE
+  fk 1|0|libraries|library_id|'id'|NO ACTION|CASCADE|NONE
+table login_codes
+  kind table ncol=7 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|user_id|TEXT|1|NULL|0|0
+  column 2|code_hash|TEXT|1|NULL|0|0
+  column 3|created_by|TEXT|1|NULL|0|0
+  column 4|created_at|BIGINT|1|NULL|0|0
+  column 5|expires_at|BIGINT|1|NULL|0|0
+  column 6|used_at|BIGINT|0|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index <auto> unique=1 origin=u partial=0
+    col 0|2|'code_hash'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index login_codes_user_id unique=0 origin=c partial=0
+    col 0|1|'user_id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+table lounge_invites
+  kind table ncol=2 wr=0 strict=0
+  column 0|lounge_id|TEXT|1|NULL|1|0
+  column 1|user_id|TEXT|1|NULL|2|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'lounge_id'|0|BINARY|1
+    col 1|1|'user_id'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+  fk 0|0|users|user_id|'id'|NO ACTION|CASCADE|NONE
+  fk 1|0|lounges|lounge_id|'id'|NO ACTION|CASCADE|NONE
+table lounge_members
+  kind table ncol=4 wr=0 strict=0
+  column 0|lounge_id|TEXT|1|NULL|1|0
+  column 1|user_id|TEXT|1|NULL|2|0
+  column 2|name|TEXT|1|NULL|0|0
+  column 3|joined_at|BIGINT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'lounge_id'|0|BINARY|1
+    col 1|1|'user_id'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+  index <auto> unique=1 origin=u partial=0
+    col 0|1|'user_id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  fk 0|0|users|user_id|'id'|NO ACTION|CASCADE|NONE
+  fk 1|0|lounges|lounge_id|'id'|NO ACTION|CASCADE|NONE
+table lounge_passes
+  kind table ncol=2 wr=0 strict=0
+  column 0|lounge_id|TEXT|1|NULL|1|0
+  column 1|user_id|TEXT|1|NULL|2|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'lounge_id'|0|BINARY|1
+    col 1|1|'user_id'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+  fk 0|0|users|user_id|'id'|NO ACTION|CASCADE|NONE
+  fk 1|0|lounges|lounge_id|'id'|NO ACTION|CASCADE|NONE
+table lounges
+  kind table ncol=13 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|code|TEXT|1|NULL|0|0
+  column 2|host_user_id|TEXT|1|NULL|0|0
+  column 3|item_id|TEXT|0|NULL|0|0
+  column 4|file_id|TEXT|0|NULL|0|0
+  column 5|duration_ms|BIGINT|1|NULL|0|0
+  column 6|settings|TEXT|1|NULL|0|0
+  column 7|phase|TEXT|1|NULL|0|0
+  column 8|position_ms|BIGINT|1|NULL|0|0
+  column 9|anchor_ms|BIGINT|1|NULL|0|0
+  column 10|rev|BIGINT|1|NULL|0|0
+  column 11|created_at|BIGINT|1|NULL|0|0
+  column 12|last_active_at|BIGINT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index <auto> unique=1 origin=u partial=0
+    col 0|1|'code'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index lounges_last_active unique=0 origin=c partial=0
+    col 0|12|'last_active_at'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+table media_segments
+  kind table ncol=11 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|file_id|TEXT|1|NULL|0|0
+  column 2|content_key|TEXT|1|NULL|0|0
+  column 3|kind|TEXT|1|NULL|0|0
+  column 4|start_ms|BIGINT|1|NULL|0|0
+  column 5|end_ms|BIGINT|0|NULL|0|0
+  column 6|is_final|BOOLEAN|1|'FALSE'|0|0
+  column 7|source|TEXT|1|NULL|0|0
+  column 8|confidence|DOUBLE PRECISION|1|NULL|0|0
+  column 9|locked|BOOLEAN|1|'FALSE'|0|0
+  column 10|updated_at|BIGINT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index media_segments_file unique=0 origin=c partial=0
+    col 0|1|'file_id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  fk 0|0|video_files|file_id|'id'|NO ACTION|CASCADE|NONE
+table movie_provider_data
+  kind table ncol=4 wr=0 strict=0
+  column 0|movie_id|TEXT|1|NULL|1|0
+  column 1|provider|TEXT|1|NULL|2|0
+  column 2|fetched_at|BIGINT|1|NULL|0|0
+  column 3|payload|TEXT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'movie_id'|0|BINARY|1
+    col 1|1|'provider'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+  fk 0|0|movies|movie_id|'id'|NO ACTION|CASCADE|NONE
+table movies
+  kind table ncol=37 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|library_id|TEXT|1|NULL|0|0
+  column 2|title|TEXT|1|NULL|0|0
+  column 3|sort_title|TEXT|1|NULL|0|0
+  column 4|original_title|TEXT|0|NULL|0|0
+  column 5|original_language|TEXT|0|NULL|0|0
+  column 6|year|INTEGER|0|NULL|0|0
+  column 7|release_date|TEXT|0|NULL|0|0
+  column 8|runtime_s|INTEGER|0|NULL|0|0
+  column 9|status|TEXT|0|NULL|0|0
+  column 10|overview|TEXT|0|NULL|0|0
+  column 11|tagline|TEXT|0|NULL|0|0
+  column 12|homepage|TEXT|0|NULL|0|0
+  column 13|content_rating|TEXT|0|NULL|0|0
+  column 14|ratings|TEXT|0|NULL|0|0
+  column 15|adult|BOOLEAN|1|'FALSE'|0|0
+  column 16|genres|TEXT|0|NULL|0|0
+  column 17|production_companies|TEXT|0|NULL|0|0
+  column 18|production_countries|TEXT|0|NULL|0|0
+  column 19|spoken_languages|TEXT|0|NULL|0|0
+  column 20|keywords|TEXT|0|NULL|0|0
+  column 21|collection_name|TEXT|0|NULL|0|0
+  column 22|match_status|TEXT|1|'''unmatched'''|0|0
+  column 23|locked_fields|TEXT|0|NULL|0|0
+  column 24|metadata_updated_at|BIGINT|0|NULL|0|0
+  column 25|added_at|BIGINT|1|NULL|0|0
+  column 26|updated_at|BIGINT|1|NULL|0|0
+  column 27|metadata_id|TEXT|0|NULL|0|0
+  column 28|collection_id|TEXT|0|NULL|0|0
+  column 29|rating|DOUBLE PRECISION|0|NULL|0|0
+  column 30|monitored|BOOLEAN|1|'FALSE'|0|0
+  column 31|profile_id|TEXT|0|NULL|0|0
+  column 32|minimum_availability|TEXT|1|'''released'''|0|0
+  column 33|searched_at|BIGINT|0|NULL|0|0
+  column 34|in_cinemas_date|TEXT|0|NULL|0|0
+  column 35|digital_release_date|TEXT|0|NULL|0|0
+  column 36|physical_release_date|TEXT|0|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index movies_added unique=0 origin=c partial=0
+    col 0|25|'added_at'|0|BINARY|1
+    col 1|0|'id'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+  index movies_collection unique=0 origin=c partial=0
+    col 0|28|'collection_id'|0|BINARY|1
+    col 1|7|'release_date'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+  index movies_collection_added unique=0 origin=c partial=0
+    col 0|28|'collection_id'|0|BINARY|1
+    col 1|25|'added_at'|0|BINARY|1
+    col 2|0|'id'|0|BINARY|1
+    col 3|-1|NULL|0|BINARY|0
+  index movies_library_added unique=0 origin=c partial=0
+    col 0|1|'library_id'|0|BINARY|1
+    col 1|25|'added_at'|0|BINARY|1
+    col 2|0|'id'|0|BINARY|1
+    col 3|-1|NULL|0|BINARY|0
+  index movies_library_metadata unique=1 origin=c partial=0
+    col 0|1|'library_id'|0|BINARY|1
+    col 1|27|'metadata_id'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+  index movies_library_rating unique=0 origin=c partial=0
+    col 0|1|'library_id'|0|BINARY|1
+    col 1|-2|NULL|1|BINARY|1
+    col 2|0|'id'|1|BINARY|1
+    col 3|-1|NULL|0|BINARY|0
+    sql CREATE INDEX movies_library_rating ON movies (library_id, (COALESCE(rating, -1)) DESC, id DESC)
+  index movies_library_release unique=0 origin=c partial=0
+    col 0|1|'library_id'|0|BINARY|1
+    col 1|-2|NULL|1|BINARY|1
+    col 2|0|'id'|1|BINARY|1
+    col 3|-1|NULL|0|BINARY|0
+    sql CREATE INDEX movies_library_release ON movies (library_id, (COALESCE(release_date, '')) DESC, id DESC)
+  index movies_library_title unique=0 origin=c partial=0
+    col 0|1|'library_id'|0|BINARY|1
+    col 1|3|'sort_title'|0|BINARY|1
+    col 2|0|'id'|0|BINARY|1
+    col 3|-1|NULL|0|BINARY|0
+  index movies_metadata unique=0 origin=c partial=0
+    col 0|27|'metadata_id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index movies_rating unique=0 origin=c partial=0
+    col 0|-2|NULL|1|BINARY|1
+    col 1|0|'id'|1|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+    sql CREATE INDEX movies_rating ON movies ((COALESCE(rating, -1)) DESC, id DESC)
+  index movies_release unique=0 origin=c partial=0
+    col 0|-2|NULL|1|BINARY|1
+    col 1|0|'id'|1|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+    sql CREATE INDEX movies_release ON movies ((COALESCE(release_date, '')) DESC, id DESC)
+  index movies_title unique=0 origin=c partial=0
+    col 0|3|'sort_title'|0|BINARY|1
+    col 1|0|'id'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+  index movies_year_added unique=0 origin=c partial=0
+    col 0|6|'year'|0|BINARY|1
+    col 1|25|'added_at'|0|BINARY|1
+    col 2|0|'id'|0|BINARY|1
+    col 3|-1|NULL|0|BINARY|0
+  index movies_year_rating unique=0 origin=c partial=0
+    col 0|6|'year'|0|BINARY|1
+    col 1|-2|NULL|1|BINARY|1
+    col 2|0|'id'|1|BINARY|1
+    col 3|-1|NULL|0|BINARY|0
+    sql CREATE INDEX movies_year_rating ON movies (year, (COALESCE(rating, -1)) DESC, id DESC)
+  index movies_year_release unique=0 origin=c partial=0
+    col 0|6|'year'|0|BINARY|1
+    col 1|-2|NULL|1|BINARY|1
+    col 2|0|'id'|1|BINARY|1
+    col 3|-1|NULL|0|BINARY|0
+    sql CREATE INDEX movies_year_release ON movies (year, (COALESCE(release_date, '')) DESC, id DESC)
+  index movies_year_title unique=0 origin=c partial=0
+    col 0|6|'year'|0|BINARY|1
+    col 1|3|'sort_title'|0|BINARY|1
+    col 2|0|'id'|0|BINARY|1
+    col 3|-1|NULL|0|BINARY|0
+  fk 0|0|collections|collection_id|'id'|NO ACTION|SET NULL|NONE
+  fk 1|0|titles_metadata|metadata_id|'id'|NO ACTION|SET NULL|NONE
+  fk 2|0|libraries|library_id|'id'|NO ACTION|CASCADE|NONE
+table naming_config
+  kind table ncol=3 wr=0 strict=0
+  column 0|id|INTEGER|0|NULL|1|0
+  column 1|body|TEXT|1|NULL|0|0
+  column 2|updated_at|BIGINT|1|NULL|0|0
+table oidc_auth_codes
+  kind table ncol=12 wr=0 strict=0
+  column 0|code_hash|TEXT|0|NULL|1|0
+  column 1|client_id|TEXT|1|NULL|0|0
+  column 2|user_id|TEXT|1|NULL|0|0
+  column 3|redirect_uri|TEXT|1|NULL|0|0
+  column 4|scope|TEXT|1|NULL|0|0
+  column 5|nonce|TEXT|0|NULL|0|0
+  column 6|code_challenge|TEXT|0|NULL|0|0
+  column 7|auth_time|BIGINT|1|NULL|0|0
+  column 8|created_at|BIGINT|1|NULL|0|0
+  column 9|expires_at|BIGINT|1|NULL|0|0
+  column 10|used_at|BIGINT|0|NULL|0|0
+  column 11|family_id|TEXT|0|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'code_hash'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+table oidc_client_roles
+  kind table ncol=2 wr=0 strict=0
+  column 0|client_id|TEXT|1|NULL|1|0
+  column 1|role_id|TEXT|1|NULL|2|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'client_id'|0|BINARY|1
+    col 1|1|'role_id'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+table oidc_client_secrets
+  kind table ncol=6 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|client_id|TEXT|1|NULL|0|0
+  column 2|secret_hash|TEXT|1|NULL|0|0
+  column 3|prefix|TEXT|1|NULL|0|0
+  column 4|created_at|BIGINT|1|NULL|0|0
+  column 5|last_used_at|BIGINT|0|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index <auto> unique=1 origin=u partial=0
+    col 0|2|'secret_hash'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index oidc_client_secrets_client_id unique=0 origin=c partial=0
+    col 0|1|'client_id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+table oidc_clients
+  kind table ncol=12 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|name|TEXT|1|NULL|0|0
+  column 2|redirect_uris|TEXT|1|NULL|0|0
+  column 3|post_logout_redirect_uris|TEXT|1|NULL|0|0
+  column 4|is_public|BOOLEAN|1|NULL|0|0
+  column 5|require_pkce|BOOLEAN|1|NULL|0|0
+  column 6|skip_consent|BOOLEAN|1|NULL|0|0
+  column 7|allow_http_redirects|BOOLEAN|1|NULL|0|0
+  column 8|access_token_ttl_s|BIGINT|1|NULL|0|0
+  column 9|refresh_token_ttl_s|BIGINT|1|NULL|0|0
+  column 10|created_at|BIGINT|1|NULL|0|0
+  column 11|updated_at|BIGINT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+table oidc_consents
+  kind table ncol=5 wr=0 strict=0
+  column 0|user_id|TEXT|1|NULL|1|0
+  column 1|client_id|TEXT|1|NULL|2|0
+  column 2|scope|TEXT|1|NULL|0|0
+  column 3|granted_at|BIGINT|1|NULL|0|0
+  column 4|last_used_at|BIGINT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'user_id'|0|BINARY|1
+    col 1|1|'client_id'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+table oidc_interactions
+  kind table ncol=12 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|client_id|TEXT|1|NULL|0|0
+  column 2|redirect_uri|TEXT|1|NULL|0|0
+  column 3|scope|TEXT|1|NULL|0|0
+  column 4|state|TEXT|0|NULL|0|0
+  column 5|nonce|TEXT|0|NULL|0|0
+  column 6|code_challenge|TEXT|0|NULL|0|0
+  column 7|response_mode|TEXT|1|NULL|0|0
+  column 8|force_login|BOOLEAN|1|NULL|0|0
+  column 9|force_consent|BOOLEAN|1|NULL|0|0
+  column 10|created_at|BIGINT|1|NULL|0|0
+  column 11|expires_at|BIGINT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+table oidc_refresh_tokens
+  kind table ncol=11 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|token_hash|TEXT|1|NULL|0|0
+  column 2|family_id|TEXT|1|NULL|0|0
+  column 3|client_id|TEXT|1|NULL|0|0
+  column 4|user_id|TEXT|1|NULL|0|0
+  column 5|scope|TEXT|1|NULL|0|0
+  column 6|auth_time|BIGINT|1|NULL|0|0
+  column 7|created_at|BIGINT|1|NULL|0|0
+  column 8|expires_at|BIGINT|1|NULL|0|0
+  column 9|rotated_at|BIGINT|0|NULL|0|0
+  column 10|revoked_at|BIGINT|0|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index <auto> unique=1 origin=u partial=0
+    col 0|1|'token_hash'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index oidc_refresh_tokens_family unique=0 origin=c partial=0
+    col 0|2|'family_id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index oidc_refresh_tokens_user unique=0 origin=c partial=0
+    col 0|4|'user_id'|0|BINARY|1
+    col 1|3|'client_id'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+table oidc_signing_keys
+  kind table ncol=5 wr=0 strict=0
+  column 0|kid|TEXT|0|NULL|1|0
+  column 1|alg|TEXT|1|NULL|0|0
+  column 2|public_jwk|TEXT|1|NULL|0|0
+  column 3|created_at|BIGINT|1|NULL|0|0
+  column 4|retired_at|BIGINT|0|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'kid'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+table passkey_users
+  kind table ncol=3 wr=0 strict=0
+  column 0|user_id|TEXT|0|NULL|1|0
+  column 1|handle|TEXT|1|NULL|0|0
+  column 2|created_at|BIGINT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'user_id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index <auto> unique=1 origin=u partial=0
+    col 0|1|'handle'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+table passkeys
+  kind table ncol=7 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|user_id|TEXT|1|NULL|0|0
+  column 2|name|TEXT|1|NULL|0|0
+  column 3|credential_id|TEXT|1|NULL|0|0
+  column 4|passkey|TEXT|1|NULL|0|0
+  column 5|created_at|BIGINT|1|NULL|0|0
+  column 6|last_used_at|BIGINT|0|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index <auto> unique=1 origin=u partial=0
+    col 0|3|'credential_id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index passkeys_user_id unique=0 origin=c partial=0
+    col 0|1|'user_id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+table people
+  kind table ncol=9 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|provider|TEXT|1|NULL|0|0
+  column 2|provider_id|TEXT|1|NULL|0|0
+  column 3|name|TEXT|1|NULL|0|0
+  column 4|original_name|TEXT|1|NULL|0|0
+  column 5|gender|INTEGER|1|NULL|0|0
+  column 6|known_for_department|TEXT|1|NULL|0|0
+  column 7|popularity|DOUBLE PRECISION|1|NULL|0|0
+  column 8|profile_url|TEXT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index <auto> unique=1 origin=u partial=0
+    col 0|1|'provider'|0|BINARY|1
+    col 1|2|'provider_id'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+table progress_revisions
+  kind table ncol=2 wr=0 strict=0
+  column 0|user_id|TEXT|0|NULL|1|0
+  column 1|revision|BIGINT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'user_id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+table provider_sync
+  kind table ncol=3 wr=0 strict=0
+  column 0|provider|TEXT|1|NULL|1|0
+  column 1|scope|TEXT|1|NULL|2|0
+  column 2|last_run_at|BIGINT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'provider'|0|BINARY|1
+    col 1|1|'scope'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+table quality_profiles
+  kind table ncol=5 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|name_key|TEXT|1|NULL|0|0
+  column 2|body|TEXT|1|NULL|0|0
+  column 3|created_at|BIGINT|1|NULL|0|0
+  column 4|updated_at|BIGINT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index <auto> unique=1 origin=u partial=0
+    col 0|1|'name_key'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+table quality_sizes
+  kind table ncol=4 wr=0 strict=0
+  column 0|quality|TEXT|0|NULL|1|0
+  column 1|min_mb|DOUBLE PRECISION|1|NULL|0|0
+  column 2|preferred_mb|DOUBLE PRECISION|0|NULL|0|0
+  column 3|max_mb|DOUBLE PRECISION|0|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'quality'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+table quality_titles
+  kind table ncol=2 wr=0 strict=0
+  column 0|quality|TEXT|0|NULL|1|0
+  column 1|title|TEXT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'quality'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+table remote_path_mappings
+  kind table ncol=7 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|match_key|TEXT|1|NULL|0|0
+  column 2|host|TEXT|1|NULL|0|0
+  column 3|remote_path|TEXT|1|NULL|0|0
+  column 4|local_path|TEXT|1|NULL|0|0
+  column 5|created_at|BIGINT|1|NULL|0|0
+  column 6|updated_at|BIGINT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index <auto> unique=1 origin=u partial=0
+    col 0|1|'match_key'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+table requests
+  kind table ncol=19 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|user_id|TEXT|1|NULL|0|0
+  column 2|metadata_id|TEXT|1|NULL|0|0
+  column 3|kind|TEXT|1|NULL|0|0
+  column 4|library_id|TEXT|1|NULL|0|0
+  column 5|profile_id|TEXT|1|NULL|0|0
+  column 6|season|INTEGER|0|NULL|0|0
+  column 7|episodes|TEXT|0|NULL|0|0
+  column 8|state|TEXT|1|NULL|0|0
+  column 9|reason|TEXT|0|NULL|0|0
+  column 10|grab_id|TEXT|0|NULL|0|0
+  column 11|approved_by|TEXT|0|NULL|0|0
+  column 12|searched_at|BIGINT|0|NULL|0|0
+  column 13|created_at|BIGINT|1|NULL|0|0
+  column 14|updated_at|BIGINT|1|NULL|0|0
+  column 15|options|TEXT|0|NULL|0|0
+  column 16|job_id|TEXT|0|NULL|0|0
+  column 17|retry_at|BIGINT|0|NULL|0|0
+  column 18|retry_count|INTEGER|1|'0'|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index requests_grab unique=0 origin=c partial=0
+    col 0|10|'grab_id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index requests_open_unique unique=1 origin=c partial=1
+    col 0|2|'metadata_id'|0|BINARY|1
+    col 1|4|'library_id'|0|BINARY|1
+    col 2|-2|NULL|0|BINARY|1
+    col 3|-1|NULL|0|BINARY|0
+    sql CREATE UNIQUE INDEX requests_open_unique ON requests (metadata_id, library_id, (COALESCE(season, -1))) WHERE state IN ('pending', 'wanted', 'grabbed')
+  index requests_state unique=0 origin=c partial=0
+    col 0|8|'state'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index requests_user unique=0 origin=c partial=0
+    col 0|1|'user_id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+table roles
+  kind table ncol=3 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|name|TEXT|1|NULL|0|0
+  column 2|created_at|BIGINT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index <auto> unique=1 origin=u partial=0
+    col 0|1|'name'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+table scan_exclusions
+  kind table ncol=4 wr=0 strict=0
+  column 0|library_id|TEXT|1|NULL|1|0
+  column 1|rel_path|TEXT|1|NULL|2|0
+  column 2|title|TEXT|1|NULL|0|0
+  column 3|created_at|BIGINT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'library_id'|0|BINARY|1
+    col 1|1|'rel_path'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+  fk 0|0|libraries|library_id|'id'|NO ACTION|CASCADE|NONE
+table search_meta
+  kind table ncol=2 wr=0 strict=0
+  column 0|key|TEXT|0|NULL|1|0
+  column 1|value|TEXT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'key'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+table seasons
+  kind table ncol=10 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|series_id|TEXT|1|NULL|0|0
+  column 2|number|INTEGER|1|NULL|0|0
+  column 3|title|TEXT|0|NULL|0|0
+  column 4|overview|TEXT|0|NULL|0|0
+  column 5|air_date|TEXT|0|NULL|0|0
+  column 6|added_at|BIGINT|1|NULL|0|0
+  column 7|updated_at|BIGINT|1|NULL|0|0
+  column 8|metadata_id|TEXT|0|NULL|0|0
+  column 9|monitored|BOOLEAN|1|'FALSE'|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index <auto> unique=1 origin=u partial=0
+    col 0|1|'series_id'|0|BINARY|1
+    col 1|2|'number'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+  fk 0|0|titles_metadata|metadata_id|'id'|NO ACTION|SET NULL|NONE
+  fk 1|0|series|series_id|'id'|NO ACTION|CASCADE|NONE
+table segment_file_runs
+  kind table ncol=3 wr=0 strict=0
+  column 0|file_id|TEXT|0|NULL|1|0
+  column 1|input|TEXT|1|NULL|0|0
+  column 2|ran_at|BIGINT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'file_id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  fk 0|0|video_files|file_id|'id'|NO ACTION|CASCADE|NONE
+table segment_locks
+  kind table ncol=5 wr=0 strict=0
+  column 0|file_id|TEXT|1|NULL|1|0
+  column 1|content_key|TEXT|1|NULL|0|0
+  column 2|kind|TEXT|1|NULL|2|0
+  column 3|updated_by|TEXT|1|''''''|0|0
+  column 4|updated_at|BIGINT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'file_id'|0|BINARY|1
+    col 1|2|'kind'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+  fk 0|0|video_files|file_id|'id'|NO ACTION|CASCADE|NONE
+table segment_lookups
+  kind table ncol=5 wr=0 strict=0
+  column 0|file_id|TEXT|1|NULL|1|0
+  column 1|source|TEXT|1|NULL|2|0
+  column 2|content_key|TEXT|1|NULL|0|0
+  column 3|fetched_at|BIGINT|1|NULL|0|0
+  column 4|found|BIGINT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'file_id'|0|BINARY|1
+    col 1|1|'source'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+  fk 0|0|video_files|file_id|'id'|NO ACTION|CASCADE|NONE
+table segment_reads
+  kind table ncol=3 wr=0 strict=0
+  column 0|library_id|TEXT|1|NULL|1|0
+  column 1|day|TEXT|1|NULL|2|0
+  column 2|bytes|BIGINT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'library_id'|0|BINARY|1
+    col 1|1|'day'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+  fk 0|0|libraries|library_id|'id'|NO ACTION|CASCADE|NONE
+table segment_runs
+  kind table ncol=3 wr=0 strict=0
+  column 0|season_id|TEXT|0|NULL|1|0
+  column 1|input|TEXT|1|NULL|0|0
+  column 2|ran_at|BIGINT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'season_id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  fk 0|0|seasons|season_id|'id'|NO ACTION|CASCADE|NONE
+table segment_scope
+  kind table ncol=6 wr=0 strict=0
+  column 0|owner_kind|TEXT|1|NULL|1|0
+  column 1|owner_id|TEXT|1|NULL|2|0
+  column 2|mode|TEXT|1|NULL|0|0
+  column 3|since|BIGINT|0|NULL|0|0
+  column 4|budget_bytes|BIGINT|0|NULL|0|0
+  column 5|updated_at|BIGINT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'owner_kind'|0|BINARY|1
+    col 1|1|'owner_id'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+table segment_sources
+  kind table ncol=12 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|file_id|TEXT|1|NULL|0|0
+  column 2|content_key|TEXT|1|NULL|0|0
+  column 3|source|TEXT|1|NULL|0|0
+  column 4|kind|TEXT|1|NULL|0|0
+  column 5|start_ms|BIGINT|1|NULL|0|0
+  column 6|end_ms|BIGINT|0|NULL|0|0
+  column 7|is_final|BOOLEAN|1|'FALSE'|0|0
+  column 8|confidence|DOUBLE PRECISION|1|NULL|0|0
+  column 9|ref_duration_ms|BIGINT|0|NULL|0|0
+  column 10|detail|TEXT|0|NULL|0|0
+  column 11|created_at|BIGINT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index segment_sources_file unique=0 origin=c partial=0
+    col 0|1|'file_id'|0|BINARY|1
+    col 1|3|'source'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+  fk 0|0|video_files|file_id|'id'|NO ACTION|CASCADE|NONE
+table segment_syncs
+  kind table ncol=3 wr=0 strict=0
+  column 0|source|TEXT|0|NULL|1|0
+  column 1|synced_at|BIGINT|1|NULL|0|0
+  column 2|marker|TEXT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'source'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+table series
+  kind table ncol=33 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|library_id|TEXT|1|NULL|0|0
+  column 2|title|TEXT|1|NULL|0|0
+  column 3|sort_title|TEXT|1|NULL|0|0
+  column 4|original_title|TEXT|0|NULL|0|0
+  column 5|original_language|TEXT|0|NULL|0|0
+  column 6|year|INTEGER|0|NULL|0|0
+  column 7|first_air_date|TEXT|0|NULL|0|0
+  column 8|status|TEXT|0|NULL|0|0
+  column 9|overview|TEXT|0|NULL|0|0
+  column 10|tagline|TEXT|0|NULL|0|0
+  column 11|homepage|TEXT|0|NULL|0|0
+  column 12|content_rating|TEXT|0|NULL|0|0
+  column 13|ratings|TEXT|0|NULL|0|0
+  column 14|adult|BOOLEAN|1|'FALSE'|0|0
+  column 15|genres|TEXT|0|NULL|0|0
+  column 16|keywords|TEXT|0|NULL|0|0
+  column 17|production_companies|TEXT|0|NULL|0|0
+  column 18|production_countries|TEXT|0|NULL|0|0
+  column 19|spoken_languages|TEXT|0|NULL|0|0
+  column 20|networks|TEXT|0|NULL|0|0
+  column 21|match_status|TEXT|1|'''unmatched'''|0|0
+  column 22|locked_fields|TEXT|0|NULL|0|0
+  column 23|metadata_updated_at|BIGINT|0|NULL|0|0
+  column 24|added_at|BIGINT|1|NULL|0|0
+  column 25|updated_at|BIGINT|1|NULL|0|0
+  column 26|metadata_id|TEXT|0|NULL|0|0
+  column 27|rating|DOUBLE PRECISION|0|NULL|0|0
+  column 28|monitored|BOOLEAN|1|'FALSE'|0|0
+  column 29|profile_id|TEXT|0|NULL|0|0
+  column 30|series_type|TEXT|1|'''standard'''|0|0
+  column 31|monitor_new_seasons|TEXT|1|'''all'''|0|0
+  column 32|episode_order|TEXT|1|'''seasons'''|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index series_added unique=0 origin=c partial=0
+    col 0|24|'added_at'|0|BINARY|1
+    col 1|0|'id'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+  index series_library_added unique=0 origin=c partial=0
+    col 0|1|'library_id'|0|BINARY|1
+    col 1|24|'added_at'|0|BINARY|1
+    col 2|0|'id'|0|BINARY|1
+    col 3|-1|NULL|0|BINARY|0
+  index series_library_metadata unique=1 origin=c partial=0
+    col 0|1|'library_id'|0|BINARY|1
+    col 1|26|'metadata_id'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+  index series_library_rating unique=0 origin=c partial=0
+    col 0|1|'library_id'|0|BINARY|1
+    col 1|-2|NULL|1|BINARY|1
+    col 2|0|'id'|1|BINARY|1
+    col 3|-1|NULL|0|BINARY|0
+    sql CREATE INDEX series_library_rating ON series (library_id, (COALESCE(rating, -1)) DESC, id DESC)
+  index series_library_release unique=0 origin=c partial=0
+    col 0|1|'library_id'|0|BINARY|1
+    col 1|-2|NULL|1|BINARY|1
+    col 2|0|'id'|1|BINARY|1
+    col 3|-1|NULL|0|BINARY|0
+    sql CREATE INDEX series_library_release ON series (library_id, (COALESCE(first_air_date, '')) DESC, id DESC)
+  index series_library_title unique=0 origin=c partial=0
+    col 0|1|'library_id'|0|BINARY|1
+    col 1|3|'sort_title'|0|BINARY|1
+    col 2|0|'id'|0|BINARY|1
+    col 3|-1|NULL|0|BINARY|0
+  index series_metadata unique=0 origin=c partial=0
+    col 0|26|'metadata_id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index series_rating unique=0 origin=c partial=0
+    col 0|-2|NULL|1|BINARY|1
+    col 1|0|'id'|1|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+    sql CREATE INDEX series_rating ON series ((COALESCE(rating, -1)) DESC, id DESC)
+  index series_release unique=0 origin=c partial=0
+    col 0|-2|NULL|1|BINARY|1
+    col 1|0|'id'|1|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+    sql CREATE INDEX series_release ON series ((COALESCE(first_air_date, '')) DESC, id DESC)
+  index series_title unique=0 origin=c partial=0
+    col 0|3|'sort_title'|0|BINARY|1
+    col 1|0|'id'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+  index series_year_added unique=0 origin=c partial=0
+    col 0|6|'year'|0|BINARY|1
+    col 1|24|'added_at'|0|BINARY|1
+    col 2|0|'id'|0|BINARY|1
+    col 3|-1|NULL|0|BINARY|0
+  index series_year_rating unique=0 origin=c partial=0
+    col 0|6|'year'|0|BINARY|1
+    col 1|-2|NULL|1|BINARY|1
+    col 2|0|'id'|1|BINARY|1
+    col 3|-1|NULL|0|BINARY|0
+    sql CREATE INDEX series_year_rating ON series (year, (COALESCE(rating, -1)) DESC, id DESC)
+  index series_year_release unique=0 origin=c partial=0
+    col 0|6|'year'|0|BINARY|1
+    col 1|-2|NULL|1|BINARY|1
+    col 2|0|'id'|1|BINARY|1
+    col 3|-1|NULL|0|BINARY|0
+    sql CREATE INDEX series_year_release ON series (year, (COALESCE(first_air_date, '')) DESC, id DESC)
+  index series_year_title unique=0 origin=c partial=0
+    col 0|6|'year'|0|BINARY|1
+    col 1|3|'sort_title'|0|BINARY|1
+    col 2|0|'id'|0|BINARY|1
+    col 3|-1|NULL|0|BINARY|0
+  fk 0|0|titles_metadata|metadata_id|'id'|NO ACTION|SET NULL|NONE
+  fk 1|0|libraries|library_id|'id'|NO ACTION|CASCADE|NONE
+table series_provider_data
+  kind table ncol=4 wr=0 strict=0
+  column 0|series_id|TEXT|1|NULL|1|0
+  column 1|provider|TEXT|1|NULL|2|0
+  column 2|fetched_at|BIGINT|1|NULL|0|0
+  column 3|payload|TEXT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'series_id'|0|BINARY|1
+    col 1|1|'provider'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+  fk 0|0|series|series_id|'id'|NO ACTION|CASCADE|NONE
+table settings
+  kind table ncol=3 wr=0 strict=0
+  column 0|key|TEXT|0|NULL|1|0
+  column 1|value|TEXT|1|NULL|0|0
+  column 2|updated_at|BIGINT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'key'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+table shortcuts
+  kind table ncol=8 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|user_id|TEXT|1|NULL|0|0
+  column 2|name|TEXT|1|NULL|0|0
+  column 3|filter|TEXT|1|NULL|0|0
+  column 4|pinned|BOOLEAN|1|'FALSE'|0|0
+  column 5|position|INTEGER|1|'0'|0|0
+  column 6|created_at|BIGINT|1|NULL|0|0
+  column 7|updated_at|BIGINT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index shortcuts_user_position unique=0 origin=c partial=0
+    col 0|1|'user_id'|0|BINARY|1
+    col 1|5|'position'|0|BINARY|1
+    col 2|0|'id'|0|BINARY|1
+    col 3|-1|NULL|0|BINARY|0
+  fk 0|0|users|user_id|'id'|NO ACTION|CASCADE|NONE
+table stream_sources
+  kind table ncol=5 wr=0 strict=0
+  column 0|file_id|TEXT|0|NULL|1|0
+  column 1|kind|TEXT|1|NULL|0|0
+  column 2|source_key|TEXT|1|NULL|0|0
+  column 3|updated_at|BIGINT|1|NULL|0|0
+  column 4|name|TEXT|0|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'file_id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index stream_sources_kind_key unique=0 origin=c partial=0
+    col 0|1|'kind'|0|BINARY|1
+    col 1|2|'source_key'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+  fk 0|0|video_files|file_id|'id'|NO ACTION|CASCADE|NONE
+table tasks
+  kind table ncol=18 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|job_id|TEXT|0|NULL|0|0
+  column 2|kind|TEXT|1|NULL|0|0
+  column 3|key|TEXT|1|NULL|0|0
+  column 4|payload|TEXT|1|NULL|0|0
+  column 5|priority|INTEGER|1|NULL|0|0
+  column 6|boost|INTEGER|1|'0'|0|0
+  column 7|bumped|INTEGER|1|'0'|0|0
+  column 8|state|TEXT|1|NULL|0|0
+  column 9|attempts|INTEGER|1|'0'|0|0
+  column 10|idle_retries|INTEGER|1|'0'|0|0
+  column 11|run_after|BIGINT|1|NULL|0|0
+  column 12|retry_at|BIGINT|0|NULL|0|0
+  column 13|checkpoint|TEXT|0|NULL|0|0
+  column 14|last_error|TEXT|0|NULL|0|0
+  column 15|created_at|BIGINT|1|NULL|0|0
+  column 16|started_at|BIGINT|0|NULL|0|0
+  column 17|finished_at|BIGINT|0|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index tasks_active unique=1 origin=c partial=1
+    col 0|2|'kind'|0|BINARY|1
+    col 1|3|'key'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+    sql CREATE UNIQUE INDEX tasks_active ON tasks (kind, key) WHERE state IN ('pending', 'running')
+  index tasks_job unique=0 origin=c partial=0
+    col 0|1|'job_id'|0|BINARY|1
+    col 1|8|'state'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+  index tasks_retry unique=0 origin=c partial=1
+    col 0|12|'retry_at'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+    sql CREATE INDEX tasks_retry ON tasks (retry_at) WHERE retry_at IS NOT NULL
+  index tasks_state unique=0 origin=c partial=0
+    col 0|8|'state'|0|BINARY|1
+    col 1|11|'run_after'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+  fk 0|0|jobs|job_id|'id'|NO ACTION|CASCADE|NONE
+table title_aliases
+  kind table ncol=5 wr=0 strict=0
+  column 0|title_id|TEXT|1|NULL|0|0
+  column 1|language|TEXT|1|''''''|0|0
+  column 2|country|TEXT|1|''''''|0|0
+  column 3|type|TEXT|1|''''''|0|0
+  column 4|text|TEXT|1|NULL|0|0
+  index title_aliases_title unique=0 origin=c partial=0
+    col 0|0|'title_id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  fk 0|0|titles_metadata|title_id|'id'|NO ACTION|CASCADE|NONE
+table title_history
+  kind table ncol=10 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|title_kind|TEXT|1|NULL|0|0
+  column 2|title_id|TEXT|1|NULL|0|0
+  column 3|episode_id|TEXT|0|NULL|0|0
+  column 4|event|TEXT|1|NULL|0|0
+  column 5|source_title|TEXT|0|NULL|0|0
+  column 6|quality|TEXT|0|NULL|0|0
+  column 7|grab_id|TEXT|0|NULL|0|0
+  column 8|data|TEXT|0|NULL|0|0
+  column 9|created_at|BIGINT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index title_history_title unique=0 origin=c partial=0
+    col 0|1|'title_kind'|0|BINARY|1
+    col 1|2|'title_id'|0|BINARY|1
+    col 2|9|'created_at'|0|BINARY|1
+    col 3|-1|NULL|0|BINARY|0
+table title_tags
+  kind table ncol=4 wr=0 strict=0
+  column 0|title_kind|TEXT|1|NULL|1|0
+  column 1|title_id|TEXT|1|NULL|2|0
+  column 2|tag|TEXT|1|NULL|3|0
+  column 3|added_at|BIGINT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'title_kind'|0|BINARY|1
+    col 1|1|'title_id'|0|BINARY|1
+    col 2|2|'tag'|0|BINARY|1
+    col 3|-1|NULL|0|BINARY|0
+  index title_tags_tag_added unique=0 origin=c partial=0
+    col 0|2|'tag'|0|BINARY|1
+    col 1|3|'added_at'|0|BINARY|1
+    col 2|1|'title_id'|0|BINARY|1
+    col 3|-1|NULL|0|BINARY|0
+table titles_metadata
+  kind table ncol=32 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|kind|TEXT|1|NULL|0|0
+  column 2|provider|TEXT|1|NULL|0|0
+  column 3|provider_id|TEXT|1|NULL|0|0
+  column 4|parent_id|TEXT|0|NULL|0|0
+  column 5|title|TEXT|1|NULL|0|0
+  column 6|original_title|TEXT|0|NULL|0|0
+  column 7|original_language|TEXT|0|NULL|0|0
+  column 8|year|INTEGER|0|NULL|0|0
+  column 9|date|TEXT|0|NULL|0|0
+  column 10|runtime_s|INTEGER|0|NULL|0|0
+  column 11|status|TEXT|0|NULL|0|0
+  column 12|overview|TEXT|0|NULL|0|0
+  column 13|tagline|TEXT|0|NULL|0|0
+  column 14|homepage|TEXT|0|NULL|0|0
+  column 15|content_rating|TEXT|0|NULL|0|0
+  column 16|adult|BOOLEAN|1|'FALSE'|0|0
+  column 17|genres|TEXT|0|NULL|0|0
+  column 18|keywords|TEXT|0|NULL|0|0
+  column 19|production_companies|TEXT|0|NULL|0|0
+  column 20|production_countries|TEXT|0|NULL|0|0
+  column 21|spoken_languages|TEXT|0|NULL|0|0
+  column 22|networks|TEXT|0|NULL|0|0
+  column 23|collection_name|TEXT|0|NULL|0|0
+  column 24|season_number|INTEGER|0|NULL|0|0
+  column 25|episode_number|INTEGER|0|NULL|0|0
+  column 26|poster_url|TEXT|0|NULL|0|0
+  column 27|popularity|DOUBLE PRECISION|0|NULL|0|0
+  column 28|detailed|BOOLEAN|1|'FALSE'|0|0
+  column 29|fetched_at|BIGINT|1|NULL|0|0
+  column 30|absolute_number|INTEGER|0|NULL|0|0
+  column 31|wanted|BOOLEAN|1|'FALSE'|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index <auto> unique=1 origin=u partial=0
+    col 0|2|'provider'|0|BINARY|1
+    col 1|3|'provider_id'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+  index titles_metadata_parent unique=0 origin=c partial=0
+    col 0|4|'parent_id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  fk 0|0|titles_metadata|parent_id|'id'|NO ACTION|CASCADE|NONE
+table tracks
+  kind table ncol=14 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|video_file_id|TEXT|1|NULL|0|0
+  column 2|type|TEXT|1|NULL|0|0
+  column 3|number|INTEGER|1|NULL|0|0
+  column 4|codec|TEXT|0|NULL|0|0
+  column 5|language|TEXT|0|NULL|0|0
+  column 6|title|TEXT|0|NULL|0|0
+  column 7|is_default|BOOLEAN|1|'FALSE'|0|0
+  column 8|is_forced|BOOLEAN|1|'FALSE'|0|0
+  column 9|channels|INTEGER|0|NULL|0|0
+  column 10|width|INTEGER|0|NULL|0|0
+  column 11|height|INTEGER|0|NULL|0|0
+  column 12|hdr_format|TEXT|0|NULL|0|0
+  column 13|profile|TEXT|0|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index <auto> unique=1 origin=u partial=0
+    col 0|1|'video_file_id'|0|BINARY|1
+    col 1|2|'type'|0|BINARY|1
+    col 2|3|'number'|0|BINARY|1
+    col 3|-1|NULL|0|BINARY|0
+  fk 0|0|video_files|video_file_id|'id'|NO ACTION|CASCADE|NONE
+table usenet_data_files
+  kind table ncol=4 wr=0 strict=0
+  column 0|download_id|TEXT|1|NULL|1|0
+  column 1|file_index|INTEGER|1|NULL|2|0
+  column 2|name|TEXT|1|NULL|0|0
+  column 3|segments|TEXT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'download_id'|0|BINARY|1
+    col 1|1|'file_index'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+  fk 0|0|usenet_downloads|download_id|'download_id'|NO ACTION|CASCADE|NONE
+table usenet_downloads
+  kind table ncol=6 wr=0 strict=0
+  column 0|download_id|TEXT|0|NULL|1|0
+  column 1|grab_id|TEXT|0|NULL|0|0
+  column 2|release_title|TEXT|1|NULL|0|0
+  column 3|posted_at|BIGINT|0|NULL|0|0
+  column 4|created_at|BIGINT|1|NULL|0|0
+  column 5|verify|TEXT|0|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'download_id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index usenet_downloads_grab unique=0 origin=c partial=0
+    col 0|1|'grab_id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+table usenet_health
+  kind table ncol=11 wr=0 strict=0
+  column 0|file_id|TEXT|0|NULL|1|0
+  column 1|job_id|TEXT|0|NULL|0|0
+  column 2|stream_key|TEXT|0|NULL|0|0
+  column 3|posted_at|BIGINT|0|NULL|0|0
+  column 4|last_check_at|BIGINT|0|NULL|0|0
+  column 5|next_check_at|BIGINT|1|NULL|0|0
+  column 6|state|TEXT|1|NULL|0|0
+  column 7|misses|INTEGER|1|'0'|0|0
+  column 8|missing_count|INTEGER|1|'0'|0|0
+  column 9|last_error|TEXT|0|NULL|0|0
+  column 10|updated_at|BIGINT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'file_id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index usenet_health_next_check unique=0 origin=c partial=0
+    col 0|5|'next_check_at'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index usenet_health_stream_key unique=0 origin=c partial=0
+    col 0|2|'stream_key'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  fk 0|0|video_files|file_id|'id'|NO ACTION|CASCADE|NONE
+table usenet_par2_volumes
+  kind table ncol=5 wr=0 strict=0
+  column 0|download_id|TEXT|1|NULL|1|0
+  column 1|volume_index|INTEGER|1|NULL|2|0
+  column 2|name|TEXT|1|NULL|0|0
+  column 3|size|BIGINT|0|NULL|0|0
+  column 4|segments|TEXT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'download_id'|0|BINARY|1
+    col 1|1|'volume_index'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+  fk 0|0|usenet_downloads|download_id|'download_id'|NO ACTION|CASCADE|NONE
+table usenet_patches
+  kind table ncol=7 wr=0 strict=0
+  column 0|job_id|TEXT|1|NULL|1|0
+  column 1|message_id|TEXT|1|NULL|2|0
+  column 2|path|TEXT|1|NULL|0|0
+  column 3|byte_offset|BIGINT|1|NULL|0|0
+  column 4|length|BIGINT|1|NULL|0|0
+  column 5|file_size|BIGINT|1|NULL|0|0
+  column 6|created_at|BIGINT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'job_id'|0|BINARY|1
+    col 1|1|'message_id'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+table user_permissions
+  kind table ncol=2 wr=0 strict=0
+  column 0|user_id|TEXT|1|NULL|1|0
+  column 1|permission|TEXT|1|NULL|2|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'user_id'|0|BINARY|1
+    col 1|1|'permission'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+table user_preferences
+  kind table ncol=4 wr=0 strict=0
+  column 0|user_id|TEXT|1|NULL|1|0
+  column 1|key|TEXT|1|NULL|2|0
+  column 2|value|TEXT|1|NULL|0|0
+  column 3|updated_at|BIGINT|1|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'user_id'|0|BINARY|1
+    col 1|1|'key'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+table user_roles
+  kind table ncol=2 wr=0 strict=0
+  column 0|user_id|TEXT|1|NULL|1|0
+  column 1|role_id|TEXT|1|NULL|2|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'user_id'|0|BINARY|1
+    col 1|1|'role_id'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+table users
+  kind table ncol=9 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|username|TEXT|1|NULL|0|0
+  column 2|display_name|TEXT|1|NULL|0|0
+  column 3|is_admin|BOOLEAN|1|'FALSE'|0|0
+  column 4|disabled|BOOLEAN|1|'FALSE'|0|0
+  column 5|created_at|BIGINT|1|NULL|0|0
+  column 6|updated_at|BIGINT|1|NULL|0|0
+  column 7|email|TEXT|0|NULL|0|0
+  column 8|email_verified|BOOLEAN|1|'FALSE'|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index <auto> unique=1 origin=u partial=0
+    col 0|1|'username'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index users_email unique=1 origin=c partial=0
+    col 0|7|'email'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+table video_files
+  kind table ncol=21 wr=0 strict=0
+  column 0|id|TEXT|0|NULL|1|0
+  column 1|owner_kind|TEXT|1|NULL|0|0
+  column 2|owner_id|TEXT|1|NULL|0|0
+  column 3|library_id|TEXT|1|NULL|0|0
+  column 4|rel_path|TEXT|1|NULL|0|0
+  column 5|size|BIGINT|1|NULL|0|0
+  column 6|mtime_ms|BIGINT|1|NULL|0|0
+  column 7|version|TEXT|1|NULL|0|0
+  column 8|edition|TEXT|0|NULL|0|0
+  column 9|container|TEXT|0|NULL|0|0
+  column 10|duration_ms|BIGINT|0|NULL|0|0
+  column 11|media_info|TEXT|0|NULL|0|0
+  column 12|probed_at|BIGINT|0|NULL|0|0
+  column 13|added_at|BIGINT|1|NULL|0|0
+  column 14|removed_at|BIGINT|0|NULL|0|0
+  column 15|scan_id|TEXT|0|NULL|0|0
+  column 16|quality|TEXT|0|NULL|0|0
+  column 17|languages|TEXT|0|NULL|0|0
+  column 18|release_group|TEXT|0|NULL|0|0
+  column 19|quality_source|TEXT|0|NULL|0|0
+  column 20|release_title|TEXT|0|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'id'|0|BINARY|1
+    col 1|-1|NULL|0|BINARY|0
+  index <auto> unique=1 origin=u partial=0
+    col 0|3|'library_id'|0|BINARY|1
+    col 1|4|'rel_path'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+  index video_files_owner unique=0 origin=c partial=0
+    col 0|1|'owner_kind'|0|BINARY|1
+    col 1|2|'owner_id'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
+  fk 0|0|libraries|library_id|'id'|NO ACTION|CASCADE|NONE
+table watch_progress
+  kind table ncol=10 wr=0 strict=0
+  column 0|user_id|TEXT|1|NULL|1|0
+  column 1|owner_kind|TEXT|1|NULL|2|0
+  column 2|owner_id|TEXT|1|NULL|3|0
+  column 3|video_file_id|TEXT|0|NULL|0|0
+  column 4|position_ms|BIGINT|1|NULL|0|0
+  column 5|duration_ms|BIGINT|1|NULL|0|0
+  column 6|watched|BOOLEAN|1|'FALSE'|0|0
+  column 7|updated_at|BIGINT|1|NULL|0|0
+  column 8|player_id|TEXT|0|NULL|0|0
+  column 9|player_seq|BIGINT|0|NULL|0|0
+  index <auto> unique=1 origin=pk partial=0
+    col 0|0|'user_id'|0|BINARY|1
+    col 1|1|'owner_kind'|0|BINARY|1
+    col 2|2|'owner_id'|0|BINARY|1
+    col 3|-1|NULL|0|BINARY|0
+  index watch_progress_continue unique=0 origin=c partial=0
+    col 0|0|'user_id'|0|BINARY|1
+    col 1|7|'updated_at'|0|BINARY|1
+    col 2|-1|NULL|0|BINARY|0
