@@ -655,7 +655,7 @@ pub(crate) async fn test_deps() -> DepsFixture {
         fs: true,
         schedules: Some((
             Arc::new(moss_platform::schedules::Registry::new()),
-            Arc::clone(&store) as Arc<dyn moss_playback::scan::LibraryLister>,
+            Arc::clone(&store) as Arc<dyn moss_scan::LibraryLister>,
         )),
         hardware_source: Some(Arc::new(FakeCapabilities(Arc::clone(&store_for_hardware)))
             as Arc<dyn moss_admin::hardware::Source>),

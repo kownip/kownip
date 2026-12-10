@@ -6,6 +6,7 @@
 //! stopped scan resumes, and every file that needs one gets a probe task. The
 //! engine is the [`Engine`](moss_vodengine::Engine) trait, never vod
 //! directly (handoff O4).
+#![deny(unsafe_code)]
 
 mod probe;
 pub mod shows;
@@ -15,6 +16,8 @@ mod walk;
 
 #[cfg(test)]
 mod metadata_tests;
+#[cfg(any(test, feature = "testing"))]
+pub mod testing;
 #[cfg(test)]
 mod tests;
 
@@ -59,7 +62,7 @@ pub struct Scanner {
     after_dir: Option<Arc<dyn AfterDir>>,
     /// The Lounge Rooms, told when a scan removes files. Set once, after the
     /// rooms exist (they probe through this scanner).
-    lounges: std::sync::OnceLock<crate::lounge::registry::Registry>,
+    lounges: std::sync::OnceLock<Arc<dyn moss_catalog::libraries::Lounges>>,
     /// The probes running now, one per file version; a second caller joins.
     flights: Arc<probe::Flights>,
 }
@@ -91,7 +94,7 @@ impl Scanner {
 
     /// Tells the Lounge Rooms about files a scan removes. Later calls do
     /// nothing.
-    pub fn set_lounges(&self, lounges: crate::lounge::registry::Registry) {
+    pub fn set_lounges(&self, lounges: Arc<dyn moss_catalog::libraries::Lounges>) {
         let _ = self.lounges.set(lounges);
     }
 
@@ -284,7 +287,7 @@ pub(crate) const PROBE_BACKOFF_SECOND: Duration = Duration(10 * moss_platform::t
 // The playback start probes a file the scan has not reached yet through the
 // same scanner, as Go's `start.WithProber(a.Scanner, ...)` did.
 #[async_trait::async_trait]
-impl crate::start::Prober for Scanner {
+impl moss_catalog::probe::Prober for Scanner {
     async fn probe_now(&self, file_id: &str) -> moss_catalog::Result<moss_catalog::VideoFile> {
         probe::probe_now(self, file_id).await
     }

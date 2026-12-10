@@ -185,7 +185,7 @@ pub(crate) struct Flights {
     background: moss_platform::background::Background,
     /// Fires whenever a caller joins or leaves a flight or a flight ends, so
     /// a test can wait for that instead of polling.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     changed: tokio::sync::Notify,
 }
 
@@ -206,14 +206,14 @@ impl Flights {
             next: AtomicU64::default(),
             failed: Mutex::default(),
             background,
-            #[cfg(test)]
+            #[cfg(any(test, feature = "testing"))]
             changed: tokio::sync::Notify::new(),
         }
     }
 
     /// Tells a waiting test that the flights changed.
     fn note_change(&self) {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "testing"))]
         self.changed.notify_waiters();
     }
 
@@ -372,7 +372,7 @@ impl Flights {
     }
 
     /// How many probes run now (for tests).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     pub(crate) fn len(&self) -> usize {
         self.running.lock().map(|r| r.len()).unwrap_or(0)
     }
@@ -388,7 +388,7 @@ impl Flights {
 
     /// Returns once `holds` is true of the flights, checking again each time
     /// they change (for tests).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "testing"))]
     pub(crate) async fn until(&self, holds: impl Fn(&Flights) -> bool) {
         loop {
             let changed = self.changed.notified();

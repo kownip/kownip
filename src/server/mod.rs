@@ -142,7 +142,7 @@ pub struct Deps {
     /// route is served.
     pub schedules: Option<(
         Arc<moss_platform::schedules::Registry>,
-        Arc<dyn moss_playback::scan::LibraryLister>,
+        Arc<dyn moss_scan::LibraryLister>,
     )>,
     /// The hardware section's source; when set, the hardware route is served.
     pub hardware_source: Option<Arc<dyn moss_admin::hardware::Source>>,
@@ -442,7 +442,7 @@ impl Server {
             let mut handler = moss_admin::jobsapi::Handler::new(scheduler.clone());
             if let Some(store) = deps.catalog.clone() {
                 handler = handler
-                    .with_scans(Arc::new(moss_playback::scan::Starter::new(
+                    .with_scans(Arc::new(moss_scan::Starter::new(
                         scheduler.clone(),
                         store.clone(),
                     )))
@@ -974,7 +974,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
             Arc::clone(&app.store) as Arc<dyn start::OwnerLibraries>,
         )
         .with_prober(
-            Arc::clone(&app.scanner) as Arc<dyn start::Prober>,
+            Arc::clone(&app.scanner) as Arc<dyn moss_catalog::probe::Prober>,
             start::DEFAULT_PROBE_TIMEOUT,
         )
         .with_sources(Arc::new(
@@ -1162,7 +1162,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         fs: true,
         schedules: Some((
             Arc::clone(&app.schedules),
-            Arc::clone(&app.store) as Arc<dyn moss_playback::scan::LibraryLister>,
+            Arc::clone(&app.store) as Arc<dyn moss_scan::LibraryLister>,
         )),
         hardware_source: Some(Arc::new(EngineHardware {
             engine: Arc::clone(&app.engine),

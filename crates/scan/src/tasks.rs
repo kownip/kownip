@@ -39,7 +39,7 @@ pub fn register(scheduler: &Arc<Scheduler>, scanner: &Arc<Scanner>) -> tasks::Re
         lanes: vec![tasks::LANE_DISK.to_string()],
         skip_if_failed: true,
         max_attempts: 1,
-        timeout: crate::start::PROBE_TIMEOUT,
+        timeout: moss_catalog::probe::PROBE_TIMEOUT,
         backoff: Some(Arc::new(tasks::steps(&[
             super::PROBE_BACKOFF_FIRST,
             super::PROBE_BACKOFF_SECOND,
