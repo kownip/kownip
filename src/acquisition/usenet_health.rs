@@ -1272,25 +1272,35 @@ pub(crate) async fn usenet_clients(db: &Db) -> Result<Vec<(Server, OnUnhealthy, 
         .collect())
 }
 
-/// The providers of the built-in Usenet clients set up in one database.
+/// The providers of the built-in Usenet clients set up in one database,
+/// enabled or not: playback reads through a disabled client's provider too.
 /// Background work on Usenet gives way to their streams and downloads and
 /// takes their misses. Their engines are looked up on each call: an engine
 /// starts on its first stream, so one that was not running a moment ago may
 /// be now.
+///
+/// An engine stopped while readers are open (its client was deleted or no
+/// longer uses the provider) is not found any more: its last streams, which
+/// end soon after, are not yielded to, and their misses are not taken.
 #[derive(Clone, Default)]
 pub(crate) struct Providers(Vec<String>);
 
 impl Providers {
     /// The providers of the clients in `db`.
     pub(crate) async fn of(db: &Db) -> Result<Providers, db::Error> {
-        let clients = usenet_clients(db)
+        let clients = ClientStore::new(db.clone())
+            .list_clients()
             .await
-            .map_err(|detail| db::Error::Query {
+            .map_err(|e| db::Error::Query {
                 context: "usenet providers".into(),
-                detail,
+                detail: e.to_string(),
             })?;
         Ok(Providers(
-            clients.iter().map(|(server, _, _)| server.key()).collect(),
+            clients
+                .iter()
+                .filter(|c| c.settings.client_kind() == ClientKind::BuiltinUsenet)
+                .map(|c| Server::of(&c.settings.connection(&c.secret)).key())
+                .collect(),
         ))
     }
 

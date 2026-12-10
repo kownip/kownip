@@ -122,6 +122,8 @@ struct Setup<'a> {
     /// The port the client uses; `None`: the fake server's.
     port: Option<u16>,
     connections: u32,
+    /// Whether the client is enabled.
+    enabled: bool,
 }
 
 impl<'a> Setup<'a> {
@@ -133,6 +135,7 @@ impl<'a> Setup<'a> {
             verify: None,
             port: None,
             connections: 4,
+            enabled: true,
         }
     }
 }
@@ -205,7 +208,10 @@ async fn env(setup: Setup<'_>) -> Env {
     let port = setup.port.unwrap_or(nntp.addr().port());
 
     let db = dbtest::open_test_db().await;
-    let settings = client(port, setup.action, setup.connections);
+    let settings = ClientSettings {
+        enabled: setup.enabled,
+        ..client(port, setup.action, setup.connections)
+    };
     let secret = Secret::new("");
     ClientStore::new(db.db().clone())
         .create_client("u0", &settings, &secret, Timestamp::now())
@@ -763,6 +769,46 @@ async fn a_streaming_miss_makes_the_file_due_and_keeps_its_state() {
     assert_eq!(row.state, state::HEALTHY);
     // Taken once: nothing left to drain.
     assert_eq!(drain_misses(e.db.db(), at + 1).await.unwrap(), 0);
+}
+
+// Playback reads through a disabled client's provider too.
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_stream_of_a_disabled_client_holds_the_job_back() {
+    let e = env(Setup {
+        enabled: false,
+        ..Setup::new("cdy")
+    })
+    .await;
+    e.health.seed(now()).await.unwrap();
+    let open = engine_usenet::engine(&e.server).await.unwrap().activity();
+    let result = e.health.tick(BUDGET, &|_| {}).await.unwrap();
+    assert!(result.yielded, "{result:?}");
+    assert_eq!(result.checked, 0);
+    drop(open);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_streaming_miss_of_a_disabled_client_is_taken() {
+    let e = env(Setup {
+        missing: &[3],
+        verify: Some("full"),
+        enabled: false,
+        ..Setup::new("cdm")
+    })
+    .await;
+    e.health.seed(now()).await.unwrap();
+    assert!(e.row().await.unwrap().next_check_at > now() + DAY);
+    let engine = engine_usenet::engine(&e.server).await.unwrap();
+    let mut reader = engine
+        .open_blob(&e.layout, &e.release.files[0].name)
+        .unwrap();
+    let mut buf = Vec::new();
+    reader.read_to_end(&mut buf).await.unwrap();
+    drop(reader);
+    let at = now();
+    assert_eq!(drain_misses(e.db.db(), at).await.unwrap(), 1);
+    assert_eq!(e.row().await.unwrap().next_check_at, at);
 }
 
 // ---- admin route and files listing ----
