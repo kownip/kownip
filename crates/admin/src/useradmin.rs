@@ -36,7 +36,7 @@ fn check_permissions(list: &[String]) -> Result<(), Failure> {
         Some(p) => Err(Invalid::new("permissions", Expected::OneOf, Got::Unknown)
             .allowed(permissions::ALL.iter().copied())
             .error(
-                api::codes::INVALID_REQUEST,
+                moss_acquisition::codes::INVALID_REQUEST,
                 format!("{p:?} is not a permission"),
             )
             .into()),
@@ -354,7 +354,7 @@ fn map_error(error: users::Error, id: Option<&str>) -> Failure {
             None => Failure::internal(error),
         },
         users::Error::UsernameTaken => api::conflict(
-            api::codes::USERNAME_TAKEN,
+            crate::codes::USERNAME_TAKEN,
             "that username is already in use",
         )
         .into(),
@@ -366,7 +366,7 @@ fn map_error(error: users::Error, id: Option<&str>) -> Failure {
             })
         }
         users::Error::LastAdmin => api::conflict(
-            api::codes::LAST_ADMIN,
+            crate::codes::LAST_ADMIN,
             "this would leave no enabled administrator",
         )
         .into(),
@@ -377,11 +377,11 @@ fn map_error(error: users::Error, id: Option<&str>) -> Failure {
         users::Error::InvalidDisplayName(_) => invalid("display_name", error.to_string()),
         users::Error::InvalidEmail(_) => {
             api::Invalid::new("email", api::Expected::String, api::Got::Invalid)
-                .error(api::codes::INVALID_EMAIL, error.to_string())
+                .error(crate::codes::INVALID_EMAIL, error.to_string())
                 .into()
         }
         users::Error::EmailTaken => api::conflict(
-            api::codes::EMAIL_TAKEN,
+            crate::codes::EMAIL_TAKEN,
             "that email address is already in use",
         )
         .into(),

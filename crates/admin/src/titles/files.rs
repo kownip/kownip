@@ -186,7 +186,7 @@ fn limit_error(got: Got) -> Failure {
 
 fn invalid(field: &'static str, expected: Expected, got: Got, message: String) -> Failure {
     Invalid::new(field, expected, got)
-        .error(api::codes::INVALID_REQUEST, message)
+        .error(moss_acquisition::codes::INVALID_REQUEST, message)
         .into()
 }
 
@@ -291,7 +291,7 @@ pub(super) async fn health_check(
             Err(api::not_found("file", &id, "no live Usenet stream file has this id").into())
         }
         Err(CheckError::Busy) => Err(api::Error::new(
-            api::codes::ALREADY_RUNNING,
+            crate::codes::ALREADY_RUNNING,
             "a health check of this file is running",
         )
         .into()),
@@ -332,7 +332,10 @@ pub(super) async fn patch_file(
             let keys: Vec<&'static str> = Quality::all().map(Quality::key).collect();
             return Err(Invalid::new("quality", Expected::OneOf, Got::Unknown)
                 .allowed(keys)
-                .error(api::codes::INVALID_REQUEST, "quality must be a quality key")
+                .error(
+                    moss_acquisition::codes::INVALID_REQUEST,
+                    "quality must be a quality key",
+                )
                 .into());
         }
     }
@@ -344,7 +347,7 @@ pub(super) async fn patch_file(
                 return Err(Invalid::new("languages", Expected::OneOf, Got::Unknown)
                     .allowed(LANGUAGES.iter().copied())
                     .error(
-                        api::codes::INVALID_REQUEST,
+                        moss_acquisition::codes::INVALID_REQUEST,
                         format!("{l:?} is not a known language"),
                     )
                     .into());
@@ -406,7 +409,7 @@ pub(super) async fn delete_files(
         return Err(Invalid::new("ids", Expected::List, got)
             .range(1, MAX_DELETE_FILES)
             .error(
-                api::codes::INVALID_REQUEST,
+                moss_acquisition::codes::INVALID_REQUEST,
                 format!("ids must hold 1 to {MAX_DELETE_FILES} file ids"),
             )
             .into());
@@ -443,7 +446,7 @@ pub(super) async fn delete_files(
             .map_err(Failure::internal)?;
         if !moss_catalog::libraries::can_delete_files(&library.root_path) {
             return Err(api::error(
-                api::codes::FILES_NOT_WRITABLE,
+                moss_catalog::codes::FILES_NOT_WRITABLE,
                 "the server cannot write to the library's folder, so it cannot delete its files",
             )
             .into());
@@ -553,7 +556,7 @@ pub(super) async fn mark_failed(
         .map_err(Failure::internal)?
         .ok_or_else(|| not_found("history", &id))?;
     let not_failable = |why: &str| -> Failure {
-        api::conflict(api::codes::HISTORY_NOT_FAILABLE, why.to_string())
+        api::conflict(crate::codes::HISTORY_NOT_FAILABLE, why.to_string())
             .with_details(json!({ "event": record.event }))
             .into()
     };
@@ -581,7 +584,7 @@ pub(super) async fn mark_failed(
             _ => return None,
         };
         Some(
-            api::conflict(api::codes::HISTORY_NOT_FAILABLE, why.to_string())
+            api::conflict(crate::codes::HISTORY_NOT_FAILABLE, why.to_string())
                 .with_details(json!({ "event": record.event, "state": state }))
                 .into(),
         )

@@ -563,7 +563,7 @@ async fn list(State(h): State<Arc<Handler>>, request: Request) -> Result<Respons
                             "canceled",
                         ])
                         .error(
-                            api::codes::INVALID_STATE,
+                            moss_acquisition::codes::INVALID_STATE,
                             "state must be a comma-separated list of queued, running, paused, completed, failed, canceled",
                         )
                         .into())
@@ -596,7 +596,7 @@ async fn cancel(
 ) -> Result<Response, Failure> {
     h.control(
         &id,
-        api::codes::NOT_RUNNING,
+        crate::codes::NOT_RUNNING,
         "job is already %s",
         |state| state.active(),
         ControlAction::Cancel,
@@ -607,7 +607,7 @@ async fn cancel(
 async fn pause(State(h): State<Arc<Handler>>, Path(id): Path<String>) -> Result<Response, Failure> {
     h.control(
         &id,
-        api::codes::NOT_RUNNING,
+        crate::codes::NOT_RUNNING,
         "job is already %s",
         |state| matches!(state, JobState::Queued | JobState::Running),
         ControlAction::Pause,
@@ -621,7 +621,7 @@ async fn resume(
 ) -> Result<Response, Failure> {
     h.control(
         &id,
-        api::codes::NOT_PAUSED,
+        crate::codes::NOT_PAUSED,
         "job is %s, not paused",
         |state| state == JobState::Paused,
         ControlAction::Resume,
@@ -645,7 +645,7 @@ async fn promote(
             api::Invalid::new("priority", api::Expected::OneOf, api::Got::Unknown)
                 .allowed(["idle", "background", "normal", "requested"])
                 .error(
-                    api::codes::INVALID_PRIORITY,
+                    crate::codes::INVALID_PRIORITY,
                     "priority must be one of idle, background, normal, requested",
                 )
         })?;
@@ -654,7 +654,7 @@ async fn promote(
     if !job.state.active() {
         let value = h.job(&job).await?;
         return Err(conflict_failure_with(
-            api::codes::NOT_RUNNING,
+            crate::codes::NOT_RUNNING,
             "job is already %s",
             job.state.as_str(),
             &value,
@@ -784,7 +784,7 @@ async fn refresh_title(
     }
     if queued == 0 {
         return Err(api::conflict(
-            api::codes::NOT_IN_LIBRARY,
+            crate::codes::NOT_IN_LIBRARY,
             "no library holds this title, so there is nothing to refresh",
         )
         .into());
@@ -923,7 +923,7 @@ pub(crate) fn task_state(raw: &str) -> Result<TaskState, Failure> {
         api::Invalid::new("state", api::Expected::OneOf, api::Got::Unknown)
             .allowed(["pending", "running", "failed", "canceled"])
             .error(
-                api::codes::INVALID_STATE,
+                moss_acquisition::codes::INVALID_STATE,
                 "state must be pending, running, failed or canceled",
             )
             .into()

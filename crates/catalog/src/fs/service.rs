@@ -52,7 +52,7 @@ impl Service {
         if p.contains('\0') {
             return Err(Failure::Api(
                 api::Invalid::new("path", api::Expected::AbsolutePath, api::Got::Invalid)
-                    .error(api::codes::INVALID_PATH, "path contains a NUL byte"),
+                    .error(crate::codes::INVALID_PATH, "path contains a NUL byte"),
             ));
         }
         if !Path::new(p).is_absolute() {
@@ -63,7 +63,7 @@ impl Service {
             };
             return Err(Failure::Api(
                 api::Invalid::new("path", api::Expected::AbsolutePath, got)
-                    .error(api::codes::INVALID_PATH, "path must be absolute"),
+                    .error(crate::codes::INVALID_PATH, "path must be absolute"),
             ));
         }
         // Not cleaned first: a lexical `..` after a symlink would name the
@@ -149,7 +149,7 @@ pub fn parent_of(resolved: &str) -> Option<String> {
 /// A 400 `not_a_directory` for the `path` query value.
 fn not_a_directory(message: String) -> api::Error {
     api::Invalid::new("path", api::Expected::Directory, api::Got::Invalid)
-        .error(api::codes::NOT_A_DIRECTORY, message)
+        .error(crate::codes::NOT_A_DIRECTORY, message)
 }
 
 /// Maps a filesystem error on `p` to the API error for it. Anything else is
@@ -157,11 +157,11 @@ fn not_a_directory(message: String) -> api::Error {
 pub(crate) fn path_error(p: &str, error: std::io::Error) -> Failure {
     match error.kind() {
         ErrorKind::NotFound => Failure::Api(api::error(
-            api::codes::PATH_NOT_FOUND,
+            crate::codes::PATH_NOT_FOUND,
             format!("no such directory: {p}"),
         )),
         ErrorKind::PermissionDenied => Failure::Api(api::error(
-            api::codes::PERMISSION_DENIED,
+            crate::codes::PERMISSION_DENIED,
             format!("permission denied: {p}"),
         )),
         ErrorKind::NotADirectory => {

@@ -214,7 +214,7 @@ async fn set_kind(
         .collect();
     if let Err(message) = store::check_spans(&spans, duration) {
         return Err(Invalid::new("spans", Expected::List, Got::Invalid)
-            .error(api::codes::INVALID_SEGMENTS, message)
+            .error(crate::codes::INVALID_SEGMENTS, message)
             .into());
     }
     store::set_manual(&h.db, &id, kind, &spans, &user.id)
@@ -340,7 +340,10 @@ async fn put_library(
     let Some(mode) = LibraryMode::parse(&body.mode) else {
         return Err(Invalid::new("mode", Expected::OneOf, Got::Unknown)
             .allowed(["off", "new", "all"])
-            .error(api::codes::INVALID_SEGMENTS, "mode is not off, new or all")
+            .error(
+                crate::codes::INVALID_SEGMENTS,
+                "mode is not off, new or all",
+            )
             .into());
     };
     if body.budget_bytes.is_some_and(|b| b <= 0) {
@@ -348,7 +351,7 @@ async fn put_library(
             Invalid::new("budget_bytes", Expected::Integer, Got::OutOfRange)
                 .min(1)
                 .error(
-                    api::codes::INVALID_SEGMENTS,
+                    crate::codes::INVALID_SEGMENTS,
                     "budget_bytes must be positive or null",
                 )
                 .into(),
@@ -408,7 +411,7 @@ async fn detect(
     let body: DetectBody = api::decode_json(request).await?;
     let Some(tasks) = &h.tasks else {
         return Err(api::conflict(
-            api::codes::DETECTION_OFF,
+            crate::codes::DETECTION_OFF,
             "detection is switched off (KOWNIP_SEGMENTS_DETECT) or ffmpeg is missing",
         )
         .into());
@@ -473,7 +476,7 @@ fn parse_kind(raw: &str) -> Result<Kind, Failure> {
 
 fn not_probed(id: &str) -> Failure {
     api::conflict(
-        api::codes::NOT_PROBED,
+        crate::codes::NOT_PROBED,
         format!("file {id} has no probed duration yet"),
     )
     .into()

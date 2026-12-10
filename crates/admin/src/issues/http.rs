@@ -78,7 +78,7 @@ async fn list(State(h): State<Arc<Handler>>, request: Request) -> Result<Respons
             return Err(Invalid::new("status", Expected::OneOf, Got::Unknown)
                 .allowed(["open", "resolved", "all"])
                 .error(
-                    api::codes::INVALID_STATE,
+                    moss_acquisition::codes::INVALID_STATE,
                     "status is not open, resolved or all",
                 )
                 .into())
@@ -146,7 +146,10 @@ async fn patch(
         Failure::from(
             Invalid::new("status", Expected::OneOf, Got::Unknown)
                 .allowed(["open", "resolved"])
-                .error(api::codes::INVALID_STATE, "status is not open or resolved"),
+                .error(
+                    moss_acquisition::codes::INVALID_STATE,
+                    "status is not open or resolved",
+                ),
         )
     })?;
     if !h

@@ -821,7 +821,7 @@ pub fn no_content() -> Response {
 pub fn too_many_attempts(retry_after: Duration, message: &str) -> moss_platform::api::Failure {
     let seconds = (retry_after.0 as f64 / 1_000_000_000.0).ceil() as i64;
     moss_platform::api::Failure::Api(
-        moss_platform::api::error(moss_platform::api::codes::TOO_MANY_ATTEMPTS, message)
+        moss_platform::api::error(crate::codes::TOO_MANY_ATTEMPTS, message)
             .with_retry_after(seconds),
     )
 }

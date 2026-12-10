@@ -284,7 +284,7 @@ async fn bad_input_is_refused_with_details() {
             .await
             .expect_err("long"),
     );
-    assert_eq!(error.code, api::codes::INVALID_NOTE);
+    assert_eq!(error.code, crate::codes::INVALID_NOTE);
     assert_eq!(details(&error)["max"], MAX_NOTE_CHARS);
     let error = api_error(
         env.svc
@@ -292,11 +292,11 @@ async fn bad_input_is_refused_with_details() {
             .await
             .expect_err("id"),
     );
-    assert_eq!(error.code, api::codes::INVALID_ID);
+    assert_eq!(error.code, moss_catalog::codes::INVALID_ID);
     let mut bad = body("req-a", "");
     bad.client.as_mut().expect("client").user_agent = Some("x".repeat(400));
     let error = api_error(env.svc.send(&env.alice, bad).await.expect_err("client"));
-    assert_eq!(error.code, api::codes::INVALID_CLIENT);
+    assert_eq!(error.code, crate::codes::INVALID_CLIENT);
     assert_eq!(details(&error)["field"], "client.user_agent");
 }
 
@@ -397,7 +397,7 @@ async fn the_list_is_capped_and_resolved_issues_make_room() {
             .await
             .expect_err("full"),
     );
-    assert_eq!(error.code, api::codes::ISSUES_FULL);
+    assert_eq!(error.code, crate::codes::ISSUES_FULL);
 }
 
 #[tokio::test]

@@ -250,7 +250,7 @@ pub(super) async fn logs(
                     )
                     .min(0)
                     .error(
-                        api::codes::INVALID_LAST_EVENT_ID,
+                        crate::codes::INVALID_LAST_EVENT_ID,
                         "Last-Event-ID must be a non-negative integer",
                     ),
                 )
@@ -329,7 +329,7 @@ fn parse_after(raw: &str) -> Result<i64, Failure> {
             api::Invalid::new("after", api::Expected::Integer, api::Got::of_integer(raw))
                 .min(0)
                 .error(
-                    api::codes::INVALID_AFTER,
+                    crate::codes::INVALID_AFTER,
                     "after must be a non-negative integer",
                 )
                 .into(),

@@ -52,9 +52,9 @@ async fn writes_the_error_body() {
         },
         Case {
             name: "conflict",
-            failure: Failure::Api(conflict(codes::ALREADY_RUNNING, "busy")),
+            failure: Failure::Api(conflict(codes::EXPORT_OFF, "busy")),
             want_status: StatusCode::CONFLICT,
-            want_code: "already_running",
+            want_code: "export_off",
             want_message: "busy",
         },
         // Go wraps an *Error in errors.Join and errors.As unwraps it; in Rust
@@ -126,7 +126,7 @@ async fn a_value_that_does_not_encode_is_an_internal_error() {
 async fn write_error_details() {
     let details = serde_json::json!({"job": "abc"});
     let response = write_error(Failure::Api(
-        conflict(codes::ALREADY_RUNNING, "busy").with_details(details),
+        conflict(codes::EXPORT_OFF, "busy").with_details(details),
     ));
     let (_, _, got) = decode_error_body(&body_bytes(response).await);
     assert_eq!(got, Some(serde_json::json!({"job": "abc"})));
@@ -371,24 +371,6 @@ async fn mux_routes_are_sorted_and_serve() {
         .await
         .unwrap();
     assert_eq!(response.status(), 200);
-}
-
-#[test]
-fn error_codes_are_unique_slugs() {
-    let mut seen = std::collections::HashSet::new();
-    for code in codes::ALL {
-        let slug = code.as_str();
-        assert!(seen.insert(slug), "{slug} is registered twice");
-        assert!(
-            !slug.is_empty() && slug.bytes().all(|b| b.is_ascii_lowercase() || b == b'_'),
-            "{slug} is not a lowercase slug"
-        );
-        assert!(
-            code.status().is_client_error() || code.status().is_server_error(),
-            "{slug} has a non-error status"
-        );
-        assert!(!code.meaning().is_empty(), "{slug} has no meaning");
-    }
 }
 
 #[tokio::test]

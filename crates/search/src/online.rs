@@ -701,7 +701,10 @@ pub(super) async fn search_online(
                         api::Got::of_integer(raw),
                     )
                     .range(1800, 2200)
-                    .error(api::codes::INVALID_YEAR, "year must be a 4-digit year")
+                    .error(
+                        moss_catalog::codes::INVALID_YEAR,
+                        "year must be a 4-digit year",
+                    )
                     .into())
                 }
             }
@@ -720,24 +723,25 @@ pub(super) async fn search_online(
         }
         Some(OnlineError::Forbidden) => {
             return Err(api::error(
-                api::codes::ONLINE_SEARCH_DISABLED,
+                crate::codes::ONLINE_SEARCH_DISABLED,
                 "online search is turned off for users",
             )
             .into())
         }
         Some(OnlineError::NoProviders) => {
             return Err(api::error(
-                api::codes::NO_PROVIDERS,
+                crate::codes::NO_PROVIDERS,
                 "no metadata provider is configured",
             )
             .into())
         }
         Some(OnlineError::AllFailed) => {
-            return Err(
-                api::error(api::codes::PROVIDER_ERROR, "no metadata provider answered")
-                    .with_details(&answer.providers)
-                    .into(),
-            );
+            return Err(api::error(
+                crate::codes::PROVIDER_ERROR,
+                "no metadata provider answered",
+            )
+            .with_details(&answer.providers)
+            .into());
         }
         None => {}
     }

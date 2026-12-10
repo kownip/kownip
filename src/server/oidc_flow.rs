@@ -347,7 +347,7 @@ async fn complete_interaction(
             Err(api::not_found("oidc_interaction", &id, "no such sign-in request").into())
         }
         Err(CompleteError::ReauthenticationRequired) => Err(api::conflict(
-            api::codes::REAUTHENTICATION_REQUIRED,
+            crate::codes::REAUTHENTICATION_REQUIRED,
             "the app asked the user to sign in again; sign in and retry",
         )
         .into()),

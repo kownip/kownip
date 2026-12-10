@@ -6,6 +6,7 @@
 //! source's API. TMDB is the first, in [`tmdb`].
 #![deny(unsafe_code)]
 
+pub mod codes;
 pub mod segments;
 pub mod tmdb;
 pub mod tvdb;

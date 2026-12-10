@@ -37,7 +37,7 @@ fn search_failure<'a>(kind: &'static str, id: &'a str) -> impl Fn(Error) -> Fail
     move |e| match e {
         Error::NotFound => not_found(kind, id),
         Error::NoProfile => api::conflict(
-            api::codes::NO_PROFILE,
+            crate::codes::NO_PROFILE,
             "no quality profile exists to judge releases; create one first",
         )
         .into(),

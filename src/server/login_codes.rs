@@ -73,7 +73,7 @@ async fn create(
         .await
         .map_err(|e| match e {
             Error::InvalidTtl => {
-                api::error(api::codes::INVALID_TTL, "ttl_minutes must be 1 to 10080").into()
+                api::error(crate::codes::INVALID_TTL, "ttl_minutes must be 1 to 10080").into()
             }
             Error::Users(users::Error::NotFound) => {
                 api::not_found("user", &user_id, "user not found").into()
@@ -101,7 +101,7 @@ async fn redeem(State(ctx): State<Ctx>, request: Request) -> Result<Response, Fa
         Error::Invalid => {
             tracing::info!("login code refused");
             api::error(
-                api::codes::INVALID_LOGIN_CODE,
+                crate::codes::INVALID_LOGIN_CODE,
                 "invalid, used or expired login code",
             )
             .into()

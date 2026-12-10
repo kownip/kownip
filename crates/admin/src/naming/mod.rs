@@ -168,7 +168,7 @@ fn check(config: &Config) -> Result<(), Failure> {
         .map(|v| serde_json::json!({ "field": v.field, "message": v.message }))
         .collect();
     Err(
-        api::bad_request(api::codes::INVALID_NAMING, violations[0].message.clone())
+        api::bad_request(crate::codes::INVALID_NAMING, violations[0].message.clone())
             .with_details(serde_json::json!({ "violations": list }))
             .into(),
     )
@@ -666,7 +666,7 @@ async fn rename(
     if let Some(busy) = &h.busy {
         if busy.busy(&id).await {
             return Err(api::conflict(
-                api::codes::LIBRARY_BUSY,
+                moss_catalog::codes::LIBRARY_BUSY,
                 "a scan or metadata refresh is queued, running or paused",
             )
             .into());
@@ -674,7 +674,7 @@ async fn rename(
     }
     if !can_delete_files(&library.root_path) {
         return Err(api::error(
-            api::codes::FILES_NOT_WRITABLE,
+            moss_catalog::codes::FILES_NOT_WRITABLE,
             "the server cannot write to the library's folder, so it cannot rename its files",
         )
         .into());

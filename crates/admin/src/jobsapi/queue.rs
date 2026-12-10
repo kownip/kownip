@@ -106,7 +106,7 @@ impl Handler {
                 api::Invalid::new("level", api::Expected::OneOf, api::Got::Unknown)
                     .allowed(["debug", "info", "warn", "error"])
                     .error(
-                        api::codes::INVALID_LEVEL,
+                        crate::codes::INVALID_LEVEL,
                         "level must be debug, info, warn or error",
                     )
                     .into(),
@@ -170,11 +170,11 @@ pub(super) async fn retry_task(
             return Err(api::not_found("task", &id, "task not found").into())
         }
         Err(tasks::Error::NotFailed) => {
-            return Err(api::conflict(api::codes::NOT_FAILED, "task is not failed").into())
+            return Err(api::conflict(crate::codes::NOT_FAILED, "task is not failed").into())
         }
         Err(tasks::Error::JobInactive) => {
             return Err(api::conflict(
-                api::codes::JOB_INACTIVE,
+                crate::codes::JOB_INACTIVE,
                 "the task's job was canceled or failed",
             )
             .into())

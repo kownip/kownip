@@ -62,7 +62,7 @@ impl Shape {
 }
 
 fn fail(field: String, expected: Expected, got: Got, message: String) -> api::Error {
-    Invalid::new(field, expected, got).error(api::codes::INVALID_PREFERENCE, message)
+    Invalid::new(field, expected, got).error(crate::codes::INVALID_PREFERENCE, message)
 }
 
 fn join(path: &str, name: &str) -> String {
@@ -113,7 +113,7 @@ fn top(map: &Map<String, Value>, fields: &[&str]) -> Check {
         return Err(
             Invalid::new("value.version", Expected::Integer, Got::OutOfRange)
                 .range(1, 1)
-                .error(api::codes::INVALID_PREFERENCE, "version must be 1"),
+                .error(crate::codes::INVALID_PREFERENCE, "version must be 1"),
         );
     }
     Ok(())
@@ -135,7 +135,7 @@ fn one_of(
     Err(Invalid::new(field.clone(), Expected::OneOf, Got::Unknown)
         .allowed(allowed.iter().copied())
         .error(
-            api::codes::INVALID_PREFERENCE,
+            crate::codes::INVALID_PREFERENCE,
             format!("{field} is not one of its allowed values"),
         ))
 }
@@ -164,7 +164,7 @@ fn number(map: &Map<String, Value>, path: &str, name: &str, min: f64, max: f64) 
     let Some(n) = value.as_f64().filter(|n| n.is_finite()) else {
         return Err(
             Invalid::new(field.clone(), Expected::Integer, Got::NotANumber).error(
-                api::codes::INVALID_PREFERENCE,
+                crate::codes::INVALID_PREFERENCE,
                 format!("{field} must be a number"),
             ),
         );
@@ -174,7 +174,7 @@ fn number(map: &Map<String, Value>, path: &str, name: &str, min: f64, max: f64) 
             Invalid::new(field.clone(), Expected::Integer, Got::OutOfRange)
                 .range(min as i64, max as i64)
                 .error(
-                    api::codes::INVALID_PREFERENCE,
+                    crate::codes::INVALID_PREFERENCE,
                     format!("{field} must be from {min} to {max}"),
                 ),
         );
@@ -194,13 +194,13 @@ fn whole(map: &Map<String, Value>, path: &str, name: &str, min: i64, max: i64) -
             Invalid::new(field.clone(), Expected::Integer, Got::OutOfRange)
                 .range(min, max)
                 .error(
-                    api::codes::INVALID_PREFERENCE,
+                    crate::codes::INVALID_PREFERENCE,
                     format!("{field} must be from {min} to {max}"),
                 ),
         ),
         None => Err(
             Invalid::new(field.clone(), Expected::Integer, Got::NotANumber).error(
-                api::codes::INVALID_PREFERENCE,
+                crate::codes::INVALID_PREFERENCE,
                 format!("{field} must be a whole number"),
             ),
         ),
@@ -223,7 +223,7 @@ fn text(
     let Some(s) = value.as_str() else {
         return Err(
             Invalid::new(field.clone(), Expected::String, Got::Invalid).error(
-                api::codes::INVALID_PREFERENCE,
+                crate::codes::INVALID_PREFERENCE,
                 format!("{field} must be text"),
             ),
         );
@@ -232,7 +232,7 @@ fn text(
         return Err(Invalid::new(field.clone(), Expected::String, Got::TooLong)
             .range(1, max)
             .error(
-                api::codes::INVALID_PREFERENCE,
+                crate::codes::INVALID_PREFERENCE,
                 format!("{field} is longer than {max} characters"),
             ));
     }
@@ -240,7 +240,7 @@ fn text(
         return Err(Invalid::new(field.clone(), Expected::String, Got::Invalid)
             .range(1, max)
             .error(
-                api::codes::INVALID_PREFERENCE,
+                crate::codes::INVALID_PREFERENCE,
                 format!("{field} must be {what}"),
             ));
     }
@@ -449,7 +449,7 @@ fn list<'a>(
         return Err(Invalid::new(path.to_string(), Expected::List, Got::TooLong)
             .max(max)
             .error(
-                api::codes::INVALID_PREFERENCE,
+                crate::codes::INVALID_PREFERENCE,
                 format!("{path} has more than {max} items"),
             ));
     }
@@ -483,7 +483,7 @@ fn recent_searches(map: &Map<String, Value>) -> Check {
             return Err(Invalid::new(field.clone(), Expected::String, Got::TooLong)
                 .range(1, MAX_QUERY_CHARS)
                 .error(
-                    api::codes::INVALID_PREFERENCE,
+                    crate::codes::INVALID_PREFERENCE,
                     format!("{field} is longer than {MAX_QUERY_CHARS} characters"),
                 ));
         }
@@ -512,7 +512,7 @@ fn admin_portal(map: &Map<String, Value>) -> Check {
         Invalid::new("refreshSeconds", Expected::OneOf, Got::Unknown)
             .allowed(["0", "5", "15", "60"])
             .error(
-                api::codes::INVALID_PREFERENCE,
+                crate::codes::INVALID_PREFERENCE,
                 "refreshSeconds must be 0, 5, 15 or 60",
             ),
     )

@@ -154,7 +154,7 @@ async fn put(
         return Err(
             api::Invalid::new(field, api::Expected::Integer, api::Got::Missing)
                 .error(
-                    api::codes::INVALID_POSITION,
+                    moss_catalog::codes::INVALID_POSITION,
                     "position_ms and duration_ms are required",
                 )
                 .into(),
@@ -171,7 +171,7 @@ async fn put(
         };
         return Err(invalid
             .error(
-                api::codes::INVALID_POSITION,
+                moss_catalog::codes::INVALID_POSITION,
                 "duration_ms must be positive and position_ms must be between 0 and duration_ms",
             )
             .into());
@@ -186,7 +186,7 @@ async fn put(
             .map_err(catalog_internal)?;
         if !ok {
             return Err(api::error(
-                api::codes::FILE_NOT_FOUND,
+                crate::codes::FILE_NOT_FOUND,
                 format!("file {:?} not found for item {id:?}", body.file_id),
             )
             .into());
@@ -262,7 +262,7 @@ async fn get(
         Ok(stored) => stored,
         Err(Error::NotFound) => {
             return Err(api::error(
-                api::codes::NO_PROGRESS,
+                crate::codes::NO_PROGRESS,
                 format!("no progress stored for item {id:?}"),
             )
             .into())
@@ -321,7 +321,7 @@ struct ProgressError(String);
 
 fn internal(error: Error) -> Failure {
     match error {
-        Error::NotFound => api::error(api::codes::NO_PROGRESS, "no progress stored").into(),
+        Error::NotFound => api::error(crate::codes::NO_PROGRESS, "no progress stored").into(),
         Error::Db(e) => Failure::internal(ProgressError(e.to_string())),
     }
 }

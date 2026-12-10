@@ -256,7 +256,7 @@ impl Service {
         if patch.is_empty() {
             return Err(Failure::Api(
                 api::bad_request(
-                    api::codes::INVALID_SETTING,
+                    crate::codes::INVALID_SETTING,
                     "at least one setting is required",
                 )
                 .with_details(serde_json::json!({ "keys": Vec::<String>::new() })),
@@ -274,7 +274,7 @@ impl Service {
             if *key != setting.key {
                 return Err(Failure::Api(
                     api::bad_request(
-                        api::codes::DOTTED_SETTING_NAME,
+                        crate::codes::DOTTED_SETTING_NAME,
                         format!("name the setting {}, not {key}", setting.key),
                     )
                     .with_details(serde_json::json!({ "key": key, "use": setting.key })),
@@ -530,7 +530,7 @@ pub const PUBLIC_URL_KEY: &str = "KOWNIP_SERVER_PUBLIC_URL";
 fn not_writable(key: &str) -> Failure {
     Failure::Api(
         api::bad_request(
-            api::codes::INVALID_SETTING,
+            crate::codes::INVALID_SETTING,
             format!("{key} is not a writable setting"),
         )
         .with_details(serde_json::json!({ "key": key })),
@@ -591,7 +591,7 @@ fn parse_change(setting: &Setting, raw: &RawValue) -> Result<Change, Failure> {
 }
 
 pub(crate) fn invalid_value(key: &str, reason: &str) -> api::Error {
-    api::bad_request(api::codes::INVALID_VALUE, format!("{key}: {reason}"))
+    api::bad_request(crate::codes::INVALID_VALUE, format!("{key}: {reason}"))
         .with_details(serde_json::json!({ "key": key, "reason": reason }))
 }
 

@@ -1340,7 +1340,7 @@ async fn same_origin(State(state): State<SameOrigin>, request: Request, next: Ne
     }
     api::write_error(
         api::error(
-            api::codes::FORBIDDEN_ORIGIN,
+            moss_playback::codes::FORBIDDEN_ORIGIN,
             "the request came from a page of another site",
         )
         .into(),
@@ -1417,7 +1417,7 @@ async fn health(State(db): State<Db>) -> Result<Response, Failure> {
             if let Ok(Err(e)) = &other {
                 tracing::error!(error = %e, "health check: database");
             }
-            Err(api::error(api::codes::UNHEALTHY, "database unavailable").into())
+            Err(api::error(crate::codes::UNHEALTHY, "database unavailable").into())
         }
     }
 }
@@ -1691,7 +1691,7 @@ async fn login(
 ) -> Result<Response, Failure> {
     if !signin.password_allowed() {
         return Err(api::error(
-            api::codes::PASSWORD_SIGNIN_OFF,
+            crate::codes::PASSWORD_SIGNIN_OFF,
             "password sign-in is off; sign in with a passkey",
         )
         .into());
@@ -1707,7 +1707,7 @@ async fn login(
                 auth::too_many_attempts(wait, "too many failed sign-in attempts; try again later")
             }
             auth::Error::Users(users::Error::InvalidCredentials) => api::error(
-                api::codes::INVALID_CREDENTIALS,
+                crate::codes::INVALID_CREDENTIALS,
                 "invalid username or password",
             )
             .into(),
@@ -1758,13 +1758,16 @@ async fn password(
             }
             auth::Error::Users(users::Error::NotFound) => identity::sign_in_required(),
             auth::Error::Users(users::Error::InvalidCredentials) => api::error(
-                api::codes::INVALID_CREDENTIALS,
+                crate::codes::INVALID_CREDENTIALS,
                 "the current password is wrong",
             )
             .into(),
-            auth::Error::Users(e @ users::Error::InvalidPassword(_)) => {
-                invalid_string("new_password", api::codes::INVALID_PASSWORD, e.to_string()).into()
-            }
+            auth::Error::Users(e @ users::Error::InvalidPassword(_)) => invalid_string(
+                "new_password",
+                crate::codes::INVALID_PASSWORD,
+                e.to_string(),
+            )
+            .into(),
             e => Failure::internal(e),
         })?;
     Ok(auth::no_content())
@@ -1941,15 +1944,15 @@ async fn setup(
         .await
         .map_err(|e| match e {
             auth::Error::AlreadySetUp => api::conflict(
-                api::codes::ALREADY_SET_UP,
+                crate::codes::ALREADY_SET_UP,
                 "an administrator already exists",
             )
             .into(),
             auth::Error::Users(e @ users::Error::InvalidUsername(_)) => {
-                invalid_string("username", api::codes::INVALID_USERNAME, e.to_string()).into()
+                invalid_string("username", crate::codes::INVALID_USERNAME, e.to_string()).into()
             }
             auth::Error::Users(e @ users::Error::InvalidPassword(_)) => {
-                invalid_string("password", api::codes::INVALID_PASSWORD, e.to_string()).into()
+                invalid_string("password", crate::codes::INVALID_PASSWORD, e.to_string()).into()
             }
             e => Failure::internal(e),
         })?;

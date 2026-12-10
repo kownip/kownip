@@ -593,7 +593,7 @@ pub async fn library_moving(tasks: &TaskStore, library_id: &str) -> bool {
 
 fn invalid(field: &'static str, got: Got, message: impl Into<String>) -> Failure {
     Invalid::new(field, Expected::String, got)
-        .error(api::codes::INVALID_REQUEST, message)
+        .error(moss_acquisition::codes::INVALID_REQUEST, message)
         .into()
 }
 
@@ -732,7 +732,7 @@ impl Handler {
             };
             if busy || library_moving(sched.store(), library).await {
                 return Err(api::conflict(
-                    api::codes::LIBRARY_BUSY,
+                    moss_catalog::codes::LIBRARY_BUSY,
                     "a scan, metadata refresh or another move holds the library; try again when it ends",
                 )
                 .into());
@@ -742,7 +742,7 @@ impl Handler {
             && (!can_delete_files(&from_lib.root_path) || !can_delete_files(&to_lib.root_path))
         {
             return Err(api::error(
-                api::codes::FILES_NOT_WRITABLE,
+                moss_catalog::codes::FILES_NOT_WRITABLE,
                 "the server cannot write to a library folder, so it cannot move the title's files",
             )
             .into());
@@ -834,7 +834,7 @@ impl Handler {
                 "the new folder leads out of the library folder",
             )),
             Disk::Taken => Err(api::conflict(
-                api::codes::FOLDER_TAKEN,
+                moss_acquisition::codes::FOLDER_TAKEN,
                 "the new folder already holds files that are not this title's",
             )
             .with_details(serde_json::json!({ "path": folder }))

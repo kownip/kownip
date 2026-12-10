@@ -13,5 +13,6 @@
 #![deny(unsafe_code)]
 
 pub mod app;
+pub mod codes;
 pub mod server;
 pub mod tls;

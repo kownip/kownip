@@ -71,7 +71,7 @@ const MAX_FORMAT_NAME: usize = 200;
 pub(crate) fn grab_failure(e: GrabError, protocol: Protocol) -> Failure {
     match e {
         GrabError::NoClient(p) => api::conflict(
-            api::codes::NO_DOWNLOAD_CLIENT,
+            crate::codes::NO_DOWNLOAD_CLIENT,
             format!(
                 "no enabled download client takes {} releases",
                 protocol_key(p)
@@ -80,7 +80,7 @@ pub(crate) fn grab_failure(e: GrabError, protocol: Protocol) -> Failure {
         .with_details(json!({ "protocol": protocol_key(p) }))
         .into(),
         GrabError::NoTaggedClient(p) => api::conflict(
-            api::codes::NO_DOWNLOAD_CLIENT,
+            crate::codes::NO_DOWNLOAD_CLIENT,
             format!(
                 "no enabled download client for {} releases matches the title's tags",
                 protocol_key(p)
@@ -89,24 +89,24 @@ pub(crate) fn grab_failure(e: GrabError, protocol: Protocol) -> Failure {
         .with_details(json!({ "protocol": protocol_key(p), "reason": "tags" }))
         .into(),
         e @ GrabError::Limited { until, .. } => {
-            api::conflict(api::codes::INDEXER_LIMIT_REACHED, e.to_string())
+            api::conflict(crate::codes::INDEXER_LIMIT_REACHED, e.to_string())
                 .with_details(json!({ "until": until }))
                 .into()
         }
         e @ GrabError::PinnedClient(_) => {
-            api::conflict(api::codes::NO_DOWNLOAD_CLIENT, e.to_string())
+            api::conflict(crate::codes::NO_DOWNLOAD_CLIENT, e.to_string())
                 .with_details(
                     json!({ "protocol": protocol_key(protocol), "reason": "indexer_client" }),
                 )
                 .into()
         }
         GrabError::BadRelease(m) => invalid("download_url", Got::Invalid, &m),
-        e @ GrabError::Fetch(_) => api::Error::new(api::codes::INDEXER_ERROR, e.to_string())
+        e @ GrabError::Fetch(_) => api::Error::new(crate::codes::INDEXER_ERROR, e.to_string())
             .with_details(json!({ "reason": "fetch" }))
             .into(),
         GrabError::Client(e) => {
             let problem = client_problem(&e);
-            api::Error::new(api::codes::DOWNLOAD_CLIENT_ERROR, problem.message.clone())
+            api::Error::new(crate::codes::DOWNLOAD_CLIENT_ERROR, problem.message.clone())
                 .with_details(json!({ "reason": problem.code }))
                 .into()
         }
@@ -115,7 +115,7 @@ pub(crate) fn grab_failure(e: GrabError, protocol: Protocol) -> Failure {
                 unreachable!()
             };
             api::conflict(
-                api::codes::GRAB_EXISTS,
+                crate::codes::GRAB_EXISTS,
                 "the release is already being downloaded",
             )
             .with_details(json!({ "grab_id": grab_id }))
@@ -181,7 +181,7 @@ pub(crate) fn grab_view(g: &GrabRecord) -> GrabView<'_> {
 
 fn invalid(field: &'static str, got: Got, message: &str) -> Failure {
     Invalid::new(field, Expected::String, got)
-        .error(api::codes::INVALID_GRAB, message)
+        .error(crate::codes::INVALID_GRAB, message)
         .into()
 }
 
@@ -214,7 +214,7 @@ impl GrabBody {
                 return Err(Invalid::new("protocol", Expected::OneOf, got)
                     .allowed(["usenet", "torrent"])
                     .error(
-                        api::codes::INVALID_GRAB,
+                        crate::codes::INVALID_GRAB,
                         "protocol must be usenet or torrent",
                     )
                     .into());
@@ -256,7 +256,7 @@ impl GrabBody {
                 let target: Target = serde_json::from_value(raw).map_err(|e| {
                     Failure::from(
                         Invalid::new("target", Expected::Object, Got::Invalid).error(
-                            api::codes::INVALID_GRAB,
+                            crate::codes::INVALID_GRAB,
                             format!("target is not valid: {e}"),
                         ),
                     )
@@ -271,7 +271,7 @@ impl GrabBody {
             return Err(Invalid::new("custom_formats", Expected::List, Got::TooLong)
                 .max(MAX_FORMATS)
                 .error(
-                    api::codes::INVALID_GRAB,
+                    crate::codes::INVALID_GRAB,
                     format!("custom_formats has at most {MAX_FORMATS} items"),
                 )
                 .into());
@@ -302,7 +302,7 @@ impl GrabBody {
             return Err(Invalid::new("languages", Expected::List, Got::TooLong)
                 .max(MAX_LANGUAGES)
                 .error(
-                    api::codes::INVALID_GRAB,
+                    crate::codes::INVALID_GRAB,
                     format!("languages has at most {MAX_LANGUAGES} items"),
                 )
                 .into());
@@ -313,7 +313,7 @@ impl GrabBody {
                 return Err(Invalid::new("languages", Expected::OneOf, Got::Unknown)
                     .allowed(LANGUAGES.iter().copied())
                     .error(
-                        api::codes::INVALID_GRAB,
+                        crate::codes::INVALID_GRAB,
                         format!("{l:?} is not a known language"),
                     )
                     .into());

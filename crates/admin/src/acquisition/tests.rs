@@ -2588,7 +2588,7 @@ async fn usenet_client_fast_start_settings() {
 fn fast_start_budget_is_bounded_by_the_data_volume() {
     use moss_acquisition::clients::model::{check_fast_start, FastStartInput};
     use moss_download::fast_start::GB;
-    const CODE: ErrorCode = api::codes::INVALID_DOWNLOAD_CLIENT;
+    const CODE: ErrorCode = moss_acquisition::codes::INVALID_DOWNLOAD_CLIENT;
     let budget = |bytes: i64, ceiling: Option<u64>| {
         let input = FastStartInput {
             fast_start_bytes: Some(bytes),

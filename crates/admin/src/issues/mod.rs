@@ -426,20 +426,23 @@ impl Service {
             .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_' | b'.' | b':'));
         if request_id.is_empty() {
             return Err(Invalid::new("request_id", Expected::String, Got::Missing)
-                .error(api::codes::INVALID_ID, "request_id is required")
+                .error(moss_catalog::codes::INVALID_ID, "request_id is required")
                 .into());
         }
         if request_id.len() > MAX_ID || !plain {
             return Err(Invalid::new("request_id", Expected::String, Got::Invalid)
                 .max(MAX_ID)
-                .error(api::codes::INVALID_ID, "request_id is not a valid id")
+                .error(
+                    moss_catalog::codes::INVALID_ID,
+                    "request_id is not a valid id",
+                )
                 .into());
         }
         let note = body.note.unwrap_or_default().trim().to_string();
         if note.chars().count() > MAX_NOTE_CHARS {
             return Err(Invalid::new("note", Expected::String, Got::TooLong)
                 .max(MAX_NOTE_CHARS)
-                .error(api::codes::INVALID_NOTE, "note is too long")
+                .error(crate::codes::INVALID_NOTE, "note is too long")
                 .into());
         }
         let client = body.client.unwrap_or_default();
@@ -455,7 +458,7 @@ impl Service {
             {
                 return Err(Invalid::new(field, Expected::String, Got::TooLong)
                     .max(MAX_CLIENT_CHARS)
-                    .error(api::codes::INVALID_CLIENT, format!("{field} is too long"))
+                    .error(crate::codes::INVALID_CLIENT, format!("{field} is too long"))
                     .into());
             }
         }
@@ -528,7 +531,7 @@ impl Service {
                 .await?;
             if self.store.count(None).await? >= MAX_ISSUES {
                 return Err(api::error(
-                    api::codes::ISSUES_FULL,
+                    crate::codes::ISSUES_FULL,
                     "the issue list is full; an admin must resolve or delete issues first",
                 )
                 .into());

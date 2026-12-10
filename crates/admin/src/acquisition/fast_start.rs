@@ -46,7 +46,7 @@ impl Handler {
         ))?;
         if stored.settings.client_kind() != ClientKind::BuiltinUsenet {
             return Err(api::conflict(
-                api::codes::NOT_USENET_CLIENT,
+                crate::codes::NOT_USENET_CLIENT,
                 "fast start is only for the built-in Usenet client",
             )
             .into());

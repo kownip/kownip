@@ -271,7 +271,7 @@ fn parse_page(raw: &str) -> R<PageParams> {
                     )
                     .range(1, MAX_MIN_ITEMS)
                     .error(
-                        api::codes::INVALID_MIN_ITEMS,
+                        crate::codes::INVALID_MIN_ITEMS,
                         format!("min_items must be between 1 and {MAX_MIN_ITEMS}"),
                     )
                     .into())

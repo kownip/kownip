@@ -53,7 +53,7 @@ pub fn parse_query(values: &Query) -> Result<StepQuery, Failure> {
                         api::Invalid::new("step", api::Expected::OneOf, api::Got::Unknown)
                             .allowed(["10s", "30s", "1m", "5m"])
                             .error(
-                                api::codes::INVALID_STEP,
+                                crate::codes::INVALID_STEP,
                                 "step must be one of 10s, 30s, 1m, 5m",
                             ),
                     ))
@@ -71,7 +71,7 @@ pub fn parse_query(values: &Query) -> Result<StepQuery, Failure> {
                     return Err(Failure::Api(
                         api::Invalid::new("window", api::Expected::Duration, api::Got::Invalid)
                             .error(
-                                api::codes::INVALID_WINDOW,
+                                crate::codes::INVALID_WINDOW,
                                 "window must be a positive duration such as 1h",
                             ),
                     ))

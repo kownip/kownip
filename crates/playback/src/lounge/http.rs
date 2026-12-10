@@ -307,15 +307,15 @@ async fn create(
         .await
         .map_err(|e| match e {
             CreateError::UserInRoom => Failure::Api(api::conflict(
-                api::codes::USER_IN_ROOM,
+                crate::codes::USER_IN_ROOM,
                 "you are already in a lounge room",
             )),
             CreateError::NoFile => Failure::Api(api::error(
-                api::codes::NO_FILE,
+                crate::codes::NO_FILE,
                 "the item has no playable file",
             )),
             CreateError::BadName(why) => Failure::Api(api::error(
-                api::codes::BAD_NAME,
+                crate::codes::BAD_NAME,
                 format!("bad room name: {why}"),
             )),
             CreateError::Store(e) => Failure::internal(e),

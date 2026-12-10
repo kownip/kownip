@@ -212,7 +212,7 @@ impl Handler {
             return Err(
                 api::Invalid::new("root_path", api::Expected::AbsolutePath, got)
                     .error(
-                        api::codes::INVALID_ROOT_PATH,
+                        crate::codes::INVALID_ROOT_PATH,
                         "root_path must be an absolute path",
                     )
                     .into(),
@@ -228,7 +228,7 @@ impl Handler {
                     api::Got::Invalid,
                 )
                 .error(
-                    api::codes::INVALID_ROOT_PATH,
+                    crate::codes::INVALID_ROOT_PATH,
                     "root_path is not an existing directory",
                 )
                 .into())
@@ -244,7 +244,7 @@ impl Handler {
             if library.root_path == root {
                 return Err(Failure::Api(
                     api::conflict(
-                        api::codes::LIBRARY_EXISTS,
+                        crate::codes::LIBRARY_EXISTS,
                         format!("library {:?} already uses this root_path", library.name),
                     )
                     .with_details(serde_json::json!({"library_id": library.id})),
@@ -277,7 +277,7 @@ impl Handler {
                 return Err(api::not_found(name, id, format!("{name} not found")).into())
             }
             Err(RemoveError::NotWritable) => return Err(api::error(
-                api::codes::FILES_NOT_WRITABLE,
+                crate::codes::FILES_NOT_WRITABLE,
                 "the server cannot write to the library's folder, so it cannot delete its files",
             )
             .into()),
@@ -288,7 +288,7 @@ impl Handler {
                     .map(|f| serde_json::json!({ "path": f.path, "reason": f.reason }))
                     .collect();
                 return Err(api::error(
-                    api::codes::FILES_NOT_DELETED,
+                    crate::codes::FILES_NOT_DELETED,
                     format!(
                         "{} of the {name}'s paths could not be deleted; the {name} is kept",
                         failed.len()
@@ -417,7 +417,7 @@ async fn patch(
                     "lounge_sharing",
                 ])
                 .error(
-                    api::codes::EMPTY_PATCH,
+                    crate::codes::EMPTY_PATCH,
                     "patch must set name, scan_schedule, auto_metadata or lounge_sharing",
                 )
                 .into(),
@@ -483,14 +483,14 @@ async fn delete(
     let delete_files = query_has_true(request.uri().query().unwrap_or(""), "delete_files");
     if delete_files && !safe_root(&library.root_path) {
         return Err(api::error(
-            api::codes::UNSAFE_ROOT,
+            crate::codes::UNSAFE_ROOT,
             "files are only deleted from a folder at least one level below the top of the disk",
         )
         .into());
     }
     if delete_files && !can_delete_files(&library.root_path) {
         return Err(api::error(
-            api::codes::FILES_NOT_WRITABLE,
+            crate::codes::FILES_NOT_WRITABLE,
             "the server cannot write to the library's folder, so it cannot delete its files",
         )
         .into());
@@ -498,7 +498,7 @@ async fn delete(
     if let Some(busy) = &h.busy {
         if busy.busy(&id).await {
             return Err(api::conflict(
-                api::codes::LIBRARY_BUSY,
+                crate::codes::LIBRARY_BUSY,
                 "a scan or metadata refresh is queued, running or paused",
             )
             .into());
@@ -571,7 +571,7 @@ fn bool_param(query: &api::Query, name: &'static str, default: bool) -> R<bool> 
 fn resolve_schedule(text: Option<&str>, seconds: Option<i64>) -> R<Option<Schedule>> {
     if let Some(text) = text {
         return Schedule::parse(text, true).map(Some).map_err(|message| {
-            api::bad_request(api::codes::INVALID_SCAN_SCHEDULE, message).into()
+            api::bad_request(crate::codes::INVALID_SCAN_SCHEDULE, message).into()
         });
     }
     let Some(seconds) = seconds else {
@@ -588,7 +588,7 @@ fn resolve_schedule(text: Option<&str>, seconds: Option<i64>) -> R<Option<Schedu
         api::Invalid::new("scan_interval_s", api::Expected::Integer, api::Got::OutOfRange)
             .range(MIN_SCAN_INTERVAL_S, MAX_SCAN_INTERVAL_S)
             .error(
-                api::codes::INVALID_SCAN_INTERVAL,
+                crate::codes::INVALID_SCAN_INTERVAL,
                 format!(
                     "scan_interval_s must be 0 (manual scans) or between {MIN_SCAN_INTERVAL_S} and {MAX_SCAN_INTERVAL_S} seconds"
                 ),
@@ -1007,7 +1007,7 @@ async fn import_preview(State(h): State<Arc<Handler>>, request: Request) -> R<Re
     if p.is_empty() {
         return Err(
             api::Invalid::new("path", api::Expected::AbsolutePath, api::Got::Missing)
-                .error(api::codes::INVALID_PATH, "path is required")
+                .error(crate::codes::INVALID_PATH, "path is required")
                 .into(),
         );
     }
@@ -1123,7 +1123,7 @@ async fn import_libraries(State(h): State<Arc<Handler>>, request: Request) -> R<
         return Err(api::Invalid::new("items", api::Expected::List, got)
             .range(1, MAX_IMPORT_ITEMS)
             .error(
-                api::codes::INVALID_ITEMS,
+                crate::codes::INVALID_ITEMS,
                 format!("items must hold 1 to {MAX_IMPORT_ITEMS} folders"),
             )
             .into());
@@ -1171,7 +1171,7 @@ async fn import_libraries(State(h): State<Arc<Handler>>, request: Request) -> R<
                     }
                 };
                 let _ = internal;
-                result.status = if code == api::codes::LIBRARY_EXISTS.as_str() {
+                result.status = if code == crate::codes::LIBRARY_EXISTS.as_str() {
                     IMPORT_EXISTS.to_string()
                 } else {
                     IMPORT_FAILED.to_string()

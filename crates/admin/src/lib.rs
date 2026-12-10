@@ -7,6 +7,7 @@ mod admin_tests;
 pub mod accessadmin;
 pub mod acquisition;
 pub mod adminsearch;
+pub mod codes;
 pub mod dashboard;
 pub mod diagnostics;
 pub mod hardware;

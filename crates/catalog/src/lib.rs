@@ -4,6 +4,7 @@
 #![deny(unsafe_code)]
 
 pub mod browse;
+pub mod codes;
 pub mod collections;
 pub mod file_quality;
 pub mod folderimport;

@@ -604,7 +604,7 @@ async fn get_row(
                 api::Invalid::new("sort", api::Expected::OneOf, api::Got::Unknown)
                     .allowed([template.sort.as_str()])
                     .error(
-                        api::codes::INVALID_SORT,
+                        crate::codes::INVALID_SORT,
                         format!(
                             "row {} is sorted by {}",
                             template.id,
@@ -949,7 +949,7 @@ async fn get_season(
     let Ok(number) = number.parse::<i64>() else {
         return Err(
             api::Invalid::new("number", api::Expected::Integer, api::Got::NotANumber)
-                .error(api::codes::INVALID_SEASON, "season must be a number")
+                .error(crate::codes::INVALID_SEASON, "season must be a number")
                 .into(),
         );
     };
@@ -1045,7 +1045,7 @@ async fn list_series_episodes(
         None | Some("") => None,
         Some(raw) => Some(raw.parse::<i64>().map_err(|_| -> Failure {
             api::Invalid::new("season", api::Expected::Integer, api::Got::NotANumber)
-                .error(api::codes::INVALID_SEASON, "season must be a number")
+                .error(crate::codes::INVALID_SEASON, "season must be a number")
                 .into()
         })?),
     };
@@ -1411,7 +1411,7 @@ async fn create_shortcut(
         .map_err(Failure::internal)?;
     if existing.len() >= MAX_SHORTCUTS {
         return Err(api::bad_request(
-            api::codes::TOO_MANY_SHORTCUTS,
+            crate::codes::TOO_MANY_SHORTCUTS,
             format!("a user may keep at most {MAX_SHORTCUTS} shortcuts"),
         )
         .into());
@@ -1447,7 +1447,7 @@ async fn patch_shortcut(
             return Err(
                 api::Invalid::new("id", api::Expected::PathId, api::Got::Mismatch)
                     .error(
-                        api::codes::INVALID_ID,
+                        crate::codes::INVALID_ID,
                         "the id in the body must match the path",
                     )
                     .into(),
@@ -2231,7 +2231,7 @@ fn parse_list_query(raw: &str, default_sort: TitleSort) -> R<ListQuery> {
                         "title",
                     ])
                     .error(
-                        api::codes::INVALID_SORT,
+                        crate::codes::INVALID_SORT,
                         "sort must be added_desc, release_desc, rating_desc, \
                          episode_added_desc, episode_aired_desc or title",
                     )
@@ -2320,7 +2320,7 @@ fn parse_title_filter(raw: &str) -> R<TitleFilter> {
             api::Invalid::new("library_id", api::Expected::List, api::Got::TooLong)
                 .max(MAX_LIBRARY_FILTER)
                 .error(
-                    api::codes::INVALID_LIBRARY_ID,
+                    crate::codes::INVALID_LIBRARY_ID,
                     format!("at most {MAX_LIBRARY_FILTER} library_id values"),
                 )
                 .into(),
@@ -2331,7 +2331,7 @@ fn parse_title_filter(raw: &str) -> R<TitleFilter> {
             return Err(
                 api::Invalid::new("library_id", api::Expected::String, api::Got::Missing)
                     .error(
-                        api::codes::INVALID_LIBRARY_ID,
+                        crate::codes::INVALID_LIBRARY_ID,
                         "library_id must not be empty",
                     )
                     .into(),
@@ -2362,18 +2362,18 @@ fn parse_title_filter(raw: &str) -> R<TitleFilter> {
                         api::Got::of_integer(raw_year),
                     )
                     .range(1, 9999)
-                    .error(api::codes::INVALID_YEAR, "year must be a four-digit year")
+                    .error(crate::codes::INVALID_YEAR, "year must be a four-digit year")
                     .into())
                 }
             }
         }
     }
     for (name, code, value) in [
-        ("tag", api::codes::INVALID_TAG, query.get("tag")),
-        ("genre", api::codes::INVALID_GENRE, query.get("genre")),
+        ("tag", crate::codes::INVALID_TAG, query.get("tag")),
+        ("genre", crate::codes::INVALID_GENRE, query.get("genre")),
         (
             "collection_id",
-            api::codes::INVALID_COLLECTION_ID,
+            crate::codes::INVALID_COLLECTION_ID,
             query.get("collection_id"),
         ),
     ] {
@@ -2540,7 +2540,7 @@ fn check_shortcut(
             )
             .range(0, MAX_POSITION)
             .error(
-                api::codes::INVALID_POSITION,
+                crate::codes::INVALID_POSITION,
                 format!("position must be between 0 and {MAX_POSITION}"),
             )
             .into());

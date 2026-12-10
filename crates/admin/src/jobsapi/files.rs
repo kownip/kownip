@@ -104,7 +104,7 @@ pub(super) async fn library_files(
             api::Invalid::new("state", api::Expected::OneOf, api::Got::Unknown)
                 .allowed(["unprobed", "failed"])
                 .error(
-                    api::codes::INVALID_STATE,
+                    moss_acquisition::codes::INVALID_STATE,
                     "state must be unprobed or failed",
                 )
                 .into(),

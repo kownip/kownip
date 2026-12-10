@@ -4,6 +4,7 @@
 
 pub mod activity;
 pub mod admission;
+pub mod codes;
 pub mod lounge;
 pub mod mediabytes;
 pub mod progress;

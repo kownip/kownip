@@ -180,7 +180,7 @@ async fn run(
             Err(api::not_found("schedule", &id, "no schedule has this id").into())
         }
         Err(RunError::NotRunnable) => {
-            Err(api::conflict(api::codes::NOT_RUNNABLE, "this schedule starts no job").into())
+            Err(api::conflict(crate::codes::NOT_RUNNABLE, "this schedule starts no job").into())
         }
         Err(RunError::Off(code, message)) => Err(api::conflict(code, message).into()),
         Err(RunError::Failed(e)) => Err(Failure::internal(RunFailed(e))),
@@ -197,7 +197,7 @@ async fn check(State(h): State<Arc<Handler>>, request: Request) -> Result<Respon
     use moss_platform::schedule::Schedule as Plan;
     let body: CheckRequest = api::decode_json(request).await?;
     let plan = Plan::parse(&body.schedule, body.allow_manual)
-        .map_err(|message| api::bad_request(api::codes::INVALID_SCHEDULE, message))?;
+        .map_err(|message| api::bad_request(crate::codes::INVALID_SCHEDULE, message))?;
     let zone = h.registry.zone();
     let kind = match plan {
         Plan::Manual => "manual",

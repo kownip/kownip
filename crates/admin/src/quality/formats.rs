@@ -52,7 +52,7 @@ async fn read_format(request: Request) -> Result<CustomFormat, Failure> {
 fn check_format(format: &CustomFormat) -> Result<(), Failure> {
     format.validate().map_err(|e| {
         Failure::from(
-            api::bad_request(api::codes::INVALID_FORMAT, e.to_string()).with_details(
+            api::bad_request(crate::codes::INVALID_FORMAT, e.to_string()).with_details(
                 serde_json::json!({
                     "reason": e.code(),
                     "condition": e.index(),
@@ -155,7 +155,7 @@ pub(super) async fn test_release(
         return Err(api::Invalid::new("name", api::Expected::String, got)
             .range(1, MAX_NAME)
             .error(
-                api::codes::INVALID_RELEASE_NAME,
+                crate::codes::INVALID_RELEASE_NAME,
                 format!("The release name needs 1 to {MAX_NAME} bytes."),
             )
             .into());
@@ -224,7 +224,7 @@ pub(super) async fn test_release(
 pub(super) fn unknown_format(id: &str) -> Failure {
     Failure::from(
         api::bad_request(
-            api::codes::UNKNOWN_FORMAT,
+            crate::codes::UNKNOWN_FORMAT,
             "a score names a custom format that does not exist",
         )
         .with_details(serde_json::json!({ "field": "scores", "format": id })),

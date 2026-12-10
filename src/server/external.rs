@@ -252,44 +252,44 @@ pub(super) fn failure(error: Error, id: &str) -> Failure {
                 _ => api::Expected::String,
             };
             api::Invalid::new(field, expected, api::Got::Invalid)
-                .error(api::codes::INVALID_PROVIDER_FIELD, message)
+                .error(crate::codes::INVALID_PROVIDER_FIELD, message)
         }
         Error::LabelTaken => api::conflict(
-            api::codes::PROVIDER_LABEL_TAKEN,
+            crate::codes::PROVIDER_LABEL_TAKEN,
             "another sign-in provider has this label",
         ),
         Error::IssuerTaken => api::conflict(
-            api::codes::ISSUER_TAKEN,
+            crate::codes::ISSUER_TAKEN,
             "another sign-in provider uses this issuer",
         ),
         Error::IssuerHasLinks => api::conflict(
-            api::codes::ISSUER_HAS_LINKS,
+            crate::codes::ISSUER_HAS_LINKS,
             "people have linked accounts from this issuer; delete the provider and add a new one to change the issuer",
         ),
         Error::HasDependents(count) => api::conflict(
-            api::codes::PROVIDER_HAS_DEPENDENTS,
+            crate::codes::PROVIDER_HAS_DEPENDENTS,
             format!("{count} people can only sign in with this provider; retry with ?dependents=remove"),
         )
         .with_details(json!({ "count": count })),
         Error::PublicUrlRequired => api::conflict(
-            api::codes::PUBLIC_URL_REQUIRED,
+            crate::codes::PUBLIC_URL_REQUIRED,
             "set KOWNIP_SERVER_PUBLIC_URL first: a provider sends people back to it",
         ),
         Error::Unreachable(e) => api::error(
-            api::codes::SIGNIN_PROVIDER_UNREACHABLE,
+            crate::codes::SIGNIN_PROVIDER_UNREACHABLE,
             format!("the provider could not be used: {}", e.class()),
         )
         .with_details(json!({ "class": e.class() })),
         Error::LastSignInMethod => api::conflict(
-            api::codes::LAST_SIGN_IN_METHOD,
+            crate::codes::LAST_SIGN_IN_METHOD,
             "the change would leave the account with no way to sign in",
         ),
         Error::ProviderOff => api::conflict(
-            api::codes::SIGNIN_PROVIDER_OFF,
+            crate::codes::SIGNIN_PROVIDER_OFF,
             "the sign-in provider is turned off",
         ),
         Error::PublicUrlMismatch(public_url) => api::error(
-            api::codes::PUBLIC_URL_MISMATCH,
+            crate::codes::PUBLIC_URL_MISMATCH,
             format!("start the sign-in from a page on {public_url}"),
         )
         .with_details(json!({ "public_url": public_url })),
@@ -299,7 +299,7 @@ pub(super) fn failure(error: Error, id: &str) -> Failure {
         )
         .with_retry_after(ratelimit::retry_after_secs(wait)),
         Error::TooManyFlows => api::error(
-            api::codes::SIGNIN_BUSY,
+            crate::codes::SIGNIN_BUSY,
             "too many sign-ins are in progress; try again in a minute",
         ),
         other => return Failure::internal(other),
@@ -369,7 +369,10 @@ async fn delete_provider(
             return Err(
                 api::Invalid::new("dependents", api::Expected::OneOf, api::Got::Unknown)
                     .allowed(["remove"])
-                    .error(api::codes::INVALID_DEPENDENTS, "dependents must be remove")
+                    .error(
+                        moss_admin::codes::INVALID_DEPENDENTS,
+                        "dependents must be remove",
+                    )
                     .into(),
             )
         }

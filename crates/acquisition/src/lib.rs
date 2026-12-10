@@ -26,6 +26,7 @@ pub mod activity;
 pub mod blocklist;
 pub mod client_redownload;
 pub mod clients;
+pub mod codes;
 pub mod fast_start;
 pub mod fast_start_http;
 pub mod grab;

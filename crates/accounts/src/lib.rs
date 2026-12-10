@@ -4,6 +4,7 @@
 
 pub mod access;
 pub mod auth;
+pub mod codes;
 pub mod external;
 pub mod logincodes;
 pub mod oidc;

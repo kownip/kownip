@@ -161,12 +161,12 @@ async fn load_user(ctx: &Ctx, id: &str) -> Result<users::User, Failure> {
 fn failure(e: passkeys::Error, passkey_id: &str) -> Failure {
     let error = match e {
         passkeys::Error::Unavailable => api::error(
-            api::codes::PASSKEYS_UNAVAILABLE,
+            crate::codes::PASSKEYS_UNAVAILABLE,
             "passkeys are off: they need the Passkeys setting on and a public URL with a host name (https, or localhost)",
         ),
         passkeys::Error::InvalidName => invalid_string(
             "name",
-            api::codes::INVALID_PASSKEY_NAME,
+            crate::codes::INVALID_PASSKEY_NAME,
             "the passkey name must be 1 to 64 characters".to_string(),
         ),
         passkeys::Error::Busy => {
@@ -181,11 +181,11 @@ fn failure(e: passkeys::Error, passkey_id: &str) -> Failure {
         )
         .with_retry_after(ratelimit::retry_after_secs(wait)),
         passkeys::Error::Exists => api::error(
-            api::codes::PASSKEY_EXISTS,
+            crate::codes::PASSKEY_EXISTS,
             "the passkey is already registered",
         ),
         passkeys::Error::LastSignInMethod => api::error(
-            api::codes::LAST_SIGN_IN_METHOD,
+            crate::codes::LAST_SIGN_IN_METHOD,
             "the change would leave the account with no way to sign in",
         ),
         passkeys::Error::NotFound => api::not_found("passkey", passkey_id, "passkey not found"),
@@ -198,7 +198,7 @@ fn failure(e: passkeys::Error, passkey_id: &str) -> Failure {
 fn registration_failure(e: passkeys::Error) -> Failure {
     match e {
         passkeys::Error::UnknownCeremony | passkeys::Error::Rejected(_) => {
-            api::error(api::codes::PASSKEY_REJECTED, e.to_string()).into()
+            api::error(crate::codes::PASSKEY_REJECTED, e.to_string()).into()
         }
         e => failure(e, ""),
     }
@@ -212,7 +212,7 @@ fn login_failure(e: passkeys::Error) -> Failure {
         | passkeys::Error::Rejected(_)
         | passkeys::Error::Users(users::Error::NotFound) => {
             tracing::info!(reason = %e, "passkey sign-in refused");
-            api::error(api::codes::INVALID_CREDENTIALS, "passkey sign-in failed").into()
+            api::error(crate::codes::INVALID_CREDENTIALS, "passkey sign-in failed").into()
         }
         e => failure(e, ""),
     }
@@ -300,7 +300,7 @@ async fn reauthenticate(
         } => {
             if !ctx.signin.password_allowed() {
                 return Err(api::error(
-                    api::codes::PASSWORD_SIGNIN_OFF,
+                    crate::codes::PASSWORD_SIGNIN_OFF,
                     "password sign-in is off; confirm with a passkey",
                 )
                 .into());
@@ -313,7 +313,8 @@ async fn reauthenticate(
                         auth::too_many_attempts(wait, "too many failed attempts; try again later")
                     }
                     auth::Error::Users(users::Error::InvalidCredentials) => {
-                        api::error(api::codes::INVALID_CREDENTIALS, "the password is wrong").into()
+                        api::error(crate::codes::INVALID_CREDENTIALS, "the password is wrong")
+                            .into()
                     }
                     auth::Error::Users(users::Error::NotFound) => identity::sign_in_required(),
                     e => Failure::internal(e),
@@ -331,9 +332,11 @@ async fn reauthenticate(
                 .map_err(login_failure)?;
             if signed.id != user.id {
                 tracing::info!("passkey re-authentication with another user's passkey refused");
-                return Err(
-                    api::error(api::codes::INVALID_CREDENTIALS, "passkey sign-in failed").into(),
-                );
+                return Err(api::error(
+                    crate::codes::INVALID_CREDENTIALS,
+                    "passkey sign-in failed",
+                )
+                .into());
             }
             ctx.users
                 .confirm_sign_in(&session_id)

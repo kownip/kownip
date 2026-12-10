@@ -171,7 +171,7 @@ async fn report(State(h): State<Arc<Handler>>, request: Request) -> Result<Respo
     let job_id = parse_id(&query, "job")?;
     if request_id.is_none() && job_id.is_none() {
         return Err(Invalid::new("request_id", Expected::String, Got::Missing)
-            .error(api::codes::INVALID_REPORT, "pass request_id, job or both")
+            .error(crate::codes::INVALID_REPORT, "pass request_id, job or both")
             .into());
     }
     let report = h.svc.report(&Target { request_id, job_id }).await?;
@@ -238,7 +238,7 @@ pub fn parse_filter(query: &Query) -> Result<read::Filter, Failure> {
             _ => {
                 return Err(Invalid::new("level", Expected::OneOf, Got::Unknown)
                     .allowed(["trace", "debug", "info", "warn", "error"])
-                    .error(api::codes::INVALID_LEVEL, "level is not a log level")
+                    .error(crate::codes::INVALID_LEVEL, "level is not a log level")
                     .into())
             }
         });
@@ -252,7 +252,7 @@ pub fn parse_filter(query: &Query) -> Result<read::Filter, Failure> {
                 return Err(Invalid::new("priority", Expected::OneOf, Got::Unknown)
                     .allowed(["low", "normal", "high"])
                     .error(
-                        api::codes::INVALID_PRIORITY,
+                        crate::codes::INVALID_PRIORITY,
                         "priority is not low, normal or high",
                     )
                     .into())
@@ -276,7 +276,7 @@ pub fn parse_filter(query: &Query) -> Result<read::Filter, Failure> {
         // A text search scans rows: it needs a time window.
         if filter.from_ms.is_none() {
             return Err(Invalid::new("from", Expected::Time, Got::Missing)
-                .error(api::codes::INVALID_TIME, "a text search needs from")
+                .error(crate::codes::INVALID_TIME, "a text search needs from")
                 .into());
         }
         filter.text = Some(text.to_string());
@@ -297,7 +297,7 @@ fn parse_time(raw: &str, field: &'static str) -> Result<i64, Failure> {
     Timestamp::parse_rfc3339(raw).map(|t| t.0).ok_or_else(|| {
         Invalid::new(field, Expected::Time, Got::Malformed)
             .error(
-                api::codes::INVALID_TIME,
+                crate::codes::INVALID_TIME,
                 format!("{field} is not an RFC 3339 time"),
             )
             .into()
@@ -331,7 +331,10 @@ fn parse_id(query: &Query, field: &'static str) -> Result<Option<String>, Failur
     if raw.len() > MAX_ID || !plain {
         return Err(Invalid::new(field, Expected::String, Got::Invalid)
             .max(MAX_ID)
-            .error(api::codes::INVALID_ID, format!("{field} is not a valid id"))
+            .error(
+                moss_catalog::codes::INVALID_ID,
+                format!("{field} is not a valid id"),
+            )
             .into());
     }
     Ok(Some(raw.to_string()))

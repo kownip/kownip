@@ -124,7 +124,7 @@ fn parse_reason(raw: Option<&str>) -> Result<Reason, Failure> {
             Err(api::Invalid::new("reason", api::Expected::OneOf, got)
                 .allowed(REASONS)
                 .error(
-                    api::codes::INVALID_REASON,
+                    crate::codes::INVALID_REASON,
                     "reason must be \"hover\" or \"title_open\"",
                 )
                 .into())

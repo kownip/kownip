@@ -185,7 +185,7 @@ async fn open(
 ) -> Result<Response, Failure> {
     if !origin_allowed(request.headers()) {
         return Err(Failure::Api(api::error(
-            api::codes::FORBIDDEN_ORIGIN,
+            moss_playback::codes::FORBIDDEN_ORIGIN,
             "this origin may not open the event stream",
         )));
     }
