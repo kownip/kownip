@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Navigate, useSearchParams } from 'react-router'
 import { useAuth, useNeedsSetup } from '../api/auth'
-import { describeError, waitText } from '../api/errors'
+import { describeError, tooManyAttemptsText } from '../api/errors'
 import { passkeySignInError, passkeysOn, passwordsOn, signInWithPasskey, useServerInfo } from '../api/passkeys'
 import { conditionalSupported, passkeysSupported } from '../api/webauthn'
 import { ApiError } from '../api/request'
@@ -21,7 +21,7 @@ export function loginError(err: unknown): string {
     if (err.code === 'password_signin_off') return 'Password sign-in is off. Sign in with a passkey.'
     // moss sends the wait in Retry-After: at most 30 seconds for a username, longer for one address that keeps failing.
     if (err.code === 'too_many_attempts') {
-      return err.retryAfter ? `Too many attempts. Try again in ${waitText(err.retryAfter)}.` : 'Too many attempts. Try again shortly.'
+      return tooManyAttemptsText(err.retryAfter)
     }
   }
   return `Could not sign in. ${describeError(err, '').message}`

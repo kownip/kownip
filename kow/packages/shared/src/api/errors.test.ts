@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import { ApiError, NetworkError, recentFailures, requestInfo, requestWithStatus } from './request'
-import { describeError, waitText } from './errors'
+import { describeError, tooManyAttemptsText, waitText } from './errors'
 import { readEventStream } from './sse'
 
 afterEach(() => vi.unstubAllGlobals())
@@ -66,7 +66,10 @@ test('describeError covers api, retry, network and unknown', () => {
 })
 
 test('waitText and requestInfo', () => {
+  expect(waitText(1)).toBe('1 second')
+  expect(waitText(0.4)).toBe('1 second')
   expect(waitText(30)).toBe('30 seconds')
+  expect(waitText(90)).toBe('2 minutes')
   expect(waitText(60)).toBe('60 seconds')
   expect(waitText(3600)).toBe('60 minutes')
   expect(requestInfo('post', '/a?x=1&y=2')).toEqual({ method: 'POST', path: '/a', queryKeys: ['x', 'y'] })
@@ -104,4 +107,11 @@ test('an abort by the caller stays an abort', async () => {
   const err = await requestWithStatus('/api/v1/x').catch((e: unknown) => e)
   expect(err).toBeInstanceOf(DOMException)
   expect((err as DOMException).name).toBe('AbortError')
+})
+
+test('tooManyAttemptsText reads Retry-After, or says shortly without it', () => {
+  expect(tooManyAttemptsText(1)).toBe('Too many attempts. Try again in 1 second.')
+  expect(tooManyAttemptsText(30)).toBe('Too many attempts. Try again in 30 seconds.')
+  expect(tooManyAttemptsText(900)).toBe('Too many attempts. Try again in 15 minutes.')
+  expect(tooManyAttemptsText()).toBe('Too many attempts. Try again shortly.')
 })
