@@ -765,12 +765,12 @@ impl App {
         // default (one download a day, nothing about the library is sent); the
         // lookups that send ids are off by default. With all off nothing is
         // registered and no request leaves the server.
-        let attributions = cfg.segments_sources().attributions();
-        let community = if cfg.segments_sources().any() {
+        let attributions = crate::segments::community::sources(&cfg).attributions();
+        let community = if crate::segments::community::sources(&cfg).any() {
             match crate::segments::community::register(
                 &scheduler,
                 database.clone(),
-                cfg.segments_sources(),
+                crate::segments::community::sources(&cfg),
                 crate::segments::community::Endpoints::default(),
             ) {
                 Ok(c) => Some(c),

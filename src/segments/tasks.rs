@@ -93,8 +93,6 @@ pub const KIND_COMPARE_MOVIE: &str = "segments.compare_movie";
 pub const EXTRACT_TIMEOUT: Duration = Duration(15 * MINUTE.0);
 /// A compare that runs longer is stopped.
 pub const COMPARE_TIMEOUT: Duration = Duration(10 * MINUTE.0);
-/// The default plan schedule.
-pub const DEFAULT_SCHEDULE: &str = "6h0m0s";
 
 /// What detection needs to run.
 #[derive(Clone, Debug)]

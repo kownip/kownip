@@ -43,6 +43,10 @@ pub const DEFAULT_METADATA_SWEEP_SCHEDULE: &str = "24h0m0s";
 
 /// When finished jobs are pruned (KOWNIP_JOBS_PRUNE_SCHEDULE): every hour.
 pub const DEFAULT_JOBS_PRUNE_SCHEDULE: &str = "1h0m0s";
+
+/// When libraries are planned for intro and credits detection
+/// (KOWNIP_SEGMENTS_SCHEDULE): every 6 hours.
+pub const DEFAULT_SEGMENTS_SCHEDULE: &str = "6h0m0s";
 pub const DEFAULT_TASK_AGE_AFTER: Duration = Duration(6 * HOUR.nanos());
 
 /// Finished jobs kept (KOWNIP_JOBS_KEEP).
@@ -1119,18 +1123,9 @@ impl Config {
 
     /// When libraries are planned for intro and credits detection: the
     /// setting, or every 6 hours.
-    /// The community sources that are on.
-    pub fn segments_sources(&self) -> crate::segments::community::Sources {
-        crate::segments::community::Sources {
-            introdb: self.segments_introdb,
-            theintrodb: self.segments_theintrodb,
-            aniskip: self.segments_aniskip,
-        }
-    }
-
     pub fn segments_schedule(&self) -> crate::schedule::Schedule {
         crate::schedule::Schedule::parse(&self.segments_schedule, false).unwrap_or_else(|_| {
-            crate::schedule::Schedule::parse(crate::segments::tasks::DEFAULT_SCHEDULE, false)
+            crate::schedule::Schedule::parse(DEFAULT_SEGMENTS_SCHEDULE, false)
                 .expect("the default schedule is valid")
         })
     }
