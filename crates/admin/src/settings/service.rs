@@ -7,12 +7,9 @@ use serde_json::value::RawValue;
 
 use moss_platform::api::{self, Failure};
 use moss_platform::config::{
-    self, resolve, BoxFuture, Config, Resolved, Setting, SettingType, SettingValue, SettingsCheck,
-    Source,
+    BoxFuture, Resolved, Setting, SettingType, SettingValue, Settings, SettingsCheck, Source,
 };
-use moss_platform::logging::Level;
 use moss_platform::secrets::Secret;
-use moss_platform::timestamp::Duration;
 
 use super::mediadir::{check_media_dir, MEDIA_DIR_KEY};
 use super::workdir::{prepare_work_dir, WORK_DIR_KEY};
@@ -48,102 +45,17 @@ impl Stored for super::store::Store {
     }
 }
 
-/// Receives a change that has already been validated and stored. Each method
-/// applies the new value without interrupting work started under the old one.
-///
-/// Go had one minimal interface plus optional ones a component satisfied to
-/// receive more; here every method has a default that ignores the change.
+/// Receives the changes of a patch once they are validated and stored.
 pub trait Applier: Send + Sync {
-    /// The process log level.
-    fn set_log_level(&self, level: Level) {
-        let _ = level;
-    }
-    /// A `KOWNIP_LOGS_*` setting: retention, stderr, the debug window.
-    fn set_logs_setting(&self, key: &str, value: &SettingValue) {
-        let _ = (key, value);
-    }
-    /// `KOWNIP_TRANSCODE_MAX_STREAMS`.
-    fn set_transcode_max_streams(&self, n: i64) {
-        let _ = n;
-    }
-    /// `KOWNIP_TRANSCODE_MAX_CONCURRENT`.
-    fn set_transcode_max_concurrent(&self, n: i64) {
-        let _ = n;
-    }
-    /// `KOWNIP_PLAYBACK_LINK_TTL`.
-    fn set_playback_link_ttl(&self, ttl: Duration) {
-        let _ = ttl;
-    }
-    /// A playback default: the track and resume settings.
-    fn set_playback_setting(&self, key: &str, value: &SettingValue) {
-        let _ = (key, value);
-    }
-    /// A server or library default.
-    fn set_server_setting(&self, key: &str, value: &SettingValue) {
-        let _ = (key, value);
-    }
-    /// `KOWNIP_ACQUISITION_REQUIRE_APPROVAL`.
-    fn set_requests_need_approval(&self, on: bool) {
-        let _ = on;
-    }
-    /// A sign-in setting: `KOWNIP_SERVER_PUBLIC_URL`, `KOWNIP_ACCOUNTS_SIGNIN_METHODS`
-    /// or `KOWNIP_SIGNIN_ARTWORK`.
-    fn set_signin_setting(&self, key: &str, value: &SettingValue) {
-        let _ = (key, value);
-    }
-    /// A task scheduler setting: lane sizes, aging, retention, the TMDB
-    /// limiter.
-    fn set_task_setting(&self, key: &str, value: &SettingValue) {
-        let _ = (key, value);
-    }
-    /// `KOWNIP_METADATA_PROVIDER`: tmdb, tvdb or hybrid.
-    fn set_metadata_provider(&self, choice: &str) {
-        let _ = choice;
-    }
-    /// A secret setting after a change (a metadata provider's API key, the
-    /// metrics token): the stored value, or the environment, key file or
-    /// built-in one after a reset. Empty means none.
-    fn set_secret(&self, key: &str, secret: &Secret) {
-        let _ = (key, secret);
-    }
-    /// A `KOWNIP_SEARCH_*` setting.
-    fn set_search_setting(&self, key: &str, value: &SettingValue) {
-        let _ = (key, value);
-    }
-    /// The five hardware acceleration settings in effect, after one patch
-    /// changed any of them. Streams that start afterwards use them.
-    fn set_hardware(&self, settings: HardwareSettings) {
-        let _ = settings;
-    }
-    /// A `KOWNIP_EXPORT_STRM_*` setting, as text.
-    fn set_export_setting(&self, key: &str, value: &SettingValue) {
-        let _ = (key, value);
-    }
-    /// `KOWNIP_EXPORT_WEBDAV_ENABLED`.
-    fn set_webdav_enabled(&self, on: bool) {
-        let _ = on;
-    }
-    /// A NFS export setting: `KOWNIP_EXPORT_NFS_ENABLED`,
-    /// `KOWNIP_EXPORT_NFS_PORT`, `KOWNIP_EXPORT_MOUNT_KEY` or
-    /// `KOWNIP_EXPORT_MOUNT_PATH`.
-    fn set_nfs_setting(&self, key: &str, value: &SettingValue) {
-        let _ = (key, value);
-    }
-}
-
-/// The five hardware acceleration settings in effect.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct HardwareSettings {
-    /// `KOWNIP_TRANSCODE_HWACCEL`.
-    pub mode: String,
-    /// `KOWNIP_TRANSCODE_HWACCEL_DEVICE`.
-    pub device: String,
-    /// `KOWNIP_TRANSCODE_HWACCEL_DECODE`.
-    pub decode: String,
-    /// `KOWNIP_TRANSCODE_HWACCEL_MAX_SESSIONS`.
-    pub max_sessions: i64,
-    /// `KOWNIP_TRANSCODE_HWACCEL_PREFER`.
-    pub prefer: String,
+    /// Applies the settings named in `changed`, with their values among
+    /// `resolved`, without interrupting work started under the old ones.
+    /// `resolved` holds every setting in effect. A changed secret is among
+    /// `changed` too, but its value only comes through
+    /// [`Applier::set_secret`].
+    fn apply(&self, resolved: &[Resolved], changed: &[&str]);
+    /// A secret setting after a change: the stored value, or the environment,
+    /// key file or built-in one after a reset. Empty means none.
+    fn set_secret(&self, key: &str, secret: &Secret);
 }
 
 /// The process facts the service needs beyond the configuration.
@@ -171,7 +83,7 @@ pub struct Options {
 /// Merges stored values, the environment and defaults, and applies changes
 /// live.
 pub struct Service {
-    cfg: Config,
+    settings: std::sync::Arc<dyn Settings>,
     store: std::sync::Arc<dyn Stored>,
     applier: Option<std::sync::Arc<dyn Applier>>,
     lookup_env: LookupEnv,
@@ -185,16 +97,16 @@ pub struct Service {
 }
 
 impl Service {
-    /// Builds the service over `cfg`, the configuration `load` built from the
-    /// environment and defaults (before any stored values), and `store`.
+    /// Builds the service over `settings`, the list with the environment and
+    /// defaults (before any stored values), and `store`.
     pub fn new(
-        cfg: Config,
+        settings: std::sync::Arc<dyn Settings>,
         store: std::sync::Arc<dyn Stored>,
         applier: Option<std::sync::Arc<dyn Applier>>,
         opts: Options,
     ) -> Service {
         Service {
-            cfg,
+            settings,
             store,
             applier,
             lookup_env: Box::new(|key| std::env::var(key).ok()),
@@ -217,6 +129,11 @@ impl Service {
         self
     }
 
+    /// The settings list.
+    pub fn settings(&self) -> &dyn Settings {
+        &*self.settings
+    }
+
     /// Every setting with the value in effect and its source.
     pub async fn get(&self) -> Result<Vec<Resolved>, Failure> {
         let _guard = self.mu.lock().await;
@@ -230,7 +147,9 @@ impl Service {
         }
         let stored: HashMap<String, String> = stored.into_iter().collect();
         let lookup = &self.lookup_env;
-        let mut resolved = resolve(&self.cfg, &stored, |key| lookup(key))
+        let mut resolved = self
+            .settings
+            .resolve(&stored, &|key| lookup(key))
             .map_err(|e| Failure::internal(Error::new(format!("settings: resolve: {e}"))))?;
         for item in &mut resolved {
             if item.key() == WORK_DIR_KEY {
@@ -265,7 +184,7 @@ impl Service {
 
         let mut changes = Vec::with_capacity(patch.len());
         for (key, raw) in &patch {
-            let Some(setting) = config::lookup_setting(key) else {
+            let Some(setting) = self.settings.find(key) else {
                 return Err(not_writable(key));
             };
             // One name per setting: the dotted registry name is for search and
@@ -283,7 +202,7 @@ impl Service {
             if !setting.writable {
                 return Err(not_writable(key));
             }
-            let mut change = parse_change(&setting, raw)?;
+            let mut change = parse_change(setting, raw)?;
             if setting.key == WORK_DIR_KEY && !change.remove {
                 let raw_value = change
                     .value
@@ -303,10 +222,7 @@ impl Service {
                     .map_err(|reason| Failure::Api(invalid_value(MEDIA_DIR_KEY, &reason)))?;
                 change.value = Some(SettingValue::Text(resolved));
             }
-            if (setting.key == EXPORT_DIR_KEY
-                || setting.key == moss_platform::config::nfs::PATH_KEY)
-                && !change.remove
-            {
+            if setting.canonical_dir && !change.remove {
                 // Stored canonical, so the folder the checks see is the one
                 // the export writes to. The other checks run below.
                 let raw_value = change
@@ -344,52 +260,26 @@ impl Service {
         // Read the result back so a reset reports the environment or default it
         // fell back to, and each change applies the value in effect.
         let resolved = self.get_locked().await?;
-        let by_key: HashMap<&str, &Resolved> = resolved.iter().map(|r| (r.key(), r)).collect();
-        let mut hardware = false;
-        for change in &changes {
-            if let Some(r) = by_key.get(change.key.as_str()) {
-                self.apply(r);
-                hardware = hardware || change.key.starts_with("KOWNIP_TRANSCODE_HWACCEL");
-            }
-            if change.setting.setting_type == SettingType::Secret {
-                self.apply_secret(change);
-            }
-        }
-        // The hardware settings go to vod together: a new device re-probes, and
-        // one call per patch means one probe whatever the number of keys.
-        if hardware {
-            if let Some(applier) = &self.applier {
-                let text = |key: &str| {
-                    by_key
-                        .get(key)
-                        .map(|r| r.value.text().to_string())
-                        .unwrap_or_default()
-                };
-                let integer = |key: &str| by_key.get(key).map(|r| r.value.integer()).unwrap_or(0);
-                applier.set_hardware(HardwareSettings {
-                    mode: text("KOWNIP_TRANSCODE_HWACCEL"),
-                    device: text("KOWNIP_TRANSCODE_HWACCEL_DEVICE"),
-                    decode: text("KOWNIP_TRANSCODE_HWACCEL_DECODE"),
-                    max_sessions: integer("KOWNIP_TRANSCODE_HWACCEL_MAX_SESSIONS"),
-                    prefer: text("KOWNIP_TRANSCODE_HWACCEL_PREFER"),
-                });
+        if let Some(applier) = &self.applier {
+            let changed: Vec<&str> = changes.iter().map(|c| c.key.as_str()).collect();
+            applier.apply(&resolved, &changed);
+            for change in &changes {
+                if change.setting.setting_type == SettingType::Secret {
+                    applier.set_secret(&change.key, &self.secret(change));
+                }
             }
         }
         Ok(resolved)
     }
 
-    /// Sends a changed secret to the live components. A resolved secret
-    /// carries no value, so it is read from the change itself: the new value,
-    /// or the configuration's own after a reset.
-    fn apply_secret(&self, change: &Change) {
-        let Some(applier) = &self.applier else {
-            return;
-        };
-        let secret = match &change.value {
+    /// The value of a changed secret. A resolved secret carries no value, so
+    /// it is read from the change itself: the new value, or the
+    /// configuration's own after a reset.
+    fn secret(&self, change: &Change) -> Secret {
+        match &change.value {
             Some(value) => Secret::new(value.text()),
-            None => config::secret_value(&self.cfg, &change.key),
-        };
-        applier.set_secret(&change.key, &secret);
+            None => self.settings.secret(&change.key),
+        }
     }
 
     /// Validates a new work dir and returns its resolved path, the one that is
@@ -425,7 +315,9 @@ impl Service {
         stored.extend(set.iter().map(|(k, v)| (k.clone(), v.clone())));
         let stored: HashMap<String, String> = stored.into_iter().collect();
         let lookup = &self.lookup_env;
-        let resolved = resolve(&self.cfg, &stored, |key| lookup(key))
+        let resolved = self
+            .settings
+            .resolve(&stored, &|key| lookup(key))
             .map_err(|e| Failure::internal(Error::new(format!("settings: resolve: {e}"))))?;
         for check in checks {
             check
@@ -445,87 +337,7 @@ impl Service {
             .await
             .map_err(|e| Failure::internal(Error::new(format!("settings: library roots: {e}"))))
     }
-
-    /// Sends one effective value to the live components. It runs after the
-    /// store committed, so the API and the process agree. The transcode work
-    /// dir has no case: vod takes it when its engine is built.
-    fn apply(&self, r: &Resolved) {
-        let Some(applier) = &self.applier else {
-            return;
-        };
-        match r.key() {
-            "KOWNIP_SERVER_LOG_LEVEL" => applier.set_log_level(Level::parse(r.value.text())),
-            key if key.starts_with("KOWNIP_LOGS_") => applier.set_logs_setting(key, &r.value),
-            "KOWNIP_TRANSCODE_MAX_STREAMS" => applier.set_transcode_max_streams(r.value.integer()),
-            "KOWNIP_TRANSCODE_MAX_CONCURRENT" => {
-                applier.set_transcode_max_concurrent(r.value.integer())
-            }
-            "KOWNIP_PLAYBACK_LINK_TTL" => {
-                if let Ok(d) = Duration::parse(r.value.text()) {
-                    applier.set_playback_link_ttl(d);
-                }
-            }
-            "KOWNIP_METADATA_PROVIDER" => applier.set_metadata_provider(r.value.text()),
-            "KOWNIP_ACQUISITION_REQUIRE_APPROVAL" => {
-                applier.set_requests_need_approval(r.value.text() == "true")
-            }
-            "KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_LANGUAGE"
-            | "KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_MODE"
-            | "KOWNIP_PLAYBACK_AUDIO_DEFAULT_LANGUAGE"
-            | "KOWNIP_PLAYBACK_AUDIO_USE_DEFAULT_TRACK"
-            | "KOWNIP_PLAYBACK_RESUME_MIN_PERCENT"
-            | "KOWNIP_PLAYBACK_RESUME_MAX_PERCENT" => {
-                applier.set_playback_setting(r.key(), &r.value)
-            }
-            "KOWNIP_SERVER_PUBLIC_URL"
-            | "KOWNIP_ACCOUNTS_SIGNIN_METHODS"
-            | "KOWNIP_SIGNIN_ARTWORK" => applier.set_signin_setting(r.key(), &r.value),
-            "KOWNIP_SERVER_NAME"
-            | "KOWNIP_SERVER_TRUSTED_PROXIES"
-            | "KOWNIP_SERVER_TIMEZONE"
-            | "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE" => {
-                applier.set_server_setting(r.key(), &r.value)
-            }
-            "KOWNIP_JOBS_WORKERS"
-            | "KOWNIP_JOBS_DISK_SLOTS"
-            | "KOWNIP_JOBS_CPU_SLOTS"
-            | "KOWNIP_JOBS_TMDB_SLOTS"
-            | "KOWNIP_JOBS_AGE_AFTER"
-            | "KOWNIP_JOBS_KEEP"
-            | "KOWNIP_JOBS_MAX_AGE"
-            | "KOWNIP_JOBS_LOG_MAX_AGE"
-            | "KOWNIP_METADATA_CHANGES_SCHEDULE"
-            | "KOWNIP_METADATA_SWEEP_SCHEDULE"
-            | "KOWNIP_JOBS_PRUNE_SCHEDULE"
-            | "KOWNIP_METADATA_TMDB_RATE"
-            | "KOWNIP_METADATA_TMDB_BURST"
-            | "KOWNIP_METADATA_TMDB_TASK_SHARE" => applier.set_task_setting(r.key(), &r.value),
-            "KOWNIP_METADATA_STILLS"
-            | "KOWNIP_METADATA_STILLS_MAX_SIZE"
-            | "KOWNIP_METADATA_STILLS_MAX_AGE"
-            | "KOWNIP_METADATA_EPISODES_WITHOUT_FILES" => {
-                applier.set_search_setting(r.key(), &r.value)
-            }
-            key if key.starts_with("KOWNIP_SEARCH_") => {
-                applier.set_search_setting(r.key(), &r.value)
-            }
-            "KOWNIP_EXPORT_WEBDAV_ENABLED" => applier.set_webdav_enabled(r.value.text() == "true"),
-            moss_platform::config::nfs::ENABLED_KEY
-            | moss_platform::config::nfs::PORT_KEY
-            | moss_platform::config::nfs::MOUNT_KEY_KEY
-            | moss_platform::config::nfs::PATH_KEY => applier.set_nfs_setting(r.key(), &r.value),
-            key if key.starts_with(EXPORT_PREFIX) => applier.set_export_setting(key, &r.value),
-            _ => {}
-        }
-    }
 }
-
-/// The prefix of the `.strm` export settings.
-pub const EXPORT_PREFIX: &str = "KOWNIP_EXPORT_STRM_";
-/// The export folder; the same key as moss-files's `strm::DIR_KEY`.
-pub const EXPORT_DIR_KEY: &str = "KOWNIP_EXPORT_STRM_DIR";
-/// The public URL, the export's default base URL.
-pub const PUBLIC_URL_KEY: &str = "KOWNIP_SERVER_PUBLIC_URL";
 
 fn not_writable(key: &str) -> Failure {
     Failure::Api(

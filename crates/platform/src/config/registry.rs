@@ -6,8 +6,8 @@ use std::sync::LazyLock;
 
 use super::load::{Config, DEFAULT_PLAYBACK_LINK_TTL, DEFAULT_TASK_AGE_AFTER};
 use super::{
-    env_name, nfs, tls, Error, Resolved, Rule, Setting, SettingType, SettingValue, SigninArtwork,
-    SigninMethods, Source, DEFAULT_AUTH_SESSION_MAX_AGE, DEFAULT_AUTH_SESSION_TTL,
+    env_name, nfs, tls, Error, Resolved, Rule, Setting, SettingType, SettingValue, Settings,
+    SigninArtwork, SigninMethods, Source, DEFAULT_AUTH_SESSION_MAX_AGE, DEFAULT_AUTH_SESSION_TTL,
 };
 use crate::secrets::Secret;
 use crate::timestamp::Duration;
@@ -254,6 +254,18 @@ impl<V> Draft<V> {
         self
     }
 
+    /// Marks a setting that opens a way into accounts or hands out access, so a
+    /// stolen session must not change it.
+    fn recent_sign_in(mut self) -> Draft<V> {
+        self.setting.recent_sign_in = true;
+        self
+    }
+
+    fn canonical_dir(mut self) -> Draft<V> {
+        self.setting.canonical_dir = true;
+        self
+    }
+
     fn rule(mut self, rule: Rule) -> Draft<V> {
         self.setting.rule = rule;
         self
@@ -314,6 +326,8 @@ static REGISTRY: LazyLock<Vec<Entry>> = LazyLock::new(|| {
             |c| c.web_dir.clone(),
         )
         .startup()
+        // kownip serves the files in it.
+        .recent_sign_in()
         .writable(|c, v| c.web_dir = v)
         .default_value("")
         .advanced(),
@@ -534,6 +548,8 @@ static REGISTRY: LazyLock<Vec<Entry>> = LazyLock::new(|| {
             |c| c.public_url.clone(),
         )
         .rule(Rule::PublicUrl)
+        // Login code links, the passkey site and the OIDC issuer point at it.
+        .recent_sign_in()
         .writable(|c, v| c.public_url = v)
         .default_value(""),
         text(
@@ -546,6 +562,9 @@ static REGISTRY: LazyLock<Vec<Entry>> = LazyLock::new(|| {
         )
         .rule(Rule::ProxyList)
         .default_value(crate::http::client_addr::DEFAULT_TRUSTED_PROXIES)
+        // Trusting every address lets a client make up its address and start
+        // fresh sign-in limiter counts.
+        .recent_sign_in()
         .writable(|c, v| c.trusted_proxies = v),
         flag(
             "admin.settings.server.tls",
@@ -601,6 +620,8 @@ static REGISTRY: LazyLock<Vec<Entry>> = LazyLock::new(|| {
             |c| c.tls_redirect,
         )
         .startup()
+        // It decides whether the session cookie can cross plain HTTP.
+        .recent_sign_in()
         .writable(|c, v| c.tls_redirect = v)
         .default_value("false"),
         secret(
@@ -674,6 +695,8 @@ static REGISTRY: LazyLock<Vec<Entry>> = LazyLock::new(|| {
             |c| c.ffmpeg_path.clone(),
         )
         .startup()
+        // kownip runs it.
+        .recent_sign_in()
         .writable(|c, v| { c.ffmpeg_explicit = !v.is_empty(); c.ffmpeg_path = v; })
         .default_value("")
         .advanced(),
@@ -1055,6 +1078,8 @@ static REGISTRY: LazyLock<Vec<Entry>> = LazyLock::new(|| {
             |c| or_default(c.auth_session_ttl, DEFAULT_AUTH_SESSION_TTL),
         )
         .startup()
+        // It can keep a stolen session alive for years.
+        .recent_sign_in()
         .writable(|c, v| c.auth_session_ttl = or_default(v, DEFAULT_AUTH_SESSION_TTL))
         .default_value("720h0m0s")
         .advanced(),
@@ -1066,6 +1091,8 @@ static REGISTRY: LazyLock<Vec<Entry>> = LazyLock::new(|| {
             |c| or_default(c.auth_session_max_age, DEFAULT_AUTH_SESSION_MAX_AGE),
         )
         .startup()
+        // It can keep a stolen session alive for years.
+        .recent_sign_in()
         .writable(|c, v| c.auth_session_max_age = or_default(v, DEFAULT_AUTH_SESSION_MAX_AGE))
         .default_value("2160h0m0s")
         .advanced(),
@@ -1077,6 +1104,8 @@ static REGISTRY: LazyLock<Vec<Entry>> = LazyLock::new(|| {
             |c| c.cookie_secure,
         )
         .startup()
+        // It decides whether the session cookie can cross plain HTTP.
+        .recent_sign_in()
         .writable(|c, v| c.cookie_secure = v)
         .default_value("false")
         .advanced(),
@@ -1088,6 +1117,8 @@ static REGISTRY: LazyLock<Vec<Entry>> = LazyLock::new(|| {
             "How people sign in: both (password or passkey), password (passkeys are off and none can be added; saved passkeys are kept), or passkey (password sign-in is refused). Passkeys need a public URL with a host name (https, or localhost). While they cannot work, passwords stay on. One-time sign-in codes work in every mode. You can choose passkey only after you add a passkey to your own account. A change applies at once.",
             |c| c.signin_methods.as_str().to_string(),
         )
+        // It can turn password sign-in back on.
+        .recent_sign_in()
         .writable(|c, v| c.signin_methods = SigninMethods::parse(&v).unwrap_or_default())
         .default_value("both")
         .options(&["both", "password", "passkey"]),
@@ -1214,6 +1245,7 @@ static REGISTRY: LazyLock<Vec<Entry>> = LazyLock::new(|| {
             |c| c.export_strm_dir.clone(),
         )
         .rule(Rule::AbsolutePath)
+        .canonical_dir()
         .writable(|c, v| c.export_strm_dir = v),
         text(
             "admin.settings.export.strm.key",
@@ -1224,6 +1256,8 @@ static REGISTRY: LazyLock<Vec<Entry>> = LazyLock::new(|| {
             |c| c.export_strm_key.clone(),
         )
         .rule(Rule::Trimmed)
+        // The files' links carry its access.
+        .recent_sign_in()
         .writable(|c, v| c.export_strm_key = v),
         text(
             "admin.settings.export.strm.base_url",
@@ -1234,6 +1268,8 @@ static REGISTRY: LazyLock<Vec<Entry>> = LazyLock::new(|| {
             |c| c.export_strm_base_url.clone(),
         )
         .rule(Rule::PublicUrl)
+        // The files' signed links point at it.
+        .recent_sign_in()
         .writable(|c, v| c.export_strm_base_url = v),
         text(
             "admin.settings.export.strm.files",
@@ -1294,6 +1330,7 @@ static REGISTRY: LazyLock<Vec<Entry>> = LazyLock::new(|| {
             |c| c.export_mount_path.clone(),
         )
         .rule(Rule::AbsolutePath)
+        .canonical_dir()
         .writable(|c, v| c.export_mount_path = v),
     ]
 });
@@ -1324,15 +1361,49 @@ pub(super) fn apply_value(cfg: &mut Config, key: &str, v: &SettingValue) {
 /// Every setting in display order. The caller may modify the returned list
 /// without affecting the registry.
 pub fn settings() -> Vec<Setting> {
-    REGISTRY.iter().map(|e| e.setting.clone()).collect()
+    SETTINGS.clone()
+}
+
+/// The list as plain settings.
+static SETTINGS: LazyLock<Vec<Setting>> =
+    LazyLock::new(|| REGISTRY.iter().map(|e| e.setting.clone()).collect());
+
+/// The registry over the configuration [`super::load::load`] built from the
+/// environment and defaults.
+pub struct Registry {
+    cfg: Config,
+}
+
+impl Registry {
+    /// The registry over `cfg`, which must hold no stored values.
+    pub fn new(cfg: Config) -> Registry {
+        Registry { cfg }
+    }
+}
+
+impl Settings for Registry {
+    fn all(&self) -> &[Setting] {
+        &SETTINGS
+    }
+
+    fn resolve(
+        &self,
+        stored: &HashMap<String, String>,
+        env: &dyn Fn(&str) -> Option<String>,
+    ) -> Result<Vec<Resolved>, Error> {
+        resolve(&self.cfg, stored, env)
+    }
+
+    fn secret(&self, key: &str) -> Secret {
+        secret_value(&self.cfg, key)
+    }
 }
 
 /// The setting with `key`, which may be its environment variable or its dotted
 /// registry name.
 pub fn lookup_setting(key: &str) -> Option<Setting> {
-    REGISTRY
+    SETTINGS
         .iter()
-        .map(|e| &e.setting)
         .find(|s| s.key == key || s.name == key)
         .cloned()
 }
@@ -2190,5 +2261,42 @@ mod tests {
         let zone = resolved.iter().find(|r| r.key() == key).unwrap();
         assert_eq!(zone.source, Source::Env);
         assert_eq!(zone.value, SettingValue::Text("Europe/London".into()));
+    }
+
+    /// Security: exactly these settings need a recent sign-in.
+    #[test]
+    fn the_settings_that_need_a_recent_sign_in() {
+        let mut got: Vec<String> = settings()
+            .into_iter()
+            .filter(|s| s.recent_sign_in)
+            .map(|s| s.key)
+            .collect();
+        got.sort();
+        assert_eq!(
+            got,
+            [
+                "KOWNIP_ACCOUNTS_COOKIE_SECURE",
+                "KOWNIP_ACCOUNTS_SESSION_MAX_AGE",
+                "KOWNIP_ACCOUNTS_SESSION_TTL",
+                "KOWNIP_ACCOUNTS_SIGNIN_METHODS",
+                "KOWNIP_EXPORT_STRM_BASE_URL",
+                "KOWNIP_EXPORT_STRM_KEY",
+                "KOWNIP_SERVER_PUBLIC_URL",
+                "KOWNIP_SERVER_TLS_REDIRECT",
+                "KOWNIP_SERVER_TRUSTED_PROXIES",
+                "KOWNIP_SERVER_WEB_DIR",
+                "KOWNIP_TRANSCODE_FFMPEG_PATH",
+            ]
+        );
+    }
+
+    #[test]
+    fn the_folders_that_are_stored_canonical() {
+        let got: Vec<String> = settings()
+            .into_iter()
+            .filter(|s| s.canonical_dir)
+            .map(|s| s.key)
+            .collect();
+        assert_eq!(got, ["KOWNIP_EXPORT_STRM_DIR", "KOWNIP_EXPORT_MOUNT_PATH"]);
     }
 }

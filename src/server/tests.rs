@@ -646,7 +646,7 @@ pub(crate) async fn test_deps() -> DepsFixture {
         metadata_providers: Arc::new(Vec::new),
         memory: None,
         settings: Some(Arc::new(moss_admin::settings::service::Service::new(
-            config::Config::default(),
+            Arc::new(config::Registry::new(config::Config::default())),
             Arc::new(moss_admin::settings::store::Store::new(db.db().clone())),
             None,
             moss_admin::settings::service::Options::default(),

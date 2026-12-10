@@ -2,6 +2,7 @@
 //! them to whatever serves them. Nothing else constructs another package's
 //! dependencies. Port of `internal/app`.
 
+mod live_settings;
 pub mod metrics;
 pub mod starters;
 pub mod tasksettings;
@@ -324,13 +325,15 @@ impl App {
 
         // 5. stored settings beat the environment; keep the environment layer
         // for the settings service to report and fall back to.
-        let settings_file = match settings::file::FileStore::open(&cfg.settings_file) {
-            Ok(file) => Arc::new(file),
-            Err(e) => {
-                database.close().await;
-                return Err(e.message().to_string().into());
-            }
-        };
+        let setting_list: Arc<dyn config::Settings> = Arc::new(config::Registry::new(cfg.clone()));
+        let settings_file =
+            match settings::file::FileStore::open(&cfg.settings_file, Arc::clone(&setting_list)) {
+                Ok(file) => Arc::new(file),
+                Err(e) => {
+                    database.close().await;
+                    return Err(e.message().to_string().into());
+                }
+            };
         let settings_db = settings::store::Store::new(database.clone());
         let settings_store = Arc::new(settings::file::Split::new(
             settings_file,
@@ -344,7 +347,6 @@ impl App {
             }
         };
         let mut stored: HashMap<String, String> = stored_rows.into_iter().collect();
-        let env_cfg = cfg.clone();
         let log = deps
             .log
             .clone()
@@ -1318,7 +1320,7 @@ impl App {
         // 29. the settings service with the applier: every setter from
         // `app.go` and `tasksettings.go`.
         let debug_window = Arc::new(tokio::sync::Notify::new());
-        let applier: Arc<dyn Applier> = Arc::new(SettingsApplier {
+        let applier: Arc<dyn Applier> = Arc::new(live_settings::LiveSettings(SettingsApplier {
             debug_window: Arc::clone(&debug_window),
             limit: Arc::clone(&limit),
             level: Arc::clone(&log_handle),
@@ -1353,10 +1355,10 @@ impl App {
             webdav: Arc::clone(&webdav),
             nfs: Arc::clone(&nfs),
             background: background.clone(),
-        });
+        }));
         let tls = Arc::<crate::tls::Tls>::default();
         let settings_service = Arc::new(Settings::new(
-            env_cfg,
+            setting_list,
             settings_store,
             Some(applier),
             settings::service::Options {
@@ -1668,7 +1670,7 @@ impl moss_platform::paths::LibraryRoots for LibraryRootsSource {
     }
 }
 
-/// The app's implementation of the settings applier: every live component.
+/// Every live component, for [`live_settings`].
 struct SettingsApplier {
     signin: Arc<moss_accounts::signin::SignIn>,
     limit: Arc<admission::Limiter>,
@@ -1710,7 +1712,7 @@ struct SettingsApplier {
     background: Background,
 }
 
-impl Applier for SettingsApplier {
+impl live_settings::Components for SettingsApplier {
     fn set_nfs_setting(&self, key: &str, value: &SettingValue) {
         self.nfs.set_setting(key, value);
     }
@@ -1944,15 +1946,8 @@ impl Applier for SettingsApplier {
         }
     }
 
-    fn set_hardware(&self, settings: settings::service::HardwareSettings) {
+    fn set_hardware(&self, hardware: moss_vodengine::HWSettings) {
         let engine = Arc::clone(&self.engine);
-        let hardware = moss_vodengine::HWSettings {
-            accel: settings.mode,
-            device: settings.device,
-            decode: settings.decode,
-            max_sessions: settings.max_sessions,
-            prefer: settings.prefer,
-        };
         // It applies to streams that start afterwards; a stub engine has
         // nothing to change but accepts the call.
         self.background.spawn("settings.hardware", async move {

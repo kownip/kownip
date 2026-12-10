@@ -1233,6 +1233,7 @@ async fn unusable_stored_work_dir_falls_back() {
         assert!(!setting.restart_required, "{}", case.name);
         let stored = moss_admin::settings::file::FileStore::open(
             std::path::Path::new(&cfg.data_dir).join("settings.toml"),
+            Arc::new(config::Registry::new(cfg.clone())),
         )
         .expect("settings file")
         .all();
@@ -1366,12 +1367,16 @@ struct WindowApplier {
 }
 
 impl moss_admin::settings::service::Applier for WindowApplier {
-    fn set_logs_setting(&self, key: &str, value: &SettingValue) {
-        logging::Handle::set_logs_setting(&*self.handle, key, value);
-        if key == config::LOGS_DEBUG_UNTIL {
-            self.changed.notify_one();
+    fn apply(&self, resolved: &[config::Resolved], changed: &[&str]) {
+        for r in resolved.iter().filter(|r| changed.contains(&r.key())) {
+            logging::Handle::set_logs_setting(&*self.handle, r.key(), &r.value);
+            if r.key() == config::LOGS_DEBUG_UNTIL {
+                self.changed.notify_one();
+            }
         }
     }
+
+    fn set_secret(&self, _key: &str, _secret: &Secret) {}
 }
 
 #[tokio::test]
@@ -1383,7 +1388,7 @@ async fn the_debug_window_setting_is_cleared_when_the_window_ends() {
     let handle = Arc::new(Window::default());
     let changed = Arc::new(tokio::sync::Notify::new());
     let settings = Arc::new(Settings::new(
-        cfg,
+        Arc::new(config::Registry::new(cfg)),
         Arc::new(SettingsStore::new(database.clone())),
         Some(Arc::new(WindowApplier {
             handle: Arc::clone(&handle),

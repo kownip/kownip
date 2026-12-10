@@ -124,6 +124,11 @@ pub struct Setting {
     pub description: String,
     /// How a value is checked beyond its type.
     pub rule: Rule,
+    /// Whether a change needs a recent sign-in: it opens a way into accounts
+    /// or hands out access, so a stolen session must not make it.
+    pub recent_sign_in: bool,
+    /// Whether the value is a folder that is stored in its canonical form.
+    pub canonical_dir: bool,
 }
 
 /// How a setting's value is checked beyond its type.

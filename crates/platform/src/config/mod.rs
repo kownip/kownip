@@ -2,6 +2,7 @@
 //! [`load`] reads the configuration and [`registry`] lists the settings.
 
 mod check;
+mod list;
 pub mod load;
 pub mod nfs;
 pub mod publicurl;
@@ -16,8 +17,11 @@ use thiserror::Error;
 use crate::timestamp::{Duration, HOUR};
 
 pub use check::{BoxFuture, SettingsCheck};
+pub use list::Settings;
 pub use load::*;
-pub use registry::{apply_stored, config_value, lookup_setting, resolve, secret_value, settings};
+pub use registry::{
+    apply_stored, config_value, lookup_setting, resolve, secret_value, settings, Registry,
+};
 pub use setting::{env_name, Resolved, Rule, Setting, SettingType, SettingValue, Source};
 
 /// The memory vod may keep parsed media files in, in bytes

@@ -18,9 +18,9 @@
 use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
-use moss_platform::config::{self, Setting, SettingType};
+use moss_platform::config::{Setting, SettingType, Settings};
 
 use super::service::Stored;
 use super::Error;
@@ -34,19 +34,21 @@ const HEADER: &str = "# Written by kownip. While kownip runs, changes made here 
 /// The settings file and the values read from it, keyed by environment name
 /// with each value in its canonical text form.
 pub struct FileStore {
+    settings: Arc<dyn Settings>,
     path: PathBuf,
     /// Held across a whole save, so two saves cannot interleave.
     state: Mutex<BTreeMap<String, String>>,
 }
 
 impl FileStore {
-    /// Reads `path`. A missing file is an empty store. A key moss does not know, a secret, a setting only the
-    /// environment may set, or a value of the wrong type or range is an error
-    /// that names the key.
-    pub fn open(path: impl Into<PathBuf>) -> Result<FileStore, Error> {
+    /// Reads `path`, a file of `settings`. A missing file is an empty store. A
+    /// key moss does not know, a secret, a setting only the environment may
+    /// set, or a value of the wrong type or range is an error that names the
+    /// key.
+    pub fn open(path: impl Into<PathBuf>, settings: Arc<dyn Settings>) -> Result<FileStore, Error> {
         let path = path.into();
         let values = match std::fs::read_to_string(&path) {
-            Ok(text) => parse(&text, &path)?,
+            Ok(text) => parse(&*settings, &text, &path)?,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeMap::new(),
             Err(e) => {
                 return Err(Error::new(format!(
@@ -56,6 +58,7 @@ impl FileStore {
             }
         };
         Ok(FileStore {
+            settings,
             path,
             state: Mutex::new(values),
         })
@@ -82,7 +85,7 @@ impl FileStore {
         for key in remove {
             next.remove(key);
         }
-        write_atomic(&self.path, &render(&next)?)?;
+        write_atomic(&self.path, &render(&*self.settings, &next)?)?;
         *state = next;
         Ok(())
     }
@@ -91,7 +94,7 @@ impl FileStore {
     /// service uses it to put the file back after a later step failed.
     pub fn replace(&self, values: BTreeMap<String, String>) -> Result<(), Error> {
         let mut state = self.state.lock().expect("settings file state");
-        write_atomic(&self.path, &render(&values)?)?;
+        write_atomic(&self.path, &render(&*self.settings, &values)?)?;
         *state = values;
         Ok(())
     }
@@ -112,10 +115,13 @@ fn in_file(setting: &Setting) -> bool {
 }
 
 /// Reads the text of a settings file.
-fn parse(text: &str, path: &Path) -> Result<BTreeMap<String, String>, Error> {
+fn parse(
+    settings: &dyn Settings,
+    text: &str,
+    path: &Path,
+) -> Result<BTreeMap<String, String>, Error> {
     let at = |msg: String| Error::new(format!("settings file {}: {msg}", path.display()));
     let table: toml::Table = text.parse().map_err(|e| at(format!("{e}")))?;
-    let known = config::settings();
     let mut out = BTreeMap::new();
     for (page, entries) in &table {
         let toml::Value::Table(entries) = entries else {
@@ -123,7 +129,8 @@ fn parse(text: &str, path: &Path) -> Result<BTreeMap<String, String>, Error> {
         };
         for (name, value) in entries {
             let label = format!("{page}.{name}");
-            let Some(setting) = known
+            let Some(setting) = settings
+                .all()
                 .iter()
                 .find(|s| file_key(s) == (page.as_str(), name.as_str()))
             else {
@@ -158,13 +165,13 @@ fn parse(text: &str, path: &Path) -> Result<BTreeMap<String, String>, Error> {
 }
 
 /// The text of the file for `values`.
-fn render(values: &BTreeMap<String, String>) -> Result<String, Error> {
+fn render(settings: &dyn Settings, values: &BTreeMap<String, String>) -> Result<String, Error> {
     let mut pages: BTreeMap<String, toml::Table> = BTreeMap::new();
     for (key, raw) in values {
-        let Some(setting) = config::lookup_setting(key) else {
+        let Some(setting) = settings.find(key) else {
             return Err(Error::new(format!("settings file: {key} is not a setting")));
         };
-        if !in_file(&setting) {
+        if !in_file(setting) {
             return Err(Error::new(format!(
                 "settings file: {key} is not kept in the file"
             )));
@@ -176,7 +183,7 @@ fn render(values: &BTreeMap<String, String>) -> Result<String, Error> {
         } else {
             toml::Value::String(raw.clone())
         };
-        let (page, name) = file_key(&setting);
+        let (page, name) = file_key(setting);
         pages
             .entry(page.to_string())
             .or_default()
@@ -235,22 +242,24 @@ fn write_atomic(path: &Path, text: &str) -> Result<(), Error> {
 /// The persistence the service uses: non-secret values go to the settings
 /// file, secrets stay in the database.
 pub struct Split {
-    file: std::sync::Arc<FileStore>,
-    db: std::sync::Arc<dyn Stored>,
+    file: Arc<FileStore>,
+    db: Arc<dyn Stored>,
 }
 
 impl Split {
     /// Splits storage between `file` and `db`.
-    pub fn new(file: std::sync::Arc<FileStore>, db: std::sync::Arc<dyn Stored>) -> Split {
+    pub fn new(file: Arc<FileStore>, db: Arc<dyn Stored>) -> Split {
         Split { file, db }
     }
-}
 
-/// Whether `key` names a secret setting.
-fn is_secret(key: &str) -> Result<bool, Error> {
-    config::lookup_setting(key)
-        .map(|s| s.setting_type == SettingType::Secret)
-        .ok_or_else(|| Error::new(format!("settings: {key} is not a setting")))
+    /// Whether `key` names a secret setting.
+    fn is_secret(&self, key: &str) -> Result<bool, Error> {
+        self.file
+            .settings
+            .find(key)
+            .map(|s| s.setting_type == SettingType::Secret)
+            .ok_or_else(|| Error::new(format!("settings: {key} is not a setting")))
+    }
 }
 
 impl Stored for Split {
@@ -260,7 +269,7 @@ impl Stored for Split {
         Box::pin(async move {
             let mut all = self.file.all();
             for (key, value) in self.db.all().await? {
-                if is_secret(&key).unwrap_or(false) {
+                if self.is_secret(&key).unwrap_or(false) {
                     all.insert(key, value);
                 }
             }
@@ -281,14 +290,14 @@ impl Stored for Split {
             let mut db_set = BTreeMap::new();
             let mut db_remove = Vec::new();
             for (key, value) in set {
-                if is_secret(&key)? {
+                if self.is_secret(&key)? {
                     db_set.insert(key, value);
                 } else {
                     file_set.insert(key, value);
                 }
             }
             for key in remove {
-                if is_secret(&key)? {
+                if self.is_secret(&key)? {
                     db_remove.push(key);
                 } else {
                     file_remove.push(key);
