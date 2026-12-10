@@ -37,6 +37,11 @@ pub struct Summary {
     pub library_id: String,
     /// The movie's or series' genres.
     pub genres: Vec<String>,
+    /// The movie's or series' tagline, for the hero. An episode's hero shows
+    /// its series, as the title and art do.
+    pub tagline: String,
+    /// The movie's or series' overview, for the hero (not the episode's own).
+    pub overview: String,
 }
 
 /// The images a card and the hero draw. Each URL is empty when the image does
@@ -135,6 +140,8 @@ impl Items for CatalogItems {
                     year: movie.year,
                     library_id: movie.library_id,
                     genres: movie.genres,
+                    tagline: movie.tagline,
+                    overview: movie.overview,
                     ..Summary::default()
                 })
             }
@@ -151,6 +158,8 @@ impl Items for CatalogItems {
                     episode_number: episode.number,
                     library_id: series.library_id,
                     genres: series.genres,
+                    tagline: series.tagline,
+                    overview: series.overview,
                 })
             }
             _ => Err(catalog::Error::Message(format!(

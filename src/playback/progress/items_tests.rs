@@ -42,6 +42,77 @@ async fn summaries_carry_library_and_genres() {
     assert_eq!((got.season_number, got.episode_number), (1, 2));
 }
 
+async fn set_text(
+    db: &crate::platform::db::dbtest::TestDb,
+    table: &str,
+    id: &str,
+    tagline: &str,
+    overview: &str,
+) {
+    db.query(&format!(
+        "UPDATE {table} SET tagline = ?, overview = ? WHERE id = ?"
+    ))
+    .bind(tagline)
+    .bind(overview)
+    .bind(id)
+    .execute(db.db())
+    .await
+    .expect("text");
+}
+
+#[tokio::test]
+async fn summaries_carry_the_hero_text() {
+    let (store, db) = store().await;
+    let films = library(&store).await;
+    let m = movie(&store, &films, "Heat", 1995).await;
+    set_text(
+        &db,
+        "movies",
+        &m.id,
+        "A Los Angeles crime saga.",
+        "A thief and a detective.",
+    )
+    .await;
+    let shows = show_library(&store).await;
+    let show = series(&store, &shows, "Dark", 2017).await;
+    set_text(
+        &db,
+        "series",
+        &show.id,
+        "Everything is connected.",
+        "A town with a secret.",
+    )
+    .await;
+    let s1 = season(&store, &show, 1).await;
+    let e1 = episode(&store, &s1, 1, "Secrets").await;
+    db.query("UPDATE episodes SET overview = ? WHERE id = ?")
+        .bind("A boy goes missing.")
+        .bind(&e1.id)
+        .execute(db.db())
+        .await
+        .expect("episode overview");
+    let bare = movie(&store, &films, "Ronin", 1998).await;
+
+    let items = CatalogItems::new(Arc::clone(&store));
+    let got = items.summary(KIND_MOVIE, &m.id).await.expect("movie");
+    assert_eq!(got.tagline, "A Los Angeles crime saga.");
+    assert_eq!(got.overview, "A thief and a detective.");
+    let got = items.summary(KIND_EPISODE, &e1.id).await.expect("episode");
+    assert_eq!(
+        got.tagline, "Everything is connected.",
+        "the series' tagline"
+    );
+    assert_eq!(
+        got.overview, "A town with a secret.",
+        "the series' overview, not the episode's"
+    );
+    let got = items
+        .summary(KIND_MOVIE, &bare.id)
+        .await
+        .expect("bare movie");
+    assert_eq!((got.tagline.as_str(), got.overview.as_str()), ("", ""));
+}
+
 #[tokio::test]
 async fn card_art_has_urls_only_for_stored_images() {
     let (store, _db) = store().await;

@@ -343,6 +343,12 @@ async fn continue_watching_with_episodes() {
     if let Some(m1) = env.items.movies.lock().expect("movies").get_mut("m1") {
         m1.library_id = "lib-movies".to_string();
         m1.genres = vec!["Drama".to_string()];
+        m1.tagline = "A Los Angeles crime saga.".to_string();
+        m1.overview = "A thief and a detective.".to_string();
+    }
+    // The episode carries its series' text; this series has no tagline.
+    if let Some(e2) = env.items.episodes.lock().expect("episodes").get_mut("e2") {
+        e2.overview = "A town with a secret.".to_string();
     }
     env.items.art.lock().expect("art").insert(
         "m1".to_string(),
@@ -383,6 +389,14 @@ async fn continue_watching_with_episodes() {
     assert_eq!(items[1]["logo_url"], "/images/movies/m1/logo");
     assert!(items[1].get("backdrop_url").is_none());
     assert!(items[1].get("still_url").is_none());
+    // The hero text: present when set, left out when empty.
+    assert_eq!(items[1]["tagline"], "A Los Angeles crime saga.");
+    assert_eq!(items[1]["overview"], "A thief and a detective.");
+    assert_eq!(items[0]["overview"], "A town with a secret.");
+    assert!(
+        items[0].get("tagline").is_none(),
+        "empty tagline is left out"
+    );
     // Art is read once, for the kept items only: not for e1, which the row
     // drops behind e2 of the same show, nor for the vanished episode.
     assert_eq!(
