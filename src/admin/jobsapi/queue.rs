@@ -16,7 +16,8 @@ use crate::platform::api::{self, Failure};
 use crate::platform::tasks::{self, Priority, TaskState};
 use crate::timestamp::Timestamp;
 
-use super::{internal, query_of, query_param, Handler};
+use super::{internal, query_of, Handler};
+use crate::platform::api::query::query_param;
 
 /// The wire shape of a stored task. The payload is not exposed; `label` is the
 /// path it names, when it names one.

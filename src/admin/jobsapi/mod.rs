@@ -21,6 +21,7 @@ use http::StatusCode;
 use serde::Serialize;
 
 use crate::catalog::{self, is_zero_timestamp, Library, VideoFile};
+use crate::platform::api::query::query_param;
 use crate::platform::api::{self, Failure, Level, Query};
 use crate::platform::identity::CurrentUser;
 use crate::platform::tasks::{self, Job, JobState, Priority, RawJson, Scheduler, TaskState};
@@ -911,12 +912,6 @@ impl Latest {
 }
 
 // --- helpers -----------------------------------------------------------
-
-/// One query parameter of a request, refusing a malformed query string.
-pub(crate) fn query_param(request: &Request, name: &str) -> Result<Option<String>, Failure> {
-    let query = Query::parse(request.uri().query().unwrap_or_default())?;
-    Ok(query.get(name).map(|v| v.to_string()))
-}
 
 /// The parsed query string of a request.
 pub(crate) fn query_of(request: &Request) -> Result<Query, Failure> {

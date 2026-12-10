@@ -820,7 +820,7 @@ async fn options(
     request: Request,
 ) -> Result<Response, Failure> {
     let actor = actor(user);
-    let metadata_id = crate::admin::jobsapi::query_param(&request, "metadata_id")?
+    let metadata_id = api::query::query_param(&request, "metadata_id")?
         .map(|m| m.trim().to_string())
         .unwrap_or_default();
     if metadata_id.is_empty() {

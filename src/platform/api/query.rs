@@ -1,6 +1,8 @@
 //! The query string of a request, parsed the way Go's `url.ParseQuery` does,
 //! with a malformed one refused rather than silently dropped.
 
+use axum::extract::Request;
+
 use super::{bad_request, Failure};
 
 /// A parsed query string: name to values, in the order they appeared.
@@ -44,6 +46,12 @@ impl Query {
     pub fn has(&self, name: &str) -> bool {
         self.0.contains_key(name)
     }
+}
+
+/// One query parameter of a request, refusing a malformed query string.
+pub(crate) fn query_param(request: &Request, name: &str) -> Result<Option<String>, Failure> {
+    let query = Query::parse(request.uri().query().unwrap_or_default())?;
+    Ok(query.get(name).map(|v| v.to_string()))
 }
 
 /// Percent-decodes one component, refusing an escape Go refuses.
