@@ -476,9 +476,10 @@ impl Flow {
         let mut needs_login = session.is_none();
         let mut forced = false;
         if let Some((_, s)) = &session {
+            // A sign-in time after now is not fresh either.
             let too_old = checked
                 .max_age_s
-                .is_some_and(|m| now.since_ms(s.signed_in_at) > m.saturating_mul(1000));
+                .is_some_and(|m| !s.signed_in_at.within_ms_before(now, m.saturating_mul(1000)));
             if checked.force_login || too_old {
                 needs_login = true;
                 forced = true;
@@ -710,7 +711,9 @@ impl Flow {
         let Some(i) = self.load_interaction(id).await? else {
             return Err(CompleteError::NotFound);
         };
-        if i.force_login && session.signed_in_at.0 < i.created_at {
+        // The sign-in must fall after the interaction began and not after now.
+        let reauthenticated = (i.created_at..=(self.now)().0).contains(&session.signed_in_at.0);
+        if i.force_login && !reauthenticated {
             return Err(CompleteError::ReauthenticationRequired);
         }
         let client = self.clients.get(&i.client_id).await?;

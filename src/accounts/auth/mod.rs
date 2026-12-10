@@ -310,11 +310,9 @@ impl Service {
     }
 
     /// Whether a sign-in at `signed_in_at` is recent enough: no more than
-    /// [`RECENT_SIGN_IN`] ago. A time after now (a clock set back, or a bad
-    /// row) is not recent, else it would stay recent until the clock caught up.
+    /// [`RECENT_SIGN_IN`] ago; a time after now is not recent.
     pub fn signed_in_recently(&self, signed_in_at: Timestamp) -> bool {
-        let age = (self.cfg.now)().since_ms(signed_in_at);
-        (0..=RECENT_SIGN_IN.0 / 1_000_000).contains(&age)
+        signed_in_at.within_ms_before((self.cfg.now)(), RECENT_SIGN_IN.0 / 1_000_000)
     }
 
     /// Checks the password of `username`, the user of session `session_id`,

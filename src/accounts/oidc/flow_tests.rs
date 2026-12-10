@@ -1128,6 +1128,26 @@ async fn max_age_counts_from_the_last_sign_in() {
     assert!(matches!(out, Outcome::Interaction(_)), "{out:?}");
 }
 
+/// A sign-in time after now (the clock set back) does not satisfy `max_age`.
+#[tokio::test]
+async fn max_age_is_not_met_by_a_sign_in_in_the_future() {
+    let h = Harness::new().await;
+    let client = h.client(true).await;
+    let user = h.user("alice").await;
+    let c = checked(&client, "openid", None, Some("600"));
+    let out = h
+        .flow
+        .decide(
+            &client,
+            &c,
+            Some(reauthenticated(&h, &user, 20_000, -3_600_000)),
+            &[],
+        )
+        .await
+        .unwrap();
+    assert!(matches!(out, Outcome::Interaction(_)), "{out:?}");
+}
+
 #[tokio::test]
 async fn a_reauthentication_satisfies_prompt_login_and_sets_auth_time() {
     let h = Harness::new().await;
@@ -1161,4 +1181,30 @@ async fn a_reauthentication_satisfies_prompt_login_and_sets_auth_time() {
         confirmed.signed_in_at.0
     );
     assert_ne!(confirmed.signed_in_at, confirmed.created_at);
+}
+
+/// A sign-in time after now does not count as the re-authentication that
+/// `prompt=login` asked for.
+#[tokio::test]
+async fn a_sign_in_in_the_future_does_not_satisfy_prompt_login() {
+    let h = Harness::new().await;
+    let client = h.client(false).await;
+    let user = h.user("alice").await;
+    let c = checked(&client, "openid profile", Some("login"), None);
+    let (_, old) = h.session(&user, 5_000);
+    let Outcome::Interaction(id) = h
+        .flow
+        .decide(&client, &c, Some((user.clone(), old.clone())), &[])
+        .await
+        .unwrap()
+    else {
+        panic!("want an interaction");
+    };
+    let mut ahead = old.clone();
+    ahead.signed_in_at = Timestamp(h.now().0 + 3_600_000);
+    let refused = h.flow.complete(&id, &user, &ahead, &[], true).await;
+    assert!(
+        matches!(refused, Err(CompleteError::ReauthenticationRequired)),
+        "{refused:?}"
+    );
 }

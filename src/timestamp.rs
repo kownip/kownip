@@ -462,6 +462,13 @@ impl Timestamp {
         Timestamp(self.0.saturating_sub(d.0 / MILLISECOND.0))
     }
 
+    /// Whether `self` is at most `max_ms` before `now`. A time after `now` (a
+    /// clock set back, or a bad row) is not within: it would otherwise stay
+    /// young until the clock caught up.
+    pub fn within_ms_before(self, now: Timestamp, max_ms: i64) -> bool {
+        (0..=max_ms).contains(&now.since_ms(self))
+    }
+
     /// Milliseconds from `self` to `other` (positive when `other` is later),
     /// as a Go duration.
     pub fn since_ms(self, other: Timestamp) -> i64 {
