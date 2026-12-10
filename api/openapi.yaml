@@ -9604,9 +9604,10 @@ paths:
         `Cache-Control: no-store`, and clears the `moss_signin_flow` cookie.
 
         - A sign-in: `/app/#<next>`, with the session cookie set.
-        - A refused sign-in: `/app/#/login?signin_error=<code>`.
-        - A link: `/app/#/account?linked=<provider id>`, or
-          `/app/#/account?link_error=<code>`.
+        - A refused sign-in: `/app/#/login?signin_error=<code>&provider=<id>`
+          (`provider` only when the path names a known provider).
+        - A link: `/app/#/preferences/security?linked=<provider id>`, or
+          `/app/#/preferences/security?link_error=<code>`.
 
         Codes: `signin_expired` (unknown, used or expired state, or another
         browser), `signin_cancelled`, `signin_provider_error`,
