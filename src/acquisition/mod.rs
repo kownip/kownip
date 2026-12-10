@@ -40,6 +40,7 @@ pub mod stream_sources;
 pub mod streams;
 pub mod tags;
 pub mod titles;
+pub mod usenet_check;
 pub mod usenet_health;
 pub mod usenet_release;
 pub mod usenet_repair;
@@ -57,6 +58,8 @@ mod health_tests;
 mod http_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod usenet_check_tests;
 #[cfg(test)]
 mod usenet_health_tests;
 #[cfg(test)]
