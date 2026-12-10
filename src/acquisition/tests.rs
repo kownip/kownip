@@ -4024,63 +4024,23 @@ mod request_flow {
     }
 
     #[tokio::test]
-    async fn the_migration_cancels_newer_duplicates_and_the_index_stops_them() {
+    async fn a_second_open_request_for_the_same_thing_is_refused() {
         let r = setup(profile_json()).await;
-        let db = r._db.db().clone();
-        let store = RequestStore::new(db.clone());
+        let store = RequestStore::new(r._db.db().clone());
         let base = r
             .requests
             .create(&ADMIN, season_of("t_show", 1, &[]))
             .await
             .unwrap();
-        // A second open record for the same season is refused.
+        // A second open record for the same season is refused
+        // (`requests_open_unique`).
         let mut dup = base.clone();
         dup.id = "dup".into();
         assert!(store.insert(&dup).await.is_err(), "the index stops it");
+        // A closed record is not bound by it.
         let mut closed = dup.clone();
         closed.state = state::CANCELLED.into();
         store.insert(&closed).await.unwrap();
-
-        // Data from before the index: duplicates, cancelled newest first.
-        db.query("DROP INDEX requests_open_unique")
-            .execute(&db)
-            .await
-            .unwrap();
-        for (id, at, season) in [
-            ("d2", 2, Some(1)),
-            ("d3", 3, Some(1)),
-            ("n1", 1, None),
-            ("n2", 2, None),
-        ] {
-            let mut d = base.clone();
-            d.id = id.into();
-            d.season = season;
-            d.created_at = Timestamp(base.created_at.0 + at);
-            store.insert(&d).await.unwrap();
-        }
-        let sql: String = include_str!("../../migrations/0055_request_dedupe.sql")
-            .lines()
-            .filter(|l| !l.trim_start().starts_with("--"))
-            .collect::<Vec<_>>()
-            .join("\n");
-        for statement in sql.split(';').filter(|s| !s.trim().is_empty()) {
-            db.query(statement).execute(&db).await.unwrap();
-        }
-        let open: Vec<(String, Option<u32>)> = open_of(&r, "t_show")
-            .await
-            .into_iter()
-            .map(|o| (o.id, o.season))
-            .collect();
-        assert_eq!(open, [("n1".to_string(), None), (base.id.clone(), Some(1))]);
-        for id in ["d2", "d3", "n2"] {
-            let got = store.get(id).await.unwrap().unwrap();
-            assert_eq!(
-                (got.state.as_str(), got.reason.as_deref()),
-                (state::CANCELLED, Some("duplicate")),
-                "{id}"
-            );
-        }
-        assert!(store.insert(&dup).await.is_err(), "the index is back");
     }
 
     #[tokio::test]

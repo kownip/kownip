@@ -2,7 +2,6 @@
 //! evidence tests for the `sqlx::Any` decision (handoff O2).
 
 use super::dbtest;
-use super::migrate::{apply_migration, create_migrations_table};
 use super::{open, Db, MIGRATIONS};
 use crate::platform::config::Config;
 
@@ -65,174 +64,6 @@ async fn migrates_sqlite() {
         assert_applied(&db).await;
         db.close().await;
     }
-}
-
-#[tokio::test]
-async fn logo_migration_preserves_images() {
-    let db = open(&Config {
-        db_driver: "sqlite".to_string(),
-        db_dsn: ":memory:".to_string(),
-        ..Config::default()
-    })
-    .await
-    .unwrap();
-
-    // Bring the database up to just before the logo migration.
-    create_migrations_table(&db).await.unwrap();
-    for (version, body) in MIGRATIONS {
-        if *version == "0017_logo_images" {
-            break;
-        }
-        apply_migration(&db, version, body).await.unwrap();
-    }
-    exec(
-        &db,
-        "INSERT INTO images (id, owner_kind, owner_id, kind, file_path, created_at) VALUES ('old', 'movie', 'm1', 'backdrop', 'old.jpg', 1)",
-    )
-    .await
-    .unwrap();
-
-    db.migrate().await.unwrap();
-    exec(
-        &db,
-        "INSERT INTO images (id, owner_kind, owner_id, kind, file_path, created_at) VALUES ('new', 'movie', 'm1', 'logo', 'logo.png', 2)",
-    )
-    .await
-    .unwrap();
-    let n = scalar_i64(
-        &db,
-        "SELECT COUNT(*) FROM images WHERE id IN ('old', 'new')",
-    )
-    .await;
-    assert_eq!(n, 2, "images after migration");
-}
-
-#[tokio::test]
-async fn person_photos_migration_keeps_rows() {
-    let db = open(&Config {
-        db_driver: "sqlite".to_string(),
-        db_dsn: ":memory:".to_string(),
-        ..Config::default()
-    })
-    .await
-    .unwrap();
-
-    create_migrations_table(&db).await.unwrap();
-    for (version, body) in MIGRATIONS {
-        if *version == "0065_person_photos" {
-            break;
-        }
-        apply_migration(&db, version, body).await.unwrap();
-    }
-    for query in [
-        "INSERT INTO libraries (id, name, kind, root_path, created_at) VALUES ('lib1', 'Movies', 'movies', '/m', 1)",
-        "INSERT INTO libraries (id, name, kind, root_path, created_at) VALUES ('lib2', 'Shows', 'shows', '/s', 1)",
-        "INSERT INTO credits_backfill_pending (library_id) VALUES ('lib2')",
-        "INSERT INTO people (id, provider, provider_id, name, original_name, gender, known_for_department, popularity, profile_path) \
-         VALUES ('p1', 'tmdb', '7', 'A', 'A', 0, 'Acting', 1.0, '/abc.jpg')",
-        "INSERT INTO images (id, owner_kind, owner_id, kind, file_path, source_url, created_at, last_viewed_at, size_bytes) \
-         VALUES ('img', 'episode', 'e1', 'still', 'images/e1/still.jpg', 'https://x/s.jpg', 5, 6, 7)",
-    ] {
-        exec(&db, query).await.unwrap_or_else(|e| panic!("{query}: {e}"));
-    }
-
-    db.migrate().await.unwrap();
-
-    let people = db
-        .fetch_one("SELECT profile_url FROM people WHERE id = 'p1'")
-        .await
-        .unwrap();
-    assert_eq!(people.get_index::<String>(0).unwrap(), "/abc.jpg");
-    let image = db
-        .fetch_one(
-            "SELECT owner_kind, kind, file_path, source_url, created_at, last_viewed_at, size_bytes \
-             FROM images WHERE id = 'img'",
-        )
-        .await
-        .unwrap();
-    assert_eq!(image.get_index::<String>(0).unwrap(), "episode");
-    assert_eq!(image.get_index::<String>(1).unwrap(), "still");
-    assert_eq!(image.get_index::<String>(2).unwrap(), "images/e1/still.jpg");
-    assert_eq!(image.get_index::<String>(3).unwrap(), "https://x/s.jpg");
-    assert_eq!(image.get_index::<i64>(4).unwrap(), 5);
-    assert_eq!(image.get_index::<i64>(5).unwrap(), 6);
-    assert_eq!(image.get_index::<i64>(6).unwrap(), 7);
-    assert!(
-        exec(&db, "SELECT 1 FROM credits_backfill_pending")
-            .await
-            .is_err(),
-        "the credits backfill queue is dropped (0068)"
-    );
-    exec(
-        &db,
-        "INSERT INTO images (id, owner_kind, owner_id, kind, file_path, created_at) \
-         VALUES ('photo', 'person', 'p1', 'profile', 'images/p1/profile.jpg', 8)",
-    )
-    .await
-    .expect("a person's profile photo is allowed");
-    assert!(
-        exec(
-            &db,
-            "INSERT INTO images (id, owner_kind, owner_id, kind, file_path, created_at) \
-             VALUES ('bad', 'person', 'p1', 'portrait', 'x.jpg', 8)",
-        )
-        .await
-        .is_err(),
-        "the kind check stays"
-    );
-    let indexes = scalar_i64(
-        &db,
-        "SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = 'images_owner'",
-    )
-    .await;
-    assert_eq!(indexes, 1, "the owner index is back");
-}
-
-#[tokio::test]
-async fn fast_start_result_migration_clears_old_shapes_only() {
-    let db = open(&Config {
-        db_driver: "sqlite".to_string(),
-        db_dsn: ":memory:".to_string(),
-        ..Config::default()
-    })
-    .await
-    .unwrap();
-
-    create_migrations_table(&db).await.unwrap();
-    for (version, body) in MIGRATIONS {
-        if *version == "0067_fast_start_result_shape" {
-            break;
-        }
-        apply_migration(&db, version, body).await.unwrap();
-    }
-    for query in [
-        "INSERT INTO jobs (id, kind, key, priority, state, result, created_at) \
-         VALUES ('j1', 'fast-start', 'fast-start', 1, 'completed', '\"full\"', 1)",
-        "INSERT INTO jobs (id, kind, key, priority, state, result, created_at) \
-         VALUES ('j2', 'fast-start', 'fast-start', 1, 'completed', '{\"filled\":{\"bytes\":5}}', 2)",
-        "INSERT INTO jobs (id, kind, key, priority, state, result, created_at) \
-         VALUES ('j3', 'usenet-health', 'usenet-health', 1, 'completed', '{\"checked\":1}', 3)",
-    ] {
-        exec(&db, query).await.unwrap_or_else(|e| panic!("{query}: {e}"));
-    }
-
-    db.migrate().await.unwrap();
-
-    assert_eq!(
-        scalar_i64(
-            &db,
-            "SELECT COUNT(*) FROM jobs WHERE kind = 'fast-start' AND result IS NULL"
-        )
-        .await,
-        2,
-        "old fast-start results are cleared"
-    );
-    let kept = db
-        .fetch_one("SELECT result FROM jobs WHERE id = 'j3'")
-        .await
-        .unwrap();
-    assert_eq!(kept.get_index::<String>(0).unwrap(), r#"{"checked":1}"#);
-    assert_eq!(count(&db, "jobs").await, 3, "the jobs stay");
 }
 
 #[tokio::test]
@@ -301,6 +132,29 @@ async fn catalog_schema_sqlite() {
         .await
         .unwrap();
     assert_eq!(count(&db, "movies").await, 0, "movies after library delete");
+}
+
+/// The images table takes only the kinds moss stores; a fresh database
+/// refuses any other kind.
+#[tokio::test]
+async fn refuses_an_image_of_unknown_kind() {
+    let db = dbtest::open_test_db().await;
+    let insert = |id: &'static str, kind: &'static str| {
+        db.query(
+            "INSERT INTO images (id, owner_kind, owner_id, kind, file_path, created_at) \
+             VALUES (?, 'movie', 'mov', ?, 'x.jpg', 1)",
+        )
+        .bind(id)
+        .bind(kind)
+    };
+    insert("poster", "poster")
+        .execute(&db)
+        .await
+        .expect("poster");
+    assert!(
+        insert("portrait", "portrait").execute(&db).await.is_err(),
+        "an image of kind 'portrait' was accepted"
+    );
 }
 
 async fn open_file_db() -> (tempfile::TempDir, Db) {
@@ -459,18 +313,6 @@ async fn open_rejects_unknown_driver() {
 }
 
 #[tokio::test]
-async fn migrates_postgres() {
-    let dsn = std::env::var(dbtest::ENV_POSTGRES_DSN).unwrap_or_default();
-    if dsn.is_empty() {
-        eprintln!("KOWNIP_TEST_POSTGRES_DSN not set: skipping");
-        return;
-    }
-    let db = super::open_postgres(&dsn).await.unwrap();
-    db.migrate().await.expect("first migrate");
-    db.migrate().await.expect("second migrate");
-}
-
-#[tokio::test]
 async fn rebinds_placeholders() {
     const QUERY: &str = "SELECT a FROM t WHERE b = ? AND c = ?";
     let test = dbtest::open_test_db().await;
@@ -483,49 +325,6 @@ async fn rebinds_placeholders() {
     }
     assert_eq!(super::Driver::Sqlite.as_str(), "sqlite");
     assert_eq!(super::Driver::Postgres.as_str(), "postgres");
-}
-
-#[tokio::test]
-async fn accepts_a_database_migrated_by_go() {
-    // The check in handoff section 7: a database created by Go moss is accepted
-    // by the Rust runner with no migration re-applied. Run with
-    // KOWNIP_TEST_GO_MIGRATED_DB pointing at the Go-created moss.db.
-    let Ok(path) = std::env::var("KOWNIP_TEST_GO_MIGRATED_DB") else {
-        return;
-    };
-    let dir = tempfile::TempDir::new().unwrap();
-    let copy = dir.path().join("moss.db");
-    std::fs::copy(&path, &copy).unwrap();
-
-    let db = super::open_sqlite(&copy.to_string_lossy()).await.unwrap();
-    let before = applied_versions_with_time(&db).await;
-    assert_eq!(before.len(), MIGRATIONS.len(), "Go applied the migrations");
-
-    db.migrate().await.expect("Rust migrate on a Go database");
-    let after = applied_versions_with_time(&db).await;
-    assert_eq!(after, before, "the Rust runner re-applied a migration");
-
-    // The schema is usable after the Rust open.
-    assert_eq!(count(&db, "libraries").await, 0);
-    assert_eq!(
-        count(&db, "schema_migrations").await,
-        MIGRATIONS.len() as i64
-    );
-}
-
-async fn applied_versions_with_time(db: &Db) -> std::collections::BTreeMap<String, String> {
-    let rows = db
-        .fetch_all("SELECT version, applied_at FROM schema_migrations ORDER BY version")
-        .await
-        .unwrap();
-    rows.iter()
-        .map(|row| {
-            (
-                row.get::<String>("version").unwrap(),
-                row.get::<String>("applied_at").unwrap(),
-            )
-        })
-        .collect()
 }
 
 /// The O2 evidence: every column type moss uses round-trips on both databases,
@@ -623,7 +422,7 @@ async fn reads_and_writes_every_column_type() {
 }
 
 #[tokio::test]
-async fn refuses_a_schema_from_a_newer_build() {
+async fn refuses_a_schema_with_unknown_migrations() {
     let db = open(&Config {
         db_driver: "sqlite".to_string(),
         db_dsn: ":memory:".to_string(),
@@ -632,43 +431,106 @@ async fn refuses_a_schema_from_a_newer_build() {
     .await
     .unwrap();
     db.migrate().await.unwrap();
-    db.query("INSERT INTO schema_migrations (version, applied_at) VALUES (?, CURRENT_TIMESTAMP)")
-        .bind("9999_from_the_future")
-        .execute(&db)
-        .await
-        .unwrap();
+    db.query(
+        "INSERT INTO schema_migrations (version, applied_at, checksum) \
+         VALUES (?, CURRENT_TIMESTAMP, '')",
+    )
+    .bind("9999_from_the_future")
+    .execute(&db)
+    .await
+    .unwrap();
 
     let err = db.migrate().await.unwrap_err().to_string();
     assert!(err.contains("9999_from_the_future"), "{err}");
-    assert!(err.contains("newer moss"), "{err}");
+    assert!(err.contains("different moss build"), "{err}");
     let err = super::plan(&db).await.unwrap_err().to_string();
     assert!(err.contains("9999_from_the_future"), "{err}");
 }
 
-#[tokio::test]
-async fn plan_lists_pending_migrations() {
-    let db = open(&Config {
-        db_driver: "sqlite".to_string(),
-        db_dsn: ":memory:".to_string(),
-        ..Config::default()
-    })
+/// Replaces `schema_migrations` with the shape older builds made (no
+/// `checksum` column), holding `rows`, and checks that `migrate` and `plan`
+/// refuse the database as another build's.
+async fn assert_refuses_an_old_shape(db: &Db, rows: &[&str]) {
+    exec(db, "DROP TABLE IF EXISTS schema_migrations")
+        .await
+        .unwrap();
+    exec(
+        db,
+        "CREATE TABLE schema_migrations (version TEXT PRIMARY KEY, applied_at TEXT NOT NULL)",
+    )
     .await
     .unwrap();
-    let fresh = super::plan(&db).await.unwrap();
-    assert_eq!(fresh.applied, 0);
-    assert_eq!(fresh.pending.len(), MIGRATIONS.len());
-
-    let (last, _) = MIGRATIONS[MIGRATIONS.len() - 1];
-    for (version, body) in &MIGRATIONS[..MIGRATIONS.len() - 1] {
-        apply_migration(&db, version, body).await.unwrap();
+    for version in rows {
+        db.query(
+            "INSERT INTO schema_migrations (version, applied_at) VALUES (?, CURRENT_TIMESTAMP)",
+        )
+        .bind(*version)
+        .execute(db)
+        .await
+        .unwrap();
     }
-    let behind = super::plan(&db).await.unwrap();
-    assert_eq!(behind.applied, MIGRATIONS.len() - 1);
-    assert_eq!(behind.pending, vec![last]);
+    for err in [
+        db.migrate().await.unwrap_err().to_string(),
+        super::plan(db).await.unwrap_err().to_string(),
+    ] {
+        assert!(err.contains("different moss build"), "{rows:?}: {err}");
+        assert!(err.contains("./dev reset"), "{rows:?}: {err}");
+        for version in rows {
+            assert!(err.contains(version), "{rows:?}: {err}");
+        }
+        if rows.is_empty() {
+            assert!(
+                err.contains("schema_migrations has no checksum column"),
+                "{err}"
+            );
+        }
+    }
+}
+
+/// A database from before the baseline (its `schema_migrations` records
+/// `0001_init` and has no checksum column) is refused with the reset
+/// message, and so is an empty table of that shape, rather than failing on
+/// the missing column.
+#[tokio::test]
+async fn refuses_a_database_from_before_the_checksum_column() {
+    for rows in [&["0001_init"][..], &[][..]] {
+        let db = open(&Config {
+            db_driver: "sqlite".to_string(),
+            db_dsn: ":memory:".to_string(),
+            ..Config::default()
+        })
+        .await
+        .unwrap();
+        assert_refuses_an_old_shape(&db, rows).await;
+
+        // On Postgres when the suite runs against it.
+        if !std::env::var(dbtest::ENV_POSTGRES_DSN)
+            .unwrap_or_default()
+            .is_empty()
+        {
+            let db = dbtest::open_test_db().await;
+            assert_refuses_an_old_shape(&db, rows).await;
+        }
+    }
 }
 
 #[tokio::test]
-async fn one_off_fixups_migration_drops_their_leftovers() {
+async fn migrates_postgres() {
+    let dsn = std::env::var(dbtest::ENV_POSTGRES_DSN).unwrap_or_default();
+    if dsn.is_empty() {
+        eprintln!("KOWNIP_TEST_POSTGRES_DSN not set: skipping");
+        return;
+    }
+    // A schema of its own, migrated once by dbtest; a second run applies
+    // nothing.
+    let db = dbtest::open_test_db().await;
+    db.migrate().await.expect("second migrate");
+    assert_applied(&db).await;
+}
+
+#[tokio::test]
+async fn plan_lists_pending_migrations() {
+    const NEXT: (&str, &str) = ("0002_test_marker", "CREATE TABLE test_marker (id INTEGER)");
     let db = open(&Config {
         db_driver: "sqlite".to_string(),
         db_dsn: ":memory:".to_string(),
@@ -676,29 +538,62 @@ async fn one_off_fixups_migration_drops_their_leftovers() {
     })
     .await
     .unwrap();
-    create_migrations_table(&db).await.unwrap();
-    for (version, body) in MIGRATIONS {
-        if *version == "0068_drop_one_off_fixups" {
-            break;
-        }
-        apply_migration(&db, version, body).await.unwrap();
-    }
-    for query in [
-        "INSERT INTO settings (key, value, updated_at) VALUES ('migration.title_art_on_metadata', '1', 1)",
-        "INSERT INTO settings (key, value, updated_at) VALUES ('KOWNIP_SERVER_NAME', 'home', 1)",
-    ] {
-        exec(&db, query).await.unwrap_or_else(|e| panic!("{query}: {e}"));
-    }
+    let mut migrations = MIGRATIONS.to_vec();
+    migrations.push(NEXT);
+
+    let fresh = super::plan_with(&db, &migrations).await.unwrap();
+    assert_eq!(fresh.applied, 0);
+    assert_eq!(fresh.pending.len(), migrations.len());
+
     db.migrate().await.unwrap();
-    assert!(exec(&db, "SELECT 1 FROM credits_backfill_pending")
+    let behind = super::plan_with(&db, &migrations).await.unwrap();
+    assert_eq!(behind.applied, MIGRATIONS.len());
+    assert_eq!(behind.pending, vec![NEXT.0]);
+
+    super::migrate_with(&db, &migrations).await.unwrap();
+    let current = super::plan_with(&db, &migrations).await.unwrap();
+    assert_eq!(current.applied, migrations.len());
+    assert!(current.pending.is_empty());
+}
+
+/// A database whose recorded checksum differs from the embedded migration's
+/// was made from another version of it, and is refused.
+async fn assert_refuses_a_changed_migration(db: &Db) {
+    db.query("UPDATE schema_migrations SET checksum = ? WHERE version = ?")
+        .bind("0000")
+        .bind(MIGRATIONS[0].0)
+        .execute(db)
         .await
-        .is_err());
-    let n = scalar_i64(
-        &db,
-        "SELECT COUNT(*) FROM settings WHERE key = 'migration.title_art_on_metadata'",
-    )
-    .await;
-    assert_eq!(n, 0, "the art move marker is gone");
-    let n = scalar_i64(&db, "SELECT COUNT(*) FROM settings").await;
-    assert_eq!(n, 1, "other settings stay");
+        .unwrap();
+    let want = format!(
+        "the database was made from a different version of migration {}",
+        MIGRATIONS[0].0
+    );
+    let err = db.migrate().await.unwrap_err().to_string();
+    assert!(err.contains(&want), "{err}");
+    assert!(err.contains("./dev reset"), "{err}");
+    let err = super::plan(db).await.unwrap_err().to_string();
+    assert!(err.contains(&want), "{err}");
+}
+
+#[tokio::test]
+async fn refuses_a_database_made_from_a_changed_migration() {
+    let db = open(&Config {
+        db_driver: "sqlite".to_string(),
+        db_dsn: ":memory:".to_string(),
+        ..Config::default()
+    })
+    .await
+    .unwrap();
+    db.migrate().await.unwrap();
+    assert_refuses_a_changed_migration(&db).await;
+
+    // On Postgres when the suite runs against it.
+    if !std::env::var(dbtest::ENV_POSTGRES_DSN)
+        .unwrap_or_default()
+        .is_empty()
+    {
+        let db = dbtest::open_test_db().await;
+        assert_refuses_a_changed_migration(&db).await;
+    }
 }

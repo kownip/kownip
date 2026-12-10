@@ -12,8 +12,6 @@
 -- Watch progress keeps the newest save per user. A title or episode is
 -- monitored when either side was; a missing quality profile comes from the
 -- newest dropped row that has one. Images, files and history all move.
--- migrations/0070_one_title_per_library.sql holds a frozen copy of this file
--- as it was then; change this file, never that one.
 
 -- Seasons: a dropped season goes into the kept series' season of the same
 -- number; when the kept series has none, the dropped season with the

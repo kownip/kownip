@@ -1938,60 +1938,6 @@ async fn a_film_request_job_is_named_by_the_film_and_its_year() {
 }
 
 #[tokio::test]
-async fn the_migration_gives_old_grabs_their_request() {
-    let mut env = env().await;
-    let id = failed_grab(&mut env).await;
-    let store = RequestStore::new(env.db.db().clone());
-    let mut r = RequestRecord {
-        id: "r-old".into(),
-        user_id: "u1".into(),
-        metadata_id: "t1".into(),
-        kind: "movie".into(),
-        library_id: "lm".into(),
-        profile_id: "hd".into(),
-        season: None,
-        episodes: Vec::new(),
-        state: "grabbed".into(),
-        reason: None,
-        grab_id: Some(id.clone()),
-        approved_by: None,
-        searched_at: None,
-        created_at: Timestamp(1_700_000_000_000),
-        updated_at: Timestamp(1_700_000_000_000),
-        options: Default::default(),
-        job_id: None,
-        retry_at: None,
-        retry_count: 0,
-    };
-    store.insert(&r).await.unwrap();
-    // A newer request pointing at the same grab does not take it.
-    r.id = "r-new".into();
-    r.state = "cancelled".into();
-    r.created_at = Timestamp(1_700_000_000_001);
-    store.insert(&r).await.unwrap();
-    let grabs = GrabStore::new(env.db.db().clone());
-    assert_eq!(grabs.request_of(&id).await.unwrap(), None);
-    let sql: String = include_str!("../../migrations/0056_request_jobs.sql")
-        .lines()
-        .filter(|l| !l.trim_start().starts_with("--"))
-        .collect::<Vec<_>>()
-        .join("\n");
-    for statement in sql.split(';').filter(|s| s.trim().starts_with("UPDATE")) {
-        env.db
-            .db()
-            .query(statement)
-            .execute(env.db.db())
-            .await
-            .unwrap();
-    }
-    assert_eq!(
-        grabs.request_of(&id).await.unwrap().as_deref(),
-        Some("r-old")
-    );
-    assert_eq!(store.by_grab(&id).await.unwrap().unwrap().id, "r-old");
-}
-
-#[tokio::test]
 async fn searches_asked_for_at_once_share_one_job() {
     let mut env = env().await;
     let (shows, _, requests) = request_env(&mut env).await;
