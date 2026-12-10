@@ -10,10 +10,15 @@ An edge A -> B means code in A names B through `crate::B`, `$crate::B`, a
 `use crate::{.., B, ..}` group, or a `super::` path that climbs out of A.
 Test code is left out: files declared under `#[cfg(test)]`, files named
 `tests.rs` or `*_tests.rs`, and any item behind a `cfg` that names `test`.
+`make check` runs this default mode. With --include-tests the test code is
+counted too; it shows the cycles that tests add, which a crate split must
+solve with dev-dependencies or by moving the tests. That mode is a report,
+not a gate.
 
-Usage: scripts/check-module-cycles.py [--edges] [--evidence A B]
+Usage: scripts/check-module-cycles.py [--edges] [--evidence A B] [--include-tests]
   --edges          list every edge with its number of references (* = in a cycle)
   --evidence A B   list the lines that make the edge A -> B
+  --include-tests  also count test code (files and items behind cfg(test))
 """
 import os
 import re
@@ -184,7 +189,7 @@ def use_group_heads(text):
     return names
 
 
-def analyse(moss):
+def analyse(moss, include_tests=False):
     src_dir = os.path.join(moss, "src")
     lib = open(os.path.join(src_dir, "lib.rs")).read()
     top = re.findall(r"^\s*pub\s+mod\s+(" + IDENT + r")\s*;", strip_comments_and_strings(lib), re.M)
@@ -203,7 +208,8 @@ def analyse(moss):
     for rel in files:
         raw = open(os.path.join(moss, rel)).read()
         names = set()
-        cleaned[rel] = strip_test_items(strip_comments_and_strings(raw), names)
+        text = strip_comments_and_strings(raw)
+        cleaned[rel] = text if include_tests else strip_test_items(text, names)
         modpath = file_module_path(rel)
         for nm in names:
             test_children.add(tuple(modpath + [nm]))
@@ -221,7 +227,7 @@ def analyse(moss):
     for rel in files:
         if rel.startswith("src/bin/") or rel in ("src/main.rs", "src/main_tests.rs"):
             continue
-        if is_test_file(rel):
+        if not include_tests and is_test_file(rel):
             continue
         mp = file_module_path(rel)
         a = mp[0] if mp else "root"
@@ -291,7 +297,7 @@ def sccs(nodes, adj):
 
 def main():
     moss = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    nodes, edges = analyse(moss)
+    nodes, edges = analyse(moss, include_tests="--include-tests" in sys.argv)
     adj = defaultdict(set)
     for a, b in edges:
         adj[a].add(b)
