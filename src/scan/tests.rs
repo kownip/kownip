@@ -3425,18 +3425,51 @@ fn start_over(
     timeout: StdDuration,
     hand_off: StdDuration,
 ) -> crate::playback::start::tests::Harness {
-    use crate::playback::start::{self, tests as st};
+    start_with(
+        Arc::clone(&f.scanner) as Arc<dyn crate::playback::start::Prober>,
+        file,
+        timeout,
+        hand_off,
+    )
+}
+
+/// [`start_over`] with any prober.
+fn start_with(
+    prober: Arc<dyn crate::playback::start::Prober>,
+    file: &catalog::VideoFile,
+    timeout: StdDuration,
+    hand_off: StdDuration,
+) -> crate::playback::start::tests::Harness {
+    use crate::playback::start::tests as st;
     let items = st::FakeItems {
         files: std::collections::BTreeMap::from([("m1".to_string(), vec![file.clone()])]),
         ..st::FakeItems::default()
     };
     let handler = st::handler(items, st::FakeEngine::default())
-        .with_prober(
-            Arc::clone(&f.scanner) as Arc<dyn start::Prober>,
-            Duration(timeout.as_nanos() as i64),
-        )
+        .with_prober(prober, Duration(timeout.as_nanos() as i64))
         .with_probe_hand_off(Duration(hand_off.as_nanos() as i64));
     st::Harness::new(Arc::new(handler))
+}
+
+/// The scanner as the start's prober, except that `probe_now` waits at
+/// `joining` before it reaches the scanner: a start's wait for the probe
+/// then always ends before its probe has joined a flight, as when reading
+/// the file's row is slow.
+struct LateProber {
+    scanner: Arc<Scanner>,
+    joining: CancellationToken,
+}
+
+#[async_trait]
+impl crate::playback::start::Prober for LateProber {
+    async fn probe_now(&self, file_id: &str) -> catalog::Result<catalog::VideoFile> {
+        self.joining.cancelled().await;
+        super::probe::probe_now(&self.scanner, file_id).await
+    }
+
+    async fn probe_in_background(&self, file_id: &str, max: Duration) {
+        super::probe::probe_in_background(&self.scanner, file_id, max.std()).await
+    }
 }
 
 /// A start after the probe was saved. The handler still holds `file` as it
@@ -3521,15 +3554,67 @@ async fn hand_off_stops_at_its_limit() {
         .post("m1", crate::playback::start::tests::VALID_BODY)
         .await;
     assert_preparing(status, &headers, &raw);
-    assert_eq!(f.scanner.flights.len(), 1, "the probe stopped at once");
+    // The gate is still closed, so only the hand-off's limit ends the probe.
+    // (That the probe outlives the start is `slow_first_play_hands_the_probe_off`:
+    // here the limit is short, and asserting a probe still runs right after the
+    // answer would race it.)
     f.until_no_probe_runs().await;
+    assert!(
+        f.file("Dune (2021).mkv").await.probed_at.is_zero(),
+        "the cancelled probe saved a result"
+    );
 
     gate.cancel();
+    let cancelled = f.engine.probes();
     let got = super::probe::probe_now(&f.scanner, &file.id)
         .await
         .expect("a fresh probe after the cancelled one");
     assert!(!got.probed_at.is_zero());
-    assert_eq!(f.engine.probes() - before, 2);
+    assert_eq!(
+        f.engine.probes() - cancelled,
+        1,
+        "the cancelled probe was remembered as a failure"
+    );
+    assert!(
+        cancelled - before <= 1,
+        "the hand-off probed more than once"
+    );
+    f.stop().await;
+}
+
+/// A start whose wait ends before its own probe has joined one still leaves
+/// a probe running when it answers `preparing`: the hand-off starts it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_start_that_gives_up_before_its_probe_joins_leaves_one_running() {
+    let f = Fixture::movies().await;
+    let (file, gate) = gated_file(&f).await;
+    let before = f.engine.probes();
+    let prober = Arc::new(LateProber {
+        scanner: Arc::clone(&f.scanner),
+        joining: CancellationToken::new(),
+    });
+    let harness = start_with(
+        prober,
+        &file,
+        StdDuration::from_millis(50),
+        StdDuration::from_secs(60),
+    );
+    let body = crate::playback::start::tests::VALID_BODY;
+
+    let (status, headers, raw) = harness.post("m1", body).await;
+    assert_preparing(status, &headers, &raw);
+    assert_eq!(
+        f.scanner.flights.len(),
+        1,
+        "the start answered preparing with no probe running"
+    );
+
+    gate.cancel();
+    f.until_no_probe_runs().await;
+    assert!(!f.file("Dune (2021).mkv").await.probed_at.is_zero());
+    let (status, _, raw) = later_start(&f, &file).post("m1", body).await;
+    assert_eq!(status, 200, "body = {}", String::from_utf8_lossy(&raw));
+    assert_eq!(f.engine.probes() - before, 1, "the probe ran once");
     f.stop().await;
 }
 
