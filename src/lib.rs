@@ -12,13 +12,9 @@
 //! must not use them.
 #![deny(unsafe_code)]
 
-pub mod lounge;
-pub mod playback;
-
 pub mod acquisition;
 pub mod admin;
 pub mod app;
 pub mod export;
-pub mod scan;
 pub mod search;
 pub mod server;

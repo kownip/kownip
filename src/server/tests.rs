@@ -424,8 +424,8 @@ pub(crate) struct DepsFixture {
     pub(crate) deps: Deps,
     pub(crate) db: dbtest::TestDb,
     pub(crate) store: Arc<moss_catalog::Store>,
-    pub(crate) signer: Arc<crate::playback::signedlink::Signer>,
-    pub(crate) sessions: Arc<crate::playback::sessions::Registry>,
+    pub(crate) signer: Arc<moss_playback::signedlink::Signer>,
+    pub(crate) sessions: Arc<moss_playback::sessions::Registry>,
     pub(crate) users: Arc<users::Service>,
 }
 
@@ -494,58 +494,58 @@ pub(crate) async fn test_deps() -> DepsFixture {
     let access_trait: Arc<dyn moss_platform::identity::Access> =
         Arc::clone(&access_service) as Arc<dyn moss_platform::identity::Access>;
     let signer = Arc::new(
-        crate::playback::signedlink::Signer::new(&moss_platform::secrets::Secret::new(
+        moss_playback::signedlink::Signer::new(&moss_platform::secrets::Secret::new(
             "test-signing-key-0123456789",
         ))
         .expect("signer"),
     );
-    let session_registry = Arc::new(crate::playback::sessions::Registry::new(
+    let session_registry = Arc::new(moss_playback::sessions::Registry::new(
         config::DEFAULT_SESSION_IDLE,
         config::DEFAULT_SESSION_DROP,
     ));
-    let media_bytes = crate::playback::mediabytes::Counter::new(None);
-    let thresholds = crate::playback::progress::Thresholds::new(
+    let media_bytes = moss_playback::mediabytes::Counter::new(None);
+    let thresholds = moss_playback::progress::Thresholds::new(
         0,
-        crate::playback::progress::DEFAULT_RESUME_MAX_PERCENT,
+        moss_playback::progress::DEFAULT_RESUME_MAX_PERCENT,
     );
-    let progress_store = Arc::new(crate::playback::progress::Store::new(db.db().clone(), None));
+    let progress_store = Arc::new(moss_playback::progress::Store::new(db.db().clone(), None));
     let progress = Arc::new(
-        crate::playback::progress::http::Handler::new(
+        moss_playback::progress::http::Handler::new(
             Arc::clone(&progress_store),
-            Arc::new(crate::playback::progress::items::CatalogItems::new(
+            Arc::new(moss_playback::progress::items::CatalogItems::new(
                 Arc::clone(&store),
             )),
         )
         .with_access(
             Arc::clone(&access_trait),
-            Arc::clone(&store) as Arc<dyn crate::playback::progress::http::OwnerLibraries>,
+            Arc::clone(&store) as Arc<dyn moss_playback::progress::http::OwnerLibraries>,
         )
         .with_thresholds(Some(Arc::clone(&thresholds))),
     );
     let prefs_store = Arc::new(preferences::Store::new(db.db().clone(), None));
     let engine = Arc::new(FakeVodEngine);
     let playback = Arc::new(
-        crate::playback::start::Handler::new(
-            Arc::clone(&store) as Arc<dyn crate::playback::start::Items>,
-            Arc::clone(&engine) as Arc<dyn crate::playback::start::Engine>,
-            Arc::clone(&signer) as Arc<dyn crate::playback::start::Signer>,
+        moss_playback::start::Handler::new(
+            Arc::clone(&store) as Arc<dyn moss_playback::start::Items>,
+            Arc::clone(&engine) as Arc<dyn moss_playback::start::Engine>,
+            Arc::clone(&signer) as Arc<dyn moss_playback::start::Signer>,
             config::DEFAULT_PLAYBACK_LINK_TTL,
         )
         .with_progress(Arc::new(
-            crate::playback::progress::resume::ResumeLookup::new(Arc::clone(&progress_store))
+            moss_playback::progress::resume::ResumeLookup::new(Arc::clone(&progress_store))
                 .with_thresholds(Some(Arc::clone(&thresholds))),
         ))
-        .with_defaults(Arc::new(crate::playback::selection::DefaultsHolder::new(
-            crate::playback::selection::Defaults::default(),
+        .with_defaults(Arc::new(moss_playback::selection::DefaultsHolder::new(
+            moss_playback::selection::Defaults::default(),
         )))
-        .with_user_preferences(Arc::new(crate::playback::start::StoredPreferences::new(
+        .with_user_preferences(Arc::new(moss_playback::start::StoredPreferences::new(
             Arc::clone(&prefs_store),
         )))
         .with_access(
             Arc::clone(&access_trait),
-            Arc::clone(&store) as Arc<dyn crate::playback::start::OwnerLibraries>,
+            Arc::clone(&store) as Arc<dyn moss_playback::start::OwnerLibraries>,
         )
-        .with_admission(Arc::new(crate::playback::admission::Limiter::new(
+        .with_admission(Arc::new(moss_playback::admission::Limiter::new(
             0,
             0,
             config::DEFAULT_PLAYBACK_LINK_TTL,
@@ -554,8 +554,7 @@ pub(crate) async fn test_deps() -> DepsFixture {
             Arc::clone(&session_registry),
         ))),
     );
-    let activity =
-        crate::playback::activity::new(None, crate::playback::activity::Options::default());
+    let activity = moss_playback::activity::new(None, moss_playback::activity::Options::default());
     let downloads = Arc::new(
         crate::export::download::Downloads::new(
             Arc::clone(&store),
@@ -656,7 +655,7 @@ pub(crate) async fn test_deps() -> DepsFixture {
         fs: true,
         schedules: Some((
             Arc::new(moss_platform::schedules::Registry::new()),
-            Arc::clone(&store) as Arc<dyn crate::scan::LibraryLister>,
+            Arc::clone(&store) as Arc<dyn moss_playback::scan::LibraryLister>,
         )),
         hardware_source: Some(Arc::new(FakeCapabilities(Arc::clone(&store_for_hardware)))
             as Arc<dyn crate::admin::hardware::Source>),
@@ -671,9 +670,9 @@ pub(crate) async fn test_deps() -> DepsFixture {
             Arc::clone(&progress_store),
         )) as Arc<dyn crate::admin::streams::Positions>),
         useradmin: true,
-        lounges: Some(crate::lounge::registry::Registry::new(
-            Arc::new(crate::lounge::store::Store::new(db.db().clone())),
-            Arc::new(crate::lounge::deps::fake::FakeDeps::default()),
+        lounges: Some(moss_playback::lounge::registry::Registry::new(
+            Arc::new(moss_playback::lounge::store::Store::new(db.db().clone())),
+            Arc::new(moss_playback::lounge::deps::fake::FakeDeps::default()),
             Arc::new(Timestamp::now),
             tokio_util::sync::CancellationToken::new(),
         )),
@@ -2474,9 +2473,7 @@ async fn series_progress_through_the_store() {
 /// reads.
 #[tokio::test]
 async fn start_facts_reach_the_registry() {
-    use crate::playback::start::{
-        AudioFacts, OpenedSession, OutputFacts, Sessions as _, VideoFacts,
-    };
+    use moss_playback::start::{AudioFacts, OpenedSession, OutputFacts, Sessions as _, VideoFacts};
 
     let fixture = test_deps().await;
     let registry = Arc::clone(&fixture.sessions);
@@ -2534,7 +2531,7 @@ async fn start_facts_reach_the_registry() {
 /// session without one.
 #[tokio::test]
 async fn client_name_flows_to_stream_item() {
-    use crate::playback::start::{OpenedSession, Sessions as _};
+    use moss_playback::start::{OpenedSession, Sessions as _};
 
     let fixture = test_deps().await;
     let registry = Arc::clone(&fixture.sessions);

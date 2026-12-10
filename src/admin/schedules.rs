@@ -13,12 +13,12 @@ use axum::response::Response;
 use http::StatusCode;
 use serde::Serialize;
 
-use crate::scan::LibraryLister;
 use moss_catalog::Library;
 use moss_platform::api::{self, Failure, Level};
 use moss_platform::identity::CurrentUser;
 use moss_platform::schedules::{cadence_of, Registry, RunError, Schedule, Started};
 use moss_platform::timestamp::Timestamp;
+use moss_playback::scan::LibraryLister;
 
 /// The schedule of one library's timed scan, by the scan timer's rule: manual
 /// has no next run; a library never scanned, or past its interval, is due now

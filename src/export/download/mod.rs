@@ -20,11 +20,11 @@ use http::StatusCode;
 use serde::Serialize;
 
 use crate::export::bytes::{self, segment, text_page, Disposition};
-use crate::playback::signedlink::Signer;
 use moss_catalog::Store;
 use moss_platform::api::{self, Failure, Level};
 use moss_platform::identity::{self, CurrentUser};
 use moss_platform::timestamp::{Duration, Timestamp};
+use moss_playback::signedlink::Signer;
 use moss_vodengine::storage::stream::Opener;
 
 #[cfg(test)]

@@ -4,9 +4,9 @@
 use http::Method;
 use serde_json::{json, Value};
 
-use crate::lounge::actor::{ConnectRequest, Connection, ServerEvent};
-use crate::lounge::room::{Caps, Command};
 use moss_platform::timestamp::Timestamp;
+use moss_playback::lounge::actor::{ConnectRequest, Connection, ServerEvent};
+use moss_playback::lounge::room::{Caps, Command};
 
 use super::app_tests::{new_env, Env};
 

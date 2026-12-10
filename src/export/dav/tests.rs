@@ -19,11 +19,11 @@ use super::library::Library;
 use super::{parse, xml, Dav, Switch, ALLOW, ALLOW_FOLDER, CHALLENGE};
 use crate::export::bytes::{self, REASON_HEADER};
 use crate::export::keys::Keys;
-use crate::playback::mediabytes::Counter;
 use moss_catalog::Store;
 use moss_platform::db::dbtest::TestDb;
 use moss_platform::identity;
 use moss_platform::timestamp::Timestamp;
+use moss_playback::mediabytes::Counter;
 use moss_vodengine::storage::stream::{Marker, OpenError, Opener, Stream, Unavailable};
 
 /// The catalog time of every file.

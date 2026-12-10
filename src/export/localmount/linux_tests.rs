@@ -23,11 +23,11 @@ use super::linux::Linux;
 use super::{mountinfo, Found, MountBackend, Needs, Supervisor, Target};
 use crate::export::keys::Keys;
 use crate::export::nfs::{Nfs, Settings};
-use crate::playback::mediabytes::Counter;
 use moss_catalog::Store;
 use moss_platform::db::Db;
 use moss_platform::schedules::{MountState, MountStatus};
 use moss_platform::timestamp::Timestamp;
+use moss_playback::mediabytes::Counter;
 
 /// The env var that makes [`child_serves_until_stdin_closes`] run: the
 /// database file, the mount folder and the key id, separated by tabs.

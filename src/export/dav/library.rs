@@ -20,9 +20,9 @@ use super::{internal, Error, Props, Resource, Root};
 use crate::export::bytes::{self, text_page, Disposition};
 use crate::export::keys::Holder;
 use crate::export::tree;
-use crate::playback::mediabytes::Counter;
 use moss_catalog::Store;
 use moss_platform::identity;
+use moss_playback::mediabytes::Counter;
 use moss_vodengine::storage::stream::Opener;
 
 /// The root's folder name under `/dav/`.

@@ -25,7 +25,7 @@ pub const MAX_LIMIT: i64 = 200;
 pub struct Handler {
     users: Arc<users::Service>,
     access: Arc<access::Service>,
-    lounges: Option<crate::lounge::registry::Registry>,
+    lounges: Option<moss_playback::lounge::registry::Registry>,
     permissions: Option<permissions::Store>,
 }
 
@@ -69,7 +69,10 @@ impl Handler {
     }
 
     /// Has the Lounge Rooms check their members again after a user changes.
-    pub fn with_lounges(mut self, lounges: Option<crate::lounge::registry::Registry>) -> Handler {
+    pub fn with_lounges(
+        mut self,
+        lounges: Option<moss_playback::lounge::registry::Registry>,
+    ) -> Handler {
         self.lounges = lounges;
         self
     }

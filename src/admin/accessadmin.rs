@@ -8,10 +8,10 @@ use axum::response::Response;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
-use crate::lounge::registry::Registry;
 use moss_accounts::access;
 use moss_platform::api::{self, Failure, Level};
 use moss_platform::timestamp::Timestamp;
+use moss_playback::lounge::registry::Registry;
 
 use super::useradmin::or_empty;
 

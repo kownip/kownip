@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use crate::playback::sessions::{self, Audio, Output, Registry, Video};
-use crate::playback::start;
 use moss_platform::timestamp::Timestamp;
+use moss_playback::sessions::{self, Audio, Output, Registry, Video};
+use moss_playback::start;
 
 /// Opens a playback session for each answer of the start endpoint.
 pub struct StartSessions {
@@ -201,12 +201,12 @@ fn stream_output(output: &Output) -> crate::admin::streams::Output {
 /// failed read is logged and reported as no saved position. Port of
 /// `progressPositions` in `internal/server/sessions.go`.
 pub struct ProgressPositions {
-    store: Arc<crate::playback::progress::Store>,
+    store: Arc<moss_playback::progress::Store>,
 }
 
 impl ProgressPositions {
     /// Wraps the progress store.
-    pub fn new(store: Arc<crate::playback::progress::Store>) -> ProgressPositions {
+    pub fn new(store: Arc<moss_playback::progress::Store>) -> ProgressPositions {
         ProgressPositions { store }
     }
 }
@@ -226,7 +226,7 @@ impl crate::admin::streams::Positions for ProgressPositions {
             match store.get(&user_id, &kind, &item_id).await {
                 Ok(entry) => Some((entry.position_ms, entry.updated_at)),
                 Err(e) => {
-                    if !matches!(e, crate::playback::progress::Error::NotFound) {
+                    if !matches!(e, moss_playback::progress::Error::NotFound) {
                         tracing::warn!(
                             error = %e,
                             item_id = %item_id,
@@ -244,7 +244,7 @@ impl crate::admin::streams::Positions for ProgressPositions {
 #[cfg(test)]
 mod streams_tests {
     use super::*;
-    use crate::playback::sessions::{
+    use moss_playback::sessions::{
         Audio as SessionAudio, Output as SessionOutput, Video as SessionVideo,
     };
 
