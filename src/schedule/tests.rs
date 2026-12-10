@@ -171,3 +171,24 @@ async fn a_live_schedule_wakes_its_timer_when_it_changes() {
     live.set(Schedule::Manual);
     assert_eq!(live.next(now), None);
 }
+
+#[test]
+fn quiet_hours_parse_and_wrap_past_midnight() {
+    assert_eq!(QuietHours::parse(""), Ok(None));
+    let night = QuietHours::parse("22:30-06:00").unwrap().unwrap();
+    assert_eq!((night.start_min, night.end_min), (22 * 60 + 30, 6 * 60));
+    assert_eq!(night.text(), "22:30-06:00");
+    assert!(night.contains(23 * 60));
+    assert!(night.contains(5 * 60 + 59));
+    assert!(!night.contains(6 * 60));
+    assert!(!night.contains(12 * 60));
+    let day = QuietHours::parse("01:00-05:00").unwrap().unwrap();
+    assert!(day.contains(60) && !day.contains(5 * 60) && !day.contains(0));
+    assert!(QuietHours::parse("00:00-00:00")
+        .unwrap()
+        .unwrap()
+        .contains(777));
+    for bad in ["22-06", "25:00-01:00", "01:60-02:00", "nope"] {
+        assert!(QuietHours::parse(bad).is_err(), "{bad}");
+    }
+}

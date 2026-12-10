@@ -6,6 +6,7 @@ pub mod browse;
 pub mod collections;
 pub mod file_quality;
 pub mod folderimport;
+pub mod fs;
 mod guide_rows;
 pub mod history;
 pub mod image_owner;
@@ -13,6 +14,7 @@ pub mod image_sizes;
 pub mod libraries;
 pub mod metadata_store;
 pub mod monitoring;
+pub mod parse;
 pub mod signin_art;
 pub mod tables;
 mod title_delete;
@@ -733,7 +735,7 @@ pub struct RouteOptions {
     /// none.
     pub default_scan_schedule: Option<std::sync::Arc<dyn Fn() -> String + Send + Sync>>,
     /// The Lounge Rooms, told when a library changes or goes.
-    pub lounges: Option<crate::lounge::registry::Registry>,
+    pub lounges: Option<std::sync::Arc<dyn libraries::Lounges>>,
 }
 
 /// [`routes`] with the app's extras. Go's `libraries.New(...).WithDelete(a,

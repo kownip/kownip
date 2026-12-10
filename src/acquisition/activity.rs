@@ -8,7 +8,7 @@ use std::collections::HashMap;
 use serde::Serialize;
 
 use super::grab::GrabRecord;
-use crate::admin::acquisition::store::{Error as StoreError, Store as ClientStore};
+use crate::acquisition::clients::store::{Error as StoreError, Store as ClientStore};
 use crate::download::{self, ClientKind, DownloadItem, ItemStatus};
 
 /// What the client says about a grab now (the API's `DownloadLive`).

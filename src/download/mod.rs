@@ -21,7 +21,6 @@ pub mod qbittorrent;
 pub mod sabnzbd;
 mod torrent_file;
 pub mod transmission;
-pub mod usenet_check;
 
 #[cfg(test)]
 mod adapter_tests;
@@ -33,8 +32,6 @@ mod engine_torrent_tests;
 mod engine_usenet_tests;
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-mod usenet_check_tests;
 #[cfg(test)]
 pub(crate) mod usenet_testkit;
 

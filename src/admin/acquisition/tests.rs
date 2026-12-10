@@ -4,8 +4,8 @@ use http_body_util::BodyExt as _;
 use serde_json::{json, Value};
 use tower::ServiceExt as _;
 
-use super::store::Store;
 use super::*;
+use crate::acquisition::clients::store::Store;
 use crate::mock::http::{closed_port, ok, FakeHttp, Seen};
 use crate::platform::db::dbtest;
 use crate::platform::identity::{with_user, User};
@@ -16,7 +16,7 @@ fn router(db: &crate::platform::db::Db) -> axum::Router {
     let mut mux = api::Mux::new();
     Handler::new(
         Store::new(db.clone()),
-        crate::admin::quality::store::Store::new(db.clone()),
+        crate::acquisition::quality::Store::new(db.clone()),
         crate::acquisition::poll::PollWaker::default(),
     )
     .routes(&mut mux);
@@ -945,7 +945,7 @@ async fn a_release_search_shows_every_release_with_its_verdict() {
         "formats": {"min": 0, "cutoff": 0, "min_upgrade": 1},
     }))
     .unwrap();
-    crate::admin::quality::store::Store::new(db.db().clone())
+    crate::acquisition::quality::Store::new(db.db().clone())
         .create_profile("p1", &profile, Timestamp::now())
         .await
         .unwrap();
@@ -1072,7 +1072,7 @@ async fn the_same_release_from_two_indexers_is_listed_twice() {
         "formats": {"min": 0, "cutoff": 0, "min_upgrade": 1},
     }))
     .unwrap();
-    crate::admin::quality::store::Store::new(db.db().clone())
+    crate::acquisition::quality::Store::new(db.db().clone())
         .create_profile("p1", &profile, Timestamp::now())
         .await
         .unwrap();
@@ -1748,7 +1748,7 @@ async fn deleting_a_grab_tells_the_listeners_whether_it_was_blocked() {
     let mut mux = api::Mux::new();
     Handler::new(
         Store::new(db.db().clone()),
-        crate::admin::quality::store::Store::new(db.db().clone()),
+        crate::acquisition::quality::Store::new(db.db().clone()),
         crate::acquisition::poll::PollWaker::default(),
     )
     .with_events(events.clone())
@@ -2045,7 +2045,7 @@ async fn a_library_default_profile_is_kept() {
         "formats": {"min": 0, "cutoff": 0, "min_upgrade": 1},
     }))
     .unwrap();
-    crate::admin::quality::store::Store::new(db.db().clone())
+    crate::acquisition::quality::Store::new(db.db().clone())
         .create_profile("p1", &profile, Timestamp::now())
         .await
         .unwrap();
@@ -2345,8 +2345,8 @@ async fn usenet_client_fast_start_settings() {
 
 #[test]
 fn fast_start_budget_is_bounded_by_the_data_volume() {
+    use crate::acquisition::clients::model::{check_fast_start, FastStartInput};
     use crate::download::fast_start::GB;
-    use model::{check_fast_start, FastStartInput};
     const CODE: ErrorCode = ErrorCode::InvalidDownloadClient;
     let budget = |bytes: i64, ceiling: Option<u64>| {
         let input = FastStartInput {
@@ -2383,7 +2383,10 @@ fn a_stored_client_without_fast_start_fields_takes_the_defaults() {
         "connections": 4
     });
     let settings: ClientSettings = serde_json::from_value(stored).unwrap();
-    assert_eq!(settings.fast_start, model::FastStartFields::default());
+    assert_eq!(
+        settings.fast_start,
+        crate::acquisition::clients::model::FastStartFields::default()
+    );
     assert_eq!(
         settings.fast_start_settings(),
         crate::download::fast_start::Settings::default()
@@ -2771,7 +2774,7 @@ async fn a_found_release_lists_its_languages_and_custom_formats() {
     })
     .await;
     let (app, db) = app().await;
-    let quality = crate::admin::quality::store::Store::new(db.db().clone());
+    let quality = crate::acquisition::quality::Store::new(db.db().clone());
     let format = |name: &str, pattern: &str| -> crate::release::CustomFormat {
         serde_json::from_value(json!({
             "name": name,

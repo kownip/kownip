@@ -465,8 +465,8 @@ detail is seven statements, so it made seven acquire/release round trips.
   takes it from the key in `snapshot` instead of every `start` cloning it twice.
 - **P6, middleware and JSON trims.** The mux resolves each route's metrics label
   once at registration (`Arc<str>`, `Route::label`), so `RoutePattern` clones a
-  reference and `server::require` no longer copies a `String` per request; the
-  request counters' status label comes from a static table (`status_label`,
+  reference and `platform::api::routes::require` no longer copies a `String`
+  per request; the request counters' status label comes from a static table (`status_label`,
   every status moss answers); `access_log` builds its method/path `String`s only
   when `RequestLog::wants_api_log()` says the line would be recorded (a new
   defaulted method: `tracing::enabled!` for the tracing log, `Log::enabled` for
@@ -864,7 +864,7 @@ gone. Notes on how they were built:
   `MemoryStats` trait. `crates/moss-server` installs `tikv-jemallocator` as the
   global allocator and reads `stats.allocated` / `stats.resident` after an epoch
   advance (O20); without the allocator the section is `null`.
-- **Live settings share `app::Live<T>`** (`RwLock<Arc<T>>`) instead of the
+- **Live settings share `platform::live::Live<T>`** (`RwLock<Arc<T>>`) instead of the
   plan's `ArcSwap`, because `arc-swap` is not a dependency and adding one for
   three values was not worth it. Readers load on every use, so a PATCH applies
   at the next request, as Go's shared pointers did (O22). The scan interval, the

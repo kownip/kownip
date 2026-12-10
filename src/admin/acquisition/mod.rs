@@ -37,10 +37,8 @@
 mod blocked;
 mod fast_start;
 mod grabs;
-pub mod model;
 mod queue;
 mod searches;
-pub mod store;
 
 pub(crate) use grabs::{grab_failure, grab_view, GrabView};
 pub(crate) use searches::release_search_response;
@@ -53,16 +51,17 @@ use http::StatusCode;
 use serde::Serialize;
 use serde_json::json;
 
-use self::model::{ClientInput, ClientSettings, IndexerInput, IndexerSettings, MappingSettings};
-use self::store::{Error, Store, Stored, StoredIndexer, StoredMapping};
+use crate::acquisition::clients::model::{
+    ClientInput, ClientSettings, IndexerInput, IndexerSettings, MappingSettings,
+};
+use crate::acquisition::clients::store::{Error, Store, Stored, StoredIndexer, StoredMapping};
 use crate::acquisition::stream_sources;
 use crate::download::{self, map_path, DownloadItem, ItemStatus, RemotePathMapping};
 use crate::indexer::{self, Caps, FetchError};
-use crate::platform::api::{self, ErrorCode, Failure};
+use crate::platform::api::{self, ErrorCode, Failure, Level};
 use crate::platform::identity::CurrentUser;
 use crate::platform::secrets::Secret;
 use crate::release::Protocol;
-use crate::server::{self, Level};
 use crate::timestamp::Timestamp;
 
 pub(crate) fn protocol_key(p: Protocol) -> &'static str {
@@ -157,7 +156,9 @@ fn client_body(s: &Stored<ClientSettings>) -> ClientBody<'_> {
         settings.verify = Some(settings.verify.unwrap_or_default());
         settings.on_unhealthy = Some(settings.on_unhealthy.unwrap_or_default());
         settings.repair = Some(settings.repair.unwrap_or_default());
-        settings.fast_start = model::FastStartFields::of(&settings.fast_start_settings());
+        settings.fast_start = crate::acquisition::clients::model::FastStartFields::of(
+            &settings.fast_start_settings(),
+        );
     }
     ClientBody {
         id: &s.id,
@@ -341,7 +342,7 @@ impl Handler {
     /// in `quality`.
     pub fn new(
         store: Store,
-        quality: crate::admin::quality::store::Store,
+        quality: crate::acquisition::quality::Store,
         waker: crate::acquisition::poll::PollWaker,
     ) -> Handler {
         let indexer_http = indexer::Outbound::new();
@@ -392,7 +393,7 @@ impl Handler {
 
     /// Registers the routes on `mux`.
     pub fn routes(self, mux: &mut api::Mux) {
-        server::routes(mux, Arc::new(self))
+        api::routes(mux, Arc::new(self))
             .add("GET /api/v1/admin/indexers", Level::Admin, list_indexers)
             .add("POST /api/v1/admin/indexers", Level::Admin, create_indexer)
             .add("GET /api/v1/admin/indexers/{id}", Level::Admin, get_indexer)

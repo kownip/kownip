@@ -19,8 +19,8 @@ use tower::ServiceExt as _;
 use super::blocklist::Blocklist;
 use super::grab::{state as grab_state, GrabRecord, GrabStore};
 use super::usenet_health::*;
-use crate::admin::acquisition::model::ClientSettings;
-use crate::admin::acquisition::store::Store as ClientStore;
+use crate::acquisition::clients::model::ClientSettings;
+use crate::acquisition::clients::store::Store as ClientStore;
 use crate::catalog::{Library, Movie, VideoFile, KIND_MOVIES, OWNER_MOVIE};
 use crate::download::engine_usenet::{self, Activity, Server};
 use crate::download::usenet_testkit::{counting_proxy, release, Release, ARTICLE};
@@ -916,7 +916,7 @@ async fn a_timed_start_with_no_file_due_creates_no_job() {
     assert!(s.store().list_jobs(&[]).await.unwrap().is_empty());
 
     // The idle pass still counts as the last run: it checked for work.
-    let schedules = crate::admin::schedules::Registry::new();
+    let schedules = crate::platform::schedules::Registry::new();
     schedules.register(
         SCHEDULE_ID,
         "Usenet health check",

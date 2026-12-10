@@ -9,11 +9,10 @@ use http::StatusCode;
 use serde::Serialize;
 use serde_json::Value;
 
-use crate::platform::api::{self, Failure};
+use crate::platform::api::{self, Failure, Level};
 use crate::platform::config::{Resolved, SettingType, SettingValue, Source};
 use crate::platform::http::client_addr::TrustedProxies;
 use crate::platform::identity::{self, CurrentUser};
-use crate::server::{self, Level};
 
 use super::service::Service;
 
@@ -114,7 +113,7 @@ impl Handler {
 
     /// Registers the endpoints on `mux`.
     pub fn routes(self, mux: &mut api::Mux) {
-        server::routes(mux, Arc::new(self))
+        api::routes(mux, Arc::new(self))
             .add("GET /api/v1/admin/config", Level::Admin, get)
             .add("PATCH /api/v1/admin/config", Level::Admin, patch);
     }

@@ -10,13 +10,13 @@ use http::{header, HeaderValue, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-use super::{Deps, Level};
+use super::Deps;
 use crate::accounts::oidc::claims::{self, Scope};
 use crate::accounts::oidc::clients::{Client, ClientError, Clients, Input, SecretInfo};
 use crate::accounts::oidc::Provider;
 use crate::accounts::signin::SignIn;
 use crate::accounts::{access, auth, users};
-use crate::platform::api::{self, Failure};
+use crate::platform::api::{self, Failure, Level};
 use crate::platform::identity;
 use crate::timestamp::Timestamp;
 
@@ -25,7 +25,7 @@ const CACHE: &str = "public, max-age=300";
 
 /// Mounts the OIDC routes.
 pub(super) fn routes(mux: &mut api::Mux, deps: &Deps) {
-    super::routes(mux, Arc::clone(&deps.signin))
+    api::routes(mux, Arc::clone(&deps.signin))
         .add(
             "GET /.well-known/openid-configuration",
             Level::Public,
@@ -61,7 +61,7 @@ fn client_routes(mux: &mut api::Mux, deps: &Deps) {
         access: deps.access.clone(),
         signin: Arc::clone(&deps.signin),
     };
-    super::routes(mux, ctx)
+    api::routes(mux, ctx)
         .add("GET /api/v1/admin/oidc/clients", Level::Admin, list_clients)
         .add(
             "POST /api/v1/admin/oidc/clients",

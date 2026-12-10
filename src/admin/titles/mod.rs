@@ -43,13 +43,10 @@ use http::StatusCode;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::json;
 
-use self::store::{
-    Change, Dates, Error, Kind, Preset, Settings, Store, EPISODE_ORDERS, MINIMUM_AVAILABILITY,
-    MONITOR_NEW_SEASONS, PRESETS, SERIES_TYPES,
-};
-use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid};
+use self::store::{Change, Dates, Error, Kind, Preset, Settings, Store, EPISODE_ORDERS, PRESETS};
+use crate::acquisition::titles::{MINIMUM_AVAILABILITY, MONITOR_NEW_SEASONS, SERIES_TYPES};
+use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Level};
 use crate::platform::identity::CurrentUser;
-use crate::server::{self, Level};
 use crate::timestamp::{Timestamp, DAY};
 
 /// The most episode ids one bulk change takes.
@@ -202,8 +199,8 @@ fn dates_now() -> Dates {
 /// Serves the title management routes.
 pub struct Handler {
     store: Store,
-    quality: crate::admin::quality::store::Store,
-    defaults: crate::admin::acquisition::store::Store,
+    quality: crate::acquisition::quality::Store,
+    defaults: crate::acquisition::clients::store::Store,
     grabs: crate::acquisition::grab::GrabStore,
     blocklist: crate::acquisition::blocklist::Blocklist,
     catalog: Option<Arc<crate::catalog::Store>>,
@@ -222,8 +219,8 @@ impl Handler {
     pub fn new(store: Store) -> Handler {
         let db = store.db().clone();
         Handler {
-            quality: crate::admin::quality::store::Store::new(db.clone()),
-            defaults: crate::admin::acquisition::store::Store::new(db.clone()),
+            quality: crate::acquisition::quality::Store::new(db.clone()),
+            defaults: crate::acquisition::clients::store::Store::new(db.clone()),
             grabs: crate::acquisition::grab::GrabStore::new(db.clone()),
             blocklist: crate::acquisition::blocklist::Blocklist::new(db),
             store,
@@ -298,7 +295,7 @@ impl Handler {
             self.health.is_some(),
             self.search.is_some(),
         );
-        let mut routes = server::routes(mux, Arc::new(self));
+        let mut routes = api::routes(mux, Arc::new(self));
         routes
             .add(
                 "GET /api/v1/admin/series/{id}/settings",

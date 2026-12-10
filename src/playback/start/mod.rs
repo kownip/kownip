@@ -16,13 +16,12 @@ use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::{self, VideoFile};
-use crate::platform::api::{self, Error, Failure};
+use crate::platform::api::{self, Error, Failure, Level};
 use crate::platform::db::{Db, DbConn, DbRef};
 use crate::platform::identity::{self, CurrentUser};
 use crate::playback::selection::{self, ClientProfile, DefaultsHolder, Preferences};
 use crate::playback::{NextLookup, SkippedEpisode};
 use crate::segments::store::PlaybackSegment;
-use crate::server::{self, Level};
 use crate::timestamp::{Duration, Timestamp};
 use crate::vodengine::{MediaInfo, Target, TranscodeSpec};
 
@@ -309,9 +308,12 @@ fn source_unavailable(file_id: &str, why: crate::storage::stream::Unavailable) -
 /// How long a start waits for an on-demand probe.
 pub const DEFAULT_PROBE_TIMEOUT: Duration = Duration(30 * 1_000_000_000);
 
+/// How long the scan's probe task may run.
+pub(crate) const PROBE_TIMEOUT: Duration = Duration(5 * crate::timestamp::MINUTE.0);
+
 /// How long a probe goes on in the background after a start gave up waiting:
 /// as long as the scan's probe task may run.
-pub const DEFAULT_PROBE_HAND_OFF: Duration = crate::scan::PROBE_TIMEOUT;
+pub const DEFAULT_PROBE_HAND_OFF: Duration = PROBE_TIMEOUT;
 
 /// The `Retry-After` of a `preparing` answer, in seconds.
 const PREPARING_RETRY_AFTER: i64 = 5;
@@ -780,7 +782,7 @@ impl Handler {
 
     /// Registers the endpoint on `mux`.
     pub fn routes(self: &Arc<Self>, mux: &mut api::Mux) {
-        server::routes(mux, Arc::clone(self))
+        api::routes(mux, Arc::clone(self))
             .add("POST /api/v1/items/{id}/playback", Level::User, start)
             .add("GET /api/v1/items/{id}/segments", Level::User, segments);
     }

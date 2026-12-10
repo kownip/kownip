@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use super::{CpuSource, Ring, Sample, INTERVAL};
+use crate::platform::metrics::ByteCounter;
 use crate::platform::timer::{Timer, When};
 use crate::timestamp::{Duration, Timestamp};
 
@@ -12,12 +13,6 @@ use crate::timestamp::{Duration, Timestamp};
 /// last one would make the CPU percentage noise, so it is skipped and the next
 /// sample covers the longer gap.
 const MIN_ELAPSED: Duration = Duration(crate::timestamp::SECOND.0);
-
-/// Reports the media bytes moss has sent.
-pub trait ByteCounter: Send + Sync {
-    /// The total so far.
-    fn total(&self) -> u64;
-}
 
 /// Writes one sample into a [`Ring`] per interval. It is the only writer.
 pub struct Sampler {

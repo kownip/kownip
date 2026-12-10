@@ -22,6 +22,7 @@
 
 pub mod bytes;
 pub mod dav;
+pub mod download;
 pub mod fstree;
 pub mod http;
 pub mod keys;

@@ -195,7 +195,7 @@ impl FakeBytes {
     }
 }
 
-impl super::ByteCounter for FakeBytes {
+impl crate::platform::metrics::ByteCounter for FakeBytes {
     fn total(&self) -> u64 {
         *self.n.lock().unwrap()
     }

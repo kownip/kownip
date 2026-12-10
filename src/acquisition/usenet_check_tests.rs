@@ -3,11 +3,11 @@
 
 use infinidysk_testkit::LoopbackServer;
 
-use super::engine_usenet::{client_for, Server};
 use super::usenet_check::{check, nzb_segments, run, Command, Input, Verdict};
-use super::usenet_testkit::{release, UNSAMPLED, VIDEO_SEGMENTS};
-use crate::admin::acquisition::model::ClientSettings;
-use crate::admin::acquisition::store::Store;
+use crate::acquisition::clients::model::ClientSettings;
+use crate::acquisition::clients::store::Store;
+use crate::download::engine_usenet::{client_for, Server};
+use crate::download::usenet_testkit::{release, UNSAMPLED, VIDEO_SEGMENTS};
 use crate::platform::db::dbtest;
 use crate::platform::secrets::Secret;
 use crate::timestamp::Timestamp;

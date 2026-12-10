@@ -9,8 +9,6 @@
 
 pub mod events;
 mod https_redirect;
-mod idle;
-pub(crate) use idle::{Tunnel, WRITE_STALL};
 pub mod listener;
 mod login_codes;
 mod oidc;
@@ -22,7 +20,6 @@ mod passkeys;
 pub mod playback;
 pub mod video;
 pub mod webapp;
-pub mod ws;
 
 use std::sync::Arc;
 
@@ -35,7 +32,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::accounts::{auth, preferences, users};
 use crate::platform::api::requestid::RequestId;
-use crate::platform::api::{self, Failure};
+use crate::platform::api::{self, Failure, Level};
 use crate::platform::db::Db;
 use crate::platform::http::client_addr::{self, TrustedProxies};
 use crate::platform::http::origin;
@@ -101,7 +98,7 @@ pub struct Deps {
     pub video: Option<Arc<crate::server::video::VideoMount>>,
     /// The original-file downloads; when set, `POST /api/v1/files/{id}/download`
     /// is served (the link it issues is served by `video`).
-    pub downloads: Option<Arc<crate::playback::download::Downloads>>,
+    pub downloads: Option<Arc<crate::export::download::Downloads>>,
     /// Other apps' access: when set, the `/x/` per-file URLs and the
     /// access-key admin routes are served.
     pub exports: Option<Arc<crate::export::Exports>>,
@@ -141,7 +138,7 @@ pub struct Deps {
     /// The server timers and the library lister; when set, the schedules
     /// route is served.
     pub schedules: Option<(
-        Arc<crate::admin::schedules::Registry>,
+        Arc<crate::platform::schedules::Registry>,
         Arc<dyn crate::scan::LibraryLister>,
     )>,
     /// The hardware section's source; when set, the hardware route is served.
@@ -309,29 +306,6 @@ impl RequestLog for TracingRequestLog {
     }
 }
 
-/// How much access a route needs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Level {
-    /// No session check: the health check and the sign-in endpoints.
-    /// `/metrics` checks its own rule in its handler.
-    Public,
-    /// A signed-in user.
-    User,
-    /// An administrator.
-    Admin,
-}
-
-impl Level {
-    /// The level's name in the route table dump.
-    pub(crate) fn name(self) -> &'static str {
-        match self {
-            Level::Public => "public",
-            Level::User => "user",
-            Level::Admin => "admin",
-        }
-    }
-}
-
 /// The HTTP server's route table and the pieces that run before it.
 pub struct Server {
     mux: api::Mux,
@@ -348,7 +322,7 @@ impl Server {
         let auth = Arc::clone(&deps.auth);
 
         // --- health, information and the contract ------------------------
-        routes(&mut mux, deps.db.clone()).add("GET /healthz", Level::Public, health);
+        api::routes(&mut mux, deps.db.clone()).add("GET /healthz", Level::Public, health);
         let signin_art = deps
             .catalog
             .clone()
@@ -360,34 +334,34 @@ impl Server {
             art: signin_art.clone(),
             attributions: deps.attributions.clone(),
         };
-        routes(&mut mux, Arc::new(info)).add("GET /api/v1/server", Level::Public, server_info);
+        api::routes(&mut mux, Arc::new(info)).add("GET /api/v1/server", Level::Public, server_info);
         if let (Some(art), Some(store)) = (signin_art, deps.catalog.clone()) {
             let posters = SigninPosters {
                 art,
                 browse: crate::catalog::browse::Handler::new(store, &deps.data_dir),
                 signin: Arc::clone(&deps.signin),
             };
-            routes(&mut mux, Arc::new(posters)).add(
+            api::routes(&mut mux, Arc::new(posters)).add(
                 "GET /images/signin/{slot}",
                 Level::Public,
                 signin_poster,
             );
         }
-        routes(&mut mux, ())
+        api::routes(&mut mux, ())
             .add("GET /openapi.yaml", Level::Admin, spec_yaml)
             .add("GET /openapi.json", Level::Admin, spec_json);
         let scrape = Scrape {
             registry: Arc::clone(&deps.metrics),
             access: Arc::clone(&deps.scrape_access),
         };
-        routes(&mut mux, scrape).add("GET /metrics", Level::Public, metrics);
+        api::routes(&mut mux, scrape).add("GET /metrics", Level::Public, metrics);
 
         // --- sign-in -----------------------------------------------------
         let accounts = Accounts {
             auth: Arc::clone(&deps.auth),
             signin: Arc::clone(&deps.signin),
         };
-        routes(&mut mux, accounts)
+        api::routes(&mut mux, accounts)
             .add("POST /api/v1/auth/login", Level::Public, login)
             .add("POST /api/v1/auth/logout", Level::Public, logout)
             .add("GET /api/v1/auth/me", Level::User, me)
@@ -399,7 +373,7 @@ impl Server {
         oidc::routes(&mut mux, &deps);
 
         // --- preferences -------------------------------------------------
-        routes(&mut mux, Arc::clone(&deps.preferences))
+        api::routes(&mut mux, Arc::clone(&deps.preferences))
             .add(
                 "GET /api/v1/me/preferences/{key}",
                 Level::User,
@@ -429,7 +403,9 @@ impl Server {
                     still_fetcher: deps.still_fetcher.clone(),
                     busy: deps.libraries_busy.clone(),
                     invalidator: deps.libraries_invalidator.clone(),
-                    lounges: deps.lounges.clone(),
+                    lounges: deps.lounges.clone().map(|lounges| {
+                        Arc::new(lounges) as Arc<dyn crate::catalog::libraries::Lounges>
+                    }),
                     default_scan_schedule: deps.library_scan_schedule.clone(),
                 },
             );
@@ -525,15 +501,15 @@ impl Server {
             crate::admin::metricshistory::http::Handler::new(history).routes(&mut mux);
         }
         if deps.fs {
-            crate::admin::fs::http::Handler::new().routes(&mut mux);
+            crate::catalog::fs::http::Handler::new().routes(&mut mux);
         }
-        crate::admin::quality::Handler::new(crate::admin::quality::store::Store::new(
+        crate::admin::quality::Handler::new(crate::acquisition::quality::Store::new(
             deps.db.clone(),
         ))
         .routes(&mut mux);
         let mut acquisition = crate::admin::acquisition::Handler::new(
-            crate::admin::acquisition::store::Store::new(deps.db.clone()),
-            crate::admin::quality::store::Store::new(deps.db.clone()),
+            crate::acquisition::clients::store::Store::new(deps.db.clone()),
+            crate::acquisition::quality::Store::new(deps.db.clone()),
             deps.poll_waker.clone(),
         );
         if let Some(scheduler) = deps.scheduler.clone() {
@@ -608,8 +584,8 @@ impl Server {
         }
         if let Some(catalog) = deps.catalog.clone() {
             crate::admin::naming::Handler::new(
-                crate::admin::naming::store::Store::new(deps.db.clone()),
-                crate::admin::quality::store::Store::new(deps.db.clone()),
+                crate::acquisition::naming::Store::new(deps.db.clone()),
+                crate::acquisition::quality::Store::new(deps.db.clone()),
                 catalog,
             )
             .with_busy(deps.libraries_busy.clone())
@@ -619,7 +595,7 @@ impl Server {
         if let Some((registry, libraries)) = deps.schedules.clone() {
             crate::admin::schedules::Handler::new(registry, libraries).routes(&mut mux);
         }
-        routes(&mut mux, Arc::clone(&deps.tls)).add(
+        api::routes(&mut mux, Arc::clone(&deps.tls)).add(
             "GET /api/v1/admin/server/tls",
             Level::Admin,
             tls_status,
@@ -681,7 +657,7 @@ impl Server {
 
         // Anything else under /api/ is a JSON 404, never an HTML page. The
         // mux answers a wrong method under /api/ the same way.
-        routes(&mut mux, ()).add(api::mux::API_PREFIX, Level::Public, || async {
+        api::routes(&mut mux, ()).add(api::mux::API_PREFIX, Level::Public, || async {
             Failure::Api(api::no_endpoint())
         });
 
@@ -1028,14 +1004,10 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
     );
 
     let downloads = Arc::new(
-        crate::playback::download::Downloads::new(
-            Arc::clone(&app.store),
-            Arc::clone(&app.signer),
-            {
-                let app = Arc::clone(app);
-                Arc::new(move || app.playback_link_ttl())
-            },
-        )
+        crate::export::download::Downloads::new(Arc::clone(&app.store), Arc::clone(&app.signer), {
+            let app = Arc::clone(app);
+            Arc::new(move || app.playback_link_ttl())
+        })
         .with_access(Arc::clone(&access))
         .with_opener(Arc::clone(&app.opener)),
     );
@@ -1105,7 +1077,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
             as Arc<dyn Fn() -> String + Send + Sync>
     };
     let invalidator: Arc<dyn crate::catalog::libraries::Invalidator> =
-        Arc::new(EngineInvalidator {
+        Arc::new(crate::app::EngineInvalidator {
             engine: Arc::clone(&app.engine),
         });
     let busy: Arc<dyn crate::catalog::libraries::Busy> =
@@ -1317,74 +1289,6 @@ impl crate::admin::hardware::Source for EngineHardware {
     > {
         let engine = Arc::clone(&self.engine);
         Box::pin(async move { engine.capabilities().await })
-    }
-}
-
-/// Drops vod's cache for a deleted file. The engine's own invalidate is async,
-/// and the delete route awaits it before answering (O27).
-pub(crate) struct EngineInvalidator {
-    pub(crate) engine: Arc<dyn crate::vodengine::Engine>,
-}
-
-impl crate::catalog::libraries::Invalidator for EngineInvalidator {
-    fn invalidate<'a>(
-        &'a self,
-        id: &'a str,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
-        Box::pin(async move { self.engine.invalidate(id).await })
-    }
-}
-
-/// Registers routes whose handlers share `state`.
-pub(crate) fn routes<S>(mux: &mut api::Mux, state: S) -> Routes<'_, S> {
-    Routes { mux, state }
-}
-
-/// Registers the routes of one feature. See [`routes`].
-pub(crate) struct Routes<'a, S> {
-    mux: &'a mut api::Mux,
-    state: S,
-}
-
-impl<S> Routes<'_, S>
-where
-    S: Clone + Send + Sync + 'static,
-{
-    /// Registers `handler` for `pattern`, gated at `level`. The handler takes
-    /// axum extractors and reads the shared state with `State`.
-    pub(crate) fn add<H, T>(&mut self, pattern: &str, level: Level, handler: H) -> &mut Self
-    where
-        H: axum::handler::Handler<T, S>,
-        T: 'static,
-    {
-        let gate = axum::middleware::from_fn_with_state(level, require);
-        self.mux
-            .handle_gated(pattern, level.name(), gate, self.state.clone(), handler);
-        self
-    }
-}
-
-/// Answers 401 or 403 unless the request carries the identity `level` needs.
-async fn require(State(level): State<Level>, request: Request, next: Next) -> Response {
-    let user = identity::user_from(request.extensions());
-    let failure = match (level, user) {
-        (Level::Public, _) | (Level::User, Some(_)) => None,
-        (Level::User | Level::Admin, None) => Some(identity::sign_in_required()),
-        (Level::Admin, Some(user)) if !user.is_admin => Some(Failure::Api(api::error(
-            api::ErrorCode::Forbidden,
-            "administrator access required",
-        ))),
-        (Level::Admin, Some(_)) => None,
-    };
-    match failure {
-        Some(failure) => api::write_error(failure),
-        // Nobody is signed in on a public route and its body is small (sign-in,
-        // setup, codes): a body that trickles gets no more than a few seconds.
-        None if level == Level::Public => {
-            let request = request.map(|body| Body::new(idle::Total::new(Body::new(body))));
-            next.run(request).await
-        }
-        None => next.run(request).await,
     }
 }
 

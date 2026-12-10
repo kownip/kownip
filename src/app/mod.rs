@@ -13,7 +13,7 @@ pub(crate) mod tests;
 
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, Ordering};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, Mutex};
 
 use crate::accounts::{access, preferences, users};
 use crate::admin::metricshistory::{self, Ring, Sampler};
@@ -34,6 +34,7 @@ use crate::platform::metrics::Registry;
 use crate::platform::secrets::Secret;
 use crate::platform::tasks::{self, Scheduler};
 
+use crate::platform::live::Live;
 use crate::playback::{activity, admission, mediabytes, progress, selection, sessions, signedlink};
 use crate::scan;
 use crate::search::{self, online::OnlinePolicy};
@@ -106,29 +107,18 @@ impl Log for TracingLog {
     }
 }
 
-/// A value read on every use and replaced without tearing. The app's live
-/// settings use it so a PATCH applies without a restart (handoff O22; a small
-/// stand-in for `arc_swap`).
-pub struct Live<T> {
-    value: RwLock<Arc<T>>,
+/// Drops vod's cache for a deleted file. The engine's own invalidate is async,
+/// and the delete route awaits it before answering (O27).
+pub(crate) struct EngineInvalidator {
+    pub(crate) engine: Arc<dyn crate::vodengine::Engine>,
 }
 
-impl<T> Live<T> {
-    /// A live value with `value` as its content.
-    pub fn new(value: T) -> Live<T> {
-        Live {
-            value: RwLock::new(Arc::new(value)),
-        }
-    }
-
-    /// The value now.
-    pub fn load(&self) -> Arc<T> {
-        Arc::clone(&self.value.read().expect("app: live lock"))
-    }
-
-    /// Replaces the value.
-    pub fn store(&self, value: T) {
-        *self.value.write().expect("app: live lock") = Arc::new(value);
+impl crate::catalog::libraries::Invalidator for EngineInvalidator {
+    fn invalidate<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
+        Box::pin(async move { self.engine.invalidate(id).await })
     }
 }
 
@@ -209,7 +199,7 @@ pub struct App {
     /// Rebuilds the search index as a job.
     pub reindex: Arc<search::tasks::Starter>,
     /// When the server timers last ran and run next.
-    pub schedules: Arc<crate::admin::schedules::Registry>,
+    pub schedules: Arc<crate::platform::schedules::Registry>,
     /// Issues and checks the `/video/` links.
     pub signer: Arc<signedlink::Signer>,
     /// The watch-progress store.
@@ -314,7 +304,7 @@ impl App {
         }
         // Indexers saved by an older moss: decide once whether each base URL
         // is on the local network (the indexer outbound rule).
-        if let Err(e) = crate::admin::acquisition::store::Store::new(database.clone())
+        if let Err(e) = crate::acquisition::clients::store::Store::new(database.clone())
             .settle_base_local(&crate::indexer::Outbound::new())
             .await
         {
@@ -456,7 +446,7 @@ impl App {
         let mut sampler = Sampler::new(
             Arc::clone(&history),
             Arc::new(metricshistory::new_cpu()),
-            Arc::clone(&media_bytes) as Arc<dyn metricshistory::sampler::ByteCounter>,
+            Arc::clone(&media_bytes) as Arc<dyn crate::platform::metrics::ByteCounter>,
         );
         let cpu_setter = metrics::record_process_cpu(&registry);
         sampler.on_sample = Some(Box::new(move |total: Duration| cpu_setter(total)));
@@ -501,7 +491,7 @@ impl App {
         // on-demand file through `opener`, as every other reader does.
         let opener: Arc<dyn crate::storage::stream::Opener> = Arc::new(
             crate::acquisition::streams::EngineOpener::new(tokio::runtime::Handle::current())
-                .with_clients(crate::admin::acquisition::store::Store::new(
+                .with_clients(crate::acquisition::clients::store::Store::new(
                     database.clone(),
                 )),
         );
@@ -685,7 +675,7 @@ impl App {
         // Detection reads files only in its quiet hours and while nobody is
         // watching (docs/media-segments.md).
         let segments_governor = Arc::new(crate::segments::governor::Governor::new(
-            crate::segments::governor::QuietHours::parse(&cfg.segments_quiet_hours).unwrap_or(None),
+            crate::schedule::QuietHours::parse(&cfg.segments_quiet_hours).unwrap_or(None),
             Arc::clone(&server_zone),
             {
                 let limit = Arc::clone(&limit);
@@ -775,12 +765,12 @@ impl App {
         // default (one download a day, nothing about the library is sent); the
         // lookups that send ids are off by default. With all off nothing is
         // registered and no request leaves the server.
-        let attributions = cfg.segments_sources().attributions();
-        let community = if cfg.segments_sources().any() {
+        let attributions = crate::segments::community::sources(&cfg).attributions();
+        let community = if crate::segments::community::sources(&cfg).any() {
             match crate::segments::community::register(
                 &scheduler,
                 database.clone(),
-                cfg.segments_sources(),
+                crate::segments::community::sources(&cfg),
                 crate::segments::community::Endpoints::default(),
             ) {
                 Ok(c) => Some(c),
@@ -871,7 +861,7 @@ impl App {
             crate::acquisition::usenet_health::UsenetHealth::new(
                 database.clone(),
                 Arc::clone(&store),
-                Some(Arc::new(crate::server::EngineInvalidator {
+                Some(Arc::new(EngineInvalidator {
                     engine: Arc::clone(&engine),
                 })),
                 &background,
@@ -964,7 +954,7 @@ impl App {
             &scheduler,
             Arc::new(crate::acquisition::client_redownload::Redownload::new(
                 Arc::clone(&store),
-                Some(Arc::new(crate::server::EngineInvalidator {
+                Some(Arc::new(EngineInvalidator {
                     engine: Arc::clone(&engine),
                 })),
                 Some(Arc::clone(&title_search) as _),
@@ -996,7 +986,7 @@ impl App {
             &scheduler,
             Arc::new(crate::admin::titles::moving::Mover::new(
                 Arc::clone(&store),
-                Some(Arc::new(crate::server::EngineInvalidator {
+                Some(Arc::new(EngineInvalidator {
                     engine: Arc::clone(&engine),
                 })),
             )),
@@ -1018,8 +1008,9 @@ impl App {
         // goroutine runs it while `app.New` is still constructing the server,
         // so the job exists before the first request (the parity recording's
         // metrics scrape already holds its metrics).
-        let schedules =
-            Arc::new(crate::admin::schedules::Registry::new().with_zone(Arc::clone(&server_zone)));
+        let schedules = Arc::new(
+            crate::platform::schedules::Registry::new().with_zone(Arc::clone(&server_zone)),
+        );
         schedules.register(
             "metadata.changes",
             "Metadata changes feed",
@@ -1037,7 +1028,7 @@ impl App {
                         metadata
                             .start_changes_all(tasks::Priority::Requested)
                             .await
-                            .map_err(crate::admin::schedules::RunError::failed)
+                            .map_err(crate::platform::schedules::RunError::failed)
                     })
                 }),
             );
@@ -1100,7 +1091,7 @@ impl App {
             Arc::clone(&store),
         ));
         {
-            use crate::admin::schedules::RunError;
+            use crate::platform::schedules::RunError;
             let scans = Arc::clone(&scans);
             schedules.set_scan_runner(Arc::new(move |library, user| {
                 let scans = Arc::clone(&scans);
@@ -1167,11 +1158,11 @@ impl App {
         );
         {
             use crate::acquisition::{blocklist, grab, import, poll};
-            let clients = crate::admin::acquisition::store::Store::new(database.clone());
+            let clients = crate::acquisition::clients::store::Store::new(database.clone());
             let importer = import::Importer::new(
                 Arc::clone(&store) as Arc<dyn import::Libraries>,
-                crate::admin::naming::store::Store::new(database.clone()),
-                crate::admin::quality::store::Store::new(database.clone()),
+                crate::acquisition::naming::Store::new(database.clone()),
+                crate::acquisition::quality::Store::new(database.clone()),
                 Some(Arc::clone(&scans) as Arc<dyn import::ScanTrigger>),
             )
             .with_streams(Arc::new(crate::acquisition::streams::EngineStreams))
@@ -1818,7 +1809,7 @@ struct SettingsApplier {
     sweep: Arc<crate::schedule::Live>,
     /// The job history prune's schedule.
     prune: Arc<crate::schedule::Live>,
-    schedules: Arc<crate::admin::schedules::Registry>,
+    schedules: Arc<crate::platform::schedules::Registry>,
     engine: Arc<dyn vodengine::Engine>,
     tmdb: Arc<tmdb::Client>,
     tvdb: Arc<metadata::tvdb::Client>,

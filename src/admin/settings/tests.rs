@@ -12,11 +12,12 @@ use serde_json::value::RawValue;
 use serde_json::{json, Value};
 
 use super::http::Handler;
-use super::service::{Applier, BoxFuture, HardwareSettings, Options, Service, Stored};
+use super::service::{Applier, HardwareSettings, Options, Service, Stored};
 use super::store::Store;
 use super::workdir::{LibraryRoots, WORK_DIR_KEY};
 use super::Error;
 use crate::platform::api::{self, Failure};
+use crate::platform::config::BoxFuture;
 use crate::platform::config::{Config, Resolved, SettingValue, Source};
 use crate::platform::db::dbtest;
 use crate::platform::identity;
@@ -781,7 +782,7 @@ fn find_setting(items: &[Value], key: &str) -> Option<Value> {
 
 #[tokio::test]
 async fn the_mount_folder_is_stored_canonical() {
-    let key = crate::export::nfs::PATH_KEY;
+    let key = crate::platform::config::nfs::PATH_KEY;
     let base = TempDir::new();
     let real = base.join("real");
     std::fs::create_dir_all(format!("{real}/sub")).unwrap();

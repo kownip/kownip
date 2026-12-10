@@ -14,7 +14,6 @@
 mod facts;
 pub(crate) mod plan;
 mod samples;
-pub mod store;
 
 #[cfg(test)]
 mod tests;
@@ -30,13 +29,12 @@ use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use self::plan::{Item, Proposal, Status};
-use self::store::Store;
+use crate::acquisition::naming::Store;
 use crate::catalog::libraries::{can_delete_files, Busy, Invalidator};
 use crate::catalog::Store as Catalog;
 use crate::naming::{Config, FormatKind, Limits};
-use crate::platform::api::{self, Failure};
+use crate::platform::api::{self, Failure, Level};
 use crate::release::{CustomFormat, Quality};
-use crate::server::{self, Level};
 use crate::timestamp::Timestamp;
 
 /// How long a plan can be applied after its preview.
@@ -54,7 +52,7 @@ struct StoredPlan {
 /// Serves the naming routes.
 pub struct Handler {
     store: Store,
-    quality: crate::admin::quality::store::Store,
+    quality: crate::acquisition::quality::Store,
     catalog: Arc<Catalog>,
     busy: Option<Arc<dyn Busy>>,
     invalidator: Option<Arc<dyn Invalidator>>,
@@ -65,7 +63,7 @@ impl Handler {
     /// A handler reading the library from `catalog`.
     pub fn new(
         store: Store,
-        quality: crate::admin::quality::store::Store,
+        quality: crate::acquisition::quality::Store,
         catalog: Arc<Catalog>,
     ) -> Handler {
         Handler {
@@ -93,7 +91,7 @@ impl Handler {
 
     /// Registers the routes on `mux`.
     pub fn routes(self, mux: &mut api::Mux) {
-        server::routes(mux, Arc::new(self))
+        api::routes(mux, Arc::new(self))
             .add("GET /api/v1/admin/naming", Level::Admin, get_config)
             .add("PUT /api/v1/admin/naming", Level::Admin, put_config)
             .add("POST /api/v1/admin/naming/test", Level::Admin, test_names)

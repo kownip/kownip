@@ -15,8 +15,8 @@ use thiserror::Error;
 
 use super::health::{Health, HitKind};
 use super::search::MatchedFormat;
-use crate::admin::acquisition::model::ClientSettings;
-use crate::admin::acquisition::store::{Store as ClientStore, Stored};
+use crate::acquisition::clients::model::ClientSettings;
+use crate::acquisition::clients::store::{Store as ClientStore, Stored};
 use crate::download::{self, Grab, GrabSource};
 use crate::platform::changes::Change;
 use crate::platform::db::{self, Db, Row};
@@ -689,7 +689,7 @@ impl Grabber {
     pub async fn check_request_pin(&self, id: &str, tags: &[String]) -> Result<(), String> {
         let client = match self.clients.get_client(id).await {
             Ok(c) => c,
-            Err(crate::admin::acquisition::store::Error::NotFound) => {
+            Err(crate::acquisition::clients::store::Error::NotFound) => {
                 return Err("no such download client".into())
             }
             Err(e) => return Err(e.to_string()),
@@ -711,7 +711,7 @@ impl Grabber {
     async fn source(
         &self,
         req: &GrabRequest,
-        indexer: Option<&crate::admin::acquisition::store::StoredIndexer>,
+        indexer: Option<&crate::acquisition::clients::store::StoredIndexer>,
     ) -> Result<GrabSource, SourceError> {
         let Some(url) = req.download_url.as_deref() else {
             return match (&req.magnet_url, req.protocol) {
@@ -798,7 +798,7 @@ impl Grabber {
     /// title) must allow the client, the pinned one too.
     async fn client_of(
         &self,
-        indexer: Option<&crate::admin::acquisition::store::StoredIndexer>,
+        indexer: Option<&crate::acquisition::clients::store::StoredIndexer>,
         protocol: Protocol,
         tags: Option<&[String]>,
     ) -> Result<Stored<ClientSettings>, GrabError> {
@@ -824,7 +824,7 @@ impl Grabber {
     ) -> Result<Stored<ClientSettings>, GrabError> {
         let client = match self.clients.get_client(pinned).await {
             Ok(c) => c,
-            Err(crate::admin::acquisition::store::Error::NotFound) => {
+            Err(crate::acquisition::clients::store::Error::NotFound) => {
                 return Err(GrabError::PinnedClient(format!(
                     "the download client set for {name} no longer exists"
                 )))
@@ -1039,7 +1039,8 @@ impl Grabber {
             .await
             .map_err(|e| GrabError::Store(e.to_string()))?;
         let indexer_name = indexer.as_ref().map(|i| i.row.settings.name.as_str());
-        crate::catalog::history::grabbed(self.grabs.db(), &record, indexer_name, manual).await;
+        crate::acquisition::grab_history::grabbed(self.grabs.db(), &record, indexer_name, manual)
+            .await;
         // Follow the new grab now rather than at the poller's next tick.
         self.waker.wake();
         Ok(record)

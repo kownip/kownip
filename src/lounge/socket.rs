@@ -17,13 +17,13 @@ use super::actor::{ConnectRequest, Connection, JoinError, JoinOutcome, RoomHandl
 use super::http::Handler;
 use super::registry::normalize_code;
 use super::wire::{ClientMsg, RoomOut, ServerMsg};
-use crate::platform::api::{self, Failure};
-use crate::platform::identity::{self, CurrentUser, User};
-use crate::server::ws::{
-    close, origin_allowed, send_within, Session, GOING_AWAY, NORMAL, PING_EVERY, POLICY,
-    PONG_TIMEOUT, SESSION_RECHECK, TOO_BIG, TRY_AGAIN, UNSUPPORTED,
+use crate::accounts::ws::{
+    close, send_within, Session, GOING_AWAY, NORMAL, PING_EVERY, POLICY, PONG_TIMEOUT,
+    SESSION_RECHECK, TOO_BIG, TRY_AGAIN, UNSUPPORTED,
 };
-use crate::server::{self, Level};
+use crate::platform::api::{self, Failure, Level};
+use crate::platform::http::origin::origin_allowed;
+use crate::platform::identity::{self, CurrentUser, User};
 use crate::timestamp::Timestamp;
 
 /// How long a new socket has to send `hello`.
@@ -82,7 +82,7 @@ fn join_error_code(e: JoinError) -> &'static str {
 impl Handler {
     /// Registers the socket route.
     pub fn socket_route(self: &std::sync::Arc<Self>, mux: &mut api::Mux) {
-        server::routes(mux, std::sync::Arc::clone(self)).add(
+        api::routes(mux, std::sync::Arc::clone(self)).add(
             "GET|CONNECT /api/v1/lounges/{id}/ws",
             Level::User,
             ws,
@@ -134,7 +134,10 @@ async fn ws(
     if !session.open().await {
         return Err(identity::sign_in_required());
     }
-    let tunnel = request.extensions().get::<crate::server::Tunnel>().cloned();
+    let tunnel = request
+        .extensions()
+        .get::<crate::platform::http::idle::Tunnel>()
+        .cloned();
     let (mut parts, _body) = request.into_parts();
     let upgrade = match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
         Ok(upgrade) => upgrade,

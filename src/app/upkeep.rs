@@ -8,11 +8,11 @@ use std::sync::Arc;
 
 use serde_json::json;
 
-use crate::admin::schedules::{OneTaskJob, Registry};
 use crate::metadata;
 use crate::platform::background::Background;
 use crate::platform::db::{self, Db};
 use crate::platform::logging;
+use crate::platform::schedules::{OneTaskJob, Registry};
 use crate::platform::tasks::{self, Kind, Level, Priority, Scheduler, TaskFailure};
 use crate::platform::timer::{First, Timer, When};
 use crate::timestamp::{Duration, Timestamp, DAY, HOUR, MINUTE};

@@ -32,14 +32,13 @@ use super::import::Target;
 use super::redownload::researching;
 use super::requests::{
     state as req_state, Actor, Coverage, ListFilter, NewRequest, RequestError, RequestRecord,
-    Requests, TitleOptions, MINIMUM_AVAILABILITY, MONITOR_NEW_SEASONS, MONITOR_VALUES,
-    RESEARCH_AFTER, SERIES_TYPES,
+    Requests, TitleOptions, MONITOR_VALUES, RESEARCH_AFTER,
 };
+use super::titles::{MINIMUM_AVAILABILITY, MONITOR_NEW_SEASONS, SERIES_TYPES};
 use crate::accounts::permissions::{self, REQUEST_ADVANCED};
 use crate::catalog::tables::TitleTable;
-use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid};
+use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Level};
 use crate::platform::identity::{CurrentUser, User};
-use crate::server::{self, Level};
 use crate::timestamp::Timestamp;
 
 /// The body of a new request.
@@ -552,7 +551,7 @@ impl Handler {
     /// Registers the routes on `mux`.
     pub fn routes(self, mux: &mut api::Mux) {
         let images = self.images.clone();
-        let mut routes = server::routes(mux, Arc::new(self));
+        let mut routes = api::routes(mux, Arc::new(self));
         routes
             .add("POST /api/v1/requests", Level::User, create)
             .add("GET /api/v1/requests/options", Level::User, options)
@@ -733,16 +732,16 @@ async fn create(
     let folder = match body.folder {
         None => None,
         Some(folder) => {
-            if let Some(problem) = crate::admin::titles::moving::folder_name_problem(&folder) {
+            if let Some(problem) = crate::naming::folder::folder_name_problem(&folder) {
                 let got = if folder.is_empty() {
                     Got::Missing
-                } else if folder.len() > crate::admin::titles::moving::MAX_FOLDER_NAME {
+                } else if folder.len() > crate::naming::folder::MAX_FOLDER_NAME {
                     Got::TooLong
                 } else {
                     Got::Malformed
                 };
                 return Err(Invalid::new("folder", Expected::String, got)
-                    .range(1, crate::admin::titles::moving::MAX_FOLDER_NAME)
+                    .range(1, crate::naming::folder::MAX_FOLDER_NAME)
                     .error(ErrorCode::InvalidRequest, format!("folder: {problem}"))
                     .into());
             }
@@ -821,7 +820,7 @@ async fn options(
     request: Request,
 ) -> Result<Response, Failure> {
     let actor = actor(user);
-    let metadata_id = crate::admin::jobsapi::query_param(&request, "metadata_id")?
+    let metadata_id = api::query::query_param(&request, "metadata_id")?
         .map(|m| m.trim().to_string())
         .unwrap_or_default();
     if metadata_id.is_empty() {

@@ -14,8 +14,8 @@ use super::client_redownload::{self, Plan, Redownload};
 use super::grab::{state as grab_state, GrabRecord, GrabStore};
 use super::stream_sources::{self, Dependents, Source};
 use super::usenet_health::{Owner, Research};
-use crate::admin::acquisition::model::ClientSettings;
-use crate::admin::acquisition::store::{Store as ClientStore, Stored};
+use crate::acquisition::clients::model::ClientSettings;
+use crate::acquisition::clients::store::{Store as ClientStore, Stored};
 use crate::catalog::history;
 use crate::catalog::{Library, Movie, VideoFile, KIND_MOVIES, OWNER_EPISODE, OWNER_MOVIE};
 use crate::download::engine_usenet::{self, Server};
@@ -77,7 +77,7 @@ async fn env() -> Env {
     let mut mux = api::Mux::new();
     crate::admin::acquisition::Handler::new(
         ClientStore::new(db.db().clone()),
-        crate::admin::quality::store::Store::new(db.db().clone()),
+        crate::acquisition::quality::Store::new(db.db().clone()),
         crate::acquisition::poll::PollWaker::default(),
     )
     .with_scheduler(scheduler)

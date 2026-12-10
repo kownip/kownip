@@ -17,8 +17,7 @@ use http::{header, HeaderValue, StatusCode};
 use tower::ServiceExt as _;
 use tower_http::services::ServeDir;
 
-use crate::platform::api;
-use crate::server::{self, Level};
+use crate::platform::api::{self, Level};
 
 /// Registers the web app's routes when `dir` is set. An empty `dir` registers
 /// nothing, so a server without `KOWNIP_SERVER_WEB_DIR` is unchanged.
@@ -29,7 +28,7 @@ pub fn mount(mux: &mut api::Mux, dir: &str) {
     let files = ServeDir::new(PathBuf::from(dir))
         .precompressed_br()
         .precompressed_gzip();
-    server::routes(mux, files)
+    api::routes(mux, files)
         .add("GET /app/", Level::Public, serve)
         .add("GET /app", Level::Public, || async {
             redirect(StatusCode::PERMANENT_REDIRECT, "/app/")

@@ -28,12 +28,12 @@ use tokio::sync::Notify;
 use super::blocklist::Blocklist;
 use super::grab::{state, GrabRecord, GrabStore};
 use super::import::{Importer, Target};
-use crate::admin::acquisition::model::ClientSettings;
-use crate::admin::acquisition::store::{Error as StoreError, Store as ClientStore};
-use crate::admin::schedules::{OneTaskJob, Registry};
+use crate::acquisition::clients::model::ClientSettings;
+use crate::acquisition::clients::store::{Error as StoreError, Store as ClientStore};
 use crate::download::{
     self, map_path, DownloadItem, ItemStatus, OnImportFailure, RemotePathMapping,
 };
+use crate::platform::schedules::{OneTaskJob, Registry};
 use crate::platform::tasks::{self, Kind, Level, Priority, Scheduler, TaskFailure};
 use crate::platform::timer::{First, Timer, When};
 use crate::timestamp::Timestamp;
@@ -437,7 +437,8 @@ impl Poller {
             self.blocklist_release(grab, &reason).await;
         }
         self.set(grab, state::FAILED, Some(&reason)).await;
-        crate::catalog::history::download_failed(self.grabs.db(), grab, &reason, false).await;
+        crate::acquisition::grab_history::download_failed(self.grabs.db(), grab, &reason, false)
+            .await;
         if remove {
             if let Err(e) = adapter.remove(&grab.client_item_id, true).await {
                 tracing::warn!(grab = %grab.id, error = %e, "downloads: cannot remove the failed download");
@@ -559,7 +560,8 @@ impl Poller {
             Err(e) => {
                 let reason = e.to_string();
                 tracing::warn!(grab = %grab.id, error = %reason, "downloads: the import failed");
-                crate::catalog::history::import_failed(self.grabs.db(), grab, &reason).await;
+                crate::acquisition::grab_history::import_failed(self.grabs.db(), grab, &reason)
+                    .await;
                 match on_import_failure {
                     OnImportFailure::Wait => {
                         self.set(grab, state::IMPORT_FAILED, Some(&reason)).await;

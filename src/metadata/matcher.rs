@@ -144,7 +144,7 @@ pub fn choose_candidate(q: &Query, cands: &[Candidate]) -> Option<Candidate> {
 }
 
 /// Lowercases a title and drops a leading article. Private copy of
-/// `scan::sort_title`, which features may not import.
+/// `catalog::parse::sort_title`, which features may not import.
 pub(super) fn sort_title(title: &str) -> String {
     let t = title.trim().to_lowercase();
     for article in ["the ", "a ", "an "] {

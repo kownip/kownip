@@ -6,10 +6,10 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 use serde::{Deserialize, Serialize};
 
-use super::parse::is_video_file;
 use super::probe::probe_task;
 use super::shows::ShowIndex;
 use super::{add_failures, FileError, Owner, Progress, Result as ScanResult, Scanner};
+use crate::catalog::parse::is_video_file;
 use crate::catalog::{self, Library, VideoFile};
 use crate::metadata::TitleRef;
 use crate::platform::tasks::{self, NewTask, Priority, Runtime, Task, TaskFailure};
@@ -273,7 +273,7 @@ impl Walker<'_> {
     /// Whether entry `name` of directory `rel` is excluded from the scan.
     fn skipped(&self, rel: &str, name: &str) -> bool {
         !self.excluded.is_empty()
-            && super::under_any(&super::parse::path_join(rel, name), &self.excluded)
+            && super::under_any(&crate::catalog::parse::path_join(rel, name), &self.excluded)
     }
 
     fn report(&self, progress: Progress) {
@@ -375,7 +375,7 @@ impl Walker<'_> {
             .map(|e| e.name.clone())
             .collect();
         for name in dirs {
-            let child = super::parse::path_join(rel, &name);
+            let child = crate::catalog::parse::path_join(rel, &name);
             Box::pin(self.dir(&child)).await?;
         }
         Ok(())
@@ -385,7 +385,7 @@ impl Walker<'_> {
     async fn files(&mut self, dir: &str, names: &[String]) -> std::result::Result<(), TaskFailure> {
         let rels: Vec<String> = names
             .iter()
-            .map(|name| super::parse::path_join(dir, name))
+            .map(|name| crate::catalog::parse::path_join(dir, name))
             .collect();
         let found = stat_files(&self.lib.root_path, &rels).await;
 
@@ -550,7 +550,7 @@ impl Walker<'_> {
         let Some(marker) = marker else {
             return Ok(());
         };
-        crate::acquisition::stream_sources::record(
+        crate::storage::stream_sources::record(
             self.scanner.store.db(),
             id,
             marker,
@@ -575,12 +575,12 @@ impl Walker<'_> {
             }
             return Ok(owner);
         }
-        let parsed = super::parse::parse_movie(rel);
+        let parsed = crate::catalog::parse::parse_movie(rel);
         let id = self.movie_for(parsed, rel).await?;
         Ok(Some(Owner {
             kind: catalog::OWNER_MOVIE.to_string(),
             id,
-            edition: super::parse::parse_movie(rel).edition,
+            edition: crate::catalog::parse::parse_movie(rel).edition,
         }))
     }
 
@@ -590,7 +590,7 @@ impl Walker<'_> {
     /// folder title names ([`catalog::Store::find_movie`]), else a new one.
     async fn movie_for(
         &mut self,
-        parsed: super::parse::ParsedMovie,
+        parsed: crate::catalog::parse::ParsedMovie,
         rel: &str,
     ) -> std::result::Result<String, TaskFailure> {
         let key = parsed.key();
@@ -623,7 +623,7 @@ impl Walker<'_> {
                 let mut movie = catalog::Movie {
                     library_id: self.lib.id.clone(),
                     title: parsed.title.clone(),
-                    sort_title: super::parse::sort_title(&parsed.title),
+                    sort_title: crate::catalog::parse::sort_title(&parsed.title),
                     year: parsed.year,
                     ..catalog::Movie::default()
                 };

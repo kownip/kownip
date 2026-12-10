@@ -10,10 +10,10 @@ use tower::ServiceExt as _;
 
 use super::store::Store;
 use super::*;
+use crate::acquisition::clients::model::{ClientSettings, IndexerSettings};
+use crate::acquisition::clients::store::Store as AcqStore;
+use crate::acquisition::quality::Store as QualityStore;
 use crate::acquisition::titles::{OutcomeKind, Starter, TitleKind, TitleSearch};
-use crate::admin::acquisition::model::{ClientSettings, IndexerSettings};
-use crate::admin::acquisition::store::Store as AcqStore;
-use crate::admin::quality::store::Store as QualityStore;
 use crate::catalog::history;
 use crate::catalog::{
     Episode, Library, Movie, Season, Series, VideoFile, KIND_MOVIES, KIND_SHOWS, OWNER_EPISODE,

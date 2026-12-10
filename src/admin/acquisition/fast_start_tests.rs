@@ -12,9 +12,9 @@ use http_body_util::BodyExt as _;
 use serde_json::Value;
 use tower::ServiceExt as _;
 
-use super::model::{ClientSettings, FastStartFields};
-use super::store::Store;
 use super::Handler;
+use crate::acquisition::clients::model::{ClientSettings, FastStartFields};
+use crate::acquisition::clients::store::Store;
 use crate::download::engine_usenet::{self, Server};
 use crate::download::fast_start::{self, store_dir};
 use crate::platform::api;
@@ -43,7 +43,7 @@ async fn env() -> Env {
     let mut mux = api::Mux::new();
     Handler::new(
         Store::new(db.db().clone()),
-        crate::admin::quality::store::Store::new(db.db().clone()),
+        crate::acquisition::quality::Store::new(db.db().clone()),
         crate::acquisition::poll::PollWaker::default(),
     )
     .routes(&mut mux);

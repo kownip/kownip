@@ -33,15 +33,15 @@ use crate::platform::http::{LocalAddr, OverTls};
 use crate::platform::tls::{self, Certificate};
 
 use super::https_redirect::{dav_needs_https, to_https, Redirect};
-use super::idle::{Activity, Cut, Tracked};
+use crate::platform::http::idle::{self, Activity, Cut, Tracked};
 
 /// The longest a client may take for the TLS handshake and, over HTTP/2, its
-/// first bytes. The HTTP/1.1 limits are in [`super::idle`].
+/// first bytes. The HTTP/1.1 limits are in [`idle`].
 const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 /// The most connections one port serves at once. At the limit the port stops
 /// accepting: new clients wait in the kernel's queue until a connection ends
-/// (an idle one ends within [`super::idle::IDLE`]), and are not refused. Each
+/// (an idle one ends within [`idle::IDLE`]), and are not refused. Each
 /// connection holds a file descriptor, so a lower process limit (`ulimit -n`)
 /// is reached first.
 pub(super) const MAX_CONNECTIONS: usize = 1024;
@@ -458,7 +458,7 @@ impl Client {
         if self.tls {
             request.extensions_mut().insert(OverTls);
         }
-        let request = request.map(|body| Body::new(super::idle::body(body)));
+        let request = request.map(|body| Body::new(idle::body(body)));
         let Some(activity) = self.activity else {
             return self.router.oneshot(request).await;
         };
@@ -469,7 +469,7 @@ impl Client {
         // life of the tunnel.
         request
             .extensions_mut()
-            .insert(super::idle::Tunnel(Arc::clone(&flight)));
+            .insert(idle::Tunnel(Arc::clone(&flight)));
         let response = self.router.oneshot(request).await;
         response.map(|response| {
             // Over HTTP/1.1 the connection itself is handed over, once the
@@ -481,13 +481,7 @@ impl Client {
                 activity.upgraded();
             }
             // The request lasts until its body is sent or dropped.
-            response.map(|body| {
-                Body::new(super::idle::Watched::new(
-                    body,
-                    Arc::clone(&activity),
-                    flight,
-                ))
-            })
+            response.map(|body| Body::new(idle::Watched::new(body, Arc::clone(&activity), flight)))
         })
     }
 }
@@ -506,7 +500,7 @@ fn to_http1_form<B>(request: &mut Request<B>) {
     *request.uri_mut() = path.map(Uri::from).unwrap_or_default();
 }
 
-/// Runs `connection` under the limits of `activity` (see [`super::idle`]) until
+/// Runs `connection` under the limits of `activity` (see [`idle`]) until
 /// it ends. `stop` and an idle connection end it gracefully: the first without
 /// a bound (the shutdown grace cuts it), the second within [`idle::HEAD`]. A
 /// slow head or a stalled write drops it.
@@ -539,7 +533,7 @@ pub(super) async fn watch<C: Future>(
     if idle {
         // A client that does not take the end of its last answer must not hold
         // the slot.
-        let _ = tokio::time::timeout(super::idle::HEAD, connection).await;
+        let _ = tokio::time::timeout(idle::HEAD, connection).await;
     } else {
         let _ = connection.await;
     }

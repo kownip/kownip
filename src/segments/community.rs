@@ -36,6 +36,7 @@ use super::introdb;
 use super::scope::{self, Scope};
 use super::store;
 use super::{content_key, Candidate, Kind, Source};
+use crate::platform::config::Config;
 use crate::platform::db::Db;
 use crate::platform::tasks::{
     self, JobSpec, Kind as TaskKind, NewTask, Priority, Runtime, Scheduler, Task, TaskFailure,
@@ -77,6 +78,15 @@ pub struct Sources {
     pub introdb: bool,
     pub theintrodb: bool,
     pub aniskip: bool,
+}
+
+/// The community sources that are on.
+pub fn sources(cfg: &Config) -> Sources {
+    Sources {
+        introdb: cfg.segments_introdb,
+        theintrodb: cfg.segments_theintrodb,
+        aniskip: cfg.segments_aniskip,
+    }
 }
 
 impl Sources {
@@ -829,10 +839,10 @@ impl Community {
     /// cancelled.
     pub fn start_timer(
         self: Arc<Self>,
-        schedules: Arc<crate::admin::schedules::Registry>,
+        schedules: Arc<crate::platform::schedules::Registry>,
         background: &crate::platform::background::Background,
     ) -> tokio::task::JoinHandle<()> {
-        use crate::admin::schedules::RunError;
+        use crate::platform::schedules::RunError;
         schedules.register(
             SCHEDULE_ID,
             "Community intro and credits data",

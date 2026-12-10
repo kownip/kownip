@@ -36,14 +36,14 @@ use tokio::sync::broadcast::{self, error::RecvError, error::TryRecvError};
 use tokio::time::{interval_at, sleep_until, Instant, MissedTickBehavior};
 
 use crate::accounts::users;
-use crate::platform::api::{self, Failure};
-use crate::platform::changes::{Batch, Bus, Kind};
-use crate::platform::identity::{self, CurrentUser};
-use crate::server::ws::{
-    close, origin_allowed, send_within, Session, GOING_AWAY, NORMAL, PING_EVERY, POLICY,
-    PONG_TIMEOUT, SESSION_RECHECK, TOO_BIG, UNSUPPORTED,
+use crate::accounts::ws::{
+    close, send_within, Session, GOING_AWAY, NORMAL, PING_EVERY, POLICY, PONG_TIMEOUT,
+    SESSION_RECHECK, TOO_BIG, UNSUPPORTED,
 };
-use crate::server::{self, Level};
+use crate::platform::api::{self, Failure, Level};
+use crate::platform::changes::{Batch, Bus, Kind};
+use crate::platform::http::origin::origin_allowed;
+use crate::platform::identity::{self, CurrentUser};
 
 /// The largest frame a client may send (it sends none but control frames).
 const MAX_MESSAGE: usize = 1024;
@@ -172,7 +172,7 @@ impl Handler {
 
     /// Registers the route.
     pub fn routes(self, mux: &mut api::Mux) {
-        server::routes(mux, self).add("GET|CONNECT /api/v1/events", Level::User, open);
+        api::routes(mux, self).add("GET|CONNECT /api/v1/events", Level::User, open);
     }
 }
 
@@ -199,7 +199,10 @@ async fn open(
     if !session.open().await {
         return Err(identity::sign_in_required());
     }
-    let tunnel = request.extensions().get::<crate::server::Tunnel>().cloned();
+    let tunnel = request
+        .extensions()
+        .get::<crate::platform::http::idle::Tunnel>()
+        .cloned();
     let (mut parts, _body) = request.into_parts();
     let upgrade = match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
         Ok(upgrade) => upgrade,

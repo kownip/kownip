@@ -39,7 +39,7 @@ use super::titles::{
     apply_fit, grab_best, worse, Error, Fit, Item, JobResult, OutcomeKind, TargetItem, Title,
     TitleKind, TitleSearch,
 };
-use crate::admin::acquisition::store::{Store as AcquisitionStore, StoredIndexer};
+use crate::acquisition::clients::store::{Store as AcquisitionStore, StoredIndexer};
 use crate::catalog::tables::TitleTable;
 use crate::catalog::{TITLE_MOVIE, TITLE_SERIES};
 use crate::indexer::IndexerRelease;
@@ -1272,8 +1272,8 @@ fn task_kind(job: &str) -> &'static str {
 
 /// The one-task job of kind `job` (one of [`JOB_MISSING`], [`JOB_CUTOFF`],
 /// [`JOB_RSS`]); its key is the kind.
-pub fn job(job: &'static str) -> crate::admin::schedules::OneTaskJob {
-    crate::admin::schedules::OneTaskJob {
+pub fn job(job: &'static str) -> crate::platform::schedules::OneTaskJob {
+    crate::platform::schedules::OneTaskJob {
         job,
         key: job,
         task: task_kind(job),
@@ -1328,7 +1328,7 @@ pub const TIMERS: [(&str, &str, &str, Duration); 3] = [
 /// `background` until it is cancelled.
 pub fn start_timers(
     scheduler: Arc<Scheduler>,
-    schedules: Arc<crate::admin::schedules::Registry>,
+    schedules: Arc<crate::platform::schedules::Registry>,
     background: &crate::platform::background::Background,
 ) {
     for (job, id, label, every) in TIMERS {

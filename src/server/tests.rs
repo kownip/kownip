@@ -557,7 +557,7 @@ pub(crate) async fn test_deps() -> DepsFixture {
     let activity =
         crate::playback::activity::new(None, crate::playback::activity::Options::default());
     let downloads = Arc::new(
-        crate::playback::download::Downloads::new(
+        crate::export::download::Downloads::new(
             Arc::clone(&store),
             Arc::clone(&signer),
             Arc::new(|| crate::timestamp::HOUR),
@@ -649,7 +649,7 @@ pub(crate) async fn test_deps() -> DepsFixture {
         metrics_history: Some(Arc::new(crate::admin::metricshistory::Ring::new())),
         fs: true,
         schedules: Some((
-            Arc::new(crate::admin::schedules::Registry::new()),
+            Arc::new(crate::platform::schedules::Registry::new()),
             Arc::clone(&store) as Arc<dyn crate::scan::LibraryLister>,
         )),
         hardware_source: Some(Arc::new(FakeCapabilities(Arc::clone(&store_for_hardware)))

@@ -13,8 +13,8 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
-use crate::admin::naming::store::Store as NamingStore;
-use crate::admin::quality::store::Store as QualityStore;
+use crate::acquisition::naming::Store as NamingStore;
+use crate::acquisition::quality::Store as QualityStore;
 use crate::naming::{EpisodeInfo, FileInfo, Limits, MovieInfo, QualityName, SeriesInfo};
 use crate::release::{parse, Episodes, Protocol};
 
@@ -957,7 +957,7 @@ impl Importer {
         if let Some(id) = &profile_id {
             match self.quality.get_profile(id).await {
                 Ok(p) => profile = Some(p.profile),
-                Err(crate::admin::quality::store::Error::NotFound) => {}
+                Err(crate::acquisition::quality::Error::NotFound) => {}
                 Err(e) => return Err(ImportError::Store(e.to_string())),
             }
         }
@@ -965,7 +965,7 @@ impl Importer {
             let defaults = self
                 .marks
                 .clone()
-                .map(crate::admin::acquisition::store::Store::new);
+                .map(crate::acquisition::clients::store::Store::new);
             let id =
                 super::requests::default_profile_id(&self.quality, defaults.as_ref(), library_id)
                     .await
@@ -1090,7 +1090,7 @@ impl Importer {
         // no file lands outside the library.
         if let Some(problem) = target
             .folder()
-            .and_then(crate::admin::titles::moving::folder_name_problem)
+            .and_then(crate::naming::folder::folder_name_problem)
         {
             return Err(ImportError::Io(format!("the request's {problem}")));
         }

@@ -27,7 +27,7 @@ use super::import::{Libraries, LibraryInfo, Target, TargetEpisode};
 use super::poll::GrabEvents;
 use super::search::{SearchInput, Searcher};
 use super::titles::{JobResult, OutcomeKind, RequestScope, RequestTarget, TitleKind, TitleSearch};
-use crate::admin::quality::store::Store as QualityStore;
+use crate::acquisition::quality::Store as QualityStore;
 use crate::catalog::tables::TitleTable;
 use crate::indexer::Query;
 use crate::platform::changes::Change;
@@ -174,7 +174,7 @@ pub fn sweep_timer() -> Timer {
 }
 
 /// The sweep as a job: one sweep per run.
-pub const SWEEP: crate::admin::schedules::OneTaskJob = crate::admin::schedules::OneTaskJob {
+pub const SWEEP: crate::platform::schedules::OneTaskJob = crate::platform::schedules::OneTaskJob {
     job: "requests.sweep",
     key: "requests.sweep",
     task: "requests.sweep",
@@ -205,10 +205,6 @@ pub mod state {
 pub const MONITOR_VALUES: &[&str] = &[
     "all", "future", "missing", "existing", "first", "latest", "none",
 ];
-/// The `monitor_new_seasons`, `series_type` and `minimum_availability`
-/// values: those of the title settings.
-pub use crate::admin::titles::store::{MINIMUM_AVAILABILITY, MONITOR_NEW_SEASONS, SERIES_TYPES};
-
 /// The options a request carries besides what it asks for, kept as JSON in
 /// `requests.options`. A field left `None` takes the default (see
 /// [`Requests::options`]). The catalog reads the title settings from the
@@ -230,13 +226,13 @@ pub struct TitleOptions {
     /// One of [`MONITOR_VALUES`] (series).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub monitor: Option<String>,
-    /// One of [`MONITOR_NEW_SEASONS`] (series).
+    /// One of [`MONITOR_NEW_SEASONS`](super::titles::MONITOR_NEW_SEASONS) (series).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub monitor_new_seasons: Option<String>,
-    /// One of [`SERIES_TYPES`] (series).
+    /// One of [`SERIES_TYPES`](super::titles::SERIES_TYPES) (series).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub series_type: Option<String>,
-    /// One of [`MINIMUM_AVAILABILITY`] (film).
+    /// One of [`MINIMUM_AVAILABILITY`](super::titles::MINIMUM_AVAILABILITY) (film).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub minimum_availability: Option<String>,
     /// Whether to search when the request is made or approved; when false
@@ -572,7 +568,7 @@ impl Titles for crate::catalog::Store {
             let mut row = crate::catalog::Movie {
                 library_id: library_id.to_string(),
                 title: t.title.clone(),
-                sort_title: crate::scan::parse::sort_title(&t.title),
+                sort_title: crate::catalog::parse::sort_title(&t.title),
                 year: t.year,
                 match_status: crate::catalog::MATCH_MATCHED.to_string(),
                 original_title: t.original_title.clone(),
@@ -587,7 +583,7 @@ impl Titles for crate::catalog::Store {
             let mut row = crate::catalog::Series {
                 library_id: library_id.to_string(),
                 title: t.title.clone(),
-                sort_title: crate::scan::parse::sort_title(&t.title),
+                sort_title: crate::catalog::parse::sort_title(&t.title),
                 year: t.year,
                 match_status: crate::catalog::MATCH_MATCHED.to_string(),
                 original_title: t.original_title.clone(),
@@ -1798,7 +1794,7 @@ pub struct OptionDefaults {
 /// when there is no profile at all.
 pub(crate) async fn default_profile_id(
     quality: &QualityStore,
-    defaults: Option<&crate::admin::acquisition::store::Store>,
+    defaults: Option<&crate::acquisition::clients::store::Store>,
     library_id: &str,
 ) -> Result<Option<String>, String> {
     if let Some(store) = defaults {
@@ -1950,7 +1946,7 @@ pub struct Requests {
     searcher: Searcher,
     grabber: Grabber,
     /// Libraries' default profiles.
-    defaults: Option<crate::admin::acquisition::store::Store>,
+    defaults: Option<crate::acquisition::clients::store::Store>,
     /// Fetches the details of a title only seen in a search.
     details: Option<Arc<dyn TitleDetails>>,
     /// Fetches a requested title's art, so the request shows it.
@@ -2108,7 +2104,7 @@ impl Requests {
     /// Reads libraries' default profiles from `store`.
     pub fn with_library_defaults(
         mut self,
-        store: crate::admin::acquisition::store::Store,
+        store: crate::acquisition::clients::store::Store,
     ) -> Requests {
         self.defaults = Some(store);
         self
@@ -2123,7 +2119,7 @@ impl Requests {
         background: crate::platform::background::Background,
         waker: super::poll::PollWaker,
     ) -> Requests {
-        let clients = crate::admin::acquisition::store::Store::new(db.clone());
+        let clients = crate::acquisition::clients::store::Store::new(db.clone());
         let quality = QualityStore::new(db.clone());
         Requests::new(
             RequestStore::new(db.clone()),
@@ -4071,7 +4067,7 @@ impl Requests {
     pub fn start_sweep(
         self: Arc<Self>,
         scheduler: Arc<Scheduler>,
-        schedules: Arc<crate::admin::schedules::Registry>,
+        schedules: Arc<crate::platform::schedules::Registry>,
     ) -> tokio::task::JoinHandle<()> {
         schedules.register(
             SWEEP.job,

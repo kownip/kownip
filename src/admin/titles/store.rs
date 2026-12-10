@@ -114,14 +114,8 @@ fn file_row(row: &db::Row) -> Result<FileRow> {
     })
 }
 
-/// The values of `series.series_type`.
-pub const SERIES_TYPES: &[&str] = &["standard", "daily", "anime"];
-/// The values of `series.monitor_new_seasons`.
-pub const MONITOR_NEW_SEASONS: &[&str] = &["all", "none"];
 /// The values of `series.episode_order`.
 pub const EPISODE_ORDERS: &[&str] = &["seasons", "absolute"];
-/// The values of `movies.minimum_availability`.
-pub const MINIMUM_AVAILABILITY: &[&str] = &["announced", "in_cinemas", "released"];
 
 /// A title's settings.
 #[derive(Debug, Clone, PartialEq)]

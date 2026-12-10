@@ -3,8 +3,8 @@
 
 use std::collections::HashMap;
 
-use super::parse::{parse_show, show_folder, sort_title};
-use super::{Owner, ParsedShow};
+use super::Owner;
+use crate::catalog::parse::{parse_show, show_folder, sort_title, ParsedShow};
 use crate::catalog::{self, Store};
 
 /// Resolves the series, seasons and episodes of a shows library during one

@@ -19,7 +19,7 @@ use std::collections::HashMap;
 
 use sha1::{Digest, Sha1};
 
-use crate::admin::acquisition::model::IndexerSettings;
+use crate::acquisition::clients::model::IndexerSettings;
 use crate::indexer::{FetchError, IndexerRelease, Query};
 use crate::platform::db::{self, Db, Row};
 use crate::timestamp::{Duration, Timestamp, DAY, HOUR, MINUTE};

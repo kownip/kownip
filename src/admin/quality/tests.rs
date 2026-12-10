@@ -4,8 +4,8 @@ use http_body_util::BodyExt as _;
 use serde_json::{json, Value};
 use tower::ServiceExt as _;
 
-use super::store::Store;
 use super::*;
+use crate::acquisition::quality::Store;
 use crate::platform::db::dbtest;
 use crate::platform::identity::{with_user, User};
 

@@ -2,7 +2,7 @@
 //!
 //! The `usenet-check` command uses it on an NZB or on the layout in a
 //! stream marker. Moss code can use it on a stored file too: take the
-//! engine's client ([`super::engine_usenet::UsenetEngine::client`]), get the
+//! engine's client ([`crate::download::engine_usenet::UsenetEngine::client`]), get the
 //! ids with [`layout_segments`] from the marker's layout, then call
 //! [`check`].
 //!
@@ -252,7 +252,7 @@ impl Command {
 /// Runs the command on an open database. Errors never hold the provider's
 /// host, user name or password.
 pub async fn run(cmd: &Command, db: &crate::platform::db::Db) -> Result<Report, String> {
-    use super::engine_usenet::{client_for, Server};
+    use crate::download::engine_usenet::{client_for, Server};
     use crate::storage::stream::Marker;
 
     let (ids, marker_server) = match &cmd.input {
@@ -284,13 +284,13 @@ pub async fn run(cmd: &Command, db: &crate::platform::db::Db) -> Result<Report, 
             }
         }
     };
-    let clients = crate::admin::acquisition::store::Store::new(db.clone())
+    let clients = crate::acquisition::clients::store::Store::new(db.clone())
         .list_clients()
         .await
         .map_err(|e| e.to_string())?;
     let servers: Vec<Server> = clients
         .iter()
-        .filter(|c| c.settings.client_kind() == super::ClientKind::BuiltinUsenet)
+        .filter(|c| c.settings.client_kind() == crate::download::ClientKind::BuiltinUsenet)
         .filter(|c| c.settings.enabled)
         .map(|c| Server::of(&c.settings.connection(&c.secret)))
         .collect();

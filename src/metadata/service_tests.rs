@@ -2319,12 +2319,12 @@ async fn still_downloads_respect_off_policy() {
         );
     });
     let service = Arc::new(
-        new_svc(Arc::clone(&store), vec![]).with_still_policy(Arc::new(crate::app::Live::new(
-            StillPolicy {
+        new_svc(Arc::clone(&store), vec![]).with_still_policy(Arc::new(
+            crate::platform::live::Live::new(StillPolicy {
                 off: true,
                 ..Default::default()
-            },
-        ))),
+            }),
+        )),
     );
     StillDownloads::new(service, crate::platform::background::Background::new())
         .fetch(catalog::OWNER_EPISODE, "episode1");
@@ -2341,7 +2341,7 @@ async fn still_downloads_respect_off_policy() {
 #[tokio::test]
 async fn still_cleanup_enforces_size_age_and_off() {
     let store = Arc::new(FakeStore::default());
-    let live = Arc::new(crate::app::Live::new(StillPolicy {
+    let live = Arc::new(crate::platform::live::Live::new(StillPolicy {
         max_bytes: 20,
         ..Default::default()
     }));
@@ -2428,7 +2428,7 @@ async fn still_cleanup_enforces_size_age_and_off() {
 async fn still_refresh_respects_retention_policy() {
     let server = super::fake::MediaServer::start().await;
     let store = Arc::new(FakeStore::default());
-    let live = Arc::new(crate::app::Live::new(StillPolicy {
+    let live = Arc::new(crate::platform::live::Live::new(StillPolicy {
         max_age: crate::timestamp::Duration(1_000_000_000),
         ..Default::default()
     }));
@@ -2507,7 +2507,7 @@ async fn series_refresh_defers_or_disables_stills() {
             ],
         );
         let service = new_svc(Arc::clone(&store), vec![provider(p)]).with_still_policy(Arc::new(
-            crate::app::Live::new(StillPolicy {
+            crate::platform::live::Live::new(StillPolicy {
                 off,
                 max_age: crate::timestamp::Duration(1_000_000_000),
                 ..Default::default()
@@ -2586,9 +2586,9 @@ fn rows_service(
     cat: &Arc<catalog::Store>,
     p: ScriptedProvider,
     keep: bool,
-) -> (Service, Arc<crate::app::Live<bool>>) {
+) -> (Service, Arc<crate::platform::live::Live<bool>>) {
     let data_dir = tempfile::tempdir().expect("data dir").keep();
-    let live = Arc::new(crate::app::Live::new(keep));
+    let live = Arc::new(crate::platform::live::Live::new(keep));
     let service = Service::new(
         Arc::clone(cat) as Arc<dyn MetadataStore>,
         vec![provider(p)],

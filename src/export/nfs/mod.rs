@@ -29,32 +29,22 @@ use nfsserve::tcp::NFSTcpListener;
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
 
-use crate::admin::schedules::{ListenerStatus, Registry};
-use crate::admin::settings::service::BoxFuture;
 use crate::admin::settings::workdir::LibraryRoots;
 use crate::catalog::Store;
 use crate::export::keys::Keys;
 use crate::export::localmount::{self, MountBackend, Needs, Supervisor, Target};
 use crate::platform::changes::Hook;
+use crate::platform::config::nfs::{DEFAULT_PORT, ENABLED_KEY, MOUNT_KEY_KEY, PATH_KEY, PORT_KEY};
+use crate::platform::config::BoxFuture;
 use crate::platform::config::{Config, Resolved, SettingValue};
 use crate::platform::identity;
+use crate::platform::schedules::{ListenerStatus, Registry};
 use crate::platform::timer::{First, Timer, When};
 use crate::playback::mediabytes::Counter;
 use crate::storage::stream::Opener;
 
 pub use crate::export::fstree::{ids, Shared};
 pub use fs::Fs;
-pub use localmount::PATH_KEY;
-
-/// Whether the export is on.
-pub const ENABLED_KEY: &str = "KOWNIP_EXPORT_NFS_ENABLED";
-/// The port on `127.0.0.1`.
-pub const PORT_KEY: &str = "KOWNIP_EXPORT_NFS_PORT";
-/// The access key whose user's libraries a mount shows.
-pub const MOUNT_KEY_KEY: &str = "KOWNIP_EXPORT_MOUNT_KEY";
-/// The default port: not one of moss's (8080), kow's (5174), the site's
-/// (5175) or the metadata stub's (18090), and not a well-known one.
-pub const DEFAULT_PORT: u16 = 11111;
 /// The address the export listens on: this machine only.
 pub const ADDRESS: &str = "127.0.0.1";
 /// The server timers' id of the export.
@@ -498,7 +488,7 @@ async fn stop(running: Running) {
     tracing::info!(port = running.port, "nfs: stopped");
 }
 
-impl crate::admin::settings::service::SettingsCheck for Nfs {
+impl crate::platform::config::SettingsCheck for Nfs {
     fn covers(&self, key: &str) -> bool {
         matches!(key, ENABLED_KEY | PORT_KEY | MOUNT_KEY_KEY | PATH_KEY)
     }

@@ -8,13 +8,14 @@ use std::time::{Duration as StdDuration, Instant};
 use super::cache::FeatureCache;
 use super::detect::tests::synthetic_season;
 use super::detect::{self, extract, FileFeatures};
-use super::governor::{Governor, QuietHours};
+use super::governor::Governor;
 use super::scope::{LibraryMode, LibraryScope, Scope};
 use super::store::{self, FileInfo, SeasonFile};
 use super::tasks::{self, by_season, compare, decode_for, plan, season_input, Rules};
 use super::{content_key, Kind, Source};
 use crate::platform::db::dbtest::open_test_db;
 use crate::platform::tasks::{self as sched, Governor as _, JobState, Priority, Scheduler};
+use crate::schedule::QuietHours;
 use crate::schedule::ServerZone;
 use crate::timestamp::{Duration, Timestamp, MILLISECOND};
 
@@ -133,27 +134,6 @@ async fn ensure_features_reads_a_file_once() {
 }
 
 // ---- governor ----
-
-#[test]
-fn quiet_hours_parse_and_wrap_past_midnight() {
-    assert_eq!(QuietHours::parse(""), Ok(None));
-    let night = QuietHours::parse("22:30-06:00").unwrap().unwrap();
-    assert_eq!((night.start_min, night.end_min), (22 * 60 + 30, 6 * 60));
-    assert_eq!(night.text(), "22:30-06:00");
-    assert!(night.contains(23 * 60));
-    assert!(night.contains(5 * 60 + 59));
-    assert!(!night.contains(6 * 60));
-    assert!(!night.contains(12 * 60));
-    let day = QuietHours::parse("01:00-05:00").unwrap().unwrap();
-    assert!(day.contains(60) && !day.contains(5 * 60) && !day.contains(0));
-    assert!(QuietHours::parse("00:00-00:00")
-        .unwrap()
-        .unwrap()
-        .contains(777));
-    for bad in ["22-06", "25:00-01:00", "01:60-02:00", "nope"] {
-        assert!(QuietHours::parse(bad).is_err(), "{bad}");
-    }
-}
 
 #[test]
 fn governor_closes_only_the_segments_lane() {

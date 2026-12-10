@@ -9,9 +9,9 @@ use super::titles::TitleSearch;
 use super::wanted::{
     self, available, normalize, Availability, ReleaseDates, RssResult, Wanted, WantedResult,
 };
-use crate::admin::acquisition::model::{ClientSettings, IndexerSettings};
-use crate::admin::acquisition::store::Store as AcqStore;
-use crate::admin::quality::store::Store as QualityStore;
+use crate::acquisition::clients::model::{ClientSettings, IndexerSettings};
+use crate::acquisition::clients::store::Store as AcqStore;
+use crate::acquisition::quality::Store as QualityStore;
 use crate::catalog::{
     Episode, Library, Movie, Season, Series, VideoFile, KIND_MOVIES, KIND_SHOWS, OWNER_EPISODE,
     OWNER_MOVIE, TITLE_MOVIE, TITLE_SERIES,
@@ -2374,7 +2374,7 @@ async fn a_grab_follows_its_episode_when_the_order_switches_and_imports_onto_the
     std::fs::write(job.join(format!("{RELEASE}.mkv")), vec![7u8; 1000]).unwrap();
     let importer = super::import::Importer::new(
         Arc::clone(&env.catalog) as Arc<dyn super::import::Libraries>,
-        crate::admin::naming::store::Store::new(env.db.db().clone()),
+        crate::acquisition::naming::Store::new(env.db.db().clone()),
         QualityStore::new(env.db.db().clone()),
         None,
     );

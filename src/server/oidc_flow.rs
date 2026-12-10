@@ -11,11 +11,11 @@ use http::{header, HeaderMap, HeaderValue, StatusCode};
 use serde::{Deserialize, Serialize};
 
 use super::oidc::provider_off;
-use super::{Deps, Level};
+use super::Deps;
 use crate::accounts::oidc::flow::{self, AuthError, CompleteError, Completed, Outcome};
 use crate::accounts::signin::SignIn;
 use crate::accounts::{access, auth, users};
-use crate::platform::api::{self, Failure};
+use crate::platform::api::{self, Failure, Level};
 use crate::platform::identity::sign_in_required;
 
 /// What the flow routes need.
@@ -33,7 +33,7 @@ pub(super) fn routes(mux: &mut api::Mux, deps: &Deps) {
         auth: Arc::clone(&deps.auth),
         access: deps.access.clone(),
     };
-    super::routes(mux, ctx)
+    api::routes(mux, ctx)
         .add("GET /oidc/authorize", Level::Public, authorize)
         .add("POST /oidc/authorize", Level::Public, authorize)
         .add(

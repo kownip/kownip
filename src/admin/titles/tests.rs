@@ -250,7 +250,7 @@ async fn create_profile(db: &dbtest::TestDb, id: &str) {
         "formats": {"min": 0, "cutoff": 0, "min_upgrade": 1},
     }))
     .unwrap();
-    crate::admin::quality::store::Store::new(db.db().clone())
+    crate::acquisition::quality::Store::new(db.db().clone())
         .create_profile(id, &profile, Timestamp::now())
         .await
         .unwrap();
@@ -641,7 +641,7 @@ async fn settings_tags_replace_the_list() {
 
 #[tokio::test]
 async fn the_tags_route_counts_every_use() {
-    use crate::admin::acquisition::model::{ClientSettings, IndexerSettings};
+    use crate::acquisition::clients::model::{ClientSettings, IndexerSettings};
     use crate::platform::secrets::Secret;
     let env = env().await;
     let show = show(&env.catalog).await;
@@ -679,7 +679,7 @@ async fn the_tags_route_counts_every_use() {
         .await;
         assert_eq!(status, StatusCode::OK, "{body}");
     }
-    let acq = crate::admin::acquisition::store::Store::new(env.db.db().clone());
+    let acq = crate::acquisition::clients::store::Store::new(env.db.db().clone());
     let indexer = IndexerSettings {
         name: "Feed".into(),
         kind: "newznab".into(),

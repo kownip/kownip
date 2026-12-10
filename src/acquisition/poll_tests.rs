@@ -7,12 +7,12 @@ use async_trait::async_trait;
 
 use super::{GrabEvents, Poller};
 use crate::acquisition::blocklist::Blocklist;
+use crate::acquisition::clients::model::ClientSettings;
+use crate::acquisition::clients::store::Store as ClientStore;
 use crate::acquisition::grab::{state, GrabRecord, GrabStore};
 use crate::acquisition::import::Importer;
-use crate::admin::acquisition::model::ClientSettings;
-use crate::admin::acquisition::store::Store as ClientStore;
-use crate::admin::naming::store::Store as NamingStore;
-use crate::admin::quality::store::Store as QualityStore;
+use crate::acquisition::naming::Store as NamingStore;
+use crate::acquisition::quality::Store as QualityStore;
 use crate::download::{self, ClientKind, ClientStatus, DownloadClient, DownloadItem, ItemStatus};
 use crate::platform::db::dbtest;
 use crate::release::Protocol;

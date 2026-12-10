@@ -8,11 +8,11 @@ use axum::response::Response;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
-use super::{signed_in, Deps, Level};
+use super::{signed_in, Deps};
 use crate::accounts::auth;
 use crate::accounts::logincodes::{self, Error};
 use crate::accounts::users;
-use crate::platform::api::{self, Failure};
+use crate::platform::api::{self, Failure, Level};
 use crate::platform::identity::{self, CurrentUser};
 use crate::timestamp::Timestamp;
 
@@ -31,7 +31,7 @@ pub(super) fn routes(mux: &mut api::Mux, deps: &Deps) {
         auth: Arc::clone(&deps.auth),
         signin: Arc::clone(&deps.signin),
     };
-    super::routes(mux, ctx)
+    api::routes(mux, ctx)
         .add(
             "POST /api/v1/admin/users/{id}/login-codes",
             Level::Admin,

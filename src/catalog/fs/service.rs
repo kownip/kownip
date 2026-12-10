@@ -167,8 +167,6 @@ pub(crate) fn path_error(p: &str, error: std::io::Error) -> Failure {
         ErrorKind::NotADirectory => {
             Failure::Api(not_a_directory(format!("{p} is not a directory")))
         }
-        _ => Failure::internal(super::super::settings::Error::new(format!(
-            "fs: list {p}: {error}"
-        ))),
+        _ => Failure::internal(std::io::Error::other(format!("fs: list {p}: {error}"))),
     }
 }

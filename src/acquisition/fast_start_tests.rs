@@ -13,8 +13,8 @@ use infinidysk_testkit::{post, LoopbackServer};
 use tokio_util::sync::CancellationToken;
 
 use super::fast_start::*;
-use crate::admin::acquisition::model::{ClientSettings, FastStartFields};
-use crate::admin::acquisition::store::Store as ClientStore;
+use crate::acquisition::clients::model::{ClientSettings, FastStartFields};
+use crate::acquisition::clients::store::Store as ClientStore;
 use crate::catalog::{
     Episode, Library, Movie, Season, Series, VideoFile, KIND_MOVIES, KIND_SHOWS, OWNER_EPISODE,
     OWNER_MOVIE,
@@ -487,7 +487,7 @@ async fn a_saved_position_queues_the_next_episode() {
     let timer = start_timer(
         Arc::clone(&e.fast),
         Arc::clone(&s),
-        Arc::new(crate::admin::schedules::Registry::new()),
+        Arc::new(crate::platform::schedules::Registry::new()),
         Arc::clone(&e.wake),
         Timing {
             every: StdDuration::from_secs(3600),

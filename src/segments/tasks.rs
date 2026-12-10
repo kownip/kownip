@@ -93,8 +93,6 @@ pub const KIND_COMPARE_MOVIE: &str = "segments.compare_movie";
 pub const EXTRACT_TIMEOUT: Duration = Duration(15 * MINUTE.0);
 /// A compare that runs longer is stopped.
 pub const COMPARE_TIMEOUT: Duration = Duration(10 * MINUTE.0);
-/// The default plan schedule.
-pub const DEFAULT_SCHEDULE: &str = "6h0m0s";
 
 /// What detection needs to run.
 #[derive(Clone, Debug)]
@@ -784,8 +782,8 @@ impl Tasks {
     async fn start_all_for(
         &self,
         user: &str,
-    ) -> Result<crate::admin::schedules::Started, crate::admin::schedules::RunError> {
-        use crate::admin::schedules::RunError;
+    ) -> Result<crate::platform::schedules::Started, crate::platform::schedules::RunError> {
+        use crate::platform::schedules::RunError;
         let libs = store::segment_libraries(&self.db)
             .await
             .map_err(RunError::failed)?;
@@ -809,7 +807,7 @@ impl Tasks {
         self: Arc<Self>,
         schedule: Arc<crate::schedule::Live>,
         scanned: Arc<tokio::sync::Notify>,
-        schedules: Arc<crate::admin::schedules::Registry>,
+        schedules: Arc<crate::platform::schedules::Registry>,
         background: &crate::platform::background::Background,
     ) {
         {

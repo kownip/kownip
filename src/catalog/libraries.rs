@@ -18,10 +18,9 @@ use super::title_remove::{remove_title, RemoveError, RemoveOptions, TitleKind};
 use super::*;
 
 type R<T> = std::result::Result<T, Failure>;
-use crate::platform::api::{self, Failure};
+use crate::platform::api::{self, Failure, Level};
 use crate::platform::identity::{self, CurrentUser};
 use crate::schedule::Schedule;
-use crate::server::{self, Level};
 use crate::timestamp::{Duration, SECOND};
 
 const MAX_NAME_LEN: usize = 200;
@@ -53,6 +52,16 @@ pub trait Invalidator: Send + Sync {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>>;
 }
 
+/// The Lounge Rooms, as the library routes tell them about changes.
+pub trait Lounges: Send + Sync {
+    /// Rechecks every room in the background, after access or a library
+    /// changed.
+    fn recheck_soon(&self);
+    /// Drops `file_ids` from the rooms in the background, then rechecks
+    /// them, after a library delete removed the files.
+    fn files_gone_soon(&self, file_ids: Vec<String>);
+}
+
 /// Serves the library endpoints.
 pub struct Handler {
     store: Arc<Store>,
@@ -63,8 +72,8 @@ pub struct Handler {
     data_dir: String,
     delete_configured: bool,
     /// Lists the folders an import offers.
-    dirs: crate::admin::fs::Service,
-    lounges: Option<crate::lounge::registry::Registry>,
+    dirs: crate::catalog::fs::Service,
+    lounges: Option<Arc<dyn Lounges>>,
 }
 
 impl Handler {
@@ -78,14 +87,14 @@ impl Handler {
             invalidator: None,
             data_dir: String::new(),
             delete_configured: false,
-            dirs: crate::admin::fs::Service::new(crate::admin::fs::MAX_ENTRIES),
+            dirs: crate::catalog::fs::Service::new(crate::catalog::fs::MAX_ENTRIES),
             lounges: None,
         }
     }
 
     /// Registers the library routes.
     pub fn routes(self: &Arc<Self>, mux: &mut api::Mux) {
-        server::routes(mux, Arc::clone(self))
+        api::routes(mux, Arc::clone(self))
             .add("GET /api/v1/libraries", Level::User, list)
             .add(
                 "GET /api/v1/libraries/import/preview",
@@ -114,7 +123,7 @@ impl Handler {
     }
 
     /// Has the Lounge Rooms react to library changes and deletes.
-    pub fn with_lounges(mut self, lounges: Option<crate::lounge::registry::Registry>) -> Handler {
+    pub fn with_lounges(mut self, lounges: Option<Arc<dyn Lounges>>) -> Handler {
         self.lounges = lounges;
         self
     }

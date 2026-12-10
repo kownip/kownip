@@ -1823,7 +1823,7 @@ async fn film_title(env: &Env, provider_id: &str) -> String {
     }))
     .expect("profile");
     // One profile, for requests to take by default.
-    let _ = crate::admin::quality::store::Store::new(env.app.db.clone())
+    let _ = crate::acquisition::quality::Store::new(env.app.db.clone())
         .create_profile("p1", &profile, crate::timestamp::Timestamp::now())
         .await;
     title.id

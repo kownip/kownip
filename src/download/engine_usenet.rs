@@ -1636,7 +1636,7 @@ impl UsenetEngine {
     }
 
     /// The NNTP client, for checks of stored layouts (see
-    /// [`crate::download::usenet_check`]).
+    /// [`crate::acquisition::usenet_check`]).
     pub fn client(&self) -> &Arc<Client> {
         &self.client
     }

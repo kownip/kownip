@@ -16,10 +16,9 @@ use super::{
     KIND_MOVIE, KIND_SERIES, TIER_EXACT, TIER_TITLE_PREFIX, TIER_WORD_PREFIX,
 };
 use crate::catalog::{self, Store, TitleLink, TitleMetadata};
-use crate::platform::api::{self, Failure, Query as QueryString};
+use crate::platform::api::{self, Failure, Level, Query as QueryString};
 use crate::platform::identity::{self, CurrentUser};
 use crate::platform::registry;
-use crate::server::{self, Level};
 
 /// The page size a request without `limit` gets.
 pub const DEFAULT_LIMIT: i64 = 20;
@@ -132,7 +131,7 @@ impl Handler {
 
     /// Registers the endpoints.
     pub fn routes(self: &Arc<Self>, mux: &mut api::Mux) {
-        let mut routes = server::routes(mux, Arc::clone(self));
+        let mut routes = api::routes(mux, Arc::clone(self));
         routes.add("GET /api/v1/search", Level::User, search).add(
             "GET /api/v1/search/areas",
             Level::User,

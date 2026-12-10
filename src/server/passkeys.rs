@@ -9,10 +9,10 @@ use axum::response::Response;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
-use super::{invalid_string, signed_in, Deps, Level};
+use super::{invalid_string, signed_in, Deps};
 use crate::accounts::passkeys::{self, Info};
 use crate::accounts::{auth, users};
-use crate::platform::api::{self, Failure};
+use crate::platform::api::{self, Failure, Level};
 use crate::platform::http::client_addr;
 use crate::platform::identity::{self, CurrentUser};
 use crate::platform::ratelimit;
@@ -35,7 +35,7 @@ pub(super) fn routes(mux: &mut api::Mux, deps: &Deps) {
         users: Arc::clone(&deps.users),
         signin: Arc::clone(&deps.signin),
     };
-    super::routes(mux, ctx)
+    api::routes(mux, ctx)
         .add(
             "POST /api/v1/auth/passkeys/register/start",
             Level::User,

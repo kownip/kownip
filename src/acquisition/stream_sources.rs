@@ -1,7 +1,8 @@
 //! Which engine source each on-demand file reads from (`stream_sources`),
 //! and the files a download client's removal would leave without one.
 //!
-//! - The scan records a file's row ([`record`]) when it adds the file or
+//! - The scan records a file's row
+//!   ([`record`](crate::storage::stream_sources::record)) when it adds the file or
 //!   sees it change, from the marker it reads anyway for the file's size.
 //! - [`seed`] gives each live marker file without a row one, read from its
 //!   marker, and drops the rows of files that left the catalog: rows that
@@ -19,20 +20,13 @@
 
 use serde::Serialize;
 
-use crate::admin::acquisition::model::ClientSettings;
-use crate::admin::acquisition::store::Stored;
+use crate::acquisition::clients::model::ClientSettings;
+use crate::acquisition::clients::store::Stored;
 use crate::catalog::{OWNER_EPISODE, OWNER_MOVIE};
 use crate::download::{engine_usenet, ClientKind};
 use crate::platform::db::{self, Db};
 use crate::storage::stream::{self, Marker};
-
-/// The values of `stream_sources.kind`.
-pub mod kind {
-    /// A Usenet marker; the key is the provider key.
-    pub const USENET: &str = "usenet";
-    /// A torrent marker; the key is the info hash.
-    pub const TORRENT: &str = "torrent";
-}
+use crate::storage::stream_sources::{kind, source_key};
 
 /// A source that on-demand files read their bytes from.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -177,32 +171,6 @@ fn bind_source(query: db::Query, gone: &Source) -> db::Query {
     match gone {
         Source::Usenet(key) => query.bind(kind::USENET).bind(key.as_str()),
         Source::Torrent => query.bind(kind::TORRENT),
-    }
-}
-
-/// Sets the row of file `id` from its `marker`.
-pub async fn record(db: &Db, id: &str, marker: &Marker, now: i64) -> Result<(), db::Error> {
-    let (kind, key) = source_key(marker);
-    db.query(
-        "INSERT INTO stream_sources (file_id, kind, source_key, name, updated_at) \
-         VALUES (?, ?, ?, ?, ?) ON CONFLICT (file_id) DO UPDATE SET kind = excluded.kind, \
-         source_key = excluded.source_key, name = excluded.name, updated_at = excluded.updated_at",
-    )
-    .bind(id)
-    .bind(kind)
-    .bind(key)
-    .bind(marker.name())
-    .bind(now)
-    .execute(db)
-    .await?;
-    Ok(())
-}
-
-/// The `stream_sources.kind` and `source_key` of `marker`.
-fn source_key(marker: &Marker) -> (&'static str, &str) {
-    match marker {
-        Marker::Usenet { server, .. } => (kind::USENET, server),
-        Marker::Torrent { hash, .. } => (kind::TORRENT, hash),
     }
 }
 

@@ -21,10 +21,9 @@ use serde::Serialize;
 
 use crate::catalog::{self, Store};
 use crate::export::bytes::{self, segment, text_page, Disposition};
-use crate::platform::api::{self, Failure};
+use crate::platform::api::{self, Failure, Level};
 use crate::platform::identity::{self, CurrentUser};
 use crate::playback::signedlink::Signer;
-use crate::server::{self, Level};
 use crate::storage::stream::Opener;
 use crate::timestamp::{Duration, Timestamp};
 
@@ -95,7 +94,7 @@ impl Downloads {
     /// Registers `POST /api/v1/files/{id}/download`. The link it issues is
     /// served by the `/video/` mount.
     pub fn routes(self: &Arc<Self>, mux: &mut api::Mux) {
-        server::routes(mux, Arc::clone(self)).add(
+        api::routes(mux, Arc::clone(self)).add(
             "POST /api/v1/files/{id}/download",
             Level::User,
             start,

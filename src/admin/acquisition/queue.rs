@@ -118,7 +118,7 @@ impl Handler {
             None => return Err(unsupported("the download client was deleted")),
             Some(client_id) => match self.store.get_client(client_id).await {
                 Ok(stored) => stored,
-                Err(super::store::Error::NotFound) => {
+                Err(crate::acquisition::clients::store::Error::NotFound) => {
                     return Err(unsupported("the download client was deleted"))
                 }
                 Err(e) => return Err(Failure::internal(e)),
@@ -346,7 +346,7 @@ pub(super) async fn delete_grab(
                         )
                     })?;
             }
-            Err(super::store::Error::NotFound) => {}
+            Err(crate::acquisition::clients::store::Error::NotFound) => {}
             Err(e) => return Err(Failure::internal(e)),
         }
     }
@@ -375,7 +375,7 @@ pub(super) async fn delete_grab(
         .await
         .map_err(Failure::internal)?;
     if block {
-        crate::catalog::history::download_failed(
+        crate::acquisition::grab_history::download_failed(
             h.grab_store.db(),
             &grab,
             "removed by an administrator",

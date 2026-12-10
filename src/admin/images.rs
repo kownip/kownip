@@ -1,8 +1,7 @@
 //! Administrative image storage usage.
 use crate::{
     catalog,
-    platform::api::{self, Failure},
-    server::{self, Level},
+    platform::api::{self, Failure, Level},
 };
 use axum::{extract::State, response::Response};
 use serde::Serialize;
@@ -22,7 +21,7 @@ struct Usage {
 
 /// Registers the image usage endpoint.
 pub fn routes(mux: &mut api::Mux, store: Arc<catalog::Store>) {
-    server::routes(mux, store).add("GET /api/v1/admin/images/usage", Level::Admin, usage);
+    api::routes(mux, store).add("GET /api/v1/admin/images/usage", Level::Admin, usage);
 }
 
 async fn usage(State(store): State<Arc<catalog::Store>>) -> Result<Response, Failure> {

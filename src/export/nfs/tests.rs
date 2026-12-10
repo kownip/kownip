@@ -22,8 +22,7 @@ use nfsserve::vfs::NFSFileSystem;
 use tokio::io::{AsyncRead, AsyncSeek, ReadBuf};
 
 use super::ids::ROOT;
-use super::{Fs, Nfs, Settings, Shared, ENABLED_KEY, MOUNT_KEY_KEY, PATH_KEY, PORT_KEY};
-use crate::admin::schedules::MountState;
+use super::{Fs, Nfs, Settings, Shared};
 use crate::catalog::{self, Store};
 use crate::export::fstree::Tree;
 use crate::export::keys::{self, Credential, Keys, MacKey};
@@ -31,9 +30,11 @@ use crate::export::localmount::fuseops::{FuseOps, MAX_READ, ROOT_INO};
 use crate::export::localmount::tests::{Fake, FUSE_NEEDS};
 use crate::export::localmount::{MountBackend, Supervisor};
 use crate::export::{tree, Exports};
+use crate::platform::config::nfs::{ENABLED_KEY, MOUNT_KEY_KEY, PATH_KEY, PORT_KEY};
 use crate::platform::config::SettingValue;
 use crate::platform::db::dbtest::TestDb;
 use crate::platform::identity;
+use crate::platform::schedules::MountState;
 use crate::playback::mediabytes::Counter;
 use crate::storage::stream::{Marker, OpenError, Opener, Stream, Unavailable};
 use crate::timestamp::Timestamp;
@@ -382,7 +383,7 @@ async fn add_marker(
         _ => unreachable!("the tests use torrent markers"),
     };
     let id = add_row(store, library, rel, size).await;
-    crate::acquisition::stream_sources::record(db.db(), &id, marker, 1)
+    crate::storage::stream_sources::record(db.db(), &id, marker, 1)
         .await
         .expect("record");
     id
@@ -983,7 +984,7 @@ fn free_port() -> u16 {
 #[test]
 fn settings_read_the_port_as_an_integer() {
     let mut s = Settings::default();
-    assert_eq!(s.port, super::DEFAULT_PORT);
+    assert_eq!(s.port, crate::platform::config::nfs::DEFAULT_PORT);
     assert!(s.set(PORT_KEY, &SettingValue::Integer(2049)));
     assert!(s.set(ENABLED_KEY, &text("true")));
     assert!(s.set(MOUNT_KEY_KEY, &text(" key-1 ")));
@@ -1057,7 +1058,7 @@ async fn the_listener_follows_the_settings_at_once() {
         key: key.id.clone(),
         mount_path: String::new(),
     });
-    let schedules = Arc::new(crate::admin::schedules::Registry::new());
+    let schedules = Arc::new(crate::platform::schedules::Registry::new());
     nfs.set_schedules(Arc::clone(&schedules));
     let listener = || {
         schedules

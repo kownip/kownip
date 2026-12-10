@@ -24,14 +24,18 @@
 pub mod activity;
 pub mod blocklist;
 pub mod client_redownload;
+pub mod clients;
 pub mod fast_start;
 pub mod fast_start_http;
 pub mod grab;
+pub mod grab_history;
 mod grab_regroup;
 pub mod health;
 pub mod http;
 pub mod import;
+pub mod naming;
 pub mod poll;
+pub mod quality;
 pub mod redownload;
 pub mod requests;
 pub mod search;
@@ -39,6 +43,7 @@ pub mod stream_sources;
 pub mod streams;
 pub mod tags;
 pub mod titles;
+pub mod usenet_check;
 pub mod usenet_health;
 pub mod usenet_release;
 pub mod usenet_repair;
@@ -56,6 +61,8 @@ mod health_tests;
 mod http_tests;
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod usenet_check_tests;
 #[cfg(test)]
 mod usenet_health_tests;
 #[cfg(test)]

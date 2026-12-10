@@ -1,7 +1,9 @@
 //! HTTP pieces every route shares: the socket peer, the client address and
-//! what the listener says about a request's connection.
+//! what the listener says about a request's connection, and the time limits
+//! of a connection.
 
 pub mod client_addr;
+pub mod idle;
 pub mod origin;
 pub mod peer;
 

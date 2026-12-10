@@ -25,10 +25,9 @@ use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::tables::TitleTable;
-use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid};
+use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Level};
 use crate::platform::db::Db;
 use crate::platform::identity::CurrentUser;
-use crate::server::{self, Level};
 use crate::timestamp::Timestamp;
 
 use super::scope::{self, LibraryMode};
@@ -59,7 +58,7 @@ impl Handler {
 
     /// Registers the routes, all for admins.
     pub fn routes(self: &Arc<Self>, mux: &mut api::Mux) {
-        server::routes(mux, Arc::clone(self))
+        api::routes(mux, Arc::clone(self))
             .add("GET /api/v1/admin/segments/files/{id}", Level::Admin, file)
             .add(
                 "PUT /api/v1/admin/segments/files/{id}/{kind}",

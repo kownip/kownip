@@ -5,9 +5,9 @@ use std::sync::{Arc, Mutex};
 use serde_json::json;
 
 use super::search::*;
-use crate::admin::acquisition::model::IndexerSettings;
-use crate::admin::acquisition::store::Store as IndexerStore;
-use crate::admin::quality::store::Store as QualityStore;
+use crate::acquisition::clients::model::IndexerSettings;
+use crate::acquisition::clients::store::Store as IndexerStore;
+use crate::acquisition::quality::Store as QualityStore;
 use crate::indexer::Query;
 use crate::mock::http::{closed_port, ok, FakeHttp, Seen};
 use crate::platform::db::dbtest;
@@ -344,8 +344,8 @@ async fn an_unknown_profile_is_refused() {
 
 mod grabs {
     use super::*;
+    use crate::acquisition::clients::model::ClientSettings;
     use crate::acquisition::grab::{state, GrabError, GrabRequest, GrabStore, Grabber};
-    use crate::admin::acquisition::model::ClientSettings;
     use crate::download::info_hash_of_file;
     use http::StatusCode;
 
@@ -725,13 +725,13 @@ mod imports {
 
     use super::*;
     use crate::acquisition::blocklist::Blocklist;
+    use crate::acquisition::clients::model::{ClientSettings, MappingSettings};
     use crate::acquisition::grab::{state, GrabRecord, GrabStore};
     use crate::acquisition::import::{
         ImportError, Importer, Libraries, LibraryRoot, ScanTrigger, Target, TargetEpisode,
     };
+    use crate::acquisition::naming::Store as NamingStore;
     use crate::acquisition::poll::{Poller, LOST_AFTER};
-    use crate::admin::acquisition::model::{ClientSettings, MappingSettings};
-    use crate::admin::naming::store::Store as NamingStore;
     use async_trait::async_trait;
 
     struct FakeLibraries(HashMap<String, LibraryRoot>);
@@ -1960,7 +1960,7 @@ mod imports {
         };
         let task = Arc::clone(&poller).start(
             Arc::clone(&scheduler),
-            Arc::new(crate::admin::schedules::Registry::new()),
+            Arc::new(crate::platform::schedules::Registry::new()),
             &background,
         );
         // Let the first (immediate) pass run on an empty store.
@@ -2318,6 +2318,7 @@ mod request_flow {
 
     use super::*;
     use crate::acquisition::blocklist::Blocklist;
+    use crate::acquisition::clients::model::ClientSettings;
     use crate::acquisition::grab::{GrabStore, Grabber};
     use crate::acquisition::import::LibraryInfo;
     use crate::acquisition::import::{Libraries, LibraryRoot};
@@ -2326,7 +2327,6 @@ mod request_flow {
         state, Actor, NewRequest, RequestError, RequestStore, Requests, SeasonFacts, TitleArt,
         TitleDetails, TitleFacts, TitleOptions, Titles,
     };
-    use crate::admin::acquisition::model::ClientSettings;
     use async_trait::async_trait;
 
     /// A library row of `FakeTitles`: (metadata id, library id) and series type.
@@ -4301,7 +4301,7 @@ mod on_demand {
     use crate::acquisition::import::{
         Importer, Libraries, LibraryRoot, StreamFile, StreamFiles, Target,
     };
-    use crate::admin::naming::store::Store as NamingStore;
+    use crate::acquisition::naming::Store as NamingStore;
     use crate::storage::stream::Marker;
     use async_trait::async_trait;
 

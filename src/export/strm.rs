@@ -23,12 +23,12 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 use tokio::sync::Notify;
 
-use crate::admin::schedules::{Registry, RunError, RunStatus};
 use crate::admin::settings::workdir::{canonical_dir, contains, resolve_dir, LibraryRoots};
 use crate::platform::changes::Hook;
 use crate::platform::config::{Config, Resolved};
 use crate::platform::db::Db;
 use crate::platform::identity;
+use crate::platform::schedules::{Registry, RunError, RunStatus};
 use crate::platform::tasks::{self, Job, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure};
 use crate::platform::timer::{First, Timer, When};
 use crate::timestamp::HOUR;
@@ -757,7 +757,7 @@ impl Export {
     }
 }
 
-impl crate::admin::settings::service::SettingsCheck for Export {
+impl crate::platform::config::SettingsCheck for Export {
     fn covers(&self, key: &str) -> bool {
         key.starts_with(crate::admin::settings::service::EXPORT_PREFIX)
             || key == crate::admin::settings::service::PUBLIC_URL_KEY
@@ -766,7 +766,7 @@ impl crate::admin::settings::service::SettingsCheck for Export {
     fn check<'a>(
         &'a self,
         resolved: &'a [Resolved],
-    ) -> crate::admin::settings::service::BoxFuture<'a, Result<(), (String, String)>> {
+    ) -> crate::platform::config::BoxFuture<'a, Result<(), (String, String)>> {
         Box::pin(async move { Export::check(self, &Settings::of_resolved(resolved)).await })
     }
 }
@@ -883,7 +883,7 @@ pub fn start_timer(
 }
 
 /// "Run now" for the export: a pass at `requested` for the user.
-fn run_now(export: Arc<Export>, scheduler: Arc<Scheduler>) -> crate::admin::schedules::Runner {
+fn run_now(export: Arc<Export>, scheduler: Arc<Scheduler>) -> crate::platform::schedules::Runner {
     Arc::new(move |user| {
         let (export, scheduler) = (Arc::clone(&export), Arc::clone(&scheduler));
         Box::pin(async move {

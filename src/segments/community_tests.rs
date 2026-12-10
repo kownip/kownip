@@ -384,7 +384,7 @@ async fn the_passes_have_a_schedules_row_and_run_now() {
     };
     let c = community::register(&s, db.db().clone(), sources, stub_ends(&stub.url()))
         .expect("register");
-    let schedules = Arc::new(crate::admin::schedules::Registry::new());
+    let schedules = Arc::new(crate::platform::schedules::Registry::new());
     let background = crate::platform::background::Background::new();
     // The scheduler does not run: the timer's first pass and "Run now" join
     // one job, so what "Run now" did stays in view.

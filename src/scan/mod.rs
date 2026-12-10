@@ -7,7 +7,6 @@
 //! engine is the [`Engine`](crate::vodengine::Engine) trait, never vod
 //! directly (handoff O4).
 
-pub mod parse;
 mod probe;
 pub(crate) mod shows;
 mod tasks;
@@ -22,10 +21,6 @@ use std::sync::Arc;
 use crate::catalog::Store;
 use crate::timestamp::{Duration, Timestamp};
 
-pub use parse::{
-    has_episode_marker, is_season_dir, is_video_file, parse_movie, parse_show, sort_title,
-    EpisodeRef, ParsedMovie, ParsedShow,
-};
 pub use probe::{probe_in_background, probe_now};
 pub use tasks::{
     failed_probes, job_result, register, start_job, FailedProbe, Starter, JOB_KIND, KIND_PROBE,
@@ -281,7 +276,6 @@ pub(crate) fn under_any(rel: &str, prefixes: &[String]) -> bool {
 
 /// The constant a scan job uses for its kind: the queue's minute-based steps.
 pub(crate) const WALK_NO_PROGRESS: Duration = Duration(30 * crate::timestamp::MINUTE.0);
-pub(crate) const PROBE_TIMEOUT: Duration = Duration(5 * crate::timestamp::MINUTE.0);
 pub(crate) const PROBE_BACKOFF_FIRST: Duration = crate::timestamp::MINUTE;
 pub(crate) const PROBE_BACKOFF_SECOND: Duration = Duration(10 * crate::timestamp::MINUTE.0);
 

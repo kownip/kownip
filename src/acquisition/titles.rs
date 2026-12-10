@@ -28,8 +28,8 @@ use thiserror::Error;
 use super::grab::{GrabError, GrabRecord, GrabRequest, Grabber};
 use super::import::{Target, TargetEpisode};
 use super::search::{Error as SearchError, Found, Outcome, SearchInput, Searcher};
-use crate::admin::acquisition::store::Store as AcquisitionStore;
-use crate::admin::quality::store::{Error as QualityError, Store as QualityStore};
+use crate::acquisition::clients::store::Store as AcquisitionStore;
+use crate::acquisition::quality::{Error as QualityError, Store as QualityStore};
 use crate::catalog::tables::TitleTable;
 use crate::catalog::{OWNER_EPISODE, OWNER_MOVIE, TITLE_MOVIE, TITLE_SERIES};
 use crate::indexer::Query;
@@ -37,6 +37,13 @@ use crate::platform::db::{self, Db, Row};
 use crate::platform::tasks::{self, Job, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure};
 use crate::release::{score_of, FormatSet, Held, Profile, Protocol, Quality, Release};
 use crate::timestamp::{Duration, Timestamp, MINUTE};
+
+/// The values of `series.series_type`.
+pub const SERIES_TYPES: &[&str] = &["standard", "daily", "anime"];
+/// The values of `series.monitor_new_seasons`.
+pub const MONITOR_NEW_SEASONS: &[&str] = &["all", "none"];
+/// The values of `movies.minimum_availability`.
+pub const MINIMUM_AVAILABILITY: &[&str] = &["announced", "in_cinemas", "released"];
 
 /// The scheduler job kind of a title search; its key is `series:<id>` or
 /// `movie:<id>`.

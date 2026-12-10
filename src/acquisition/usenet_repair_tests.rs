@@ -14,10 +14,10 @@ use md5::{Digest as _, Md5};
 use tokio::io::AsyncReadExt as _;
 
 use super::*;
+use crate::acquisition::clients::model::ClientSettings;
+use crate::acquisition::clients::store::Store as ClientStore;
 use crate::acquisition::usenet_health::{state, UsenetHealth};
 use crate::acquisition::usenet_release::UsenetReleases;
-use crate::admin::acquisition::model::ClientSettings;
-use crate::admin::acquisition::store::Store as ClientStore;
 use crate::catalog::history::event;
 use crate::catalog::{Library, Movie, VideoFile, KIND_MOVIES, OWNER_MOVIE};
 use crate::download::engine_usenet::{

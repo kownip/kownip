@@ -7,8 +7,8 @@
 
 use std::path::Path;
 
+use crate::catalog::parse::{has_episode_marker, is_season_dir, is_video_file};
 use crate::catalog::{KIND_MOVIES, KIND_SHOWS};
-use crate::scan::{has_episode_marker, is_season_dir, is_video_file};
 
 /// One library: a folder of films, or of shows.
 pub const SHAPE_LIBRARY: &str = "library";

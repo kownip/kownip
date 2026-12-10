@@ -7,8 +7,7 @@ use axum::response::Response;
 use http::StatusCode;
 use serde::Serialize;
 
-use crate::platform::api::{self, Failure, Query};
-use crate::server::{self, Level};
+use crate::platform::api::{self, Failure, Level, Query};
 
 use super::service::{Listing, Service, MAX_ENTRIES};
 
@@ -34,7 +33,7 @@ impl Handler {
 
     /// Registers the endpoint on `mux`.
     pub fn routes(self, mux: &mut api::Mux) {
-        server::routes(mux, Arc::new(self)).add("GET /api/v1/admin/fs", Level::Admin, list);
+        api::routes(mux, Arc::new(self)).add("GET /api/v1/admin/fs", Level::Admin, list);
     }
 }
 

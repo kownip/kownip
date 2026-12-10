@@ -11,8 +11,8 @@ use axum::extract::ws::{CloseFrame, Message, WebSocket};
 use tokio::time::timeout;
 
 use crate::accounts::users;
+use crate::platform::http::idle::WRITE_STALL;
 use crate::platform::identity::SessionEnd;
-use crate::server::WRITE_STALL;
 
 /// How often moss sends a WebSocket Ping frame.
 pub const PING_EVERY: Duration = Duration::from_secs(20);
@@ -31,8 +31,6 @@ pub const UNSUPPORTED: u16 = 1003;
 pub const POLICY: u16 = 1008;
 pub const TOO_BIG: u16 = 1009;
 pub const TRY_AGAIN: u16 = 1013;
-
-pub use crate::platform::http::origin::origin_allowed;
 
 /// Sends one message, giving the peer [`WRITE_STALL`] to take it. A peer that
 /// stops reading (over HTTP/2 its window stays shut, and nothing errors) would

@@ -232,7 +232,7 @@ async fn load_reads_the_catalog_and_the_marker_names() {
         size: 777,
         name: "Heat.1995.1080p/heat.1995.mp4".into(),
     };
-    crate::acquisition::stream_sources::record(db.db(), &streamed, &marker, 1)
+    crate::storage::stream_sources::record(db.db(), &streamed, &marker, 1)
         .await
         .expect("record");
 

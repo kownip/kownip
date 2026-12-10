@@ -22,8 +22,9 @@ use std::sync::Mutex;
 
 use crate::platform::config::{self, Setting, SettingType};
 
-use super::service::{BoxFuture, Stored};
+use super::service::Stored;
 use super::Error;
+use crate::platform::config::BoxFuture;
 
 /// The text at the top of a file moss writes.
 const HEADER: &str = "# Written by kownip. While kownip runs, changes made here by hand are\n\
