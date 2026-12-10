@@ -478,6 +478,12 @@ async fn assert_refuses_an_old_shape(db: &Db, rows: &[&str]) {
         for version in rows {
             assert!(err.contains(version), "{rows:?}: {err}");
         }
+        if rows.is_empty() {
+            assert!(
+                err.contains("schema_migrations has no checksum column"),
+                "{err}"
+            );
+        }
     }
 }
 

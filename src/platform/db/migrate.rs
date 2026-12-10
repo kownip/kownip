@@ -98,9 +98,7 @@ async fn check_applied(
     if !has_checksum_column(db).await? {
         // An empty table from before the checksum column: no versions to
         // refuse, but the same older build made it.
-        return Err(other_build(
-            "its schema_migrations table has no checksum column",
-        ));
+        return Err(other_build("schema_migrations has no checksum column"));
     }
     check_checksums(db, migrations).await?;
     Ok(applied)
@@ -127,7 +125,7 @@ async fn has_checksum_column(db: &Db) -> Result<bool, Error> {
 /// this one can tell.
 fn other_build(detail: &str) -> Error {
     Error::Message(format!(
-        "the database {detail}: a different moss build wrote it; recreate the data folder \
+        "{detail}: a different moss build wrote the database; recreate the data folder \
          in pre-alpha (`./dev reset`), or restore a snapshot from the backups folder"
     ))
 }
@@ -155,7 +153,7 @@ fn check_known(
     }
     unknown.sort_unstable();
     Err(other_build(&format!(
-        "records migrations this build does not have ({})",
+        "the database records migrations this build does not have ({})",
         unknown.join(", ")
     )))
 }
