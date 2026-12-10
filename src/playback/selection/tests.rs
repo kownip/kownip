@@ -1337,14 +1337,11 @@ fn validate() {
 
 #[tokio::test]
 async fn select_probe_corpus() {
-    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/vod/testdata/probe");
-    let entries = match std::fs::read_dir(dir) {
-        Ok(entries) => entries,
-        Err(e) => {
-            eprintln!("no probe corpus at {dir}: {e}; skipping");
-            return;
-        }
-    };
+    // vod's probe corpus, in the vod checkout beside moss (the `vod` path
+    // dependency in Cargo.toml).
+    let dir = concat!(env!("CARGO_MANIFEST_DIR"), "/../vod/testdata/probe");
+    let entries =
+        std::fs::read_dir(dir).unwrap_or_else(|e| panic!("no probe corpus at {dir}: {e}"));
     let mut paths: Vec<std::path::PathBuf> = entries
         .filter_map(|entry| entry.ok().map(|entry| entry.path()))
         .filter(|path| path.extension().and_then(|e| e.to_str()) == Some("json"))
