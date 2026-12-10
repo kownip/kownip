@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use super::*;
-use crate::platform::identity;
+use moss_platform::identity;
 
 /// Lets a user see the libraries listed for them, as Go's `grantFake`.
 #[derive(Clone, Default)]

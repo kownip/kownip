@@ -188,7 +188,7 @@ impl Provider {
             q.get("code_challenge_method").map(String::as_str),
             Some("S256")
         );
-        let code = URL_SAFE_NO_PAD.encode(crate::platform::random::bytes::<16>());
+        let code = URL_SAFE_NO_PAD.encode(moss_platform::random::bytes::<16>());
         let state = q.get("state").cloned().unwrap_or_default();
         let claims = match claims {
             Value::Object(map) => map,
@@ -291,7 +291,7 @@ async fn jwks(State(inner): State<Shared>) -> Response {
 }
 
 fn now_s() -> i64 {
-    crate::timestamp::Timestamp::now().0 / 1000
+    moss_platform::timestamp::Timestamp::now().0 / 1000
 }
 
 fn sign(inner: &Inner, claims: &Value) -> String {
@@ -402,7 +402,7 @@ async fn token(State(inner): State<Shared>, headers: HeaderMap, body: String) ->
         change(&mut claims);
     }
     let id_token = sign(&inner, &Value::Object(claims));
-    let access = URL_SAFE_NO_PAD.encode(crate::platform::random::bytes::<16>());
+    let access = URL_SAFE_NO_PAD.encode(moss_platform::random::bytes::<16>());
     inner
         .access
         .insert(access.clone(), (grant.sub.clone(), grant.claims.clone()));

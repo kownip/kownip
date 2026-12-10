@@ -27,9 +27,9 @@ use self::metadata::Metadata;
 use self::store::Store;
 use super::signin::SignIn;
 use super::users::{self, Clock};
-use crate::platform::db::Db;
-use crate::platform::http::address::Lookup;
-use crate::platform::ratelimit::SlidingWindow;
+use moss_platform::db::Db;
+use moss_platform::http::address::Lookup;
+use moss_platform::ratelimit::SlidingWindow;
 
 /// An outside sign-in error.
 #[derive(Debug, thiserror::Error)]

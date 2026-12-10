@@ -9,6 +9,8 @@ pub mod upkeep;
 #[cfg(test)]
 mod contract_tests;
 #[cfg(test)]
+mod source_names_tests;
+#[cfg(test)]
 pub(crate) mod tests;
 
 use std::collections::HashMap;
@@ -23,24 +25,24 @@ use crate::admin::settings::{
 use crate::catalog::Store;
 use crate::metadata;
 use crate::metadata::tmdb;
-use crate::platform::background::Background;
-use crate::platform::changes;
-use crate::platform::config::{self, Config, SettingValue};
-use crate::platform::db::{self, Db};
-use crate::platform::http::client_addr::{self, TrustedProxies};
-use crate::platform::logging::{self, Level};
-use crate::platform::metrics::scrape::ScrapeAccess;
-use crate::platform::metrics::Registry;
-use crate::platform::secrets::Secret;
-use crate::platform::tasks::{self, Scheduler};
+use moss_platform::background::Background;
+use moss_platform::changes;
+use moss_platform::config::{self, Config, SettingValue};
+use moss_platform::db::{self, Db};
+use moss_platform::http::client_addr::{self, TrustedProxies};
+use moss_platform::logging::{self, Level};
+use moss_platform::metrics::scrape::ScrapeAccess;
+use moss_platform::metrics::Registry;
+use moss_platform::secrets::Secret;
+use moss_platform::tasks::{self, Scheduler};
 
-use crate::platform::live::Live;
 use crate::playback::{activity, admission, mediabytes, progress, selection, sessions, signedlink};
 use crate::scan;
 use crate::search::{self, online::OnlinePolicy};
 use crate::storage::local;
-use crate::timestamp::{Duration, Timestamp};
 use crate::vodengine;
+use moss_platform::live::Live;
+use moss_platform::timestamp::{Duration, Timestamp};
 use tokio_util::sync::CancellationToken;
 
 /// How long shutdown waits for open connections and for the background work
@@ -199,7 +201,7 @@ pub struct App {
     /// Rebuilds the search index as a job.
     pub reindex: Arc<search::tasks::Starter>,
     /// When the server timers last ran and run next.
-    pub schedules: Arc<crate::platform::schedules::Registry>,
+    pub schedules: Arc<moss_platform::schedules::Registry>,
     /// Issues and checks the `/video/` links.
     pub signer: Arc<signedlink::Signer>,
     /// The watch-progress store.
@@ -242,7 +244,7 @@ pub struct App {
     /// The live trusted proxy list (`KOWNIP_SERVER_TRUSTED_PROXIES`).
     pub trusted_proxies: Arc<TrustedProxies>,
     /// HTTPS; off until [`App::start_tls`].
-    pub tls: Arc<crate::platform::tls::Tls>,
+    pub tls: Arc<moss_platform::tls::Tls>,
     /// Who may read `/metrics`, with the live `KOWNIP_METRICS_TOKEN`.
     pub scrape_access: Arc<ScrapeAccess>,
     /// The live new-library scan schedule: an interval, cron text or `manual`.
@@ -297,7 +299,7 @@ impl App {
         // `<data dir>/secret.key`; plain secrets left by an older moss are
         // sealed now.
         if let Err(e) =
-            crate::platform::sealed::install(&database, std::path::Path::new(&cfg.data_dir)).await
+            moss_platform::sealed::install(&database, std::path::Path::new(&cfg.data_dir)).await
         {
             database.close().await;
             return Err(format!("app: {e}").into());
@@ -446,7 +448,7 @@ impl App {
         let mut sampler = Sampler::new(
             Arc::clone(&history),
             Arc::new(metricshistory::new_cpu()),
-            Arc::clone(&media_bytes) as Arc<dyn crate::platform::metrics::ByteCounter>,
+            Arc::clone(&media_bytes) as Arc<dyn moss_platform::metrics::ByteCounter>,
         );
         let cpu_setter = metrics::record_process_cpu(&registry);
         sampler.on_sample = Some(Box::new(move |total: Duration| cpu_setter(total)));
@@ -671,11 +673,11 @@ impl App {
             let live = Arc::clone(&task_live);
             Arc::new(move || live.age_after()) as Arc<dyn Fn() -> Duration + Send + Sync>
         };
-        let server_zone = Arc::new(crate::schedule::ServerZone::new(cfg.server_zone()));
+        let server_zone = Arc::new(moss_platform::schedule::ServerZone::new(cfg.server_zone()));
         // Detection reads files only in its quiet hours and while nobody is
         // watching (docs/media-segments.md).
         let segments_governor = Arc::new(crate::segments::governor::Governor::new(
-            crate::schedule::QuietHours::parse(&cfg.segments_quiet_hours).unwrap_or(None),
+            moss_platform::schedule::QuietHours::parse(&cfg.segments_quiet_hours).unwrap_or(None),
             Arc::clone(&server_zone),
             {
                 let limit = Arc::clone(&limit);
@@ -841,7 +843,7 @@ impl App {
             database.clone(),
             Arc::clone(&progress_store),
             Arc::clone(&store),
-            Some(Arc::clone(&access_service) as Arc<dyn crate::platform::identity::Access>),
+            Some(Arc::clone(&access_service) as Arc<dyn moss_platform::identity::Access>),
             Arc::clone(&thresholds),
         ));
         if let Err(e) = crate::acquisition::fast_start::register(&scheduler, &fast_start) {
@@ -890,7 +892,7 @@ impl App {
                 cfg.data_dir.clone(),
                 crate::export::strm::Settings::of_config(&cfg),
             )
-            .with_access(Arc::clone(&access_service) as Arc<dyn crate::platform::identity::Access>),
+            .with_access(Arc::clone(&access_service) as Arc<dyn moss_platform::identity::Access>),
         );
         // The export syncs after a tree change, a change of which libraries
         // a user may see (what the export key's user sees), a scan, and a
@@ -913,7 +915,7 @@ impl App {
         let nfs = Arc::new(
             crate::export::nfs::Nfs::new(
                 Arc::clone(&store),
-                Some(Arc::clone(&access_service) as Arc<dyn crate::platform::identity::Access>),
+                Some(Arc::clone(&access_service) as Arc<dyn moss_platform::identity::Access>),
                 Arc::clone(&media_bytes),
                 Some(Arc::clone(&opener)),
                 crate::export::nfs::Settings::of_config(&cfg),
@@ -1008,9 +1010,8 @@ impl App {
         // goroutine runs it while `app.New` is still constructing the server,
         // so the job exists before the first request (the parity recording's
         // metrics scrape already holds its metrics).
-        let schedules = Arc::new(
-            crate::platform::schedules::Registry::new().with_zone(Arc::clone(&server_zone)),
-        );
+        let schedules =
+            Arc::new(moss_platform::schedules::Registry::new().with_zone(Arc::clone(&server_zone)));
         schedules.register(
             "metadata.changes",
             "Metadata changes feed",
@@ -1028,14 +1029,15 @@ impl App {
                         metadata
                             .start_changes_all(tasks::Priority::Requested)
                             .await
-                            .map_err(crate::platform::schedules::RunError::failed)
+                            .map_err(moss_platform::schedules::RunError::failed)
                     })
                 }),
             );
         }
-        let sweep_live = crate::schedule::Live::new(cfg.sweep_schedule(), Arc::clone(&server_zone));
+        let sweep_live =
+            moss_platform::schedule::Live::new(cfg.sweep_schedule(), Arc::clone(&server_zone));
         let prune_live_schedule =
-            crate::schedule::Live::new(cfg.prune_schedule(), Arc::clone(&server_zone));
+            moss_platform::schedule::Live::new(cfg.prune_schedule(), Arc::clone(&server_zone));
         {
             let schedules = Arc::clone(&schedules);
             metadata_tasks.set_pass_hook(Arc::new(move || schedules.ran("metadata.changes")));
@@ -1075,7 +1077,7 @@ impl App {
                 );
             }
             t.start_timed(
-                crate::schedule::Live::new(schedule, Arc::clone(&server_zone)),
+                moss_platform::schedule::Live::new(schedule, Arc::clone(&server_zone)),
                 scanned,
                 Arc::clone(&schedules),
                 &background,
@@ -1091,7 +1093,7 @@ impl App {
             Arc::clone(&store),
         ));
         {
-            use crate::platform::schedules::RunError;
+            use moss_platform::schedules::RunError;
             let scans = Arc::clone(&scans);
             schedules.set_scan_runner(Arc::new(move |library, user| {
                 let scans = Arc::clone(&scans);
@@ -1126,7 +1128,7 @@ impl App {
             .with_title_art(
                 Arc::clone(&metadata_tasks) as Arc<dyn crate::acquisition::requests::TitleArt>
             )
-            .with_access(Arc::clone(&access_service) as Arc<dyn crate::platform::identity::Access>)
+            .with_access(Arc::clone(&access_service) as Arc<dyn moss_platform::identity::Access>)
             .with_jobs(Arc::clone(&scheduler)),
         );
         if let Err(e) = requests.register_jobs() {
@@ -1354,7 +1356,7 @@ impl App {
             nfs: Arc::clone(&nfs),
             background: background.clone(),
         });
-        let tls = Arc::<crate::platform::tls::Tls>::default();
+        let tls = Arc::<moss_platform::tls::Tls>::default();
         let settings_service = Arc::new(Settings::new(
             env_cfg,
             settings_store,
@@ -1546,11 +1548,11 @@ impl App {
     ) -> std::result::Result<
         Option<(
             tokio::net::TcpListener,
-            Arc<crate::platform::tls::Certificate>,
+            Arc<moss_platform::tls::Certificate>,
         )>,
-        crate::platform::tls::Problem,
+        moss_platform::tls::Problem,
     > {
-        let settings = crate::platform::tls::Settings::of_config(&self.config);
+        let settings = moss_platform::tls::Settings::of_config(&self.config);
         self.tls.start(&settings, &self.background).await
     }
 
@@ -1800,16 +1802,16 @@ struct SettingsApplier {
     trusted_proxies: Arc<TrustedProxies>,
     scrape_access: Arc<ScrapeAccess>,
     library_scan_schedule: Arc<Live<String>>,
-    zone: Arc<crate::schedule::ServerZone>,
+    zone: Arc<moss_platform::schedule::ServerZone>,
     /// The scheduler's dispatch wake: a new time zone moves the quiet hours.
     dispatch_wake: Arc<tokio::sync::Notify>,
     changes: Arc<metadata::Tasks>,
     metadata_service: Arc<metadata::Service>,
     /// The title sweep's schedule.
-    sweep: Arc<crate::schedule::Live>,
+    sweep: Arc<moss_platform::schedule::Live>,
     /// The job history prune's schedule.
-    prune: Arc<crate::schedule::Live>,
-    schedules: Arc<crate::platform::schedules::Registry>,
+    prune: Arc<moss_platform::schedule::Live>,
+    schedules: Arc<moss_platform::schedules::Registry>,
     engine: Arc<dyn vodengine::Engine>,
     tmdb: Arc<tmdb::Client>,
     tvdb: Arc<metadata::tvdb::Client>,
@@ -1850,10 +1852,10 @@ impl Applier for SettingsApplier {
                 self.export_strm.set_setting(key, text);
             }
             "KOWNIP_ACCOUNTS_SIGNIN_METHODS" => self.signin.set_methods(
-                crate::platform::config::SigninMethods::parse(value.text()).unwrap_or_default(),
+                moss_platform::config::SigninMethods::parse(value.text()).unwrap_or_default(),
             ),
             "KOWNIP_SIGNIN_ARTWORK" => self.signin.set_artwork(
-                crate::platform::config::SigninArtwork::parse(value.text()).unwrap_or_default(),
+                moss_platform::config::SigninArtwork::parse(value.text()).unwrap_or_default(),
             ),
             _ => {}
         }
@@ -1939,7 +1941,8 @@ impl Applier for SettingsApplier {
                 self.library_scan_schedule.store(value.text().to_string())
             }
             "KOWNIP_SERVER_TIMEZONE" => {
-                self.zone.set(crate::schedule::zone_or_host(value.text()));
+                self.zone
+                    .set(moss_platform::schedule::zone_or_host(value.text()));
                 self.changes.zone_changed();
                 self.sweep.zone_changed();
                 self.prune.zone_changed();
@@ -1964,9 +1967,9 @@ impl Applier for SettingsApplier {
             _ => None,
         };
         if let Some((id, default)) = timer {
-            let schedule =
-                crate::schedule::Schedule::parse(value.text(), false).unwrap_or_else(|_| {
-                    crate::schedule::Schedule::parse(default, false)
+            let schedule = moss_platform::schedule::Schedule::parse(value.text(), false)
+                .unwrap_or_else(|_| {
+                    moss_platform::schedule::Schedule::parse(default, false)
                         .expect("the default schedule is valid")
                 });
             self.schedules.set_schedule(id, &schedule);
@@ -2285,7 +2288,7 @@ async fn migrate_with_snapshot(
 /// A signing key for this run: 32 random bytes in hex. It is kept nowhere, so
 /// links issued before a restart stop verifying.
 fn generate_signing_key() -> Secret {
-    Secret::new(crate::platform::random::hex(32))
+    Secret::new(moss_platform::random::hex(32))
 }
 
 /// The credits model of `KOWNIP_SEGMENTS_CREDITS_MODEL` (kownip/moss#8):

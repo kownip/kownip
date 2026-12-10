@@ -2,8 +2,8 @@ use super::*;
 use crate::accounts::external::fetch::FetchError;
 use crate::accounts::signin::SignIn;
 use crate::mock::oidc::Provider as MockProvider;
-use crate::platform::config::publicurl::PublicUrl;
-use crate::platform::db::dbtest::{open_test_db, TestDb};
+use moss_platform::config::publicurl::PublicUrl;
+use moss_platform::db::dbtest::{open_test_db, TestDb};
 
 struct Fixture {
     _db: TestDb,
@@ -28,7 +28,7 @@ async fn fixture(public_url: Option<&str>) -> Fixture {
             db.db().clone(),
             signin,
             users,
-            Arc::new(crate::timestamp::Timestamp::now),
+            Arc::new(moss_platform::timestamp::Timestamp::now),
         ),
         _db: db,
     }

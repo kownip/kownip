@@ -12,7 +12,7 @@ use crate::lounge::deps::ItemFile;
 use crate::lounge::mem_store::MemStore;
 use crate::lounge::room::{Caps, Command, Phase};
 use crate::lounge::store::Store;
-use crate::platform::db::dbtest;
+use moss_platform::db::dbtest;
 
 const T0: i64 = 1_793_275_200_000;
 const DAY_MS: i64 = 24 * 60 * 60 * 1000;

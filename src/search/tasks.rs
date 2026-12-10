@@ -7,8 +7,8 @@ use std::time::Duration as StdDuration;
 use serde::{Deserialize, Serialize};
 
 use super::Index;
-use crate::platform::tasks::{self, Job, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure};
-use crate::timestamp::{Duration, MINUTE};
+use moss_platform::tasks::{self, Job, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure};
+use moss_platform::timestamp::{Duration, MINUTE};
 
 /// The scheduler job kind of an index rebuild; [`JOB_KEY`] its only key.
 pub const JOB_KIND: &str = "reindex";

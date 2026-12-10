@@ -20,11 +20,11 @@ use super::{parse, xml, Dav, Switch, ALLOW, ALLOW_FOLDER, CHALLENGE};
 use crate::catalog::{self, Store};
 use crate::export::bytes::{self, REASON_HEADER};
 use crate::export::keys::Keys;
-use crate::platform::db::dbtest::TestDb;
-use crate::platform::identity;
 use crate::playback::mediabytes::Counter;
 use crate::storage::stream::{Marker, OpenError, Opener, Stream, Unavailable};
-use crate::timestamp::Timestamp;
+use moss_platform::db::dbtest::TestDb;
+use moss_platform::identity;
+use moss_platform::timestamp::Timestamp;
 
 /// The catalog time of every file.
 const MTIME: Timestamp = Timestamp(1_700_000_000_000);
@@ -120,7 +120,7 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> Fixture {
-        let db = crate::platform::db::dbtest::open_test_db().await;
+        let db = moss_platform::db::dbtest::open_test_db().await;
         for (id, username, admin) in [("u-admin", "admin", true), ("u-bob", "bob", false)] {
             db.db()
                 .query(
@@ -445,7 +445,7 @@ async fn off_is_the_routers_404_for_every_request() {
     );
 
     fx.switch.set(false);
-    let want = text_of(crate::http::not_found()).await;
+    let want = text_of(moss_platform::http::pages::not_found()).await;
     for method in ["PROPFIND", "OPTIONS", "GET", "PUT"] {
         for secret in [Some(secret.as_str()), None] {
             let response = fx
@@ -1303,7 +1303,7 @@ async fn the_secret_is_never_logged() {
             move || log.clone()
         })
         .finish();
-    let _guard = crate::platform::testlog::capture(subscriber);
+    let _guard = moss_platform::testlog::capture(subscriber);
 
     let fx = Fixture::new().await;
     let (id, secret) = fx.key("u-bob").await;

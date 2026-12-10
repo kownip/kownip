@@ -7,7 +7,7 @@ use super::market::{self, Shop};
 use super::{delete, get, post, put, Report};
 use crate::acquisition::health::Health;
 use crate::indexer::client::FetchError;
-use crate::timestamp::Timestamp;
+use moss_platform::timestamp::Timestamp;
 
 fn without(mut body: Value, field: &str) -> Value {
     body.as_object_mut().expect("an object").remove(field);

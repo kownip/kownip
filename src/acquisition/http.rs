@@ -37,9 +37,9 @@ use super::requests::{
 use super::titles::{MINIMUM_AVAILABILITY, MONITOR_NEW_SEASONS, SERIES_TYPES};
 use crate::accounts::permissions::{self, REQUEST_ADVANCED};
 use crate::catalog::tables::TitleTable;
-use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Level};
-use crate::platform::identity::{CurrentUser, User};
-use crate::timestamp::Timestamp;
+use moss_platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Level};
+use moss_platform::identity::{CurrentUser, User};
+use moss_platform::timestamp::Timestamp;
 
 /// The body of a new request.
 #[derive(Debug, Deserialize)]
@@ -977,7 +977,7 @@ async fn title_acquisition(
             open.push(g);
         }
     }
-    let since = Timestamp::now().sub(crate::timestamp::Duration::from_std(LINGER_FOR));
+    let since = Timestamp::now().sub(moss_platform::timestamp::Duration::from_std(LINGER_FOR));
     let lingering: Vec<GrabRecord> = grab_store
         .lingering_imports(since)
         .await
@@ -1271,6 +1271,6 @@ fn next_search_at(r: &RequestRecord) -> Option<Timestamp> {
     if let Some(at) = r.retry_at {
         return Some(at);
     }
-    let after = crate::timestamp::Duration::from_std(RESEARCH_AFTER);
+    let after = moss_platform::timestamp::Duration::from_std(RESEARCH_AFTER);
     Some(r.searched_at.unwrap_or(r.updated_at).add(after))
 }

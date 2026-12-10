@@ -13,10 +13,10 @@ use serde::{Deserialize, Serialize};
 use super::*;
 
 type R<T> = std::result::Result<T, Failure>;
-use crate::platform::api::{self, Failure, Level, Query};
-use crate::platform::db::DbRef;
-use crate::platform::identity::{self, CurrentUser};
-use crate::timestamp::Timestamp;
+use moss_platform::api::{self, Failure, Level, Query};
+use moss_platform::db::DbRef;
+use moss_platform::identity::{self, CurrentUser};
+use moss_platform::timestamp::Timestamp;
 
 const DEFAULT_LIMIT: i64 = 50;
 const MAX_LIMIT: i64 = 200;
@@ -172,7 +172,7 @@ impl Handler {
 
     /// One connection for the whole request path (handoff O34). It is taken
     /// from the store's pool, so a handler of this port always has one.
-    async fn acquire(&self) -> R<crate::platform::db::DbConn> {
+    async fn acquire(&self) -> R<moss_platform::db::DbConn> {
         self.store.db().acquire().await.map_err(Failure::internal)
     }
 
@@ -1021,7 +1021,7 @@ async fn series_languages(
         let mut seen: Vec<String> = Vec::new();
         let mut values: Vec<String> = Vec::new();
         for value in raw.get(kind).map(|v| v.as_slice()).unwrap_or(&[]) {
-            let code = crate::platform::languagecode::normalize(value);
+            let code = moss_platform::languagecode::normalize(value);
             if !code.is_empty() && !seen.contains(&code) {
                 seen.push(code.clone());
                 values.push(code);
@@ -2116,8 +2116,8 @@ fn decode_ratings(raw: &str) -> R<Vec<RatingJson>> {
         return Ok(Vec::new());
     }
     let values: Vec<serde_json::Value> = serde_json::from_str(raw).map_err(|e| {
-        Failure::internal(crate::platform::api::Error::new(
-            crate::platform::api::ErrorCode::Internal,
+        Failure::internal(moss_platform::api::Error::new(
+            moss_platform::api::ErrorCode::Internal,
             format!("browse: decode ratings: {e}"),
         ))
     })?;

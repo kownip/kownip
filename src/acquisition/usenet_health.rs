@@ -38,10 +38,10 @@ use crate::catalog::history;
 use crate::catalog::libraries::{delete_catalog_file, Invalidator, Removed};
 use crate::download::engine_usenet::{self, Server, UsenetEngine};
 use crate::download::{ClientKind, OnUnhealthy, Repair};
-use crate::platform::db::{self, Db};
-use crate::platform::tasks::{self, Kind, Priority, Scheduler, TaskFailure};
 use crate::storage::stream::{self, Marker};
-use crate::timestamp::{Duration, Timestamp, MINUTE};
+use moss_platform::db::{self, Db};
+use moss_platform::tasks::{self, Kind, Priority, Scheduler, TaskFailure};
+use moss_platform::timestamp::{Duration, Timestamp, MINUTE};
 use moss_release::Protocol;
 
 /// The job kind; its key is the kind.
@@ -114,7 +114,7 @@ pub fn schedule(posted_at: i64, now: i64) -> i64 {
 }
 
 fn random_u64() -> u64 {
-    u64::from_le_bytes(crate::platform::random::bytes())
+    u64::from_le_bytes(moss_platform::random::bytes())
 }
 
 /// A file's health, as the admin files listing shows it.
@@ -605,7 +605,7 @@ impl UsenetHealth {
         db: Db,
         catalog: Arc<crate::catalog::Store>,
         invalidator: Option<Arc<dyn Invalidator>>,
-        background: &crate::platform::background::Background,
+        background: &moss_platform::background::Background,
     ) -> UsenetHealth {
         UsenetHealth {
             db,
@@ -1398,7 +1398,7 @@ pub fn register(scheduler: &Arc<Scheduler>, health: &Arc<UsenetHealth>) -> tasks
 }
 
 /// The job: one check task.
-const JOB_RUN: crate::platform::schedules::OneTaskJob = crate::platform::schedules::OneTaskJob {
+const JOB_RUN: moss_platform::schedules::OneTaskJob = moss_platform::schedules::OneTaskJob {
     job: JOB,
     key: JOB,
     task: KIND,
@@ -1434,7 +1434,7 @@ pub async fn start(scheduler: &Arc<Scheduler>) -> tasks::Result<Start> {
 /// because the last job still runs is not one.
 pub(crate) async fn pass(
     scheduler: &Arc<Scheduler>,
-    schedules: &crate::platform::schedules::Registry,
+    schedules: &moss_platform::schedules::Registry,
 ) {
     match start(scheduler).await {
         Ok(Start::Started | Start::Idle) => schedules.ran(SCHEDULE_ID),
@@ -1448,16 +1448,16 @@ pub(crate) async fn pass(
 /// file is due. Runs on `background` until it is cancelled.
 pub fn start_timer(
     scheduler: Arc<Scheduler>,
-    schedules: Arc<crate::platform::schedules::Registry>,
+    schedules: Arc<moss_platform::schedules::Registry>,
     health: Arc<UsenetHealth>,
     wake: Arc<Notify>,
-    background: &crate::platform::background::Background,
+    background: &moss_platform::background::Background,
 ) -> tokio::task::JoinHandle<()> {
     let cancel = background.token();
     schedules.register(
         SCHEDULE_ID,
         "Usenet health check",
-        &crate::schedule::Schedule::Every(EVERY),
+        &moss_platform::schedule::Schedule::Every(EVERY),
         true,
     );
     schedules.set_runner(SCHEDULE_ID, JOB_RUN.runner(Arc::clone(&scheduler)));

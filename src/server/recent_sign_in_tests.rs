@@ -376,7 +376,7 @@ async fn a_sign_in_in_the_future_is_not_recent() {
     let env = new_env().await;
     let token = sign_in(&env, "ahead", true).await;
     let id = env.user_id("ahead").await;
-    let hour_ahead = crate::timestamp::Timestamp::now().0 + 3_600_000;
+    let hour_ahead = moss_platform::timestamp::Timestamp::now().0 + 3_600_000;
     let db = &env.app.db;
     db.query("UPDATE auth_sessions SET signed_in_at = ? WHERE user_id = ?")
         .bind(hour_ahead)

@@ -3,7 +3,7 @@ use std::sync::Arc;
 use http::HeaderMap;
 use serde_json::Value;
 
-use crate::platform::api;
+use moss_platform::api;
 
 use super::super::items::{CardArt, Summary};
 use super::super::testenv::{decode, error_code, request_as, request_full, Env};

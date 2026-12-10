@@ -4,20 +4,20 @@
 use serde_json::json;
 
 use super::*;
-use crate::platform::api::Failure;
-use crate::platform::db::dbtest;
+use moss_platform::api::Failure;
+use moss_platform::db::dbtest;
 
-fn user(id: &str) -> crate::platform::identity::User {
-    crate::platform::identity::User {
+fn user(id: &str) -> moss_platform::identity::User {
+    moss_platform::identity::User {
         id: id.to_string(),
-        ..crate::platform::identity::User::default()
+        ..moss_platform::identity::User::default()
     }
 }
 
 /// PUTs `value` under `key` for `user` and answers the status and error code.
 async fn put(
     handler: &Handler,
-    user: &crate::platform::identity::User,
+    user: &moss_platform::identity::User,
     key: &str,
     value: &serde_json::Value,
 ) -> (u16, String) {
@@ -25,7 +25,7 @@ async fn put(
     let response = match handler.put(user, key, body).await {
         Ok(response) => response,
         Err(failure) => {
-            crate::platform::api::finish(Err::<axum::response::Response, Failure>(failure))
+            moss_platform::api::finish(Err::<axum::response::Response, Failure>(failure))
         }
     };
     let status = response.status().as_u16();
@@ -306,7 +306,7 @@ async fn a_refused_document_names_the_field() {
         )
         .await
         .expect_err("refused");
-    let response = crate::platform::api::finish(Err::<axum::response::Response, Failure>(failure));
+    let response = moss_platform::api::finish(Err::<axum::response::Response, Failure>(failure));
     let bytes = http_body_util::BodyExt::collect(response.into_body())
         .await
         .expect("body")
@@ -392,7 +392,7 @@ async fn the_total_is_refused_as_an_invalid_preference() {
 
 #[tokio::test]
 async fn a_save_and_a_clear_tell_only_that_users_devices() {
-    use crate::platform::changes::{Audience, Kind};
+    use moss_platform::changes::{Audience, Kind};
     let db = dbtest::open_test_db().await;
     let handler = Handler::new(Store::new(db.db().clone(), None));
     let mut rx = db.db().changes().subscribe();

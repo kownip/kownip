@@ -3,7 +3,7 @@
 
 use super::tables::TitleTable;
 use super::*;
-use crate::platform::db::{self, DbRef};
+use moss_platform::db::{self, DbRef};
 
 /// One query: a kind over one library, or over every library when `library` is
 /// empty.

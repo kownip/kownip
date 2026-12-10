@@ -18,9 +18,9 @@ use std::path::Path;
 use serde_json::{json, Value};
 
 use super::users;
-use crate::platform::config::publicurl::PublicUrl;
-use crate::platform::db::Db;
 pub use keys::{KeyError, KeyStore, PublicJwk};
+use moss_platform::config::publicurl::PublicUrl;
+use moss_platform::db::Db;
 
 /// The provider's state: its issuer, signing keys and sign-in flow.
 pub struct Provider {
@@ -107,7 +107,7 @@ impl Provider {
 
     /// Deletes expired interactions, old codes and old refresh tokens.
     /// Returns how many rows went.
-    pub async fn cleanup(&self) -> Result<u64, crate::platform::db::Error> {
+    pub async fn cleanup(&self) -> Result<u64, moss_platform::db::Error> {
         let now = self.flow.now().0;
         Ok(self.flow.cleanup().await? + self.refresh.cleanup(now).await?)
     }

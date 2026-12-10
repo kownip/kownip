@@ -10,12 +10,12 @@ use http::StatusCode;
 use serde::Serialize;
 
 use crate::catalog::{self, VideoFile};
-use crate::timestamp::Timestamp;
+use moss_platform::timestamp::Timestamp;
 
 fn is_zero(value: &Timestamp) -> bool {
     value.is_zero()
 }
-use crate::platform::api::{self, Failure};
+use moss_platform::api::{self, Failure};
 
 use super::{internal, query_of, Handler};
 

@@ -195,7 +195,7 @@ pub const ROOT_INO: Id = ROOT;
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::timestamp::Timestamp;
+    use moss_platform::timestamp::Timestamp;
 
     #[test]
     fn a_view_is_read_only_with_the_cache_time_of_its_kind() {

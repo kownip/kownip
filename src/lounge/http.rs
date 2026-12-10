@@ -16,10 +16,10 @@ use super::room::{Access, ListJoin, MemberView};
 use super::wire;
 use crate::accounts::{access, users};
 use crate::catalog;
-use crate::platform::api::{self, Failure, Level};
-use crate::platform::identity::CurrentUser;
-use crate::platform::ratelimit::SlidingWindow;
 use crate::playback::start::Items;
+use moss_platform::api::{self, Failure, Level};
+use moss_platform::identity::CurrentUser;
+use moss_platform::ratelimit::SlidingWindow;
 
 /// Wrong codes a user may try per [`CODE_WINDOW`] (plan 3.5).
 pub const CODE_ATTEMPTS: usize = 5;

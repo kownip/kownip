@@ -50,8 +50,8 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 
 use crate::export::fstree::Shared;
-use crate::platform::schedules::{MountState, MountStatus, Registry};
-use crate::timestamp::Timestamp;
+use moss_platform::schedules::{MountState, MountStatus, Registry};
+use moss_platform::timestamp::Timestamp;
 
 /// The server timers' id of the mount.
 pub const SCHEDULE_ID: &str = "export.mount";
@@ -269,7 +269,7 @@ impl Supervisor {
         schedules.register(
             SCHEDULE_ID,
             "Library mount",
-            &crate::schedule::Schedule::Manual,
+            &moss_platform::schedule::Schedule::Manual,
             false,
         );
         self.reporter.set_schedules(schedules);

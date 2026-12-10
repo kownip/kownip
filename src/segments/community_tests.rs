@@ -18,9 +18,9 @@ use super::store;
 use super::tasks_tests::{seed_season, wait_job};
 use super::{Kind, Source};
 use crate::mock::http::{ok, FakeHttp};
-use crate::platform::db::dbtest::open_test_db;
-use crate::platform::tasks::{self as sched, JobState, Scheduler};
-use crate::timestamp::{Duration, MILLISECOND};
+use moss_platform::db::dbtest::open_test_db;
+use moss_platform::tasks::{self as sched, JobState, Scheduler};
+use moss_platform::timestamp::{Duration, MILLISECOND};
 
 const DUR: i64 = 1_320_000;
 
@@ -208,7 +208,7 @@ async fn lookups_send_the_ids_and_duration_and_honour_429() {
     );
 }
 
-fn scheduler(db: &crate::platform::db::Db) -> Arc<Scheduler> {
+fn scheduler(db: &moss_platform::db::Db) -> Arc<Scheduler> {
     Arc::new(Scheduler::new(
         Arc::new(sched::Store::new(db.clone())),
         sched::Options {
@@ -268,7 +268,7 @@ async fn the_lookup_job_stores_answers_and_waits_for_them_to_age() {
         let _ = running.run(token).await;
     });
 
-    let now = crate::timestamp::Timestamp::now().0;
+    let now = moss_platform::timestamp::Timestamp::now().0;
     let (n, job) = c.pass(now).await.expect("pass");
     assert_eq!(n, 2, "two episodes, no special");
     let job = job.expect("job");
@@ -384,8 +384,8 @@ async fn the_passes_have_a_schedules_row_and_run_now() {
     };
     let c = community::register(&s, db.db().clone(), sources, stub_ends(&stub.url()))
         .expect("register");
-    let schedules = Arc::new(crate::platform::schedules::Registry::new());
-    let background = crate::platform::background::Background::new();
+    let schedules = Arc::new(moss_platform::schedules::Registry::new());
+    let background = moss_platform::background::Background::new();
     // The scheduler does not run: the timer's first pass and "Run now" join
     // one job, so what "Run now" did stays in view.
     c.start_timer(Arc::clone(&schedules), &background);

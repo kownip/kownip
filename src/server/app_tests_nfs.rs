@@ -6,8 +6,8 @@ use http::Method;
 use serde_json::{json, Value};
 
 use crate::export::nfs;
-use crate::platform::config::nfs::{DEFAULT_PORT, ENABLED_KEY, MOUNT_KEY_KEY, PATH_KEY, PORT_KEY};
-use crate::platform::schedules::MountState;
+use moss_platform::config::nfs::{DEFAULT_PORT, ENABLED_KEY, MOUNT_KEY_KEY, PATH_KEY, PORT_KEY};
+use moss_platform::schedules::MountState;
 
 use super::app_tests::{new_env, str_at};
 
@@ -135,7 +135,7 @@ fn spec_documents_the_nfs_export() {
     );
     for key in [ENABLED_KEY, PORT_KEY, MOUNT_KEY_KEY, PATH_KEY] {
         assert!(patch.contains(&key.to_string()), "ConfigPatch has no {key}");
-        let writable = crate::platform::config::settings::settings()
+        let writable = moss_platform::config::settings::settings()
             .into_iter()
             .any(|s| s.writable && s.key == key);
         assert!(writable, "{key} is not a writable setting");
@@ -172,14 +172,14 @@ fn spec_documents_the_nfs_export() {
         &spec,
         &["components", "schemas", "MountStatus", "properties"],
     );
-    let mut fields: Vec<String> = serde_json::to_value(crate::platform::schedules::MountStatus {
+    let mut fields: Vec<String> = serde_json::to_value(moss_platform::schedules::MountStatus {
         state: MountState::Error,
         path: Some("/m".into()),
-        since: crate::timestamp::Timestamp(1),
+        since: moss_platform::timestamp::Timestamp(1),
         error: Some("e".into()),
         note: Some("n".into()),
         last_error: Some("e".into()),
-        last_error_at: Some(crate::timestamp::Timestamp(1)),
+        last_error_at: Some(moss_platform::timestamp::Timestamp(1)),
     })
     .expect("status")
     .as_object()

@@ -4,8 +4,8 @@ use std::os::unix::fs::PermissionsExt as _;
 use std::sync::{Arc, Mutex};
 
 use super::*;
-use crate::platform::db::dbtest;
-use crate::timestamp::Timestamp;
+use moss_platform::db::dbtest;
+use moss_platform::timestamp::Timestamp;
 
 const START: i64 = 1_772_600_767_000;
 

@@ -50,7 +50,7 @@ use http::{header, HeaderMap, HeaderValue, Method, StatusCode};
 
 use super::bytes::text_page;
 use super::keys::{Holder, Keys};
-use crate::timestamp::Timestamp;
+use moss_platform::timestamp::Timestamp;
 
 /// The path prefix of the server.
 pub const PREFIX: &str = "/dav/";
@@ -198,7 +198,7 @@ impl Dav {
 
     /// Registers `/dav/` (outside the session gate: it has its own auth) and
     /// the redirect from `/dav`, which people type into WebDAV clients.
-    pub fn routes(self: &Arc<Self>, mux: &mut crate::platform::api::Mux) {
+    pub fn routes(self: &Arc<Self>, mux: &mut moss_platform::api::Mux) {
         let dav = Arc::clone(self);
         mux.handle(PREFIX, move |request: Request| {
             let dav = Arc::clone(&dav);
@@ -211,7 +211,7 @@ impl Dav {
                 if on {
                     Redirect::temporary(PREFIX).into_response()
                 } else {
-                    crate::http::not_found()
+                    moss_platform::http::pages::not_found()
                 }
             }
         });
@@ -220,7 +220,7 @@ impl Dav {
     /// Serves one `/dav/` request.
     pub async fn handle(&self, request: Request) -> Response {
         if !self.switch.on() {
-            return crate::http::not_found();
+            return moss_platform::http::pages::not_found();
         }
         let method = request.method().clone();
         let holder = match self.authenticate(request.headers()).await {

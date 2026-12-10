@@ -21,11 +21,11 @@ use crate::catalog::{
 };
 use crate::indexer::Query;
 use crate::mock::http::{ok, FakeHttp, Seen};
-use crate::platform::db::dbtest;
-use crate::platform::identity::{with_user, User};
-use crate::platform::secrets::Secret;
-use crate::platform::tasks::{JobState, Options, Scheduler, Store as TaskStore};
-use crate::timestamp::Timestamp;
+use moss_platform::db::dbtest;
+use moss_platform::identity::{with_user, User};
+use moss_platform::secrets::Secret;
+use moss_platform::tasks::{JobState, Options, Scheduler, Store as TaskStore};
+use moss_platform::timestamp::Timestamp;
 use moss_release::Profile;
 
 const ADMIN: Option<bool> = Some(true);

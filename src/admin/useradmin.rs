@@ -12,9 +12,9 @@ use serde::{Deserialize, Serialize};
 use crate::accounts::access;
 use crate::accounts::permissions;
 use crate::accounts::users::{self, User};
-use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Level, Query};
-use crate::platform::identity;
-use crate::timestamp::Timestamp;
+use moss_platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Level, Query};
+use moss_platform::identity;
+use moss_platform::timestamp::Timestamp;
 
 /// The page size a request gets when it names none.
 pub const DEFAULT_LIMIT: i64 = 50;

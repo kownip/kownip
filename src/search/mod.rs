@@ -38,7 +38,7 @@ use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::catalog::{self, IndexRef};
-use crate::platform::db::{self, Db, Row, Tx, Value};
+use moss_platform::db::{self, Db, Row, Tx, Value};
 
 pub use http::Handler;
 pub use http::{Titles, DEFAULT_LIMIT, KIND_SETTING, MAX_LIMIT, MAX_QUERY_LEN, SETTINGS_GROUP};

@@ -35,12 +35,6 @@ use crate::catalog::{self, VideoFile};
 use crate::download::engine_usenet::{self, Server};
 use crate::download::fast_start::{Filled, Settings, Store as FastStore, DEFAULT_HOVER_DWELL_MS};
 use crate::download::{OnUnhealthy, Repair};
-use crate::platform::db::Db;
-use crate::platform::identity;
-use crate::platform::tasks::{
-    self, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure, LANE_PREFETCH,
-    LANE_PREFETCH_NOW,
-};
 use crate::playback::progress::http::OwnerLibraries;
 use crate::playback::progress::items::{CatalogItems, Items};
 use crate::playback::progress::row::{self, MAX_CONTINUE_SCAN};
@@ -48,7 +42,13 @@ use crate::playback::progress::series;
 use crate::playback::progress::{Store as ProgressStore, Thresholds};
 use crate::playback::start;
 use crate::storage::stream::{self, Marker};
-use crate::timestamp::{Duration, Timestamp, MINUTE};
+use moss_platform::db::Db;
+use moss_platform::identity;
+use moss_platform::tasks::{
+    self, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure, LANE_PREFETCH,
+    LANE_PREFETCH_NOW,
+};
+use moss_platform::timestamp::{Duration, Timestamp, MINUTE};
 
 /// The job kind; its key is the kind.
 pub const JOB: &str = "fast-start";
@@ -762,17 +762,17 @@ async fn running_stores() -> Vec<Arc<FastStore>> {
 pub fn start_timer(
     fast: Arc<FastStart>,
     scheduler: Arc<Scheduler>,
-    schedules: Arc<crate::platform::schedules::Registry>,
+    schedules: Arc<moss_platform::schedules::Registry>,
     saved: Arc<Notify>,
     timing: Timing,
-    background: &crate::platform::background::Background,
+    background: &moss_platform::background::Background,
 ) -> tokio::task::JoinHandle<()> {
     let cancel = background.token();
     let every = Duration(timing.every.as_nanos() as i64);
     schedules.register(
         SCHEDULE_ID,
         "Usenet fast start",
-        &crate::schedule::Schedule::Every(every),
+        &moss_platform::schedule::Schedule::Every(every),
         true,
     );
     {
@@ -785,7 +785,7 @@ pub fn start_timer(
                     let (_, started) = fast
                         .queue_for(&scheduler, &user)
                         .await
-                        .map_err(crate::platform::schedules::RunError::Failed)?;
+                        .map_err(moss_platform::schedules::RunError::Failed)?;
                     Ok(started.into_iter().collect())
                 })
             }),

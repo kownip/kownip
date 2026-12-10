@@ -12,9 +12,9 @@ use serde_json::{json, Value};
 use super::tests::{test_server_on, TestResponse, TestServer};
 use crate::accounts::oidc::clients::{Clients, Input};
 use crate::accounts::oidc::Provider;
-use crate::platform::config::publicurl::PublicUrl;
-use crate::platform::db::dbtest::open_test_db;
-use crate::timestamp::Timestamp;
+use moss_platform::config::publicurl::PublicUrl;
+use moss_platform::db::dbtest::open_test_db;
+use moss_platform::timestamp::Timestamp;
 
 /// The relying moss's public URL. It is only a name: the test calls its
 /// router directly.

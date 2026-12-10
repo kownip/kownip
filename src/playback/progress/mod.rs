@@ -10,8 +10,8 @@ pub mod series;
 pub mod store;
 pub mod thresholds;
 
-use crate::platform::db;
-use crate::timestamp::Timestamp;
+use moss_platform::db;
+use moss_platform::timestamp::Timestamp;
 
 pub use resume::ResumeLookup;
 pub use store::Store;

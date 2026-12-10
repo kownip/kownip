@@ -21,8 +21,8 @@ use serde::Deserialize;
 
 use super::{Candidate, Kind};
 
-use crate::platform::secrets::Secret;
-use crate::timestamp::{Duration, Timestamp};
+use moss_platform::secrets::Secret;
+use moss_platform::timestamp::{Duration, Timestamp};
 
 pub(crate) use client::query_escape;
 pub use client::ImageConfig;
@@ -73,13 +73,13 @@ pub const DEFAULT_BASE_URL: &str = "https://api.themoviedb.org/3";
 /// The largest response body moss will read.
 pub const MAX_BODY: usize = 10 << 20;
 /// The longest Retry-After moss honours.
-pub const MAX_RETRY_AFTER: Duration = Duration(10 * crate::timestamp::SECOND.0);
+pub const MAX_RETRY_AFTER: Duration = Duration(10 * moss_platform::timestamp::SECOND.0);
 /// How many 429s are retried.
 pub const MAX_429_RETRIES: i32 = 3;
 /// How many 5xx responses are retried.
 pub const MAX_5XX_RETRIES: i32 = 2;
 /// The base delay between 5xx retries.
-pub const DEFAULT_BACKOFF: Duration = Duration(300 * crate::timestamp::MILLISECOND.0);
+pub const DEFAULT_BACKOFF: Duration = Duration(300 * moss_platform::timestamp::MILLISECOND.0);
 /// The User-Agent moss sends.
 pub const USER_AGENT: &str = "kownip";
 /// The poster size a details call asks for.
@@ -121,7 +121,7 @@ impl Client {
         let hc = match cfg.http_client {
             Some(hc) => hc,
             None => reqwest::Client::builder()
-                .timeout(Duration(15 * crate::timestamp::SECOND.0).std())
+                .timeout(Duration(15 * moss_platform::timestamp::SECOND.0).std())
                 .build()
                 .map_err(|e| crate::metadata::Error::message(format!("tmdb: http client: {e}")))?,
         };

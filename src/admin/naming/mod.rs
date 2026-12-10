@@ -32,8 +32,8 @@ use self::plan::{Item, Proposal, Status};
 use crate::acquisition::naming::Store;
 use crate::catalog::libraries::{can_delete_files, Busy, Invalidator};
 use crate::catalog::Store as Catalog;
-use crate::platform::api::{self, Failure, Level};
-use crate::timestamp::Timestamp;
+use moss_platform::api::{self, Failure, Level};
+use moss_platform::timestamp::Timestamp;
 use moss_release::naming::{Config, FormatKind, Limits};
 use moss_release::{CustomFormat, Quality};
 

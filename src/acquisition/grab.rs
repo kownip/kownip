@@ -18,9 +18,9 @@ use super::search::MatchedFormat;
 use crate::acquisition::clients::model::ClientSettings;
 use crate::acquisition::clients::store::{Store as ClientStore, Stored};
 use crate::download::{self, Grab, GrabSource};
-use crate::platform::changes::Change;
-use crate::platform::db::{self, Db, Row};
-use crate::timestamp::Timestamp;
+use moss_platform::changes::Change;
+use moss_platform::db::{self, Db, Row};
+use moss_platform::timestamp::Timestamp;
 use moss_release::Protocol;
 
 /// The largest `.nzb` or `.torrent` moss fetches.

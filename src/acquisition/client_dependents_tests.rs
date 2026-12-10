@@ -19,13 +19,13 @@ use crate::acquisition::clients::store::{Store as ClientStore, Stored};
 use crate::catalog::history;
 use crate::catalog::{Library, Movie, VideoFile, KIND_MOVIES, OWNER_EPISODE, OWNER_MOVIE};
 use crate::download::engine_usenet::{self, Server};
-use crate::platform::api;
-use crate::platform::db::dbtest;
-use crate::platform::identity::{with_user, User};
-use crate::platform::secrets::Secret;
-use crate::platform::tasks::{JobState, Options, Scheduler, Store as TaskStore, TaskState};
 use crate::storage::stream::{self, Marker};
-use crate::timestamp::Timestamp;
+use moss_platform::api;
+use moss_platform::db::dbtest;
+use moss_platform::identity::{with_user, User};
+use moss_platform::secrets::Secret;
+use moss_platform::tasks::{JobState, Options, Scheduler, Store as TaskStore, TaskState};
+use moss_platform::timestamp::Timestamp;
 use moss_release::Protocol;
 
 const NOW: i64 = 1_700_000_000_000;
@@ -367,7 +367,7 @@ async fn the_health_seed_seeds_stream_sources_too() {
         env.db.db().clone(),
         Arc::new(crate::catalog::Store::new(env.db.db().clone())),
         None,
-        &crate::platform::background::Background::new(),
+        &moss_platform::background::Background::new(),
     )
     .seed(NOW)
     .await

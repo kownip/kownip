@@ -21,8 +21,8 @@ use sha1::{Digest, Sha1};
 
 use crate::acquisition::clients::model::IndexerSettings;
 use crate::indexer::{FetchError, IndexerRelease, Query};
-use crate::platform::db::{self, Db, Row};
-use crate::timestamp::{Duration, Timestamp, DAY, HOUR, MINUTE};
+use moss_platform::db::{self, Db, Row};
+use moss_platform::timestamp::{Duration, Timestamp, DAY, HOUR, MINUTE};
 
 /// The pause after the first, second, ... failure in a row, in minutes. The
 /// last one repeats.

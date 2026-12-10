@@ -17,10 +17,10 @@ use serde::Serialize;
 use sha2::{Digest as _, Sha256};
 use subtle::ConstantTimeEq as _;
 
-use crate::platform::db::{self, Db, Row};
-use crate::platform::identity;
-use crate::platform::secrets::Secret;
-use crate::timestamp::Timestamp;
+use moss_platform::db::{self, Db, Row};
+use moss_platform::identity;
+use moss_platform::secrets::Secret;
+use moss_platform::timestamp::Timestamp;
 
 /// The prefix of a key's secret.
 pub const SECRET_PREFIX: &str = "ksk_";
@@ -218,7 +218,7 @@ impl Keys {
         if revoked > 0 {
             // The exports stop pointing at the key.
             self.db
-                .announce(vec![crate::platform::changes::Change::key_revoked(id)]);
+                .announce(vec![moss_platform::changes::Change::key_revoked(id)]);
         }
         self.get(id).await
     }
@@ -327,7 +327,7 @@ fn key_of(row: &Row) -> Result<AccessKey, db::Error> {
 
 /// A new secret: `ksk_` + base64url (no padding) of 32 random bytes.
 fn new_secret() -> Secret {
-    let bytes = crate::platform::random::bytes::<32>();
+    let bytes = moss_platform::random::bytes::<32>();
     Secret::new(format!("{SECRET_PREFIX}{}", URL_SAFE_NO_PAD.encode(bytes)))
 }
 

@@ -10,7 +10,7 @@ use super::room::{
     Access, Caps, Command, Control, Gate, MemberView, NextChoice, Phase, SettingsPatch, Snapshot,
     StallPolicy,
 };
-use crate::timestamp::{Duration, Timestamp, MILLISECOND};
+use moss_platform::timestamp::{Duration, Timestamp, MILLISECOND};
 
 /// The phase as the wire names it.
 pub fn phase_name(phase: &Phase) -> &'static str {

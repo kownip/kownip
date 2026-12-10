@@ -20,11 +20,11 @@ use std::io::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-use crate::platform::config::{self, Setting, SettingType};
+use moss_platform::config::{self, Setting, SettingType};
 
 use super::service::Stored;
 use super::Error;
-use crate::platform::config::BoxFuture;
+use moss_platform::config::BoxFuture;
 
 /// The text at the top of a file moss writes.
 const HEADER: &str = "# Written by kownip. While kownip runs, changes made here by hand are\n\

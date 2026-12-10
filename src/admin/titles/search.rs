@@ -19,8 +19,8 @@ use super::{not_found, Handler};
 use crate::acquisition::titles::{Error, OutcomeKind, Reason, TitleKind};
 use crate::admin::acquisition::{grab_failure, grab_view, release_search_response, GrabView};
 use crate::admin::jobsapi::StartedJson;
-use crate::platform::api::{self, ErrorCode, Failure};
-use crate::platform::identity::CurrentUser;
+use moss_platform::api::{self, ErrorCode, Failure};
+use moss_platform::identity::CurrentUser;
 
 /// What `POST /admin/episodes/{id}/search` answers.
 #[derive(Serialize)]

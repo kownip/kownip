@@ -14,8 +14,8 @@ use super::claims::{self, Scope};
 use super::clients::{Client, ClientError, Clients};
 use super::refresh::Refresh;
 use crate::accounts::users;
-use crate::platform::db::{self, Db};
-use crate::timestamp::Timestamp;
+use moss_platform::db::{self, Db};
+use moss_platform::timestamp::Timestamp;
 
 /// How long an interaction waits for the web app, in milliseconds.
 pub const INTERACTION_TTL_MS: i64 = 10 * 60 * 1000;
@@ -296,7 +296,7 @@ const INTERACTION_COLUMNS: &str = "client_id, redirect_uri, scope, state, nonce,
      response_mode, force_login, force_consent, created_at";
 
 fn random_b64<const N: usize>() -> String {
-    URL_SAFE_NO_PAD.encode(crate::platform::random::bytes::<N>())
+    URL_SAFE_NO_PAD.encode(moss_platform::random::bytes::<N>())
 }
 
 /// Whether `stored` names every scope in `wanted` (both space separated).
@@ -530,7 +530,7 @@ impl Flow {
                 return Ok(Outcome::Code(code));
             }
         }
-        let id = crate::platform::random::hex(16);
+        let id = moss_platform::random::hex(16);
         self.db
             .query(
                 "INSERT INTO oidc_interactions (id, client_id, redirect_uri, scope, state, nonce, \

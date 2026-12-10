@@ -5,7 +5,7 @@ use serde_json::{json, Map, Value as Json};
 
 use super::grab::GrabRecord;
 use crate::catalog::history::{event, targets, write, Entry};
-use crate::platform::db::Db;
+use moss_platform::db::Db;
 
 /// Writes `event` for every title row the grab's target names.
 async fn for_grab(db: &Db, grab: &GrabRecord, event: &'static str, data: Json) {

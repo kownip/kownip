@@ -6,8 +6,8 @@ use super::items::{Items, Summary};
 use super::thresholds::Thresholds;
 use super::{Entry, KIND_EPISODE, KIND_MOVIE};
 use crate::catalog;
-use crate::platform::identity;
 use crate::playback::NextLookup;
+use moss_platform::identity;
 
 /// How many saved positions the row reads: entries can be hidden or grouped
 /// by series after the query, so it reads further than its limit.

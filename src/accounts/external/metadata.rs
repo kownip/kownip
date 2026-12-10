@@ -21,8 +21,8 @@ use serde::Deserialize;
 use super::fetch::{FetchError, ProviderClient};
 use super::store::Provider;
 use crate::accounts::users::Clock;
-use crate::platform::http::address::Lookup;
-use crate::timestamp::{Duration, Timestamp, HOUR, MINUTE};
+use moss_platform::http::address::Lookup;
+use moss_platform::timestamp::{Duration, Timestamp, HOUR, MINUTE};
 
 /// How long a discovery document is used.
 pub const DISCOVERY_TTL: Duration = Duration(24 * HOUR.0);

@@ -12,9 +12,9 @@ use super::{signed_in, Deps};
 use crate::accounts::auth;
 use crate::accounts::logincodes::{self, Error};
 use crate::accounts::users;
-use crate::platform::api::{self, Failure, Level};
-use crate::platform::identity::{self, CurrentUser};
-use crate::timestamp::Timestamp;
+use moss_platform::api::{self, Failure, Level};
+use moss_platform::identity::{self, CurrentUser};
+use moss_platform::timestamp::Timestamp;
 
 /// What the login code routes need.
 #[derive(Clone)]

@@ -21,8 +21,8 @@ use http::StatusCode;
 use serde::Serialize;
 
 use crate::acquisition::quality::{Error, Store, StoredProfile};
-use crate::platform::api::{self, Failure, Level};
-use crate::timestamp::Timestamp;
+use moss_platform::api::{self, Failure, Level};
+use moss_platform::timestamp::Timestamp;
 use moss_release::{Profile, Quality, SizeLimits};
 
 /// One quality as the list route shows it.

@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use super::*;
-use moss::platform::logging::Level;
+use moss_platform::logging::Level;
 use tracing_subscriber::filter::LevelFilter;
 
 /// The environment is process-wide, so the temp-dir tests take turns.

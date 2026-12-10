@@ -5,7 +5,7 @@
 
 use std::collections::HashMap;
 
-use crate::platform::db::{self, Db};
+use moss_platform::db::{self, Db};
 
 /// Pick every request option, not only the library and the seasons.
 pub const REQUEST_ADVANCED: &str = "request_advanced";

@@ -12,12 +12,12 @@ use super::fake::{Failure, ScriptedProvider};
 use super::store::Store as MetadataStore;
 use super::*;
 use crate::catalog::{self, Library, Movie, Series};
-use crate::platform::db::dbtest;
-use crate::platform::tasks::clock::FakeClock;
-use crate::platform::tasks::{
+use moss_platform::db::dbtest;
+use moss_platform::tasks::clock::FakeClock;
+use moss_platform::tasks::{
     self, Clock, Job, JobSpec, JobState, NewTask, Priority, Scheduler, TaskState,
 };
-use crate::timestamp::{Duration, Timestamp, HOUR, MILLISECOND, MINUTE};
+use moss_platform::timestamp::{Duration, Timestamp, HOUR, MILLISECOND, MINUTE};
 
 const WAIT: StdDuration = StdDuration::from_secs(5);
 
@@ -1266,7 +1266,7 @@ async fn run_timed_follows_a_changed_interval_without_a_pass() {
     })
     .await;
     f.wait_armed(Duration(24 * HOUR.0)).await;
-    f.m.set_changes_schedule(crate::schedule::Schedule::Every(Duration(HOUR.0)));
+    f.m.set_changes_schedule(moss_platform::schedule::Schedule::Every(Duration(HOUR.0)));
     f.wait_armed(Duration(HOUR.0)).await;
     assert_eq!(
         f.changes_job_count().await,

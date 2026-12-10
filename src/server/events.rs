@@ -6,7 +6,7 @@
 //!
 //! - `reset {reason}`: refetch everything you show. The first frame of every
 //!   socket (`reason: "connected"`, so a client that reconnects catches up),
-//!   and again when this socket fell more than [`crate::platform::changes::BACKLOG`] commits
+//!   and again when this socket fell more than [`moss_platform::changes::BACKLOG`] commits
 //!   behind and lost changes (`reason: "overflow"`).
 //! - `change {kind, ids}`: rows of `kind` changed (made, updated or deleted).
 //!   Ids only; the client refetches. Changes that arrive while a frame is
@@ -15,7 +15,7 @@
 //!   session ended (sign-out, revoked, password change, user disabled or
 //!   demoted, expired).
 //!
-//! What a user hears is decided here, per change ([`crate::platform::changes::Audience`]):
+//! What a user hears is decided here, per change ([`moss_platform::changes::Audience`]):
 //! an administrator hears every change, anyone else only the changes of rows
 //! they own (their own requests). The admin flag is read once, at the
 //! upgrade; a demotion ends the session, and so the socket.
@@ -40,10 +40,10 @@ use crate::accounts::ws::{
     close, send_within, Session, GOING_AWAY, NORMAL, PING_EVERY, POLICY, PONG_TIMEOUT,
     SESSION_RECHECK, TOO_BIG, UNSUPPORTED,
 };
-use crate::platform::api::{self, Failure, Level};
-use crate::platform::changes::{Batch, Bus, Kind};
-use crate::platform::http::origin::origin_allowed;
-use crate::platform::identity::{self, CurrentUser};
+use moss_platform::api::{self, Failure, Level};
+use moss_platform::changes::{Batch, Bus, Kind};
+use moss_platform::http::origin::origin_allowed;
+use moss_platform::identity::{self, CurrentUser};
 
 /// The largest frame a client may send (it sends none but control frames).
 const MAX_MESSAGE: usize = 1024;
@@ -201,7 +201,7 @@ async fn open(
     }
     let tunnel = request
         .extensions()
-        .get::<crate::platform::http::idle::Tunnel>()
+        .get::<moss_platform::http::idle::Tunnel>()
         .cloned();
     let (mut parts, _body) = request.into_parts();
     let upgrade = match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {

@@ -29,12 +29,12 @@ use tokio_util::sync::CancellationToken;
 use tower::ServiceExt as _;
 
 use crate::app::App;
-use crate::platform::config::Source;
-use crate::platform::http::{LocalAddr, OverTls};
-use crate::platform::tls::{self, Certificate};
+use moss_platform::config::Source;
+use moss_platform::http::{LocalAddr, OverTls};
+use moss_platform::tls::{self, Certificate};
 
 use super::https_redirect::{dav_needs_https, to_https, Redirect};
-use crate::platform::http::idle::{self, Activity, Cut, Tracked};
+use moss_platform::http::idle::{self, Activity, Cut, Tracked};
 
 /// The longest a client may take for the TLS handshake and, over HTTP/2, its
 /// first bytes. The HTTP/1.1 limits are in [`idle`].

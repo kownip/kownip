@@ -8,7 +8,7 @@ use async_trait::async_trait;
 
 use crate::playback::sessions::{self, Audio, Output, Registry, Video};
 use crate::playback::start;
-use crate::timestamp::Timestamp;
+use moss_platform::timestamp::Timestamp;
 
 /// Opens a playback session for each answer of the start endpoint.
 pub struct StartSessions {
@@ -311,8 +311,8 @@ mod streams_tests {
     #[tokio::test]
     async fn client_name_flows_to_the_stream_item() {
         let registry = Arc::new(Registry::new(
-            crate::timestamp::MINUTE,
-            crate::timestamp::HOUR,
+            moss_platform::timestamp::MINUTE,
+            moss_platform::timestamp::HOUR,
         ));
         let now = Timestamp(100_000);
         let sources = StartSessions::new(Arc::clone(&registry));

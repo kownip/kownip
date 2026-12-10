@@ -44,7 +44,7 @@ pub trait UserPreferences: Send + Sync {
     /// serve without a database.
     async fn get_many_on(
         &self,
-        _db: &mut crate::platform::db::DbRef<'_>,
+        _db: &mut moss_platform::db::DbRef<'_>,
         user_id: &str,
         keys: &[&str],
     ) -> Result<std::collections::BTreeMap<String, Vec<u8>>, String> {
@@ -95,7 +95,7 @@ impl UserPreferences for StoredPreferences {
     /// The same one statement, on the connection the request path holds.
     async fn get_many_on(
         &self,
-        db: &mut crate::platform::db::DbRef<'_>,
+        db: &mut moss_platform::db::DbRef<'_>,
         user_id: &str,
         keys: &[&str],
     ) -> Result<std::collections::BTreeMap<String, Vec<u8>>, String> {

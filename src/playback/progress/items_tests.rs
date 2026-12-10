@@ -43,7 +43,7 @@ async fn summaries_carry_library_and_genres() {
 }
 
 async fn set_text(
-    db: &crate::platform::db::dbtest::TestDb,
+    db: &moss_platform::db::dbtest::TestDb,
     table: &str,
     id: &str,
     tagline: &str,

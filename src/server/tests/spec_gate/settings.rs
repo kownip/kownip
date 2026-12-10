@@ -5,8 +5,8 @@ use serde_json::json;
 
 use super::world::World;
 use super::{get, patch, post, put, Report};
-use crate::platform::background::Background;
-use crate::platform::tls::{self, tests::TestCert};
+use moss_platform::background::Background;
+use moss_platform::tls::{self, testing::TestCert};
 
 /// The HTTPS status while it is off, on, and on with files that do not fit.
 async fn tls(g: &super::Gate) {

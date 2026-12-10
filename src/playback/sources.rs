@@ -70,9 +70,9 @@ mod tests {
 
     use super::*;
     use crate::catalog::{Library, KIND_MOVIES};
-    use crate::platform::db::dbtest;
     use crate::playback::start::Sources as _;
     use crate::storage::stream::{OpenError, Stream};
+    use moss_platform::db::dbtest;
 
     /// Answers each check with `answer` and counts the checks.
     #[derive(Default)]

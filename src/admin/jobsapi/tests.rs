@@ -9,13 +9,13 @@ use http_body_util::BodyExt as _;
 use serde_json::{json, Value};
 use tower::ServiceExt as _;
 
-use crate::platform::api;
-use crate::platform::db::dbtest;
-use crate::platform::tasks::{
+use moss_platform::api;
+use moss_platform::db::dbtest;
+use moss_platform::tasks::{
     self, FailSpec, Job, JobData, LogFilter, LogLine, NewJob, NewTask, Options, Priority,
     Scheduler, Store,
 };
-use crate::timestamp::Timestamp;
+use moss_platform::timestamp::Timestamp;
 
 use super::*;
 
@@ -168,9 +168,9 @@ async fn list_jobs_returns_stored_jobs_newest_first_and_filters_by_state() {
     // The port stamps milliseconds where Go kept nanoseconds, so two jobs
     // created back to back can tie and fall back to the random-id tiebreak.
     // Move the clock on so newest-first is decided by `created_at`.
-    let base = crate::timestamp::Timestamp::now();
+    let base = moss_platform::timestamp::Timestamp::now();
     env.store.set_clock(Arc::new(move || {
-        crate::timestamp::Timestamp(base.0 + 1_000)
+        moss_platform::timestamp::Timestamp(base.0 + 1_000)
     }));
     let second = env.job("scan", "lib2", Priority::Normal, &[]).await;
 

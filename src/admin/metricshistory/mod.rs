@@ -14,13 +14,13 @@ pub use sampler::Sampler;
 
 use std::sync::Mutex;
 
-use crate::timestamp::{Duration, Timestamp};
+use moss_platform::timestamp::{Duration, Timestamp};
 
 /// The sampling period. Samples sit on multiples of it, so a tick number
 /// identifies a sample's slot.
-pub const INTERVAL: Duration = Duration(10 * crate::timestamp::SECOND.0);
+pub const INTERVAL: Duration = Duration(10 * moss_platform::timestamp::SECOND.0);
 /// How much history the ring holds: the largest window a request may ask for.
-pub const RETENTION: Duration = Duration(24 * crate::timestamp::HOUR.0);
+pub const RETENTION: Duration = Duration(24 * moss_platform::timestamp::HOUR.0);
 /// The number of samples [`RETENTION`] spans.
 pub const CAPACITY: usize = (RETENTION.0 / INTERVAL.0) as usize;
 

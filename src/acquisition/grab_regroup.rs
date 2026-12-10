@@ -6,7 +6,7 @@ use std::collections::{BTreeSet, HashMap};
 
 use super::import::{Target, TargetEpisode};
 use crate::catalog::EpisodeMove;
-use crate::platform::db;
+use moss_platform::db;
 
 /// One episode row of the series, in its new place.
 #[derive(Debug, Clone, Default)]
@@ -131,7 +131,7 @@ pub(super) async fn remap_grabs(
             .bind(id.as_str())
             .execute_tx(tx)
             .await?;
-        tx.announce(crate::platform::changes::Change::grab(id.as_str()));
+        tx.announce(moss_platform::changes::Change::grab(id.as_str()));
     }
     Ok(())
 }

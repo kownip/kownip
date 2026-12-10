@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use serde::Serialize;
 
-use crate::timestamp::Timestamp;
+use moss_platform::timestamp::Timestamp;
 
 pub use http::Handler;
 

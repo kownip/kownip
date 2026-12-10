@@ -17,7 +17,7 @@ use super::room::{
     Out, Phase, Room, SavedRoom, Snapshot, UserId,
 };
 use super::store::RoomStore;
-use crate::timestamp::{Duration, Timestamp};
+use moss_platform::timestamp::{Duration, Timestamp};
 
 /// Events a device may fall behind by before it is dropped (plan 3.10).
 const EVENT_QUEUE: usize = 64;

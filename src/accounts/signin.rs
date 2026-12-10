@@ -11,9 +11,9 @@ use webauthn_rs::prelude::Webauthn;
 
 use super::oidc::{KeyStore, Provider};
 use super::{passkeys, users};
-use crate::platform::config::publicurl::{Features, PublicUrl};
-use crate::platform::config::{SigninArtwork, SigninMethods};
-use crate::platform::db::Db;
+use moss_platform::config::publicurl::{Features, PublicUrl};
+use moss_platform::config::{SigninArtwork, SigninMethods};
+use moss_platform::db::Db;
 
 /// The sign-in settings now and what they turn on.
 struct State {
@@ -77,7 +77,7 @@ impl SignIn {
         SignIn {
             db: None,
             keys: None,
-            now: Arc::new(crate::timestamp::Timestamp::now),
+            now: Arc::new(moss_platform::timestamp::Timestamp::now),
             artwork: RwLock::new(SigninArtwork::default()),
             state: RwLock::new(Arc::new(State {
                 public_url,

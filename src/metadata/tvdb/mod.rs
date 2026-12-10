@@ -14,8 +14,8 @@ use serde::Deserialize;
 
 use super::{Error, GuideProvider, Result};
 use crate::catalog::{GuideEpisode, GuideSeason};
-use crate::platform::secrets::Secret;
-use crate::timestamp::Duration;
+use moss_platform::secrets::Secret;
+use moss_platform::timestamp::Duration;
 
 /// The default base URL.
 pub const DEFAULT_BASE_URL: &str = "https://api4.thetvdb.com/v4";
@@ -147,7 +147,7 @@ impl Client {
     /// A client for `cfg`.
     pub fn new(cfg: Config) -> Result<Client> {
         let hc = reqwest::Client::builder()
-            .timeout(Duration(20 * crate::timestamp::SECOND.0).std())
+            .timeout(Duration(20 * moss_platform::timestamp::SECOND.0).std())
             .build()
             .map_err(|e| Error::message(format!("tvdb: http client: {e}")))?;
         let base = cfg.base_url.trim_end_matches('/').to_string();

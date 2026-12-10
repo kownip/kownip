@@ -17,9 +17,9 @@ use crate::catalog::{
     Episode, Library, Movie, Season, Series, VideoFile, KIND_MOVIES, KIND_SHOWS, OWNER_EPISODE,
     OWNER_MOVIE, TITLE_MOVIE, TITLE_SERIES,
 };
-use crate::platform::db::dbtest;
-use crate::platform::identity::{with_user, User};
-use crate::platform::tasks::{Job, JobState, Options, Scheduler, Store as TaskStore};
+use moss_platform::db::dbtest;
+use moss_platform::identity::{with_user, User};
+use moss_platform::tasks::{Job, JobState, Options, Scheduler, Store as TaskStore};
 
 /// Says a library is busy when its id is in the list.
 #[derive(Default)]
@@ -233,7 +233,7 @@ impl Env {
             library_id: library.id.clone(),
             rel_path: rel.to_string(),
             size: rel.len() as i64,
-            mtime: crate::timestamp::Timestamp(1_000),
+            mtime: moss_platform::timestamp::Timestamp(1_000),
             version: "v1".to_string(),
             ..VideoFile::default()
         };

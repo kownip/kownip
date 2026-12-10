@@ -9,9 +9,9 @@ use serde_json::Value;
 use tower::ServiceExt as _;
 
 use super::*;
-use crate::platform::api;
-use crate::timestamp::Timestamp;
 use crate::vodengine::{Error, Id, RequestEvent, TranscodeSpec};
+use moss_platform::api;
+use moss_platform::timestamp::Timestamp;
 
 fn at(seconds: i64) -> Timestamp {
     Timestamp(seconds * 1000)
@@ -311,12 +311,12 @@ async fn get_activity(recorder: &Arc<Recorder>, query: &str) -> (u16, Value, Str
         .expect("request");
     // The route is an admin route on the real server; the package test mounts
     // it alone, so it supplies the identity the gate would have checked.
-    crate::platform::identity::with_user(
+    moss_platform::identity::with_user(
         request.extensions_mut(),
-        crate::platform::identity::User {
+        moss_platform::identity::User {
             id: "admin".to_string(),
             is_admin: true,
-            ..crate::platform::identity::User::default()
+            ..moss_platform::identity::User::default()
         },
     );
     let response = router.oneshot(request).await.expect("response");

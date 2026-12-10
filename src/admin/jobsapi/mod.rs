@@ -21,10 +21,10 @@ use http::StatusCode;
 use serde::Serialize;
 
 use crate::catalog::{self, is_zero_timestamp, Library, VideoFile};
-use crate::platform::api::query::query_param;
-use crate::platform::api::{self, Failure, Level, Query};
-use crate::platform::identity::CurrentUser;
-use crate::platform::tasks::{self, Job, JobState, Priority, RawJson, Scheduler, TaskState};
+use moss_platform::api::query::query_param;
+use moss_platform::api::{self, Failure, Level, Query};
+use moss_platform::identity::CurrentUser;
+use moss_platform::tasks::{self, Job, JobState, Priority, RawJson, Scheduler, TaskState};
 
 pub use files::{FailedProbe, FileJson, Probes};
 
@@ -90,7 +90,7 @@ pub trait StrmStarter: Send + Sync {
     fn start<'a>(
         &'a self,
         created_by: &'a str,
-    ) -> JobFuture<'a, crate::platform::tasks::Result<Option<(Job, bool)>>>;
+    ) -> JobFuture<'a, moss_platform::tasks::Result<Option<(Job, bool)>>>;
 }
 
 /// One title that uses a metadata row: what a per-title refresh queues.
@@ -149,7 +149,7 @@ pub trait JobResults: Send + Sync {
     fn render<'a>(
         &'a self,
         job: &'a Job,
-    ) -> JobFuture<'a, std::result::Result<Option<RawJson>, crate::platform::tasks::Error>>;
+    ) -> JobFuture<'a, std::result::Result<Option<RawJson>, moss_platform::tasks::Error>>;
 }
 
 /// Serves the routes. Routes that need a collaborator are registered only when
@@ -383,13 +383,13 @@ pub struct JobJson {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub created_by: String,
     /// When it was created.
-    pub created_at: crate::timestamp::Timestamp,
+    pub created_at: moss_platform::timestamp::Timestamp,
     /// When its first task was claimed; omitted when unset.
     #[serde(skip_serializing_if = "is_zero_timestamp")]
-    pub started_at: crate::timestamp::Timestamp,
+    pub started_at: moss_platform::timestamp::Timestamp,
     /// When it finished; omitted while active.
     #[serde(skip_serializing_if = "is_zero_timestamp")]
-    pub finished_at: crate::timestamp::Timestamp,
+    pub finished_at: moss_platform::timestamp::Timestamp,
     /// Its counters.
     pub tasks: TaskCounts,
     /// Kind-specific progress.

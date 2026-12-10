@@ -11,10 +11,10 @@ use thiserror::Error;
 
 use super::model::{ClientSettings, IndexerSettings, MappingSettings};
 use crate::indexer::Caps;
-use crate::platform::db::{self, Db, Row};
-use crate::platform::sealed::{self, SealError, SealingKey};
-use crate::platform::secrets::Secret;
-use crate::timestamp::Timestamp;
+use moss_platform::db::{self, Db, Row};
+use moss_platform::sealed::{self, SealError, SealingKey};
+use moss_platform::secrets::Secret;
+use moss_platform::timestamp::Timestamp;
 
 /// A store error.
 #[derive(Debug, Error)]
@@ -30,7 +30,7 @@ pub enum Error {
     Db(#[from] db::Error),
     /// A stored secret could not be sealed or opened.
     #[error("acquisition: {0}")]
-    Sealed(#[from] crate::platform::sealed::SealError),
+    Sealed(#[from] moss_platform::sealed::SealError),
     /// A stored body is not valid JSON for its type.
     #[error("acquisition: stored row {id}: {message}")]
     Corrupt {

@@ -32,15 +32,15 @@ use http::{header, HeaderValue, StatusCode};
 use serde::{Deserialize, Serialize};
 
 use crate::accounts::{auth, preferences, users};
-use crate::platform::api::requestid::RequestId;
-use crate::platform::api::{self, Failure, Level};
-use crate::platform::db::Db;
-use crate::platform::http::client_addr::{self, TrustedProxies};
-use crate::platform::http::origin;
-use crate::platform::identity::{self, CurrentUser};
-use crate::platform::metrics::scrape::ScrapeAccess;
-use crate::platform::metrics::Registry;
-use crate::timestamp::Timestamp;
+use moss_platform::api::requestid::RequestId;
+use moss_platform::api::{self, Failure, Level};
+use moss_platform::db::Db;
+use moss_platform::http::client_addr::{self, TrustedProxies};
+use moss_platform::http::origin;
+use moss_platform::identity::{self, CurrentUser};
+use moss_platform::metrics::scrape::ScrapeAccess;
+use moss_platform::metrics::Registry;
+use moss_platform::timestamp::Timestamp;
 
 /// `info.version` of `api/openapi.yaml`, the contract this binary serves. The
 /// spec test fails when the two drift apart.
@@ -77,7 +77,7 @@ pub struct Deps {
     /// Background downloads for missing stills.
     pub still_fetcher: Option<Arc<dyn crate::catalog::StillFetcher>>,
     /// The task scheduler; when set, the job, task and queue routes are served.
-    pub scheduler: Option<Arc<crate::platform::tasks::Scheduler>>,
+    pub scheduler: Option<Arc<moss_platform::tasks::Scheduler>>,
     /// The metadata tasks; when set, the metadata refresh routes are served.
     pub metadata: Option<Arc<crate::metadata::Tasks>>,
     /// The search handler; when set, the search routes are served.
@@ -126,7 +126,7 @@ pub struct Deps {
     /// The live trusted proxy list the client address resolver reads.
     pub trusted_proxies: Arc<TrustedProxies>,
     /// HTTPS, for its status route.
-    pub tls: Arc<crate::platform::tls::Tls>,
+    pub tls: Arc<moss_platform::tls::Tls>,
     /// Who may read `/metrics`.
     pub scrape_access: Arc<ScrapeAccess>,
     /// The dashboard's process memory figures; `None` reports none.
@@ -141,7 +141,7 @@ pub struct Deps {
     /// The server timers and the library lister; when set, the schedules
     /// route is served.
     pub schedules: Option<(
-        Arc<crate::platform::schedules::Registry>,
+        Arc<moss_platform::schedules::Registry>,
         Arc<dyn crate::scan::LibraryLister>,
     )>,
     /// The hardware section's source; when set, the hardware route is served.
@@ -179,7 +179,7 @@ pub struct Deps {
     pub poll_waker: crate::acquisition::poll::PollWaker,
     /// The app's tracked background work: a search a route starts (remove
     /// and blocklist) runs on it, so shutdown stops and waits for it.
-    pub background: crate::platform::background::Background,
+    pub background: moss_platform::background::Background,
     /// The Usenet health checks the check-now route runs (the app's, so a
     /// check by hand and the job share one set of claims and repairs).
     pub usenet_health: Option<Arc<crate::acquisition::usenet_health::UsenetHealth>>,
@@ -246,7 +246,7 @@ impl RequestLog for TracingRequestLog {
         // levels store them. A normal request is a debug line: at `info` the
         // log holds what happened, not every request. Every request line
         // keeps the normal priority.
-        if status >= 400 || duration_ms >= crate::platform::logs::SLOW_REQUEST_MS {
+        if status >= 400 || duration_ms >= moss_platform::logs::SLOW_REQUEST_MS {
             tracing::warn!(
                 request_id = %ids.id,
                 client_request_id = ids.client.as_deref(),
@@ -256,7 +256,7 @@ impl RequestLog for TracingRequestLog {
                 status = status,
                 code,
                 duration_ms,
-                priority = crate::platform::logs::priority::NORMAL,
+                priority = moss_platform::logs::priority::NORMAL,
                 "api request"
             );
         } else {
@@ -269,7 +269,7 @@ impl RequestLog for TracingRequestLog {
                 status = status,
                 code,
                 duration_ms,
-                priority = crate::platform::logs::priority::NORMAL,
+                priority = moss_platform::logs::priority::NORMAL,
                 "api request"
             );
         }
@@ -723,7 +723,7 @@ impl Server {
             ))
             .layer(axum::middleware::from_fn_with_state(
                 Arc::clone(&self.metrics),
-                crate::platform::metrics::http::track,
+                moss_platform::metrics::http::track,
             ))
             .layer(axum::middleware::from_fn(api::requestid::assign))
             .layer(axum::middleware::from_fn_with_state(
@@ -790,7 +790,7 @@ async fn access_log(
         .get::<api::InternalCause>()
         .map(|cause| cause.to_string());
     let quiet =
-        cause.is_none() && status < 400 && duration_ms < crate::platform::logs::SLOW_REQUEST_MS;
+        cause.is_none() && status < 400 && duration_ms < moss_platform::logs::SLOW_REQUEST_MS;
     if quiet && !every {
         return response;
     }
@@ -824,9 +824,9 @@ impl std::fmt::Debug for Server {
 /// `internal/server.New(a)`.
 pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
     use crate::admin::adminsearch;
-    use crate::platform::registry;
     use crate::playback::progress as playback_progress;
     use crate::playback::start;
+    use moss_platform::registry;
 
     let access: Arc<dyn identity::Access> = Arc::clone(&app.access) as Arc<dyn identity::Access>;
 
@@ -844,7 +844,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
 
     // The server settings registry as search entries: the admin search and an
     // administrator's app search use it.
-    let admin_settings: Vec<registry::Entry> = crate::platform::config::settings::settings()
+    let admin_settings: Vec<registry::Entry> = moss_platform::config::settings::settings()
         .into_iter()
         .map(|s| registry::Entry {
             kind: "setting".to_string(),
@@ -1468,7 +1468,7 @@ async fn signin_info(
     external: &crate::accounts::external::Service,
     art: Option<&crate::catalog::signin_art::SigninArt>,
 ) -> SigninInfoBody {
-    use crate::platform::config::SigninArtwork;
+    use moss_platform::config::SigninArtwork;
     let mut artwork = SigninArtwork::Forest;
     let mut posters = None;
     if let (SigninArtwork::Posters, Some(art)) = (signin.artwork(), art) {
@@ -1535,7 +1535,7 @@ async fn signin_poster(
             "no such sign-in image",
         ))
     };
-    if posters.signin.artwork() != crate::platform::config::SigninArtwork::Posters {
+    if posters.signin.artwork() != moss_platform::config::SigninArtwork::Posters {
         return Err(not_found());
     }
     let slot: usize = request
@@ -1594,7 +1594,7 @@ struct Scrape {
     access: Arc<ScrapeAccess>,
 }
 
-async fn tls_status(State(tls): State<Arc<crate::platform::tls::Tls>>) -> Response {
+async fn tls_status(State(tls): State<Arc<moss_platform::tls::Tls>>) -> Response {
     api::write_json(StatusCode::OK, &tls.status())
 }
 
@@ -1614,7 +1614,7 @@ async fn metrics(
     let mut response = Response::new(Body::from(scrape.registry.render()));
     response.headers_mut().insert(
         header::CONTENT_TYPE,
-        HeaderValue::from_static(crate::platform::metrics::CONTENT_TYPE),
+        HeaderValue::from_static(moss_platform::metrics::CONTENT_TYPE),
     );
     Ok(response)
 }
@@ -1792,7 +1792,7 @@ fn dashboard_sources(
     jobs: Option<&Arc<crate::admin::jobsapi::Handler>>,
 ) -> crate::admin::dashboard::Sources {
     use crate::admin::dashboard;
-    use crate::timestamp::Timestamp;
+    use moss_platform::timestamp::Timestamp;
 
     let ping_db = deps.db.clone();
     let ping = Arc::new(move || {
@@ -1867,7 +1867,7 @@ fn dashboard_sources(
         };
         let (events, dropped) = recorder.recent(limit);
         (
-            events.iter().map(crate::platform::tasks::to_raw).collect(),
+            events.iter().map(moss_platform::tasks::to_raw).collect(),
             dropped,
         )
     });
@@ -1907,11 +1907,11 @@ fn dashboard_sources(
             Box::pin(async move {
                 let body =
                     crate::admin::streams::body_of(source, positions, Timestamp::now()).await;
-                Ok(crate::platform::tasks::to_raw(&body))
+                Ok(moss_platform::tasks::to_raw(&body))
             })
                 as dashboard::http::BoxFuture<
                     'static,
-                    std::result::Result<crate::platform::tasks::RawJson, String>,
+                    std::result::Result<moss_platform::tasks::RawJson, String>,
                 >
         }) as dashboard::http::StreamsFn
     });
@@ -2062,6 +2062,8 @@ mod search_tests;
 mod spec_check;
 #[cfg(test)]
 mod spec_check_tests;
+#[cfg(test)]
+mod spec_error_codes_tests;
 
 #[cfg(test)]
 mod tests;

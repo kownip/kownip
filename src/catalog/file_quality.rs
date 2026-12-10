@@ -22,7 +22,7 @@
 use super::history::{self, FileFacts};
 use super::tables::TitleTable;
 use super::*;
-use crate::platform::db::Db;
+use moss_platform::db::Db;
 use moss_release::Quality;
 
 /// How long an import mark waits for the scan before it is dropped.

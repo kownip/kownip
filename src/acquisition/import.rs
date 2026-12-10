@@ -591,7 +591,7 @@ pub struct Importer {
     quality: QualityStore,
     scans: Option<Arc<dyn ScanTrigger>>,
     streams: Option<Arc<dyn StreamFiles>>,
-    marks: Option<crate::platform::db::Db>,
+    marks: Option<moss_platform::db::Db>,
 }
 
 /// A video file found in a download.
@@ -807,7 +807,7 @@ impl Importer {
     /// Leaves an import mark in `db` for each file written, so the scan
     /// takes the file's quality from the release name and writes the
     /// `imported` history (see `catalog::file_quality`).
-    pub fn with_marks(mut self, db: crate::platform::db::Db) -> Importer {
+    pub fn with_marks(mut self, db: moss_platform::db::Db) -> Importer {
         self.marks = Some(db);
         self
     }
@@ -885,8 +885,8 @@ impl Importer {
         release_title: &str,
         grab_id: Option<&str>,
     ) -> Result<bool, ImportError> {
-        use crate::platform::db::Row;
-        let store = |e: crate::platform::db::Error| ImportError::Store(e.to_string());
+        use moss_platform::db::Row;
+        let store = |e: moss_platform::db::Error| ImportError::Store(e.to_string());
         let mut known: Option<Row> = None;
         let mut profile_id: Option<String> = None;
         let mut mark_title: Option<String> = None;

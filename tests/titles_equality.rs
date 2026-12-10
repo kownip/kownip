@@ -26,7 +26,7 @@ use moss::catalog::{
     Store, TitleCursor, TitleFilter, TitleQuery, TitleScope, OWNER_EPISODE, OWNER_SERIES,
     TITLE_SERIES,
 };
-use moss::platform::db::{self, Value};
+use moss_platform::db::{self, Value};
 
 const PERF_DB_ENV: &str = "KOWNIP_TEST_PERF_DB";
 const PERF_PG_ENV: &str = "KOWNIP_TEST_PERF_PG";

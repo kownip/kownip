@@ -18,10 +18,10 @@ use super::title_remove::{remove_title, RemoveError, RemoveOptions, TitleKind};
 use super::*;
 
 type R<T> = std::result::Result<T, Failure>;
-use crate::platform::api::{self, Failure, Level};
-use crate::platform::identity::{self, CurrentUser};
-use crate::schedule::Schedule;
-use crate::timestamp::{Duration, SECOND};
+use moss_platform::api::{self, Failure, Level};
+use moss_platform::identity::{self, CurrentUser};
+use moss_platform::schedule::Schedule;
+use moss_platform::timestamp::{Duration, SECOND};
 
 const MAX_NAME_LEN: usize = 200;
 const MIN_SCAN_INTERVAL_S: i64 = 60;
@@ -815,7 +815,7 @@ pub(crate) async fn delete_catalog_file(
         return removed;
     }
     if let Err(e) = catalog
-        .mark_file_removed(id, crate::timestamp::Timestamp::now())
+        .mark_file_removed(id, moss_platform::timestamp::Timestamp::now())
         .await
     {
         tracing::warn!(file = %id, error = %e, "libraries: cannot mark the deleted file removed");

@@ -16,7 +16,7 @@ use std::fmt;
 
 /// A settings operation that failed inside the server, for example a database
 /// error. The message is Go's wrapped text; an API error is
-/// [`crate::platform::api::Error`] instead.
+/// [`moss_platform::api::Error`] instead.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Error(String);
 

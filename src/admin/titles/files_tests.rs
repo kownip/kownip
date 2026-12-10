@@ -18,8 +18,8 @@ use crate::catalog::{
     Episode, Library, Movie, Season, Series, VideoFile, KIND_MOVIES, KIND_SHOWS, OWNER_EPISODE,
     OWNER_MOVIE, TITLE_MOVIE, TITLE_SERIES,
 };
-use crate::platform::db::dbtest;
-use crate::platform::identity::{with_user, User};
+use moss_platform::db::dbtest;
+use moss_platform::identity::{with_user, User};
 use moss_release::Protocol;
 
 const ADMIN: Option<bool> = Some(true);

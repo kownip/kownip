@@ -14,8 +14,8 @@ use super::poll::GrabEvents;
 use super::requests::RequestStore;
 use super::titles::{Error as SearchError, TitleKind, TitleSearch};
 use crate::catalog::history::{self, TitleRef};
-use crate::platform::background::Background;
-use crate::platform::db::Db;
+use moss_platform::background::Background;
+use moss_platform::db::Db;
 
 /// Grabs whose items are being searched again in this process now, by id,
 /// with how many searches hold each (a failure and a "remove and blocklist"

@@ -39,7 +39,7 @@ async fn tmdb_stub() -> String {
 async fn online_search_policy() {
     let base = tmdb_stub().await;
     let mut env = new_env_with(|cfg| {
-        cfg.tmdb_api_key = crate::platform::secrets::Secret::new("stub-key");
+        cfg.tmdb_api_key = moss_platform::secrets::Secret::new("stub-key");
         cfg.tmdb_base_url = base;
     })
     .await;

@@ -6,8 +6,8 @@ use http::{header, Method};
 
 use super::tests::{test_server_with_oidc, TestServer};
 use crate::accounts::oidc::Provider;
-use crate::platform::config::publicurl::PublicUrl;
-use crate::timestamp::Timestamp;
+use moss_platform::config::publicurl::PublicUrl;
+use moss_platform::timestamp::Timestamp;
 
 const ISSUER: &str = "https://media.example.com";
 
@@ -16,11 +16,11 @@ const ISSUER: &str = "https://media.example.com";
 async fn with_provider() -> (
     TestServer,
     tempfile::TempDir,
-    crate::platform::db::dbtest::TestDb,
+    moss_platform::db::dbtest::TestDb,
 ) {
     let dir = tempfile::tempdir().expect("tempdir");
     let url = PublicUrl::parse(ISSUER).unwrap();
-    let db = crate::platform::db::dbtest::open_test_db().await;
+    let db = moss_platform::db::dbtest::open_test_db().await;
     let provider = Provider::open(db.db().clone(), dir.path(), &url, Arc::new(Timestamp::now))
         .await
         .expect("provider");

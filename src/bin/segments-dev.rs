@@ -10,11 +10,11 @@
 use std::path::Path;
 use std::process::ExitCode;
 
-use moss::platform::db::{self, Db};
 use moss::segments::detect::{self, FileFeatures};
 use moss::segments::introdb::{self, Index};
 use moss::segments::plex::{self, PathMap};
 use moss::segments::{eval, store, Source};
+use moss_platform::db::{self, Db};
 
 const USAGE: &str = "usage:
   segments-dev import-chapters --db DB [--migrate]

@@ -15,9 +15,9 @@ use crate::acquisition::clients::store::Store;
 use crate::acquisition::quality::Store as QualityStore;
 use crate::indexer::{FetchError, Query};
 use crate::mock::http::{ok, FakeHttp, Reply, Seen};
-use crate::platform::db::dbtest;
-use crate::platform::secrets::Secret;
-use crate::timestamp::{Duration, Timestamp, MINUTE, SECOND};
+use moss_platform::db::dbtest;
+use moss_platform::secrets::Secret;
+use moss_platform::timestamp::{Duration, Timestamp, MINUTE, SECOND};
 use moss_release::{Blocked, Profile, Protocol};
 
 const GIB: u64 = 1 << 30;

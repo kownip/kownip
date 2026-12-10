@@ -3,7 +3,7 @@
 use std::sync::{Arc, Mutex};
 
 use super::*;
-use crate::platform::db::dbtest;
+use moss_platform::db::dbtest;
 
 const PASSWORD: &str = "correct horse battery";
 const START: i64 = 1_772_600_767_000;

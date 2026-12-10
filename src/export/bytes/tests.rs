@@ -14,7 +14,7 @@ use super::*;
 use crate::catalog::VideoFile;
 use crate::storage::local::stream_tests::CursorOpener;
 use crate::storage::stream::{Marker, OpenError, Opener, Stream, Unavailable};
-use crate::timestamp::Timestamp;
+use moss_platform::timestamp::Timestamp;
 
 #[test]
 fn ranges_parse() {

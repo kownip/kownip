@@ -15,7 +15,7 @@
 
 use super::*;
 use crate::catalog::tests::store::all_scope;
-use crate::timestamp::Timestamp;
+use moss_platform::timestamp::Timestamp;
 
 /// Go's pre-O30 playable rule: at least one live, probed episode file.
 const GO_HAS_PROBED_FILE: &str = "EXISTS (SELECT 1 FROM episodes e JOIN video_files f ON f.owner_id = e.id WHERE e.series_id = series.id AND f.owner_kind = ? AND f.removed_at IS NULL AND f.probed_at IS NOT NULL)";

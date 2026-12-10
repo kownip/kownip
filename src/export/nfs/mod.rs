@@ -33,15 +33,15 @@ use crate::admin::settings::workdir::LibraryRoots;
 use crate::catalog::Store;
 use crate::export::keys::Keys;
 use crate::export::localmount::{self, MountBackend, Needs, Supervisor, Target};
-use crate::platform::changes::Hook;
-use crate::platform::config::nfs::{DEFAULT_PORT, ENABLED_KEY, MOUNT_KEY_KEY, PATH_KEY, PORT_KEY};
-use crate::platform::config::BoxFuture;
-use crate::platform::config::{Config, Resolved, SettingValue};
-use crate::platform::identity;
-use crate::platform::schedules::{ListenerStatus, Registry};
-use crate::platform::timer::{First, Timer, When};
 use crate::playback::mediabytes::Counter;
 use crate::storage::stream::Opener;
+use moss_platform::changes::Hook;
+use moss_platform::config::nfs::{DEFAULT_PORT, ENABLED_KEY, MOUNT_KEY_KEY, PATH_KEY, PORT_KEY};
+use moss_platform::config::BoxFuture;
+use moss_platform::config::{Config, Resolved, SettingValue};
+use moss_platform::identity;
+use moss_platform::schedules::{ListenerStatus, Registry};
+use moss_platform::timer::{First, Timer, When};
 
 pub use crate::export::fstree::{ids, Shared};
 pub use fs::Fs;
@@ -138,7 +138,7 @@ pub struct Nfs {
     /// stay out of.
     roots: Option<Arc<dyn LibraryRoots>>,
     data_dir: String,
-    background: crate::platform::background::Background,
+    background: moss_platform::background::Background,
 }
 
 impl Nfs {
@@ -153,7 +153,7 @@ impl Nfs {
         counter: Arc<Counter>,
         opener: Option<Arc<dyn Opener>>,
         settings: Settings,
-        background: crate::platform::background::Background,
+        background: moss_platform::background::Background,
     ) -> Nfs {
         let keys = Keys::new(store.db().clone());
         let shared = Arc::new(Shared::new(store, access, counter, opener, &settings.key));
@@ -202,7 +202,7 @@ impl Nfs {
         schedules.register(
             SCHEDULE_ID,
             "NFS export",
-            &crate::schedule::Schedule::Manual,
+            &moss_platform::schedule::Schedule::Manual,
             false,
         );
         schedules.set_listener(SCHEDULE_ID, self.status());
@@ -488,7 +488,7 @@ async fn stop(running: Running) {
     tracing::info!(port = running.port, "nfs: stopped");
 }
 
-impl crate::platform::config::SettingsCheck for Nfs {
+impl moss_platform::config::SettingsCheck for Nfs {
     fn covers(&self, key: &str) -> bool {
         matches!(key, ENABLED_KEY | PORT_KEY | MOUNT_KEY_KEY | PATH_KEY)
     }

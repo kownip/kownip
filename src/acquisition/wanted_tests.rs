@@ -17,10 +17,10 @@ use crate::catalog::{
     OWNER_MOVIE, TITLE_MOVIE, TITLE_SERIES,
 };
 use crate::mock::http::{ok, FakeHttp, Seen};
-use crate::platform::db::dbtest;
-use crate::platform::secrets::Secret;
-use crate::platform::tasks::{JobState, Options, Scheduler, Store as TaskStore};
-use crate::timestamp::{Timestamp, HOUR};
+use moss_platform::db::dbtest;
+use moss_platform::secrets::Secret;
+use moss_platform::tasks::{JobState, Options, Scheduler, Store as TaskStore};
+use moss_platform::timestamp::{Timestamp, HOUR};
 use moss_release::Profile;
 
 const GIB: u64 = 1 << 30;
@@ -693,10 +693,10 @@ async fn an_item_searched_within_a_day_is_skipped() {
     let shows = env.library(KIND_SHOWS, "hd").await;
     let (_, eps) = env.series(&shows, &[(1, 1), (1, 2)]).await;
     let recent = Timestamp::now()
-        .sub(crate::timestamp::Duration(2 * HOUR.0))
+        .sub(moss_platform::timestamp::Duration(2 * HOUR.0))
         .0;
     let old = Timestamp::now()
-        .sub(crate::timestamp::Duration(25 * HOUR.0))
+        .sub(moss_platform::timestamp::Duration(25 * HOUR.0))
         .0;
     for (id, at) in [(&eps["1.1"].id, recent), (&eps["1.2"].id, old)] {
         env.db
@@ -872,7 +872,7 @@ fn redownload(env: &Env) -> super::redownload::Redownload {
         env.db.db().clone(),
         super::requests::RequestStore::new(env.db.db().clone()),
         Arc::clone(&env.search),
-        crate::platform::background::Background::new(),
+        moss_platform::background::Background::new(),
     )
 }
 
@@ -945,7 +945,7 @@ async fn a_research_that_finds_the_release_already_coming_says_so_at_info() {
         .with_ansi(false)
         .with_max_level(tracing::Level::INFO)
         .finish();
-    let guard = crate::platform::testlog::capture(subscriber);
+    let guard = moss_platform::testlog::capture(subscriber);
     redownload(&env).research("old").await;
     drop(guard);
     let text = String::from_utf8(log.0.lock().expect("log").clone()).expect("utf-8");
@@ -966,7 +966,7 @@ async fn a_search_again_is_tracked_background_work() {
     use super::poll::GrabEvents;
     let mut env = env().await;
     let id = failed_grab(&mut env).await;
-    let background = crate::platform::background::Background::new();
+    let background = moss_platform::background::Background::new();
     let r = super::redownload::Redownload::new(
         env.db.db().clone(),
         super::requests::RequestStore::new(env.db.db().clone()),
@@ -1091,7 +1091,9 @@ async fn a_failing_indexer_in_back_off_is_not_asked() {
     let films = env.library(KIND_MOVIES, "hd").await;
     env.movie(&films).await;
     env.list(&["The.Movie.2021.1080p.WEB-DL.H.264-GRP"]);
-    let until = Timestamp::now().add(crate::timestamp::Duration(HOUR.0)).0;
+    let until = Timestamp::now()
+        .add(moss_platform::timestamp::Duration(HOUR.0))
+        .0;
     env.db
         .db()
         .query(
@@ -1566,7 +1568,7 @@ use super::requests::{RequestRecord, RequestStore, Requests};
 
 /// A unique request id (the job state of requests is process-wide).
 fn request_id() -> String {
-    format!("rq-{}", crate::platform::api::requestid::new_id())
+    format!("rq-{}", moss_platform::api::requestid::new_id())
 }
 
 /// Season 1 of "Show" (three aired episodes) in a shows library, linked to
@@ -1593,7 +1595,7 @@ async fn request_env(
     let requests = Requests::from_db(
         env.db.db().clone(),
         Arc::clone(&env.catalog),
-        crate::platform::background::Background::new(),
+        moss_platform::background::Background::new(),
         crate::acquisition::poll::PollWaker::default(),
     );
     (shows, eps, requests)
@@ -1889,7 +1891,7 @@ async fn a_film_request_job_is_named_by_the_film_and_its_year() {
     let requests = Requests::from_db(
         env.db.db().clone(),
         Arc::clone(&env.catalog),
-        crate::platform::background::Background::new(),
+        moss_platform::background::Background::new(),
         crate::acquisition::poll::PollWaker::default(),
     );
     let requests = Arc::new(requests.with_jobs(Arc::clone(&env.scheduler)));
@@ -2173,11 +2175,8 @@ async fn a_season_request_follows_its_episodes_when_the_seasons_split_and_join()
     assert_eq!(
         batch.to_vec(),
         vec![
-            crate::platform::changes::Change::request(
-                request.id.as_str(),
-                request.user_id.as_str()
-            ),
-            crate::platform::changes::Change::request(open[1].2.as_str(), request.user_id.as_str()),
+            moss_platform::changes::Change::request(request.id.as_str(), request.user_id.as_str()),
+            moss_platform::changes::Change::request(open[1].2.as_str(), request.user_id.as_str()),
         ]
     );
 

@@ -370,7 +370,7 @@ async fn series_language_defaults_and_request_precedence() {
 #[tokio::test]
 async fn the_three_preference_reads_are_one_statement() {
     use crate::accounts::preferences::{self, keys};
-    use crate::platform::db::dbtest;
+    use moss_platform::db::dbtest;
 
     let db = dbtest::open_test_db().await;
     let store = Arc::new(preferences::Store::new(db.db().clone(), None));
@@ -422,7 +422,7 @@ async fn the_three_preference_reads_are_one_statement() {
 #[tokio::test]
 async fn merged_read_keeps_the_same_choices() {
     use crate::accounts::preferences::{self, keys};
-    use crate::platform::db::dbtest;
+    use moss_platform::db::dbtest;
 
     let db = dbtest::open_test_db().await;
     let store = Arc::new(preferences::Store::new(db.db().clone(), None));

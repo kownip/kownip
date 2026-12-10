@@ -1,8 +1,8 @@
 //! The Go tests of `internal/accounts/users`, ported.
 
 use super::*;
-use crate::platform::db::dbtest;
-use crate::timestamp::HOUR;
+use moss_platform::db::dbtest;
+use moss_platform::timestamp::HOUR;
 
 const TEST_PASSWORD: &str = "correct horse battery";
 
@@ -688,7 +688,7 @@ async fn counts_and_helpers() {
     let db = dbtest::open_test_db().await;
     let store = Store::new(db.db().clone());
     let mut user = User {
-        id: crate::platform::random::hex(USER_ID_BYTES),
+        id: moss_platform::random::hex(USER_ID_BYTES),
         username: "carol".to_string(),
         display_name: "Carol".to_string(),
         is_admin: true,
@@ -707,7 +707,7 @@ async fn counts_and_helpers() {
     ));
     // A session's last_seen is reported per user.
     let session = AuthSession {
-        id: crate::platform::random::hex(16),
+        id: moss_platform::random::hex(16),
         user_id: user.id.clone(),
         created_at: Timestamp(1_000),
         last_seen_at: Timestamp(2_000),
@@ -829,7 +829,10 @@ async fn update_session() {
         .create_session(&user.id, HOUR)
         .await
         .expect("session");
-    let last_seen = issued.session.created_at.add(crate::timestamp::MINUTE * 5);
+    let last_seen = issued
+        .session
+        .created_at
+        .add(moss_platform::timestamp::MINUTE * 5);
     let expires = issued.session.created_at.add(HOUR * 2);
     service
         .update_session(&issued.session.id, last_seen, expires)
@@ -848,8 +851,8 @@ async fn update_session() {
     service
         .update_session(
             &issued.session.id,
-            last_seen.add(crate::timestamp::MINUTE),
-            expires.add(crate::timestamp::MINUTE),
+            last_seen.add(moss_platform::timestamp::MINUTE),
+            expires.add(moss_platform::timestamp::MINUTE),
         )
         .await
         .expect("update of a revoked session");

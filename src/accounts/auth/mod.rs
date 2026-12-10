@@ -11,9 +11,9 @@ use http::StatusCode;
 use thiserror::Error;
 
 use crate::accounts::users;
-use crate::platform::config;
-use crate::platform::http::OverTls;
-use crate::timestamp::{Duration, Timestamp, MINUTE};
+use moss_platform::config;
+use moss_platform::http::OverTls;
+use moss_platform::timestamp::{Duration, Timestamp, MINUTE};
 
 /// The session cookie the web client carries.
 pub const COOKIE_NAME: &str = "moss_session";
@@ -854,10 +854,10 @@ pub fn no_content() -> Response {
 }
 
 /// A 429 `too_many_attempts` carrying Go's `Retry-After` header.
-pub fn too_many_attempts(retry_after: Duration, message: &str) -> crate::platform::api::Failure {
+pub fn too_many_attempts(retry_after: Duration, message: &str) -> moss_platform::api::Failure {
     let seconds = (retry_after.0 as f64 / 1_000_000_000.0).ceil() as i64;
-    crate::platform::api::Failure::Api(
-        crate::platform::api::error(crate::platform::api::ErrorCode::TooManyAttempts, message)
+    moss_platform::api::Failure::Api(
+        moss_platform::api::error(moss_platform::api::ErrorCode::TooManyAttempts, message)
             .with_retry_after(seconds),
     )
 }

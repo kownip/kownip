@@ -9,11 +9,11 @@ use tokio_util::sync::CancellationToken;
 
 use super::{ChangesProvider, Error, Outcome, Result, Service};
 use crate::catalog::{self, Library};
-use crate::platform::tasks::{
+use moss_platform::schedule::{Schedule, ServerZone};
+use moss_platform::tasks::{
     self, Clock, JobSpec, Kind, NewTask, Priority, Runtime, Scheduler, Task, TaskFailure,
 };
-use crate::schedule::{Schedule, ServerZone};
-use crate::timestamp::{Duration, Timestamp, HOUR, MINUTE, SECOND};
+use moss_platform::timestamp::{Duration, Timestamp, HOUR, MINUTE, SECOND};
 
 /// Called with the time of the next planned pass.
 type PlanHook = Arc<dyn Fn(Timestamp) + Send + Sync>;

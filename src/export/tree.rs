@@ -24,9 +24,9 @@ use std::collections::{HashMap, HashSet};
 
 use crate::acquisition::import::VIDEO_EXTENSIONS;
 use crate::catalog::VideoFile;
-use crate::platform::db::{self, Db};
 use crate::storage::stream::MARKER_EXTENSION;
-use crate::timestamp::Timestamp;
+use moss_platform::db::{self, Db};
+use moss_platform::timestamp::Timestamp;
 
 /// The extension a marker gets when its release name has no video
 /// extension (or it is not known).

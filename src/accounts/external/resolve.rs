@@ -18,9 +18,9 @@ use super::flow::Intent;
 use super::store::{Link, Provider, Store, UnknownUsers};
 use super::{Error, Result, Service};
 use crate::accounts::users::{self, User};
-use crate::platform::db;
-use crate::platform::random;
-use crate::timestamp::Timestamp;
+use moss_platform::db;
+use moss_platform::random;
+use moss_platform::timestamp::Timestamp;
 
 /// The most accounts one provider may have waiting for approval.
 pub const MAX_PENDING: i64 = 50;
@@ -352,7 +352,7 @@ impl Service {
             last_used_at: (!pending).then_some(now),
         };
         Store::insert_link_on(&mut tx, &link).await?;
-        tx.announce(crate::platform::changes::Change::access());
+        tx.announce(moss_platform::changes::Change::access());
         tx.commit().await.map_err(super::store::Error::from)?;
         tracing::info!(
             provider = %provider.id,

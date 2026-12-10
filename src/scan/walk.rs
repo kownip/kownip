@@ -12,10 +12,10 @@ use super::{add_failures, FileError, Owner, Progress, Result as ScanResult, Scan
 use crate::catalog::parse::is_video_file;
 use crate::catalog::{self, Library, VideoFile};
 use crate::metadata::TitleRef;
-use crate::platform::tasks::{self, NewTask, Priority, Runtime, Task, TaskFailure};
 use crate::storage::local::{is_legacy_of, version_of};
 use crate::storage::stream::{self, Marker};
-use crate::timestamp::Timestamp;
+use moss_platform::tasks::{self, NewTask, Priority, Runtime, Task, TaskFailure};
+use moss_platform::timestamp::Timestamp;
 
 /// How many files the walk indexes, stamps and turns into probe tasks at a
 /// time. A variable so tests can shrink it.
@@ -209,7 +209,7 @@ pub(crate) async fn walk(
     scanner
         .store
         .db
-        .announce(vec![crate::platform::changes::Change::scanned(
+        .announce(vec![moss_platform::changes::Change::scanned(
             lib.id.as_str(),
         )]);
     let result = walker.state.result.clone();
@@ -223,7 +223,7 @@ pub(crate) async fn walk(
         dir: String::new(),
     });
     walker.rt.log(
-        crate::platform::tasks::Level::Info,
+        moss_platform::tasks::Level::Info,
         "scan: walk finished",
         vec![
             ("found", walker.state.result.found.into()),
@@ -245,7 +245,7 @@ fn save_checkpoint(rt: &Runtime, state: &WalkState) {
 }
 
 fn new_scan_id() -> String {
-    crate::platform::random::hex(16)
+    moss_platform::random::hex(16)
 }
 
 struct Walker<'a> {

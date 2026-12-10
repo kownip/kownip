@@ -19,7 +19,7 @@ mod tests;
 use std::sync::Arc;
 
 use crate::catalog::Store;
-use crate::timestamp::{Duration, Timestamp};
+use moss_platform::timestamp::{Duration, Timestamp};
 
 pub use probe::{probe_in_background, probe_now};
 pub use tasks::{
@@ -29,7 +29,7 @@ pub use tasks::{
 pub use timer::{LibraryLister, TimedStarter, Timer, DEFAULT_TICK};
 
 /// How long a removed file is kept before the scan deletes its row.
-pub const DEFAULT_PURGE_GRACE: Duration = Duration(30 * 24 * crate::timestamp::HOUR.0);
+pub const DEFAULT_PURGE_GRACE: Duration = Duration(30 * 24 * moss_platform::timestamp::HOUR.0);
 
 /// Caps `Result::failed` so one scan over a broken library cannot produce an
 /// unbounded response.
@@ -74,7 +74,7 @@ impl Scanner {
     pub fn new(
         store: Arc<Store>,
         engine: Arc<dyn crate::vodengine::Engine>,
-        background: crate::platform::background::Background,
+        background: moss_platform::background::Background,
     ) -> Scanner {
         Scanner {
             store,
@@ -275,9 +275,9 @@ pub(crate) fn under_any(rel: &str, prefixes: &[String]) -> bool {
 }
 
 /// The constant a scan job uses for its kind: the queue's minute-based steps.
-pub(crate) const WALK_NO_PROGRESS: Duration = Duration(30 * crate::timestamp::MINUTE.0);
-pub(crate) const PROBE_BACKOFF_FIRST: Duration = crate::timestamp::MINUTE;
-pub(crate) const PROBE_BACKOFF_SECOND: Duration = Duration(10 * crate::timestamp::MINUTE.0);
+pub(crate) const WALK_NO_PROGRESS: Duration = Duration(30 * moss_platform::timestamp::MINUTE.0);
+pub(crate) const PROBE_BACKOFF_FIRST: Duration = moss_platform::timestamp::MINUTE;
+pub(crate) const PROBE_BACKOFF_SECOND: Duration = Duration(10 * moss_platform::timestamp::MINUTE.0);
 
 // The playback start probes a file the scan has not reached yet through the
 // same scanner, as Go's `start.WithProber(a.Scanner, ...)` did.

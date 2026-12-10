@@ -8,9 +8,9 @@ use crate::acquisition::clients::model::ClientSettings;
 use crate::acquisition::clients::store::Store;
 use crate::download::engine_usenet::{client_for, Server};
 use crate::download::usenet_testkit::{release, UNSAMPLED, VIDEO_SEGMENTS};
-use crate::platform::db::dbtest;
-use crate::platform::secrets::Secret;
-use crate::timestamp::Timestamp;
+use moss_platform::db::dbtest;
+use moss_platform::secrets::Secret;
+use moss_platform::timestamp::Timestamp;
 
 fn server(port: u16) -> Server {
     Server {

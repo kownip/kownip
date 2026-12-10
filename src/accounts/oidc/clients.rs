@@ -9,8 +9,8 @@ use base64::Engine as _;
 use subtle::ConstantTimeEq as _;
 
 use crate::accounts::users;
-use crate::platform::db::{self, Db};
-use crate::timestamp::Timestamp;
+use moss_platform::db::{self, Db};
+use moss_platform::timestamp::Timestamp;
 
 /// The most redirect URIs (and the most post-logout URIs) a client has.
 pub const MAX_URIS: usize = 20;
@@ -324,8 +324,8 @@ fn is_loopback(url: &url::Url) -> bool {
 
 /// A new secret: 32 random bytes as base64url without padding.
 fn new_secret(now: Timestamp) -> NewSecret {
-    let secret = URL_SAFE_NO_PAD.encode(crate::platform::random::bytes::<32>());
-    let id = crate::platform::random::hex(16);
+    let secret = URL_SAFE_NO_PAD.encode(moss_platform::random::bytes::<32>());
+    let id = moss_platform::random::hex(16);
     NewSecret {
         info: SecretInfo {
             id,
@@ -424,7 +424,7 @@ impl Clients {
     /// returned here once.
     pub async fn create(&self, input: Input) -> Result<(Client, Option<NewSecret>), ClientError> {
         let n = validate(&input, &self.known_roles().await?)?;
-        let id = crate::platform::random::hex(16);
+        let id = moss_platform::random::hex(16);
         let now = (self.now)();
         let secret = if n.is_public {
             None

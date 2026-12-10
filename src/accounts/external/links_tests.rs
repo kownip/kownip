@@ -5,7 +5,7 @@ use crate::accounts::external::callback::{Kind, Refusal};
 use crate::accounts::external::resolve::Done;
 use crate::accounts::external::store::UnknownUsers;
 use crate::accounts::external::testkit::{kit, Kit, PUBLIC};
-use crate::timestamp::{Timestamp, HOUR};
+use moss_platform::timestamp::{Timestamp, HOUR};
 
 /// A user with a password and an open session: (user id, session id).
 async fn signed_in_user(k: &Kit, name: &str) -> (String, String) {
@@ -200,7 +200,7 @@ async fn an_admin_unlink_ends_the_sessions_the_link_made() {
     assert!(k.users.session_open(&other_way.session.id).await.unwrap());
     assert_eq!(
         ended.try_recv().unwrap(),
-        crate::platform::identity::SessionEnd::Session(through_link.session.id.clone())
+        moss_platform::identity::SessionEnd::Session(through_link.session.id.clone())
     );
 }
 
@@ -254,6 +254,6 @@ async fn deleting_the_provider_ends_the_sessions_its_links_made() {
     assert!(k.users.session_open(&session).await.unwrap());
     assert_eq!(
         ended.try_recv().unwrap(),
-        crate::platform::identity::SessionEnd::Session(through_link.session.id.clone())
+        moss_platform::identity::SessionEnd::Session(through_link.session.id.clone())
     );
 }

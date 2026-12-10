@@ -20,7 +20,7 @@ use crate::accounts::oidc::refresh::RefreshError;
 use crate::accounts::oidc::{tokens, Provider};
 use crate::accounts::signin::SignIn;
 use crate::accounts::{access, users};
-use crate::platform::api::{self, Failure, Level};
+use moss_platform::api::{self, Failure, Level};
 
 /// What the token and userinfo routes need.
 #[derive(Clone)]

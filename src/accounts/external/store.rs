@@ -5,10 +5,10 @@
 
 use std::collections::HashMap;
 
-use crate::platform::db::{self, Db, Row};
-use crate::platform::sealed::{self, SealError};
-use crate::platform::secrets::Secret;
-use crate::timestamp::Timestamp;
+use moss_platform::db::{self, Db, Row};
+use moss_platform::sealed::{self, SealError};
+use moss_platform::secrets::Secret;
+use moss_platform::timestamp::Timestamp;
 
 /// The table whose `secret` column is sealed; also the first part of the
 /// sealing's associated data (`signin_providers/<id>`).
@@ -663,7 +663,7 @@ pub(crate) async fn delete_pending_user_on(tx: &mut db::Tx, user_id: &str) -> Re
     ] {
         tx.execute(tx.query(sql).bind(user_id.to_string())).await?;
     }
-    tx.announce(crate::platform::changes::Change::access());
+    tx.announce(moss_platform::changes::Change::access());
     Ok(true)
 }
 

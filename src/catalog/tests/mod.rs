@@ -33,9 +33,9 @@ use http_body_util::BodyExt as _;
 use tower::ServiceExt as _;
 
 use super::*;
-use crate::platform::api;
-use crate::platform::db::{self, dbtest};
-use crate::timestamp::Timestamp;
+use moss_platform::api;
+use moss_platform::db::{self, dbtest};
+use moss_platform::timestamp::Timestamp;
 
 // --- stores ------------------------------------------------------------
 
@@ -467,7 +467,7 @@ pub(crate) async fn browse_store() -> (Arc<Store>, dbtest::TestDb) {
 
 /// Serves the catalog routes with `access` deciding what a user may see. Go's
 /// `titlesEnv` did the same with `X-User` naming the signed-in user.
-pub(crate) async fn env_with(access: Option<Arc<dyn crate::platform::identity::Access>>) -> Env {
+pub(crate) async fn env_with(access: Option<Arc<dyn moss_platform::identity::Access>>) -> Env {
     let (store, db) = browse_store().await;
     let dir = tempfile::tempdir().expect("tempdir");
     // Nested so `../../outside.jpg` resolves next to the data directory, as in
@@ -508,9 +508,9 @@ pub(crate) fn with_users(router: axum::routing::Router) -> axum::routing::Router
                     .get("X-Admin")
                     .map(|value| value == "1")
                     .unwrap_or(false);
-                crate::platform::identity::with_user(
+                moss_platform::identity::with_user(
                     request.extensions_mut(),
-                    crate::platform::identity::User {
+                    moss_platform::identity::User {
                         id: user.clone(),
                         username: user.clone(),
                         display_name: user,
@@ -518,7 +518,7 @@ pub(crate) fn with_users(router: axum::routing::Router) -> axum::routing::Router
                     },
                 );
                 // It stands in for a session that has just signed in.
-                crate::platform::identity::with_recent_sign_in(request.extensions_mut());
+                moss_platform::identity::with_recent_sign_in(request.extensions_mut());
             }
             let response: Response = next.run(request).await;
             response

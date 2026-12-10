@@ -10,8 +10,8 @@ use tokio_util::sync::CancellationToken;
 
 use super::Scanner;
 use crate::catalog::{self, VideoFile};
-use crate::platform::tasks::{NewTask, Task, TaskFailure};
 use crate::storage::stream::Unavailable;
+use moss_platform::tasks::{NewTask, Task, TaskFailure};
 
 /// A probe task's payload. `path` is for the admin's failed list; the handler
 /// works from the file id and version.
@@ -182,7 +182,7 @@ pub(crate) struct Flights {
     running: Mutex<HashMap<String, Flight>>,
     next: AtomicU64,
     failed: Mutex<HashMap<String, (tokio::time::Instant, ProbeError)>>,
-    background: crate::platform::background::Background,
+    background: moss_platform::background::Background,
     /// Fires whenever a caller joins or leaves a flight or a flight ends, so
     /// a test can wait for that instead of polling.
     #[cfg(test)]
@@ -200,7 +200,7 @@ struct Flight {
 }
 
 impl Flights {
-    pub(crate) fn new(background: crate::platform::background::Background) -> Flights {
+    pub(crate) fn new(background: moss_platform::background::Background) -> Flights {
         Flights {
             running: Mutex::default(),
             next: AtomicU64::default(),
@@ -441,7 +441,7 @@ fn cancelled() -> ProbeError {
 struct Parts {
     store: Arc<catalog::Store>,
     engine: Arc<dyn crate::vodengine::Engine>,
-    now: Arc<dyn Fn() -> crate::timestamp::Timestamp + Send + Sync>,
+    now: Arc<dyn Fn() -> moss_platform::timestamp::Timestamp + Send + Sync>,
 }
 
 impl Parts {

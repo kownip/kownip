@@ -3,7 +3,7 @@
 use http::Method;
 
 use super::tests::{session_cookie, test_server_with, TestResponse, TestServer};
-use crate::platform::config::publicurl::PublicUrl;
+use moss_platform::config::publicurl::PublicUrl;
 
 const ORIGIN: &str = "https://media.example.com";
 

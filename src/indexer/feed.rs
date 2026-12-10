@@ -6,7 +6,7 @@ use roxmltree::{Document, Node, ParsingOptions};
 use thiserror::Error;
 
 use super::{Caps, Category, IndexerRelease, SearchMode};
-use crate::timestamp::Timestamp;
+use moss_platform::timestamp::Timestamp;
 
 /// An answer that could not be read.
 #[derive(Debug, Clone, Error, PartialEq)]

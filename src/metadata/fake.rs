@@ -13,7 +13,7 @@ use crate::catalog::{
     self, Credit, Episode, EpisodeUpdate, Image, Library, Movie, MovieUpdate, Season, Series,
     SeriesUpdate,
 };
-use crate::timestamp::Timestamp;
+use moss_platform::timestamp::Timestamp;
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ProviderData {

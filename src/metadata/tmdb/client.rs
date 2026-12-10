@@ -5,7 +5,7 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use crate::metadata::{Error, PosterResolver, Result};
-use crate::timestamp::{Duration, SECOND};
+use moss_platform::timestamp::{Duration, SECOND};
 
 use super::{
     Client, FALLBACK_IMG_SIZE, MAX_429_RETRIES, MAX_5XX_RETRIES, MAX_BODY, MAX_RETRY_AFTER,

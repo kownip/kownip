@@ -15,11 +15,11 @@ use super::requests::{RequestRecord, RequestStore, Requests, TitleOptions};
 use crate::acquisition::clients::model::{ClientSettings, IndexerSettings};
 use crate::acquisition::clients::store::Store as ClientStore;
 use crate::mock::http::{closed_port, ok, FakeHttp, Seen};
-use crate::platform::api;
-use crate::platform::db::{dbtest, Db};
-use crate::platform::identity::{with_user, User};
-use crate::platform::secrets::Secret;
-use crate::timestamp::Timestamp;
+use moss_platform::api;
+use moss_platform::db::{dbtest, Db};
+use moss_platform::identity::{with_user, User};
+use moss_platform::secrets::Secret;
+use moss_platform::timestamp::Timestamp;
 use moss_release::Protocol;
 
 /// A SABnzbd that downloads `nzo_1` and lists nothing else.
@@ -154,7 +154,7 @@ async fn setup() -> Setup {
     let requests = Arc::new(Requests::from_db(
         d,
         catalog,
-        crate::platform::background::Background::new(),
+        moss_platform::background::Background::new(),
         crate::acquisition::poll::PollWaker::default(),
     ));
     let mut mux = api::Mux::new();

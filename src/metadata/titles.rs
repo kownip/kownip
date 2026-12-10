@@ -7,7 +7,7 @@ use super::{Alias, Error, ImageRef, MovieInfo, Result, SeriesInfo, Service};
 use crate::catalog::{
     TitleAlias, TitleMetadata, IMAGE_BACKDROP, IMAGE_LOGO, IMAGE_POSTER, OWNER_METADATA,
 };
-use crate::timestamp::{Duration, DAY};
+use moss_platform::timestamp::{Duration, DAY};
 
 /// How long moss keeps provider data in `titles_metadata`: TMDB's terms forbid
 /// caching its data for more than 6 months.

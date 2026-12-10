@@ -434,7 +434,7 @@ pub(super) async fn passkeys() -> Report {
         .env
         .app
         .users
-        .create_session(&user.id, crate::timestamp::HOUR)
+        .create_session(&user.id, moss_platform::timestamp::HOUR)
         .await
         .expect("session");
     let token = session.token;
@@ -473,7 +473,7 @@ pub(super) async fn passkeys() -> Report {
         .env
         .app
         .users
-        .create_session(&user.id, crate::timestamp::HOUR)
+        .create_session(&user.id, moss_platform::timestamp::HOUR)
         .await
         .expect("session");
     let db = &g.env.app.db;
@@ -577,7 +577,7 @@ pub(super) async fn passkeys() -> Report {
         204,
     )
     .await;
-    let methods = crate::platform::config::SigninMethods::Passkey;
+    let methods = moss_platform::config::SigninMethods::Passkey;
     g.env.app.signin.set_methods(methods);
     let password = json!({"username": "erin", "password": PASSWORD});
     g.send(post("/api/v1/auth/login").anon().json(password), 403)

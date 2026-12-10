@@ -24,14 +24,14 @@ use serde::Serialize;
 use tokio::sync::Notify;
 
 use crate::admin::settings::workdir::{canonical_dir, contains, resolve_dir, LibraryRoots};
-use crate::platform::changes::Hook;
-use crate::platform::config::{Config, Resolved};
-use crate::platform::db::Db;
-use crate::platform::identity;
-use crate::platform::schedules::{Registry, RunError, RunStatus};
-use crate::platform::tasks::{self, Job, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure};
-use crate::platform::timer::{First, Timer, When};
-use crate::timestamp::HOUR;
+use moss_platform::changes::Hook;
+use moss_platform::config::{Config, Resolved};
+use moss_platform::db::Db;
+use moss_platform::identity;
+use moss_platform::schedules::{Registry, RunError, RunStatus};
+use moss_platform::tasks::{self, Job, JobSpec, Kind, NewTask, Priority, Scheduler, TaskFailure};
+use moss_platform::timer::{First, Timer, When};
+use moss_platform::timestamp::HOUR;
 
 use super::keys::{Credential, Keys};
 use super::tree::Entry;
@@ -43,7 +43,7 @@ pub const KIND: &str = JOB;
 /// The server timer in `GET /api/v1/admin/schedules`.
 pub const SCHEDULE_ID: &str = "export.strm";
 /// The full pass that runs whatever the wakes.
-pub const EVERY: crate::timestamp::Duration = HOUR;
+pub const EVERY: moss_platform::timestamp::Duration = HOUR;
 /// The quiet time after a wake before the job runs.
 pub const DEBOUNCE: std::time::Duration = std::time::Duration::from_secs(5);
 /// The longest a stream of wakes delays the job, so a long scan cannot hold
@@ -757,7 +757,7 @@ impl Export {
     }
 }
 
-impl crate::platform::config::SettingsCheck for Export {
+impl moss_platform::config::SettingsCheck for Export {
     fn covers(&self, key: &str) -> bool {
         key.starts_with(crate::admin::settings::service::EXPORT_PREFIX)
             || key == crate::admin::settings::service::PUBLIC_URL_KEY
@@ -766,7 +766,7 @@ impl crate::platform::config::SettingsCheck for Export {
     fn check<'a>(
         &'a self,
         resolved: &'a [Resolved],
-    ) -> crate::platform::config::BoxFuture<'a, Result<(), (String, String)>> {
+    ) -> moss_platform::config::BoxFuture<'a, Result<(), (String, String)>> {
         Box::pin(async move { Export::check(self, &Settings::of_resolved(resolved)).await })
     }
 }
@@ -860,12 +860,12 @@ pub fn start_timer(
     export: Arc<Export>,
     scheduler: Arc<Scheduler>,
     schedules: Arc<Registry>,
-    background: &crate::platform::background::Background,
+    background: &moss_platform::background::Background,
 ) -> tokio::task::JoinHandle<()> {
     schedules.register(
         SCHEDULE_ID,
         "Write .strm files",
-        &crate::schedule::Schedule::Every(EVERY),
+        &moss_platform::schedule::Schedule::Every(EVERY),
         true,
     );
     export.set_schedules(Arc::clone(&schedules));
@@ -883,13 +883,13 @@ pub fn start_timer(
 }
 
 /// "Run now" for the export: a pass at `requested` for the user.
-fn run_now(export: Arc<Export>, scheduler: Arc<Scheduler>) -> crate::platform::schedules::Runner {
+fn run_now(export: Arc<Export>, scheduler: Arc<Scheduler>) -> moss_platform::schedules::Runner {
     Arc::new(move |user| {
         let (export, scheduler) = (Arc::clone(&export), Arc::clone(&scheduler));
         Box::pin(async move {
             if !export.settings().enabled {
                 return Err(RunError::Off(
-                    crate::platform::api::ErrorCode::ExportOff,
+                    moss_platform::api::ErrorCode::ExportOff,
                     "the .strm export is off; turn on KOWNIP_EXPORT_STRM_ENABLED first".to_string(),
                 ));
             }

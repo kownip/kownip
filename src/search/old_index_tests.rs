@@ -15,8 +15,8 @@ use http_body_util::BodyExt as _;
 use tower::ServiceExt as _;
 
 use super::{Handler, Index};
-use crate::platform::api;
-use crate::platform::db;
+use moss_platform::api;
+use moss_platform::db;
 
 const FIXTURE_DB: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -43,9 +43,9 @@ struct Answer {
 
 /// Puts an administrator into every request.
 async fn as_admin(mut request: Request, next: Next) -> Response {
-    crate::platform::identity::with_user(
+    moss_platform::identity::with_user(
         request.extensions_mut(),
-        crate::platform::identity::User {
+        moss_platform::identity::User {
             id: "admin".to_string(),
             username: "admin".to_string(),
             display_name: "admin".to_string(),
@@ -80,9 +80,9 @@ async fn get(router: axum::routing::Router, path: &'static str) -> Answer {
 fn router(db: &db::Db) -> axum::routing::Router {
     let index = Arc::new(Index::new(db.clone()));
     let store = Arc::new(crate::catalog::Store::new(db.clone()));
-    let settings: Vec<crate::platform::registry::Entry> = crate::accounts::preferences::REGISTRY
+    let settings: Vec<moss_platform::registry::Entry> = crate::accounts::preferences::REGISTRY
         .iter()
-        .map(|s| crate::platform::registry::Entry {
+        .map(|s| moss_platform::registry::Entry {
             kind: "setting".to_string(),
             name: s.name.to_string(),
             label: s.label.to_string(),
@@ -158,6 +158,10 @@ async fn answers_after_an_index_upgrade_match_the_checked_in_file() {
         answers.push(get(router.clone(), path).await);
     }
     let text = serde_json::to_string_pretty(&answers).expect("json");
-    crate::platform::golden::check("search-answers.json", &format!("{text}\n"));
+    moss_platform::golden::check(
+        env!("CARGO_MANIFEST_DIR"),
+        "search-answers.json",
+        &format!("{text}\n"),
+    );
     db.close().await;
 }

@@ -36,12 +36,12 @@ use super::introdb;
 use super::scope::{self, Scope};
 use super::store;
 use super::{content_key, Candidate, Kind, Source};
-use crate::platform::config::Config;
-use crate::platform::db::Db;
-use crate::platform::tasks::{
+use moss_platform::config::Config;
+use moss_platform::db::Db;
+use moss_platform::tasks::{
     self, JobSpec, Kind as TaskKind, NewTask, Priority, Runtime, Scheduler, Task, TaskFailure,
 };
-use crate::timestamp::Timestamp;
+use moss_platform::timestamp::Timestamp;
 
 /// The community job; one at a time, key [`JOB_KEY`].
 pub const JOB_KIND: &str = "segments.community";
@@ -525,7 +525,7 @@ fn mark_final(cands: &mut [Candidate]) {
 
 // --- storage --------------------------------------------------------------
 
-type DbResult<T> = std::result::Result<T, crate::platform::db::Error>;
+type DbResult<T> = std::result::Result<T, moss_platform::db::Error>;
 
 const TARGET_EPISODES: &str = "SELECT vf.id AS file_id, vf.size, vf.duration_ms, vf.library_id, \
      e.series_id AS owner_id, vf.added_at, s.number AS season, e.number AS episode, \
@@ -685,7 +685,7 @@ pub async fn import_introdb_export(
     introdb::verify_sha256(gz, manifest, EXPORT_NAME).map_err(|e| e.to_string())?;
     let rows = introdb::parse_gz(gz).map_err(|e| e.to_string())?;
     let n = rows.len();
-    let err = |e: crate::platform::db::Error| format!("segments: introdb import: {e}");
+    let err = |e: moss_platform::db::Error| format!("segments: introdb import: {e}");
     let files = store::import_introdb(db, &introdb::Index::new(rows))
         .await
         .map_err(err)?;
@@ -715,8 +715,8 @@ pub struct Community {
 
 /// The timer of the community passes: at once, then [`PASS_EVERY`] after
 /// each pass ends.
-pub(crate) fn timer() -> crate::platform::timer::Timer {
-    use crate::platform::timer::{First, Timer, When};
+pub(crate) fn timer() -> moss_platform::timer::Timer {
+    use moss_platform::timer::{First, Timer, When};
     Timer::new(SCHEDULE_ID, When::Every(PASS_EVERY)).first(First::Now)
 }
 
@@ -762,14 +762,14 @@ fn steer(e: LookupError) -> TaskFailure {
     }
 }
 
-fn db_failure(e: crate::platform::db::Error) -> TaskFailure {
+fn db_failure(e: moss_platform::db::Error) -> TaskFailure {
     TaskFailure::plain(format!("segments: community: {e}"))
 }
 
 impl Community {
     /// The tasks a pass at `now` would start.
     pub async fn pass_tasks(&self, now: i64) -> Result<Vec<NewTask>, String> {
-        let err = |e: crate::platform::db::Error| format!("segments: community: {e}");
+        let err = |e: moss_platform::db::Error| format!("segments: community: {e}");
         let mut out = Vec::new();
         if self.sources.introdb {
             let last = sync_state(&self.db, Source::Introdb).await.map_err(err)?;
@@ -839,15 +839,15 @@ impl Community {
     /// cancelled.
     pub fn start_timer(
         self: Arc<Self>,
-        schedules: Arc<crate::platform::schedules::Registry>,
-        background: &crate::platform::background::Background,
+        schedules: Arc<moss_platform::schedules::Registry>,
+        background: &moss_platform::background::Background,
     ) -> tokio::task::JoinHandle<()> {
-        use crate::platform::schedules::RunError;
+        use moss_platform::schedules::RunError;
         schedules.register(
             SCHEDULE_ID,
             "Community intro and credits data",
-            &crate::schedule::Schedule::Every(crate::timestamp::Duration(
-                PASS_EVERY.as_nanos() as i64
+            &moss_platform::schedule::Schedule::Every(moss_platform::timestamp::Duration(
+                PASS_EVERY.as_nanos() as i64,
             )),
             true,
         );

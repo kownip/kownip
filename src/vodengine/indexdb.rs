@@ -11,7 +11,7 @@ use std::sync::Arc;
 
 use thiserror::Error;
 
-use crate::platform::db::{self, Driver};
+use moss_platform::db::{self, Driver};
 
 /// Why the index connection could not be opened.
 #[derive(Debug, Error)]
@@ -200,7 +200,7 @@ mod tests {
         // querying or dropping on a thread inside a runtime used to panic with
         // "Cannot start a runtime from within a runtime". vod's `Database` now
         // keeps create and drop off every runtime (V6).
-        let dsn = std::env::var(crate::platform::db::dbtest::ENV_POSTGRES_DSN).unwrap_or_default();
+        let dsn = std::env::var(moss_platform::db::dbtest::ENV_POSTGRES_DSN).unwrap_or_default();
         if dsn.is_empty() {
             assert!(
                 open("postgres", "postgres://nobody@127.0.0.1:1/none").is_err(),

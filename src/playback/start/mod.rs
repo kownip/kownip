@@ -16,14 +16,14 @@ use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::{self, VideoFile};
-use crate::platform::api::{self, Error, Failure, Level};
-use crate::platform::db::{Db, DbConn, DbRef};
-use crate::platform::identity::{self, CurrentUser};
 use crate::playback::selection::{self, ClientProfile, DefaultsHolder, Preferences};
 use crate::playback::{NextLookup, SkippedEpisode};
 use crate::segments::store::PlaybackSegment;
-use crate::timestamp::{Duration, Timestamp};
 use crate::vodengine::{MediaInfo, Target, TranscodeSpec};
+use moss_platform::api::{self, Error, Failure, Level};
+use moss_platform::db::{Db, DbConn, DbRef};
+use moss_platform::identity::{self, CurrentUser};
+use moss_platform::timestamp::{Duration, Timestamp};
 
 pub use facts::{
     audio_facts, find_track, output_facts, video_facts, AudioFacts, OutputFacts, VideoFacts,
@@ -310,7 +310,7 @@ fn source_unavailable(file_id: &str, why: crate::storage::stream::Unavailable) -
 pub const DEFAULT_PROBE_TIMEOUT: Duration = Duration(30 * 1_000_000_000);
 
 /// How long the scan's probe task may run.
-pub(crate) const PROBE_TIMEOUT: Duration = Duration(5 * crate::timestamp::MINUTE.0);
+pub(crate) const PROBE_TIMEOUT: Duration = Duration(5 * moss_platform::timestamp::MINUTE.0);
 
 /// How long a probe goes on in the background after a start gave up waiting:
 /// as long as the scan's probe task may run.

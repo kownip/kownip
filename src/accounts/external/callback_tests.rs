@@ -345,7 +345,7 @@ async fn token_error_log_is_scrubbed() {
     let k = kit(UnknownUsers::Refuse).await;
     let lines = Lines::default();
     let writer = lines.clone();
-    let _guard = crate::platform::testlog::capture(
+    let _guard = moss_platform::testlog::capture(
         tracing_subscriber::fmt()
             .with_ansi(false)
             .with_max_level(tracing::Level::DEBUG)

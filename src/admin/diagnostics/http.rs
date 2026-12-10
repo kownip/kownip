@@ -13,9 +13,9 @@ use axum::response::Response;
 use http::{header, HeaderValue, StatusCode};
 use serde::Serialize;
 
-use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Level, Query};
-use crate::platform::logs::{self, read};
-use crate::timestamp::Timestamp;
+use moss_platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Level, Query};
+use moss_platform::logs::{self, read};
+use moss_platform::timestamp::Timestamp;
 
 use super::{files, Diagnostics, Report, Target};
 

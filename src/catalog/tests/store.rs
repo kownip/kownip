@@ -1,7 +1,7 @@
 //! `internal/catalog`'s store tests, ported one for one.
 
 use super::*;
-use crate::timestamp::Timestamp;
+use moss_platform::timestamp::Timestamp;
 
 // --- helpers from the Go test files ------------------------------------
 
@@ -337,7 +337,7 @@ async fn removed_file_lifecycle() {
     // in-memory database, so this half runs on a file.
     let work = tempfile::tempdir().expect("temp dir");
     let dsn = work.path().join("moss.db").to_string_lossy().into_owned();
-    let database = crate::platform::db::open_sqlite(&dsn)
+    let database = moss_platform::db::open_sqlite(&dsn)
         .await
         .expect("open database");
     database.migrate().await.expect("migrate");
@@ -2709,7 +2709,7 @@ async fn title_list_plans_use_indexes() {
 async fn stamp_files_500k() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("bench.db");
-    let db = crate::platform::db::open_sqlite(&path.to_string_lossy())
+    let db = moss_platform::db::open_sqlite(&path.to_string_lossy())
         .await
         .expect("open");
     db.migrate().await.expect("migrate");

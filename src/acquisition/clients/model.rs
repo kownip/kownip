@@ -11,8 +11,8 @@ use crate::download::{
     ClientKind, Connection, OnImportFailure, OnUnhealthy, Repair, Verify, DEFAULT_CATEGORY,
 };
 use crate::indexer::{check_base_url, Feed, IndexerKind};
-use crate::platform::api::{self, ErrorCode, Expected, Got, Invalid};
-use crate::platform::secrets::Secret;
+use moss_platform::api::{self, ErrorCode, Expected, Got, Invalid};
+use moss_platform::secrets::Secret;
 
 /// The longest name.
 pub const MAX_NAME: usize = 100;
@@ -51,10 +51,10 @@ impl LimitPeriod {
     pub const KEYS: [&'static str; 2] = ["day", "hour"];
 
     /// The length of the window.
-    pub fn duration(self) -> crate::timestamp::Duration {
+    pub fn duration(self) -> moss_platform::timestamp::Duration {
         match self {
-            LimitPeriod::Day => crate::timestamp::DAY,
-            LimitPeriod::Hour => crate::timestamp::HOUR,
+            LimitPeriod::Day => moss_platform::timestamp::DAY,
+            LimitPeriod::Hour => moss_platform::timestamp::HOUR,
         }
     }
 

@@ -86,7 +86,7 @@ impl Default for EngineOptions {
             // fail the way vod fails a missing source.
             source: Arc::new(MissingSource),
             segment_duration_ms: 0,
-            media_cache_bytes: crate::platform::config::DEFAULT_MEDIA_CACHE_BYTES,
+            media_cache_bytes: moss_platform::config::DEFAULT_MEDIA_CACHE_BYTES,
             index_db: None,
             index_dialect: vod::api::IndexDialect::Sqlite,
             hooks: super::Hooks::default(),

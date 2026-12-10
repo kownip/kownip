@@ -1682,7 +1682,7 @@ fn unused(_: CollectionRef) {}
 
 #[tokio::test]
 async fn wanted_title_gets_its_guide_without_a_library() {
-    use crate::platform::db::dbtest;
+    use moss_platform::db::dbtest;
     let db = dbtest::open_test_db().await;
     let cat = Arc::new(catalog::Store::new(db.db().clone()));
     let info = SeriesInfo {
@@ -1750,7 +1750,7 @@ async fn wanted_title_gets_its_guide_without_a_library() {
 
 #[tokio::test]
 async fn refresh_stores_provider_seasons_the_library_lacks_in_the_guide() {
-    use crate::platform::db::dbtest;
+    use moss_platform::db::dbtest;
     let db = dbtest::open_test_db().await;
     let cat = Arc::new(catalog::Store::new(db.db().clone()));
     let library = catalog::tests::show_library(&cat).await;
@@ -1837,7 +1837,7 @@ fn files_under(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
 
 #[tokio::test]
 async fn guide_still_files_go_with_their_rows() {
-    use crate::platform::db::dbtest;
+    use moss_platform::db::dbtest;
     let server = super::fake::MediaServer::start().await;
     let db = dbtest::open_test_db().await;
     let cat = Arc::new(catalog::Store::new(db.db().clone()));
@@ -1920,7 +1920,7 @@ async fn guide_still_files_go_with_their_rows() {
         super::ServiceConfig {
             data_dir: data_dir.to_string_lossy().into_owned(),
             now: Some(Arc::new(|| {
-                Timestamp(fixed_now().0 + 400 * crate::timestamp::DAY.0)
+                Timestamp(fixed_now().0 + 400 * moss_platform::timestamp::DAY.0)
             })),
             ..super::ServiceConfig::default()
         },
@@ -1928,7 +1928,7 @@ async fn guide_still_files_go_with_their_rows() {
     .expect("service");
     let swept = later
         .sweep_titles(
-            crate::timestamp::Duration(180 * crate::timestamp::DAY.0),
+            moss_platform::timestamp::Duration(180 * moss_platform::timestamp::DAY.0),
             &token(),
         )
         .await
@@ -1968,7 +1968,7 @@ async fn stored_guide(
     tvdb_id: bool,
     provider_ref: &mut Option<Arc<ScriptedProvider>>,
 ) -> Vec<(String, i64, i64, String)> {
-    use crate::platform::db::dbtest;
+    use moss_platform::db::dbtest;
     let db = dbtest::open_test_db().await;
     let cat = Arc::new(catalog::Store::new(db.db().clone()));
     let library = catalog::tests::show_library(&cat).await;
@@ -2139,7 +2139,7 @@ async fn guide_from_the_guide_provider_when_it_splits_the_list() {
 
 #[tokio::test]
 async fn guide_provider_titles_reach_owned_episodes_tmdb_cannot_match() {
-    use crate::platform::db::dbtest;
+    use moss_platform::db::dbtest;
     let db = dbtest::open_test_db().await;
     let cat = Arc::new(catalog::Store::new(db.db().clone()));
     let library = catalog::tests::show_library(&cat).await;
@@ -2272,7 +2272,7 @@ async fn still_downloads_coalesce_and_preserve_last_view() {
     let service = Arc::new(new_svc(Arc::clone(&store), vec![]));
     let fetcher = StillDownloads::new(
         Arc::clone(&service),
-        crate::platform::background::Background::new(),
+        moss_platform::background::Background::new(),
     );
     for _ in 0..5 {
         fetcher.fetch(catalog::OWNER_EPISODE, "episode1");
@@ -2320,13 +2320,13 @@ async fn still_downloads_respect_off_policy() {
     });
     let service = Arc::new(
         new_svc(Arc::clone(&store), vec![]).with_still_policy(Arc::new(
-            crate::platform::live::Live::new(StillPolicy {
+            moss_platform::live::Live::new(StillPolicy {
                 off: true,
                 ..Default::default()
             }),
         )),
     );
-    StillDownloads::new(service, crate::platform::background::Background::new())
+    StillDownloads::new(service, moss_platform::background::Background::new())
         .fetch(catalog::OWNER_EPISODE, "episode1");
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     assert_eq!(server.hits(), 0);
@@ -2341,7 +2341,7 @@ async fn still_downloads_respect_off_policy() {
 #[tokio::test]
 async fn still_cleanup_enforces_size_age_and_off() {
     let store = Arc::new(FakeStore::default());
-    let live = Arc::new(crate::platform::live::Live::new(StillPolicy {
+    let live = Arc::new(moss_platform::live::Live::new(StillPolicy {
         max_bytes: 20,
         ..Default::default()
     }));
@@ -2397,7 +2397,7 @@ async fn still_cleanup_enforces_size_age_and_off() {
             .exists());
     }
     live.store(StillPolicy {
-        max_age: crate::timestamp::Duration((fixed_now().0 - 4) * 1_000_000),
+        max_age: moss_platform::timestamp::Duration((fixed_now().0 - 4) * 1_000_000),
         ..Default::default()
     });
     assert_eq!(service.clean_stills().await.unwrap().evicted, 1);
@@ -2428,8 +2428,8 @@ async fn still_cleanup_enforces_size_age_and_off() {
 async fn still_refresh_respects_retention_policy() {
     let server = super::fake::MediaServer::start().await;
     let store = Arc::new(FakeStore::default());
-    let live = Arc::new(crate::platform::live::Live::new(StillPolicy {
-        max_age: crate::timestamp::Duration(1_000_000_000),
+    let live = Arc::new(moss_platform::live::Live::new(StillPolicy {
+        max_age: moss_platform::timestamp::Duration(1_000_000_000),
         ..Default::default()
     }));
     let service = new_svc(Arc::clone(&store), vec![]).with_still_policy(Arc::clone(&live));
@@ -2507,9 +2507,9 @@ async fn series_refresh_defers_or_disables_stills() {
             ],
         );
         let service = new_svc(Arc::clone(&store), vec![provider(p)]).with_still_policy(Arc::new(
-            crate::platform::live::Live::new(StillPolicy {
+            moss_platform::live::Live::new(StillPolicy {
                 off,
-                max_age: crate::timestamp::Duration(1_000_000_000),
+                max_age: moss_platform::timestamp::Duration(1_000_000_000),
                 ..Default::default()
             }),
         ));
@@ -2586,9 +2586,9 @@ fn rows_service(
     cat: &Arc<catalog::Store>,
     p: ScriptedProvider,
     keep: bool,
-) -> (Service, Arc<crate::platform::live::Live<bool>>) {
+) -> (Service, Arc<moss_platform::live::Live<bool>>) {
     let data_dir = tempfile::tempdir().expect("data dir").keep();
-    let live = Arc::new(crate::platform::live::Live::new(keep));
+    let live = Arc::new(moss_platform::live::Live::new(keep));
     let service = Service::new(
         Arc::clone(cat) as Arc<dyn MetadataStore>,
         vec![provider(p)],
@@ -2603,7 +2603,7 @@ fn rows_service(
     (service, live)
 }
 
-async fn count_rows(db: &crate::platform::db::dbtest::TestDb, sql: &str, arg: &str) -> i64 {
+async fn count_rows(db: &moss_platform::db::dbtest::TestDb, sql: &str, arg: &str) -> i64 {
     db.query(sql)
         .bind(arg)
         .fetch_one(db.db())
@@ -2626,7 +2626,7 @@ async fn episode_rows(cat: &catalog::Store, series_id: &str) -> Vec<(i64, i64, b
 
 #[tokio::test]
 async fn refresh_stores_credits_for_episodes_without_a_file() {
-    use crate::platform::db::dbtest;
+    use moss_platform::db::dbtest;
     let server = super::fake::MediaServer::start().await;
     let db = dbtest::open_test_db().await;
     let cat = Arc::new(catalog::Store::new(db.db().clone()));
@@ -2684,7 +2684,7 @@ async fn refresh_stores_credits_for_episodes_without_a_file() {
 
 #[tokio::test]
 async fn refresh_creates_a_row_for_every_listed_episode() {
-    use crate::platform::db::dbtest;
+    use moss_platform::db::dbtest;
     let server = super::fake::MediaServer::start().await;
     let db = dbtest::open_test_db().await;
     let cat = Arc::new(catalog::Store::new(db.db().clone()));
@@ -2762,7 +2762,7 @@ async fn refresh_creates_a_row_for_every_listed_episode() {
 
 #[tokio::test]
 async fn a_scanned_file_joins_the_listed_episode_row() {
-    use crate::platform::db::dbtest;
+    use moss_platform::db::dbtest;
     let server = super::fake::MediaServer::start().await;
     let db = dbtest::open_test_db().await;
     let cat = Arc::new(catalog::Store::new(db.db().clone()));
@@ -2790,7 +2790,7 @@ async fn a_scanned_file_joins_the_listed_episode_row() {
 
 #[tokio::test]
 async fn a_dropped_episode_goes_without_a_file_and_unmatches_with_one() {
-    use crate::platform::db::dbtest;
+    use moss_platform::db::dbtest;
     let server = super::fake::MediaServer::start().await;
     let db = dbtest::open_test_db().await;
     let cat = Arc::new(catalog::Store::new(db.db().clone()));
@@ -2843,7 +2843,7 @@ async fn a_dropped_episode_goes_without_a_file_and_unmatches_with_one() {
 
 #[tokio::test]
 async fn a_provider_error_deletes_no_row() {
-    use crate::platform::db::dbtest;
+    use moss_platform::db::dbtest;
     let server = super::fake::MediaServer::start().await;
     let db = dbtest::open_test_db().await;
     let cat = Arc::new(catalog::Store::new(db.db().clone()));
@@ -2866,7 +2866,7 @@ async fn a_provider_error_deletes_no_row() {
 
 #[tokio::test]
 async fn off_creates_no_rows_and_switching_to_off_deletes_them() {
-    use crate::platform::db::dbtest;
+    use moss_platform::db::dbtest;
     let server = super::fake::MediaServer::start().await;
     let db = dbtest::open_test_db().await;
     let cat = Arc::new(catalog::Store::new(db.db().clone()));
@@ -2915,7 +2915,7 @@ async fn off_creates_no_rows_and_switching_to_off_deletes_them() {
 
 #[tokio::test]
 async fn a_cached_title_keeps_its_stills_on_the_guide_rows() {
-    use crate::platform::db::dbtest;
+    use moss_platform::db::dbtest;
     let server = super::fake::MediaServer::start().await;
     let db = dbtest::open_test_db().await;
     let cat = Arc::new(catalog::Store::new(db.db().clone()));
@@ -2945,7 +2945,7 @@ async fn a_cached_title_keeps_its_stills_on_the_guide_rows() {
 
 #[tokio::test]
 async fn cache_size_cap_deletes_the_least_recently_used_titles() {
-    use crate::platform::db::dbtest;
+    use moss_platform::db::dbtest;
     let db = dbtest::open_test_db().await;
     let cat = Arc::new(catalog::Store::new(db.db().clone()));
     let data_dir = tempfile::tempdir().expect("data dir").keep();
@@ -3062,10 +3062,10 @@ struct MoveSpy(std::sync::Mutex<Vec<Vec<catalog::EpisodeMove>>>);
 impl catalog::RegroupHook for MoveSpy {
     async fn regrouped(
         &self,
-        _tx: &mut crate::platform::db::Tx,
+        _tx: &mut moss_platform::db::Tx,
         _series_id: &str,
         moves: &[catalog::EpisodeMove],
-    ) -> std::result::Result<(), crate::platform::db::Error> {
+    ) -> std::result::Result<(), moss_platform::db::Error> {
         self.0.lock().unwrap().push(moves.to_vec());
         Ok(())
     }
@@ -3073,7 +3073,7 @@ impl catalog::RegroupHook for MoveSpy {
 
 #[tokio::test]
 async fn switching_the_episode_order_moves_the_rows_and_keeps_them() {
-    use crate::platform::db::dbtest;
+    use moss_platform::db::dbtest;
     let db = dbtest::open_test_db().await;
     let cat = Arc::new(catalog::Store::new(db.db().clone()));
     let library = catalog::tests::show_library(&cat).await;
@@ -3271,7 +3271,7 @@ async fn profile_of(cat: &catalog::Store, person_id: &str) -> Option<catalog::Im
 
 #[tokio::test]
 async fn credits_store_each_photo_once_and_drop_a_cleared_one() {
-    use crate::platform::db::dbtest;
+    use moss_platform::db::dbtest;
     let server = super::fake::MediaServer::start().await;
     let db = dbtest::open_test_db().await;
     let cat = Arc::new(catalog::Store::new(db.db().clone()));
@@ -3365,7 +3365,7 @@ async fn credits_store_each_photo_once_and_drop_a_cleared_one() {
 
 #[tokio::test]
 async fn credit_photos_stop_on_cancel_and_survive_a_failed_download() {
-    use crate::platform::db::dbtest;
+    use moss_platform::db::dbtest;
     let server = super::fake::MediaServer::start().await;
     let db = dbtest::open_test_db().await;
     let cat = Arc::new(catalog::Store::new(db.db().clone()));
@@ -3422,7 +3422,7 @@ async fn credit_photos_stop_on_cancel_and_survive_a_failed_download() {
 
 #[tokio::test]
 async fn series_refresh_stores_series_and_episode_credit_photos() {
-    use crate::platform::db::dbtest;
+    use moss_platform::db::dbtest;
     let server = super::fake::MediaServer::start().await;
     let db = dbtest::open_test_db().await;
     let cat = Arc::new(catalog::Store::new(db.db().clone()));

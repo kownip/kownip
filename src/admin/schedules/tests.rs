@@ -1,10 +1,10 @@
 use std::sync::Mutex;
 
 use super::*;
-use crate::platform::schedules::Runner;
-use crate::schedule::Schedule as Plan;
-use crate::timestamp::{Duration, HOUR};
 use chrono_tz::Tz;
+use moss_platform::schedule::Schedule as Plan;
+use moss_platform::schedules::Runner;
+use moss_platform::timestamp::{Duration, HOUR};
 
 /// A timestamp `n` seconds after the epoch (a `Timestamp` counts milliseconds).
 fn ts(n: i64) -> Timestamp {
@@ -47,7 +47,10 @@ fn the_scan_cadence_boundaries() {
     let due = last.add(HOUR);
     // Before the interval ends: the next run is the end of the interval.
     // Each library is staggered by a fixed offset (under a tenth of the interval).
-    let slot = due.add(crate::schedule::stagger("l1", Duration(HOUR.0 / 10)));
+    let slot = due.add(moss_platform::schedule::stagger(
+        "l1",
+        Duration(HOUR.0 / 10),
+    ));
     let before = Timestamp(due.0 - 1000);
     assert_eq!(scan_schedule(&l, before, Tz::UTC).next_run, Some(slot));
     // Exactly at the end: still that time.

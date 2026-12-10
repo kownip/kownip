@@ -9,8 +9,8 @@ use std::sync::Arc;
 use super::*;
 use crate::admin::settings::workdir::BoxFuture;
 use crate::catalog::{self, Store};
-use crate::platform::db::dbtest::TestDb;
-use crate::timestamp::Timestamp;
+use moss_platform::db::dbtest::TestDb;
+use moss_platform::timestamp::Timestamp;
 use tokio_util::sync::CancellationToken;
 
 /// Library roots from a list a test may change.
@@ -52,7 +52,7 @@ struct Fixture {
 
 impl Fixture {
     async fn new() -> Fixture {
-        let db = crate::platform::db::dbtest::open_test_db().await;
+        let db = moss_platform::db::dbtest::open_test_db().await;
         for (id, username, admin) in [("u-admin", "admin", true), ("u-bob", "bob", false)] {
             db.db()
                 .query(
@@ -460,7 +460,7 @@ async fn the_status_reaches_the_schedules() {
     schedules.register(
         SCHEDULE_ID,
         "Write .strm files",
-        &crate::schedule::Schedule::Every(EVERY),
+        &moss_platform::schedule::Schedule::Every(EVERY),
         true,
     );
     export.set_schedules(Arc::clone(&schedules));

@@ -2,7 +2,7 @@
 //! socket itself is tested over a real listener in `app_tests_events.rs`.
 
 use super::*;
-use crate::platform::changes::Change;
+use moss_platform::changes::Change;
 
 fn change(kind: Kind, ids: &[&str]) -> Frame {
     Frame::Change {

@@ -12,11 +12,11 @@ use serde::{Deserialize, Serialize};
 use super::{invalid_string, signed_in, Deps};
 use crate::accounts::passkeys::{self, Info};
 use crate::accounts::{auth, users};
-use crate::platform::api::{self, Failure, Level};
-use crate::platform::http::client_addr;
-use crate::platform::identity::{self, CurrentUser};
-use crate::platform::ratelimit;
-use crate::timestamp::{Timestamp, MINUTE};
+use moss_platform::api::{self, Failure, Level};
+use moss_platform::http::client_addr;
+use moss_platform::identity::{self, CurrentUser};
+use moss_platform::ratelimit;
+use moss_platform::timestamp::{Timestamp, MINUTE};
 
 /// What the passkey routes need.
 #[derive(Clone)]

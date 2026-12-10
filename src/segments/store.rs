@@ -3,8 +3,8 @@
 
 use std::path::Path;
 
-use crate::platform::db::{Db, DbRef, Error, Row};
-use crate::timestamp::Timestamp;
+use moss_platform::db::{Db, DbRef, Error, Row};
+use moss_platform::timestamp::Timestamp;
 
 use super::introdb::{self, EpisodeKey};
 use super::plex::{self, MossFile, PathMap};
@@ -750,7 +750,7 @@ pub fn check_spans(spans: &[Span], duration_ms: i64) -> std::result::Result<(), 
 
 async fn lock_row(
     db: &Db,
-    tx: &mut crate::platform::db::Tx,
+    tx: &mut moss_platform::db::Tx,
     file_id: &str,
     key: &str,
     kind: Kind,

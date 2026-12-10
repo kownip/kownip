@@ -20,8 +20,8 @@ use subtle::ConstantTimeEq as _;
 
 use super::store::Provider;
 use super::{Error, Result, Service};
-use crate::platform::random;
-use crate::timestamp::{Duration, Timestamp, MINUTE};
+use moss_platform::random;
+use moss_platform::timestamp::{Duration, Timestamp, MINUTE};
 
 /// How long a flow waits for its callback.
 pub const FLOW_TTL: Duration = Duration(10 * MINUTE.0);

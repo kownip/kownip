@@ -10,7 +10,7 @@ use http::Request;
 
 use super::{Client, Config};
 use crate::metadata::GuideProvider;
-use crate::platform::secrets::Secret;
+use moss_platform::secrets::Secret;
 
 /// One request the server saw.
 #[derive(Debug, Clone)]

@@ -11,9 +11,9 @@ use axum::response::Response;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
-use crate::platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Level, Query};
-use crate::platform::identity::CurrentUser;
-use crate::timestamp::Timestamp;
+use moss_platform::api::{self, ErrorCode, Expected, Failure, Got, Invalid, Level, Query};
+use moss_platform::identity::CurrentUser;
+use moss_platform::timestamp::Timestamp;
 
 use super::{Issue, SendBody, Service, Status};
 

@@ -11,7 +11,7 @@ use crate::catalog::{
     self, Credit, Episode, EpisodeUpdate, Image, Library, Movie, MovieUpdate, Season, Series,
     SeriesUpdate, TitleLink, TitleMetadata,
 };
-use crate::timestamp::Timestamp;
+use moss_platform::timestamp::Timestamp;
 
 /// The catalog, as a metadata refresh sees it.
 #[async_trait]

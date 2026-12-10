@@ -37,8 +37,8 @@ use super::flow::{Flow, Intent};
 use super::metadata::Discovered;
 use super::store::Provider;
 use super::Service;
-use crate::platform::secrets::Secret;
-use crate::timestamp::{Duration, Timestamp, SECOND};
+use moss_platform::secrets::Secret;
+use moss_platform::timestamp::{Duration, Timestamp, SECOND};
 
 /// How far a provider's clock may be off.
 pub const LEEWAY: Duration = Duration(60 * SECOND.0);
@@ -182,7 +182,7 @@ fn log_provider_error(provider: &str, error: &str, description: Option<&str>) {
         }
         text.truncate(cut);
     }
-    let text = crate::platform::logs::scrub::scrub(&text);
+    let text = moss_platform::logs::scrub::scrub(&text);
     tracing::warn!(provider, error, description = %text, "sign-in provider answered an error");
 }
 

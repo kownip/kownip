@@ -16,7 +16,7 @@ use super::{lookup_error, no_content, ClientSettings, Handler, CLIENT_TAKEN};
 use crate::acquisition::clients::store::Stored;
 use crate::download::engine_usenet::{self, provider_key};
 use crate::download::{fast_start, ClientKind};
-use crate::platform::api::{self, ErrorCode, Failure};
+use moss_platform::api::{self, ErrorCode, Failure};
 
 /// The store of a client, as the stats route returns it.
 #[derive(Debug, Serialize)]

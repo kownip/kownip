@@ -33,10 +33,10 @@ use crate::acquisition::clients::store::{Error as StoreError, Store as ClientSto
 use crate::download::{
     self, map_path, DownloadItem, ItemStatus, OnImportFailure, RemotePathMapping,
 };
-use crate::platform::schedules::{OneTaskJob, Registry};
-use crate::platform::tasks::{self, Kind, Level, Priority, Scheduler, TaskFailure};
-use crate::platform::timer::{First, Timer, When};
-use crate::timestamp::Timestamp;
+use moss_platform::schedules::{OneTaskJob, Registry};
+use moss_platform::tasks::{self, Kind, Level, Priority, Scheduler, TaskFailure};
+use moss_platform::timer::{First, Timer, When};
+use moss_platform::timestamp::Timestamp;
 
 /// Passes without the grab in its client before it is lost.
 pub const LOST_AFTER: i64 = 3;
@@ -240,12 +240,14 @@ impl Poller {
         self: Arc<Self>,
         scheduler: Arc<Scheduler>,
         schedules: Arc<Registry>,
-        background: &crate::platform::background::Background,
+        background: &moss_platform::background::Background,
     ) -> tokio::task::JoinHandle<()> {
         schedules.register(
             REFRESH.job,
             "Download queue refresh",
-            &crate::schedule::Schedule::Every(crate::timestamp::Duration::from_std(POLL_EVERY)),
+            &moss_platform::schedule::Schedule::Every(
+                moss_platform::timestamp::Duration::from_std(POLL_EVERY),
+            ),
             true,
         );
         schedules.set_runner(REFRESH.job, REFRESH.runner(Arc::clone(&scheduler)));

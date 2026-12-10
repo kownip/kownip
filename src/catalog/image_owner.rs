@@ -15,7 +15,7 @@
 
 use super::tables::TitleTable;
 use super::OWNER_METADATA;
-use crate::platform::db;
+use moss_platform::db;
 
 /// The owner the art of the library row `(owner_kind, row_id)` is stored on:
 /// its metadata row when it has one, else the row itself.

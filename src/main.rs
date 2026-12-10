@@ -4,10 +4,10 @@ use std::sync::Arc;
 
 use moss::admin::dashboard::{Memory, MemoryStats};
 use moss::app::{App, Deps, SHUTDOWN_GRACE};
-use moss::platform::config::{self, Config};
-use moss::platform::logging::Handle;
-use moss::platform::logs;
 use moss::server::listener::Listeners;
+use moss_platform::config::{self, Config};
+use moss_platform::logging::Handle;
+use moss_platform::logs;
 use tokio_util::sync::CancellationToken;
 
 /// The global allocator; its stats feed the dashboard (handoff O20).

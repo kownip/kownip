@@ -10,7 +10,7 @@ use serde_json::Value;
 
 use super::http::Handler;
 use super::*;
-use crate::timestamp::Timestamp;
+use moss_platform::timestamp::Timestamp;
 
 /// 2026-10-29 12:00 UTC.
 fn now() -> Timestamp {

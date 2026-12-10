@@ -17,11 +17,11 @@ use webauthn_rs::prelude::{
 use webauthn_rs_proto::ResidentKeyRequirement;
 
 use super::{auth, users, ways_in};
-use crate::platform::config::publicurl::PublicUrl;
-use crate::platform::db::{self, Db, Row};
-use crate::platform::random;
-use crate::platform::ratelimit::SlidingWindow;
-use crate::timestamp::Timestamp;
+use moss_platform::config::publicurl::PublicUrl;
+use moss_platform::db::{self, Db, Row};
+use moss_platform::random;
+use moss_platform::ratelimit::SlidingWindow;
+use moss_platform::timestamp::Timestamp;
 
 /// The longest passkey name, in characters.
 pub const MAX_NAME_CHARS: usize = 64;

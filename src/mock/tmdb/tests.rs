@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use crate::metadata::tmdb::{Client, Config};
 use crate::metadata::{Provider, Query, SeriesProvider};
-use crate::platform::secrets::Secret;
+use moss_platform::secrets::Secret;
 
 use super::Server;
 

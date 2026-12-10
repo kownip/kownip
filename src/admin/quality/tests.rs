@@ -6,8 +6,8 @@ use tower::ServiceExt as _;
 
 use super::*;
 use crate::acquisition::quality::Store;
-use crate::platform::db::dbtest;
-use crate::platform::identity::{with_user, User};
+use moss_platform::db::dbtest;
+use moss_platform::identity::{with_user, User};
 
 fn router(store: Store) -> axum::Router {
     let mut mux = api::Mux::new();

@@ -2,8 +2,8 @@
 
 use super::*;
 use crate::lounge::room::{Access, Control, SavedMember, StallPolicy};
-use crate::platform::db::dbtest;
-use crate::timestamp::{Duration, SECOND};
+use moss_platform::db::dbtest;
+use moss_platform::timestamp::{Duration, SECOND};
 
 async fn fixture() -> (Store, dbtest::TestDb) {
     let database = dbtest::open_test_db().await;

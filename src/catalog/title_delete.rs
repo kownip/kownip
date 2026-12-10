@@ -3,7 +3,7 @@
 
 use super::tables::{OwnedTable, TitleRowTable, TitleTable};
 use super::*;
-use crate::platform::db;
+use moss_platform::db;
 
 /// What [`Store::delete_series`] or [`Store::delete_movie`] removed.
 #[derive(Debug, Clone, Default)]

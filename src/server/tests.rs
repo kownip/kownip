@@ -12,9 +12,9 @@ use tower::ServiceExt as _;
 use super::*;
 use crate::accounts::access;
 use crate::accounts::{auth, preferences};
-use crate::platform::config;
-use crate::platform::db::dbtest;
-use crate::platform::metrics::Registry;
+use moss_platform::config;
+use moss_platform::db::dbtest;
+use moss_platform::metrics::Registry;
 
 mod spec_gate;
 
@@ -108,7 +108,7 @@ fn spec_config_patch_matches_the_registry() {
         serde_json::from_slice(openapi::json().expect("json")).expect("spec");
     let listed = &spec["components"]["schemas"]["ConfigPatch"]["properties"];
     let mut listed = listed.as_object().expect("properties").clone();
-    for setting in crate::platform::config::settings() {
+    for setting in moss_platform::config::settings() {
         if !setting.writable {
             continue;
         }
@@ -400,11 +400,11 @@ pub(crate) fn from_deps(deps: Deps, users: Arc<users::Service>, db: dbtest::Test
 }
 
 /// A scheduler over `db`, with no kinds: enough for the routes to exist.
-fn test_scheduler(db: crate::platform::db::Db) -> Arc<crate::platform::tasks::Scheduler> {
-    let store = Arc::new(crate::platform::tasks::Store::new(db));
-    Arc::new(crate::platform::tasks::Scheduler::new(
+fn test_scheduler(db: moss_platform::db::Db) -> Arc<moss_platform::tasks::Scheduler> {
+    let store = Arc::new(moss_platform::tasks::Store::new(db));
+    Arc::new(moss_platform::tasks::Scheduler::new(
         store,
-        crate::platform::tasks::Options::default(),
+        moss_platform::tasks::Options::default(),
     ))
 }
 
@@ -478,7 +478,7 @@ pub(crate) async fn test_deps() -> DepsFixture {
     let search = Arc::new(
         crate::search::Handler::new(Arc::clone(&index))
             .with_access(Some(
-                Arc::clone(&access_service) as Arc<dyn crate::platform::identity::Access>
+                Arc::clone(&access_service) as Arc<dyn moss_platform::identity::Access>
             ))
             .with_titles(Arc::clone(&store) as Arc<dyn crate::search::Titles>)
             .with_online(online),
@@ -491,10 +491,10 @@ pub(crate) async fn test_deps() -> DepsFixture {
         },
     ));
     // Step 7: the playback stack, as the app composition (step 8) mounts it.
-    let access_trait: Arc<dyn crate::platform::identity::Access> =
-        Arc::clone(&access_service) as Arc<dyn crate::platform::identity::Access>;
+    let access_trait: Arc<dyn moss_platform::identity::Access> =
+        Arc::clone(&access_service) as Arc<dyn moss_platform::identity::Access>;
     let signer = Arc::new(
-        crate::playback::signedlink::Signer::new(&crate::platform::secrets::Secret::new(
+        crate::playback::signedlink::Signer::new(&moss_platform::secrets::Secret::new(
             "test-signing-key-0123456789",
         ))
         .expect("signer"),
@@ -560,7 +560,7 @@ pub(crate) async fn test_deps() -> DepsFixture {
         crate::export::download::Downloads::new(
             Arc::clone(&store),
             Arc::clone(&signer),
-            Arc::new(|| crate::timestamp::HOUR),
+            Arc::new(|| moss_platform::timestamp::HOUR),
         )
         .with_access(Arc::clone(&access_trait)),
     );
@@ -581,7 +581,7 @@ pub(crate) async fn test_deps() -> DepsFixture {
     let store_for_hardware: Arc<dyn crate::vodengine::Engine> =
         Arc::new(FakeVodEngine) as Arc<dyn crate::vodengine::Engine>;
     let diagnostics = Arc::new(crate::admin::diagnostics::Diagnostics::new(
-        Arc::new(crate::platform::logging::Memory::new()),
+        Arc::new(moss_platform::logging::Memory::new()),
         db.db().clone(),
         "test".to_string(),
         Timestamp::now(),
@@ -609,7 +609,7 @@ pub(crate) async fn test_deps() -> DepsFixture {
             db.db().clone(),
             Arc::new(crate::accounts::signin::SignIn::fixed(None, None)),
             Arc::clone(&users),
-            Arc::new(crate::timestamp::Timestamp::now),
+            Arc::new(moss_platform::timestamp::Timestamp::now),
         )),
         playback: Some(playback),
         progress: Some(progress),
@@ -655,7 +655,7 @@ pub(crate) async fn test_deps() -> DepsFixture {
         metrics_history: Some(Arc::new(crate::admin::metricshistory::Ring::new())),
         fs: true,
         schedules: Some((
-            Arc::new(crate::platform::schedules::Registry::new()),
+            Arc::new(moss_platform::schedules::Registry::new()),
             Arc::clone(&store) as Arc<dyn crate::scan::LibraryLister>,
         )),
         hardware_source: Some(Arc::new(FakeCapabilities(Arc::clone(&store_for_hardware)))
@@ -701,19 +701,19 @@ pub(crate) async fn test_deps() -> DepsFixture {
             Arc::clone(&scheduler_holder),
         ))),
         poll_waker: crate::acquisition::poll::PollWaker::default(),
-        background: crate::platform::background::Background::new(),
+        background: moss_platform::background::Background::new(),
         usenet_health: Some(Arc::new(
             crate::acquisition::usenet_health::UsenetHealth::new(
                 db.db().clone(),
                 Arc::clone(&store),
                 None,
-                &crate::platform::background::Background::new(),
+                &moss_platform::background::Background::new(),
             ),
         )),
         requests: Some(Arc::new(crate::acquisition::requests::Requests::from_db(
             db.db().clone(),
             Arc::clone(&store),
-            crate::platform::background::Background::new(),
+            moss_platform::background::Background::new(),
             crate::acquisition::poll::PollWaker::default(),
         ))),
         issues: Some(Arc::new(crate::admin::issues::Service::new(
@@ -723,13 +723,11 @@ pub(crate) async fn test_deps() -> DepsFixture {
         version: "test".to_string(),
         metrics: Arc::new(Registry::new()),
         tls: Arc::default(),
-        trusted_proxies: Arc::new(
-            crate::platform::http::client_addr::TrustedProxies::from_text(
-                crate::platform::http::client_addr::DEFAULT_TRUSTED_PROXIES,
-            ),
-        ),
-        scrape_access: Arc::new(crate::platform::metrics::scrape::ScrapeAccess::new(
-            crate::platform::secrets::Secret::new(TEST_METRICS_TOKEN),
+        trusted_proxies: Arc::new(moss_platform::http::client_addr::TrustedProxies::from_text(
+            moss_platform::http::client_addr::DEFAULT_TRUSTED_PROXIES,
+        )),
+        scrape_access: Arc::new(moss_platform::metrics::scrape::ScrapeAccess::new(
+            moss_platform::secrets::Secret::new(TEST_METRICS_TOKEN),
         )),
     };
     DepsFixture {
@@ -851,7 +849,7 @@ fn test_server_logging_to(
             db.db().clone(),
             Arc::clone(&signin),
             Arc::clone(&users),
-            Arc::new(crate::timestamp::Timestamp::now),
+            Arc::new(moss_platform::timestamp::Timestamp::now),
         )),
         db: db.db().clone(),
         users: Arc::clone(&users),
@@ -899,18 +897,16 @@ fn test_server_logging_to(
         requests: None,
         usenet_health: None,
         poll_waker: crate::acquisition::poll::PollWaker::default(),
-        background: crate::platform::background::Background::new(),
+        background: moss_platform::background::Background::new(),
         issues: None,
         version: "test".to_string(),
         metrics: Arc::new(Registry::new()),
         tls: Arc::default(),
-        trusted_proxies: Arc::new(
-            crate::platform::http::client_addr::TrustedProxies::from_text(
-                crate::platform::http::client_addr::DEFAULT_TRUSTED_PROXIES,
-            ),
-        ),
-        scrape_access: Arc::new(crate::platform::metrics::scrape::ScrapeAccess::new(
-            crate::platform::secrets::Secret::new(TEST_METRICS_TOKEN),
+        trusted_proxies: Arc::new(moss_platform::http::client_addr::TrustedProxies::from_text(
+            moss_platform::http::client_addr::DEFAULT_TRUSTED_PROXIES,
+        )),
+        scrape_access: Arc::new(moss_platform::metrics::scrape::ScrapeAccess::new(
+            moss_platform::secrets::Secret::new(TEST_METRICS_TOKEN),
         )),
     };
     let _ = access_service;
@@ -2172,8 +2168,8 @@ async fn video_is_mounted_without_its_prefix() {
     let server = from_deps(fixture.deps, Arc::clone(&fixture.users), fixture.db);
     let token = signer.issue(
         "abc",
-        crate::timestamp::HOUR,
-        crate::timestamp::Timestamp::now(),
+        moss_platform::timestamp::HOUR,
+        moss_platform::timestamp::Timestamp::now(),
     );
     let response = server
         .get(&format!("/video/{token}/hls/abc/master.m3u8"), None)
@@ -2196,13 +2192,15 @@ async fn video_requires_a_signed_link() {
     let server = from_deps(fixture.deps, Arc::clone(&fixture.users), fixture.db);
     let valid = signer.issue(
         "abc",
-        crate::timestamp::HOUR,
-        crate::timestamp::Timestamp::now(),
+        moss_platform::timestamp::HOUR,
+        moss_platform::timestamp::Timestamp::now(),
     );
     let expired = signer.issue(
         "abc",
-        crate::timestamp::HOUR,
-        crate::timestamp::Timestamp(crate::timestamp::Timestamp::now().0 - 2 * 3_600_000),
+        moss_platform::timestamp::HOUR,
+        moss_platform::timestamp::Timestamp(
+            moss_platform::timestamp::Timestamp::now().0 - 2 * 3_600_000,
+        ),
     );
     for (name, path, want) in [
         ("no token", "/video/".to_string(), 404),
@@ -2482,7 +2480,7 @@ async fn start_facts_reach_the_registry() {
 
     let fixture = test_deps().await;
     let registry = Arc::clone(&fixture.sessions);
-    let now = crate::timestamp::Timestamp(100_000);
+    let now = moss_platform::timestamp::Timestamp(100_000);
     let sessions = crate::server::playback::StartSessions::new(Arc::clone(&registry));
     sessions
         .open(
@@ -2491,7 +2489,7 @@ async fn start_facts_reach_the_registry() {
                 kind: "movie".to_string(),
                 item_id: "m1".to_string(),
                 mode: "transcode".to_string(),
-                expires_at: now.add(crate::timestamp::HOUR),
+                expires_at: now.add(moss_platform::timestamp::HOUR),
                 protocol: "dash".to_string(),
                 packager: "fmp4".to_string(),
                 duration_ms: 1000,
@@ -2540,7 +2538,7 @@ async fn client_name_flows_to_stream_item() {
 
     let fixture = test_deps().await;
     let registry = Arc::clone(&fixture.sessions);
-    let now = crate::timestamp::Timestamp(100_000);
+    let now = moss_platform::timestamp::Timestamp(100_000);
     let sessions = crate::server::playback::StartSessions::new(Arc::clone(&registry));
     for name in ["Living room TV", ""] {
         sessions
@@ -2550,7 +2548,7 @@ async fn client_name_flows_to_stream_item() {
                     kind: "movie".to_string(),
                     item_id: "m1".to_string(),
                     mode: "remux".to_string(),
-                    expires_at: now.add(crate::timestamp::HOUR),
+                    expires_at: now.add(moss_platform::timestamp::HOUR),
                     client_name: name.to_string(),
                     ..OpenedSession::default()
                 },

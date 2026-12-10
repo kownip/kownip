@@ -8,7 +8,7 @@ use super::health::{cache_key, HitKind, PauseReason};
 use crate::acquisition::clients::store::{Store as IndexerStore, StoredIndexer};
 use crate::acquisition::quality::{Error as QualityError, Store as QualityStore};
 use crate::indexer::{self, Caps, FetchError, IndexerRelease, Query};
-use crate::timestamp::{Duration, Timestamp, MINUTE};
+use moss_platform::timestamp::{Duration, Timestamp, MINUTE};
 use moss_release::{
     decide, rank, Blocked, Context, Decided, Decision, FormatSet, Held, Propers, Protocol, Quality,
     Release, SizeLimits, TermSet,

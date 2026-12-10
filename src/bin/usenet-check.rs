@@ -26,7 +26,7 @@ async fn main() -> ExitCode {
         eprintln!("no database at {}", cmd.db);
         return ExitCode::FAILURE;
     }
-    let db = match moss::platform::db::open_sqlite(&cmd.db).await {
+    let db = match moss_platform::db::open_sqlite(&cmd.db).await {
         Ok(db) => db,
         Err(e) => {
             eprintln!("cannot open the database: {e}");
@@ -38,7 +38,7 @@ async fn main() -> ExitCode {
     let dir = std::path::Path::new(&cmd.db)
         .parent()
         .unwrap_or(std::path::Path::new("."));
-    match moss::platform::sealed::read_key(&moss::platform::sealed::key_path(dir)) {
+    match moss_platform::sealed::read_key(&moss_platform::sealed::key_path(dir)) {
         Ok(Some(key)) => db.set_sealing_key(key),
         Ok(None) => {}
         Err(e) => {

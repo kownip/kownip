@@ -16,7 +16,7 @@ pub mod outbound;
 #[cfg(test)]
 mod tests;
 
-use crate::timestamp::Timestamp;
+use moss_platform::timestamp::Timestamp;
 use moss_release::{Protocol, Release};
 
 pub use client::{fetch_caps, fetch_results, FetchError};
@@ -180,7 +180,7 @@ impl IndexerRelease {
 mod millis {
     use serde::{Deserialize, Deserializer, Serializer};
 
-    use crate::timestamp::Timestamp;
+    use moss_platform::timestamp::Timestamp;
 
     pub fn serialize<S: Serializer>(t: &Option<Timestamp>, s: S) -> Result<S::Ok, S::Error> {
         match t {

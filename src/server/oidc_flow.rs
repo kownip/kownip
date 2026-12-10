@@ -15,8 +15,8 @@ use super::Deps;
 use crate::accounts::oidc::flow::{self, AuthError, CompleteError, Completed, Outcome};
 use crate::accounts::signin::SignIn;
 use crate::accounts::{access, auth, users};
-use crate::platform::api::{self, Failure, Level};
-use crate::platform::identity::sign_in_required;
+use moss_platform::api::{self, Failure, Level};
+use moss_platform::identity::sign_in_required;
 
 /// What the flow routes need.
 #[derive(Clone)]

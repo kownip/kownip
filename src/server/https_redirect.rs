@@ -14,10 +14,10 @@ use http::{header, HeaderValue, StatusCode};
 
 use crate::accounts::signin::SignIn;
 use crate::app::App;
-use crate::platform::http::client_addr::TrustedProxies;
-use crate::platform::http::peer::is_loopback;
-use crate::platform::http::LocalAddr;
-use crate::platform::tls::Certificate;
+use moss_platform::http::client_addr::TrustedProxies;
+use moss_platform::http::peer::is_loopback;
+use moss_platform::http::LocalAddr;
+use moss_platform::tls::Certificate;
 
 /// Where the plain port sends its clients.
 pub(super) struct Redirect {
@@ -144,9 +144,9 @@ pub(super) async fn dav_needs_https(
     if !dav || redirect.is_near(&request) {
         return next.run(request).await;
     }
-    let mut response = crate::platform::api::write_error(
-        crate::platform::api::error(
-            crate::platform::api::ErrorCode::DavNeedsHttps,
+    let mut response = moss_platform::api::write_error(
+        moss_platform::api::error(
+            moss_platform::api::ErrorCode::DavNeedsHttps,
             "Use the https address for WebDAV.",
         )
         .into(),

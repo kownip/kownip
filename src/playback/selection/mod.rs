@@ -8,7 +8,6 @@ pub mod defaults;
 
 use serde::{Deserialize, Serialize};
 
-use crate::platform::languagecode;
 use crate::vodengine::{
     self, AudioTranscodeSpec, Capabilities, MediaInfo, Mode, Packager, Protocol, Target, Track,
     TranscodeSpec, Verdict, MODE_REMUX, MODE_TRANSCODE, PACKAGER_FMP4, PACKAGER_MPEGTS,
@@ -16,6 +15,7 @@ use crate::vodengine::{
     REASON_SUBTITLE_IMAGE_BASED, REASON_TRANSCODE_UNAVAILABLE, TRACK_AUDIO, TRACK_SUBTITLE,
     TRACK_VIDEO,
 };
+use moss_platform::languagecode;
 
 pub use defaults::{Defaults, DefaultsHolder};
 

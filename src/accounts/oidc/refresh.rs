@@ -10,7 +10,7 @@ use base64::Engine as _;
 
 use super::clients::MAX_ACCESS_TTL_S;
 use crate::accounts::users;
-use crate::platform::db::{self, Db, Row};
+use moss_platform::db::{self, Db, Row};
 
 /// How long a rotated token still works, in milliseconds. The window starts at
 /// the first rotation and is never extended.
@@ -103,11 +103,11 @@ fn scan(row: &Row) -> Result<Info, db::Error> {
 }
 
 fn new_token() -> String {
-    URL_SAFE_NO_PAD.encode(crate::platform::random::bytes::<32>())
+    URL_SAFE_NO_PAD.encode(moss_platform::random::bytes::<32>())
 }
 
 fn new_id() -> String {
-    crate::platform::random::hex(16)
+    moss_platform::random::hex(16)
 }
 
 /// How a token row stands at a given time.

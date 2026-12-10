@@ -4,7 +4,7 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use crate::platform::api::{self, Failure};
+use moss_platform::api::{self, Failure};
 
 /// The default cap on the entries of one listing.
 pub const MAX_ENTRIES: usize = 1000;

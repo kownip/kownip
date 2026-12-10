@@ -12,8 +12,8 @@ use serde_json::Value;
 use super::http::{get, parse_query, Handler, StepQuery};
 use super::sampler::Sampler;
 use super::{tick_of, tick_time, CpuSource, Ring, Sample, CAPACITY, INTERVAL};
-use crate::platform::api::{Failure, Query};
-use crate::timestamp::{Duration, Timestamp, HOUR, MINUTE, SECOND};
+use moss_platform::api::{Failure, Query};
+use moss_platform::timestamp::{Duration, Timestamp, HOUR, MINUTE, SECOND};
 
 /// A sample time on the 10 s grid, `n` slots after the epoch's first hour.
 fn at(n: i64) -> Timestamp {
@@ -195,7 +195,7 @@ impl FakeBytes {
     }
 }
 
-impl crate::platform::metrics::ByteCounter for FakeBytes {
+impl moss_platform::metrics::ByteCounter for FakeBytes {
     fn total(&self) -> u64 {
         *self.n.lock().unwrap()
     }
@@ -382,7 +382,7 @@ async fn sampler_stops_when_its_background_is_cancelled() {
         cpu,
         Arc::new(FakeBytes::new(0)),
     ));
-    let background = crate::platform::background::Background::new();
+    let background = moss_platform::background::Background::new();
     let task = sampler.start(&background);
     background.cancel();
     task.await.expect("the sampler ends");

@@ -2,7 +2,7 @@ use serde_json::{json, Value};
 
 use super::*;
 use crate::lounge::room::{NamedUser, Settings, UpNextView};
-use crate::timestamp::Timestamp;
+use moss_platform::timestamp::Timestamp;
 
 fn parse(v: Value) -> ClientMsg {
     ClientMsg::parse(&v.to_string()).unwrap_or_else(|e| panic!("{v}: {e}"))
@@ -580,7 +580,7 @@ fn the_set_settings_example_is_flat() {
 
 #[test]
 fn every_server_example_is_what_moss_sends() {
-    use crate::timestamp::SECOND;
+    use moss_platform::timestamp::SECOND;
     let ex = examples();
     let server = &ex["server"];
 

@@ -14,11 +14,11 @@ use http::StatusCode;
 use serde::Serialize;
 
 use crate::catalog::Library;
-use crate::platform::api::{self, Failure, Level};
-use crate::platform::identity::CurrentUser;
-use crate::platform::schedules::{cadence_of, Registry, RunError, Schedule, Started};
 use crate::scan::LibraryLister;
-use crate::timestamp::Timestamp;
+use moss_platform::api::{self, Failure, Level};
+use moss_platform::identity::CurrentUser;
+use moss_platform::schedules::{cadence_of, Registry, RunError, Schedule, Started};
+use moss_platform::timestamp::Timestamp;
 
 /// The schedule of one library's timed scan, by the scan timer's rule: manual
 /// has no next run; a library never scanned, or past its interval, is due now
@@ -44,7 +44,8 @@ pub fn scan_schedule(lib: &Library, now: Timestamp, tz: chrono_tz::Tz) -> Schedu
         listener: None,
         mount: None,
     };
-    s.next_run = crate::schedule::library_next_run(&schedule, &lib.id, lib.last_scan_at, now, tz);
+    s.next_run =
+        moss_platform::schedule::library_next_run(&schedule, &lib.id, lib.last_scan_at, now, tz);
     if s.next_run.is_none() {
         s.next_run_reason = "Manual scans only".to_string();
     }
@@ -193,7 +194,7 @@ struct RunFailed(String);
 
 /// Checks a schedule text and lists its next runs, without storing anything.
 async fn check(State(h): State<Arc<Handler>>, request: Request) -> Result<Response, Failure> {
-    use crate::schedule::Schedule as Plan;
+    use moss_platform::schedule::Schedule as Plan;
     let body: CheckRequest = api::decode_json(request).await?;
     let plan = Plan::parse(&body.schedule, body.allow_manual)
         .map_err(|message| api::bad_request(api::ErrorCode::InvalidSchedule, message))?;

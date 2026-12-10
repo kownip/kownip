@@ -1,7 +1,7 @@
 //! The blocklist: releases that failed and must not be grabbed again.
 
-use crate::platform::db::{self, Db, Row};
-use crate::timestamp::Timestamp;
+use moss_platform::db::{self, Db, Row};
+use moss_platform::timestamp::Timestamp;
 use moss_release::{Blocked, Protocol};
 
 use super::grab::protocol_key;
