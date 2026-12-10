@@ -1,12 +1,19 @@
 import { afterEach, expect, test, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { cleanup, fireEvent, render as mount, screen, waitFor } from '@testing-library/react'
+import type { ReactElement } from 'react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { SignInLink } from './SignInLink'
 import type { User } from '../api/queries/users'
+import { RecentSignInProvider } from '../api/recentSignIn'
+import { cancelConfirm, confirmItsMe, withRecentSignInCheck } from '../testRecentSignIn'
 
 const json = (status: number, body?: unknown) => new Response(body === undefined ? null : JSON.stringify(body), { status })
 const user = { id: 'u-linus', username: 'linus', display_name: 'Linus' } as User
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
+
+const render = (ui: ReactElement) =>
+  mount(<QueryClientProvider client={new QueryClient()}><RecentSignInProvider>{ui}</RecentSignInProvider></QueryClientProvider>)
 
 function mock(respond: (body: { ttl_minutes: number }) => Response) {
   const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => respond(JSON.parse(String(init?.body))))
@@ -67,4 +74,33 @@ test('a refusal shows a message', async () => {
   render(<SignInLink user={user} />)
   fireEvent.click(screen.getByRole('button', { name: 'Create sign-in link' }))
   expect(await screen.findByRole('alert')).toHaveTextContent('Pick a time from 1 minute to 7 days.')
+})
+
+test('an old sign-in: Confirm it\'s you, then the same request again, and the link shows', async () => {
+  const { fetch, state } = withRecentSignInCheck(async (url) => (url.endsWith('/login-codes') ? made() : json(404, {})),
+    (method, path) => method === 'POST' && path.endsWith('/login-codes'))
+  vi.stubGlobal('fetch', fetch)
+  render(<SignInLink user={user} />)
+  fireEvent.click(screen.getByRole('radio', { name: '24 hours' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Create sign-in link' }))
+  await confirmItsMe()
+  await screen.findByLabelText('One-time link')
+  const sent = fetch.mock.calls.filter(([url]) => url.endsWith('/login-codes')).map(([, init]) => JSON.parse(String(init?.body)))
+  expect(sent).toEqual([{ ttl_minutes: 1440 }, { ttl_minutes: 1440 }])
+  expect(state.guardedCalls).toHaveLength(2)
+})
+
+test('an old sign-in, then Cancel: no link, no error, and the expiry stays', async () => {
+  const { fetch, state } = withRecentSignInCheck(async (url) => (url.endsWith('/login-codes') ? made() : json(404, {})),
+    (method, path) => method === 'POST' && path.endsWith('/login-codes'))
+  vi.stubGlobal('fetch', fetch)
+  render(<SignInLink user={user} />)
+  fireEvent.click(screen.getByRole('radio', { name: '7 days' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Create sign-in link' }))
+  await cancelConfirm()
+  expect(screen.queryByLabelText('One-time link')).toBeNull()
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(screen.getByRole('radio', { name: '7 days' })).toBeChecked()
+  expect(screen.getByRole('button', { name: 'Create sign-in link' })).toBeEnabled()
+  expect(state.guardedCalls).toHaveLength(1)
 })

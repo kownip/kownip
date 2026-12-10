@@ -1,6 +1,7 @@
-import { queryOptions, useQueryClient, useQuery, useMutation } from '@tanstack/react-query'
+import { queryOptions, useQueryClient, useQuery } from '@tanstack/react-query'
 import { api, POLL, pollWhile, serverInfoKeys, type ApiAnswer, type components } from '@kow/shared'
 import { useRefreshInterval } from '../../prefs'
+import { useGuardedMutation } from '../recentSignIn'
 
 /* The server settings, the schedule check and the transcoding hardware. */
 
@@ -54,10 +55,11 @@ export function useTranscodeHardware(enabled = true, watching = false) {
   })
 }
 
-/** Change settings. moss answers with the whole list, which replaces the cache so every row is current. */
+/** Change settings. moss answers with the whole list, which replaces the cache so every row is current. A setting that
+    controls access needs a recent sign-in: the save asks "Confirm it's you". */
 export function usePatchSettings() {
   const queryClient = useQueryClient()
-  return useMutation({
+  return useGuardedMutation({
     mutationFn: patchSettings,
     onSuccess: (settings, patch) => {
       // Most of what the server answers can depend on a setting, so each screen reads its answers again when it opens.

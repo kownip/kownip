@@ -26,6 +26,19 @@ export function useServerInfo() {
   return useQuery(serverInfoQuery())
 }
 
+/** How the signed-in person can confirm it is them, for `ConfirmItsYou`. Null until it is known. moss is asked only
+    while `enabled`. When the server offers no passkeys, or does not answer, the answer is the password: moss then says
+    if it refuses one. */
+export function useConfirmMethods(enabled: boolean): { hasPassword: boolean; hasPasskey: boolean } | null {
+  const info = useServerInfo()
+  const on = passkeysOn(info.data) === true
+  const mine = useQuery({ queryKey: ['me', 'passkeys'], queryFn: listMyPasskeys, enabled: enabled && on, staleTime: 0 })
+  if (info.isPending) return null
+  if (!on || mine.isError) return { hasPassword: true, hasPasskey: false }
+  if (!mine.data) return null
+  return { hasPassword: mine.data.has_password, hasPasskey: mine.data.items.length > 0 }
+}
+
 export const startPasskeySignIn = () => api.post('/api/v1/auth/passkey/start')
 export const finishPasskeySignIn = (ceremony_id: string, credential: CredentialJson) =>
   api.post('/api/v1/auth/passkey/finish', { body: { ceremony_id, credential } })
@@ -60,7 +73,7 @@ async function passkeyAssertion(
   return { ceremony_id: ceremony.ceremony_id, credential: result.credential }
 }
 
-/** True when moss refused because the session's last sign-in is too old (adding a passkey needs a recent one). */
+/** True when moss refused because the session's last sign-in is too old (`recent_sign_in_required`). */
 export const needsRecentSignIn = (err: unknown) => err instanceof ApiError && err.code === 'recent_sign_in_required'
 
 /** Confirms who the signed-in person is with their password. The session stays; it counts as freshly signed in. */

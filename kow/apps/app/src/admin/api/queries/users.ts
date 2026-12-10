@@ -2,11 +2,12 @@
    roles and access separately, so `loadDirectory` joins them into the shape the Users page draws: each user
    with their role ids and the libraries granted to them directly. That costs one request per user and per
    library on every refresh, which suits a home server; a server-side join is requested in MOSS-REQUESTS.md. */
-import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { api, listLibraries, useAuth, type ApiBody, type components } from '@kow/shared'
 import { markOld } from '../../../changed'
 import { oidcKeys } from './oidc'
 import { accessKeyKeys } from './otherApps'
+import { useGuardedMutation } from '../recentSignIn'
 
 /** Keys of the directory (users with their roles and access) and of the plain user list. One edit marks both old. */
 export const userKeys = { directory: ['directory'] as const, all: ['users'] as const, list: ['users', 'list'] as const }
@@ -105,15 +106,16 @@ export const useRoles = () => useDirectory((d) => d.roles)
     waste. */
 export const useUserList = () => useQuery({ queryKey: userKeys.list, queryFn: allUsers })
 
+/* Creating a user, and some edits (see the spec of updateUser), need a recent sign-in: they ask "Confirm it's you". */
 export function useCreateUser() {
   const client = useQueryClient()
   // Settled, not success: the user may exist even when the role step failed.
-  return useMutation({ mutationFn: createUser, onSettled: () => invalidate(client) })
+  return useGuardedMutation({ mutationFn: createUser, onSettled: () => invalidate(client) })
 }
 
 export function useUpdateUser() {
   const client = useQueryClient()
-  return useMutation({
+  return useGuardedMutation({
     mutationFn: ({ id, patch }: { id: string; patch: UserPatch }) => updateUser(id, patch),
     onSettled: () => invalidate(client),
   })
@@ -121,9 +123,13 @@ export function useUpdateUser() {
 
 export type LoginCode = components['schemas']['LoginCode']
 
-/** A one-time sign-in code for `id`. It is shown once; creating one cancels the user's earlier unused codes. */
-export const createLoginCode = (id: string, ttl_minutes: number) =>
-  api.post('/api/v1/admin/users/{id}/login-codes', { path: { id }, body: { ttl_minutes } })
+/** A one-time sign-in code for a user. It is shown once; creating one cancels the user's earlier unused codes. It
+    needs a recent sign-in. */
+export const useCreateLoginCode = () =>
+  useGuardedMutation({
+    mutationFn: ({ id, ttl_minutes }: { id: string; ttl_minutes: number }) =>
+      api.post('/api/v1/admin/users/{id}/login-codes', { path: { id }, body: { ttl_minutes } }),
+  })
 
 /** The link to hand over. The portal and the app share one page and one hash router, so the link keeps this page's
     address, whatever folder it is served from, and changes only the route. */
