@@ -70,7 +70,7 @@ struct FileBody<'a> {
 /// Scores file names under one quality profile.
 struct Scorer {
     profile: Option<crate::release::Profile>,
-    formats: Vec<crate::admin::quality::store::StoredFormat>,
+    formats: Vec<crate::acquisition::quality::StoredFormat>,
 }
 
 impl Scorer {

@@ -215,7 +215,7 @@ impl Env {
             "scores": scores,
         }))
         .unwrap();
-        crate::admin::quality::store::Store::new(self.db.db().clone())
+        crate::acquisition::quality::Store::new(self.db.db().clone())
             .create_profile(id, &profile, Timestamp::now())
             .await
             .unwrap();
@@ -227,7 +227,7 @@ impl Env {
             "conditions": [{"type": "group", "pattern": group}],
         }))
         .unwrap();
-        crate::admin::quality::store::Store::new(self.db.db().clone())
+        crate::acquisition::quality::Store::new(self.db.db().clone())
             .create_format(id, &format, Timestamp::now())
             .await
             .unwrap();

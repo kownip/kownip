@@ -11,8 +11,8 @@ use axum::response::Response;
 use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
-use super::store::StoredFormat;
 use super::{lookup_error, map_error, no_content, Handler};
+use crate::acquisition::quality::StoredFormat;
 use crate::platform::api::{self, Failure};
 use crate::release::{parse, Candidate, Compiled, CustomFormat, FormatSet, ReleaseType};
 use crate::timestamp::Timestamp;

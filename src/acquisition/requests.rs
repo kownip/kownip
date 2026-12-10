@@ -27,7 +27,7 @@ use super::import::{Libraries, LibraryInfo, Target, TargetEpisode};
 use super::poll::GrabEvents;
 use super::search::{SearchInput, Searcher};
 use super::titles::{JobResult, OutcomeKind, RequestScope, RequestTarget, TitleKind, TitleSearch};
-use crate::admin::quality::store::Store as QualityStore;
+use crate::acquisition::quality::Store as QualityStore;
 use crate::catalog::tables::TitleTable;
 use crate::indexer::Query;
 use crate::platform::changes::Change;

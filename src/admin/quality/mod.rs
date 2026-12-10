@@ -12,7 +12,6 @@
 //! - Custom formats and the release test route: see [`formats`].
 
 mod formats;
-pub mod store;
 
 use std::sync::Arc;
 
@@ -21,7 +20,7 @@ use axum::response::Response;
 use http::StatusCode;
 use serde::Serialize;
 
-use self::store::{Error, Store, StoredProfile};
+use crate::acquisition::quality::{Error, Store, StoredProfile};
 use crate::platform::api::{self, Failure, Level};
 use crate::release::{Profile, Quality, SizeLimits};
 use crate::timestamp::Timestamp;

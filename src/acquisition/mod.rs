@@ -33,6 +33,7 @@ pub mod health;
 pub mod http;
 pub mod import;
 pub mod poll;
+pub mod quality;
 pub mod redownload;
 pub mod requests;
 pub mod search;

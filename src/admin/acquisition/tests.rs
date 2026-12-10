@@ -16,7 +16,7 @@ fn router(db: &crate::platform::db::Db) -> axum::Router {
     let mut mux = api::Mux::new();
     Handler::new(
         Store::new(db.clone()),
-        crate::admin::quality::store::Store::new(db.clone()),
+        crate::acquisition::quality::Store::new(db.clone()),
         crate::acquisition::poll::PollWaker::default(),
     )
     .routes(&mut mux);
@@ -945,7 +945,7 @@ async fn a_release_search_shows_every_release_with_its_verdict() {
         "formats": {"min": 0, "cutoff": 0, "min_upgrade": 1},
     }))
     .unwrap();
-    crate::admin::quality::store::Store::new(db.db().clone())
+    crate::acquisition::quality::Store::new(db.db().clone())
         .create_profile("p1", &profile, Timestamp::now())
         .await
         .unwrap();
@@ -1072,7 +1072,7 @@ async fn the_same_release_from_two_indexers_is_listed_twice() {
         "formats": {"min": 0, "cutoff": 0, "min_upgrade": 1},
     }))
     .unwrap();
-    crate::admin::quality::store::Store::new(db.db().clone())
+    crate::acquisition::quality::Store::new(db.db().clone())
         .create_profile("p1", &profile, Timestamp::now())
         .await
         .unwrap();
@@ -1748,7 +1748,7 @@ async fn deleting_a_grab_tells_the_listeners_whether_it_was_blocked() {
     let mut mux = api::Mux::new();
     Handler::new(
         Store::new(db.db().clone()),
-        crate::admin::quality::store::Store::new(db.db().clone()),
+        crate::acquisition::quality::Store::new(db.db().clone()),
         crate::acquisition::poll::PollWaker::default(),
     )
     .with_events(events.clone())
@@ -2045,7 +2045,7 @@ async fn a_library_default_profile_is_kept() {
         "formats": {"min": 0, "cutoff": 0, "min_upgrade": 1},
     }))
     .unwrap();
-    crate::admin::quality::store::Store::new(db.db().clone())
+    crate::acquisition::quality::Store::new(db.db().clone())
         .create_profile("p1", &profile, Timestamp::now())
         .await
         .unwrap();
@@ -2774,7 +2774,7 @@ async fn a_found_release_lists_its_languages_and_custom_formats() {
     })
     .await;
     let (app, db) = app().await;
-    let quality = crate::admin::quality::store::Store::new(db.db().clone());
+    let quality = crate::acquisition::quality::Store::new(db.db().clone());
     let format = |name: &str, pattern: &str| -> crate::release::CustomFormat {
         serde_json::from_value(json!({
             "name": name,

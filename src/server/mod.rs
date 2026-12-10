@@ -503,13 +503,13 @@ impl Server {
         if deps.fs {
             crate::admin::fs::http::Handler::new().routes(&mut mux);
         }
-        crate::admin::quality::Handler::new(crate::admin::quality::store::Store::new(
+        crate::admin::quality::Handler::new(crate::acquisition::quality::Store::new(
             deps.db.clone(),
         ))
         .routes(&mut mux);
         let mut acquisition = crate::admin::acquisition::Handler::new(
             crate::acquisition::clients::store::Store::new(deps.db.clone()),
-            crate::admin::quality::store::Store::new(deps.db.clone()),
+            crate::acquisition::quality::Store::new(deps.db.clone()),
             deps.poll_waker.clone(),
         );
         if let Some(scheduler) = deps.scheduler.clone() {
@@ -585,7 +585,7 @@ impl Server {
         if let Some(catalog) = deps.catalog.clone() {
             crate::admin::naming::Handler::new(
                 crate::admin::naming::store::Store::new(deps.db.clone()),
-                crate::admin::quality::store::Store::new(deps.db.clone()),
+                crate::acquisition::quality::Store::new(deps.db.clone()),
                 catalog,
             )
             .with_busy(deps.libraries_busy.clone())

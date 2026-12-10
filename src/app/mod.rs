@@ -1162,7 +1162,7 @@ impl App {
             let importer = import::Importer::new(
                 Arc::clone(&store) as Arc<dyn import::Libraries>,
                 crate::admin::naming::store::Store::new(database.clone()),
-                crate::admin::quality::store::Store::new(database.clone()),
+                crate::acquisition::quality::Store::new(database.clone()),
                 Some(Arc::clone(&scans) as Arc<dyn import::ScanTrigger>),
             )
             .with_streams(Arc::new(crate::acquisition::streams::EngineStreams))

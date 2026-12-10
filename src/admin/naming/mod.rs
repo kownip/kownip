@@ -53,7 +53,7 @@ struct StoredPlan {
 /// Serves the naming routes.
 pub struct Handler {
     store: Store,
-    quality: crate::admin::quality::store::Store,
+    quality: crate::acquisition::quality::Store,
     catalog: Arc<Catalog>,
     busy: Option<Arc<dyn Busy>>,
     invalidator: Option<Arc<dyn Invalidator>>,
@@ -64,7 +64,7 @@ impl Handler {
     /// A handler reading the library from `catalog`.
     pub fn new(
         store: Store,
-        quality: crate::admin::quality::store::Store,
+        quality: crate::acquisition::quality::Store,
         catalog: Arc<Catalog>,
     ) -> Handler {
         Handler {

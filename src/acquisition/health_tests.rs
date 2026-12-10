@@ -12,7 +12,7 @@ use super::health::{backoff, Health, HitKind, PauseReason, BACKOFF_MINUTES, LIMI
 use super::search::{SearchInput, Searcher, SkipReason};
 use crate::acquisition::clients::model::{ClientSettings, IndexerSettings, LimitPeriod};
 use crate::acquisition::clients::store::Store;
-use crate::admin::quality::store::Store as QualityStore;
+use crate::acquisition::quality::Store as QualityStore;
 use crate::indexer::{FetchError, Query};
 use crate::mock::http::{ok, FakeHttp, Reply, Seen};
 use crate::platform::db::dbtest;

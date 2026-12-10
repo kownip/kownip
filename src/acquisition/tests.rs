@@ -7,7 +7,7 @@ use serde_json::json;
 use super::search::*;
 use crate::acquisition::clients::model::IndexerSettings;
 use crate::acquisition::clients::store::Store as IndexerStore;
-use crate::admin::quality::store::Store as QualityStore;
+use crate::acquisition::quality::Store as QualityStore;
 use crate::indexer::Query;
 use crate::mock::http::{closed_port, ok, FakeHttp, Seen};
 use crate::platform::db::dbtest;

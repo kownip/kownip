@@ -201,7 +201,7 @@ fn dates_now() -> Dates {
 /// Serves the title management routes.
 pub struct Handler {
     store: Store,
-    quality: crate::admin::quality::store::Store,
+    quality: crate::acquisition::quality::Store,
     defaults: crate::acquisition::clients::store::Store,
     grabs: crate::acquisition::grab::GrabStore,
     blocklist: crate::acquisition::blocklist::Blocklist,
@@ -221,7 +221,7 @@ impl Handler {
     pub fn new(store: Store) -> Handler {
         let db = store.db().clone();
         Handler {
-            quality: crate::admin::quality::store::Store::new(db.clone()),
+            quality: crate::acquisition::quality::Store::new(db.clone()),
             defaults: crate::acquisition::clients::store::Store::new(db.clone()),
             grabs: crate::acquisition::grab::GrabStore::new(db.clone()),
             blocklist: crate::acquisition::blocklist::Blocklist::new(db),

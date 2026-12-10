@@ -43,7 +43,7 @@ async fn env() -> Env {
     let mut mux = api::Mux::new();
     Handler::new(
         Store::new(db.db().clone()),
-        crate::admin::quality::store::Store::new(db.db().clone()),
+        crate::acquisition::quality::Store::new(db.db().clone()),
         crate::acquisition::poll::PollWaker::default(),
     )
     .routes(&mut mux);

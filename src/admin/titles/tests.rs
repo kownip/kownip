@@ -250,7 +250,7 @@ async fn create_profile(db: &dbtest::TestDb, id: &str) {
         "formats": {"min": 0, "cutoff": 0, "min_upgrade": 1},
     }))
     .unwrap();
-    crate::admin::quality::store::Store::new(db.db().clone())
+    crate::acquisition::quality::Store::new(db.db().clone())
         .create_profile(id, &profile, Timestamp::now())
         .await
         .unwrap();

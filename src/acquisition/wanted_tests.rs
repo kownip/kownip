@@ -11,7 +11,7 @@ use super::wanted::{
 };
 use crate::acquisition::clients::model::{ClientSettings, IndexerSettings};
 use crate::acquisition::clients::store::Store as AcqStore;
-use crate::admin::quality::store::Store as QualityStore;
+use crate::acquisition::quality::Store as QualityStore;
 use crate::catalog::{
     Episode, Library, Movie, Season, Series, VideoFile, KIND_MOVIES, KIND_SHOWS, OWNER_EPISODE,
     OWNER_MOVIE, TITLE_MOVIE, TITLE_SERIES,

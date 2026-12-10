@@ -13,8 +13,8 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::acquisition::quality::Store as QualityStore;
 use crate::admin::naming::store::Store as NamingStore;
-use crate::admin::quality::store::Store as QualityStore;
 use crate::naming::{EpisodeInfo, FileInfo, Limits, MovieInfo, QualityName, SeriesInfo};
 use crate::release::{parse, Episodes, Protocol};
 
@@ -957,7 +957,7 @@ impl Importer {
         if let Some(id) = &profile_id {
             match self.quality.get_profile(id).await {
                 Ok(p) => profile = Some(p.profile),
-                Err(crate::admin::quality::store::Error::NotFound) => {}
+                Err(crate::acquisition::quality::Error::NotFound) => {}
                 Err(e) => return Err(ImportError::Store(e.to_string())),
             }
         }

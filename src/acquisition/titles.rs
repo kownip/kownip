@@ -29,7 +29,7 @@ use super::grab::{GrabError, GrabRecord, GrabRequest, Grabber};
 use super::import::{Target, TargetEpisode};
 use super::search::{Error as SearchError, Found, Outcome, SearchInput, Searcher};
 use crate::acquisition::clients::store::Store as AcquisitionStore;
-use crate::admin::quality::store::{Error as QualityError, Store as QualityStore};
+use crate::acquisition::quality::{Error as QualityError, Store as QualityStore};
 use crate::catalog::tables::TitleTable;
 use crate::catalog::{OWNER_EPISODE, OWNER_MOVIE, TITLE_MOVIE, TITLE_SERIES};
 use crate::indexer::Query;

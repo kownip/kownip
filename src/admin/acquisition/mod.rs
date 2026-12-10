@@ -342,7 +342,7 @@ impl Handler {
     /// in `quality`.
     pub fn new(
         store: Store,
-        quality: crate::admin::quality::store::Store,
+        quality: crate::acquisition::quality::Store,
         waker: crate::acquisition::poll::PollWaker,
     ) -> Handler {
         let indexer_http = indexer::Outbound::new();

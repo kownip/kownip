@@ -77,7 +77,7 @@ async fn env() -> Env {
     let mut mux = api::Mux::new();
     crate::admin::acquisition::Handler::new(
         ClientStore::new(db.db().clone()),
-        crate::admin::quality::store::Store::new(db.db().clone()),
+        crate::acquisition::quality::Store::new(db.db().clone()),
         crate::acquisition::poll::PollWaker::default(),
     )
     .with_scheduler(scheduler)

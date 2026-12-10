@@ -6,7 +6,7 @@ use thiserror::Error;
 
 use super::health::{cache_key, HitKind, PauseReason};
 use crate::acquisition::clients::store::{Store as IndexerStore, StoredIndexer};
-use crate::admin::quality::store::{Error as QualityError, Store as QualityStore};
+use crate::acquisition::quality::{Error as QualityError, Store as QualityStore};
 use crate::indexer::{self, Caps, FetchError, IndexerRelease, Query};
 use crate::release::{
     decide, rank, Blocked, Context, Decided, Decision, FormatSet, Held, Propers, Protocol, Quality,
@@ -463,8 +463,8 @@ pub enum Recent {
 
 /// What judging needs, loaded once per search.
 struct Rules {
-    stored: crate::admin::quality::store::StoredProfile,
-    formats: Vec<crate::admin::quality::store::StoredFormat>,
+    stored: crate::acquisition::quality::StoredProfile,
+    formats: Vec<crate::acquisition::quality::StoredFormat>,
     limits: Vec<(Quality, SizeLimits)>,
     blocked: Vec<Blocked>,
 }
