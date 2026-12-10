@@ -37,16 +37,21 @@
 # an item: a workspace path (`crate::..`, `moss_x::..`), a module, or a bare
 # name that is not an item, an import, a generic parameter or a std name.
 # Types a macro defines under a literal name count as items of the module
-# that holds the macro. Items in const and static initializers are walked
+# that holds the macro call (see below for macro_rules! bodies). Items in const and static initializers are walked
 # like fn bodies. Trait impls in `macro_rules!` bodies and in macro calls are
 # not resolved: one whose method calls a method of its own name fails, the
 # others are listed on stderr as not checked. A qualified call through a
 # trait path into the workspace that does not resolve is an error; through a
 # trait outside the workspace, or a bare name that cannot be placed, it is
-# listed on stderr.
+# listed on stderr; through a path that resolves to a module, it is an error.
 #
-# Types from outside the workspace (std, vod, ..) and blanket impls over a
-# generic parameter are skipped: their inherent methods are not in the tree.
+# Types from outside the workspace (std, vod, ..) are listed on stderr as not
+# checked, and blanket impls over a generic parameter are skipped: their
+# inherent methods are not in the tree. A type path that resolves to any
+# other kind of name, or that starts with a local name (an import, alias,
+# item or module) and does not resolve, is an error. A type a macro_rules!
+# body defines under a literal name counts only if the macro is invoked in
+# its own module, and a macro def that collides with another def is an error.
 # Trait default methods are not impl methods and are not checked.
 #
 # Usage: scripts/check-cross-crate-recursion.sh
@@ -241,6 +246,8 @@ INHERENT = []  # (crate, modpath, type segs, method, vis, file, line)
 TRAIT_IMPLS = []  # dict
 ERRORS = []  # what the parser could not check: each fails the run
 MACRO_IMPLS = []  # trait impls inside macro_rules! bodies (not resolved)
+MACRO_DEFS = []  # types a macro defines under a literal name (placed after parsing)
+INVOKED = set()  # (crate, modpath, macro name) of each item-position macro call
 
 
 def module(crate, path, file):
@@ -421,7 +428,8 @@ class FileParser:
             elif word == "macro_rules":
                 j = q + 3
                 if self.is_p(j, "{") or self.is_p(j, "(") or self.is_p(j, "["):
-                    self.macro_impls(j + 1, self.match[j], f"macro_rules! {self.t(q + 2)}", mod)
+                    self.macro_impls(j + 1, self.match[j], f"macro_rules! {self.t(q + 2)}", mod,
+                                     rules=self.t(q + 2))
                     k = self.match[j] + 1
                 else:
                     k = j
@@ -444,6 +452,7 @@ class FileParser:
             elif self.is_id(q) and self.is_p(q + 1, "!") and (
                 self.is_p(q + 2, "{") or self.is_p(q + 2, "(") or self.is_p(q + 2, "[")
             ):
+                INVOKED.add((self.crate, modpath, self.t(q)))
                 self.macro_impls(q + 3, self.match[q + 2], f"the {self.t(q)}! call", mod)
                 k = self.match[q + 2] + 1
             elif block and (self.is_p(q, "{") or self.is_p(q, "(") or self.is_p(q, "[")):
@@ -456,7 +465,7 @@ class FileParser:
             else:
                 k = q + 1
 
-    def macro_impls(self, k, end, macro, mod=None):
+    def macro_impls(self, k, end, macro, mod=None, rules=None):
         """Records the trait impls in a macro_rules! body or a macro call's
         tokens. Their types may be metavariables or the macro's own output, so
         they are not resolved: a method that calls a method
@@ -464,15 +473,19 @@ class FileParser:
         listed as not checked.
 
         A type the tokens define under a literal name (`pub enum ErrorCode`,
-        not `$name`) becomes a def of `mod`, the module that holds the macro
-        or the call, so impls written for it outside the macro resolve. A
-        macro invoked in another module puts the type there instead; an impl
-        for it then does not resolve and is an error, never a skip."""
+        not `$name`) becomes a def of `mod` after parsing (place_macro_defs),
+        so impls written for it outside the macro resolve: for a macro call,
+        `mod` is the call's module; for a `macro_rules!` body (`rules` is its
+        name), `mod` holds the macro, and the def is placed only if the macro
+        is invoked in that same module. A macro invoked only elsewhere puts
+        the type there instead; an impl for it then does not resolve and is an
+        error, never a skip."""
         if mod is not None:
             for i in range(k, end - 1):
                 if (self.t(i) in ("struct", "enum", "union", "trait") and self.is_id(i + 1)
                         and not self.is_p(i - 1, "$")):
-                    mod.defs.setdefault(self.t(i + 1), self.t(i))
+                    MACRO_DEFS.append(dict(mod=mod, name=self.t(i + 1), kind=self.t(i), rules=rules,
+                                           macro=macro, file=self.file, line=self.toks[i].line))
         def name_at(i):
             if self.is_p(i, "$") and self.is_id(i + 1):
                 return "$" + self.t(i + 1), i + 2
@@ -758,6 +771,35 @@ for pkg in packages:
 for crate, root in ROOTS:
     FileParser(crate, root, (), os.path.dirname(root))
 
+
+def place_macro_defs():
+    """Adds the macro-defined types (FileParser.macro_impls) to their modules,
+    once every real def is known. A macro def with the name of a real def of
+    the same module, or of a def from another macro, is an error: one of the
+    two would hide the other from resolution."""
+    placed = {}  # (crate, modpath, name) -> the def that placed it
+    for d in MACRO_DEFS:
+        mod = d["mod"]
+        if d["rules"] is not None and (mod.crate, mod.path, d["rules"]) not in INVOKED:
+            continue  # its type lands where the macro is invoked
+        key = (mod.crate, mod.path, d["name"])
+        where = f"{d['file']}:{d['line']}: `{d['kind']} {d['name']}` in {d['macro']}"
+        prev = placed.get(key)
+        if prev is not None:
+            if (prev["file"], prev["line"]) != (d["file"], d["line"]):
+                ERRORS.append(f"{where}: the macro def collides with another macro def at "
+                              f"{prev['file']}:{prev['line']}, so impls for it cannot be placed")
+            continue
+        if d["name"] in mod.defs:
+            ERRORS.append(f"{where}: the macro def collides with a real def of the same name in "
+                          f"{'::'.join((mod.crate,) + mod.path)}, so impls for it cannot be placed")
+            continue
+        placed[key] = d
+        mod.defs[d["name"]] = d["kind"]
+
+
+place_macro_defs()
+
 # ---------------------------------------------------------------- resolution
 
 
@@ -939,6 +981,17 @@ def workspace_path(crate, segs):
     return segs[0] in ("crate", "self", "super") or segs[0] in EXTERN[PKG_OF[crate]]
 
 
+def local_name(crate, path, name):
+    """True when `name` is declared in module (crate, path): an item, alias,
+    module or import, also through a glob import of a workspace module."""
+    m = MODULES.get((crate, path))
+    if m is None:
+        return False
+    if name in m.defs or name in m.submods or name in m.uses or name in m.aliases:
+        return True
+    return lookup(crate, path, name, 0) is not None
+
+
 findings = []
 checked = 0
 for imp in TRAIT_IMPLS:
@@ -948,6 +1001,21 @@ for imp in TRAIT_IMPLS:
         where = f"{imp['parser'].file}:{imp['line']}: `impl {'::'.join(imp['trait'])} for {'::'.join(segs)}`"
         if ident is not None and ident[0] == "mod":
             ERRORS.append(f"{where}: the type resolves to a module, not an item, so the impl cannot be checked")
+        elif ident is not None and ident[0] == "extern":
+            # A type of a crate outside the workspace (also through a
+            # workspace re-export): its inherent methods are not in the tree.
+            print(f"cross-crate recursion: note: not checked (type outside the workspace): {where}",
+                  file=sys.stderr)
+        elif ident is not None:
+            ERRORS.append(f"{where}: the type resolves to a `{ident[0]}`, neither an item nor a module, so "
+                          f"the impl cannot be checked")
+        elif ident is None and len(segs) > 1 and local_name(imp["crate"], imp["mod"], segs[0]):
+            # `use crate::a as x; impl T for x::Ty`: the first segment is a
+            # local import, alias, item or module, so the path is in reach of
+            # the parser; that it does not resolve means the parser missed
+            # something.
+            ERRORS.append(f"{where}: the type's first segment `{segs[0]}` is a local name, but the path "
+                          f"does not resolve, so the impl cannot be checked")
         elif ident is None and workspace_path(imp["crate"], segs):
             # A path into the workspace that does not resolve: the parser
             # missed something, and this impl would go unchecked.
@@ -995,6 +1063,9 @@ for imp in TRAIT_IMPLS:
                                 if i is None or i[0] != "item"]
                     if any(i is None and workspace_path(imp["crate"], t) for t, i in unplaced):
                         ERRORS.append(f"{call}: a trait path into the workspace does not resolve, so the "
+                                      f"call cannot be checked")
+                    elif any(i is not None and i[0] == "mod" for _, i in unplaced):
+                        ERRORS.append(f"{call}: a trait path resolves to a module, not a trait, so the "
                                       f"call cannot be checked")
                     elif unplaced:
                         # Outside the workspace, or a bare name that cannot be

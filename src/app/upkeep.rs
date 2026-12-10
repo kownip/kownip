@@ -60,7 +60,7 @@ pub struct Deps {
     /// The provider-data cache limit in GB, read at each sweep.
     pub max_size: Arc<AtomicI64>,
     pub logs: Arc<dyn logging::Handle>,
-    pub issues: crate::admin::issues::Store,
+    pub issues: moss_admin::issues::Store,
     /// The database and the snapshot folder, when snapshots apply.
     pub snapshots: Option<(Db, std::path::PathBuf)>,
 }
@@ -222,7 +222,7 @@ async fn purge(d: &Deps, rt: &tasks::Runtime) -> Result<(), TaskFailure> {
             ],
         );
     }
-    let before = Timestamp(Timestamp::now().0 - crate::admin::issues::RESOLVED_MAX_AGE_MS);
+    let before = Timestamp(Timestamp::now().0 - moss_admin::issues::RESOLVED_MAX_AGE_MS);
     match d.issues.purge_resolved(before).await {
         Ok(0) => {}
         Ok(n) => rt.log(

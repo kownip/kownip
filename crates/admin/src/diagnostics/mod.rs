@@ -12,7 +12,7 @@ mod tests;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use crate::admin::settings::service::Service as Settings;
+use crate::settings::service::Service as Settings;
 use moss_platform::api::{self, Failure};
 use moss_platform::config::{SettingType, Source};
 use moss_platform::db::Db;

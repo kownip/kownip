@@ -349,7 +349,7 @@ fn spec_job_queued_state_and_created_at() {
 /// The hardware section over the test engine's capabilities.
 struct FakeCapabilities(Arc<dyn moss_vodengine::Engine>);
 
-impl crate::admin::hardware::Source for FakeCapabilities {
+impl moss_admin::hardware::Source for FakeCapabilities {
     fn capabilities(
         &self,
     ) -> std::pin::Pin<
@@ -411,10 +411,10 @@ fn test_scheduler(db: moss_platform::db::Db) -> Arc<moss_platform::tasks::Schedu
 /// No library roots, for the `.strm` export the route table needs.
 struct NoRoots;
 
-impl crate::admin::settings::workdir::LibraryRoots for NoRoots {
+impl moss_admin::settings::workdir::LibraryRoots for NoRoots {
     fn root_paths(
         &self,
-    ) -> crate::admin::settings::workdir::BoxFuture<'_, Result<Vec<String>, String>> {
+    ) -> moss_admin::settings::workdir::BoxFuture<'_, Result<Vec<String>, String>> {
         Box::pin(async { Ok(Vec::new()) })
     }
 }
@@ -483,11 +483,11 @@ pub(crate) async fn test_deps() -> DepsFixture {
             .with_titles(Arc::clone(&store) as Arc<dyn crate::search::Titles>)
             .with_online(online),
     );
-    let admin_search = Arc::new(crate::admin::adminsearch::Handler::new(
-        crate::admin::adminsearch::Sources {
+    let admin_search = Arc::new(moss_admin::adminsearch::Handler::new(
+        moss_admin::adminsearch::Sources {
             settings: Vec::new(),
-            pages: crate::admin::adminsearch::pages(),
-            ..crate::admin::adminsearch::Sources::default()
+            pages: moss_admin::adminsearch::pages(),
+            ..moss_admin::adminsearch::Sources::default()
         },
     ));
     // Step 7: the playback stack, as the app composition (step 8) mounts it.
@@ -579,7 +579,7 @@ pub(crate) async fn test_deps() -> DepsFixture {
     let users_for_fixture = Arc::clone(&users);
     let store_for_hardware: Arc<dyn moss_vodengine::Engine> =
         Arc::new(FakeVodEngine) as Arc<dyn moss_vodengine::Engine>;
-    let diagnostics = Arc::new(crate::admin::diagnostics::Diagnostics::new(
+    let diagnostics = Arc::new(moss_admin::diagnostics::Diagnostics::new(
         Arc::new(moss_platform::logging::Memory::new()),
         db.db().clone(),
         "test".to_string(),
@@ -645,30 +645,30 @@ pub(crate) async fn test_deps() -> DepsFixture {
         started_at: Timestamp::now(),
         metadata_providers: Arc::new(Vec::new),
         memory: None,
-        settings: Some(Arc::new(crate::admin::settings::service::Service::new(
+        settings: Some(Arc::new(moss_admin::settings::service::Service::new(
             config::Config::default(),
-            Arc::new(crate::admin::settings::store::Store::new(db.db().clone())),
+            Arc::new(moss_admin::settings::store::Store::new(db.db().clone())),
             None,
-            crate::admin::settings::service::Options::default(),
+            moss_admin::settings::service::Options::default(),
         ))),
-        metrics_history: Some(Arc::new(crate::admin::metricshistory::Ring::new())),
+        metrics_history: Some(Arc::new(moss_admin::metricshistory::Ring::new())),
         fs: true,
         schedules: Some((
             Arc::new(moss_platform::schedules::Registry::new()),
             Arc::clone(&store) as Arc<dyn moss_playback::scan::LibraryLister>,
         )),
         hardware_source: Some(Arc::new(FakeCapabilities(Arc::clone(&store_for_hardware)))
-            as Arc<dyn crate::admin::hardware::Source>),
+            as Arc<dyn moss_admin::hardware::Source>),
         streams_source: Some(Arc::new(crate::server::playback::SessionViews::new(
             Arc::clone(&session_registry),
             Arc::new(|id: String| {
                 Box::pin(async move { Some(id) })
-                    as crate::admin::streams::BoxFuture<'static, Option<String>>
+                    as moss_admin::streams::BoxFuture<'static, Option<String>>
             }),
-        )) as Arc<dyn crate::admin::streams::Source>),
+        )) as Arc<dyn moss_admin::streams::Source>),
         streams_positions: Some(Arc::new(crate::server::playback::ProgressPositions::new(
             Arc::clone(&progress_store),
-        )) as Arc<dyn crate::admin::streams::Positions>),
+        )) as Arc<dyn moss_admin::streams::Positions>),
         useradmin: true,
         lounges: Some(moss_playback::lounge::registry::Registry::new(
             Arc::new(moss_playback::lounge::store::Store::new(db.db().clone())),
@@ -715,8 +715,8 @@ pub(crate) async fn test_deps() -> DepsFixture {
             moss_platform::background::Background::new(),
             moss_acquisition::poll::PollWaker::default(),
         ))),
-        issues: Some(Arc::new(crate::admin::issues::Service::new(
-            crate::admin::issues::Store::new(db.db().clone()),
+        issues: Some(Arc::new(moss_admin::issues::Service::new(
+            moss_admin::issues::Store::new(db.db().clone()),
             Arc::clone(&diagnostics),
         ))),
         version: "test".to_string(),

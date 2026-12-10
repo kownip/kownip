@@ -13,7 +13,7 @@ use super::resources::{
     dir_readable, disk_space, resources_source as resources_source_fn, DataDirSpace, LibraryRoot,
     Memory, MemoryStats, NoMemory, Resources,
 };
-use crate::admin::jobsapi::{JobJson, TaskCounts};
+use crate::jobsapi::{JobJson, TaskCounts};
 use moss_catalog::{Library, LibraryCounts};
 use moss_platform::tasks::to_raw;
 use moss_platform::timestamp::Timestamp;

@@ -16,6 +16,7 @@ license = "UNLICENSED"
 moss-platform = { path = "crates/platform" }
 moss-release = { path = "crates/release" }
 moss-acquisition = { path = "crates/acquisition" }
+moss-admin = { path = "crates/admin" }
 moss-accounts = { path = "crates/accounts" }
 moss-catalog = { path = "crates/catalog" }
 moss-download = { path = "crates/download" }
@@ -161,6 +162,7 @@ required-features = ["mock"]
 
 [dependencies]
 moss-acquisition.workspace = true
+moss-admin.workspace = true
 moss-accounts.workspace = true
 moss-catalog.workspace = true
 moss-download.workspace = true
@@ -227,13 +229,6 @@ roxmltree.workspace = true
 sha1.workspace = true
 librqbit.workspace = true
 
-infinidysk-core.workspace = true
-infinidysk-db.workspace = true
-infinidysk-nntp.workspace = true
-infinidysk-par2.workspace = true
-infinidysk-queue.workspace = true
-infinidysk-stream.workspace = true
-infinidysk-vfs.workspace = true
 rusty-chromaprint.workspace = true
 tower-http.workspace = true
 bytes.workspace = true
@@ -247,7 +242,6 @@ rustix = { workspace = true, features = ["mount"] }
 [dev-dependencies]
 moss-platform = { workspace = true, features = ["testing"] }
 moss-vodengine = { workspace = true, features = ["testing"] }
-infinidysk-testkit.workspace = true
 tokio = { workspace = true, features = ["test-util"] }
 tempfile.workspace = true
 hyper = { workspace = true, features = ["client"] }

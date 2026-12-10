@@ -39,8 +39,8 @@ use serde::{Deserialize, Serialize};
 
 use super::store::{title_folder, Kind, Settings};
 use super::{normal_path, Handler, PatchBody};
-use crate::admin::jobsapi::StartedJson;
-use crate::admin::naming::plan;
+use crate::jobsapi::StartedJson;
+use crate::naming::plan;
 use moss_catalog::history::{self, Place};
 use moss_catalog::libraries::{can_delete_files, Busy, Invalidator};
 use moss_catalog::{Store as Catalog, KIND_MOVIES, KIND_SHOWS};
@@ -867,7 +867,7 @@ impl Handler {
         let (job, promoted) = start(sched, plan, &subject, created_by)
             .await
             .map_err(Failure::internal)?;
-        let job = crate::admin::jobsapi::Handler::new(Arc::clone(sched))
+        let job = crate::jobsapi::Handler::new(Arc::clone(sched))
             .job(&job)
             .await?;
         let location = format!("/api/v1/jobs/{}", job.id);

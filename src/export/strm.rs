@@ -23,7 +23,7 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 use tokio::sync::Notify;
 
-use crate::admin::settings::workdir::{canonical_dir, contains, resolve_dir, LibraryRoots};
+use moss_admin::settings::workdir::{canonical_dir, contains, resolve_dir, LibraryRoots};
 use moss_platform::changes::Hook;
 use moss_platform::config::{Config, Resolved};
 use moss_platform::db::Db;
@@ -759,8 +759,8 @@ impl Export {
 
 impl moss_platform::config::SettingsCheck for Export {
     fn covers(&self, key: &str) -> bool {
-        key.starts_with(crate::admin::settings::service::EXPORT_PREFIX)
-            || key == crate::admin::settings::service::PUBLIC_URL_KEY
+        key.starts_with(moss_admin::settings::service::EXPORT_PREFIX)
+            || key == moss_admin::settings::service::PUBLIC_URL_KEY
     }
 
     fn check<'a>(
@@ -784,11 +784,11 @@ impl Starter {
     }
 }
 
-impl crate::admin::jobsapi::StrmStarter for Starter {
+impl moss_admin::jobsapi::StrmStarter for Starter {
     fn start<'a>(
         &'a self,
         created_by: &'a str,
-    ) -> crate::admin::jobsapi::JobFuture<'a, tasks::Result<Option<(Job, bool)>>> {
+    ) -> moss_admin::jobsapi::JobFuture<'a, tasks::Result<Option<(Job, bool)>>> {
         Box::pin(async move {
             if !self.export.settings().enabled {
                 return Ok(None);

@@ -1122,7 +1122,7 @@ async fn a_grab_through_post_admin_grabs_writes_manual_history() {
     let films = env.library(KIND_MOVIES).await;
     let movie = env.movie(&films).await;
     let mut mux = api::Mux::new();
-    crate::admin::acquisition::Handler::new(
+    crate::acquisition::Handler::new(
         env.acq.clone(),
         env.quality.clone(),
         moss_acquisition::poll::PollWaker::default(),
@@ -1318,7 +1318,7 @@ async fn a_title_search_skips_an_indexer_whose_tags_do_not_match() {
 
     // A search made for no title still asks every indexer.
     let mut mux = api::Mux::new();
-    crate::admin::acquisition::Handler::new(
+    crate::acquisition::Handler::new(
         env.acq.clone(),
         env.quality.clone(),
         moss_acquisition::poll::PollWaker::default(),
@@ -1379,7 +1379,7 @@ async fn a_manual_grab_for_a_title_needs_a_client_its_tags_allow() {
     env.movie(&films).await;
     env.tag_client("c1", &["kids"]).await;
     let mut mux = api::Mux::new();
-    crate::admin::acquisition::Handler::new(
+    crate::acquisition::Handler::new(
         env.acq.clone(),
         env.quality.clone(),
         moss_acquisition::poll::PollWaker::default(),

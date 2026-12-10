@@ -237,7 +237,7 @@ pub fn same_path(a: &str, b: &str) -> bool {
 }
 
 /// Whether `path` is `root` or lies below it. Both are resolved.
-pub(crate) fn contains(root: &str, path: &str) -> bool {
+pub fn contains(root: &str, path: &str) -> bool {
     let root = path_clean(root);
     let path = path_clean(path);
     if root == "/" {

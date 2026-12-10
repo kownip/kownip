@@ -520,11 +520,11 @@ impl Service {
 }
 
 /// The prefix of the `.strm` export settings.
-pub(crate) const EXPORT_PREFIX: &str = "KOWNIP_EXPORT_STRM_";
-/// The export folder; [`crate::export::strm::DIR_KEY`].
-pub(crate) const EXPORT_DIR_KEY: &str = "KOWNIP_EXPORT_STRM_DIR";
+pub const EXPORT_PREFIX: &str = "KOWNIP_EXPORT_STRM_";
+/// The export folder; the export's `strm::DIR_KEY`, in the crate above this one.
+pub const EXPORT_DIR_KEY: &str = "KOWNIP_EXPORT_STRM_DIR";
 /// The public URL, the export's default base URL.
-pub(crate) const PUBLIC_URL_KEY: &str = "KOWNIP_SERVER_PUBLIC_URL";
+pub const PUBLIC_URL_KEY: &str = "KOWNIP_SERVER_PUBLIC_URL";
 
 fn not_writable(key: &str) -> Failure {
     Failure::Api(

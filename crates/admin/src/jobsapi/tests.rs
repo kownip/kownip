@@ -30,12 +30,6 @@ struct Env {
 }
 
 async fn env() -> Env {
-    env_with(false).await
-}
-
-/// The same, with the search index's rebuild route mounted when `reindex` is
-/// set.
-async fn env_with(reindex: bool) -> Env {
     let db = dbtest::open_test_db().await;
     let store = Arc::new(Store::new(db.db().clone()));
     let scheduler = Arc::new(Scheduler::new(
@@ -45,18 +39,10 @@ async fn env_with(reindex: bool) -> Env {
             ..Options::default()
         },
     ));
-    let mut handler = Handler::new(Arc::clone(&scheduler)).with_stream_timings(
+    let handler = Handler::new(Arc::clone(&scheduler)).with_stream_timings(
         std::time::Duration::from_millis(20),
         std::time::Duration::from_millis(10),
     );
-    if reindex {
-        let index = Arc::new(crate::search::Index::new(db.db().clone()));
-        index.ensure_schema().await.expect("search schema");
-        crate::search::tasks::register(&scheduler, &index).expect("register");
-        handler = handler.with_reindex(Arc::new(crate::search::Starter::new(Arc::clone(
-            &scheduler,
-        ))));
-    }
     let mut mux = api::Mux::new();
     handler.routes(&mut mux);
     let router = moss_catalog::testing::with_users(mux.router());
@@ -70,21 +56,12 @@ async fn env_with(reindex: bool) -> Env {
 
 struct Reply {
     status: u16,
-    headers: http::HeaderMap,
     body: Vec<u8>,
 }
 
 impl Reply {
     fn json(&self) -> Value {
         serde_json::from_slice(&self.body).unwrap_or(Value::Null)
-    }
-
-    fn header(&self, name: http::header::HeaderName) -> String {
-        self.headers
-            .get(name)
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or_default()
-            .to_string()
     }
 }
 
@@ -110,7 +87,6 @@ impl Env {
             .expect("response");
         Reply {
             status: response.status().as_u16(),
-            headers: response.headers().clone(),
             body: response
                 .into_body()
                 .collect()
@@ -1917,20 +1893,9 @@ async fn metadata_result_lists_failed_task_errors() {
     assert_eq!(errors[0], "boom");
 }
 
-// --- search reindex ----------------------------------------------------------
-
-/// The search index's rebuild route answers 202 with the job's `Location`.
-#[tokio::test]
-async fn reindex_returns_location_of_the_job() {
-    let e = env_with(true).await;
-    let reply = e.post("/api/v1/admin/search/reindex", None).await;
-    let out = reply.json();
-    assert_eq!(reply.status, 202, "= {} {out}", reply.status);
-    assert_eq!(
-        reply.header(http::header::LOCATION),
-        format!("/api/v1/jobs/{}", out["id"].as_str().expect("id")),
-    );
-}
+// The search index's rebuild route (reindex_returns_location_of_the_job) is
+// tested with search, in moss's src/search/tasks_tests.rs: it needs the
+// search index, which sits above this crate.
 
 /// Ported here rather than in `admin::dashboard` because the fixture needs the
 /// job store's transitions (`claim`, `pause_job`), which this harness owns.

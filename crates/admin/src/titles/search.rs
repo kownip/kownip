@@ -16,8 +16,8 @@ use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use super::{not_found, Handler};
-use crate::admin::acquisition::{grab_failure, grab_view, release_search_response, GrabView};
-use crate::admin::jobsapi::StartedJson;
+use crate::acquisition::{grab_failure, grab_view, release_search_response, GrabView};
+use crate::jobsapi::StartedJson;
 use moss_acquisition::titles::{Error, OutcomeKind, Reason, TitleKind};
 use moss_platform::api::{self, ErrorCode, Failure};
 use moss_platform::identity::CurrentUser;
@@ -76,7 +76,7 @@ pub(super) async fn start_search(
         .start(kind, &id, &subject, &user.id)
         .await
         .map_err(Failure::internal)?;
-    let job = crate::admin::jobsapi::Handler::new(starter.scheduler().clone())
+    let job = crate::jobsapi::Handler::new(starter.scheduler().clone())
         .job(&job)
         .await?;
     let location = format!("/api/v1/jobs/{}", job.id);

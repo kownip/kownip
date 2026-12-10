@@ -17,11 +17,11 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex};
 
-use crate::admin::metricshistory::{self, Ring, Sampler};
-use crate::admin::settings::{
+use moss_accounts::{access, preferences, users};
+use moss_admin::metricshistory::{self, Ring, Sampler};
+use moss_admin::settings::{
     self, service::Applier, service::Service as Settings, workdir::LibraryRoots,
 };
-use moss_accounts::{access, preferences, users};
 use moss_catalog::Store;
 use moss_metadata::tmdb;
 use moss_platform::background::Background;
@@ -136,7 +136,7 @@ pub struct Deps {
     /// The TMDB address; empty means the real service. Tests only.
     pub tmdb_base_url: String,
     /// The dashboard's process memory figures; `None` reports none.
-    pub memory: Option<Arc<dyn crate::admin::dashboard::MemoryStats>>,
+    pub memory: Option<Arc<dyn moss_admin::dashboard::MemoryStats>>,
 }
 
 /// One metadata source, for the dashboard.
@@ -255,7 +255,7 @@ pub struct App {
     /// settings applier and the title sweep.
     metadata_max_age: Arc<AtomicI64>,
     /// The dashboard's process memory figures.
-    pub memory: Arc<dyn crate::admin::dashboard::MemoryStats>,
+    pub memory: Arc<dyn moss_admin::dashboard::MemoryStats>,
     /// Title requests: search, grab and follow (docs/downloaders.md).
     pub requests: Arc<moss_acquisition::requests::Requests>,
     /// Wakes the download poller.
@@ -985,9 +985,9 @@ impl App {
             );
         }
 
-        if let Err(e) = crate::admin::titles::moving::register(
+        if let Err(e) = moss_admin::titles::moving::register(
             &scheduler,
-            Arc::new(crate::admin::titles::moving::Mover::new(
+            Arc::new(moss_admin::titles::moving::Mover::new(
                 Arc::clone(&store),
                 Some(Arc::new(EngineInvalidator {
                     engine: Arc::clone(&engine),
@@ -1393,7 +1393,7 @@ impl App {
                 max_age: Arc::clone(&metadata_max_age),
                 max_size: Arc::clone(&metadata_max_size),
                 logs: Arc::clone(&log_handle),
-                issues: crate::admin::issues::Store::new(database.clone()),
+                issues: moss_admin::issues::Store::new(database.clone()),
                 snapshots,
             },
         ) {
@@ -1525,7 +1525,7 @@ impl App {
             memory: deps
                 .memory
                 .clone()
-                .unwrap_or_else(|| Arc::new(crate::admin::dashboard::NoMemory)),
+                .unwrap_or_else(|| Arc::new(moss_admin::dashboard::NoMemory)),
             requests,
             usenet_health: Arc::clone(&usenet_health),
             poll_waker,
@@ -1592,7 +1592,7 @@ impl App {
                 Err(_) => return true,
             }
         }
-        crate::admin::titles::moving::library_moving(self.tasks.store(), library_id).await
+        moss_admin::titles::moving::library_moving(self.tasks.store(), library_id).await
     }
 
     /// The app's tracked background work, for the routes that start some.

@@ -99,10 +99,10 @@ fn router(db: &db::Db) -> axum::routing::Router {
     let mut mux = api::Mux::new();
     handler.routes(&mut mux);
     // The admin site's search box, over the same store's files.
-    let admin = Arc::new(crate::admin::adminsearch::Handler::new(
-        crate::admin::adminsearch::Sources {
+    let admin = Arc::new(moss_admin::adminsearch::Handler::new(
+        moss_admin::adminsearch::Sources {
             settings: Vec::new(),
-            pages: crate::admin::adminsearch::pages(),
+            pages: moss_admin::adminsearch::pages(),
             files: Some(Arc::new({
                 let store = Arc::clone(&store);
                 move |query: &str, limit: i64| {
@@ -115,7 +115,7 @@ fn router(db: &db::Db) -> axum::routing::Router {
                             .map_err(|e| e.to_string())?;
                         Ok(matches
                             .into_iter()
-                            .map(|m| crate::admin::adminsearch::File {
+                            .map(|m| moss_admin::adminsearch::File {
                                 id: m.id,
                                 library_id: m.library_id,
                                 library_name: m.library_name,
@@ -126,13 +126,13 @@ fn router(db: &db::Db) -> axum::routing::Router {
                             })
                             .collect())
                     })
-                        as crate::admin::adminsearch::BoxFuture<
+                        as moss_admin::adminsearch::BoxFuture<
                             '_,
-                            Result<Vec<crate::admin::adminsearch::File>, String>,
+                            Result<Vec<moss_admin::adminsearch::File>, String>,
                         >
                 }
             })),
-            ..crate::admin::adminsearch::Sources::default()
+            ..moss_admin::adminsearch::Sources::default()
         },
     ));
     admin.routes(&mut mux);

@@ -7,12 +7,12 @@ use std::sync::Arc;
 use http::Method;
 use serde_json::Value;
 
-use crate::admin::adminsearch;
 use crate::search::{self, Online, OnlineProvider, OnlineResult};
 use moss_accounts::access;
 use moss_accounts::auth;
 use moss_accounts::preferences;
 use moss_accounts::users;
+use moss_admin::adminsearch;
 use moss_catalog::Store;
 use moss_platform::config;
 use moss_platform::db::dbtest;
@@ -98,7 +98,7 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
         ));
         handler = handler.with_online(online);
     }
-    let admin = adminsearch::Handler::new(crate::admin::adminsearch::Sources {
+    let admin = adminsearch::Handler::new(moss_admin::adminsearch::Sources {
         settings: admin_setting_entries(),
         pages: adminsearch::pages(),
         files: Some(Arc::new({

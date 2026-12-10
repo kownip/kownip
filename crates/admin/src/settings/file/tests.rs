@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 
 use super::*;
-use crate::admin::settings::service::Stored;
+use crate::settings::service::Stored;
 use moss_platform::config::BoxFuture;
 
 fn store(dir: &tempfile::TempDir) -> FileStore {

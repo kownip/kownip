@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use super::*;
-use crate::admin::settings::workdir::BoxFuture;
+use moss_admin::settings::workdir::BoxFuture;
 use moss_catalog::Store;
 use moss_platform::db::dbtest::TestDb;
 use moss_platform::timestamp::Timestamp;
@@ -633,7 +633,7 @@ fn the_folder_is_stored_canonical() {
         assert_eq!(check_dir(&raw, &[], ""), Ok(want.clone()), "{raw}");
     }
     assert_eq!(
-        crate::admin::settings::service::EXPORT_DIR_KEY,
+        moss_admin::settings::service::EXPORT_DIR_KEY,
         DIR_KEY,
         "the settings service names the export folder by another key"
     );
