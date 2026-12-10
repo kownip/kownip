@@ -19,10 +19,11 @@ cd "$root"
 status=0
 
 # Only the boundary crate's manifest may depend on vod: a `vod = ...` or
-# `vod.workspace = ...` entry, or a `[dependencies.vod]` table, in any
+# `vod.workspace = ...` entry, a renamed one (`package = "vod"`), or a
+# `[dependencies.vod]` table, in any
 # [dependencies] / [dev-dependencies] / [build-dependencies] section, target
-# sections included. (The root manifest's [workspace.dependencies] only
-# declares it.)
+# sections included; a header may carry trailing spaces or a `# comment`.
+# (The root manifest's [workspace.dependencies] only declares it.)
 while IFS= read -r manifest; do
     [[ "$manifest" == crates/vodengine/Cargo.toml ]] && continue
     while IFS= read -r entry; do
@@ -30,12 +31,16 @@ while IFS= read -r manifest; do
         echo "vod boundary: $manifest depends on vod: $entry"
         status=1
     done < <(awk '
+        function hdr(re) { return $0 ~ ("^\\[" re "\\][ \t]*(#.*)?$") }
         /^\[/ {
-            deps = ($0 ~ /^\[(target\..*\.)?(dev-|build-)?dependencies\]$/)
-            if ($0 ~ /^\[(target\..*\.)?(dev-|build-)?dependencies\.vod\]$/) print
+            deps = hdr("(target\\..*\\.)?(dev-|build-)?dependencies")
+            table = hdr("(target\\..*\\.)?(dev-|build-)?dependencies\\.[A-Za-z0-9_-]+")
+            if (table && $0 ~ /dependencies\.vod\]/) print
             next
         }
-        deps && /^vod[ .=]/ { print }
+        /^[ \t]*#/ { next }
+        table && /^package[ \t]*=[ \t]*"vod"/ { print }
+        deps && (/^vod[ .=]/ || /package[ \t]*=[ \t]*"vod"/) { print }
     ' "$manifest")
 done < <(ls Cargo.toml crates/*/Cargo.toml)
 

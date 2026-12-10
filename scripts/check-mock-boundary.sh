@@ -4,10 +4,10 @@
 # The moss-mock crate (crates/mock) holds stand-ins for testing and offline
 # development (the fake TMDB API, the canned vod engine). Product code must
 # never use it. This script fails when
-#   - a crate's [dependencies] or [build-dependencies] (target sections and
-#     `[dependencies.moss-mock]` tables included) name moss-mock, except
-#     moss's optional one behind its `mock` feature (for the tmdb-stub
-#     binary);
+#   - a crate's [dependencies] or [build-dependencies] (target sections,
+#     `[dependencies.moss-mock]` tables and renamed entries included) name
+#     moss-mock, except moss's optional one behind its `mock` feature (for the
+#     tmdb-stub binary);
 #   - a source file outside the allowed places names `moss_mock`.
 #
 # Allowed:
@@ -25,23 +25,53 @@ cd "$root"
 
 status=0
 
-# Only [dev-dependencies] (and moss's optional dependency) may name moss-mock.
-while IFS= read -r manifest; do
-    while IFS= read -r entry; do
-        [[ -z "$entry" ]] && continue
-        if [[ "$manifest" == Cargo.toml && "$entry" == *"optional = true"* ]]; then
-            continue
-        fi
-        echo "mock boundary: $manifest: [dependencies] names moss-mock: $entry" >&2
-        status=1
-    done < <(awk '
+# Only [dev-dependencies] may name moss-mock, under its own name or renamed
+# (`package = "moss-mock"`). The one exception is moss's
+# `moss-mock = { workspace = true, optional = true }` in [dependencies], and
+# only while the `mock` feature is the one feature that enables it
+# (`mock = ["dep:moss-mock"]`). A section header may carry trailing spaces or
+# a `# comment`.
+deps_scan() {
+    awk '
+        function hdr(re) { return $0 ~ ("^\\[" re "\\][ \t]*(#.*)?$") }
         /^\[/ {
-            deps = ($0 ~ /^\[(target\..*\.)?(build-)?dependencies\]$/)
-            if ($0 ~ /^\[(target\..*\.)?(build-)?dependencies\.moss-mock\]$/) print
+            sect = ""; table = 0
+            if (hdr("dependencies")) sect = "deps"
+            else if (hdr("(target\\..*\\.)?(build-)?dependencies")) sect = "other"
+            else if (hdr("(target\\..*\\.)?(build-)?dependencies\\.[A-Za-z0-9_-]+")) {
+                table = 1
+                if ($0 ~ /dependencies\.moss-mock\]/) print "bad\t" $0
+            } else if (hdr("features")) sect = "features"
             next
         }
-        deps && /^moss-mock[ .=]/ { print }
-    ' "$manifest")
+        /^[ \t]*#/ { next }
+        sect == "features" && /moss-mock/ {
+            if ($0 ~ /^mock[ \t]*=[ \t]*\[[ \t]*"dep:moss-mock"[ \t]*\]/) print "feature\t" $0
+            else print "bad\t" $0
+            next
+        }
+        table && /^package[ \t]*=[ \t]*"moss-mock"/ { print "bad\t" $0; next }
+        (sect == "deps" || sect == "other") && /package[ \t]*=[ \t]*"moss-mock"/ { print "bad\t" $0; next }
+        sect == "deps" && /^moss-mock[ \t]*=[ \t]*\{.*optional[ \t]*=[ \t]*true/ { print "optional\t" $0; next }
+        (sect == "deps" || sect == "other") && /^moss-mock[ .=]/ { print "bad\t" $0 }
+    ' "$1"
+}
+while IFS= read -r manifest; do
+    scan=$(deps_scan "$manifest")
+    optional=$(grep -c $'^optional\t' <<<"$scan" || true)
+    feature=$(grep -c $'^feature\t' <<<"$scan" || true)
+    while IFS=$'\t' read -r kind entry; do
+        [[ -z "$kind" ]] && continue
+        case "$kind" in
+            bad) ;;
+            optional)
+                [[ "$manifest" == Cargo.toml && $feature -eq 1 ]] && continue ;;
+            feature)
+                [[ "$manifest" == Cargo.toml && $optional -eq 1 ]] && continue ;;
+        esac
+        echo "mock boundary: $manifest: moss-mock outside [dev-dependencies]: $entry" >&2
+        status=1
+    done <<<"$scan"
 done < <(ls Cargo.toml crates/*/Cargo.toml)
 
 while IFS=: read -r file line text; do
