@@ -132,6 +132,20 @@ Related and not done: a refused quality change is reported to the client as a su
 Surfacing the vod reason (`hdr_tonemap_unsupported`) in the playback response and on the admin hardware page would make a
 missing library obvious; it needs an API spec change, so it is a separate decision.
 
+### Image goals: easy to adopt by linuxserver.io
+
+Decided 2026-12-09 (owner): the owner hopes kownip is later packaged by linuxserver.io. Design our own image so that
+move is easy, and because these are good habits anyway:
+
+- **Image name and tags:** `ghcr.io/kownip/kownip`; `:edge` for each `main` build, `:sha-<7>` per commit; `:latest` and
+  version tags from the first release (decided 2026-12-09, X4e).
+- **Versioned releases** that an outside builder can track (release tags and notes).
+- **All state in one data folder** (`/config` in the image), media mounted on their own paths, nothing written elsewhere.
+- **Runs as any user:** no root needed at run time; works with the host user and group IDs (`PUID`/`PGID` style) and
+  with `--user`.
+- **Settings by environment variables** (`KOWNIP_*`), with every setting documented.
+- **A plain Linux build:** standard glibc (or musl) build for amd64 and arm64, ffmpeg as a normal dependency (see above).
+
 ## Gates for the open playback items
 
 - Item 3: a profile that excludes WebVTT gets no WebVTT rendition; gate is a selection test.
@@ -184,7 +198,7 @@ Built (spec 0.34.0; `src/platform/tasks/`). Open, from `task-scheduler.md`:
 - **Search:** people and credits (credits storage now exists), typo tolerance for media titles (`spellfix1` on SQLite,
   `pg_trgm` on Postgres; check availability first), "search as user", requests and per-title grants, query operators,
   per-user boosts, recent searches in the per-user settings store.
-- **vod-dependent:** thumbnails (B5), subtitle extraction (B4), chapters/tags/attachments (B1). Check `vod/docs/backlog.md`
+- **vod-dependent:** thumbnails (B5; decided 2026-12-09: moss job, TP1 in `TODO.md`), subtitle extraction (B4), chapters/tags/attachments (B1). Check `vod/docs/backlog.md`
   before starting; transcode (B6) is built.
 
 - [ ] **Wanted titles.** Nothing calls `want_title` yet: the request flow does,
@@ -216,6 +230,20 @@ implementation items. The first four need the release choice work first, because
   Sonarr and Radarr. Also compare with the saved subtitle choices under "Per-user preferences and subtitle styling"
   above, so the languages a user wants and the languages the server fetches use the same settings. Gate: a finding in
   `docs/` with what moss should copy, change or skip, and each provider's terms of use and API limits.
+
+## Usenet engine
+
+- **U9. Password-protected posts.** Parked 2026-12-08: the import passes no password (`engine_usenet.rs`,
+  `planner::import`), so these posts fail and are blocklisted, and moss tries another release. Build it on the
+  in-house planner (`TODO.md` U4), not on InfiniDysk; `src/usenet/archive/crypt.rs` already derives the keys. Read the
+  password from the NZB's `<meta type="password">` or the `name{{pw}}.nzb` file name, pass it to the planner, and store
+  it on `usenet_downloads` so a later re-import works without the NZB. Never log it. Gate: encrypted RAR and 7z
+  fixtures import and read byte-exact with the password from each place; a missing or wrong password still fails and
+  blocklists; the stored password survives the job's removal; `make check`.
+- **U10. Raw NZBs as a dev test corpus.** Parked 2026-12-08: the job file holds the NZB, and goes with the job after import.
+  An opt-in, dev-only setting (off by default) that saves each grabbed NZB to a folder outside any repo, to compare the
+  in-house engine with nzbdav. Most useful before U4, whose planner tests need real NZBs. Gate: a test that off writes
+  nothing and on writes the exact fetched bytes; the files are never committed; `make check`.
 
 ## Quality profiles: follow-ups from item 2
 
@@ -366,3 +394,62 @@ category, the on-demand switch, a link to each service's token page). Add it to 
   shows one UAC prompt; the drive appears for the non-elevated user; killing moss removes it. Research:
   `docs/other-apps-x4-research.md`.
 
+
+- **The client profile cannot say "no HDR" (found 2026-12-09).** `ClientProfile` has no field for 10-bit or PQ, and kow's short
+  `hevc` matches any HEVC, so a device that plays HEVC but not Main 10 PQ still gets a remux. Needs a design: profile fields for bit
+  depth and transfer function, kow filling them from `mediaCapabilities`, and moss choosing tone-mapped transcode when they say no.
+
+- **Series and film rows that do not merge (left from CT1, 2026-12-10).** One row per (library, metadata id) is enforced,
+  but (1) a TMDB row and a TVDB row for the same show do not merge, and (2) a scan already running can make a merged
+  movie row again (it merges on the next link). Gate: a test per case; `make check`.
+
+## HTTPS without bringing a certificate
+
+Asked 2026-12-09 (owner, with E1 question 6): setup must be as simple as possible for a new user. Today HTTPS works
+only with a certificate the admin brings (M-X11, `../../docs/https.md`); bring-your-own stays. Wanted: moss gets and
+renews a certificate itself. Not designed yet. Options to weigh:
+
+- **ACME (Let's Encrypt) with HTTP-01 or TLS-ALPN-01.** Needs a public domain name and port 80 or 443 open from the
+  internet. Many home servers have neither.
+- **ACME with DNS-01.** Works behind NAT and for LAN-only servers, but needs a DNS provider API token (Cloudflare and others).
+- **A kownip name service** (like Plex's per-server `*.plex.direct` names): kownip gives each server its own name under a
+  kownip domain and a certificate for it, with no setup by the user. The simplest for users; needs a hosted service run
+  by kownip, with its own cost, privacy and uptime questions.
+
+Gate before it moves to `TODO.md`: a design that picks the options, with a real issuance and renewal tested end to end.
+
+## Sign in with Google or Apple (community, later)
+
+Not planned (owner, 2026-12-09): left for the community to propose. Sign-in with self-hosted OpenID Connect providers
+(Pocket ID, Authelia, Authentik) is E1 to E3 in `../TODO.md`; Google and Apple would be presets on top of it.
+- **Google preset.** Fills in the issuer `https://accounts.google.com` and shows the redirect URI to copy. Each admin
+  needs their own Google Cloud OAuth client, with an https redirect on a real domain and at most 100 test users until
+  the app is published. Gate: preset tests; a sign-in with a real Google Cloud app.
+- **Apple preset (experimental).** Apple is not standard OIDC: the callback is a POST (`response_mode=form_post`); the
+  client secret is a JWT that moss signs from the `.p8` key, Team ID and Key ID; the name comes only on the first
+  sign-in; there is no userinfo endpoint; the email can be a relay address, so link by `sub` only. Needs a paid Apple
+  developer account. Design: `docs/external-sign-in.md` section 8 (kept, out of scope for E2). Gate: tests against a
+  mock that acts like Apple for each point.
+- Both would need an answer for unknown people that does not rest on email (kownip has no email service), because
+  anyone can hold a Google or Apple account.
+
+## Sign-in limiter: follow-ups parked 2026-12-09 (from the M-N8 reviews)
+
+- **Device cookie** (OWASP style): after a successful sign-in, a signed long-lived cookie naming the username lets that browser
+  skip the global per-username throttle (it still counts per address and per user+address), so the owner's own browsers are
+  never slowed by someone else's guessing.
+- **Operator unlock:** a CLI command or admin action that clears a username's limiter entry (today only a restart clears it).
+
+- **Scan: a scan requested while a walk task runs does not re-walk** (found 2026-12-10 in the scan timing-test fix). The
+  scheduler counts the running walk as covering the new request (`enqueue_in` treats running tasks as live), so changes in
+  directories that walk already passed wait for the next scan. Owner to decide: queue one follow-up walk when a request
+  arrives during a running walk, or keep it as is.
+
+- **Sign-in follow-ups kept from M-N1 (2026-12-10 TODO cleanup).** (1) Check whether M-N8's recent sign-in now covers login
+  codes, new users, granting admin and access keys; add any that are missing. (2) M-N1 noted "OIDC `max_age` still reads
+  `created_at`": check against E2's `require_recent_sign_in` and fix if still true.
+
+- **Retry a failed client removal after a grab DELETE** (found 2026-12-10 in the fix/remove-moves-first review). DELETE moves
+  the grab to `removed` before it asks the download client; if the client call fails (502 `download_client_error`), the job or
+  torrent stays in the client and moss cannot retry it (a second DELETE gives 409 by design). Proposed: store a "client removal
+  pending" flag on the grab when the call fails; the poller, which holds the client adapters, retries it and clears the flag.
