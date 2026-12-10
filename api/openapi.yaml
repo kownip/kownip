@@ -8428,7 +8428,9 @@ paths:
         the caller's own. Operations that need a recent sign-in (adding a
         passkey, `createUser`, `createLoginCode`, `createAccessKey`, and
         `updateUser` when it makes a user an enabled admin or sets a
-        password, `patchConfig` for the sign-in settings) answer 403
+        password, `patchConfig` for the sign-in settings,
+        `createOIDCClient`, `replaceOIDCClient`, `createOIDCClientSecret`)
+        answer 403
         `recent_sign_in_required` until then. A wrong
         password counts toward the same limiter as `changePassword` (429
         `too_many_attempts`).
@@ -10022,6 +10024,8 @@ paths:
         native app (such as `com.example.app:/callback`), or any http only when
         `allow_http_redirects` is on. They are compared exactly. A public client
         always requires PKCE. Empty `role_ids` means every user may sign in.
+        An app gets lasting tokens for users, so this needs a sign-in in the
+        last 10 minutes, else 403 `recent_sign_in_required`.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -10050,7 +10054,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/ForbiddenOrNotRecent"
   /api/v1/admin/oidc/clients/{id}:
     get:
       operationId: getOIDCClient
@@ -10079,6 +10083,9 @@ paths:
       summary: Replace an OIDC client
       description: |
         Replaces every field. Changing a client to public deletes its secrets.
+        Redirect addresses and consent decide where users' tokens go, so this
+        needs a sign-in in the last 10 minutes, else 403
+        `recent_sign_in_required`.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -10105,7 +10112,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/ForbiddenOrNotRecent"
         "404":
           $ref: "#/components/responses/NotFound"
     delete:
@@ -10162,7 +10169,7 @@ paths:
       operationId: createOIDCClientSecret
       summary: Add a secret to a client
       description: |
-        The secret is shown once in this response and cannot be read again. A client keeps at most 20 secrets (409 `too_many_secrets`); a public client has none (409 `client_is_public`).
+        The secret is shown once in this response and cannot be read again. A client keeps at most 20 secrets (409 `too_many_secrets`); a public client has none (409 `client_is_public`). Needs a sign-in in the last 10 minutes, else 403 `recent_sign_in_required`.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -10184,7 +10191,7 @@ paths:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "403":
-          $ref: "#/components/responses/Forbidden"
+          $ref: "#/components/responses/ForbiddenOrNotRecent"
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
@@ -11776,7 +11783,7 @@ components:
         - `online_search_disabled` (403): Online search is turned off for users.
         - `password_signin_off` (403): Password sign-in is off. Sign in with a passkey or a one-time code.
         - `permission_denied` (403): The server may not read the path.
-        - `recent_sign_in_required` (403): The action (adding a passkey, creating a user, an access key or a login code, making a user an admin, setting a password, changing the sign-in settings) needs a sign-in in the last 10 minutes; confirm with POST /api/v1/auth/reauthenticate and retry.
+        - `recent_sign_in_required` (403): The action (adding a passkey, creating a user, an access key or a login code, making a user an admin, setting a password, changing the sign-in settings, adding or changing an app or its secrets) needs a sign-in in the last 10 minutes; confirm with POST /api/v1/auth/reauthenticate and retry.
         - `file_not_found` (404): The file does not belong to the item.
         - `no_preference` (404): Nothing is stored for the preference.
         - `no_progress` (404): No progress is stored for the item.

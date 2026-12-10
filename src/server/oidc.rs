@@ -17,6 +17,7 @@ use crate::accounts::oidc::Provider;
 use crate::accounts::signin::SignIn;
 use crate::accounts::{access, auth, users};
 use crate::platform::api::{self, Failure};
+use crate::platform::identity;
 use crate::timestamp::Timestamp;
 
 /// How long a client may reuse the discovery document and the JWKS.
@@ -248,6 +249,8 @@ async fn list_clients(State(ctx): State<Ctx>) -> Result<Response, Failure> {
 }
 
 async fn create_client(State(ctx): State<Ctx>, request: Request) -> Result<Response, Failure> {
+    // An app gets lasting tokens for users, so a stolen session must not add one.
+    identity::require_recent_sign_in(request.extensions(), "adding an app")?;
     let body: ClientRequest = api::decode_json(request).await?;
     let (client, secret) = ctx
         .clients
@@ -274,6 +277,8 @@ async fn replace_client(
     Path(id): Path<String>,
     request: Request,
 ) -> Result<Response, Failure> {
+    // Redirect addresses and consent decide where users' tokens go.
+    identity::require_recent_sign_in(request.extensions(), "changing an app")?;
     let body: ClientRequest = api::decode_json(request).await?;
     let client = ctx
         .clients
@@ -309,7 +314,10 @@ async fn list_secrets(State(ctx): State<Ctx>, Path(id): Path<String>) -> Result<
 async fn create_secret(
     State(ctx): State<Ctx>,
     Path(id): Path<String>,
+    request: Request,
 ) -> Result<Response, Failure> {
+    // A secret lets its holder act as the app.
+    identity::require_recent_sign_in(request.extensions(), "making an app secret")?;
     let created = ctx
         .clients
         .add_secret(&id)

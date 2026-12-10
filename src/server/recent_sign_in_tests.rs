@@ -245,6 +245,45 @@ async fn changing_the_sign_in_settings_needs_a_recent_sign_in() {
     assert_eq!(status, 200, "{answer}");
 }
 
+#[tokio::test]
+async fn adding_or_changing_an_app_needs_a_recent_sign_in() {
+    let env = new_env().await;
+    let app = |n: u32| json!({"name": format!("App {n}"), "redirect_uris": ["https://app.example.com/cb"]});
+    refused_until_recent(
+        &env,
+        "stale1",
+        Method::POST,
+        "/api/v1/admin/oidc/clients",
+        |n| Some(app(n)),
+        201,
+    )
+    .await;
+
+    let (status, made, _) = env
+        .call(Method::POST, "/api/v1/admin/oidc/clients", Some(app(9)))
+        .await;
+    assert_eq!(status, 201, "{made}");
+    let id = made["client"]["id"].as_str().expect("id").to_string();
+    refused_until_recent(
+        &env,
+        "stale2",
+        Method::PUT,
+        &format!("/api/v1/admin/oidc/clients/{id}"),
+        |n| Some(app(n)),
+        200,
+    )
+    .await;
+    refused_until_recent(
+        &env,
+        "stale3",
+        Method::POST,
+        &format!("/api/v1/admin/oidc/clients/{id}/secrets"),
+        |_| None,
+        201,
+    )
+    .await;
+}
+
 /// Only a change that grants power or a way in is checked: kow's edit form
 /// sends `is_admin` with every save, so an unchanged flag must pass.
 #[tokio::test]

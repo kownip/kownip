@@ -128,7 +128,7 @@ codes! {
     OnlineSearchDisabled = "online_search_disabled", FORBIDDEN, "Online search is turned off for users.";
     PasswordSigninOff = "password_signin_off", FORBIDDEN, "Password sign-in is off. Sign in with a passkey or a one-time code.";
     PermissionDenied = "permission_denied", FORBIDDEN, "The server may not read the path.";
-    RecentSignInRequired = "recent_sign_in_required", FORBIDDEN, "The action (adding a passkey, creating a user, an access key or a login code, making a user an admin, setting a password, changing the sign-in settings) needs a sign-in in the last 10 minutes; confirm with POST /api/v1/auth/reauthenticate and retry.";
+    RecentSignInRequired = "recent_sign_in_required", FORBIDDEN, "The action (adding a passkey, creating a user, an access key or a login code, making a user an admin, setting a password, changing the sign-in settings, adding or changing an app or its secrets) needs a sign-in in the last 10 minutes; confirm with POST /api/v1/auth/reauthenticate and retry.";
     // 404
     FileNotFound = "file_not_found", NOT_FOUND, "The file does not belong to the item.";
     NoPreference = "no_preference", NOT_FOUND, "Nothing is stored for the preference.";
