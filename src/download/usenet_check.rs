@@ -284,7 +284,7 @@ pub async fn run(cmd: &Command, db: &crate::platform::db::Db) -> Result<Report, 
             }
         }
     };
-    let clients = crate::admin::acquisition::store::Store::new(db.clone())
+    let clients = crate::acquisition::clients::store::Store::new(db.clone())
         .list_clients()
         .await
         .map_err(|e| e.to_string())?;

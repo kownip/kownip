@@ -13,8 +13,8 @@ use infinidysk_testkit::{post, LoopbackServer};
 use tokio_util::sync::CancellationToken;
 
 use super::fast_start::*;
-use crate::admin::acquisition::model::{ClientSettings, FastStartFields};
-use crate::admin::acquisition::store::Store as ClientStore;
+use crate::acquisition::clients::model::{ClientSettings, FastStartFields};
+use crate::acquisition::clients::store::Store as ClientStore;
 use crate::catalog::{
     Episode, Library, Movie, Season, Series, VideoFile, KIND_MOVIES, KIND_SHOWS, OWNER_EPISODE,
     OWNER_MOVIE,

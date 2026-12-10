@@ -304,7 +304,7 @@ impl App {
         }
         // Indexers saved by an older moss: decide once whether each base URL
         // is on the local network (the indexer outbound rule).
-        if let Err(e) = crate::admin::acquisition::store::Store::new(database.clone())
+        if let Err(e) = crate::acquisition::clients::store::Store::new(database.clone())
             .settle_base_local(&crate::indexer::Outbound::new())
             .await
         {
@@ -491,7 +491,7 @@ impl App {
         // on-demand file through `opener`, as every other reader does.
         let opener: Arc<dyn crate::storage::stream::Opener> = Arc::new(
             crate::acquisition::streams::EngineOpener::new(tokio::runtime::Handle::current())
-                .with_clients(crate::admin::acquisition::store::Store::new(
+                .with_clients(crate::acquisition::clients::store::Store::new(
                     database.clone(),
                 )),
         );
@@ -1158,7 +1158,7 @@ impl App {
         );
         {
             use crate::acquisition::{blocklist, grab, import, poll};
-            let clients = crate::admin::acquisition::store::Store::new(database.clone());
+            let clients = crate::acquisition::clients::store::Store::new(database.clone());
             let importer = import::Importer::new(
                 Arc::clone(&store) as Arc<dyn import::Libraries>,
                 crate::admin::naming::store::Store::new(database.clone()),

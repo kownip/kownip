@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex};
 use serde_json::json;
 
 use super::search::*;
-use crate::admin::acquisition::model::IndexerSettings;
-use crate::admin::acquisition::store::Store as IndexerStore;
+use crate::acquisition::clients::model::IndexerSettings;
+use crate::acquisition::clients::store::Store as IndexerStore;
 use crate::admin::quality::store::Store as QualityStore;
 use crate::indexer::Query;
 use crate::mock::http::{closed_port, ok, FakeHttp, Seen};
@@ -344,8 +344,8 @@ async fn an_unknown_profile_is_refused() {
 
 mod grabs {
     use super::*;
+    use crate::acquisition::clients::model::ClientSettings;
     use crate::acquisition::grab::{state, GrabError, GrabRequest, GrabStore, Grabber};
-    use crate::admin::acquisition::model::ClientSettings;
     use crate::download::info_hash_of_file;
     use http::StatusCode;
 
@@ -725,12 +725,12 @@ mod imports {
 
     use super::*;
     use crate::acquisition::blocklist::Blocklist;
+    use crate::acquisition::clients::model::{ClientSettings, MappingSettings};
     use crate::acquisition::grab::{state, GrabRecord, GrabStore};
     use crate::acquisition::import::{
         ImportError, Importer, Libraries, LibraryRoot, ScanTrigger, Target, TargetEpisode,
     };
     use crate::acquisition::poll::{Poller, LOST_AFTER};
-    use crate::admin::acquisition::model::{ClientSettings, MappingSettings};
     use crate::admin::naming::store::Store as NamingStore;
     use async_trait::async_trait;
 
@@ -2318,6 +2318,7 @@ mod request_flow {
 
     use super::*;
     use crate::acquisition::blocklist::Blocklist;
+    use crate::acquisition::clients::model::ClientSettings;
     use crate::acquisition::grab::{GrabStore, Grabber};
     use crate::acquisition::import::LibraryInfo;
     use crate::acquisition::import::{Libraries, LibraryRoot};
@@ -2326,7 +2327,6 @@ mod request_flow {
         state, Actor, NewRequest, RequestError, RequestStore, Requests, SeasonFacts, TitleArt,
         TitleDetails, TitleFacts, TitleOptions, Titles,
     };
-    use crate::admin::acquisition::model::ClientSettings;
     use async_trait::async_trait;
 
     /// A library row of `FakeTitles`: (metadata id, library id) and series type.

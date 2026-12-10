@@ -1798,7 +1798,7 @@ pub struct OptionDefaults {
 /// when there is no profile at all.
 pub(crate) async fn default_profile_id(
     quality: &QualityStore,
-    defaults: Option<&crate::admin::acquisition::store::Store>,
+    defaults: Option<&crate::acquisition::clients::store::Store>,
     library_id: &str,
 ) -> Result<Option<String>, String> {
     if let Some(store) = defaults {
@@ -1950,7 +1950,7 @@ pub struct Requests {
     searcher: Searcher,
     grabber: Grabber,
     /// Libraries' default profiles.
-    defaults: Option<crate::admin::acquisition::store::Store>,
+    defaults: Option<crate::acquisition::clients::store::Store>,
     /// Fetches the details of a title only seen in a search.
     details: Option<Arc<dyn TitleDetails>>,
     /// Fetches a requested title's art, so the request shows it.
@@ -2108,7 +2108,7 @@ impl Requests {
     /// Reads libraries' default profiles from `store`.
     pub fn with_library_defaults(
         mut self,
-        store: crate::admin::acquisition::store::Store,
+        store: crate::acquisition::clients::store::Store,
     ) -> Requests {
         self.defaults = Some(store);
         self
@@ -2123,7 +2123,7 @@ impl Requests {
         background: crate::platform::background::Background,
         waker: super::poll::PollWaker,
     ) -> Requests {
-        let clients = crate::admin::acquisition::store::Store::new(db.clone());
+        let clients = crate::acquisition::clients::store::Store::new(db.clone());
         let quality = QualityStore::new(db.clone());
         Requests::new(
             RequestStore::new(db.clone()),

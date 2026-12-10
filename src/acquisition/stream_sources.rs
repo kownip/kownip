@@ -19,8 +19,8 @@
 
 use serde::Serialize;
 
-use crate::admin::acquisition::model::ClientSettings;
-use crate::admin::acquisition::store::Stored;
+use crate::acquisition::clients::model::ClientSettings;
+use crate::acquisition::clients::store::Stored;
 use crate::catalog::{OWNER_EPISODE, OWNER_MOVIE};
 use crate::download::{engine_usenet, ClientKind};
 use crate::platform::db::{self, Db};

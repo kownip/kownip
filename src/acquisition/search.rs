@@ -5,7 +5,7 @@ use futures_util::future::join_all;
 use thiserror::Error;
 
 use super::health::{cache_key, HitKind, PauseReason};
-use crate::admin::acquisition::store::{Store as IndexerStore, StoredIndexer};
+use crate::acquisition::clients::store::{Store as IndexerStore, StoredIndexer};
 use crate::admin::quality::store::{Error as QualityError, Store as QualityStore};
 use crate::indexer::{self, Caps, FetchError, IndexerRelease, Query};
 use crate::release::{

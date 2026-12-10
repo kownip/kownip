@@ -4,8 +4,8 @@ use http_body_util::BodyExt as _;
 use serde_json::{json, Value};
 use tower::ServiceExt as _;
 
-use super::store::Store;
 use super::*;
+use crate::acquisition::clients::store::Store;
 use crate::mock::http::{closed_port, ok, FakeHttp, Seen};
 use crate::platform::db::dbtest;
 use crate::platform::identity::{with_user, User};
@@ -2345,8 +2345,8 @@ async fn usenet_client_fast_start_settings() {
 
 #[test]
 fn fast_start_budget_is_bounded_by_the_data_volume() {
+    use crate::acquisition::clients::model::{check_fast_start, FastStartInput};
     use crate::download::fast_start::GB;
-    use model::{check_fast_start, FastStartInput};
     const CODE: ErrorCode = ErrorCode::InvalidDownloadClient;
     let budget = |bytes: i64, ceiling: Option<u64>| {
         let input = FastStartInput {
@@ -2383,7 +2383,10 @@ fn a_stored_client_without_fast_start_fields_takes_the_defaults() {
         "connections": 4
     });
     let settings: ClientSettings = serde_json::from_value(stored).unwrap();
-    assert_eq!(settings.fast_start, model::FastStartFields::default());
+    assert_eq!(
+        settings.fast_start,
+        crate::acquisition::clients::model::FastStartFields::default()
+    );
     assert_eq!(
         settings.fast_start_settings(),
         crate::download::fast_start::Settings::default()

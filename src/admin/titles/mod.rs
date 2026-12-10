@@ -202,7 +202,7 @@ fn dates_now() -> Dates {
 pub struct Handler {
     store: Store,
     quality: crate::admin::quality::store::Store,
-    defaults: crate::admin::acquisition::store::Store,
+    defaults: crate::acquisition::clients::store::Store,
     grabs: crate::acquisition::grab::GrabStore,
     blocklist: crate::acquisition::blocklist::Blocklist,
     catalog: Option<Arc<crate::catalog::Store>>,
@@ -222,7 +222,7 @@ impl Handler {
         let db = store.db().clone();
         Handler {
             quality: crate::admin::quality::store::Store::new(db.clone()),
-            defaults: crate::admin::acquisition::store::Store::new(db.clone()),
+            defaults: crate::acquisition::clients::store::Store::new(db.clone()),
             grabs: crate::acquisition::grab::GrabStore::new(db.clone()),
             blocklist: crate::acquisition::blocklist::Blocklist::new(db),
             store,

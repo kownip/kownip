@@ -28,8 +28,8 @@ use tokio::sync::Notify;
 use super::blocklist::Blocklist;
 use super::grab::{state, GrabRecord, GrabStore};
 use super::import::{Importer, Target};
-use crate::admin::acquisition::model::ClientSettings;
-use crate::admin::acquisition::store::{Error as StoreError, Store as ClientStore};
+use crate::acquisition::clients::model::ClientSettings;
+use crate::acquisition::clients::store::{Error as StoreError, Store as ClientStore};
 use crate::download::{
     self, map_path, DownloadItem, ItemStatus, OnImportFailure, RemotePathMapping,
 };

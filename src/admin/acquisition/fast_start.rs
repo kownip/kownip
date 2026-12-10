@@ -12,8 +12,8 @@ use axum::response::Response;
 use http::StatusCode;
 use serde::Serialize;
 
-use super::store::Stored;
 use super::{lookup_error, no_content, ClientSettings, Handler, CLIENT_TAKEN};
+use crate::acquisition::clients::store::Stored;
 use crate::download::engine_usenet::{self, provider_key};
 use crate::download::{fast_start, ClientKind};
 use crate::platform::api::{self, ErrorCode, Failure};

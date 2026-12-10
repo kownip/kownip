@@ -965,7 +965,7 @@ impl Importer {
             let defaults = self
                 .marks
                 .clone()
-                .map(crate::admin::acquisition::store::Store::new);
+                .map(crate::acquisition::clients::store::Store::new);
             let id =
                 super::requests::default_profile_id(&self.quality, defaults.as_ref(), library_id)
                     .await

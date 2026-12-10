@@ -438,7 +438,7 @@ async fn file_scores_use_the_title_then_library_then_first_profile() {
     assert_eq!(body["items"][0]["episodes"], json!([]));
 
     // The library default.
-    crate::admin::acquisition::store::Store::new(env.db.db().clone())
+    crate::acquisition::clients::store::Store::new(env.db.db().clone())
         .set_library_profile(&library.id, "pb")
         .await
         .unwrap();

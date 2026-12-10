@@ -39,7 +39,7 @@ use super::titles::{
     apply_fit, grab_best, worse, Error, Fit, Item, JobResult, OutcomeKind, TargetItem, Title,
     TitleKind, TitleSearch,
 };
-use crate::admin::acquisition::store::{Store as AcquisitionStore, StoredIndexer};
+use crate::acquisition::clients::store::{Store as AcquisitionStore, StoredIndexer};
 use crate::catalog::tables::TitleTable;
 use crate::catalog::{TITLE_MOVIE, TITLE_SERIES};
 use crate::indexer::IndexerRelease;

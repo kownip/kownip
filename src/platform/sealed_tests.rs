@@ -1,6 +1,6 @@
 use super::*;
-use crate::admin::acquisition::model::IndexerSettings;
-use crate::admin::acquisition::store::Store;
+use crate::acquisition::clients::model::IndexerSettings;
+use crate::acquisition::clients::store::Store;
 use crate::platform::db::{dbtest, Db};
 use crate::timestamp::Timestamp;
 

@@ -9,8 +9,8 @@ use super::titles::TitleSearch;
 use super::wanted::{
     self, available, normalize, Availability, ReleaseDates, RssResult, Wanted, WantedResult,
 };
-use crate::admin::acquisition::model::{ClientSettings, IndexerSettings};
-use crate::admin::acquisition::store::Store as AcqStore;
+use crate::acquisition::clients::model::{ClientSettings, IndexerSettings};
+use crate::acquisition::clients::store::Store as AcqStore;
 use crate::admin::quality::store::Store as QualityStore;
 use crate::catalog::{
     Episode, Library, Movie, Season, Series, VideoFile, KIND_MOVIES, KIND_SHOWS, OWNER_EPISODE,

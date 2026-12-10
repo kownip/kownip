@@ -33,7 +33,7 @@ use serde::Serialize;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
-use crate::admin::acquisition::store::Store as ClientStore;
+use crate::acquisition::clients::store::Store as ClientStore;
 use crate::catalog::history;
 use crate::catalog::libraries::{delete_catalog_file, Invalidator, Removed};
 use crate::download::engine_usenet::{self, Server, UsenetEngine};

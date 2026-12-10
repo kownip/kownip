@@ -508,7 +508,7 @@ impl Server {
         ))
         .routes(&mut mux);
         let mut acquisition = crate::admin::acquisition::Handler::new(
-            crate::admin::acquisition::store::Store::new(deps.db.clone()),
+            crate::acquisition::clients::store::Store::new(deps.db.clone()),
             crate::admin::quality::store::Store::new(deps.db.clone()),
             deps.poll_waker.clone(),
         );
