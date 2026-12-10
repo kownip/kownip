@@ -132,6 +132,21 @@ impl<T> Live<T> {
     }
 }
 
+/// Drops vod's cache for a deleted file. The engine's own invalidate is async,
+/// and the delete route awaits it before answering (O27).
+pub(crate) struct EngineInvalidator {
+    pub(crate) engine: Arc<dyn crate::vodengine::Engine>,
+}
+
+impl crate::catalog::libraries::Invalidator for EngineInvalidator {
+    fn invalidate<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
+        Box::pin(async move { self.engine.invalidate(id).await })
+    }
+}
+
 /// The things [`App::new`] cannot build from configuration alone.
 #[derive(Clone, Default)]
 pub struct Deps {
@@ -871,7 +886,7 @@ impl App {
             crate::acquisition::usenet_health::UsenetHealth::new(
                 database.clone(),
                 Arc::clone(&store),
-                Some(Arc::new(crate::server::EngineInvalidator {
+                Some(Arc::new(EngineInvalidator {
                     engine: Arc::clone(&engine),
                 })),
                 &background,
@@ -964,7 +979,7 @@ impl App {
             &scheduler,
             Arc::new(crate::acquisition::client_redownload::Redownload::new(
                 Arc::clone(&store),
-                Some(Arc::new(crate::server::EngineInvalidator {
+                Some(Arc::new(EngineInvalidator {
                     engine: Arc::clone(&engine),
                 })),
                 Some(Arc::clone(&title_search) as _),
@@ -996,7 +1011,7 @@ impl App {
             &scheduler,
             Arc::new(crate::admin::titles::moving::Mover::new(
                 Arc::clone(&store),
-                Some(Arc::new(crate::server::EngineInvalidator {
+                Some(Arc::new(EngineInvalidator {
                     engine: Arc::clone(&engine),
                 })),
             )),

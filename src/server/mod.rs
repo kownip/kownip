@@ -1081,7 +1081,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
             as Arc<dyn Fn() -> String + Send + Sync>
     };
     let invalidator: Arc<dyn crate::catalog::libraries::Invalidator> =
-        Arc::new(EngineInvalidator {
+        Arc::new(crate::app::EngineInvalidator {
             engine: Arc::clone(&app.engine),
         });
     let busy: Arc<dyn crate::catalog::libraries::Busy> =
@@ -1293,21 +1293,6 @@ impl crate::admin::hardware::Source for EngineHardware {
     > {
         let engine = Arc::clone(&self.engine);
         Box::pin(async move { engine.capabilities().await })
-    }
-}
-
-/// Drops vod's cache for a deleted file. The engine's own invalidate is async,
-/// and the delete route awaits it before answering (O27).
-pub(crate) struct EngineInvalidator {
-    pub(crate) engine: Arc<dyn crate::vodengine::Engine>,
-}
-
-impl crate::catalog::libraries::Invalidator for EngineInvalidator {
-    fn invalidate<'a>(
-        &'a self,
-        id: &'a str,
-    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send + 'a>> {
-        Box::pin(async move { self.engine.invalidate(id).await })
     }
 }
 
