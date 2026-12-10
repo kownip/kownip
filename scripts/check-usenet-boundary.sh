@@ -15,14 +15,20 @@
 #   - `allow(unsafe_code)` appears anywhere but crates/usenet/src/yenc/simd.rs, or
 #     `unsafe` appears in crates/usenet/src/ outside that file;
 #   - a crate root (src/lib.rs, crates/*/src/lib.rs) no longer denies unsafe code;
-#   - a file outside the InfiniDysk list below names an `infinidysk_*` crate.
+#   - a file outside the InfiniDysk list below names an `infinidysk_*` crate;
+#   - a Cargo.toml lets InfiniDysk past the list, or a normal dependency turns
+#     on a `testing` feature (scripts/check-usenet-manifests.py).
 #
 # InfiniDysk fence. The InfiniDysk crates are the stopgap engine that
 # moss-usenet replaces (docs/usenet-engine.md: the build order ends with no
 # infinidysk in `cargo tree`). Until then they stay in the files that use them
 # today, so the swap does not grow. `infinidysk_testkit` is also allowed in
-# test files (`tests.rs`, `*_tests.rs`, `tests/`, `testing.rs`). Delete this
-# section, and the list, together with InfiniDysk.
+# test files (`tests.rs`, `*_tests.rs`, `tests/`, `testing.rs`). The
+# manifests follow the same list: only a crate that owns a listed file (or,
+# for infinidysk-testkit, a test file that names it) may depend on InfiniDysk,
+# testkit only as a dev-dependency or behind `testing`, and never under
+# another name. Delete this section, the list and
+# scripts/check-usenet-manifests.py together with InfiniDysk.
 #
 # Usage: scripts/check-usenet-boundary.sh
 
@@ -86,6 +92,10 @@ infinidysk_files=(
     crates/acquisition/src/usenet_repair_tests.rs
     crates/acquisition/src/testing/usenet_health.rs
 )
+infinidysk_word='(^|[^[:alnum:]_])infinidysk_[a-z_]+'
+build_rs=()
+[[ -f build.rs ]] && build_rs=(build.rs)
+testkit_files=()
 while IFS=: read -r file line text; do
     [[ -z "$file" ]] && continue
     allowed=0
@@ -93,12 +103,21 @@ while IFS=: read -r file line text; do
         [[ "$file" == "$f" ]] && allowed=1 && break
     done
     if [[ $allowed -eq 0 ]] && [[ "$file" =~ (^|/)(tests\.rs|[a-z0-9_]+_tests\.rs|testing\.rs)$|(^|/)tests/ ]] \
-        && ! grep -qE '\binfinidysk_[a-z_]+' <<<"${text//infinidysk_testkit/}"; then
+        && ! grep -qE "$infinidysk_word" <<<"${text//infinidysk_testkit/}"; then
         allowed=1 # only infinidysk_testkit, in a test file
+        testkit_files+=("$file")
     fi
     [[ $allowed -eq 1 ]] && continue
     fail "$file:$line: InfiniDysk (the stopgap engine) is used only in the files listed in this script: $text"
-done < <(grep -rn --include='*.rs' -E '\binfinidysk_[a-z_]+' src tests benches examples crates 2>/dev/null || true)
+done < <(grep -rn --include='*.rs' -E "$infinidysk_word" src tests benches examples crates ${build_rs[@]+"${build_rs[@]}"} 2>/dev/null || true)
+
+# The manifests (see the header).
+if ! {
+    printf 'listed %s\n' "${infinidysk_files[@]}"
+    if ((${#testkit_files[@]})); then printf 'testkit %s\n' "${testkit_files[@]}"; fi
+} | python3 scripts/check-usenet-manifests.py; then
+    status=1
+fi
 
 for lib in src/lib.rs crates/*/src/lib.rs; do
     [[ -f "$lib" ]] || continue

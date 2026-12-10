@@ -227,13 +227,6 @@ roxmltree.workspace = true
 sha1.workspace = true
 librqbit.workspace = true
 
-infinidysk-core.workspace = true
-infinidysk-db.workspace = true
-infinidysk-nntp.workspace = true
-infinidysk-par2.workspace = true
-infinidysk-queue.workspace = true
-infinidysk-stream.workspace = true
-infinidysk-vfs.workspace = true
 rusty-chromaprint.workspace = true
 tower-http.workspace = true
 bytes.workspace = true
