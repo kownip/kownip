@@ -751,6 +751,35 @@ fn a_full_limiter_stays_bounded_when_every_entry_is_blocked() {
     assert!(entries.contains_key(&format!("made-up-{}", MAX_ENTRIES + 49)));
 }
 
+/// A username past its free failures, between throttle slots, is not
+/// pushed out of a full map by junk keys with one failure each, so its
+/// count is not reset.
+#[test]
+fn a_full_limiter_keeps_a_throttled_username_between_slots() {
+    let at = Arc::new(Mutex::new(Timestamp(1_000_000_000)));
+    let read = Arc::clone(&at);
+    let limiter = Limiter::throttle(
+        Arc::new(move || *read.lock().expect("clock")),
+        USERNAME_FREE_FAILURES,
+        USERNAME_THROTTLE_MS,
+    );
+    for _ in 0..USERNAME_FREE_FAILURES + 1 {
+        limiter.fail("alice");
+    }
+    {
+        let mut clock = at.lock().expect("clock");
+        *clock = clock.add(Duration(USERNAME_THROTTLE_MS * 1_000_000));
+    }
+    assert!(limiter.blocked("alice").is_none(), "between slots");
+    for n in 0..MAX_ENTRIES {
+        limiter.fail(&format!("junk-{n}"));
+    }
+    assert!(limiter.entries().len() <= MAX_ENTRIES);
+    assert_eq!(failures(&limiter, "alice"), USERNAME_FREE_FAILURES + 1);
+    limiter.fail("alice");
+    assert!(limiter.blocked("alice").is_some(), "still throttled");
+}
+
 #[test]
 fn a_full_limiter_keeps_locked_entries() {
     let at = Arc::new(Mutex::new(Timestamp(1_000_000_000)));

@@ -570,30 +570,37 @@ impl Limiter {
                 !(now.since_ms(e.last_fail) > STALE_AFTER_MS && now >= e.locked_until)
             });
             if entries.len() > MAX_ENTRIES {
-                // Unlocked entries go first, oldest activity first. Only when
-                // every entry left is blocked do blocked ones go, the one
+                // Entries below their free failures go first, fewest
+                // failures first, then oldest activity: junk keys with one
+                // failure each push out only each other. An entry at or past
+                // its free failures (blocked, or throttled and between
+                // slots) goes only when nothing below that is left, the one
                 // whose wait ends soonest first, so the map stays bounded
-                // however many made-up keys are blocked at once.
+                // however many made-up keys reach their count at once.
                 //
-                // Pushing a real user's block out this way is no faster than
-                // waiting it out: it needs MAX_ENTRIES other keys blocked
-                // until after that user's block ends, each costing at least
-                // the free failures in password checks. For the username
-                // throttle that is 300,000 checks within 30 s. A key per
-                // account and address can fall out sooner, but a new address
-                // gives a fresh one of those anyway; the username throttle is
-                // the bound that matters.
-                let mut order: Vec<(bool, Timestamp, String)> = entries
+                // What holds: to push out a counted entry, MAX_ENTRIES other
+                // keys must each be at or past their free failures at the
+                // same time, and an unblocked one stays until it is stale,
+                // so that costs at least MAX_ENTRIES times the free
+                // failures in password checks within STALE_AFTER_MS (for
+                // the username throttle, 300,000 checks within an hour).
+                // What it buys is a fresh count for that key, not an open
+                // door: the other counts still apply. A key per account and
+                // address can be skipped more cheaply with a new address
+                // anyway; the username throttle is the bound that matters.
+                let mut order: Vec<(bool, i64, Timestamp, String)> = entries
                     .iter()
                     .map(|(k, e)| {
-                        let blocked = now < e.locked_until;
-                        let at = if blocked { e.locked_until } else { e.last_fail };
-                        (blocked, at, k.clone())
+                        if e.failures < self.free_failures {
+                            (false, e.failures, e.last_fail, k.clone())
+                        } else {
+                            (true, 0, e.locked_until, k.clone())
+                        }
                     })
                     .collect();
                 order.sort();
                 let excess = entries.len() - MAX_ENTRIES;
-                for (_, _, key) in order.into_iter().take(excess) {
+                for (_, _, _, key) in order.into_iter().take(excess) {
                     entries.remove(&key);
                 }
             }
