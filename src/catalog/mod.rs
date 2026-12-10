@@ -14,6 +14,7 @@ pub mod image_sizes;
 pub mod libraries;
 pub mod metadata_store;
 pub mod monitoring;
+pub mod parse;
 pub mod signin_art;
 pub mod tables;
 mod title_delete;

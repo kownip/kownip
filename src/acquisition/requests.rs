@@ -568,7 +568,7 @@ impl Titles for crate::catalog::Store {
             let mut row = crate::catalog::Movie {
                 library_id: library_id.to_string(),
                 title: t.title.clone(),
-                sort_title: crate::scan::parse::sort_title(&t.title),
+                sort_title: crate::catalog::parse::sort_title(&t.title),
                 year: t.year,
                 match_status: crate::catalog::MATCH_MATCHED.to_string(),
                 original_title: t.original_title.clone(),
@@ -583,7 +583,7 @@ impl Titles for crate::catalog::Store {
             let mut row = crate::catalog::Series {
                 library_id: library_id.to_string(),
                 title: t.title.clone(),
-                sort_title: crate::scan::parse::sort_title(&t.title),
+                sort_title: crate::catalog::parse::sort_title(&t.title),
                 year: t.year,
                 match_status: crate::catalog::MATCH_MATCHED.to_string(),
                 original_title: t.original_title.clone(),

@@ -335,7 +335,7 @@ pub(crate) fn foreign_video(
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
-        if !crate::scan::is_video_file(&name) {
+        if !crate::catalog::parse::is_video_file(&name) {
             continue;
         }
         let rel = path

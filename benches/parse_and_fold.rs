@@ -16,8 +16,8 @@ fn time(name: &str, iterations: u32, mut f: impl FnMut()) {
 fn main() {
     let path =
         "Movies/The Lord of the Rings - The Return of the King (2003) {edition-Extended}.mkv";
-    time("scan::parse_movie", 100_000, || {
-        black_box(moss::scan::parse_movie(black_box(path)));
+    time("catalog::parse::parse_movie", 100_000, || {
+        black_box(moss::catalog::parse::parse_movie(black_box(path)));
     });
     for name in [
         "The.Show.S01E05.2160p.AMZN.WEB-DL.DDP5.1.HDR.H.265-GRP",

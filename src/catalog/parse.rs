@@ -426,3 +426,6 @@ pub fn is_season_dir(name: &str) -> bool {
 pub fn has_episode_marker(name: &str) -> bool {
     season_episodes().is_match(name) || cross_episode().is_match(name)
 }
+
+#[cfg(test)]
+mod tests;
