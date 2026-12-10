@@ -10,3 +10,4 @@ pub mod permissions;
 pub mod preferences;
 pub mod signin;
 pub mod users;
+pub mod ws;

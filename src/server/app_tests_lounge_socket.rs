@@ -13,8 +13,8 @@ use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
+use crate::accounts::ws::origin_allowed;
 use crate::catalog;
-use crate::server::ws::origin_allowed;
 
 use super::app_tests::{new_env, Env};
 use super::app_tests_lounge::movie;
@@ -1012,7 +1012,7 @@ async fn the_recheck_closes_a_socket_whose_session_ended_without_a_notice() {
             }
         }
     };
-    tokio::time::timeout(crate::server::ws::SESSION_RECHECK * 2, read)
+    tokio::time::timeout(crate::accounts::ws::SESSION_RECHECK * 2, read)
         .await
         .expect("the recheck did not close the socket");
     assert_eq!(frame["code"], "unauthenticated", "{frame}");

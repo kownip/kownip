@@ -17,12 +17,12 @@ use super::actor::{ConnectRequest, Connection, JoinError, JoinOutcome, RoomHandl
 use super::http::Handler;
 use super::registry::normalize_code;
 use super::wire::{ClientMsg, RoomOut, ServerMsg};
-use crate::platform::api::{self, Failure, Level};
-use crate::platform::identity::{self, CurrentUser, User};
-use crate::server::ws::{
+use crate::accounts::ws::{
     close, origin_allowed, send_within, Session, GOING_AWAY, NORMAL, PING_EVERY, POLICY,
     PONG_TIMEOUT, SESSION_RECHECK, TOO_BIG, TRY_AGAIN, UNSUPPORTED,
 };
+use crate::platform::api::{self, Failure, Level};
+use crate::platform::identity::{self, CurrentUser, User};
 use crate::timestamp::Timestamp;
 
 /// How long a new socket has to send `hello`.
