@@ -280,7 +280,7 @@ pub(super) async fn retry_grab_import(
         .await
         .map_err(Failure::internal)?;
     if !moved {
-        return Err(lost_race(&h, &id, RETRY_CLOSED).await);
+        return Err(lost_race(&h, &id, |_| RETRY_CLOSED).await);
     }
     let grab = h
         .grab_store
@@ -326,8 +326,8 @@ pub(super) async fn delete_grab(
         .await
         .map_err(Failure::internal)?
         .ok_or_else(|| Failure::from(api::not_found("grab", &id, "grab not found")))?;
-    if !state::ACTIVE.contains(&grab.state.as_str()) {
-        return Err(closed(REMOVE_CLOSED, &grab.state));
+    if let Some(message) = remove_refused(&grab.state) {
+        return Err(closed(message, &grab.state));
     }
     // A client that is gone has nothing left to remove.
     if let Some(client_id) = grab.client_id.as_deref() {
@@ -354,15 +354,16 @@ pub(super) async fn delete_grab(
         }
     }
     // The poller (or a second remove) may have moved the grab on since it
-    // was read: the remove wins over any state that still shows, and the
+    // was read: the remove wins over any state it may take, and the
     // blocklist entry is written only with it. A grab that is over by now
-    // (imported, failed, lost, removed) is a conflict, as above.
+    // (imported, failed, lost, removed) or whose import started is a
+    // conflict, as above.
     let now = Timestamp::now();
     let mut tx = h.grab_store.db().begin().await.map_err(Failure::internal)?;
     let moved = GrabStore::transition_tx(
         &mut tx,
         &grab.id,
-        &state::ACTIVE,
+        &REMOVABLE,
         state::REMOVED,
         Some("removed by an administrator"),
         now,
@@ -371,7 +372,7 @@ pub(super) async fn delete_grab(
     .map_err(Failure::internal)?;
     if !moved {
         tx.rollback().await.map_err(Failure::internal)?;
-        return Err(lost_race(&h, &id, REMOVE_CLOSED).await);
+        return Err(lost_race(&h, &id, |s| remove_refused(s).unwrap_or(REMOVE_CLOSED)).await);
     }
     if block {
         Blocklist::add_tx(
@@ -405,6 +406,28 @@ pub(super) async fn delete_grab(
 
 const RETRY_CLOSED: &str = "only a download whose import failed can be retried";
 const REMOVE_CLOSED: &str = "the download is over; only an open download can be removed";
+const REMOVE_IMPORTING: &str = "the download is being imported; remove it when the import is over";
+
+/// The states a remove takes a grab from: those that still show, but not
+/// `importing`. An import that is writing files would lose its end to the
+/// remove and leave the files in the library under a removed grab.
+const REMOVABLE: [&str; 4] = [
+    state::GRABBED,
+    state::DOWNLOADING,
+    state::COMPLETED,
+    state::IMPORT_FAILED,
+];
+
+/// Why a grab in `state` cannot be removed, or `None` when it can.
+fn remove_refused(state: &str) -> Option<&'static str> {
+    if state == state::IMPORTING {
+        Some(REMOVE_IMPORTING)
+    } else if REMOVABLE.contains(&state) {
+        None
+    } else {
+        Some(REMOVE_CLOSED)
+    }
+}
 
 /// The conflict of an action the grab's state (`state`) does not allow.
 fn closed(message: &str, state: &str) -> Failure {
@@ -415,9 +438,9 @@ fn closed(message: &str, state: &str) -> Failure {
 
 /// The conflict of an action that lost the race to another writer: the
 /// grab, read again, is in a state the action does not allow.
-async fn lost_race(h: &Handler, id: &str, message: &str) -> Failure {
+async fn lost_race(h: &Handler, id: &str, message: fn(&str) -> &'static str) -> Failure {
     match h.grab_store.get(id).await {
-        Ok(Some(grab)) => closed(message, &grab.state),
+        Ok(Some(grab)) => closed(message(&grab.state), &grab.state),
         Ok(None) => api::not_found("grab", id, "grab not found").into(),
         Err(e) => Failure::internal(e),
     }

@@ -486,6 +486,9 @@ impl Poller {
         // A transient failure (the providers stayed down) is not the
         // release's fault: it stays grabbable.
         let transient = item.retryable;
+        // A lost move (an administrator removed the grab or marked it failed
+        // first) skips the client removal below too: the writer that won
+        // owns it (see `delete_grab` and `mark_failed`).
         if !self
             .set(grab, &grab.state, state::FAILED, Some(&reason))
             .await
@@ -629,6 +632,8 @@ impl Poller {
             Err(e) => {
                 let reason = e.to_string();
                 tracing::warn!(grab = %grab.id, error = %reason, "downloads: the import failed");
+                // Written before the move below, which may lose: the attempt
+                // did fail, whoever moves the grab on.
                 crate::acquisition::grab_history::import_failed(self.grabs.db(), grab, &reason)
                     .await;
                 match on_import_failure {

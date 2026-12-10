@@ -903,6 +903,117 @@ async fn marking_a_download_failed_blocklists_it() {
     assert_eq!(code(&body), "history_not_failable");
 }
 
+/// A SABnzbd download client on `port`, set to remove failed downloads.
+fn removing_client(port: u16) -> crate::acquisition::clients::model::ClientSettings {
+    crate::acquisition::clients::model::ClientSettings {
+        name: "SAB".into(),
+        kind: "sabnzbd".into(),
+        host: "127.0.0.1".into(),
+        port,
+        use_tls: false,
+        url_base: String::new(),
+        username: String::new(),
+        category: "kownip".into(),
+        priority: 1,
+        enabled: true,
+        remove_completed: true,
+        remove_failed: true,
+        watch_folder: String::new(),
+        completed_folder: String::new(),
+        on_demand: false,
+        seed_ratio: None,
+        seed_minutes: None,
+        connections: None,
+        verify: None,
+        on_unhealthy: None,
+        on_import_failure: None,
+        redownload_failed: None,
+        repair: None,
+        tags: Vec::new(),
+        fast_start: Default::default(),
+    }
+}
+
+/// A grab marked failed while it downloads: the poller no longer follows a
+/// failed grab, so the mark removes the download from a client set to remove
+/// failed downloads. While its import runs a grab cannot be marked.
+#[tokio::test]
+async fn marking_a_download_failed_removes_it_from_the_client_but_not_while_it_imports() {
+    use crate::mock::http::{ok, FakeHttp, Seen};
+    let fake = FakeHttp::start(|seen: &Seen| match seen.q("name") {
+        "delete" => ok(r#"{"status": true}"#),
+        _ => ok(r#"{"queue": {"slots": []}}"#),
+    })
+    .await;
+    let mut env = env().await;
+    crate::acquisition::clients::store::Store::new(env.db.db().clone())
+        .create_client(
+            "c1",
+            &removing_client(fake.port),
+            &moss_platform::secrets::Secret::new("k"),
+            Timestamp::now(),
+        )
+        .await
+        .unwrap();
+    let films = env.library(KIND_MOVIES).await;
+    let movie = env.movie(&films, "Film").await;
+    env.tmdb("movie", &movie.id, "603").await;
+    let mut grab = env.grab("g1", Some(movie_target(&films, 603))).await;
+    grab.client_id = Some("c1".into());
+    env.db
+        .query("UPDATE grabs SET client_id = 'c1' WHERE id = 'g1'")
+        .execute(env.db.db())
+        .await
+        .unwrap();
+    crate::acquisition::grab_history::grabbed(env.db.db(), &grab, Some("Indexer"), false).await;
+    let rows = env.history(TITLE_MOVIE, &movie.id).await;
+    let uri = format!("/api/v1/admin/history/{}/failed", rows[0].id);
+    let grabs = GrabStore::new(env.db.db().clone());
+
+    // The poller claimed the import.
+    grabs
+        .put_state("g1", grab_state::IMPORTING, None, Timestamp::now())
+        .await
+        .unwrap();
+    let (status, body) = call(&env.app, Method::POST, &uri, None, ADMIN).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(code(&body), "history_not_failable");
+    assert_eq!(body["error"]["details"]["state"], "importing");
+    assert_eq!(
+        grabs.get("g1").await.unwrap().unwrap().state,
+        grab_state::IMPORTING
+    );
+    assert!(Blocklist::new(env.db.db().clone())
+        .list()
+        .await
+        .unwrap()
+        .is_empty());
+    assert!(env.events.0.lock().unwrap().is_empty());
+
+    // Back to downloading: the mark takes it and removes the download.
+    grabs
+        .put_state("g1", grab_state::DOWNLOADING, None, Timestamp::now())
+        .await
+        .unwrap();
+    let (status, body) = call(&env.app, Method::POST, &uri, None, ADMIN).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{body}");
+    assert_eq!(
+        grabs.get("g1").await.unwrap().unwrap().state,
+        grab_state::FAILED
+    );
+    let deletes: Vec<String> = fake
+        .seen()
+        .iter()
+        .filter(|s| s.q("name") == "delete")
+        .map(|s| format!("{}:{}:{}", s.q("mode"), s.q("value"), s.q("del_files")))
+        .collect();
+    assert!(!deletes.is_empty(), "the download was not removed");
+    assert!(
+        deletes.iter().all(|d| d.ends_with(":item-g1:1")),
+        "{deletes:?}"
+    );
+}
+
 #[tokio::test]
 async fn only_rows_of_a_known_download_can_be_marked_failed() {
     let mut env = env().await;
