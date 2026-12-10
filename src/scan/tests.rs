@@ -23,8 +23,11 @@ use crate::vodengine::{self, MediaInfo};
 use super::timer::{due, LibraryLister, TimedStarter};
 use super::*;
 
-/// How long a wait runs before the test fails, as Go's five-second deadlines.
-const WAIT: StdDuration = StdDuration::from_secs(5);
+/// Stops a test that hangs. Every wait below ends on the event it waits for
+/// (a probe, a walked directory, a flight change, a job going idle), so this
+/// is never a time the work is expected to take: on a loaded machine it can
+/// take seconds.
+const HANG_GUARD: StdDuration = StdDuration::from_secs(120);
 
 /// The instant the fake scheduler clock starts at.
 fn t0() -> Timestamp {
@@ -44,20 +47,31 @@ fn expect(what: &str, got: &Result, want: Result) {
     assert_eq!(got, want, "{what}");
 }
 
-/// Polls an async condition, failing after the five-second deadline.
-async fn wait_async<F, Fut>(what: &str, mut cond: F)
+/// Awaits `work`, failing the test if it hangs.
+async fn guard<T>(what: &str, work: impl std::future::Future<Output = T>) -> T {
+    tokio::time::timeout(HANG_GUARD, work)
+        .await
+        .unwrap_or_else(|_| panic!("hung waiting for {what}"))
+}
+
+/// Returns once `cond` holds, checking it again each time `event` fires.
+async fn until<F, Fut>(what: &str, event: &tokio::sync::Notify, mut cond: F)
 where
     F: FnMut() -> Fut,
     Fut: std::future::Future<Output = bool>,
 {
-    let deadline = Instant::now() + WAIT;
-    loop {
-        if cond().await {
-            return;
+    guard(what, async {
+        loop {
+            let fired = event.notified();
+            tokio::pin!(fired);
+            fired.as_mut().enable();
+            if cond().await {
+                return;
+            }
+            fired.await;
         }
-        assert!(Instant::now() < deadline, "timed out waiting for {what}");
-        tokio::time::sleep(StdDuration::from_millis(2)).await;
-    }
+    })
+    .await;
 }
 
 #[test]
@@ -217,6 +231,8 @@ struct FakeEngine {
     unavailable_paths: Mutex<Vec<String>>,
     panic_paths: Mutex<Vec<String>>,
     gate: Mutex<Option<CancellationToken>>,
+    /// Fires when a probe is counted.
+    probed: tokio::sync::Notify,
 }
 
 impl FakeEngine {
@@ -229,6 +245,7 @@ impl FakeEngine {
             unavailable_paths: Mutex::new(Vec::new()),
             panic_paths: Mutex::new(Vec::new()),
             gate: Mutex::new(None),
+            probed: tokio::sync::Notify::new(),
         }
     }
 
@@ -309,6 +326,7 @@ impl vodengine::Engine for FakeEngine {
             .await
             .map_err(|e| vodengine::Error::new(e.to_string()))?;
         self.probes.fetch_add(1, Ordering::SeqCst);
+        self.probed.notify_waiters();
         let panics = self
             .panic_paths
             .lock()
@@ -452,6 +470,8 @@ impl vodengine::SyncEngine for FakeEngine {
 struct WalkHook {
     visited: Mutex<Vec<String>>,
     hold: Mutex<Option<String>>,
+    /// Fires after each finished directory is recorded.
+    walked: tokio::sync::Notify,
 }
 
 impl WalkHook {
@@ -490,6 +510,7 @@ impl AfterDir for WalkHook {
                 false
             }
         };
+        self.walked.notify_waiters();
         if hold {
             cancel.cancelled().await;
         }
@@ -635,12 +656,6 @@ impl Fixture {
         }
     }
 
-    /// Restarts the scheduler on the same database.
-    async fn restart(&mut self) {
-        self.shutdown().await;
-        self.run_scheduler();
-    }
-
     async fn stop(&self) {
         self.shutdown().await;
     }
@@ -763,6 +778,51 @@ impl Fixture {
 
     fn hold_walk_at(&self, dir: &str) {
         self.hook.hold_at(dir);
+    }
+
+    /// Returns once the engine has counted `n` probes.
+    async fn until_probes(&self, n: usize) {
+        until(
+            &format!("probe {n} to start"),
+            &self.engine.probed,
+            || async { self.engine.probes() == n },
+        )
+        .await;
+    }
+
+    /// Returns once `cond` holds, checking it after each walked directory.
+    async fn until_walked<F, Fut>(&self, what: &str, cond: F)
+    where
+        F: FnMut() -> Fut,
+        Fut: std::future::Future<Output = bool>,
+    {
+        until(what, &self.hook.walked, cond).await;
+    }
+
+    /// Returns once the walk has finished `dir`.
+    async fn until_walked_to(&self, dir: &str) {
+        self.until_walked(&format!("the walk to reach {dir:?}"), || async {
+            self.visited().iter().any(|d| d == dir)
+        })
+        .await;
+    }
+
+    /// Returns once no probe runs: every flight has ended and saved its row.
+    async fn until_no_probe_runs(&self) {
+        guard(
+            "the running probes to end",
+            self.scanner.flights.until(|flights| flights.len() == 0),
+        )
+        .await;
+    }
+
+    /// Returns once no task of the job runs and their outcomes are stored.
+    async fn until_job_idle(&self, job_id: &str) {
+        guard(
+            "the job's running tasks to end",
+            self.scheduler.until_job_idle(job_id),
+        )
+        .await;
     }
 
     fn visited(&self) -> Vec<String> {
@@ -1028,17 +1088,15 @@ async fn scan_probe_failure_is_not_rescanned_but_idle_retried() {
     f.engine.unfail("Broken (2000).mkv");
     let gate = f.engine.gate_probes();
     f.advance(Duration(25 * HOUR.0));
-    wait_async("the idle retry to start", || async {
-        f.engine.probes() > probes
-    })
-    .await;
+    f.until_probes(probes + 1).await;
     let (_, retry_scan) = f.scan().await;
     assert_eq!(retry_scan.state, JobState::Completed);
     gate.cancel();
-    wait_async("the idle retry to probe the file", || async {
-        !f.file("Broken (2000).mkv").await.probed_at.is_zero()
-    })
-    .await;
+    f.until_no_probe_runs().await;
+    assert!(
+        !f.file("Broken (2000).mkv").await.probed_at.is_zero(),
+        "the idle retry did not probe the file"
+    );
     let result = f.scan().await.0;
     expect(
         "settled",
@@ -1403,7 +1461,8 @@ async fn start_scan_promotes_active_job() {
     f.hold_walk_at("");
 
     assert!(f.starter.start_timed(&f.lib.id).await.expect("start timed"));
-    wait_async("the walk to start", || async { !f.visited().is_empty() }).await;
+    f.until_walked("the walk to start", || async { !f.visited().is_empty() })
+        .await;
     let active = f
         .scheduler
         .store()
@@ -1489,7 +1548,7 @@ async fn cancel_scan_job() {
     f.write("Dune (2021).mkv", "aa");
     let gate = f.engine.gate_probes(); // never released
     let (job, _) = f.starter.start(&f.lib.id, "").await.expect("start");
-    wait_async("the probe to start", || async { f.engine.probes() == 1 }).await;
+    f.until_probes(1).await;
     f.scheduler.cancel_job(&job.id).await.expect("cancel");
     let done = f.finish(&job.id).await;
     assert_eq!(done.state, JobState::Canceled);
@@ -1673,9 +1732,13 @@ async fn version_supersession_during_probe() {
     let gate = f.engine.gate_probes();
 
     let (job, _) = f.starter.start(&f.lib.id, "").await.expect("start");
-    wait_async("the first probe to start", || async {
-        f.engine.probes() == 1
-    })
+    f.until_probes(1).await;
+    // The walk queued the probe and may still run; while it runs, a new
+    // start is covered by it and walks nothing again.
+    guard(
+        "the first walk to end",
+        f.scheduler.until_kind_idle(&job.id, KIND_WALK),
+    )
     .await;
     let v1 = f.file("Dune (2021).mkv").await;
 
@@ -1683,7 +1746,8 @@ async fn version_supersession_during_probe() {
     let (again, promoted) = f.starter.start(&f.lib.id, "").await.expect("start");
     assert!(promoted);
     assert_eq!(again.id, job.id);
-    wait_async("the walk to see the new version", || async {
+    // The walk saves a directory's files before it reports the directory.
+    f.until_walked("the walk to see the new version", || async {
         f.file("Dune (2021).mkv").await.version != v1.version
     })
     .await;
@@ -1711,15 +1775,13 @@ async fn walk_resumes_from_checkpoint() {
     f.hold_walk_at("B");
 
     let (job, _) = f.starter.start(&f.lib.id, "").await.expect("start");
-    wait_async("the walk to reach B", || async {
-        f.visited().iter().any(|dir| dir == "B")
-    })
-    .await;
+    f.until_walked_to("B").await;
     f.scheduler.pause_job(&job.id).await.expect("pause");
-    wait_async("the walk to be requeued", || async {
-        !f.pending_walk_tasks(&job.id).await.is_empty()
-    })
-    .await;
+    f.until_job_idle(&job.id).await;
+    assert!(
+        !f.pending_walk_tasks(&job.id).await.is_empty(),
+        "the walk was not requeued"
+    );
     let cp = f.checkpoint_of(&job.id).await;
     assert_eq!(cp["last"], "B");
     assert!(cp["scan_id"].as_str().is_some_and(|id| !id.is_empty()));
@@ -1765,15 +1827,14 @@ async fn removed_files_pass_after_resume() {
 
     f.hold_walk_at("B");
     let (job, _) = f.starter.start(&f.lib.id, "").await.expect("start");
-    wait_async("the walk to reach B", || async {
-        f.visited().iter().any(|dir| dir == "B")
-    })
-    .await;
+    f.until_walked_to("B").await;
     f.scheduler.pause_job(&job.id).await.expect("pause");
-    wait_async("the walk to stop", || async {
-        f.pending_walk_tasks(&job.id).await.len() == 1
-    })
-    .await;
+    f.until_job_idle(&job.id).await;
+    assert_eq!(
+        f.pending_walk_tasks(&job.id).await.len(),
+        1,
+        "the walk did not stop"
+    );
 
     // While paused: one file vanishes from the part not yet walked, one from
     // the part already walked.
@@ -1840,18 +1901,18 @@ async fn walk_resumes_after_restart() {
     f.hold_walk_at("C");
 
     let (job, _) = f.starter.start(&f.lib.id, "").await.expect("start");
-    wait_async("the walk to reach C", || async {
-        f.visited().iter().any(|dir| dir == "C")
-    })
-    .await;
-    f.restart().await;
-    wait_async("the walk to be requeued", || async {
+    f.until_walked_to("C").await;
+    // Closing the scheduler returns the walk to pending with its checkpoint
+    // before it returns; the next scheduler may pick the walk up at once.
+    f.shutdown().await;
+    assert!(
         f.pending_walk_tasks(&job.id)
             .await
             .iter()
-            .any(|task| task.checkpoint.is_some())
-    })
-    .await;
+            .any(|task| task.checkpoint.is_some()),
+        "the walk was not requeued with a checkpoint"
+    );
+    f.run_scheduler();
 
     let done = f.finish(&job.id).await;
     assert_eq!(done.state, JobState::Completed, "{}", done.error);
@@ -2522,9 +2583,8 @@ async fn timer_start_stops() {
 
     let background = crate::platform::background::Background::new();
     let task = Arc::new(timer).start(&background);
-    tokio::time::timeout(WAIT, receiver.recv())
+    guard("the timer to start a scan", receiver.recv())
         .await
-        .expect("timer did not start a scan")
         .expect("started id");
     background.cancel();
     task.await.expect("the timer ends");
@@ -2591,7 +2651,8 @@ async fn timer_starts_normal_scans() {
     f.hold_walk_at("");
 
     timer.scan_due(&CancellationToken::new()).await;
-    wait_async("the walk to start", || async { !f.visited().is_empty() }).await;
+    f.until_walked("the walk to start", || async { !f.visited().is_empty() })
+        .await;
     let jobs = f
         .scheduler
         .store()
@@ -3246,10 +3307,7 @@ async fn probe_task_cancel_stops_reading() {
     };
     tokio::time::sleep(StdDuration::from_millis(100)).await;
     token.cancel();
-    let got = tokio::time::timeout(WAIT, running)
-        .await
-        .expect("the handler returned")
-        .expect("join");
+    let got = guard("the handler to return", running).await.expect("join");
     assert!(got.is_err(), "a cancelled probe succeeded");
     assert_reads_stopped(&read).await;
     assert_eq!(scanner.flights.len(), 0, "a probe is still running");
@@ -3271,13 +3329,17 @@ async fn concurrent_probes_of_a_file_run_once() {
     let spawn = |scanner: Arc<Scanner>, id: String| {
         tokio::spawn(async move { super::probe::probe_now(&scanner, &id).await })
     };
+    let key = format!("{}@{}", file.id, file.version);
     let first = spawn(Arc::clone(&f.scanner), file.id.clone());
-    wait_async("the first probe to start", || async {
-        f.engine.probes() == before + 1
-    })
-    .await;
+    f.until_probes(before + 1).await;
     let second = spawn(Arc::clone(&f.scanner), file.id.clone());
-    tokio::time::sleep(StdDuration::from_millis(50)).await;
+    guard(
+        "the second caller to join",
+        f.scanner
+            .flights
+            .until(|flights| flights.waiters(&key) == 2),
+    )
+    .await;
     assert_eq!(f.scanner.flights.len(), 1);
     gate.cancel();
     let a = first.await.expect("join").expect("first probe");
@@ -3304,33 +3366,48 @@ async fn a_follower_outlives_the_caller_that_started_the_probe() {
     let file = f.file("Dune (2021).mkv").await;
     let before = f.engine.probes();
     let gate = f.engine.gate_probes();
+    let key = format!("{}@{}", file.id, file.version);
+    let waiters = |n: usize| {
+        let key = key.clone();
+        let flights = Arc::clone(&f.scanner.flights);
+        async move {
+            guard(
+                &format!("{n} callers to wait for the probe"),
+                flights.until(|flights| flights.waiters(&key) == n),
+            )
+            .await;
+        }
+    };
 
+    // The leader gives up as a timed-out playback start does: its probe
+    // future is dropped. It gives up once the follower has joined.
+    let give_up = CancellationToken::new();
     let leader = {
         let scanner = Arc::clone(&f.scanner);
         let id = file.id.clone();
+        let give_up = give_up.clone();
         tokio::spawn(async move {
-            tokio::time::timeout(
-                StdDuration::from_millis(100),
-                super::probe::probe_now(&scanner, &id),
-            )
-            .await
+            tokio::select! {
+                got = super::probe::probe_now(&scanner, &id) => Some(got),
+                _ = give_up.cancelled() => None,
+            }
         })
     };
-    wait_async("the probe to start", || async {
-        f.engine.probes() == before + 1
-    })
-    .await;
+    f.until_probes(before + 1).await;
+    waiters(1).await;
     let follower = {
         let scanner = Arc::clone(&f.scanner);
         let id = file.id.clone();
         tokio::spawn(async move { super::probe::probe_now(&scanner, &id).await })
     };
-    assert!(leader.await.expect("join").is_err(), "the leader timed out");
+    waiters(2).await;
+    give_up.cancel();
+    assert!(leader.await.expect("join").is_none(), "the leader gave up");
     assert_eq!(f.scanner.flights.len(), 1, "the probe still runs");
+    assert_eq!(f.scanner.flights.waiters(&key), 1, "the follower waits");
     gate.cancel();
-    let got = tokio::time::timeout(WAIT, follower)
+    let got = guard("the follower to be answered", follower)
         .await
-        .expect("the follower was answered")
         .expect("join")
         .expect("follower probe");
     assert!(!got.probed_at.is_zero());
@@ -3360,6 +3437,15 @@ fn start_over(
         )
         .with_probe_hand_off(Duration(hand_off.as_nanos() as i64));
     st::Harness::new(Arc::new(handler))
+}
+
+/// A start after the probe was saved. The handler still holds `file` as it
+/// was before the probe, so the start asks the prober, which answers from the
+/// saved row. Reading that row is real work, so this start's wait for the
+/// prober is the hang guard: the short wait of the start that handed the probe
+/// off would race the database.
+fn later_start(f: &Fixture, file: &catalog::VideoFile) -> crate::playback::start::tests::Harness {
+    start_over(f, file, HANG_GUARD, StdDuration::from_secs(60))
 }
 
 /// A file the scan left unprobed, with the engine's probes held at a gate.
@@ -3407,12 +3493,9 @@ async fn slow_first_play_hands_the_probe_off() {
     assert_eq!(f.scanner.flights.len(), 1, "the probe stopped");
 
     gate.cancel();
-    wait_async("the probe to finish", || async {
-        f.scanner.flights.len() == 0
-    })
-    .await;
+    f.until_no_probe_runs().await;
     assert!(!f.file("Dune (2021).mkv").await.probed_at.is_zero());
-    let (status, _, raw) = harness.post("m1", body).await;
+    let (status, _, raw) = later_start(&f, &file).post("m1", body).await;
     assert_eq!(status, 200, "body = {}", String::from_utf8_lossy(&raw));
     let got: crate::playback::start::tests::DecodedResponse =
         serde_json::from_slice(&raw).expect("decode");
@@ -3439,10 +3522,7 @@ async fn hand_off_stops_at_its_limit() {
         .await;
     assert_preparing(status, &headers, &raw);
     assert_eq!(f.scanner.flights.len(), 1, "the probe stopped at once");
-    wait_async("the hand-off to end", || async {
-        f.scanner.flights.len() == 0
-    })
-    .await;
+    f.until_no_probe_runs().await;
 
     gate.cancel();
     let got = super::probe::probe_now(&f.scanner, &file.id)
@@ -3477,11 +3557,8 @@ async fn concurrent_starts_share_one_preparation() {
     }
     assert_eq!(f.scanner.flights.len(), 1);
     gate.cancel();
-    wait_async("the probe to finish", || async {
-        f.scanner.flights.len() == 0
-    })
-    .await;
-    let (status, _, raw) = harness.post("m1", body).await;
+    f.until_no_probe_runs().await;
+    let (status, _, raw) = later_start(&f, &file).post("m1", body).await;
     assert_eq!(status, 200, "body = {}", String::from_utf8_lossy(&raw));
     assert_eq!(f.engine.probes() - before, 1, "one probe for every start");
     f.stop().await;

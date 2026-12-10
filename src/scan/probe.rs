@@ -171,6 +171,10 @@ pub(crate) struct Flights {
     next: AtomicU64,
     failed: Mutex<HashMap<String, (tokio::time::Instant, ProbeError)>>,
     background: crate::platform::background::Background,
+    /// Fires whenever a caller joins or leaves a flight or a flight ends, so
+    /// a test can wait for that instead of polling.
+    #[cfg(test)]
+    changed: tokio::sync::Notify,
 }
 
 struct Flight {
@@ -190,7 +194,15 @@ impl Flights {
             next: AtomicU64::default(),
             failed: Mutex::default(),
             background,
+            #[cfg(test)]
+            changed: tokio::sync::Notify::new(),
         }
+    }
+
+    /// Tells a waiting test that the flights changed.
+    fn note_change(&self) {
+        #[cfg(test)]
+        self.changed.notify_waiters();
     }
 
     /// Waits for the probe under `key`, starting it with `start` if none
@@ -249,6 +261,7 @@ impl Flights {
                 (seq, rx)
             }
         };
+        self.note_change();
         let _leave = Leave {
             flights: self,
             key: &key,
@@ -277,6 +290,7 @@ impl Flights {
             flight.remember.store(true, Ordering::Relaxed);
             (flight.seq, flight.outcome.clone())
         };
+        self.note_change();
         let flights = Arc::clone(self);
         self.background.spawn("probe.wait", async move {
             let _leave = Leave {
@@ -328,12 +342,38 @@ impl Flights {
         if running.get(key).is_some_and(|f| f.seq == seq) {
             running.remove(key);
         }
+        drop(running);
+        self.note_change();
     }
 
     /// How many probes run now (for tests).
     #[cfg(test)]
     pub(crate) fn len(&self) -> usize {
         self.running.lock().map(|r| r.len()).unwrap_or(0)
+    }
+
+    /// How many callers wait for the probe under `key` (0 when none runs).
+    #[cfg(test)]
+    pub(crate) fn waiters(&self, key: &str) -> usize {
+        self.running
+            .lock()
+            .map(|r| r.get(key).map_or(0, |f| f.waiters))
+            .unwrap_or(0)
+    }
+
+    /// Returns once `holds` is true of the flights, checking again each time
+    /// they change (for tests).
+    #[cfg(test)]
+    pub(crate) async fn until(&self, holds: impl Fn(&Flights) -> bool) {
+        loop {
+            let changed = self.changed.notified();
+            tokio::pin!(changed);
+            changed.as_mut().enable();
+            if holds(self) {
+                return;
+            }
+            changed.await;
+        }
     }
 }
 
@@ -362,6 +402,8 @@ impl Drop for Leave<'_> {
             flight.cancel.cancel();
             running.remove(self.key);
         }
+        drop(running);
+        self.flights.note_change();
     }
 }
 
