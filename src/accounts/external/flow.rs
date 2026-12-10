@@ -27,6 +27,12 @@ use crate::timestamp::{Duration, Timestamp, MINUTE};
 pub const FLOW_TTL: Duration = Duration(10 * MINUTE.0);
 /// The most flows in progress at once.
 pub const MAX_FLOWS: usize = 10_000;
+/// The most flows one client address may have in progress, so one client
+/// cannot fill the map for everyone.
+pub const MAX_FLOWS_PER_ADDRESS: usize = 40;
+/// The address key of requests whose client address is unknown: they share
+/// one limit rather than none.
+const UNKNOWN_ADDRESS: &str = "unknown";
 /// The longest `next`, in bytes.
 pub const MAX_NEXT_BYTES: usize = 512;
 /// The cookie that binds a flow to its browser.
@@ -71,6 +77,8 @@ pub struct Flow {
     pub intent: Intent,
     /// When the flow started.
     pub created_at: Timestamp,
+    /// The address key of the client that started it.
+    address: String,
 }
 
 impl Flow {
@@ -99,11 +107,24 @@ impl Flows {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// Stores `flow` under `state`. Expired flows go first; a full map
-    /// refuses with [`Error::TooManyFlows`].
+    /// Stores `flow` under `state`. Expired flows go first. A full map
+    /// refuses with [`Error::TooManyFlows`]; an address at its own limit with
+    /// [`Error::RateLimited`], until its oldest flow expires.
     fn insert(&self, now: Timestamp, state: &str, flow: Flow) -> Result<()> {
         let mut map = self.lock();
         map.retain(|_, f| !f.expired(now));
+        let mine: Vec<Timestamp> = map
+            .values()
+            .filter(|f| f.address == flow.address)
+            .map(|f| f.created_at)
+            .collect();
+        if mine.len() >= MAX_FLOWS_PER_ADDRESS {
+            let oldest = mine.into_iter().min().unwrap_or(now);
+            let wait = oldest.add(FLOW_TTL).since_ms(now).max(0);
+            return Err(Error::RateLimited(std::time::Duration::from_millis(
+                u64::try_from(wait).unwrap_or(0),
+            )));
+        }
         if map.len() >= MAX_FLOWS {
             return Err(Error::TooManyFlows);
         }
@@ -155,6 +176,14 @@ pub fn clean_next(next: Option<&str>) -> String {
     } else {
         "/".to_string()
     }
+}
+
+/// The rate-limit key of the client at `client`.
+fn address_of(client: Option<IpAddr>) -> String {
+    client.map_or_else(
+        || UNKNOWN_ADDRESS.to_string(),
+        crate::accounts::auth::address_key,
+    )
 }
 
 fn random_text() -> String {
@@ -227,22 +256,23 @@ impl Service {
     ) -> Result<Started> {
         let provider = self.usable(id).await?;
         self.check_origin(origin)?;
-        if let Some(ip) = client {
-            self.starts
-                .take(
-                    &crate::accounts::auth::address_key(ip),
-                    crate::accounts::passkeys::LOGIN_STARTS_PER_WINDOW,
-                )
-                .map_err(Error::RateLimited)?;
-        }
+        let address = address_of(client);
+        self.starts
+            .take(&address, crate::accounts::passkeys::LOGIN_STARTS_PER_WINDOW)
+            .map_err(Error::RateLimited)?;
         let intent = Intent::SignIn {
             next: clean_next(next),
         };
-        self.start(&provider, intent).await
+        self.start(&provider, intent, address).await
     }
 
     /// Stores a new flow for `provider` and builds the authorization URL.
-    pub(super) async fn start(&self, provider: &Provider, intent: Intent) -> Result<Started> {
+    pub(super) async fn start(
+        &self,
+        provider: &Provider,
+        intent: Intent,
+        address: String,
+    ) -> Result<Started> {
         let found = self
             .metadata
             .get(provider)
@@ -270,6 +300,7 @@ impl Service {
                 nonce: nonce.clone(),
                 intent,
                 created_at: now,
+                address,
             },
         )?;
         let mut url = found.authorization_endpoint.clone();
