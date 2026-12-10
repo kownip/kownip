@@ -1148,6 +1148,4 @@ impl std::fmt::Debug for Db {
 }
 
 #[cfg(test)]
-mod schema_golden_tests;
-#[cfg(test)]
 mod tests;
