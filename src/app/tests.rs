@@ -897,7 +897,7 @@ async fn a_request_search_left_pending_runs_at_start() {
     std::fs::create_dir_all(&data_dir).expect("data dir");
     let cfg = test_config(&data_dir);
     let job_id = {
-        let database = db::open(&cfg).await.expect("open");
+        let database = db::open(&cfg.db_driver, &cfg.db_dsn).await.expect("open");
         db::migrate(&database).await.expect("migrate");
         let earlier = Arc::new(Scheduler::new(
             Arc::new(tasks::Store::new(database.clone())),
@@ -1307,7 +1307,7 @@ fn sqlite_file_config(data_dir: &std::path::Path) -> Config {
 async fn pending_migrations_on_an_old_database_write_a_snapshot_first() {
     let data = tempfile::tempdir().unwrap();
     let cfg = sqlite_file_config(data.path());
-    let database = db::open(&cfg).await.unwrap();
+    let database = db::open(&cfg.db_driver, &cfg.db_dsn).await.unwrap();
     // A database one migration behind a build that has one more.
     database.migrate().await.unwrap();
     let mut migrations = db::MIGRATIONS.to_vec();
@@ -1331,7 +1331,7 @@ async fn pending_migrations_on_an_old_database_write_a_snapshot_first() {
 async fn a_fresh_or_current_database_writes_no_snapshot() {
     let data = tempfile::tempdir().unwrap();
     let cfg = sqlite_file_config(data.path());
-    let database = db::open(&cfg).await.unwrap();
+    let database = db::open(&cfg.db_driver, &cfg.db_dsn).await.unwrap();
     migrate_with_snapshot(&cfg, &database, db::MIGRATIONS)
         .await
         .unwrap();
@@ -1378,7 +1378,7 @@ impl moss_admin::settings::service::Applier for WindowApplier {
 async fn the_debug_window_setting_is_cleared_when_the_window_ends() {
     let base = tempfile::tempdir().expect("temp dir");
     let cfg = test_config(base.path());
-    let database = db::open(&cfg).await.expect("open");
+    let database = db::open(&cfg.db_driver, &cfg.db_dsn).await.expect("open");
     db::migrate(&database).await.expect("migrate");
     let handle = Arc::new(Window::default());
     let changed = Arc::new(tokio::sync::Notify::new());

@@ -513,7 +513,7 @@ fn spec_documents_the_export() {
         &spec,
         &["components", "schemas", "ConfigPatch", "properties"],
     );
-    let writable: Vec<String> = moss_platform::config::settings::settings()
+    let writable: Vec<String> = moss_platform::config::settings()
         .into_iter()
         .filter(|s| s.writable && s.key.starts_with(strm::KEY_PREFIX))
         .map(|s| s.key.clone())

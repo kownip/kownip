@@ -73,13 +73,9 @@ pub async fn open_test_db() -> TestDb {
 }
 
 async fn open_sqlite() -> TestDb {
-    let db = open(&super::super::config::Config {
-        db_driver: "sqlite".to_string(),
-        db_dsn: ":memory:".to_string(),
-        ..super::super::config::Config::default()
-    })
-    .await
-    .expect("dbtest: open sqlite");
+    let db = open("sqlite", ":memory:")
+        .await
+        .expect("dbtest: open sqlite");
     db.migrate().await.expect("dbtest: migrate sqlite");
     TestDb {
         db: Some(db),

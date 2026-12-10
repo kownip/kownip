@@ -135,7 +135,7 @@ fn spec_documents_the_nfs_export() {
     );
     for key in [ENABLED_KEY, PORT_KEY, MOUNT_KEY_KEY, PATH_KEY] {
         assert!(patch.contains(&key.to_string()), "ConfigPatch has no {key}");
-        let writable = moss_platform::config::settings::settings()
+        let writable = moss_platform::config::settings()
             .into_iter()
             .any(|s| s.writable && s.key == key);
         assert!(writable, "{key} is not a writable setting");

@@ -286,7 +286,7 @@ impl App {
         std::fs::create_dir_all(&cfg.data_dir).map_err(|e| format!("app: data dir: {e}"))?;
 
         // 3. the database and its migrations.
-        let database = db::open(&cfg).await?;
+        let database = db::open(&cfg.db_driver, &cfg.db_dsn).await?;
         if let Err(e) = migrate_with_snapshot(&cfg, &database, db::MIGRATIONS).await {
             database.close().await;
             return Err(e.into());
@@ -766,12 +766,13 @@ impl App {
         // default (one download a day, nothing about the library is sent); the
         // lookups that send ids are off by default. With all off nothing is
         // registered and no request leaves the server.
-        let attributions = moss_metadata::segments::community::sources(&cfg).attributions();
-        let community = if moss_metadata::segments::community::sources(&cfg).any() {
+        let sources = community_sources(&cfg);
+        let attributions = sources.attributions();
+        let community = if sources.any() {
             match moss_metadata::segments::community::register(
                 &scheduler,
                 database.clone(),
-                moss_metadata::segments::community::sources(&cfg),
+                sources,
                 moss_metadata::segments::community::Endpoints::default(),
             ) {
                 Ok(c) => Some(c),
@@ -889,7 +890,7 @@ impl App {
                     store: Arc::clone(&store),
                 }),
                 cfg.data_dir.clone(),
-                moss_files::jobs::strm::Settings::of_config(&cfg),
+                strm_settings(&cfg),
             )
             .with_access(Arc::clone(&access_service) as Arc<dyn moss_platform::identity::Access>),
         );
@@ -919,7 +920,7 @@ impl App {
                 Some(Arc::clone(&access_service) as Arc<dyn moss_platform::identity::Access>),
                 Arc::clone(&media_bytes),
                 Some(Arc::clone(&opener)),
-                moss_files::serve::nfs::Settings::of_config(&cfg),
+                nfs_settings(&cfg),
                 background.clone(),
             )
             .with_folders(
@@ -1959,6 +1960,37 @@ impl Applier for SettingsApplier {
                 tracing::warn!(error = %e, "hardware settings not applied");
             }
         });
+    }
+}
+
+/// The `.strm` export's settings in `cfg`.
+fn strm_settings(cfg: &Config) -> moss_files::jobs::strm::Settings {
+    moss_files::jobs::strm::Settings {
+        enabled: cfg.export_strm_enabled,
+        dir: cfg.export_strm_dir.clone(),
+        key: cfg.export_strm_key.clone(),
+        base_url: cfg.export_strm_base_url.clone(),
+        public_url: cfg.public_url.clone(),
+        files: moss_files::jobs::strm::Files::parse(&cfg.export_strm_files),
+    }
+}
+
+/// The NFS export's settings in `cfg`.
+fn nfs_settings(cfg: &Config) -> moss_files::serve::nfs::Settings {
+    moss_files::serve::nfs::Settings {
+        enabled: cfg.export_nfs_enabled,
+        port: cfg.export_nfs_port,
+        key: cfg.export_mount_key.clone(),
+        mount_path: cfg.export_mount_path.clone(),
+    }
+}
+
+/// The community sources of intro and credits times that are on.
+fn community_sources(cfg: &Config) -> moss_metadata::segments::community::Sources {
+    moss_metadata::segments::community::Sources {
+        introdb: cfg.segments_introdb,
+        theintrodb: cfg.segments_theintrodb,
+        aniskip: cfg.segments_aniskip,
     }
 }
 

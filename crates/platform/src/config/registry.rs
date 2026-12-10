@@ -2,1418 +2,1344 @@
 //! environment, then default). Port of `internal/platform/config/settings.go`.
 
 use std::collections::{BTreeMap, HashMap};
-use std::fmt;
+use std::sync::LazyLock;
 
+use super::load::{Config, DEFAULT_PLAYBACK_LINK_TTL, DEFAULT_TASK_AGE_AFTER};
+use super::{
+    env_name, nfs, tls, Error, Resolved, Rule, Setting, SettingType, SettingValue, SigninArtwork,
+    SigninMethods, Source, DEFAULT_AUTH_SESSION_MAX_AGE, DEFAULT_AUTH_SESSION_TTL,
+};
+use crate::secrets::Secret;
 use crate::timestamp::Duration;
 
-use super::{config_value, secret_configured, Config, Error};
-use crate::secrets::Secret;
-
-/// How a setting's value is read and edited.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub enum SettingType {
-    /// A whole number.
-    Integer,
-    /// Free text.
-    #[default]
-    Str,
-    /// A Go duration such as `6h`.
-    Duration,
-    /// When something repeats: an interval such as `6h` or a cron schedule
-    /// such as `0 3 * * *`.
-    Schedule,
-    /// One of a fixed list.
-    Enum,
-    /// A filesystem path.
-    Path,
-    /// A secret, readable but never writable.
-    Secret,
+/// A type a [`Config`] field is shown and set as.
+trait FieldValue: Sized + 'static {
+    /// The value as the settings API has it.
+    fn show(self) -> SettingValue;
+    /// The field value of a checked setting value.
+    fn read(value: &SettingValue) -> Self;
 }
 
-impl SettingType {
-    /// The wire name, as the settings API renders it.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            SettingType::Integer => "integer",
-            SettingType::Str => "string",
-            SettingType::Duration => "duration",
-            SettingType::Schedule => "schedule",
-            SettingType::Enum => "enum",
-            SettingType::Path => "path",
-            SettingType::Secret => "secret",
+impl FieldValue for i64 {
+    fn show(self) -> SettingValue {
+        SettingValue::Integer(self)
+    }
+    fn read(value: &SettingValue) -> i64 {
+        value.integer()
+    }
+}
+
+impl FieldValue for String {
+    fn show(self) -> SettingValue {
+        SettingValue::Text(self)
+    }
+    fn read(value: &SettingValue) -> String {
+        value.text().to_string()
+    }
+}
+
+impl FieldValue for bool {
+    fn show(self) -> SettingValue {
+        SettingValue::Text(self.to_string())
+    }
+    fn read(value: &SettingValue) -> bool {
+        value.text() == "true"
+    }
+}
+
+impl FieldValue for Duration {
+    fn show(self) -> SettingValue {
+        SettingValue::Text(self.to_string())
+    }
+    fn read(value: &SettingValue) -> Duration {
+        // Setting::parse already checked it.
+        Duration::parse(value.text()).unwrap_or_default()
+    }
+}
+
+/// Where a setting's value is in [`Config`].
+struct Field<V: 'static> {
+    get: fn(&Config) -> V,
+    /// Only a writable setting has one.
+    set: Option<fn(&mut Config, V)>,
+}
+
+/// A registry entry's field, whatever its type.
+trait Access: Send + Sync {
+    /// The value in `cfg`; empty text for a secret.
+    fn show(&self, cfg: &Config) -> SettingValue;
+    /// Sets the field of a writable setting to a checked value.
+    fn apply(&self, cfg: &mut Config, value: &SettingValue);
+    /// The secret in `cfg`; an empty one when the setting is not a secret.
+    fn secret(&self, cfg: &Config) -> Secret;
+}
+
+impl<V: FieldValue> Access for Field<V> {
+    fn show(&self, cfg: &Config) -> SettingValue {
+        (self.get)(cfg).show()
+    }
+    fn apply(&self, cfg: &mut Config, value: &SettingValue) {
+        if let Some(set) = self.set {
+            set(cfg, V::read(value));
+        }
+    }
+    fn secret(&self, _cfg: &Config) -> Secret {
+        Secret::default()
+    }
+}
+
+impl Access for Field<Secret> {
+    fn show(&self, _cfg: &Config) -> SettingValue {
+        SettingValue::Text(String::new())
+    }
+    fn apply(&self, cfg: &mut Config, value: &SettingValue) {
+        if let Some(set) = self.set {
+            set(cfg, Secret::new(value.text()));
+        }
+    }
+    fn secret(&self, cfg: &Config) -> Secret {
+        (self.get)(cfg)
+    }
+}
+
+/// A setting and where its value is in [`Config`].
+struct Entry {
+    setting: Setting,
+    field: Box<dyn Access>,
+}
+
+/// An [`Entry`] being described. The getter is an argument and the setter
+/// comes with [`Draft::writable`], so a setting that is not wired to [`Config`]
+/// does not compile.
+struct Draft<V: 'static> {
+    setting: Setting,
+    field: Field<V>,
+}
+
+impl<V> From<Draft<V>> for Entry
+where
+    Field<V>: Access,
+{
+    fn from(draft: Draft<V>) -> Entry {
+        Entry {
+            setting: draft.setting,
+            field: Box::new(draft.field),
         }
     }
 }
 
-impl fmt::Display for SettingType {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-/// The layer an effective value came from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Source {
-    /// A secret set through the settings API and stored in the database.
-    Stored,
-    /// Set through the settings API and kept in the settings file.
-    File,
-    /// Set in the process environment.
-    Env,
-    /// The registry default.
-    Default,
-}
-
-impl Source {
-    /// The wire name.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Source::Stored => "stored",
-            Source::File => "file",
-            Source::Env => "env",
-            Source::Default => "default",
-        }
-    }
-}
-
-impl fmt::Display for Source {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-/// One KOWNIP_* setting. The registry is the single list the settings API renders,
-/// so adding a setting here adds it to the screen without a client release.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Setting {
-    /// The environment variable name, derived from `name` by [`env_name`].
-    pub key: String,
-    /// The dotted registry key (`admin.settings.<page>.<name>`); the settings
-    /// API accepts it as an alias of `key`, and admin search finds settings by
-    /// it.
-    pub name: String,
-    /// The setting's short title.
-    pub label: String,
-    /// The admin settings page the setting belongs to.
-    pub page: String,
-    /// How the value is read and edited.
-    pub setting_type: SettingType,
-    /// The textual value used when neither a stored value nor the environment
-    /// supplies one. `has_default` is false for a default computed from other
-    /// settings (the database DSN and the transcode work dir).
-    pub default: String,
-    /// Whether `default` is a real registry default.
-    pub has_default: bool,
-    /// Whether the settings API may change it.
-    pub writable: bool,
-    /// Whether moss reads it once at start, so a change applies after a
-    /// restart.
-    pub startup: bool,
-    /// Whether a settings screen hides it until the person asks for advanced
-    /// settings.
-    pub advanced: bool,
-    /// Whether an empty value means the default, so a value stored or set
-    /// before the empty choice was removed from `options` still loads.
-    pub empty_means_default: bool,
-    /// The smallest accepted value of an integer setting.
-    pub min: i64,
-    /// The largest accepted value, when it is above zero.
-    pub max: i64,
-    /// The accepted values of an enum setting.
-    pub options: Vec<String>,
-    /// Whether a schedule setting may be `manual`, meaning never on its own.
-    pub allow_manual: bool,
-    /// The one-line description shown beside the setting.
-    pub description: String,
-}
-
-/// One parsed setting value: `Integer` for integer settings, `Text` for every
-/// other type.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum SettingValue {
-    /// An integer setting's value.
-    Integer(i64),
-    /// Every other setting's value, in canonical text form.
-    Text(String),
-}
-
-impl SettingValue {
-    /// The integer, or zero for a text value.
-    pub fn integer(&self) -> i64 {
-        match self {
-            SettingValue::Integer(n) => *n,
-            SettingValue::Text(_) => 0,
-        }
-    }
-
-    /// The text, or empty for an integer value.
-    pub fn text(&self) -> &str {
-        match self {
-            SettingValue::Integer(_) => "",
-            SettingValue::Text(s) => s,
-        }
-    }
-}
-
-/// One setting with the value in effect and where it came from.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Resolved {
-    /// The setting itself.
-    pub setting: Setting,
-    /// The value in effect.
-    pub value: SettingValue,
-    /// The layer the value came from.
-    pub source: Source,
-    /// Whether a secret is configured. Meaningless for a non-secret setting.
-    pub set: bool,
-    /// Whether the value in effect differs from the one the running process
-    /// uses, so the change applies only after a restart.
-    pub restart_required: bool,
-}
-
-impl Resolved {
-    /// The environment variable name.
-    pub fn key(&self) -> &str {
-        &self.setting.key
-    }
-}
-
-/// The environment variable name of a setting: `KOWNIP_` plus the dotted
-/// registry name without its `admin.settings.` prefix, upper-cased, dots as
-/// underscores. `admin.settings.playback.link_ttl` gives
-/// `KOWNIP_PLAYBACK_LINK_TTL`. A secret also reads `<name>_FILE`.
-pub fn env_name(name: &str) -> String {
-    let short = name.strip_prefix("admin.settings.").unwrap_or(name);
-    format!("KOWNIP_{}", short.to_ascii_uppercase().replace('.', "_"))
-}
-
-fn setting(
+fn draft<V>(
     name: &str,
     label: &str,
     page: &str,
     setting_type: SettingType,
     description: &str,
-) -> Setting {
-    Setting {
-        key: env_name(name),
-        name: name.to_string(),
-        label: label.to_string(),
-        page: page.to_string(),
-        setting_type,
-        description: description.to_string(),
-        ..Setting::default()
+    get: fn(&Config) -> V,
+) -> Draft<V> {
+    Draft {
+        setting: Setting {
+            key: env_name(name),
+            name: name.to_string(),
+            label: label.to_string(),
+            page: page.to_string(),
+            setting_type,
+            description: description.to_string(),
+            ..Setting::default()
+        },
+        field: Field { get, set: None },
     }
 }
 
-impl Setting {
-    fn default_value(mut self, value: &str) -> Setting {
-        self.default = value.to_string();
-        self.has_default = true;
+/// A text, path, schedule or enum setting.
+fn text(
+    name: &str,
+    label: &str,
+    page: &str,
+    setting_type: SettingType,
+    description: &str,
+    get: fn(&Config) -> String,
+) -> Draft<String> {
+    draft(name, label, page, setting_type, description, get)
+}
+
+/// A whole number.
+fn int(
+    name: &str,
+    label: &str,
+    page: &str,
+    description: &str,
+    get: fn(&Config) -> i64,
+) -> Draft<i64> {
+    draft(name, label, page, SettingType::Integer, description, get)
+}
+
+/// An enum of `true` and `false`.
+fn flag(
+    name: &str,
+    label: &str,
+    page: &str,
+    description: &str,
+    get: fn(&Config) -> bool,
+) -> Draft<bool> {
+    draft(name, label, page, SettingType::Enum, description, get).options(&["true", "false"])
+}
+
+/// A duration.
+fn duration(
+    name: &str,
+    label: &str,
+    page: &str,
+    description: &str,
+    get: fn(&Config) -> Duration,
+) -> Draft<Duration> {
+    draft(name, label, page, SettingType::Duration, description, get)
+}
+
+/// A secret.
+fn secret(
+    name: &str,
+    label: &str,
+    page: &str,
+    description: &str,
+    get: fn(&Config) -> Secret,
+) -> Draft<Secret> {
+    draft(name, label, page, SettingType::Secret, description, get)
+}
+
+impl<V> Draft<V> {
+    fn default_value(mut self, value: &str) -> Draft<V> {
+        self.setting.default = value.to_string();
+        self.setting.has_default = true;
         self
     }
 
-    fn allow_manual(mut self) -> Setting {
-        self.allow_manual = true;
+    fn allow_manual(mut self) -> Draft<V> {
+        self.setting.allow_manual = true;
         self
     }
 
-    fn writable(mut self) -> Setting {
-        self.writable = true;
+    fn writable(mut self, set: fn(&mut Config, V)) -> Draft<V> {
+        self.setting.writable = true;
+        self.field.set = Some(set);
         self
     }
 
-    fn startup(mut self) -> Setting {
-        self.startup = true;
+    fn startup(mut self) -> Draft<V> {
+        self.setting.startup = true;
         self
     }
 
-    fn advanced(mut self) -> Setting {
-        self.advanced = true;
+    fn advanced(mut self) -> Draft<V> {
+        self.setting.advanced = true;
         self
     }
 
-    fn min(mut self, value: i64) -> Setting {
-        self.min = value;
+    fn min(mut self, value: i64) -> Draft<V> {
+        self.setting.min = value;
         self
     }
 
-    fn max(mut self, value: i64) -> Setting {
-        self.max = value;
+    fn max(mut self, value: i64) -> Draft<V> {
+        self.setting.max = value;
         self
     }
 
-    fn options(mut self, values: &[&str]) -> Setting {
-        self.options = values.iter().map(|v| (*v).to_string()).collect();
+    fn options(mut self, values: &[&str]) -> Draft<V> {
+        self.setting.options = values.iter().map(|v| (*v).to_string()).collect();
         self
     }
 
-    fn empty_means_default(mut self) -> Setting {
-        self.empty_means_default = true;
+    fn empty_means_default(mut self) -> Draft<V> {
+        self.setting.empty_means_default = true;
         self
     }
+
+    fn rule(mut self, rule: Rule) -> Draft<V> {
+        self.setting.rule = rule;
+        self
+    }
+}
+
+/// `d`, or `default` when it is zero.
+fn or_default(d: Duration, default: Duration) -> Duration {
+    if d.nanos() == 0 {
+        default
+    } else {
+        d
+    }
+}
+
+macro_rules! entries {
+    ($($draft:expr),* $(,)?) => { vec![$(Entry::from($draft)),*] };
 }
 
 /// The registry, in display order.
-fn registry() -> Vec<Setting> {
-    vec![
-        setting(
+static REGISTRY: LazyLock<Vec<Entry>> = LazyLock::new(|| {
+    entries![
+        text(
             "admin.settings.server.http_addr",
             "Listen address",
             "server",
             SettingType::Str,
             "The address the server listens on.",
+            |c| c.http_addr.clone(),
         )
         .default_value("127.0.0.1:8080")
         .advanced(),
-        setting(
+        text(
             "admin.settings.server.data_dir",
             "Data directory",
             "server",
             SettingType::Path,
             "The directory for the database, artwork and transcoded segments.",
+            |c| c.data_dir.clone(),
         )
         .default_value("data")
         .advanced(),
-        setting(
+        text(
             "admin.settings.server.config",
             "Settings file",
             "server",
             SettingType::Path,
             "The file that holds the settings changed in the admin portal; defaults to <data dir>/settings.toml.",
+            |c| c.settings_file.clone(),
         )
         .advanced(),
-        setting(
+        text(
             "admin.settings.server.web_dir",
             "Web app directory",
             "server",
             SettingType::Path,
             "The built web app to serve at /app/. Empty serves no web app. Set at start-up only.",
+            |c| c.web_dir.clone(),
         )
         .startup()
-        .writable()
+        .writable(|c, v| c.web_dir = v)
         .default_value("")
         .advanced(),
-        setting(
+        text(
             "admin.settings.server.db_driver",
             "Database driver",
             "server",
             SettingType::Enum,
             "The database driver.",
+            |c| c.db_driver.clone(),
         )
         .default_value("sqlite")
         .options(&["sqlite", "postgres"])
         .advanced(),
-        setting(
+        text(
             "admin.settings.server.db_dsn",
             "Database connection",
             "server",
             SettingType::Str,
             "The database connection string; defaults to <data dir>/moss.db for SQLite.",
+            |c| c.db_dsn.clone(),
         )
         .advanced(),
-        setting(
+        text(
             "admin.settings.server.log_level",
             "Log level",
             "server",
             SettingType::Enum,
             "The process log level.",
+            |c| c.log_level.clone(),
         )
         .default_value("info")
         .options(&["debug", "info", "warn", "error"])
         .advanced()
-        .writable(),
-        setting(
+        .writable(|c, v| c.log_level = v),
+        text(
             "admin.settings.server.log_dir",
             "Log folder",
             "server",
             SettingType::Path,
             "The folder for the text log moss.log (10 MB per file, 5 files); defaults to <data dir>/logs. Set in the environment only.",
+            |c| c.log_dir.clone(),
         )
         .advanced(),
-        setting(
+        flag(
             "admin.settings.logs.stderr",
             "Log to stderr",
             "logs",
-            SettingType::Enum,
             "Whether log lines also go to stderr, for docker logs and journald.",
+            |c| c.logs_stderr,
         )
         .default_value("true")
-        .options(&["true", "false"])
         .advanced()
-        .writable(),
-        setting(
+        .writable(|c, v| c.logs_stderr = v),
+        int(
             "admin.settings.logs.max_size_mb",
             "Stored log size",
             "logs",
-            SettingType::Integer,
             "The largest size of the stored log (logs.db) in MB. Over it, the oldest rows are deleted, lowest priority first. Job logs have their own limits and do not count.",
+            |c| c.logs_max_size_mb,
         )
         .default_value("256")
         .min(1)
         .advanced()
-        .writable(),
-        setting(
+        .writable(|c, v| c.logs_max_size_mb = v),
+        duration(
             "admin.settings.logs.max_age_low",
             "Debug log age",
             "logs",
-            SettingType::Duration,
             "Debug rows older than this are deleted from the stored log.",
+            |c| c.logs_max_age_low,
         )
         .default_value("48h0m0s")
         .advanced()
-        .writable(),
-        setting(
+        .writable(|c, v| c.logs_max_age_low = v),
+        duration(
             "admin.settings.logs.max_age_normal",
             "Normal log age",
             "logs",
-            SettingType::Duration,
             "Normal-priority rows and request lines older than this are deleted from the stored log.",
+            |c| c.logs_max_age_normal,
         )
         .default_value("336h0m0s")
         .advanced()
-        .writable(),
-        setting(
+        .writable(|c, v| c.logs_max_age_normal = v),
+        duration(
             "admin.settings.logs.max_age_high",
             "Warning log age",
             "logs",
-            SettingType::Duration,
             "Warnings, errors and panics older than this are deleted from the stored log.",
+            |c| c.logs_max_age_high,
         )
         .default_value("2160h0m0s")
         .advanced()
-        .writable(),
-        setting(
+        .writable(|c, v| c.logs_max_age_high = v),
+        text(
             "admin.settings.logs.debug_until",
             "Debug logging until",
             "logs",
             SettingType::Str,
             "Debug lines go to the stored log and moss.log until this time (RFC 3339). A duration such as 1h means that long from now. Empty turns it off; it turns off by itself when the time passes.",
+            |c| c.logs_debug_until.clone(),
         )
+        .rule(Rule::DebugUntil)
         .default_value("")
-        .writable(),
-        setting(
+        .writable(|c, v| c.logs_debug_until = v),
+        int(
             "admin.settings.transcode.segment_duration_ms",
             "Segment length",
             "transcode",
-            SettingType::Integer,
             "The transcoded segment length in milliseconds; 0 uses vod's default.",
+            |c| c.segment_duration_ms as i64,
         )
         .startup()
-        .writable()
+        .writable(|c, v| c.segment_duration_ms = v.max(0) as u64)
         .default_value("0")
         .advanced(),
-        setting(
+        duration(
             "admin.settings.playback.link_ttl",
             "Playback link lifetime",
             "playback",
-            SettingType::Duration,
             "How long a signed playback link stays valid, as a duration such as 6h.",
+            |c| or_default(c.playback_link_ttl, DEFAULT_PLAYBACK_LINK_TTL),
         )
         .default_value("6h")
         .advanced()
-        .writable(),
-        setting(
+        .writable(|c, v| c.playback_link_ttl = or_default(v, DEFAULT_PLAYBACK_LINK_TTL)),
+        text(
             "admin.settings.playback.subtitle_default_language",
             "Default subtitle language",
             "playback",
             SettingType::Str,
             "ISO 639-1 language for subtitles when a playback request does not choose; none for no language. A request's own languages win.",
+            |c| c.subtitle_default_language.clone(),
         )
         .default_value("none")
-        .writable(),
-        setting(
+        .writable(|c, v| c.subtitle_default_language = v),
+        text(
             "admin.settings.playback.subtitle_default_mode",
             "Default subtitle mode",
             "playback",
             SettingType::Enum,
             "When subtitles show by default: off; forced_only for forced subtitles in the audio language; foreign_only when the audio is not in the subtitle language; always. A request's own subtitle_mode wins.",
+            |c| c.subtitle_default_mode.clone(),
         )
         .default_value("off")
         .options(&["off", "forced_only", "foreign_only", "always"])
-        .writable(),
-        setting(
+        .writable(|c, v| c.subtitle_default_mode = v),
+        text(
             "admin.settings.playback.audio_default_language",
             "Default audio language",
             "playback",
             SettingType::Str,
             "ISO 639-1 language for audio when a playback request names none; none for no language. A request's own languages win.",
+            |c| c.audio_default_language.clone(),
         )
         .default_value("none")
-        .writable(),
-        setting(
+        .writable(|c, v| c.audio_default_language = v),
+        flag(
             "admin.settings.playback.audio_use_default_track",
             "Use the file's default audio track",
             "playback",
-            SettingType::Enum,
             "When no preferred language matches, take the track the file marks as default (true) or the first audio track (false).",
+            |c| c.audio_use_default_track,
         )
         .default_value("true")
-        .options(&["true", "false"])
-        .writable(),
-        setting(
+        .writable(|c, v| c.audio_use_default_track = v),
+        int(
             "admin.settings.playback.resume_min_percent",
             "Resume minimum",
             "playback",
-            SettingType::Integer,
             "A title resumes only when its saved position is at least this percent of its length; 0 resumes any position.",
+            |c| c.resume_min_percent,
         )
         .default_value("0")
         .min(0)
         .max(100)
-        .writable(),
-        setting(
+        .writable(|c, v| c.resume_min_percent = v),
+        int(
             "admin.settings.playback.resume_max_percent",
             "Watched threshold",
             "playback",
-            SettingType::Integer,
             "A position at or above this percent of the length counts as watched.",
+            |c| c.resume_max_percent,
         )
         .default_value("90")
         .min(1)
         .max(100)
-        .writable(),
-        setting(
+        .writable(|c, v| c.resume_max_percent = v),
+        int(
             "admin.settings.playback.media_cache_bytes",
             "Media cache size",
             "playback",
-            SettingType::Integer,
             "The memory, in bytes, that kownip may use to keep media files ready between requests. When it is full, the files used least recently go first. A file that alone needs more is still played, and is the only one kept. Default 1 GiB (1073741824). Applies after a restart.",
+            |c| c.media_cache_bytes,
         )
         .startup()
-        .writable()
+        .writable(|c, v| c.media_cache_bytes = v)
         .default_value("1073741824")
         .min(1)
         .advanced(),
-        setting(
+        text(
             "admin.settings.server.name",
             "Server name",
             "server",
             SettingType::Str,
             "The name of this server, shown on the admin dashboard. Empty for no name.",
+            |c| c.server_name.clone(),
         )
         .default_value("")
-        .writable(),
-        setting(
+        .writable(|c, v| c.server_name = v),
+        text(
             "admin.settings.server.public_url",
             "Public URL",
             "server",
             SettingType::Str,
             "The address people use to reach this server, such as https://media.example.com. Passkeys and signing in to other apps need an https address with a host name (or localhost); an IP address cannot have passkeys. Empty for none. A change applies at once.",
+            |c| c.public_url.clone(),
         )
-        .writable()
+        .rule(Rule::PublicUrl)
+        .writable(|c, v| c.public_url = v)
         .default_value(""),
-        setting(
+        text(
             "admin.settings.server.trusted_proxies",
             "Trusted proxies",
             "server",
             SettingType::Str,
             "IP addresses or ranges (CIDR), one per line. The default trusts this computer (127.0.0.1 and ::1).",
+            |c| c.trusted_proxies.clone(),
         )
+        .rule(Rule::ProxyList)
         .default_value(crate::http::client_addr::DEFAULT_TRUSTED_PROXIES)
-        .writable(),
-        setting(
+        .writable(|c, v| c.trusted_proxies = v),
+        flag(
             "admin.settings.server.tls",
             "HTTPS",
             "server",
-            SettingType::Enum,
             "Serve HTTPS and HTTP/2 on a port of its own, with your certificate. The HTTP port stays on. Browsers show a warning, and passkeys do not work, when the browser does not trust the certificate. Applies after a restart.",
+            |c| c.tls,
         )
         .startup()
-        .writable()
-        .default_value("false")
-        .options(&["true", "false"]),
-        setting(
+        .writable(|c, v| c.tls = v)
+        .default_value("false"),
+        int(
             "admin.settings.server.tls_port",
             "HTTPS port",
             "server",
-            SettingType::Integer,
             "The port HTTPS uses. It must differ from the HTTP port. Applies after a restart.",
+            |c| i64::from(c.tls_port),
         )
         .startup()
-        .writable()
+        .writable(|c, v| c.tls_port = u16::try_from(v).unwrap_or(tls::DEFAULT_PORT))
         .default_value("8443")
         .min(1)
         .max(65535),
-        setting(
+        text(
             "admin.settings.server.tls_cert",
             "Certificate file",
             "server",
             SettingType::Path,
             "The full path of the certificate, a PEM file with the server's certificate first and the intermediate ones after it. kownip reads a renewed file within a minute. A new path applies after a restart.",
+            |c| c.tls_cert.clone(),
         )
+        .rule(Rule::AbsolutePath)
         .startup()
-        .writable()
+        .writable(|c, v| c.tls_cert = v)
         .default_value(""),
-        setting(
+        text(
             "admin.settings.server.tls_key",
             "Private key file",
             "server",
             SettingType::Path,
             "The full path of the certificate's private key, a PEM file without a password. kownip reads a renewed file within a minute. A new path applies after a restart.",
+            |c| c.tls_key.clone(),
         )
+        .rule(Rule::AbsolutePath)
         .startup()
-        .writable()
+        .writable(|c, v| c.tls_key = v)
         .default_value(""),
-        setting(
+        flag(
             "admin.settings.server.tls_redirect",
             "Send HTTP to HTTPS",
             "server",
-            SettingType::Enum,
             "Answer requests on the HTTP port with a redirect to HTTPS. This computer and trusted proxies still use HTTP. Other apps with an http:// link to this server need a certificate they trust, or a new https:// link. File links (/x/, as in .strm files) stay on HTTP. While HTTPS is on, WebDAV (/dav) on the HTTP port is refused (403) with or without this setting, but a client that sends its WebDAV credentials before it is asked (rclone, Finder with saved credentials) has already sent them over HTTP when it gets the 403: change its address to https. A trusted proxy on another computer reaches this server over plain HTTP. No effect on redirects while HTTPS is off. Applies after a restart.",
+            |c| c.tls_redirect,
         )
         .startup()
-        .writable()
-        .default_value("false")
-        .options(&["true", "false"]),
-        setting(
+        .writable(|c, v| c.tls_redirect = v)
+        .default_value("false"),
+        secret(
             "admin.settings.metrics.token",
             "Metrics token",
             "server",
-            SettingType::Secret,
             "A Prometheus server on another computer sends this token to read /metrics. Leave empty to allow only admins and this computer.",
+            |c| c.metrics_token.clone(),
         )
-        .writable(),
-        setting(
+        .writable(|c, v| c.metrics_token = v),
+        text(
             "admin.settings.server.timezone",
             "Server time zone",
             "server",
             SettingType::Str,
             "The time zone cron schedules run in, as an IANA name such as Europe/London or America/New_York. Empty uses the host's zone.",
+            |c| c.timezone.clone(),
         )
+        .rule(Rule::TimeZone)
         .default_value(crate::schedule::host_zone().name())
-        .writable(),
-        setting(
+        .writable(|c, v| c.timezone = v),
+        text(
             "admin.settings.libraries.default_scan_schedule",
             "Default scan schedule for new libraries",
             "libraries",
             SettingType::Schedule,
             "When a new library is scanned automatically: every so often (30m, 6h) or on a cron schedule such as 0 3 * * *; manual means only when asked. Libraries that already exist keep their own schedule.",
+            |c| c.library_scan_schedule.clone(),
         )
         .default_value("manual")
         .allow_manual()
-        .writable(),
-        setting(
+        .writable(|c, v| c.library_scan_schedule = v),
+        text(
             "admin.settings.media.dir",
             "Media folder",
             "libraries",
             SettingType::Path,
             "The folder the folder browser opens at when you add a library, such as /media in a container. Empty opens at /. Set it to an absolute path to a folder that exists.",
+            |c| c.media_dir.clone(),
         )
         .default_value("")
-        .writable(),
-        setting(
+        .writable(|c, v| c.media_dir = v),
+        text(
             "admin.settings.metadata.language",
             "Metadata language",
             "metadata",
             SettingType::Str,
             "The language titles and overviews are fetched in, as a BCP 47 tag such as en-US. Both metadata servers use it; TVDB gets the matching three-letter code. Read at start; restart to change it.",
+            |c| c.metadata_language.clone(),
         )
         .startup()
-        .writable()
+        .writable(|c, v| c.metadata_language = v)
         .default_value("en-US"),
-        setting(
+        text(
             "admin.settings.metadata.country",
             "Metadata country",
             "metadata",
             SettingType::Str,
             "The ISO 3166-1 country whose content rating titles are shown with, on either metadata server. Read at start; restart to change it.",
+            |c| c.metadata_country.clone(),
         )
         .startup()
-        .writable()
+        .writable(|c, v| c.metadata_country = v)
         .default_value("US"),
-        setting(
+        text(
             "admin.settings.transcode.ffmpeg_path",
             "ffmpeg binary",
             "transcode",
             SettingType::Path,
             "The ffmpeg binary. Unset, kownip uses the ffmpeg on PATH; set it empty to disable transcoding.",
+            |c| c.ffmpeg_path.clone(),
         )
         .startup()
-        .writable()
+        .writable(|c, v| { c.ffmpeg_explicit = !v.is_empty(); c.ffmpeg_path = v; })
         .default_value("")
         .advanced(),
-        setting(
+        text(
             "admin.settings.transcode.work_dir",
             "Transcode work directory",
             "transcode",
             SettingType::Path,
             "Where vod keeps transcoded segments; defaults to <data dir>/transcode. vod owns the contents. Applies at the next restart.",
+            |c| c.transcode_work_dir.clone(),
         )
-        .writable(),
-        setting(
+        .writable(|c, v| c.transcode_work_dir = v),
+        int(
             "admin.settings.transcode.cache_bytes",
             "Segment cache size",
             "transcode",
-            SettingType::Integer,
             "The finished-segment cache size in bytes; 0 uses vod's default.",
+            |c| c.transcode_cache_bytes,
         )
         .startup()
-        .writable()
+        .writable(|c, v| c.transcode_cache_bytes = v)
         .default_value("0")
         .min(0)
         .advanced(),
-        setting(
+        int(
             "admin.settings.transcode.max_concurrent",
             "Concurrent transcodes",
             "transcode",
-            SettingType::Integer,
             "Running ffmpeg processes; 0 means unlimited.",
+            |c| c.transcode_max_concurrent,
         )
         .default_value("0")
         .min(0)
         .advanced()
-        .writable(),
-        setting(
+        .writable(|c, v| c.transcode_max_concurrent = v),
+        text(
             "admin.settings.transcode.hwaccel",
             "Hardware encoding",
             "transcode",
             SettingType::Enum,
             "The GPU backend streams are encoded with; none turns hardware encoding off. The admin portal offers the backends vod's startup probe found usable (nvenc, amf, rkmpp and v4l2m2m are experimental). Applies to streams that start afterwards.",
+            |c| if c.hw_accel.is_empty() { "none".to_string() } else { c.hw_accel.clone() },
         )
         .default_value("none")
         .options(&[
-            "none",
-            "videotoolbox",
-            "qsv",
-            "vaapi",
-            "nvenc",
-            "amf",
-            "rkmpp",
-            "v4l2m2m",
+                "none",
+                "videotoolbox",
+                "qsv",
+                "vaapi",
+                "nvenc",
+                "amf",
+                "rkmpp",
+                "v4l2m2m",
         ])
-        .writable(),
-        setting(
+        .writable(|c, v| c.hw_accel = v),
+        text(
             "admin.settings.transcode.hwaccel_device",
             "Hardware device",
             "transcode",
             SettingType::Str,
             "The render node or GPU index, for example /dev/dri/renderD128; empty picks one. A new device is probed again in the background, and applies to streams that start afterwards.",
+            |c| c.hw_accel_device.clone(),
         )
         .default_value("")
         .advanced()
-        .writable(),
-        setting(
+        .writable(|c, v| c.hw_accel_device = v),
+        text(
             "admin.settings.transcode.hwaccel_decode",
             "Hardware decode",
             "transcode",
             SettingType::Enum,
             "Decode and scale on the GPU as well as encode. Only VideoToolbox does this today. Applies to streams that start afterwards.",
+            |c| c.hw_accel_decode.clone(),
         )
         .default_value("off")
         .options(&["on", "off"])
         .advanced()
-        .writable()
+        .writable(|c, v| c.hw_accel_decode = v)
         .empty_means_default(),
-        setting(
+        int(
             "admin.settings.transcode.hwaccel_max_sessions",
             "Hardware sessions",
             "transcode",
-            SettingType::Integer,
             "Concurrent hardware encodes before vod falls back to software; 0 means no limit. Applies to streams that start afterwards.",
+            |c| c.hw_accel_max_sessions,
         )
         .default_value("0")
         .min(0)
         .advanced()
-        .writable(),
-        setting(
+        .writable(|c, v| c.hw_accel_max_sessions = v),
+        text(
             "admin.settings.transcode.hwaccel_prefer",
             "Prefer hardware",
             "transcode",
             SettingType::Enum,
             "efficiency prefers hardware to save CPU; speed prefers whichever encodes fastest. Applies to streams that start afterwards.",
+            |c| c.hw_accel_prefer.clone(),
         )
         .default_value("efficiency")
         .options(&["efficiency", "speed"])
         .advanced()
-        .writable()
+        .writable(|c, v| c.hw_accel_prefer = v)
         .empty_means_default(),
-        setting(
+        int(
             "admin.settings.transcode.max_streams",
             "Transcoded viewers",
             "transcode",
-            SettingType::Integer,
             "Playback viewers admitted to transcoding; 0 means unlimited.",
+            |c| c.transcode_max_streams,
         )
         .default_value("0")
         .min(0)
-        .writable(),
-        setting(
+        .writable(|c, v| c.transcode_max_streams = v),
+        int(
             "admin.settings.jobs.workers",
             "Task workers",
             "jobs",
-            SettingType::Integer,
             "Background tasks (scan, probe, metadata) that run at once in total; 0 picks max(4, CPU cores).",
+            |c| c.task_workers,
         )
         .default_value("0")
         .min(0)
-        .writable(),
-        setting(
+        .writable(|c, v| c.task_workers = v),
+        int(
             "admin.settings.jobs.disk_slots",
             "Disk tasks at once",
             "jobs",
-            SettingType::Integer,
             "Background tasks that read files (walk, probe) at once; 0 means 4.",
+            |c| c.task_disk_slots,
         )
         .default_value("0")
         .min(0)
-        .writable(),
-        setting(
+        .writable(|c, v| c.task_disk_slots = v),
+        int(
             "admin.settings.jobs.cpu_slots",
             "CPU tasks at once",
             "jobs",
-            SettingType::Integer,
             "CPU-heavy background tasks at once; 0 picks max(1, CPU cores / 2).",
+            |c| c.task_cpu_slots,
         )
         .default_value("0")
         .min(0)
         .advanced()
-        .writable(),
-        setting(
+        .writable(|c, v| c.task_cpu_slots = v),
+        int(
             "admin.settings.jobs.tmdb_slots",
             "Metadata lookups at once",
             "jobs",
-            SettingType::Integer,
             "Background tasks that call the metadata provider at once; 0 means 1.",
+            |c| c.task_tmdb_slots,
         )
         .default_value("0")
         .min(0)
         .advanced()
-        .writable(),
-        setting(
+        .writable(|c, v| c.task_tmdb_slots = v),
+        duration(
             "admin.settings.jobs.age_after",
             "Background task aging",
             "jobs",
-            SettingType::Duration,
             "How long a background task may wait before it is ordered like normal work, so maintenance cannot starve. 0 means 6h.",
+            |c| or_default(c.task_age_after, DEFAULT_TASK_AGE_AFTER),
         )
         .default_value("6h0m0s")
         .advanced()
-        .writable(),
-        setting(
+        .writable(|c, v| c.task_age_after = or_default(v, DEFAULT_TASK_AGE_AFTER)),
+        int(
             "admin.settings.jobs.keep",
             "Finished jobs kept",
             "jobs",
-            SettingType::Integer,
             "Newest finished jobs kept in the job history; older ones are deleted with their log.",
+            |c| c.job_retention().0,
         )
         .default_value("200")
         .min(1)
         .advanced()
-        .writable(),
-        setting(
+        .writable(|c, v| c.job_keep = v),
+        duration(
             "admin.settings.jobs.max_age",
             "Job history age",
             "jobs",
-            SettingType::Duration,
             "A finished job older than this is deleted with its log. 0 means 720h.",
+            |c| c.job_retention().1,
         )
         .default_value("720h0m0s")
         .advanced()
-        .writable(),
-        setting(
+        .writable(|c, v| c.job_max_age = v),
+        duration(
             "admin.settings.jobs.log_max_age",
             "Job log age",
             "jobs",
-            SettingType::Duration,
             "Job log lines older than this are deleted, and never outlive the job history age. 0 means 168h.",
+            // What was set; job_retention applies the cap.
+            |c| if c.job_log_max_age.nanos() > 0 { c.job_log_max_age } else { c.job_retention().2 },
         )
         .default_value("168h0m0s")
         .advanced()
-        .writable(),
-        setting(
+        .writable(|c, v| c.job_log_max_age = v),
+        text(
             "admin.settings.metadata.changes_schedule",
             "Metadata change check schedule",
             "metadata",
             SettingType::Schedule,
             "When kownip asks the metadata provider which titles changed and refreshes them: every so often (6h) or on a cron schedule such as 0 3 * * *, in the server time zone. An interval also runs at start when it is overdue; a missed cron time is skipped.",
+            |c| c.changes_schedule().text(),
         )
         .default_value("24h0m0s")
-        .writable(),
-        setting(
+        .writable(|c, v| c.metadata_changes_schedule = v),
+        text(
             "admin.settings.metadata.sweep_schedule",
             "Stored title data sweep schedule",
             "metadata",
             SettingType::Schedule,
             "When kownip checks stored provider data for titles that are stale or gone: every so often (24h) or on a cron schedule such as 0 4 * * *, in the server time zone. An interval first runs a minute after start.",
+            |c| c.sweep_schedule().text(),
         )
         .default_value("24h0m0s")
         .advanced()
-        .writable(),
-        setting("admin.settings.metadata.stills", "Episode stills", "metadata", SettingType::Enum, "Full-size episode stills, shown in episode details. off keeps only the small ones.")
-            .default_value("all").options(&["all", "off"]).advanced().writable(),
-        setting("admin.settings.metadata.stills_max_size", "Episode still size limit", "metadata", SettingType::Integer, "The most space full-size stills may use, in GB. The least recently viewed go first. 0 means no limit.")
-            .default_value("0").advanced().writable(),
-        setting("admin.settings.metadata.stills_max_age", "Episode still age limit", "metadata", SettingType::Duration, "Full-size stills not viewed for this long are deleted, and downloaded again when someone opens them. 0 means keep them.")
-            .default_value("0s").advanced().writable(),
-        setting("admin.settings.metadata.episodes_without_files", "Episodes without files", "metadata", SettingType::Enum, "keep lists every episode the provider knows, also the ones you do not have, and shows them as missing. off lists only the episodes that have a file, and switching to off deletes the details, stills and credits of the others.")
-            .default_value("keep").options(&["keep", "off"]).writable(),
-        setting(
+        .writable(|c, v| c.metadata_sweep_schedule = v),
+        text("admin.settings.metadata.stills", "Episode stills", "metadata", SettingType::Enum, "Full-size episode stills, shown in episode details. off keeps only the small ones.",
+            |c| c.metadata_stills.clone(),
+        )
+        .default_value("all").options(&["all", "off"]).advanced().writable(|c, v| c.metadata_stills = v),
+        int("admin.settings.metadata.stills_max_size", "Episode still size limit", "metadata", "The most space full-size stills may use, in GB. The least recently viewed go first. 0 means no limit.",
+            |c| c.metadata_stills_max_size,
+        )
+        .default_value("0").advanced().writable(|c, v| c.metadata_stills_max_size = v),
+        duration("admin.settings.metadata.stills_max_age", "Episode still age limit", "metadata", "Full-size stills not viewed for this long are deleted, and downloaded again when someone opens them. 0 means keep them.",
+            |c| c.metadata_stills_max_age,
+        )
+        .default_value("0s").advanced().writable(|c, v| c.metadata_stills_max_age = v),
+        text("admin.settings.metadata.episodes_without_files", "Episodes without files", "metadata", SettingType::Enum, "keep lists every episode the provider knows, also the ones you do not have, and shows them as missing. off lists only the episodes that have a file, and switching to off deletes the details, stills and credits of the others.",
+            |c| c.metadata_episodes_without_files.clone(),
+        )
+        .default_value("keep").options(&["keep", "off"]).writable(|c, v| c.metadata_episodes_without_files = v),
+        text(
             "admin.settings.jobs.prune_schedule",
             "Job history prune schedule",
             "jobs",
             SettingType::Schedule,
             "When kownip deletes finished jobs, tasks and log lines that are past the history limits: every so often (1h) or on a cron schedule such as 30 * * * *, in the server time zone.",
+            |c| c.prune_schedule().text(),
         )
         .default_value("1h0m0s")
         .advanced()
-        .writable(),
-        setting(
+        .writable(|c, v| c.jobs_prune_schedule = v),
+        flag(
             "admin.settings.segments.detect",
             "Intro and credits detection",
             "jobs",
-            SettingType::Enum,
             "Find intros and credits in episodes from their own audio and picture, so players can offer Skip intro and Skip credits. Files are read only in the quiet hours and never while someone is watching. Applies after a restart.",
+            |c| !c.segments_detect_off,
         )
         .startup()
-        .writable()
-        .default_value("true")
-        .options(&["true", "false"]),
-        setting(
+        .writable(|c, v| c.segments_detect_off = !v)
+        .default_value("true"),
+        text(
             "admin.settings.segments.quiet_hours",
             "Detection quiet hours",
             "jobs",
             SettingType::Str,
             "When intro and credits detection may read files, as HH:MM-HH:MM in the server time zone, for example 01:00-06:00 or 23:00-07:00. Empty means any time. Applies after a restart.",
+            |c| c.segments_quiet_hours.clone(),
         )
         .startup()
-        .writable()
+        .writable(|c, v| c.segments_quiet_hours = v)
         .default_value(""),
-        setting(
+        text(
             "admin.settings.segments.schedule",
             "Detection schedule",
             "jobs",
             SettingType::Schedule,
             "How often kownip looks for episodes to detect intros and credits in: every so often (6h) or on a cron schedule such as 0 2 * * *, in the server time zone. Applies after a restart.",
+            |c| c.segments_schedule().text(),
         )
         .default_value("6h0m0s")
         .startup()
         .advanced()
-        .writable(),
-        setting(
+        .writable(|c, v| c.segments_schedule = v),
+        flag(
             "admin.settings.segments.new_anytime",
             "Detect new episodes right away",
             "jobs",
-            SettingType::Enum,
             "Read the season of a newly added episode right away, outside the quiet hours, so its Skip intro button is there soon. Never while someone is watching. Applies after a restart.",
+            |c| !c.segments_new_off,
         )
         .startup()
-        .writable()
-        .default_value("true")
-        .options(&["true", "false"]),
-        setting(
+        .writable(|c, v| c.segments_new_off = !v)
+        .default_value("true"),
+        flag(
             "admin.settings.segments.introdb",
             "IntroDB intros and credits",
             "jobs",
-            SettingType::Enum,
             "Import intro and credits times from the IntroDB daily export (introdb.app, ODbL). kownip downloads one file a day and sends nothing about your library. Detection and admin edits come first; IntroDB times are used only where they fit the file. Applies after a restart.",
+            |c| c.segments_introdb,
         )
         .startup()
-        .writable()
-        .default_value("false")
-        .options(&["true", "false"]),
-        setting(
+        .writable(|c, v| c.segments_introdb = v)
+        .default_value("false"),
+        flag(
             "admin.settings.segments.theintrodb",
             "TheIntroDB intros and credits",
             "jobs",
-            SettingType::Enum,
             "Ask TheIntroDB (theintrodb.org) for intro and credits times. kownip sends the TMDB id, season, episode and file duration of each episode and movie in scope, so the service sees which titles you have. At most 20 requests per 10 seconds; answers are kept for 7 days (no data) or 30 days. Applies after a restart.",
+            |c| c.segments_theintrodb,
         )
         .startup()
-        .writable()
-        .default_value("false")
-        .options(&["true", "false"]),
-        setting(
+        .writable(|c, v| c.segments_theintrodb = v)
+        .default_value("false"),
+        flag(
             "admin.settings.segments.aniskip",
             "AniSkip openings and endings",
             "jobs",
-            SettingType::Enum,
             "Ask AniSkip (aniskip.com) for anime opening and ending times. kownip sends the MyAnimeList id and episode number, so the service sees which titles you have. Only episodes with a MyAnimeList id are asked. Applies after a restart.",
+            |c| c.segments_aniskip,
         )
         .startup()
-        .writable()
-        .default_value("false")
-        .options(&["true", "false"]),
-        setting(
+        .writable(|c, v| c.segments_aniskip = v)
+        .default_value("false"),
+        flag(
             "admin.settings.segments.trust_community",
             "Skip detection where community times fit",
             "jobs",
-            SettingType::Enum,
             "Read only three episodes per season where a community source already has intro and credits times that fit the files, to check its intros; read the whole season if they do not match. A movie with community credits is not read. Saves reads on slow storage; detection checks every file when this is off. Detect now always reads. Applies after a restart.",
+            |c| c.segments_trust_community,
         )
         .startup()
-        .writable()
-        .default_value("false")
-        .options(&["true", "false"]),
-        setting(
+        .writable(|c, v| c.segments_trust_community = v)
+        .default_value("false"),
+        text(
             "admin.settings.segments.credits_model",
             "Credits model file",
             "jobs",
             SettingType::Path,
             "Path to a credits model file. With a model, kownip finds credits that have no shared music, and the credits of movies. Empty means no model. Applies after a restart.",
+            |c| c.segments_credits_model.clone(),
         )
         .startup()
         .advanced()
-        .writable(),
-        setting(
+        .writable(|c, v| c.segments_credits_model = v),
+        int(
             "admin.settings.metadata.tmdb_rate",
             "TMDB requests per second",
             "metadata",
-            SettingType::Integer,
             "Requests per second kownip sends to TMDB, for searches and background lookups together.",
+            |c| c.tmdb_limits().0 as i64,
         )
         .default_value("40")
         .min(1)
         .advanced()
-        .writable(),
-        setting(
+        .writable(|c, v| c.tmdb_rate = v),
+        int(
             "admin.settings.metadata.tmdb_burst",
             "TMDB request burst",
             "metadata",
-            SettingType::Integer,
             "Requests that may go to TMDB at once before the rate limit holds them back.",
+            |c| c.tmdb_limits().1,
         )
         .default_value("40")
         .min(1)
         .advanced()
-        .writable(),
-        setting(
+        .writable(|c, v| c.tmdb_burst = v),
+        int(
             "admin.settings.metadata.tmdb_task_share",
             "TMDB share for background work",
             "metadata",
-            SettingType::Integer,
             "Percent of the TMDB rate background lookups may use; the rest stays free for searches.",
+            |c| (c.tmdb_limits().2 * 100.0 + 0.5) as i64,
         )
         .default_value("80")
         .min(1)
         .max(100)
         .advanced()
-        .writable(),
-        setting(
+        .writable(|c, v| c.tmdb_task_share = v),
+        duration(
             "admin.settings.accounts.session_ttl",
             "Session idle lifetime",
             "accounts",
-            SettingType::Duration,
             "How long a sign-in session lasts without activity; activity renews it.",
+            |c| or_default(c.auth_session_ttl, DEFAULT_AUTH_SESSION_TTL),
         )
         .startup()
-        .writable()
+        .writable(|c, v| c.auth_session_ttl = or_default(v, DEFAULT_AUTH_SESSION_TTL))
         .default_value("720h0m0s")
         .advanced(),
-        setting(
+        duration(
             "admin.settings.accounts.session_max_age",
             "Session maximum age",
             "accounts",
-            SettingType::Duration,
             "The longest a sign-in session lasts, counted from sign-in, however active.",
+            |c| or_default(c.auth_session_max_age, DEFAULT_AUTH_SESSION_MAX_AGE),
         )
         .startup()
-        .writable()
+        .writable(|c, v| c.auth_session_max_age = or_default(v, DEFAULT_AUTH_SESSION_MAX_AGE))
         .default_value("2160h0m0s")
         .advanced(),
-        setting(
+        flag(
             "admin.settings.accounts.cookie_secure",
             "Secure sign-in cookie",
             "accounts",
-            SettingType::Enum,
             "Whether the sign-in cookie of the HTTP port is marked Secure. Set true when a proxy in front of kownip serves HTTPS. The cookie of kownip's own HTTPS port is always Secure.",
+            |c| c.cookie_secure,
         )
         .startup()
-        .writable()
+        .writable(|c, v| c.cookie_secure = v)
         .default_value("false")
-        .options(&["true", "false"])
         .advanced(),
-        setting(
+        text(
             "admin.settings.accounts.signin_methods",
             "Sign-in methods",
             "accounts",
             SettingType::Enum,
             "How people sign in: both (password or passkey), password (passkeys are off and none can be added; saved passkeys are kept), or passkey (password sign-in is refused). Passkeys need a public URL with a host name (https, or localhost). While they cannot work, passwords stay on. One-time sign-in codes work in every mode. You can choose passkey only after you add a passkey to your own account. A change applies at once.",
+            |c| c.signin_methods.as_str().to_string(),
         )
-        .writable()
+        .writable(|c, v| c.signin_methods = SigninMethods::parse(&v).unwrap_or_default())
         .default_value("both")
         .options(&["both", "password", "passkey"]),
-        setting(
+        text(
             "admin.settings.signin.artwork",
             "Sign-in artwork",
             "accounts",
             SettingType::Enum,
             "The picture beside the sign-in form: forest (a photo that ships with kownip) or posters (up to 5 posters from your libraries, picked again every hour). Posters are shown to people who are not signed in. A library with fewer than 3 posters shows the forest photo. A change applies at once.",
+            |c| c.signin_artwork.as_str().to_string(),
         )
-        .writable()
+        .writable(|c, v| c.signin_artwork = SigninArtwork::parse(&v).unwrap_or_default())
         .default_value("forest")
         .options(&["forest", "posters"]),
-        setting(
+        text(
             "admin.settings.metadata.provider",
             "Metadata server",
             "metadata",
             SettingType::Enum,
             "Where titles are matched and described: tmdb for movies and series from TMDB; tvdb for both from TVDB; hybrid for movies from TMDB and series from TVDB. A server that has no key is skipped, never replaced by the other one. A change applies to the next refresh; titles already described keep their metadata until refreshed.",
+            |c| c.metadata_provider.clone(),
         )
         .default_value("tmdb")
         .options(&["tmdb", "tvdb", "hybrid"])
-        .writable(),
-        setting(
+        .writable(|c, v| c.metadata_provider = v),
+        secret(
             "admin.settings.metadata.tmdb_api_key",
             "TMDB API key",
             "metadata",
-            SettingType::Secret,
             "Your own TMDB API key (v3 key or v4 read token). Without one, kownip uses its built-in key when it has one; with neither, TMDB lookups are skipped. The key is never shown again after it is saved.",
+            |c| c.tmdb_api_key.clone(),
         )
-        .writable(),
-        setting(
+        .writable(|c, v| c.tmdb_api_key = v),
+        secret(
             "admin.settings.metadata.tvdb_api_key",
             "TVDB API key",
             "metadata",
-            SettingType::Secret,
             "Your TVDB v4 project API key. Needed when TVDB is the metadata server for series; without it TVDB lookups are skipped. The key is never shown again after it is saved.",
+            |c| c.tvdb_api_key.clone(),
         )
-        .writable(),
-        setting(
+        .writable(|c, v| c.tvdb_api_key = v),
+        flag(
             "admin.settings.search.online_for_users",
             "Online search for users",
             "search",
-            SettingType::Enum,
             "Whether users who are not administrators may search the metadata providers online; administrators always may.",
+            |c| !c.search_online_users_denied,
         )
         .default_value("true")
-        .options(&["true", "false"])
-        .writable(),
-        setting(
+        .writable(|c, v| c.search_online_users_denied = !v),
+        int(
             "admin.settings.search.online_per_minute",
             "Online searches per minute",
             "search",
-            SettingType::Integer,
             "Online searches one user may send to the providers per minute; cached answers do not count. 0 means no limit.",
+            |c| c.search_online_per_minute,
         )
         .default_value("10")
         .min(0)
-        .writable(),
-        setting(
+        .writable(|c, v| c.search_online_per_minute = v),
+        duration(
             "admin.settings.search.metadata_max_age",
             "Provider data lifetime",
             "search",
-            SettingType::Duration,
             "How long stored provider metadata is kept before it is fetched again, or deleted when no library holds it. TMDB allows at most 6 months (4320h); longer values are capped.",
+            |c| c.title_metadata_max_age,
         )
         .default_value("3600h0m0s")
-        .writable(),
-        setting(
+        .writable(|c, v| c.title_metadata_max_age = v),
+        int(
             "admin.settings.search.metadata_max_size",
             "Provider data size limit",
             "search",
-            SettingType::Integer,
             "The most space the images of stored provider data no library holds may use, in GB. The least recently used titles go first. 0 means no limit.",
+            |c| c.title_metadata_max_size,
         )
         .default_value("0")
         .min(0)
-        .writable(),
-        setting(
+        .writable(|c, v| c.title_metadata_max_size = v),
+        text(
             "admin.settings.search.alias_languages",
             "Searchable title languages",
             "search",
             SettingType::Str,
             "Comma-separated ISO 639-1 languages whose translated titles are searchable, besides each title's original language. Reindex search to apply it to existing titles.",
+            |c| c.search_alias_languages.clone(),
         )
         .default_value("en")
-        .writable(),
-        setting(
+        .writable(|c, v| c.search_alias_languages = v),
+        text(
             "admin.settings.search.alias_countries",
             "Searchable alternative-title countries",
             "search",
             SettingType::Str,
             "Comma-separated ISO 3166-1 countries whose alternative titles are searchable. Reindex search to apply it to existing titles.",
+            |c| c.search_alias_countries.clone(),
         )
         .default_value("US")
-        .writable(),
-        setting(
+        .writable(|c, v| c.search_alias_countries = v),
+        flag(
             "admin.settings.acquisition.require_approval",
             "Requests need approval",
             "acquisition",
-            SettingType::Enum,
             "Whether a request from a user who is not an administrator waits for an administrator to approve it before kownip searches; an administrator's request never waits.",
+            |c| !c.acquisition_approval_off,
         )
         .default_value("true")
-        .options(&["true", "false"])
-        .writable(),
-        setting(
+        .writable(|c, v| c.acquisition_approval_off = !v),
+        flag(
             "admin.settings.export.strm.enabled",
             "Write .strm files",
             "export",
-            SettingType::Enum,
             "Whether kownip writes a .strm file for each library file into the export folder, so a media server such as Jellyfin, Emby or Kodi can play it through kownip. Turning it off leaves the folder as it is.",
+            |c| c.export_strm_enabled,
         )
         .default_value("false")
-        .options(&["true", "false"])
-        .writable(),
-        setting(
+        .writable(|c, v| c.export_strm_enabled = v),
+        text(
             "admin.settings.export.strm.dir",
             "Export folder",
             "export",
             SettingType::Path,
             "The absolute folder the .strm files go in. It must not be inside a library folder or the data folder, and no library folder may be inside it. kownip only writes into an empty folder or one it made; changing it leaves the old folder as it is.",
+            |c| c.export_strm_dir.clone(),
         )
-        .writable(),
-        setting(
+        .rule(Rule::AbsolutePath)
+        .writable(|c, v| c.export_strm_dir = v),
+        text(
             "admin.settings.export.strm.key",
             "Access key",
             "export",
             SettingType::Str,
             "The id of the access key whose URLs the .strm files hold. The files show what the key's user may see; revoking the key stops every file.",
+            |c| c.export_strm_key.clone(),
         )
-        .writable(),
-        setting(
+        .rule(Rule::Trimmed)
+        .writable(|c, v| c.export_strm_key = v),
+        text(
             "admin.settings.export.strm.base_url",
             "Export base URL",
             "export",
             SettingType::Str,
             "The URL the .strm files start with, as the media server reaches kownip. Empty uses the public URL.",
+            |c| c.export_strm_base_url.clone(),
         )
-        .writable(),
-        setting(
+        .rule(Rule::PublicUrl)
+        .writable(|c, v| c.export_strm_base_url = v),
+        text(
             "admin.settings.export.strm.files",
             "Files to export",
             "export",
             SettingType::Enum,
             "on_demand writes a .strm only for files kownip streams on demand (Usenet, torrents); add the library folder and the export folder to one media server library. all writes one for every file, for a media server that cannot reach kownip's disks.",
+            |c| c.export_strm_files.clone(),
         )
         .default_value("on_demand")
         .options(&["on_demand", "all"])
-        .writable(),
-        setting(
+        .writable(|c, v| c.export_strm_files = v),
+        flag(
             "admin.settings.export.webdav.enabled",
             "WebDAV share",
             "export",
-            SettingType::Enum,
             "Whether kownip serves the libraries as a read-only WebDAV share at <public URL>/dav/library/, for video players and file managers. Sign in with any user name and an access key's secret as the password; the share shows what the key's user may see. Use it over HTTPS only: over plain HTTP the secret crosses the network readable. Off, /dav/ does not exist.",
+            |c| c.export_webdav_enabled,
         )
         .default_value("false")
-        .options(&["true", "false"])
-        .writable(),
-        setting(
+        .writable(|c, v| c.export_webdav_enabled = v),
+        flag(
             "admin.settings.export.nfs.enabled",
             "NFS export",
             "export",
-            SettingType::Enum,
             "Whether kownip serves the libraries as a read-only NFSv3 export on 127.0.0.1, for a mount on this machine. It shows what the mount key's user may see. Turning it on needs a mount key; turning it off stops the listener and every connection at once.",
+            |c| c.export_nfs_enabled,
         )
         .default_value("false")
-        .options(&["true", "false"])
-        .writable(),
-        setting(
+        .writable(|c, v| c.export_nfs_enabled = v),
+        int(
             "admin.settings.export.nfs.port",
             "NFS port",
             "export",
-            SettingType::Integer,
             "The port on 127.0.0.1 the NFS export listens on; the mount protocol uses the same port. A change moves the listener at once.",
+            |c| i64::from(c.export_nfs_port),
         )
         .default_value("11111")
         .min(1)
         .max(65535)
-        .writable(),
-        setting(
+        .writable(|c, v| c.export_nfs_port = u16::try_from(v).unwrap_or(nfs::DEFAULT_PORT)),
+        text(
             "admin.settings.export.mount.key",
             "Mount key",
             "export",
             SettingType::Str,
             "The id of the access key whose user's libraries the NFS export and the library mount show. Revoking the key empties both.",
+            |c| c.export_mount_key.clone(),
         )
-        .writable(),
-        setting(
+        .rule(Rule::Trimmed)
+        .writable(|c, v| c.export_mount_key = v),
+        text(
             "admin.settings.export.mount.path",
             "Mount the library at",
             "export",
             SettingType::Path,
             "An absolute folder on this machine where kownip mounts the libraries read-only, such as a kownip folder in your home folder (/Users/<you>/kownip), so other apps (Plex, Jellyfin, a file manager) read them as files. It needs a mount key; on macOS it also needs the NFS export on, and on Linux a build with FUSE support. The folder must belong to the user kownip runs as, or be creatable in a folder that user owns (so not under /Volumes); it must be empty, and not inside a library folder or the data folder. kownip keeps the mount healthy and unmounts it when it stops. Empty mounts nothing.",
+            |c| c.export_mount_path.clone(),
         )
-        .writable(),
+        .rule(Rule::AbsolutePath)
+        .writable(|c, v| c.export_mount_path = v),
     ]
+});
+
+/// The entry of the environment variable `key`.
+fn entry(key: &str) -> Option<&'static Entry> {
+    REGISTRY.iter().find(|e| e.setting.key == key)
+}
+
+/// The effective text value for a non-secret key.
+pub fn config_value(cfg: &Config, key: &str) -> SettingValue {
+    entry(key).map_or_else(|| SettingValue::Text(String::new()), |e| e.field.show(cfg))
+}
+
+/// The secret `cfg` holds for `key` (the environment, key file or built-in
+/// layer), or an empty one for a key that is not a configurable secret.
+pub fn secret_value(cfg: &Config, key: &str) -> Secret {
+    entry(key).map_or_else(Secret::default, |e| e.field.secret(cfg))
+}
+
+/// Sets the field of the writable setting `key` to the checked value `v`.
+pub(super) fn apply_value(cfg: &mut Config, key: &str, v: &SettingValue) {
+    if let Some(e) = entry(key) {
+        e.field.apply(cfg, v);
+    }
 }
 
 /// Every setting in display order. The caller may modify the returned list
 /// without affecting the registry.
 pub fn settings() -> Vec<Setting> {
-    registry()
+    REGISTRY.iter().map(|e| e.setting.clone()).collect()
 }
 
 /// The setting with `key`, which may be its environment variable or its dotted
 /// registry name.
 pub fn lookup_setting(key: &str) -> Option<Setting> {
-    registry()
-        .into_iter()
+    REGISTRY
+        .iter()
+        .map(|e| &e.setting)
         .find(|s| s.key == key || s.name == key)
-}
-
-impl Setting {
-    /// Validates `raw` as the setting's type and returns the canonical value.
-    /// It applies the same rules as [`Config::validate`] for that key.
-    pub fn parse(&self, raw: &str) -> Result<SettingValue, Error> {
-        if self.key == super::LOGS_DEBUG_UNTIL {
-            return parse_debug_until(&self.key, raw);
-        }
-        match self.setting_type {
-            SettingType::Integer => {
-                let n: i64 = raw
-                    .parse()
-                    .map_err(|_| Error::msg(format!("{} must be an integer", self.key)))?;
-                if n < self.min {
-                    return Err(Error::msg(format!(
-                        "{} must be at least {}",
-                        self.key, self.min
-                    )));
-                }
-                if self.max > 0 && n > self.max {
-                    return Err(Error::msg(format!(
-                        "{} must be at most {}",
-                        self.key, self.max
-                    )));
-                }
-                Ok(SettingValue::Integer(n))
-            }
-            SettingType::Duration => {
-                let d = Duration::parse(raw).map_err(|_| {
-                    Error::msg(format!("{} must be a duration such as 6h", self.key))
-                })?;
-                if d.nanos() < 0 {
-                    return Err(Error::msg(format!("{} must not be negative", self.key)));
-                }
-                // For a duration, `min` counts seconds.
-                if self.min > 0 && d.nanos() / 1_000_000_000 < self.min {
-                    return Err(Error::msg(format!(
-                        "{} must be at least {} seconds",
-                        self.key, self.min
-                    )));
-                }
-                Ok(SettingValue::Text(d.to_string()))
-            }
-            SettingType::Schedule => {
-                let schedule =
-                    crate::schedule::Schedule::parse(raw, self.allow_manual).map_err(Error::msg)?;
-                Ok(SettingValue::Text(schedule.text()))
-            }
-            SettingType::Enum => {
-                let mut value = raw;
-                if value.is_empty() && self.empty_means_default {
-                    value = &self.default;
-                }
-                if self.options.iter().any(|option| option == value) {
-                    return Ok(SettingValue::Text(value.to_string()));
-                }
-                Err(Error::msg(format!(
-                    "{} must be one of {}",
-                    self.key,
-                    self.options.join(", ")
-                )))
-            }
-            SettingType::Str if self.key == "KOWNIP_SERVER_TIMEZONE" => {
-                // Empty means the host's zone.
-                if !raw.trim().is_empty() {
-                    crate::schedule::parse_zone(raw).map_err(Error::msg)?;
-                }
-                Ok(SettingValue::Text(raw.trim().to_string()))
-            }
-            SettingType::Str if self.key == "KOWNIP_SERVER_PUBLIC_URL" => {
-                if raw.trim().is_empty() {
-                    return Ok(SettingValue::Text(String::new()));
-                }
-                super::publicurl::PublicUrl::parse(raw)
-                    .map(|u| SettingValue::Text(u.as_str()))
-                    .map_err(|e| Error::msg(format!("KOWNIP_SERVER_PUBLIC_URL {e}")))
-            }
-            SettingType::Str if self.key == "KOWNIP_SERVER_TRUSTED_PROXIES" => {
-                crate::http::client_addr::parse_list(raw)
-                    .map(|nets| SettingValue::Text(crate::http::client_addr::format_list(&nets)))
-                    .map_err(|e| Error::msg(format!("KOWNIP_SERVER_TRUSTED_PROXIES: {e}")))
-            }
-            SettingType::Str if self.key == "KOWNIP_EXPORT_STRM_BASE_URL" => {
-                if raw.trim().is_empty() {
-                    return Ok(SettingValue::Text(String::new()));
-                }
-                super::publicurl::PublicUrl::parse(raw)
-                    .map(|u| SettingValue::Text(u.as_str()))
-                    .map_err(|e| Error::msg(format!("KOWNIP_EXPORT_STRM_BASE_URL {e}")))
-            }
-            SettingType::Str
-                if self.key == "KOWNIP_EXPORT_STRM_KEY"
-                    || self.key == "KOWNIP_EXPORT_MOUNT_KEY" =>
-            {
-                Ok(SettingValue::Text(raw.trim().to_string()))
-            }
-            SettingType::Path
-                if self.key == "KOWNIP_EXPORT_STRM_DIR"
-                    || self.key == "KOWNIP_EXPORT_MOUNT_PATH"
-                    || self.key == crate::config::tls::CERT
-                    || self.key == crate::config::tls::KEY =>
-            {
-                let dir = raw.trim();
-                if !dir.is_empty() && !std::path::Path::new(dir).is_absolute() {
-                    return Err(Error::msg(format!("{} must be an absolute path", self.key)));
-                }
-                Ok(SettingValue::Text(dir.to_string()))
-            }
-            SettingType::Str | SettingType::Path => Ok(SettingValue::Text(raw.to_string())),
-            SettingType::Secret if self.writable => parse_secret(&self.key, raw),
-            SettingType::Secret => Err(Error::msg(format!("{} is not writable", self.key))),
-        }
-    }
-
-    /// The stored/JSON form of `value`.
-    pub fn format(&self, value: &SettingValue) -> String {
-        match value {
-            SettingValue::Integer(n) => n.to_string(),
-            SettingValue::Text(s) => s.clone(),
-        }
-    }
-}
-
-/// Reads the debug logging window: empty for off, an RFC 3339 time in UTC, or
-/// a duration from now. The canonical value is the RFC 3339 time, so a stored
-/// duration does not restart the window at each boot.
-fn parse_debug_until(key: &str, raw: &str) -> Result<SettingValue, Error> {
-    let raw = raw.trim();
-    if raw.is_empty() {
-        return Ok(SettingValue::Text(String::new()));
-    }
-    if let Some(at) = crate::timestamp::Timestamp::parse_rfc3339(raw) {
-        return Ok(SettingValue::Text(at.rfc3339()));
-    }
-    match Duration::parse(raw) {
-        Ok(d) if d.nanos() > 0 => Ok(SettingValue::Text(
-            crate::timestamp::Timestamp::now().add(d).rfc3339(),
-        )),
-        _ => Err(Error::msg(format!(
-            "{key} must be empty, a UTC time such as 2026-01-02T15:04:05Z or a duration such as 1h"
-        ))),
-    }
-}
-
-/// The longest secret a writable secret setting accepts.
-const MAX_SECRET_LEN: usize = 512;
-
-/// Validates a secret written through the settings API and returns it trimmed.
-/// Errors name the key and the rule, never the value.
-fn parse_secret(key: &str, raw: &str) -> Result<SettingValue, Error> {
-    let value = raw.trim();
-    if value.is_empty() {
-        return Err(Error::msg(format!(
-            "{key} must not be empty; reset it with null instead"
-        )));
-    }
-    if value.len() > MAX_SECRET_LEN {
-        return Err(Error::msg(format!(
-            "{key} must be at most {MAX_SECRET_LEN} characters"
-        )));
-    }
-    if value.chars().any(|c| c.is_whitespace() || c.is_control()) {
-        return Err(Error::msg(format!(
-            "{key} must not contain spaces or control characters"
-        )));
-    }
-    Ok(SettingValue::Text(value.to_string()))
+        .cloned()
 }
 
 /// Merges the three layers for every setting: a stored value beats the
 /// environment and the environment beats the default. `cfg` is the
-/// configuration [`super::load`] built from the environment and defaults;
+/// configuration [`super::load::load`] built from the environment and defaults;
 /// `stored` holds the writable values set through the settings API.
 ///
 /// `lookup_env` behaves like `os.LookupEnv`: `None` means unset and `Some("")`
@@ -1426,8 +1352,9 @@ pub fn resolve<F>(
 where
     F: Fn(&str) -> Option<String>,
 {
-    let mut out = Vec::with_capacity(registry().len());
-    for s in registry() {
+    let mut out = Vec::with_capacity(REGISTRY.len());
+    for e in REGISTRY.iter() {
+        let s = &e.setting;
         let mut resolved = Resolved {
             setting: s.clone(),
             value: SettingValue::Text(String::new()),
@@ -1436,9 +1363,9 @@ where
             restart_required: false,
         };
         if s.setting_type == SettingType::Secret {
-            resolved.set = secret_configured(cfg, &s.key);
+            resolved.set = e.field.secret(cfg).is_set();
             resolved.source = Source::Default;
-            if env_set(&s, &lookup_env) {
+            if env_set(s, &lookup_env) {
                 resolved.source = Source::Env;
             }
             // A stored secret beats the environment and the built-in default.
@@ -1450,9 +1377,9 @@ where
             continue;
         }
 
-        resolved.value = config_value(cfg, &s.key);
+        resolved.value = e.field.show(cfg);
         resolved.source = Source::Default;
-        if env_set(&s, &lookup_env) {
+        if env_set(s, &lookup_env) {
             resolved.source = Source::Env;
         }
         if s.writable {
@@ -1491,172 +1418,17 @@ pub fn apply_stored(cfg: &Config, stored: &HashMap<String, String>) -> Result<Co
     Ok(out)
 }
 
-pub(super) fn apply_value(cfg: &mut Config, key: &str, v: &SettingValue) {
-    let text = v.text();
-    let int = v.integer();
-    match key {
-        "KOWNIP_SEARCH_ONLINE_FOR_USERS" => cfg.search_online_users_denied = text != "true",
-        "KOWNIP_SEARCH_ONLINE_PER_MINUTE" => cfg.search_online_per_minute = int,
-        "KOWNIP_SEARCH_ALIAS_LANGUAGES" => cfg.search_alias_languages = text.to_string(),
-        "KOWNIP_SEARCH_METADATA_MAX_AGE" => {
-            // parse already checked it
-            cfg.title_metadata_max_age = Duration::parse(text).unwrap_or_default();
-        }
-        "KOWNIP_SEARCH_METADATA_MAX_SIZE" => cfg.title_metadata_max_size = int,
-        "KOWNIP_SEARCH_ALIAS_COUNTRIES" => cfg.search_alias_countries = text.to_string(),
-        "KOWNIP_ACQUISITION_REQUIRE_APPROVAL" => cfg.acquisition_approval_off = text != "true",
-        "KOWNIP_SERVER_LOG_LEVEL" => cfg.log_level = text.to_string(),
-        "KOWNIP_LOGS_STDERR" => cfg.logs_stderr = text == "true",
-        "KOWNIP_LOGS_MAX_SIZE_MB" => cfg.logs_max_size_mb = int,
-        "KOWNIP_LOGS_MAX_AGE_LOW" => {
-            cfg.logs_max_age_low = Duration::parse(text).unwrap_or_default();
-        }
-        "KOWNIP_LOGS_MAX_AGE_NORMAL" => {
-            cfg.logs_max_age_normal = Duration::parse(text).unwrap_or_default();
-        }
-        "KOWNIP_LOGS_MAX_AGE_HIGH" => {
-            cfg.logs_max_age_high = Duration::parse(text).unwrap_or_default();
-        }
-        super::LOGS_DEBUG_UNTIL => cfg.logs_debug_until = text.to_string(),
-        "KOWNIP_METADATA_PROVIDER" => cfg.metadata_provider = text.to_string(),
-        "KOWNIP_METADATA_TMDB_API_KEY" => cfg.tmdb_api_key = Secret::new(text),
-        "KOWNIP_METADATA_TVDB_API_KEY" => cfg.tvdb_api_key = Secret::new(text),
-        "KOWNIP_METRICS_TOKEN" => cfg.metrics_token = Secret::new(text),
-        "KOWNIP_TRANSCODE_MAX_STREAMS" => cfg.transcode_max_streams = int,
-        "KOWNIP_JOBS_KEEP" => cfg.job_keep = int,
-        "KOWNIP_JOBS_MAX_AGE" => {
-            cfg.job_max_age = Duration::parse(text).unwrap_or_default();
-        }
-        "KOWNIP_JOBS_LOG_MAX_AGE" => {
-            cfg.job_log_max_age = Duration::parse(text).unwrap_or_default();
-        }
-        "KOWNIP_METADATA_TMDB_RATE" => cfg.tmdb_rate = int,
-        "KOWNIP_METADATA_TMDB_BURST" => cfg.tmdb_burst = int,
-        "KOWNIP_METADATA_TMDB_TASK_SHARE" => cfg.tmdb_task_share = int,
-        "KOWNIP_JOBS_WORKERS" => cfg.task_workers = int,
-        "KOWNIP_JOBS_DISK_SLOTS" => cfg.task_disk_slots = int,
-        "KOWNIP_JOBS_CPU_SLOTS" => cfg.task_cpu_slots = int,
-        "KOWNIP_JOBS_TMDB_SLOTS" => cfg.task_tmdb_slots = int,
-        "KOWNIP_JOBS_AGE_AFTER" => {
-            let mut d = Duration::parse(text).unwrap_or_default();
-            if d.nanos() == 0 {
-                d = super::DEFAULT_TASK_AGE_AFTER;
-            }
-            cfg.task_age_after = d;
-        }
-        "KOWNIP_TRANSCODE_MAX_CONCURRENT" => cfg.transcode_max_concurrent = int,
-        "KOWNIP_TRANSCODE_WORK_DIR" => cfg.transcode_work_dir = text.to_string(),
-        "KOWNIP_TRANSCODE_HWACCEL" => cfg.hw_accel = text.to_string(),
-        "KOWNIP_TRANSCODE_HWACCEL_DEVICE" => cfg.hw_accel_device = text.to_string(),
-        "KOWNIP_TRANSCODE_HWACCEL_DECODE" => cfg.hw_accel_decode = text.to_string(),
-        "KOWNIP_TRANSCODE_HWACCEL_MAX_SESSIONS" => cfg.hw_accel_max_sessions = int,
-        "KOWNIP_TRANSCODE_HWACCEL_PREFER" => cfg.hw_accel_prefer = text.to_string(),
-        "KOWNIP_PLAYBACK_LINK_TTL" => {
-            let mut d = Duration::parse(text).unwrap_or_default();
-            if d.nanos() == 0 {
-                d = super::DEFAULT_PLAYBACK_LINK_TTL;
-            }
-            cfg.playback_link_ttl = d;
-        }
-        "KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_LANGUAGE" => {
-            cfg.subtitle_default_language = text.to_string()
-        }
-        "KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_MODE" => cfg.subtitle_default_mode = text.to_string(),
-        "KOWNIP_PLAYBACK_AUDIO_DEFAULT_LANGUAGE" => cfg.audio_default_language = text.to_string(),
-        "KOWNIP_PLAYBACK_AUDIO_USE_DEFAULT_TRACK" => cfg.audio_use_default_track = text == "true",
-        "KOWNIP_PLAYBACK_RESUME_MIN_PERCENT" => cfg.resume_min_percent = int,
-        "KOWNIP_PLAYBACK_RESUME_MAX_PERCENT" => cfg.resume_max_percent = int,
-        "KOWNIP_SERVER_WEB_DIR" => cfg.web_dir = text.to_string(),
-        "KOWNIP_TRANSCODE_SEGMENT_DURATION_MS" => cfg.segment_duration_ms = int.max(0) as u64,
-        "KOWNIP_METADATA_LANGUAGE" => cfg.metadata_language = text.to_string(),
-        "KOWNIP_METADATA_COUNTRY" => cfg.metadata_country = text.to_string(),
-        "KOWNIP_TRANSCODE_FFMPEG_PATH" => {
-            cfg.ffmpeg_path = text.to_string();
-            cfg.ffmpeg_explicit = !text.is_empty();
-        }
-        "KOWNIP_TRANSCODE_CACHE_BYTES" => cfg.transcode_cache_bytes = int,
-        "KOWNIP_PLAYBACK_MEDIA_CACHE_BYTES" => cfg.media_cache_bytes = int,
-        "KOWNIP_ACCOUNTS_SESSION_TTL" => {
-            let mut d = Duration::parse(text).unwrap_or_default();
-            if d.nanos() == 0 {
-                d = super::DEFAULT_AUTH_SESSION_TTL;
-            }
-            cfg.auth_session_ttl = d;
-        }
-        "KOWNIP_ACCOUNTS_SESSION_MAX_AGE" => {
-            let mut d = Duration::parse(text).unwrap_or_default();
-            if d.nanos() == 0 {
-                d = super::DEFAULT_AUTH_SESSION_MAX_AGE;
-            }
-            cfg.auth_session_max_age = d;
-        }
-        "KOWNIP_ACCOUNTS_COOKIE_SECURE" => cfg.cookie_secure = text == "true",
-        "KOWNIP_ACCOUNTS_SIGNIN_METHODS" => {
-            cfg.signin_methods = super::SigninMethods::parse(text).unwrap_or_default()
-        }
-        "KOWNIP_SIGNIN_ARTWORK" => {
-            cfg.signin_artwork = super::SigninArtwork::parse(text).unwrap_or_default()
-        }
-        "KOWNIP_SERVER_NAME" => cfg.server_name = text.to_string(),
-        "KOWNIP_SERVER_PUBLIC_URL" => cfg.public_url = text.to_string(),
-        "KOWNIP_SERVER_TRUSTED_PROXIES" => cfg.trusted_proxies = text.to_string(),
-        "KOWNIP_SERVER_TLS" => cfg.tls = text == "true",
-        "KOWNIP_SERVER_TLS_PORT" => {
-            cfg.tls_port = u16::try_from(int).unwrap_or(crate::config::tls::DEFAULT_PORT)
-        }
-        "KOWNIP_SERVER_TLS_CERT" => cfg.tls_cert = text.to_string(),
-        "KOWNIP_SERVER_TLS_KEY" => cfg.tls_key = text.to_string(),
-        "KOWNIP_SERVER_TLS_REDIRECT" => cfg.tls_redirect = text == "true",
-        "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE" => cfg.library_scan_schedule = text.to_string(),
-        "KOWNIP_MEDIA_DIR" => cfg.media_dir = text.to_string(),
-        "KOWNIP_EXPORT_STRM_ENABLED" => cfg.export_strm_enabled = text == "true",
-        "KOWNIP_EXPORT_STRM_DIR" => cfg.export_strm_dir = text.to_string(),
-        "KOWNIP_EXPORT_STRM_KEY" => cfg.export_strm_key = text.to_string(),
-        "KOWNIP_EXPORT_STRM_BASE_URL" => cfg.export_strm_base_url = text.to_string(),
-        "KOWNIP_EXPORT_STRM_FILES" => cfg.export_strm_files = text.to_string(),
-        "KOWNIP_EXPORT_WEBDAV_ENABLED" => cfg.export_webdav_enabled = text == "true",
-        "KOWNIP_EXPORT_NFS_ENABLED" => cfg.export_nfs_enabled = text == "true",
-        "KOWNIP_EXPORT_NFS_PORT" => {
-            cfg.export_nfs_port = u16::try_from(int).unwrap_or(super::nfs::DEFAULT_PORT)
-        }
-        "KOWNIP_EXPORT_MOUNT_KEY" => cfg.export_mount_key = text.to_string(),
-        "KOWNIP_EXPORT_MOUNT_PATH" => cfg.export_mount_path = text.to_string(),
-        "KOWNIP_METADATA_CHANGES_SCHEDULE" => cfg.metadata_changes_schedule = text.to_string(),
-        "KOWNIP_METADATA_SWEEP_SCHEDULE" => cfg.metadata_sweep_schedule = text.to_string(),
-        "KOWNIP_METADATA_STILLS" => cfg.metadata_stills = text.to_string(),
-        "KOWNIP_METADATA_STILLS_MAX_SIZE" => cfg.metadata_stills_max_size = int,
-        "KOWNIP_METADATA_STILLS_MAX_AGE" => {
-            cfg.metadata_stills_max_age = Duration::parse(text).unwrap_or_default()
-        }
-        "KOWNIP_METADATA_EPISODES_WITHOUT_FILES" => {
-            cfg.metadata_episodes_without_files = text.to_string()
-        }
-        "KOWNIP_JOBS_PRUNE_SCHEDULE" => cfg.jobs_prune_schedule = text.to_string(),
-        "KOWNIP_SEGMENTS_DETECT" => cfg.segments_detect_off = text == "false",
-        "KOWNIP_SEGMENTS_QUIET_HOURS" => cfg.segments_quiet_hours = text.to_string(),
-        "KOWNIP_SEGMENTS_SCHEDULE" => cfg.segments_schedule = text.to_string(),
-        "KOWNIP_SEGMENTS_NEW_ANYTIME" => cfg.segments_new_off = text == "false",
-        "KOWNIP_SEGMENTS_INTRODB" => cfg.segments_introdb = text == "true",
-        "KOWNIP_SEGMENTS_THEINTRODB" => cfg.segments_theintrodb = text == "true",
-        "KOWNIP_SEGMENTS_ANISKIP" => cfg.segments_aniskip = text == "true",
-        "KOWNIP_SEGMENTS_TRUST_COMMUNITY" => cfg.segments_trust_community = text == "true",
-        "KOWNIP_SEGMENTS_CREDITS_MODEL" => cfg.segments_credits_model = text.to_string(),
-        "KOWNIP_SERVER_TIMEZONE" => cfg.timezone = text.to_string(),
-        _ => {}
-    }
-}
-
 /// Maps the zero duration to its effective value. [`Config`] treats a zero link
 /// TTL as "use the default", so the settings screen reports the value the
 /// process really uses.
 fn normalize_value(r: &mut Resolved) {
     if r.key() == "KOWNIP_PLAYBACK_LINK_TTL" && r.value.text() == "0s" {
-        r.value = SettingValue::Text(super::DEFAULT_PLAYBACK_LINK_TTL.to_string());
+        r.value = SettingValue::Text(DEFAULT_PLAYBACK_LINK_TTL.to_string());
     }
 }
 
 /// Whether the environment supplies this setting. An empty variable counts as
-/// unset, matching [`super::load`].
+/// unset, matching [`super::load::load`].
 fn env_set<F>(s: &Setting, lookup_env: &F) -> bool
 where
     F: Fn(&str) -> Option<String>,
@@ -2256,12 +2028,12 @@ mod tests {
     fn zero_config_uses_retention_and_limit_defaults() {
         let cfg = Config::default();
         let (keep, max_age, log_age) = cfg.job_retention();
-        assert_eq!(keep, super::super::DEFAULT_JOB_KEEP);
-        assert_eq!(max_age, super::super::DEFAULT_JOB_MAX_AGE);
-        assert_eq!(log_age, super::super::DEFAULT_JOB_LOG_MAX_AGE);
+        assert_eq!(keep, super::super::load::DEFAULT_JOB_KEEP);
+        assert_eq!(max_age, super::super::load::DEFAULT_JOB_MAX_AGE);
+        assert_eq!(log_age, super::super::load::DEFAULT_JOB_LOG_MAX_AGE);
         let (rate, burst, share) = cfg.tmdb_limits();
-        assert_eq!(rate, super::super::DEFAULT_TMDB_RATE as f64);
-        assert_eq!(burst, super::super::DEFAULT_TMDB_BURST);
+        assert_eq!(rate, super::super::load::DEFAULT_TMDB_RATE as f64);
+        assert_eq!(burst, super::super::load::DEFAULT_TMDB_BURST);
         assert_eq!(share, 0.8);
     }
 
@@ -2296,5 +2068,127 @@ mod tests {
         for bad in ["soon", "-1h", "2026-01-02T15:04:05+02:00"] {
             assert!(s.parse(bad).is_err(), "{bad}");
         }
+    }
+
+    /// A value of the setting that is neither its default nor what an empty
+    /// [`Config`] shows.
+    fn sample(s: &Setting) -> String {
+        match (s.key.as_str(), s.setting_type) {
+            (crate::config::LOGS_DEBUG_UNTIL, _) => "2026-01-02T15:04:05Z".to_string(),
+            ("KOWNIP_SERVER_TIMEZONE", _) => "Europe/London".to_string(),
+            ("KOWNIP_SERVER_PUBLIC_URL" | "KOWNIP_EXPORT_STRM_BASE_URL", _) => {
+                "https://media.example.com".to_string()
+            }
+            ("KOWNIP_SERVER_TRUSTED_PROXIES", _) => "10.0.0.1".to_string(),
+            ("KOWNIP_SEGMENTS_QUIET_HOURS", _) => "01:00-06:00".to_string(),
+            (_, SettingType::Integer) => "7".to_string(),
+            // Longer than every default, so no cap changes another setting.
+            (_, SettingType::Duration) => "9000h0m0s".to_string(),
+            (_, SettingType::Schedule) => "25h0m0s".to_string(),
+            (_, SettingType::Enum) => {
+                let shown = config_value(&Config::default(), &s.key);
+                s.options
+                    .iter()
+                    .find(|o| **o != s.default && **o != shown.text())
+                    .or_else(|| s.options.iter().find(|o| **o != shown.text()))
+                    .expect("an enum has two options")
+                    .clone()
+            }
+            (_, SettingType::Path) => "/sample".to_string(),
+            (_, SettingType::Str | SettingType::Secret) => "sample".to_string(),
+        }
+    }
+
+    /// What every setting shows in `cfg`, secrets included.
+    fn shown(cfg: &Config) -> HashMap<String, (SettingValue, String)> {
+        settings()
+            .into_iter()
+            .map(|s| {
+                let secret = secret_value(cfg, &s.key).reveal().to_string();
+                (s.key.clone(), (config_value(cfg, &s.key), secret))
+            })
+            .collect()
+    }
+
+    /// What `s` shows once it is set to [`sample`].
+    fn sample_shown(s: &Setting) -> (SettingValue, String) {
+        if s.setting_type == SettingType::Secret {
+            (SettingValue::Text(String::new()), sample(s))
+        } else {
+            let value = s.parse(&sample(s));
+            (
+                value.unwrap_or_else(|e| panic!("{}: {e}", s.key)),
+                String::new(),
+            )
+        }
+    }
+
+    /// An environment that sets one variable.
+    struct OneVar(String, String);
+
+    impl crate::config::Env for OneVar {
+        fn var(&self, key: &str) -> Option<String> {
+            (key == self.0).then(|| self.1.clone())
+        }
+        fn home_dir(&self) -> Option<std::path::PathBuf> {
+            None
+        }
+        fn lookup_path(&self, _name: &str) -> Option<std::path::PathBuf> {
+            None
+        }
+    }
+
+    /// A setting the loader forgets, or whose getter reads another field,
+    /// fails here.
+    #[test]
+    fn every_setting_is_read_from_its_environment_variable() {
+        for s in settings() {
+            let mut value = sample(&s);
+            let load = |value: &str| {
+                let env = OneVar(s.key.clone(), value.to_string());
+                let cfg = crate::config::load_with(&env).unwrap_or_else(|e| panic!("{e}"));
+                shown(&cfg)[&s.key].clone()
+            };
+            let without = load("");
+            if s.setting_type == SettingType::Enum && without.0.text() == value {
+                let other = s.options.iter().find(|o| **o != value);
+                value = other.expect("an enum has two options").clone();
+            }
+            let with = load(&value);
+            assert_ne!(with, without, "{}", s.key);
+            if s.setting_type == SettingType::Secret {
+                assert_eq!(with.1, value, "{}", s.key);
+            } else {
+                assert_eq!(with.0, s.parse(&value).unwrap(), "{}", s.key);
+            }
+        }
+    }
+
+    /// A setter that writes another field than the getter reads fails here.
+    #[test]
+    fn every_writable_setting_round_trips_and_changes_no_other() {
+        for s in settings().into_iter().filter(|s| s.writable) {
+            let stored = HashMap::from([(s.key.clone(), sample(&s))]);
+            let before = Config::default();
+            let after = apply_stored(&before, &stored).unwrap();
+            let mut want = shown(&before);
+            let old = want.insert(s.key.clone(), sample_shown(&s)).unwrap();
+            assert_ne!(want[&s.key], old, "{}: the sample changes nothing", s.key);
+            for (key, got) in shown(&after) {
+                assert_eq!(got, want[&key], "{key}, after setting {}", s.key);
+            }
+        }
+    }
+
+    #[test]
+    fn a_time_zone_from_the_environment_is_shown() {
+        let key = "KOWNIP_SERVER_TIMEZONE";
+        let env = OneVar(key.to_string(), "Europe/London".to_string());
+        let cfg = crate::config::load_with(&env).unwrap();
+        let lookup = |k: &str| crate::config::Env::var(&env, k);
+        let resolved = resolve(&cfg, &HashMap::new(), lookup).unwrap();
+        let zone = resolved.iter().find(|r| r.key() == key).unwrap();
+        assert_eq!(zone.source, Source::Env);
+        assert_eq!(zone.value, SettingValue::Text("Europe/London".into()));
     }
 }

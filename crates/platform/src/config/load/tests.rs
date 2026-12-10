@@ -985,7 +985,7 @@ fn a_saved_community_choice_survives_the_new_default() {
         ),
     ]
     .into();
-    let on = super::apply_stored(&off, &stored).unwrap();
+    let on = super::super::apply_stored(&off, &stored).unwrap();
     assert!(on.segments_introdb && on.segments_trust_community);
 }
 

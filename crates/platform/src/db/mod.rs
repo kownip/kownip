@@ -36,7 +36,6 @@ use sqlx::{AssertSqlSafe, Column as _, Row as _, SqlSafeStr as _, Transaction};
 use thiserror::Error;
 
 use crate::changes::{Bus, Change};
-use crate::config::Config;
 
 pub use migrate::{migrate, plan, Plan, MIGRATIONS};
 pub use migrate::{migrate_with, plan_with};
@@ -799,14 +798,14 @@ enum Pool {
     Postgres(PgPool),
 }
 
-/// Opens a database for `cfg.db_driver` ("sqlite" or "postgres").
-pub async fn open(cfg: &Config) -> Result<Db, Error> {
-    if cfg.db_dsn.is_empty() {
+/// Opens a database with `driver` ("sqlite" or "postgres") at `dsn`.
+pub async fn open(driver: &str, dsn: &str) -> Result<Db, Error> {
+    if dsn.is_empty() {
         return Err(Error::EmptyDsn);
     }
-    match cfg.db_driver.as_str() {
-        "sqlite" => open_sqlite(&cfg.db_dsn).await,
-        "postgres" => open_postgres(&cfg.db_dsn).await,
+    match driver {
+        "sqlite" => open_sqlite(dsn).await,
+        "postgres" => open_postgres(dsn).await,
         other => Err(Error::UnsupportedDriver(other.to_string())),
     }
 }

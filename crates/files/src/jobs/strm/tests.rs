@@ -646,7 +646,7 @@ fn the_setting_keys_are_the_registrys() {
         (FILES_KEY, "admin.settings.export.strm.files"),
         (PUBLIC_URL_KEY, "admin.settings.server.public_url"),
     ];
-    let registry = moss_platform::config::settings::settings();
+    let registry = moss_platform::config::settings();
     for (key, name) in named {
         let setting = registry.iter().find(|s| s.key == key);
         assert_eq!(setting.map(|s| s.name.as_str()), Some(name), "{key}");

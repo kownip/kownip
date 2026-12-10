@@ -3,7 +3,6 @@
 
 use super::dbtest;
 use super::{open, Db, MIGRATIONS};
-use crate::config::Config;
 
 async fn exec(db: &Db, query: &str) -> Result<(), super::Error> {
     db.execute(query).await.map(|_| ())
@@ -47,13 +46,9 @@ async fn migrates_sqlite() {
     ];
     assert!(!MIGRATIONS.is_empty(), "no embedded migrations");
     for (name, dsn) in cases {
-        let db = open(&Config {
-            db_driver: "sqlite".to_string(),
-            db_dsn: dsn,
-            ..Config::default()
-        })
-        .await
-        .unwrap_or_else(|e| panic!("{name}: {e}"));
+        let db = open("sqlite", &dsn)
+            .await
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
         db.migrate()
             .await
             .unwrap_or_else(|e| panic!("{name}: first migrate {e}"));
@@ -68,13 +63,7 @@ async fn migrates_sqlite() {
 
 #[tokio::test]
 async fn catalog_schema_sqlite() {
-    let db = open(&Config {
-        db_driver: "sqlite".to_string(),
-        db_dsn: ":memory:".to_string(),
-        ..Config::default()
-    })
-    .await
-    .unwrap();
+    let db = open("sqlite", ":memory:").await.unwrap();
     db.migrate().await.unwrap();
 
     async fn must_exec(db: &Db, query: &str) {
@@ -159,13 +148,9 @@ async fn refuses_an_image_of_unknown_kind() {
 
 async fn open_file_db() -> (tempfile::TempDir, Db) {
     let dir = tempfile::TempDir::new().unwrap();
-    let db = open(&Config {
-        db_driver: "sqlite".to_string(),
-        db_dsn: dir.path().join("moss.db").to_string_lossy().into_owned(),
-        ..Config::default()
-    })
-    .await
-    .unwrap();
+    let db = open("sqlite", &dir.path().join("moss.db").to_string_lossy())
+        .await
+        .unwrap();
     db.migrate().await.unwrap();
     (dir, db)
 }
@@ -283,33 +268,15 @@ async fn sqlite_concurrent_writers_wait() {
 
 #[tokio::test]
 async fn sqlite_memory_database_uses_one_connection() {
-    let db = open(&Config {
-        db_driver: "sqlite".to_string(),
-        db_dsn: ":memory:".to_string(),
-        ..Config::default()
-    })
-    .await
-    .unwrap();
+    let db = open("sqlite", ":memory:").await.unwrap();
     let pool = db.sqlite_pool().expect("sqlite");
     assert_eq!(pool.options().get_max_connections(), 1);
 }
 
 #[tokio::test]
 async fn open_rejects_unknown_driver() {
-    assert!(open(&Config {
-        db_driver: "mysql".to_string(),
-        db_dsn: "dsn".to_string(),
-        ..Config::default()
-    })
-    .await
-    .is_err());
-    assert!(open(&Config {
-        db_driver: "sqlite".to_string(),
-        db_dsn: String::new(),
-        ..Config::default()
-    })
-    .await
-    .is_err());
+    assert!(open("mysql", "dsn").await.is_err());
+    assert!(open("sqlite", "").await.is_err());
 }
 
 #[tokio::test]
@@ -423,13 +390,7 @@ async fn reads_and_writes_every_column_type() {
 
 #[tokio::test]
 async fn refuses_a_schema_with_unknown_migrations() {
-    let db = open(&Config {
-        db_driver: "sqlite".to_string(),
-        db_dsn: ":memory:".to_string(),
-        ..Config::default()
-    })
-    .await
-    .unwrap();
+    let db = open("sqlite", ":memory:").await.unwrap();
     db.migrate().await.unwrap();
     db.query(
         "INSERT INTO schema_migrations (version, applied_at, checksum) \
@@ -494,13 +455,7 @@ async fn assert_refuses_an_old_shape(db: &Db, rows: &[&str]) {
 #[tokio::test]
 async fn refuses_a_database_from_before_the_checksum_column() {
     for rows in [&["0001_init"][..], &[][..]] {
-        let db = open(&Config {
-            db_driver: "sqlite".to_string(),
-            db_dsn: ":memory:".to_string(),
-            ..Config::default()
-        })
-        .await
-        .unwrap();
+        let db = open("sqlite", ":memory:").await.unwrap();
         assert_refuses_an_old_shape(&db, rows).await;
 
         // On Postgres when the suite runs against it.
@@ -531,13 +486,7 @@ async fn migrates_postgres() {
 #[tokio::test]
 async fn plan_lists_pending_migrations() {
     const NEXT: (&str, &str) = ("0002_test_marker", "CREATE TABLE test_marker (id INTEGER)");
-    let db = open(&Config {
-        db_driver: "sqlite".to_string(),
-        db_dsn: ":memory:".to_string(),
-        ..Config::default()
-    })
-    .await
-    .unwrap();
+    let db = open("sqlite", ":memory:").await.unwrap();
     let mut migrations = MIGRATIONS.to_vec();
     migrations.push(NEXT);
 
@@ -578,13 +527,7 @@ async fn assert_refuses_a_changed_migration(db: &Db) {
 
 #[tokio::test]
 async fn refuses_a_database_made_from_a_changed_migration() {
-    let db = open(&Config {
-        db_driver: "sqlite".to_string(),
-        db_dsn: ":memory:".to_string(),
-        ..Config::default()
-    })
-    .await
-    .unwrap();
+    let db = open("sqlite", ":memory:").await.unwrap();
     db.migrate().await.unwrap();
     assert_refuses_a_changed_migration(&db).await;
 

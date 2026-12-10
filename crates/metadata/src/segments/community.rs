@@ -39,7 +39,6 @@ use super::{content_key, Candidate, Kind, Source};
 use moss_jobs::tasks::{
     self, JobSpec, Kind as TaskKind, NewTask, Priority, Runtime, Scheduler, Task, TaskFailure,
 };
-use moss_platform::config::Config;
 use moss_platform::db::Db;
 use moss_platform::timestamp::Timestamp;
 
@@ -78,15 +77,6 @@ pub struct Sources {
     pub introdb: bool,
     pub theintrodb: bool,
     pub aniskip: bool,
-}
-
-/// The community sources that are on.
-pub fn sources(cfg: &Config) -> Sources {
-    Sources {
-        introdb: cfg.segments_introdb,
-        theintrodb: cfg.segments_theintrodb,
-        aniskip: cfg.segments_aniskip,
-    }
 }
 
 impl Sources {
