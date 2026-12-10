@@ -20,8 +20,8 @@ use super::wire::{ClientMsg, RoomOut, ServerMsg};
 use crate::platform::api::{self, Failure};
 use crate::platform::identity::{self, CurrentUser, User};
 use crate::server::ws::{
-    close, origin_allowed, Session, GOING_AWAY, NORMAL, PING_EVERY, POLICY, PONG_TIMEOUT,
-    SESSION_RECHECK, TOO_BIG, TRY_AGAIN, UNSUPPORTED,
+    close, origin_allowed, send_within, Session, GOING_AWAY, NORMAL, PING_EVERY, POLICY,
+    PONG_TIMEOUT, SESSION_RECHECK, TOO_BIG, TRY_AGAIN, UNSUPPORTED,
 };
 use crate::server::{self, Level};
 use crate::timestamp::Timestamp;
@@ -61,10 +61,7 @@ impl Bucket {
 }
 
 async fn send(socket: &mut WebSocket, msg: &ServerMsg) -> bool {
-    socket
-        .send(Message::Text(msg.to_json().into()))
-        .await
-        .is_ok()
+    send_within(socket, Message::Text(msg.to_json().into())).await
 }
 
 /// Sends `error {code}` and closes.
@@ -137,6 +134,7 @@ async fn ws(
     if !session.open().await {
         return Err(identity::sign_in_required());
     }
+    let tunnel = request.extensions().get::<crate::server::Tunnel>().cloned();
     let (mut parts, _body) = request.into_parts();
     let upgrade = match WebSocketUpgrade::from_request_parts(&mut parts, &()).await {
         Ok(upgrade) => upgrade,
@@ -146,6 +144,8 @@ async fn ws(
         .max_message_size(MAX_MESSAGE)
         .max_frame_size(MAX_MESSAGE)
         .on_upgrade(move |socket| async move {
+            // The stream is a request in flight until the tunnel ends.
+            let _tunnel = tunnel;
             let task = run(room, user, session, has_code, socket);
             if let Err(panic) = AssertUnwindSafe(task).catch_unwind().await {
                 let message = panic
@@ -289,7 +289,7 @@ async fn serve(
                 }
             }
             _ = ping.tick() => {
-                if socket.send(Message::Ping(Vec::new().into())).await.is_err() {
+                if !send_within(socket, Message::Ping(Vec::new().into())).await {
                     return NORMAL;
                 }
                 ping_sent.get_or_insert_with(Instant::now);

@@ -787,15 +787,15 @@ pub fn load_with(env: &dyn Env) -> Result<Config, Error> {
         })?;
         cfg.segments_new_off = !b;
     }
-    // On unless set to false. `Config::default()` keeps it off, so a config
-    // built in code (tests) never downloads community data.
+    // Off unless set to true: community data is opt-in (night question 6). A
+    // value an admin saved still wins; only an install that never chose changes.
     cfg.segments_introdb = match non_empty(env, "KOWNIP_SEGMENTS_INTRODB") {
         Some(raw) => parse_bool(&raw).ok_or_else(|| {
             Error::msg(format!(
                 "config: KOWNIP_SEGMENTS_INTRODB {raw:?}: invalid syntax"
             ))
         })?,
-        None => true,
+        None => false,
     };
     if let Some(raw) = non_empty(env, "KOWNIP_SEGMENTS_THEINTRODB") {
         cfg.segments_theintrodb = parse_bool(&raw).ok_or_else(|| {
@@ -811,15 +811,15 @@ pub fn load_with(env: &dyn Env) -> Result<Config, Error> {
             ))
         })?;
     }
-    // On unless set to false. `Config::default()` keeps it off, so a config
-    // built in code (tests) never downloads community data.
+    // Off unless set to true: community data is opt-in (night question 6). A
+    // value an admin saved still wins; only an install that never chose changes.
     cfg.segments_trust_community = match non_empty(env, "KOWNIP_SEGMENTS_TRUST_COMMUNITY") {
         Some(raw) => parse_bool(&raw).ok_or_else(|| {
             Error::msg(format!(
                 "config: KOWNIP_SEGMENTS_TRUST_COMMUNITY {raw:?}: invalid syntax"
             ))
         })?,
-        None => true,
+        None => false,
     };
     if let Some(raw) = non_empty(env, "KOWNIP_SEGMENTS_CREDITS_MODEL") {
         cfg.segments_credits_model = raw;

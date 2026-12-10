@@ -43,6 +43,7 @@ getrandom = "0.2"
 hex = "0.4"
 hmac = "0.12"
 http = "1"
+http-body = "1"
 http-body-util = "0.1"
 hyper = { version = "1", features = ["http1", "http2", "server"] }
 hyper-util = { version = "0.1", features = ["tokio"] }
@@ -100,7 +101,7 @@ infinidysk-queue = { git = "https://github.com/infinidysk/infinidysk", rev = "f9
 infinidysk-stream = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
 infinidysk-vfs = { git = "https://github.com/infinidysk/infinidysk", rev = "f9fa64d5f3b635a4d0402073f44d9347805b7971" }
 rusty-chromaprint = "0.3"
-tower-http = { version = "0.6", default-features = false, features = ["fs"] }
+tower-http = { version = "0.6", default-features = false, features = ["fs", "timeout"] }
 
 # The in-house Usenet engine (src/usenet/, docs/usenet-engine.md).
 aes = "0.9"
@@ -159,6 +160,12 @@ nfsserve = { path = "vendor/nfsserve" }
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+# vod parses untrusted media files: an arithmetic overflow must stop the
+# request, not wrap. vod's own manifest already sets this; a dependency's
+# profile is ignored, so moss repeats it. Measured cost on loads: 2 to 4 %.
+[profile.release.package.vod]
+overflow-checks = true
 
 # Keep debug builds small: line tables give file:line backtraces without full
 # debug info, and dependencies need none. On macOS full debug info keeps every

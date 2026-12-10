@@ -327,7 +327,10 @@ paths:
 
         Only the keys in `ConfigPatch` are accepted. A key that exists but is
         not writable, and an unknown key, are both `400 invalid_setting` with
-        the key in `details`. A value of the wrong type or outside its range
+        the key in `details`. A key must be the environment variable name. The
+        dotted registry name (`admin.settings.jobs.workers`, the `name` of a
+        `ConfigSetting`) is refused with `400 dotted_setting_name`; `details`
+        has the `key` sent and the name to `use`. A value of the wrong type or outside its range
         (`KOWNIP_JOBS_WORKERS` below 0, an unknown log level, a bad duration)
         is `400 invalid_value`, with the key and the reason in `details`. `null`
         removes the stored value, so the setting falls back to the environment
@@ -10575,10 +10578,18 @@ paths:
             text/plain:
               schema: { type: string }
         "403":
-          description: A `PROPFIND` of depth infinity (or with no `Depth`).
+          description: |
+            A `PROPFIND` of depth infinity (or with no `Depth`), in XML. Or, as
+            the standard JSON error with code `dav_needs_https`, a request on
+            the plain HTTP port while HTTPS is on: use the https address.
+            That answer has no `WWW-Authenticate` header, so a client never
+            sends the secret over plain HTTP, and it is not a redirect. Clients
+            on this computer and trusted proxies are not refused.
           content:
             application/xml:
               schema: { type: string }
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
         "404":
           description: |
             The share is off, or nothing the key's user may see is at the
@@ -11691,7 +11702,7 @@ components:
                 "got_kind": "out_of_range", "min": 1, "max": 200}`. This
                 covers `invalid_json`, `empty_patch`, `not_a_directory` and
                 every `invalid_*` code except these, which keep their own
-                shape: `invalid_setting` (`key` or `keys`), `invalid_value`
+                shape: `invalid_setting` (`key` or `keys`), `dotted_setting_name` (`key`, `use`), `invalid_value`
                 (`key`, `reason`), `invalid_profile` (`reason`, `quality`) and
                 `invalid_format` (`reason`, `condition`). `invalid_query_string`
                 has no `details`.
@@ -11797,6 +11808,7 @@ components:
         - `invalid_season` (400): The season is not a number.
         - `invalid_segments` (400): The segment request is invalid; `details.field` names the field.
         - `invalid_setting` (400): The settings request is invalid.
+        - `dotted_setting_name` (400): A setting is named by its environment variable (`KOWNIP_*`), not by its dotted `admin.settings.*` name.
         - `invalid_size_limits` (400): The size limits are invalid.
         - `invalid_sort` (400): The sort order is not one of the allowed values.
         - `invalid_state` (400): The state filter is not one of the allowed values.
@@ -11822,6 +11834,7 @@ components:
         - `unauthenticated` (401): No valid session was sent.
         - `files_not_writable` (403): The server cannot write to the library folder.
         - `forbidden` (403): The operation needs an administrator.
+        - `dav_needs_https` (403): HTTPS is on and WebDAV was asked for on the plain HTTP port; use the https address.
         - `forbidden_origin` (403): A page of another site sent the request: a WebSocket, or a POST, PUT, PATCH or DELETE under /api/ without a bearer token.
         - `missing_permission` (403): The user lacks a permission the request needs; `details.permission` names it.
         - `online_search_disabled` (403): Online search is turned off for users.
@@ -11950,6 +11963,7 @@ components:
         - invalid_season
         - invalid_segments
         - invalid_setting
+        - dotted_setting_name
         - invalid_size_limits
         - invalid_sort
         - invalid_state
@@ -11975,6 +11989,7 @@ components:
         - unauthenticated
         - files_not_writable
         - forbidden
+        - dav_needs_https
         - forbidden_origin
         - missing_permission
         - online_search_disabled
@@ -12903,8 +12918,8 @@ components:
         name:
           type: string
           description: |
-            The setting's registry name, `admin.settings.<page>.<name>`. `ConfigPatch`
-            accepts it as an alias of `key`; the admin search finds settings by it.
+            The setting's registry name, `admin.settings.<page>.<name>`. The admin search
+            finds settings by it. `patchConfig` does not accept it: send `key`.
           examples: [admin.settings.jobs.workers]
         label: { type: string, description: "The setting's short title." }
         page: { type: string, description: "The admin settings page it belongs to, for example `jobs`." }
@@ -13313,7 +13328,7 @@ components:
             served. The address is the HTTPS port of the same host when the
             host is in the certificate or is the server's own IP address, else
             the public URL when it is https; a request for any other host is
-            `421`. This also covers `/x/` and `/dav` links of other apps. No
+            `421`. `/x/` links (file links of other apps, `.strm` files) are served on the plain port and are not redirected. `/dav` on the plain port is refused with `403 dav_needs_https`, redirect or not (see `getDavLibraryFile`); a client that sends its WebDAV credentials before it is asked (rclone, Finder with saved credentials) has already sent them over plain HTTP when it gets that 403. A trusted proxy on another computer reaches the server over plain HTTP. No
             effect while HTTPS is off. Default `false`. Applies after a restart.
         KOWNIP_SERVER_WEB_DIR:
           type: [string, "null"]

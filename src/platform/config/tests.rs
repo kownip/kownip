@@ -160,8 +160,6 @@ fn defaults() -> Config {
         metadata_country: "US".into(),
         metadata_provider: "tmdb".into(),
         export_strm_files: "on_demand".into(),
-        segments_introdb: true,
-        segments_trust_community: true,
         ..Config::default()
     }
 }
@@ -743,28 +741,26 @@ fn tmdb_local_key() {
 }
 
 #[test]
-fn introdb_and_trust_community_are_on_unless_set_false() {
+fn community_sources_are_off_unless_set_true() {
     let home = TempDir::new().unwrap();
     let cfg = load_with(&test_env(&[], home.path())).unwrap();
-    assert!(cfg.segments_introdb, "IntroDB import is on by default");
     assert!(
-        cfg.segments_trust_community,
-        "covered seasons are not read by default"
-    );
-    assert!(
-        !cfg.segments_theintrodb && !cfg.segments_aniskip,
-        "lookups that send ids stay off"
+        !cfg.segments_introdb
+            && !cfg.segments_theintrodb
+            && !cfg.segments_aniskip
+            && !cfg.segments_trust_community,
+        "community sources are opt-in"
     );
 
     let cfg = load_with(&test_env(
         &[
-            ("KOWNIP_SEGMENTS_INTRODB", "false"),
-            ("KOWNIP_SEGMENTS_TRUST_COMMUNITY", "false"),
+            ("KOWNIP_SEGMENTS_INTRODB", "true"),
+            ("KOWNIP_SEGMENTS_TRUST_COMMUNITY", "true"),
         ],
         home.path(),
     ))
     .unwrap();
-    assert!(!cfg.segments_introdb && !cfg.segments_trust_community);
+    assert!(cfg.segments_introdb && cfg.segments_trust_community);
 
     // A config built in code stays offline.
     assert!(!Config::default().segments_introdb);
@@ -974,4 +970,29 @@ fn still_settings_defaults_and_environment() {
     let cfg = load(&[("KOWNIP_SEARCH_METADATA_MAX_SIZE", "5")]).unwrap();
     assert_eq!(cfg.title_metadata_max_size, 5);
     assert!(load(&[("KOWNIP_SEARCH_METADATA_MAX_SIZE", "-1")]).is_err());
+}
+
+#[test]
+fn a_saved_community_choice_survives_the_new_default() {
+    let home = TempDir::new().unwrap();
+    let off = load_with(&test_env(&[], home.path())).unwrap();
+    assert!(!off.segments_introdb && !off.segments_trust_community);
+    let stored: std::collections::HashMap<String, String> = [
+        ("KOWNIP_SEGMENTS_INTRODB".to_string(), "true".to_string()),
+        (
+            "KOWNIP_SEGMENTS_TRUST_COMMUNITY".to_string(),
+            "true".to_string(),
+        ),
+    ]
+    .into();
+    let on = super::apply_stored(&off, &stored).unwrap();
+    assert!(on.segments_introdb && on.segments_trust_community);
+}
+
+#[test]
+fn release_builds_keep_overflow_checks_in_vod() {
+    // A dependency's own profile is ignored, so the manifest says it.
+    let manifest: toml::Table = include_str!("../../../Cargo.toml").parse().unwrap();
+    let vod = &manifest["profile"]["release"]["package"]["vod"];
+    assert_eq!(vod["overflow-checks"].as_bool(), Some(true));
 }

@@ -96,6 +96,7 @@ codes! {
     InvalidSeason = "invalid_season", BAD_REQUEST, "The season is not a number.";
     InvalidSegments = "invalid_segments", BAD_REQUEST, "The segment request is invalid; `details.field` names the field.";
     InvalidSetting = "invalid_setting", BAD_REQUEST, "The settings request is invalid.";
+    DottedSettingName = "dotted_setting_name", BAD_REQUEST, "A setting is named by its environment variable (`KOWNIP_*`), not by its dotted `admin.settings.*` name.";
     InvalidSizeLimits = "invalid_size_limits", BAD_REQUEST, "The size limits are invalid.";
     InvalidSort = "invalid_sort", BAD_REQUEST, "The sort order is not one of the allowed values.";
     InvalidState = "invalid_state", BAD_REQUEST, "The state filter is not one of the allowed values.";
@@ -123,6 +124,7 @@ codes! {
     // 403
     FilesNotWritable = "files_not_writable", FORBIDDEN, "The server cannot write to the library folder.";
     Forbidden = "forbidden", FORBIDDEN, "The operation needs an administrator.";
+    DavNeedsHttps = "dav_needs_https", FORBIDDEN, "HTTPS is on and WebDAV was asked for on the plain HTTP port; use the https address.";
     ForbiddenOrigin = "forbidden_origin", FORBIDDEN, "A page of another site sent the request: a WebSocket, or a POST, PUT, PATCH or DELETE under /api/ without a bearer token.";
     MissingPermission = "missing_permission", FORBIDDEN, "The user lacks a permission the request needs; `details.permission` names it.";
     OnlineSearchDisabled = "online_search_disabled", FORBIDDEN, "Online search is turned off for users.";

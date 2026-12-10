@@ -38,14 +38,22 @@ impl Redirect {
         }
     }
 
-    /// Whether a request stays on the plain port: a health check, a client on
-    /// this computer, and a trusted proxy. The proxy speaks HTTPS to its
-    /// clients, and a redirect would send them back to it without end.
-    fn exempt(&self, request: &Request) -> bool {
+    /// Whether the client is on this computer or is a trusted proxy. The proxy
+    /// speaks HTTPS to its clients, and a redirect would send them back to it
+    /// without end.
+    fn is_near(&self, request: &Request) -> bool {
         let peer = request.extensions().get::<ConnectInfo<SocketAddr>>();
         let peer = peer.map(|info| info.0.ip());
+        peer.is_some_and(|ip| is_loopback(ip) || self.proxies.trusts(ip))
+    }
+
+    /// Whether a request stays on the plain port: a health check, the file
+    /// links (`/x/`, which `.strm` files hold; players do not follow a
+    /// redirect), a client on this computer, and a trusted proxy.
+    fn exempt(&self, request: &Request) -> bool {
         request.uri().path() == "/healthz"
-            || peer.is_some_and(|ip| is_loopback(ip) || self.proxies.trusts(ip))
+            || request.uri().path().starts_with(crate::export::URL_PREFIX)
+            || self.is_near(request)
     }
 
     /// The HTTPS address for a client that asked for `host` on the local
@@ -114,6 +122,35 @@ pub(super) async fn to_https(
         }
     };
     // A browser keeps a 308 for good, also after the setting is off again.
+    response
+        .headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}
+
+/// Refuses WebDAV on the plain port while HTTPS is on. A WebDAV client signs in
+/// with HTTP Basic, which sends the access key's secret readable, and it does
+/// not follow a redirect, so the answer is a plain 403 with no
+/// `WWW-Authenticate` challenge: the client never sends the secret. Clients on
+/// this computer and trusted proxies pass.
+pub(super) async fn dav_needs_https(
+    State(redirect): State<Arc<Redirect>>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let path = request.uri().path();
+    let dav = path == crate::export::dav::PREFIX.trim_end_matches('/')
+        || path.starts_with(crate::export::dav::PREFIX);
+    if !dav || redirect.is_near(&request) {
+        return next.run(request).await;
+    }
+    let mut response = crate::platform::api::write_error(
+        crate::platform::api::error(
+            crate::platform::api::ErrorCode::DavNeedsHttps,
+            "Use the https address for WebDAV.",
+        )
+        .into(),
+    );
     response
         .headers_mut()
         .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));

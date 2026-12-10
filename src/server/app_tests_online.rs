@@ -50,7 +50,7 @@ async fn online_search_policy() {
         .call(
             Method::PATCH,
             "/api/v1/admin/config",
-            Some(json!({"admin.settings.search.online_per_minute": 2})),
+            Some(json!({"KOWNIP_SEARCH_ONLINE_PER_MINUTE": 2})),
         )
         .await;
     assert_eq!(status, 200, "set limit: {body}");
