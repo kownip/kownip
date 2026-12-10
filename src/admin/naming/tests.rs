@@ -8,8 +8,8 @@ use serde_json::{json, Value};
 use tower::ServiceExt as _;
 
 use super::plan::{self, Proposal, Status};
-use super::store::Store;
 use super::*;
+use crate::acquisition::naming::Store;
 use crate::catalog::tests as fixtures;
 use crate::catalog::{Library, Store as Catalog};
 use crate::platform::db::dbtest;

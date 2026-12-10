@@ -32,6 +32,7 @@ mod grab_regroup;
 pub mod health;
 pub mod http;
 pub mod import;
+pub mod naming;
 pub mod poll;
 pub mod quality;
 pub mod redownload;

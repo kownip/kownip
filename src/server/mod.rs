@@ -584,7 +584,7 @@ impl Server {
         }
         if let Some(catalog) = deps.catalog.clone() {
             crate::admin::naming::Handler::new(
-                crate::admin::naming::store::Store::new(deps.db.clone()),
+                crate::acquisition::naming::Store::new(deps.db.clone()),
                 crate::acquisition::quality::Store::new(deps.db.clone()),
                 catalog,
             )

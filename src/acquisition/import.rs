@@ -13,8 +13,8 @@ use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::acquisition::naming::Store as NamingStore;
 use crate::acquisition::quality::Store as QualityStore;
-use crate::admin::naming::store::Store as NamingStore;
 use crate::naming::{EpisodeInfo, FileInfo, Limits, MovieInfo, QualityName, SeriesInfo};
 use crate::release::{parse, Episodes, Protocol};
 

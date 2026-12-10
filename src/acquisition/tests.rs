@@ -730,8 +730,8 @@ mod imports {
     use crate::acquisition::import::{
         ImportError, Importer, Libraries, LibraryRoot, ScanTrigger, Target, TargetEpisode,
     };
+    use crate::acquisition::naming::Store as NamingStore;
     use crate::acquisition::poll::{Poller, LOST_AFTER};
-    use crate::admin::naming::store::Store as NamingStore;
     use async_trait::async_trait;
 
     struct FakeLibraries(HashMap<String, LibraryRoot>);
@@ -4301,7 +4301,7 @@ mod on_demand {
     use crate::acquisition::import::{
         Importer, Libraries, LibraryRoot, StreamFile, StreamFiles, Target,
     };
-    use crate::admin::naming::store::Store as NamingStore;
+    use crate::acquisition::naming::Store as NamingStore;
     use crate::storage::stream::Marker;
     use async_trait::async_trait;
 

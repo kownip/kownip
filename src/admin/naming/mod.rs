@@ -14,7 +14,6 @@
 mod facts;
 pub(crate) mod plan;
 mod samples;
-pub mod store;
 
 #[cfg(test)]
 mod tests;
@@ -30,7 +29,7 @@ use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use self::plan::{Item, Proposal, Status};
-use self::store::Store;
+use crate::acquisition::naming::Store;
 use crate::catalog::libraries::{can_delete_files, Busy, Invalidator};
 use crate::catalog::Store as Catalog;
 use crate::naming::{Config, FormatKind, Limits};

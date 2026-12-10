@@ -1161,7 +1161,7 @@ impl App {
             let clients = crate::acquisition::clients::store::Store::new(database.clone());
             let importer = import::Importer::new(
                 Arc::clone(&store) as Arc<dyn import::Libraries>,
-                crate::admin::naming::store::Store::new(database.clone()),
+                crate::acquisition::naming::Store::new(database.clone()),
                 crate::acquisition::quality::Store::new(database.clone()),
                 Some(Arc::clone(&scans) as Arc<dyn import::ScanTrigger>),
             )

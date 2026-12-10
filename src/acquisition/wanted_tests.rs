@@ -2374,7 +2374,7 @@ async fn a_grab_follows_its_episode_when_the_order_switches_and_imports_onto_the
     std::fs::write(job.join(format!("{RELEASE}.mkv")), vec![7u8; 1000]).unwrap();
     let importer = super::import::Importer::new(
         Arc::clone(&env.catalog) as Arc<dyn super::import::Libraries>,
-        crate::admin::naming::store::Store::new(env.db.db().clone()),
+        crate::acquisition::naming::Store::new(env.db.db().clone()),
         QualityStore::new(env.db.db().clone()),
         None,
     );
