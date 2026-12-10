@@ -22,7 +22,7 @@ use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::time::Duration;
 
-use crate::platform::http::address::{is_refused, Lookup, SystemLookup};
+use crate::platform::http::address::{embedded_v4, is_refused, Lookup, SystemLookup};
 
 /// The largest answer read from a provider.
 pub const MAX_BODY: usize = 64 * 1024;
@@ -107,8 +107,11 @@ pub fn never(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => v4_never(v4),
         IpAddr::V6(v6) => {
-            if let Some(v4) = v6.to_ipv4_mapped() {
-                return v4_never(v4);
+            // An IPv6 form that reaches an IPv4 host (mapped, SIIT, NAT64,
+            // 6to4, Teredo) is judged by the IPv4 hosts it reaches.
+            let embedded = embedded_v4(v6);
+            if !embedded.is_empty() {
+                return embedded.into_iter().any(v4_never);
             }
             v6_never(v6)
         }

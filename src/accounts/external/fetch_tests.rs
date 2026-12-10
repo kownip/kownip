@@ -322,6 +322,12 @@ fn address_classes() {
         "fe80::1",
         "::",
         "::ffff:169.254.1.1",
+        // 169.254.169.254 inside the other IPv6 forms that reach IPv4.
+        "::ffff:0:a9fe:a9fe",
+        "64:ff9b::a9fe:a9fe",
+        "2002:a9fe:a9fe::1",
+        // Teredo: server 203.0.113.5, client 169.254.169.254 (inverted).
+        "2001:0:cb00:7105::5601:5601",
     ] {
         assert!(never(ip.parse().unwrap()), "{ip}");
     }
