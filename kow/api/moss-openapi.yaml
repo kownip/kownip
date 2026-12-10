@@ -2039,7 +2039,11 @@ paths:
         request is cancelled. With `blocklist` a grab no request holds is
         searched again for the next release (the item's episode or film), as
         Sonarr's "remove and blocklist, search for replacement". A download
-        that is over is `grab_closed` (409).
+        that is over, or one being imported (`importing`), is `grab_closed`
+        (409, `details.state`).
+        The grab is marked `removed` before the client is asked; when the
+        client then fails (502 `download_client_error`) the grab stays
+        removed and the download may still be in the client.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -2062,7 +2066,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: The download is over (`grab_closed`).
+          description: The download is over or being imported (`grab_closed`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -3984,9 +3988,12 @@ paths:
         For a `grabbed` or `imported` row of a download: puts the release on
         the blocklist, sets the grab `failed`, writes `download_failed`
         history with `data.manual = true`, and sends the request that made
-        the grab back to `wanted`, which searches again. Imported files stay
-        on disk. Any other row, a row with no grab, a grab that is gone or
-        already failed is 409 `history_not_failable` (`details.event`).
+        the grab back to `wanted`, which searches again. When the grab's
+        download client is set to remove failed downloads, the download and
+        its data are removed from the client. Imported files stay on disk.
+        Any other row, a row with no grab, a grab that is gone is 409
+        `history_not_failable` (`details.event`); so is a grab already
+        failed or being imported (`details.state`: `failed`, `importing`).
       tags: [admin]
       security:
         - bearerAuth: []
