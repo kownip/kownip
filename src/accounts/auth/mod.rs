@@ -129,7 +129,11 @@ impl Service {
         }
         let limiter = Limiter::new(cfg.now.clone());
         let addresses = Limiter::with_free_failures(cfg.now.clone(), ADDRESS_FREE_FAILURES);
-        let usernames = Limiter::with_free_failures(cfg.now.clone(), USERNAME_FREE_FAILURES);
+        let usernames = Limiter::throttle(
+            cfg.now.clone(),
+            USERNAME_FREE_FAILURES,
+            USERNAME_THROTTLE_MS,
+        );
         Service {
             users,
             cfg,
@@ -403,9 +407,15 @@ const FREE_FAILURES: i64 = 10;
 /// address limiter blocks it.
 const ADDRESS_FREE_FAILURES: i64 = 30;
 /// How many failures one username gets, from every address together, before
-/// it is blocked for everyone. Higher than [`FREE_FAILURES`], so one stranger
-/// alone cannot lock an account for everyone.
+/// it is throttled for everyone. Higher than [`FREE_FAILURES`], so one
+/// stranger on one address does not reach it.
 const USERNAME_FREE_FAILURES: i64 = 30;
+/// Past [`USERNAME_FREE_FAILURES`], one attempt per this long for the
+/// username, from all addresses together, and no doubling. Anyone can reach
+/// the count (made-up addresses are cheap), so it must not become a lock: a
+/// fixed short wait keeps guessing at 120 an hour while the owner waits at
+/// most this long to sign in.
+const USERNAME_THROTTLE_MS: i64 = 30_000;
 /// The first block, doubled for every failure after it.
 const BASE_LOCK_MS: i64 = MINUTE.0 / 1_000_000;
 /// The cap on the doubling.
@@ -421,7 +431,17 @@ const STALE_AFTER_MS: i64 = 60 * MINUTE.0 / 1_000_000;
 pub struct Limiter {
     now: users::Clock,
     free_failures: i64,
+    lock: LockPolicy,
     entries: Mutex<std::collections::HashMap<String, Entry>>,
+}
+
+/// How long a [`Limiter`] blocks a key past its free failures.
+#[derive(Clone, Copy)]
+enum LockPolicy {
+    /// [`BASE_LOCK_MS`], doubled per failure, up to [`MAX_LOCK_MS`].
+    Doubling,
+    /// The same wait every time: a throttle, not a lock.
+    Every(i64),
 }
 
 #[derive(Default, Clone, Copy)]
@@ -438,12 +458,31 @@ impl Limiter {
         Limiter::with_free_failures(now, FREE_FAILURES)
     }
 
-    /// A limiter that blocks a key after `free_failures` failures.
+    /// A limiter that blocks a key after `free_failures` failures, for a
+    /// time that doubles with each failure after them.
     pub fn with_free_failures(now: users::Clock, free_failures: i64) -> Limiter {
         Limiter {
             now,
             free_failures,
+            lock: LockPolicy::Doubling,
             entries: Mutex::new(std::collections::HashMap::new()),
+        }
+    }
+
+    /// A limiter that, after `free_failures` failures, lets one attempt
+    /// through per `every_ms` and never waits longer.
+    pub fn throttle(now: users::Clock, free_failures: i64, every_ms: i64) -> Limiter {
+        Limiter {
+            lock: LockPolicy::Every(every_ms),
+            ..Limiter::with_free_failures(now, free_failures)
+        }
+    }
+
+    /// How long a key waits after its `over`-th failure past the free ones.
+    fn lock_ms(&self, over: i64) -> i64 {
+        match self.lock {
+            LockPolicy::Doubling => lock_for(over),
+            LockPolicy::Every(ms) => ms,
         }
     }
 
@@ -504,7 +543,7 @@ impl Limiter {
         };
         entry.failures = (entry.failures - 1).max(0);
         entry.locked_until = if entry.failures >= self.free_failures {
-            Timestamp(entry.last_fail.0 + lock_for(entry.failures - self.free_failures))
+            Timestamp(entry.last_fail.0 + self.lock_ms(entry.failures - self.free_failures))
         } else {
             Timestamp::default()
         };
@@ -523,7 +562,8 @@ impl Limiter {
         entry.failures += 1;
         entry.last_fail = now;
         if entry.failures >= self.free_failures {
-            entry.locked_until = Timestamp(now.0 + lock_for(entry.failures - self.free_failures));
+            entry.locked_until =
+                Timestamp(now.0 + self.lock_ms(entry.failures - self.free_failures));
         }
         if entries.len() > MAX_ENTRIES {
             entries.retain(|_, e| {

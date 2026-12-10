@@ -581,6 +581,49 @@ async fn made_up_addresses_do_not_reset_the_username_count() {
         .expect("bob");
 }
 
+/// Past the free failures from all addresses, a username gets one guess per
+/// 30 s, however many addresses try and however long it goes on; the owner
+/// waits at most that long.
+#[tokio::test]
+async fn the_username_count_throttles_and_never_locks() {
+    let h = Harness::new(ten_hours(), thirty_hours()).await;
+    h.create_user("alice", false).await;
+    let mut address = 0u32;
+    let mut guess = |password: &'static str| {
+        address += 1;
+        let peer = ip(&format!("198.51.{}.{}", address / 250, address % 250 + 1));
+        let service = &h.service;
+        async move { service.login_from("alice", password, peer).await }
+    };
+    let wrong =
+        |r: &Result<LoginResult>| matches!(r, Err(Error::Users(users::Error::InvalidCredentials)));
+    let throttled = |r: &Result<LoginResult>| matches!(r, Err(Error::TooManyAttempts(_)));
+    for _ in 0..USERNAME_FREE_FAILURES {
+        assert!(wrong(&guess("wrong password").await));
+    }
+    for round in 0..10 {
+        assert!(
+            throttled(&guess("wrong password").await),
+            "round {round}: at once"
+        );
+        h.advance(Duration((USERNAME_THROTTLE_MS - 1) * 1_000_000));
+        assert!(
+            throttled(&guess("wrong password").await),
+            "round {round}: 1 ms early"
+        );
+        h.advance(Duration(1_000_000));
+        assert!(
+            wrong(&guess("wrong password").await),
+            "round {round}: on time"
+        );
+    }
+    // The wait never grew past 30 s, and the owner gets in after it.
+    h.advance(Duration(USERNAME_THROTTLE_MS * 1_000_000));
+    guess(TEST_PASSWORD)
+        .await
+        .expect("the owner after the wait");
+}
+
 /// Strangers failing to sign in as alice from many addresses cannot block
 /// what only alice's own session can do.
 #[tokio::test]
