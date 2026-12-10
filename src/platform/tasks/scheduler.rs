@@ -1687,6 +1687,28 @@ impl Scheduler {
         }
     }
 
+    /// Returns once no task of `kind` in job `id` runs: at once when none
+    /// runs now, else when the last one has ended and its outcome is stored.
+    /// A test uses it to know that a new seed of that kind is not covered by
+    /// a running task.
+    #[cfg(test)]
+    pub(crate) async fn until_kind_idle(&self, id: &str, kind: &str) {
+        loop {
+            let idle = self.idle.notified();
+            tokio::pin!(idle);
+            idle.as_mut().enable();
+            let runs = self
+                .inner_even_poisoned()
+                .running
+                .values()
+                .any(|r| r.task.job_id == id && r.task.kind == kind);
+            if !runs {
+                return;
+            }
+            idle.await;
+        }
+    }
+
     async fn flush_job(self: &Arc<Self>, buffer: &Arc<JobBuf>) {
         let _guard = buffer.flush.lock().await;
         let (data, warnings) = {

@@ -278,10 +278,11 @@ pub trait Prober: Send + Sync {
     /// Probes one file.
     async fn probe_now(&self, file_id: &str) -> catalog::Result<VideoFile>;
 
-    /// Keeps the running probe of `file_id` going for at most `max` after
-    /// the caller stops waiting for it. Called while the caller's
-    /// `probe_now` is still waiting, so the probe is never left without a
-    /// waiter.
+    /// Keeps the probe of `file_id` going for at most `max` after the
+    /// caller stops waiting for it, and starts it if none runs (the caller
+    /// gave up before its `probe_now` joined one). Called while the caller's
+    /// `probe_now` is still waiting, so a probe it joined is never left
+    /// without a waiter.
     async fn probe_in_background(&self, file_id: &str, max: Duration);
 }
 
