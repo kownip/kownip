@@ -419,9 +419,10 @@ impl Store {
         Ok(())
     }
 
-    /// Deletes the provider `id` with its links and role rows, in one
-    /// transaction. Refused with [`Error::HasDependents`] when some user
-    /// would be left with no way to sign in, unless `remove_dependents`.
+    /// Deletes the provider `id` with its links and role rows, and the
+    /// accounts it made that still wait for approval, in one transaction.
+    /// Refused with [`Error::HasDependents`] when some user would be left
+    /// with no way to sign in, unless `remove_dependents`.
     pub async fn delete(&self, id: &str, remove_dependents: bool) -> Result<()> {
         let mut tx = self.db.begin().await?;
         let found = tx
@@ -446,10 +447,26 @@ impl Store {
             .await?;
         }
         if !remove_dependents {
+            // Waiting accounts have no other way in, so they count here.
             let n = dependents_on(&mut tx, id).await?;
             if n > 0 {
                 return Err(Error::HasDependents(n));
             }
+        }
+        // Accounts the provider made that wait for approval could only ever
+        // sign in through it: they go with it.
+        let waiting = tx
+            .fetch_all(
+                tx.query(
+                    "SELECT DISTINCT u.id FROM users u JOIN signin_links l ON l.user_id = u.id \
+                     WHERE l.provider_id = ? AND u.approval_requested_at IS NOT NULL",
+                )
+                .bind(id.to_string()),
+            )
+            .await?;
+        for row in waiting {
+            let user_id: String = row.get("id")?;
+            delete_pending_user_on(&mut tx, &user_id).await?;
         }
         for sql in [
             "DELETE FROM signin_links WHERE provider_id = ?",

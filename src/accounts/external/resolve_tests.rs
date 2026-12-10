@@ -321,3 +321,20 @@ async fn an_insert_of_a_taken_name_writes_nothing() {
     tx.commit().await.unwrap();
     assert_eq!(k.users.by_id("x2").await.unwrap().username, "alice-2");
 }
+
+#[tokio::test]
+async fn deleting_the_provider_removes_its_waiting_accounts() {
+    let k = kit(UnknownUsers::Pending).await;
+    sign_in(&k, "sub-1", json!({})).await.unwrap_err();
+    let waiting = k.service.pending().await.unwrap()[0].user_id.clone();
+    assert!(matches!(
+        k.service.delete(&k.provider_id, false).await,
+        Err(Error::HasDependents(1))
+    ));
+    k.service.delete(&k.provider_id, true).await.unwrap();
+    assert!(matches!(
+        k.users.by_id(&waiting).await,
+        Err(users::Error::NotFound)
+    ));
+    assert!(k.service.pending().await.unwrap().is_empty());
+}

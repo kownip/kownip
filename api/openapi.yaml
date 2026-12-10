@@ -10539,8 +10539,9 @@ paths:
       operationId: deleteSignInProvider
       summary: Delete an outside sign-in provider
       description: |
-        Deletes the provider with every account linked through it and its
-        roles. Refused with `provider_has_dependents` (`details.count`) while
+        Deletes the provider with every outside account linked through it,
+        its roles, and the accounts it made that still wait for approval.
+        Refused with `provider_has_dependents` (`details.count`) while
         someone could then sign in no other way, unless
         `?dependents=remove`: they keep their account and need a sign-in
         code. Sign-ins in progress fail.
