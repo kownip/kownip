@@ -7865,14 +7865,15 @@ export interface components {
         };
         /**
          * @description Every `error.code` the server sends, with the status it comes with.
-         *     Generated from `src/platform/api/codes.rs`.
+         *     Generated from the `codes` module of each crate.
          *
+         *     - `dotted_setting_name` (400): A setting is named by its environment variable (`KOWNIP_*`), not by its dotted `admin.settings.*` name.
          *     - `empty_patch` (400): The patch sets no field.
          *     - `invalid_access` (400): A replace request left out a required list.
          *     - `invalid_after` (400): The `after` value is not a non-negative integer.
          *     - `invalid_client` (400): A field of the client info is too long.
-         *     - `invalid_client_name` (400): The client name is too long.
          *     - `invalid_client_field` (400): A client field is invalid; the message names it.
+         *     - `invalid_client_name` (400): The client name is too long.
          *     - `invalid_collection_id` (400): The collection filter is too long.
          *     - `invalid_cursor` (400): The pagination cursor is malformed.
          *     - `invalid_dependents` (400): The `dependents` value is not one the route allows (`keep` or `redownload`; `remove` for a sign-in provider).
@@ -7919,7 +7920,6 @@ export interface components {
          *     - `invalid_season` (400): The season is not a number.
          *     - `invalid_segments` (400): The segment request is invalid; `details.field` names the field.
          *     - `invalid_setting` (400): The settings request is invalid.
-         *     - `dotted_setting_name` (400): A setting is named by its environment variable (`KOWNIP_*`), not by its dotted `admin.settings.*` name.
          *     - `invalid_size_limits` (400): The size limits are invalid.
          *     - `invalid_sort` (400): The sort order is not one of the allowed values.
          *     - `invalid_state` (400): The state filter is not one of the allowed values.
@@ -7943,9 +7943,9 @@ export interface components {
          *     - `invalid_credentials` (401): The username or password is wrong.
          *     - `invalid_login_code` (401): The login code is invalid, used or expired.
          *     - `unauthenticated` (401): No valid session was sent.
+         *     - `dav_needs_https` (403): HTTPS is on and WebDAV was asked for on the plain HTTP port; use the https address.
          *     - `files_not_writable` (403): The server cannot write to the library folder.
          *     - `forbidden` (403): The operation needs an administrator.
-         *     - `dav_needs_https` (403): HTTPS is on and WebDAV was asked for on the plain HTTP port; use the https address.
          *     - `forbidden_origin` (403): A page of another site sent the request: a WebSocket, or a POST, PUT, PATCH or DELETE under /api/ without a bearer token.
          *     - `missing_permission` (403): The user lacks a permission the request needs; `details.permission` names it.
          *     - `online_search_disabled` (403): Online search is turned off for users.
@@ -7968,6 +7968,7 @@ export interface components {
          *     - `download_client_name_taken` (409): Another download client has that name.
          *     - `email_taken` (409): Another user has this email address.
          *     - `export_off` (409): The .strm export is off; turn on KOWNIP_EXPORT_STRM_ENABLED first.
+         *     - `folder_taken` (409): The target folder already holds files that are not the title's.
          *     - `format_name_taken` (409): Another custom format has that name.
          *     - `grab_closed` (409): The download is over; only an open download can be removed, paused or resumed.
          *     - `grab_exists` (409): The release is already being downloaded; `details.grab_id` names the grab.
@@ -7979,12 +7980,11 @@ export interface components {
          *     - `job_inactive` (409): The task's job was canceled or failed.
          *     - `last_admin` (409): The change would leave no enabled administrator.
          *     - `last_sign_in_method` (409): The change would leave the account with no way to sign in.
-         *     - `folder_taken` (409): The target folder already holds files that are not the title's.
          *     - `library_busy` (409): A scan, metadata refresh or title move holds the library.
          *     - `library_exists` (409): Another library uses this root path.
          *     - `no_download_client` (409): No enabled download client takes the release's protocol, or none the title's tags allow.
-         *     - `no_profile` (409): No quality profile exists to judge releases.
          *     - `no_playable_file` (409): The item has no file to play.
+         *     - `no_profile` (409): No quality profile exists to judge releases.
          *     - `not_failed` (409): The task is not failed.
          *     - `not_in_library` (409): No library holds the title.
          *     - `not_paused` (409): The job is not paused.
@@ -7995,21 +7995,21 @@ export interface components {
          *     - `oidc_unavailable` (409): Signing in to other apps needs KOWNIP_SERVER_PUBLIC_URL set to an https address.
          *     - `passkey_exists` (409): The passkey is already registered.
          *     - `passkeys_unavailable` (409): Passkeys are off. They need KOWNIP_ACCOUNTS_SIGNIN_METHODS both or passkey and KOWNIP_SERVER_PUBLIC_URL set to an https address with a host name.
-         *     - `pause_unsupported` (409): The download client cannot pause or resume the download, or it was deleted.
          *     - `path_mapping_taken` (409): Another mapping has that host and remote folder.
+         *     - `pause_unsupported` (409): The download client cannot pause or resume the download, or it was deleted.
          *     - `profile_name_taken` (409): Another profile has that name.
          *     - `provider_has_dependents` (409): People can sign in only with this provider; `details.count` says how many. Retry with `?dependents=remove`.
          *     - `provider_label_taken` (409): Another sign-in provider has the label.
          *     - `public_url_required` (409): Outside sign-in needs KOWNIP_SERVER_PUBLIC_URL: the provider sends people back to it.
+         *     - `reauthentication_required` (409): The app asked the user to sign in again; sign in and retry.
          *     - `request_exists` (409): The film already has an open request in that library; `details.request_id` names it.
          *     - `request_state` (409): The request is not in a state that allows this.
          *     - `role_name_taken` (409): Another role has that name.
          *     - `role_restricts_client` (409): The role is the last one an app lets sign in; remove it from the app first.
-         *     - `reauthentication_required` (409): The app asked the user to sign in again; sign in and retry.
          *     - `signin_provider_off` (409): The sign-in provider is turned off.
          *     - `too_many_secrets` (409): The client keeps the most secrets allowed.
-         *     - `username_taken` (409): Another user has that username.
          *     - `user_in_room` (409): The user is already in a Lounge Room.
+         *     - `username_taken` (409): Another user has that username.
          *     - `body_too_large` (413): The request body is too large.
          *     - `unsupported_media_type` (415): The request body is not sent as application/json.
          *     - `bad_name` (422): The Lounge Room name is invalid.
@@ -8034,7 +8034,7 @@ export interface components {
          *     - `unhealthy` (503): The database is unreachable.
          * @enum {string}
          */
-        ErrorCode: "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_name" | "invalid_client_field" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_provider_field" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_reason" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "dotted_setting_name" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "files_not_writable" | "forbidden" | "dav_needs_https" | "forbidden_origin" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "public_url_mismatch" | "recent_sign_in_required" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "body_timeout" | "already_running" | "already_set_up" | "client_has_dependents" | "client_is_public" | "detection_off" | "download_client_name_taken" | "email_taken" | "export_off" | "format_name_taken" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "issuer_has_links" | "issuer_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "folder_taken" | "library_busy" | "library_exists" | "no_download_client" | "no_profile" | "no_playable_file" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_runnable" | "not_running" | "not_usenet_client" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "pause_unsupported" | "path_mapping_taken" | "profile_name_taken" | "provider_has_dependents" | "provider_label_taken" | "public_url_required" | "request_exists" | "request_state" | "role_name_taken" | "role_restricts_client" | "reauthentication_required" | "signin_provider_off" | "too_many_secrets" | "username_taken" | "user_in_room" | "body_too_large" | "unsupported_media_type" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "signin_provider_unreachable" | "no_providers" | "preparing" | "signin_busy" | "source_unavailable" | "transcode_busy" | "unhealthy";
+        ErrorCode: "dotted_setting_name" | "empty_patch" | "invalid_access" | "invalid_after" | "invalid_client" | "invalid_client_field" | "invalid_client_name" | "invalid_collection_id" | "invalid_cursor" | "invalid_dependents" | "invalid_download_client" | "invalid_email" | "invalid_format" | "invalid_genre" | "invalid_grab" | "invalid_id" | "invalid_indexer" | "invalid_items" | "invalid_json" | "invalid_kind" | "invalid_last_event_id" | "invalid_level" | "invalid_library_id" | "invalid_limit" | "invalid_min_items" | "invalid_name" | "invalid_naming" | "invalid_note" | "invalid_passkey_name" | "invalid_password" | "invalid_path" | "invalid_path_mapping" | "invalid_position" | "invalid_preference" | "invalid_preferences" | "invalid_priority" | "invalid_profile" | "invalid_provider_field" | "invalid_quality" | "invalid_query" | "invalid_query_string" | "invalid_reason" | "invalid_release_name" | "invalid_report" | "invalid_request" | "invalid_role" | "invalid_root_path" | "invalid_scan_interval" | "invalid_scan_schedule" | "invalid_schedule" | "invalid_season" | "invalid_segments" | "invalid_setting" | "invalid_size_limits" | "invalid_sort" | "invalid_state" | "invalid_step" | "invalid_subtitle" | "invalid_tag" | "invalid_time" | "invalid_title" | "invalid_ttl" | "invalid_user" | "invalid_username" | "invalid_value" | "invalid_width" | "invalid_window" | "invalid_year" | "not_a_directory" | "passkey_rejected" | "too_many_shortcuts" | "unknown_format" | "unsafe_root" | "invalid_credentials" | "invalid_login_code" | "unauthenticated" | "dav_needs_https" | "files_not_writable" | "forbidden" | "forbidden_origin" | "missing_permission" | "online_search_disabled" | "password_signin_off" | "permission_denied" | "public_url_mismatch" | "recent_sign_in_required" | "file_not_found" | "no_preference" | "no_progress" | "not_found" | "path_not_found" | "unknown_preference" | "body_timeout" | "already_running" | "already_set_up" | "client_has_dependents" | "client_is_public" | "detection_off" | "download_client_name_taken" | "email_taken" | "export_off" | "folder_taken" | "format_name_taken" | "grab_closed" | "grab_exists" | "history_not_failable" | "indexer_limit_reached" | "indexer_name_taken" | "issuer_has_links" | "issuer_taken" | "job_inactive" | "last_admin" | "last_sign_in_method" | "library_busy" | "library_exists" | "no_download_client" | "no_playable_file" | "no_profile" | "not_failed" | "not_in_library" | "not_paused" | "not_probed" | "not_runnable" | "not_running" | "not_usenet_client" | "oidc_unavailable" | "passkey_exists" | "passkeys_unavailable" | "path_mapping_taken" | "pause_unsupported" | "profile_name_taken" | "provider_has_dependents" | "provider_label_taken" | "public_url_required" | "reauthentication_required" | "request_exists" | "request_state" | "role_name_taken" | "role_restricts_client" | "signin_provider_off" | "too_many_secrets" | "user_in_room" | "username_taken" | "body_too_large" | "unsupported_media_type" | "bad_name" | "cannot_play" | "no_file" | "probe_failed" | "issues_full" | "rate_limited" | "too_many_attempts" | "files_not_deleted" | "internal" | "not_implemented" | "download_client_error" | "indexer_error" | "provider_error" | "signin_provider_unreachable" | "no_providers" | "preparing" | "signin_busy" | "source_unavailable" | "transcode_busy" | "unhealthy";
         User: {
             id: string;
             username: string;
