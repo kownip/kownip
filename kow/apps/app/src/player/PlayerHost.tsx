@@ -2,9 +2,9 @@ import { trackNote } from './trackNote'
 import { useContext, useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
 import { matchPath, useLocation, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, OpenPlayerIcon, PauseIcon, PlayIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, Menu, Preview, QualityIcon, SubtitlesIcon, VolumeIcon, serverInfoQuery, usePhoneLayout, reducedMotion } from '@kow/shared'
+import { AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, OpenPlayerIcon, PauseIcon, PlayIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, Preview, QualityIcon, SubtitlesIcon, VolumeIcon, serverInfoQuery, usePhoneLayout, reducedMotion } from '@kow/shared'
 import { KeyList } from '../help/KeyList'
-import { PROFILE, QUALITIES, requestPlayback, saveProgress, saveSubtitle, saveItemAudio, clearItemAudio, clearItemSubtitle, type Quality, type SubtitlePick } from '../title/playback'
+import { PROFILE, QUALITIES, requestPlayback, saveProgress, saveSubtitle, saveItemAudio, type Quality, type SubtitlePick } from '../title/playback'
 import { audioChoices, subtitleChoices } from '../title/specs'
 import { OpenItemContext, PlayContext, PlayLoadingContext, useRawPlay, type PlayFn } from './context'
 import { nextUpOf } from './upNext'
@@ -31,6 +31,7 @@ import { CLOSE_MS, FADE_MS, HOLD_MS, IDLE_MS, LATE_MS, POP_MS, ROOM_HOLD_MAX, SH
 import { useMiniBox } from './host/useMiniBox'
 import { usePictureTap } from './host/usePictureTap'
 import { Btn, CornerLine, SeekBar } from './host/controls'
+import { PlaybackMenu, type PlaybackMenuHandle, type PlaybackTab } from './host/PlaybackMenu'
 
 /** What is playing. The id is moss's item id; the rest is what the page says about it. */
 interface Session { id: string; title: string; sub: string; start: number; subtitle?: SubtitlePick }
@@ -55,6 +56,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const queryClient = useQueryClient()
   const video = useRef<HTMLVideoElement>(null)
   const root = useRef<HTMLDivElement>(null)
+  const playbackMenu = useRef<PlaybackMenuHandle>(null)
   const idle = useRef<number>(0)
   // Before the effect that loads the stream, so the stream starts with its name.
   useNowPlaying(session.title, session.sub)
@@ -347,14 +349,6 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     void saveItemAudio(session.id, a.language).then(() => queryClient.invalidateQueries({ queryKey: itemAudioKeys.one(session.id) })).catch(() => setToast("Couldn't save audio choice"))
     controller.setAudio(a.language, a.number)
   }
-  const useDefaultAudio = () => {
-    controller.setAudio(undefined)
-    void clearItemAudio(session.id).then(() => queryClient.invalidateQueries({ queryKey: itemAudioKeys.one(session.id) })).catch(() => setToast("Couldn't save audio choice"))
-  }
-  const useDefaultSubtitle = () => {
-    controller.setSubtitle(undefined)
-    void clearItemSubtitle(session.id).then(() => queryClient.invalidateQueries({ queryKey: itemSubtitleKeys.one(session.id) })).catch(() => setToast("Couldn't save subtitle choice"))
-  }
   const minimize = () => { if (document.fullscreenElement) void document.exitFullscreen(); controller.save(); onMinimize() }
 
   const key = (e: KeyboardEvent) => {
@@ -370,28 +364,26 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     if ((e.target as HTMLElement).closest('button') && e.key === 'Enter') return
     if ((e.target as HTMLElement).closest('input') && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) { wake(); return } // the volume slider takes its own keys
     // A menu button opens on the arrows and closes on Escape: those keys are the menu's, not volume or Stop.
-    if ((e.target as HTMLElement).closest('[aria-haspopup="menu"]') && (e.key === 'ArrowUp' || e.key === 'ArrowDown' || (e.key === 'Escape' && (e.target as HTMLElement).closest('[aria-expanded="true"]')))) { wake(); return }
+    if ((e.target as HTMLElement).closest('[aria-haspopup]') && (e.key === 'ArrowUp' || e.key === 'ArrowDown' || (e.key === 'Escape' && (e.target as HTMLElement).closest('[aria-expanded="true"]')))) { wake(); return }
     // Controls that are hidden come up first, showing the icon as it is; only then does the shortcut's animation play.
     if (!opening && !(up || !playing) && e.key in SHORTCUTS) {
       setLate(true)
       window.clearTimeout(lateTimer.current)
       lateTimer.current = window.setTimeout(() => setLate(false), LATE_MS)
     }
-    const openControl = (label: string, unavailable: string) => {
+    const openTab = (tab: PlaybackTab, unavailable?: string) => {
       if (!initial) return // the tracks are not known yet
-      const button = root.current?.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
-      if (!button) { setToast(unavailable); return }
-      button.focus()
-      button.click()
+      if (unavailable) { setToast(unavailable); return }
+      playbackMenu.current?.openTab(tab)
     }
     const map: Record<string, () => void> = {
       ' ': toggle, k: toggle, j: () => skip(-skipSeconds), l: () => skip(skipSeconds), ArrowLeft: () => skip(-skipSeconds), ArrowRight: () => skip(skipSeconds),
       ArrowUp: () => nudge(0.1), ArrowDown: () => nudge(-0.1),
       m: () => mute(true), f: fullscreen, Escape: stop, // in browser fullscreen, Esc only leaves fullscreen first
       '?': () => setHelpOpen(true),
-      a: () => openControl('Audio', 'No other audio tracks for this title'),
-      s: () => openControl('Subtitles', 'No subtitles for this title'),
-      v: () => openControl('Video quality', 'Video quality is unavailable'),
+      a: () => openTab('audio', audios.length <= 1 ? 'No other audio tracks for this title' : undefined),
+      s: () => openTab('subtitles', choices.length === 0 ? 'No subtitles for this title' : undefined),
+      v: () => playbackMenu.current?.openTab('quality'),
       i: minimize, c: () => { if (booting) return; if (cast.can) cast.open(); else setToast('AirPlay / Cast is unavailable') },
     }
     const act = map[e.key]
@@ -400,7 +392,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   }
 
   // A button presses on the key's release; Space was already spent on pausing, so it must not press the focused button too.
-  const spaceUp = (e: KeyboardEvent) => { if (e.key === ' ' && !isTextEntry(e.target) && !(e.target as HTMLElement).closest('[role="menu"]')) e.preventDefault() }
+  const spaceUp = (e: KeyboardEvent) => { if (e.key === ' ' && !isTextEntry(e.target) && !(e.target as HTMLElement).closest('[role="menu"], [role="dialog"]')) e.preventDefault() }
 
   return (
     // eslint-disable-next-line jsx-a11y/no-static-element-interactions -- it holds the controls and is not one itself: the handlers wake them, take the shortcuts and drag the corner card
@@ -493,17 +485,41 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
               <span className="pl-sp" />
               <LoungeWidget variant="player" />
               {!phone && cast.can && <Btn label="Cast to a screen" disabled={bootOff} on={cast.wireless} onClick={cast.open}><CastIcon /></Btn>}
-              <Menu label="Video quality" triggerLabel="Video quality" triggerClassName="kow-glass kow-glass--control pl-btn" triggerMaterial="control" selection="single" container={root} allowOutsideClick focusSelectedOnKeyboardOpen onOpenChange={menuOpen}
-                items={[{ group: 'Video quality' }, ...qualities.map((q) => ({ label: q.label, checked: q.id === shownQuality, onSelect: () => pickQuality(q.id) }))]} footer={videoNote}><QualityIcon /></Menu>
-              {audios.length > 1 && (
-                <Menu label="Audio" disabled={!initial} triggerLabel="Audio" triggerClassName="kow-glass kow-glass--control pl-btn" triggerMaterial="control" selection="single" container={root} allowOutsideClick focusSelectedOnKeyboardOpen onOpenChange={menuOpen}
-                  items={[{ group: 'Audio' }, { label: 'Use series or account default', onSelect: useDefaultAudio }, 'separator', ...audios.map((a) => ({ label: a.label, checked: a.number === activeAudio, onSelect: () => pickAudio(a) }))]} footer={audioNote}><AudioIcon /></Menu>
-              )}
-              {choices.length === 0
-                ? <Btn label="Subtitles" disabled={bootOff} onClick={() => setToast('No subtitles for this title')}><SubtitlesIcon /></Btn>
-                : <Menu label="Subtitles" disabled={!initial} triggerLabel="Subtitles" triggerClassName={`kow-glass kow-glass--control pl-btn${activeSub ? ' pl-on' : ''}`} triggerMaterial="control" selection="single" container={root} allowOutsideClick focusSelectedOnKeyboardOpen onOpenChange={menuOpen}
-                    items={[{ group: 'Subtitles' }, { label: 'Use series or account default', onSelect: useDefaultSubtitle }, 'separator', { label: 'Off', checked: activeSub === 0, onSelect: () => pickSub('off') },
-                      ...choices.map((c) => ({ label: c.picture ? `${c.label} · burned in` : c.label, checked: activeSub === c.number, onSelect: () => pickSub(c) }))]}><SubtitlesIcon /></Menu>}
+              <PlaybackMenu
+                ref={playbackMenu}
+                container={root}
+                onOpenChange={menuOpen}
+                categories={[
+                  {
+                    id: 'quality',
+                    label: 'Video quality',
+                    icon: <QualityIcon />,
+                    options: qualities.map((q) => ({ key: q.id ?? q.label, label: q.label, checked: q.id === shownQuality, onSelect: () => pickQuality(q.id) })),
+                    footer: videoNote,
+                  },
+                  {
+                    id: 'audio',
+                    label: 'Audio',
+                    icon: <AudioIcon />,
+                    disabled: !initial || audios.length <= 1,
+                    unavailableNote: !initial ? 'Loading audio tracks' : audios.length <= 1 ? 'No other audio tracks for this title' : undefined,
+                    options: audios.map((a) => ({ key: String(a.number), label: a.label, checked: a.number === activeAudio, onSelect: () => pickAudio(a) })),
+                    footer: audioNote,
+                  },
+                  {
+                    id: 'subtitles',
+                    label: 'Subtitles',
+                    icon: <SubtitlesIcon />,
+                    disabled: !initial || choices.length === 0,
+                    unavailableNote: !initial ? 'Loading subtitles' : choices.length === 0 ? 'No subtitles for this title' : undefined,
+                    dot: activeSub > 0,
+                    options: [
+                      { key: 'off', label: 'Off', checked: activeSub === 0, onSelect: () => pickSub('off') },
+                      ...choices.map((c) => ({ key: String(c.number), label: c.picture ? `${c.label} · burned in` : c.label, checked: activeSub === c.number, onSelect: () => pickSub(c) })),
+                    ],
+                  },
+                ]}
+              />
               <Btn label="Fullscreen" onClick={fullscreen} ping={pings.full ?? 0}><FullscreenIcon /></Btn>
             </div>
           </div>

@@ -352,13 +352,15 @@ describe('PlayerHost', () => {
     await fire(video(), 'webkitcurrentplaybacktargetiswirelesschanged')
     expect([eng.mode, spa.mode]).toEqual(['showing', 'disabled'])
     const loads = vi.mocked(requestPlayback).mock.calls.length
-    fireEvent.click(screen.getByRole('button', { name: 'Subtitles' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Playback settings' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Subtitles' }))
     fireEvent.click(screen.getByRole('menuitemradio', { name: /^Spanish/ }))
     await advance(0)
     expect(vi.mocked(requestPlayback).mock.calls.length).toBe(loads + 1)
     expect(vi.mocked(requestPlayback).mock.calls.at(-1)?.[1]?.subtitle).toEqual({ track: 3 })
     expect([eng.mode, spa.mode]).toEqual(['disabled', 'showing'])
-    fireEvent.click(screen.getByRole('button', { name: 'Subtitles' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Playback settings' }))
+    fireEvent.click(screen.getByRole('tab', { name: 'Subtitles' }))
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'Off' }))
     await advance(0)
     expect([eng.mode, spa.mode]).toEqual(['disabled', 'disabled'])
@@ -368,7 +370,7 @@ describe('PlayerHost', () => {
   it('while it loads, the controls that choose the stream are on and the ones that need it loaded are off', async () => {
     await open()
     const seek = () => screen.getByRole('slider', { name: 'Seek' })
-    const off = ['Playback speed', 'Mute'], on = ['Video quality', 'Fullscreen', 'Minimise to a small window']
+    const off = ['Playback speed', 'Mute'], on = ['Playback settings', 'Fullscreen', 'Minimise to a small window']
     for (const name of off) expect(screen.getByRole('button', { name })).toBeDisabled()
     for (const name of on) expect(screen.getByRole('button', { name })).toBeEnabled()
     expect(document.querySelector('.pl-vol input')).toBeDisabled()
@@ -383,7 +385,7 @@ describe('PlayerHost', () => {
 
   it('a quality picked while it loads is asked for, and the stream still resumes at its position', async () => {
     await open('/watch/m1?t=95000&title=Movie')
-    fireEvent.click(screen.getByRole('button', { name: 'Video quality' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Playback settings' }))
     answerWith({ url: '/stream/b.m3u8', mode: 'transcode' })
     await act(async () => { screen.getByRole('menuitemradio', { name: /720p/ }).click() })
     await advance(0)
@@ -392,6 +394,41 @@ describe('PlayerHost', () => {
     fake(video()).duration = 600
     await fire(video(), 'loadedmetadata')
     expect(video().currentTime).toBe(95)
+  })
+
+  it('combines Quality, Audio and Subtitles in one menu without series-default rows, and shortcuts open the matching tab', async () => {
+    const track = (type: string, number: number, language: string, codec = 'aac') => ({ type, number, language, codec, default: false, forced: false })
+    vi.mocked(loadFiles).mockResolvedValue({
+      kind: 'movie',
+      files: [{ id: 'f1', playable: true, tracks: [track('audio', 1, 'en'), track('audio', 2, 'ja'), track('subtitle', 1, 'en')] }],
+    } as never)
+    try {
+      await opened()
+      key('a')
+      expect(screen.getByRole('dialog', { name: 'Playback settings' })).toBeInTheDocument()
+      expect(screen.getByRole('tab', { name: 'Audio' })).toHaveAttribute('aria-selected', 'true')
+      expect(screen.queryByRole('menuitemradio', { name: /series or account default/i })).toBeNull()
+      expect(screen.getByRole('menuitemradio', { name: /Japanese/ })).toBeInTheDocument()
+
+      fireEvent.click(screen.getByRole('tab', { name: 'Subtitles' }))
+      expect(screen.queryByRole('menuitemradio', { name: /series or account default/i })).toBeNull()
+      expect(screen.getByRole('menuitemradio', { name: 'Off' })).toBeInTheDocument()
+      expect(screen.getByRole('menuitemradio', { name: /English/ })).toBeInTheDocument()
+
+      key('Escape')
+      await advance(0)
+      expect(screen.queryByRole('dialog', { name: 'Playback settings' })).toBeNull()
+    } finally {
+      vi.mocked(loadFiles).mockResolvedValue({ files: [] } as never)
+    }
+  })
+
+  it('shows unavailable toasts when A or S is pressed without multiple audio tracks or subtitles', async () => {
+    await opened()
+    key('a')
+    expect(screen.getByText('No other audio tracks for this title')).toBeInTheDocument()
+    key('s')
+    expect(screen.getByText('No subtitles for this title')).toBeInTheDocument()
   })
 
   it('names what plays to the system (the AirPlay screen shows it), and takes the name back when it closes', async () => {
